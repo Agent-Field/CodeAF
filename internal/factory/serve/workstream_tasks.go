@@ -39,6 +39,7 @@ import (
 // Every change publishes workstream.changed with part "tasks".
 
 func (h *Handler) workstreamTaskRoutes() {
+	h.route("/v1/workstreams/{id}/tasks/{tid}/place-transfer", map[string]http.HandlerFunc{http.MethodPost: h.taskPlaceTransfer})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/retry_on_files", map[string]http.HandlerFunc{http.MethodPost: h.retryOnFiles})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/retry/estimate", map[string]http.HandlerFunc{http.MethodPost: h.retryEstimate})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/retry", map[string]http.HandlerFunc{http.MethodPost: h.retryTask})
@@ -150,15 +151,57 @@ func (h *Handler) workstreamJobs(r *http.Request, ws factory.OrgWorkstream) (map
 // each job as a task (its overlay applied), oldest first. A job's overlay whose
 // job left the workstream is not shown.
 func (h *Handler) readTasks(r *http.Request, ws factory.OrgWorkstream) ([]factory.WorkstreamTask, error) {
+	jobs, err := h.workstreamJobs(r, ws)
+	if err != nil {
+		return nil, err
+	}
+	return h.readTasksWith(ws, jobs)
+}
+
+// jobsByWorkstream is every job the caller may see, by its workstream: the
+// jobs [Handler.workstreamJobs] answers for each workstream, read from the
+// floor once for a reader that walks many workstreams.
+func (h *Handler) jobsByWorkstream(r *http.Request) (map[string]map[int]factory.Item, error) {
+	items, err := h.config.Store.List()
+	if err != nil {
+		return nil, err
+	}
+	member, err := h.config.Store.JobWorkstreams()
+	if err != nil {
+		return nil, err
+	}
+	sight := h.jobSight(r)
+	repos := map[string]bool{}
+	out := map[string]map[int]factory.Item{}
+	for _, it := range items {
+		repo := itemRepo(it)
+		visible, known := repos[repo]
+		if !known {
+			visible = h.repoVisible(r, repo)
+			repos[repo] = visible
+		}
+		if !visible || !sight(it) {
+			continue
+		}
+		ws := h.jobWorkstreamOf(it, member)
+		if out[ws] == nil {
+			out[ws] = map[int]factory.Item{}
+		}
+		out[ws][it.ID] = it
+	}
+	return out, nil
+}
+
+// readTasksWith is readTasks with ws's jobs already read.
+func (h *Handler) readTasksWith(ws factory.OrgWorkstream, jobs map[int]factory.Item) ([]factory.WorkstreamTask, error) {
+	if jobs == nil {
+		jobs = map[int]factory.Item{}
+	}
 	hidden, err := h.config.Store.HiddenTaskIDs(ws.ID)
 	if err != nil {
 		return nil, err
 	}
 	kept, err := h.config.Store.WorkstreamTasks(ws.ID)
-	if err != nil {
-		return nil, err
-	}
-	jobs, err := h.workstreamJobs(r, ws)
 	if err != nil {
 		return nil, err
 	}
@@ -176,6 +219,12 @@ func (h *Handler) readTasks(r *http.Request, ws factory.OrgWorkstream) ([]factor
 		}
 		if usd > 0 && !math.IsInf(usd, 0) {
 			t.SpendUSD = &usd
+		}
+		t.Repo = ""
+		if n := taskJob(*t); n > 0 {
+			if job, ok := jobs[n]; ok {
+				t.Repo = factory.RepoOf(job)
+			}
 		}
 	}
 
@@ -267,7 +316,8 @@ func (h *Handler) oneTask(w http.ResponseWriter, r *http.Request) (factory.OrgWo
 }
 
 func (h *Handler) getWorkstreamTask(w http.ResponseWriter, r *http.Request) {
-	if ws, v, t, _, ok := h.oneTask(w, r); ok {
+	if ws, v, t, all, ok := h.oneTask(w, r); ok {
+		t.Subtasks = factory.SubtasksOf(t.ID, all)
 		one := []factory.WorkstreamTask{t}
 		h.fillForYou(ws, v, one)
 		h.fillRead(ws, one)
@@ -542,6 +592,10 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		ask := *p.Ask
 		ask.Decider = &d
 		p.Ask = &ask
+	}
+	if refused := h.askFilesRefused(ws, p.Ask, p.AddAsk); refused != nil {
+		h.taskRefused(w, refused)
+		return
 	}
 	if p.AddAsk != nil && p.AddAsk.Decider != nil {
 		// An Ask names ONE decider in the workstream (workstream_task_asks.go).
@@ -1321,4 +1375,13 @@ func rewaitOn(ch factory.TaskChange, id string) string {
 		return on
 	}
 	return ch.Task.Title
+}
+
+// taskJob is the Factory job that does t: the job a task stands for, or the
+// job its doer names.
+func taskJob(t factory.WorkstreamTask) int {
+	if n, ok := factory.IsJobTask(t.ID); ok {
+		return n
+	}
+	return t.DoneBy.Job
 }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -22,6 +23,8 @@ CREATE TABLE IF NOT EXISTS object_follows (
 type ObjectFollow struct {
 	Kind, ID               string
 	Rev, Position, SeenRev int
+	// FollowedAt is when the follow began (RFC 3339), empty when unknown.
+	FollowedAt string
 }
 
 func (st *Store) ObjectFollows(ws, person string) ([]ObjectFollow, error) {
@@ -29,7 +32,7 @@ func (st *Store) ObjectFollows(ws, person string) ([]ObjectFollow, error) {
 	if err != nil || db == nil {
 		return nil, err
 	}
-	rows, err := db.Query(`SELECT kind,object,rev,position,seen_rev FROM object_follows WHERE ws=? AND person=? ORDER BY kind,object`, ws, person)
+	rows, err := db.Query(`SELECT kind,object,rev,position,seen_rev,COALESCE(followed_at,'') FROM object_follows WHERE ws=? AND person=? ORDER BY kind,object`, ws, person)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +40,7 @@ func (st *Store) ObjectFollows(ws, person string) ([]ObjectFollow, error) {
 	var out []ObjectFollow
 	for rows.Next() {
 		var follow ObjectFollow
-		if err := rows.Scan(&follow.Kind, &follow.ID, &follow.Rev, &follow.Position, &follow.SeenRev); err != nil {
+		if err := rows.Scan(&follow.Kind, &follow.ID, &follow.Rev, &follow.Position, &follow.SeenRev, &follow.FollowedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, follow)
@@ -58,9 +61,9 @@ func (st *Store) SetObjectFollow(ws, person, kind, id string, rev int, on, seen 
 			_, err := tx.Exec(`DELETE FROM object_follows WHERE ws=? AND person=? AND kind=? AND object=?`, ws, person, kind, id)
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO object_follows (ws,person,kind,object,rev,position,seen_rev) VALUES (?,?,?,?,?,?,?)
+		_, err = tx.Exec(`INSERT INTO object_follows (ws,person,kind,object,rev,position,seen_rev,followed_at) VALUES (?,?,?,?,?,?,?,?)
 			ON CONFLICT DO UPDATE SET position=excluded.position, seen_rev=excluded.seen_rev WHERE ?`,
-			ws, person, kind, id, rev, position, rev, seen)
+			ws, person, kind, id, rev, position, rev, st.now().UTC().Format(time.RFC3339Nano), seen)
 		return err
 	})
 }

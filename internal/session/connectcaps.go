@@ -87,6 +87,9 @@ func toolService(tool string) string {
 	if slackFamily[tool] {
 		return "slack"
 	}
+	if id := allowanceFamily[tool]; id != "" {
+		return id
+	}
 	// A key account's tool is named after the account: stripe_request. The
 	// suffix comes from the package that matches on it, for
 	// [serviceRequestName]'s reason.

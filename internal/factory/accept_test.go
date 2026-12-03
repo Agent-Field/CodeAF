@@ -3,6 +3,7 @@ package factory
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const stuckCheck = "'go' 'test' './internal/home' '-count=1' (in /work/codeaf-1758) · failed"
@@ -84,7 +85,7 @@ func TestOnlyTheWordAcceptIsAccept(t *testing.T) {
 func TestAcceptingAStepKeepsWhatWasAcceptedInItsNotes(t *testing.T) {
 	it := stuckTest()
 	ph := &it.Stream.Phases[1]
-	what := AcceptStep(ph, StuckReason(it.Question))
+	what := AcceptStep(ph, StuckReason(it.Question), AcceptedByOwner, time.Time{})
 	if len(what) != 1 || what[0] != stuckCheck {
 		t.Fatalf("accepted %q", what)
 	}
@@ -105,7 +106,7 @@ func TestAcceptingAStepKeepsWhatWasAcceptedInItsNotes(t *testing.T) {
 	}
 	// A shortfall with no failing check keeps the reason it was asked with.
 	review := Phase{Name: "review", Result: &StageResult{Done: true, Findings: 2}}
-	if what := AcceptStep(&review, StuckReason("review is not clean: 2 findings · try again, or stop the job?")); len(what) != 1 || what[0] != "review is not clean: 2 findings" {
+	if what := AcceptStep(&review, StuckReason("review is not clean: 2 findings · try again, or stop the job?"), AcceptedByOwner, time.Time{}); len(what) != 1 || what[0] != "review is not clean: 2 findings" {
 		t.Fatalf("accepted %q", what)
 	}
 }
@@ -115,7 +116,7 @@ func TestThePullRequestNamesWhatTheOwnerAccepted(t *testing.T) {
 	if strings.Contains(PublishBody(it, ""), "accepted") {
 		t.Fatal("a job with nothing accepted says accepted")
 	}
-	AcceptStep(&it.Stream.Phases[1], "")
+	AcceptStep(&it.Stream.Phases[1], "", AcceptedByOwner, time.Time{})
 	it.Stream.Phases[1].State = PhaseDone
 	body := PublishBody(it, "")
 	if !strings.Contains(body, "- test: accepted by the owner as it stands, with these unresolved:\n  - `go test ./internal/home -count=1 · failed`\n") {

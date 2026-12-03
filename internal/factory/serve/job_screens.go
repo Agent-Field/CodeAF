@@ -58,23 +58,30 @@ func (h *Handler) stepControl(rerun bool) jobAction {
 			// Model is the model a rerun's step runs on from now: run again
 			// from here with another model. "" keeps the step's own.
 			Model string `json:"model,omitempty"`
+			// From is a rerun's scope: "round" (this round, the default) or
+			// "start" (from round 1). factory.RerunFromScopes.
+			From string `json:"from,omitempty"`
 		}
 		if !h.decode(w, r, &body, true) || !h.fresh(w, r, it, verb, body.Expect) {
 			return
 		}
-		if !rerun && (strings.TrimSpace(body.Words) != "" || strings.TrimSpace(body.Model) != "") {
-			h.fail(w, http.StatusUnprocessableEntity, "only a rerun takes words or a model")
+		if !rerun && (strings.TrimSpace(body.Words) != "" || strings.TrimSpace(body.Model) != "" || body.From != "") {
+			h.fail(w, http.StatusUnprocessableEntity, "only a rerun takes words, a model or a scope")
+			return
+		}
+		if !factory.RerunFromKnown(body.From) {
+			h.fail(w, http.StatusUnprocessableEntity, factory.ErrRerunFrom.Error())
 			return
 		}
 		var revision *int
 		if body.Expect != nil {
 			revision = body.Expect.Version
 		}
-		h.onlyOwner(h.stepAct(rerun, body.Words, body.Model, revision))(w, r, it)
+		h.onlyOwner(h.stepAct(rerun, body.Words, body.Model, body.From, revision))(w, r, it)
 	}
 }
 
-func (h *Handler) stepAct(rerun bool, words, model string, revision *int) jobAction {
+func (h *Handler) stepAct(rerun bool, words, model, from string, revision *int) jobAction {
 	return func(w http.ResponseWriter, r *http.Request, it factory.Item) {
 		if !h.workerReady(w) {
 			return
@@ -100,7 +107,7 @@ func (h *Handler) stepAct(rerun bool, words, model string, revision *int) jobAct
 		h.finish(w, h.recordAction(r, it, verb, name, func() error {
 			doors := lease.NewDoors(h.workers.desk)
 			if rerun {
-				return doors.StepRerunExpected(it.ID, name, words, model, revision)
+				return doors.StepRerunExpected(it.ID, name, words, model, from, revision)
 			}
 			return doors.StepControl(it.ID, name, false, "")
 		}))
@@ -139,6 +146,7 @@ func (h *Handler) readStepEdits(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) stepEditsReply(w http.ResponseWriter, r *http.Request, it factory.Item, lines []string) {
 	jobs := []api.Job{h.withVersion(api.FromItem(it))}
 	h.modelsIn(jobs, []factory.Item{it})
+	h.authorHandlesIn(jobs, []factory.Item{it})
 	if _, _, err := h.applyPresence(jobs); h.failed(w, err) {
 		return
 	}

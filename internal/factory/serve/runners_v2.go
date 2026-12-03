@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 )
 
@@ -30,18 +32,25 @@ func (h *Handler) v2Routes() {
 	h.route("/v1/runners/presence", map[string]http.HandlerFunc{http.MethodPost: h.runnerPresence})
 	h.read("/v1/runner/self", h.runnerSelf)
 	h.route("/v1/runners/{runner}", map[string]http.HandlerFunc{http.MethodPut: h.runnerSettings})
+	h.route("/v1/org/runners/{runner}", map[string]http.HandlerFunc{http.MethodPut: h.runnerOrg})
 	h.route("/v1/runners/leases/{lease}/heartbeat", map[string]http.HandlerFunc{http.MethodPost: h.heartbeatWorker})
 	h.route("/v1/runners/leases/{lease}/report", map[string]http.HandlerFunc{http.MethodPost: h.reportWorker})
 	h.route("/v1/runners/leases/{lease}/done", map[string]http.HandlerFunc{http.MethodPost: h.doneWorker})
 	h.route("/v1/runners/leases/{lease}/handback", map[string]http.HandlerFunc{http.MethodPost: h.handBackWorker})
 	h.route("/v1/runners/recover/{id}", map[string]http.HandlerFunc{http.MethodPost: h.recoverWorkerReport, http.MethodGet: h.workerRecoveryStatus})
 	h.read("/v1/people", h.peopleDirectory)
+	h.route("/v1/people/{handle}/role", map[string]http.HandlerFunc{http.MethodPut: h.personRole})
 	h.route("/v1/me/time-zone", map[string]http.HandlerFunc{http.MethodGet: h.personTimeZone, http.MethodPut: h.personTimeZone})
 	h.route("/v1/people/{handle}/sessions", map[string]http.HandlerFunc{http.MethodGet: h.personSessions, http.MethodDelete: h.operatorRevokePerson})
 	h.route("/v1/people/{handle}/sessions/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.revokePersonSession})
+	h.route("/v1/people/{handle}/identity-links", map[string]http.HandlerFunc{http.MethodGet: h.identityLinks, http.MethodPost: h.identityLinks})
+	h.route("/v1/people/{handle}/identity-links/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.revokeIdentityLink})
+	h.route("/v1/people/{handle}/identity-links/{id}/confirm", map[string]http.HandlerFunc{http.MethodPost: h.confirmIdentityLink})
+	h.read("/v1/collaboration", h.peopleCollaboration)
 	h.route("/v1/access/links", map[string]http.HandlerFunc{http.MethodGet: h.accessLinks, http.MethodPost: h.createAccessLink})
 	h.route("/v1/access/links/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.revokeAccessLink})
 	h.read("/v1/activity", h.audit)
+	h.read("/v1/sources/{name}/log", h.sourceLog)
 	h.route("/v1/repos/{owner}/{repo}", map[string]http.HandlerFunc{http.MethodPut: h.repoPower})
 }
 
@@ -51,8 +60,8 @@ func (h *Handler) v2Routes() {
 // row is built rather than being trimmed from the result. Repository
 // visibility still bounds the job ids and checkouts of the caller's own rows.
 func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error) {
-	caller := h.machineViewer(r)
-	if caller == "" || (owner != "" && factory.NormalizeHandle(owner) != caller) {
+	owners := h.machineOwners(r, h.machineViewer(r))
+	if len(owners) == 0 || (owner != "" && !slices.Contains(owners, factory.NormalizeHandle(owner))) {
 		return []api.Runner{}, nil
 	}
 	held, err := h.leases()
@@ -62,26 +71,32 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 	h.workers.mu.RLock()
 	rows := []registeredWorker{}
 	live := map[string]bool{}
+	// ONE ATTESTATION: a runner follows capacity by the newest attachment
+	// across every name the viewer has for its machine, the same reading a
+	// resize that needs live capacity makes (setRunner).
 	for _, row := range h.workers.credentials {
 		rows = append(rows, row)
-		key := row.Worker.Handle + "\x00" + row.Worker.Machine
-		if _, done := live[key]; !done {
-			_, live[key] = h.workers.newestAttestationLocked(row.Worker.Handle, row.Worker.Machine)
+		if _, done := live[row.Worker.Machine]; !done {
+			_, live[row.Worker.Machine] = h.workers.newestAttestationLocked(owners, row.Worker.Machine)
 		}
 	}
 	h.workers.mu.RUnlock()
 	by := map[string]*api.Runner{}
 	for _, row := range rows {
-		if factory.NormalizeHandle(row.Worker.Handle) != caller {
+		if !slices.Contains(owners, factory.NormalizeHandle(row.Worker.Handle)) {
 			continue
 		}
-		key := row.Worker.Handle + "\x00" + row.Worker.Machine
+		key := ownerShown(owners, row.Worker.Handle) + "\x00" + row.Worker.Machine
 		got := by[key]
 		if got == nil || row.Last.After(got.LastSeen) {
-			got = &api.Runner{ID: row.Worker.Machine, Name: row.Name, Owner: row.Worker.Handle, Kind: row.Kind, Slots: row.Slots, LiveCapacity: live[key], State: api.RunnerIdle, Checkouts: []api.Checkout{}, Jobs: []int{}, LastSeen: row.Last}
+			got = &api.Runner{ID: row.Worker.Machine, Name: row.Name, Owner: ownerShown(owners, row.Worker.Handle), Kind: row.Kind, Slots: row.Slots, LiveCapacity: live[row.Worker.Machine], State: api.RunnerIdle, Checkouts: []api.Checkout{}, Jobs: []int{}, LastSeen: row.Last, OS: row.OS, Cores: row.Cores}
 			if got.Kind == "" {
 				got.Kind = api.RunnerCI
 			}
+			if row.Org {
+				got.OrgOwned, got.OrgName = true, h.factory.Name
+			}
+			got.OS, got.Cores, got.Model = row.OS, row.Cores, row.Model
 			if got.Slots <= 0 {
 				got.Slots = api.DefaultRunnerSlots
 			}
@@ -103,7 +118,7 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 		}
 	}
 	for _, l := range held {
-		got := by[l.Handle+"\x00"+l.Machine]
+		got := by[ownerShown(owners, l.Handle)+"\x00"+l.Machine]
 		if got == nil {
 			continue
 		}
@@ -192,8 +207,11 @@ func (h *Handler) runnerSettings(w http.ResponseWriter, r *http.Request) {
 	// marks the route): nothing has been changed. The marker is cleared
 	// immediately before the first change, so a failure of the save or of the
 	// event after it reads as uncertain to a client.
+	// The runner is the caller's under any name that is theirs: a computer
+	// registered before GitHub is the same runner the roster showed them.
+	owners := h.machineOwners(r, handle)
 	h.workers.mu.Lock()
-	found, live := h.workers.newestAttestationLocked(handle, r.PathValue("runner"))
+	found, live := h.workers.newestAttestationLocked(owners, r.PathValue("runner"))
 	if found && body.RequireLiveCapacity && !live {
 		// Judged under the lock that writes: a worker that restarted onto an
 		// older binary between the caller's read and now is seen here.
@@ -203,8 +221,13 @@ func (h *Handler) runnerSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if found {
 		clearPhase(w)
+		// EVERY NAME OF THE COMPUTER TAKES THE NUMBER, the caller's and any
+		// other it shares one cap with: that cap is the smallest any of them
+		// saved ([workerService.machineSlotsLocked]), so a name left out would
+		// hold a raise back.
+		pool := h.workers.machinePoolLocked(h.mode(), lease.Worker{Machine: r.PathValue("runner")})
 		for key, row := range h.workers.credentials {
-			if row.Worker.Machine == r.PathValue("runner") && row.Worker.Handle == handle {
+			if row.Worker.Machine == r.PathValue("runner") && (slices.Contains(owners, factory.NormalizeHandle(row.Worker.Handle)) || slices.Contains(pool, row.Worker.Handle)) {
 				row.Slots = body.Slots
 				row.Worker.Slots = body.Slots
 				// ABSENT CHECKOUTS ARE UNCHANGED: a capacity change must never
@@ -342,15 +365,15 @@ func (s *workerService) loadRegistry() error {
 	return nil
 }
 
-// newestAttestationLocked reads whether a machine is owned by handle and
+// newestAttestationLocked reads whether a machine is owned by any of handles and
 // whether its NEWEST attach said it follows capacity changes while running.
 // The newest is by Attached; rows that tie (all saved before the field existed,
 // or issued in the same instant) must ALL attest, so an ambiguity can only
 // withhold a write and never allow one. The caller holds workers.mu.
-func (s *workerService) newestAttestationLocked(handle, machine string) (found, live bool) {
+func (s *workerService) newestAttestationLocked(handles []string, machine string) (found, live bool) {
 	var newest time.Time
 	for _, row := range s.credentials {
-		if row.Worker.Machine != machine || row.Worker.Handle != handle {
+		if row.Worker.Machine != machine || !slices.Contains(handles, factory.NormalizeHandle(row.Worker.Handle)) {
 			continue
 		}
 		switch {
@@ -361,6 +384,45 @@ func (s *workerService) newestAttestationLocked(handle, machine string) (found, 
 		}
 	}
 	return found, live
+}
+
+// machinePoolLocked is every handle whose leases on worker's computer count
+// against its cap ([lease.Worker.Owners]). A solo factory is one person's,
+// so every registration of that computer (before GitHub and after it, which a
+// resize gives the same cap) is one pool; in an organization a registration
+// is its person's own. The caller holds w.mu.
+func (w *workerService) machinePoolLocked(mode string, worker lease.Worker) []string {
+	if mode != api.FactorySolo || worker.Machine == "" {
+		return nil
+	}
+	var out []string
+	for _, row := range w.credentials {
+		if row.Worker.Machine == worker.Machine && !slices.Contains(out, row.Worker.Handle) {
+			out = append(out, row.Worker.Handle)
+		}
+	}
+	return out
+}
+
+// machineSlotsLocked is the one cap of worker's computer, read through the
+// ceiling. ONE COMPUTER HAS ONE LIMIT: attach, pull and a resize read or
+// write it for every registration that shares the computer's leases (its own
+// handle's and its pool's, [workerService.machinePoolLocked]), so no name the
+// computer goes by runs past it. Names that disagree (saved by an older
+// factory) hold the smallest until the owner sets a number. Zero when the
+// computer has no registration yet. The caller holds w.mu.
+func (w *workerService) machineSlotsLocked(mode string, worker lease.Worker) int {
+	pool := w.machinePoolLocked(mode, worker)
+	slots := 0
+	for _, row := range w.credentials {
+		if row.Worker.Machine != worker.Machine || (row.Worker.Handle != worker.Handle && !slices.Contains(pool, row.Worker.Handle)) {
+			continue
+		}
+		if n := grantedRunnerSlots(row.Slots); slots == 0 || n < slots {
+			slots = n
+		}
+	}
+	return slots
 }
 
 // The saved runner setting is the one cap. Old rows with no setting use the

@@ -1,4 +1,4 @@
-# Inviting people to an organization — invite by email, a team and workstreams, Send again, joining, removing someone
+# Inviting people to an organization — invite by email, a team and workstreams, Send again, joining, removing someone, linking your Slack account
 
 ## invite someone — add a person to the organization by email, with a team and workstreams
 
@@ -57,6 +57,8 @@ It works the same whichever way the person joined, a named invitation or an anon
 
 **Teams in <organization>** lists the organization's teams with **New team**. A team is a group of people you can add to a workstream in one step. Inviting someone with a team puts them in it when they join.
 
+A team can name its lead: the admin picks one of the team's members, and everyone sees who leads it in the team's header, beside who made the team. A lead who leaves the team stops leading it, and the team then has no lead until the admin names another.
+
 ## Copy an existing invitation link or sign out a single organization session
 
 The organization server lets an operator retrieve the link for an unused invitation before it expires. Copying keeps its original expiry and sends no email. **Send again** makes a fresh link.
@@ -86,7 +88,7 @@ when the charge was recorded. Shared projects count once, and older charges
 without a saved team attribution do not contribute to the team total.
 
 The operator can restrict roles, skills, repositories, pipelines, triggers,
-and standing orders for team-owned projects. These restrictions apply when a project uses the resource.
+and automations for team-owned projects. These restrictions apply when a project uses the resource.
 Ordinary project and resource permissions still apply. Team members can read
 the policy alongside capability flags for the resource kinds the server supports.
 Team collections group projects owned by that team. Access follows team
@@ -98,3 +100,14 @@ Organize can preview links from a chat in My space to a private project you
 own. The preview shows the output revisions and costs $0. Confirm the current
 preview to create shortcuts. Your chat and files stay in My space, and the
 destination needs the same audience. A preview expires after two minutes.
+
+## link your Slack account to your handle — a one-time code you post from Slack
+
+You can link your own Slack account to your organization handle, so work that arrives from Slack can be told apart as yours. Nobody can claim an account by naming it: codeaf gives you a one-time code (`codeaf-link-` and ten letters) that lasts **30 minutes**. Post it from your Slack account in a channel the organization's Slack trigger hears. That message files no job; Slack's verified id for whoever posted it becomes the link's account. Check the account it shows, then confirm it.
+
+- A job filed from a Slack message you posted then names you by your handle, beside the Slack author. Revoking the link stops that at once; jobs filed before codeaf recorded the Slack account never name anyone.
+- Suggested teams and teammates can then show how many Slack threads two linked people both posted in and how many jobs one filed from Slack that the other worked on, counted only over jobs you can read.
+- Only you can start or confirm a link for yourself. The admin (operator) can see your links and revoke them; nobody else can see them, and an agent cannot.
+- One Slack account belongs to one person: an account already linked to someone else cannot be linked again until that link is revoked.
+- You have one linked Slack account at a time; revoke it before linking another.
+- Only Slack can be linked today. Zendesk and other sources do not tell codeaf who sent a message, so they cannot prove an account.

@@ -59,6 +59,9 @@ func (h *Handler) recoverWorkerReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report, digest, err := retainedWorkerReport(body)
+	if err == nil {
+		err = checkStepConversations(report.Conversations)
+	}
 	if err != nil {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -113,6 +116,9 @@ func (h *Handler) recoverWorkerReport(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
+	}
+	if !already {
+		h.keepStepConversations(saved.ID, ranStepRounds(saved, report.Conversations))
 	}
 	job := h.withVersion(api.WorkerJob(saved))
 	job.Can = api.CanFor(saved, requestWorker(r).Handle)

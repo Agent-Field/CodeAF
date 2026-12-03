@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/devname"
 )
 
 // The sentences of a pairing that are not errors, written once so that the
@@ -137,6 +139,7 @@ var platformWords = map[string]string{
 
 // ComputerLabel retains the name and adds a familiar platform when known.
 func ComputerLabel(name, platform string) string {
+	name = devname.Shown(name)
 	if word, ok := platformWords[platform]; ok {
 		return fmt.Sprintf("%s (%s)", name, word)
 	}
@@ -146,6 +149,7 @@ func ComputerLabel(name, platform string) string {
 // WantsToJoinLine tells the approving person which device is asking. A system
 // that has no familiar name is left out rather than shown as a raw word.
 func WantsToJoinLine(name, platform string) string {
+	name = devname.Shown(name)
 	if word, ok := platformWords[platform]; ok {
 		return fmt.Sprintf("%s (%s) wants to pair.", name, word)
 	}

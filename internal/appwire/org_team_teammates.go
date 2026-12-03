@@ -1,6 +1,12 @@
 package appwire
 
-import "net/url"
+import (
+	"context"
+	"net/url"
+	"slices"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
 
 // FeatureOrgTeamTeammates advertises directory suggestions for an empty team.
 const FeatureOrgTeamTeammates = "org.teams.teammates"
@@ -37,8 +43,45 @@ func init() {
 			if len(row.Members) != 0 {
 				return &directoryCandidates{People: []directoryCandidate{}}, nil
 			}
-			return readDirectoryCandidates(ctx, o, conn, "", "")
+			found, err := readDirectoryCandidates(ctx, o, conn, "", "")
+			if err == nil {
+				withCallerEvidence(ctx, o, conn, found.People)
+			}
+			return found, err
 		}
 		return nil, Errorf(CodeNotFound, "team not found")
 	})
+}
+
+// withCallerEvidence gives each candidate the factory's collaboration
+// evidence with the caller, read on the caller's own scope. A factory that
+// cannot say leaves the candidates as they are.
+func withCallerEvidence(ctx context.Context, o FactoryOrg, conn string, people []directoryCandidate) {
+	if len(people) == 0 || len(people) > factory.CollaborationMaxPeople {
+		return
+	}
+	handles := make([]string, 0, len(people))
+	for _, person := range people {
+		handles = append(handles, person.Handle)
+	}
+	slices.Sort(handles)
+	params := url.Values{"people": handles, "with_me": {"1"}}
+	var found factory.Collaborations
+	if err := searchRefRead(ctx, o, conn, "/v1/collaboration?"+params.Encode(), false, &found); err != nil || found.Me == "" {
+		return
+	}
+	for _, pair := range found.Pairs {
+		if len(pair.People) != 2 {
+			continue
+		}
+		other := pair.People[0]
+		if other == found.Me {
+			other = pair.People[1]
+		}
+		for i := range people {
+			if people[i].Handle == other {
+				people[i].Evidence = &orgCollaborationEvidence{SharedThreads: pair.SharedThreads, SharedTickets: pair.SharedTickets, LastAt: pair.LastAt}
+			}
+		}
+	}
 }

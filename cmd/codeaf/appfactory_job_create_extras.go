@@ -31,6 +31,7 @@ func factoryCreateBody(p appwire.FactoryJobCreateParams) api.NewJob {
 		Assignee: p.Assignee, Pipeline: p.Pipeline, Issue: p.OpenIssue,
 		Group: p.Group, Milestone: p.Milestone, Budget: p.Budget,
 		SplitFrom: p.SplitFrom, Workstream: p.Workstream, Folder: p.Folder,
+		FromTask: p.FromTask,
 	}
 	if p.Handoff != nil {
 		body.Source, body.FromRef, body.HandoffQuote = "hand-off", p.Handoff, p.HandoffQuote
@@ -58,6 +59,17 @@ func (h *appFactoryHub) createJob(ctx context.Context, p appwire.FactoryJobCreat
 			return appFactoryAnswer{}, err
 		}
 		if !keeps {
+			return appFactoryAnswer{}, tooOldRefusal()
+		}
+	}
+	// A FACTORY THAT DOES NOT SAY job_from_task WOULD MAKE THE JOB AND LEAVE
+	// THE TASK beside it, so from_task goes only to one that says it.
+	if p.FromTask != "" {
+		says, err := h.factorySays(ctx, p.Factory, api.FeatureJobFromTask)
+		if err != nil {
+			return appFactoryAnswer{}, err
+		}
+		if !says {
 			return appFactoryAnswer{}, tooOldRefusal()
 		}
 	}
@@ -95,6 +107,20 @@ func (h *appFactoryHub) keepsCreateKeys(ctx context.Context, id string) (bool, e
 		return false, nil
 	}
 	return err == nil && slices.Contains(out.Features, api.FeatureKeyedCreate), err
+}
+
+// factorySays is whether the factory's GET /v1/features lists word; a
+// factory older than the route lists nothing.
+func (h *appFactoryHub) factorySays(ctx context.Context, id, word string) (bool, error) {
+	if _, _, err := h.lookup(id); err != nil {
+		return false, err
+	}
+	var out api.Features
+	err := h.read(ctx, id, appFactoryFeaturesRoute, appFactorySmall, &out)
+	if notFound(err) {
+		return false, nil
+	}
+	return err == nil && slices.Contains(out.Features, word), err
 }
 
 // tooOldRefusal is the too-old refusal with its reason, so an app tells it

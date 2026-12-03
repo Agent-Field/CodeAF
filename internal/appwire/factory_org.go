@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // ── AN ORGANIZATION'S TEAMS AND WORKSTREAMS ─────────────────────────────────
@@ -84,6 +86,22 @@ type OrgTeam struct {
 	Members   []string `json:"members"`
 	CreatedAt string   `json:"created_at,omitempty"`
 	UpdatedAt string   `json:"updated_at,omitempty"`
+	// CreatedBy, Description and Lead (hello "org_team_about"): who made the
+	// team, its one line, and the member who leads it.
+	CreatedBy   string `json:"created_by,omitempty"`
+	Description string `json:"description,omitempty"`
+	Lead        string `json:"lead,omitempty"`
+	// Intake is where requests to the team land; absent is none. Hello
+	// org_team_intake.
+	Intake *OrgTeamIntake `json:"intake,omitempty"`
+}
+
+// OrgTeamAboutParams sets one team's description and lead (factory.team_about_set).
+type OrgTeamAboutParams struct {
+	OrgConn
+	Team        string `json:"team"`
+	Description string `json:"description"`
+	Lead        string `json:"lead"`
 }
 
 // OrgTeams is factory.teams's answer: every team in the organization.
@@ -115,6 +133,7 @@ type OrgWorkstreamSummary struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	Stage      string     `json:"stage"`
+	ReviewOn   string     `json:"review_on,omitempty"`
 	Owner      OrgOwner   `json:"owner"`
 	SharedWith []string   `json:"shared_with"`
 	Shares     []OrgShare `json:"shares"`
@@ -178,6 +197,7 @@ type OrgWorkstream struct {
 	TaskHeadings []string `json:"task_headings,omitempty"`
 	OrgWorkstreamSummary
 	Purpose   string            `json:"purpose"`
+	ReviewOn  string            `json:"review_on,omitempty"`
 	Pages     []OrgPage         `json:"pages"`
 	Decisions []OrgDecision     `json:"decisions"`
 	Sources   []OrgSource       `json:"sources"`
@@ -279,6 +299,37 @@ type OrgTeamMemberParams struct {
 	Handle string `json:"handle"`
 }
 
+// OrgTeamIntake is a team's intake: an open workstream the team owns, and
+// the member who receives requests ("" is that workstream's own receiver).
+type OrgTeamIntake struct {
+	Workstream string `json:"workstream"`
+	Receiver   string `json:"receiver,omitempty"`
+	// Review holds each request for the team's lead (else its receiver) to
+	// take or turn down. Hello org_team_intake_review.
+	Review bool `json:"review,omitempty"`
+}
+
+// OrgTeamIntakeParams sets a team's intake; an empty workstream ends it.
+type OrgTeamIntakeParams struct {
+	OrgConn
+	Team       string `json:"team"`
+	Workstream string `json:"workstream"`
+	Receiver   string `json:"receiver,omitempty"`
+	Review     bool   `json:"review,omitempty"`
+}
+
+// OrgTeamRequestParams sends a request to a team, as
+// factory.org_workstream_request does into a workstream.
+type OrgTeamRequestParams struct {
+	OrgConn
+	Team     string `json:"team"`
+	Title    string `json:"title"`
+	Request  string `json:"request,omitempty"`
+	FromWS   string `json:"from_ws,omitempty"`
+	FromTask string `json:"from_task,omitempty"`
+	WordsBy  string `json:"words_by,omitempty"`
+}
+
 // OrgWorkstreamParams names one workstream.
 type OrgWorkstreamParams struct {
 	OrgConn
@@ -311,11 +362,14 @@ type OrgWorkstreamCreateParams struct {
 // OrgWorkstreamPatch is any subset of a workstream's fields. A list sent
 // replaces the list kept, and [] empties it; a field left out is unchanged.
 type OrgWorkstreamPatch struct {
-	FoldInto  string         `json:"fold_into,omitempty"`
-	Unfold    string         `json:"unfold,omitempty"`
-	Name      *string        `json:"name,omitempty"`
-	Purpose   *string        `json:"purpose,omitempty"`
-	Stage     *string        `json:"stage,omitempty"`
+	FoldInto string  `json:"fold_into,omitempty"`
+	Unfold   string  `json:"unfold,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Purpose  *string `json:"purpose,omitempty"`
+	Stage    *string `json:"stage,omitempty"`
+	// ReviewOn sets the review day (YYYY-MM-DD); "" clears it. Hello
+	// feature workstream_review_on.
+	ReviewOn  *string        `json:"review_on,omitempty"`
 	Pages     *[]OrgPage     `json:"pages,omitempty"`
 	Decisions *[]OrgDecision `json:"decisions,omitempty"`
 	Sources   *[]OrgSource   `json:"sources,omitempty"`
@@ -510,21 +564,33 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgTeams)
+		hello = withFeature(hello, FeatureAfiSourceAccount)
 		hello = withFeature(hello, FeatureOrgTeamSuggest)
+		hello = withFeature(hello, FeatureOrgTeamSuggestedProjects)
+		hello = withFeature(hello, FeatureOrgTeamCollaboration)
 		hello = withFeature(hello, FeatureOrgTeamSpend)
 		hello = withFeature(hello, FeatureOrgTeamFollow)
 		hello = withFeature(hello, FeatureOrgTeamResourcesGet)
+		hello = withFeature(hello, FeatureOrgTeamRules)
 		hello = withFeature(hello, FeatureOrgTeamResourcesSet)
 		hello = withFeature(hello, FeatureOrgTeamCollections)
+		hello = withFeature(hello, FeatureFactoryTeamLead)
 		hello = withFeature(hello, FeatureCrewsOrganizeProjectLinks)
 		hello = withFeature(hello, FeatureCrewsOrganizeApply)
 		hello = withFeature(hello, FeatureAfiBrief)
 		hello = withFeature(hello, FeatureAfiAskContext)
 		hello = withFeature(hello, FeatureAfiToday)
+		hello = withFeature(hello, FeatureAfiGlance)
+		hello = withFeature(hello, FeatureAfiGlanceDay)
+		hello = withFeature(hello, FeatureAfiGlanceForecast)
+		hello = withFeature(hello, FeatureAfiBriefPreview)
+		hello = withFeature(hello, FeatureAfiMailToday)
 		hello = withFeature(hello, FeatureAfiTodayCapture)
 		hello = withFeature(hello, FeatureAfiSources)
 		hello = withFeature(hello, FeatureAfiSourceConnections)
+		hello = withFeature(hello, FeatureAfiCalendarEventWords)
 		hello = withFeature(hello, FeatureOrgMessages)
+		hello = withFeature(hello, FeatureOrgAgentsAsk)
 		hello = withFeature(hello, FeatureOrgLinkUnfurl)
 		hello = withFeature(hello, FeatureOrgLinkPolicy)
 		if _, ok := e.(FactoryOrgReadScoper); ok {
@@ -537,8 +603,11 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 			}
 		}
 		hello = withFeature(hello, FeatureOrgPersonTimeZone)
+		hello = withFeature(hello, FeatureOrgIdentityLinks)
 		hello = withFeature(hello, FeatureCrewsOrganizeFiles)
 		hello = withFeature(hello, FeatureOrgKnowledgeRecall)
+		hello = withFeature(hello, FeatureKnowledgeRecallRead)
+		hello = withFeature(hello, FeatureKnowledgeRecallSpans)
 		hello = withFeature(hello, FeatureOrgWorkstreams)
 		hello = withFeature(hello, FeatureOrgWorkstreamsArchived)
 		hello = withFeature(hello, "org_workstream_fold_undo")
@@ -653,6 +722,13 @@ func init() {
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]string{"name": name}}, nil
 	}), team)
+	methods["factory.team_about_set"] = filled(orgMethod[OrgTeamAboutParams, OrgTeam]("factory.team_about_set", func(p OrgTeamAboutParams) (OrgRequest, error) {
+		path, err := orgTeamPath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/about", Body: map[string]string{"description": p.Description, "lead": p.Lead}}, nil
+	}), team)
 	methods["factory.team_delete"] = orgMethod[OrgTeamParams, Empty]("factory.team_delete", func(p OrgTeamParams) (OrgRequest, error) {
 		path, err := orgTeamPath(p.Team)
 		return OrgRequest{Method: http.MethodDelete, Path: path}, err
@@ -672,6 +748,62 @@ func init() {
 	}
 	methods["factory.team_member_add"] = filled(orgMethod[OrgTeamMemberParams, OrgTeam]("factory.team_member_add", member(http.MethodPut)), team)
 	methods["factory.team_member_remove"] = filled(orgMethod[OrgTeamMemberParams, OrgTeam]("factory.team_member_remove", member(http.MethodDelete)), team)
+	methods["factory.team_intake_set"] = filled(orgMethod[OrgTeamIntakeParams, OrgTeam]("factory.team_intake_set", func(p OrgTeamIntakeParams) (OrgRequest, error) {
+		path, err := orgTeamPath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		body := map[string]any{}
+		ws := strings.TrimSpace(p.Workstream)
+		if ws != "" {
+			if ws, err = orgSegment("workstream", ws); err != nil {
+				return OrgRequest{}, err
+			}
+		}
+		body["workstream"] = ws
+		if strings.TrimSpace(p.Receiver) != "" {
+			receiver, err := orgHandle(p.Receiver)
+			if err != nil {
+				return OrgRequest{}, err
+			}
+			body["receiver"] = receiver
+		}
+		if p.Review {
+			body["review"] = true
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/intake", Body: body}, nil
+	}), team)
+	methods["factory.team_request"] = orgMethod[OrgTeamRequestParams, OrgRequestSent]("factory.team_request", func(p OrgTeamRequestParams) (OrgRequest, error) {
+		path, err := orgTeamPath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		title := strings.TrimSpace(p.Title)
+		if title == "" || !plainText(title, 300) {
+			return OrgRequest{}, Errorf(CodeBadParams, "title is one line of at most 300 characters")
+		}
+		if len(p.Request) > orgTaskMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "request is at most 16384 bytes")
+		}
+		body := map[string]string{"title": title, "request": p.Request, "from_ws": p.FromWS, "from_task": p.FromTask}
+		if w := strings.TrimSpace(p.WordsBy); w != "" {
+			body["words_by"] = w
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/requests", Body: body}, nil
+	})
+	methods["factory.team_lead_set"] = filled(orgMethod[OrgTeamLeadParams, OrgTeam]("factory.team_lead_set", func(p OrgTeamLeadParams) (OrgRequest, error) {
+		path, err := orgTeamPath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		lead := ""
+		if strings.TrimSpace(p.Lead) != "" {
+			if lead, err = orgHandle(p.Lead); err != nil {
+				return OrgRequest{}, err
+			}
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/lead", Body: map[string]string{"lead": lead}}, nil
+	}), team)
 
 	methods["factory.org_workstreams"] = filled(orgMethod[OrgWorkstreamsParams, OrgWorkstreams]("factory.org_workstreams", func(p OrgWorkstreamsParams) (OrgRequest, error) {
 		// The server leaves archived workstreams out unless asked, so an
@@ -706,6 +838,13 @@ func init() {
 		}
 		if p.Rev < 1 {
 			return OrgRequest{}, Errorf(CodeBadParams, "rev is required: the rev the workstream was read at")
+		}
+		if p.ReviewOn != nil {
+			day, err := factory.ReviewDay(*p.ReviewOn)
+			if err != nil {
+				return OrgRequest{}, Errorf(CodeBadParams, "%s", err.Error())
+			}
+			p.ReviewOn = &day
 		}
 		if p.Name != nil {
 			name, err := orgName(*p.Name)

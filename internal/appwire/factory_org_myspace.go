@@ -53,7 +53,29 @@ type OrgWorkstreamChatNew struct {
 	Title string `json:"title,omitempty"`
 	// Agent is a named agent to talk to instead of Afi ("org_agents").
 	Agent string `json:"agent,omitempty"`
+	// DayCapUSD is the chat's own daily cap, more than 0 and at most 1000
+	// USD (hello org_chat_day_cap). It only adds a limit: every other one
+	// still applies.
+	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
+	// Skills, when sent, are the organization skills the chat keeps in place
+	// of the organization's new-chat defaults; [] keeps none
+	// ([FeatureOrgChatNewSkills]).
+	Skills *[]string `json:"skills,omitempty"`
+	// Model is the model the chat answers on, "" for the server's
+	// ("org_chat_model"). The server's model route rules still apply.
+	Model string `json:"model,omitempty"`
+	// RunOn is where the chat runs: "server" or "" for the organization's
+	// server, "runner:<id>" for one of the caller's own computers
+	// ("org_chat_run_on").
+	RunOn string `json:"run_on,omitempty"`
 }
+
+// FeatureOrgChatDayCap: factory.org_workstream_chat_new takes day_cap_usd,
+// and each chat carries it back.
+const FeatureOrgChatDayCap = "org_chat_day_cap"
+
+// OrgChatNewSkillsMost is how many skills a chat may be started with.
+const OrgChatNewSkillsMost = 64
 
 // orgChatPattern is a chat id as the server makes it.
 var orgChatPattern = regexp.MustCompile(`^ch_[0-9A-Za-z]{26}$`)
@@ -66,6 +88,14 @@ func orgChatID(chat string) (string, error) {
 	}
 	return chat, nil
 }
+
+// FeatureChatHiddenCount: a workstream's chat list carries hidden, how many
+// of the others' chats the caller may not see.
+const FeatureChatHiddenCount = "chat_hidden_count"
+
+// FeatureOrgChatNewSkills: factory.org_workstream_chat_new takes skills, the
+// organization skills a new chat keeps instead of the new-chat defaults.
+const FeatureOrgChatNewSkills = "org_chat_new_skills"
 
 func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
@@ -82,7 +112,11 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgChatTransitions)
 		hello = withFeature(hello, api.FeatureChatAlwaysOff)
 		hello = withFeature(hello, api.FeatureWorkChatCounts)
+		hello = withFeature(hello, FeatureChatHiddenCount)
+		hello = withFeature(hello, FeatureOrgChatDayCap)
+		hello = withFeature(hello, FeatureOrgChatNewSkills)
 		hello = withFeature(hello, api.FeatureChatLiveTool)
+		hello = withFeature(hello, api.FeatureChatMessageFiles)
 	}
 	return hello
 }
@@ -131,15 +165,48 @@ func init() {
 		if len(title) > 120 {
 			return OrgRequest{}, Errorf(CodeBadParams, "title is at most 120 bytes")
 		}
-		body := map[string]string{}
+		body := map[string]any{}
 		if title != "" {
 			body["title"] = title
+		}
+		if c := p.DayCapUSD; c != nil {
+			if math.IsNaN(*c) || *c <= 0 || *c > api.AgentChatDayCapMostUSD {
+				return OrgRequest{}, Errorf(CodeBadParams, "day_cap_usd is more than 0 and at most 1000")
+			}
+			body["day_cap_usd"] = *c
 		}
 		if agent := strings.TrimSpace(p.Agent); agent != "" {
 			if _, err := orgSegment("agent", agent); err != nil {
 				return OrgRequest{}, err
 			}
 			body["agent"] = agent
+		}
+		if p.Skills != nil {
+			if len(*p.Skills) > OrgChatNewSkillsMost {
+				return OrgRequest{}, Errorf(CodeBadParams, "skills is at most %d", OrgChatNewSkillsMost)
+			}
+			skills := make([]string, 0, len(*p.Skills))
+			for _, id := range *p.Skills {
+				id, err := orgSegment("skills", id)
+				if err != nil {
+					return OrgRequest{}, err
+				}
+				skills = append(skills, id)
+			}
+			body["skills"] = skills
+		}
+		if model := strings.TrimSpace(p.Model); model != "" {
+			if len(model) > 200 || strings.ContainsFunc(model, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+				return OrgRequest{}, Errorf(CodeBadParams, "model is a model id of at most 200 characters with no spaces")
+			}
+			body["model"] = model
+		}
+		if runOn := strings.TrimSpace(p.RunOn); runOn != "" {
+			id, isRunner := strings.CutPrefix(runOn, api.ChatRunOnRunnerPrefix)
+			if runOn != api.ChatRunOnServer && (!isRunner || id == "" || len(id) > 200 || strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || r == 0x7f })) {
+				return OrgRequest{}, Errorf(CodeBadParams, `run_on is "server" or "runner:<id>"`)
+			}
+			body["run_on"] = runOn
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/chats", Body: body}, nil
 	})

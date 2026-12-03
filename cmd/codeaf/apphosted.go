@@ -11,6 +11,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -205,7 +206,7 @@ func (b *appBackend) readHostedList(ctx context.Context, org string, door *orgDo
 	if callErr != nil {
 		// With hosted chats off, the server has no list route.
 		var refusal *orgDoorError
-		if !errors.As(callErr, &refusal) || refusal.status != http.StatusNotFound || refusal.serverSaid {
+		if !errors.As(callErr, &refusal) || refusal.status != http.StatusNotFound || (refusal.serverSaid && refusal.words != api.EndpointNotFound) {
 			return appwire.HostedListResult{}, appHostedDoorError(door, callErr)
 		}
 	}
@@ -289,6 +290,10 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	defer door.http.CloseIdleConnections()
 	if len(ask.Attachments) > 0 {
 		return appwire.Agent{}, appHostedAttachments(door.host)
+	}
+	// A hosted conversation keeps no reads, as its agents.send refuses them.
+	if len(ask.Reads) != 0 {
+		return appwire.Agent{}, b.RefuseHostedAction(ask.Org)
 	}
 	if err := (session.Submission{ClientID: ask.ClientID}).Check(); err != nil {
 		return appwire.Agent{}, appEngineError(err)

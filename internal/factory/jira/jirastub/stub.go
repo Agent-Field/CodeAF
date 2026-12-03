@@ -68,6 +68,10 @@ type Server struct {
 	comments map[string][]json.RawMessage
 	searches []string
 	fail     []int // statuses the next searches answer, in order
+	// moves are the statuses the credential may move a ticket to
+	// ([Server.SetTransitions]), and moved every move made, as "KEY>Status".
+	moves []string
+	moved []string
 }
 
 type stored struct {
@@ -84,6 +88,8 @@ func New(email, token string) *Server {
 	mux.HandleFunc("GET /rest/api/3/myself", s.authed(s.myself))
 	mux.HandleFunc("GET /rest/api/3/search/jql", s.authed(s.search))
 	mux.HandleFunc("POST /rest/api/3/issue/{key}/comment", s.authed(s.comment))
+	mux.HandleFunc("GET /rest/api/3/issue/{key}/transitions", s.authed(s.transitions))
+	mux.HandleFunc("POST /rest/api/3/issue/{key}/transitions", s.authed(s.transition))
 	s.srv = httptest.NewServer(mux)
 	s.URL = s.srv.URL
 	return s
@@ -273,6 +279,78 @@ func (s *Server) comment(w http.ResponseWriter, r *http.Request) {
 	id := len(s.comments[key])
 	s.mu.Unlock()
 	answer(w, http.StatusCreated, map[string]any{"id": strconv.Itoa(id), "body": body.Body})
+}
+
+// SetTransitions is the statuses the credential may move any ticket to; a
+// ticket's own status is never offered.
+func (s *Server) SetTransitions(statuses ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.moves = append([]string(nil), statuses...)
+}
+
+// Moves is every move made, as "KEY>Status", in order.
+func (s *Server) Moves() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.moved...)
+}
+
+func (s *Server) find(key string) *stored {
+	for _, st := range s.issues {
+		if st.key == key {
+			return st
+		}
+	}
+	return nil
+}
+
+func (s *Server) transitions(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.find(r.PathValue("key"))
+	if st == nil {
+		refuse(w, http.StatusNotFound, "Issue does not exist or you do not have permission to see it.")
+		return
+	}
+	type to struct {
+		Name string `json:"name"`
+	}
+	type transition struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		To   to     `json:"to"`
+	}
+	out := []transition{}
+	for i, status := range s.moves {
+		if !strings.EqualFold(status, statusOf(st.issue)) {
+			out = append(out, transition{ID: strconv.Itoa(i + 1), Name: "Move to " + status, To: to{Name: status}})
+		}
+	}
+	answer(w, http.StatusOK, map[string]any{"transitions": out})
+}
+
+func (s *Server) transition(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Transition struct {
+			ID string `json:"id"`
+		} `json:"transition"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		refuse(w, http.StatusBadRequest, "Transition body is not valid.")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.find(r.PathValue("key"))
+	n, err := strconv.Atoi(body.Transition.ID)
+	if st == nil || err != nil || n < 1 || n > len(s.moves) || strings.EqualFold(s.moves[n-1], statusOf(st.issue)) {
+		refuse(w, http.StatusBadRequest, "Transition id is not valid for this issue.")
+		return
+	}
+	st.issue.Status, st.updated = s.moves[n-1], s.now()
+	s.moved = append(s.moved, st.key+">"+st.issue.Status)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func issueOf(st stored) jira.Issue {

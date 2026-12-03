@@ -1069,7 +1069,7 @@ func TestCompilerIsToldAssumptionsAreDecisionsTheWorkIsHeldTo(t *testing.T) {
 		"a commitment about method or evidence the work will be held to",
 		"Never restate the request",
 		"if a line vanished and no worker would do anything differently, it was never a decision",
-		"they travel with the work as standing orders",
+		"they travel with the work as instructions",
 	} {
 		if !strings.Contains(system, want) {
 			t.Fatalf("compiler prompt omitted %q", want)

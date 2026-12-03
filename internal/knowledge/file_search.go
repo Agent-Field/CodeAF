@@ -25,6 +25,7 @@ func (v *Vault) SearchFileSources(query string, limit int) ([]FileSourceHit, err
 			SELECT json_extract(e.value, '$.source') AS source, json_extract(e.value, '$.quote') AS quote
 			FROM pages AS p, json_each(p.payload, '$.evidence') AS e
 			WHERE coalesce(json_extract(p.payload, '$.draft'), 0) = 0
+			  AND coalesce(json_extract(p.payload, '$.held'), 0) = 0
 		), files AS (
 			SELECT id, arrived, coalesce(json_extract(payload, '$.name'), '') AS name,
 			       CASE WHEN status = 'pending' THEN json_extract(payload, '$.text')

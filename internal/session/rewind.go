@@ -418,6 +418,9 @@ func (a *Agent) UndoRewind(token string) error {
 		if a.file != nil {
 			a.file.presentation.remember(m, u.marks[i])
 			a.file.rememberStamp(m, u.instants[i])
+			if i < len(u.reasoning) {
+				a.file.rememberThought(m, u.reasoning[i].ThinkingMS)
+			}
 		}
 	}
 	if a.file != nil {

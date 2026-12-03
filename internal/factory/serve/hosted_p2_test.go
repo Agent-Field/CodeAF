@@ -399,7 +399,7 @@ func TestP2_4_HostedWireClassUsesCurrentVerbsWithoutOperator(t *testing.T) {
 	defer srv.Close()
 	client, _ := guestConnect(t, srv, opened, rg.tokens["abir"], chat)
 	guestWrite(t, client, guestCall(1, "SetModel"))
-	guestRefusal(t, client, 1, guestOwnerWords)
+	wantGuestRefusal(t, client, 1, guestOwnerWords)
 }
 
 // P2-7

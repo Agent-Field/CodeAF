@@ -166,7 +166,7 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 	h.handoffMu.Lock()
 	delete(h.handoffQuotes, token)
 	h.handoffMu.Unlock()
-	if home.ID == "" && h.config.Record != nil {
+	if home.ID == "" && h.config.Record != nil && !factory.ReadOnlyHeld(made) {
 		_, err := h.config.Record.Append(r.Context(), record.Event{Kind: record.AutoStarted, Job: made.ID, Handle: by, Cost: jobCost(made)})
 		if h.failed(w, err) {
 			return
@@ -179,7 +179,7 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 // activity record deduplicates retries, and the part event carries the
 // admission revision so subscribers can apply it idempotently.
 func (h *Handler) finishQueuedWorkstreamHandoff(ctx context.Context, job int) {
-	_ = h.config.Store.FinishQueuedWorkstreamJob(job, func(id string, rev int, by string) error {
+	_ = h.config.Store.FinishQueuedWorkstreamJob(job, func(id string, rev int, by string, admitted store.WorkstreamJobAdmission) error {
 		key := strconv.Itoa(job)
 		if h.config.Record != nil {
 			if _, err := h.config.Record.AppendOnce(ctx, record.Event{
@@ -188,8 +188,14 @@ func (h *Handler) finishQueuedWorkstreamHandoff(ctx context.Context, job int) {
 			}); err != nil {
 				return err
 			}
-			if _, err := h.config.Record.AppendOnce(ctx, record.Event{Kind: record.AutoStarted, Job: job, Handle: by}); err != nil {
-				return err
+			// ONLY AN ADMISSION KEPT AS STARTED IS AUDITED AS AUTO-STARTED.
+			// The job's state now is not its admission: one admitted held
+			// may have been started since, and one admitted queued held. An
+			// admission whose status is unknown claims nothing.
+			if admitted == store.AdmittedStarted {
+				if _, err := h.config.Record.AppendOnce(ctx, record.Event{Kind: record.AutoStarted, Job: job, Handle: by}); err != nil {
+					return err
+				}
 			}
 		}
 		if err := h.syncWorkstreamStartPolicy(id); err != nil {

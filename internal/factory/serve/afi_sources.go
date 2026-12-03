@@ -102,6 +102,14 @@ func (h *Handler) recordAfiSourceRead(viewer string, row factory.AfiSource) erro
 			cur.SyncedAt = row.SyncedAt
 		}
 		state.Sources[row.Source] = cur
+		// The account is kept on the grant it was read under, so a replaced
+		// or revoked grant never carries the old mailbox's address.
+		if c := row.Connection; c != nil && c.Account != "" {
+			if g, ok := state.Connections[row.Source]; ok && g.ID == c.ID && g.Rev == c.Rev {
+				g.Account = c.Account
+				state.Connections[row.Source] = g
+			}
+		}
 		return nil
 	})
 }

@@ -16,6 +16,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,6 +66,9 @@ type appStateFile struct {
 	// counted in four ([appSetupStepFromFour]).
 	SetupSteps int    `json:"setup_steps,omitempty"`
 	WorkFolder string `json:"work_folder,omitempty"`
+	// OrgLocalChats is the agent here each organization runner chat runs
+	// in, by connection, workstream and chat (app_org_chat_local.go).
+	OrgLocalChats map[string]string `json:"org_local_chats,omitempty"`
 	// DayCapUSD is LEGACY and read-only: the daily limit is the profile's
 	// (appdaylimit.go), and this is read once, to hand it over.
 	DayCapUSD          *float64           `json:"day_cap_usd,omitempty"`
@@ -122,6 +126,7 @@ type appStateFile struct {
 	TextSize     string   `json:"text_size,omitempty"`
 	OpenAtLogin  *bool    `json:"open_at_login,omitempty"`
 	DockBadge    *bool    `json:"dock_badge,omitempty"`
+	FollowFocus  *bool    `json:"follow_focus,omitempty"`
 	PinnedModels []string `json:"pinned_models,omitempty"`
 }
 
@@ -235,6 +240,7 @@ func (f appStateFile) clone() appStateFile {
 	for k, v := range f.CreatedBy {
 		out.CreatedBy[k] = v
 	}
+	out.OrgLocalChats = maps.Clone(f.OrgLocalChats)
 	out.Raises = make(map[string]appRaise, len(f.Raises))
 	for k, v := range f.Raises {
 		out.Raises[k] = v
@@ -397,7 +403,7 @@ func (b *appBackend) SetSetup(setup appwire.Setup) (appwire.Setup, error) {
 	setup.ProviderKey = appwire.ProviderKeyHealth{}
 	setup.Provider = strings.ToLower(strings.TrimSpace(setup.Provider))
 	setup.DefaultModel = strings.TrimSpace(setup.DefaultModel)
-	if setup.DefaultModel != "" && setup.DefaultModel != appDefaultModel() {
+	if setup.DefaultModel != "" && setup.DefaultModel != config.ChatModelAt(config.ProfileDir()) {
 		if err := config.WriteChatModel(config.ProfileDir(), setup.DefaultModel); err != nil {
 			return appwire.Setup{}, appEngineError(err)
 		}

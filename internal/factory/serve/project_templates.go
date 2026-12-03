@@ -98,7 +98,7 @@ func cleanProjectTemplate(t *factory.ProjectTemplate, now time.Time) error {
 	}
 	for _, order := range t.Orders {
 		if math.IsNaN(order.BudgetPerRunUSD) || math.IsInf(order.BudgetPerRunUSD, 0) {
-			return factory.TaskInvalid("an order needs a finite budget")
+			return factory.TaskInvalid("an automation needs a finite budget")
 		}
 		if _, err := factory.NewWorkstreamOrder("", "", order, factory.PersonRef{}, now); err != nil {
 			return err

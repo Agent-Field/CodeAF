@@ -3,6 +3,7 @@ package factory
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 )
@@ -423,6 +424,37 @@ func (p Phase) StepCost() float64 {
 		return p.Result.Spent
 	}
 	return 0
+}
+
+// AddRoundModelSpend adds usd to what model cost in one logical round
+// ([Phase.RoundModelCosts]), call by call beside [Phase.RecordRoundSpend]. A
+// call with no model, or a step that keeps no round table (one recorded before
+// tables, whose receipt stays its last result), records nothing.
+func (p *Phase) AddRoundModelSpend(round int, model string, usd float64) {
+	model = strings.TrimSpace(model)
+	if model == "" || usd <= 0 || p.RoundCosts == nil {
+		return
+	}
+	round = max(1, round)
+	if p.RoundModelCosts == nil {
+		p.RoundModelCosts = make(map[int]map[string]float64)
+	}
+	if p.RoundModelCosts[round] == nil {
+		p.RoundModelCosts[round] = make(map[string]float64)
+	}
+	p.RoundModelCosts[round][model] += usd
+}
+
+// CloneRoundModelCosts is a deep copy of a step's round model costs.
+func CloneRoundModelCosts(in map[int]map[string]float64) map[int]map[string]float64 {
+	if in == nil {
+		return nil
+	}
+	out := make(map[int]map[string]float64, len(in))
+	for round, models := range in {
+		out[round] = maps.Clone(models)
+	}
+	return out
 }
 
 // RecordRoundSpend records a worker's cumulative receipt for one logical round.

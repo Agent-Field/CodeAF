@@ -32,6 +32,10 @@ import (
 // FeatureOrgAgents is the hello word, exactly as the desk reads it.
 const FeatureOrgAgents = "org_agents"
 
+// FeatureOrgAgentsModel: each factory.org_agents item may carry model, the
+// model that agent's chats run on (the organization's one model on its server).
+const FeatureOrgAgentsModel = "org_agents.model"
+
 // OrgAgentParams names one agent.
 type OrgAgentParams struct {
 	OrgConn
@@ -96,6 +100,11 @@ func withFactoryOrgAgentsFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgAgents)
+		hello = withFeature(hello, FeatureOrgAgentsModel)
+		hello = withFeature(hello, FeatureOrgCrews)
+		for _, f := range orgBigRoundFeatures {
+			hello = withFeature(hello, f)
+		}
 	}
 	return hello
 }
@@ -151,4 +160,22 @@ func init() {
 		path, err := orgWorkstreamAgentPath(p.ID, p.Agent)
 		return OrgRequest{Method: http.MethodDelete, Path: path}, err
 	})
+}
+
+// orgBigRoundFeatures are the hello words of the organization reads and writes
+// this engine forwards (each documented in PROTOCOL.md).
+var orgBigRoundFeatures = []string{
+	"org.teams.limit",               // org.teams.limit {team, set?, week_usd?, revision?}: team weekly limit, enforced
+	"org.chat_mentions",             // org.chat_mention {chat, message, mentions}; mentions inbox chat
+	"org.chat_people",               // org.chat_people {chat}: people addressable in an org chat
+	"factory.org_guest_invite",      // factory.org_invite_create guest:true; invites[].guest
+	"org.chats_search",              // org.chats.search {workstream, query}: the caller's own chats
+	"access_model_providers",        // factory.access_check factory.model_providers (matched link only)
+	"org_team_about",                // OrgTeam created_by, description, lead; factory.team_about_set
+	"org_order_edit",                // order create on:false; order update edit{}
+	"org_team_activity",             // factory.org_team_activity {team, since?}
+	"org_order_run",                 // factory.org_workstream_order_run {ws, id, rev}
+	"workstream_review_on",          // workstream review_on, and its patch
+	"requestable_disposition",       // requestable workstreams carry disposition
+	"org.library.questions_similar", // org.library.questions similar_to; rows carry shared
 }

@@ -75,6 +75,7 @@ func (h *Handler) workstreamRoutes() {
 	h.route("/v1/workstreams/{id}/activity", map[string]http.HandlerFunc{http.MethodGet: h.workstreamActivity})
 	h.route("/v1/workstreams/{id}/limits", map[string]http.HandlerFunc{http.MethodGet: h.projectScopeLimit, http.MethodPut: h.projectScopeLimit})
 	h.route("/v1/workstreams/{id}/factory-policy", map[string]http.HandlerFunc{http.MethodGet: h.projectFactoryPolicy, http.MethodPut: h.projectFactoryPolicy})
+	h.route("/v1/workstreams/{id}/agent-pause", map[string]http.HandlerFunc{http.MethodGet: h.projectAgentPause, http.MethodPut: h.projectAgentPause})
 	h.route("/v1/workstreams/{id}/agent-read-scope", map[string]http.HandlerFunc{http.MethodGet: h.projectAgentReadScope, http.MethodPut: h.projectAgentReadScope})
 	h.route("/v1/workstreams/{id}/factory-proofs", map[string]http.HandlerFunc{http.MethodGet: h.projectFactoryProofs})
 	h.workstreamPartRoutes()
@@ -86,6 +87,7 @@ func (h *Handler) workstreamRoutes() {
 	h.workstreamDecisionRoutes()
 	h.workstreamStructureRoutes()
 	h.workstreamOrderRoutes()
+	h.teamStatusRoutes()
 	h.route("/v1/workstreams/{id}/driver", map[string]http.HandlerFunc{http.MethodPut: h.takeWorkstreamDriver, http.MethodDelete: h.dropWorkstreamDriver})
 }
 
@@ -251,7 +253,7 @@ func (h *Handler) workstreamCounts(all factory.OrgWorkstreams) (map[string]works
 // called and when it changed, and nothing of what it says or how it is going.
 func workstreamSummary(ws factory.OrgWorkstream, c workstreamCount, v Viewer) api.WorkstreamSummary {
 	out := api.WorkstreamSummary{
-		ID: ws.ID, Name: ws.Name, Stage: ws.Stage, Owner: ws.Owner,
+		ID: ws.ID, Name: ws.Name, Stage: ws.Stage, ReviewOn: ws.ReviewOn, Owner: ws.Owner,
 		SharedWith: factory.ShareTeams(ws.Shares), Shares: nonNil(ws.Shares),
 		Private: ws.Private, Space: ws.Space, MyRole: roleOf(v, workstreamItem(ws)),
 		NeedsYou: c.needsYou, Merged: c.merged, Total: c.total,
@@ -260,6 +262,7 @@ func workstreamSummary(ws factory.OrgWorkstream, c workstreamCount, v Viewer) ap
 	withStructure(&out, ws, v)
 	if out.MyRole != "" {
 		out.Glyph, out.Color = ws.Glyph, ws.Color
+		out.ReviewOn = ws.ReviewOn
 	}
 	if out.MyRole == "" {
 		out.SharedWith, out.Shares = []string{}, []factory.Share{}
@@ -602,7 +605,7 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if ws.Space && (body.Name != nil || body.Appearance != nil || body.Stage != nil || body.Rules != nil || body.Steward != nil || body.Parent != nil || body.BudgetUSD != nil) && h.spaceRefused(w, ws) {
+	if ws.Space && (body.Name != nil || body.Appearance != nil || body.Stage != nil || body.Rules != nil || body.Steward != nil || body.Parent != nil || body.BudgetUSD != nil || body.ReviewOn != nil) && h.spaceRefused(w, ws) {
 		return
 	}
 	if !v.canWrite(ws) {
@@ -650,6 +653,13 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.Stage != nil {
 			cur.Stage = *body.Stage
+		}
+		if body.ReviewOn != nil {
+			on := strings.TrimSpace(*body.ReviewOn)
+			if _, err := time.Parse(time.DateOnly, on); on != "" && err != nil {
+				return nil, workstreamInvalid("a review date is YYYY-MM-DD")
+			}
+			cur.ReviewOn = on
 		}
 		if body.Pages != nil {
 			cur.Pages = stampPages(*body.Pages, before.Pages, v.Handle, now)
@@ -731,7 +741,7 @@ func patchedFields(body api.WorkstreamPatch) string {
 		sent bool
 	}{{"name", body.Name != nil}, {"purpose", body.Purpose != nil}, {"stage", body.Stage != nil},
 		{"pages", body.Pages != nil}, {"decisions", body.Decisions != nil}, {"sources", body.Sources != nil},
-		{"links", body.Links != nil}, {"appearance", body.Appearance != nil}} {
+		{"links", body.Links != nil}, {"appearance", body.Appearance != nil}, {"review_on", body.ReviewOn != nil}} {
 		if f.sent {
 			out = append(out, f.name)
 		}

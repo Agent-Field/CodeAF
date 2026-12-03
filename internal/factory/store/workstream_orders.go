@@ -39,11 +39,11 @@ CREATE TABLE IF NOT EXISTS workstream_order_trust_events (
 `
 
 // ErrWorkstreamOrderGone is an order not kept in the workstream named.
-var ErrWorkstreamOrderGone = errors.New("standing order not found")
+var ErrWorkstreamOrderGone = errors.New("automation not found")
 
 // ErrWorkstreamOrderChanged is a write made over an order changed since it
 // was read.
-var ErrWorkstreamOrderChanged = errors.New("the standing order changed since it was read")
+var ErrWorkstreamOrderChanged = errors.New("the automation changed since it was read")
 
 // WorkstreamOrders are ws's orders, oldest first.
 func (st *Store) WorkstreamOrders(ws string) ([]factory.WorkstreamOrder, error) {
@@ -216,4 +216,24 @@ func (w OrderWrite) Delete(ws, id string) error {
 // cross-process lock. An error from edit writes nothing.
 func (st *Store) EditWorkstreamOrders(edit func(w OrderWrite) error) error {
 	return st.wsTx(func(tx *sql.Tx) error { return edit(OrderWrite{tx: tx}) })
+}
+
+// TriggeredWorkstreamOrders are the orders switched on that run on an event
+// rather than a schedule, across every workstream, oldest first.
+func (st *Store) TriggeredWorkstreamOrders() ([]factory.WorkstreamOrder, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	all, err := ordersIn(db, `next_ms = 0 ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, o := range all {
+		if o.On && o.Trigger != nil {
+			out = append(out, o)
+		}
+	}
+	return out, nil
 }

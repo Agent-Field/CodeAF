@@ -1633,6 +1633,7 @@ func (a *Agent) repairNode(ctx context.Context, node *TaskNode, tree taskTree, v
 	// shown has to be this worker's ([lastToolReceipts]). It is taken before the
 	// deferred Close above runs, which is the only moment the transcript exists.
 	node.keepReceipts(lastToolReceipts(child, auditReceiptCount))
+	node.keepTestReceipts(lastTestReceipts(child))
 	switch {
 	case stopped != "":
 		fmt.Fprintf(log, "repair %d: %s\n", round, stopped)

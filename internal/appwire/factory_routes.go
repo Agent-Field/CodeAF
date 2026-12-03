@@ -35,6 +35,21 @@ const FeatureFactoryRoutes = "factory.routes"
 // matched job is run by, with no repository needed ([route.Action.RunOn]).
 const FeatureFactoryRouteRunOn = "factory.route_run_on"
 
+// FeatureFactoryRouteJiraProjects is announced beside [FeatureFactoryRoutes]
+// when a rule's when may name jira_projects, the Jira projects whose tickets
+// it holds for ([route.Match.JiraProjects]).
+const FeatureFactoryRouteJiraProjects = "factory.route_jira_projects"
+
+// FeatureFactoryRouteJiraJQL is announced beside [FeatureFactoryRoutes] when
+// a rule's when may name jira_jql, a JQL query whose tickets it holds for, as
+// the factory's Jira read recorded on the job ([route.Match.JiraJQL]).
+const FeatureFactoryRouteJiraJQL = "factory.route_jira_jql"
+
+// FeatureFactoryRouteTeam is announced beside [FeatureFactoryRoutes] when a
+// rule's then may name team: a verified ticket it matches becomes one request
+// in that team's intake and starts nothing ([route.Action.Team]).
+const FeatureFactoryRouteTeam = "factory.route_team"
+
 // FactoryRoutes is the read: the connection and the table as the factory
 // keeps it (`[]` when empty), with changed_by and changed_at when it was ever
 // written.
@@ -115,10 +130,16 @@ func withFactoryRoutesFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
 		return hello
 	}
+	if _, ok := e.(factoryActivityOfKind); ok {
+		hello = withFeature(hello, FeatureFactoryActivityKind)
+	}
 	_, keeps := e.(FactoryRoutesKeeper)
 	if _, tests := e.(FactoryRoutesTester); keeps && tests {
 		hello = withFeature(hello, FeatureFactoryRoutes)
 		hello = withFeature(hello, FeatureFactoryRouteRunOn)
+		hello = withFeature(hello, FeatureFactoryRouteJiraProjects)
+		hello = withFeature(hello, FeatureFactoryRouteJiraJQL)
+		hello = withFeature(hello, FeatureFactoryRouteTeam)
 	}
 	return hello
 }

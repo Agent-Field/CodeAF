@@ -68,6 +68,36 @@ func (o *passwordOrg) operatorLink(t *testing.T) string {
 	return "codeaf://factory/join?" + url.Values{"url": {o.url}, "operator": {"true"}}.Encode() + "#token=" + tok.Token
 }
 
+// A host operator secret is a claim, not a session. Entering the secret
+// by address must lead to account creation on the same organization.
+func TestPasswordOperatorClaimFromAddress(t *testing.T) {
+	o := startPasswordOrg(t)
+	desk := newFactoryWire(t, testFactoryHub(t))
+	claim, err := url.Parse(o.operatorLink(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attached appwire.FactoryConnection
+	desk.must("factory.attach", map[string]any{"url": o.url, "token": strings.TrimPrefix(claim.Fragment, "token=")}, &attached)
+	if attached.State != appwire.FactorySignedOut {
+		t.Fatalf("attach must not turn a claim into a session: %+v", attached)
+	}
+	var access appwire.FactoryAccess
+	desk.must("factory.access_check", map[string]any{"link": claim.String(), "caller": "w1"}, &access)
+	if access.State != "ready" {
+		t.Fatalf("the claim must remain usable: %s", access.State)
+	}
+	desk.must("factory.access_sign_up", map[string]any{"link": claim.String(), "caller": "w1", "username": "owner", "password": "violet otter campsite drizzle"}, &access)
+	if access.State != "joined" || access.Factory.ID != attached.ID {
+		t.Fatalf("claim did not sign into the attached org: %s (%s)", access.State, access.Reason)
+	}
+	var me appwire.FactoryMe
+	desk.must("factory.me", map[string]any{"factory": attached.ID}, &me)
+	if !me.Operator || me.Handle != "owner" {
+		t.Fatalf("claim did not create the first owner: %+v", me)
+	}
+}
+
 // THE ENGINE'S HALF, END TO END, WITH TWO PASSWORD PEOPLE: santosh claims the
 // organization through the operator link, makes an invitation the engine
 // copies, abir joins on another machine with it, santosh changes his password,

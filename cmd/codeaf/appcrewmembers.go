@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -482,6 +483,7 @@ func (b *appBackend) Roles() ([]appwire.Role, error) {
 			}
 			copied := *role
 			copied.Copies = []appwire.RoleCopy{}
+			copied.Chats = append([]appwire.RoleChat(nil), f.RoleChatLog[role.ID]...)
 			for key, m := range f.Members {
 				if m != nil && m.Role == role.ID {
 					crew, agent, _ := strings.Cut(key, "/")
@@ -523,11 +525,17 @@ func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 			}
 		}
 	}
+	reason := strings.TrimSpace(p.Reason)
+	if len(reason) > appwire.RoleReasonMost {
+		return appwire.Role{}, appwire.Errorf(appwire.CodeBadParams, "the reason is at most 200 bytes")
+	}
 	err := b.crewLayer().write(func(f *appCrewLayerFile) error {
 		r := f.Roles[id]
 		if r == nil {
 			return appwire.Errorf(appwire.CodeNotFound, "there is no role %s", id)
 		}
+		was := *r
+		defer func() { recordRoleChange(r, was, reason, b.now()) }()
 		if name != nil && strings.TrimSpace(*name) != "" {
 			next := strings.TrimSpace(*name)
 			if err := roleWords(next, "", ""); err != nil {
@@ -553,7 +561,7 @@ func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 			r.Model, moved = next, true
 		}
 		applyRolePatch(r, p)
-		if p.Effort != nil || p.Posture != nil || p.Folder != nil || p.BudgetUSD != nil {
+		if p.Effort != nil || p.Posture != nil || p.Folder != nil || p.BudgetUSD != nil || p.Skills != nil || p.DayBudgetUSD != nil {
 			setup, err := b.checkedRoleSetup(r.RoleSetup)
 			if err != nil {
 				return err
@@ -1301,4 +1309,41 @@ func (b *appBackend) MemberBriefSet(crew, agent, text string, base *string) (app
 		return appwire.MemberBrief{}, appwire.Errorf(appwire.CodeNotFound, "%s is not in %s", agent, t.Name)
 	}
 	return b.memberBrief(t, m)
+}
+
+// recordRoleChange keeps one version on a role whose saved fields changed:
+// the names of the fields, when, the person's reason, and the role as it was
+// before the change (its version, setup, name, instructions and model). A
+// save that changed nothing keeps no version. A role saved before versions
+// were kept is version 1.
+func recordRoleChange(r *appwire.Role, was appwire.Role, reason string, at time.Time) {
+	var changed []string
+	for _, f := range []struct {
+		name string
+		diff bool
+	}{{"name", r.Name != was.Name}, {"instructions", r.Instructions != was.Instructions}, {"model", r.Model != was.Model},
+		{"effort", r.Effort != was.Effort}, {"posture", r.Posture != was.Posture}, {"folder", r.Folder != was.Folder},
+		{"budget_usd", !sameBudget(r.BudgetUSD, was.BudgetUSD)}, {"skills", !slices.Equal(r.Skills, was.Skills)},
+		{"day_budget_usd", !sameBudget(r.DayBudgetUSD, was.DayBudgetUSD)}} {
+		if f.diff {
+			changed = append(changed, f.name)
+		}
+	}
+	if len(changed) == 0 {
+		return
+	}
+	prior := max(was.Version, 1)
+	r.Version = prior + 1
+	r.History = append(r.History, appwire.RoleVersion{RoleSetup: was.RoleSetup, Version: prior, Name: was.Name, Instructions: was.Instructions,
+		Model: was.Model, At: at, Reason: reason, Changed: changed})
+	if len(r.History) > appwire.RoleHistoryMost {
+		r.History = append([]appwire.RoleVersion(nil), r.History[len(r.History)-appwire.RoleHistoryMost:]...)
+	}
+}
+
+func sameBudget(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

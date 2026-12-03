@@ -11,6 +11,8 @@ import (
 const (
 	FeatureOrgInviteCopy     = "org_invite_copy"
 	FeatureOrgPersonSessions = "org_person_sessions"
+	// FeatureOrgPersonSessionNetwork: each session may carry network.
+	FeatureOrgPersonSessionNetwork = "org_person_session_network"
 )
 
 type OrgPersonSessionsParams struct {

@@ -519,3 +519,54 @@ func TestDiscardFindsTheJobsWorktreeUnderAnEarlierName(t *testing.T) {
 		t.Fatalf("the job's branch remains: %q", branches)
 	}
 }
+
+// TestEveryJobBranchesFromTheRemotesCurrentDefaultHead is the dogfood run's
+// job 2 (t-aa0u): a clone made earlier still had the pre-merge origin head,
+// and the new job's branch was cut from it. EVERY NEW JOB FETCHES FIRST, and
+// starts at the head of the remote's own default branch (named by the remote,
+// not assumed to be main). A fetch that fails stops the job saying so: it
+// never quietly starts from the old copy.
+func TestEveryJobBranchesFromTheRemotesCurrentDefaultHead(t *testing.T) {
+	seed := gitRig(t)
+	mustGit(t, seed, "branch", "-m", "main", "trunk")
+	bare := filepath.Join(t.TempDir(), "origin.git")
+	mustGit(t, "", "init", "-q", "--bare", "-b", "trunk", bare)
+	mustGit(t, seed, "remote", "add", "origin", bare)
+	mustGit(t, seed, "push", "-q", "origin", "trunk")
+
+	checkout := filepath.Join(t.TempDir(), "checkout")
+	mustGit(t, "", "clone", "-q", bare, checkout)
+	stale := mustGit(t, checkout, "rev-parse", "HEAD")
+	// The clone forgets which branch is the remote's default: the factory
+	// must ask the remote, not guess main or read the local branch.
+	mustGit(t, checkout, "remote", "set-head", "origin", "-d")
+
+	// PR #1 merges on the remote after the clone was made.
+	mustGit(t, seed, "commit", "-q", "--allow-empty", "-m", "Merge PR #1: M1 scaffold")
+	mustGit(t, seed, "push", "-q", "origin", "trunk")
+	merged := mustGit(t, seed, "rev-parse", "HEAD")
+	if merged == stale {
+		t.Fatal("the remote did not advance")
+	}
+
+	w := NewWorkdirs(filepath.Join(t.TempDir(), "work"), ExecGit{})
+	it := wdItem()
+	it.Num, it.ID, it.Title = 2, 2, "M2 core loop"
+	dir, err := w.For(it, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mustGit(t, dir, "rev-parse", "HEAD"); got != merged {
+		t.Errorf("job 2 started at %s, want the remote's current trunk head %s (the clone's stale head was %s)", got, merged, stale)
+	}
+
+	// The remote cannot be reached: the job fails and says so.
+	mustGit(t, checkout, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+	it.Num, it.ID, it.Title = 3, 3, "M3 polish"
+	if _, err := w.For(it, checkout); err == nil || !strings.Contains(err.Error(), "could not fetch") {
+		t.Errorf("a failed fetch answered %v, want a refusal that says it could not fetch", err)
+	}
+	if _, err := os.Stat(w.Dir(it)); err == nil {
+		t.Error("a job whose fetch failed still got a worktree from the old copy")
+	}
+}

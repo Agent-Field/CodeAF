@@ -26,6 +26,14 @@ import (
 // A renamed step is the subject of that rename alone: no other edit in the
 // same preview names it, by its old name or its new one.
 
+// RenameLibraryStep renames one step of a pipeline library as its own save:
+// the definition and every pipeline of the library that runs it, under every
+// check rename_step makes (the new name spelled as any new step's is, not
+// taken, not approve and not proof). It answers the text the library keeps.
+func RenameLibraryStep(base, name, to string) (Edited, error) {
+	return LibraryEdited(base, []EditOp{{Op: OpRenameStep, Name: name, To: to}})
+}
+
 // OpRenameStep is the verb that renames a step.
 const OpRenameStep = "rename_step"
 
@@ -100,7 +108,10 @@ func deref(s *string) string {
 // rename applies one rename_step to every pipeline, the required list and the
 // step's definition.
 func (st *editState) rename(i int, op EditOp) *EditError {
-	if !st.inPipeline[op.Name] {
+	// A LIBRARY'S STEP IS ITS OWN: one it defines is renamed even when no
+	// pipeline of the library runs it yet. A repository's file renames only
+	// the steps its pipelines run, as it always did.
+	if _, defined := st.base.Steps[op.Name]; !st.inPipeline[op.Name] && !(st.library && defined) {
 		return refuseEdit(EditUnknownStep, i, "%s is not a step in this pipeline", op.Name)
 	}
 	if _, taken := st.out.Steps[op.To]; taken || st.inPipeline[op.To] {

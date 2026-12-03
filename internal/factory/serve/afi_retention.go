@@ -115,6 +115,8 @@ func (h *Handler) retainedAfiEntriesLocked(seat agentSeat, agent *wsAgent, prefs
 			// Keep filtering the response and retry compaction on the next read.
 			return kept
 		}
+		// The file now holds only what was kept, and the count follows it.
+		agent.messages = chatMessageCount(kept)
 	}
 	if len(kept) == agentEntriesKept && previous.rev == prefs.Rev && !expiring &&
 		!previous.nextExpiry.IsZero() && previous.nextExpiry.Before(nextExpiry) {

@@ -29,6 +29,7 @@ package pipeline
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -87,6 +88,10 @@ type File struct {
 	// Merge is the `merge:` key. AUTO-MERGE IS OFF unless a file turns it on;
 	// a personal file may only turn it off ([Merge]).
 	Merge factory.MergePolicy
+	// About is the `about:` key: one line per pipeline the file names saying
+	// what it is for, shown after its name wherever a pipeline is picked. A
+	// pipeline it does not name carries none.
+	About map[factory.Kind]string
 	// Source is defaults, file or markdown. From is where it was read
 	// (factory.FromMainBranch and its siblings), empty until [Load].
 	Source string
@@ -155,12 +160,19 @@ type Step struct {
 	Kind   string
 	When   string
 	Effort string
+	// Model is the model a chat step runs on when the job picks none
+	// ([factory.Stage.PipelineModel]); "" leaves it to the defaults.
+	Model  string
 	Fanout string
 	Until  string
 	Max    int
 	// Who is who a person step waits on ([factory.ApproverWord]): "" the job's
 	// person. Only approve and a gate take one.
 	Who string
+	// WhoPaths are per-path approvers ([factory.PathApprover]): the most
+	// specific path the job's files touch names who the step waits on, and
+	// Who is the default. Only approve and a gate take them.
+	WhoPaths []factory.PathApprover
 	// Pass is who may pass a person step ([factory.PassWord]): "" (a person
 	// or the manager, as before the key), person, manager, or `manager when
 	// <condition>`. Only approve and a gate take one.
@@ -297,6 +309,8 @@ type presence struct {
 	adapt         bool
 	mergeAuto     bool
 	mergeMethod   bool
+	mergeRules    bool
+	about         bool
 }
 
 // Defaults is the file a repository with nothing of its own runs.
@@ -363,7 +377,7 @@ func builtinSteps() ([]string, map[string]Step) {
 		if st.Kind == factory.StageChat {
 			kind = ""
 		}
-		table[st.Name] = Step{Prompt: st.Ask, Kind: kind, When: st.When, Effort: st.Effort, Fanout: st.Fanout, Until: st.Until, Max: st.Max}
+		table[st.Name] = Step{Prompt: st.Ask, Kind: kind, When: st.When, Effort: st.Effort, Model: st.PipelineModel, Fanout: st.Fanout, Until: st.Until, Max: st.Max}
 	}
 	return order, table
 }
@@ -457,7 +471,7 @@ func (f File) stages(names []string) []factory.Stage {
 				continue
 			}
 			used[raw] = true
-			out = append(out, factory.Stage{Name: raw, Label: strings.TrimSpace(f.Steps[raw].Label), Kind: factory.StageGate, On: true, Fixed: listed(f.Fixed, raw), Who: f.Steps[raw].Who, Pass: f.Steps[raw].Pass})
+			out = append(out, factory.Stage{Name: raw, Label: strings.TrimSpace(f.Steps[raw].Label), Kind: factory.StageGate, On: true, Fixed: listed(f.Fixed, raw), Who: f.Steps[raw].Who, WhoPaths: slices.Clone(f.Steps[raw].WhoPaths), Pass: f.Steps[raw].Pass})
 			continue
 		}
 		step, ok := f.Steps[raw]
@@ -496,12 +510,16 @@ func (f File) stages(names []string) []factory.Stage {
 			ask = withStop(ask, step.Until)
 		}
 		who, pass := "", ""
+		var whoPaths []factory.PathApprover
 		if kind == factory.StageGate {
-			who, pass = step.Who, step.Pass
+			who, pass, whoPaths = step.Who, step.Pass, slices.Clone(step.WhoPaths)
 		}
 		st := factory.Stage{
 			Name: name, Label: strings.TrimSpace(step.Label), Kind: kind, Ask: ask, When: step.When, Effort: step.Effort,
-			Fanout: step.Fanout, Until: word, Max: step.Max, On: true, Fixed: listed(f.Fixed, raw), Who: who, Pass: pass,
+			Fanout: step.Fanout, Until: word, Max: step.Max, On: true, Fixed: listed(f.Fixed, raw), Who: who, WhoPaths: whoPaths, Pass: pass,
+		}
+		if kind == factory.StageChat {
+			st.PipelineModel = step.Model
 		}
 		if kind == factory.StageAgentField {
 			// AN AGENTFIELD STEP'S PROMPT IS ITS REASONER: what runs it is a

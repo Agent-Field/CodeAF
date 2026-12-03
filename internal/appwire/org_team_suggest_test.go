@@ -53,7 +53,7 @@ func TestTeamSuggestionUsesReadableProjectsAndCurrentEditors(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("suggestions = %s, want %s", got, want)
 	}
-	if !reflect.DeepEqual(e.routes, []string{"GET /v1/workstreams", "GET /v1/people"}) {
+	if !reflect.DeepEqual(e.routes, []string{"GET /v1/workstreams", "GET /v1/people", "GET /v1/collaboration?people=abir&people=mia"}) {
 		t.Fatalf("routes = %v", e.routes)
 	}
 }

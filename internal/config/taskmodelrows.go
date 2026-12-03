@@ -94,6 +94,10 @@ type TaskModelProvider struct {
 	Reason    string
 	Models    int
 	Allowed   int
+	// Catalog is how many models of the shared catalogue this provider
+	// routes, including ones no task role can use (image, speech,
+	// embedding): the provider's offer, not what is listed for tasks.
+	Catalog int
 }
 
 // TaskModelRole is one role as configured.
@@ -348,10 +352,20 @@ func TaskModelProvidersAt(profileDir string, rows []TaskModelRow) []TaskModelPro
 // taskModelProviders is [TaskModelProvidersAt] under one health reading.
 func taskModelProviders(profileDir string, rows []TaskModelRow, health crewHealth) []TaskModelProvider {
 	connected := CrewProvidersAt(profileDir)
+	catalog := taskCatalogModels()
 	var out []TaskModelProvider
 	seen := map[string]bool{}
 	for _, p := range connected {
 		view := TaskModelProvider{ID: p.ID, Name: p.Name, Connected: true, Kind: p.Kind, State: ProviderStateConnected}
+		if p.ID == claudemodel.ID {
+			view.Catalog = len(claudemodel.Models())
+		} else {
+			for _, entry := range catalog {
+				if _, ok := p.route(entry.model.ID, entry.model, true); ok {
+					view.Catalog++
+				}
+			}
+		}
 		switch {
 		case health.disconnected[p.ID] && p.Kind == crewroute.Plan:
 			view.State, view.Reason = ProviderStateExpired, ProviderReasonSignedOut
@@ -472,10 +486,19 @@ func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModel
 	if err != nil {
 		return TaskModelsState{}, nil, err
 	}
-	state := TaskModelsState{Revision: revision, Mode: TaskModelsModeAt(profileDir), Roles: map[crewroute.Seat]TaskModelRole{}}
+	// The default reads as what it is, one model for every role: the
+	// workspace default ([TaskModelsDefaultAt]).
+	state := TaskModelsState{Revision: revision, Mode: crewroute.ModeAuto, Roles: map[crewroute.Seat]TaskModelRole{}}
 	providers := CrewProvidersAt(profileDir)
 	rule := CrewAllowedAt(profileDir)
-	if one, ok := TaskOneModelAt(profileDir); ok {
+	one, haveOne, oneMode := taskModelsOneAt(profileDir)
+	if oneMode {
+		state.Mode = crewroute.ModeOne
+	}
+	if kept, ok := TaskOneModelAt(profileDir); ok { // kept while Auto is on
+		one, haveOne = kept, true
+	}
+	if haveOne {
 		state.One = &one
 		state.OneWarning = taskPinWarning(providers, rows, one, nil, health)
 	}
@@ -712,7 +735,17 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 	if rule.String() != before.String() {
 		values[KeyCrewAllowed] = rule.String()
 	}
+	// The default's one model is the workspace default, not a row: choosing One
+	// on it writes it down, and so does any other change made on it, so a
+	// rule or a pin written there never turns the profile to Auto unasked
+	// ([taskModelsAutoSetUp]).
 	one, haveOne := TaskOneModelAt(profileDir)
+	_, oneWritten := persistedValue(profileDir, KeyTaskModelsOne)
+	onDefault := false
+	if !haveOne {
+		one, onDefault = TaskModelsDefaultAt(profileDir)
+		haveOne = onDefault
+	}
 	if change.One != nil {
 		pin, err := taskModelsPin(rows, providers, change.Served, *change.One, "the one model")
 		if err != nil {
@@ -735,8 +768,13 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 				return nil, refuse("%s is not reachable right now · choose another one model", one.Model)
 			}
 			values[KeyTaskModelsMode] = string(crewroute.ModeOne)
+			if _, named := values[KeyTaskModelsOne]; !named && !oneWritten {
+				values[KeyTaskModelsOne] = one.String()
+			}
 		case crewroute.ModeAuto:
-			values[KeyTaskModelsMode] = removeProfileKey
+			// Written down: Auto is the person's opt-in, and an absent row is
+			// the default ([TaskModelsDefaultAt]).
+			values[KeyTaskModelsMode] = string(crewroute.ModeAuto)
 		default:
 			return nil, refuse("mode is auto or one")
 		}
@@ -791,6 +829,12 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 			return nil, err
 		}
 		values[KeyModelRoles] = row
+	}
+	if onDefault && change.Mode == nil && len(values) > 0 {
+		values[KeyTaskModelsMode] = string(crewroute.ModeOne)
+		if _, named := values[KeyTaskModelsOne]; !named {
+			values[KeyTaskModelsOne] = one.String()
+		}
 	}
 	if pinned || values[KeyCrewAllowed] != nil {
 		// A profile carrying retired crew rows is migrated in the same write,

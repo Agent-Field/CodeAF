@@ -22,25 +22,9 @@ func (h *Handler) factoryPeriodGate(policy factory.Spending) (func(string) error
 	if len(policy.RepoDailyCapsUSD) == 0 && policy.WeeklyLimitUSD == nil {
 		return allow, nil
 	}
-	items, err := h.config.Store.ListReadOnly()
+	weekly, daily, err := h.periodSpent()
 	if err != nil {
 		return nil, err
-	}
-	now := h.clock().UTC()
-	year, month, day := now.Date()
-	today := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
-	tomorrow := today.AddDate(0, 0, 1)
-	monday := today.AddDate(0, 0, -(int(now.Weekday())+6)%7)
-	weekEnd := monday.AddDate(0, 0, 7)
-	daily := make(map[string]float64)
-	var weekly float64
-	for _, item := range items {
-		if usd, in := factory.SpentIn(item, monday, weekEnd); in {
-			weekly += usd
-		}
-		if usd, in := factory.SpentIn(item, today, tomorrow); in {
-			daily[strings.ToLower(factory.RepoOf(item))] += usd
-		}
 	}
 	return func(repo string) error {
 		if policy.WeeklyLimitUSD != nil && weekly >= *policy.WeeklyLimitUSD {
@@ -72,4 +56,29 @@ func (h *Handler) factoryPeriodRefused(w http.ResponseWriter, repo string) bool 
 	}
 	h.fail(w, http.StatusServiceUnavailable, "The Factory spending limits could not be checked.")
 	return true
+}
+
+// periodSpent is job spending this UTC week (from Monday) and today by
+// repository, the figures the period limits are held to.
+func (h *Handler) periodSpent() (weekly float64, daily map[string]float64, err error) {
+	items, err := h.config.Store.ListReadOnly()
+	if err != nil {
+		return 0, nil, err
+	}
+	now := h.clock().UTC()
+	year, month, day := now.Date()
+	today := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	tomorrow := today.AddDate(0, 0, 1)
+	monday := today.AddDate(0, 0, -(int(now.Weekday())+6)%7)
+	weekEnd := monday.AddDate(0, 0, 7)
+	daily = make(map[string]float64)
+	for _, item := range items {
+		if usd, in := factory.SpentIn(item, monday, weekEnd); in {
+			weekly += usd
+		}
+		if usd, in := factory.SpentIn(item, today, tomorrow); in {
+			daily[strings.ToLower(factory.RepoOf(item))] += usd
+		}
+	}
+	return weekly, daily, nil
 }

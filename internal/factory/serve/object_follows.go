@@ -122,8 +122,9 @@ func (h *Handler) objectFollow(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, obj.Follow)
 }
 
-func applyObjectFollow(obj *followObject, followed store.ObjectFollow) {
+func applyObjectFollow(obj *followObject, followed store.ObjectFollow, who string) {
 	obj.Following, obj.FollowedRev, obj.ReadPosition = true, &followed.Rev, int64(followed.Position)
+	obj.FollowedAt = followed.FollowedAt
 	obj.seenRev = followed.SeenRev
 }
 
@@ -134,7 +135,7 @@ func (h *Handler) loadObjectFollow(ws, who string, obj *followObject) error {
 	}
 	for _, row := range rows {
 		if row.Kind == obj.Kind && row.ID == obj.ID {
-			applyObjectFollow(obj, row)
+			applyObjectFollow(obj, row, who)
 			break
 		}
 	}
@@ -163,11 +164,37 @@ func (h *Handler) objectFollowChanges(w http.ResponseWriter, r *http.Request) {
 		for _, version := range versions {
 			out.CurrentPosition = max(out.CurrentPosition, version.Version)
 			if int64(version.Version) > obj.ReadPosition {
-				out.Changes = append(out.Changes, api.FollowObjectChange{Rev: obj.Rev, Version: version.Version, At: version.At, Kind: "version"})
+				out.Changes = append(out.Changes, api.FollowObjectChange{Rev: obj.Rev, Version: version.Version, At: version.At, Kind: "version",
+					By: version.By, Subject: version.Title, Reason: version.Reason})
 			}
 		}
 	}
+	if obj.Kind == "project" {
+		out.Activity = h.followActivity(r, ws.ID)
+	}
 	h.write(w, http.StatusOK, out)
+}
+
+// followActivity is a project's recorded changes of the last 14 days, newest
+// first, through the same viewer filters the activity feed uses.
+func (h *Handler) followActivity(r *http.Request, ws string) []api.FollowActivity {
+	if h.config.Record == nil {
+		return nil
+	}
+	events, err := h.config.Record.Since(r.Context(), h.clock().Add(-14*24*time.Hour))
+	if err != nil {
+		return nil
+	}
+	events = h.recordsForViewer(r, h.orgRecordVisible(r, events))
+	var out []api.FollowActivity
+	for i := len(events) - 1; i >= 0 && len(out) < api.FollowActivityMost; i-- {
+		e := events[i]
+		if e.Object != orgObjectWorkstream+ws {
+			continue
+		}
+		out = append(out, api.FollowActivity{At: e.At.UTC().Format(time.RFC3339Nano), By: e.Handle, Verb: e.Verb, Detail: e.Detail})
+	}
+	return out
 }
 
 func (h *Handler) visibleObjectFollows(ws factory.OrgWorkstream, who string) ([]api.Follow, error) {
@@ -184,7 +211,7 @@ func (h *Handler) visibleObjectFollows(ws factory.OrgWorkstream, who string) ([]
 		if err != nil {
 			return nil, err
 		}
-		applyObjectFollow(&obj, row)
+		applyObjectFollow(&obj, row, who)
 		out = append(out, obj.Follow)
 	}
 	return out, nil

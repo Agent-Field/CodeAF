@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -128,6 +129,9 @@ func (st *Store) OrgMentionInbox(viewer string, after int) (factory.OrgMentionIn
 		if err := rows.Scan(&n.MessageID, &n.Sender); err != nil {
 			return out, err
 		}
+		if rest, ok := strings.CutPrefix(n.MessageID, factory.ChatMentionPrefix); ok {
+			n.Chat, _, _ = strings.Cut(rest, ":")
+		}
 		n.Cursor = after + len(out.Notifications) + 1
 		out.Notifications = append(out.Notifications, n)
 		out.NextCursor = n.Cursor
@@ -174,4 +178,66 @@ func (st *Store) DismissOrgUnfurl(viewer, peer, id string, expected int) (factor
 		return err
 	})
 	return msg, err
+}
+
+// AddOrgMentions notifies each recipient of messageID once: a recipient who
+// already has it is left as they are. It answers the ones newly told.
+func (st *Store) AddOrgMentions(sender, messageID string, recipients []string) ([]string, error) {
+	var told []string
+	err := st.wsTx(func(tx *sql.Tx) error {
+		told = nil
+		for _, recipient := range recipients {
+			res, err := tx.Exec(`INSERT OR IGNORE INTO org_message_mentions (recipient, message_id, sender) VALUES (?, ?, ?)`, recipient, messageID, sender)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				told = append(told, recipient)
+			}
+		}
+		return nil
+	})
+	return told, err
+}
+
+// DeliverOrgDirectMessages appends each message to its pair's thread at the
+// thread's next revision, with its mentions, in one write. A message whose ID
+// is already kept is not appended again: fresh says, message by message,
+// which ones this call delivered, so a sender that names each message for
+// what it carries (one run, one recipient) delivers it once however often it
+// is sent.
+func (st *Store) DeliverOrgDirectMessages(msgs []factory.OrgDirectMessage) (fresh []bool, err error) {
+	fresh = make([]bool, len(msgs))
+	err = st.wsTx(func(tx *sql.Tx) error {
+		for i := range msgs {
+			msg := &msgs[i]
+			var kept int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM org_direct_messages WHERE id = ?`, msg.ID).Scan(&kept); err != nil {
+				return err
+			}
+			if kept > 0 {
+				continue
+			}
+			a, b := directPair(msg.Sender, msg.Recipient)
+			current, err := directRevision(tx, a, b)
+			if err != nil {
+				return err
+			}
+			doc, err := json.Marshal(msg)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO org_direct_messages (id, first, second, position, doc) VALUES (?, ?, ?, ?, ?)`, msg.ID, a, b, current+1, doc); err != nil {
+				return err
+			}
+			for _, recipient := range msg.Mentions {
+				if _, err := tx.Exec(`INSERT INTO org_message_mentions (recipient, message_id, sender) VALUES (?, ?, ?)`, recipient, msg.ID, msg.Sender); err != nil {
+					return err
+				}
+			}
+			fresh[i] = true
+		}
+		return nil
+	})
+	return fresh, err
 }

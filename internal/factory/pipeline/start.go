@@ -2,10 +2,8 @@ package pipeline
 
 import (
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -279,84 +277,6 @@ func money(v float64) string {
 	return "$" + strconv.FormatFloat(v, 'f', 2, 64)
 }
 
-// touches reports whether path matches pattern. A pattern is a path glob:
-// * is one segment, ** is any number of them. Without a leading slash the
-// pattern may sit anywhere in the path, so auth/** matches internal/auth/keys.go.
-func touches(pattern, path string) bool {
-	pattern = strings.TrimSpace(pattern)
-	path = strings.TrimSpace(path)
-	if pattern == "" || path == "" {
-		return false
-	}
-	anchored := strings.HasPrefix(pattern, "/")
-	pat := splitPath(pattern)
-	segs := splitPath(path)
-	if len(pat) == 0 || len(segs) == 0 {
-		return false
-	}
-	if anchored {
-		return matchSegs(pat, segs)
-	}
-	for i := range segs {
-		if matchSegs(pat, segs[i:]) {
-			return true
-		}
-	}
-	return false
-}
-
-func splitPath(p string) []string {
-	p = strings.ReplaceAll(p, "\\", "/")
-	p = strings.Trim(p, "/")
-	if p == "" {
-		return nil
-	}
-	var out []string
-	for _, s := range strings.Split(p, "/") {
-		if s != "" && s != "." {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-func matchSegs(pat, segs []string) bool {
-	if len(pat) == 0 {
-		return len(segs) == 0
-	}
-	if pat[0] == "**" {
-		for i := 0; i <= len(segs); i++ {
-			if matchSegs(pat[1:], segs[i:]) {
-				return true
-			}
-		}
-		return false
-	}
-	if len(segs) == 0 || !matchOne(pat[0], segs[0]) {
-		return false
-	}
-	return matchSegs(pat[1:], segs[1:])
-}
-
-func matchOne(pat, seg string) bool {
-	var b strings.Builder
-	b.WriteByte('^')
-	for i := 0; i < len(pat); {
-		r, size := utf8.DecodeRuneInString(pat[i:])
-		i += size
-		switch r {
-		case '*':
-			b.WriteString(".*")
-		case '?':
-			b.WriteByte('.')
-		default:
-			b.WriteString(regexp.QuoteMeta(string(r)))
-		}
-	}
-	b.WriteByte('$')
-	re, err := regexp.Compile(b.String())
-	if err != nil {
-		return false
-	}
-	return re.MatchString(seg)
-}
+// touches reports whether path matches pattern ([factory.PathTouches], the
+// one matcher every path rule uses).
+func touches(pattern, path string) bool { return factory.PathTouches(pattern, path) }

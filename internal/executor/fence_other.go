@@ -8,10 +8,10 @@ import "os/exec"
 // [FenceLimitLine] says once. A required fence ([Fence.Require]) has nothing
 // to be applied with here, so its command is refused instead.
 func confineFence(_ *exec.Cmd, f *Fence) error {
-	if f.Require {
-		return ErrFenceRequired
-	}
-	return nil
+	return f.mustConfine()
 }
 
 func fenceLimit() string { return FenceDegradedLine }
+
+// storeFenceHere is [StoreFenceEnforceable] where codeaf has no fence.
+func storeFenceHere() error { return ErrStoreUnfenced }

@@ -53,6 +53,8 @@ type Job struct {
 	BeforeWrite func(context.Context) error
 	// Lifetime ends with the job, rather than with one stage round.
 	Lifetime context.Context
+	// ProcessMarker identifies this drive’s local processes at cleanup.
+	ProcessMarker string
 	// PendingSpend retains the existing worker report path while owned work
 	// can still bank a receipt. Calling the returned function settles one unit.
 	PendingSpend func() func()
@@ -90,6 +92,10 @@ type Job struct {
 	// Steer delivers the person's words while the round runs; a chat stage
 	// hands them to its conversation, a check ignores them.
 	Steer <-chan string
+	// StepMessages delivers a person's message for one step while the round
+	// runs ([StepMessageRequest]); a chat stage hands one for its own step to
+	// its conversation and answers on Done, a check never reads it.
+	StepMessages <-chan StepMessageRequest
 	// ModelSelections delivers the latest complete model/policy choice while a
 	// round runs. Later rounds open on the same choice recorded on Item.
 	ModelSelections <-chan ModelSelection
@@ -102,6 +108,13 @@ type Job struct {
 	SyncPRBase func(context.Context) (string, error)
 	// Verification publishes engine-owned running check facts, not chat prose.
 	Verification func(*factory.StepVerification)
+	// Copies records how far a fanned-out step's copies have got, as the
+	// conversation hands them out and they end. Nil for a step that does not
+	// fan out.
+	Copies func(factory.StepCopies)
+	// Checks records the verification checks the step's conversation ran and
+	// saw end this round, as they end.
+	Checks func(factory.StepChecks)
 	// Spend reports model cost the round incurred, in dollars, as it happens.
 	Spend func(usd float64)
 	// Resume names the conversation a pause cut short (a chat stage's

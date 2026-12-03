@@ -125,7 +125,22 @@ type RequestableWorkstream struct {
 	Parent   string             `json:"parent,omitempty"`
 	In       bool               `json:"in"`
 	Receiver *factory.PersonRef `json:"receiver,omitempty"`
+	// Disposition is who a request sent there lands with, by the same rule
+	// the send uses: "person" (Receiver, its owner of incoming work) or
+	// "everyone" (it goes up for anyone in the workstream to take). Hello
+	// feature requestable_disposition.
+	Disposition string `json:"disposition,omitempty" enum:"person,everyone"`
+	// Recipient is how a request lands: "person" (Receiver takes it),
+	// "everyone" (the workstream's rule), or "none" (the saved owner can no
+	// longer take it, so it lands with Everyone and no one in particular).
+	Recipient string `json:"recipient" enum:"person,everyone,none"`
 }
+
+const (
+	RecipientPerson   = "person"
+	RecipientEveryone = "everyone"
+	RecipientNone     = "none"
+)
 
 // RequestableWorkstreams is GET /v1/workstreams/requestable.
 type RequestableWorkstreams struct {
@@ -175,7 +190,9 @@ type TaskRetry struct {
 }
 
 type TaskRetryEstimate struct {
-	QuoteID   string    `json:"quote_id"`
+	QuoteID string `json:"quote_id"`
+	// Model is the model the estimate priced and the retry is bound to.
+	Model     string    `json:"model"`
 	USD       float64   `json:"usd"`
 	CapUSD    float64   `json:"cap_usd"`
 	ExpiresAt time.Time `json:"expires_at"`

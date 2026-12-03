@@ -70,7 +70,7 @@ func TestP2_6_BotsUseCurrentHostedRights(t *testing.T) {
 	defer srv.Close()
 	ownClient, _ := guestConnect(t, srv, opened, view.Token, made.ID)
 	guestWrite(t, ownClient, guestCall(1, "Submit"))
-	guestRefusal(t, ownClient, 1, guestRunWords)
+	wantGuestRefusal(t, ownClient, 1, guestRunWords)
 	sharedClient, sharedHost := guestConnect(t, srv, opened, full.Token, chat)
 	guestWrite(t, sharedClient, guestCall(2, "Steer"))
 	if got := guestHostLine(t, sharedHost); got != guestCall(2, "Steer") {
@@ -128,7 +128,7 @@ func TestP2_6_BotWireRefreshesScopeAndToken(t *testing.T) {
 	})
 	time.Sleep(2 * guestTestHeartbeat)
 	guestWrite(t, client, guestCall(2, "Submit"))
-	guestRefusal(t, client, 2, guestRunWords)
+	wantGuestRefusal(t, client, 2, guestRunWords)
 
 	path := "/v1/bots/" + bot.Bot.ID + "/tokens/" + bot.Bot.Tokens[0].ID
 	rg.do(t, "abir", http.MethodDelete, path, -1, nil, http.StatusOK, nil)
@@ -220,7 +220,7 @@ func TestP2_8_HostedWireStampsSpendAndAudit(t *testing.T) {
 
 	viewer, _ := guestConnect(t, srv, opened, rg.tokens["mia"], chat)
 	guestWrite(t, viewer, guestCall(1, "Steer"))
-	guestRefusal(t, viewer, 1, guestSteerWords)
+	wantGuestRefusal(t, viewer, 1, guestSteerWords)
 	charge()
 	git()
 

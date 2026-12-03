@@ -167,7 +167,7 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 	// Authorization inside a workstream edit can read the committed grants.
 	// Writes still serialize under the workstreams lock.
 	db.SetMaxOpenConns(2)
-	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema + taskAskTimingSchema + afiPlanningSchema + canvasesSchema); err != nil {
+	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + orgTeamLimitSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema + taskAskTimingSchema + taskRunTimingSchema + afiPlanningSchema + canvasesSchema + organizeSuggestSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -176,6 +176,10 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
 	if err := addTaskFollowRevision(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
+	if err := addFollowStartedAt(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -188,6 +192,10 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
 	if err := addSpendTeam(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
+	if err := addWorkstreamJobEffectsAdmitted(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -422,7 +430,7 @@ func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams
 					`DELETE FROM workstreams WHERE id = ?`, `DELETE FROM project_templates WHERE space = ?`, `DELETE FROM page_versions WHERE ws = ?`,
 					`DELETE FROM parts WHERE ws = ?`, `DELETE FROM spend WHERE ws = ?`,
 					`DELETE FROM object_follows WHERE ws = ?`, `DELETE FROM follow_summaries WHERE ws = ?`, `DELETE FROM afi_settings WHERE ws = ?`, `DELETE FROM afi_permission_audit WHERE ws = ?`, `DELETE FROM afi_turn_documents WHERE ws = ?`, `DELETE FROM afi_turn_files WHERE ws = ?`, `DELETE FROM afi_turn_tasks WHERE ws = ?`, `DELETE FROM task_deletions WHERE ws = ?`, `DELETE FROM tasks WHERE ws = ?`, `DELETE FROM task_events WHERE ws = ?`, `DELETE FROM task_reads WHERE ws = ?`, `DELETE FROM task_follows WHERE ws = ?`,
-					`DELETE FROM afi_planning_quotes WHERE ws = ?`, `DELETE FROM task_ask_timings WHERE ws = ?`, `DELETE FROM afi_turn_external WHERE ws = ?`,
+					`DELETE FROM afi_planning_quotes WHERE ws = ?`, `DELETE FROM task_ask_timings WHERE ws = ?`, `DELETE FROM task_run_timings WHERE ws = ?`, `DELETE FROM afi_turn_external WHERE ws = ?`,
 					`DELETE FROM page_comments WHERE ws = ?`, `DELETE FROM page_comment_reads WHERE ws = ?`, `DELETE FROM workstream_order_trust_events WHERE ws = ?`, `DELETE FROM workstream_orders WHERE ws = ?`,
 				} {
 					if _, err := tx.Exec(q, id); err != nil {
@@ -810,6 +818,18 @@ func (st *Store) ChatSpend(ws, chat string) (float64, error) {
 	var total float64
 	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend
 		WHERE ws = ? AND (chat = ? OR chat = ? || ':own')`, ws, chat, chat).Scan(&total)
+	return total, err
+}
+
+// ChatDaySpend is what ws has spent under the spend column chat on day, a
+// UTC date (YYYY-MM-DD): every post is written in UTC.
+func (st *Store) ChatDaySpend(ws, chat, day string) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	var total float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND chat = ? AND substr(at, 1, 10) = ?`, ws, chat, day).Scan(&total)
 	return total, err
 }
 

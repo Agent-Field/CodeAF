@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/devname"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
@@ -34,6 +37,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	factoryworker "github.com/Agent-Field/codeaf/internal/factory/worker"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -801,10 +805,37 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 		}
 		return word
 	}
-	factoryworker.Run(ctx, factoryworker.Options{Dial: dial.dial, Keep: dial.keep, Attach: api.WorkerAttach{BindSession: h.transientWorkerCredentials, Machine: machine, Name: machine, Handle: me.Handle, OS: runtime.GOOS, CodeafVersion: buildinfo.String(), Kind: kind, Slots: factoryBenches(), Checkouts: checkouts, TakesUnassigned: takes}, Needs: lacks, Slots: factoryBenches(), Desired: dial.desiredSlots, Runner: runner, Mirror: mirror, DeliveryRoot: filepath.Join(h.floor.Root(), "worker-reports"), LocalFactory: target.url == h.address || (me.Mode == api.FactorySolo && factoryLoopback(target.url)), LocalLease: factoryLocalLease(mirror), CarryStop: remote.CarryStop, Reply: func(ctx context.Context, it factory.Item, words string) error {
+	// THE ONE MODEL ITS STEPS RUN ON, when the person's Task models policy pins
+	// one; a worker that routes each role itself says none.
+	oneModel := ""
+	if settled := source.Config(); settled.OneModel {
+		oneModel = strings.TrimSpace(settled.Model)
+	}
+	factoryworker.Run(ctx, factoryworker.Options{Dial: dial.dial, Keep: dial.keep, Attach: api.WorkerAttach{BindSession: h.transientWorkerCredentials, Machine: machine, Name: factoryRunnerDisplayName(ctx), Handle: me.Handle, OS: runtime.GOOS, Cores: runtime.NumCPU(), Model: oneModel, CodeafVersion: buildinfo.String(), Kind: kind, Slots: factoryBenches(), Checkouts: checkouts, TakesUnassigned: takes}, Needs: lacks, Slots: factoryBenches(), Desired: dial.desiredSlots, Runner: runner, Mirror: mirror, DeliveryRoot: filepath.Join(h.floor.Root(), "worker-reports"), LocalFactory: target.url == h.address || (me.Mode == api.FactorySolo && factoryLoopback(target.url)), LocalLease: factoryLocalLease(mirror), CarryStop: remote.CarryStop, Reply: func(ctx context.Context, it factory.Item, words string) error {
 		_, err := turns.through(ctx, it, words, nil)
 		return err
 	}})
+}
+
+// The registration key must survive a display-name change.
+func factoryRunnerDisplayName(ctx context.Context) string {
+	if name, ok := devname.Chosen(home.Dir()); ok {
+		return devname.Shown(name)
+	}
+	if runtime.GOOS == "darwin" {
+		lookup, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if raw, err := exec.CommandContext(lookup, "/usr/sbin/scutil", "--get", "ComputerName").Output(); err == nil {
+			if name, err := devname.Clean(strings.TrimSpace(string(raw))); err == nil {
+				return name
+			}
+		}
+	}
+	name := devname.Default()
+	if _, err := net.ParseMAC(name); err == nil {
+		return "Computer"
+	}
+	return name
 }
 
 // stepMaker opens this worker's step conversations. A step's money is the

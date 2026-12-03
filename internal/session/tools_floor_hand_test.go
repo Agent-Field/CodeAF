@@ -383,7 +383,7 @@ func TestFactoryFloorDescribesItsPressesAndTheRelayedTurn(t *testing.T) {
 		"needs_you", "what it waits on", "accepts from the person now",
 		"press (with item)", "approve, answer, reject_plan, accept_step, acts_approve, acts_decline, merge, pr_ready, retry_publish, resume, resume_pipeline, resume_auto, rerun_step, start, task, raise_budget",
 		"A press is refused unless the person's own message in this turn asked for it", "merge only when they say to merge",
-		"The person does spend_answer and publish_anyway on the job page",
+		"The person does spend_answer, publish_anyway and reapprove on the job page",
 		"tell (with item)", "stopped after 3 minutes", "outside Auto the job's main agent cannot push, approve, mark the pull request ready or approve public acts on it, and it never merges on it",
 		"Nothing here stops or drops a job",
 	} {
@@ -414,7 +414,7 @@ func TestFactoryFloorDescribesItsPressesAndTheRelayedTurn(t *testing.T) {
 	}
 	for _, action := range []string{factory.DoApprove, factory.DoAnswer, factory.DoSpendAnswer, factory.DoRejectPlan, factory.DoAcceptStep, factory.DoMerge, factory.DoMarkReady,
 		factory.DoRetryPublish, factory.DoPublishAnyway, factory.DoRerunStep, factory.DoResume, factory.DoResumePipeline, factory.DoResumeAuto, factory.DoRaiseBudget,
-		factory.DoStart, factory.DoActsApprove, factory.DoActsDecline, factory.DoTask} {
+		factory.DoStart, factory.DoActsApprove, factory.DoActsDecline, factory.DoTask, factory.DoReapprove} {
 		offers[action] = true
 	}
 	for action := range offers {

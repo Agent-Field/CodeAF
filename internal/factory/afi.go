@@ -155,6 +155,10 @@ type AfiConnection struct {
 	Ready      bool     `json:"ready"`
 	Connected  bool     `json:"connected"`
 	ReadScopes []string `json:"read_scopes"`
+	// Account is the address the provider's own profile gives for this grant
+	// (a Gmail row's mailbox), recorded at the last successful read and absent
+	// until then.
+	Account string `json:"account,omitempty"`
 }
 
 type AfiConnectStart struct {
@@ -165,7 +169,15 @@ type AfiConnectStart struct {
 type AfiMailCounts struct {
 	Total  int `json:"total"`
 	Unread int `json:"unread"`
+	// Today counts Inbox mail received today in the source's timezone, read
+	// newest first from at most AfiMailTodayLimit messages; TodayCapped says
+	// every one of them arrived today. Absent when the source has no timezone.
+	Today       *int `json:"today,omitempty"`
+	TodayCapped bool `json:"today_capped,omitempty"`
 }
+
+// AfiMailTodayLimit bounds the messages read to count today's mail.
+const AfiMailTodayLimit = 100
 
 type AfiCalendarEvent struct {
 	ID       string    `json:"id"`
@@ -173,7 +185,28 @@ type AfiCalendarEvent struct {
 	End      time.Time `json:"end"`
 	Timezone string    `json:"timezone"`
 	AllDay   bool      `json:"all_day,omitempty"`
+	// Summary, Location, Attendees and Rooms are what the viewer's own
+	// calendar says of the event, read live under the same read-only grant
+	// and never stored. Each is absent when the calendar gives none: a busy
+	// block on a shared calendar, or an event with no guests.
+	Summary   string             `json:"summary,omitempty"`
+	Location  string             `json:"location,omitempty"`
+	Attendees []AfiEventAttendee `json:"attendees,omitempty"`
+	Rooms     []string           `json:"rooms,omitempty"`
 }
+
+// AfiEventAttendee is one guest of a calendar event: the name the calendar
+// shows (its display name, or the address when it has none), whether the
+// guest is the viewer, and the guest's answer as the calendar records it
+// (needsAction, declined, tentative or accepted).
+type AfiEventAttendee struct {
+	Name     string `json:"name"`
+	Self     bool   `json:"self,omitempty"`
+	Response string `json:"response,omitempty"`
+}
+
+// AfiEventAttendeesMost bounds the guests one event carries on the wire.
+const AfiEventAttendeesMost = 50
 
 type AfiSlackMatch struct {
 	Channel   string `json:"channel"`

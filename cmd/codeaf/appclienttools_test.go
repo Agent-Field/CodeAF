@@ -412,6 +412,7 @@ func TestClientToolsFreshAndOpenBindTheirConversation(t *testing.T) {
 					t.Fatalf("replacement door: %+v", opened.ClientTools)
 				}
 				_, sets := bound.ClientToolSets()
+				sets = appDeclaredSets(sets)
 				if len(sets) != 1 || sets[0].ID != "other" || sets[0].Instructions != p.Instructions ||
 					len(sets[0].Tools) != 1 || sets[0].Tools[0].Name != "app_other" || sets[0].Tools[0].Category != session.ActionRead {
 					t.Fatalf("replacement inherited the wrong sets: %+v", sets)
@@ -854,6 +855,7 @@ func TestClientToolsSetReplacementRemovalAndValidation(t *testing.T) {
 	}
 	replacement.Tools[0].InputSchema[0] = '['
 	_, snapshots := door.ClientToolSets()
+	snapshots = appDeclaredSets(snapshots)
 	if !json.Valid(snapshots[0].Tools[0].InputSchema) {
 		t.Fatal("registry kept the caller's mutable schema")
 	}
@@ -862,6 +864,7 @@ func TestClientToolsSetReplacementRemovalAndValidation(t *testing.T) {
 		t.Fatalf("removal: %+v %v", removed, err)
 	}
 	_, sets := door.ClientToolSets()
+	sets = appDeclaredSets(sets)
 	if len(sets) != 1 || sets[0].ID != "second" {
 		t.Fatal("removal changed another set")
 	}
@@ -1028,4 +1031,21 @@ func TestClientToolsSourcesStayGeneric(t *testing.T) {
 			t.Errorf("%s contains domain vocabulary", path)
 		}
 	}
+}
+
+// appDeclaredSets is the sets the app declared: the door also carries the
+// engine's own crew set (appcrewseat.go) while an app is connected.
+func appDeclaredSets(sets []session.ClientToolSet) []session.ClientToolSet {
+	var out []session.ClientToolSet
+	for _, set := range sets {
+		if set.ID != appCrewToolSet {
+			out = append(out, set)
+		}
+	}
+	return out
+}
+
+// appDeclaredOf is appDeclaredSets of a ClientToolSets answer.
+func appDeclaredOf(_ uint64, sets []session.ClientToolSet) []session.ClientToolSet {
+	return appDeclaredSets(sets)
 }

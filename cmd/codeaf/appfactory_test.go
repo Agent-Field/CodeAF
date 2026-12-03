@@ -580,7 +580,7 @@ func TestAppFactoryRefusesAddressesThatCarryCredentialsOrCrossTheNetworkInTheCle
 
 func TestAppFactoryNeverUsesAProxyNeverFollowsARedirectAndBoundsEverything(t *testing.T) {
 	hub := testFactoryHub(t)
-	if hub.client.Transport.(*http.Transport).Proxy != nil {
+	if hub.client.Transport.(appUserAgent).next.(*http.Transport).Proxy != nil {
 		t.Fatal("the factory client takes an ambient proxy")
 	}
 	if hub.client.Timeout <= 0 || hub.client.Timeout > 30*time.Second {

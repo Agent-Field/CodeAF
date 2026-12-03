@@ -18,6 +18,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
@@ -86,7 +87,7 @@ func (h *Handler) factoryAccess(w http.ResponseWriter, r *http.Request) {
 		}
 		link, verb = body.Link, body.Verb
 		switch verb {
-		case "sign_in", "cancel", "check":
+		case "sign_in", "cancel", "check", "decline":
 			if body.Username != "" || body.Password != "" || body.Name != "" {
 				h.fail(w, 422, "only sign_up and reset take a username or a password")
 				return
@@ -158,10 +159,17 @@ func (h *Handler) factoryAccess(w http.ResponseWriter, r *http.Request) {
 	if tok.InvitedLogin != "" {
 		out.Factory.SignIn = slices.DeleteFunc(out.Factory.SignIn, func(m string) bool { return m == signInPassword || m == signInPasskey })
 	}
+	// Only a link that matched learns whose model access the organization's
+	// agents use; the policy names no key.
+	out.Factory.ModelAccess = api.ModelAccessMember
+	if h.agentRunner() == factory.AgentRunnerServer && h.serverAgentServed() {
+		out.Factory.ModelAccess = api.ModelAccessOrganization
+	}
 	// Only a link that matched earns the host's face; the secret is the proof.
 	if known, ok := h.signedInPeople([]string{out.Factory.Operator})[factory.NormalizeHandle(out.Factory.Operator)]; ok {
 		out.Factory.OperatorName, out.Factory.OperatorAvatarURL = known.Name, known.AvatarURL
 	}
+	out.Factory.ModelProviders = h.orgModelProviders()
 	now := h.now()
 	if tok.Human() {
 		out.MaxUses, out.Used, out.Remaining = tok.Limit(), tok.Used(), tok.Remaining()
@@ -178,6 +186,8 @@ func (h *Handler) factoryAccess(w http.ResponseWriter, r *http.Request) {
 	// then open. "Can't reach the factory" is decided by the app before it
 	// asks; already in and no repo visible follow from the caller below.
 	switch {
+	case !tok.DeclinedAt.IsZero():
+		out.State = "declined"
 	case tok.Revoked:
 		out.State = "revoked"
 	case !tok.Expires.IsZero() && !now.Before(tok.Expires):
@@ -190,6 +200,12 @@ func (h *Handler) factoryAccess(w http.ResponseWriter, r *http.Request) {
 	if tok.Human() && out.State != "ready" {
 		ended := tok.EndedAt(now)
 		out.EndedAt = &ended
+	}
+	// Declining is the invited person's no: only a link made for one person,
+	// still open and unused, and it ends the link as withdrawing would.
+	if verb == "decline" {
+		h.declineLink(w, r, *tok, out)
+		return
 	}
 	// Signing up is its own door: it never starts GitHub, reads no caller
 	// cookie, and a person already signed in may still make a new account.
@@ -389,4 +405,36 @@ func (h *Handler) accessRepos(out *api.FactoryAccess, r *http.Request) {
 	for _, repo := range snap.Repos {
 		out.Factory.Repos = append(out.Factory.Repos, repo.Name)
 	}
+}
+
+// declineLink ends tok for good because its person said no. A link for
+// several people, or one already used or ended, has nothing to decline.
+func (h *Handler) declineLink(w http.ResponseWriter, r *http.Request, tok tokens.Token, out api.FactoryAccess) {
+	if out.State != "ready" {
+		h.write(w, 200, out)
+		return
+	}
+	if !tok.Human() || tok.Limit() != 1 || tok.Used() > 0 {
+		h.fail(w, 422, "only a link made for one person can be declined")
+		return
+	}
+	now := h.now().UTC()
+	err := tokens.Change(h.config.TokensPath, tok.ID, func(t *tokens.Token) error {
+		if t.Revoked || t.Used() > 0 {
+			return errInviteGone
+		}
+		if t.Token != "" {
+			t.TokenHash, t.Token = tokenHash(t.Token), ""
+		}
+		t.Revoked, t.RevokedAt, t.DeclinedAt = true, now, now
+		return nil
+	})
+	if h.failed(w, err) {
+		return
+	}
+	_ = h.operatorEvent(r, record.LinkRevoked, "link:"+tok.ID, "Declined by "+inviteeWords(tok))
+	out.State = "declined"
+	ended := now
+	out.EndedAt = &ended
+	h.write(w, 200, out)
 }

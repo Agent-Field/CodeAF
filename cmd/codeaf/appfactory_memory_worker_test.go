@@ -67,6 +67,7 @@ func TestMemoryLateReceiptReachesFactoryHeaderWhenQuitInterruptsSettlement(t *te
 }
 
 func memoryLateReceiptFactoryHeader(t *testing.T, end string, existing float64) {
+	needWholeFence(t)
 	pauseResume := end == "pause resume" || end == "pause resume trailing"
 	pauseBoundary := end == "pause boundary"
 	pauseTail := end == "pause tail" || pauseBoundary || pauseResume

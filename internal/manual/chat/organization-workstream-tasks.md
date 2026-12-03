@@ -12,7 +12,7 @@ permissions, starting, stopping and sending work back.
 
 A workstream's Tasks tab is the shared list of its work; everyone in the workstream sees the same list. A task is one piece of work with ONE owner and one doer. The owner is always a person: the one who answers for it, decides its questions and can send it back. The doer is who does the work: a person, Afi, a named agent or crew, or a Factory job. A task a chat does reads "Your chat" (or "Lena's chat" when it is hers), and its facts say "In the chat <name>". Afi refuses `owner: everyone` when making a task: choose the person talking to Afi ("me") or one person in the workstream, named by their id from `ws_tasks`. There is no shared owner: Everyone is no longer offered as an owner, and a task that already has it keeps it.
 
-A task has a title, a few lines saying what is wanted (the request), a brief when an agent does it (see "a task's brief"), its owner, who does it, where it came from (a chat, a person, the Factory, a standing order), its state, what it waits on, an optional due date, an optional heading that groups it, the files or links it made, the files it uses, and an optional checklist of its steps. There are no sub-tasks, priorities, estimates or custom fields: steps of one piece of work go on its checklist.
+A task has a title, a few lines saying what is wanted (the request), a brief when an agent does it (see "a task's brief"), its owner, who does it, where it came from (a chat, a person, the Factory, an automation), its state, what it waits on, an optional due date, an optional heading that groups it, the files or links it made, the files it uses, and an optional checklist of its steps. There are no sub-tasks, priorities, estimates or custom fields: steps of one piece of work go on its checklist.
 
 The list's sections are always in this order: Waiting on you, Waiting on others, Running, Up next, Done. Empty sections are absent. Under the Open chip, Up next and Done are folded rows at the foot with their counts ("› Up next 18", "› Done 221"); press one to open it. The first section the list draws is never folded: when every task is Up next, Up next starts open, and only the sections after it fold. Waiting on you shows three tasks, then "3 more". The first group in the list starts open and every later group starts folded, until you open it. Everyone shows all the work; Mine shows what you own, do, or need to answer. Work that ended without finishing sits in the appropriate waiting section, in the app's words: Failed (with its reason), Interrupted, Stopped by you (to whoever pressed Stop; everyone else reads "Stopped by Marco"), Didn't report back. A heading such as "Release 2.4" or "Factory" sits in the most urgent section any of its other tasks is in, with them under it. A task waiting on you is the exception: it is drawn under Waiting on you, with its heading's name in the Group column, and not again under its heading, whose "0 of 7 done" still counts it. So Waiting on you always holds the rows it counts.
 
@@ -74,6 +74,8 @@ A Personal workstream keeps its tasks on this computer; an organization workstre
 
 When a task needs a choice or an approval, it asks its owner and shows as "Needs Priya". Only the owner sees buttons on the question; anyone else sees who answers and may comment. Someone else pressing answer is refused with "only the task's owner answers its question".
 
+An Ask can name up to five files in the workstream that the question is about, and an agent can show an uploaded picture beside each answer so you can compare them before choosing. Only files in the task's own workstream can be named.
+
 A task can carry more than one Ask — approval by several people is several Asks, each with its one decider, and the task waits on all of them; an Ask with its own decider is answered by that person alone ("only Priya answers this Ask"). Others attach a view instead.
 
 If the owner is Everyone, anyone who can edit the workstream may answer; the first answer decides, a second is refused with "this question was already answered", and the task records who answered. A question left unanswered for a day also goes to the workstream's fallback person, if it has one: every one of the task's Asks, the decision check's included, appears under Waiting on you in the fallback person's Inbox and gets buttons on the task view.
@@ -84,7 +86,7 @@ Every Ask you decide reaches you, not only the task's own: a task's second and t
 
 The amber dot and number on Inbox in the app's left rail count only what waits on you: a chat's question to you, every Ask you decide (a task's own, the decision check's, and the ones that reach you as a workstream's fallback person), and your work that was cut off before it finished (stopped by a restart, or ended without its report). Nothing else turns it amber. A task that failed is red in Tasks and is not counted; due dates, work sent back to someone else, and comments for you have their own Inbox rows without the dot. A workstream's number in the Work list counts the same things for that workstream.
 
-Who owns a new task: whoever asked for it. Work nobody asked for directly (from the Factory or a standing order) goes to the workstream's default owner.
+Who owns a new task: whoever asked for it. Work nobody asked for directly (from the Factory or an automation) goes to the workstream's default owner.
 
 ## who is doing this task — what Your chat means, Factory for Marco, and what the row says
 
@@ -139,7 +141,7 @@ A task can wait on other tasks of the same workstream. That is the only ordering
 
 ## a plan — five or more tasks from one request wait for Start (Start all) and Change the plan
 
-When one request makes five or more tasks, they arrive as a plan: one heading in Up next with two buttons under it, **Start** and **Change the plan**. Nothing starts until someone presses Start (it was called Start all before). Start wakes the doer of every task of that heading an agent does (Afi, a named agent or crew, or a chat's agent) that waits on nothing unfinished, then shows those tasks Running. Pressing Start is consent for the whole plan: each of the rest starts by itself once what it waits on is done, with no other click, unless its own view says "Waits for you to start". Person tasks are not started (the person does them) and Factory tasks start at the Factory. Change the plan opens Afi's pane with "Change the plan for <name>: " typed, to say what should be different. On an organization's workstream the plan's Start starts every one of those tasks on the organization's server, each in a run of its own that begins from the task's request, never from a private chat. There are no chats on an organization's server, so when you ask Afi there for big work it makes the plan itself, every task done by Afi unless a person is to do it, and waits for Start; asked to coordinate, it reports how the plan is going in its pane.
+When one request makes five or more tasks, they arrive as a plan: one heading in Up next with two buttons under it, **Start** and **Change the plan**. Nothing starts until someone presses Start (it was called Start all before). Start wakes the doer of every task of that heading an agent does (Afi, a named agent or crew, or a chat's agent) that waits on nothing unfinished, then shows those tasks Running. Pressing Start is consent for the whole plan: each of the rest starts by itself once what it waits on is done, with no other click, unless its own view says "Waits for you to start". Person tasks are not started (the person does them) and Factory tasks start at the Factory. Change the plan opens Afi's pane with "Change the plan for <name> in <project>: " typed, to say what should be different. On a Personal workstream Afi then reshapes it as you: it renames tasks, changes what each waits on, moves a task within the heading, and changes who does a task that has not started (you, Afi, a crew in the project, or one of your chats there). Nothing starts until you press Start, and a task for the Factory becomes a Factory job only through its own card. On an organization's workstream the plan's Start starts every one of those tasks on the organization's server, each in a run of its own that begins from the task's request, never from a private chat. There are no chats on an organization's server, so when you ask Afi there for big work it makes the plan itself, every task done by Afi unless a person is to do it, and waits for Start; asked to coordinate, it reports how the plan is going in its pane.
 
 ## a Factory job is a task — its state, its question, never copied
 
@@ -407,7 +409,11 @@ The server waits until each name matches one live project file. It checks
 today's access, task revision and pricing, then starts one attempt within the
 approved cap. A restart preserves the armed trigger. Cancel it from the task
 using the current revision. If the task changes before the files arrive,
-cancel the earlier trigger and estimate it again.
+cancel the earlier trigger and estimate it again. The trigger runs on the model
+its estimate priced. If the server's model changes before the files arrive, the
+trigger does not run: it stops as **needs a new estimate** (state
+`needs_quote`), keeps the model it was quoted on, and the task's history says
+the server's model changed. Estimate it again and arm the new quote.
 
 ## Save and apply a project template
 
@@ -426,6 +432,9 @@ scope. Its normal settings govern permission to spend, publish or send.
 
 Your task follows and thread read positions are private to you. Followed
 tasks show new thread activity. Opening a task's thread marks it read.
+A follow shows when you started it. Only you can start your own follow;
+Afi and agents cannot follow on your behalf. New saved versions of a
+followed page or document name who saved each one.
 
 Work can point to an open Ask you can answer or the next approval in a
 Factory job. The engine estimates when an approval may be ready only

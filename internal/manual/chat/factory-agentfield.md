@@ -207,6 +207,18 @@ it first". A config is sent to the control plane and nowhere else, and no
 refusal quotes it. (`factory.agentfield_sources` and
 `factory.agentfield_trigger_add` are the older pair of the same calls.)
 
+## edit or remove an AgentField trigger with Afi
+
+Ask Afi to change which events an existing trigger accepts, turn it on or off,
+or remove it. The signed-in Factory operator sees a card with the change and
+presses Save trigger or Remove trigger. Removal stops that trigger from
+filing new jobs. Existing jobs stay in the Factory.
+
+Only triggers set up through the UI and aimed at this Factory's intake can
+be changed here. A trigger declared in agent code is maintained there. If
+the trigger or operator changes before approval, read it again and ask for a
+fresh card.
+
 ## the AgentField execution — progress, the pull request link and stuck jobs
 
 A dispatched trigger is one AgentField execution. When the intake files a job

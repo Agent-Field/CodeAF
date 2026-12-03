@@ -260,7 +260,32 @@ type TaskAskOption struct {
 	// Such an answer is never one click: the app asks for the words, and an
 	// Ask holding one is never quick (live test 2026-11-23 #37).
 	Words bool `json:"words,omitempty"`
+	// Picture is the id of an uploaded image in the task's workstream that
+	// shows this answer, drawn beside the choice. The server checks it is a
+	// live image file there when the Ask is raised.
+	Picture string `json:"picture,omitempty"`
 }
+
+// TaskAskQuote is quoted context on an Ask: the words, who said them, and the
+// place they were said (Kind one of TaskAskQuoteKinds, ID its id there, Name
+// how it reads, e.g. "Launch page"). At is when they were said, RFC 3339.
+type TaskAskQuote struct {
+	Text string `json:"text"`
+	By   string `json:"by,omitempty"`
+	Kind string `json:"kind" enum:"thread,chat,page,document,task,mail,slack"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+	At   string `json:"at,omitempty"`
+}
+
+// TaskAskQuoteKinds are the places an Ask's quote can come from.
+var TaskAskQuoteKinds = []string{"thread", "chat", "page", "document", "task", "mail", "slack"}
+
+// TaskAskQuoteMost is the longest quote an Ask keeps, in characters.
+const TaskAskQuoteMost = 600
+
+// TaskAskFilesMost is how many files one Ask can name as what it is about.
+const TaskAskFilesMost = 5
 
 // NeedsWords is whether any of ask's answers needs the person's own words.
 func NeedsWords(ask TaskAsk) bool {
@@ -309,6 +334,15 @@ type TaskAsk struct {
 	// exceptions are named by it ([AskException]), and Afi suggests one when
 	// many waiting Asks share it. A person's Ask has none.
 	Kind string `json:"kind,omitempty"`
+	// Files are the ids of the workstream files this question is about, at
+	// most [TaskAskFilesMost]. The server checks each is a live file of the
+	// task's workstream when the Ask is raised; one deleted since no longer
+	// opens and is drawn as gone.
+	Files []string `json:"files,omitempty"`
+	// Quote is the words the question came from and where they were said, as
+	// whoever raised the Ask quoted them ("Maya in the Launch page thread").
+	// It is the raiser's quotation, like Detail, not a verified record.
+	Quote *TaskAskQuote `json:"quote,omitempty"`
 	// CoveredBy is the workstream's fallback person once this Ask has waited
 	// past the rules' wait on its decider: they may answer it too, and it
 	// reaches their Inbox. FILLED AT READ TIME, never kept ([FillCoveredBy]).
@@ -511,6 +545,10 @@ type TaskRetryAttempt struct {
 }
 
 // TaskRetryTrigger is the durable approval to retry when all named files exist.
+// RetryTriggerNeedsQuote stops an armed trigger whose quoted model is no
+// longer the one the server would run; its person estimates and arms again.
+const RetryTriggerNeedsQuote = "needs_quote"
+
 type TaskRetryTrigger struct {
 	ID       string   `json:"id"`
 	State    string   `json:"state"`
@@ -537,10 +575,14 @@ type WorkstreamTask struct {
 	Following     bool               `json:"following,omitempty"`
 	FollowUpdates *TaskFollowUpdates `json:"follow_updates,omitempty"`
 	SpendUSD      *float64           `json:"spend_usd,omitempty"`
-	DoneBy        TaskDoneBy         `json:"done_by"`
-	CameFrom      TaskCameFrom       `json:"came_from"`
-	State         string             `json:"state"`
-	StateReason   string             `json:"state_reason,omitempty"`
+	// Repo is the repository the task's Factory job works in (owner/name),
+	// filled when tasks are read and never kept (EW7: Everything counts by
+	// repository). Absent for a task no job does.
+	Repo        string       `json:"repo,omitempty"`
+	DoneBy      TaskDoneBy   `json:"done_by"`
+	CameFrom    TaskCameFrom `json:"came_from"`
+	State       string       `json:"state"`
+	StateReason string       `json:"state_reason,omitempty"`
 	// Step is where a Factory task's job is, "Step 4 of 4, Review"; absent on
 	// every other task and on a job that is not running or waiting.
 	Step      string       `json:"step,omitempty"`
@@ -567,13 +609,16 @@ type WorkstreamTask struct {
 	// Checklist is the steps of this one deliverable (org-space DESIGN §5.2):
 	// lines inside the task, each ticked or not. A line is never a task of
 	// its own: it has no owner, page, due date or state beyond its tick.
-	Checklist  []TaskCheckItem `json:"checklist,omitempty"`
-	CostUSD    *float64        `json:"cost_usd,omitempty"`
-	CreatedBy  PersonRef       `json:"created_by"`
-	CreatedAt  string          `json:"created_at"`
-	UpdatedAt  string          `json:"updated_at"`
-	DoneAt     string          `json:"done_at,omitempty"`
-	AnsweredBy *PersonRef      `json:"answered_by,omitempty"`
+	Checklist []TaskCheckItem `json:"checklist,omitempty"`
+	CostUSD   *float64        `json:"cost_usd,omitempty"`
+	CreatedBy PersonRef       `json:"created_by"`
+	CreatedAt string          `json:"created_at"`
+	UpdatedAt string          `json:"updated_at"`
+	DoneAt    string          `json:"done_at,omitempty"`
+	// ArchivedAt is when the task's owner archived it (TaskPatch.Archived);
+	// empty while it is not archived.
+	ArchivedAt string     `json:"archived_at,omitempty"`
+	AnsweredBy *PersonRef `json:"answered_by,omitempty"`
 	// TitleBy and RequestBy are who last wrote the task's title and its
 	// request, each as the kind of writer (TaskByPerson, TaskByAfi, …), and
 	// only ever written by the server; empty on a task made before they were
@@ -607,6 +652,9 @@ type WorkstreamTask struct {
 	// says "Stopped by you" to that person alone and "Stopped by Marco" to
 	// everyone else.
 	StoppedBy *PersonRef `json:"stopped_by,omitempty"`
+	// SentBack is who sent finished work back and why, while it waits up next
+	// (hello task_sent_back); StateReason keeps the same words as text.
+	SentBack *TaskSentBack `json:"sent_back,omitempty"`
 	// Run is what the server knows of the run behind a running task an agent
 	// does: whether one is going right now, and since when. It is FILLED AT
 	// READ TIME by the organization's server and never kept, so a task that
@@ -626,6 +674,30 @@ type WorkstreamTask struct {
 	// limits (3 runs at once in a workstream, 10 in an organization), read
 	// as "Queued · 2nd". FILLED AT READ TIME and never kept.
 	Queue *TaskQueue `json:"queue,omitempty"`
+	// Parent is the task this one is a subtask of, in the same workstream,
+	// set when it is made and never changed.
+	Parent string `json:"parent,omitempty"`
+	// Subtasks are the live tasks whose Parent is this one, as the reader may
+	// see them, oldest first. FILLED AT READ TIME on a one-task read, never kept.
+	Subtasks []TaskChild `json:"subtasks,omitempty"`
+}
+
+// TaskChild is one subtask as its parent's read shows it.
+type TaskChild struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"`
+}
+
+// SubtasksOf are the tasks in all whose Parent is id, oldest first.
+func SubtasksOf(id string, all []WorkstreamTask) []TaskChild {
+	var out []TaskChild
+	for _, t := range all {
+		if t.Parent == id && t.ID != id {
+			out = append(out, TaskChild{ID: t.ID, Title: t.Title, State: t.State})
+		}
+	}
+	return out
 }
 
 // TaskQueue is a started task's place in its workstream's queue.
@@ -936,6 +1008,9 @@ type TaskCreate struct {
 	// person's token). It only ever lowers trust (WordsAuthor): "person", or
 	// leaving it out, changes nothing, and older clients send none.
 	WordsBy string `json:"words_by,omitempty"`
+	// Parent makes the new task a subtask of a live task in the same
+	// workstream that the creator can see.
+	Parent string `json:"parent,omitempty"`
 }
 
 // WordsAuthor is who wrote words sent by a caller of kind by (TaskByPerson,
@@ -1000,6 +1075,12 @@ func NewTask(ws, id string, in TaskCreate, by PersonRef, defaultOwner TaskOwner,
 	if in.Group != nil {
 		g := groupFor(*in.Group, all)
 		t.Group = &g
+	}
+	if parent := strings.TrimSpace(in.Parent); parent != "" {
+		if !slices.ContainsFunc(all, func(o WorkstreamTask) bool { return o.ID == parent }) {
+			return t, TaskInvalid("a subtask's parent is a task in the same workstream")
+		}
+		t.Parent = parent
 	}
 	if len(in.Checklist) > 0 {
 		lines := make([]TaskCheckItem, 0, len(in.Checklist))
@@ -1232,6 +1313,20 @@ type TaskPatch struct {
 	// workstream's, never while the task runs (Stop it first), never on a
 	// Factory task (its job is its doer) and never once it is done.
 	DoneBy *TaskDoneBy `json:"done_by,omitempty"`
+	// Archived archives (true) or restores (false) a finished task, by its
+	// owner (W02). Archiving keeps the task, its thread and results; it only
+	// stamps ArchivedAt, and restoring clears it.
+	Archived *bool `json:"archived,omitempty"`
+}
+
+// TaskArchivable is whether t may be archived: it has finished, one way or
+// another, so nothing waits on it or runs for it.
+func TaskArchivable(t WorkstreamTask) bool {
+	switch t.State {
+	case TaskDone, TaskWontDo, TaskStopped, TaskFailed, TaskInterrupted, TaskNoReport:
+		return true
+	}
+	return false
 }
 
 // TaskAskLater is Later on one of a task's Asks.
@@ -1320,6 +1415,21 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		t.HandedBy = handedBy(t.Owner, by)
 		event(TaskEventHanded, "Handed to "+ownerWords(t.Owner))
 	}
+	if p.Archived != nil {
+		switch {
+		case !a.owns(t):
+			return TaskChange{}, TaskRefused("only the task's owner archives or restores it")
+		case *p.Archived && t.ArchivedAt == "" && !TaskArchivable(t):
+			return TaskChange{}, TaskRefused("only a finished task is archived: done, won't do, stopped or failed")
+		}
+		if *p.Archived && t.ArchivedAt == "" {
+			t.ArchivedAt = stamp
+			event(TaskEventState, "Archived")
+		} else if !*p.Archived && t.ArchivedAt != "" {
+			t.ArchivedAt = ""
+			event(TaskEventState, "Restored from the archive")
+		}
+	}
 	if p.TakeBack {
 		// TAKE IT BACK (build spec v2, screen 2): the owner does it now. The
 		// agent stops (the caller ends its run once the task is not running),
@@ -1346,7 +1456,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if len(t.Asks) == 0 {
 			t.Asks = nil
 		}
-		t.State, t.StateReason, t.StoppedBy = TaskUpNext, "", nil
+		t.State, t.StateReason, t.StoppedBy, t.SentBack = TaskUpNext, "", nil, nil
 		if t.Ask != nil || len(t.Asks) > 0 {
 			t.State = TaskNeeds
 		}
@@ -1377,7 +1487,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		t.DoneBy = d
 		switch t.State {
 		case TaskFailed, TaskInterrupted, TaskStopped, TaskNoReport:
-			t.State, t.StateReason, t.StoppedBy = TaskUpNext, "", nil
+			t.State, t.StateReason, t.StoppedBy, t.SentBack = TaskUpNext, "", nil, nil
 		}
 		event(TaskEventHanded, "from "+from+" to "+DoerWords(d))
 	}
@@ -1677,6 +1787,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			}
 			event(TaskEventState, words)
 			t.StateReason = words
+			t.SentBack = &TaskSentBack{By: PersonRef{ID: by.ID, Name: by.Name}, Why: why}
 			sentBack = true
 		} else if t.State == TaskStopped && by.Kind == TaskByPerson {
 			// WHO STOPPED IT IS KEPT (final spec, States): the thread names
@@ -1692,6 +1803,9 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	}
 	if t.State != TaskStopped {
 		t.StoppedBy = nil
+	}
+	if t.State != TaskUpNext || (p.State != nil && *p.State != before.State && !sentBack) {
+		t.SentBack = nil
 	}
 	if p.StateReason != nil && !sentBack {
 		t.StateReason = strings.TrimSpace(*p.StateReason)
@@ -1787,6 +1901,37 @@ func checkAsk(a *TaskAsk, stamp string) error {
 	}
 	if len(a.Options) > taskOptionsMost {
 		return taskInvalidf("a question offers at most %d answers", taskOptionsMost)
+	}
+	files := []string{}
+	for _, id := range a.Files {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(files, id) {
+			files = append(files, id)
+		}
+	}
+	if len(files) > TaskAskFilesMost {
+		return taskInvalidf("a question names at most %d files", TaskAskFilesMost)
+	}
+	a.Files = nil
+	if len(files) > 0 {
+		a.Files = files
+	}
+	for i := range a.Options {
+		a.Options[i].Picture = strings.TrimSpace(a.Options[i].Picture)
+	}
+	if q := a.Quote; q != nil {
+		q.Text, q.By, q.ID, q.Name = strings.TrimSpace(q.Text), strings.TrimSpace(q.By), strings.TrimSpace(q.ID), strings.TrimSpace(q.Name)
+		switch {
+		case q.Text == "":
+			a.Quote = nil
+		case utf8.RuneCountInString(q.Text) > TaskAskQuoteMost || len(q.By) > 120 || len(q.Name) > 200 || len(q.ID) > 200:
+			return taskInvalidf("a quote is at most %d characters", TaskAskQuoteMost)
+		case !slices.Contains(TaskAskQuoteKinds, q.Kind):
+			return taskInvalidf("a quote comes from one of %s", strings.Join(TaskAskQuoteKinds, ", "))
+		case q.At != "":
+			if _, err := time.Parse(time.RFC3339, q.At); err != nil {
+				return TaskInvalid("a quote's time is RFC 3339")
+			}
+		}
 	}
 	if a.ID == "" {
 		a.ID = "ask_" + stamp
@@ -1906,6 +2051,9 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 	}
 	if IsInviteChaseAsk(ask) {
 		t = answerInviteChase(t, option, who)
+	}
+	if IsTeamReviewAsk(ask) {
+		t = answerTeamReview(t, option)
 	}
 	t.Rev, t.UpdatedAt = t.Rev+1, stamp
 	ch := TaskChange{Task: t, Events: []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventAnswered, Text: text, Option: option, Question: ask.Title, Answer: strings.TrimSpace(strings.Join(nonEmpty(chose, words), " · "))}}}
@@ -2707,4 +2855,11 @@ func RebindPerson(t WorkstreamTask, from, to, name string, now time.Time) (Works
 	}
 	t.Rev, t.UpdatedAt = t.Rev+1, now.UTC().Format(time.RFC3339Nano)
 	return t, true
+}
+
+// TaskSentBack is who sent a done task back to up next, and why. By is a
+// person by handle, or the doer that sent it (an agent's or Afi's id).
+type TaskSentBack struct {
+	By  PersonRef `json:"by"`
+	Why string    `json:"why,omitempty"`
 }

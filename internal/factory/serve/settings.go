@@ -2,6 +2,7 @@ package serve
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -35,7 +36,7 @@ func (h *Handler) runnerPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings, err := h.config.Store.ChangeRunnerSettings(func(out *api.FactorySettings) error {
-		if body.RunnerTimeoutSeconds == nil && body.KeepOutputDays == nil && body.KeepOutputMB == nil && body.ReadOnArrival == nil && body.AgentRunner == nil && body.ExternalLinkPreviews == nil {
+		if body.RunnerTimeoutSeconds == nil && body.KeepOutputDays == nil && body.KeepOutputMB == nil && body.ReadOnArrival == nil && body.AgentRunner == nil && body.ExternalLinkPreviews == nil && body.RunnerPrices == nil {
 			return errors.New("needs at least one runner setting")
 		}
 		if body.RunnerTimeoutSeconds != nil {
@@ -73,6 +74,7 @@ func (h *Handler) runnerPolicy(w http.ResponseWriter, r *http.Request) {
 			}
 			out.AgentRunner = choice
 		}
+		setRunnerPrices(out, body.RunnerPrices)
 		return nil
 	})
 	if errors.Is(err, errLinkPolicyStale) {
@@ -90,6 +92,31 @@ func (h *Handler) runnerPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	h.machineEvents()
 	h.write(w, 200, h.settingsView(settings))
+}
+
+// setRunnerPrices puts each named machine's price per hour on out, taking a
+// machine's price off at 0; machines not named keep theirs. The store
+// refuses the whole change when any price is out of bounds.
+func setRunnerPrices(out *api.FactorySettings, prices map[string]float64) {
+	if prices == nil {
+		return
+	}
+	kept := maps.Clone(out.RunnerPrices)
+	if kept == nil {
+		kept = map[string]float64{}
+	}
+	for machine, usd := range prices {
+		machine = strings.TrimSpace(machine)
+		if usd == 0 {
+			delete(kept, machine)
+			continue
+		}
+		kept[machine] = usd
+	}
+	out.RunnerPrices = kept
+	if len(kept) == 0 {
+		out.RunnerPrices = nil
+	}
 }
 
 // agentRunners is where this server can run an organization workstream's

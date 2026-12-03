@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,20 +24,39 @@ type appKnowledgeRecall struct {
 	run       sync.Mutex
 }
 
-func (b *appBackend) recallInput(p appwire.RecallRequest) ([]knowledge.RecallSection, []byte, error) {
+func (b *appBackend) recallInput(p appwire.RecallRequest) ([]knowledge.RecallSection, []byte, map[string]knowledge.PageDetail, error) {
 	var sections []knowledge.RecallSection
+	pages := map[string]knowledge.PageDetail{}
 	for _, id := range p.Scope.Pages {
 		page, err := b.KnowledgeRead(id)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
+		pages[id] = page
 		sections = append(sections, knowledge.LibraryRecallSections(id, page.Sections)...)
 	}
 	raw, err := knowledge.RecallPayload(p, sections)
 	if err != nil {
-		return nil, nil, appwire.Errorf(appwire.CodeBadParams, "%s", err)
+		return nil, nil, nil, appwire.Errorf(appwire.CodeBadParams, "%s", err)
 	}
-	return sections, raw, nil
+	return sections, raw, pages, nil
+}
+
+// citeOrigins names where each citation's words came from, and the chat or
+// job they are in by the title this engine knows it by.
+func (b *appBackend) citeOrigins(out *appwire.RecallResult, pages map[string]knowledge.PageDetail) {
+	knowledge.CiteOrigins(out, pages)
+	b.locked(func() {
+		for i := range out.Citations {
+			c := &out.Citations[i]
+			if c.OriginTitle != "" || (c.OriginKind != "chat" && c.OriginKind != "job") {
+				continue
+			}
+			if a := b.agents[c.Origin]; a != nil {
+				c.OriginTitle = strings.TrimSpace(a.view.Title)
+			}
+		}
+	})
 }
 
 func (b *appBackend) recallRoute() (config.Config, provider.Config, catalog.TextRates, error) {
@@ -60,7 +80,7 @@ func (b *appBackend) recallRoute() (config.Config, provider.Config, catalog.Text
 }
 
 func (b *appBackend) KnowledgeRecallEstimate(p appwire.RecallRequest) (appwire.RecallEstimate, error) {
-	_, raw, err := b.recallInput(p)
+	_, raw, _, err := b.recallInput(p)
 	if err != nil {
 		return appwire.RecallEstimate{}, err
 	}
@@ -92,7 +112,7 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 	if !ok {
 		return out, stale
 	}
-	sections, raw, err := b.recallInput(p.RecallRequest)
+	sections, raw, pages, err := b.recallInput(p.RecallRequest)
 	if err != nil {
 		return out, err
 	}
@@ -139,6 +159,13 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	ctx = provider.WithQuoteBudget(provider.WithCallTag(ctx, "auxiliary"), q.Budget(rates))
+	if effort, ok := provider.ParseEffort(config.KnowledgeEffortAt(b.profileDir)); ok && effort != provider.EffortNone {
+		ctx = provider.WithConfiguredReasoningEffort(ctx, effort)
+	} else {
+		// The quote limits completion tokens. A reasoning model's default
+		// can spend that entire allowance before it emits any answer.
+		ctx = provider.WithRequiredReasoningEffort(ctx, provider.EffortOff)
+	}
 	ctx, record := factoryAIAccounting(ctx, settings, cc.Model, "knowledge.recall", nil)
 	state.run.Lock()
 	defer state.run.Unlock()
@@ -162,5 +189,6 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 	if err != nil {
 		return out, appwire.Errorf(appwire.CodeEngine, "%s", err)
 	}
+	b.citeOrigins(&out, pages)
 	return out, nil
 }

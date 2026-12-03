@@ -28,11 +28,17 @@ const (
 )
 
 type BuildStatus struct {
-	NextRunAt                *time.Time
+	NextRunAt *time.Time
+	// FinishedAt is when the last build ended (ready, partial, waiting or
+	// failed); nil before any build recorded it.
+	FinishedAt               *time.Time
 	Phase                    BuildPhase
 	Chats, Imported, Sources int
 	Problems                 int
 	Error                    string
+	// CapUSD is the spending cap the person set on this build, and
+	// CapSpentUSD what it has spent against it; nil without a cap.
+	CapUSD, CapSpentUSD *float64
 }
 
 // Journal is one saved conversation, including an archived conversation. ID is
@@ -76,6 +82,10 @@ type History interface {
 // A failure between the two leaves the record and the switch off, which is
 // Memory off with an opt-in time that a retry keeps (INSERT OR IGNORE).
 func (v *Vault) StartBuild() error {
+	return v.startBuild(0)
+}
+
+func (v *Vault) startBuild(capUSD float64) error {
 	db, err := v.database()
 	if err != nil {
 		return err
@@ -94,6 +104,9 @@ func (v *Vault) StartBuild() error {
 		return err
 	}
 	job["backfill"] = true
+	if err = setBuildCap(tx, job, capUSD); err != nil {
+		return err
+	}
 	job["request"] = time.Now().UTC().Format(time.RFC3339Nano)
 	job["phase"] = string(BuildRunning)
 	job["error"] = ""
@@ -170,6 +183,7 @@ func (v *Vault) Run(ctx context.Context, history History, key func() string) err
 				return loadErr
 			}
 			job["phase"] = string(BuildFailed)
+			job["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 			job["error"] = "Knowledge build paused: " + err.Error() + ". " + buildRetryNotice(number(job["build_attempts"]))
 			saveErr := saveState(db, "job", job)
 			db.Close()
@@ -301,6 +315,7 @@ func (v *Vault) runPass(ctx context.Context, history History, key func() string,
 	if !v.Enabled() && !v.takeDiscoveryAsk() {
 		return nil
 	}
+	history = v.withoutExcluded(history)
 	journals, err := history.Inventory(ctx)
 	if err != nil {
 		return err
@@ -486,6 +501,7 @@ func (v *Vault) runPass(ctx context.Context, history History, key func() string,
 		if number(job["build_attempts"]) >= ordinaryBuildAttemptLimit {
 			if job["phase"] != string(BuildFailed) {
 				job["phase"] = string(BuildFailed)
+				job["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 				job["error"] = "Knowledge build interrupted. " + buildRetryNotice(number(job["build_attempts"]))
 				return saveState(db, "job", job)
 			}
@@ -544,6 +560,9 @@ func (v *Vault) runPass(ctx context.Context, history History, key func() string,
 			return err
 		}
 		job["build_attempts"] = 0
+		// When learning last finished a run: the Library's "learning ran
+		// 12m ago" (L05, EL3).
+		job["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 		if err = saveState(db, "job", job); err != nil {
 			return err
 		}
@@ -559,6 +578,8 @@ func (v *Vault) runPass(ctx context.Context, history History, key func() string,
 		}
 	}
 	job["backfill"] = false
+	clearBuildCap(job)
+	job["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	job["phase"] = string(BuildReady)
 	if problems > 0 {
 		job["phase"] = string(BuildPartial)

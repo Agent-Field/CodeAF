@@ -112,6 +112,10 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	operator := h.operatorLogin(r)
 	members := h.memberList()
 	known := map[string]bool{}
+	var roles map[string]factory.PersonRole
+	if h.config.Store != nil {
+		roles, _ = h.config.Store.PersonRoles()
+	}
 	for _, member := range members {
 		known[member.Handle] = true
 	}
@@ -129,6 +133,17 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := h.now()
+	// AN INVITED ADDRESS IS THE OPERATOR'S TO READ. Everyone else's list is
+	// exactly what it was.
+	emails := map[string]string{}
+	if caller != "" && caller == operator {
+		for _, row := range h.tokenRows() {
+			if row.Invite == nil || row.Revoked || row.Invite.Settled.IsZero() || row.Invite.Email == "" {
+				continue
+			}
+			emails[factory.NormalizeHandle(row.Invite.Handle)] = row.Invite.Email
+		}
+	}
 	var recipient, handle string
 	if passive {
 		handle = factory.NormalizeHandle(r.URL.Query().Get("handle"))
@@ -146,7 +161,7 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		} else if member.Kind == "" {
 			member.Kind = signInGitHub
 		}
-		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: "member", You: member.Handle == caller,
+		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: memberRole(roles, member.Handle), You: member.Handle == caller,
 			Operator: member.Handle == operator, Status: personStatus(member.LastSeen, h.now()), Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name, p.AvatarURL = member.Name, member.AvatarURL
 		h.addPersonLocalTime(&p, zones[member.Handle].TimeZone, now)
@@ -154,6 +169,10 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		if !last.IsZero() {
 			p.LastSeen = &last
 		}
+		if joined := member.JoinedAt; !joined.IsZero() {
+			p.JoinedAt = &joined
+		}
+		p.Email = emails[factory.NormalizeHandle(member.Handle)]
 		if passive {
 			out.People = append(out.People, p)
 			continue
@@ -218,7 +237,7 @@ func (h *Handler) sessionsFor(handle string) []api.Session {
 	out := []api.Session{}
 	for _, s := range h.sessions.ids {
 		if profileHandle(s) == handle && h.sessionUsable(s) {
-			out = append(out, api.Session{ID: s.id, Device: s.device, Created: s.created, LastSeen: s.lastSeen})
+			out = append(out, api.Session{ID: s.id, Device: s.device, OS: deviceOS(s.device), Created: s.created, LastSeen: s.lastSeen})
 		}
 	}
 	return out
@@ -315,6 +334,9 @@ func (h *Handler) revokePerson(handle string, leaving bool) error {
 		return err
 	}
 	if leaving && h.config.Store != nil {
+		if err := h.config.Store.ClearPersonRole(handle); err != nil {
+			return err
+		}
 		if err := h.config.Store.DisableBotsOf(handle, store.ErrBotDisabled.Error(), h.now()); err != nil {
 			return err
 		}

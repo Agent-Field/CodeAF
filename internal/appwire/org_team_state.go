@@ -1,6 +1,7 @@
 package appwire
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -92,5 +93,67 @@ func init() {
 			return OrgRequest{}, Errorf(CodeBadParams, "send a resource change with the revision you read")
 		}
 		return OrgRequest{Method: http.MethodPut, Path: path + "/resources", IfMatch: strconv.Itoa(*p.Revision), Body: p.Allowed}, nil
+	})
+}
+
+// FeatureOrgTeamLimit says org.teams.limit exists: a team's weekly spending
+// limit over the projects it owns, read by its members and the operator and
+// set by the operator, and enforced wherever a project's budget is.
+const FeatureOrgTeamLimit = "org.teams.limit"
+
+// OrgTeamLimitParams reads the limit, or with set changes it: week_usd sets
+// it and its absence clears it. revision names the revision read.
+type OrgTeamLimitParams struct {
+	OrgTeamParams
+	Set      bool     `json:"set,omitempty"`
+	WeekUSD  *float64 `json:"week_usd,omitempty"`
+	Revision *int     `json:"revision,omitempty"`
+}
+
+func init() {
+	methods[FeatureOrgTeamLimit] = orgMethod[OrgTeamLimitParams, factory.OrgTeamLimit](FeatureOrgTeamLimit, func(p OrgTeamLimitParams) (OrgRequest, error) {
+		path, err := orgTeamStatePath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if !p.Set {
+			return OrgRequest{Method: http.MethodGet, Path: path + "/limit"}, nil
+		}
+		if p.Revision == nil || *p.Revision < 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "revision must name the limit revision you read")
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/limit", IfMatch: strconv.Itoa(*p.Revision),
+			Body: factory.OrgTeamLimitSet{WeekUSD: p.WeekUSD}}, nil
+	})
+}
+
+// FeatureOrgTeamRules names an engine that serves org.teams.rules_get and
+// org.teams.rules_set: a team's monthly spending limit (enforced on every
+// paid start in its projects) and the Library collection its agents read.
+const FeatureOrgTeamRules = "org.teams.rules"
+
+type OrgTeamRulesSetParams struct {
+	OrgTeamParams
+	Revision          *int     `json:"revision"`
+	MonthlyLimitUSD   *float64 `json:"monthly_limit_usd"`
+	LibraryCollection string   `json:"library_collection"`
+}
+
+func init() {
+	const get, set = "org.teams.rules_get", "org.teams.rules_set"
+	methods[get] = orgMethod[OrgTeamParams, json.RawMessage](get, func(p OrgTeamParams) (OrgRequest, error) {
+		path, err := orgTeamStatePath(p.Team)
+		return OrgRequest{Method: http.MethodGet, Path: path + "/rules"}, err
+	})
+	methods[set] = orgMethod[OrgTeamRulesSetParams, json.RawMessage](set, func(p OrgTeamRulesSetParams) (OrgRequest, error) {
+		path, err := orgTeamStatePath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if p.Revision == nil || *p.Revision < 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "revision must name the rules revision you read")
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/rules", IfMatch: strconv.Itoa(*p.Revision),
+			Body: map[string]any{"monthly_limit_usd": p.MonthlyLimitUSD, "library_collection": p.LibraryCollection}}, nil
 	})
 }

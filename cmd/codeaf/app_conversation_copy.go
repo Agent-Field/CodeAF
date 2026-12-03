@@ -97,5 +97,8 @@ func (b *appBackend) OrgLocalConversationShare(ctx context.Context, connection, 
 	err = b.FactoryOrgCall(ctx, connection, appwire.OrgRequest{
 		Method: http.MethodPost, Path: "/v1/conversation-shares/local", RawBody: body, ContentType: "application/json",
 	}, &out)
+	if err == nil {
+		b.noteLocalShare(connection, id, out)
+	}
 	return out, err
 }

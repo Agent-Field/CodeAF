@@ -154,6 +154,43 @@ func (b *appBackend) jiraHost(id string) (*appFactoryHost, error) {
 }
 
 var _ appwire.FactoryJira = (*appBackend)(nil)
+var _ appwire.FactoryJiraReplier = (*appBackend)(nil)
+var _ appwire.FactoryJiraMover = (*appBackend)(nil)
+
+// FactoryJiraMovesSet keeps the status each moment moves a ticket to on the
+// factory on this machine. The answerer reads it when each moment arrives.
+func (b *appBackend) FactoryJiraMovesSet(_ context.Context, id string, m appwire.FactoryJiraMoves) (appwire.FactoryJiraStatus, error) {
+	host, err := b.jiraHost(id)
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, err
+	}
+	st, err := host.jiraConnection().SetMoves(jira.Moves{PROpened: m.PROpened, Merged: m.Merged, NeedsPerson: m.NeedsPerson})
+	if errors.Is(err, jira.ErrNotKept) {
+		return appwire.FactoryJiraStatus{}, appwire.Errorf(appwire.CodeEngine, "%s", err.Error())
+	}
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, appwire.Errorf(appwire.CodeConflict, "%s", err.Error())
+	}
+	return host.jiraWireStatus(id, st), nil
+}
+
+// FactoryJiraRepliesSet keeps which moments the factory on this machine
+// writes back on tickets. The answerer reads the setting when each moment
+// arrives, so nothing restarts.
+func (b *appBackend) FactoryJiraRepliesSet(_ context.Context, id string, r appwire.FactoryJiraReplies) (appwire.FactoryJiraStatus, error) {
+	host, err := b.jiraHost(id)
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, err
+	}
+	st, err := host.jiraConnection().SetReplies(jira.Replies{PROpened: r.PROpened, Merged: r.Merged, NeedsPerson: r.NeedsPerson})
+	if errors.Is(err, jira.ErrNotKept) {
+		return appwire.FactoryJiraStatus{}, appwire.Errorf(appwire.CodeEngine, "%s", err.Error())
+	}
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, appwire.Errorf(appwire.CodeConflict, "%s", err.Error())
+	}
+	return host.jiraWireStatus(id, st), nil
+}
 
 func (b *appBackend) FactoryJiraConnect(ctx context.Context, p appwire.FactoryJiraConnectParams) (appwire.FactoryJiraStatus, error) {
 	host, err := b.jiraHost(p.Factory)
@@ -165,7 +202,7 @@ func (b *appBackend) FactoryJiraConnect(ctx context.Context, p appwire.FactoryJi
 		return appwire.FactoryJiraStatus{}, jiraWireError(err)
 	}
 	host.restartJira()
-	return jiraWireStatus(p.Factory, st), nil
+	return host.jiraWireStatus(p.Factory, st), nil
 }
 
 func (b *appBackend) FactoryJiraStatus(_ context.Context, id string) (appwire.FactoryJiraStatus, error) {
@@ -173,7 +210,21 @@ func (b *appBackend) FactoryJiraStatus(_ context.Context, id string) (appwire.Fa
 	if err != nil {
 		return appwire.FactoryJiraStatus{}, err
 	}
-	return jiraWireStatus(id, host.jiraConnection().Status()), nil
+	return host.jiraWireStatus(id, host.jiraConnection().Status()), nil
+}
+
+var _ appwire.FactoryJiraWriteBacker = (*appBackend)(nil)
+
+func (b *appBackend) FactoryJiraWriteBack(_ context.Context, p appwire.FactoryJiraWriteBackParams) (appwire.FactoryJiraStatus, error) {
+	host, err := b.jiraHost(p.Factory)
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, err
+	}
+	st, err := host.jiraConnection().SetWriteBack(p.PRLink, p.Merged)
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, jiraWireError(err)
+	}
+	return host.jiraWireStatus(p.Factory, st), nil
 }
 
 func (b *appBackend) FactoryJiraDisconnect(_ context.Context, id string) (appwire.FactoryJiraStatus, error) {
@@ -187,7 +238,7 @@ func (b *appBackend) FactoryJiraDisconnect(_ context.Context, id string) (appwir
 	if err != nil {
 		return appwire.FactoryJiraStatus{}, jiraWireError(err)
 	}
-	return jiraWireStatus(id, conn.Status()), nil
+	return host.jiraWireStatus(id, conn.Status()), nil
 }
 
 // jiraWireStatus is a connection's status on the wire. It has no token to
@@ -197,6 +248,18 @@ func jiraWireStatus(id string, st jira.Status) appwire.FactoryJiraStatus {
 	if !st.LastRead.IsZero() {
 		at := st.LastRead
 		out.LastRead = &at
+	}
+	if st.Connected {
+		out.Replies = &appwire.FactoryJiraReplies{PROpened: st.Replies.PROpened, Merged: st.Replies.Merged, NeedsPerson: st.Replies.NeedsPerson}
+		out.Moves = &appwire.FactoryJiraMoves{PROpened: st.Moves.PROpened, Merged: st.Moves.Merged, NeedsPerson: st.Moves.NeedsPerson}
+		out.WriteBack = &appwire.JiraWriteBack{PRLink: st.Replies.PROpened, Merged: st.Replies.Merged}
+	}
+	out.Week = st.Week
+	for _, r := range st.Reads {
+		out.Reads = append(out.Reads, appwire.FactorySourceRead{At: r.At, OK: r.OK, Fetched: r.Fetched, Filed: r.Filed, Error: r.Error})
+	}
+	for _, r := range st.Refused {
+		out.Refused = append(out.Refused, appwire.FactorySourceRefusal{At: r.At, ID: r.ID, Title: r.Title, Why: r.Why})
 	}
 	return out
 }

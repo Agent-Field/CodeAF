@@ -26,8 +26,10 @@ func (h *Handler) searchRefRoutes() {
 		"/workstreams/{id}": h.searchRefProject, "/workstreams/{id}/tasks/{tid}": h.searchRefTask,
 		"/workstreams/{id}/files": h.searchRefFile, "/workstreams/{id}/chats": h.searchRefChat,
 		"/workstreams/{id}/agent": h.searchRefMessage, "/jobs/{id}": h.searchRefJob,
-		"/workstreams/{id}/agents": h.listWorkstreamAgents, "/agents": h.listOrgAgents,
+		"/workstreams/{id}/messages": h.searchRefChatMessages,
+		"/workstreams/{id}/agents":   h.listWorkstreamAgents, "/agents": h.listOrgAgents,
 		"/teams": h.listTeams, "/library/{page}": h.searchRefLibraryPage,
+		"/collaboration": h.peopleCollaboration,
 	} {
 		pattern := "/v1/searchref" + path
 		h.markPassiveRead(http.MethodGet, pattern)
@@ -480,10 +482,11 @@ func (h *Handler) searchRefLibraryPage(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	lib = lib.Published()
 	page, found := lib[r.PathValue("page")]
 	if !found {
 		h.fail(w, http.StatusNotFound, errLibraryGone.Error())
 		return
 	}
-	h.searchRefWrite(w, h.libraryWire(v, page, false, h.personNames(), h.workstreamsSeenBy(v)))
+	h.searchRefWrite(w, h.libraryWire(v, page, false, newLibraryLinks(lib), h.personNames(), h.workstreamsSeenBy(v)))
 }

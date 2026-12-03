@@ -39,6 +39,12 @@ type NewJob struct {
 	// request. A job on a repository the caller reads only because the
 	// organization turned it on must name one.
 	Workstream string `json:"workstream,omitempty"`
+	// FromTask names a task of Workstream this job takes the place of
+	// (hello factory.job_from_task): the job's task keeps the task's owner,
+	// waits, due date, heading and thread, and what waited on the task waits
+	// on the job. Only someone who may change who does the task hands it, and
+	// never one that runs or is done; it is refused before the job is made.
+	FromTask string `json:"from_task,omitempty"`
 	// Folder is a folder on the factory's own computer that holds a git
 	// repository, in place of Repo: the job works in its own worktree off it
 	// and finishes on a local branch ([factory.FolderOf]). Only a Personal
@@ -296,6 +302,7 @@ var ServiceRoutes = []ServiceRoute{
 	{"POST", "/v1/jobs/{id}/" + ActsApproveVerb, ActsApproveRequest{}, ActsAnswer{}},
 	{"POST", "/v1/jobs/{id}/" + ActsDeclineVerb, ActsDeclineRequest{}, ActsAnswer{}},
 	{"GET", "/v1/repos/{owner}/{repo}/pipeline/edit-source", nil, PipelineEditSource{}},
+	{"GET", "/v1/repos/{owner}/{repo}/pipeline/last-change", nil, PipelineLastChange{}},
 	{"GET", "/v1/repos/{owner}/{repo}/read", nil, RepoRead{}},
 	{"GET", "/v1/repos/{owner}/{repo}/pipeline/prs", nil, PipelinePRs{}},
 	{"POST", "/v1/repos/{owner}/{repo}/pipeline/open-pr", PipelinePRRequest{}, PipelinePRResponse{}},
@@ -323,6 +330,7 @@ type JobBrief struct {
 	Status           string               `json:"status"`
 	Failure          string               `json:"failure,omitempty"`
 	FailureKind      string               `json:"failure_kind,omitempty"`
+	FailureDetail    string               `json:"failure_detail,omitempty"`
 	FailedAfter      string               `json:"failed_after,omitempty"`
 	Since            int                  `json:"since,omitempty"`
 	Brief            factory.BriefVersion `json:"brief"`
@@ -366,6 +374,9 @@ type BriefKeepRequest struct {
 	CostUSD float64 `json:"cost_usd,omitempty"`
 	Draft   string  `json:"draft,omitempty"`
 	Failure string  `json:"failure,omitempty"`
+	// FailureDetail are the failure's safe words for a person, kept apart
+	// from its code ([internal/stated]); never an upstream body.
+	FailureDetail string `json:"failure_detail,omitempty"`
 }
 
 // BriefKept is the job's brief after a write ended: Kept says a new version

@@ -33,6 +33,8 @@ type pageOverride struct {
 	Markdown             string       `json:"markdown,omitempty"`
 	UpdatedAt            string       `json:"updated_at"`
 	EvidenceBaselineHash string       `json:"evidence_baseline_hash,omitempty"`
+
+	KeptPassage *projectPassage `json:"kept_passage,omitempty"`
 }
 
 func evidenceFingerprint(evidence []Evidence) string {
@@ -114,6 +116,7 @@ func (v *Vault) changePage(id, revision string, override pageOverride) (Page, er
 		override = mergeTitleChange(page, prior, override)
 		override.ManualCollection, override.ManualFolder, override.Draft = prior.ManualCollection, prior.ManualFolder, prior.Draft
 		override.Topic = prior.Topic
+		override.KeptPassage = prior.KeptPassage
 		override.Review, override.ReviewFingerprint = prior.Review, prior.ReviewFingerprint
 		if override.Deleted {
 			override.Markdown = PageMarkdown(page)
@@ -144,7 +147,7 @@ func mergeTitleChange(page Page, prior, next pageOverride) pageOverride {
 	next.TitleAliases = sortedUnique(append(next.TitleAliases, page.Title))
 	return next
 }
-func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page, error) {
+func applyPageOverrides(pages []Page, overrides map[string]pageOverride, hold holdRule) ([]Page, error) {
 	kept := make([]Page, 0, len(pages))
 	visible := map[string]bool{}
 	for _, page := range pages {
@@ -154,6 +157,9 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page
 			}
 			page.Resolutions = override.Resolutions
 			page.Collection, page.Draft = override.ManualCollection, override.Draft
+			if override.ManualCollection != "" && (len(page.Folder) == 0 || page.Folder[0] != override.ManualFolder) {
+				page.Folder = []string{override.ManualFolder}
+			}
 			page.Folder = applyTopicChange(page.Folder, override.Topic)
 			if override.Title != "" {
 				page.Title, page.TitleEdited = override.Title, true
@@ -174,13 +180,17 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page
 		change := overrides[page.ID]
 		page.Review = change.Review
 		page.ReviewPending = change.Review != nil && reviewable(page) && reviewFingerprint(page) != change.ReviewFingerprint
-		visible[page.ID] = !page.Draft
+		page.Held = hold.held(page)
+		if page.Held && change.Review == nil {
+			page.ReviewPending = reviewable(page)
+		}
+		visible[page.ID] = !page.Draft && !page.Held
 		kept = append(kept, page)
 	}
 	labels := map[string]string{}
 	ambiguous := map[string]bool{}
 	for _, p := range kept {
-		if p.Draft {
+		if p.Draft || p.Held {
 			continue
 		}
 		for _, label := range append([]string{p.Title}, p.Aliases...) {
@@ -252,7 +262,7 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page
 	}
 	incoming := map[string][]Link{}
 	for _, page := range kept {
-		if page.Draft {
+		if page.Draft || page.Held {
 			continue
 		}
 		seen := map[string]bool{}
@@ -276,15 +286,22 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page
 			}
 		}
 		page.Backlinks = append(backlinks, incoming[page.ID]...)
-		page.Revision = ""
-		raw, err := json.Marshal(page)
-		if err != nil {
+		if err := setPageRevision(page); err != nil {
 			return nil, err
 		}
-		page.Revision = hash(string(raw))
 	}
 
 	return kept, nil
+}
+
+func setPageRevision(page *Page) error {
+	page.Revision = ""
+	raw, err := json.Marshal(page)
+	if err != nil {
+		return err
+	}
+	page.Revision = hash(string(raw))
+	return nil
 }
 
 var wikiLiteral = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|`+[^`]*`+|https?://\\S+|!?\\[[^\\]]*\\]\\([^)]*\\)")

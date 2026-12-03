@@ -1,7 +1,9 @@
 package factory
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -22,14 +24,21 @@ import (
 type OrgWorkstream struct {
 	FactoryProofRecipients []string        `json:"factory_proof_recipients,omitempty"`
 	AgentReadScope         *AgentReadScope `json:"agent_read_scope,omitempty"`
-	TaskHeadings           []string        `json:"task_headings,omitempty"`
+	// AgentPause, when set, holds the project agent's future work: no task
+	// run, agent turn or order run starts until it is resumed. Work already
+	// running goes on (Stop ends it).
+	AgentPause   *AgentPause `json:"agent_pause,omitempty"`
+	TaskHeadings []string    `json:"task_headings,omitempty"`
 	// Glyph and Color are the project's saved mark choices, when set.
-	Glyph string          `json:"glyph,omitempty"`
-	Color string          `json:"color,omitempty"`
-	ID    string          `json:"id"`
-	Name  string          `json:"name"`
-	Stage string          `json:"stage"`
-	Owner WorkstreamOwner `json:"owner"`
+	Glyph string `json:"glyph,omitempty"`
+	Color string `json:"color,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Stage string `json:"stage"`
+	// ReviewOn is the date (YYYY-MM-DD) the project is next to be reviewed,
+	// as a person in it set it; empty when none is set.
+	ReviewOn string          `json:"review_on,omitempty"`
+	Owner    WorkstreamOwner `json:"owner"`
 	// Shares are who else may reach it, and with which role ([Share]).
 	Shares []Share `json:"shares"`
 	// SharedWith is the teams-only share list kept before roles. The store
@@ -166,4 +175,23 @@ func (w *OrgWorkstream) FoldShares() {
 	if w.Shares == nil {
 		w.Shares = []Share{}
 	}
+}
+
+// AgentPause is who paused a project's agent and when.
+type AgentPause struct {
+	By PersonRef `json:"by"`
+	At string    `json:"at"`
+}
+
+// ReviewDay is a review date as kept: a calendar day written YYYY-MM-DD, or
+// "" to clear it.
+func ReviewDay(day string) (string, error) {
+	day = strings.TrimSpace(day)
+	if day == "" {
+		return "", nil
+	}
+	if _, err := time.Parse(time.DateOnly, day); err != nil {
+		return "", errors.New("review_on is a day written YYYY-MM-DD, or empty to clear it")
+	}
+	return day, nil
 }

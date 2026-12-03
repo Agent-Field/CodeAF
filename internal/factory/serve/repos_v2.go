@@ -70,7 +70,9 @@ func (h *Handler) repoPower(w http.ResponseWriter, r *http.Request) {
 	if *body.On {
 		detail = "connected repo " + repo
 	}
+	turnedOn := false
 	if !h.changeRepos(w, r, body.Stop, func(repos []string) []string {
+		turnedOn = *body.On && len(added(repos, []string{repo})) > 0
 		next := []string{}
 		for _, name := range repos {
 			if !strings.EqualFold(name, repo) {
@@ -83,6 +85,9 @@ func (h *Handler) repoPower(w http.ResponseWriter, r *http.Request) {
 		return next
 	}) {
 		return
+	}
+	if turnedOn {
+		h.keepRepos(r, []string{repo})
 	}
 	h.finish(w, h.operatorEvent(r, record.ReposChanged, "repo:"+repo, detail))
 }
@@ -109,9 +114,14 @@ func (h *Handler) setRepos(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "watched must be an array of repository names")
 		return
 	}
-	if !h.changeRepos(w, r, body.Stop, func([]string) []string { return *body.Watched }) {
+	var turnedOn []string
+	if !h.changeRepos(w, r, body.Stop, func(repos []string) []string {
+		turnedOn = added(repos, *body.Watched)
+		return *body.Watched
+	}) {
 		return
 	}
+	h.keepRepos(r, turnedOn)
 	h.finish(w, h.operatorEvent(r, record.ReposChanged, "factory", strings.Join(*body.Watched, ", ")))
 }
 

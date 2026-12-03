@@ -3,10 +3,13 @@ package serve
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
 // EVERY STOP THE MAIN AGENT MAY DECIDE GOES TO THE MAIN AGENT FIRST, AS A PASS.
@@ -162,10 +165,24 @@ func (h *Handler) runStopTurn(ctx context.Context, it factory.Item, hd factory.H
 	case err != nil && (ran || errors.Is(err, context.DeadlineExceeded)):
 		why = factory.HandoffLate
 	case err != nil:
-		why = factory.HandoffFailed
+		// THE CAUSE GOES WITH IT, on the handoff and the job's log, and to the
+		// service's log: a turn that could not be asked says why.
+		slog.Warn("factory: the main agent's turn on a stop failed", "job", it.ID, "err", err)
+		why = handoffFailedWith(err)
 	}
 	h.endHandoff(it.ID, hd, why, line, h.clock())
 	h.scheduleJobTimer()
+}
+
+// handoffFailedWith is [factory.HandoffFailed] with the turn's stated reason
+// (internal/stated), as a sentence, or HandoffFailed alone for any other
+// error: an upstream error's own text goes to the service's log only.
+func handoffFailedWith(err error) string {
+	words, ok := stated.Words(err)
+	if cause := strings.TrimSuffix(oneLine(words), "."); ok && cause != "" {
+		return strings.TrimSuffix(factory.HandoffFailed, ".") + ": " + cause + "."
+	}
+	return factory.HandoffFailed
 }
 
 // Wake has the service look at its jobs now. A host calls it when a write it

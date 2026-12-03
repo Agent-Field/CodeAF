@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -30,6 +31,9 @@ func (st *Store) OrgAgents() (factory.OrgAgents, error) {
 	if out == nil {
 		out = factory.OrgAgents{}
 	}
+	// Agents kept before handles existed get theirs here; the next change
+	// writes them down.
+	factory.FillAgentHandles(out)
 	return out, nil
 }
 
@@ -42,7 +46,12 @@ func (st *Store) EditOrgAgents(edit func(all factory.OrgAgents) error) (factory.
 		if err != nil {
 			return err
 		}
+		before := maps.Clone(all)
 		if err := edit(all); err != nil {
+			return err
+		}
+		factory.FillAgentHandles(all)
+		if err := factory.CheckAgentHandles(before, all); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(all)

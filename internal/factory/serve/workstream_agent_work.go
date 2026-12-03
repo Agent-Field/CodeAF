@@ -166,6 +166,8 @@ func (d *agentDoor) Work(ctx context.Context, tool string, args json.RawMessage)
 		return "", errors.New("Mail is not connected for this viewer")
 	case "ws_creation_context", "ws_project_create", "ws_order_create":
 		out, err = d.createFromAfi(ctx, tool, args)
+	case "ws_order_pause":
+		out, err = d.pauseOrderFromAfi(ctx, args)
 	case "ws_tasks":
 		out, err = d.wsTasks(ctx, args)
 	case "ws_task_create":
@@ -266,6 +268,18 @@ func taskBrief(t factory.WorkstreamTask) map[string]any {
 // commented on, never changed.
 func agentDoes(t factory.WorkstreamTask) bool {
 	return factory.AgentDoes(t)
+}
+
+// afiEditsTaskAsViewer is whether this door changes a task as the person
+// rather than as its doer: Afi's own conversation on a Personal (solo)
+// factory, where one person owns the workstream and Afi answers them alone.
+// A Factory job is never edited this way, and a named agent's chat (d.agent
+// set) is still only its doer.
+func (d *agentDoor) afiEditsTaskAsViewer(t factory.WorkstreamTask) bool {
+	if d.h.mode() != api.FactorySolo || d.turn == "" || d.agent != "" {
+		return false
+	}
+	return t.DoneBy.Kind != factory.TaskByFactory
 }
 
 func (d *agentDoor) tasks(ctx context.Context) ([]factory.WorkstreamTask, error) {
@@ -481,18 +495,44 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			// undone (session.WSAskReversibleRule).
 			Reversible bool   `json:"reversible"`
 			Kind       string `json:"kind"`
+			// Files are what the question is about, by id from ws_files.
+			Files []string `json:"files"`
+			// Quote is the words it came from and where they were said; the
+			// store checks it as every Ask's (factory checkAsk).
+			Quote *factory.TaskAskQuote `json:"quote"`
 		} `json:"ask"`
-		WaitingOn   *[]string `json:"waiting_on"`
-		Due         *string   `json:"due"`
-		RequestNote string    `json:"request_note"`
-		Decision    string    `json:"decision"`
-		Assumed     []string  `json:"assumed"`
-		CheckDone   []string  `json:"checklist_done"`
-		CheckUndone []string  `json:"checklist_undone"`
-		Handoff     *string   `json:"handoff"`
+		WaitingOn *[]string `json:"waiting_on"`
+		Due       *string   `json:"due"`
+		// DoneBy and After are who does a task not started and its place in
+		// its group (session's ws_task_update). The desk's Personal door
+		// answers them; this door refuses them in plain words.
+		DoneBy *string `json:"done_by"`
+		After  *string `json:"after"`
+		// The brief's fields, each on its own: what is sent replaces that part
+		// of the brief and the rest stays (ws_task_create writes one whole).
+		Goal        *string                   `json:"goal"`
+		Deliverable *string                   `json:"deliverable"`
+		Acceptance  *[]string                 `json:"acceptance"`
+		Inputs      *[]factory.TaskBriefInput `json:"inputs"`
+		Constraints *[]string                 `json:"constraints"`
+		// Checklist replaces the whole checklist; a line with an id keeps its
+		// tick, every line with none is new.
+		Checklist *[]struct {
+			ID   string `json:"id"`
+			Text string `json:"text"`
+		} `json:"checklist"`
+		RequestNote string   `json:"request_note"`
+		Decision    string   `json:"decision"`
+		Assumed     []string `json:"assumed"`
+		CheckDone   []string `json:"checklist_done"`
+		CheckUndone []string `json:"checklist_undone"`
+		Handoff     *string  `json:"handoff"`
 	}
 	if err := agentArgs(args, &a); err != nil {
 		return nil, err
+	}
+	if a.DoneBy != nil || a.After != nil {
+		return nil, errors.New("who does a task and its place in its group are changed in Tasks here, not from a conversation: say what to change, and the person changes it in Tasks")
 	}
 	decidedLine := ""
 	id := strings.TrimSpace(a.Task)
@@ -500,9 +540,38 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	// AFI ACTS AS THE VIEWER ON A PERSONAL WORKSTREAM. There the person owns
+	// the workstream and Afi answers them alone, so it may change a task the
+	// person does as them, through the same PATCH route and viewer checks a
+	// person's client uses. It still changes only what a task ASKS (title,
+	// request, brief, dependencies, due date, checklist): whether it runs,
+	// who does it and what it made are the person's own presses, and a start
+	// spends. A Factory job is never edited this way, and a named agent's
+	// chat still changes only the tasks that agent does.
+	viewerEdits := false
 	if !agentDoes(t) {
-		who := firstNonEmpty(t.DoneBy.Name, t.DoneBy.Kind)
-		return nil, fmt.Errorf("this task is done by %s, not by you; you change only the tasks an agent does. Comment on it with ws_task_comment instead", who)
+		if !d.afiEditsTaskAsViewer(t) {
+			who := firstNonEmpty(t.DoneBy.Name, t.DoneBy.Kind)
+			return nil, fmt.Errorf("this task is done by %s, not by you; you change only the tasks an agent does. Comment on it with ws_task_comment instead", who)
+		}
+		viewerEdits = true
+	}
+	if viewerEdits {
+		if a.State != nil {
+			return nil, errors.New("Afi changes what a task asks, not whether it runs: starting, stopping or finishing work is the person's own press")
+		}
+		switch {
+		case a.StateReason != nil:
+			return nil, errors.New("Afi changes what a task asks, not whether it runs: state_reason belongs to starting, stopping or finishing it")
+		case a.Check != nil || a.Handoff != nil:
+			return nil, errors.New("Afi changes what a task asks; check and handoff belong to the agent that does it, and this task is done by a person")
+		case a.Results != nil:
+			return nil, errors.New("Afi changes what a task asks; results belong to the agent that does it, and this task is done by a person")
+		case a.Ask != nil:
+			return nil, errors.New("Afi changes what a task asks; an Ask belongs to the agent that does it. Say what you need in your reply")
+		case len(a.Assumed) > 0:
+			return nil, errors.New("Afi changes what a task asks; assumed belongs to the agent that does it, and this task is done by a person")
+		}
 	}
 	rev := t.Rev
 	if a.Rev != nil {
@@ -607,10 +676,37 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			if err != nil {
 				return nil, err
 			}
+			picture := strings.TrimSpace(o.Picture)
+			if picture != "" {
+				// The agent names only a file its own reads can see; the task
+				// route then checks it is an image in this workstream.
+				if _, _, err := d.fileOf(ctx, picture, false); err != nil {
+					return nil, err
+				}
+			}
 			options = append(options, factory.TaskAskOption{ID: fmt.Sprintf("o%d", i+1), Label: label, Recommended: o.Recommended,
-				Decides: cutRunes(strings.TrimSpace(o.Decides), 300), Words: o.Words})
+				Decides: cutRunes(strings.TrimSpace(o.Decides), 300), Words: o.Words, Picture: picture})
 		}
-		ask := factory.TaskAsk{Title: title, Detail: cutRunes(strings.TrimSpace(a.Ask.Detail), 1000), Options: options, Kind: factory.AskKind(a.Ask.Kind), Reversible: a.Ask.Reversible}
+		if len(a.Ask.Files) > factory.TaskAskFilesMost {
+			return nil, fmt.Errorf("invalid arguments: an Ask names at most %d files", factory.TaskAskFilesMost)
+		}
+		var askFiles []string
+		for _, id := range a.Ask.Files {
+			if id = strings.TrimSpace(id); id == "" {
+				continue
+			}
+			if _, _, err := d.fileOf(ctx, id, false); err != nil {
+				return nil, err
+			}
+			askFiles = append(askFiles, id)
+		}
+		ask := factory.TaskAsk{Title: title, Detail: cutRunes(strings.TrimSpace(a.Ask.Detail), 1000), Options: options, Kind: factory.AskKind(a.Ask.Kind), Reversible: a.Ask.Reversible, Files: askFiles}
+		if q := a.Ask.Quote; q != nil {
+			// Trimmed here so a stray space is not refused; the store drops
+			// one with no words and refuses one past its bounds.
+			ask.Quote = &factory.TaskAskQuote{Text: strings.TrimSpace(q.Text), Kind: strings.TrimSpace(q.Kind), By: strings.TrimSpace(q.By),
+				ID: strings.TrimSpace(q.ID), Name: strings.TrimSpace(q.Name), At: strings.TrimSpace(q.At)}
+		}
 		// AN ANSWER THAT NEEDS THE PERSON'S WORDS IS NEVER ONE CLICK (live
 		// test 2026-11-23 #37): no rule decides an Ask holding one for them,
 		// and no door treats it as quick (factory.NeedsWords). It keeps the
@@ -648,6 +744,60 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			}
 		}
 		p["due"] = *a.Due
+	}
+	if a.Goal != nil || a.Deliverable != nil || a.Acceptance != nil || a.Inputs != nil || a.Constraints != nil {
+		// WHAT IS SENT REPLACES THAT PART OF THE BRIEF; the rest stays, so a
+		// model fixing a goal cannot silently drop the acceptance lines.
+		b := factory.TaskBrief{}
+		if t.Brief != nil {
+			b = *t.Brief
+		}
+		if a.Goal != nil {
+			b.Goal = *a.Goal
+		}
+		if a.Deliverable != nil {
+			b.Deliverable = *a.Deliverable
+		}
+		if a.Acceptance != nil {
+			b.Acceptance = *a.Acceptance
+		}
+		if a.Inputs != nil {
+			b.Inputs = *a.Inputs
+		}
+		if a.Constraints != nil {
+			b.Constraints = *a.Constraints
+		}
+		waits := t.WaitingOn
+		if a.WaitingOn != nil {
+			waits = *a.WaitingOn
+		}
+		clean, err := d.briefOf(ctx, agentBriefArgs{Goal: b.Goal, Deliverable: b.Deliverable, Acceptance: b.Acceptance, Inputs: b.Inputs, Constraints: b.Constraints}, waits, agentDoes(t))
+		if err != nil {
+			return nil, err
+		}
+		if clean == nil {
+			// An emptied brief reaches the route as an object, not a null
+			// the patch would read as "no change".
+			clean = &factory.TaskBrief{}
+		}
+		p["brief"] = clean
+	}
+	if a.Checklist != nil {
+		if len(*a.Checklist) > factory.TaskChecklistMost {
+			return nil, fmt.Errorf("invalid arguments: a checklist has at most %d lines", factory.TaskChecklistMost)
+		}
+		// A LINE WITH AN ID KEEPS ITS TICK, and who ticked it: the tool sends
+		// only id and text, so the tick comes from the line as it is. The
+		// store replaces the list whole, then applies any ticks sent beside.
+		list := make([]factory.TaskCheckItem, 0, len(*a.Checklist))
+		for _, l := range *a.Checklist {
+			line := factory.TaskCheckItem{ID: strings.TrimSpace(l.ID), Text: l.Text}
+			if i := slices.IndexFunc(t.Checklist, func(c factory.TaskCheckItem) bool { return line.ID != "" && c.ID == line.ID }); i >= 0 {
+				line.Done, line.Who = t.Checklist[i].Done, t.Checklist[i].Who
+			}
+			list = append(list, line)
+		}
+		p["checklist"] = list
 	}
 	if len(a.Assumed) > 0 {
 		if len(a.Assumed) > 10+len(nonEmptyStrings(decidedLine)) {
@@ -943,6 +1093,54 @@ func (d *agentDoor) wsFileRead(ctx context.Context, args json.RawMessage) (any, 
 		return nil, err
 	}
 	d.usedByTask(ctx, f, ws)
+	out, err := d.fileContents(f, ws, a.From)
+	if err != nil {
+		return nil, err
+	}
+	if f.Kind == factory.FileShortcut && f.Target != nil {
+		out["shows"] = f.Target.File
+		// A SHORTCUT READS AS WHAT IT SHOWS (EP3): the target is read
+		// through the same files door as the asker, so a workstream the
+		// asker cannot see answers a plain refusal, never its contents.
+		if target, tws, err := d.shortcutTarget(ctx, *f.Target); err != nil {
+			out["target_unreadable"] = err.Error()
+		} else if target.Kind == factory.FileShortcut {
+			out["target_unreadable"] = "The shortcut shows another shortcut; read that one by its own id."
+		} else if body, err := d.fileContents(target, tws, a.From); err != nil {
+			return nil, err
+		} else {
+			body["ws"] = tws.ID
+			out["target"] = body
+		}
+	}
+	return out, nil
+}
+
+// shortcutTarget finds the file a shortcut shows, listing its workstream's
+// files as the asker so the server's own view rules decide what is readable.
+func (d *agentDoor) shortcutTarget(ctx context.Context, t factory.FileTarget) (factory.WorkstreamFile, factory.OrgWorkstream, error) {
+	raw, err := d.call(ctx, d.h.listWorkstreamFiles, http.MethodGet, "/v1/workstreams/"+url.PathEscape(t.WS)+"/files", map[string]string{"id": t.WS}, nil, -1)
+	if err != nil {
+		return factory.WorkstreamFile{}, factory.OrgWorkstream{}, err
+	}
+	var list api.WorkstreamFiles
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return factory.WorkstreamFile{}, factory.OrgWorkstream{}, err
+	}
+	i := slices.IndexFunc(list.Files, func(f factory.WorkstreamFile) bool { return f.ID == t.File && f.DeletedAt == nil })
+	if i < 0 {
+		return factory.WorkstreamFile{}, factory.OrgWorkstream{}, fmt.Errorf("the file this shortcut shows is gone or out of view")
+	}
+	ws, found, err := d.h.config.Store.Workstream(t.WS)
+	if err == nil && !found {
+		err = errWorkstreamGone
+	}
+	return list.Files[i], ws, err
+}
+
+// fileContents is one file as ws_file_read answers it: its brief and, for a
+// document or a text upload, its words.
+func (d *agentDoor) fileContents(f factory.WorkstreamFile, ws factory.OrgWorkstream, from int) (map[string]any, error) {
 	out := fileBrief(f)
 	out["version"] = f.Rev
 	switch f.Kind {
@@ -972,12 +1170,8 @@ func (d *agentDoor) wsFileRead(ctx context.Context, args json.RawMessage) (any, 
 				if err != nil {
 					return nil, err
 				}
-				uploadWords(out, data, a.From)
+				uploadWords(out, data, from)
 			}
-		}
-	case factory.FileShortcut:
-		if f.Target != nil {
-			out["shows"] = f.Target.File
 		}
 	}
 	return out, nil
@@ -1244,6 +1438,7 @@ type agentAskOption struct {
 	Recommended bool   `json:"recommended"`
 	Decides     string `json:"decides"`
 	Words       bool   `json:"words"`
+	Picture     string `json:"picture"`
 }
 
 // ── decisions ──

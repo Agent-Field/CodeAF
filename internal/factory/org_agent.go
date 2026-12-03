@@ -1,6 +1,13 @@
 package factory
 
-import "time"
+import (
+	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
 
 // ── AN ORGANIZATION'S AGENTS ───────────────────────────────────────────────
 //
@@ -36,18 +43,29 @@ type OrgAgent struct {
 	MonthlyAlertThresholds []int    `json:"monthly_alert_thresholds,omitempty"`
 	ID                     string   `json:"id"`
 	Name                   string   `json:"name"`
-	Instructions           string   `json:"instructions"`
-	Owner                  string   `json:"owner"`
-	OriginChat             string   `json:"origin_chat,omitempty"`
-	ChatDisabled           bool     `json:"chat_disabled,omitempty"`
-	ChatModeRev            int      `json:"chat_mode_rev,omitempty"`
+	// Handle is how the organization @mentions it: lowercase, unique among
+	// the organization's agents and never changed once set (a rename keeps
+	// it). An agent kept before handles existed gets one from its name.
+	Handle       string `json:"handle,omitempty"`
+	Instructions string `json:"instructions"`
+	Owner        string `json:"owner"`
+	OriginChat   string `json:"origin_chat,omitempty"`
+	ChatDisabled bool   `json:"chat_disabled,omitempty"`
+	ChatModeRev  int    `json:"chat_mode_rev,omitempty"`
 	// Helper is the brief of the other member when this agent manages a crew.
-	Helper      string    `json:"helper,omitempty"`
-	CrewProject string    `json:"crew_project,omitempty"`
-	Roster      string    `json:"roster,omitempty"`
-	Team        string    `json:"team,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Helper      string `json:"helper,omitempty"`
+	CrewProject string `json:"crew_project,omitempty"`
+	// CrewStartedAt is when its person first brought helpers into its chat,
+	// making it a crew; zero for a crew made before it was recorded.
+	CrewStartedAt time.Time `json:"crew_started_at,omitzero"`
+	Roster        string    `json:"roster,omitempty"`
+	Team          string    `json:"team,omitempty"`
+	// Uses counts the chats anyone started with it; UsedAt is when each
+	// person last did, by handle, and is read back only to that person.
+	Uses      int                  `json:"uses,omitempty"`
+	UsedAt    map[string]time.Time `json:"used_at,omitempty"`
+	CreatedAt time.Time            `json:"created_at"`
+	UpdatedAt time.Time            `json:"updated_at"`
 }
 
 // OrgAgents is every agent, by id.
@@ -59,4 +77,86 @@ type WorkstreamAgentLink struct {
 	Agent string    `json:"agent"`
 	By    string    `json:"by"`
 	At    time.Time `json:"at"`
+}
+
+// agentHandlePattern is a handle as kept: lowercase letters, digits, "-" and
+// "_", starting with a letter or digit.
+var agentHandlePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+
+// AgentHandleFrom is the handle a name gives before any suffix: lowercase,
+// every run of other characters one "-" ("Print designer!" is
+// "print-designer"); "agent" when nothing is left.
+func AgentHandleFrom(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(r)
+			dash = false
+			continue
+		}
+		dash = true
+	}
+	out := b.String()
+	if len(out) > 48 {
+		out = strings.TrimRight(out[:48], "-_")
+	}
+	if out == "" {
+		return "agent"
+	}
+	return out
+}
+
+// FillAgentHandles gives every agent without a handle one from its name,
+// oldest first, with "-2", "-3"… after a handle already taken. Handles
+// already set are left alone. It reports whether it gave any.
+func FillAgentHandles(all OrgAgents) bool {
+	taken := map[string]bool{}
+	var missing []OrgAgent
+	for _, a := range all {
+		if a.Handle != "" {
+			taken[a.Handle] = true
+		} else {
+			missing = append(missing, a)
+		}
+	}
+	slices.SortFunc(missing, func(a, b OrgAgent) int {
+		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	for _, a := range missing {
+		base := AgentHandleFrom(a.Name)
+		handle := base
+		for n := 2; taken[handle]; n++ {
+			handle = base + "-" + strconv.Itoa(n)
+		}
+		taken[handle] = true
+		a.Handle = handle
+		all[a.ID] = a
+	}
+	return len(missing) > 0
+}
+
+// CheckAgentHandles refuses agents whose handles break the rules against
+// what was kept before: one not lowercase, two the same, or one that changed.
+func CheckAgentHandles(before, after OrgAgents) error {
+	seen := map[string]string{}
+	for id, a := range after {
+		if !agentHandlePattern.MatchString(a.Handle) {
+			return errors.New("an agent's handle is lowercase letters, digits, - and _")
+		}
+		if other, ok := seen[a.Handle]; ok && other != id {
+			return errors.New("another agent has the handle @" + a.Handle)
+		}
+		seen[a.Handle] = id
+		if was, ok := before[id]; ok && was.Handle != "" && was.Handle != a.Handle {
+			return errors.New("an agent's handle is set once")
+		}
+	}
+	return nil
 }

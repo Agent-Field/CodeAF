@@ -96,15 +96,58 @@ func (b teamBook) Members(team string) []string {
 // teams are kept, and answer that this server does not provide them without one.
 func (h *Handler) teamRoutes() {
 	h.orgTeamStateRoutes()
+	h.teamOrderRunRoutes()
+	h.orgSetupFeedRoutes()
 	h.route("/v1/teams", map[string]http.HandlerFunc{http.MethodGet: h.listTeams, http.MethodPost: h.createTeam})
 	h.route("/v1/teams/{id}", map[string]http.HandlerFunc{http.MethodPatch: h.renameTeam, http.MethodDelete: h.deleteTeam})
 	h.route("/v1/teams/{id}/members/{handle}", map[string]http.HandlerFunc{http.MethodPut: h.addTeamMember, http.MethodDelete: h.removeTeamMember})
+	h.route("/v1/teams/{id}/lead", map[string]http.HandlerFunc{http.MethodPut: h.setTeamLead})
+	h.route("/v1/teams/{id}/about", map[string]http.HandlerFunc{http.MethodPut: h.setTeamAbout})
+	h.route("/v1/teams/{id}/intake", map[string]http.HandlerFunc{http.MethodPut: h.setTeamIntake})
+	h.route("/v1/teams/{id}/requests", map[string]http.HandlerFunc{http.MethodPost: h.requestIntoTeam})
+}
+
+// setTeamAbout is an operator setting a team's description and lead. THE
+// LEAD IS ONE OF THE TEAM'S MEMBERS: a handle outside it is refused.
+func (h *Handler) setTeamAbout(w http.ResponseWriter, r *http.Request) {
+	if !h.requireVerb(w, h.config.Store != nil) || !h.requireOperator(w, r) {
+		return
+	}
+	var body api.TeamAbout
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	description := strings.Join(strings.Fields(body.Description), " ")
+	if len([]rune(description)) > api.TeamDescriptionMost {
+		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("a team description is at most %d characters", api.TeamDescriptionMost))
+		return
+	}
+	lead := factory.NormalizeHandle(body.Lead)
+	id := r.PathValue("id")
+	saved, err := h.changeTeam(id, func(_ []store.Team, t *store.Team) error {
+		if lead != "" && !slices.Contains(t.Members, lead) {
+			return errTeamLeadNotMember
+		}
+		t.Description, t.Lead = description, lead
+		return nil
+	})
+	if errors.Is(err, errTeamLeadNotMember) {
+		h.fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if h.teamFailed(w, err) {
+		return
+	}
+	h.recordTeam(r, id, "changed team details", "")
+	h.teamChanged(r, id)
+	h.write(w, http.StatusOK, saved)
 }
 
 var (
-	errTeamNotFound  = errors.New("team not found")
-	errTeamNameTaken = errors.New("a team with that name already exists")
-	errTeamOwnsWork  = errors.New("this team owns a workstream; give the workstream another owner before deleting the team")
+	errTeamNotFound      = errors.New("team not found")
+	errTeamNameTaken     = errors.New("a team with that name already exists")
+	errTeamLeadNotMember = errors.New("the team's lead must be one of its members")
+	errTeamOwnsWork      = errors.New("this team owns a workstream; give the workstream another owner before deleting the team")
 )
 
 func (h *Handler) listTeams(w http.ResponseWriter, r *http.Request) {
@@ -140,6 +183,7 @@ func (h *Handler) createTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	now := h.clock().UTC()
 	made := store.Team{ID: newTeamID(now), Name: name, Members: []string{}, CreatedAt: now, UpdatedAt: now}
+	made.CreatedBy = factory.NormalizeHandle(h.operatorLogin(r))
 	err := h.config.Store.ChangeTeams(func(all *[]store.Team) error {
 		if nameTaken(*all, name, "") {
 			return errTeamNameTaken
@@ -253,7 +297,7 @@ func (h *Handler) removeTeamMember(w http.ResponseWriter, r *http.Request) {
 	handle := factory.NormalizeHandle(r.PathValue("handle"))
 	id := r.PathValue("id")
 	saved, err := h.changeTeam(id, func(_ []store.Team, t *store.Team) error {
-		t.Members = slices.DeleteFunc(t.Members, func(m string) bool { return m == handle })
+		t.LetGo(handle)
 		return nil
 	})
 	if h.teamFailed(w, err) {
@@ -279,7 +323,7 @@ func (h *Handler) leaveEveryTeam(r *http.Request, handle string) error {
 		for i := range *all {
 			t := &(*all)[i]
 			if slices.Contains(t.Members, handle) {
-				t.Members = slices.DeleteFunc(t.Members, func(m string) bool { return m == handle })
+				t.LetGo(handle)
 				t.UpdatedAt = now
 				left = append(left, t.ID)
 			}
@@ -313,7 +357,7 @@ func (h *Handler) changeTeam(id string, change func(all []store.Team, t *store.T
 		if err := change(*all, t); err != nil {
 			return err
 		}
-		if t.Name != before.Name || !slices.Equal(t.Members, before.Members) {
+		if t.Name != before.Name || !slices.Equal(t.Members, before.Members) || t.Lead != before.Lead {
 			t.UpdatedAt = now
 		}
 		saved = *t

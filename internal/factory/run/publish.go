@@ -461,6 +461,17 @@ func (r *Runner) publish(ctx context.Context, it factory.Item, trailer string) (
 		}
 		return pushBranch(dir, ref, func() error { return r.publishBoundary(ctx, it.ID) })
 	}
+	// A NEW PULL REQUEST NEVER CONFLICTS WITH THE DEFAULT BRANCH AS IT IS NOW
+	// (rebase.go): a conflict publishes nothing, for the person to decide.
+	if existingPR == nil {
+		head := it.HeadCommit
+		if head == "" {
+			head = "HEAD"
+		}
+		if err := checkMergesWithDefault(remote, dir, head); err != nil {
+			return published{}, err
+		}
+	}
 	if err := r.publishBoundary(ctx, it.ID); err != nil {
 		return published{}, err
 	}

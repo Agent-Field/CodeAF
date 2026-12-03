@@ -14,11 +14,13 @@ import (
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/verification"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/teams"
@@ -156,9 +158,28 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	if cfg.SessionFile != "" {
 		receipts = append(receipts, verification.ReceiptRoot(cfg.SessionFile))
 	}
-	if cfg.Fence, err = unattendedFence(where, m.profileDir, receipts...); err != nil {
+	if cfg.Fence, err = factoryStepFence(where, m.profileDir, receipts...); err != nil {
 		return nil, err
 	}
+	// A FACTORY STEP RUNS ONLY UNDER THE WHOLE FENCE: where this computer can
+	// apply only part of it, the step is refused here, with the reason, before
+	// any command runs (executor.StoreFenceEnforceable).
+	if err := executor.StoreFenceEnforceable(cfg.Fence); err != nil {
+		return nil, err
+	}
+	// EVERY PROCESS THE STEP STARTS ENDS WITH IT ([stageConversation.Close]):
+	// its commands carry the step's marker, which a dev server keeps however
+	// it detaches (`npm run dev &`, nohup, setsid).
+	marker := processgroup.NewMarker()
+	seat := cfg.Seat
+	if seat == nil {
+		seat = executor.Host
+	}
+	env := []string{processgroup.StepMarkerEnv + "=" + marker}
+	if spec.ProcessMarker != "" {
+		env = append(env, processgroup.JobMarkerEnv+"="+spec.ProcessMarker)
+	}
+	cfg.Seat = executor.WithEnvironment(seat, env)
 	cfg.AutomaticModels = spec.AutomaticModels
 	var retryModel string
 	if spec.Item.Stream != nil {
@@ -253,12 +274,16 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	}
 	c := &stageConversation{
 		agent:                agent,
+		marker:               marker,
 		budget:               budget,
 		file:                 cfg.SessionFile,
 		dir:                  where,
 		captions:             make(chan string, 256),
 		progress:             spec.Progress,
 		verificationProgress: spec.Verification,
+		copies:               spec.Copies,
+		checks:               spec.Checks,
+		copiesMark:           agent.TaskSeq(),
 		done:                 make(chan struct{}),
 		verification:         verification,
 		closing:              make(chan struct{}),
@@ -280,6 +305,10 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	if c.verificationProgress != nil {
 		c.followers.Add(1)
 		guard.Go("factory/stage-check-progress", func() { defer c.followers.Done(); c.watchVerification() })
+	}
+	if c.copies != nil {
+		c.followers.Add(1)
+		guard.Go("factory/stage-copies", func() { defer c.followers.Done(); c.watchCopies() })
 	}
 	c.followers.Add(1)
 	guard.Go("factory/stage-conversation", func() { defer c.followers.Done(); c.follow(events, done) })
@@ -414,19 +443,35 @@ var stageSettle = unattendedRunSettleTick
 
 // stageConversation is one open stage conversation.
 type stageConversation struct {
-	budget               *stageBudget
-	agent                *session.Agent
+	budget *stageBudget
+	agent  *session.Agent
+	// marker is in the environment of every process the step starts
+	// ([processgroup.StepMarkerEnv]); Close reaps by it.
+	marker               string
 	file                 string
 	dir                  string
 	captions             chan string
 	progress             func(string)
 	verificationProgress func(*factory.StepVerification)
-	wakes                <-chan (<-chan session.Event)
-	stopWakes            func()
-	done                 chan struct{}
-	verification         *receiptStageDoor
-	followers            sync.WaitGroup
-	closing              chan struct{}
+
+	// copies and copiesMark relay a fanned-out step's copies: the tasks the
+	// conversation handed out after copiesMark ([watchCopies]).
+	copies     func(factory.StepCopies)
+	copiesMark uint64
+
+	// checks relays the verification checks this run saw end ([endedStageChecks]).
+	checks func(factory.StepChecks)
+
+	// cases is the tests behind the latest evidence's counts ([TestCases]).
+	casesMu sync.Mutex
+	cases   []factory.TestCase
+
+	wakes        <-chan (<-chan session.Event)
+	stopWakes    func()
+	done         chan struct{}
+	verification *receiptStageDoor
+	followers    sync.WaitGroup
+	closing      chan struct{}
 
 	mu      sync.Mutex
 	failure error
@@ -761,9 +806,11 @@ func (c *stageConversation) Close() {
 	}
 	c.stopWakes()
 	forgetStageAgent(c.agent)
+	tree := processgroup.CaptureMarked(processgroup.StepMarkerEnv, c.marker)
 	c.agent.Interrupt()
 	_ = c.agent.Close()
 	c.followers.Wait()
+	tree.Reap()
 }
 
 // closeOnce answers true the first time it is asked, and false after.
@@ -994,7 +1041,8 @@ func (c *stageConversation) watchVerification() {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	defer c.verificationProgress(nil)
-	last := ""
+	last, lastEnded := "", ""
+	since := time.Now()
 	for {
 		current, _ := verification.Current(c.file)
 		status := liveStageVerification(current, c.agent.StageChecks())
@@ -1002,6 +1050,12 @@ func (c *stageConversation) watchVerification() {
 		if string(raw) != last {
 			last = string(raw)
 			c.verificationProgress(status)
+		}
+		if ended := endedStageChecks(current, since); ended != nil && c.checks != nil {
+			if raw, _ := json.Marshal(ended); string(raw) != lastEnded {
+				lastEnded = string(raw)
+				c.checks(*ended)
+			}
 		}
 		select {
 		case <-c.closing:

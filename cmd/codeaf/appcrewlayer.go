@@ -76,12 +76,17 @@ type appPendingStart struct {
 
 // appCrewLayerFile is the whole layer.
 type appCrewLayerFile struct {
-	Crews     map[string]*appCrewExtra     `json:"crews,omitempty"`
-	Members   map[string]*appMemberExtra   `json:"members,omitempty"`
-	Roles     map[string]*appwire.Role     `json:"roles,omitempty"`
-	Proposals map[string]*appwire.Proposal `json:"proposals,omitempty"`
-	Pending   map[string]appPendingStart   `json:"pending,omitempty"`
-	Seq       int                          `json:"seq,omitempty"`
+	Crews   map[string]*appCrewExtra   `json:"crews,omitempty"`
+	Members map[string]*appMemberExtra `json:"members,omitempty"`
+	Roles   map[string]*appwire.Role   `json:"roles,omitempty"`
+	// RoleChats is the chats roles.start made from each role, oldest first.
+	RoleChats map[string][]string `json:"role_chats,omitempty"`
+	// RoleChatLog is the chats roles.start began, with when, by role id
+	// (built-in ids too); roles.list shows it as chats[].
+	RoleChatLog map[string][]appwire.RoleChat `json:"role_chat_log,omitempty"`
+	Proposals   map[string]*appwire.Proposal  `json:"proposals,omitempty"`
+	Pending     map[string]appPendingStart    `json:"pending,omitempty"`
+	Seq         int                           `json:"seq,omitempty"`
 }
 
 // appCrewLayer is the file, read once and written whole.

@@ -88,14 +88,18 @@ type OrgAgentEntry struct {
 	UnfurlDismissed bool `json:"unfurl_dismissed,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
-	Seq        int                   `json:"seq"`
-	At         string                `json:"at"`
-	Kind       string                `json:"kind"`
-	By         string                `json:"by,omitempty"`
-	Text       string                `json:"text"`
-	Tool       string                `json:"tool,omitempty"`
-	Failed     bool                  `json:"failed,omitempty"`
-	Turn       string                `json:"turn,omitempty"`
+	// Read are the rows the agent's tools read since its last reply in the
+	// turn, on agent lines (hello afi_read_rows); their union is the
+	// conversation's Read list.
+	Read   []replyrefs.Reference `json:"read,omitempty"`
+	Seq    int                   `json:"seq"`
+	At     string                `json:"at"`
+	Kind   string                `json:"kind"`
+	By     string                `json:"by,omitempty"`
+	Text   string                `json:"text"`
+	Tool   string                `json:"tool,omitempty"`
+	Failed bool                  `json:"failed,omitempty"`
+	Turn   string                `json:"turn,omitempty"`
 	// Cards is a "cards" line's proposal: tasks the agent proposes, which the
 	// person adds with factory.org_workstream_agent_cards_add.
 	Cards *OrgAgentCards `json:"cards,omitempty"`
@@ -129,6 +133,31 @@ type OrgWorkstreamAgent struct {
 	// Private is true when the server keeps each person's conversation with
 	// the agent to that person alone: the pane says "Private to you".
 	Private bool `json:"private,omitempty"`
+	// Model and Effort are what the server answers the caller's ordinary
+	// messages on (hello org_workstream_agent_model): said only to a caller
+	// who can talk to the agent and only when the server answers, Effort
+	// only when the configured model names one.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Sees is what this agent reads and cannot reach (hello
+	// workstream_agent_sees); absent from an older server.
+	Sees *api.AgentSees `json:"sees,omitempty"`
+	// LocalCannot is, for a chat run on the caller's own computer, what
+	// stops a turn there ("" when nothing does); absent for any other chat.
+	// Hello org_chat_run_on_caps.
+	LocalCannot *string `json:"local_cannot,omitempty"`
+}
+
+// withFactoryOrgAgentModelFeature announces that factory.org_workstream_agent
+// carries the server's model and effort through.
+func withFactoryOrgAgentModelFeature(hello Hello, e Engine) Hello {
+	if _, ok := e.(Factory); !ok {
+		return hello
+	}
+	if _, ok := e.(FactoryOrg); ok {
+		hello = withFeature(hello, api.FeatureWorkstreamAgentModel)
+	}
+	return hello
 }
 
 func (a *OrgWorkstreamAgent) fill() {
@@ -170,6 +199,14 @@ type OrgWorkstreamAgentSendParams struct {
 	Cards            bool   `json:"cards,omitempty"`
 	PlanningQuoteID  string `json:"planning_quote_id,omitempty"`
 	PlanningApproved bool   `json:"planning_approved,omitempty"`
+	// Model and Approval send a priced message: the model and the approval
+	// of factory.org_workstream_agent_send_estimate for this exact text and
+	// chat (hello org_agent_message_estimate).
+	Model    string `json:"model,omitempty"`
+	Approval string `json:"approval,omitempty"`
+	// Files are ids of the workstream's files sent with the message (hello
+	// chat_message_files), at most api.AgentMessageFilesMost.
+	Files []string `json:"files,omitempty"`
 }
 
 // FactoryOrgWorkstreamAgent is one agent event on the connection it came
@@ -279,6 +316,23 @@ func init() {
 				return OrgRequest{}, Errorf(CodeBadParams, "planning messages require approval and a quote ID")
 			}
 			body["planning_approved"], body["planning_quote_id"] = true, p.PlanningQuoteID
+		}
+		if err := orgAgentPriced(body, p.Model, p.Approval, p.PlanningApproved || p.PlanningQuoteID != ""); err != nil {
+			return OrgRequest{}, err
+		}
+		if len(p.Files) > api.AgentMessageFilesMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "a message carries at most %d files", api.AgentMessageFilesMost)
+		}
+		if len(p.Files) > 0 {
+			files := make([]string, 0, len(p.Files))
+			for _, f := range p.Files {
+				id, err := orgSegment("files", f)
+				if err != nil {
+					return OrgRequest{}, err
+				}
+				files = append(files, id)
+			}
+			body["files"] = files
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/agent/messages", Body: body}, nil
 	}), agent)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/knowledge"
@@ -39,6 +40,7 @@ func (h *Handler) orgRecallInput(w http.ResponseWriter, p knowledge.RecallReques
 	if h.failed(w, err) {
 		return nil, nil, false
 	}
+	lib = lib.Published()
 	var sections []knowledge.RecallSection
 	seen := map[string]bool{}
 	total := 0
@@ -259,6 +261,18 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		h.fail(w, http.StatusBadGateway, err.Error())
 		return
+	}
+	// An organization page's words are its person's: each citation names
+	// them, as every read of the page does.
+	lib, err := h.config.Store.OrgLibrary()
+	if h.failed(w, err) {
+		return
+	}
+	lib = lib.Published()
+	for i := range out.Citations {
+		if page, ok := lib[out.Citations[i].Page]; ok {
+			out.Citations[i].By = factory.NormalizeHandle(page.By)
+		}
 	}
 	h.write(w, http.StatusOK, out)
 }

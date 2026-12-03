@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -82,6 +83,9 @@ type Lease struct {
 	// Merge is the commit of a collected merge, kept the same way.
 	Merge  string `json:"merge,omitempty"`
 	Handle string `json:"handle"`
+	// Slot is the slot of its runner the holding worker is, one-based,
+	// recorded when the job is taken; zero when the worker never said.
+	Slot int `json:"slot,omitempty"`
 	// Since is when this hold began. HeartbeatAt is the last renewal. Both
 	// stay on the lease so a restart can still say who is working and when
 	// they were last heard, without a second presence file.
@@ -107,6 +111,14 @@ type Worker struct {
 	Team  bool
 	Solo  bool
 	Slots int
+	// Slot is which of its runner's slots this worker is, one-based; zero
+	// when the worker never said. A lease it takes records it.
+	Slot int
+	// Owners are every handle its person's registrations of this computer go
+	// by (one registered before GitHub and after it): ONE COMPUTER IS ONE CAP
+	// POOL, so the leases of all of them count against Slots. Empty is the
+	// worker's own handle alone.
+	Owners []string
 	// QuotedRetry is what this pull can enforce. Old workers leave it false.
 	QuotedRetry bool
 }
@@ -317,9 +329,13 @@ func (d *Desk) PullWithSpendAdmission(worker Worker, allowOrg bool, allow func(f
 	d.store.RecoverQueuedWorkstreamJobs()
 	var taken Lease
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
+		pool := append([]string{worker.Handle}, worker.Owners...)
+		for i := range pool {
+			pool[i] = factory.NormalizeHandle(pool[i])
+		}
 		occupied := 0
 		for _, held := range doc.Leases {
-			if worker.Machine != "" && held.Machine == worker.Machine && held.Handle == worker.Handle {
+			if worker.Machine != "" && held.Machine == worker.Machine && slices.Contains(pool, factory.NormalizeHandle(held.Handle)) {
 				occupied++
 			}
 			if held.Worker == worker.ID {
@@ -346,7 +362,7 @@ func (d *Desk) PullWithSpendAdmission(worker Worker, allowOrg bool, allow func(f
 			if _, err := rand.Read(token[:]); err != nil {
 				return false, err
 			}
-			taken = Lease{ID: "lease_" + hex.EncodeToString(token[:]), Job: it.ID, Worker: worker.ID, Machine: worker.Machine, Handle: worker.Handle, Since: now, HeartbeatAt: now, ExpiresAt: now.Add(d.TTL()), ThreadOnly: factory.StoppedByPerson(it) || it.State != factory.StateQueued || paused(it)}
+			taken = Lease{ID: "lease_" + hex.EncodeToString(token[:]), Job: it.ID, Worker: worker.ID, Machine: worker.Machine, Handle: worker.Handle, Slot: worker.Slot, Since: now, HeartbeatAt: now, ExpiresAt: now.Add(d.TTL()), ThreadOnly: factory.StoppedByPerson(it) || it.State != factory.StateQueued || paused(it)}
 			if err := d.reserve(doc, worker, &taken, factory.RepoOf(it), stopOnly, writeOnly); errors.Is(err, ErrNoJob) {
 				continue
 			} else {
@@ -370,6 +386,7 @@ func (d *Desk) PullWithSpendAdmission(worker Worker, allowOrg bool, allow func(f
 // running work without a lease that another worker could immediately take.
 func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo string, stopOnly, writeOnly bool) error {
 	blocked := false
+	stopRule := d.atBudgetStop()
 	err := d.store.Update(taken.Job, func(it *factory.Item) error {
 		if !eligible(*it, worker) {
 			return ErrNoJob
@@ -387,6 +404,10 @@ func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo
 		if !taken.StopOnly && (stopOnly || writeOnly && !approvedWriteOnly(*it) ||
 			candidateRepo != factory.RepoOf(*it)) {
 			return ErrNoJob
+		}
+		if !taken.StopOnly && stopRule && stopAtJobBudget(it, d.now()) {
+			blocked = true
+			return nil
 		}
 		was := budgetHoldOf(*it)
 		if !taken.StopOnly && holdAtJobBudget(it, d.now()) {
@@ -452,6 +473,26 @@ func budgetHoldOf(it factory.Item) budgetHold {
 		h.asking, h.asked = *it.Asking, true
 	}
 	return h
+}
+
+// atBudgetStop says whether the factory's rules say a job at its budget
+// stops rather than asks ([factory.AtBudgetStop]). Rules that cannot be read
+// say ask, as before the rule: a person is asked, nothing more is spent.
+func (d *Desk) atBudgetStop() bool {
+	house, err := d.store.HouseRules()
+	return err == nil && house.AtBudget == factory.AtBudgetStop
+}
+
+// stopAtJobBudget stops a job at its budget under the factory's rule
+// at_budget stop, where [holdAtJobBudget] would ask, and says whether it did.
+// A job a person already stopped, or whose recovery is held, is left to
+// holdAtJobBudget as before.
+func stopAtJobBudget(it *factory.Item, now time.Time) bool {
+	if it.Cap <= 0 || factory.JobLifetimeSpent(*it) < it.Cap || approvedWriteOnly(*it) ||
+		factory.RecoveryPaused(*it) || factory.StoppedByPerson(*it) {
+		return false
+	}
+	return run.StopAtBudget(it, now) == nil
 }
 
 // holdAtJobBudget uses the server's saved total while its item lock is held.

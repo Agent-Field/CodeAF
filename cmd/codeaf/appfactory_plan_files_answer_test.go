@@ -100,6 +100,7 @@ func TestAppFactoryPlanFilesAnswer(t *testing.T) {
 		{name: "repair missing list", output: prose, files: []string{"README.md"}, repair: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			needWholeFence(t)
 			s := newLocalSetup(t)
 			g := newRunRig(t)
 			var mu sync.Mutex

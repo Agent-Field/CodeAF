@@ -239,6 +239,28 @@ type FactoryJobStepParams struct {
 	// step's own. Sent only where [FeatureFactoryJobStepRerunModel] is
 	// announced. A step stop takes none.
 	Model string `json:"model,omitempty"`
+	// From is, on a rerun, its scope: "round" (This round, the default) or
+	// "start" (From round 1: the step's next try carries nothing its earlier
+	// tries left for it). Both keep the earlier steps and their spend. Sent
+	// only where [FeatureFactoryJobStepRerunFrom] is announced and the job
+	// read lists the scope in rerun_from. A step stop takes none.
+	From string `json:"from,omitempty"`
+}
+
+// FeatureFactoryJobStepRerunFrom is announced when factory.job_step_rerun
+// carries `from` ("round" | "start"). A factory serving the scopes lists them
+// on each job it reads (`rerun_from`); one that lists none is older and
+// takes no scope.
+const FeatureFactoryJobStepRerunFrom = "factory.job_step_rerun_from"
+
+func withFactoryJobStepRerunFromFeature(hello Hello, e Engine) Hello {
+	if _, ok := e.(Factory); !ok {
+		return hello
+	}
+	if _, ok := e.(FactoryActor); ok {
+		hello = withFeature(hello, FeatureFactoryJobStepRerunFrom)
+	}
+	return hello
 }
 
 // FeatureFactoryJobStepRerunModel is announced beside
@@ -297,6 +319,10 @@ type FactoryJobCreateParams struct {
 	// same write. A job on a repository the caller reads only because the
 	// organization turned it on is refused without one.
 	Workstream string `json:"workstream,omitempty"`
+	// FromTask is a task of Workstream the job takes the place of (hello
+	// factory.job_from_task): its owner, waits, due date, heading and thread
+	// move to the job's task. Needs Workstream.
+	FromTask string `json:"from_task,omitempty"`
 	// Folder is a folder on the factory's own computer that holds a git
 	// repository, sent in place of Repo: the job works in its own worktree
 	// off it and finishes on a local branch. Only a Personal factory takes
@@ -345,6 +371,7 @@ type FactoryJobActed struct {
 // account of who and what the refusal is about. It holds handles, states,
 // commit ids and times, never a credential.
 type FactoryRefusal struct {
+	UnshownClaims []string `json:"unshown_claims,omitempty"`
 	// Reason is the factory's word: stale, not_job_person, not_allowed,
 	// conflict, already_answered, changed_since_opened or factory_too_old.
 	Reason string `json:"reason,omitempty"`
@@ -448,6 +475,9 @@ func factoryActorOf(e Engine, name string) (FactoryActor, error) {
 // mints it: ws_ and a cell id. It is checked here only for shape; the factory
 // decides whether the caller may make a job in it.
 var factoryWorkstreamID = regexp.MustCompile(`^ws_[A-Za-z0-9]{1,64}$`)
+
+// factoryTaskID is a workstream task's id as the factory makes it.
+var factoryTaskID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 var factoryLogin = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
 
@@ -660,17 +690,21 @@ func prepStepRerun(p *FactoryJobStepParams) error {
 	if !factory.ModelID(model) {
 		return Errorf(CodeBadParams, "%s", factory.ErrModelID.Error())
 	}
-	p.Words, p.Model = "", ""
+	from := strings.TrimSpace(p.From)
+	if !factory.RerunFromKnown(from) {
+		return Errorf(CodeBadParams, "%s", factory.ErrRerunFrom.Error())
+	}
+	p.Words, p.Model, p.From = "", "", ""
 	if err := prepStep(p); err != nil {
 		return err
 	}
-	p.Words, p.Model = words, model
+	p.Words, p.Model, p.From = words, model, from
 	return nil
 }
 
 func prepStep(p *FactoryJobStepParams) error {
-	if strings.TrimSpace(p.Words) != "" || strings.TrimSpace(p.Model) != "" {
-		return Errorf(CodeBadParams, "only a rerun takes words or a model")
+	if strings.TrimSpace(p.Words) != "" || strings.TrimSpace(p.Model) != "" || strings.TrimSpace(p.From) != "" {
+		return Errorf(CodeBadParams, "only a rerun takes words, a model or a scope")
 	}
 	if err := checkStop(&p.Factory, p.Job, p.Expect); err != nil {
 		return err
@@ -716,6 +750,9 @@ func prepCreate(p *FactoryJobCreateParams) error {
 	}
 	if p.Workstream = strings.TrimSpace(p.Workstream); p.Workstream != "" && !factoryWorkstreamID.MatchString(p.Workstream) {
 		return Errorf(CodeBadParams, "workstream must be a workstream id")
+	}
+	if p.FromTask = strings.TrimSpace(p.FromTask); p.FromTask != "" && (p.Workstream == "" || !factoryTaskID.MatchString(p.FromTask)) {
+		return Errorf(CodeBadParams, "from_task must be a task id of the job's workstream")
 	}
 	if p.Assignee != nil {
 		login := strings.TrimPrefix(strings.TrimSpace(*p.Assignee), "@")

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -33,15 +34,39 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
-		if len(saved.RepoDailyCapsUSD) > 0 && !h.isOperator(r) {
-			if allow, filter := h.repoAccess(r, slices.Collect(maps.Keys(saved.RepoDailyCapsUSD))); filter {
+		if len(saved.RepoDailyAlertPct) > 0 {
+			saved.AlertsToday, _ = h.config.Store.SpendAlerts(h.clock().UTC().Format(time.DateOnly))
+		}
+		named := slices.Concat(slices.Collect(maps.Keys(saved.RepoDailyCapsUSD)), slices.Collect(maps.Keys(saved.RepoModels)), slices.Collect(maps.Keys(saved.RepoDailyAlertPct)))
+		if len(named) > 0 && !h.isOperator(r) {
+			if allow, filter := h.repoAccess(r, named); filter {
 				maps.DeleteFunc(saved.RepoDailyCapsUSD, func(repo string, _ float64) bool { return !allow[repo] })
+				maps.DeleteFunc(saved.RepoModels, func(repo string, _ string) bool { return !allow[repo] })
+				maps.DeleteFunc(saved.RepoDailyAlertPct, func(repo string, _ int) bool { return !allow[repo] })
+				saved.AlertsToday = slices.DeleteFunc(saved.AlertsToday, func(a factory.SpendAlert) bool { return !allow[a.Repo] })
 			}
 			if h.authFailed(w, r) {
 				return
 			}
 		}
-		h.write(w, 200, saved)
+		out := api.SpendingRead{Spending: saved}
+		// The week's spend is the whole organization's: the operator's only.
+		if h.isOperator(r) {
+			if weekly, _, err := h.periodSpent(); err == nil {
+				out.WeekSpentUSD = &weekly
+			}
+		}
+		if len(saved.RepoDailyCapsUSD) > 0 {
+			_, daily, err := h.periodSpent()
+			if h.failed(w, err) {
+				return
+			}
+			out.RepoDailySpentUSD = map[string]float64{}
+			for repo := range saved.RepoDailyCapsUSD {
+				out.RepoDailySpentUSD[repo] = daily[repo]
+			}
+		}
+		h.write(w, 200, out)
 		return
 	}
 	if !h.requireOperator(w, r) {
@@ -66,14 +91,25 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clearPhase(w)
+	var alertsRefused error
 	saved, err := h.config.Store.ChangeSpending(func(cur *factory.Spending) error {
 		if body.Expect != nil && (!body.Expect.SameDefaults(*cur) || body.ChangesPeriodCaps() && !body.Expect.SamePeriodCaps(*cur)) {
 			return errSpendingMoved
 		}
 		next, err := body.Apply(*cur)
+		if err == nil {
+			if alertsRefused = next.AlertsCapped(); alertsRefused != nil {
+				return alertsRefused
+			}
+		}
 		*cur = next
 		return err
 	})
+	if alertsRefused != nil && errors.Is(err, alertsRefused) {
+		w.Header().Set(api.PhaseHeader, api.PhasePreMutation)
+		h.fail(w, http.StatusUnprocessableEntity, alertsRefused.Error())
+		return
+	}
 	if errors.Is(err, errSpendingMoved) {
 		// Refused before anything was written: again a proven no-write.
 		w.Header().Set(api.PhaseHeader, api.PhasePreMutation)

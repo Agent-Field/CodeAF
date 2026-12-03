@@ -37,6 +37,10 @@ func (h *Handler) memberList() []api.Member {
 		if tok.Invite != nil && tok.Revoked {
 			continue
 		}
+		// A guest joins projects, never the organization.
+		if tok.Invite != nil && tok.Invite.Guest {
+			continue
+		}
 		for _, joiner := range tok.Members() {
 			// A joiner the operator removed (closeInvitesOf) keeps their spent use but is no longer a member.
 			if joiner.Profile.Handle == "" || !joiner.Removed.IsZero() {
@@ -122,7 +126,7 @@ func (h *Handler) mySessions(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		list = append(list, api.Session{
-			ID: session.id, Device: session.device, Created: session.created,
+			ID: session.id, Device: session.device, OS: deviceOS(session.device), Created: session.created,
 			LastSeen: session.lastSeen, Current: session.id != "" && session.id == caller.id,
 		})
 	}

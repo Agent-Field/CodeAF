@@ -76,7 +76,27 @@ type Runner struct {
 	// Reason is the sentence a state that blocks work is shown with
 	// ([RunnerNeedReason]); empty for every other state.
 	Reason string `json:"reason,omitempty"`
+
+	// OrgOwned is a runner its operator made the organization's
+	// ([FeatureOrgRunners]); Owner still names who enrolled it. OrgName is
+	// the organization's name, absent when the factory has none.
+	OrgOwned bool   `json:"org_owned,omitempty"`
+	OrgName  string `json:"org_name,omitempty"`
+	// OS and Cores are what the runner's worker said of its machine at its
+	// newest attach (Go's GOOS word, such as linux or darwin, and its CPU
+	// cores); absent when it said nothing.
+	OS    string `json:"os,omitempty"`
+	Cores int    `json:"cores,omitempty"`
+	// Model is the one model the runner's worker said its steps run on at
+	// its newest attach; absent when it routes each role itself.
+	Model string `json:"model,omitempty"`
 }
+
+// MaxRunnerModel is the longest model id a worker may say, in bytes.
+const MaxRunnerModel = 200
+
+// MaxRunnerCores is the most CPU cores a worker may say its machine has.
+const MaxRunnerCores = 4096
 
 // RunnerActiveSlot identifies a worker without exposing its credential.
 type RunnerActiveSlot struct {

@@ -621,8 +621,14 @@ and only when nothing answers, the conversation model.
 
 ## The crew — which models a task runs on, and /crew
 
+When a conversation opens with a saved default model or `CODEAF_MODEL`,
+that choice pins its text calls, including the task worker, planner, checker
+and auxiliary calls. A saved default takes precedence over `CODEAF_MODEL`.
+Task and daily spending limits still apply.
+
 The crew is three seats: the **worker** that does the work, the **planner** that
-structures it, and the **checker** that reads the result. **By default all three are auto.**
+structures it, and the **checker** that reads the result. With no default model
+pin, all three start in Auto.
 codeaf picks each seat for each task: it reads what kind of work the task is — a
 **bugfix**, a **complex fix**, **open-ended** work, or **other** — and picks the model for
 each seat from what its catalog row says about it, weighed against what the model costs.
@@ -4665,7 +4671,7 @@ These totals do not prove a complete bill. Repair the named
 record or explicitly set a valid limit, then retry. Per-task and per-role limits
 remain separate. Native media has no shared dispatch reservation. A monthly cap is not available yet. Provider charges already in
 flight can exceed a limit. If startup could not establish the limit, repair it
-and reopen the app before standing orders can start.
+and reopen the app before automations can start.
 
 ## Why is my conversation blocked
 
@@ -4744,8 +4750,13 @@ The app's **Settings → Models → Task models** page is the same crew `/crew` 
 words: the **worker**, **planner** and **checker** are the three seats, a role set to a model
 is a pin, and the allowed models are the same rule.
 
-- **Auto** (the default) picks each role per task from the models you allow, inside the
-  per-task and daily caps. A pinned role always runs its pin.
+- **The default** runs the worker, planner and checker all on your workspace default model,
+  the one new chats start on (Settings → Models → New chats and crews), and follows it when
+  you change it. The page shows it as **One model for every task** with that model. A profile
+  that already pinned a role, ticked allowed models or chose a one model before stays on Auto.
+- **Auto per role** is your choice, never the default: it picks each role per task from the
+  models you allow, inside the per-task and daily caps, and the option shows the price range
+  of the models it may pick. A pinned role always runs its pin.
 - **One model for every task** runs the worker, planner and checker all on the one model
   you choose, on the provider you choose, and picks nothing. Your pins and allowed models
   are kept, unchanged, for when you switch back. A one model that cannot be reached when a

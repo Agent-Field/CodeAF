@@ -105,8 +105,11 @@ type Members struct {
 
 // Session is one sign-in of the caller. Device is the label captured then.
 type Session struct {
-	ID       string    `json:"id"`
-	Device   string    `json:"device"`
+	ID     string `json:"id"`
+	Device string `json:"device"`
+	// OS is the operating system the device label names (macos, windows,
+	// linux, ios, android, chromeos), or absent when it does not say.
+	OS       string    `json:"os,omitempty"`
 	Created  time.Time `json:"created"`
 	LastSeen time.Time `json:"last_seen"`
 	Current  bool      `json:"current"`

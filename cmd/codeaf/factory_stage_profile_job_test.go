@@ -25,6 +25,7 @@ func TestUnreadableStageJobKeepsConfigReason(t *testing.T) {
 }
 
 func TestInitiallyUnreadableStageJobKeepsConfigReason(t *testing.T) {
+	needWholeFence(t)
 	testUnreadableStageJobKeepsConfigReason(t, true)
 }
 

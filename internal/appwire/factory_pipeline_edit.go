@@ -115,12 +115,28 @@ const FeatureFactoryPipelineEditChecks = "factory.pipeline_edit_checks"
 // file its factory attested. The source's steps then carry their who.
 const FeatureFactoryPipelineEditApprovers = "factory.pipeline_edit_approvers"
 
+// FeatureFactoryApproverPaths is announced beside FeatureFactoryPipelineEditApprovers
+// when this engine serves per-path approvers: a gate or approve step's
+// who_paths, [{path, who}], in the source's steps and the library's step
+// definitions, `path` on set_approver and on an add_step of kind gate, and
+// the job's approval wait resolving the most specific path the job's files
+// touch, with the step's who as the default. Who may approve is unchanged:
+// the resolved name is waited on exactly as a who would be.
+const FeatureFactoryApproverPaths = "factory.approver_paths"
+
 // FeatureFactoryPipelineEditPass is announced beside FeatureFactoryPipelineEditSettings
 // when this engine previews set_pass and pass on an added gate: who may pass
 // an approve step, person, manager, or `manager when <condition>`. A step that
 // says one spells `pass`, a runtime key, so the preview takes it only for a
 // file its factory attested. The source's steps then carry their pass.
 const FeatureFactoryPipelineEditPass = "factory.pipeline_edit_pass"
+
+// FeatureFactoryPipelineEditModel is announced beside FeatureFactoryPipelineEditSettings
+// when this engine previews model on set_step and add_step: the model id a
+// chat step pins ("" clears it). A step that pins one spells `model`, a
+// runtime key, so the preview takes it only for a file its factory attested.
+// The source's steps and the step values then carry their model.
+const FeatureFactoryPipelineEditModel = "factory.pipeline_edit_model"
 
 // FeatureFactoryPipelineEditAdaptKind is announced beside FeatureFactoryPipelineEditSettings
 // when this engine previews set_adapt with a pipeline (one word for one
@@ -346,10 +362,13 @@ type FactoryPipelineEdit struct {
 	Max    *int              `json:"max,omitempty"`
 	When   *string           `json:"when,omitempty"`
 	Effort *string           `json:"effort,omitempty"`
-	Fanout *string           `json:"fanout,omitempty"`
-	Value  *float64          `json:"value,omitempty"`
-	List   string            `json:"list,omitempty" enum:"rules,ask_first,never,labels"`
-	Lines  []string          `json:"lines,omitempty"`
+	// Model belongs to set_step and add_step on a chat step (feature
+	// factory.pipeline_edit_model): one model id, or "" to clear it.
+	Model  *string  `json:"model,omitempty"`
+	Fanout *string  `json:"fanout,omitempty"`
+	Value  *float64 `json:"value,omitempty"`
+	List   string   `json:"list,omitempty" enum:"rules,ask_first,never,labels"`
+	Lines  []string `json:"lines,omitempty"`
 	// Behind feature factory.pipeline_edit_settings: Adapt belongs to set_adapt
 	// (adapt, ask or fixed); Fixed, with Name, to set_fixed (true marks the step
 	// required); MaxSize and MaxCost to set_start, which names one or both. The
@@ -365,6 +384,12 @@ type FactoryPipelineEdit struct {
 	// (feature factory.pipeline_edit_approvers, and factory.pipeline_edit_gates
 	// for the add_step): "@handle", operator, or "".
 	Who *string `json:"who,omitempty"`
+	// Path belongs to set_approver, with Name and Who, and to an add_step of
+	// kind gate (feature factory.approver_paths): Who is that path's
+	// approver ([{path, who}] on the step's who_paths), not the step's
+	// default. A set_approver with a path and no who takes that path's
+	// approver off.
+	Path *string `json:"path,omitempty"`
 	// Pass belongs to set_pass, with Name, and to an add_step of kind gate
 	// (feature factory.pipeline_edit_pass): person, manager, or
 	// `manager when <condition>`. A gate added without one is a person's.
@@ -408,6 +433,7 @@ type FactoryPipelineStepValues struct {
 	Max    int    `json:"max"`
 	When   string `json:"when,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	Model  string `json:"model,omitempty"`
 	Fanout string `json:"fanout,omitempty"`
 }
 
@@ -644,6 +670,12 @@ type FactoryPipelinePassEditor interface {
 	PipelinePassEdits()
 }
 
+// FactoryPipelineModelEditor is implemented ONLY by a settings editor whose
+// preview applies model on a chat step.
+type FactoryPipelineModelEditor interface {
+	PipelineModelEdits()
+}
+
 // FactoryPipelineAdaptKindEditor is implemented ONLY by a settings editor whose
 // preview applies set_adapt with a pipeline and whose source carries
 // adapt_kinds. Without it a pipeline on set_adapt is refused before the engine
@@ -701,9 +733,13 @@ func withFactoryPipelineEditFeature(hello Hello, e Engine) Hello {
 				hello = withFeature(hello, FeatureFactoryPipelineEditSettings)
 				if _, approvers := e.(FactoryPipelineApproversEditor); approvers {
 					hello = withFeature(hello, FeatureFactoryPipelineEditApprovers)
+					hello = withFeature(hello, FeatureFactoryApproverPaths)
 				}
 				if _, pass := e.(FactoryPipelinePassEditor); pass {
 					hello = withFeature(hello, FeatureFactoryPipelineEditPass)
+				}
+				if _, model := e.(FactoryPipelineModelEditor); model {
+					hello = withFeature(hello, FeatureFactoryPipelineEditModel)
 				}
 				if _, kinds := e.(FactoryPipelineAdaptKindEditor); kinds {
 					hello = withFeature(hello, FeatureFactoryPipelineEditAdaptKind)
@@ -726,8 +762,8 @@ func PipelineEditOps(edits []FactoryPipelineEdit) []pipeline.EditOp {
 			kind = e.Kind
 		}
 		ops[i] = pipeline.EditOp{Op: e.Op, Name: e.Name, Pipeline: e.Pipeline, After: e.After, Kind: kind, Label: e.Label, Prompt: e.Prompt, Until: e.Until, Max: e.Max,
-			When: e.When, Effort: e.Effort, Fanout: e.Fanout, Value: e.Value, List: e.List, Lines: e.Lines,
-			Adapt: e.Adapt, Fixed: e.Fixed, MaxSize: e.MaxSize, MaxCost: e.MaxCost, Who: e.Who, Pass: e.Pass, To: e.To, Steps: e.Steps, From: e.From, Input: e.Input}
+			When: e.When, Effort: e.Effort, Model: e.Model, Fanout: e.Fanout, Value: e.Value, List: e.List, Lines: e.Lines,
+			Adapt: e.Adapt, Fixed: e.Fixed, MaxSize: e.MaxSize, MaxCost: e.MaxCost, Who: e.Who, Path: e.Path, Pass: e.Pass, To: e.To, Steps: e.Steps, From: e.From, Input: e.Input}
 	}
 	return ops
 }
@@ -1073,7 +1109,7 @@ func checkApproversServed(e Engine, edits []FactoryPipelineEdit) error {
 		return nil
 	}
 	for i, edit := range edits {
-		if edit.Op == PipelineEditSetApprover || edit.Who != nil {
+		if edit.Op == PipelineEditSetApprover || edit.Who != nil || edit.Path != nil {
 			return Errorf(CodeBadParams, "edit %d: this engine does not name who an approval waits on", i)
 		}
 	}
@@ -1178,7 +1214,7 @@ var factoryPipelineEditMethods = map[string]method{}
 
 // PipelineStepValues is what a step says, on the wire.
 func PipelineStepValues(v pipeline.StepView) FactoryPipelineStepValues {
-	return FactoryPipelineStepValues{Label: v.Label, Prompt: v.Prompt, Until: v.Until, Max: v.Max, When: v.When, Effort: v.Effort, Fanout: v.Fanout}
+	return FactoryPipelineStepValues{Label: v.Label, Prompt: v.Prompt, Until: v.Until, Max: v.Max, When: v.When, Effort: v.Effort, Model: v.Model, Fanout: v.Fanout}
 }
 
 // PipelineStructureOf is the structural half of a preview on the wire, every

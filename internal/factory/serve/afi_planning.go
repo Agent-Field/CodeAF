@@ -77,11 +77,12 @@ func (h *Handler) quoteAfiPlanning(w http.ResponseWriter, r *http.Request) {
 		h.taskRefused(w, store.ErrTaskStale)
 		return
 	}
-	if prefs.PlanningModel == "" {
+	planningModel := h.afiPlanningModel(seat, prefs.PlanningModel)
+	if planningModel == "" {
 		h.fail(w, http.StatusConflict, "Choose a planning model first")
 		return
 	}
-	price, err := h.config.AfiPlanningEstimate(r.Context(), h.orgModelKey(), prefs.PlanningModel, text)
+	price, err := h.config.AfiPlanningEstimate(r.Context(), h.orgModelKey(), planningModel, text)
 	if err != nil || !validSummaryCost(price) || price > maxAfiPlanningQuoteUSD {
 		h.fail(w, http.StatusUnprocessableEntity, "This planning model is unavailable or too expensive")
 		return
@@ -93,7 +94,7 @@ func (h *Handler) quoteAfiPlanning(w http.ResponseWriter, r *http.Request) {
 	}
 	quote := store.AfiPlanningQuote{
 		ID: "afi_plan_" + id, WS: ws.ID, Person: asker, Chat: chat, Seq: *body.Seq, PrefsRev: rev,
-		Model: prefs.PlanningModel, Digest: afiPlanningDigest(text), USD: price, Expires: now.Add(2 * time.Minute),
+		Model: planningModel, Digest: afiPlanningDigest(text), USD: price, Expires: now.Add(2 * time.Minute),
 	}
 	seq, err := h.afiPlanningSequence(seat)
 	if err != nil || seq != *body.Seq {
@@ -133,12 +134,12 @@ func (h *Handler) startQuotedAfiPlanning(ws factory.OrgWorkstream, v wsViewer, a
 	}
 	q, err := h.reserveAfiPlanning(v, store.AfiPlanningQuote{
 		ID: quoteID, WS: ws.ID, Person: asker, Chat: chat, Seq: seq,
-		PrefsRev: prefs.Rev, Model: prefs.PlanningModel, Digest: afiPlanningDigest(text),
+		PrefsRev: prefs.Rev, Model: h.afiPlanningModel(seat, prefs.PlanningModel), Digest: afiPlanningDigest(text),
 	}, h.clock())
 	if err != nil {
 		return err
 	}
-	if err := h.startAgentTurnApproved(ws, v, asker, chat, text, tz, false, nil, nil, &q); err != nil {
+	if err := h.startAgentTurnApproved(ws, v, asker, chat, text, tz, false, nil, nil, &q, nil); err != nil {
 		// The seat may have changed while the reservation was written. No
 		// provider attempt was dispatched, so settle the reservation at zero.
 		_ = h.config.Store.SettleAfiPlanning(q, 0)
@@ -178,4 +179,28 @@ func (h *Handler) reserveAfiPlanning(v wsViewer, q store.AfiPlanningQuote, now t
 		}
 		return h.checkOrgMonthlyCap(price)
 	})
+}
+
+// afiPlanningModel is the model a planning turn in seat is quoted and run on:
+// the chat's stored model when it was made on one ([Handler.chatModel]),
+// otherwise the person's planning model. "" when neither is set.
+func (h *Handler) afiPlanningModel(seat agentSeat, planningModel string) string {
+	if m := h.chatModel(seat); m != "" {
+		return m
+	}
+	if planningModel == "" {
+		return ""
+	}
+	return h.textModel(planningModel)
+}
+
+// textModel is the model a text call that names model runs on
+// ([Config.TextModel]).
+func (h *Handler) textModel(model string) string {
+	if h.config.TextModel != nil {
+		if pinned := h.config.TextModel(model); pinned != "" {
+			return pinned
+		}
+	}
+	return model
 }

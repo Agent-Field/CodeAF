@@ -7,6 +7,11 @@ conversation. The model sees their names, descriptions and schemas; the app
 checks arguments and answers calls. Child tasks, workers and clarification
 conversations do not receive them.
 
+While a conversation carries an app's tools, its page opens without codeaf's
+own name: the app introduces the assistant (its name, voice and job) and the
+page says so, keeping the rest of codeaf's working rules. Child tasks and
+workers, which do not get the app's tools, open as codeaf again.
+
 Attaching tools does not open the conversation or start a turn. Changes apply
 at the next model step. Each conversation allows 4 sets, 32 tools per set and
 64 tools total. Replacing a set replaces its tools and instructions; an empty set

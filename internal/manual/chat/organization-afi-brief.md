@@ -19,7 +19,7 @@ overrun also pauses the schedule and shows the actual charge.
 ## Reopen a recorded Today
 
 Today history keeps brief paragraphs, task references, completed work,
-standing order runs and task counts recorded by scheduled observations.
+automation runs and task counts recorded by scheduled observations.
 Pick the date and timezone used when it was recorded. Your history is
 private to you, and a day can disappear if you lose access to a workstream
 it refers to.
@@ -43,9 +43,34 @@ Reopening the capture checks whether you can still see its Factory jobs.
 
 Select a source and open its connection URL. Approve read access in your
 browser, then enter the receipt in Afi. Enable the watch for that connection.
-Gmail shows Inbox totals, Slack uses your search phrases, and calendar shows
-primary calendar event times for the current day in your timezone.
+Gmail shows Inbox totals and names the mailbox it reads once a read has
+succeeded; it cannot count only today's mail. Slack uses your search phrases,
+and calendar shows
+primary calendar events for the current day in your timezone: each event's
+time, title, location, guests and rooms as your calendar gives them. Event
+details are read live for you and are not stored by the organization.
 
 Your organization operator configures the provider app once. If the app is
 unavailable, the source shows its setup status. Revoking the connection clears
 the credential stored by the organization and turns off its watch.
+
+## Pause an automation after failed or rejected runs
+
+Afi's preferences in a project can set **Pause after N runs** (1 to 100; off
+by default). An automation Afi wrote for you switches itself off, before it
+would run again, once its newest N finished runs in a row failed, never
+reported back, or were answered **Not right**. A run that finished, was
+skipped with **Skip this one**, or is still waiting or working ends or leaves
+the streak. The order keeps its settings; switch it back on to run it again.
+Orders a person wrote are never paused this way.
+
+## Ask Afi to pause an automation — switch one off for now, keep it, turn it back on
+
+In a project's private chat with Afi, name the automation and ask it to
+pause that order. Afi switches it off as you would, so the orders list shows it
+off straight away; its schedule, budget, trust and history are kept.
+
+Pausing is not deleting. The order stops running, and it does not make up the
+runs it missed: switched back on, it starts again at its next slot. Only a
+person who looks after the project can pause its orders, and Afi pauses an
+order only when asked — it does not switch one on.

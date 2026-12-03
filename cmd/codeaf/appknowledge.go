@@ -10,9 +10,11 @@ import (
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/knowledge"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"math"
 	"os"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func (b *appBackend) library() *knowledge.Vault {
@@ -44,23 +46,40 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 	if err != nil {
 		return appwire.KnowledgeSnapshot{}, libraryError(err)
 	}
-	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{NextRunAt: s.Build.NextRunAt, Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems}}
+	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, ModelEffort: config.KnowledgeEffortAt(b.profileDir), Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{NextRunAt: s.Build.NextRunAt, FinishedAt: s.Build.FinishedAt, Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems, CapUSD: s.Build.CapUSD, CapSpentUSD: s.Build.CapSpentUSD}}
+	if excluded, err := b.library().Excluded(); err == nil {
+		r.ExcludedChats = excluded
+	}
+	r.HoldLearned = s.HoldLearned
 	if !s.Enabled {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		journals, e := session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(b.profileDir, "")).Inventory(ctx)
 		cancel()
 		if e == nil {
-			n := 0
+			n, jobs := 0, 0
 			for _, j := range journals {
 				if !j.Job {
 					n++
+				} else {
+					jobs++
 				}
 			}
 			r.SavedChats = &n
+			r.Inputs = appKnowledgeInputs(n, jobs, s.Build.Imported)
 		}
 	}
 	for _, p := range s.Pages {
-		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}}
+		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, Held: p.Held, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}, LearnedAt: knowledge.LearnedAt(p)}
+		linked := map[string]bool{}
+		for _, l := range p.Links {
+			if l.ID != p.ID {
+				linked[l.ID] = true
+			}
+		}
+		h.Links = len(linked)
+		if h.LearnedAt == "" {
+			h.LearnedAt = p.LearnedAt
+		}
 		for _, e := range p.Evidence {
 			if at, err := time.Parse(time.RFC3339Nano, e.TS); err == nil {
 				previous, _ := time.Parse(time.RFC3339Nano, h.UpdatedAt)
@@ -79,7 +98,12 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 		for _, section := range p.Sections {
 			if h.Summary == "" && len(section.Paragraphs) > 0 {
 				text := []rune(section.Paragraphs[0].Text)
-				h.Summary = string(text[:min(len(text), 240)])
+				const summaryLimit = 240
+				if len(text) > summaryLimit {
+					h.Summary = strings.TrimRightFunc(string(text[:summaryLimit-1]), unicode.IsSpace) + "…"
+				} else {
+					h.Summary = string(text)
+				}
 			}
 			h.Sections = append(h.Sections, section.Heading)
 		}
@@ -106,6 +130,15 @@ func (b *appBackend) KnowledgeRead(id string) (knowledge.PageDetail, error) {
 				p.Sections[i].Paragraphs = []knowledge.Paragraph{}
 			}
 		}
+		// Each source chat by its title, when this app holds the chat.
+		b.locked(func() {
+			for key, loc := range p.Sources {
+				if a := b.agents[loc.Session]; a != nil && loc.Session != "" {
+					loc.Title = strings.TrimSpace(a.view.Title)
+					p.Sources[key] = loc
+				}
+			}
+		})
 	}
 	return p, libraryError(e)
 }
@@ -289,8 +322,18 @@ func (b *appBackend) watchLibrary() {
 // from chats and jobs" off, the words are still kept and written into the
 // Library, and nothing else is read.
 func (b *appBackend) KnowledgeCapture(p appwire.KnowledgeCapture) error {
+	if p.File != nil && p.Upload != nil {
+		return appwire.Errorf(appwire.CodeBadParams, "Add one file at a time")
+	}
 	if p.File != nil {
 		return b.captureWorkstreamFile(*p.File, p.Text)
+	}
+	if p.Upload != nil {
+		source, err := uploadSource(*p.Upload, p.Text, b.now())
+		if err != nil {
+			return err
+		}
+		return b.keepInLibrary(source)
 	}
 	before := ""
 	for n := 0; n < 10; n++ {
@@ -305,6 +348,22 @@ func (b *appBackend) KnowledgeCapture(p appwire.KnowledgeCapture) error {
 				}
 				sum := sha256.Sum256([]byte(p.Chat + "\x00" + p.Message + "\x00" + p.Text))
 				source := knowledge.Source{ID: fmt.Sprintf("%s%x", knowledge.KeptPassagePrefix, sum), Session: p.Chat, Text: p.Text, TS: entry.At.UTC().Format(time.RFC3339Nano), Role: "assistant", Kind: "agent_synthesis"}
+				var transcript, title string
+				b.locked(func() {
+					if agent := b.agents[p.Chat]; agent != nil && agent.hosted == nil && agent.liveRemote == nil {
+						transcript, title = agent.transcript, agent.view.Title
+					}
+				})
+				if transcript != "" {
+					project := session.WorkstreamAt(session.DirOf(transcript))
+					if project != "" && !strings.ContainsAny(project, ":/") {
+						if err := b.library().KeepProjectPassage(source, project, title); err != nil {
+							return libraryError(err)
+						}
+						b.libraryChanged()
+						return nil
+					}
+				}
 				return b.keepInLibrary(source)
 			}
 		}
@@ -397,4 +456,97 @@ func workstreamFileSource(source string) (appwire.KnowledgeFile, bool) {
 		return appwire.KnowledgeFile{}, false
 	}
 	return appwire.KnowledgeFile{Workstream: rest[:slash], ID: rest[slash+1:]}, true
+}
+
+// appKnowledgeInputs is the eligible input count by source, in a fixed order.
+func appKnowledgeInputs(chats, jobs, imported int) []appwire.KnowledgeInput {
+	return []appwire.KnowledgeInput{{Source: "chat", Count: chats}, {Source: "job", Count: jobs}, {Source: "imported", Count: imported}}
+}
+
+// uploadSource is a file from the person's disk as a Library source: its name
+// and words, keyed by their hash, so adding the same file twice is one source.
+func uploadSource(up appwire.KnowledgeUpload, text string, at time.Time) (knowledge.Source, error) {
+	name := strings.TrimSpace(up.Name)
+	if name == "" || len(name) > 255 || strings.ContainsAny(name, "/\\") || strings.TrimSpace(text) == "" {
+		return knowledge.Source{}, appwire.Errorf(appwire.CodeBadParams, "Choose a file by its name, with its words")
+	}
+	words := name + "\n\n" + text
+	sum := sha256.Sum256([]byte(words))
+	return knowledge.Source{ID: fmt.Sprintf("%s%x", knowledge.UploadSourcePrefix, sum[:12]), Session: "upload:" + name, Text: words,
+		TS: at.UTC().Format(time.RFC3339Nano), Role: "user", Kind: knowledge.KindUpload, Name: name}, nil
+}
+
+// KnowledgeExclude marks one chat as never read by learning, or reads it again.
+func (b *appBackend) KnowledgeExclude(chat string, exclude bool) (appwire.KnowledgeExclusion, error) {
+	out, err := b.library().SetExcluded(chat, exclude)
+	if err != nil {
+		return appwire.KnowledgeExclusion{}, libraryError(err)
+	}
+	b.libraryChanged()
+	return appwire.KnowledgeExclusion{Excluded: out}, nil
+}
+
+// KnowledgeHold switches "Changes wait for review" for the Library.
+func (b *appBackend) KnowledgeHold(on bool) (appwire.KnowledgeHold, error) {
+	out, err := b.library().SetHoldLearned(on)
+	if err != nil {
+		return appwire.KnowledgeHold{}, libraryError(err)
+	}
+	b.libraryChanged()
+	return appwire.KnowledgeHold{On: out}, nil
+}
+
+// KnowledgeBuildEstimate quotes a Personal Library build before any spend:
+// the saved chats and jobs learning would read, less excluded chats, priced
+// at the Library model's rates. It is an estimate; the cap is enforced.
+func (b *appBackend) KnowledgeBuildEstimate() (appwire.KnowledgeBuildEstimate, error) {
+	_, cc, rates, err := b.recallRoute()
+	if err != nil {
+		return appwire.KnowledgeBuildEstimate{}, err
+	}
+	excluded := map[string]bool{}
+	if ids, err := b.library().Excluded(); err == nil {
+		for _, id := range ids {
+			excluded[id] = true
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	journals, err := session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(b.profileDir, "")).Inventory(ctx)
+	cancel()
+	if err != nil {
+		return appwire.KnowledgeBuildEstimate{}, libraryError(err)
+	}
+	out := appwire.KnowledgeBuildEstimate{Estimate: true, Model: cc.Model}
+	for _, j := range journals {
+		if excluded[j.Session] || excluded[j.ID] {
+			continue
+		}
+		if j.Job {
+			out.Jobs++
+		} else {
+			out.Chats++
+		}
+		out.InputBytes += max(j.Size, 0)
+	}
+	out.USD = knowledge.BuildEstimate(out.InputBytes, rates)
+	out.SuggestedCapUSD = max(0.5, math.Ceil(out.USD*1.25*2)/2)
+	return out, nil
+}
+
+// KnowledgeBuildCapped starts a build that stops at capUSD of new spend.
+func (b *appBackend) KnowledgeBuildCapped(capUSD float64) error {
+	if _, e := b.process(); e != nil {
+		return libraryError(e)
+	}
+	if e := b.library().StartBuildCapped(capUSD); e != nil {
+		return libraryError(e)
+	}
+	b.libraryChanged()
+	return nil
+}
+
+// KnowledgeSessionLessons lists what one chat taught across every page.
+func (b *appBackend) KnowledgeSessionLessons(session string) ([]knowledge.SessionLesson, error) {
+	out, err := b.library().SessionLessons(session)
+	return out, libraryError(err)
 }

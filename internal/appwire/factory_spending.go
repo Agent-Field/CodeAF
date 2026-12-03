@@ -50,6 +50,20 @@ const (
 	FeatureFactoryDefaultBudget   = "factory.default_budget"
 	FeatureFactoryAutoStartCap    = "factory.auto_start_cap"
 	FeatureFactoryDefaultModel    = "factory.default_model"
+	// FeatureFactoryRepoDailyAlertSent: factory.spending carries
+	// alerts_today, the crossings the factory recorded today.
+	FeatureFactoryRepoDailyAlertSent = "factory.repo_daily_alert_sent"
+	FeatureFactoryWeekSpent          = "factory.week_spent"
+	// FeatureFactoryRepoModels says factory.spending carries repo_models: a
+	// repository's own default model, used in place of default_model for its
+	// jobs. A patch replaces the map, and null clears it.
+	FeatureFactoryRepoModels = "factory.repo_models"
+	// FeatureFactoryRepoDailyAlert says factory.spending carries
+	// repo_daily_alert_pct (1-99 percent of a repository's daily cap),
+	// repo_daily_spent_usd (today's spend for each capped repository) and
+	// repo_daily_alerting (the capped repositories past their percent), and
+	// factory.spending_set takes repo_daily_alert_pct.
+	FeatureFactoryRepoDailyAlert = "factory.repo_daily_alert"
 )
 
 // FactorySpendingValues is the optimistic spending snapshot.
@@ -59,6 +73,10 @@ type FactorySpendingValues struct {
 	DefaultBudgetUSD *float64           `json:"default_budget_usd" nullable:"true"`
 	AutoStartMaxUSD  *float64           `json:"auto_start_max_usd" nullable:"true"`
 	DefaultModel     string             `json:"default_model"`
+	// RepoDailyAlertPct is each capped repository's alert share, 1..99
+	// (hello factory.repo_daily_alert).
+	RepoDailyAlertPct map[string]int    `json:"repo_daily_alert_pct,omitempty"`
+	RepoModels        map[string]string `json:"repo_models,omitempty"`
 }
 
 // FactorySpending is both methods' answer: the connection and the values the
@@ -70,6 +88,21 @@ type FactorySpending struct {
 	DefaultBudgetUSD *float64           `json:"default_budget_usd" nullable:"true"`
 	AutoStartMaxUSD  *float64           `json:"auto_start_max_usd" nullable:"true"`
 	DefaultModel     string             `json:"default_model"`
+	// RepoDailyAlertPct is each capped repository's alert share, 1..99
+	// (hello factory.repo_daily_alert).
+	RepoDailyAlertPct map[string]int `json:"repo_daily_alert_pct,omitempty"`
+	// AlertsToday are the repositories whose spend reached their alert
+	// share today, UTC (hello factory.repo_daily_alert_sent).
+	AlertsToday []factory.SpendAlert `json:"alerts_today,omitempty"`
+	// WeekSpentUSD is job spending this UTC week as the weekly limit counts
+	// it; the operator's read only. Hello factory.week_spent.
+	WeekSpentUSD *float64          `json:"week_spent_usd,omitempty"`
+	RepoModels   map[string]string `json:"repo_models,omitempty"`
+	// RepoDailySpentUSD is today's (UTC) job spend for each capped
+	// repository; RepoDailyAlerting the ones past their alert percent. Read
+	// only, and only on factory.spending.
+	RepoDailySpentUSD map[string]float64 `json:"repo_daily_spent_usd,omitempty"`
+	RepoDailyAlerting []string           `json:"repo_daily_alerting,omitempty"`
 }
 
 // FactorySpendingSetParams is factory.spending_set's params as they travel.
@@ -81,7 +114,10 @@ type FactorySpendingSetParams struct {
 	DefaultBudgetUSD *float64               `json:"default_budget_usd,omitempty" nullable:"true"`
 	AutoStartMaxUSD  *float64               `json:"auto_start_max_usd,omitempty" nullable:"true"`
 	DefaultModel     *string                `json:"default_model,omitempty"`
+	RepoModels       map[string]string      `json:"repo_models,omitempty" nullable:"true"`
 	Expect           *FactorySpendingValues `json:"expect,omitempty"`
+	// RepoDailyAlertPct replaces every alert share; null clears them.
+	RepoDailyAlertPct map[string]int `json:"repo_daily_alert_pct,omitempty" nullable:"true"`
 }
 
 // FactorySpendingSet is factory.spending_set as the engine is handed it: the
@@ -100,7 +136,23 @@ type FactorySpendingKeeper interface {
 
 // FactorySpendingOf is one factory's [factory.Spending] as the wire says it.
 func FactorySpendingOf(id string, s factory.Spending) FactorySpending {
-	return FactorySpending{Factory: id, RepoDailyCapsUSD: s.RepoDailyCapsUSD, WeeklyLimitUSD: s.WeeklyLimitUSD, DefaultBudgetUSD: s.DefaultBudgetUSD, AutoStartMaxUSD: s.AutoStartMaxUSD, DefaultModel: s.DefaultModel}
+	return FactorySpending{Factory: id, RepoDailyCapsUSD: s.RepoDailyCapsUSD, WeeklyLimitUSD: s.WeeklyLimitUSD, DefaultBudgetUSD: s.DefaultBudgetUSD, AutoStartMaxUSD: s.AutoStartMaxUSD, DefaultModel: s.DefaultModel,
+		RepoDailyAlertPct: s.RepoDailyAlertPct, AlertsToday: s.AlertsToday, RepoModels: s.RepoModels}
+}
+
+// FactorySpendingViewOf is factory.spending's answer: the kept settings with
+// today's spend, the repositories past their alert percent and, for the
+// operator, the week's spend.
+func FactorySpendingViewOf(id string, v api.SpendingRead) FactorySpending {
+	out := FactorySpendingOf(id, v.Spending)
+	out.RepoDailySpentUSD = v.RepoDailySpentUSD
+	if alerting := v.Alerting(v.RepoDailySpentUSD); len(alerting) > 0 {
+		out.RepoDailyAlerting = alerting
+	}
+	if w := v.WeekSpentUSD; w != nil && *w >= 0 {
+		out.WeekSpentUSD = w
+	}
+	return out
 }
 
 func withFactorySpendingFeature(hello Hello, e Engine) Hello {
@@ -108,7 +160,7 @@ func withFactorySpendingFeature(hello Hello, e Engine) Hello {
 		return hello
 	}
 	if _, ok := e.(FactorySpendingKeeper); ok {
-		for _, word := range []string{FeatureFactoryDefaultBudget, FeatureFactoryAutoStartCap, FeatureFactoryDefaultModel, FeatureFactoryPeriodSpendCaps} {
+		for _, word := range []string{FeatureFactoryDefaultBudget, FeatureFactoryAutoStartCap, FeatureFactoryDefaultModel, FeatureFactoryPeriodSpendCaps, FeatureFactoryRepoDailyAlert, FeatureFactoryRepoDailyAlertSent, FeatureFactoryWeekSpent, FeatureFactoryRepoModels} {
 			hello = withFeature(hello, word)
 		}
 	}
@@ -124,7 +176,10 @@ type spendingSetRaw struct {
 	DefaultBudgetUSD json.RawMessage        `json:"default_budget_usd"`
 	AutoStartMaxUSD  json.RawMessage        `json:"auto_start_max_usd"`
 	DefaultModel     *string                `json:"default_model"`
+	RepoModels       json.RawMessage        `json:"repo_models,omitempty"`
 	Expect           *FactorySpendingValues `json:"expect"`
+	// RepoDailyAlertPct stays raw, as the figures do.
+	RepoDailyAlertPct json.RawMessage `json:"repo_daily_alert_pct,omitempty"`
 }
 
 // DecodeSpendingSet reads factory.spending_set's params STRICTLY and checks
@@ -139,7 +194,8 @@ func DecodeSpendingSet(raw json.RawMessage) (FactorySpendingSet, error) {
 	if err != nil {
 		return FactorySpendingSet{}, err
 	}
-	patch := api.SpendingPatch{RepoDailyCapsUSD: p.RepoDailyCapsUSD, WeeklyLimitUSD: p.WeeklyLimitUSD, DefaultBudgetUSD: p.DefaultBudgetUSD, AutoStartMaxUSD: p.AutoStartMaxUSD, DefaultModel: p.DefaultModel}
+	patch := api.SpendingPatch{RepoDailyCapsUSD: p.RepoDailyCapsUSD, WeeklyLimitUSD: p.WeeklyLimitUSD, DefaultBudgetUSD: p.DefaultBudgetUSD, AutoStartMaxUSD: p.AutoStartMaxUSD, DefaultModel: p.DefaultModel,
+		RepoDailyAlertPct: p.RepoDailyAlertPct, RepoModels: p.RepoModels}
 	if patch.Empty() {
 		return FactorySpendingSet{}, Errorf(CodeBadParams, "name a spending field to change")
 	}
@@ -150,7 +206,8 @@ func DecodeSpendingSet(raw json.RawMessage) (FactorySpendingSet, error) {
 		return FactorySpendingSet{}, Errorf(CodeBadParams, "changing a spending limit requires expect from the last spending read")
 	}
 	if e := p.Expect; e != nil {
-		expect := factory.Spending{RepoDailyCapsUSD: e.RepoDailyCapsUSD, WeeklyLimitUSD: e.WeeklyLimitUSD, DefaultBudgetUSD: e.DefaultBudgetUSD, AutoStartMaxUSD: e.AutoStartMaxUSD, DefaultModel: strings.TrimSpace(e.DefaultModel)}
+		expect := factory.Spending{RepoDailyCapsUSD: e.RepoDailyCapsUSD, WeeklyLimitUSD: e.WeeklyLimitUSD, DefaultBudgetUSD: e.DefaultBudgetUSD, AutoStartMaxUSD: e.AutoStartMaxUSD, DefaultModel: strings.TrimSpace(e.DefaultModel),
+			RepoDailyAlertPct: e.RepoDailyAlertPct, RepoModels: e.RepoModels}
 		if err := expect.Check(); err != nil {
 			return FactorySpendingSet{}, Errorf(CodeBadParams, "expect: %s", err.Error())
 		}

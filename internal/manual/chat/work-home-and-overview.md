@@ -12,7 +12,7 @@ Work opens the page across the workstreams you belong to. It never includes a wo
 
 A workstream opens on “Overview”, before “Tasks”, “Chats” and “Files”. “Create workstream” lands here too; the retired offer to draft a brief and tasks does not appear. The purpose is the same field as the workstream's goal. “Edit purpose” saves it for the workstream and its Afi.
 
-Overview shows at most two Asks, four Running rows and two results from today. With fewer than four running tasks it opens their last three work steps. A larger list uses one row per piece of work, grouping tasks under their shared heading. “All tasks” opens Tasks. Empty sections and side blocks are absent. Standing orders show their real schedules; an order switched off says "Off".
+Overview shows at most two Asks, four Running rows and two results from today. With fewer than four running tasks it opens their last three work steps. A larger list uses one row per piece of work, grouping tasks under their shared heading. “All tasks” opens Tasks. Empty sections and side blocks are absent. Automations show their real schedules; an automation switched off says "Off".
 
 A result previews the first four lines, up to 600 characters, of the actual result document in Files. An upload or link has no invented text preview. “Send back” opens that task's existing Send back composer: the same task action and doer rules apply.
 
@@ -31,6 +31,10 @@ The Work rail nests children under their parent. “Archived · N” sits below 
 ## Find an archived workstream again — Archived list, Bring back
 
 In an organization the archive is kept on its server, so “Archived · N” and the Archived list survive a refresh or a restart and include what someone else archived, limited to workstreams you belong to. Each row in the Archived list has **Bring back**, which returns it to the Work list for everyone; opening the row and choosing Bring back in More does the same. No other list (Work, the Inbox, search pickers, requests) shows an archived workstream. An engine older than this lists only what this computer archived.
+
+## Move a task between Personal and an organization
+
+Ask Afi to move the task and name its destination. Review the destination on the card and press **Move task**. The task keeps its owner and conversation. If the move is interrupted, reopen the conversation in the original space and press **Finish move**. Stop a running task before moving it. Tasks that still belong to a job, chat, or linked set stay in their project.
 
 ## Catch me up on an Ask
 

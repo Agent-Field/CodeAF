@@ -214,9 +214,9 @@ func jobVerbNeed(verb string) string {
 	case "run", "start", "start_now", "stop", "pause", "retry", "retry/estimate", "rerun", "resume", ResumeAutoVerb,
 		"publish", "publish_anyway", "retry_publish", "open_pr", "pr-ready", "steps/{sid}/stop", "steps/{sid}/rerun":
 		return acl.VerbRun
-	case "steer", "reply", "priority", "reassign", "assignee", "change_assignee", "unassign":
+	case "steer", "reply", StepMessageVerb, "priority", "reassign", "assignee", "change_assignee", "unassign":
 		return acl.VerbSteer
-	case "answer", "spend_answer", "reject_plan", "approve":
+	case "answer", "spend_answer", "reject_plan", "approve", ReapproveVerb:
 		return acl.VerbAnswer
 	default:
 		return acl.VerbEdit

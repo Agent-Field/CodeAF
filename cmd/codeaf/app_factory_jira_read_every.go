@@ -1,0 +1,24 @@
+package main
+
+import (
+	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/factory/jira"
+)
+
+// jiraWireStatus is the connection's status with how often this host's own
+// poll reads Jira ([appwire.FactoryJiraStatus.ReadEverySeconds]), said only
+// while that poll runs.
+func (h *appFactoryHost) jiraWireStatus(id string, st jira.Status) appwire.FactoryJiraStatus {
+	out := jiraWireStatus(id, st)
+	h.loopMu.Lock()
+	running, every := h.jira.stop != nil, h.jira.every
+	h.loopMu.Unlock()
+	if !running {
+		return out
+	}
+	if every <= 0 {
+		every = factoryPollEvery
+	}
+	out.ReadEverySeconds = int(every.Seconds())
+	return out
+}

@@ -166,7 +166,7 @@ func nextGate(job factory.Item, history map[int]factory.Item, v Viewer, now time
 		if gate.When != "" && gate.When != "always" {
 			return nil
 		}
-		if factory.Automatic(job) && gate.Who == "" && !factory.PersonOnly(gate) {
+		if factory.Automatic(job) && factory.StageApprover(job, gate) == "" && !factory.PersonOnly(gate) {
 			return nil
 		}
 		if !v.Solo && !gateWaitsFor(gate, job, v) {
@@ -183,13 +183,16 @@ func nextGate(job factory.Item, history map[int]factory.Item, v Viewer, now time
 }
 
 func gateWaitsFor(gate factory.Stage, job factory.Item, v Viewer) bool {
-	switch gate.Who {
+	// The approver the gate waits on for this job: a per-path approver when
+	// the job's files touch its path ([factory.StageApprover]).
+	who := factory.StageApprover(job, gate)
+	switch who {
 	case factory.ApproverOperator:
 		return v.Operator
 	case "":
 		return v.Handle != "" && (job.Person() == "" || job.Person() == v.Handle)
 	default:
-		return factory.NormalizeHandle(gate.Who) == v.Handle
+		return factory.NormalizeHandle(who) == v.Handle
 	}
 }
 

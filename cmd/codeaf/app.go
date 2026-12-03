@@ -73,6 +73,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/shell"
+	"github.com/Agent-Field/codeaf/internal/skills"
 	"github.com/Agent-Field/codeaf/internal/store"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 	"github.com/Agent-Field/codeaf/internal/tui3"
@@ -235,6 +236,15 @@ func runApp(args []string) error {
 		}
 		return proc.Search.SearchConversations(terms, limit)
 	}
+	// An entries read never opens the engine for this: until something else
+	// has opened the conversation store, entries carry no search row.
+	appMessageRefs = func(chat string) ([]store.MessageRef, error) {
+		proc := openedEngineProcess()
+		if proc == nil || proc.Search == nil {
+			return nil, nil
+		}
+		return proc.Search.MessageRefs(chat)
+	}
 	// ONE SUPERVISOR FOR EVERY CONVERSATION THE APP BUILDS (appservices.go).
 	services := openAppServices()
 	appServiceDoor.Store(services)
@@ -262,7 +272,7 @@ func runApp(args []string) error {
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", appwire.FeatureKnowledgeModelEffort, "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads, appwire.FeatureTasksThinkingTokens, appwire.FeatureCrewsPeople, appwire.FeatureRolesSpend, appwire.FeatureMe}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -331,6 +341,7 @@ type appConversation interface {
 // new one in a workspace. Minted is a folder this process minted a moment ago
 // for agents.create: nobody else can be holding it, so it is never joined.
 type appOpenAsk struct {
+	jobManager         bool
 	firstQuote         *provider.QuoteBudget
 	Hosted             *appHostedOpen
 	IntentSiblingNames func() []string
@@ -462,7 +473,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		}
 		eng, err := assembleEngine(h, workspace, transcript, workspace, ask.IntentSiblingNames)
 		if err == nil {
-			eng.LocalSubmitContext = chatStartSubmitContext(ask.firstQuote)
+			eng.LocalSubmitContext = appTurnQuoteContext(chatStartSubmitContext(ask.firstQuote))
 			// In-process chats are the desktop's hot path. Remote surfaces keep
 			// one frame per event until someone measures them.
 			eng.DeltaWindow = remote.DefaultDeltaWindow
@@ -572,10 +583,15 @@ func appJoinExisting(ask appOpenAsk, launch *remote.LaunchShape) (*appConn, erro
 		// A JOIN CARRIES THE APP'S LAUNCH, and the engine applies what of it a
 		// conversation another window opened can carry (engine.go's JoinedWith).
 		hello := remote.Hello{Workspace: ask.Workspace, Session: ask.Transcript, Join: true, Launch: launch}
-		// A CONVERSATION THIS PROCESS ALREADY HOLDS IS LENT, NEVER REOPENED:
-		// the factory worker's running stage is the app's own, not another
-		// window's (app_lend.go). Only a factory stage is lent.
-		if agent, ok := liveStageFor(ask.Transcript); ok {
+		// A stage or a job's manager that this process already holds can
+		// share its journal with the desk through a borrowed view.
+		live := func() (*session.Agent, bool) {
+			if ask.jobManager {
+				return session.LiveAgentFor(ask.Transcript)
+			}
+			return liveStageFor(ask.Transcript)
+		}
+		if agent, ok := live(); ok {
 			return appLendLive(agent, ask, hello)
 		}
 		deadline := time.Now().Add(appHostJoinWait)
@@ -616,6 +632,9 @@ func appJoinExisting(ask appOpenAsk, launch *remote.LaunchShape) (*appConn, erro
 		// one holding it answers; opening it here as well would be refused by
 		// its journal's lock, and is never tried while somebody holds it.
 		if session.InUse(ask.Transcript) {
+			if agent, ok := live(); ok {
+				return appLendLive(agent, ask, hello)
+			}
 			dialer.Timeout = appHostDialTimeout
 			for _, path := range enginehost.Sockets() {
 				if expired() {
@@ -783,7 +802,8 @@ type appBackend struct {
 	clipboard clipboard.Copier
 	// local is the factory this engine serves or joined for its own person,
 	// only once a window asks (appfactory_setup.go).
-	local appLocalFactory
+	local      appLocalFactory
+	hostedOrgs appHostedOrgs
 	// setupGitHub is the first run's browser sign-ins (appfactory_setup_github.go).
 	setupGitHub appSetupGitHub
 	// startedAt is when this backend was made, and lastResume what its start
@@ -859,6 +879,10 @@ type appBackend struct {
 
 	sweepStop chan struct{}
 	sweepDone chan struct{}
+
+	// The factory outbox (appfactory_outbox.go), made on first use.
+	outboxOnce    sync.Once
+	factoryOutbox *appFactoryOutbox
 	// left closes when Close begins, whatever started the leaving: the app's
 	// pipe closing, its shutdown request, a signal or the app's process ending.
 	// runApp bounds the leaving from that moment (appleave.go).
@@ -1697,6 +1721,8 @@ type appCreatePrep struct {
 	resolved         string
 	text             string
 	kept             []appAttach
+	// reads are the first message's reads as the record keeps them.
+	reads []session.MessageRead
 	// creation is what the first message states ([appSending.creation]):
 	// an explicit none from [appBackend.prepareCreate], a crew's id when a
 	// crew start sets it, nil for a bare open with no words.
@@ -1739,7 +1765,16 @@ func (b *appBackend) prepareCreate(ask appwire.CreateAsk) (appCreatePrep, error)
 	if err := appAttachChars(kept); err != nil {
 		return appCreatePrep{}, err
 	}
-	return appCreatePrep{ask: ask, resolved: resolved, text: strings.TrimSpace(ask.Text), kept: kept, creation: appNoTeam()}, nil
+	// THE FIRST MESSAGE'S READS ARE CHECKED WHOLE WITH THE REST, as
+	// agents.send checks them: a read that is refused makes nothing.
+	reads, err := appKeptReads(ask.Reads)
+	if err != nil {
+		return appCreatePrep{}, err
+	}
+	if len(reads) > 0 && strings.TrimSpace(ask.Text) == "" && len(kept) == 0 {
+		return appCreatePrep{}, appwire.Errorf(appwire.CodeBadParams, "reads need a first message to keep them on")
+	}
+	return appCreatePrep{ask: ask, resolved: resolved, text: strings.TrimSpace(ask.Text), kept: kept, creation: appNoTeam(), reads: reads}, nil
 }
 
 // createAgentHeld is [appBackend.CreateAgent] after its preparation and up to,
@@ -1804,6 +1839,14 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 		if first.shown == nil && ask.Said != nil && first.words != "" {
 			first.shown = &appSending{text: said}
 		}
+		// THE FIRST MESSAGE KEEPS ITS READS as a sent one does: the entry shows
+		// what the app read for its references.
+		if len(prep.reads) > 0 && first.words != "" {
+			if first.shown == nil {
+				first.shown = &appSending{text: said}
+			}
+			first.shown.reads = prep.reads
+		}
 		// The first words are the person's own message, so they state the
 		// creation context the door knows: an explicit none for agents.create,
 		// the crew's id for the goal crews.start hands its new manager.
@@ -1818,6 +1861,14 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 				first.shown = &appSending{text: said, bare: true}
 			}
 			first.shown.firstQuote = prep.firstQuote
+		}
+		// What the app read to write the first message is kept on it, as
+		// agents.send keeps a later message's reads.
+		if first.words != "" && len(prep.reads) > 0 {
+			if first.shown == nil {
+				first.shown = &appSending{text: said}
+			}
+			first.shown.reads = prep.reads
 		}
 		a.transcript = transcript
 		// THE NAME THE TAB DRAWS UNTIL THE ENGINE'S ARRIVES is the one the engine
@@ -2188,7 +2239,7 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	}
 	// A stored conversation carries its model even before another turn.
 	// Opening without it would replace the saved choice with the profile default.
-	ask := appOpenAsk{Workspace: workspace, Transcript: transcript, Model: view.Model, ClockS: appProposedClockS}
+	ask := appOpenAsk{Workspace: workspace, Transcript: transcript, Model: view.Model, ClockS: appProposedClockS, jobManager: jobModel != nil}
 	b.locked(func() { ask.TeamListeningSince = a.listening })
 	ask.IntentSiblingNames = func() []string {
 		var names []string
@@ -3032,6 +3083,22 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 				return turn, nil
 			}
 		}
+		// A ROLE'S DAY BUDGET is held the same way: every chat of the role
+		// together, refused before the engine hears of the turn.
+		if _, roleLimit, chats := b.roleDayBudget(id); roleLimit > 0 {
+			spent, err := roleSpentToday(chats, now)
+			if err != nil {
+				return 0, appLedgerError(err)
+			}
+			if spent >= roleLimit {
+				if firstQuote != nil {
+					return 0, appwire.Errorf(appwire.CodeConflict, "the destination reached its role's day budget")
+				}
+				turn := b.roleDayRefused(a, live, text, clientID, spent, roleLimit)
+				b.locked(func() { a.failedShown = shown })
+				return turn, nil
+			}
+		}
 		// The agent's budget is bound again, so a raise for today ends at midnight.
 		if err := b.bindBudgetConn(id, live.conn); err != nil {
 			return 0, appEngineError(err)
@@ -3219,6 +3286,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	// ([session.NoChangeReply]), so they are kept back from the page until
 	// they cannot be: a reply that is only the token is never drawn.
 	withheld := true
+	// thoughtMS is how long the agent thought before the message being
+	// streamed, which its entry carries ([appwire.Entry.ThinkingMS]).
+	var thoughtMS int64
 	// sayReply ends the message being streamed and says it as kind, unless it
 	// said nothing or only withdrew itself.
 	//
@@ -3239,6 +3309,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			reply.Reset()
 			withheld = true
 			replyRun = ""
+			thoughtMS = 0
 		}()
 		if words == "" || session.IsNoChangeReply(words) {
 			return
@@ -3253,14 +3324,16 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		if kind == appwire.EntryAnswer && !discarded {
 			latestAnswer = entryID
 		}
-		entry(appwire.Entry{ID: entryID, Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words)})
+		entry(appwire.Entry{ID: entryID, Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words), ThinkingMS: thoughtMS})
 	}
 	// A THOUGHT IS SHOWN WHILE IT HAPPENS AND NEVER SAVED: its words go out
 	// as turn.thinking, and its length once the agent moves on.
 	var thoughtAt time.Time
 	endThought := func() {
 		if !thoughtAt.IsZero() {
-			live.box.Event(appwire.EventTurnThinkingDone, appwire.TurnThinkingDone{Agent: id, Turn: turn, Seconds: appwire.ThinkingSeconds(b.now().Sub(thoughtAt))})
+			took := b.now().Sub(thoughtAt)
+			thoughtMS += took.Milliseconds()
+			live.box.Event(appwire.EventTurnThinkingDone, appwire.TurnThinkingDone{Agent: id, Turn: turn, Seconds: appwire.ThinkingSeconds(took)})
 			thoughtAt = time.Time{}
 		}
 	}
@@ -3324,7 +3397,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			// the page, and a move to another model is said once.
 			reply.Reset()
 			withheld = true
-			thoughtAt = time.Time{}
+			thoughtAt, thoughtMS = time.Time{}, 0
 			// A wait already said with its countdown is not said twice; the
 			// attempt is the turn's own count of them either way.
 			announce := false
@@ -3436,8 +3509,18 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 					notice.NoticeKind = event.NoticeKind
 				}
 				notice.Skills = append([]string(nil), event.Skills...)
+				if len(event.Skills) > 0 {
+					_ = skills.NoteUses(config.ProfileDir(), event.Skills, id, b.now())
+				}
 				notice.Unrecorded = event.Unrecorded
 				entry(notice)
+				// The profile keeps which skills each turn carried, for the
+				// Library's Used counts and Recent uses (L08, L09). A log
+				// that cannot be written costs a count, never the turn.
+				if event.NoticeKind == session.NoticeKindSkills && len(event.Skills) > 0 {
+					dir, names := config.ProfilePath(b.profileDir, ""), append([]string(nil), event.Skills...)
+					go func() { _ = skills.RecordUse(dir, id, names, time.Now()) }()
+				}
 				// AN UNRECORDED NOTICE IS IN NO RECORD A RETURNING SURFACE
 				// REDRAWS ([session.Event.Unrecorded]): memory's lines and a
 				// factory's progress are said for the moment or held in memory
@@ -4253,6 +4336,8 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 
 	var transcript string
 	var at time.Time
+	var totals appwire.EntryTotals
+	var older int
 	marks := map[int]appTurnMark{}
 	b.locked(func() {
 		transcript, at = a.transcript, a.view.UpdatedAt
@@ -4285,16 +4370,16 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		appFillJobHistory(jobs, appRecordItems(record))
 		record.Earlier = appLinkJobHistory(record.Earlier, jobs)
 		record.Entries = appLinkJobHistory(record.Entries, jobs)
-		page, more, err = appEntryPageOf(id, record, at, marks, notes, before, limit, func(item session.DisplayEntry) appwire.ToolFacts {
+		page, more, older, err = appEntryPageTotaled(id, record, at, marks, notes, before, limit, func(item session.DisplayEntry) appwire.ToolFacts {
 			return b.appEntryFacts(a, item)
-		}, b.crewFormedEntries(id), footers)
+		}, b.crewFormedEntries(id), &totals, footers)
 		return err
 	})
 	if err != nil {
 		return appwire.EntriesResult{}, appEntriesBusy(err)
 	}
 	appMarkStepBrief(page, transcript)
-	return appwire.EntriesResult{Entries: page, More: more, LocalFallback: remoteErr != nil}, nil
+	return appwire.EntriesResult{Entries: page, More: more, Older: &older, LocalFallback: remoteErr != nil, Messages: &totals}, nil
 }
 
 // appEntriesBusy says a reading refused at the gate as busy, so a client asks
@@ -4339,8 +4424,24 @@ func appEntryPageWith(id string, record session.Record, at time.Time, marks map[
 // however long the record is, and a notice's id is a cursor like any other
 // entry's.
 func appEntryPageOf(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, kept ...[]appKeptFooter) ([]appwire.Entry, bool, error) {
+	page, more, _, err := appEntryPageTotaled(id, record, at, marks, notes, before, limit, facts, formed, nil, kept...)
+	return page, more, err
+}
+
+// appEntryPageCounted is appEntryPageOf with older: how many of the record's
+// own entries (messages, tool rows, formed rows) sit before the page. Service
+// notices are not counted.
+func appEntryPageCounted(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, kept ...[]appKeptFooter) ([]appwire.Entry, bool, int, error) {
+	return appEntryPageTotaled(id, record, at, marks, notes, before, limit, facts, formed, nil, kept...)
+}
+
+// appEntryPageTotaled is [appEntryPageCounted] that also counts the whole
+// transcript's messages into totals when it is not nil, from the same shaped
+// entries every page is cut from.
+func appEntryPageTotaled(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, totals *appwire.EntryTotals, kept ...[]appKeptFooter) ([]appwire.Entry, bool, int, error) {
 	items, places := appRecordPlaced(record)
 	all, from := appEntryShapes(id, items, at, marks)
+	appStampMessageSeqs(id, all, from, items)
 	appMarkProgress(all, from, places, record.Progress)
 	if len(record.ReplyReferences) > 0 {
 		for i, item := range from {
@@ -4364,11 +4465,14 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 	if words := strings.TrimSpace(record.Unreadable); words != "" {
 		all = append(all, appwire.Entry{ID: "unreadable", Agent: id, Kind: appwire.EntryNotice, At: at, Text: words})
 	}
+	if totals != nil {
+		*totals = appEntryTotalsOf(all)
+	}
 	var reader *appNoticeReader
 	if notes != nil {
 		r, err := notes()
 		if err != nil {
-			return nil, false, err
+			return nil, false, 0, err
 		}
 		reader = r
 	}
@@ -4407,7 +4511,7 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 			}
 		}
 		if end < 0 {
-			return nil, false, appwire.Errorf(appwire.CodeNotFound, "this conversation has no entry %s", before)
+			return nil, false, 0, appwire.Errorf(appwire.CodeNotFound, "this conversation has no entry %s", before)
 		}
 	}
 	if reader != nil && bound != nil {
@@ -4454,7 +4558,7 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 	}
 	transcript, err := appDressedPage(items, all, from, start, end, facts)
 	if err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	page := make([]appwire.Entry, 0, len(order))
 	ti, ni := 0, len(notices)-1
@@ -4469,7 +4573,7 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 			ti++
 		}
 	}
-	return page, more, nil
+	return page, more, start, nil
 }
 
 // appDressedPage is the transcript entries start to end, each tool row
@@ -4617,6 +4721,7 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 			}
 			msg := m
 			entry.ID, entry.Kind, entry.Text, entry.Msg = appAnswerEntryID(n, msg), appwire.EntryAnswer, strings.TrimSpace(item.Text), &msg
+			entry.ThinkingMS = item.ThinkingMS
 			if update[i] && item.Role == "assistant" {
 				entry.Kind = appwire.EntryUpdate
 			}
@@ -5400,6 +5505,7 @@ func (b *appBackend) Close() error {
 		balances.stop()
 	}
 	b.closeFactories()
+	b.closeHostedOrgs()
 	lap("factories")
 	// What was mid-reply and what was running is written down before anything
 	// stops, so the next start can carry on (appquit.go).
@@ -5658,7 +5764,7 @@ func appEngineError(err error) error {
 	if errors.Is(err, directory.ErrRevoked) {
 		return &appwire.Error{Code: appwire.CodeEngine, Message: appRemoved}
 	}
-	return &appwire.Error{Code: appwire.CodeEngine, Message: redact.Secrets(plainWords(err.Error()))}
+	return appwire.Because(appwire.CodeEngine, redact.Secrets(plainWords(err.Error())), err)
 }
 
 // appMissingKey says whether err is the refusal for want of any provider: the

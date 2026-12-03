@@ -77,7 +77,7 @@ func stepControl(it *factory.Item, name string, rerun bool, words, model string,
 			p := s.Phases[i]
 			// An extra task that waits after the step keeps its instructions (task.go).
 			s.Phases[i] = factory.Phase{Name: p.Name, Kind: p.Kind, Note: p.Note, State: factory.PhasePending,
-				RoundCosts: p.RoundCosts, Result: p.Result, Task: p.Task}
+				RoundCosts: p.RoundCosts, RoundModelCosts: p.RoundModelCosts, Result: p.Result, Task: p.Task}
 			if len(p.RoundCosts) > 0 {
 				s.Phases[i].Round = p.Round + 1
 			}
@@ -208,6 +208,21 @@ func lastBegun(it *factory.Item) int {
 // Model), so a check, an approval or a fixed step refuses one, and a refusal
 // moves nothing.
 func StepRerun(it *factory.Item, name, words, model string, now time.Time) error {
+	return StepRerunFrom(it, name, words, model, factory.RerunFromRound, now)
+}
+
+// StepRerunFrom is [StepRerun] with the person's scope for it
+// ([factory.RerunFromRound], the default, or [factory.RerunFromStart]).
+// BOTH KEEP THE EARLIER STEPS, THEIR SPEND AND THE STEP'S OWN HISTORY: every
+// earlier try stays in the step's round lines and the new try's number is
+// the next one, never round 1 again (a try's receipts are kept by its
+// number). From round 1 the new try carries nothing the step's earlier tries
+// left for it: no last result and no open conversation, as on the step's
+// first round.
+func StepRerunFrom(it *factory.Item, name, words, model, from string, now time.Time) error {
+	if !factory.RerunFromKnown(from) {
+		return StepControlRefusal(factory.ErrRerunFrom.Error())
+	}
 	model = strings.TrimSpace(model)
 	i := factory.StageIndex(it.Stages, name)
 	if model != "" {
@@ -228,11 +243,35 @@ func StepRerun(it *factory.Item, name, words, model string, now time.Time) error
 	if err := stepControl(it, name, true, words, model, now); err != nil {
 		return err
 	}
+	if from == factory.RerunFromStart {
+		freshStart(it, name)
+	}
 	if model != "" {
 		st := &it.Stages[i]
 		st.Model, st.By, st.Why = model, factory.ByYou, oneLine(words)
 	}
 	return nil
+}
+
+// freshStart takes off the rerun step what its earlier tries left for the
+// next one: its last result (a checkout the factory refused is kept, since
+// that refusal stands) and a conversation carried for an unfinished plan
+// report, so the try runs as the step's first round did.
+func freshStart(it *factory.Item, name string) {
+	for i := range it.Stream.Phases {
+		p := &it.Stream.Phases[i]
+		if p.Name != name {
+			continue
+		}
+		if p.Result != nil && refusedCheckout(*p.Result) == nil {
+			p.Result = nil
+		}
+		if p.Chat != "" {
+			p.Chat, p.Carry = "", nil
+			p.State = factory.PhasePending
+		}
+		return
+	}
 }
 
 // RetryFailedStep prepares an approved retry on a local conversation step.

@@ -6,7 +6,15 @@ import "time"
 type RoleBuildRequest struct {
 	Brief string `json:"brief"`
 	Model string `json:"model,omitempty"`
+	// Chat drafts the role from that chat's conversation (hello
+	// roles.build_from_chat): the person's and the agent's words, newest kept
+	// when long, go to the model with the brief, which may then be empty. The
+	// estimate prices the whole prompt, chat included.
+	Chat string `json:"chat,omitempty"`
 }
+
+// FeatureRoleBuildFromChat advertises roles.build.estimate's chat param.
+const FeatureRoleBuildFromChat = "roles.build_from_chat"
 
 type RoleBuildEstimate struct {
 	ID              string     `json:"id,omitempty"`

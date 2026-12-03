@@ -71,11 +71,13 @@ type (
 // updated_at and nothing else (its counts are zero and its content is 404).
 type WorkstreamSummary struct {
 	// Glyph and Color are the project's saved mark choices, when set.
-	Glyph      string          `json:"glyph,omitempty"`
-	Color      string          `json:"color,omitempty"`
-	ID         string          `json:"id"`
-	Name       string          `json:"name"`
-	Stage      string          `json:"stage" jsonschema:"enum=shaping,enum=building,enum=ongoing,enum=place,enum=done"`
+	Glyph string `json:"glyph,omitempty"`
+	Color string `json:"color,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Stage string `json:"stage" jsonschema:"enum=shaping,enum=building,enum=ongoing,enum=place,enum=done"`
+	// ReviewOn is the project's next review date (YYYY-MM-DD), when set.
+	ReviewOn   string          `json:"review_on,omitempty"`
 	Owner      WorkstreamOwner `json:"owner"`
 	SharedWith []string        `json:"shared_with"`
 	Shares     []Share         `json:"shares"`
@@ -245,11 +247,13 @@ type WorkstreamAppearance struct {
 // WorkstreamPatch is PATCH /v1/workstreams/{id}'s body: any subset, and an
 // array that is sent replaces the one kept.
 type WorkstreamPatch struct {
-	FoldInto  string                `json:"fold_into,omitempty"`
-	Unfold    string                `json:"unfold,omitempty"`
-	Name      *string               `json:"name,omitempty"`
-	Purpose   *string               `json:"purpose,omitempty"`
-	Stage     *string               `json:"stage,omitempty"`
+	FoldInto string  `json:"fold_into,omitempty"`
+	Unfold   string  `json:"unfold,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Purpose  *string `json:"purpose,omitempty"`
+	Stage    *string `json:"stage,omitempty"`
+	// ReviewOn sets the review day (YYYY-MM-DD); "" clears it.
+	ReviewOn  *string               `json:"review_on,omitempty"`
 	Pages     *[]WorkstreamPage     `json:"pages,omitempty"`
 	Decisions *[]WorkstreamDecision `json:"decisions,omitempty"`
 	Sources   *[]WorkstreamSource   `json:"sources,omitempty"`

@@ -140,17 +140,37 @@ type Config struct {
 	// AfiExternalUndoers compensates creations on the viewer's original
 	// provider connection. An absent adapter leaves its receipts visible.
 	AfiExternalUndoers map[string]AfiExternalUndoer
+	// WorkstreamAgentModel answers the model, with any effort suffix, that
+	// [Config.WorkstreamAgent] runs an ordinary message on for the
+	// conversation whose profile folder is profile. Nil says nothing.
+	WorkstreamAgentModel func(profile string) string
 	// TaskCommentEstimate checks the selected model's allow rules and quotes
 	// a named-agent comment without running a model.
-	TaskCommentEstimate   func(ctx context.Context, key, model, text string) (float64, error)
-	AfiPlanningEstimate   func(ctx context.Context, key, model, text string) (float64, error)
-	AfiBriefModel         func() string
-	AfiBriefPrice         func(context.Context, string, string) (factory.AfiPrice, error)
-	AfiAskContextRun      func(context.Context, string, string, string, factory.AfiPrice) (string, string, float64, error)
-	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	TaskCommentEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	AfiPlanningEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	AfiBriefModel       func() string
+	AfiBriefPrice       func(context.Context, string, string) (factory.AfiPrice, error)
+	AfiAskContextRun    func(context.Context, string, string, string, factory.AfiPrice) (string, string, float64, error)
+	AfiBriefRun         func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	// AfiBriefPreviewRun writes a sample brief in a style under an approved
+	// preview quote; nil serves no brief preview.
+	AfiBriefPreviewRun func(context.Context, string, string, string, factory.AfiPrice, factory.AfiBriefStyle) (string, float64, error)
+	// OrgLearnRun reads one chunk of the organization's admitted inputs with
+	// the Afi model route and answers the learned pages as JSON, with the
+	// provider's dollar receipt. It shares AfiBriefModel and AfiBriefPrice.
+	OrgLearnRun func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	// OrganizeSuggestRun asks the organization's model, within the approved
+	// price, where a person's unfiled chats and files belong
+	// (org_organize_suggest.go): key, model, input, price -> a JSON list of
+	// {id, to, why}, what it cost. Nil offers no proposed moves.
+	OrganizeSuggestRun    func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
-	FollowSummary         func(ctx context.Context, key, model, text string, ceiling float64) (prose, servedModel string, usd float64, err error)
-	AfiSources            AfiSourceConfig
+	// TextModel is the model a text call that names model runs on: the
+	// host's one-model pin, whatever the call names. EVERY QUOTE IS BOUND TO
+	// IT, so a quote, its send and its receipt name one model. Nil is model.
+	TextModel     func(model string) string
+	FollowSummary func(ctx context.Context, key, model, text string, ceiling float64) (prose, servedModel string, usd float64, err error)
+	AfiSources    AfiSourceConfig
 	// WorkstreamAgents lists the named agents and crews a workstream's tasks
 	// may be done by (workstream_task_doers.go). It is THE SEAM for the
 	// organization's agent list (org-space DESIGN §4.6): nil is an
@@ -260,7 +280,9 @@ type Handler struct {
 	drivers driverHands
 	// agentDesk holds each organization workstream's server agent and its
 	// conversation (workstream_agent.go).
-	agentDesk               agentDesk
+	agentDesk agentDesk
+	// runOnStates is what runner chats' computers last said (chat_run_on_state.go).
+	runOnStates             runOnStates
 	commentQuotes           commentQuotes
 	taskRetryQuotes         taskRetryQuotes
 	afiMu                   sync.Mutex
@@ -282,6 +304,9 @@ type Handler struct {
 	// that wait on someone invited who has not joined (invite_chase.go). It
 	// shares ordersMu and ordersClosed with the orders' timer.
 	chaseTimer *time.Timer
+	// ciTimer wakes every [ciWatchEvery] to read the CI that standing orders
+	// watch (workstream_order_ci.go). It shares ordersMu and ordersClosed.
+	ciTimer *time.Timer
 	// workerSettled is when a runner's request last settled the floor
 	// ([Handler.workerSettleDue]).
 	workerSettleMu sync.Mutex
@@ -420,6 +445,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/queue", h.queue)
 	h.read("/v1/jobs/{id}", h.job)
 	h.read("/v1/jobs/{id}/thread", h.thread)
+	h.read("/v1/jobs/{id}/steps/{step}/conversation", h.stepConversation)
 	h.read("/v1/events", h.events)
 	h.read("/v1/phone/needs", h.phoneSpace)
 	h.read("/v1/phone/changes", h.phoneSpace)
@@ -431,13 +457,16 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.route("/v1/repos", map[string]http.HandlerFunc{http.MethodGet: h.repos, http.MethodPut: h.setRepos})
 	h.read("/v1/repos/{owner}/{repo}/pipeline", h.pipeline)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/edit-source", h.pipelineEditSource)
+	h.read("/v1/repos/{owner}/{repo}/pipeline/last-change", h.pipelineLastChange)
 	h.read("/v1/repos/{owner}/{repo}/read", h.repoRead)
 	h.markPassiveRead(http.MethodGet, repoIssuesPath)
 	h.read(repoIssuesPath, h.repoIssues)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/prs", h.pipelinePRs)
 	h.read("/v1/repos/{owner}/{repo}/dryrun", h.dryrun)
 	h.read("/v1/repos/{owner}/{repo}/estimate", h.estimateNew)
+	h.read("/v1/repos/{owner}/{repo}/step-estimates", h.stepModelEstimates)
 	h.read("/v1/repos/{owner}/{repo}/facts", h.repoFacts)
+	h.route("/v1/repos/{owner}/{repo}/branch-prefix", map[string]http.HandlerFunc{http.MethodPut: h.setRepoBranchPrefix})
 	h.read("/v1/github", h.github)
 	h.route("/v1/github/grant", map[string]http.HandlerFunc{http.MethodPut: h.grantGitHub})
 	h.route("/v1/github/poll", map[string]http.HandlerFunc{http.MethodPost: h.pollGitHub})
@@ -467,6 +496,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/factory-days/today", h.factoryDay)
 	h.read("/v1/spend/repos", h.spendRepos)
 	h.read("/v1/spend/models", h.spendModels)
+	h.read("/v1/pipelines/performance", h.pipelinePerformance)
 	h.jobVerbs()
 	h.goAheadRoutes()
 	h.teamRoutes()
@@ -490,7 +520,10 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.mySpaceRoutes()
 	h.afiRoutes()
 	h.orgAgentRoutes()
+	h.orgAgentAskRoutes()
 	h.orgLibraryRoutes()
+	h.orgLearningRoutes()
+	h.accessAskRoutes()
 	h.searchRefRoutes()
 	h.orgLibraryRoleRoutes()
 	h.orgSkillRoutes()
@@ -507,6 +540,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.scheduleOrderTimer()
 	h.startConfiguredAfi()
 	h.scheduleInviteChase()
+	h.scheduleCIWatch()
 	if config.Store != nil {
 		h.setupMu.Lock()
 		if saved, err := h.loadSetup("local"); err == nil {
@@ -690,6 +724,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, teamHandleRefusal)
 		return
 	}
+	if session, ok := h.credential(r); ok && session.profile != nil && !worker && !guestPathAllowed(r.Method, path.Clean(r.URL.Path)) && h.isGuest(session.profile.Handle) {
+		h.fail(w, http.StatusForbidden, guestRefusal)
+		return
+	}
 	// Noncanonical paths are refused here so ServeMux cannot replace the JSON
 	// contract with an HTML redirect that carries no factory identity.
 	if r.URL.Path != path.Clean(r.URL.Path) {
@@ -763,6 +801,20 @@ func (h *Handler) read(pattern string, handler http.HandlerFunc) {
 	h.route(pattern, map[string]http.HandlerFunc{http.MethodGet: handler})
 }
 
+// routeMethod registers a method in the mux when two path patterns overlap.
+func (h *Handler) routeMethod(method, pattern string, handler http.HandlerFunc) {
+	h.mux.HandleFunc(method+" "+pattern, withRouteCaller(pattern, handler))
+}
+
+func withRouteCaller(pattern string, handler http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if ctx := githubcalls.WithCaller(r.Context(), r.Method+" "+pattern); ctx != r.Context() {
+			r = r.WithContext(ctx)
+		}
+		handler(w, r)
+	}
+}
+
 // route checks methods inside the mux so its automatic HTML errors never
 // replace the JSON response or omit the factory's identity.
 func (h *Handler) route(pattern string, methods map[string]http.HandlerFunc) {
@@ -773,10 +825,7 @@ func (h *Handler) route(pattern string, methods map[string]http.HandlerFunc) {
 	sort.Strings(allowed)
 	h.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		if handler := methods[r.Method]; handler != nil {
-			if ctx := githubcalls.WithCaller(r.Context(), r.Method+" "+pattern); ctx != r.Context() {
-				r = r.WithContext(ctx)
-			}
-			handler(w, r)
+			withRouteCaller(pattern, handler)(w, r)
 			return
 		}
 		w.Header().Set("Allow", strings.Join(allowed, ", "))
@@ -852,6 +901,12 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 			q.SetupClaim = &api.FactorySetupClaim{Login: claim.Login, ClaimedAt: claim.ClaimedAt}
 		}
 	}
+	if whole && h.config.Store != nil {
+		if hist, err := h.config.Store.RunHistory(); err == nil {
+			q.FirstRunAt, q.FirstRunJob = hist.FirstRunAt, hist.FirstRunJob
+			q.NeverRun = hist.NeverRun() && !hasRecordedRuns
+		}
+	}
 	retention := h.retention()
 	operator := h.mode() != api.FactorySolo && h.isOperator(r)
 	issues := factory.IssueJobs(s.Items)
@@ -880,7 +935,9 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.modelsIn(q.Jobs, issues)
+	h.authorHandlesIn(q.Jobs, issues)
 	h.judgeProtected(r.Context(), s.Items, q.Jobs)
+	h.nameTeamRequests(q.Jobs)
 	q.Reason = reason
 	if reason != "" {
 		if q.Jobs == nil {
@@ -924,6 +981,8 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 		api.RegroupNeedsYou(&q)
 	}
 	h.repoCheckouts(r.Context(), q.Repos)
+	h.repoKeepers(q.Repos)
+	h.repoBranchPrefixes(q.Repos)
 	summarize := h.summaries(r)
 	for _, job := range q.Jobs {
 		if job.HeldBy != nil {
@@ -944,6 +1003,8 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 	}
 	jobs := []api.Job{h.withVersion(api.FromItem(it))}
 	h.modelsIn(jobs, []factory.Item{it})
+	h.authorHandlesIn(jobs, []factory.Item{it})
+	h.nameTeamRequests(jobs)
 	if h.config.CodeOwners != nil && len(itemFiles(it)) > 0 {
 		rules, err := h.config.CodeOwners(r.Context(), itemRepo(it))
 		if err == nil {
@@ -969,6 +1030,7 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 		jobs[0].Checkout = string(state)
 	}
 	h.presentJob(r, &jobs[0])
+	jobs[0].Workstream = h.jobWorkstreamLink(r, it)
 	// A job of a repository that is off stays readable, so a page already
 	// open on it can say why it left the queue (repo_off.go).
 	sw, err := h.repoSwitch()
@@ -1052,6 +1114,8 @@ type Repository struct {
 	// OpenIssues is open issues without pull requests, absent when unknown.
 	OpenIssues *int   `json:"open_issues,omitempty"`
 	Checkout   string `json:"checkout,omitempty"`
+	// Language is GitHub's primary language for it, absent when none.
+	Language string `json:"language,omitempty"`
 }
 
 func (h *Handler) repos(w http.ResponseWriter, r *http.Request) {
@@ -1086,7 +1150,7 @@ func (h *Handler) repos(w http.ResponseWriter, r *http.Request) {
 	repos := make([]Repository, len(available))
 	for i, repo := range available {
 		repos[i] = Repository{Full: repo.Full, Name: repo.Name, Owner: repo.Owner, Private: repo.Private, Pushed: repo.Pushed,
-			Open: repo.Open, OpenIssues: repo.OpenIssues, Checkout: repo.Dir}
+			Open: repo.Open, OpenIssues: repo.OpenIssues, Checkout: repo.Dir, Language: repo.Language}
 	}
 	h.write(w, http.StatusOK, struct {
 		Factory   api.Factory  `json:"factory"`
@@ -1133,6 +1197,10 @@ func (h *Handler) pipeline(w http.ResponseWriter, r *http.Request) {
 	}
 	p, notes, ok := h.readPipeline(w, r, owner+"/"+repo, dir, recipe, problems)
 	if !ok {
+		return
+	}
+	p.StepStats, p.StepStatsDays = h.pipelineStepStats(r, owner+"/"+repo, h.clock()), api.StepStatsWindow
+	if h.authFailed(w, r) {
 		return
 	}
 	h.write(w, http.StatusOK, struct {
@@ -1192,7 +1260,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	}
 	// Machines are this caller's own. Another handle is not listed; it
 	// appears only as held_by on a job this caller can already see.
-	machines, err := h.viewerMachines(handle)
+	machines, err := h.viewerMachines(h.machineOwners(r, handle))
 	if h.failed(w, err) {
 		return
 	}
@@ -1251,6 +1319,8 @@ func (h *Handler) about(w http.ResponseWriter, r *http.Request) {
 		// AccessCheckPost is optional and public: POST /v1/factory-access takes
 		// verb "check", so a client need not put a link's secret in a URL.
 		AccessCheckPost bool `json:"access_check_post"`
+		// AccessDecline: POST /v1/factory-access takes verb "decline".
+		AccessDecline bool `json:"access_decline"`
 		// GitHubLimited is the sentence an app shows while GitHub's rate
 		// limit is spent, and GitHubResumesAt is when it resets.
 		GitHubLimited   string     `json:"github_limited,omitempty"`
@@ -1259,7 +1329,7 @@ func (h *Handler) about(w http.ResponseWriter, r *http.Request) {
 		// "github". Absent from an older server, which means GitHub only.
 		SignIn []string `json:"sign_in"`
 	}{h.factoryNow(), scheme(r), h.aboutName(), h.factoryNow().Version, api.Contract, h.needsWord(),
-		h.accessMode(), h.pollingEvery(), h.servedBy(), true, limited, resumes, h.signInMethods()})
+		h.accessMode(), h.pollingEvery(), h.servedBy(), true, true, limited, resumes, h.signInMethods()})
 }
 
 // githubLimited is the reason and reset time about carries while GitHub's

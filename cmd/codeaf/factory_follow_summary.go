@@ -80,9 +80,18 @@ func factoryFollowSummary(ctx context.Context, profile, key, model, text string,
 		return "", "", 0, errors.New("follow summaries require the OpenRouter price ceiling")
 	}
 	row, err := factoryPricedTextModel(ctx, profile, key, model)
-	chunks := splitFollowSummary(text)
-	if err != nil || followSummaryTotal(chunks, row.PromptPrice, row.CompletionPrice) > ceiling {
+	if err != nil {
 		return "", "", 0, errors.New("the model price or route changed")
+	}
+	// The quote is spent only on the model it priced, at the rates and within
+	// the ceiling it was approved under: a pin or price that moved since then
+	// needs a new quote, never the pin's row in its place ([factoryHoldQuote]).
+	if row.ID != model {
+		return "", "", 0, errQuoteModelMoved
+	}
+	chunks := splitFollowSummary(text)
+	if followSummaryTotal(chunks, row.PromptPrice, row.CompletionPrice) > ceiling {
+		return "", "", 0, errQuoteRateMoved
 	}
 	settings := config.Config{APIKey: key, BaseURL: config.DefaultBaseURL}
 	ctx = provider.WithCallTag(provider.WithRole(ctx, lane.RoleAuxiliary), "follow_summary")
@@ -90,7 +99,9 @@ func factoryFollowSummary(ctx context.Context, profile, key, model, text string,
 	if budget == nil {
 		budget = &provider.QuoteBudget{ID: "follow-summary", Model: model, USD: ceiling, StrictLimit: true}
 	}
-	budget.PromptPerMillion, budget.CompletionPerMillion = row.PromptPrice*1e6, row.CompletionPrice*1e6
+	if err := factoryHoldQuote(budget, row); err != nil {
+		return "", "", 0, err
+	}
 	cc := settings.ClientConfig(model)
 	sent, previousGate := false, cc.RouteGate
 	cc.RouteGate = func(ctx context.Context, model, tag string) error {

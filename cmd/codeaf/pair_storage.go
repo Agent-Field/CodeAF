@@ -51,7 +51,7 @@ func samplePairedStorage(ctx context.Context, dir string, route pair.Mailbox) {
 		counts, err := store.Stats(ctx)
 		if err == nil {
 			if ctx.Err() == nil {
-				_ = syncsetup.SaveStorage(dir, route.URL, id.ID(), counts.Storage)
+				_ = syncsetup.SaveStorageCounts(dir, route.URL, id.ID(), counts)
 			}
 			return
 		}

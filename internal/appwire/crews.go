@@ -130,12 +130,22 @@ type Crew struct {
 	MadeAt         *time.Time `json:"made_at,omitempty"`
 	State          string     `json:"state"`
 	IdleSince      *time.Time `json:"idle_since,omitempty"`
-	ClosedAt       *time.Time `json:"closed_at,omitempty"`
+	// LastActivityAt is when the crew last did anything: the latest of a line
+	// on its log, a current member's conversation changing, and when it was
+	// made. Absent when none of these is known.
+	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
+	// Messages is how many messages the crew's retained log holds (notes,
+	// directives, the person speaking, questions and answers; not events).
+	// Absent when the log could not be read. Hello feature crews.messages.
+	Messages *int       `json:"messages,omitempty"`
+	ClosedAt *time.Time `json:"closed_at,omitempty"`
 	// ArchivedAt is when a closed crew was put away; absent otherwise. The
 	// crew's state stays closed: archived is closed and listed only when asked.
-	ArchivedAt    *time.Time    `json:"archived_at,omitempty"`
-	ClosedWith    string        `json:"closed_with,omitempty"`
-	Report        string        `json:"report,omitempty"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	ClosedWith string     `json:"closed_with,omitempty"`
+	Report     string     `json:"report,omitempty"`
+	// ReportTo is where the crew's closing report goes (hello crew_report_to).
+	ReportTo      *CrewReportTo `json:"report_to,omitempty"`
 	Wrap          *CrewWrap     `json:"wrap,omitempty"`
 	Settings      CrewSettings  `json:"settings"`
 	Effective     CrewEffective `json:"effective"`
@@ -162,6 +172,15 @@ type Crew struct {
 type CrewHistoryTask struct {
 	Task  string `json:"task"`
 	Owner string `json:"owner"`
+}
+
+// CrewReportTo is where a crew's closing report lands. Kind is "inbox": the
+// report is a decision on the person, asked on the crew's manager. ID is the
+// report (the decision packet) that closed the crew, absent until one has.
+type CrewReportTo struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 // CrewReportsTo is the manager a member answers to.
@@ -233,6 +252,10 @@ type LogLine struct {
 	Turn     string `json:"turn,omitempty"`
 	Run      string `json:"run,omitempty"`
 	RunAgent string `json:"run_agent,omitempty"`
+	// AgentTurn is, on the person's own line (kind you), the turn their words
+	// opened in Agent's conversation: the same number as that entry's turn.
+	// Absent when the words waited in its queue, and on every other line.
+	AgentTurn uint64 `json:"agent_turn,omitempty"`
 }
 
 // DecisionParty is one side of a decision.
@@ -322,7 +345,43 @@ type Role struct {
 	Model        string     `json:"model,omitempty"`
 	MadeAt       time.Time  `json:"made_at,omitzero"`
 	Copies       []RoleCopy `json:"copies"`
+	// Chats is every chat roles.start began from this role, newest last (hello
+	// roles.chats); crew members carrying it are Copies.
+	Chats []RoleChat `json:"chats,omitempty"`
+	// Version counts the role's saved changes, 1 when it was made; History
+	// is each change after that, newest last and at most RoleHistoryMost:
+	// which fields changed, when, and the reason the person gave, plus the
+	// role as it was before that change (setup, name, instructions, model).
+	// A role saved before versions were kept reads version 0 and no history
+	// until its next change. Hello feature roles.history.
+	Version int           `json:"version,omitempty"`
+	History []RoleVersion `json:"history,omitempty"`
 }
+
+// RoleHistoryMost is how many changes a role keeps in its history.
+const RoleHistoryMost = 50
+
+// RoleVersion is one saved change to a role: which fields changed, when and
+// why, and the role as it was until that change replaced it.
+type RoleVersion struct {
+	RoleSetup
+	Version      int       `json:"version"`
+	Name         string    `json:"name,omitempty"`
+	Instructions string    `json:"instructions,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	At           time.Time `json:"at"`
+	Reason       string    `json:"reason,omitempty"`
+	Changed      []string  `json:"changed"`
+}
+
+// RoleChat is one chat a role was started in, and when.
+type RoleChat struct {
+	Agent string    `json:"agent"`
+	At    time.Time `json:"at"`
+}
+
+// RoleChatsMost is how many started chats a role keeps.
+const RoleChatsMost = 200
 
 // ProposalHelper is one helper a proposal would start.
 type ProposalHelper struct {
@@ -768,10 +827,7 @@ var crewMethods = map[string]method{
 		if err != nil {
 			return nil, err
 		}
-		for i := range crews {
-			crews[i].Members = nonNil(crews[i].Members)
-		}
-		return &CrewsResult{nonNil(crews)}, nil
+		return crewsResult(crews), nil
 	}),
 	"crews.archive": crewCall("crews.archive", func(c Crewer, p crewID) (*crewResult, error) {
 		if err := needID("crews.archive", p.ID); err != nil {
@@ -849,10 +905,22 @@ var crewMethods = map[string]method{
 		return done(c.CrewUnlink(p.ID, p.Item))
 	}),
 	"crews.propose": crewCall("crews.propose", func(c Crewer, p struct {
-		Agent string `json:"agent"`
+		Agent string   `json:"agent"`
+		Seat  []string `json:"seat,omitempty"`
+		Goal  string   `json:"goal,omitempty"`
 	}) (*Empty, error) {
 		if strings.TrimSpace(p.Agent) == "" {
 			return nil, Errorf(CodeBadParams, "crews.propose needs an agent")
+		}
+		// Seat names saved roles: the proposal is built from them, with no
+		// model asked (hello crews.propose.seat). An engine without it says so
+		// rather than asking its model for a crew the person did not name.
+		if len(p.Seat) > 0 {
+			seater, ok := c.(CrewSeater)
+			if !ok {
+				return nil, Errorf(CodeUnknownMethod, "this engine cannot seat saved roles in a crew proposal; update codeaf")
+			}
+			return done(seater.CrewProposeSeat(p.Agent, p.Seat, p.Goal))
 		}
 		return done(c.CrewPropose(p.Agent))
 	}),
@@ -966,3 +1034,30 @@ type (
 		Role Role `json:"role"`
 	}
 )
+
+// crewsResult is crews as a list answers them, with how many agents they hold
+// now, each counted once even when it is in several crews.
+func crewsResult(crews []Crew) *CrewsResult {
+	seen := map[string]bool{}
+	for i := range crews {
+		crews[i].Members = nonNil(crews[i].Members)
+		for _, m := range crews[i].Members {
+			if m.Agent != "" {
+				seen[m.Agent] = true
+			}
+		}
+	}
+	n := len(seen)
+	return &CrewsResult{Crews: nonNil(crews), Agents: &n}
+}
+
+// FeatureCrewsProposeSeat names an engine whose crews.propose takes seat: the
+// saved roles the person named, built into the proposal with no model asked,
+// and whose app conversations carry the crew_propose tool that raises the
+// same card.
+const FeatureCrewsProposeSeat = "crews.propose.seat"
+
+// CrewSeater is an engine that builds a crew proposal from saved roles.
+type CrewSeater interface {
+	CrewProposeSeat(agent string, seat []string, goal string) error
+}

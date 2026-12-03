@@ -127,6 +127,10 @@ type sessionEntry struct {
 	// resumed conversation that has since switched models does not replay
 	// one endpoint's encrypted thinking to another. Absent in older files.
 	ReasoningModel string `json:"reasoningModel,omitempty"`
+	// ThinkingMS is how long the model thought before this message, from its
+	// first streamed reasoning to its last. Absent where it did not think and
+	// in files written before it was kept.
+	ThinkingMS int64 `json:"thinkingMs,omitempty"`
 
 	// Parts are the message's non-text content parts as durable references, in
 	// the order they sit in the message AFTER its text. Absent on every message
@@ -2040,6 +2044,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			}
 			presentation.remember(message, mark)
 			stamps.remember(message, lineInstant(entry.Timestamp))
+			stamps.rememberThought(message, entry.ThinkingMS)
 			if !rebuild && entry.Role == "user" && !entry.Note {
 				if key := stampKey(message); key != nil {
 					if userLines == nil {
@@ -2066,7 +2071,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			reasoning = append(reasoning, provider.MessageReasoning{
 				Field: entry.ReasoningField, Text: entry.Reasoning,
 				Details: append(json.RawMessage(nil), entry.ReasoningDetails...),
-				Model:   entry.ReasoningModel,
+				Model:   entry.ReasoningModel, ThinkingMS: entry.ThinkingMS,
 			})
 		case "compaction":
 			// THE REGION THIS MARKER REPLACES IS KEPT BEFORE IT IS THROWN AWAY,
@@ -2989,6 +2994,7 @@ func (s *sessionFile) appendWithReasoning(message ai.Message, note bool, refs []
 		Reasoning:        reasoning.Text,
 		ReasoningDetails: append(json.RawMessage(nil), reasoning.Details...),
 		ReasoningModel:   reasoning.Model,
+		ThinkingMS:       reasoning.ThinkingMS,
 		Parts:            refs,
 		Note:             note,
 		ReplyTags:        tags,
@@ -3005,6 +3011,7 @@ func (s *sessionFile) appendWithReasoning(message ai.Message, note bool, refs []
 		// The instant the line carries, read back the way a resume reads it,
 		// so the live reading and a reopened one are the same reading.
 		stamps.remember(message, lineInstant(written))
+		stamps.rememberThought(message, reasoning.ThinkingMS)
 	}
 	// The ids are indexed only once the line is really on disk: this index is
 	// what a resume trusts to say a landing has already been told.

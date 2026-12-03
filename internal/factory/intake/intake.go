@@ -183,6 +183,11 @@ func (in *Intake) admit(ctx context.Context, it factory.Item, rules []route.Rule
 	if err != nil {
 		return nil, false, err
 	}
+	// A RULE THAT SENDS TO A TEAM needs no repository: the ticket becomes a
+	// request in the team's intake, once.
+	if routed != nil && routed.rule.Then.Team != "" {
+		return routed, it.TeamRequest == nil, nil
+	}
 	target := routedTo(it, routed)
 	switch {
 	case routed == nil && it.Route != "":
@@ -265,6 +270,9 @@ func Cost(book estimate.Book, it factory.Item) pipeline.Measured {
 // nil when no rule matched; everything that changes goes through the routing
 // seam (route.go).
 func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Book, routed *routing) error {
+	if routed != nil && routed.rule.Then.Team != "" {
+		return in.sendToTeam(ctx, it, routed)
+	}
 	f, err := in.load(routedTo(it, routed))
 	if err != nil {
 		return err
@@ -383,6 +391,13 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 	handle := it.Person()
 	if handle == "" {
 		handle = owner
+	}
+	if !decision.Ask {
+		how := factory.StartByRule
+		if routed != nil {
+			how = factory.StartByRouting
+		}
+		in.stampStart(it.ID, handle, how, in.now())
 	}
 	_, err = in.opts.Record.Append(ctx, record.Event{Kind: kind, Job: it.ID, Handle: handle, Detail: reason})
 	return err

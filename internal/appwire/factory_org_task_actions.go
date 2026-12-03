@@ -26,6 +26,29 @@ const (
 	FeatureWorkstreamTaskWontDo   = "workstream_task_wont_do"
 	FeatureWorkstreamTaskSpend    = "workstream_task_spend"
 	FeatureProjectMove            = "project_move"
+	// FeatureWorkstreamTaskAskFiles says an Ask may carry files (what it is
+	// about) and each option a picture, both workstream file ids.
+	FeatureWorkstreamTaskAskFiles = "workstream_task_ask_files"
+	// FeatureWorkstreamTaskSubtasks says a task create takes parent, every
+	// task carries parent, and a one-task read carries subtasks.
+	FeatureWorkstreamTaskSubtasks = "workstream_task_subtasks"
+	// FeatureWorkstreamTaskAskQuote says an Ask may carry quote: the words it
+	// came from, who said them and where.
+	FeatureWorkstreamTaskAskQuote = "workstream_task_ask_quote"
+	// FeatureWorkstreamReviewOn says a workstream carries review_on and
+	// factory.org_workstream_update sets it.
+	FeatureWorkstreamReviewOn = "workstream_review_on"
+	// FeatureWorkstreamAgentSees says a workstream agent read carries sees:
+	// what the agent reads and what is out of its reach.
+	FeatureWorkstreamAgentSees = "workstream_agent_sees"
+	// FeatureWorkstreamTaskArchive: factory.org_workstream_task_update takes
+	// archived true|false on a finished task, by its owner; reads carry
+	// archived_at.
+	FeatureWorkstreamTaskArchive = "workstream_task_archive"
+	// FeatureWorkstreamTaskArchivePersonal: this engine's desk keeps its own
+	// tasks (crates/workstreams), whose update takes archived true|false on a
+	// finished task, by its owner.
+	FeatureWorkstreamTaskArchivePersonal = "workstream_task_archive_personal"
 )
 
 type orgTaskActionParams struct {

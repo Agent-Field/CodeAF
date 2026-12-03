@@ -353,24 +353,35 @@ func (b *appBackend) SearchAll(query string, perGroup int) ([]appwire.HitGroup, 
 			agentHits.Hits = append(agentHits.Hits, appwire.Hit{Kind: appwire.HitAgent, ID: a.ID, Agent: a.ID, Title: a.Title, At: appKnownTime(a.UpdatedAt)})
 		}
 	}
+	agentHits.Searched = appSearched(len(agents))
 	crewHits := appwire.HitGroup{Kind: appwire.HitCrew}
 	if crews, err := b.CrewList(true); err == nil {
+		crewHits.Searched = appSearched(len(crews))
 		for _, c := range crews {
 			if len(crewHits.Hits) < perGroup && strings.Contains(strings.ToLower(c.Name), needle) {
 				crewHits.Hits = append(crewHits.Hits, appwire.Hit{Kind: appwire.HitCrew, ID: c.ID, Agent: c.Manager, Title: c.Name})
 			}
 		}
 	}
-	taskHits := appwire.HitGroup{Kind: appwire.HitTask, Hits: b.searchTasks(query, perGroup)}
+	tasks, searchedTasks := b.searchTasks(query, perGroup)
+	taskHits := appwire.HitGroup{Kind: appwire.HitTask, Hits: tasks, Searched: appSearched(searchedTasks)}
 	messageHits := appwire.HitGroup{Kind: appwire.HitMessage}
 	if b.searchWords != nil {
 		if hits, err := b.searchWords(query, perGroup); err == nil {
+			placed := b.ledgerNamer()
+			entryOf := map[string]map[int64]string{}
+			for _, h := range hits {
+				if _, ok := entryOf[h.SessionID]; !ok {
+					entryOf[h.SessionID] = b.entrySeqIDs(h.SessionID)
+				}
+			}
 			for _, h := range hits {
 				title := h.Title
 				if title == "" {
 					title = titles[h.SessionID]
 				}
-				messageHits.Hits = append(messageHits.Hits, appwire.Hit{Kind: appwire.HitMessage, ID: h.SessionID + "#" + strconv.FormatInt(h.Seq, 10), Agent: h.SessionID, Title: title, Excerpt: h.Body, At: appKnownTime(h.Time), Role: string(h.Role), ToolName: h.ToolName, Matches: h.ExcerptMatches})
+				messageHits.Hits = append(messageHits.Hits, appwire.Hit{Kind: appwire.HitMessage, ID: h.SessionID + "#" + strconv.FormatInt(h.Seq, 10), Entry: entryOf[h.SessionID][h.Seq], Agent: h.SessionID, Title: title, Excerpt: h.Body, At: appKnownTime(h.Time), Role: string(h.Role), ToolName: h.ToolName, Matches: h.ExcerptMatches,
+					Workstream: placed.workstreamOf(session.UsageEntry{Kind: session.SubjectConversation, Subject: h.SessionID})})
 			}
 		}
 	}
@@ -387,8 +398,12 @@ func appKnownTime(at time.Time) *time.Time {
 	return &at
 }
 
-// searchTasks reads each project's task index once.
-func (b *appBackend) searchTasks(query string, limit int) []appwire.Hit {
+// appSearched is a count of objects a search read, for HitGroup.Searched.
+func appSearched(n int) *int { return &n }
+
+// searchTasks reads each project's task index once, and answers how many
+// tasks it read through.
+func (b *appBackend) searchTasks(query string, limit int) ([]appwire.Hit, int) {
 	seen := map[string]bool{}
 	var rows []session.TaskIndexEntry
 	for _, row := range session.ReadWorld(session.PlacesRoot()).Sessions() {
@@ -411,7 +426,7 @@ func (b *appBackend) searchTasks(query string, limit int) []appwire.Hit {
 	for _, entry := range found {
 		hits = append(hits, appwire.Hit{Kind: appwire.HitTask, ID: entry.SessionID + ":" + entry.ID, Agent: entry.SessionID, Title: entry.Label})
 	}
-	return hits
+	return hits, len(rows)
 }
 
 // appSearchWords is the search store's reading of every conversation's words,
@@ -440,11 +455,13 @@ func (b *appBackend) dressState(view *appwire.Agent) {
 	if budget, err := b.budgetRecord(view.ID); err == nil {
 		view.Budget = &budget
 	}
+	var transcript string
 	b.locked(func() {
 		a := b.agents[view.ID]
 		if a == nil {
 			return
 		}
+		transcript = a.transcript
 		view.Location = a.view.Location
 		live := a.live
 		if live != nil && live.running && view.State == appwire.StateIdle && !live.needsYou() {
@@ -452,6 +469,9 @@ func (b *appBackend) dressState(view *appwire.Agent) {
 		}
 		view.Line = agentLineLocked(a, view.State)
 	})
+	if strings.TrimSpace(transcript) != "" {
+		view.Workstream = session.WorkstreamAt(session.DirOf(transcript))
+	}
 	b.dressChatLocation(view)
 }
 

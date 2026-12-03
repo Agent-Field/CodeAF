@@ -42,6 +42,8 @@ func (h *Handler) accessRoutes() {
 	h.read("/v1/resources/{kind}", h.listAccessResources)
 	h.read("/v1/resources/{kind}/{id}", h.getAccessResource)
 	h.read("/v1/resources/{kind}/{id}/transcript", h.accessTranscript)
+	h.read("/v1/resources/{kind}/{id}/people", h.listResourcePeople)
+	h.route("/v1/resources/{kind}/{id}/mentions", map[string]http.HandlerFunc{http.MethodPost: h.mentionInChat})
 	h.route("/v1/resources/{kind}/{id}/conversation-shares", map[string]http.HandlerFunc{http.MethodPost: h.addConversationShare})
 	h.read("/v1/conversation-shares", h.listConversationShares)
 	h.route("/v1/conversation-shares/local", map[string]http.HandlerFunc{http.MethodPost: h.addLocalConversationShare})
@@ -368,7 +370,7 @@ func (h *Handler) registerAccessResource(w http.ResponseWriter, r *http.Request)
 		h.fail(w, http.StatusConflict, "you keep 500 chats here already; delete one first")
 		return
 	}
-	row, err := h.keepNewChat(v, parent, v.Handle, title, "")
+	row, err := h.keepNewChat(v, parent, v.Handle, title, "", "", "", nil, nil)
 	if h.accessFailed(w, err) {
 		return
 	}

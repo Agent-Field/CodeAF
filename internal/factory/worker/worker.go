@@ -230,6 +230,7 @@ func (o Options) slot(ctx context.Context, slot int) {
 			continue
 		}
 		attach := o.Attach
+		attach.Slot = slot + 1
 		if o.Needs != nil {
 			attach.Needs = o.Needs()
 		}
@@ -337,6 +338,16 @@ type job struct {
 	signalPending map[string]bool
 	acknowledged  map[string]bool
 	thread        []factory.Message
+	// conversed is each step round whose conversation the factory
+	// acknowledged on this lease, or that had none to send
+	// ([job.owedConversations]); moreConversations says rounds are still owed.
+	conversed         map[string]bool
+	moreConversations bool
+	// stepReceipts are the step messages this lease handed to the runner and
+	// not yet reported; stepSettled those a factory acknowledged
+	// ([job.stepMessage]). Both are guarded by mu.
+	stepReceipts  map[string]factory.StepMessageReceipt
+	stepSettled   map[string]bool
 	pending       *pendingDelivery
 	blocked       string
 	withdrawn     bool
@@ -737,7 +748,7 @@ func (j *job) flush(ctx context.Context) bool {
 	// the two leaves the newer document under the older stamp and the next
 	// flush reads it again ([quietFlush]).
 	stamp, stampErr := j.o.Mirror.Stamp(j.id)
-	if stampErr == nil && j.quiet.holds(stamp, j.now()) && !j.owesDelivery() {
+	if stampErr == nil && j.quiet.holds(stamp, j.now()) && !j.owesDelivery() && !j.moreConversations && len(j.owedStepReceipts()) == 0 {
 		return true
 	}
 	j.quiet = quietFlush{}
@@ -789,6 +800,13 @@ func (j *job) flush(ctx context.Context) bool {
 	}
 	j.mu.Unlock()
 	ok = ok || len(report.Delivered) > 0
+	var conversed []string
+	report.Conversations, conversed, j.moreConversations = j.owedConversations(cur)
+	ok = ok || len(report.Conversations) > 0
+	if j.admits.StepMessages {
+		report.StepMessages = j.owedStepReceipts()
+	}
+	ok = ok || len(report.StepMessages) > 0
 	if !ok {
 		if stampErr == nil {
 			j.quiet = quietFlush{mirror: stamp, talk: cur.Talk, thread: factorythread.VersionOf(cur.Talk), at: j.now()}
@@ -808,6 +826,10 @@ func (j *job) flush(ctx context.Context) bool {
 	if err != nil {
 		j.blockDelivery("Results could not be retained locally; work stopped before sending them.")
 		return j.reportBlocked(ctx)
+	}
+	pending.Conversations = conversed
+	for _, r := range report.StepMessages {
+		pending.StepMessages = append(pending.StepMessages, r.ID)
 	}
 	j.pending = pending
 	return j.sendPending(ctx)
@@ -961,6 +983,8 @@ func (j *job) signals(ctx context.Context, signals []api.WorkerSignal) bool {
 			effectErr = r.Steer(j.id, s.Words)
 		case lease.SignalTask:
 			effectErr = r.Task(j.id, s.ID, s.Words, s.By)
+		case lease.SignalStepMessage:
+			effectErr = j.stepMessage(s.ID, s.Step, s.Words)
 		case lease.SignalAgentField:
 			// A PERSON ANSWERED THE RUN'S PAUSE ON THE FACTORY. This runner
 			// started the run, so it carries the answer to the control plane;

@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"sync"
 )
@@ -49,6 +50,11 @@ const (
 type BillingFact struct {
 	Kind  BillingKind
 	Basis string
+	// Provider names the account road that answered: the client's SourceID,
+	// else its address's host ("openrouter.ai"). It is stamped per attempt
+	// beside Kind and is independent of it: a call nobody stated a billing
+	// kind for still knows which provider answered. Empty is nobody said.
+	Provider string
 }
 
 // Known reports whether somebody stated this fact. The zero value and an
@@ -63,11 +69,22 @@ func (f BillingFact) Included() bool { return f.Kind == BillingIncluded }
 // normalized answers the fact a reader may rely on: a kind outside the closed
 // vocabulary, or a stated kind with no basis, is unknown.
 func (f BillingFact) normalized() BillingFact {
-	f.Basis = strings.TrimSpace(f.Basis)
+	f.Basis, f.Provider = strings.TrimSpace(f.Basis), strings.TrimSpace(f.Provider)
 	if !f.Known() || f.Basis == "" {
-		return BillingFact{Kind: BillingUnknown}
+		return BillingFact{Kind: BillingUnknown, Provider: f.Provider}
 	}
 	return f
+}
+
+// providerOf names a configured road: its SourceID, else its address's host.
+func providerOf(sourceID, address string) string {
+	if id := strings.TrimSpace(sourceID); id != "" {
+		return id
+	}
+	if u, err := url.Parse(strings.TrimSpace(address)); err == nil {
+		return strings.ToLower(u.Hostname())
+	}
+	return ""
 }
 
 // MeteredDoorFact and IncludedDoorFact are the two statements a bound door can
@@ -107,9 +124,13 @@ func overflowFact(door string) BillingFact {
 // reads as unknown rather than as whatever its kind claimed.
 func (c *Client) attemptBilling(overflow bool) BillingFact {
 	if overflow {
-		return overflowFact(c.config.PlanOverflowDoor)
+		fact := overflowFact(c.config.PlanOverflowDoor)
+		fact.Provider = providerOf("", c.config.PlanOverflow)
+		return fact
 	}
-	return c.config.Billing.normalized()
+	fact := c.config.Billing
+	fact.Provider = providerOf(c.config.SourceID, c.config.BaseURL)
+	return fact.normalized()
 }
 
 // answeredBilling is the fact the answer in hand was produced under. With the
@@ -123,7 +144,7 @@ func (c *Client) answeredBilling(traces ...*callTrace) BillingFact {
 	if c.config.OverflowOnPlanPause && strings.TrimSpace(c.config.PlanOverflow) != "" {
 		return BillingFact{Kind: BillingUnknown}
 	}
-	return c.config.Billing.normalized()
+	return c.attemptBilling(false)
 }
 
 // ── what the caller's served slot saw ───────────────────────────────────────
@@ -163,6 +184,11 @@ func (b *billingSeen) take() BillingFact {
 // included beside unknown — is unknown. It never yields included unless both
 // halves said so.
 func foldBilling(a, b BillingFact) BillingFact {
+	provider := a.Provider
+	if a.Provider != b.Provider {
+		provider = ""
+	}
+	a.Provider, b.Provider = provider, provider
 	switch {
 	case a == b:
 		return a
@@ -171,7 +197,7 @@ func foldBilling(a, b BillingFact) BillingFact {
 	case b.Kind == BillingMetered:
 		return b
 	default:
-		return BillingFact{Kind: BillingUnknown}
+		return BillingFact{Kind: BillingUnknown, Provider: provider}
 	}
 }
 

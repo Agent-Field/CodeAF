@@ -37,9 +37,16 @@ type ServeConfig struct {
 	Registry *Registry
 	Budget   *Budget
 	Permit   func(device string) pair.Permit
-	Clock    Clock
-	Limits   Limits
-	Host     string
+	// ChatPermit is what device may do in one chat by a share of that chat
+	// alone, and ChatShared whether device holds any share and whether any
+	// lets it type. A device with no computer-wide watch but a share is
+	// admitted on the relay for its shared chats only: every channel is
+	// checked against its own chat, and it is never offered the direct road.
+	ChatPermit func(device, chat string) pair.Permit
+	ChatShared func(device string) (watch, drive bool)
+	Clock      Clock
+	Limits     Limits
+	Host       string
 	// Road is "relay" (the default) or "direct", and the CALLER chooses it from
 	// how the tunnel arrived, never from anything the viewer said. A direct
 	// tunnel is served with no daily budget at all, whatever Budget says, and
@@ -107,6 +114,7 @@ type serverTunnel struct {
 }
 
 type activeChan struct {
+	chat string
 	ch   *Channel
 	outQ *chanOutQueue
 
@@ -307,7 +315,7 @@ func Serve(ctx context.Context, tun io.ReadWriteCloser, peer Peer, cfg ServeConf
 	})
 	close(st.muxReady)
 
-	if !curPermit.Watch {
+	if !curPermit.Watch && !st.chatShared() {
 		_ = st.mux.SendHelloAck(HelloAck{
 			V:      1,
 			Watch:  false,
@@ -344,7 +352,7 @@ func Serve(ctx context.Context, tun io.ReadWriteCloser, peer Peer, cfg ServeConf
 		st.flushAndClose()
 		return nil
 	}
-	if !curPermit.Watch {
+	if !curPermit.Watch && !st.chatShared() {
 		_ = st.mux.SendHelloAck(HelloAck{
 			V:      1,
 			Watch:  false,
@@ -357,14 +365,20 @@ func Serve(ctx context.Context, tun io.ReadWriteCloser, peer Peer, cfg ServeConf
 		return nil
 	}
 
-	drive := curPermit.Drive && (cfg.Budget == nil || !cfg.Budget.Exhausted())
+	scoped := !curPermit.Watch
+	// The link may type when the computer-wide permit or any share lets it;
+	// each channel is still told what its own chat allows.
+	_, shareDrive := st.chatShares()
+	linkDrive := curPermit.Drive || shareDrive
+	drive := linkDrive && (cfg.Budget == nil || !cfg.Budget.Exhausted())
 	if err := st.mux.SendHelloAck(HelloAck{
 		V:      1,
 		Watch:  true,
 		Drive:  drive,
 		Road:   road,
 		Limits: lim,
-		Direct: st.directAdvertised(),
+		Direct: !scoped && st.directAdvertised(),
+		Scoped: scoped,
 	}); err != nil {
 		_ = st.mux.Close()
 		return nil
@@ -574,6 +588,38 @@ func (st *serverTunnel) closeSessions() {
 	}
 }
 
+// chatShares says whether this peer holds a share of any chat here, and
+// whether any lets it type.
+func (st *serverTunnel) chatShares() (watch, drive bool) {
+	if st.cfg.ChatShared == nil || (st.cfg.Off != nil && st.cfg.Off()) {
+		return false, false
+	}
+	return st.cfg.ChatShared(st.peer.Device)
+}
+
+func (st *serverTunnel) chatShared() bool {
+	watch, _ := st.chatShares()
+	return watch
+}
+
+// permitFor is what this peer may do in chat: its computer-wide permit, and
+// on top of it a share of that chat alone. While remote control is off the
+// share counts for nothing, exactly as the computer-wide permit does.
+func (st *serverTunnel) permitFor(chat string) pair.Permit {
+	p := st.readPermit()
+	if st.cfg.ChatPermit == nil || chat == "" || (st.cfg.Off != nil && st.cfg.Off()) {
+		return p
+	}
+	share := st.cfg.ChatPermit(st.peer.Device, chat)
+	if share.Watch {
+		p.Watch = true
+	}
+	if share.Drive {
+		p.Drive = true
+	}
+	return p
+}
+
 func (st *serverTunnel) readPermit() pair.Permit {
 	if st.cfg.Permit != nil {
 		return st.cfg.Permit(st.peer.Device)
@@ -671,7 +717,7 @@ func (st *serverTunnel) noWatchReason() string {
 
 func (st *serverTunnel) PermitsChanged() {
 	cur := st.readPermit()
-	if !cur.Watch {
+	if !cur.Watch && !st.chatShared() {
 		st.CloseWithReason(st.noWatchReason())
 		return
 	}
@@ -684,12 +730,13 @@ func (st *serverTunnel) PermitsChanged() {
 	}
 	st.mu.Unlock()
 
-	if !cur.Drive {
-		for _, ac := range active {
-			if wasDrive || ac.isDrive() {
-				_ = ac.ch.Reset(ReasonPermitChanged)
-				ac.closeHolderAndQueue()
-			}
+	// Each channel against its own chat: a share taken away ends that chat's
+	// view, and typing taken away ends a view that could type.
+	for _, ac := range active {
+		p := st.permitFor(ac.chat)
+		if !p.Watch || (!p.Drive && (wasDrive || ac.isDrive())) {
+			_ = ac.ch.Reset(ReasonPermitChanged)
+			ac.closeHolderAndQueue()
 		}
 	}
 }
@@ -743,8 +790,14 @@ func (st *serverTunnel) serveChannel(ctx context.Context, ch *Channel, req OpenR
 		return
 	}
 
-	curPermit := st.readPermit()
+	curPermit := st.permitFor(req.Chat)
+	if !curPermit.Watch {
+		_ = holderConn.Close()
+		_ = ch.Refuse(ReasonNotAllowed)
+		return
+	}
 	ac := &activeChan{
+		chat:       req.Chat,
 		ch:         ch,
 		holderConn: holderConn,
 		drive:      curPermit.Drive,
@@ -807,7 +860,7 @@ func (st *serverTunnel) serveChannel(ctx context.Context, ch *Channel, req OpenR
 
 	// 2c. Rewrite Hello from the authenticated peer state, discarding any viewer
 	// claim over Session, Workspace, Join, New, Watch, Back, or Remote.
-	curPermit = st.readPermit()
+	curPermit = st.permitFor(req.Chat)
 	if !curPermit.Watch {
 		_ = ch.Reset(st.noWatchReason())
 		return

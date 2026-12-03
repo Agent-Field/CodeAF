@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -24,6 +25,16 @@ type orgMentionCandidatesParams struct {
 type directoryCandidate struct {
 	Handle string `json:"handle"`
 	Name   string `json:"name,omitempty"`
+	// Evidence is the factory's collaboration evidence between the caller
+	// and this person (org.teams.teammates only, FeatureOrgTeamCollaboration);
+	// absent when it counted none or could not say.
+	Evidence *orgCollaborationEvidence `json:"evidence,omitempty"`
+}
+
+type orgCollaborationEvidence struct {
+	SharedThreads int       `json:"shared_threads"`
+	SharedTickets int       `json:"shared_tickets"`
+	LastAt        time.Time `json:"last_at"`
 }
 
 type directoryCandidates struct {

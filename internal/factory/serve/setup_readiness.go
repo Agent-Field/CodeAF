@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -53,7 +54,7 @@ func (h *Handler) setupReadiness(w http.ResponseWriter, r *http.Request) {
 		out.AvailableRepos, out.AvailableReadAt = &available, &saved.ReadAt
 	}
 	if h.workers != nil {
-		online, need := h.readinessRunnerCounts(h.machineViewer(r))
+		online, need := h.readinessRunnerCounts(h.machineOwners(r, h.machineViewer(r)))
 		out.OnlineRunners, out.RunnersNeedProvider = &online, &need
 	}
 	if h.authFailed(w, r) {
@@ -62,13 +63,16 @@ func (h *Handler) setupReadiness(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, out)
 }
 
-func (h *Handler) readinessRunnerCounts(caller string) (online, need int) {
+// readinessRunnerCounts counts the latest registration of each machine owned
+// by one of owners; nil owners counts every machine (the operator's
+// [Handler.orgReadiness]).
+func (h *Handler) readinessRunnerCounts(owners []string) (online, need int) {
 	now, offlineAfter := h.clock(), h.runnerOfflineAfter()
 	latest := map[string]registeredWorker{}
 	h.workers.mu.RLock()
 	defer h.workers.mu.RUnlock()
 	for _, row := range h.workers.credentials {
-		if caller != "" && factory.NormalizeHandle(row.Worker.Handle) == caller {
+		if owners == nil || slices.Contains(owners, factory.NormalizeHandle(row.Worker.Handle)) {
 			old, exists := latest[row.Worker.Machine]
 			if !exists || row.Last.After(old.Last) {
 				latest[row.Worker.Machine] = row

@@ -206,7 +206,7 @@ func convertStage(stage factory.Stage) (name string, step Step, keep bool, probs
 // runsOtherwise says whether two definitions of one step name would run
 // differently: another kind, condition, effort or fanout, or one of them holds.
 func runsOtherwise(a, b Step) bool {
-	return a.Kind != b.Kind || a.When != b.When || a.Effort != b.Effort || a.Fanout != b.Fanout || a.hold != b.hold
+	return a.Kind != b.Kind || a.When != b.When || a.Effort != b.Effort || a.Model != b.Model || a.Fanout != b.Fanout || a.hold != b.hold
 }
 
 // spareName is a step name for kind's own definition of name: name-kind, then

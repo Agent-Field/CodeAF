@@ -62,6 +62,14 @@ type FileChange struct {
 	Path string `json:"path"`
 	Add  int    `json:"add"`
 	Del  int    `json:"del"`
+	// Change is what happened to the file as a whole: "added", "changed",
+	// "moved" or "deleted", from the record of the change itself. ABSENT IS
+	// UNKNOWN: a list of bare changed paths never says. Hello feature
+	// tasks.file_change_kind.
+	Change string `json:"change,omitempty" enum:"added,changed,moved,deleted"`
+	// OldPath is a moved file's old path, on a task page whose branch git
+	// can read (hello tasks.branch_facts). Absent is unknown.
+	OldPath string `json:"old_path,omitempty"`
 }
 
 // TaskNote is one note on a task's page, who said it, and the step it was read
@@ -108,6 +116,30 @@ type TaskPage struct {
 	// a task (program.go). Absent is not "no program was run": an engine that
 	// predates the field leaves it out too.
 	Program *TaskProgram `json:"program,omitempty"`
+	// Timeline is every life the task moved into, oldest first (hello
+	// tasks.timeline): working (its worker started or came back), sizing (the
+	// planner's read of how to divide it), checking (the checker's look) and
+	// repairing (round of rounds, with the check's finding). Absent for a task
+	// that kept none.
+	Timeline []TaskTimelineEntry `json:"timeline,omitempty"`
+	// ThinkingTokens is what the task's finished model calls reported as
+	// thinking; absent when none reported any. Hello tasks.thinking_tokens.
+	ThinkingTokens int `json:"thinking_tokens,omitempty"`
+}
+
+// FeatureTasksThinkingTokens says tasks.get pages carry thinking_tokens.
+const FeatureTasksThinkingTokens = "tasks.thinking_tokens"
+
+// FeatureTasksTimeline says tasks.get pages carry timeline.
+const FeatureTasksTimeline = "tasks.timeline"
+
+// TaskTimelineEntry is one move on a task's timeline.
+type TaskTimelineEntry struct {
+	Phase  string    `json:"phase" enum:"working,sizing,checking,repairing"`
+	At     time.Time `json:"at"`
+	Round  int       `json:"round,omitempty"`
+	Rounds int       `json:"rounds,omitempty"`
+	Text   string    `json:"text,omitempty"`
 }
 
 // Quick is one quick task: work done where the person is, which can be undone.
@@ -234,6 +266,29 @@ func init() {
 
 // worker is the engine as a Worker, or a refusal saying the method is not
 // served by this engine.
+// FeatureTasksBranchFacts advertises a task's base_branch and
+// commits, and each page file's change and old_path.
+const FeatureTasksBranchFacts = "tasks.branch_facts"
+
+// FeatureTasksChecks advertises a task page's checks list.
+const FeatureTasksChecks = "tasks.checks"
+
+// TaskCheck is one check a task's run ran.
+type TaskCheck struct {
+	Label   string         `json:"label"`
+	Basis   string         `json:"basis" enum:"run,reading"`
+	Outcome string         `json:"outcome" enum:"passed,failed,running"`
+	Runs    []TaskCheckRun `json:"runs,omitempty"`
+	Seconds int64          `json:"seconds,omitempty"`
+	Notes   string         `json:"notes,omitempty"`
+}
+
+// TaskCheckRun is one declared command a check re-ran and its exit.
+type TaskCheckRun struct {
+	Command string `json:"command"`
+	Exit    int    `json:"exit"`
+}
+
 func worker(e Engine, name string) (Worker, error) {
 	w, ok := e.(Worker)
 	if !ok {

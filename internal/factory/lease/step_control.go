@@ -31,10 +31,10 @@ func (d *Doors) StepControlExpected(id int, name string, rerun bool, words strin
 // StepRerunExpected is [Doors.StepControlExpected]'s rerun that may also name
 // the model the step runs on ([run.StepRerun]): run again from here, with
 // another model.
-func (d *Doors) StepRerunExpected(id int, name, words, model string, revision *int) error {
+func (d *Doors) StepRerunExpected(id int, name, words, model, from string, revision *int) error {
 	return d.rewind(id, revision, true, func(it *factory.Item, now time.Time) error {
 		factory.ClearPersonStop(it)
-		return run.StepRerun(it, name, words, model, now)
+		return run.StepRerunFrom(it, name, words, model, from, now)
 	})
 }
 

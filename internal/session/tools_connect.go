@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/connect"
@@ -473,7 +474,13 @@ func (a *Agent) familyTools(service connectStatus) []bare.Tool {
 		}
 	}
 	if service.keyed() {
-		return []bare.Tool{a.serviceRequestTool(service)}
+		tools := []bare.Tool{a.serviceRequestTool(service)}
+		// A read the key PROVED arms its own read-only tool beside the raw
+		// call. Unproved, it is not on the belt (key_allowance.go).
+		if strings.EqualFold(service.ID, "stripe") && service.allows(connect.AllowanceInvoices) {
+			tools = append(tools, a.stripeListInvoicesTool(service))
+		}
+		return tools
 	}
 	return nil
 }
@@ -909,6 +916,16 @@ func (a *Agent) serviceClient(ctx context.Context, id, name string) (*http.Clien
 // hand the model when it could not be put right, and with NOTHING when the
 // account is ready — see [Agent.serviceClient] for the law it holds.
 func (a *Agent) serviceStanding(ctx context.Context, id, name string) string {
+	failed := a.serviceStandingCheck(ctx, id, name)
+	if failed == "" {
+		if noter, ok := a.connect.(useNoter); ok {
+			_ = noter.NoteUse(id, a.id, a.config.Workspace, time.Now())
+		}
+	}
+	return failed
+}
+
+func (a *Agent) serviceStandingCheck(ctx context.Context, id, name string) string {
 	if a.connect == nil {
 		return name + " is not reachable from this conversation."
 	}

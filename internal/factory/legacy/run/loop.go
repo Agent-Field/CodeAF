@@ -803,6 +803,8 @@ func rewindToStep(it *factory.Item, i, prev int, words string, now time.Time) st
 		it.Stream.Phases[k].Left = 0
 	}
 	ph := &it.Stream.Phases[prev]
+	// The try that goes back says which step sent it.
+	factory.MarkSentBack(ph, max(ph.Round, 1), it.Stream.Phases[i].Name)
 	ph.Round = max(ph.Round, 1) + 1
 	grantFreshLoop(it, ph)
 	it.Stream.Cur = prev

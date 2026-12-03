@@ -16,6 +16,8 @@ func TestLibraryReadsTheTerminalVaultAndProtectsHumanEdits(t *testing.T) {
 	profile := t.TempDir()
 	v := knowledge.Open(profile)
 	fixture := `{"relations":[],"sources":{"s":{"id":"s","session":"chat","text":"Use port 8443","role":"user","ts":"2026-11-01T12:00:00Z"}},"claims":[{"id":"claim","text":"Use port 8443","scope":"codeaf","kind":"fact","status":"active","evidence":[{"source":"s","quote":"Use port 8443"}]}],"notes":[{"id":"relay","title":"Relay","kind":"subject","scope":"codeaf","folder":["codeaf","Engine"],"claims":["claim"],"sections":[{"heading":"Ports","paragraphs":[{"text":"Use port 8443","claims":["claim"],"evidence":[{"source":"s","quote":"Use port 8443"}],"inline_links":[]}]}],"links":[]}]}`
+	longSummary := strings.Repeat("界", 241)
+	fixture = strings.Replace(fixture, `"text":"Use port 8443","claims":`, `"text":"`+longSummary+`","claims":`, 1)
 	if e := knowledgefixture.Write(filepath.Join(v.Directory(), "knowledge.sqlite"), []byte(fixture), 0600); e != nil {
 		t.Fatal(e)
 	}
@@ -23,6 +25,9 @@ func TestLibraryReadsTheTerminalVaultAndProtectsHumanEdits(t *testing.T) {
 	snapshot, e := b.KnowledgeSnapshot()
 	if e != nil || len(snapshot.Pages) != 1 || snapshot.Pages[0].ID != "relay" {
 		t.Fatalf("snapshot identity: %v, %v", snapshot.Pages, e)
+	}
+	if want := strings.Repeat("界", 239) + "…"; snapshot.Pages[0].Summary != want {
+		t.Fatalf("clipped summary must end with an ellipsis, got %q", snapshot.Pages[0].Summary)
 	}
 	page, e := b.KnowledgeRead("relay")
 	if e != nil || page.Sources["s"].Session != "chat" || len(page.ClaimDetails) != 1 {
@@ -251,5 +256,86 @@ func TestLibrarySearchFindsKeptFileBeforeLearning(t *testing.T) {
 	hits, err = (&appBackend{profileDir: t.TempDir()}).KnowledgeSearchFiles("quasar", 30)
 	if err != nil || len(hits) != 0 {
 		t.Fatalf("different profile's file search = %+v, %v", hits, err)
+	}
+}
+
+func TestEditThenAcceptSavesTheWordsAndAcceptsThePage(t *testing.T) {
+	profile := t.TempDir()
+	v := knowledge.Open(profile)
+	fixture := `{"relations":[],"sources":{"s":{"id":"s","session":"chat","text":"Use port 8443","role":"user","ts":"2026-11-01T12:00:00Z"}},"claims":[{"id":"claim","text":"Use port 8443","scope":"codeaf","kind":"fact","status":"active","evidence":[{"source":"s","quote":"Use port 8443"}]}],"notes":[{"id":"relay","title":"Relay","kind":"subject","scope":"codeaf","folder":["codeaf","Engine"],"claims":["claim"],"sections":[{"heading":"Ports","paragraphs":[{"text":"Use port 8443","claims":["claim"],"evidence":[{"source":"s","quote":"Use port 8443"}],"inline_links":[]}]}],"links":[]}]}`
+	if e := knowledgefixture.Write(filepath.Join(v.Directory(), "knowledge.sqlite"), []byte(fixture), 0600); e != nil {
+		t.Fatal(e)
+	}
+	b := &appBackend{profileDir: profile}
+	page, err := b.KnowledgeRead("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.KnowledgeEdit(appwire.KnowledgeMutation{ID: "relay", Revision: page.Revision, Markdown: "## Ports\n\nUse port 9443\n", Accept: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := b.KnowledgeRead("relay")
+	if err != nil || after.Revision != got.Revision || !strings.Contains(knowledge.PageMarkdown(after.Page), "9443") {
+		t.Fatalf("after: %+v %v", got, err)
+	}
+	if got.Accepted != (after.Review != nil && after.Review.Decision == knowledge.ReviewAccepted) {
+		t.Fatalf("accepted %v but review %+v", got.Accepted, after.Review)
+	}
+}
+
+func TestKeepInLibraryFilesOnlyTheSelectedProjectPassage(t *testing.T) {
+	d := newUnreadDisk(t)
+	d.backend.profileDir = t.TempDir()
+	if err := config.WriteMemoryEnabled(d.backend.profileDir, false); err != nil {
+		t.Fatal(err)
+	}
+	const project = "ws_cedar"
+	const selected = "Publish releases on Thursdays."
+	if _, err := d.backend.SetAgentWorkstream(d.id, project); err != nil {
+		t.Fatal(err)
+	}
+	journal := `{"type":"message","role":"user","content":"Explain our release rule.","timestamp":"2026-11-16T12:00:00Z"}` + "\n" +
+		`{"type":"message","role":"assistant","content":"Publish releases on Thursdays. Keep this extra sentence in the chat.","timestamp":"2026-11-16T12:00:01Z"}` + "\n"
+	if err := os.WriteFile(filepath.Join(d.dir, "transcript.jsonl"), []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, _, err := d.backend.Entries(d.id, "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer string
+	for _, entry := range entries {
+		if entry.Kind == appwire.EntryAnswer {
+			answer = entry.ID
+		}
+	}
+	if answer == "" {
+		t.Fatal("saved answer missing")
+	}
+	capture := appwire.KnowledgeCapture{Chat: d.id, Message: answer, Text: selected}
+	for range 2 {
+		if err := d.backend.KnowledgeCapture(capture); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := d.backend.KnowledgeSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Collections) != 1 || snapshot.Collections[0].ProjectID != project || snapshot.Collections[0].ProjectSpace != "personal" ||
+		len(snapshot.Pages) != 1 || snapshot.Pages[0].Collection != snapshot.Collections[0].ID || snapshot.Pending != 0 {
+		t.Fatalf("expected one project collection and one kept page, got %+v / %+v (pending %d)", snapshot.Collections, snapshot.Pages, snapshot.Pending)
+	}
+	page, err := d.backend.KnowledgeRead(snapshot.Pages[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.EditableMarkdown != selected || len(page.Evidence) != 1 || page.Evidence[0].Quote != selected {
+		t.Fatalf("page does not preserve the selected evidence: %+v", page)
+	}
+	location, err := d.backend.KnowledgeSource(page.ID, page.Evidence[0].Source)
+	if err != nil || location.Chat != d.id || location.Message != answer {
+		t.Fatalf("source should lead back to the saved answer: %+v, %v", location, err)
 	}
 }

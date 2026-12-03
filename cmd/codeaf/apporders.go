@@ -19,6 +19,7 @@ package main
 // which the app says as order.missed.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,11 +71,11 @@ func appOrdersStore() (open appOrderStore, close func()) {
 // ordersOf is the store, or the refusal that says there is none.
 func (b *appBackend) ordersOf() (*automation.Store, error) {
 	if b.orderStore == nil {
-		return nil, appwire.Errorf(appwire.CodeEngine, "standing orders are off")
+		return nil, appwire.Errorf(appwire.CodeEngine, "automations are off")
 	}
 	store := b.orderStore()
 	if store == nil {
-		return nil, appwire.Errorf(appwire.CodeEngine, "standing orders are off")
+		return nil, appwire.Errorf(appwire.CodeEngine, "automations are off")
 	}
 	return store, nil
 }
@@ -92,7 +93,7 @@ func orderError(err error) error {
 		return appwire.Errorf(appwire.CodeConflict, "%s", err)
 	}
 	if errors.Is(err, automation.ErrNotFound) {
-		return appwire.Errorf(appwire.CodeNotFound, "there is no such order")
+		return appwire.Errorf(appwire.CodeNotFound, "there is no such automation")
 	}
 	return appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
 }
@@ -247,7 +248,13 @@ func (b *appBackend) Orders(agent string) ([]appwire.Order, error) {
 		if agent != "" && orderAgent(a) != agent {
 			continue
 		}
-		out = append(out, orderView(asking, a, now))
+		view := orderView(asking, a, now)
+		// The references are read here, on the person's own read, and not in
+		// orderView: the order watcher builds that view every few seconds.
+		if view.LastRun != nil {
+			briefReferences(a, view.LastRun)
+		}
+		out = append(out, view)
 	}
 	return out, nil
 }
@@ -262,11 +269,34 @@ func (b *appBackend) OrderRuns(id string, limit int) ([]appwire.OrderRun, error)
 	if err != nil {
 		return nil, orderError(err)
 	}
+	a, _ := store.Get(id)
 	out := make([]appwire.OrderRun, 0, len(runs))
 	for _, run := range runs {
-		out = append(out, orderRunView(run))
+		v := orderRunView(run)
+		briefReferences(a, &v)
+		out = append(out, v)
 	}
 	return out, nil
+}
+
+// briefReferences names the tasks a finished Morning brief's answer mentions,
+// read from its Personal project as it is now, on orders.list and
+// orders.runs only. A run of any other order, a
+// brief with no answer, or a project that cannot be read gets none: the
+// references are left out rather than guessed.
+func briefReferences(a automation.Automation, v *appwire.OrderRun) {
+	if v.Detail == "" || !a.IsMorningBrief() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	refs, err := session.MorningBriefReferences(ctx, a.Workstream, v.Detail)
+	if err != nil {
+		return
+	}
+	for _, ref := range refs {
+		v.References = append(v.References, appwire.OrderRunReference{Kind: "task", ID: ref.ID, Title: ref.Title, State: ref.State})
+	}
 }
 
 // sayOrder reads an order back and says it as order.changed.
@@ -375,7 +405,7 @@ func orderRunFeedback(store *automation.Store, id string, edits appwire.OrderEdi
 	}
 	run, err := store.Run(*edits.Run)
 	if err != nil || run.AutomationID != id {
-		return appwire.Errorf(appwire.CodeNotFound, "that run is not this order's")
+		return appwire.Errorf(appwire.CodeNotFound, "that run belongs to a different automation")
 	}
 	if run.Phase != automation.PhaseOver || run.Outcome == "" || run.Outcome == automation.OutcomeSkipped {
 		return appwire.Errorf(appwire.CodeBadParams, "that run has no reviewable result")
@@ -489,7 +519,7 @@ func (b *appBackend) SetOrderState(id, state string) (appwire.Order, error) {
 	case appwire.OrderActive:
 		_, err = store.SetStatus(id, automation.StatusActive)
 	default:
-		err = fmt.Errorf("an order cannot be put %s", state)
+		err = fmt.Errorf("an automation cannot be put %s", state)
 	}
 	if err != nil {
 		return appwire.Order{}, orderError(err)
@@ -545,11 +575,11 @@ func (b *appBackend) OrderVerdict(id string, run int64, verdict string) (appwire
 			}
 		}
 		if run == 0 {
-			return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "no run of this order is waiting for you")
+			return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "no run of this automation is waiting for you")
 		}
 	}
 	if r, err := store.Run(run); err != nil || r.AutomationID != id {
-		return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "that run is not this order's")
+		return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "that run belongs to a different automation")
 	}
 	if _, err := store.Answer(run, automation.Reply(verdict)); err != nil {
 		return appwire.Order{}, orderError(err)

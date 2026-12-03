@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -23,6 +24,9 @@ type PatchFactorySettings struct {
 	// AgentRunner is "driver" or "server" (factory.AgentRunner*), and only
 	// one of the choices the server offers in [FactorySettingsView].
 	AgentRunner *string `json:"agent_runner,omitempty"`
+	// RunnerPrices sets the price per hour, in US dollars, of each machine
+	// named; 0 takes a machine's price off. Machines not named keep theirs.
+	RunnerPrices map[string]float64 `json:"runner_prices,omitempty"`
 }
 
 // FactorySettingsView is GET /v1/settings's answer and the answer to a PATCH
@@ -39,6 +43,20 @@ type FactorySettingsView struct {
 // each absent when not set (factory.Spending).
 type Spending = factory.Spending
 
+// SpendingRead is GET /v1/spending's answer: the policy, and for the operator
+// WeekSpentUSD, job spending this UTC week (from Monday) as the weekly limit
+// counts it.
+type SpendingRead struct {
+	factory.Spending
+	WeekSpentUSD *float64 `json:"week_spent_usd,omitempty"`
+	// RepoDailySpentUSD is, for each capped repository the reader may see,
+	// what its jobs have spent today (UTC).
+	RepoDailySpentUSD map[string]float64 `json:"repo_daily_spent_usd,omitempty"`
+}
+
+// SpendingView is the same GET /v1/spending answer under its other name.
+type SpendingView = SpendingRead
+
 // SpendingPatch is the whole PATCH /v1/spending body. A field that is absent
 // keeps the factory's value; a figure sent as null, and a model sent as "",
 // clear it. Expect is the values as the writer last read them: sent, a factory
@@ -49,17 +67,22 @@ type SpendingPatch struct {
 	DefaultBudgetUSD json.RawMessage `json:"default_budget_usd,omitempty"`
 	AutoStartMaxUSD  json.RawMessage `json:"auto_start_max_usd,omitempty"`
 	DefaultModel     *string         `json:"default_model,omitempty"`
-	Expect           *Spending       `json:"expect,omitempty"`
+	// RepoModels replaces the per-repository models; null clears them.
+	RepoModels json.RawMessage `json:"repo_models,omitempty"`
+	Expect     *Spending       `json:"expect,omitempty"`
+	// RepoDailyAlertPct replaces every repository's alert share, an object
+	// of owner/name to 1..99; null clears them all.
+	RepoDailyAlertPct json.RawMessage `json:"repo_daily_alert_pct,omitempty"`
 }
 
 // Empty says the patch changes nothing.
 func (p SpendingPatch) Empty() bool {
-	return len(p.DefaultBudgetUSD) == 0 && len(p.AutoStartMaxUSD) == 0 && p.DefaultModel == nil && !p.ChangesPeriodCaps()
+	return len(p.DefaultBudgetUSD) == 0 && len(p.AutoStartMaxUSD) == 0 && p.DefaultModel == nil && len(p.RepoModels) == 0 && len(p.RepoDailyAlertPct) == 0 && !p.ChangesPeriodCaps()
 }
 
 // ChangesPeriodCaps reports whether a patch replaces either period limit.
 func (p SpendingPatch) ChangesPeriodCaps() bool {
-	return len(p.RepoDailyCapsUSD) > 0 || len(p.WeeklyLimitUSD) > 0
+	return len(p.RepoDailyCapsUSD) > 0 || len(p.WeeklyLimitUSD) > 0 || len(p.RepoDailyAlertPct) > 0
 }
 
 // Apply is cur with the patch's fields in place, or why a figure cannot be read.
@@ -81,6 +104,17 @@ func (p SpendingPatch) Apply(cur factory.Spending) (factory.Spending, error) {
 			cur.RepoDailyCapsUSD[repo] = *cap
 		}
 	}
+	if len(p.RepoDailyAlertPct) > 0 {
+		if cur.RepoDailyAlertPct, err = patchAlerts(p.RepoDailyAlertPct); err != nil {
+			return cur, err
+		}
+	} else {
+		// A cap taken away takes its alert with it.
+		maps.DeleteFunc(cur.RepoDailyAlertPct, func(repo string, _ int) bool {
+			_, capped := cur.RepoDailyCapsUSD[repo]
+			return !capped
+		})
+	}
 	if cur.DefaultBudgetUSD, err = patchFigure(p.DefaultBudgetUSD, cur.DefaultBudgetUSD); err != nil {
 		return cur, fmt.Errorf("default_budget_usd: %w", err)
 	}
@@ -89,6 +123,16 @@ func (p SpendingPatch) Apply(cur factory.Spending) (factory.Spending, error) {
 	}
 	if p.DefaultModel != nil {
 		cur.DefaultModel = strings.TrimSpace(*p.DefaultModel)
+	}
+	if len(p.RepoModels) > 0 {
+		var models map[string]string
+		if err := json.Unmarshal(p.RepoModels, &models); err != nil {
+			return cur, errors.New("repo_models must be an object of model ids, or null")
+		}
+		cur.RepoModels = models
+		for repo, model := range models {
+			cur.RepoModels[repo] = strings.TrimSpace(model)
+		}
 	}
 	return cur, nil
 }

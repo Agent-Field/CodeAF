@@ -17,8 +17,14 @@ import (
 var ErrInvalidLibraryChange = errors.New("invalid Library change")
 
 type Collection struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	ProjectID    string `json:"project_id,omitempty"`
+	ProjectSpace string `json:"project_space,omitempty"`
+	// MapEditedAt is when a person last renamed a topic or moved a page
+	// between topics in this collection (knowledge.topics.update); absent
+	// until the first such edit. Hello feature knowledge.map_edited_at.
+	MapEditedAt string `json:"map_edited_at,omitempty"`
 }
 
 type PageCreate struct {
@@ -38,8 +44,17 @@ func (v *Vault) CreateCollection(title string) (Collection, error) {
 	if !validTitle(title) {
 		return Collection{}, ErrInvalidTitle
 	}
-	c := Collection{ID: collectionID(title), Title: title}
+	legacyID := collectionID(title)
+	c := Collection{ID: "manual:" + legacyID, Title: title}
 	err := v.writeLibrary(func(tx *sql.Tx) error {
+		// Keep the ID of any collection explicitly created by an older engine.
+		var existing bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM collections WHERE id=?)", legacyID).Scan(&existing); err != nil {
+			return err
+		}
+		if existing {
+			c.ID = legacyID
+		}
 		_, err := tx.Exec("INSERT INTO collections(id,title) VALUES(?,?) ON CONFLICT(id) DO NOTHING", c.ID, c.Title)
 		if err != nil {
 			return err
@@ -67,9 +82,16 @@ func readCollections(db libraryReader, pages []Page) ([]Collection, error) {
 	defer rows.Close()
 	byID := map[string]Collection{}
 	for _, p := range pages {
+		if p.Kind != "subject" {
+			continue
+		}
 		if id := pageCollection(p); id != "" && len(p.Folder) > 0 {
 			if _, ok := byID[id]; !ok {
-				byID[id] = Collection{ID: id, Title: p.Folder[0]}
+				collection := Collection{ID: id, Title: collectionName(p.Folder[0])}
+				if project, ok := strings.CutPrefix(id, projectCollectionPrefix); ok {
+					collection.ProjectID, collection.ProjectSpace = project, "personal"
+				}
+				byID[id] = collection
 			}
 		}
 	}
@@ -80,11 +102,21 @@ func readCollections(db libraryReader, pages []Page) ([]Collection, error) {
 		}
 		byID[c.ID] = c
 	}
+	edits, err := stateDocument(db, topicEditsKey)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Collection, 0, len(byID))
 	for _, c := range byID {
+		c.MapEditedAt = textValue(edits[c.ID])
 		out = append(out, c)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Title < out[j].Title })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Title == out[j].Title {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].Title < out[j].Title
+	})
 	return out, rows.Err()
 }
 
@@ -237,17 +269,27 @@ func publishPages(tx *sql.Tx, generated document, overrides map[string]pageOverr
 			pages = append(pages, Page{ID: change.ID, Title: change.Title, Kind: "subject", Scope: change.ManualFolder, Folder: []string{change.ManualFolder}})
 		}
 	}
-	pages, err = applyPageOverrides(pages, overrides)
+	hold, err := readHold(tx)
 	if err != nil {
+		return err
+	}
+	pages, err = applyPageOverrides(pages, overrides, hold)
+	if err != nil {
+		return err
+	}
+	if _, err = assignProjectCollections(tx, pages, effective); err != nil {
 		return err
 	}
 	if err = storePages(tx, pages); err != nil {
 		return err
 	}
+	if err = saveState(tx, projectCollectionsKey, true); err != nil {
+		return err
+	}
 	// Keep the existing revision and publication path for vaults that have
 	// no human metadata. The compiler's idle cycle does not need to read back
 	// its just-written article payload to compute a separate metadata hash.
-	if len(overrides) == 0 {
+	if len(overrides) == 0 && !hold.On {
 		var hasCollections bool
 		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM collections)").Scan(&hasCollections); err != nil {
 			return err
@@ -266,14 +308,20 @@ func publishPages(tx *sql.Tx, generated document, overrides map[string]pageOverr
 }
 
 func saveLibraryRevision(tx *sql.Tx) error {
-	var published, overrides, collections string
+	var published, overrides, collections, hold string
 	err := tx.QueryRow(`SELECT coalesce((SELECT payload FROM state WHERE key='published'),'{}'),
   (SELECT json_group_array(payload) FROM (SELECT payload FROM overrides ORDER BY id)),
-  (SELECT json_group_array(json_array(id,title)) FROM (SELECT id,title FROM collections ORDER BY id))`).Scan(&published, &overrides, &collections)
+  (SELECT json_group_array(json_array(id,title)) FROM (SELECT id,title FROM collections ORDER BY id)),
+  coalesce((SELECT payload FROM state WHERE key='hold_learned'),'')`).Scan(&published, &overrides, &collections, &hold)
 	if err != nil {
 		return err
 	}
-	return saveState(tx, "revision", document{"value": identity([]string{hash(published), hash(overrides), hash(collections)})})
+	parts := []string{hash(published), hash(overrides), hash(collections)}
+	if hold != "" {
+		// A Library that never set the hold keeps its earlier revisions.
+		parts = append(parts, hash(hold))
+	}
+	return saveState(tx, "revision", document{"value": identity(parts)})
 }
 
 func republishPages(tx *sql.Tx, overrides map[string]pageOverride) error {

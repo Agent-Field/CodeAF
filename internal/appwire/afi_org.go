@@ -4,9 +4,11 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 const (
@@ -16,7 +18,30 @@ const (
 	FeatureAfiTodayCapture      = "afi_today_capture"
 	FeatureAfiSources           = "afi_sources"
 	FeatureAfiSourceConnections = "afi_source_connections"
+	// FeatureAfiGlance is afi.glance: Today's aside read without a model.
+	FeatureAfiGlance = "afi_glance"
+	// FeatureAfiGlanceDay says afi.glance also carries didnt_finish rows,
+	// needs_you_by, the rule-based day verdict and you {handle, name}.
+	FeatureAfiGlanceDay = "afi_glance_day"
+	// FeatureAfiGlanceForecast says afi.glance running rows carry done_by and
+	// asks_by forecasts read off recorded run and ask history, and the glance
+	// carries likely_next.
+	FeatureAfiGlanceForecast = "afi_glance_forecast"
+	// FeatureAfiBriefPreview is afi.brief.preview_quote, afi.brief.preview
+	// and afi.brief.preview_last: a sample brief priced before it is written.
+	FeatureAfiBriefPreview = "afi_brief_preview"
+	// FeatureAfiMailToday says a mail source configured with a timezone
+	// snapshots mail_counts.today (and today_capped).
+	FeatureAfiMailToday = "afi_mail_today"
+	// FeatureAfiCalendarEventWords says calendar snapshot events carry the
+	// calendar's own summary, location, attendees and rooms when it has them.
+	FeatureAfiCalendarEventWords = "afi_calendar_event_words"
 )
+
+type afiGlanceParams struct {
+	OrgConn
+	Timezone string `json:"timezone"`
+}
 
 type afiSpaceParams struct {
 	OrgConn
@@ -57,6 +82,11 @@ type afiSourceParams struct {
 	OrgConn
 	factory.AfiSourceSettings
 	Rev *int `json:"rev"`
+}
+
+type afiPreviewParams struct {
+	OrgConn
+	factory.AfiBriefPreviewRequest
 }
 
 type afiBriefResult struct {
@@ -130,6 +160,22 @@ func init() {
 		}
 		return afiOrgCall[factory.AfiBriefQuote](e, "afi.brief.configure", p.OrgConn, req)
 	})
+	methods["afi.brief.preview_quote"] = typed(func(e Engine, p afiPreviewParams) (*factory.AfiBriefPreviewQuote, error) {
+		body := p.AfiBriefPreviewRequest
+		body.QuoteID = ""
+		return afiOrgCall[factory.AfiBriefPreviewQuote](e, "afi.brief.preview_quote", p.OrgConn,
+			OrgRequest{Method: http.MethodPost, Path: "/v1/afi/brief/preview/quote", Body: body})
+	})
+	methods["afi.brief.preview"] = typed(func(e Engine, p afiPreviewParams) (*factory.AfiBriefPreview, error) {
+		if strings.TrimSpace(p.QuoteID) == "" {
+			return nil, Errorf(CodeBadParams, "send the preview quote the person approved")
+		}
+		return afiOrgCall[factory.AfiBriefPreview](e, "afi.brief.preview", p.OrgConn,
+			OrgRequest{Method: http.MethodPost, Path: "/v1/afi/brief/preview", Body: p.AfiBriefPreviewRequest})
+	})
+	methods["afi.brief.preview_last"] = typed(func(e Engine, p afiSpaceParams) (*factory.AfiBriefPreview, error) {
+		return afiOrgCall[factory.AfiBriefPreview](e, "afi.brief.preview_last", p.OrgConn, afiReadRequest("brief/preview", p.Space, nil))
+	})
 	methods["afi.brief.get"] = typed(func(e Engine, p afiSpaceParams) (*afiBriefResult, error) {
 		return afiOrgCall[afiBriefResult](e, "afi.brief.get", p.OrgConn, afiReadRequest("brief", p.Space, nil))
 	})
@@ -157,6 +203,13 @@ func init() {
 		}
 		req := afiReadRequest("today/"+p.Date, p.Space, url.Values{"timezone": {p.Timezone}})
 		return afiOrgCall[factory.AfiToday](e, "afi.today.get", p.OrgConn, req)
+	})
+	methods["afi.glance"] = typed(func(e Engine, p afiGlanceParams) (*api.AfiGlance, error) {
+		if strings.TrimSpace(p.Timezone) == "" {
+			return nil, Errorf(CodeBadParams, "send an IANA timezone")
+		}
+		req := OrgRequest{Method: http.MethodGet, Path: "/v1/afi/glance?" + url.Values{"timezone": {p.Timezone}}.Encode()}
+		return afiOrgCall[api.AfiGlance](e, "afi.glance", p.OrgConn, req)
 	})
 	methods["afi.sources.connect"] = typed(func(e Engine, p afiSourceConnectionParams) (*factory.AfiConnectStart, error) {
 		req, err := afiWriteRequest(http.MethodPost, "sources/connect", p.Rev, p.AfiConnectionRequest)

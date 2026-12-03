@@ -196,21 +196,30 @@ type request struct {
 // before it returns.
 func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine Engine) error {
 	hello.Contract = Contract
+	hello.Methods = methodNames()
+	hello = withFeature(hello, FeatureHelloMethods)
 	if _, ok := engine.(PairedClientManager); ok {
 		hello = withFeature(hello, "clients.manage")
+	}
+	if _, ok := engine.(ChatEntryPageReader); ok {
+		hello = withFeature(hello, FeatureEntriesOlder)
 	}
 	hello = withProviderInstancesFeature(hello, engine)
 	hello = withFeature(hello, FeatureAgentEffortRungs)
 	hello = withCollectionsFeature(hello, engine)
 	hello = withKnowledgeFeature(hello, engine)
 	hello = withRoleLibraryFeature(hello, engine)
+	hello = withRoleLikeCountFeature(hello, engine)
 	hello = withMessageReadsFeature(hello, engine)
 	hello = withEntryAuthorFeature(hello, engine)
+	hello = withEntryThinkingFeature(hello, engine)
+	hello = withEntryTotalsFeature(hello, engine)
 	hello = withTurnFactsFeatures(hello, engine)
 	hello = withWorkGraphFeature(hello, engine)
 	hello = withSlashCatalogFeature(hello, engine)
 	hello = withSyncFeatures(hello, engine)
 	hello = withSkillsFeatures(hello, engine)
+	hello = withLocalLinksFeature(hello, engine)
 	hello = withHostedFeatures(hello, engine)
 	hello = withPluginsFeature(hello, engine)
 	hello = withHealthFeature(hello, engine)
@@ -222,13 +231,19 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withCrewsOverviewFeature(hello, engine)
 	hello = withCrewsOrganizeFeature(hello, engine)
 	hello = withArchivePreflightFeature(hello, engine)
+	if _, ok := engine.(Worker); ok {
+		hello = withFeature(hello, FeatureTasksBranchFacts)
+		hello = withFeature(hello, FeatureTasksChecks)
+	}
 	hello = withReplySuggestionFeature(hello, engine)
 	hello = withUnreadFeature(hello, engine)
 	hello = withAgentScopeFeature(hello, engine)
+	hello = withBigRoundFeatures(hello, engine)
 	hello = withAgentWorkstreamFeature(hello, engine)
 	hello = withErrandFeature(hello, engine)
 	hello = withClientToolsFeature(hello, engine)
 	hello = withAsksDrawnFeature(hello, engine)
+	hello = withBigWork3Features(hello, engine)
 	if _, ok := engine.(modelAvailabilityReader); ok {
 		hello = withFeature(hello, FeatureModelAvailability)
 	}
@@ -244,7 +259,13 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withMemorySettingsFeature(hello, engine)
 	hello = withManualMemoryNotesFeature(hello, engine)
 	hello = withRemoteControlSettingsFeature(hello, engine)
+	hello = withYouSettingsFeature(hello, engine)
+	if _, ok := engine.(SpendReporter); ok {
+		hello = withFeature(hello, FeatureSpendReportProvider)
+	}
 	hello = withTaskModelsInsightFeature(hello, engine)
+	hello = withTaskModelsFactsFeatures(hello, engine)
+	hello = withPictureMakersFeature(hello, engine)
 	hello = withProcessFeatures(hello, engine)
 	hello = withProcessActionFeature(hello, engine)
 	hello = withMemoryAppliesFeature(hello, engine)
@@ -269,6 +290,24 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryIntakeFeature(hello, engine)
 	hello = withFactoryJobContextFeature(hello, engine)
 	hello = withFactoryJobStepRerunModelFeature(hello, engine)
+	hello = withFactoryRoundSentBackByFeature(hello, engine)
+	hello = withFactoryStepCopiesFeature(hello, engine)
+	hello = withFactoryStepPassedAnyFeature(hello, engine)
+	hello = withFactoryJobStartedByFeature(hello, engine)
+	hello = withFactoryRepoKeeperFeature(hello, engine)
+	hello = withFactoryRepoBranchPrefixFeature(hello, engine)
+	hello = withFactoryStepCheckResultsFeature(hello, engine)
+	hello = withOrgReadinessFeature(hello, engine)
+	hello = withFactoryCheckRunTimesFeature(hello, engine)
+	hello = withFactoryPRForgeTitleFeature(hello, engine)
+	hello = withFactoryStepWholeFeature(hello, engine)
+	hello = withFactoryJobHeldByPersonFeature(hello, engine)
+	hello = withFactoryJobPlanSummaryFeature(hello, engine)
+	hello = withFactoryPRReviewCommentsFeature(hello, engine)
+	hello = withFactoryJobWorkstreamFeature(hello, engine)
+	hello = withFactoryOrgAgentEstimateFeature(hello, engine)
+	hello = withFactoryJobStepRerunFromFeature(hello, engine)
+	hello = withFactoryLibraryStepRenameFeature(hello, engine)
 	hello = withFactoryJobStepEditFeature(hello, engine)
 	hello = withFactoryJobStepEditMaxFeature(hello, engine)
 	hello = withFactoryJobStepEditWhenFeature(hello, engine)
@@ -284,18 +323,35 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryJobBriefSeenFeature(hello, engine)
 	hello = withFactoryPublishAnywayFeature(hello, engine)
 	hello = withFactoryAcceptStepFeature(hello, engine)
+	hello = withFactoryJobReapproveFeature(hello, engine)
+	hello = withFactoryJobScheduledStartFeature(hello, engine)
+	hello = withFactoryQueueForecastFeature(hello, engine)
+	hello = withOnboardSearchFeatures(hello, engine)
 	hello = withFactoryJobChatsFeature(hello, engine)
+	hello = withFactoryJobStepConversationFeature(hello, engine)
+	hello = withFactoryJobStepMessageFeature(hello, engine)
 	hello = withFactoryAgentFieldRunFeature(hello, engine)
 	hello = withFactoryAgentFieldReasonersFeature(hello, engine)
 	hello = withFactoryJobAnswerFeature(hello, engine)
 	hello = withFactoryForemanOpenFeature(hello, engine)
 	hello = withFactoryForemanFreshFeature(hello, engine)
 	hello = withFactoryJobProtectedFeature(hello, engine)
+	hello = withFactoryClaimRoundFeature(hello, engine)
+	hello = withCompetenceGridFeature(hello, engine)
 	hello = withFactoryEffortModelsFeature(hello, engine)
 	hello = withFactoryUsageFeature(hello, engine)
 	hello = withFactoryEstimateFeature(hello, engine)
 	hello = withFactoryScoutFeature(hello, engine)
 	hello = withFactoryReadOnArrivalFeature(hello, engine)
+	hello = withFactoryRunnerPricesFeature(hello, engine)
+	hello = withFactoryJobFromTaskFeature(hello, engine)
+	hello = withFactoryPipelineAboutFeature(hello, engine)
+	hello = withFactoryRunnerMachineFeature(hello, engine)
+	hello = withFactoryRunnerModelFeature(hello, engine)
+	hello = withFactoryRoundTestsFeature(hello, engine)
+	hello = withFactoryRoundTestCasesFeature(hello, engine)
+	hello = withFactoryRoundModelCostsFeature(hello, engine)
+	hello = withFactoryRerunModelEstimateFeature(hello, engine)
 	hello = withFactoryReadFeature(hello, engine)
 	hello = withFactoryEstimateNewFeature(hello, engine)
 	hello = withFactoryJobBriefFeature(hello, engine)
@@ -311,9 +367,11 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryJobFactsFeatures(hello, engine)
 	hello = withFactoryRenameFeature(hello, engine)
 	hello = withFactoryJiraFeature(hello, engine)
+	hello = withFactoryJiraReadEveryFeature(hello, engine)
 	hello = withFactoryAgentFieldFeature(hello, engine)
 	hello = withFactoryAgentFieldTriggersFeature(hello, engine)
 	hello = withFactoryRefreshFeature(hello, engine)
+	hello = withWork2Features(hello, engine)
 	hello = withFactoryLocalFeature(hello, engine)
 	hello = withFactorySetupContinueFeature(hello, engine)
 	hello = withFactorySetupGitHubFeature(hello, engine)
@@ -322,6 +380,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withOrdersMadeFeature(hello, engine)
 	hello = withOrdersAlwaysFeature(hello, engine)
 	hello = withWorkstreamOrdersFeature(hello, engine)
+	hello = withOrderEstimateFeature(hello, engine)
 	hello = withOrderFeatures(hello, engine)
 	hello = withFactoryAdminFeature(hello, engine)
 	hello = withFactorySessionsFeature(hello, engine)
@@ -332,11 +391,15 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryReposManageFeature(hello, engine)
 	hello = withFactoryReposRefreshFeature(hello, engine)
 	hello = withFactoryRunnerManageFeature(hello, engine)
+	hello = withFactoryRunnerOrgFeature(hello, engine)
+	hello = withFactoryRunHistoryFeature(hello, engine)
 	hello = withFactoryRulesFeature(hello, engine)
 	hello = withFactoryRoutesFeature(hello, engine)
 	hello = withFactoryAISearchFeature(hello, engine)
 	hello = withFactoryLibraryFeature(hello, engine)
+	hello = withFactoryPipelineStartersFeature(hello, engine)
 	hello = withFactorySpendingFeature(hello, engine)
+	hello = withFactoryOutboxFeature(hello, engine)
 	hello = withFactoryGoAheadFeature(hello, engine)
 	if _, ok := engine.(factoryJobCreateReader); ok {
 		hello = withFeature(hello, FeatureFactoryJobCreateStatus)
@@ -346,6 +409,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryOrgDocsFeature(hello, engine)
 	hello = withFactoryOrgPartsFeature(hello, engine)
 	hello = withFactoryOrgTasksFeature(hello, engine)
+	hello = withFactoryOrgAgentModelFeature(hello, engine)
 	hello = withFactoryOrgOrdersFeature(hello, engine)
 	hello = withFactoryOrgInvitesFeature(hello, engine)
 	hello = withFactoryOrgPageCommentsFeature(hello, engine)
@@ -364,9 +428,11 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryPipelineCopyFeature(hello, engine)
 	hello = withFactoryRepoIssuesFeature(hello, engine)
 	hello = withFactorySpendByRepoFeature(hello, engine)
+	hello = withFactoryPipelinePerformanceFeature(hello, engine)
 	hello = withFactorySpendByModelFeature(hello, engine)
 	hello = withFactoryJobEventsFeature(hello, engine)
 	hello = withFactoryRepoFactsFeature(hello, engine)
+	hello = withFactoryPipelineStepStatsFeature(hello, engine)
 	s.Emit(EventHello, hello)
 	if warmer, ok := engine.(Warmer); ok {
 		go warmer.Warm()
@@ -525,6 +591,9 @@ var methods = map[string]method{
 			if _, ok := e.(HostedChats); !ok {
 				return nil, Errorf(CodeUnknownMethod, "this engine does not serve organization chats")
 			}
+			if len(p.Reads) > 0 {
+				return nil, Errorf(CodeBadParams, "reads go with a chat on this computer")
+			}
 		} else if err := CheckAttachSources(p.Attachments); err != nil {
 			return nil, err
 		}
@@ -562,6 +631,18 @@ var methods = map[string]method{
 		}
 		if p.Limit == 0 || p.Limit > MaxEntries {
 			p.Limit = MaxEntries
+		}
+		if strings.TrimSpace(p.Around) != "" {
+			if p.Before != "" {
+				return nil, Errorf(CodeBadParams, "agents.entries takes before or around, not both")
+			}
+			reader, ok := e.(ChatEntryAroundReader)
+			if !ok {
+				return nil, Errorf(CodeBadParams, "this engine cannot read around an entry")
+			}
+			result, err := reader.EntriesAround(p.ID, strings.TrimSpace(p.Around), p.Limit)
+			result.Entries = nonNil(result.Entries)
+			return &result, err
 		}
 		if reader, ok := e.(ChatEntryPageReader); ok {
 			result, err := reader.EntriesWithFallback(p.ID, p.Before, p.Limit)
@@ -900,10 +981,7 @@ var methods = map[string]method{
 		if err != nil {
 			return nil, err
 		}
-		for i := range crews {
-			crews[i].Members = nonNil(crews[i].Members)
-		}
-		return &CrewsResult{nonNil(crews)}, nil
+		return crewsResult(crews), nil
 	}),
 }
 
@@ -919,6 +997,10 @@ type (
 		ID     string `json:"id"`
 		Before string `json:"before"`
 		Limit  int    `json:"limit"`
+		// Around is an entry id: the page holds that entry with up to half
+		// the limit of the entries after it, and older ones before. Hello
+		// word `agents.entries_around`.
+		Around string `json:"around,omitempty"`
 	}
 	AgentsResult struct {
 		Agents []Agent `json:"agents"`
@@ -926,10 +1008,19 @@ type (
 	EntriesResult struct {
 		Entries []Entry `json:"entries"`
 		More    bool    `json:"more"`
+		// Older counts the conversation's own entries before this page, when
+		// this computer reads it (hello agents.entries_older); service notices
+		// are not counted, and a remote, hosted or live page leaves it absent.
+		Older *int `json:"older,omitempty"`
 		// RemoteHead identifies the saved page. LocalFallback says a remote
 		// page could not be read and this page came from the retained journal.
 		RemoteHead    string `json:"remote_head,omitempty"`
 		LocalFallback bool   `json:"local_fallback,omitempty"`
+		// Messages is the whole transcript's totals on a page read from this
+		// engine's own journal (FeatureEntryTotals), absent otherwise.
+		Messages *EntryTotals `json:"messages,omitempty"`
+		// After says newer entries follow an around page.
+		After bool `json:"after,omitempty"`
 	}
 	TurnResult struct {
 		Turn uint64 `json:"turn"`
@@ -957,6 +1048,9 @@ type (
 	}
 	CrewsResult struct {
 		Crews []Crew `json:"crews"`
+		// Agents is how many agents the listed crews hold now, each counted
+		// once even when it is in several of them.
+		Agents *int `json:"agents,omitempty"`
 	}
 )
 
@@ -979,3 +1073,7 @@ func nonNil[T any](list []T) []T {
 	}
 	return list
 }
+
+// FeatureEntriesOlder says agents.entries answers older on a page this
+// computer reads.
+const FeatureEntriesOlder = "agents.entries_older"

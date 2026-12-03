@@ -45,7 +45,7 @@ func (b *appBackend) setRemoteClientTools(a *appAgent, agent *remote.Agent, p ap
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), clientToolRemoteWait)
 	defer cancel()
-	if _, err := agent.SetClientTools(ctx, state.sets); err != nil {
+	if _, err := agent.SetClientTools(ctx, withAppCrewTools(state.sets)); err != nil {
 		var refusal *remote.ClientToolsRefusal
 		if errors.As(err, &refusal) {
 			return result, appwire.Errorf(appwire.CodeBadParams, "%s", refusal.Reason)
@@ -147,7 +147,7 @@ func (b *appBackend) holdClientTools(a *appAgent, live *appLive) {
 	if !ok || !agent.SupportsClientTools() {
 		return
 	}
-	door := &appClientToolDoor{backend: b, agent: a.view.ID}
+	door := &appClientToolDoor{backend: b, agent: a.view.ID, crew: true}
 	agent.SetClientToolHandler(func(ctx context.Context, call session.ClientToolCall) (session.ClientToolAnswer, error) {
 		return b.callRemoteClientTool(ctx, door, call)
 	})

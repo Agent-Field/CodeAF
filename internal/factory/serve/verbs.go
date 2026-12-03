@@ -48,6 +48,7 @@ func (h *Handler) verbs() {
 	h.postJob("release", true, h.release)
 	h.postJob("prioritize", s.Mark != nil, h.prioritize)
 	h.postJob("reply", h.config.Store != nil || s.Say != nil, h.reply)
+	h.postJob(StepMessageVerb, h.config.Store != nil, h.stepMessage)
 	h.route("/v1/jobs", map[string]http.HandlerFunc{http.MethodPost: h.newJob})
 	h.route(api.ChatHandoffQuotePath, map[string]http.HandlerFunc{http.MethodPost: h.newJob})
 	h.read("/v1/jobs/create-status", h.jobCreateStatus)
@@ -299,8 +300,35 @@ func (h *Handler) holdVerb(on bool) jobAction {
 				return
 			}
 		}
-		h.finish(w, h.recordAction(r, it, kind, "", func() error { return h.seam.Hold(it.ID, on) }))
+		h.finish(w, h.recordAction(r, it, kind, "", func() error {
+			if err := h.seam.Hold(it.ID, on); err != nil {
+				return err
+			}
+			if on && it.State == factory.StateQueued {
+				h.markQueueHold(r, it.ID)
+			}
+			return nil
+		}))
 	}
+}
+
+// markQueueHold records who held a queued job, once the hold is written. A
+// holder that cannot be named or written leaves the job held with no name:
+// the hold stands either way, and a reader shows no holder rather than a
+// guessed one.
+func (h *Handler) markQueueHold(r *http.Request, id int) {
+	if h.config.Store == nil {
+		return
+	}
+	handle, err := h.callerHandle(r)
+	if err != nil || handle == "" {
+		return
+	}
+	now := h.clock()
+	_ = h.config.Store.Update(id, func(cur *factory.Item) error {
+		factory.MarkQueueHold(cur, handle, now)
+		return nil
+	})
 }
 
 func (h *Handler) wordsVerb(verb string, door func(int, string) error) jobAction {
@@ -321,14 +349,36 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, it factory.Item
 		Reason     string      `json:"reason"`
 		Expect     *api.Expect `json:"expect,omitempty"`
 	}
-	if !h.decode(w, r, &body, false) || h.questionCollision(w, r, it, body.QuestionID, body.Expect) || !h.fresh(w, r, it, "answer", body.Expect) {
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	verb := "answer"
+	accept := strings.EqualFold(strings.TrimSpace(body.Choice), factory.ChoiceAccept)
+	if accept && it.Question != "" {
+		// A version-only Accept on an open question is a stale control, not a
+		// reply to whichever earlier question happened to be answered last.
+		if body.QuestionID != "" {
+			if h.questionCollision(w, r, it, body.QuestionID, body.Expect) {
+				return
+			}
+			if body.QuestionID != api.QuestionID(it) {
+				h.moved(w, r, it, h.withVersion(api.FromItem(it)), "answer")
+				return
+			}
+			verb = "accept_step"
+		}
+	} else if h.questionCollision(w, r, it, body.QuestionID, body.Expect) {
+		return
+	}
+	if !h.fresh(w, r, it, verb, body.Expect) {
 		return
 	}
 	yes, words, ok := h.applyChoice(w, body.Yes, body.Words, body.Choice, body.Reason)
 	if !ok {
 		return
 	}
-	if it.QKind == factory.QKindOutOfAttempts && factory.OutOfAttemptsChoice(yes, words) == factory.ChoiceAccept && !factory.OffersAccept(it) {
+	if (accept ||
+		(it.QKind == factory.QKindOutOfAttempts && factory.OutOfAttemptsChoice(yes, words) == factory.ChoiceAccept)) && !factory.OffersAccept(it) {
 		h.refuse(w, http.StatusConflict, run.AcceptRefusal().Error(), "conflict", "", nil, factory.JobState(it))
 		return
 	}
@@ -539,7 +589,7 @@ func (h *Handler) commitApproval(w http.ResponseWriter, r *http.Request, it fact
 			return
 		}
 		if err := run.ApprovalRefused(&it, body.Edited); err != nil {
-			h.refuse(w, http.StatusConflict, err.Error(), "conflict", "", nil, h.withVersion(api.FromItem(it)).State)
+			h.refuseApproval(w, err, h.withVersion(api.FromItem(it)).State)
 			return
 		}
 		// A PUBLISH THAT FAILED KEEPS THE APPROVAL ALREADY RECORDED. Retry
@@ -751,6 +801,13 @@ func (h *Handler) throwAway(it factory.Item, lead string) {
 			h.noteKept(it.ID, lead+" · the local branch and folder were kept: "+err.Error())
 		}
 	}
+	if h.config.Store != nil {
+		// The steps' conversations a worker sent are the job's too, kept in
+		// the factory's own store rather than named on the job.
+		if err := h.config.Store.DeleteStepConversations(it.ID); err != nil {
+			h.noteKept(it.ID, lead+" · its steps' conversations were not deleted: "+err.Error())
+		}
+	}
 	if h.config.DeleteChats == nil || h.config.Store == nil {
 		return
 	}
@@ -910,7 +967,7 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	// MUST name one when its maker reads the repository only because the
 	// organization turned it on (org_repos.go): a view-only member makes none.
 	home, homeViewer, ok := h.newJobWorkstream(w, r, body)
-	if !ok {
+	if !ok || h.jobFromTaskRefused(w, body, home, homeViewer) {
 		return
 	}
 	pipelineName := firstNonEmpty(body.Pipeline, "default")
@@ -1046,6 +1103,35 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 		if _, err := h.joinWorkstreamJob(r, home, homeViewer, id); h.partRefused(w, err) {
 			return
 		}
+		// THE TASK IT WAS MADE FROM GIVES WAY TO IT once it is in the
+		// workstream ([Handler.handTaskToJob]).
+		if from := strings.TrimSpace(body.FromTask); from != "" {
+			if err := h.handTaskToJob(r, home, homeViewer, from, id); h.handRefused(w, err) {
+				return
+			}
+		}
+	}
+	// AN ASK THAT SAYS TO CHANGE NOTHING waits for its person before its
+	// write step ([factory.HoldReadOnlyAsk]), and is not started.
+	if h.config.Store != nil {
+		it, err := h.config.Store.Get(id)
+		if h.failed(w, err) {
+			return
+		}
+		// Decided on the stages the job now has: a selected pipeline with no
+		// write step lets go of a hold made on the default ones.
+		held := factory.ReadOnlyHeld(it)
+		if probe := it; factory.DecideReadOnlyHold(&probe) != held {
+			if h.failed(w, h.config.Store.Update(id, func(cur *factory.Item) error {
+				held = factory.DecideReadOnlyHold(cur)
+				return nil
+			})) {
+				return
+			}
+		}
+		if held {
+			body.Autostart = false
+		}
 	}
 	if body.Autostart && h.config.Store != nil {
 		it, err := h.config.Store.Get(id)
@@ -1053,7 +1139,14 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if body.Autostart && h.failed(w, h.recordAction(r, factory.Item{ID: id}, record.AutoStarted, "", func() error { return h.seam.Launch(id) })) {
+	if body.Autostart && h.failed(w, h.recordAction(r, factory.Item{ID: id}, record.AutoStarted, "", func() error {
+		if err := h.seam.Launch(id); err != nil {
+			return err
+		}
+		who, _ := h.callerHandle(r)
+		h.stampStart(id, who, factory.StartByHand)
+		return nil
+	})) {
 		return
 	}
 	h.write(w, http.StatusCreated, struct {

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -18,6 +19,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
+	"github.com/Agent-Field/codeaf/internal/stated"
+	"github.com/Agent-Field/codeaf/internal/store"
 )
 
 // ── ERRANDS: ONE SHORT, DETACHED, METERED COMPLETION WITH THE CALLER'S PROMPT ──
@@ -45,14 +48,25 @@ const (
 	// ErrandMaxSchemaBytes bounds a caller's JSON schema.
 	ErrandMaxSchemaBytes = 8 << 10
 	ErrandMaxCacheKey    = 128
-	ErrandDefaultTokens  = 400
-	// ErrandMaxTokens bounds the answer. The wire ceiling adds the thinking
-	// share on top ([provider.reasoningCeiling]): 10240 at low effort.
-	ErrandMaxTokens   = 8192
-	ErrandMinDeadline = time.Second
-	// ErrandDefaultDeadline is the whole errand's wall, admission to answer.
-	ErrandDefaultDeadline = 10 * time.Second
-	ErrandMaxDeadline     = 60 * time.Second
+	// ErrandDefaultTokens and ErrandMaxTokens are 0: AN ERRAND IS NEVER SIZED.
+	// The wire carries no ceiling, so the answer has the model's own room; a
+	// caller's max_tokens is ignored, and money (the person's budget, or an
+	// approved estimate) is the only guard. A length-cut answer is continued
+	// ([errandContinuations]) rather than lost.
+	ErrandDefaultTokens = 0
+	ErrandMaxTokens     = 0
+	// ErrandWall is the backstop for a lost owner or link, never a model's
+	// limit: the errand's own wait follows progress ([ErrandStall]). The
+	// deadline names below all read it, so a client that reads them waits as
+	// long as an errand may take.
+	ErrandWall            = 30 * time.Minute
+	ErrandMinDeadline     = ErrandWall
+	ErrandDefaultDeadline = ErrandWall
+	ErrandMaxDeadline     = ErrandWall
+	// ErrandStall is how long a call may go without a sign of progress (a
+	// token, a thought, a provider's pacing) before it is asked once more. A
+	// second stall is the deadline.
+	ErrandStall = 45 * time.Second
 	// errandCacheEntries bounds the per-agent answer cache, across purposes.
 	errandCacheEntries = 32
 )
@@ -132,6 +146,26 @@ type ErrandAnswer struct {
 	Took     time.Duration `json:"took,omitempty"`
 	Cached   bool          `json:"cached,omitempty"`
 	Reason   string        `json:"reason,omitempty"`
+	// Detail is the failure's own words on one line, when it gave any: the
+	// day's crew cap and its figures, a refusal's reason. Reason stays the
+	// code a caller branches on.
+	Detail string `json:"detail,omitempty"`
+}
+
+// ErrandDetail is the words a person may read about err: a stated reason
+// (internal/stated) on one line, such as the day's crew cap with its figures,
+// or "" for any other error, whose own text (a provider's body, a path) is
+// for the logs only.
+func ErrandDetail(err error) string {
+	words, ok := stated.Words(err)
+	if !ok {
+		return ""
+	}
+	words = strings.Join(strings.Fields(words), " ")
+	if r := []rune(words); len(r) > 300 {
+		words = string(r[:300]) + "…"
+	}
+	return words
 }
 
 func errandAskError(format string, args ...any) error {
@@ -139,8 +173,8 @@ func errandAskError(format string, args ...any) error {
 }
 
 // Normalize checks an ask against the errand's limits and fills its defaults:
-// the naming role, the default output bound and deadline, each clamped into
-// its range. Sizes and shapes are refused; numbers out of range are clamped.
+// the naming role, no output bound and the errand's wall. Sizes and shapes are
+// refused; a caller's output bound and deadline are dropped.
 func (ask ErrandAsk) Normalize() (ErrandAsk, error) {
 	if !errandPurposeShape.MatchString(ask.Purpose) {
 		return ask, errandAskError("purpose must match %s", errandPurposeShape)
@@ -167,8 +201,10 @@ func (ask ErrandAsk) Normalize() (ErrandAsk, error) {
 		ask.Role = string(roles.RoleTitle)
 	}
 	ask.Model = strings.TrimSpace(ask.Model)
-	ask.MaxTokens = clampOr(ask.MaxTokens, 1, ErrandMaxTokens, ErrandDefaultTokens)
-	ask.Deadline = clampOr(ask.Deadline, ErrandMinDeadline, ErrandMaxDeadline, ErrandDefaultDeadline)
+	// N3: the caller sizes nothing. No output bound, and the wait is the wall
+	// with the stall watch inside it.
+	ask.MaxTokens = 0
+	ask.Deadline = ErrandWall
 	return ask, nil
 }
 
@@ -200,14 +236,6 @@ func (ask ErrandAsk) checkDialogue() error {
 		}
 	}
 	return nil
-}
-
-// clampOr is value inside [low, high], or fallback when value is unset.
-func clampOr[T int | time.Duration](value, low, high, fallback T) T {
-	if value <= 0 {
-		return fallback
-	}
-	return min(max(value, low), high)
 }
 
 // errandState is the agent's errand bookkeeping: which purposes are in
@@ -378,36 +406,170 @@ func (a *Agent) callErrand(ctx context.Context, ask ErrandAsk, check func(string
 	defer cancel()
 	go a.watchErrand(ctx, cancel)
 	pick := errandPick{model: ask.Model, effort: ask.Effort}
+	answer := ErrandAnswer{Role: ask.Role}
+	defer func() { answer.Took = time.Since(started) }()
+	base := ask.messages()
+	// ONE ANSWER, HOWEVER MANY CALLS IT TAKES. A length-cut answer is asked to
+	// go on from where it stopped, on the model that wrote it, and the pieces
+	// are stitched. Only an unbounded errand is continued: one that set its
+	// own bound (a reply draft) meant it.
+	var text string
+	for round := 0; ; round++ {
+		messages, options := base, ask.options()
+		if round > 0 {
+			messages, options = continuation(base, text), ask.continueOptions()
+		}
+		response, model, err := a.errandAttempt(ctx, ask, pick, messages, options, &answer)
+		if answer.Reason = a.errandFailure(ctx, err, response); answer.Reason != "" {
+			answer.Detail = ErrandDetail(err)
+			return answer
+		}
+		pick.model = model
+		text = stitch(text, response.Text())
+		if strings.TrimSpace(text) == "" {
+			answer.Reason = ErrandNoAnswer
+			return answer
+		}
+		if ask.MaxTokens > 0 || round >= errandContinuations || !lengthCut(ctx, response) {
+			break
+		}
+	}
+	answer.Text, answer.Reason = ask.shape(text, check)
+	if answer.Reason != ErrandInvalidJSON || check != nil {
+		return answer
+	}
+	// A JSON ANSWER THAT DOES NOT PARSE IS REPAIRED ONCE, guided by the
+	// caller's schema, before anyone is told it failed.
+	response, _, err := a.errandAttempt(ctx, ask, pick, ask.repairMessages(text), ask.options(), &answer)
+	if a.errandFailure(ctx, err, response) != "" {
+		answer.Text = ""
+		return answer
+	}
+	answer.Text, answer.Reason = ask.shape(response.Text(), nil)
+	return answer
+}
+
+// errandContinuations is how many times a length-cut answer is continued.
+const errandContinuations = 3
+
+// errandStall is [ErrandStall], a variable so a test can wait less.
+var errandStall = ErrandStall
+
+// errErrandStalled is the cause a stalled call is cancelled with.
+var errErrandStalled = errors.New("errand stalled")
+
+// errandAttempt is one model call of the errand, its cost booked under the
+// caller's purpose and added to answer. A call that stalls is asked once more;
+// a second stall is the errand's deadline.
+func (a *Agent) errandAttempt(ctx context.Context, ask ErrandAsk, pick errandPick, messages []ai.Message, options []ai.Option, answer *ErrandAnswer) (*ai.Response, string, error) {
+	for try := 0; ; try++ {
+		response, model, err, stalled := a.errandCall(ctx, ask, pick, messages, options, answer)
+		if !stalled {
+			return response, model, err
+		}
+		if try >= 1 || ctx.Err() != nil {
+			return nil, model, errErrandStalled
+		}
+	}
+}
+
+// errandCall makes one request under a stall watch: any sign of progress the
+// provider reports keeps it alive, and a stream still writing is never cut.
+func (a *Agent) errandCall(ctx context.Context, ask ErrandAsk, pick errandPick, messages []ai.Message, options []ai.Option, answer *ErrandAnswer) (*ai.Response, string, error, bool) {
+	callCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var last atomic.Int64
+	last.Store(time.Now().UnixNano())
+	callCtx = provider.WithCallProgress(callCtx, func(provider.CallProgress) { last.Store(time.Now().UnixNano()) })
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		tick := time.NewTicker(min(errandStall/8, time.Second))
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-callCtx.Done():
+				return
+			case <-tick.C:
+				if time.Since(time.Unix(0, last.Load())) >= errandStall {
+					cancel(errErrandStalled)
+					return
+				}
+			}
+		}
+	}()
 	// EVERY CALL THE ERRAND MADE IS ITS COST, the answers the adapter asked
 	// again for included: those were paid for. Session billing charges the
 	// job once; the returned usage describes those charges.
 	var superseded ErrandUsage
-	callCtx := provider.WithDiscardedUsage(withErrandPick(withFirstRungOnly(withDetachedUsage(ctx)), pick),
+	callCtx = provider.WithDiscardedUsage(withErrandPick(withFirstRungOnly(withDetachedUsage(callCtx)), pick),
 		func(_, _ string, r *ai.Response) { superseded = superseded.plus(errandUsage(r)) })
 	// The conversation's own model is the ladder's floor, as it is for a
 	// title: a role nobody configured still answers on the model already paid
 	// for, rather than not at all.
-	response, model, err := a.callRole(callCtx, roles.Role(ask.Role), a.Model(), ask.messages(), ask.options()...)
+	response, model, err := a.callRole(callCtx, roles.Role(ask.Role), a.Model(), messages, options...)
 	// Rejected output still cost money. Book it on the agent's auxiliary
 	// ledger and job meter under the caller's purpose, never on a later turn.
 	a.addDetachedUsageAs(response, model, 1, ask.Purpose)
-	answer := ErrandAnswer{Model: model, Role: ask.Role, Took: time.Since(started), Usage: superseded}
+	answer.Usage = answer.Usage.plus(superseded)
+	if answer.Model == "" {
+		answer.Model = model
+	}
 	if response != nil {
-		answer.Usage = superseded.plus(errandUsage(response))
+		answer.Usage = answer.Usage.plus(errandUsage(response))
 		if response.Model != "" {
 			answer.Model = response.Model
 		}
 	}
-	answer.Provider = a.errandProvider(model)
-	if answer.Reason = a.errandFailure(ctx, err, response); answer.Reason != "" {
-		return answer
+	if answer.Provider == "" {
+		answer.Provider = a.errandProvider(model)
 	}
-	if strings.TrimSpace(response.Text()) == "" {
-		answer.Reason = ErrandNoAnswer
-		return answer
+	stalled := errors.Is(context.Cause(callCtx), errErrandStalled) && ctx.Err() == nil
+	return response, model, err, stalled
+}
+
+// lengthCut says the model stopped at its output limit, not on its own.
+func lengthCut(ctx context.Context, response *ai.Response) bool {
+	return store.ClassifyEnd(provider.FinishReason(response), provider.Streaming(ctx)) == store.EndLength
+}
+
+const errandContinueWords = "Your previous answer was cut off by the output limit. Continue it exactly where it stopped: " +
+	"write only the rest, starting with the very next character, with no repetition, no preamble and no code fence."
+
+// continuation is the dialogue that asks the model to go on from so far.
+func continuation(base []ai.Message, so string) []ai.Message {
+	messages := append([]ai.Message(nil), base...)
+	return append(messages, textMessage("assistant", so), textMessage("user", errandContinueWords))
+}
+
+// stitch joins a continuation to the answer so far, dropping any stretch the
+// model repeated from where it stopped.
+func stitch(so, next string) string {
+	if so == "" {
+		return next
 	}
-	answer.Text, answer.Reason = ask.shape(response.Text(), check)
-	return answer
+	for n := min(len(so), len(next), 200); n >= 8; n-- {
+		if strings.HasSuffix(so, next[:n]) {
+			return so + next[n:]
+		}
+	}
+	return so + next
+}
+
+// repairMessages ask for the broken answer as one valid JSON object, with the
+// caller's own instructions and schema to repair it against.
+func (ask ErrandAsk) repairMessages(broken string) []ai.Message {
+	system := "You repair an answer that should have been one JSON object but does not parse. " +
+		"Return only that one JSON object: keep every part of its content, close anything cut off, and add nothing else."
+	if len(ask.JSONSchema) > 0 {
+		system += "\n\nThe object must match this JSON schema:\n" + string(ask.JSONSchema)
+	}
+	if ask.System != "" {
+		system += "\n\nThe answer was written for these instructions:\n" + ask.System
+	}
+	return []ai.Message{textMessage("system", system), textMessage("user", "Repair this answer:\n\n"+broken)}
 }
 
 // watchErrand ends the errand the moment its agent closes, stops, or its job
@@ -439,12 +601,26 @@ func (a *Agent) errandFailure(ctx context.Context, err error, response *ai.Respo
 	switch why := a.errandRefusal(); {
 	case why != "":
 		return why
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, errErrandStalled):
 		return ErrandDeadline
 	case ctx.Err() != nil:
 		return ErrandCancelled
+	case spendRefused(err):
+		// A SPEND LINE THAT REFUSED THE CALL BEFORE IT WAS MADE is money, not
+		// a model that failed: the day's crew cap, a task limit or a rail.
+		// Asking again only meets the same line.
+		return ErrandOverBudget
 	}
 	return ErrandModelFailed
+}
+
+// spendRefused says err is a spend line's refusal of the call, a task's that
+// already stopped on one included. A crew that stopped because its routes
+// failed is not money.
+func spendRefused(err error) bool {
+	var stopped ErrSpendStopped
+	var crew crewStopped
+	return errors.As(err, &stopped) || errors.As(err, &crew) && crew.spend || errors.Is(err, ErrSpendRail)
 }
 
 // shape is the raw answer as the caller asked for it.
@@ -472,12 +648,16 @@ func (ask ErrandAsk) messages() []ai.Message {
 	return messages
 }
 
-// options are the request's output bound and shape. A schema is sent unstrict
+// options are the request's shape, and an output bound only when an
+// engine-internal caller set one (a reply draft); a public errand has none. A schema is sent unstrict
 // because a caller's schema need not meet a strict mode's rules, and the
 // provider drops the format for a route that refuses it; the answer is still
 // checked to be one object either way.
 func (ask ErrandAsk) options() []ai.Option {
-	options := []ai.Option{ai.WithMaxTokens(ask.MaxTokens)}
+	var options []ai.Option
+	if ask.MaxTokens > 0 {
+		options = append(options, ai.WithMaxTokens(ask.MaxTokens))
+	}
 	switch {
 	case len(ask.JSONSchema) > 0:
 		schema := ask.JSONSchema
@@ -489,6 +669,15 @@ func (ask ErrandAsk) options() []ai.Option {
 		options = append(options, ai.WithJSONMode())
 	}
 	return options
+}
+
+// continueOptions are a continuation's: the caller's bound, and no answer
+// shape, because a continuation is the rest of an answer, not a whole one.
+func (ask ErrandAsk) continueOptions() []ai.Option {
+	if ask.MaxTokens > 0 {
+		return []ai.Option{ai.WithMaxTokens(ask.MaxTokens)}
+	}
+	return nil
 }
 
 func errandUsage(response *ai.Response) ErrandUsage {

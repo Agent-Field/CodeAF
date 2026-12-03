@@ -3,6 +3,7 @@ package api
 import (
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 )
 
@@ -92,14 +93,18 @@ type AgentEntry struct {
 	UnfurlDismissed bool `json:"unfurl_dismissed,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
-	Seq        int                   `json:"seq"`
-	At         string                `json:"at"`
-	Kind       string                `json:"kind" jsonschema:"enum=person,enum=agent,enum=step,enum=note,enum=cards"`
-	By         string                `json:"by,omitempty"`
-	Text       string                `json:"text"`
-	Tool       string                `json:"tool,omitempty"`
-	Failed     bool                  `json:"failed,omitempty"`
-	Turn       string                `json:"turn,omitempty"`
+	// Read are the rows (tasks, files, decisions, workstreams) the agent's
+	// tools read since its last reply in this turn, on an agent line only:
+	// the union over a conversation is its "Read" list (hello afi_read_rows).
+	Read   []replyrefs.Reference `json:"read,omitempty"`
+	Seq    int                   `json:"seq"`
+	At     string                `json:"at"`
+	Kind   string                `json:"kind" jsonschema:"enum=person,enum=agent,enum=step,enum=note,enum=cards"`
+	By     string                `json:"by,omitempty"`
+	Text   string                `json:"text"`
+	Tool   string                `json:"tool,omitempty"`
+	Failed bool                  `json:"failed,omitempty"`
+	Turn   string                `json:"turn,omitempty"`
 	// Cards is a cards line's proposal.
 	Cards *AgentCards `json:"cards,omitempty"`
 	// Took is the seq of the cards line a note says was added: a cards line
@@ -107,6 +112,8 @@ type AgentEntry struct {
 	Took int `json:"took,omitempty"`
 	// Tasks are the ids of the tasks an added note made, in order.
 	Tasks []string `json:"tasks,omitempty"`
+	// Files are the files a person's line was sent with.
+	Files []AgentFileRef `json:"files,omitempty"`
 }
 
 // AgentState is what the agent is doing: For is whose message it is
@@ -136,7 +143,47 @@ type WorkstreamAgent struct {
 	// Private is true from a server where each person has their own
 	// conversation with the agent, which no one else reads.
 	Private bool `json:"private,omitempty"`
+	// Model is the model this server answers the caller's ordinary messages
+	// on, and Effort the reasoning effort that model is configured with.
+	// Both are said only to a caller who can talk to the agent and only when
+	// this server answers; Effort is absent when the configured model names
+	// none. Announced as [FeatureWorkstreamAgentModel].
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Sees is the engine's own statement of what this conversation's agent
+	// reads and what it cannot, so a screen never guesses (hello
+	// workstream_agent_sees).
+	Sees AgentSees `json:"sees"`
+	// LocalCannot is, for a chat run on its person's computer (Cannot is
+	// the runs-elsewhere sentence), what stops a turn there: the project's
+	// archive, pause or a spending limit it reached, "" when nothing does.
+	// Absent for every other chat. Hello org_chat_run_on_caps.
+	LocalCannot *string `json:"local_cannot,omitempty"`
 }
+
+// AgentSees names what a workstream's agent reads (Reads) and what is out of
+// its reach (Not), as fixed words a screen phrases. Limited says the
+// project's agent read scope narrows its files, repositories and collections
+// to the ones chosen.
+type AgentSees struct {
+	Workstream string   `json:"workstream"`
+	Reads      []string `json:"reads" enum:"tasks,files,decisions,your_chats_here,repositories,collections,web_pages_you_named"`
+	Not        []string `json:"not" enum:"other_projects,your_mail,your_calendar,your_slack,other_peoples_chats,your_other_chats"`
+	Limited    bool     `json:"limited,omitempty"`
+}
+
+// SeesOf is what a workstream's agent reads, from the workstream as kept.
+func SeesOf(ws factory.OrgWorkstream) AgentSees {
+	return AgentSees{
+		Workstream: ws.ID,
+		Reads:      []string{"tasks", "files", "decisions", "your_chats_here", "repositories", "collections", "web_pages_you_named"},
+		Not:        []string{"other_projects", "your_mail", "your_calendar", "your_slack", "other_peoples_chats", "your_other_chats"},
+		Limited:    ws.AgentReadScope != nil,
+	}
+}
+
+// FeatureWorkstreamAgentModel advertises WorkstreamAgent's Model and Effort.
+const FeatureWorkstreamAgentModel = "org_workstream_agent_model"
 
 // AgentEntriesMost is how many lines one read answers.
 const AgentEntriesMost = 200
@@ -162,6 +209,53 @@ type AgentMessageNew struct {
 	// tool-capable chat runner and its configured model.
 	PlanningQuoteID  string `json:"planning_quote_id,omitempty"`
 	PlanningApproved bool   `json:"planning_approved,omitempty"`
+	// Model and Approval send a priced message ([FeatureAgentMessageEstimate]):
+	// Model is the model the turn runs on, and Approval the approval of an
+	// [AgentMessageEstimate] for this exact text, chat and model. The turn is
+	// held to the quoted USD. On the estimate itself Approval is absent.
+	Model    string `json:"model,omitempty"`
+	Approval string `json:"approval,omitempty"`
+	// Files are ids of this workstream's files the sender can read, sent with
+	// the message (hello chat_message_files): the person's line keeps them
+	// and the agent's turn is told their names and ids. At most
+	// AgentMessageFilesMost; no folders, nothing deleted.
+	Files []string `json:"files,omitempty"`
+}
+
+// FeatureAgentMessageEstimate advertises POST .../agent/messages/estimate and
+// AgentMessageNew's Model and Approval.
+const FeatureAgentMessageEstimate = "org_agent_message_estimate"
+
+// AgentMessageEstimateBasis says how an [AgentMessageEstimate] is reckoned.
+const AgentMessageEstimateBasis = "model_rates_turn_allowance"
+
+// AgentMessageEstimate prices one message to a project's agent before it is
+// sent, without running a model. USD is an estimate (Estimate is always true)
+// reckoned by Basis: the model's listed rates over a fixed turn allowance
+// plus the message. It is also the bound the approved turn is held to: the
+// turn stops rather than spend past it. Approval authorizes one send of the
+// same text, chat and model until ExpiresAt.
+type AgentMessageEstimate struct {
+	USD       float64   `json:"usd"`
+	Model     string    `json:"model"`
+	Estimate  bool      `json:"estimate"`
+	Basis     string    `json:"basis"`
+	Approval  string    `json:"approval"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// AgentMessageFilesMost is how many files one message carries.
+const AgentMessageFilesMost = 10
+
+// FeatureChatMessageFiles is the hello word of a server whose agent messages
+// take files.
+const FeatureChatMessageFiles = "chat_message_files"
+
+// AgentFileRef is one file a person's line carried: its id and its name when
+// it was sent.
+type AgentFileRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type AfiPlanningQuoteRequest struct {

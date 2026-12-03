@@ -29,6 +29,10 @@ type stored struct {
 	// Account is the address the keys belong to, absent when the service
 	// never told us. See the emptiness law on [Status].
 	Account string `json:"account,omitempty"`
+	// Allowances are a key's named reads as its connect-time probes proved
+	// them ([AllowanceRead] or [AllowanceRefused]); absent for a service with
+	// no probes and for every entry written before them (key_allowance.go).
+	Allowances map[string]string `json:"allowances,omitempty"`
 	// Keys is the key set the service issued. It is written here and read
 	// back here and goes nowhere else: it is never logged, never rendered,
 	// and never carried in an error.

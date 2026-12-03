@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -61,6 +63,7 @@ func FromSnapshot(s factory.Snapshot, me string, clocks ...time.Time) Queue {
 		Capacity: Capacity{Benches: s.Benches, Daily: s.Daily, Rail: s.Rail, Queued: s.Count(factory.StateQueued)},
 		Me:       me,
 		NeedsYou: groupNeedsYou(jobs),
+		Forecast: forecastOf(s.Items, book, now),
 		Desk: &QueueDesk{
 			Now: s.Now, Sources: mapList(s.Sources, fromSource), Busy: s.Busy, BusyAll: s.BusyAll,
 			LastReadCost: s.LastReadCost, ScoutPrice: s.ScoutPrice, Estimates: calibrationOf(book), Marked: s.Marked, Checkouts: s.Checkouts,
@@ -111,12 +114,15 @@ func ToSnapshot(q Queue, jobs []Job) factory.Snapshot {
 // Lost names the Go fields the wire does not carry, and why. The round-trip
 // test reads it, so a field is either carried or named here.
 var Lost = map[string]string{
+	"Claim.Check":                 "runner-local: only the run that ran the step reads it (factory.CarryAccepted, before it reports), and a report naming it would be refused whole by a factory older than the field",
+	"Claim.CannotShow":            "runner-local: only the run whose proof round reported it reads it, to ask the person at once (factory.ProofStall) instead of spending another round; the claim crosses as not proven, and its text crosses as needs_you.unshown_claims",
 	"JobContext.Markdown":         "attachment text is private to worker admission; ordinary job and queue reads carry only title and source",
 	"Item.Stall":                  "service-owned: the watchdog's record of a stalled wait and its manager turns; readers see the wait it becomes (wait.who you, action decide)",
 	"Item.Handoff":                "service-owned: the main agent's hold on the stop the job is on and its count of rounds given; readers see the wait it makes (wait.who main_agent, then you) and the offers by main_agent",
 	"Item.PausedRecoveryQuestion": "the service owns the paused decision identity; readers see the paused presentation",
 	"Item.LastRecoveryResume":     "the service's private acknowledgment for a repeated chat retry",
 	"Item.CreateMarker":           "the Factory's private index for caller-scoped job create recovery",
+	"Item.ScheduledStart":         "a Backlog job's start set in advance; readers see scheduled_start {at, label, by} while the job is in Backlog, without when it was set",
 	"Item.Passing":                "service-owned: who is passing the waiting approve step, set by the approval door just before its answer and moved onto the step's phase (Step.passed carries the result)",
 	"Item.PassJudge":              "service-owned: the manager's judgement of a manager-when approval, read only by the service that decides Auto (its reason reaches the job as needs_you's words)",
 	"Item.Overrides":              "service-owned: the failing checks a person told Auto to carry on past, read only by the service that decides Auto (autonomy_why clears); each one reaches readers as a line of the job's activity and a resumed record event",
@@ -133,6 +139,7 @@ var Lost = map[string]string{
 	"Stage.OldGate":                "read into approve steps on load and never in memory",
 	"Stage.OldGateWhen":            "read into approve steps on load and never in memory",
 	"Phase.RoundCosts":             "worker admission carries the complete round table; readers get only its sum as step.cost",
+	"Phase.RoundModelCosts":        "readers get each finished try's share as rounds[].model_costs; worker admission carries the complete table so a revived step keeps adding to it",
 	"Phase.RetryModel":             "worker admission carries the approved model for a quoted execution",
 	"Phase.Carry":                  "the runner's own inbox for a resumed step; no surface reads it",
 	"Phase.Result":                 "a reader's job carries Files, Output (step result), Spent (step cost), Tests and Model; the rest is the runner's revival state, which only the worker's pull carries (WorkerJob)",
@@ -144,6 +151,7 @@ var Lost = map[string]string{
 	"Stream.Models":                "the service's own split of the run's spend; a reader gets it summed by model from GET /v1/spend/models, and a worker reports each call beside its report through ModelSpendHeader",
 	"CheckRun.AppID":               "server-side readiness matching only; every poll reads it from GitHub again before a required check is matched",
 	"PullRequest.ReadinessContext": "server-side review material up to 384 KiB; a queued final review carries it to the worker as the follow-up's details",
+	"Item.BranchPrefix":            "the runner makes the job's branch, so only the worker's pull carries it (WorkerJob branch_prefix); a reader reads the repository's prefix on the queue's repos[].branch_prefix",
 	"PipelineCopy.Text":            "the whole copied file, up to 256 KiB a job; a reader's job carries who saved it and when, and only the worker's pull carries the file (WorkerJob)",
 	// Known gaps, recorded rather than carried (2026-10-27): each is the service's own record, and carrying it would
 	// make an older factory refuse a worker's whole report.
@@ -196,6 +204,7 @@ func FromItem(it factory.Item) Job {
 		WaitsOn: append([]int(nil), it.WaitsOn...), PolicyRun: it.PolicyRun, Blocked: cloneBlocked(it.Blocked),
 		Recovery: it.Recovery, Autonomy: it.Autonomy, AutonomyWhy: factory.AutonomyBlockReason(it), FollowUp: it.FollowUp, Wait: it.Wait, Offers: append([]factory.Offer(nil), it.Offers...), Manual: it.Manual, Effort: it.Effort,
 		Acts:      cloneActs(it.Acts),
+		RerunFrom: append([]string(nil), factory.RerunFromScopes...),
 		SetupHeld: it.SetupHeld, Held: heldInQueue(it), OverLimit: it.OverLimit && it.State == factory.StateQueued,
 		Owners: append([]string(nil), it.Owners...),
 		ID:     it.ID, Repo: it.Repo, Num: it.Num, Kind: string(it.Kind), Title: it.Title, URL: it.URL,
@@ -217,6 +226,7 @@ func FromItem(it factory.Item) Job {
 		Steps:            steps(it),
 		Claims:           mapList(it.Proof, fromClaim),
 		PlannedFiles:     factory.PlanFilesOf(it),
+		PlanSummary:      factory.PlanSummaryOf(it),
 		Questions:        questions(it),
 		CreatedAt:        it.Created,
 		Desk:             fromDesk(it),
@@ -230,6 +240,9 @@ func FromItem(it factory.Item) Job {
 	AreaIn(&j, nil)
 	j.ReadSize = readSize(it)
 	j.PR = fromPR(it.PullRequest)
+	if tr := it.TeamRequest; tr != nil {
+		j.TeamRequest = &JobTeamRequest{TeamRequested: *tr}
+	}
 	// A pull request opened from a folder is carried whenever it was opened, so
 	// a read never loses it, even for an item whose place no longer reads as a
 	// folder.
@@ -237,6 +250,10 @@ func FromItem(it factory.Item) Job {
 		j.Folder = &JobFolder{Path: dir, Branch: factory.WorkBranch(it), PR: it.FolderPR}
 	}
 	j.Merge = jobMerge(it)
+	if by, since, ok := factory.QueueHoldOf(it); ok {
+		j.HeldByPerson = &PersonHold{Handle: by, Since: since}
+	}
+	withWhole(it, j.Steps)
 	if !it.MergeOfferedAt.IsZero() {
 		at := it.MergeOfferedAt.UTC()
 		j.MergeOfferedAt = &at
@@ -296,8 +313,8 @@ func needsYou(it factory.Item) *NeedsYou {
 	if it.QKind == factory.QKindSpendStopped || it.QKind == factory.QKindAgentField {
 		ny.WhoCanAnswer = factory.WhoJobPerson
 	}
-	if who := factory.WaitingApprover(it); who != "" && factory.JobPersonOnly(kind) {
-		ny.WhoCanAnswer, ny.Approver = factory.WhoApprover, who
+	if who, path := factory.WaitingApproverPath(it); who != "" && factory.JobPersonOnly(kind) {
+		ny.WhoCanAnswer, ny.Approver, ny.ApproverPath = factory.WhoApprover, who, path
 	}
 	// A STEP'S OPEN QUESTION RIDES ON NEEDS_YOU even where a pull request's
 	// conflict or changes requested outranks it for the kind
@@ -314,6 +331,7 @@ func needsYou(it factory.Item) *NeedsYou {
 		ny.Step, _ = factory.StepHold(it)
 	case factory.NeedsOutOfAttempts:
 		ny.BackTo = stuckBackTo(it)
+		ny.UnshownClaims = stuckUnshown(it)
 	}
 	return ny
 }
@@ -331,6 +349,23 @@ func stuckBackTo(it factory.Item) string {
 	return ""
 }
 
+// stuckUnshown is, on a step that stopped short of proven, the text of each
+// claim its last round did not show ([factory.UnshownClaims]); nil for any
+// other step, and when it showed every claim it made.
+func stuckUnshown(it factory.Item) []string {
+	if it.Stream == nil || it.Stream.Cur < 0 || it.Stream.Cur >= len(it.Stream.Phases) {
+		return nil
+	}
+	ph := it.Stream.Phases[it.Stream.Cur]
+	if ph.Result == nil {
+		return nil
+	}
+	if i := factory.StageIndex(it.Stages, ph.Name); i < 0 || strings.TrimSpace(it.Stages[i].Until) != factory.UntilProven {
+		return nil
+	}
+	return factory.UnshownClaims(ph.Result.Claims)
+}
+
 func needsQuestion(it factory.Item) *NeedsQuestion {
 	if it.QKind == factory.QKindAgentField {
 		if w := factory.AgentFieldWaiting(it); w != nil {
@@ -339,7 +374,7 @@ func needsQuestion(it factory.Item) *NeedsQuestion {
 	}
 	form, options, who := factory.QuestionForm(it)
 	q := &NeedsQuestion{
-		ID: itQuestionID(it.ID), Kind: form, Text: it.Question, Options: options, WhoCanAnswer: who,
+		ID: QuestionID(it), Kind: form, Text: it.Question, Options: options, WhoCanAnswer: who,
 	}
 	if it.Question == "" && it.Asking != nil {
 		q.Text = it.Asking.Question
@@ -415,6 +450,32 @@ func firstNonBlank(v ...string) string {
 }
 
 func itQuestionID(id int) string { return fmt.Sprintf("q%d", id) }
+
+// QuestionID is the job's open question's id: the job's number and the ask's
+// own key. EACH ASK HAS ITS OWN ID, so an answer names the question the person
+// saw, not only the job: a job asks again after an answer (Plan, then Proof),
+// and a click on the later question is not the earlier one answered twice.
+// The key is what the ask is (its kind, words and stage) and when its wait
+// began, so it holds while the question stays open.
+func QuestionID(it factory.Item) string {
+	asked := struct {
+		Kind, Text, Stage string
+		Asked, Since      time.Time
+	}{Kind: it.QKind, Text: it.Question, Since: it.NeedsAt}
+	if a := it.Asking; a != nil {
+		asked.Stage, asked.Asked = a.Stage, a.At
+		if asked.Text == "" {
+			asked.Text = a.Question
+		}
+	}
+	body, _ := json.Marshal(asked)
+	return fmt.Sprintf("%s.%x", itQuestionID(it.ID), sha256.Sum256(body))[:len(itQuestionID(it.ID))+1+12]
+}
+
+// IsJobQuestionID is whether id is the job's question id without an ask's
+// key, as clients before [QuestionID] sent it: it names whichever question
+// is open.
+func IsJobQuestionID(it factory.Item, id string) bool { return id == itQuestionID(it.ID) }
 
 func spendingLimit(it factory.Item) *SpendingLimit {
 	if factory.RecoveryPaused(it) || factory.NeedsKind(it) != factory.NeedsSpendingLimit {
@@ -505,6 +566,7 @@ func CanFor(it factory.Item, caller string, clocks ...time.Time) Can {
 		SpendAnswer: owner && it.State == factory.StateNeedsYou && it.QKind == factory.QKindSpendStopped,
 		RejectPlan:  answer && planSendsBack(it),
 		AcceptStep:  answer && factory.OffersAccept(it),
+		Reapprove:   person != "" && factory.NormalizeHandle(caller) == person && len(factory.NeedsReapproval(it)) > 0,
 		Reject:      (answer || approve) && factory.WaitsOnApproval(it),
 		PRReady:     owner && factory.NormalizeHandle(caller) != "" && factory.OffersMarkReady(it),
 		Merge:       owner && factory.NormalizeHandle(caller) != "" && factory.MergeGate(it, factory.MergeAsk{By: caller}).OK,
@@ -561,10 +623,10 @@ func jobMerge(it factory.Item) *JobMerge {
 	}
 	out := &JobMerge{}
 	if p := it.MergePolicy; p != nil {
-		out.Auto, out.Method = p.Auto, p.Method
+		out.Auto, out.Method, out.Rules = p.Auto, p.Method, p.Rules
 	}
 	if m := it.Merging; m != nil {
-		run := &JobMergeRun{State: m.State, By: m.By, Auto: m.Auto, Rule: m.Rule, Why: m.Why, Commit: m.Commit, Method: m.Method}
+		run := &JobMergeRun{State: m.State, By: m.By, Auto: m.Auto, Rule: m.Rule, RuleName: m.RuleName, Why: m.Why, Commit: m.Commit, Method: m.Method}
 		if !m.At.IsZero() {
 			at := m.At
 			run.At = &at
@@ -592,14 +654,14 @@ func unmerge(m *JobMerge) (*factory.MergePolicy, *factory.MergeRun) {
 		return nil, nil
 	}
 	var policy *factory.MergePolicy
-	if m.Auto || m.Method != "" {
-		policy = &factory.MergePolicy{Auto: m.Auto, Method: m.Method}
+	if m.Auto || m.Method != "" || len(m.Rules) > 0 {
+		policy = &factory.MergePolicy{Auto: m.Auto, Method: m.Method, Rules: m.Rules}
 	}
 	r := m.Run
 	if r == nil {
 		return policy, nil
 	}
-	run := &factory.MergeRun{State: r.State, By: r.By, Auto: r.Auto, Rule: r.Rule, Why: r.Why, Commit: r.Commit, Method: r.Method}
+	run := &factory.MergeRun{State: r.State, By: r.By, Auto: r.Auto, Rule: r.Rule, RuleName: r.RuleName, Why: r.Why, Commit: r.Commit, Method: r.Method}
 	if r.At != nil {
 		run.At = *r.At
 	}
@@ -661,6 +723,7 @@ func ToItem(j Job) factory.Item {
 		State: stateIn(j), Created: j.CreatedAt,
 		Product: d.Product, Places: d.Places, Body: d.Body, Author: d.Author,
 		Assignee: d.Assignee, Starter: d.Starter, Taker: d.Taker,
+		StartedBy:       cloneJobStart(d.StartedBy),
 		SourceAssignees: slices.Clone(d.Assignees),
 		Tier:            factory.Tier(d.Tier), Origin: factory.Origin(d.Origin), SourceRef: d.SourceRef, Synced: d.Synced, Changed: d.ChangedAt,
 		Triage: toTriage(d.Triage), Cap: d.Cap, CapChosen: d.CapChosen,
@@ -684,7 +747,9 @@ func ToItem(j Job) factory.Item {
 	}
 	it.AskedFirstReason = j.AskedFirstReason
 	it.House = cloneHouse(j.HouseRules)
+	it.RunnerTime = slices.Clone(j.RunnerTime)
 	it.PipelineCopy = j.PipelineCopy.Clone()
+	it.BranchPrefix = j.BranchPrefix
 	if j.FirstRead != nil {
 		it.Briefs = []factory.BriefVersion{*j.FirstRead}
 	}
@@ -803,10 +868,10 @@ func fromPR(pr *factory.PullRequest) *PR {
 		ReadinessKey: pr.ReadinessKey, Conflict: pr.Conflict, Draft: pr.Draft, Number: pr.Number, URL: pr.URL, CI: pr.CI, State: pr.State,
 		MergedBy: pr.MergedBy, ReviewDecision: pr.ReviewDecision, RequiredReviews: pr.Required,
 		Reviews: mapList(pr.Reviews, func(r factory.PRReview) PRReview {
-			return PRReview{By: r.By, State: r.State, At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: r.Untrusted}
+			return PRReview{By: r.By, State: r.State, At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: r.Untrusted, Comments: reviewComments(pr, r)}
 		}),
 		HeadSHA: pr.HeadSHA, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch, Mergeable: pr.Mergeable, ChecksRead: pr.ChecksRead, ReviewsRead: pr.ReviewsRead,
-		Title: pr.Title, Body: pr.Body,
+		Title: pr.Title, Body: pr.Body, ForgeTitle: pr.ForgeTitle,
 	}
 	if !pr.MergedAt.IsZero() {
 		at := pr.MergedAt
@@ -837,7 +902,7 @@ func toPR(pr *PR) *factory.PullRequest {
 			return factory.PRReview{By: r.By, State: r.State, At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: r.Untrusted}
 		}),
 		HeadSHA: pr.HeadSHA, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch, Mergeable: pr.Mergeable, ChecksRead: pr.ChecksRead, ReviewsRead: pr.ReviewsRead,
-		Title: pr.Title, Body: pr.Body,
+		Title: pr.Title, Body: pr.Body, ForgeTitle: pr.ForgeTitle,
 	}
 	if pr.MergedAt != nil {
 		out.MergedAt = *pr.MergedAt
@@ -854,11 +919,11 @@ func toPR(pr *PR) *factory.PullRequest {
 }
 
 func fromSource(s factory.SourceInfo) Source {
-	return Source{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items}
+	return Source{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items, Reads: s.Reads, Week: s.Week}
 }
 
 func toSource(s Source) factory.SourceInfo {
-	return factory.SourceInfo{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items}
+	return factory.SourceInfo{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items, Reads: s.Reads, Week: s.Week}
 }
 
 // fromRepos carries each repository's watched fact as the floor stamped it
@@ -906,8 +971,8 @@ func FromRecipe(r factory.Recipe) Pipeline {
 			p.Adapt[string(k)] = string(m)
 		}
 	}
-	if r.Merge != (factory.MergePolicy{}) {
-		p.Merge = &MergeBlock{Auto: r.Merge.Auto, Method: r.Merge.Method}
+	if !r.Merge.IsZero() {
+		p.Merge = &MergeBlock{Auto: r.Merge.Auto, Method: r.Merge.Method, Rules: r.Merge.Rules}
 	}
 	return p
 }
@@ -930,19 +995,19 @@ func toRecipe(p Pipeline) factory.Recipe {
 		}
 	}
 	if m := p.Merge; m != nil {
-		r.Merge = factory.MergePolicy{Auto: m.Auto, Method: m.Method}
+		r.Merge = factory.MergePolicy{Auto: m.Auto, Method: m.Method, Rules: m.Rules}
 	}
 	return r
 }
 
 func fromStage(s factory.Stage) StepDef {
 	return StepDef{Name: s.Name, Label: strings.TrimSpace(s.Label), Parent: s.Parent, Group: s.Group, GroupLabel: s.GroupLabel, Target: s.Target, Input: s.Input, Kind: string(s.Kind), Ask: s.Ask, Until: s.Until, Max: s.Max, Fixed: s.Fixed,
-		Custom: custom(s), Off: !s.On, When: s.When, Effort: s.Effort, UseModel: s.Model, Fanout: s.Fanout, Proof: s.Proof, Why: s.Why, By: s.By, Who: s.Who, Pass: s.Pass}
+		Custom: custom(s), Off: !s.On, When: s.When, Effort: s.Effort, UseModel: s.Model, PipelineModel: s.PipelineModel, Fanout: s.Fanout, Proof: s.Proof, Why: s.Why, By: s.By, Who: s.Who, WhoPaths: slices.Clone(s.WhoPaths), Pass: s.Pass}
 }
 
 func toStage(d StepDef) factory.Stage {
 	return factory.Stage{Name: d.Name, Label: strings.TrimSpace(d.Label), Parent: d.Parent, Group: d.Group, GroupLabel: d.GroupLabel, Target: d.Target, Input: d.Input, Kind: factory.StageKind(d.Kind), Ask: d.Ask, Until: d.Until, Max: d.Max, Fixed: d.Fixed,
-		On: !d.Off, When: d.When, Effort: d.Effort, Model: d.UseModel, Fanout: d.Fanout, Proof: d.Proof, Why: d.Why, By: d.By, Who: d.Who, Pass: d.Pass}
+		On: !d.Off, When: d.When, Effort: d.Effort, Model: d.UseModel, PipelineModel: d.PipelineModel, Fanout: d.Fanout, Proof: d.Proof, Why: d.Why, By: d.By, Who: d.Who, WhoPaths: slices.Clone(d.WhoPaths), Pass: d.Pass}
 }
 
 // stockNames are the step names the default pipeline spells for any kind; a
@@ -964,7 +1029,11 @@ var stockNames = func() map[string]bool {
 func custom(s factory.Stage) bool { return !factory.IsApprove(s) && !stockNames[s.Name] }
 
 func fromClaim(c factory.Claim) Claim {
-	out := Claim{Text: c.Text, Proven: c.OK}
+	out := Claim{Text: c.Text, Proven: c.OK, Check: c.Check, Round: c.Round}
+	if c.Carried != (factory.CarriedAcceptance{}) {
+		carried := c.Carried
+		out.Carried = &carried
+	}
 	if c.Evidence != "" || c.Medium != "" {
 		out.Evidence = &Evidence{Kind: c.Medium, Ref: c.Evidence}
 	}
@@ -972,7 +1041,10 @@ func fromClaim(c factory.Claim) Claim {
 }
 
 func toClaim(c Claim) factory.Claim {
-	out := factory.Claim{Text: c.Text, OK: c.Proven}
+	out := factory.Claim{Text: c.Text, OK: c.Proven, Check: c.Check, Round: c.Round}
+	if c.Carried != nil {
+		out.Carried = *c.Carried
+	}
 	if c.Evidence != nil {
 		out.Medium, out.Evidence = c.Evidence.Kind, c.Evidence.Ref
 	}
@@ -986,6 +1058,7 @@ func fromDesk(it factory.Item) *JobDesk {
 		ChangeBase: it.ChangeBase, WorktreeMachine: it.WorktreeMachine, Publishing: it.Publishing,
 		Product: it.Product, Places: it.Places, Body: it.Body, Author: it.Author,
 		Assignee: it.Assignee, Starter: it.Starter, Taker: it.Taker,
+		StartedBy: cloneJobStart(it.StartedBy),
 		Assignees: slices.Clone(it.SourceAssignees),
 		Tier:      string(it.Tier), Origin: string(it.Origin), Synced: it.Synced, ChangedAt: it.Changed,
 		Triage: fromTriage(it.Triage), Cap: it.Cap, CapChosen: it.CapChosen, Policy: mapList(it.Policy, fromClaim),
@@ -1131,10 +1204,52 @@ func toFile(f File) factory.FileChange {
 }
 
 func fromCheckRun(c factory.CheckRun) CheckRun {
-	return CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL}
+	return CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL, StartedAt: timeOrNil(c.StartedAt), CompletedAt: timeOrNil(c.CompletedAt)}
 }
 func toCheckRun(c CheckRun) factory.CheckRun {
-	return factory.CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL}
+	out := factory.CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL}
+	if c.StartedAt != nil {
+		out.StartedAt = *c.StartedAt
+	}
+	if c.CompletedAt != nil {
+		out.CompletedAt = *c.CompletedAt
+	}
+	return out
+}
+
+// withoutReadPRFacts takes off a pull request the facts only the factory's
+// own read of the forge keeps, so a worker's report stays the body a strict
+// older factory reads: the factory reads them again itself.
+func withoutReadPRFacts(pr *PR) {
+	if pr == nil {
+		return
+	}
+	for i := range pr.CheckRuns {
+		pr.CheckRuns[i].StartedAt, pr.CheckRuns[i].CompletedAt = nil, nil
+	}
+	pr.ForgeTitle = ""
+	for i := range pr.Reviews {
+		pr.Reviews[i].Comments = nil
+	}
+	for i := range pr.FeedbackItems {
+		pr.FeedbackItems[i].ReviewID = 0
+	}
+}
+
+// reviewComments counts the inline comments a review left among the pull
+// request's feedback items; nil (unknown) unless that feedback was read and
+// the forge named the review.
+func reviewComments(pr *factory.PullRequest, r factory.PRReview) *int {
+	if r.ID == 0 || !pr.FeedbackTracked {
+		return nil
+	}
+	n := 0
+	for _, f := range pr.FeedbackItems {
+		if f.ReviewID == r.ID {
+			n++
+		}
+	}
+	return &n
 }
 
 func fromActivity(e factory.Event) Activity { return Activity{At: e.At, What: e.What} }
@@ -1272,6 +1387,13 @@ func steps(it factory.Item) []Step {
 		out = append(out, runStep(Step{StepDef: phaseDef(phases[j])}, phases[j]))
 	}
 	out = withAgentFieldSteps(it, out)
+	for _, name := range factory.NeedsReapproval(it) {
+		for i := range out {
+			if out[i].Name == name {
+				out[i].NeedsReapproval = true
+			}
+		}
+	}
 	// A persisted decision owns the current step even if an older worker
 	// left its phase marked running. Do not draw an idle working timer.
 	if it.State == factory.StateNeedsYou && it.Question != "" && it.Stream != nil && it.Stream.Cur >= 0 && it.Stream.Cur < len(phases) {
@@ -1283,6 +1405,26 @@ func steps(it factory.Item) []Step {
 		}
 	}
 	return out
+}
+
+// withWhole gives each step of a reader's job its rounds summed
+// ([factory.WholeOf]). It is set here and not in [steps], which also builds a
+// worker's report, so a strict older factory never meets the field.
+func withWhole(it factory.Item, out []Step) {
+	if it.Stream == nil {
+		return
+	}
+	for i := range out {
+		if !out[i].InRun {
+			continue
+		}
+		for _, p := range it.Stream.Phases {
+			if p.Name == out[i].Name {
+				out[i].Whole = factory.WholeOf(p)
+				break
+			}
+		}
+	}
 }
 
 // phaseDef is the definition of a step the run holds and the pipeline does
@@ -1300,6 +1442,8 @@ func phaseDef(p factory.Phase) StepDef {
 func runStep(s Step, p factory.Phase) Step {
 	s.SkipReason = p.SkipReason
 	s.RoundLimit, s.Verification = p.RoundLimit, p.Verification
+	s.Copies = p.Copies
+	s.CheckResults = p.Checks
 	s.InRun, s.State, s.Round, s.Note, s.Tasks = true, string(p.State), p.Round, p.Note, p.Tasks
 	// Keep the interrupted attempt in the run, but its checks are no longer live.
 	if p.State == factory.PhaseRunning && p.Failure != nil && p.Failure.Code == factory.CodeMachineLost && p.Failure.Next == factory.FailureStopped {
@@ -1314,11 +1458,17 @@ func runStep(s Step, p factory.Phase) Step {
 		s.Result, s.Tests, s.Model = r.Output, r.Tests, r.Model
 	}
 	s.Cost = p.StepCost()
+	if usd, round, left, ok := factory.RerunQuote(p); ok {
+		s.Rerun = &StepRerun{USD: usd, Round: round, Left: left}
+	}
 	s.At, s.StartedAt = timeOrNil(p.At), timeOrNil(p.Started)
 	s.Failure = failureWireOrNil(p.Failure)
 	s.Rounds = roundsWire(p.Rounds)
+	withRoundModelCosts(s.Rounds, p.RoundModelCosts)
 	if p.Passed != nil && p.State == factory.PhaseDone {
-		s.Passed = &StepPassed{By: p.Passed.By, Handle: p.Passed.Handle, Why: p.Passed.Why}
+		s.Passed = &StepPassed{By: p.Passed.By, Handle: p.Passed.Handle, Why: p.Passed.Why, Rule: p.Passed.Rule}
+	} else if a := p.Accepted; a != nil && p.State == factory.PhaseDone {
+		s.Passed = acceptedPass(*a)
 	}
 	return s
 }
@@ -1339,7 +1489,7 @@ func roundsWire(lines []factory.RoundLine) []RoundLine {
 	}
 	out := make([]RoundLine, len(lines))
 	for i, line := range lines {
-		out[i] = RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, StartedAt: line.Started, Chat: line.Chat, Result: line.Result, Reason: line.Reason}
+		out[i] = RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, StartedAt: line.Started, Chat: line.Chat, Result: line.Result, Reason: line.Reason, SentBackBy: line.SentBackBy, Tests: copyTests(line.Tests), Cases: factory.CloneTestCases(line.Cases)}
 	}
 	return out
 }
@@ -1358,10 +1508,54 @@ func withoutTryResults(steps []Step, reports []StepReport) {
 	}
 }
 
+func clearSentBackBy(lines []RoundLine) {
+	for i := range lines {
+		lines[i].SentBackBy = ""
+	}
+}
+
 func clearTryResults(lines []RoundLine) {
 	for i := range lines {
-		lines[i].Result, lines[i].Reason = "", ""
+		// A try's test counts are the factory's to keep from the result it
+		// folds, as its word is.
+		lines[i].Result, lines[i].Reason, lines[i].Tests, lines[i].Cases = "", "", nil, nil
+		// The table crosses on its own, admitted (StepReport.RoundModelCosts).
+		lines[i].ModelCosts = nil
 	}
+}
+
+// withRoundModelCosts puts each finished try's model costs on its line
+// ([factory.Phase.RoundModelCosts]), dearest first and by name between equals.
+func withRoundModelCosts(lines []RoundLine, costs map[int]map[string]float64) {
+	for i := range lines {
+		models := costs[lines[i].Round]
+		if len(models) == 0 {
+			continue
+		}
+		out := make([]RoundModelCost, 0, len(models))
+		for model, usd := range models {
+			out = append(out, RoundModelCost{Model: model, USD: usd})
+		}
+		slices.SortFunc(out, func(a, b RoundModelCost) int {
+			if a.USD != b.USD {
+				if a.USD > b.USD {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.Model, b.Model)
+		})
+		lines[i].ModelCosts = out
+	}
+}
+
+// copyTests is a copy of t, nil for none.
+func copyTests(t *factory.TestCounts) *factory.TestCounts {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	return &c
 }
 
 // roundsItem is the wire's finished tries as the item keeps them.
@@ -1371,7 +1565,7 @@ func roundsItem(lines []RoundLine) []factory.RoundLine {
 	}
 	out := make([]factory.RoundLine, len(lines))
 	for i, line := range lines {
-		out[i] = factory.RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, Started: line.StartedAt, Chat: line.Chat, Result: line.Result, Reason: line.Reason}
+		out[i] = factory.RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, Started: line.StartedAt, Chat: line.Chat, Result: line.Result, Reason: line.Reason, SentBackBy: line.SentBackBy, Tests: copyTests(line.Tests), Cases: factory.CloneTestCases(line.Cases)}
 	}
 	return out
 }
@@ -1430,7 +1624,7 @@ func toPhase(s Step) factory.Phase {
 		kind = s.RunKind
 	}
 	p := factory.Phase{Name: s.Name, Kind: factory.StageKind(kind), State: factory.PhaseState(s.State), SkipReason: s.SkipReason, Note: s.Note,
-		Round: s.Round, RoundLimit: s.RoundLimit, RetryModel: s.RetryModel, Verification: s.Verification, Tasks: s.Tasks, Left: time.Duration(s.LeftMS) * time.Millisecond, Chat: s.Chat, Handle: s.Handle}
+		Round: s.Round, RoundLimit: s.RoundLimit, RetryModel: s.RetryModel, Verification: s.Verification, Copies: s.Copies, Checks: s.CheckResults, Tasks: s.Tasks, Left: time.Duration(s.LeftMS) * time.Millisecond, Chat: s.Chat, Handle: s.Handle}
 	// A step of the run that is no step of the pipeline and has an ask is an
 	// extra task ([phaseDef]). A call of an AgentField run is never one.
 	if !s.InPipeline && strings.TrimSpace(s.Ask) != "" && kind != string(factory.StageAgentField) && s.Target == "" {
@@ -1453,10 +1647,15 @@ func toPhase(s Step) factory.Phase {
 	if s.At != nil {
 		p.At = *s.At
 	}
+	if s.Accepted != nil {
+		rec := *s.Accepted
+		p.Accepted = &rec
+	}
 	if s.StartedAt != nil {
 		p.Started = *s.StartedAt
 	}
 	p.RoundCosts = maps.Clone(s.RoundCosts)
+	p.RoundModelCosts = factory.CloneRoundModelCosts(s.RoundModelCosts)
 	p.Failure = failureItem(s.Failure)
 	p.Rounds = roundsItem(s.Rounds)
 	return p
@@ -1508,6 +1707,9 @@ func cloneHouse(h *factory.HouseRules) *factory.HouseRules {
 
 		StartOnItsOwn: h.StartOnItsOwn,
 		StartLabels:   append([]string(nil), h.StartLabels...),
+		Approver:      h.Approver,
+		Pass:          h.Pass,
+		Approvers:     maps.Clone(h.Approvers),
 	}
 }
 
@@ -1584,4 +1786,20 @@ func withAgentFieldSteps(it factory.Item, steps []Step) []Step {
 		}
 	}
 	return out
+}
+
+// acceptedPass is a step taken as it stands ([factory.StepAcceptance]) said
+// as who passed it: the job's person, or the manager. An acceptance kept
+// before codeaf recorded who accepted names nobody, and passes as nil.
+func acceptedPass(a factory.StepAcceptance) *StepPassed {
+	var by string
+	switch a.By {
+	case factory.AcceptedByOwner:
+		by = factory.PassedByPerson
+	case factory.AcceptedByManager:
+		by = factory.PassedByManager
+	default:
+		return nil
+	}
+	return &StepPassed{By: by, Handle: a.Handle, Why: a.Why, Accepted: true}
 }

@@ -191,7 +191,7 @@ func TestOrganizationRecallApprovalBindsViewerAndSpend(t *testing.T) {
 	}
 	var answer knowledge.RecallResult
 	o.do(t, "santosh", "POST", base, -1, approval, 200, &answer)
-	if len(answer.Citations) != 1 || answer.Citations[0].Page != relay.ID {
+	if len(answer.Citations) != 1 || answer.Citations[0].Page != relay.ID || answer.Citations[0].By != "santosh" {
 		t.Fatalf("unexpected citations: %+v", answer)
 	}
 	o.do(t, "santosh", "POST", base, -1, approval, 409, nil)

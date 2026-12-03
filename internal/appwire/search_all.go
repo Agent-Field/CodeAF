@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/searchtext"
@@ -46,7 +47,92 @@ func searchAll(e Engine, p searchAllParams) (*GroupsResult2, error) {
 	if err != nil {
 		return nil, err
 	}
-	return buildSearchReply(groups, query, false)
+	out, err := buildSearchReply(groups, query, false)
+	if err == nil && searchHits(groups) == 0 {
+		out.Alternatives = searchAlternatives(query, func(q string) (SearchAlternative, bool) {
+			found, err := t.SearchAll(q, p.PerGroup)
+			if err != nil {
+				return SearchAlternative{}, false
+			}
+			alt := SearchAlternative{Query: q, Count: searchHits(found)}
+			alt.Capped = slices.ContainsFunc(found, func(g HitGroup) bool { return len(g.Hits) >= p.PerGroup })
+			return alt, true
+		})
+	}
+	return out, err
+}
+
+// FeatureSearchAllAlternatives is announced when a local search.all that
+// found nothing offers alternatives: near queries with real result counts.
+const FeatureSearchAllAlternatives = "search.all.alternatives"
+
+// SearchAlternative is a near query and the hits a search of it found,
+// at most per_group in each group (Capped says a group was full).
+type SearchAlternative struct {
+	Query  string `json:"query"`
+	Count  int    `json:"count"`
+	Capped bool   `json:"capped,omitempty"`
+}
+
+// searchAlternativesMost and searchAlternativeTries bound what an empty
+// search offers and how many extra searches it may run.
+const (
+	searchAlternativesMost = 2
+	searchAlternativeTries = 4
+)
+
+func searchHits(groups []HitGroup) int {
+	n := 0
+	for _, g := range groups {
+		n += len(g.Hits)
+	}
+	return n
+}
+
+// nearQueries are the queries an empty search tries, nearest first: the
+// query with one word left out (the shortest word first), then, for each
+// word of five or more letters, the word without its last two letters.
+func nearQueries(query string) []string {
+	words := strings.Fields(query)
+	var out []string
+	add := func(q string) {
+		if q = strings.TrimSpace(q); q != "" && !strings.EqualFold(q, query) && !slices.Contains(out, q) {
+			out = append(out, q)
+		}
+	}
+	if len(words) > 1 {
+		order := make([]int, len(words))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortStableFunc(order, func(a, b int) int { return utf8.RuneCountInString(words[a]) - utf8.RuneCountInString(words[b]) })
+		for _, skip := range order {
+			add(strings.Join(slices.Delete(slices.Clone(words), skip, skip+1), " "))
+		}
+	}
+	for i, w := range words {
+		if r := []rune(w); len(r) >= 5 {
+			trimmed := slices.Clone(words)
+			trimmed[i] = string(r[:len(r)-2])
+			add(strings.Join(trimmed, " "))
+		}
+	}
+	return out
+}
+
+// searchAlternatives runs at most searchAlternativeTries near queries and
+// keeps the first searchAlternativesMost that found something.
+func searchAlternatives(query string, search func(string) (SearchAlternative, bool)) []SearchAlternative {
+	var out []SearchAlternative
+	for i, q := range nearQueries(query) {
+		if i >= searchAlternativeTries || len(out) >= searchAlternativesMost {
+			break
+		}
+		if alt, ok := search(q); ok && alt.Count > 0 {
+			out = append(out, alt)
+		}
+	}
+	return out
 }
 
 const searchReplyBudget = (1 << 20) - 4096
@@ -87,7 +173,7 @@ func buildSearchReply(groups []HitGroup, query string, truncated bool) (*GroupsR
 	var candidates []candidate
 	empty := make([]HitGroup, len(groups))
 	for i, group := range groups {
-		empty[i] = HitGroup{Kind: group.Kind, Hits: []Hit{}}
+		empty[i] = HitGroup{Kind: group.Kind, Hits: []Hit{}, Searched: group.Searched}
 		for _, hit := range group.Hits {
 			candidates = append(candidates, candidate{i, hit})
 		}

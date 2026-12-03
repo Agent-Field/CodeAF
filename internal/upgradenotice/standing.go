@@ -30,7 +30,7 @@ func Standing(home string, interactive bool) (string, error) {
 		return "", err
 	}
 	var report strings.Builder
-	report.WriteString("Standing orders and rules from an earlier version of codeaf were not carried over.\nRecreate schedules in /automations and rules with /remember.\nPaused and retired items below remain inactive.\n\n")
+	report.WriteString("Automations and rules from an earlier version of codeaf were not carried over.\nUse /automations to recreate automations and /remember to recreate rules.\nPaused and retired items below remain inactive.\n\n")
 	orders, rules, paused, retired, unknown, files := 0, 0, 0, 0, 0, 0
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
@@ -100,7 +100,7 @@ func Standing(home string, interactive bool) (string, error) {
 	}
 	var counts []string
 	if orders > 0 {
-		counts = append(counts, counted(orders, "standing order"))
+		counts = append(counts, counted(orders, "automation"))
 	}
 	if rules > 0 {
 		counts = append(counts, counted(rules, "rule"))
@@ -115,7 +115,7 @@ func Standing(home string, interactive bool) (string, error) {
 		counts = append(counts, counted(unknown, "unreadable or unknown-format file"))
 	}
 	reportPath := filepath.Join(home, "v3", "standing-upgrade-report.txt")
-	line := fmt.Sprintf("Found %s from an earlier version of codeaf. They were not carried over. Recreate schedules in /automations and rules with /remember. Your list is in %s.", strings.Join(counts, " and "), Path(reportPath))
+	line := fmt.Sprintf("Found %s from an earlier version of codeaf. They were not carried over. Use /automations to recreate automations and /remember to recreate rules. Your list is in %s.", strings.Join(counts, " and "), Path(reportPath))
 	return Once(ack, "standing-v1", reportPath, []byte(report.String()), line)
 }
 

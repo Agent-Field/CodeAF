@@ -490,3 +490,51 @@ func TestAppSpendLedgerLargeNamesDoNotEscapeTheirDisplayBudget(t *testing.T) {
 		t.Fatalf("valid title changed: %q", got)
 	}
 }
+
+// A conversation row and a task row under it both carry the conversation's
+// project mark; an unheld conversation carries none, asked once.
+func TestAppLedgerRowWorkstream(t *testing.T) {
+	asked := 0
+	namer := &appLedgerNamer{
+		conversation: func(string) string { return "" },
+		task:         func(string, string) string { return "" },
+		automation:   func(string) string { return "" },
+		automations:  map[string]string{},
+		placed: func(id string) string {
+			asked++
+			if id == "c1" {
+				return "ws-1"
+			}
+			return ""
+		},
+	}
+	zone := time.UTC
+	if got := appLedgerRow(session.UsageEntry{Kind: session.SubjectConversation, Subject: "c1"}, namer, zone).Workstream; got != "ws-1" {
+		t.Fatalf("conversation workstream = %q", got)
+	}
+	if got := appLedgerRow(session.UsageEntry{Kind: session.SubjectTask, Subject: "3", Root: "c1"}, namer, zone).Workstream; got != "ws-1" {
+		t.Fatalf("task workstream = %q", got)
+	}
+	if got := appLedgerRow(session.UsageEntry{Kind: session.SubjectConversation, Subject: "gone"}, namer, zone).Workstream; got != "" {
+		t.Fatalf("unheld workstream = %q", got)
+	}
+	if asked != 2 {
+		t.Fatalf("asked %d times, want 2 (cached)", asked)
+	}
+}
+
+// Report cells carry the same project mark as ledger rows.
+func TestAppReportWorkstreams(t *testing.T) {
+	namer := &appLedgerNamer{placed: func(id string) string {
+		if id == "c1" {
+			return "ws-1"
+		}
+		return ""
+	}}
+	from := []session.UsageReportCell{{Kind: session.SubjectTask, Subject: "2", Root: "c1"}, {Kind: session.SubjectConversation, Subject: "c2"}}
+	cells := make([]appwire.SpendReportCell, len(from))
+	appReportWorkstreams(cells, from, namer)
+	if cells[0].Workstream != "ws-1" || cells[1].Workstream != "" {
+		t.Fatalf("cells = %+v", cells)
+	}
+}

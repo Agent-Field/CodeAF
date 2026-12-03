@@ -1,7 +1,9 @@
 package appwire
 
 import (
+	"context"
 	"net/http"
+	"net/url"
 	"slices"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -10,6 +12,14 @@ import (
 
 // FeatureOrgTeamSuggest advertises read-only drafts from project memberships.
 const FeatureOrgTeamSuggest = "org.teams.suggest"
+
+// FeatureOrgTeamCollaboration is announced when org.teams.suggest drafts carry
+// collaboration [{people, shared_threads, shared_tickets, last_at}] between
+// their people and org.teams.teammates candidates carry evidence
+// {shared_threads, shared_tickets, last_at} with the caller: what the factory
+// counted between members with confirmed org.identity_links, over only the
+// jobs the caller may read.
+const FeatureOrgTeamCollaboration = "org.teams.collaboration"
 
 // OrgTeamSuggestionEvidence records the project access that led to a draft.
 type OrgTeamSuggestionEvidence struct {
@@ -24,10 +34,45 @@ type OrgTeamSuggestion struct {
 	People   []string                    `json:"people"`
 	Projects []string                    `json:"projects"`
 	Evidence []OrgTeamSuggestionEvidence `json:"evidence"`
+	// Collaboration is the factory's evidence between two of People
+	// (FeatureOrgTeamCollaboration); absent when it counted none or could
+	// not say.
+	Collaboration []factory.Collaboration `json:"collaboration,omitempty"`
 }
 
 type orgTeamSuggestions struct {
 	Suggestions []OrgTeamSuggestion `json:"suggestions"`
+}
+
+// withCollaboration asks the factory once for the evidence between the drafts'
+// people and gives each draft the pairs among its own. A factory that cannot
+// say (an older one, a failed read) leaves the drafts as they are: unknown,
+// never zero.
+func withCollaboration(ctx context.Context, o FactoryOrg, conn string, crew bool, drafts []OrgTeamSuggestion) {
+	people := []string{}
+	for _, draft := range drafts {
+		for _, person := range draft.People {
+			if !slices.Contains(people, person) {
+				people = append(people, person)
+			}
+		}
+	}
+	if len(people) < 2 || len(people) > factory.CollaborationMaxPeople {
+		return
+	}
+	slices.Sort(people)
+	params := url.Values{"people": people}
+	var found factory.Collaborations
+	if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/collaboration?" + params.Encode(), TaskCrewDoer: crew}, &found); err != nil {
+		return
+	}
+	for i := range drafts {
+		for _, pair := range found.Pairs {
+			if len(pair.People) == 2 && slices.Contains(drafts[i].People, pair.People[0]) && slices.Contains(drafts[i].People, pair.People[1]) {
+				drafts[i].Collaboration = append(drafts[i].Collaboration, pair)
+			}
+		}
+	}
 }
 
 func init() {
@@ -87,6 +132,7 @@ func init() {
 				break
 			}
 		}
+		withCollaboration(ctx, o, id, p.TaskCrewDoer, out.Suggestions)
 		return out, nil
 	})
 }

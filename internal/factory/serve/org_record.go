@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -50,16 +51,33 @@ func (h *Handler) recordOrg(r *http.Request, kind, verb, object, detail string) 
 	if strings.HasPrefix(object, botAgentPrefix) {
 		operator = h.isOperator(r)
 	}
-	_, _ = h.config.Record.Append(r.Context(), record.Event{Kind: kind, Verb: verb, Object: object,
+	h.appendOrg(r, kind, verb, object, detail, who, operator)
+}
+
+// appendOrg writes one organization change made by who, marked as made as
+// operator or not.
+func (h *Handler) appendOrg(r *http.Request, kind, verb, object, detail, who string, operator bool) {
+	_, err := h.config.Record.Append(r.Context(), record.Event{Kind: kind, Verb: verb, Object: object,
 		Handle: who, Detail: strings.TrimSpace(detail),
 		Actor: record.Actor{Kind: "person", Name: "@" + who, Operator: operator}})
+	logRefusedOrgChange(kind, verb, err)
+}
+
+// logRefusedOrgChange says out loud that an organization change did not
+// reach the record. The change itself stands, so the writer goes on; a verb
+// missing from record.OrgVerbs is the usual cause.
+func logRefusedOrgChange(kind, verb string, err error) {
+	if err != nil {
+		slog.Error("organization change not recorded", "kind", kind, "verb", verb, "error", err)
+	}
 }
 
 // operatorOnly are the kinds only the operator may make, so their actor is
 // marked as acting as operator. A workstream or a go-ahead is changed through
 // a person's own rights on it, whoever they are.
 var operatorOnly = map[string]bool{record.TeamChanged: true, record.RulesChanged: true,
-	record.RoutesChanged: true, record.SpendingChanged: true, record.SettingsChanged: true, record.OrgPolicyChanged: true}
+	record.RoutesChanged: true, record.SpendingChanged: true, record.SettingsChanged: true, record.OrgPolicyChanged: true,
+	record.PipelinesChanged: true}
 
 // orgActor is the handle the caller is, or "" when there is none. The
 // operator's host token is the claimed operator's login.
@@ -84,6 +102,15 @@ func (h *Handler) recordWorkstream(r *http.Request, id, verb, detail string) {
 // recordTeam is one change to team id.
 func (h *Handler) recordTeam(r *http.Request, id, verb, detail string) {
 	h.recordOrg(r, record.TeamChanged, verb, orgObjectTeam+id, detail)
+}
+
+// recordTeamByLead is one change to team id made by its lead, who acts
+// through the lead's own grant and not as operator.
+func (h *Handler) recordTeamByLead(r *http.Request, id, verb, detail, lead string) {
+	if h.config.Record == nil || lead == "" {
+		return
+	}
+	h.appendOrg(r, record.TeamChanged, verb, orgObjectTeam+id, strings.TrimSpace(detail+" as team lead"), lead, false)
 }
 
 // changedFields names the fields a workstream patch sent, in a fixed order,

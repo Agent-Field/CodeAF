@@ -242,6 +242,7 @@ func (b *appBackend) syncStatusLocked() appwire.Sync {
 		state.Unshared = b.sync.unshared
 		if id, err := identity.Load(b.relayHome()); err == nil {
 			storage := &appwire.SyncStorage{State: syncsetup.StorageState(b.relayHome(), state.Relay.URL, id.ID())}
+			storage.UsedBytes, storage.LimitBytes = syncsetup.StorageUsage(b.relayHome(), state.Relay.URL, id.ID())
 			if storage.State == "off" {
 				storage.LiveTransfer = syncsetup.LiveTransferForHome(b.relayHome())
 				storage.RequestCode = id.ID()

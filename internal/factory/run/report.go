@@ -284,7 +284,7 @@ func ApplyReport(it *factory.Item, report factory.RunReport, now time.Time) erro
 	for _, line := range report.Log {
 		loopSay(it, now, line.Tone, line.Text)
 	}
-	mergeClaims(it, report.Claims)
+	mergeClaims(it, factory.WithoutUnheldCarries(*it, report.Claims))
 	if err := reportQuestion(it, report.Question, report.QuestionKind, now); err != nil {
 		return err
 	}
@@ -417,7 +417,12 @@ func applyPipeline(it *factory.Item, change *factory.PipelineChange) error {
 }
 
 func mergeClaims(it *factory.Item, claims []factory.Claim) {
+	round := 0
+	if cur := it.Stream.Cur; cur >= 0 && cur < len(it.Stream.Phases) {
+		round = it.Stream.Phases[cur].Round
+	}
 	for _, claim := range claims {
+		claim.Round = round
 		if claim.Medium == "policy" {
 			it.Policy = mergeClaim(it.Policy, claim)
 		} else {
@@ -578,6 +583,9 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		return fmt.Errorf("step round must not be negative")
 	}
 	ph := &it.Stream.Phases[i]
+	if err := applyRoundModelCosts(ph, step.RoundModelCosts); err != nil {
+		return err
+	}
 	if step.RoundCosts != nil {
 		if err := applyRoundCosts(it, ph, step.RoundCosts); err != nil {
 			return err
@@ -589,6 +597,7 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		ph.RoundCosts[round] = max(ph.RoundCosts[round], step.Result.Spent)
 	}
 	newLoop := step.State == factory.PhasePending && step.Round > ph.Round
+	accepted := ph.Accepted
 	ph.Verification = nil
 	if step.Chat != "" {
 		ph.Chat = step.Chat
@@ -607,6 +616,12 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		ph.Started = step.Started
 	}
 	if step.Round > 0 {
+		if step.Round != ph.Round {
+			// A new round has handed out no copies yet.
+			ph.Copies = nil
+			// Nor ended any check.
+			ph.Checks = nil
+		}
 		ph.Round = step.Round
 	}
 	if step.RoundLimit > 0 {
@@ -628,10 +643,32 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		if step.Result.Edit != nil {
 			return fmt.Errorf("worker reports cannot change the pipeline")
 		}
-		foldResult(it, st, i, *step.Result, now)
+		// THE SERVER WORKS EVERY CARRY OUT ITSELF ([factory.CarryAccepted]):
+		// whatever the worker marked is dropped, and a claim is carried only
+		// on this report's own receipt of the exact check against the
+		// owner's acceptance on an earlier step. The worker's word, and the
+		// claim it reports, are never the evidence.
+		res := *step.Result
+		res.Claims = factory.CarryAccepted(*it, i, res)
+		foldResult(it, st, i, res, now)
 	}
+	// The acceptance is the one written where the answer arrived; a report
+	// keeps it on the step it finished, and writes none of its own.
+	factory.KeepAcceptance(ph, accepted)
+	// A step its own rule passed says so here too: a worker's copy keeps
+	// its pass, which no report carries.
+	factory.StampRulePass(it, i, st)
 	// This snapshot describes the current report, not the result folded above.
 	ph.Verification = step.Verification
+	if step.Copies != nil {
+		c := *step.Copies
+		ph.Copies = &c
+	}
+	if step.Checks != nil {
+		c := *step.Checks
+		c.Checks = append([]factory.CheckEnd(nil), c.Checks...)
+		ph.Checks = &c
+	}
 	if ph.State == factory.PhaseSkipped || ph.State == factory.PhaseDone || ph.State == factory.PhaseFailed || ph.State == factory.PhasePending {
 		ph.Verification = nil
 	}
@@ -686,6 +723,9 @@ func ApplyReportAccounting(it *factory.Item, report factory.RunReport) error {
 	for _, step := range report.Stages {
 		i := phaseIndex(it, step.Name)
 		if i >= 0 && len(step.RoundCosts) != 0 {
+			if err := applyRoundModelCosts(&it.Stream.Phases[i], step.RoundModelCosts); err != nil {
+				return err
+			}
 			if err := applyRoundCosts(it, &it.Stream.Phases[i], step.RoundCosts); err != nil {
 				return err
 			}
@@ -710,6 +750,35 @@ func applyRoundCosts(it *factory.Item, ph *factory.Phase, costs map[int]float64)
 		ph.RoundCosts[round] = max(ph.RoundCosts[round], spent)
 	}
 	addCost(it, max(0, ph.StepCost()-before))
+	return nil
+}
+
+// applyRoundModelCosts keeps a worker's cumulative round costs by answering
+// model on the step ([factory.Phase.RoundModelCosts]), the larger of each
+// receipt, so a repeated report never books a model twice. They name the
+// models only: the dollars are booked once, through the round table. A row
+// that is not a named model's finite, nonnegative cost in a positive round
+// refuses the report before anything is kept.
+func applyRoundModelCosts(ph *factory.Phase, costs map[int]map[string]float64) error {
+	for round, models := range costs {
+		for model, spent := range models {
+			if round < 1 || strings.TrimSpace(model) == "" || math.IsNaN(spent) || math.IsInf(spent, 0) || spent < 0 {
+				return fmt.Errorf("round model cost must name a model in a positive round with finite nonnegative dollars")
+			}
+		}
+	}
+	for round, models := range costs {
+		for model, spent := range models {
+			if ph.RoundModelCosts == nil {
+				ph.RoundModelCosts = make(map[int]map[string]float64)
+			}
+			if ph.RoundModelCosts[round] == nil {
+				ph.RoundModelCosts[round] = make(map[string]float64)
+			}
+			model = strings.TrimSpace(model)
+			ph.RoundModelCosts[round][model] = max(ph.RoundModelCosts[round][model], spent)
+		}
+	}
 	return nil
 }
 
@@ -753,7 +822,7 @@ func foldResult(it *factory.Item, st factory.Stage, i int, res factory.StageResu
 	word, reason := factory.TryResult(st, res)
 	factory.NoteRound(ph, factory.RoundLinesMost, factory.RoundLine{
 		Rejected: !factory.Met(st, res) && res.ExecutionBlocked == "", Round: round, Summary: factory.RoundSummary(kept), At: now, Started: ph.Started, Chat: res.Chat,
-		Result: word, Reason: reason,
+		Result: word, Reason: reason, Tests: cloneTests(kept.Tests), Cases: factory.CloneTestCases(kept.Cases),
 	})
 	it.Stream.Findings = res.Findings
 	sheet := makesSheet(st)
@@ -827,8 +896,9 @@ func skipPhase(it *factory.Item, ph *factory.Phase, reason string, now time.Time
 func setPhaseState(ph *factory.Phase, state factory.PhaseState, now time.Time) {
 	ph.State = state
 	if state != factory.PhaseDone {
-		// Who passed an approve step is true only while it stays passed.
-		ph.Passed = nil
+		// Who passed an approve step, and an acceptance, are true only while
+		// the step stays done.
+		ph.Passed, ph.Accepted = nil, nil
 	}
 	if state != factory.PhaseSkipped {
 		ph.SkipReason = ""
@@ -1168,4 +1238,14 @@ func reportedAgentFieldRun(it *factory.Item, old *factory.AgentFieldRun, reporte
 		loopSay(it, now, "said", "the AgentField control plane did not take the answer: "+f.Words)
 	}
 	return &run
+}
+
+// cloneTests is a copy of t, nil for none, so a round line never shares the
+// result's counts.
+func cloneTests(t *factory.TestCounts) *factory.TestCounts {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	return &c
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
@@ -21,12 +23,12 @@ func errandAsk(purpose string) ErrandAsk {
 }
 
 // An errand is the caller's own prompt on the agent's metered door: one call,
-// no tools, a bounded output, the caller's system text first, charged to the
+// no tools, no output bound whatever the caller asked (N3), the caller's system text first, charged to the
 // agent's job budget once, and never a turn.
 func TestAnErrandIsOneMeteredToolLessCallWithTheCallersPrompt(t *testing.T) {
 	budget := &liveBudgetStub{cap: 1}
 	c := &replyCompleter{answer: func(_ context.Context, msgs []ai.Message, req ai.Request) (*ai.Response, error) {
-		if len(req.Tools) != 0 || req.MaxTokens == nil || *req.MaxTokens != 300 {
+		if len(req.Tools) != 0 || req.MaxTokens != nil {
 			t.Errorf("errand used tools or the wrong output bound: tools=%d max=%v", len(req.Tools), req.MaxTokens)
 		}
 		if req.ResponseFormat == nil || req.ResponseFormat.Type != "json_object" {
@@ -234,14 +236,14 @@ func TestAnErrandStopsWithTheBudgetAndTheConversation(t *testing.T) {
 }
 
 func TestAnErrandAnswersTheDeadlineAsAReason(t *testing.T) {
+	defer func(was time.Duration) { errandStall = was }(errandStall)
+	errandStall = 30 * time.Millisecond
 	c := &replyCompleter{answer: func(ctx context.Context, _ []ai.Message, _ ai.Request) (*ai.Response, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}}
 	a, _ := newTestAgent(t, c, func(cfg *Config) { cfg.OneModel = true })
-	ask := errandAsk("pp")
-	ask.Deadline = ErrandMinDeadline
-	got, err := a.RunErrand(t.Context(), ask)
+	got, err := a.RunErrand(t.Context(), errandAsk("pp"))
 	if err != nil || got.Reason != ErrandDeadline {
 		t.Fatalf("deadline: %+v %v", got, err)
 	}
@@ -325,5 +327,57 @@ func TestAnInsightErrandClimbsItsFamilyLadder(t *testing.T) {
 	}
 	if routes["insight"] != "vendor/family" || routes["insight_ask"] != "vendor/family" || routes["insight_themes"] != "vendor/family" || routes["insight_notes"] != "vendor/own" {
 		t.Fatalf("errand routes for the page AI: %v", routes)
+	}
+}
+
+// AN ERRAND THE DAY'S CREW CAP REFUSES SAYS SO (live round 5): the brief
+// writer's errand was refused by the daily crew cap before any call was made,
+// and it answered model_failed, so the job's brief said "Couldn't update ·
+// Retry" when a retry could only be refused again. The refusal stands; it is
+// named as the spend line it is.
+func TestAnErrandTheDailyCrewCapRefusesAnswersOverBudget(t *testing.T) {
+	dir := t.TempDir()
+	if err := config.SetCrewCap(dir, "0.5"); err != nil {
+		t.Fatal(err)
+	}
+	c := &replyCompleter{answer: func(context.Context, []ai.Message, ai.Request) (*ai.Response, error) {
+		return textResponse(`{"line":"ok"}`), nil
+	}}
+	a, _ := newTestAgent(t, c, func(cfg *Config) {
+		cfg.ProfileDir = dir
+		cfg.RouteCrew = func(config.CrewAsk) (crewroute.Decision, error) { return crewroute.Decision{}, nil }
+	})
+	a.crewDayOnce.Do(func() { a.crewDayHeld = NewSpendDay(0.5) })
+	got, err := a.RunErrand(t.Context(), errandAsk("pp"))
+	if err != nil || got.Reason != ErrandOverBudget || got.Text != "" || c.calls.Load() != 0 {
+		t.Fatalf("errand at the day's crew cap = %+v, %v after %d calls; want over_budget and no call", got, err, c.calls.Load())
+	}
+}
+
+// ONLY MONEY IS OVER BUDGET (review of live round 5): a task that stopped on
+// a spend line refuses its next errand as over_budget, and a task whose crew
+// stopped because every route failed, or a seat that ran out of routes, is a
+// model that failed, not money.
+func TestAnErrandOnAStoppedTaskIsOverBudgetOnlyForItsSpend(t *testing.T) {
+	c := &replyCompleter{answer: func(context.Context, []ai.Message, ai.Request) (*ai.Response, error) {
+		return textResponse(`{"line":"ok"}`), nil
+	}}
+	a, _ := newTestAgent(t, c, nil)
+	for _, tc := range []struct {
+		name string
+		stop func(*taskCrew)
+		want string
+	}{
+		{"its spend line", func(crew *taskCrew) { crew.stopForSpend("today's crew spend has reached the daily cap") }, ErrandOverBudget},
+		{"every route failed", func(crew *taskCrew) { crew.stoppedOn("no crew route answered") }, ErrandModelFailed},
+	} {
+		crew := &taskCrew{}
+		tc.stop(crew)
+		if got, err := a.RunErrand(withCrewTask(t.Context(), crew), errandAsk("pp")); err != nil || got.Reason != tc.want || c.calls.Load() != 0 {
+			t.Fatalf("errand on a task stopped on %s = %+v, %v after %d calls; want %s", tc.name, got, err, c.calls.Load(), tc.want)
+		}
+	}
+	if why := a.errandFailure(t.Context(), crewStopped{action: "no crew route answered", cause: errors.New("503 from every route")}, nil); why != ErrandModelFailed {
+		t.Fatalf("a seat out of routes answers %q", why)
 	}
 }

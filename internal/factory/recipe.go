@@ -398,7 +398,10 @@ type StageResult struct {
 	PublishSummary []string        `json:",omitempty"`
 	Repair         *CIRepairResult `json:",omitempty"`
 	// Tests is absent when the command did not report individual outcomes.
-	Tests    *TestCounts `json:",omitempty"`
+	Tests *TestCounts `json:",omitempty"`
+	// Cases is each test the command named, with its verdict, time and
+	// failure line ([TestCase]); at most [TestCasesMost].
+	Cases    []TestCase `json:",omitempty"`
 	Done     bool
 	Findings int
 	Claims   []Claim
@@ -539,7 +542,9 @@ func judge(s Stage, r StageResult) (met bool, fault string) {
 			if c.OK && strings.TrimSpace(c.Evidence) == "" {
 				return false, fmt.Sprintf(faultNoEvidence, i+1)
 			}
-			if !c.OK {
+			// A failure carried as the owner accepted it on an earlier step
+			// does not count against this one ([CarryAccepted]).
+			if !c.OK && (c.Medium != MediumAccepted || c.Carried.Check == "") {
 				met = false
 			}
 		}
