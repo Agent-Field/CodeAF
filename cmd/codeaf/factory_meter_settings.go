@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/guard"
 	"strings"
 	"sync"
 
@@ -68,7 +69,7 @@ func factoryMeterPrices(base, key, profileDir string) func(string) (float64, flo
 		return catalog.Load(context.Background(), catalog.Options{BaseURL: base, APIKey: key, Dir: profileDir, NoDedicatedMedia: true})
 	})
 	// Warm it now, so the first Factory call does not wait on the fetch.
-	go models()
+	guard.Go("app/factory-meter-prices", func() { models() })
 	return func(model string) (float64, float64, bool) {
 		model = strings.TrimPrefix(strings.TrimSpace(model), "openrouter/")
 		return models().PriceNow(model)
