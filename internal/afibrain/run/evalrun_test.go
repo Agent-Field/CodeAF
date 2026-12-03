@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,13 +21,33 @@ const sliceOracle = `{"t": "oracle", "at": "2026-11-29T12:00:00-05:00", "name": 
 // the ping with its signal and step, where each signal landed, the asks,
 // the spend by day, the recorded model and what Afi said.
 func TestRunReplayFillsAnEvalRun(t *testing.T) {
+	t.Run("unpriced", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "slice.jsonl")
+		if err := os.WriteFile(path, []byte(slice+sliceOracle), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// With no rates the recorded answers are a recording: named so, and free.
+		var run eval.Run
+		if _, err := RunReplay(context.Background(), path, filepath.Join(dir, "none.jsonl"), ReplayOptions{Dir: t.TempDir(), Eval: &run}); err != nil {
+			t.Fatal(err)
+		}
+		if run.Model != triage.RecordedModel || run.SpendUSD != 0 {
+			t.Fatalf("an unpriced replay reports model %q spend %v, want recorded and nothing", run.Model, run.SpendUSD)
+		}
+		// Rates that do not price a call refuse the replay.
+		bad := triage.Rates{Model: "vendor/model-a"}
+		if _, err := RunReplay(context.Background(), path, "", ReplayOptions{Dir: t.TempDir(), Rates: bad}); !errors.Is(err, triage.ErrUnpriced) {
+			t.Fatalf("a replay at unknown rates: %v", err)
+		}
+	})
 	dir := t.TempDir()
 	path := filepath.Join(dir, "slice.jsonl")
 	if err := os.WriteFile(path, []byte(slice+sliceOracle), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var run eval.Run
-	m, err := RunReplay(context.Background(), path, filepath.Join(dir, "none.jsonl"), ReplayOptions{Dir: t.TempDir(), Eval: &run})
+	m, err := RunReplay(context.Background(), path, filepath.Join(dir, "none.jsonl"), ReplayOptions{Dir: t.TempDir(), Eval: &run, Rates: testRates})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +75,7 @@ func TestRunReplayFillsAnEvalRun(t *testing.T) {
 	if _, ok := run.SignalThread["m-news-0"]; ok {
 		t.Fatal("a dropped newsletter landed in a thread")
 	}
-	if run.Model != triage.Model || run.SpendUSD <= 0 || len(run.SpendByDay) == 0 || run.CapUSD != DefaultCapUSD {
+	if run.Model != testRates.Model || run.SpendUSD <= 0 || len(run.SpendByDay) == 0 || run.CapUSD != DefaultCapUSD {
 		t.Fatalf("model %q spend %v by day %v cap %v", run.Model, run.SpendUSD, run.SpendByDay, run.CapUSD)
 	}
 	if len(run.Asks) != 1 || run.Asks[0].Shown != 1 || len(run.Spoken) == 0 {
@@ -86,7 +107,7 @@ func TestReplayPlaysDismissAndAcceptChannel(t *testing.T) {
 	}
 	g.receipts("Stripe", "AWS", "Figma")
 	g.step()
-	h := &replay{st: g.st, svc: g.r.d.Topics, b: newReplayBrain(g.st, func() time.Time { return g.now }, toronto)}
+	h := &replay{st: g.st, svc: g.r.d.Topics, b: newReplayBrain(g.st, func() time.Time { return g.now }, toronto, testRates.Model)}
 	ctx := context.Background()
 	if err := h.user(ctx, Line{T: LineUser, At: g.now, Act: ActAcceptChannel, Value: "money"}, g.now); err != nil {
 		t.Fatal(err)

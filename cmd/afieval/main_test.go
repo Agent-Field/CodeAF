@@ -31,7 +31,7 @@ func TestItScoresEachRunAndWritesTheReportAndRunsJSON(t *testing.T) {
 		if opts.Live {
 			t.Fatal("cassette by default")
 		}
-		return eval.Run{Model: eval.AfiModel}, nil
+		return eval.Run{Model: "vendor/model-a"}, nil
 	}
 	defer func() { RunFunc = nil }()
 	dir := t.TempDir()
@@ -54,44 +54,81 @@ func TestItScoresEachRunAndWritesTheReportAndRunsJSON(t *testing.T) {
 	}
 }
 
-func TestLiveNeedsTheJudgeCompleterAndTheJudgeModelFlag(t *testing.T) {
+// liveFlags are a -live run's required flags, on invented models.
+var liveFlags = []string{"-live", "-judge-model", "vendor/judge-a", "-judge-in-per-m", "1", "-judge-out-per-m", "3", "-afi-model", "vendor/model-a"}
+
+func TestLiveNeedsItsModelsTheirPricesAndTheCompleters(t *testing.T) {
 	RunFunc = func(context.Context, *eval.Scenario, RunOptions) (eval.Run, error) { return eval.Run{}, nil }
 	defer func() { RunFunc = nil }()
+	JudgeCompleter = func(string) (eval.JudgeCompleter, error) {
+		t.Fatal("a judge was built without its flags")
+		return nil, nil
+	}
+	defer func() { JudgeCompleter = nil }()
+	// No judge model has a default, and neither do its prices or Afi's model.
+	for _, drop := range []string{"-judge-model", "-judge-in-per-m", "-judge-out-per-m", "-afi-model"} {
+		var args []string
+		for i := 0; i < len(liveFlags); i++ {
+			if liveFlags[i] == drop {
+				i++
+				continue
+			}
+			args = append(args, liveFlags[i])
+		}
+		var out, errb bytes.Buffer
+		if code := run(append([]string{"-scenario", scenario, "-out", t.TempDir()}, args...), &out, &errb); code != 2 || !strings.Contains(errb.String(), "-live needs") {
+			t.Fatalf("without %s: code %d, stderr %q", drop, code, errb.String())
+		}
+	}
 	JudgeCompleter = nil
 	var out, errb bytes.Buffer
-	if code := run([]string{"-scenario", scenario, "-live", "-out", t.TempDir()}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "JudgeCompleter") {
+	if code := run(append([]string{"-scenario", scenario, "-out", t.TempDir()}, liveFlags...), &out, &errb); code != 2 || !strings.Contains(errb.String(), "JudgeCompleter") {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
 	JudgeCompleter = func(model string) (eval.JudgeCompleter, error) { return nil, nil }
-	defer func() { JudgeCompleter = nil }()
-	if code := run([]string{"-scenario", scenario, "-live", "-out", t.TempDir()}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "BaselineCompleter") {
+	if code := run(append([]string{"-scenario", scenario, "-out", t.TempDir()}, liveFlags...), &out, &errb); code != 2 || !strings.Contains(errb.String(), "BaselineCompleter") {
 		t.Fatalf("live needs the baseline for the 80%% gate: code %d, stderr %q", code, errb.String())
 	}
-	BaselineCompleter = func() (wire.Completer, error) { return nil, nil }
+	var asked, baseModel string
+	JudgeCompleter = func(model string) (eval.JudgeCompleter, error) { asked = model; return nil, nil }
+	BaselineCompleter = func(model string) (wire.Completer, error) { baseModel = model; return nil, os.ErrInvalid }
 	defer func() { BaselineCompleter = nil }()
-	var asked string
-	JudgeCompleter = func(model string) (eval.JudgeCompleter, error) { asked = model; return nil, os.ErrInvalid }
-	run([]string{"-scenario", scenario, "-live", "-out", t.TempDir()}, &out, &errb)
-	if asked != "amazon/ergo-1.0" {
-		t.Fatalf("the default judge model is amazon/ergo-1.0, got %q", asked)
+	run(append([]string{"-scenario", scenario, "-out", t.TempDir()}, liveFlags...), &out, &errb)
+	if asked != "vendor/judge-a" || baseModel != "vendor/model-a" {
+		t.Fatalf("the judge and the baseline are built on the flags' models: judge %q, baseline %q", asked, baseModel)
+	}
+}
+
+// Afi's model without its prices is refused: a replay's spend is never
+// counted as free under a named model.
+func TestAfiModelNeedsItsPrices(t *testing.T) {
+	RunFunc = func(context.Context, *eval.Scenario, RunOptions) (eval.Run, error) {
+		t.Fatal("ran unpriced")
+		return eval.Run{}, nil
+	}
+	defer func() { RunFunc = nil }()
+	var out, errb bytes.Buffer
+	if code := run([]string{"-scenario", scenario, "-out", t.TempDir(), "-afi-model", "vendor/model-a"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "-afi-in-per-m") {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
 }
 
 // The wired runner replays a scenario on its recorded triage (no model
-// call) and the Dot week passes the gate, as the replay gate does.
+// call), priced at the flags' rates, and the Dot week passes the gate, as
+// the replay gate does.
 func TestTheWiredRunnerPassesTheDotWeekOnTheCassette(t *testing.T) {
 	RunFunc = replayRun
 	defer func() { RunFunc = nil }()
 	dir := t.TempDir()
 	var out, errb bytes.Buffer
-	code := run([]string{"-scenario", scenario, "-out", dir}, &out, &errb)
+	code := run([]string{"-scenario", scenario, "-out", dir, "-afi-model", "vendor/model-a", "-afi-in-per-m", "0.05", "-afi-out-per-m", "0.5"}, &out, &errb)
 	md, _ := os.ReadFile(filepath.Join(dir, "report.md"))
 	if code != 0 {
 		t.Fatalf("code %d, stderr %q\n%s", code, errb.String(), md)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "runs.json"))
 	var b eval.Bundle
-	if err != nil || json.Unmarshal(raw, &b) != nil || len(b.Runs) != 1 || b.Runs[0].Model != "deepseek/deepseek-v4.1-flash" {
+	if err != nil || json.Unmarshal(raw, &b) != nil || len(b.Runs) != 1 || b.Runs[0].Model != "vendor/model-a" || b.Runs[0].SpendUSD <= 0 {
 		t.Fatalf("runs.json: %v", err)
 	}
 }

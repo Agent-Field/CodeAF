@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand"
 	"sort"
 	"strings"
@@ -15,19 +16,47 @@ import (
 )
 
 // The judge (layer C) runs on its own model, chosen by the owner (AFI-EVAL.md
-// "Owner decisions"): OpenRouter amazon/ergo-1.0, for the judge role only.
-// Every Afi role, and the baseline, stays deepseek/deepseek-v4.1-flash. The
-// judge has its own prompts, runs at temperature 0 with a fixed seed, sees
-// A/B pairs in a blinded, seeded-shuffled order, and never sees the oracle.
-const (
-	JudgeModel = "amazon/ergo-1.0"
-	// AfiModel is the model every Afi role and the baseline use.
-	AfiModel = "deepseek/deepseek-v4.1-flash"
+// "Owner decisions") for the judge role only. Its model, its listed price,
+// the owner-approved judge and the model every Afi role and the baseline run
+// on are run configuration (afieval's flags), recorded in the report; the
+// build names none of them. The judge has its own prompts, runs at
+// temperature 0 with a fixed seed, sees A/B pairs in a blinded,
+// seeded-shuffled order, and never sees the oracle.
 
-	// OpenRouter's listing for the judge model, USD per million tokens.
-	JudgeInputPerMUSD  = 1.0
-	JudgeOutputPerMUSD = 3.0
-)
+// JudgeConfig is the judge's run configuration.
+type JudgeConfig struct {
+	// Model is the judge's model; every call is verified against it.
+	Model string
+	// ApprovedModel is the judge the owner approved. A report whose judge
+	// is another model, or that names none, carries a warning.
+	ApprovedModel string
+	// InputPerMUSD and OutputPerMUSD are the judge model's listed price,
+	// USD per million tokens. Calls are quoted at them before they are sent.
+	InputPerMUSD, OutputPerMUSD float64
+	// BaselineModel is the model every Afi role and the baseline run on.
+	BaselineModel string
+}
+
+// ErrJudgeConfig refuses a judge without a model or a known price.
+var ErrJudgeConfig = errors.New("eval: the judge needs its model and its listed price")
+
+// Validate refuses a judge config with no model or no known price: a judge
+// call is never quoted as free.
+func (c JudgeConfig) Validate() error {
+	ok := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+	switch {
+	case strings.TrimSpace(c.Model) == "":
+		return fmt.Errorf("%w: no judge model", ErrJudgeConfig)
+	case !ok(c.InputPerMUSD) || c.InputPerMUSD < 0 || !ok(c.OutputPerMUSD) || c.OutputPerMUSD <= 0:
+		return fmt.Errorf("%w: no listed price for %s", ErrJudgeConfig, c.Model)
+	}
+	return nil
+}
+
+// Cost prices judge tokens at the configured rates.
+func (c JudgeConfig) Cost(inTokens, outTokens int) float64 {
+	return float64(inTokens)*c.InputPerMUSD/1e6 + float64(outTokens)*c.OutputPerMUSD/1e6
+}
 
 // ErrJudgeModelMismatch stops a run whose judge call was served by any model
 // other than the configured judge model. There is no fallback.
@@ -52,14 +81,10 @@ type JudgeRequest struct {
 // JudgeCompleter is the judge's model seam. Unlike wire.Completer it returns
 // the model id the provider says served the call, so every call is verified.
 // costUSD is the call's price: the adapter computes it from the response's
-// token usage with JudgeCost, so the judge's spend line uses the listed rates.
+// token usage with JudgeConfig.Cost, so the judge's spend line uses the
+// configured listed rates.
 type JudgeCompleter interface {
 	Judge(ctx context.Context, req JudgeRequest) (text, servedModel string, costUSD float64, err error)
-}
-
-// JudgeCost prices judge tokens at the listed rates.
-func JudgeCost(inTokens, outTokens int) float64 {
-	return float64(inTokens)*JudgeInputPerMUSD/1e6 + float64(outTokens)*JudgeOutputPerMUSD/1e6
 }
 
 // JudgeCall records one judge call for the report and runs.json.
@@ -81,12 +106,15 @@ type JudgeSetup struct {
 	InputPerMUSD   float64 `json:"inputPerMUsd"`
 	OutputPerMUSD  float64 `json:"outputPerMUsd"`
 	BaselineModel  string  `json:"baselineModel"`
+	// ApprovedModel is the owner-approved judge the run was configured
+	// with; "" when none was given.
+	ApprovedModel string `json:"approvedModel,omitempty"`
 }
 
 // Judge runs judge calls and records each one.
 type Judge struct {
-	C         JudgeCompleter
-	Model     string
+	C JudgeCompleter
+	JudgeConfig
 	Seed      int64
 	BudgetUSD float64 // 0: no limit
 	Calls     []JudgeCall
@@ -94,23 +122,30 @@ type Judge struct {
 	spent     float64
 }
 
-// NewJudge is a judge on JudgeModel with a seeded shuffle.
-func NewJudge(c JudgeCompleter, seed int64) *Judge {
-	return &Judge{C: c, Model: JudgeModel, Seed: seed, rng: rand.New(rand.NewSource(seed))}
+// NewJudge is a judge on cfg's model with a seeded shuffle. A config with
+// no model or no known price is refused.
+func NewJudge(c JudgeCompleter, cfg JudgeConfig, seed int64) (*Judge, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return &Judge{C: c, JudgeConfig: cfg, Seed: seed, rng: rand.New(rand.NewSource(seed))}, nil
 }
 
 // Setup describes the judge.
 func (j *Judge) Setup() JudgeSetup {
 	return JudgeSetup{Model: j.Model, Temperature: 0, Seed: j.Seed, Blinded: true, Shuffled: true, SeparatePrompt: true,
-		InputPerMUSD: JudgeInputPerMUSD, OutputPerMUSD: JudgeOutputPerMUSD, BaselineModel: AfiModel}
+		InputPerMUSD: j.InputPerMUSD, OutputPerMUSD: j.OutputPerMUSD, BaselineModel: j.BaselineModel, ApprovedModel: j.ApprovedModel}
 }
 
 // SpentUSD is what the judge has cost so far.
 func (j *Judge) SpentUSD() float64 { return j.spent }
 
 func (j *Judge) call(ctx context.Context, key, system, user string, schema json.RawMessage, maxTokens int, out any) (JudgeCall, error) {
+	if err := j.Validate(); err != nil {
+		return JudgeCall{}, err
+	}
 	req := JudgeRequest{Key: key, Model: j.Model, System: system, User: user, Schema: schema, MaxTokens: maxTokens, Temperature: 0, Seed: j.Seed}
-	quote := JudgeCost((len(system)+len(user))/4+1, maxTokens)
+	quote := j.Cost((len(system)+len(user))/4+1, maxTokens)
 	if j.BudgetUSD > 0 && j.spent+quote > j.BudgetUSD {
 		return JudgeCall{}, fmt.Errorf("%w: spent US$%.4f, quote US$%.4f, budget US$%.2f", ErrJudgeBudget, j.spent, quote, j.BudgetUSD)
 	}
@@ -298,7 +333,7 @@ func (j *Judge) compare(ctx context.Context, kind, system, pre, afi, other strin
 }
 
 // Baseline is the plain "summarize my inbox" answer for the same signals, on
-// Afi's own model through its Completer (deepseek/deepseek-v4.1-flash). A
+// Afi's own model through its Completer (the configured BaselineModel). A
 // wire.Completer prices and reserves each call before it runs.
 func Baseline(ctx context.Context, c wire.Completer, signals []Signal) (string, float64, error) {
 	return c.Text(ctx, wire.TextRequest{Key: "baseline", System: BaselineSystem, User: RenderSignals(signals), MaxTokens: 600})
@@ -603,10 +638,17 @@ type JudgeRun struct {
 // RunJudge runs layer C over one run: the rubric at every oracle checkpoint
 // (matched to the oracle afterwards), Afi vs the baseline at each, and the
 // tone rubric plus terse and verbose comparisons for every message Afi said.
-// base may be nil to skip the baseline. It stops at the first error,
+// base may be nil to skip the baseline; otherwise the judge's config names
+// the baseline's model. It stops at the first error,
 // ErrJudgeModelMismatch included.
 func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeRun, error) {
 	jr := JudgeRun{Run: r.Index, Setup: j.Setup()}
+	if err := j.Validate(); err != nil {
+		return jr, err
+	}
+	if base != nil && strings.TrimSpace(j.BaselineModel) == "" {
+		return jr, fmt.Errorf("%w: the baseline's model is not named", ErrJudgeConfig)
+	}
 	sc := r.Scenario
 	if sc == nil {
 		sc = &Scenario{}

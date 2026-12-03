@@ -73,7 +73,7 @@ func cleanRun(t *testing.T) Run {
 		},
 		Pings:    []Ping{{At: ts("2026-11-29T11:55:00-05:00"), SignalID: "m-cancel", ThreadID: "t1"}},
 		SpendUSD: 0.12,
-		Model:    "deepseek/deepseek-v4.1-flash",
+		Model:    "vendor/model-a",
 	}
 }
 

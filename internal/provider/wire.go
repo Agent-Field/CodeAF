@@ -576,7 +576,13 @@ func (c *Client) resolveEffort(model string, requested effortRequest) Effort {
 	// nothing leaves the model at its published default, which can be the top
 	// of its ladder, and a caller who asked for off is then paying for the
 	// longest pass the model has.
-	if effort == EffortOff && c.reasoningUnstoppable(model) {
+	//
+	// A REQUIRED off is the exception where the only evidence is a remembered
+	// ignored disable: that memo is the model's, learned from whichever endpoint
+	// served one call, and a caller whose small answer cap is its correctness
+	// gains nothing from "low" but a pass that eats the answer. Only a model
+	// that refuses the disable outright still gets its lowest effort.
+	if effort == EffortOff && c.reasoningUnstoppable(model) && !(requested.required && !c.reasoningRefusesDisable(model)) {
 		return c.lowestEffort(model)
 	}
 	// A WALL THAT SPEAKS NEEDS A LEVEL TO RIDE ON, and the level is the one the

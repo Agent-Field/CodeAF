@@ -3,14 +3,22 @@
 // brain-like traits and, with -live, the judge. It writes report.md and
 // runs.json to -out.
 //
-//	afieval -scenario internal/afibrain/eval/testdata/scenarios/dot-week.jsonl -runs 3 -live -out ~/work/afi-eval/2026-12-02
+//	afieval -scenario dot-week -runs 3 -afi-model <vendor/model> -afi-in-per-m <usd> -afi-out-per-m <usd> \
+//	    -live -judge-model <vendor/judge> -judge-in-per-m <usd> -judge-out-per-m <usd> -approved-judge <vendor/judge> -out <dir>
+//
+// Every model id and price comes from these flags and is recorded in the
+// report; the build names none. -afi-model and its prices price the replay's
+// triage spend (without them the recorded answers report model "recorded"
+// and cost nothing); -live needs -afi-model (the baseline runs on it), the
+// judge's model and its listed price. -approved-judge is the owner-approved
+// judge; the report warns when the judge is another model or none is given.
 //
 // Three seams: RunFunc is wired (replay.go: run.RunReplay with a snapshot
 // after every step and at every oracle, filling eval.Run). JudgeCompleter
 // (OpenRouter on the judge model, reporting the served model id) and
-// BaselineCompleter (Afi's own completer on deepseek/deepseek-v4.1-flash)
-// stay nil, so -live refuses and the cassette run makes no model call. Fixtures are synthetic; this
-// command never reads real mail.
+// BaselineCompleter (Afi's own completer on -afi-model) stay nil, so -live
+// refuses and the cassette run makes no model call. Fixtures are synthetic;
+// this command never reads real mail.
 package main
 
 import (
@@ -25,15 +33,19 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
+	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
 // RunOptions is one replay request.
 type RunOptions struct {
 	Index int
-	Live  bool // live triage on the flash model; otherwise the recorded cassette
+	Live  bool // live triage on Afi's model; otherwise the recorded cassette
 	// Path is the scenario file being replayed.
 	Path string
+	// Rates price the replay's triage (-afi-model and its prices); zero
+	// replays as a recording.
+	Rates triage.Rates
 }
 
 // RunFunc replays a scenario once and returns its snapshots: replayRun
@@ -45,9 +57,10 @@ var RunFunc func(ctx context.Context, sc *eval.Scenario, opts RunOptions) (eval.
 // returned). nil until the integrator sets it.
 var JudgeCompleter func(model string) (eval.JudgeCompleter, error)
 
-// BaselineCompleter builds the baseline's completer on Afi's model; -live
-// needs it, since the gate requires Afi to beat the baseline.
-var BaselineCompleter func() (wire.Completer, error)
+// BaselineCompleter builds the baseline's completer on Afi's model
+// (-afi-model); -live needs it, since the gate requires Afi to beat the
+// baseline.
+var BaselineCompleter func(model string) (wire.Completer, error)
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -56,9 +69,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	path := fs.String("scenario", "", "scenario JSONL file, or a name in "+scenariosDir+" (dot-week)")
 	runs := fs.Int("runs", 1, "replays of the scenario")
-	live := fs.Bool("live", false, "live triage on the flash model and the judge (layer B + C); default is the cassette (layer A)")
+	live := fs.Bool("live", false, "live triage on Afi's model and the judge (layer B + C); default is the cassette (layer A)")
 	out := fs.String("out", "", "output directory (default ~/work/afi-eval/<date>)")
-	judgeModel := fs.String("judge-model", eval.JudgeModel, "the judge's model; every call is verified against it")
+	judgeModel := fs.String("judge-model", "", "the judge's model, required with -live; every call is verified against it")
+	judgeIn := fs.Float64("judge-in-per-m", 0, "the judge model's listed input price, USD per million tokens (-live)")
+	judgeOut := fs.Float64("judge-out-per-m", 0, "the judge model's listed output price, USD per million tokens (-live)")
+	approved := fs.String("approved-judge", "", "the owner-approved judge model; the report warns when the judge is another")
+	afiModel := fs.String("afi-model", "", "the model Afi's roles and the baseline run on; required with -live")
+	afiIn := fs.Float64("afi-in-per-m", 0, "Afi's model's input price, USD per million tokens (prices the replay's triage)")
+	afiOut := fs.Float64("afi-out-per-m", 0, "Afi's model's output price, USD per million tokens (prices the replay's triage)")
 	seed := fs.Int64("seed", 1, "the judge's seed and A/B shuffle seed")
 	judgeBudget := fs.Float64("judge-budget", 2.0, "USD cap on judge calls per run (0: none)")
 	if err := fs.Parse(args); err != nil {
@@ -81,9 +100,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afieval: no runner is wired (RunFunc is nil). The integrator sets RunFunc to run.RunReplay's adapter; nothing was run.")
 		return 2
 	}
+	var rates triage.Rates
+	if *afiModel != "" || *afiIn != 0 || *afiOut != 0 {
+		rates = triage.Rates{Model: *afiModel, InPerM: *afiIn, OutPerM: *afiOut}
+		if !rates.Known() {
+			fmt.Fprintln(stderr, "afieval: -afi-model needs its prices (-afi-out-per-m above 0, -afi-in-per-m at least 0); an unknown price is never counted as free")
+			return 2
+		}
+	}
+	cfg := eval.JudgeConfig{Model: *judgeModel, ApprovedModel: *approved, InputPerMUSD: *judgeIn, OutputPerMUSD: *judgeOut, BaselineModel: *afiModel}
 	var judge eval.JudgeCompleter
 	var base wire.Completer
 	if *live {
+		if err := cfg.Validate(); err != nil {
+			fmt.Fprintln(stderr, "afieval: -live needs -judge-model, -judge-in-per-m and -judge-out-per-m:", err)
+			return 2
+		}
+		if *afiModel == "" {
+			fmt.Fprintln(stderr, "afieval: -live needs -afi-model, the model the baseline runs on")
+			return 2
+		}
 		if JudgeCompleter == nil {
 			fmt.Fprintln(stderr, "afieval: -live needs the judge (JudgeCompleter is nil); nothing was run.")
 			return 2
@@ -96,7 +132,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "afieval: judge:", err)
 			return 2
 		}
-		if base, err = BaselineCompleter(); err != nil {
+		if base, err = BaselineCompleter(*afiModel); err != nil {
 			fmt.Fprintln(stderr, "afieval: baseline:", err)
 			return 2
 		}
@@ -120,7 +156,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var judged []eval.JudgeRun
 	var stop error
 	for i := 0; i < *runs && stop == nil; i++ {
-		r, err := RunFunc(ctx, sc, RunOptions{Index: i, Live: *live, Path: *path})
+		r, err := RunFunc(ctx, sc, RunOptions{Index: i, Live: *live, Path: *path, Rates: rates})
 		if err != nil {
 			fmt.Fprintf(stderr, "afieval: run %d: %v\n", i, err)
 			return 1
@@ -130,8 +166,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if judge == nil {
 			continue
 		}
-		j := eval.NewJudge(judge, *seed+int64(i))
-		j.Model, j.BudgetUSD = *judgeModel, *judgeBudget
+		j, err := eval.NewJudge(judge, cfg, *seed+int64(i))
+		if err != nil {
+			fmt.Fprintln(stderr, "afieval: judge:", err)
+			return 2
+		}
+		j.BudgetUSD = *judgeBudget
 		jr, err := eval.RunJudge(ctx, j, base, r)
 		judged = append(judged, jr)
 		if err != nil {
