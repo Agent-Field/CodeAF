@@ -477,6 +477,7 @@ func (b *appBackend) attachHosted(a *appAgent, door *orgDoor, view *appwire.Agen
 	questions, stop := conn.Conv.WatchQuestions()
 	live.stopAsks = stop
 	live.stopWakes = b.watchWakes(a, live)
+	b.reconcileHostedQueue(a, live)
 	live.stopPasses = b.watchPasses(a, live)
 	guard.Go("app/hosted asks", func() {
 		defer close(live.asksDone)
@@ -626,6 +627,90 @@ func (b *appBackend) sendHostedLocked(a *appAgent, live *appLive, id string, mes
 		return 0, live.conn.hosted.wireError(err)
 	}
 	return 0, nil
+}
+
+// hostedQueuedDidNotRun is said of a message that was waiting on a hosted chat
+// when this window lost the chat, and that the chat's computer neither ran nor
+// still holds when the window comes back.
+const hostedQueuedDidNotRun = "This message was waiting to be sent and did not run. Send it again if it is still needed."
+
+// reconcileHostedQueue brings what this window shows as waiting on a hosted
+// chat back in line with the chat's computer, on every attach.
+//
+// A waiting message leaves the list when its turn's frame arrives, carrying
+// its client ID (watchWakes). A window that was away when that happened (a
+// laptop asleep, a dropped connection) never sees the frame: the transcript it
+// reads on the way back shows the message and its answer, and the composer
+// went on showing it as waiting for ever, with no way to clear it, because a
+// hosted chat's queue is not the app's to edit. So each attach asks:
+//
+//   - the welcome's list of what still waits there ([remote.Welcome.OrgQueued]):
+//     a message on it stays;
+//   - the transcript: a message in it has run, and leaves the list quietly;
+//   - neither: it was stopped before it ran while nobody was told, so it leaves
+//     the list and the person is told, with its words, as they would have been
+//     had the window been there.
+//
+// An older session host says nothing about what waits. Then only a message
+// the transcript shows is removed, and nothing is reported as not run.
+func (b *appBackend) reconcileHostedQueue(a *appAgent, live *appLive) {
+	var queued []appQueued
+	var id string
+	b.locked(func() { queued, id = slices.Clone(a.queue), a.view.ID })
+	if len(queued) == 0 {
+		return
+	}
+	link := live.conn.hosted
+	waiting, known := map[string]bool{}, false
+	if list := link.client.Welcome().OrgQueued; list != nil {
+		known = true
+		for _, clientID := range *list {
+			waiting[clientID] = true
+		}
+	}
+	record, err := link.client.Agent().ReadHistory()
+	ran := func(clientID string) bool {
+		for _, entries := range [][]session.DisplayEntry{record.Entries, record.Earlier} {
+			for _, entry := range entries {
+				if entry.Person != nil && entry.Person.ClientID == clientID {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	gone, stopped := map[string]bool{}, []appQueued{}
+	for _, q := range queued {
+		switch {
+		case q.clientID == "" || waiting[q.clientID]:
+		case err == nil && ran(q.clientID):
+			gone[q.clientID] = true
+		case known:
+			// It no longer waits. With the transcript unread there is no
+			// telling whether it ran, so nothing is said of it.
+			gone[q.clientID] = true
+			if err == nil {
+				stopped = append(stopped, q)
+			}
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	b.locked(func() {
+		a.queue = slices.DeleteFunc(a.queue, func(q appQueued) bool { return gone[q.clientID] })
+		b.emit.Emit(appwire.EventQueueChanged, appwire.QueueChanged{Agent: id, Queued: appQueuedOf(a.queue)})
+	})
+	for _, q := range stopped {
+		said := q.text
+		if q.shown != nil {
+			said = q.shown.text
+		}
+		b.emit.Emit(appwire.EventEntryAdded, appwire.EntryAdded{Entry: appwire.Entry{
+			ID: "queue-error:" + q.clientID, Agent: id, Kind: appwire.EntryError,
+			At: b.now(), Text: hostedQueuedDidNotRun + "\n\n" + said,
+		}})
+	}
 }
 
 func (b *appBackend) removeOrgQueue(a *appAgent, clientID string) {

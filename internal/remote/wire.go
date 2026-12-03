@@ -1176,6 +1176,14 @@ type Welcome struct {
 	SteerMarks    bool `json:"steerMarks,omitempty"`
 	FollowUpMarks bool `json:"followUpMarks,omitempty"`
 	OrgMessages   bool `json:"orgMessages,omitempty"`
+	// OrgQueued is the client IDs of the organization messages this session
+	// has taken and not yet started: what still waits for its turn at the
+	// moment of this welcome. A surface that was away reconciles its own
+	// waiting list against it: one of its messages that is not here has run
+	// (its line is in the transcript) or was stopped before it ran. Present,
+	// even when empty, on every organization surface's welcome; absent from an
+	// older session host, which says nothing either way.
+	OrgQueued *[]string `json:"orgQueued,omitempty"`
 	// ComposedMessages says this engine takes a Submit that carries pictures and
 	// an annotation and answers its receipt. Absence is an older engine: such a
 	// Submit is refused before anything is sent.

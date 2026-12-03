@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -53,6 +54,23 @@ type hostedTestServer struct {
 	made         []string
 	messageFiles bool
 	seen         []string
+	// queued is the welcome's list of what still waits on the chat's computer
+	// (nil: an older session host that says nothing), history replaces the
+	// transcript the wire answers, and conn is the open wire, for dropWire.
+	queued  *[]string
+	history []session.DisplayEntry
+	conn    net.Conn
+}
+
+// dropWire closes the open conversation wire from the server's side, as a
+// laptop's sleep or a lost network does.
+func (f *hostedTestServer) dropWire() {
+	f.mu.Lock()
+	conn := f.conn
+	f.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
 }
 
 func newHostedTestServer(t *testing.T) *hostedTestServer {
@@ -112,6 +130,9 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 		return
 	}
 	conn := websocket.NetConn(context.Background(), socket, websocket.MessageBinary)
+	f.mu.Lock()
+	f.conn = conn
+	f.mu.Unlock()
 	defer func() {
 		_ = conn.Close()
 		f.closed <- struct{}{}
@@ -132,12 +153,21 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 		if frame.Kind == "hello" {
 			f.calls <- frame
 			users := 1
-			send("welcome", 0, remote.Welcome{Version: remote.Version, Title: "Hosted chat", UserMessages: &users, OrgMessages: f.messageFiles, OrgMessageFiles: f.messageFiles}, "")
+			f.mu.Lock()
+			queued := f.queued
+			f.mu.Unlock()
+			send("welcome", 0, remote.Welcome{Version: remote.Version, Title: "Hosted chat", UserMessages: &users, OrgMessages: f.messageFiles, OrgMessageFiles: f.messageFiles, OrgQueued: queued}, "")
 			continue
 		}
 		switch frame.Method {
 		case remote.MethodTranscript:
-			send("result", frame.ID, []session.DisplayEntry{{Role: "user", Text: "From this chat's history."}, {Role: "assistant", Text: "Its reply."}}, "")
+			f.mu.Lock()
+			history := f.history
+			f.mu.Unlock()
+			if history == nil {
+				history = []session.DisplayEntry{{Role: "user", Text: "From this chat's history."}, {Role: "assistant", Text: "Its reply."}}
+			}
+			send("result", frame.ID, history, "")
 		case remote.MethodQuestionWatch:
 			send("result", frame.ID, nil, "")
 			if guest != "" {
@@ -649,4 +679,104 @@ func TestAppHostedMessageFilesFromLocalStagingAndFirstDraft(t *testing.T) {
 		t.Fatalf("sent attachment was still staged: %v", err)
 	}
 	hostedTestCall[appwire.Empty](t, w, "attachments.remove", map[string]string{"agent": id, "id": staged.ID})
+}
+
+// A MESSAGE WAITING ON A HOSTED CHAT IS RECONCILED WHEN THE WINDOW COMES BACK.
+// It leaves the waiting list when its turn's frame arrives. A window that was
+// away then (a laptop asleep) never saw the frame and showed the message as
+// waiting for ever, and the person could not clear it. On every attach the
+// list is checked against the chat's computer: a message the transcript shows
+// has run and leaves quietly, one that neither ran nor still waits leaves and
+// is reported with its words, and one that still waits stays.
+func TestAppHostedWaitingMessagesAreReconciledOnReattach(t *testing.T) {
+	queueOf := func(data any) []string {
+		ids := []string{}
+		for _, q := range data.(appwire.QueueChanged).Queued {
+			ids = append(ids, q.ID)
+		}
+		return ids
+	}
+	start := func(t *testing.T) (*hostedTestServer, *actionWire, *appRecorder, string) {
+		t.Helper()
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		w, out := hostedTestBackend(t, f.server.URL, f.bearer)
+		id := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", map[string]any{
+			"org": hostedTestOrg, "text": "first", "client_id": "ran-while-away",
+		}).Agent.ID
+		for _, clientID := range []string{"stopped-while-away", "still-waiting"} {
+			hostedTestCall[appwire.TurnResult](t, w, "agents.send", map[string]any{"id": id, "text": "words of " + clientID, "client_id": clientID})
+		}
+		out.waitFor(t, 5*time.Second, func(event string, data any) bool {
+			return event == appwire.EventQueueChanged && len(queueOf(data)) == 3
+		})
+		// The window loses the chat with all three still shown as waiting.
+		f.dropWire()
+		hostedTestNext(t, f.closed)
+		out.waitFor(t, 5*time.Second, func(event string, data any) bool {
+			changed, ok := data.(appwire.AgentChanged)
+			return ok && event == appwire.EventAgentChanged && changed.Agent.ID == id && changed.Agent.State == appwire.StateStopped
+		})
+		f.mu.Lock()
+		f.history = []session.DisplayEntry{
+			{Role: "user", Text: "first", Person: &session.PersonMark{ClientID: "ran-while-away"}},
+			{Role: "assistant", Text: "Its reply."},
+		}
+		f.mu.Unlock()
+		return f, w, out, id
+	}
+	last := func(t *testing.T, out *appRecorder) []string {
+		t.Helper()
+		out.mu.Lock()
+		defer out.mu.Unlock()
+		for i := len(out.events) - 1; i >= 0; i-- {
+			if out.events[i] == appwire.EventQueueChanged {
+				return queueOf(out.data[i])
+			}
+		}
+		return nil
+	}
+
+	t.Run("the chat's computer says what still waits", func(t *testing.T) {
+		f, w, out, id := start(t)
+		f.mu.Lock()
+		f.queued = &[]string{"still-waiting"}
+		f.mu.Unlock()
+		hostedTestCall[appwire.Agent](t, w, "agents.open", map[string]string{"id": id})
+		if got := last(t, out); !reflect.DeepEqual(got, []string{"still-waiting"}) {
+			t.Fatalf("after coming back the window shows %v as waiting, want only the message that still waits", got)
+		}
+		at := out.waitFor(t, 5*time.Second, func(event string, data any) bool {
+			added, ok := data.(appwire.EntryAdded)
+			return ok && added.Entry.ID == "queue-error:stopped-while-away"
+		})
+		out.mu.Lock()
+		entry := out.data[at].(appwire.EntryAdded).Entry
+		reported := 0
+		for _, data := range out.data {
+			if added, ok := data.(appwire.EntryAdded); ok && strings.HasPrefix(added.Entry.ID, "queue-error:") {
+				reported++
+			}
+		}
+		out.mu.Unlock()
+		if entry.Kind != appwire.EntryError || entry.Agent != id || entry.Text != hostedQueuedDidNotRun+"\n\nwords of stopped-while-away" || reported != 1 {
+			t.Fatalf("the stopped message's report = %+v, and %d reports in all", entry, reported)
+		}
+	})
+
+	t.Run("an older session host says nothing about what waits", func(t *testing.T) {
+		_, w, out, id := start(t)
+		hostedTestCall[appwire.Agent](t, w, "agents.open", map[string]string{"id": id})
+		if got := last(t, out); !reflect.DeepEqual(got, []string{"stopped-while-away", "still-waiting"}) {
+			t.Fatalf("with no word on what waits the window shows %v, want only the message the transcript shows removed", got)
+		}
+		out.mu.Lock()
+		defer out.mu.Unlock()
+		for _, data := range out.data {
+			if added, ok := data.(appwire.EntryAdded); ok && strings.HasPrefix(added.Entry.ID, "queue-error:") {
+				t.Fatalf("a message was reported as not run on no evidence: %+v", added.Entry)
+			}
+		}
+	})
 }

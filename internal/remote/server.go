@@ -64,6 +64,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -477,6 +478,11 @@ type Session struct {
 	// Serialize admission and publication of organization follow-ups.
 	orgSend sync.Mutex
 	orgTail <-chan struct{}
+	// orgWaiting is the client IDs of the organization messages taken and not
+	// yet started or failed, under mu. A surface that attaches reads it in its
+	// welcome ([Welcome.OrgQueued]), so a window that was away when its queued
+	// message ran or failed can tell that it no longer waits.
+	orgWaiting map[string]struct{}
 	// mu guards everything: the agent, the counters, the rings, the held set
 	// and the attached surfaces. It is ONE lock rather than several because
 	// every interesting decision here spans two of those things at once — "let
@@ -1457,6 +1463,21 @@ func followUpMarksKnown(agent any) bool {
 	return ok
 }
 
+// orgQueuedLocked is [Welcome.OrgQueued] for surface s: nil for a surface that
+// is not an organization's, else the client IDs still waiting, sorted. The
+// caller holds mu.
+func (sess *Session) orgQueuedLocked(s *server) *[]string {
+	if s.orgAuthor == "" {
+		return nil
+	}
+	ids := make([]string, 0, len(sess.orgWaiting))
+	for id := range sess.orgWaiting {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return &ids
+}
+
 func (sess *Session) welcomeLocked(s *server) Welcome {
 	// A HOSTED START MUST READ THE ENGINE'S FILE, not the surface's. Carrying
 	// this reading in the welcome is what makes an old persistent engine say
@@ -1496,6 +1517,7 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		SteerMarks:                 steerMarksKnown(sess.agent),
 		FollowUpMarks:              followUpMarksKnown(sess.agent),
 		OrgMessages:                s.orgAuthor != "",
+		OrgQueued:                  sess.orgQueuedLocked(s),
 		OrgMessageFiles:            s.orgAuthor != "" && followUpMarksKnown(sess.agent),
 		LocalSavingReceipts:        s.localSavingReceipts,
 		Machine:                    MachineName(),
@@ -3203,6 +3225,7 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 					done := make(chan struct{})
 					s.pending.org = &orgPending{previous: sess.orgTail, done: done, from: s.orgAuthor, clientID: args.ClientID, attachments: message.Attachments}
 					sess.orgTail = done
+					sess.orgWaits(args.ClientID, true)
 				}
 				return ref, err
 			})
@@ -4320,6 +4343,29 @@ func (s *server) release() {
 	go sess.pump(waiting.id, waiting.generation, waiting.events)
 }
 
+// orgQueuedStopped is said of a queued organization message that ended before
+// its turn began with no reason of its own.
+const orgQueuedStopped = "The queued message was stopped before it ran."
+
+// orgWaits records that the organization message with clientID is waiting for
+// its turn, or no longer is. A message sent without an ID is not tracked: no
+// surface could name it.
+func (sess *Session) orgWaits(clientID string, waiting bool) {
+	if clientID == "" {
+		return
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if !waiting {
+		delete(sess.orgWaiting, clientID)
+		return
+	}
+	if sess.orgWaiting == nil {
+		sess.orgWaiting = map[string]struct{}{}
+	}
+	sess.orgWaiting[clientID] = struct{}{}
+}
+
 // A queued message becomes a shared turn only once its engine stream starts.
 func (s *server) releaseOrg(waiting *pending) {
 	sess, org := s.session, waiting.org
@@ -4328,12 +4374,18 @@ func (s *server) releaseOrg(waiting *pending) {
 		<-org.previous
 	}
 	first, ok := <-waiting.events
+	// Started or failed, it waits no longer: a surface attaching from here on
+	// is not told it does.
+	sess.orgWaits(org.clientID, false)
 	if !ok || first.Kind == session.EventError {
-		words := "The queued message was stopped before it ran."
+		words := orgQueuedStopped
 		if ok && first.Err != nil {
 			words = first.Err.Error()
 		}
-		_ = s.send(Frame{Kind: "turn", Payload: mustJSON(Turn{ClientID: org.clientID, Said: waiting.said, Error: words})})
+		// THE OUTCOME GOES TO WHOEVER IS CONNECTED, not to the one connection
+		// that queued it: that window may be asleep or gone by the time the
+		// message's turn comes, and told only there the failure reached nobody.
+		sess.tellTurn(Turn{ClientID: org.clientID, Said: waiting.said, From: org.from, Error: words}, nil)
 	}
 	if ok && first.Kind != session.EventError {
 		sess.tellTurn(Turn{Stream: waiting.id, Said: waiting.said, From: org.from, ClientID: org.clientID, Attachments: org.attachments}, nil)

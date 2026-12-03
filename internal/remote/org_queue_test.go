@@ -144,3 +144,64 @@ func TestOrgMessageFilesLeaveNothingWhenAdmissionFails(t *testing.T) {
 		t.Fatalf("leftover files = %v, %v", entries, err)
 	}
 }
+
+// A QUEUED MESSAGE'S OUTCOME REACHES WHOEVER IS CONNECTED, AND A WELCOME SAYS
+// WHAT STILL WAITS. The window that queued a message may be asleep or gone
+// when its turn comes. Told only on that one connection, a queued message that
+// failed reached nobody, and a window that attached again could not tell
+// whether its message still waited: it showed it as waiting for ever. The
+// failure now goes to the room, and every organization welcome lists the
+// client IDs still waiting.
+func TestAQueuedOrgMessagesOutcomeReachesWhoeverIsConnected(t *testing.T) {
+	a := &orgQueueAgent{fakeAgent: &fakeAgent{}, admitted: make(chan orgQueueMessage, 3)}
+	e := engineOn(a.fakeAgent)
+	e.Agent, e.OrgSession = a, true
+	sess := NewSession(e, true)
+	waiting := func(w Welcome) string {
+		t.Helper()
+		if w.OrgQueued == nil {
+			t.Fatal("an organization welcome does not say what waits")
+		}
+		return strings.Join(*w.OrgQueued, ",")
+	}
+	bob, ann := dialSession(t, sess), dialSession(t, sess)
+	bob.hello(Hello{Version: Version, Surface: "bob", OrgAuthor: "Bob Lee"})
+	if got := waiting(decode[Welcome](t, ann.hello(Hello{Version: Version, Surface: "ann", OrgAuthor: "Ann Avery", Back: true}).Payload)); got != "" {
+		t.Fatalf("nothing was queued and the welcome lists %q", got)
+	}
+	bob.ok(10, MethodFollowUp, SubmitArgs{Text: "first", ClientID: "bob-1"})
+	ann.ok(10, MethodFollowUp, SubmitArgs{Text: "second", ClientID: "ann-1"})
+	one, two := <-a.admitted, <-a.admitted
+
+	// Ann's window goes away with her message still waiting, and comes back.
+	_ = ann.end()
+	back := dialSession(t, sess)
+	if got := waiting(decode[Welcome](t, back.hello(Hello{Version: Version, Surface: "ann", OrgAuthor: "Ann Avery", Back: true}).Payload)); got != "ann-1,bob-1" {
+		t.Fatalf("the welcome lists %q as waiting, want both messages", got)
+	}
+
+	// The first runs; Ann's is stopped before it runs. Both windows are told, though neither is the connection that queued it.
+	one.events <- session.Event{Kind: session.EventNotice, Text: "first response"}
+	close(one.events)
+	close(two.events)
+	for _, link := range []*link{back, bob} {
+		frame := link.await(func(f Frame) bool {
+			return f.Kind == "turn" && decode[Turn](t, f.Payload).Error != ""
+		})
+		turn := decode[Turn](t, frame.Payload)
+		if turn.ClientID != "ann-1" || turn.Said != "second" || turn.From != "Ann Avery" || turn.Error != orgQueuedStopped || turn.Stream != 0 {
+			t.Fatalf("the queued message's outcome = %+v", turn)
+		}
+	}
+
+	// A window that attaches after that is told nothing waits.
+	late := dialSession(t, sess)
+	if got := waiting(decode[Welcome](t, late.hello(Hello{Version: Version, Surface: "late", OrgAuthor: "Ann Avery", Back: true}).Payload)); got != "" {
+		t.Fatalf("after both messages ended the welcome still lists %q", got)
+	}
+	// A surface that is not an organization's is told nothing either way.
+	plain := dialSession(t, NewSession(engineOn(&fakeAgent{}), true))
+	if w := decode[Welcome](t, plain.hello(Hello{Version: Version, Surface: "plain"}).Payload); w.OrgQueued != nil {
+		t.Fatalf("a plain surface's welcome lists waiting organization messages: %v", *w.OrgQueued)
+	}
+}

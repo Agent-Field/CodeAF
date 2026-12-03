@@ -173,6 +173,12 @@ If the server says no while you were gone, because the chat is no longer yours o
 
 The desktop app's organization window does not reconnect by itself yet: open the chat again from the list.
 
+## send a message while my hosted chat is busy — it waits in the queue and is sent when the turn ends
+
+A message sent to a chat on the organization's server while its turn is still running is not refused. It waits in the composer's queue, with its attachments, and is sent when the running turn ends; messages from several people are sent in the order they arrived. A waiting message on a hosted chat cannot be edited or taken back.
+
+If a waiting message cannot run, every window that has the chat open shows it as an error with its words, so it can be sent again. When a window comes back to a chat it lost (the laptop slept, the connection dropped), it checks its queue against the chat: a message that ran meanwhile leaves the queue, because the conversation already shows it, and one that was stopped before it ran is shown as `This message was waiting to be sent and did not run. Send it again if it is still needed.` with its words.
+
 ## how many chats can I have on the server at once — limits and waiting
 
 The operator sets how many chats may run at once, and how many one person may have running. When you are over your own limit you read: `You already have 2 chats running; stop one first.` (the number is the operator's). When the whole server is full you read: `Waiting for a free slot (3 of 3 in use).` Try again in a moment, or stop a chat you are not using.
