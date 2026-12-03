@@ -432,9 +432,9 @@ scope. Its normal settings govern permission to spend, publish or send.
 
 Your task follows and thread read positions are private to you. Followed
 tasks show new thread activity. Opening a task's thread marks it read.
-A follow shows when you started it. Only you can start your own follow;
-Afi and agents cannot follow on your behalf. New saved versions of a
-followed page or document name who saved each one.
+A follow records your handle and when you started it. Only you can start
+your own follow. New saved versions of a followed page or document name who
+saved each one.
 
 Work can point to an open Ask you can answer or the next approval in a
 Factory job. The engine estimates when an approval may be ready only

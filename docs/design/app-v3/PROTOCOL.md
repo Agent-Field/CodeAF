@@ -2109,9 +2109,8 @@ stop or move it".
 
 Hello `follows.followed_at` adds `followed_at` to each `follows.list`,
 `follows.set` and `follows.changes` row. It is the time the viewer started
-following. It is absent for a follow kept before the time was recorded. Only
-the signed-in person can start a follow, because agents are refused, so a
-follow carries no separate starter.
+following. It is absent for a follow kept before the time was recorded.
+`followed_by` is the signed-in person who started the follow.
 
 The hello capabilities are `afi_turn_effects`, `afi_task_policy`,
 `afi_spend_policy`, `afi_reply_preferences`, `afi_ask_answer_quote`,
@@ -2176,9 +2175,8 @@ comparable observations exist.
 
 Hello `follow_facts` adds `followed_at` (RFC 3339) to every follow row from
 `follows.list`, `follows.set` and `follows.changes`: when the viewer started
-following. A follow kept before the engine recorded it has none. Only the
-signed-in person starts their own follow (an agent or Afi is refused), so
-there is no separate "started by". A page or document's unseen `version`
+following. A follow kept before the engine recorded it has none.
+`followed_by` names that person. A page or document's unseen `version`
 change in `follows.changes` also carries `by`, who saved that version; an
 `updated` change has no single writer and no `by`.
 
