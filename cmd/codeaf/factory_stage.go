@@ -20,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/verification"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/headless"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -179,6 +180,11 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	if spec.ProcessMarker != "" {
 		env = append(env, processgroup.JobMarkerEnv+"="+spec.ProcessMarker)
 	}
+	// THE STEP'S OWN codeaf, for `"$CODEAF_CLI" browser` (browser.go): a
+	// desktop install keeps codeaf off the PATH.
+	if self, err := os.Executable(); err == nil {
+		env = append(env, stepCLIEnv+"="+self)
+	}
 	cfg.Seat = executor.WithEnvironment(seat, env)
 	cfg.AutomaticModels = spec.AutomaticModels
 	var retryModel string
@@ -292,7 +298,7 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 		verification:         verification,
 		closing:              make(chan struct{}),
 	}
-	brief := spec.Brief + inheritFactoryChecks(spec, cfg.SessionFile, where)
+	brief := spec.Brief + inheritFactoryChecks(spec, cfg.SessionFile, where) + stepBrowserBrief(headless.Find)
 	if resumed {
 		// The model reads its brief again; the person's chat does not show
 		// the engine's resume prompt as a line they typed.

@@ -306,3 +306,33 @@ func TestTheSeatbeltProfileWritesOnlyTheStoresOpenEntries(t *testing.T) {
 		t.Fatalf("a write grant reopened the store's ledger:\n%s", profile)
 	}
 }
+
+// t-fif7: a factory step's fence lets a headless browser start, which needs
+// its one Mach rendezvous service and its own children's process info, and
+// widens nothing else: no other service may be registered, no process outside
+// the sandbox read, and the keychain, the hidden folders and the container
+// sockets stay refused as before.
+func TestTheSeatbeltFenceLetsAHeadlessBrowserStartAndNothingMore(t *testing.T) {
+	f, home, _, _ := fenceFixture(t, FenceAllow{})
+	profile := fenceProfile(f)
+	for _, want := range []string{
+		`(allow mach-register
+    (global-name-regex #"\.MachPortRendezvousServer\.[0-9]+$"))`,
+		"(allow process-info* (target same-sandbox))",
+		`(global-name "com.apple.SecurityServer")`,
+		quote(canon(t, filepath.Join(home, ".ssh"))),
+		`(remote unix-socket (path-literal "/var/run/docker.sock"))`,
+	} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("profile lacks %s", want)
+		}
+	}
+	for _, wider := range []string{"(allow mach-register)", "(allow process-info*)", "(allow mach-register\n    (global-name-regex #\".*\"))", "(allow default)"} {
+		if strings.Contains(profile, wider) {
+			t.Errorf("profile grants %s", wider)
+		}
+	}
+	if strings.Count(profile, "(allow file-write*") != 1 || strings.Count(profile, "(allow network") != 1 {
+		t.Errorf("the browser's rules changed what the step may write or reach:\n%s", profile)
+	}
+}

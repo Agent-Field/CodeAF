@@ -487,6 +487,10 @@ func run() error {
 		// because the questions people ask most are the ones they ask before
 		// there is a key to make a model call with.
 		return runManual(os.Args[2:])
+	case "browser":
+		// A headless browser for a Factory step's screenshots and fps
+		// (browser.go), bounded by a wall time and a memory limit.
+		return runBrowser(os.Args[2:])
 	case "patch":
 		// The edit hand's exact-match replacement (patch.go). One old text in,
 		// one file with it replaced out, a count in the refusal when the text is
@@ -689,6 +693,8 @@ Housekeeping — changes state on disk or on the network
       long-running processes it was asked to keep
   codeaf services stop <name> [--db path]
   codeaf patch FILE --old TEXT --new TEXT | codeaf doc PATH [--pages A-B]
+  codeaf browser shot PAGE OUT.png | codeaf browser fps PAGE
+      a headless Chrome's screenshot of a file or localhost page, or its fps
   codeaf web fetch URL | web search QUERY | codeaf image "PROMPT" --out PATH
   codeaf plandb <verb> [--db path] [--json]
   codeaf help env
