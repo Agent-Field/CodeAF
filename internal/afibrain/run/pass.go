@@ -25,7 +25,7 @@ const (
 	// ActionThreadMove is the person moving a thread to a channel. Its
 	// policies' Match holds "kind", "channel" and "actor" or "domain"; they
 	// are the learned moves placement follows.
-	ActionThreadMove = "thread_move"
+	ActionThreadMove = channels.ActionThreadMove
 )
 
 // groupMoving is the home chat's "Moving" group (wire.HomeItem.Group:
@@ -157,7 +157,7 @@ func update(d triage.Disposed, sig ab.Signal, channel string, at time.Time) topi
 	u := topics.Update{Key: d.Topic.Key, ThreadKey: sig.ThreadKey, Title: d.Topic.Title, Kind: d.Kind,
 		MatchID: d.Topic.Match, Channel: channel, NeedsYou: d.NeedsYou, Question: d.Question, Options: d.Options,
 		Recommended: d.Recommended, Deadline: d.Deadline, Expires: d.Expires, Importance: d.Importance,
-		SignalID: sig.ID, Links: sig.Links, Reopen: d.Reopen, At: at}
+		SignalID: sig.ID, Links: sig.Links, Reopen: d.Reopen, Next: d.Next, At: at}
 	from := sig.OccurredAt
 	for _, f := range d.Facts {
 		v := from
@@ -292,10 +292,15 @@ func (p *pass) loadChannels(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	named, err := channels.RenamedByYou(ctx, st, p.scope)
+	if err != nil {
+		return err
+	}
 	since := p.now.Add(-ab.ChannelEarnWindow)
 	p.chans = p.chans[:0]
 	for _, c := range cols {
-		info := channels.ChannelInfo{ID: c.ID, Name: c.Title, Origin: c.Origin, Muted: c.Muted, RecentKinds: map[ab.Kind]int{}}
+		info := channels.ChannelInfo{ID: c.ID, Name: c.Title, Origin: c.Origin, Muted: c.Muted, RecentKinds: map[ab.Kind]int{},
+			NamedByYou: named[c.ID]}
 		if c.Rule != nil {
 			info.AgentJob = c.Rule.Agent
 		}
@@ -316,16 +321,8 @@ func (p *pass) loadChannels(ctx context.Context) error {
 		}
 		p.chans = append(p.chans, info)
 	}
-	pols, err := st.PoliciesFor(ctx, p.scope, ActionThreadMove)
-	if err != nil {
+	if p.moves, err = channels.LearnedMoves(ctx, st, p.scope); err != nil {
 		return err
-	}
-	p.moves = p.moves[:0]
-	for _, pol := range pols {
-		m := channels.LearnedMove{Kind: ab.Kind(pol.Match["kind"]), Actor: pol.Match["actor"], Domain: pol.Match["domain"], ChannelID: pol.Match["channel"]}
-		if m.ChannelID != "" && m.Kind != "" {
-			p.moves = append(p.moves, m)
-		}
 	}
 	p.loaded = true
 	return nil
@@ -335,12 +332,8 @@ func (p *pass) loadChannels(ctx context.Context) error {
 func actorAddresses(actors []string) []string {
 	out := make([]string, 0, len(actors))
 	for _, a := range actors {
-		a = strings.TrimSpace(a)
-		if i := strings.LastIndex(a, "<"); i >= 0 {
-			a = strings.TrimSuffix(strings.TrimSpace(a[i+1:]), ">")
-		}
-		if a != "" {
-			out = append(out, strings.ToLower(a))
+		if a = channels.ActorAddress(a); a != "" {
+			out = append(out, a)
 		}
 	}
 	return out
@@ -397,6 +390,11 @@ func (p *pass) gate(ctx context.Context, a topics.Applied, prev ab.TopicState, d
 	}
 	p.res.HomeItems++
 	if (v.Outcome != ab.OutcomePing && v.Outcome != ab.OutcomePingAsk) || v.Deliver != policy.DeliverNow {
+		return nil
+	}
+	// Only a moment that needs the person interrupts them: a later update on
+	// a thread that is still time-critical reaches the home chat, not a ping.
+	if !change.NeedsYouNow {
 		return nil
 	}
 	ok, err := r.d.Store.TakePing(ctx, p.scope, day, policy.MaxPingsPerDay)

@@ -79,9 +79,12 @@ type Disposed struct {
 	Recommended string
 	WatchIDs    []string
 	Reopen      bool
-	Confidence  float64
-	Dropped     []Fact
-	Notes       []string
+	// Next is the thread's next step; its Owner is "me", "afi" or an
+	// "@handle", else the whole step is cleared.
+	Next       ab.Next
+	Confidence float64
+	Dropped    []Fact
+	Notes      []string
 }
 
 // MaxOptions caps an Ask's options.
@@ -220,6 +223,13 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			}
 		}
 	}
+	if r.Next != nil {
+		if owner, ok := nextOwner(r.Next.Owner); ok {
+			d.Next = ab.Next{Step: oneLine(r.Next.Step), Owner: owner, DueAt: when(r.Next.DueAt)}
+		} else if strings.TrimSpace(r.Next.Owner) != "" {
+			d.Notes = append(d.Notes, fmt.Sprintf("next owner %q is not me, afi or an @handle; cleared", r.Next.Owner))
+		}
+	}
 	known := map[string]bool{}
 	for _, w := range watches {
 		known[w.ID] = true
@@ -233,6 +243,26 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		}
 	}
 	return d
+}
+
+// nextOwner normalizes a next step's owner: "me", "afi", or "@handle"
+// (letters, digits, '.', '_' and '-'), lowercased.
+func nextOwner(raw string) (string, bool) {
+	o := strings.ToLower(strings.TrimSpace(raw))
+	switch o {
+	case ab.OwnerMe, ab.OwnerAfi:
+		return o, true
+	}
+	h, ok := strings.CutPrefix(o, "@")
+	if !ok || h == "" || len(h) > 64 {
+		return "", false
+	}
+	for _, c := range h {
+		if !unicode.IsLetter(c) && !unicode.IsDigit(c) && c != '.' && c != '_' && c != '-' {
+			return "", false
+		}
+	}
+	return o, true
 }
 
 // matchProof returns "" when a proposed match is proven, else why not.

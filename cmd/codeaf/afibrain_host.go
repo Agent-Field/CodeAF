@@ -15,6 +15,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/sources"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
+	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
 )
@@ -47,6 +48,11 @@ import (
 // sources: the host builds none, hands both paths to the runner factory in
 // AfiDeps, and runs the clock on them.
 //
+// CODEAF_AFI_SHADOW=1 is shadow mode (AFI-EVAL §5, the owner's opt-in): the
+// brain reads and decides on the real sources, but a ping is only a
+// would-have-pinged row, agent channels are off, and each finished day
+// leaves one line of counts in shadow.log beside the store (0600).
+//
 // The clock logs counts only, never a subject, a body, a prompt or a key.
 
 // The brain's factories; see the file header.
@@ -74,12 +80,27 @@ type AfiDeps struct {
 	// ReplayPath and CassettePath are set only in replay (CODEAF_AFI_REPLAY).
 	ReplayPath   string
 	CassettePath string
+	// Root is the brain's private folder (shadow.log lives there).
+	Root string
+	// Shadow is CODEAF_AFI_SHADOW=1: read and decide, reach no one.
+	Shadow bool
+	// Orders is the backend's Automation store (agent channels run on
+	// it); nil turns agent channels off.
+	Orders *automation.Store
+	// Connected lists the connected sources by name ("gmail", "calendar").
+	Connected func(context.Context) []string
+	// OnClose registers what the host's Close must stop (a listener, a
+	// cassette), in order.
+	OnClose func(func())
 }
 
 const (
 	afiBrainEnv    = "CODEAF_AFI_BRAIN"
 	afiReplayEnv   = "CODEAF_AFI_REPLAY"
 	afiCassetteEnv = "CODEAF_AFI_CASSETTE"
+	afiShadowEnv   = "CODEAF_AFI_SHADOW"
+	// afiShadowLog is shadow mode's daily counts, in the brain's folder.
+	afiShadowLog = "shadow.log"
 	// afiCapUSD is the brain's own daily model cap (AFI-ARCHITECTURE §3).
 	afiCapUSD = 0.50
 	// afiStepEvery is the clock's interval, plus up to afiStepJitter.
@@ -98,7 +119,9 @@ type afiHostOptions struct {
 	Getenv func(string) string
 	// Google is the connected Google account's client and address, or an
 	// error when it is not connected.
-	Google    func(context.Context) (*http.Client, string, error)
+	Google func(context.Context) (*http.Client, string, error)
+	// Orders is the backend's Automation store, or nil.
+	Orders    func() *automation.Store
 	Completer wire.Completer
 	Now       func() time.Time
 	Loc       *time.Location
@@ -121,12 +144,24 @@ type afiHost struct {
 	runner    wire.Runner
 	meter     wire.Meter
 	stopClock func()
+	// closers are what the factories registered (AfiDeps.OnClose), run
+	// after the clock stops, last first.
+	closers []func()
 }
 
 // afiOff reads the off switch.
 func afiOff(getenv func(string) string) bool {
 	switch strings.ToLower(strings.TrimSpace(getenv(afiBrainEnv))) {
 	case "0", "off", "false", "no":
+		return true
+	}
+	return false
+}
+
+// afiShadow reads the shadow switch.
+func afiShadow(getenv func(string) string) bool {
+	switch strings.ToLower(strings.TrimSpace(getenv(afiShadowEnv))) {
+	case "1", "on", "true", "yes":
 		return true
 	}
 	return false
@@ -156,20 +191,38 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 	if err != nil {
 		return nil, err
 	}
-	deps := AfiDeps{Store: st, Completer: o.Completer, Now: o.Now, Loc: o.Loc, Model: o.Model, CapUSD: afiCapUSD}
+	// One clock for the whole brain: a replay's virtual time reaches the
+	// store's own writes (asks, posts, the home chat) as well as the steps.
+	st.SetClock(o.Now)
+	h := &afiHost{store: st, started: make(chan struct{})}
+	deps := AfiDeps{Store: st, Completer: o.Completer, Now: o.Now, Loc: o.Loc, Model: o.Model, CapUSD: afiCapUSD,
+		Root: o.Root, Shadow: afiShadow(o.Getenv), OnClose: h.onClose}
 	if replay := strings.TrimSpace(o.Getenv(afiReplayEnv)); replay != "" {
 		deps.ReplayPath, deps.CassettePath = replay, strings.TrimSpace(o.Getenv(afiCassetteEnv))
+	}
+	if o.Orders != nil {
+		deps.Orders = o.Orders()
+	}
+	if deps.ReplayPath == "" && o.Google != nil {
+		google := o.Google
+		deps.Connected = func(ctx context.Context) []string {
+			if client, _, err := google(ctx); err == nil && client != nil {
+				return []string{ab.SourceGmail, ab.SourceCalendar}
+			}
+			return nil
+		}
 	}
 	if newAfiAgents != nil {
 		deps.Agents = newAfiAgents(deps)
 	}
 	brain, writer := newAfiBrain(deps)
 	if brain == nil {
+		h.runClosers()
 		_ = st.Close()
 		return nil, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &afiHost{store: st, brain: brain, cancel: cancel, started: make(chan struct{})}
+	h.brain, h.cancel = brain, cancel
 	guard.Go("app/afi-start", func() {
 		defer close(h.started)
 		h.startRunner(ctx, o, deps, writer)
@@ -251,8 +304,30 @@ func (h *afiHost) Close() {
 		if stop != nil {
 			stop()
 		}
+		h.runClosers()
 		_ = h.store.Close()
 	})
+}
+
+// onClose registers fn to run at Close (AfiDeps.OnClose).
+func (h *afiHost) onClose(fn func()) {
+	if fn == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closers = append(h.closers, fn)
+}
+
+// runClosers runs the registered closers, last first, once.
+func (h *afiHost) runClosers() {
+	h.mu.Lock()
+	fns := h.closers
+	h.closers = nil
+	h.mu.Unlock()
+	for i := len(fns) - 1; i >= 0; i-- {
+		fns[i]()
+	}
 }
 
 // AfiBrain is the brain appwire serves the afi.* methods from.
@@ -269,6 +344,7 @@ func (b *appBackend) startAfiBrain() (stop func()) {
 	h, err := openAfiHost(afiHostOptions{
 		Root:      afiRoot(),
 		Google:    b.afiGoogle,
+		Orders:    b.orderStore,
 		Completer: b.afiCompleterFor(),
 		Now:       b.now,
 		Loc:       time.Local,

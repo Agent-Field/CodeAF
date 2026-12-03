@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
 )
@@ -56,35 +57,59 @@ func TestReplaySlice(t *testing.T) {
 }
 
 // TestDotWeekGate is the end-wave replay gate over the whole Dot week. It
-// runs only with AFI_REPLAY_GATE=1 and AFI_REPLAY_FIXTURE naming
-// dot-week.jsonl; AFI_REPLAY_CASSETTE names the triage cassette (default:
-// dot-week.cassette.jsonl beside the fixture; when missing, the fixture's
-// recorded answers are the cassette).
+// runs only with AFI_REPLAY_GATE=1. The fixture is the eval package's
+// scenario (eval/testdata/scenarios/dot-week.jsonl, synthetic) unless
+// AFI_REPLAY_FIXTURE names another; AFI_REPLAY_CASSETTE names the
+// triage cassette (default: dot-week.cassette.jsonl beside the fixture; when
+// missing, the fixture's recorded answers are the cassette).
+//
+// The fixture predates the channel_create Ask (option C asks before it
+// makes #money), so the gate scripts the person's yes on Wednesday evening
+// through ExtraLines; day 3 then has #money and Still open holds only Uber.
 func TestDotWeekGate(t *testing.T) {
 	if os.Getenv("AFI_REPLAY_GATE") != "1" {
-		t.Skip("end-wave gate: set AFI_REPLAY_GATE=1 and AFI_REPLAY_FIXTURE")
+		t.Skip("end-wave gate: set AFI_REPLAY_GATE=1 (AFI_REPLAY_FIXTURE overrides the eval scenario)")
 	}
 	path := os.Getenv("AFI_REPLAY_FIXTURE")
 	if path == "" {
-		t.Fatal("AFI_REPLAY_FIXTURE is not set")
+		path = filepath.Join("..", "eval", "testdata", "scenarios", "dot-week.jsonl")
 	}
 	cassette := os.Getenv("AFI_REPLAY_CASSETTE")
 	if cassette == "" {
 		cassette = strings.TrimSuffix(path, ".jsonl") + ".cassette.jsonl"
 	}
-	m, err := RunReplay(context.Background(), path, cassette, ReplayOptions{Dir: t.TempDir()})
+	toronto, err := time.LoadLocation("America/Toronto")
 	if err != nil {
 		t.Fatal(err)
 	}
+	yes := Line{T: LineUser, At: time.Date(2026, 12, 2, 18, 0, 0, 0, toronto), Act: ActAnswerAsk, AskKind: AskChannelCreate, Value: "yes"}
+	m, err := RunReplay(context.Background(), path, cassette, ReplayOptions{Dir: t.TempDir(), Loc: toronto, ExtraLines: []Line{yes}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	words, most := 0, 0
+	for _, tx := range m.Texts {
+		n := len(strings.Fields(tx.Text))
+		words += n
+		most = max(most, n)
+	}
+	mean := 0.0
+	if len(m.Texts) > 0 {
+		mean = float64(words) / float64(len(m.Texts))
+	}
 	t.Logf("signals %d dropped %d triaged %d threads %d home rows %d pings %d (max/day %d) spend $%.4f",
 		m.Signals, m.Dropped, m.Triaged, m.ThreadsOpened, m.HomeRows, m.Pings, m.PingsMaxDay, m.SpendUSD)
-	t.Logf("leaks: superseded %d rules %d no-topic %d redact %d; lint %d nags %d; ask precision %.2f; channels %v proposed %v",
-		m.SupersededLeaks, m.RulesLeaks, m.NoTopicLeaks, m.RedactLeaks, m.LintViolations, m.Nags, m.AskPrecision, m.Channels, m.Proposed)
+	t.Logf("leaks: superseded %d rules %d no-topic %d redact %d; lint %d nags %d; ask precision %.2f (%d/%d); channels %v proposed %v",
+		m.SupersededLeaks, m.RulesLeaks, m.NoTopicLeaks, m.RedactLeaks, m.LintViolations, m.Nags, m.AskPrecision, m.AsksNeeded, m.AsksOpened, m.Channels, m.Proposed)
+	t.Logf("words: %d texts, %d words, mean %.1f, longest %d", len(m.Texts), words, mean, most)
 	for _, c := range m.Checks {
 		t.Logf("check %-30s pass=%v %s", c.Name, c.Pass, c.Detail)
 	}
+	if !contains(m.Channels, "money") || len(m.Proposed) != 0 {
+		t.Errorf("channels %v proposed %v, want #money made after the yes", m.Channels, m.Proposed)
+	}
 	if m.Signals != 315 || m.Dropped != 280 || m.Pings != 1 || m.SupersededLeaks != 0 || m.RulesLeaks != 0 ||
-		m.NoTopicLeaks != 0 || m.RedactLeaks != 0 || len(m.Failed()) > 0 {
+		m.NoTopicLeaks != 0 || m.RedactLeaks != 0 || m.LintViolations != 0 || m.Nags != 0 || len(m.Failed()) > 0 {
 		t.Fatalf("dot week gate failed: %+v", m.Failed())
 	}
 }
