@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -121,6 +122,9 @@ func (w *factoryWire) must(method string, params any, out any) {
 		w.t.Fatalf("%s: %s: %s", method, code, msg)
 	}
 	if out != nil {
+		// The answer replaces out: decoding into a value a previous call
+		// filled would keep every field the newer answer omits.
+		reflect.ValueOf(out).Elem().SetZero()
 		if err := json.Unmarshal(result, out); err != nil {
 			w.t.Fatalf("%s: %v in %s", method, err, result)
 		}
