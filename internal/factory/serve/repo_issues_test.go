@@ -472,3 +472,54 @@ func TestRepoIssuesRecommendationsUseTheImportedBody(t *testing.T) {
 		t.Fatalf("route recommendations: %+v", got)
 	}
 }
+
+// t-0b8a: an issue row carries who reported it and why a rule recommended a
+// pipeline, so the desk can say "reported by Lena" and "Afi suggests · docs"
+// from served facts alone. A row without them stays silent.
+func TestRepoIssuesServeReporterAndRecommendationReason(t *testing.T) {
+	h, token := repoIssuesFloor(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	rules := []route.Rule{
+		{Name: "docs", When: route.Match{Labels: []string{"docs"}}, Then: route.Action{Start: route.StartBacklog, Pipeline: "documentation"}},
+	}
+	if _, err := st.SetRoutes(rules, factory.RulesChange{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	repoIssuesGitHub(h, func(*http.Request) (int, http.Header, string) {
+		return 200, http.Header{}, `[
+			{"id":1,"number":1,"state":"open","user":{"login":"lena"},"labels":[{"name":"docs"}]},
+			{"id":2,"number":2,"state":"open","labels":[]},
+			{"id":3,"number":3,"state":"open"}
+		]`
+	})
+	_, w := readRepoIssuesAnswer(t, h, token, "")
+	var got struct {
+		Issues []struct {
+			Author   string `json:"author"`
+			Pipeline string `json:"recommended_pipeline"`
+			Reason   string `json:"recommended_reason"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Issues) != 3 {
+		t.Fatalf("issues: %+v", got)
+	}
+	first := got.Issues[0]
+	if first.Author != "lena" || first.Pipeline != "documentation" || first.Reason != "docs" {
+		t.Fatalf("reporter and reason: %+v", first)
+	}
+	second := got.Issues[1]
+	if second.Author != "" || second.Pipeline != "" || second.Reason != "" {
+		t.Fatalf("an unmatched issue serves no recommendation: %+v", second)
+	}
+	third := got.Issues[2]
+	if third.Author != "" || third.Pipeline != "" || third.Reason != "" {
+		t.Fatalf("a row without a reporter or match stays silent: %+v", third)
+	}
+}

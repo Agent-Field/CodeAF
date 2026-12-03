@@ -192,7 +192,14 @@ func (h *Handler) repoIssuesRetryAt(header http.Header) time.Time {
 	return at
 }
 
-func repoIssuesOf(repo string, rows []githubRepoIssue, recommendations map[int]string) api.RepoIssues {
+// recommendation is one issue's saved-rule pick: the pipeline and the rule
+// that named it, so the answer says why.
+type recommendation struct {
+	pipeline string
+	reason   string
+}
+
+func repoIssuesOf(repo string, rows []githubRepoIssue, recommendations map[int]recommendation) api.RepoIssues {
 	out := api.RepoIssues{Repo: repo, Issues: []api.RepoIssue{}, Rows: len(rows)}
 	for _, row := range rows {
 		if out.Newest == nil || row.UpdatedAt.After(*out.Newest) {
@@ -203,15 +210,17 @@ func repoIssuesOf(repo string, rows []githubRepoIssue, recommendations map[int]s
 			continue
 		}
 		body, cut := repoIssueBody(row.Body)
+		pick := recommendations[row.Number]
 		out.Issues = append(out.Issues, api.RepoIssue{ID: row.ID, Number: row.Number, Title: row.Title, Body: body, URL: row.URL,
-			State: row.State, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, BodyCut: cut, RecommendedPipeline: recommendations[row.Number]})
+			State: row.State, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, BodyCut: cut, Author: row.User.Login,
+			RecommendedPipeline: pick.pipeline, RecommendedReason: pick.reason})
 	}
 	return out
 }
 
 // issueRouteRecommendations evaluates the existing issue read against the
 // saved table. It never asks a judge or fetches a pipeline file.
-func (h *Handler) issueRouteRecommendations(r *http.Request, repo string, rows []githubRepoIssue) map[int]string {
+func (h *Handler) issueRouteRecommendations(r *http.Request, repo string, rows []githubRepoIssue) map[int]recommendation {
 	if h.config.Store == nil || len(rows) == 0 {
 		return nil
 	}
@@ -232,7 +241,7 @@ func (h *Handler) issueRouteRecommendations(r *http.Request, repo string, rows [
 			imported[it.Num] = true
 		}
 	}
-	out := map[int]string{}
+	out := map[int]recommendation{}
 	for _, row := range rows {
 		if row.State != "open" || row.Number <= 0 || imported[row.Number] ||
 			(len(row.PullRequest) != 0 && string(row.PullRequest) != "null") {
@@ -244,7 +253,7 @@ func (h *Handler) issueRouteRecommendations(r *http.Request, repo string, rows [
 		}
 		result := route.Decide(rules, item, nil)
 		if result.Matched && strings.EqualFold(result.Rule.Then.RepoFor(item), repo) && result.Rule.Then.Pipeline != "" {
-			out[row.Number] = result.Rule.Then.Pipeline
+			out[row.Number] = recommendation{pipeline: result.Rule.Then.Pipeline, reason: result.Rule.Name}
 		}
 	}
 	return out
