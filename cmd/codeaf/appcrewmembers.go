@@ -535,7 +535,6 @@ func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 			return appwire.Errorf(appwire.CodeNotFound, "there is no role %s", id)
 		}
 		was := *r
-		defer func() { recordRoleChange(r, was, reason, b.now()) }()
 		if name != nil && strings.TrimSpace(*name) != "" {
 			next := strings.TrimSpace(*name)
 			if err := roleWords(next, "", ""); err != nil {
@@ -568,6 +567,7 @@ func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 			}
 			r.RoleSetup = setup
 		}
+		recordRoleChange(r, was, reason, b.now())
 		role = *r
 		for key, m := range f.Members {
 			if m != nil && m.Role == id {

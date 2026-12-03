@@ -7869,7 +7869,7 @@ Role change reasons (hello `roles.history_reason`, L07). `roles.update` takes
 `reason` (trimmed, at most 200 bytes; longer is `bad_params` and nothing is
 saved). It is kept on the `history[]` entry that change replaced, as
 `reason` (absent when none was given), so an entry reads "changed at `at`
-because `reason`".
+because `reason`". The update reply carries the new version and the history entry.
 
 Chats a role ran (hello `roles.chats`, L06/L07). `roles.list` and
 `roles.catalog` rows carry `chats: [{agent, at}]`, newest last: every chat

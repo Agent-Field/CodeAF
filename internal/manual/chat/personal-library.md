@@ -33,6 +33,8 @@ approval posture, folder, and a chat spending cap. Starting a Personal chat
 with the role applies the setup before the first message runs. Tighter
 conversation limits and the daily spending limit still apply. The Library's
 role catalog includes the Manager, Builder, and Checker templates.
+Saving a role change shows the previous version in its history. The history
+includes your reason when you give one.
 
 Share a role with a connected organization to make a copy available to its
 members. The copy includes the portable setup. The local work folder and
