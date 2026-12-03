@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // keepCanvasRecord writes a canvas straight into the organization's index, so
@@ -169,5 +170,88 @@ func TestAHostedCanvasSearchIsBoundedAndHoldsNoRegistryLock(t *testing.T) {
 	release()
 	if code := <-done; code != http.StatusOK {
 		t.Fatalf("the held search answered %d", code)
+	}
+}
+
+// THE CANVAS-SOURCE RULE HOLDS ON EVERY DOOR THAT NAMES A CHAT. A reader who
+// may not view a canvas the chat read is told "There is no such chat" by the
+// chat's own list, read and wire. The project the chat is filed in listed it
+// anyway, with its title, the project read answered for it, and the share
+// wrote "shared with you" into the reader's history for a source that would
+// not open. All of them now ask the same question.
+func TestACanvasSourceIsAskedOnEveryDoorThatNamesAHostedChat(t *testing.T) {
+	rig := newHostedRig(t)
+	const source = "cv_0123456789abcdef01234567"
+	keep := func(shares ...factory.Share) {
+		t.Helper()
+		keepCanvasRecord(t, rig, factory.OrgCanvas{ID: source, Owner: factory.WorkstreamOwner{Kind: "person", ID: "abir"}, Shares: shares, CreatedBy: "abir", CreatedAt: rig.h.clock()})
+	}
+	keep()
+	project := rig.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Checkout"})
+	shares := []factory.Share{{Kind: "person", ID: "mia", Role: "view"}}
+	rig.do(t, "abir", http.MethodPut, "/v1/workstreams/"+project.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, http.StatusOK, nil)
+	chat := rig.create(t, "abir")
+	rig.host.setTitle(chat, "Fix the cart total")
+	filePath := hostedSessionsPath + "/" + chat + "/project"
+	rig.do(t, "abir", http.MethodPost, filePath, -1, map[string]string{"project": project.ID}, http.StatusOK, nil)
+	// The chat read abir's canvas, which mia may not view, and is then shared with her.
+	if err := rig.st.KeepSessionCanvases(chat, []string{source}); err != nil {
+		t.Fatal(err)
+	}
+	hostedGrant(t, rig, "abir", chat, "mia", "view")
+
+	coding := func(who string) string {
+		t.Helper()
+		w := rig.send(who, http.MethodGet, "/v1/workstreams/"+project.ID+"/chats", nil, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s reading the project's chats: %d %s", who, w.Code, w.Body)
+		}
+		var out struct {
+			Coding json.RawMessage `json:"coding"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return string(out.Coding)
+	}
+	history := func(who string) string {
+		t.Helper()
+		w := rig.send(who, http.MethodGet, "/v1/profile/activity", nil, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s reading the history: %d %s", who, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	if rows := coding("abir"); !strings.Contains(rows, chat) || !strings.Contains(rows, "Fix the cart total") {
+		t.Fatalf("the owner's project list = %s", rows)
+	}
+	if rows := coding("mia"); strings.Contains(rows, chat) || strings.Contains(rows, "Fix the cart total") {
+		t.Fatalf("the project lists a chat whose source mia may not view: %s", rows)
+	}
+	if w := rig.send("mia", http.MethodGet, filePath, nil, nil); w.Code != http.StatusNotFound || w.Body.String() != hostNoSuchChat {
+		t.Fatalf("the project read of a chat mia cannot open = %d %s", w.Code, w.Body)
+	}
+	if told := history("mia"); strings.Contains(told, chat) || strings.Contains(told, "shared with you") {
+		t.Fatalf("mia was told of a chat she cannot open: %s", told)
+	}
+
+	// Once the source is shared with her, every door opens, and a new share is told.
+	keep(factory.Share{Kind: "person", ID: "mia", Role: "view"})
+	if rows := coding("mia"); !strings.Contains(rows, chat) || !strings.Contains(rows, "Fix the cart total") {
+		t.Fatalf("with the source shared, mia's project list = %s", rows)
+	}
+	if w := rig.send("mia", http.MethodGet, filePath, nil, nil); w.Code != http.StatusOK {
+		t.Fatalf("with the source shared, the project read = %d %s", w.Code, w.Body)
+	}
+	other := rig.create(t, "abir")
+	if err := rig.st.KeepSessionCanvases(other, []string{source}); err != nil {
+		t.Fatal(err)
+	}
+	hostedGrant(t, rig, "abir", other, "mia", "view")
+	if told := history("mia"); !strings.Contains(told, other) || !strings.Contains(told, "shared with you") {
+		t.Fatalf("mia was not told of a chat she can open: %s", told)
+	}
+	// The source is taken away again: the notice she holds names nothing.
+	keep()
+	if told := history("mia"); strings.Contains(told, "shared with you") || strings.Contains(told, `"kind":"chat"`) || !strings.Contains(told, "Source unavailable") {
+		t.Fatalf("a notice kept naming a chat mia can no longer open: %s", told)
 	}
 }

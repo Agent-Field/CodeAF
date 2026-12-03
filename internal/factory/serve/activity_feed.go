@@ -130,7 +130,10 @@ func (h *Handler) activityVisible(r *http.Request, v Viewer, all factory.OrgWork
 		if err != nil || !ok {
 			return false
 		}
-		return can(hostedWithoutOperator(v), h.resourceItem(resource, all[resource.Parent.ID]), acl.VerbView)
+		// A hosted chat opens only for a reader who may view every canvas it
+		// read from (hosted_canvas.go); its notice follows the same rule.
+		return can(hostedWithoutOperator(v), h.resourceItem(resource, all[resource.Parent.ID]), acl.VerbView) &&
+			h.mayReadHostedCanvasInputs(v, resource.Resource.ID)
 	default:
 		return false
 	}
@@ -369,6 +372,13 @@ func (h *Handler) keepShareActivity(res accessResource, v Viewer, g acl.Grant) {
 		return
 	}
 	recipients = slices.DeleteFunc(recipients, func(id string) bool { return id == "" || id == v.Handle })
+	if target.Kind == "chat" {
+		// Nobody is told of a chat they cannot open: one that read a canvas
+		// the recipient may not view answers them as no chat at all.
+		recipients = slices.DeleteFunc(recipients, func(id string) bool {
+			return !h.mayReadHostedCanvasInputs(h.viewerOf(id), res.item.ID)
+		})
+	}
 	if len(recipients) == 0 {
 		return
 	}

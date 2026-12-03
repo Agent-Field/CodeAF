@@ -84,7 +84,9 @@ func (h *Handler) hostedProjectRead(w http.ResponseWriter, r *http.Request) {
 	}
 	// Operator metadata access does not count: where a chat is filed says
 	// what it is about, like its title, so it travels only with a view of it.
-	if !can(hostedWithoutOperator(v), chat.item, acl.VerbView) {
+	// A chat that read a canvas this reader may not view is no chat to them
+	// on any door (hosted_canvas.go), this one included.
+	if !can(hostedWithoutOperator(v), chat.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, id) {
 		hostedNoSuchChatWrite(w)
 		return
 	}
@@ -325,7 +327,9 @@ func (h *Handler) codingChatsIn(r *http.Request, ws factory.OrgWorkstream, v Vie
 	nameOf := h.personNames()
 	owners := map[string]map[string]api.CodingChat{}
 	for _, res := range filed {
-		if !can(v, res.item, acl.VerbView) {
+		// The row carries the chat's title, so it follows every rule the
+		// chat's own list does: a view of the chat and of each canvas it read.
+		if !can(v, res.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, res.ref.ID) {
 			continue
 		}
 		owner := res.item.Owner.ID
