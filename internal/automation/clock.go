@@ -659,7 +659,9 @@ func (c *Clock) finish(run Run) {
 	}
 	if err := c.Store.Finish(run); err != nil {
 		c.log(fmt.Sprintf("could not record run %d: %v", run.ID, err))
+		return
 	}
+	runDone(run)
 }
 
 func (c *Clock) now() time.Time {
