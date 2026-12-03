@@ -175,7 +175,7 @@ func TestDisposeUnknownKindIsGeneric(t *testing.T) {
 
 func TestDisposeFiltersWatchesOptionsAndCommitment(t *testing.T) {
 	watches := []Watch{{ID: "w_investors", Sentence: "anything from investors"}}
-	d := run(t, `{"kind":"commitment","watch_ids":["w_investors","w_ghost"],"question":"Send the deck by Friday?","options":["Yes","Later"],"recommended":"Maybe",
+	d := run(t, `{"kind":"commitment","needs_you":true,"watch_ids":["w_investors","w_ghost"],"question":"Send the deck by Friday?","options":["Yes","Later"],"recommended":"Maybe",
 	  "commitment":{"by":"me","to":"@dana","what":"send the deck","due":"2026-12-05T17:00:00Z"},"facts":[],"confidence":0.8}`,
 		cancelMail(), nil, watches)
 	if len(d.WatchIDs) != 1 || d.WatchIDs[0] != "w_investors" {

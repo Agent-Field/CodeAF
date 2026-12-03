@@ -216,11 +216,13 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 			x.Importance = imp
 		}
 		x.Sources = mergeLinks(x.Sources, u.Links)
-		// Triage's "needs you" waits for the step's moment like the step
-		// itself, when Sweep will bring it back then (a step of yours); an
-		// appointment's prep has nothing to bring it back, so it is never
-		// deferred. An open Ask always needs you.
-		flagged := u.NeedsYou && !(store.Later(x.Kind, x.Next, now) && store.YourStep(x.Kind, x.Next))
+		// Needs you comes from typed evidence (AFI-ARCHITECTURE §1): an
+		// open Ask, your step due within the lookahead (DeriveState), or
+		// triage's needs_you backed by a deadline or a dated step of yours
+		// within it (store.FlagBacked); Sweep brings a flagged step back
+		// when the lookahead reaches it. The model's needs_you alone, with
+		// none of these, never puts a thread there.
+		flagged := u.NeedsYou && store.FlagBacked(x.Kind, x.DeadlineAt, x.Next, now)
 		x.State = store.DeriveState(x.Kind, flagged || x.NeedsYou > 0, x.Next, now)
 		if u.Resolve {
 			// A resolving signal that moves the facts on settles the

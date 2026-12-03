@@ -58,10 +58,24 @@ func TestPrepDueTomorrowMorningNeedsYouToday(t *testing.T) {
 	later := time.Date(2026, 12, 18, 9, 30, 0, 0, toronto)
 	b := r.apply(me, Update{Key: "prep:board", Kind: ab.KindMeetingPrep, Title: "Board prep", At: r.now, NeedsYou: true,
 		Next: ab.Next{Step: "Read the board pack", Owner: ab.OwnerMe, DueAt: &later}})
-	// Nothing stored would bring a deferred prep flag back on its day, so a
-	// flagged prep step is never deferred (it would be lost).
-	if b.Topic.State != ab.StateWaitingYou {
-		t.Fatalf("flagged prep due in three days is %s, want waiting_you (never lost)", b.Topic.State)
+	// Flagged prep three days out is not due today: it waits, scheduled,
+	// and the sweep brings it back when the lookahead reaches it.
+	if b.Topic.State == ab.StateWaitingYou {
+		t.Fatalf("flagged prep due in three days needs you today")
+	}
+	sig, _, err := r.st.InsertSignal(ctx, ab.Signal{Scope: me, Source: ab.SourceGmail, ExternalID: "m-board", Version: "1", OccurredAt: r.now, Subject: "Board pack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.SetSignalTriage(ctx, me, sig.ID, []byte(`{"NeedsYou":true}`), b.Topic.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.now = time.Date(2026, 12, 17, 8, 0, 0, 0, toronto) // the day before
+	if _, err := r.svc.Sweep(ctx, me, r.now); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.st.GetTopic(ctx, me, b.Topic.ID); got.State != ab.StateWaitingYou {
+		t.Fatalf("flagged prep the day before is %s, want waiting_you (never lost)", got.State)
 	}
 }
 

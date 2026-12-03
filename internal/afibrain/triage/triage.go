@@ -12,7 +12,7 @@ import (
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	// The built-in kinds must be registered before a prompt names them.
-	_ "github.com/Agent-Field/codeaf/internal/afibrain/kinds"
+	"github.com/Agent-Field/codeaf/internal/afibrain/kinds"
 )
 
 // ErrUnreadable is a model answer that was not one JSON object twice in a row.
@@ -109,13 +109,21 @@ type Disposed struct {
 	// that still waits on you).
 	Close       string
 	CloseReason string
-	Confidence  float64
-	Dropped     []Fact
-	Notes       []string
+	// Filed is the engine's own close: a record of its kind that asks
+	// nothing (kinds.Record). The runner keeps it open when a decision on
+	// it is pending.
+	Filed      bool
+	Confidence float64
+	Dropped    []Fact
+	Notes      []string
 }
 
-// MaxOptions caps an Ask's options.
-const MaxOptions = 4
+// MaxOptions caps an Ask's options; MinOptions is the fewest that make a
+// choice.
+const (
+	MaxOptions = 4
+	MinOptions = 2
+)
 
 // MatchOverlap is the title/subject token overlap that alone proves a match.
 const MatchOverlap = 0.5
@@ -236,6 +244,7 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		}
 		d.Facts = append(d.Facts, fact)
 	}
+	d.Topic.Title = recordTitle(d.Kind, d.Topic.Title, d.Facts)
 	if c := r.Commitment; c != nil && strings.TrimSpace(c.What) != "" {
 		p := Promise{By: strings.TrimSpace(c.By), To: strings.TrimSpace(c.To), What: strings.TrimSpace(c.What), Due: when(c.Due)}
 		if p.By != "" && p.To != "" {
@@ -282,13 +291,24 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("next owner %q is not me, afi or an @handle; cleared", r.Next.Owner))
 		}
 	}
-	if d.Question != "" && len(d.Options) == 0 {
-		// An Ask is a question with ready answers. A question with none
-		// is not one, and the needs_you it came with goes too: the
-		// thread's own step, promise and deadline stay, and bring it to
-		// Needs you when they fall due.
-		d.Notes = append(d.Notes, fmt.Sprintf("question %q has no options; cleared", d.Question))
-		d.Question, d.Recommended, d.ClosesOn = "", "", nil
+	// A choice put to the person (§14.8(c)) keeps a record from being
+	// filed, even when the question itself is cleared below.
+	choice := d.Question != "" && len(d.Options) >= MinOptions
+	if d.Question != "" && !d.NeedsYou {
+		d.Notes = append(d.Notes, fmt.Sprintf("question %q came with needs_you false; cleared", d.Question))
+		d.DropQuestion()
+	}
+	if d.Question != "" && len(d.Options) < MinOptions {
+		// An Ask is a choice between ready answers. A question with none,
+		// or with one, is not one, and the needs_you it came with goes
+		// too: the thread's own step, promise and deadline stay, and
+		// bring it to Needs you when they fall due.
+		why := "has no options"
+		if len(d.Options) == 1 {
+			why = "has one answer, not a choice"
+		}
+		d.Notes = append(d.Notes, fmt.Sprintf("question %q %s; cleared", d.Question, why))
+		d.DropQuestion()
 		if d.NeedsYou {
 			d.NeedsYou = false
 			d.Notes = append(d.Notes, "needs_you came with that question; cleared")
@@ -303,9 +323,9 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("close %q is not resolved; cleared", c))
 		}
 	}
-	if d.Close == "" && paidAndDone(d) {
-		d.Close, d.CloseReason = CloseResolved, "paid; nothing asked of anyone"
-		d.Notes = append(d.Notes, "a paid expense that asks nothing is filed")
+	if d.Close == "" && !choice && finishedRecord(d) {
+		d.Close, d.CloseReason, d.Filed = CloseResolved, "a record; nothing asked of anyone", true
+		d.Notes = append(d.Notes, "a "+string(d.Kind)+" record that asks nothing is filed")
 	}
 	known := map[string]bool{}
 	for _, w := range watches {
@@ -322,18 +342,88 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 	return d
 }
 
-// paidAndDone is an expense with the card it was paid with that asks nothing
-// of anyone: no question, no needs-you, no next step and no deadline. It is
-// done the moment it arrives, so it is filed, never left waiting.
-func paidAndDone(d Disposed) bool {
-	if d.Kind != ab.KindExpense || d.NeedsYou || d.Question != "" || d.Next != (ab.Next{}) || d.Deadline != nil || d.Commitment != nil {
+// DropQuestion clears the question and everything that belongs to it.
+func (d *Disposed) DropQuestion() {
+	d.Question, d.Options, d.Recommended, d.ClosesOn = "", nil, "", nil
+}
+
+// KeepOpen undoes the engine's own filing (Filed) and notes why.
+func (d *Disposed) KeepOpen(why string) {
+	if !d.Filed {
+		return
+	}
+	d.Close, d.CloseReason, d.Filed = "", "", false
+	d.Notes = append(d.Notes, "kept open: "+why)
+}
+
+// finishedRecord is a signal of a kind with record slots (kinds.Record),
+// all of them filled, that asks nothing of anyone: no question, no
+// needs-you, no next step, no deadline and no promise. It is done the
+// moment it arrives, so it is filed, never left waiting.
+func finishedRecord(d Disposed) bool {
+	slots := kinds.Record(d.Kind)
+	if len(slots) == 0 || d.NeedsYou || d.Question != "" || d.Next != (ab.Next{}) || d.Deadline != nil || d.Commitment != nil {
 		return false
 	}
 	has := map[string]bool{}
 	for _, f := range d.Facts {
 		has[f.Slot] = true
 	}
-	return has["card"] && has["amount"]
+	for _, s := range slots {
+		if !has[s] {
+			return false
+		}
+	}
+	return true
+}
+
+// recordTitle names a record's thing and figure (kinds.Naming) when the
+// model's title leaves them out: an empty title becomes "thing figure", a
+// title without the figure gains it. Any other title is kept.
+func recordTitle(kind ab.Kind, title string, facts []Fact) string {
+	thingSlot, figureSlot := kinds.Naming(kind)
+	if figureSlot == "" {
+		return title
+	}
+	var thing, figure string
+	for _, f := range facts {
+		switch f.Slot {
+		case thingSlot:
+			thing = f.Value
+		case figureSlot:
+			figure = f.Value
+		}
+	}
+	switch {
+	case figure == "" || hasFigure(title, figure):
+		return title
+	case title != "":
+		return title + " " + figure
+	case thing != "":
+		return thing + " " + figure
+	}
+	return title
+}
+
+// hasFigure says the title already holds the figure's whole part ("€30"
+// for "€30.00", "US$1,357" for "US$1,357.35").
+func hasFigure(title, figure string) bool {
+	whole, _, _ := strings.Cut(strings.ReplaceAll(figure, ",", ""), ".")
+	var digits strings.Builder
+	for _, r := range whole {
+		if unicode.IsDigit(r) {
+			digits.WriteRune(r)
+		}
+	}
+	if digits.Len() == 0 {
+		return true
+	}
+	for _, tok := range strings.FieldsFunc(strings.ReplaceAll(title, ",", ""), func(r rune) bool { return !unicode.IsDigit(r) }) {
+		if tok == digits.String() {
+			return true
+		}
+	}
+	return false
 }
 
 // nextOwner normalizes a next step's owner: "me", "afi", or "@handle"

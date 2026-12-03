@@ -104,7 +104,8 @@ func TestDeriveState(t *testing.T) {
 		want     ab.TopicState
 	}{
 		{"open ask", true, ab.Next{}, ab.StateWaitingYou},
-		{"next step is mine", false, ab.Next{Owner: ab.OwnerMe}, ab.StateWaitingYou},
+		{"next step is mine, due today", false, ab.Next{Owner: ab.OwnerMe, DueAt: &later}, ab.StateWaitingYou},
+		{"next step is mine, undated", false, ab.Next{Owner: ab.OwnerMe}, ab.StateActive},
 		{"someone else owes", false, ab.Next{Owner: "@dana"}, ab.StateWaitingOthers},
 		{"later and nobody owes", false, ab.Next{Owner: ab.OwnerAfi, DueAt: &later}, ab.StateScheduled},
 		{"nothing pending", false, ab.Next{}, ab.StateActive},
