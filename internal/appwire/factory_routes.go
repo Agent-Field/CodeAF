@@ -50,6 +50,12 @@ const FeatureFactoryRouteJiraJQL = "factory.route_jira_jql"
 // in that team's intake and starts nothing ([route.Action.Team]).
 const FeatureFactoryRouteTeam = "factory.route_team"
 
+// FeatureFactoryRouteQuestionsWeek is announced beside [FeatureFactoryRoutes]
+// when factory.routes carries questions_week: per current rule, the AI
+// questions kept on readable jobs in the last seven days, how many said yes,
+// and what those whose cost is known cost ([route.Questions]).
+const FeatureFactoryRouteQuestionsWeek = "factory.route_questions_week"
+
 // FactoryRoutes is the read: the connection and the table as the factory
 // keeps it (`[]` when empty), with changed_by and changed_at when it was ever
 // written.
@@ -140,6 +146,7 @@ func withFactoryRoutesFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryRouteJiraProjects)
 		hello = withFeature(hello, FeatureFactoryRouteJiraJQL)
 		hello = withFeature(hello, FeatureFactoryRouteTeam)
+		hello = withFeature(hello, FeatureFactoryRouteQuestionsWeek)
 	}
 	return hello
 }

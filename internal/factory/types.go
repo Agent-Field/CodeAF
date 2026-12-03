@@ -36,6 +36,9 @@ type RouteAnswer struct {
 	Model string    `json:"model,omitempty"`
 	Key   string    `json:"key"`
 	At    time.Time `json:"at"`
+	// USD is what asking cost, when the model said (answers kept before
+	// it was recorded have none).
+	USD float64 `json:"usd,omitempty"`
 }
 
 // Kind is what a floor item is. It is a string and open: an issue, a pull

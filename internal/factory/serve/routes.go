@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -108,6 +109,30 @@ type routesRead struct {
 	route.MatchCounts
 }
 
+// routeQuestionsWeek counts the AI answers kept since since on these
+// (readable) jobs, for each current rule.
+func routeQuestionsWeek(since time.Time, current map[string]int, items []factory.Item) map[string]route.Questions {
+	var out map[string]route.Questions
+	for _, it := range items {
+		for name, answer := range it.Judged {
+			if _, ok := current[name]; !ok || !answer.At.After(since) {
+				continue
+			}
+			if out == nil {
+				out = map[string]route.Questions{}
+			}
+			q := out[name]
+			q.Asked++
+			if answer.Yes {
+				q.Yes++
+			}
+			q.USD += answer.USD
+			out[name] = q
+		}
+	}
+	return out
+}
+
 func (h *Handler) recordedRouteCounts(r *http.Request, kept store.KeptRoutes) routesRead {
 	out := routesRead{KeptRoutes: kept}
 	if len(kept.Rules) == 0 {
@@ -121,13 +146,29 @@ func (h *Handler) recordedRouteCounts(r *http.Request, kept store.KeptRoutes) ro
 	for _, rule := range kept.Rules {
 		totals[rule.Name] = 0
 	}
+	// One read of what this caller may see serves both counts: the jobs a
+	// rule took, and the jobs a rule asked the AI about this week.
+	since := h.clock().Add(-7 * 24 * time.Hour)
+	askedRecently := func(it factory.Item) bool {
+		for name, answer := range it.Judged {
+			if _, ok := totals[name]; ok && answer.At.After(since) {
+				return true
+			}
+		}
+		return false
+	}
 	candidates := items[:0]
 	for _, it := range items {
-		if _, known := totals[it.Route]; known && factory.IsIssueJob(it) {
+		if _, known := totals[it.Route]; (known || askedRecently(it)) && factory.IsIssueJob(it) {
 			candidates = append(candidates, it)
 		}
 	}
-	items = h.visibleRoutingJobs(r, candidates)
+	readable := h.visibleRoutingJobs(r, candidates)
+	out.QuestionsWeek = routeQuestionsWeek(since, totals, readable)
+	items = slices.DeleteFunc(slices.Clone(readable), func(it factory.Item) bool {
+		_, known := totals[it.Route]
+		return !known
+	})
 	repos := map[string]struct{}{}
 	for _, it := range items {
 		totals[it.Route]++

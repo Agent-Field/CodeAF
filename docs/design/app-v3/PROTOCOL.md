@@ -3472,6 +3472,12 @@ rule names no `repo`, `pipeline` or `run_on` (`bad_params`); on a team server
 on the job (`routing rule <name>: only a verified ticket is sent to a team`),
 as is one whose team takes no requests or whose intake is full; the activity
 row says `routing rule <name> · sent to <workstream>'s requests`.
+With the feature `factory.route_questions_week`, `factory.routes` carries
+`questions_week: {<rule>: {asked, yes, usd?}}`: for each current rule, the AI
+answers kept in the last seven days on the jobs the caller may read, how many
+said yes, and what those whose cost was recorded cost. A job keeps one answer
+per rule, so a question asked again after the item's words changed counts
+once. Answers kept before their cost was recorded add nothing to `usd`.
 
 `factory.job_set_repo` in hello features says the engine serves
 `factory.job_set_repo {factory, job, repo, expect?}`: giving a job that never

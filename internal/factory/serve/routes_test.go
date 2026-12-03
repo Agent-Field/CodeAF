@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -290,5 +291,39 @@ func TestFactoryRoutePreviewKeepsBaseRowsUnderDeskReadLimit(t *testing.T) {
 	writeJobs(padding)
 	if size := read(padding); size != limit-8 {
 		t.Fatalf("boundary reply: %d bytes", size)
+	}
+}
+
+// D2-F07 "The AI's questions this week": per current rule, the questions kept
+// on readable jobs in the last seven days, how many said yes, and what they
+// cost. An older answer, or one for a rule no longer in the table, is not
+// counted.
+func TestFactoryRoutesReadCountsTheAIQuestionsThisWeek(t *testing.T) {
+	f := peopleV2Setup(t, "team")
+	table := []route.Rule{
+		{Name: "api bugs", When: route.Match{Labels: []string{"bug"}, Ask: "Is this a small, well-specified bug fix?"}, Then: route.Action{Start: route.StartBacklog}},
+		{Name: "docs", When: route.Match{Labels: []string{"docs"}, Ask: "Is this only words?"}, Then: route.Action{Start: route.StartBacklog}},
+	}
+	f.request(t, "PUT", "/v1/routes", "operator-secret", map[string]any{"rules": table}, 200, nil)
+	now := f.now
+	for i, judged := range []map[string]factory.RouteAnswer{
+		{"api bugs": {Yes: true, Key: "k1", At: now.Add(-24 * time.Hour), USD: 0.0004}},
+		{"api bugs": {Yes: false, Key: "k2", At: now.Add(-48 * time.Hour), USD: 0.0005}, "old rule": {Yes: true, Key: "k3", At: now}},
+		{"api bugs": {Yes: true, Key: "k4", At: now.Add(-10 * 24 * time.Hour), USD: 0.0007}},
+	} {
+		if _, err := f.st.Create(factory.Item{Repo: "acme/api", Num: 30 + i, Kind: factory.KindIssue, Title: "Bug", Judged: judged}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got struct {
+		route.MatchCounts
+	}
+	f.request(t, "GET", "/v1/routes", "operator-secret", nil, 200, &got)
+	week := got.QuestionsWeek["api bugs"]
+	if week.Asked != 2 || week.Yes != 1 || fmt.Sprintf("%.4f", week.USD) != "0.0009" {
+		t.Fatalf("api bugs this week = %+v", week)
+	}
+	if _, ok := got.QuestionsWeek["old rule"]; ok || len(got.QuestionsWeek) != 1 {
+		t.Fatalf("questions this week = %+v", got.QuestionsWeek)
 	}
 }

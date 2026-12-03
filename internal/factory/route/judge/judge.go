@@ -156,8 +156,10 @@ func (j *judge) Judge(ctx context.Context, ask string, it factory.Item) (route.A
 	}
 	req := Request{Model: model, System: System, User: User(ask, it)}
 	var reply Reply
+	var spent float64
 	for try := 1; ; try++ {
 		reply, err = j.attempt(ctx, req)
+		spent += reply.USD
 		if err == nil || try >= Tries || ctx.Err() != nil || !j.transient(err) {
 			break
 		}
@@ -178,7 +180,7 @@ func (j *judge) Judge(ctx context.Context, ask string, it factory.Item) (route.A
 	if served == "" {
 		served = model
 	}
-	return route.Answer{Yes: yes, Why: why, Model: served, Key: route.AnswerKey(ask, it)}, nil
+	return route.Answer{Yes: yes, Why: why, Model: served, Key: route.AnswerKey(ask, it), USD: spent}, nil
 }
 
 // attempt is one call under the attempt timeout, its cost told to Spent.
