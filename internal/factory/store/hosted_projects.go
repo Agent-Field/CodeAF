@@ -21,7 +21,7 @@ type hostedProjectsDoc struct {
 }
 
 // ErrHostedProjectsUnreadable keeps damaged file contents out of errors and logs.
-var ErrHostedProjectsUnreadable = errors.New("the projects coding chats are filed in cannot be read")
+var ErrHostedProjectsUnreadable = errors.New("the projects chats are filed in cannot be read")
 
 // HostedProjects answers every filed coding chat with the project it is
 // filed in. A store that never filed one answers an empty map.

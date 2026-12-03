@@ -29,7 +29,7 @@ import (
 
 const (
 	hostedFileManage  = "Only this chat's owner, or someone it is shared with in full, can file it in a project."
-	hostedFileNoEdit  = "Only the project's owner and those it is shared with for edit can file a coding chat in it."
+	hostedFileNoEdit  = "Only the project's owner and those it is shared with for edit can file a chat in it."
 	hostedFileSpace   = "A person's own space is not a project. Take the chat out of its project instead."
 	hostedFileNoField = `Name the project to file the chat in, or "" to take it out.`
 
@@ -189,7 +189,7 @@ func (h *Handler) codingChatsIn(r *http.Request, ws factory.OrgWorkstream, v Vie
 	}
 	links, err := st.HostedProjects()
 	if err != nil {
-		log.Printf("hosted chats: the projects coding chats are filed in could not be read: %v", err)
+		log.Printf("hosted chats: the projects hosted chats are filed in could not be read: %v", err)
 		return nil
 	}
 	var filed []accessResource

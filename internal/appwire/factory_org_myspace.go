@@ -56,7 +56,7 @@ func orgChatPayerRequest(p OrgChatPayerParams) (OrgRequest, error) {
 	query := url.Values{}
 	if project := strings.TrimSpace(p.Project); project != "" {
 		if p.Coding {
-			return OrgRequest{}, Errorf(CodeBadParams, "a coding chat is not asked about in a project")
+			return OrgRequest{}, Errorf(CodeBadParams, "a hosted chat is asked about on its own, not in a project")
 		}
 		project, err := orgSegment("project", project)
 		if err != nil {
@@ -68,7 +68,7 @@ func orgChatPayerRequest(p OrgChatPayerParams) (OrgRequest, error) {
 	if p.Coding {
 		query.Set("coding", "1")
 		if chat != "" && !ValidHostedSessionID(chat) {
-			return OrgRequest{}, Errorf(CodeBadParams, "chat is not a coding chat this organization gave")
+			return OrgRequest{}, Errorf(CodeBadParams, "chat is not a hosted chat this organization gave")
 		}
 	} else if _, err := orgChatID(chat); err != nil {
 		return OrgRequest{}, err

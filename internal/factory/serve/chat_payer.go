@@ -54,7 +54,7 @@ func (h *Handler) getChatPayer(w http.ResponseWriter, r *http.Request) {
 	project, chat := strings.TrimSpace(q.Get("project")), strings.TrimSpace(q.Get("chat"))
 	coding := q.Get("coding") == "1"
 	if coding && project != "" {
-		h.fail(w, http.StatusUnprocessableEntity, "a coding chat is not asked about in a project")
+		h.fail(w, http.StatusUnprocessableEntity, "a hosted chat is asked about on its own, not in a project")
 		return
 	}
 	if project == "" && !v.Member {

@@ -44,7 +44,7 @@ var orgHostedPattern = regexp.MustCompile(`^hs_[0-9a-f]{24}$`)
 func orgHostedProjectPath(id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if !orgHostedPattern.MatchString(id) {
-		return "", Errorf(CodeBadParams, "id is not a coding chat this organization gave")
+		return "", Errorf(CodeBadParams, "id is not a hosted chat this organization gave")
 	}
 	return "/v1/hosted/sessions/" + id + "/project", nil
 }
