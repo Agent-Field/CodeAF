@@ -97,19 +97,36 @@ func (h *Handler) projectScopeLimit(w http.ResponseWriter, r *http.Request) {
 	} else if !h.scopeMonthOK(w, r, now) {
 		return
 	}
-	spent, err := h.projectMonthlySpend(ws, now)
+	split, err := h.projectMonthlySplit(ws, now)
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, scopeLimitReceipt(now, ws.Rev, ws.MonthlyLimitUSD, spent, ws.MonthlyAlertThresholds))
+	spent := split.AgentUSD + split.ChatsUSD + split.JobsUSD
+	receipt := scopeLimitReceipt(now, ws.Rev, ws.MonthlyLimitUSD, spent, ws.MonthlyAlertThresholds)
+	receipt.Split = &api.ScopeSpendSplit{AgentUSD: roundCents(split.AgentUSD), ChatsUSD: roundCents(split.ChatsUSD), JobsUSD: roundCents(split.JobsUSD)}
+	h.write(w, http.StatusOK, receipt)
 }
 
 func (h *Handler) projectMonthlySpend(ws factory.OrgWorkstream, now time.Time) (float64, error) {
+	split, err := h.projectMonthlySplit(ws, now)
+	return split.AgentUSD + split.ChatsUSD + split.JobsUSD, err
+}
+
+// projectMonthlySplit is the project's month as its agent's turns, its
+// other receipts (chats) and its Factory jobs; together they are what
+// counts against the project's monthly cap.
+func (h *Handler) projectMonthlySplit(ws factory.OrgWorkstream, now time.Time) (api.ScopeSpendSplit, error) {
 	st := h.config.Store
-	spent, err := st.ProjectMonthSpend(ws.ID, now)
+	var split api.ScopeSpendSplit
+	receipts, err := st.ProjectMonthSpend(ws.ID, now)
 	if err != nil {
-		return 0, err
+		return split, err
 	}
+	agent, err := st.ProjectMonthAgentSpend(ws.ID, now)
+	if err != nil {
+		return split, err
+	}
+	split.AgentUSD, split.ChatsUSD = agent, receipts-agent
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
 	for _, id := range ws.Jobs {
@@ -118,12 +135,12 @@ func (h *Handler) projectMonthlySpend(ws factory.OrgWorkstream, now time.Time) (
 			continue
 		}
 		if err != nil {
-			return 0, err
+			return split, err
 		}
 		usd, _ := factory.SpentIn(job, start, end)
-		spent += usd
+		split.JobsUSD += usd
 	}
-	return spent, nil
+	return split, nil
 }
 
 func (h *Handler) checkProjectMonthlyCap(id string, pending float64) error {

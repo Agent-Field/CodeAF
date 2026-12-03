@@ -912,6 +912,21 @@ func (st *Store) ProjectMonthSpend(id string, now time.Time) (float64, error) {
 	return usd, err
 }
 
+// ProjectMonthAgentSpend is the part of [Store.ProjectMonthSpend] the
+// project agent's own turns posted (their key is "agent:<turn>").
+func (st *Store) ProjectMonthAgentSpend(id string, now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND key LIKE 'agent:%' AND at >= ? AND at < ?`,
+		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
+}
+
 // CrewMonthSpend uses the crew fixed on the receipt when the turn ran.
 func (st *Store) CrewMonthSpend(id string, now time.Time) (float64, error) {
 	db, err := st.wsDB(false)

@@ -1707,6 +1707,10 @@ can read their project's cap and editors can change it. Hello
 `crew_monthly_limits` adds scope `crew`, with the crew agent ID as `id`.
 The crew's owner can read and set the cap.
 Receipts attribute new hosted task and chat turns to the crew they ran under.
+A project's receipt also carries `split {agent_usd, chats_usd, jobs_usd}`:
+its month as the project agent's turns, its other receipts (chats) and its
+Factory jobs, adding up to `spent_usd`. The organization's and a crew's
+receipts have no `split`.
 
 With hello `project_settings`, `project.settings_get {connection,id}` reads
 the access-checked project document and effective rules. Hello

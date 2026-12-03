@@ -16,4 +16,15 @@ type ScopeLimit struct {
 	AlertThresholds       []int  `json:"alert_thresholds"`
 	ActiveAlertThresholds []int  `json:"active_alert_thresholds"`
 	AtCapBehavior         string `json:"at_cap_behavior"`
+	// Split is a project's month in three parts that add up to SpentUSD:
+	// its agent's turns, its chats, and its Factory jobs. Absent for the
+	// organization and a crew.
+	Split *ScopeSpendSplit `json:"split,omitempty"`
+}
+
+// ScopeSpendSplit is where a project's month went (D2-P11).
+type ScopeSpendSplit struct {
+	AgentUSD float64 `json:"agent_usd"`
+	ChatsUSD float64 `json:"chats_usd"`
+	JobsUSD  float64 `json:"jobs_usd"`
 }
