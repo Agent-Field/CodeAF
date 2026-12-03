@@ -159,8 +159,10 @@ registers with its own Factory service access, so it has a service identity of i
 - **Which jobs it takes.** Any member's job. A person's own runner keeps its rule: that person's jobs, and unassigned
   work in repositories they agreed to take. Unassigned work with nobody behind it is never the server runner's.
 - **Who a job runs as.** The member who started it. Model calls go through the Factory model door with the job's own
-  access. Git goes through the server's job git door with that member's GitHub access: the access they stored on the
-  server, or else their GitHub sign-in. No shared token is used.
+  access. The server's job git door calls GitHub with that member's GitHub access (the access they stored on the
+  server, or else their GitHub sign-in), for the job's own repository only. The runner holds no GitHub token. Not yet:
+  the SWE-AF and PR-AF nodes still use the stack's `GH_TOKEN`, and the runner's own steps do not route git through the
+  door yet.
 - **No GitHub access.** The job is not failed. It waits in Needs you and asks the member who started it. They answer
   yes once they have added their GitHub access, and the job goes back to the queue, or no to stop it.
 - **Who sees it.** The organization's job page shows these jobs with their live state and Needs you asks, spending caps

@@ -808,8 +808,8 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 	server := serverRunnerTarget(target)
 	if server {
 		// The server runner has no person to ask about: it is the
-		// organization's, under its service identity, on a team factory.
-		me.Handle, me.Mode = factory.ServerRunnerHandle, api.FactoryTeam
+		// organization's, on a team factory ([serverRunnerWorker] names it).
+		me.Mode = api.FactoryTeam
 	}
 	// A RUNNER THAT REGISTERS STARTS ITS AGENTFIELD NODE when this host is
 	// connected to a control plane, so a job it leases that runs on an

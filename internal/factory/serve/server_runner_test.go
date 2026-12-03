@@ -163,6 +163,16 @@ func TestTheJobGitDoorCarriesTheStartersAccessForAHeldJobOnly(t *testing.T) {
 	if len(seen) != 1 || seen[0] != "/acme/api.git/info/refs "+want {
 		t.Fatalf("upstream saw %q, want the starter's access %q", seen, want)
 	}
+	otherRepo := func() int {
+		r := httptest.NewRequest("GET", api.FactoryGitPath+strconv.Itoa(held)+"/"+host+"/acme/secret.git/info/refs?service=git-upload-pack", nil)
+		r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("runner:"+testRunnerToken)))
+		w := httptest.NewRecorder()
+		rg.h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := otherRepo(); code != http.StatusForbidden {
+		t.Fatalf("git for another repository through a held job = %d", code)
+	}
 	if code := door(other, testRunnerToken); code != http.StatusForbidden {
 		t.Fatalf("git for a job the runner does not hold = %d", code)
 	}
@@ -171,5 +181,19 @@ func TestTheJobGitDoorCarriesTheStartersAccessForAHeldJobOnly(t *testing.T) {
 	}
 	if len(seen) != 1 {
 		t.Fatalf("a refused request reached the git host: %q", seen)
+	}
+}
+
+// A NO STOPS the job; the words "stop" stop it even with yes set.
+func TestStoppingAJobThatWaitsOnGitHubAccess(t *testing.T) {
+	rg := newServerRunnerOrg(t)
+	memberGitHub(t, map[string]string{})
+	attached := rg.attachServerRunner(t, testRunnerToken, http.StatusCreated)
+	job := rg.add(t, "santosh")
+	rg.request(t, "GET", "/v1/workers/pull", attached.Credential, nil, http.StatusNoContent, nil)
+	rg.do(t, "santosh", "POST", "/v1/jobs/"+strconv.Itoa(job.ID)+"/answer", -1, map[string]any{"yes": true, "words": "stop"}, http.StatusOK, nil)
+	it, _ := rg.st.Get(job.ID)
+	if !factory.StoppedByPerson(it) {
+		t.Fatalf("after stop the job is %s %q", it.State, it.QKind)
 	}
 }

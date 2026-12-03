@@ -395,7 +395,7 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, it factory.Item
 		return
 	}
 	if it.QKind == factory.QKindGitHubAccess && h.config.Store != nil {
-		h.answerGitHubAccess(w, r, it, yes || factory.IsContinue(yes, words))
+		h.answerGitHubAccess(w, r, it, factory.IsContinue(yes, words))
 		return
 	}
 	if factory.IsContinue(yes, words) && it.QKind == "cap" && h.config.Store != nil {

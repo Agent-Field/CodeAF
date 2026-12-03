@@ -423,6 +423,12 @@ The desk's **Register this computer** action uses your current Factory sign-in. 
 
 In an organization's factory the operator can make one of their own runners **the organization's**: the Computers list then says it is owned by the organization ("owned by Acme") and still names who enrolled it, and it stays the organization's when it joins again. Nothing else changes: it runs the same jobs, with the same sign-in and keys, and the same people see it. Nobody but the operator can do this.
 
+### the organization's server runner — jobs members start run on the organization server, "no GitHub access there yet"
+
+In an organization, Factory runs on the organization server. Its stack's runner joins the server as **the organization's server runner** on its own (the operator's `CODEAF_ORG_RUNNER_URL`), with its Factory service access and no person's sign-in, and starts its AgentField node when it registers. It takes any member's job; a person's own runner still takes only that person's jobs. Each job runs as the member who started it: its model calls are the job's own at the Factory model door, and its git goes through the server with that member's GitHub access.
+
+A job whose starter has no GitHub access on the server waits in Needs you: "This job runs as you on the organization's server, and you have no GitHub access there yet." Only the starter answers. Sign in with GitHub or add your GitHub access in Settings, then answer yes and the job goes back to the queue; a yes before that is refused with "You still have no GitHub access on the organization's server." No stops the job. The Computers list shows the server runner, owned by the organization, to admins and the operator.
+
 ### a runner's model provider — needs a model provider, provider base URL is required
 
 A joined runner runs every step with the model provider of its own codeaf home: the same service, base URL and key `codeaf chat` on that home would use, from the shell (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `CODEAF_BASE_URL`) or from the home's saved key and connected services. Nothing is entered again at `runner join`; `--model` and `--one-model` only choose the model. A home with no provider configured joins and shows on the factory's runner list as **needs a model provider** (state `needs_provider`), and the factory leases it no step, so queued jobs wait for a runner that can run them instead of failing with "provider base URL is required".

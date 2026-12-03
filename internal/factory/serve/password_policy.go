@@ -24,7 +24,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	_ "embed"
-	"github.com/Agent-Field/codeaf/internal/factory"
 	"io"
 	"regexp"
 	"slices"
@@ -33,6 +32,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 //go:embed common_passwords.txt.gz

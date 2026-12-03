@@ -657,16 +657,15 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 				})
 				var err error
 				held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
-					if !h.serverRunnerAdmits(worker, it, githubAsks) {
-						return false
-					}
 					allowed := false
 					if policyErr == nil {
 						gate, err := periodGate()
 						allowed = err == nil && gate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
 					}
 					spendBlocked = spendBlocked || !allowed
-					return allowed
+					// The server runner's own rule comes after the spend gates,
+					// so a job held at a cap is never asked about GitHub.
+					return allowed && h.serverRunnerAdmits(worker, it, githubAsks)
 				})
 				return err
 			})

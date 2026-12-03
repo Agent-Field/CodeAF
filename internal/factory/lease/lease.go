@@ -129,8 +129,8 @@ type Worker struct {
 	Server bool
 }
 
-// serverRunner is whether worker is the organization's server runner.
-func serverRunner(worker Worker) bool {
+// ServerRunner is whether worker is the organization's server runner.
+func ServerRunner(worker Worker) bool {
 	return worker.Server && factory.NormalizeHandle(worker.Handle) == factory.ServerRunnerHandle
 }
 
@@ -698,7 +698,7 @@ func eligible(it factory.Item, worker Worker) bool {
 	// THE ORGANIZATION'S SERVER RUNNER takes every member's job, and runs it
 	// as that member. A job with no member has nobody to run as and stays for
 	// the personal runners' consented rule below.
-	if serverRunner(worker) {
+	if ServerRunner(worker) {
 		return it.Person() != ""
 	}
 	if owner := it.Person(); owner != "" {

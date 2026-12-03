@@ -219,9 +219,11 @@ has to pair it. When it registers it also starts its AgentField node.
   takes it. A person's own runner, joined with `codeaf runner join`, still takes only that person's jobs, plus unassigned
   work in repositories they said yes to. Unassigned work with nobody behind it is never the server runner's.
 - **Each job runs as the member who started it.** Its model calls go through the Factory model door with the job's own
-  access (below). Its git goes through the server's job git door, `/v1/factory/git/{job}/...`, which calls GitHub with
-  that member's own GitHub access: what they stored on the server, or else their GitHub sign-in. The runner holds no
-  GitHub token.
+  access (below). The server's job git door, `/v1/factory/git/{job}/{host}/{owner}/{repo}.git/...`, calls GitHub with
+  that member's own GitHub access (what they stored on the server, or else their GitHub sign-in), for the job's own
+  repository only and only while the server runner holds the job. The runner holds no GitHub token. Not yet: the pinned
+  SWE-AF and PR-AF nodes still clone and push with the stack's `GH_TOKEN`, and the runner's own steps do not route
+  their git through the door yet.
 - **A member with no GitHub access is asked, not failed.** Their job waits in Needs you with "This job runs as you on the
   organization's server, and you have no GitHub access there yet." Only they can answer. A yes once they have signed in
   with GitHub or added their access sends the job back to the queue; a no stops it.

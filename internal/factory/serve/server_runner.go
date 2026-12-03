@@ -69,7 +69,7 @@ func (h *Handler) memberGitHub(handle string) (string, error) {
 // starter has GitHub access here. Jobs refused on it are added to asks, to be
 // put in Needs you once the pull's locks are let go.
 func (h *Handler) serverRunnerAdmits(worker lease.Worker, it factory.Item, asks map[int]bool) bool {
-	if !worker.Server || factory.NormalizeHandle(worker.Handle) != factory.ServerRunnerHandle {
+	if !lease.ServerRunner(worker) {
 		return true
 	}
 	key, err := h.memberGitHub(it.Person())
@@ -114,10 +114,17 @@ func (h *Handler) answerGitHubAccess(w http.ResponseWriter, r *http.Request, it 
 		h.fail(w, http.StatusConflict, factory.GitHubAccessStill)
 		return
 	}
-	h.finish(w, h.config.Store.Update(it.ID, func(cur *factory.Item) error {
-		factory.GitHubAccessGiven(cur)
+	err = h.config.Store.Update(it.ID, func(cur *factory.Item) error {
+		if !factory.GitHubAccessGiven(cur) {
+			return errGitHubAskStale
+		}
 		return nil
-	}))
+	})
+	if errors.Is(err, errGitHubAskStale) {
+		h.fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	h.finish(w, err)
 }
 
 // runnerGitHostsHook replaces the git hosts the job git door reaches, in tests.
@@ -146,9 +153,10 @@ var runnerGitDefaultTransport = &http.Transport{Proxy: nil, ResponseHeaderTimeou
 
 // The job git door's own refusals.
 const (
-	jobGitSignIn   = "Only the organization's server runner uses this git door."
-	jobGitNotHeld  = "The server runner does not hold that job now."
-	jobGitNoAccess = "The person who started this job has no GitHub access on this server."
+	jobGitSignIn    = "Only the organization's server runner uses this git door."
+	jobGitNotHeld   = "The server runner does not hold that job now."
+	jobGitNoAccess  = "The person who started this job has no GitHub access on this server."
+	jobGitOtherRepo = "This job's git door opens its own repository only."
 )
 
 func (h *Handler) jobGitPath(r *http.Request) bool {
@@ -193,6 +201,12 @@ func (h *Handler) jobGit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, jobGitNotHeld, http.StatusForbidden)
 		return
 	}
+	// ONE JOB OPENS ITS OWN REPOSITORY, never every one its starter's
+	// access reaches.
+	if !strings.EqualFold(request.repo, factory.RepoOf(it)) {
+		http.Error(w, jobGitOtherRepo, http.StatusForbidden)
+		return
+	}
 	key, err := h.memberGitHub(it.Person())
 	if err != nil {
 		http.Error(w, gitAccessUnreadable, http.StatusForbidden)
@@ -218,4 +232,4 @@ func (h *Handler) jobGit(w http.ResponseWriter, r *http.Request) {
 
 // errGitHubAskStale leaves a job that is no longer queued, or already asks,
 // unwritten.
-var errGitHubAskStale = errors.New("the job no longer waits to be asked")
+var errGitHubAskStale = errors.New("this job no longer waits on GitHub access")
