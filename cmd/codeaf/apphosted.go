@@ -121,7 +121,20 @@ func appHostedDoorError(door *orgDoor, err error) error {
 		switch call.status {
 		case 0:
 			return appHostedWords(appwire.CodeUnreachable, door, call.words)
-		case http.StatusUnauthorized, http.StatusForbidden:
+		case http.StatusUnauthorized:
+			return appHostedSignIn(door.host)
+		case http.StatusForbidden:
+			// A 403 IS NOT ALWAYS A MISSING SIGN-IN. The person is signed in and
+			// the server refused this one chat, in a sentence of its own that
+			// says why: a chat that read a canvas its owner can no longer open
+			// (api.ReasonSourceUnavailable). "Sign in first" would send them to
+			// do something that changes nothing, so the server's sentence is
+			// passed through with its reason. Any other 403 keeps the sign-in
+			// wording, as before.
+			if call.reason == api.ReasonSourceUnavailable && call.serverSaid {
+				return &appwire.Error{Code: appwire.CodeForbidden, Message: door.clean(call.words),
+					Detail: appwire.FactoryRefusal{Reason: call.reason}}
+			}
 			return appHostedSignIn(door.host)
 		case http.StatusBadRequest:
 			return appHostedWords(appwire.CodeBadParams, door, call.words)

@@ -2092,7 +2092,10 @@ or a filing into a project, a mention, a shared copy) answers them HTTP 403 with
 longer open, never which one: `This chat read a canvas you can no longer open, so its
 conversation and files are closed to you. Ask for access to that canvas to open the chat again.
 You can still see and remove who the chat is shared with, or delete it.` The chat is on no chat
-list while that holds. `factory.org_policy` `GET /v1/org/policy` answers the policy to any
+list while that holds. The app passes that refusal through as it is: a hosted method that meets
+it (`agents.open`, `agents.hosted_list` and the rest) fails `forbidden` with the server's
+sentence as its message and `detail: {reason: "source_unavailable"}`. A 401, and a 403 that
+carries no such reason, still read `signed_out` "Sign in to <host> first." `factory.org_policy` `GET /v1/org/policy` answers the policy to any
 member: `{rev, roles: [{name, verbs}], owner_role, org_role, defaults: {<kind>: {visibility}},
 sharing: {who}, operator: {role, sees_private, may_govern}, agents: {may_create, may_share,
 may_grant, default_scope, scopes?}, chats?: {move_by?, approvals_by?, wake_by?}}` (`chats` is present only when set, and
