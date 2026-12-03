@@ -50,8 +50,15 @@ func factorySpendWindow(w string) (string, error) {
 	return "", Errorf(CodeBadParams, "window is month or 30d")
 }
 
+// withFactoryOrgSpendFeature asks the question factoryOrgOf answers (an
+// engine that is both an organization door and a Factory) without building its
+// refusal: the hello is made for every connection, and an engine that is not
+// an organization's would pay two allocations for an error it throws away,
+// which is what the hello allocation law counts.
 func withFactoryOrgSpendFeature(hello Hello, e Engine) Hello {
-	if _, err := factoryOrgOf(e, ""); err == nil {
+	_, org := e.(FactoryOrg)
+	_, factory := e.(Factory)
+	if org && factory {
 		hello = withFeature(hello, FeatureOrgFactorySpend)
 	}
 	return hello
