@@ -1052,7 +1052,7 @@ func (c *Client) read() {
 			var turn Turn
 			if err := json.Unmarshal(frame.Payload, &turn); err == nil {
 				if turn.Error != "" {
-					c.follows(Following{Said: turn.Said, ClientID: turn.ClientID, Error: turn.Error})
+					c.follows(Following{Said: turn.Said, From: turn.From, ClientID: turn.ClientID, Error: turn.Error})
 				} else if turn.Stream != 0 {
 					c.followTurn(turn)
 				}

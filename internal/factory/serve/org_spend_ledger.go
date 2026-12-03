@@ -56,8 +56,8 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	// names decides what a row about ws says besides its person and amount.
-	// The operator and the person whose row it is are told all of it.
+	// seesProject and seesChat decide what a row says besides its person and
+	// amount. The operator and the person whose row it is are told all of it.
 	operator := h.isOperator(r)
 	v, err := h.wsViewer(r)
 	if !operator && h.failed(w, err) {

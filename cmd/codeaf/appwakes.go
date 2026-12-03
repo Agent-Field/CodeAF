@@ -73,9 +73,11 @@ func (b *appBackend) watchWakes(a *appAgent, live *appLive) func() {
 					// told the app what was running.
 					if turn.Error != "" {
 						b.removeOrgQueue(a, turn.ClientID)
+						// Every window on the chat is told now, so the entry says
+						// whose message it was.
 						b.emit.Emit(appwire.EventEntryAdded, appwire.EntryAdded{Entry: appwire.Entry{
 							ID: "queue-error:" + turn.ClientID, Agent: a.view.ID, Kind: appwire.EntryError,
-							At: b.now(), Text: turn.Error + "\n\n" + turn.Said,
+							At: b.now(), Text: turn.Error + "\n\n" + turn.Said, From: turn.From,
 						}})
 						continue
 					}

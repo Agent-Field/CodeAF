@@ -261,7 +261,10 @@ server's wire enforces the verbs whatever a window shows. `agents.open` attaches
 A hosted chat's user entry carries `from`: the handle of the organization member who
 sent the message, as the organization's server verified it (`<handle>'s bot` for a
 bot), never a display name. A client shows the person from the handle, as it does
-elsewhere. A message recorded before senders were kept carries no `from`.
+elsewhere. A message recorded before senders were kept carries no `from`. The `error`
+entry `queue-error:<client_id>` that reports a waiting message as failed carries the same
+`from` when the chat's computer told it live, because every window on the chat receives it,
+not only the sender's.
 
 `agents.hosted_files` (hello `agents.hosted_files`) lists the hosted session’s files
 or transfers a file selected on this computer. The action is `list`, `upload`,
