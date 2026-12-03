@@ -143,6 +143,9 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 			out.Changes = append(out.Changes, c)
 		}
 	}
+	if t, err = s.settleAsks(ctx, scope, t, out.Changes, now); err != nil {
+		return Applied{}, err
+	}
 	if q := strings.TrimSpace(u.Question); q != "" {
 		ask, err := s.openAskOnce(ctx, scope, t, u, q)
 		if err != nil {
@@ -183,7 +186,13 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 		flagged := u.NeedsYou && !(store.Later(x.Kind, x.Next, now) && store.YourStep(x.Kind, x.Next))
 		x.State = store.DeriveState(x.Kind, flagged || x.NeedsYou > 0, x.Next, now)
 		if u.Resolve {
-			if why := waitsOnYou(*x); why != "" {
+			// A resolving signal that moves the facts on settles the
+			// questions asked before it: the situation ended without you.
+			why := waitsOnYou(*x)
+			if len(out.Changes) > 0 && out.AskOpened == nil && !store.YourStep(x.Kind, x.Next) {
+				why = ""
+			}
+			if why != "" {
 				out.CloseRefused = why
 			} else {
 				x.State, out.Resolved = ab.StateResolved, true
@@ -204,6 +213,36 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 	}
 	out.Topic = t
 	return out, nil
+}
+
+// settleAsks closes the thread's open questions whose recommended choice
+// this update's new facts made true (store.ChoiceCameTrue): events answered
+// them. It returns the thread at its new revision.
+func (s *Service) settleAsks(ctx context.Context, scope ab.Scope, t ab.Topic, changes []Change, now time.Time) (ab.Topic, error) {
+	if len(changes) == 0 {
+		return t, nil
+	}
+	var values []string
+	for _, c := range changes {
+		values = append(values, c.To)
+	}
+	asks, err := s.st.AsksOf(ctx, scope, t.ID)
+	if err != nil {
+		return t, err
+	}
+	for _, a := range asks {
+		if !a.Open() || store.HomeAsk(a.Kind) || !a.OpenedAt.Before(now) || !store.ChoiceCameTrue(a.Recommended, values) {
+			continue
+		}
+		cur, err := s.st.GetTopic(ctx, scope, t.ID)
+		if err != nil {
+			return t, err
+		}
+		if t, err = s.st.SettleAsk(ctx, scope, cur.Rev, a.ID, "settled: "+a.Recommended); err != nil {
+			return t, err
+		}
+	}
+	return t, nil
 }
 
 // waitsOnYou says why a thread can't be resolved by a signal: an open Ask,

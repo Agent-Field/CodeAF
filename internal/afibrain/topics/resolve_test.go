@@ -1,7 +1,9 @@
 package topics
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
@@ -44,5 +46,52 @@ func TestApplyResolvesOnlyAThreadThatNoLongerWaitsOnYou(t *testing.T) {
 		Facts: []store.FactInput{{Slot: "amount", Value: "US$49.00"}}})
 	if !receipt.Created || receipt.Topic.State != ab.StateResolved {
 		t.Fatalf("a filed receipt stayed open: %+v", receipt.Topic)
+	}
+}
+
+// An open Ask is settled by events when what it recommended comes true on
+// the thread: "Take AC2422?" and then the rebooking onto AC2422. Nothing
+// waits on you any more, so the thread leaves Needs you. A fact that doesn't
+// carry the recommended choice leaves the question open.
+func TestAnAskIsSettledWhenItsRecommendedChoiceComesTrue(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	me := ab.ScopePersonal
+	trip := r.apply(me, Update{Key: "trip:lis", Kind: ab.KindTravel, Title: "Lisbon trip",
+		Facts: []store.FactInput{{Slot: "outbound", Value: "QX140 YYZ→LIS Fri 6 Mar 9:05 AM"}}})
+	r.apply(me, Update{Key: "trip:lis", Kind: ab.KindTravel, NeedsYou: true, Question: "Take QX902 at 12:30 PM instead?",
+		Options: []string{"Take QX902", "Call the airline"}, Recommended: "Take QX902",
+		Facts: []store.FactInput{{Slot: "status", Value: "outbound cancelled"}}})
+	r.advance(10 * time.Minute)
+	other := r.apply(me, Update{Key: "trip:lis", Kind: ab.KindTravel, Facts: []store.FactInput{{Slot: "return", Value: "QX141 LIS→YYZ Mon 9 Mar 5:05 PM"}}})
+	if other.Topic.NeedsYou != 1 {
+		t.Fatalf("an unrelated fact settled the question: %+v", other.Topic)
+	}
+	r.advance(40 * time.Minute)
+	got := r.apply(me, Update{Key: "trip:lis", Kind: ab.KindTravel,
+		Facts: []store.FactInput{{Slot: "outbound", Value: "QX902 YYZ→LIS Fri 6 Mar 12:30 PM"}, {Slot: "status", Value: "rebooked"}}})
+	if got.Topic.ID != trip.Topic.ID || got.Topic.NeedsYou != 0 || got.Topic.State == ab.StateWaitingYou {
+		t.Fatalf("the rebooking onto the recommended flight left the question open: %+v", got.Topic)
+	}
+	today, err := r.svc.Today(ctx, me, r.now)
+	if err != nil || has(ids(today.NeedsYou), trip.Topic.ID) {
+		t.Fatalf("a settled trip is in Needs you: %v %v", ids(today.NeedsYou), err)
+	}
+}
+
+// A resolving signal that moves the facts on settles the open Ask with the
+// thread: the incident resolved after the rollback the Ask proposed. Without
+// new facts the close stays refused (the test above).
+func TestAResolvingSignalWithNewFactsSettlesTheOpenAsk(t *testing.T) {
+	r := newRig(t)
+	me := ab.ScopePersonal
+	r.apply(me, Update{Key: "inc:api", Kind: ab.KindIncident, Title: "api 5xx", NeedsYou: true, Importance: 3,
+		Question: "Roll back deploy 7f3a?", Options: []string{"Roll back", "Keep investigating"}, Recommended: "Roll back",
+		Facts: []store.FactInput{{Slot: "status", Value: "5xx at 40%"}}})
+	r.advance(30 * time.Minute)
+	done := r.apply(me, Update{Key: "inc:api", Kind: ab.KindIncident, Resolve: true,
+		Facts: []store.FactInput{{Slot: "status", Value: "resolved after rollback, 5xx 0.2%"}}})
+	if done.Topic.State != ab.StateResolved || !done.Resolved {
+		t.Fatalf("the resolved incident stayed %s (%s)", done.Topic.State, done.CloseRefused)
 	}
 }

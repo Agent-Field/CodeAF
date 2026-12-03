@@ -13,6 +13,16 @@ import (
 // AskQuestion is the default Ask kind: a question with a ready answer.
 const AskQuestion = "question"
 
+// AskChannelCreate is a channel proposal ("Start #hiring for these 3
+// threads?"). It is a question in the home chat: it is anchored on a thread
+// the person recognizes, but it is not that thread's question.
+const AskChannelCreate = "channel_create"
+
+// HomeAsk reports an Ask kind that belongs to the home chat, not to the
+// thread it is anchored on: it never makes the thread wait on you, never
+// counts in its needs-you number and never folds into its Still open.
+func HomeAsk(kind string) bool { return kind == AskChannelCreate }
+
 // Ask is one question Afi put to the person on a Topic (the ASK-DESIGN
 // component). It is shown once and never re-asked: after 24 h unanswered it
 // ages into "Still open" (AgedAt) and may resurface at most once
@@ -151,8 +161,10 @@ func (s *Store) OpenAsk(ctx context.Context, scope ab.Scope, expectedRev int64, 
 		if err := tpEvent(ctx, tx, t.ID, now, ab.TopicEvent{Kind: ab.EventAskOpened, Note: a.ID}); err != nil {
 			return err
 		}
-		if err := moveTopicState(ctx, tx, &t, ab.StateWaitingYou, now, ""); err != nil {
-			return err
+		if !HomeAsk(a.Kind) {
+			if err := moveTopicState(ctx, tx, &t, ab.StateWaitingYou, now, ""); err != nil {
+				return err
+			}
 		}
 		prev := t.Rev
 		t.Rev++
@@ -199,7 +211,7 @@ func (s *Store) AnswerAsk(ctx context.Context, scope ab.Scope, id, answer string
 		}
 		if t.State.Open() {
 			var open int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM asks WHERE topic_id = ? AND scope = ? AND closed_at = 0`, t.ID, string(scope)).Scan(&open); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM asks WHERE topic_id = ? AND scope = ? AND closed_at = 0 AND kind != ?`, t.ID, string(scope), AskChannelCreate).Scan(&open); err != nil {
 				return err
 			}
 			if err := moveTopicState(ctx, tx, &t, DeriveState(t.Kind, open > 0, t.Next, now), now, ""); err != nil {

@@ -15,8 +15,9 @@ import (
 	"github.com/Agent-Field/codeaf/internal/automation"
 )
 
-// AskChannelCreate is the Ask kind of a channel proposal.
-const AskChannelCreate = "channel_create"
+// AskChannelCreate is the Ask kind of a channel proposal, a home-chat
+// question (store.HomeAsk).
+const AskChannelCreate = store.AskChannelCreate
 
 // declineOption is the proposal's "no" option.
 const declineOption = "Not now"
