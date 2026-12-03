@@ -31,7 +31,7 @@ steps:
 	if f.Steps["plan"].Model != "anthropic/claude-sonnet-4.5" {
 		t.Fatalf("plan = %+v", f.Steps["plan"])
 	}
-	if len(f.Problems) != 1 || f.Problems[0].Where != "model" {
+	if len(f.Problems) != 1 || f.Problems[0].Where != "steps.test.model" {
 		t.Fatalf("a check runs no model, and the file must say so: %+v", f.Problems)
 	}
 	stages := map[string]factory.Stage{}

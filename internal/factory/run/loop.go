@@ -235,6 +235,7 @@ func (r *Runner) Launch(id int) error {
 		}
 		return err
 	}
+	lp.awaitEnding(id)
 	lp.mu.Lock()
 	if lp.ctls[id] != nil {
 		lp.mu.Unlock()
@@ -525,6 +526,33 @@ func (lp *floorLoop) forget(c *loopCtl) {
 	c.cancel()
 	lp.release(c)
 }
+
+// awaitEnding waits, up to endingWait, for a control of id that is already
+// cancelled to let go. AN ENDING CONTROL IS NOT A RUN: drive keeps it while
+// it reaps the processes the job started ([processgroup.ReapMarked]), after
+// the stop is already stored, and a Start or a second Stop then must read the
+// stored job, not the control on its way out.
+func (lp *floorLoop) awaitEnding(id int) {
+	lp.mu.Lock()
+	c := lp.ctls[id]
+	if c == nil || c.released || c.ctx.Err() == nil {
+		lp.mu.Unlock()
+		return
+	}
+	if c.releasedDone == nil {
+		c.releasedDone = make(chan struct{})
+	}
+	done := c.releasedDone
+	lp.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(endingWait):
+	}
+}
+
+// endingWait bounds [floorLoop.awaitEnding]: the reap's own grace and kill
+// passes end well inside it.
+const endingWait = 10 * time.Second
 
 func (lp *floorLoop) ctl(id int) *loopCtl {
 	lp.mu.Lock()
@@ -2750,6 +2778,7 @@ func (r *Runner) Withdraw(id int) {
 // Stop ends a stream and keeps its branch; the item returns to new.
 func (r *Runner) Stop(id int) error {
 	lp := r.loop()
+	lp.awaitEnding(id)
 	if c := lp.ctl(id); c != nil {
 		if err := r.opts.Store.Update(id, func(it *factory.Item) error {
 			factory.MarkPersonStopped(it)
@@ -3069,6 +3098,7 @@ func (r *Runner) revive(it factory.Item) error {
 			return fmt.Errorf("the day rail is %s and today's spend has reached it", loopUSD(rail))
 		}
 	}
+	lp.awaitEnding(id)
 	lp.mu.Lock()
 	if lp.ctls[id] != nil {
 		lp.mu.Unlock()

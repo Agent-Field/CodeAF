@@ -17,7 +17,7 @@ func TestEveryStarterAddsToAnEmptyLibrary(t *testing.T) {
 			t.Fatalf("%s: %v", s.Name, err)
 		}
 		lib := mustLibrary(t, ed.Text)
-		got, ok := lib.Resolve(s.Name)
+		got, ok := WithLibrary(Defaults(), lib).Resolve(s.Name)
 		if !ok || got.From != FromLibrary || !reflect.DeepEqual(got.Steps, s.Steps) {
 			t.Fatalf("%s resolves to %+v (%v)", s.Name, got, ok)
 		}

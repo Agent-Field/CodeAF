@@ -124,7 +124,7 @@ func (h *Handler) objectFollow(w http.ResponseWriter, r *http.Request) {
 
 func applyObjectFollow(obj *followObject, followed store.ObjectFollow, who string) {
 	obj.Following, obj.FollowedRev, obj.ReadPosition = true, &followed.Rev, int64(followed.Position)
-	obj.FollowedAt = followed.FollowedAt
+	obj.FollowedAt, obj.FollowedBy = followed.FollowedAt, who
 	obj.seenRev = followed.SeenRev
 }
 
