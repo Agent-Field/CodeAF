@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
@@ -238,6 +240,12 @@ func (h *Handler) editSteps(w http.ResponseWriter, r *http.Request) {
 // ([Config.JobPipeline], pipeline.JobFile), so nothing bounds a job by a copy
 // saved or stopped since. dir is its checkout, "" when not known.
 func (h *Handler) jobPipeline(ctx context.Context, it factory.Item, dir string) (pipeline.File, error) {
+	// The organization's server runner has no GitHub access of its own: a
+	// read for the job it holds is made as the job's starter, as its doors
+	// are ([Handler.jobDoorOpen]).
+	if _, member, err := factorygithub.Member(ctx); member && errors.Is(err, factorygithub.ErrNoMember) {
+		ctx = factorygithub.WithMember(ctx, func() (string, error) { return h.memberGitHub(it.Person()) })
+	}
 	if h.config.JobPipeline != nil {
 		return h.config.JobPipeline(ctx, it, dir)
 	}

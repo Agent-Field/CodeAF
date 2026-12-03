@@ -370,6 +370,12 @@ func classify(err error) (int, string) {
 	// A start whose repository cannot be checked out here is a refusal with
 	// its own reason wherever it surfaces (startJob asks first; a Launch
 	// another door reaches says the same).
+	// A member's read refused for want of their own GitHub access is the
+	// github_access ask in words, never the server's connection missing.
+	var noAccess factory.NeedsGitHubAccess
+	if errors.As(err, &noAccess) {
+		return http.StatusConflict, api.ReasonGitHubAccess
+	}
 	var needs factory.NeedsCheckout
 	if errors.As(err, &needs) {
 		return http.StatusConflict, api.ReasonNeedsCheckout

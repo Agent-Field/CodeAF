@@ -34,3 +34,13 @@ func GitHubAccessGiven(it *Item) bool {
 	it.State, it.Question, it.QKind = StateQueued, "", ""
 	return true
 }
+
+// NeedsGitHubAccess is a read of Repo for a member on the organization's
+// server that found the member has no GitHub access there. A member's job
+// reads GitHub only as that member, never through a connection the server
+// holds, so the read is refused in words the member can act on.
+type NeedsGitHubAccess struct{ Repo string }
+
+func (e NeedsGitHubAccess) Error() string {
+	return "Add your GitHub access to start jobs on " + e.Repo + "."
+}

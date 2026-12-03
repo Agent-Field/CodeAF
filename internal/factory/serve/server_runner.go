@@ -11,6 +11,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 )
 
@@ -64,6 +65,30 @@ func (h *Handler) memberGitHub(handle string) (string, error) {
 		return key, err
 	}
 	return h.viewer.token(handle), nil
+}
+
+// withMemberGitHub marks a request to an organization's server as its
+// caller's ([factorygithub.WithMember]): every GitHub read the server makes
+// for it (a create's read of the repository's pipeline, a start's recheck of
+// its issue, its code owners) uses the caller's own GitHub access, the access
+// the job doors use, never a connection the server holds. A caller with none
+// is refused in words ([factory.NeedsGitHubAccess]). The server runner reads as
+// nobody: its jobs reach GitHub through their own doors.
+func (h *Handler) withMemberGitHub(r *http.Request, worker bool) *http.Request {
+	if h.mode() != api.FactoryTeam {
+		return r
+	}
+	if worker && lease.ServerRunner(requestWorker(r)) {
+		return r.WithContext(factorygithub.WithMember(r.Context(), nil))
+	}
+	caller := r
+	return r.WithContext(factorygithub.WithMember(r.Context(), func() (string, error) {
+		handle, err := h.callerHandle(caller)
+		if err != nil {
+			return "", err
+		}
+		return h.memberGitHub(handle)
+	}))
 }
 
 // serverRunnerAdmits is the server runner's own admission rule for a job: its

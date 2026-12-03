@@ -77,6 +77,13 @@ const (
 // answered before anything is written, so the job's version has not moved.
 const ReasonNeedsCheckout = "needs_checkout"
 
+// ReasonGitHubAccess is the reason on the 409 that refuses a member's read of
+// a repository on the organization's server because the member has no GitHub
+// access there: the error is [factory.NeedsGitHubAccess]'s sentence ("Add
+// your GitHub access to start jobs on owner/name."). The server never reads
+// for a member through a connection of its own.
+const ReasonGitHubAccess = "github_access"
+
 // QueueReadMaxBytes is the Desk transport limit for a full queue frame.
 const QueueReadMaxBytes = 8 << 20
 
