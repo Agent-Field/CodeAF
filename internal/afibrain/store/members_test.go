@@ -8,9 +8,9 @@ import (
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 )
 
-func newCollection(t *testing.T, s *Store, scope ab.Scope) ab.Topic {
+func newCollection(t *testing.T, s *Store, scope ab.Scope, name string) ab.Topic {
 	t.Helper()
-	c, err := s.CreateTopic(context.Background(), ab.Topic{Scope: scope, Kind: ab.KindTravel, Class: ab.ClassCollection, Key: "collection:travel", Title: "Travel", Origin: ab.OriginAuto, Rule: &ab.CollectRule{Kinds: []ab.Kind{ab.KindTravel}}})
+	c, err := s.CreateTopic(context.Background(), ab.Topic{Scope: scope, Kind: ab.KindGeneric, Class: ab.ClassCollection, Key: "channel:" + name, Title: name, Origin: ab.OriginAuto})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func newCollection(t *testing.T, s *Store, scope ab.Scope) ab.Topic {
 func TestMembersRemovedByYouStayRemoved(t *testing.T) {
 	ctx := context.Background()
 	s, _ := clockTest(t)
-	col := newCollection(t, s, ab.ScopePersonal)
+	col := newCollection(t, s, ab.ScopePersonal, "Travel")
 	if !col.Pinned {
 		t.Fatal("collections are always pinned")
 	}
@@ -65,12 +65,61 @@ func TestMembersRefuseCasesAsCollectionsAndOtherScopes(t *testing.T) {
 	if err := s.AddMember(ctx, ab.ScopePersonal, a.ID, b.ID, ab.MemberByYou); err == nil {
 		t.Fatal("a case took members")
 	}
-	col := newCollection(t, s, ab.ScopePersonal)
+	col := newCollection(t, s, ab.ScopePersonal, "Travel")
 	org := newTrip(t, s, ab.OrgScope("acme"), "c")
 	if err := s.AddMember(ctx, ab.ScopePersonal, col.ID, org.ID, ab.MemberByYou); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross scope member: %v", err)
 	}
 	if _, err := s.MembersOf(ctx, ab.OrgScope("acme"), col.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross scope members: %v", err)
+	}
+}
+
+func TestAThreadLivesInOneChannel(t *testing.T) {
+	ctx := context.Background()
+	s, _ := clockTest(t)
+	travel := newCollection(t, s, ab.ScopePersonal, "#Travel")
+	if travel.Title != "travel" {
+		t.Fatalf("channel name %q, want travel", travel.Title)
+	}
+	if _, err := s.CreateTopic(ctx, ab.Topic{Scope: ab.ScopePersonal, Kind: ab.KindGeneric, Class: ab.ClassCollection, Key: "channel:travel2", Title: "travel"}); !errors.Is(err, ErrChannelNameTaken) {
+		t.Fatalf("duplicate channel name: %v", err)
+	}
+	if _, err := s.CreateTopic(ctx, ab.Topic{Scope: ab.ScopePersonal, Kind: ab.KindGeneric, Class: ab.ClassCollection, Key: "channel:q3", Title: "q3 deals"}); err == nil {
+		t.Fatal("a channel name must be one lowercase word")
+	}
+	if c, err := s.FindChannelByName(ctx, ab.ScopePersonal, "#travel"); err != nil || c.ID != travel.ID {
+		t.Fatalf("find by name %+v %v", c, err)
+	}
+	money := newCollection(t, s, ab.ScopePersonal, "money")
+	trip := newTrip(t, s, ab.ScopePersonal, "booking:QX7")
+	if err := s.AddMember(ctx, ab.ScopePersonal, travel.ID, trip.ID, ab.MemberByKind); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddMember(ctx, ab.ScopePersonal, money.ID, trip.ID, ab.MemberByKind); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetTopic(ctx, ab.ScopePersonal, trip.ID)
+	if got.Channel != travel.ID || len(got.Collections) != 1 {
+		t.Fatalf("a rule moved a placed thread: channel %s collections %v", got.Channel, got.Collections)
+	}
+	if err := s.AddMember(ctx, ab.ScopePersonal, money.ID, trip.ID, ab.MemberByYou); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetTopic(ctx, ab.ScopePersonal, trip.ID)
+	if got.Channel != money.ID {
+		t.Fatalf("you moving it must win: %s", got.Channel)
+	}
+	if ms, _ := s.MembersOf(ctx, ab.ScopePersonal, travel.ID); len(ms) != 0 {
+		t.Fatalf("old channel still lists it: %+v", ms)
+	}
+	if list, _ := s.ListTopics(ctx, ab.ScopePersonal, ListFilter{CollectionID: money.ID}); len(list) != 1 || list[0].ID != trip.ID {
+		t.Fatalf("channel listing %+v", list)
+	}
+	if err := s.RemoveMember(ctx, ab.ScopePersonal, money.ID, trip.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.GetTopic(ctx, ab.ScopePersonal, trip.ID); got.Channel != "" {
+		t.Fatalf("removed thread still placed in %s", got.Channel)
 	}
 }

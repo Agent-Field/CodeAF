@@ -10,7 +10,7 @@ import (
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 )
 
-// Member is one case Topic inside a collection (many-to-many).
+// Member is the record of a thread (case) living in a channel (collection).
 type Member struct {
 	CollectionID string    `json:"collectionId"`
 	TopicID      string    `json:"topicId"`
@@ -24,65 +24,107 @@ func validReason(r string) bool {
 
 // memberPair loads both ends inside scope: the collection must be a
 // collection and the member a case.
-func memberPair(ctx context.Context, q tpQuerier, scope ab.Scope, collectionID, topicID string) error {
+func memberPair(ctx context.Context, q tpQuerier, scope ab.Scope, collectionID, topicID string) (ab.Topic, error) {
 	col, err := tpLoad(ctx, q, scope, collectionID)
 	if err != nil {
-		return err
+		return ab.Topic{}, err
 	}
 	if col.Class != ab.ClassCollection {
-		return fmt.Errorf("afibrain: %s is not a collection", collectionID)
+		return ab.Topic{}, fmt.Errorf("afibrain: %s is not a channel", collectionID)
 	}
 	t, err := tpLoad(ctx, q, scope, topicID)
 	if err != nil {
-		return err
+		return ab.Topic{}, err
 	}
 	if t.Class != ab.ClassCase {
-		return errors.New("afibrain: only cases join a collection")
+		return ab.Topic{}, errors.New("afibrain: only threads go in a channel")
 	}
-	return nil
+	return t, nil
 }
 
-// AddMember puts a case into a collection. Your hand wins over rules: once
-// you removed a case, a rule (kind or watch) never adds it back; only you
-// can (reason you). Adding an existing member is a no-op, except that you
-// adding it makes it yours.
+// AddMember places a thread (case) in a channel (collection). A thread
+// lives in at most one channel: topics.channel holds it, and topic_members
+// keeps the record (reason, when, and removals by you).
+//
+// Your hand wins over rules: a rule (kind or watch) never moves a thread that
+// already has a channel, and never puts back a thread you removed from that
+// channel. You (reason you) can always place or move it. Placing a thread
+// where it already is, is a no-op, except that you doing it makes it yours.
+// A move bumps the thread's revision so an open screen sees it changed.
 func (s *Store) AddMember(ctx context.Context, scope ab.Scope, collectionID, topicID, reason string) error {
 	if !validReason(reason) {
 		return fmt.Errorf("afibrain: unknown member reason %q", reason)
 	}
+	byYou := reason == ab.MemberByYou
 	return s.write(ctx, func(tx *sql.Tx) error {
-		if err := memberPair(ctx, tx, scope, collectionID, topicID); err != nil {
+		t, err := memberPair(ctx, tx, scope, collectionID, topicID)
+		if err != nil {
 			return err
+		}
+		if t.Channel != "" && t.Channel != collectionID && !byYou {
+			return nil
 		}
 		var removed int
 		var cur string
-		err := tx.QueryRowContext(ctx, `SELECT removed, reason FROM topic_members WHERE collection_id = ? AND topic_id = ?`, collectionID, topicID).Scan(&removed, &cur)
-		now := ms(s.tpNow(ctx))
+		err = tx.QueryRowContext(ctx, `SELECT removed, reason FROM topic_members WHERE collection_id = ? AND topic_id = ?`, collectionID, topicID).Scan(&removed, &cur)
+		now := s.tpNow(ctx)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			_, err = tx.ExecContext(ctx, `INSERT INTO topic_members(collection_id, topic_id, reason, added_at) VALUES (?,?,?,?)`, collectionID, topicID, reason, now)
-			return err
+			if _, err := tx.ExecContext(ctx, `INSERT INTO topic_members(collection_id, topic_id, reason, added_at) VALUES (?,?,?,?)`, collectionID, topicID, reason, ms(now)); err != nil {
+				return err
+			}
 		case err != nil:
 			return err
-		case reason == ab.MemberByYou && (removed != 0 || cur != ab.MemberByYou):
-			_, err = tx.ExecContext(ctx, `UPDATE topic_members SET removed = 0, reason = ?, added_at = CASE WHEN removed = 0 THEN added_at ELSE ? END WHERE collection_id = ? AND topic_id = ?`, reason, now, collectionID, topicID)
-			return err
+		case removed != 0 && !byYou:
+			return nil
+		case byYou && (removed != 0 || cur != ab.MemberByYou):
+			if _, err := tx.ExecContext(ctx, `UPDATE topic_members SET removed = 0, reason = ?, added_at = CASE WHEN removed = 0 THEN added_at ELSE ? END WHERE collection_id = ? AND topic_id = ?`, reason, ms(now), collectionID, topicID); err != nil {
+				return err
+			}
 		}
-		return nil
+		if t.Channel == collectionID {
+			return nil
+		}
+		if t.Channel != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE topic_members SET removed = 1, reason = ? WHERE collection_id = ? AND topic_id = ?`, ab.MemberByYou, t.Channel, topicID); err != nil {
+				return err
+			}
+		}
+		return tpSetChannel(ctx, tx, t, collectionID, now)
 	})
 }
 
-// RemoveMember takes a case out of a collection by your hand. The row stays,
-// marked removed, so no rule re-adds it.
+func tpSetChannel(ctx context.Context, q tpQuerier, t ab.Topic, channel string, now time.Time) error {
+	res, err := q.ExecContext(ctx, `UPDATE topics SET channel = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND scope = ? AND rev = ?`,
+		channel, ms(now), t.ID, string(t.Scope), t.Rev)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrStale
+	}
+	return nil
+}
+
+// RemoveMember takes a thread out of a channel by your hand; it goes back to
+// living only in the home chat. The record stays, marked removed, so no rule
+// puts it back.
 func (s *Store) RemoveMember(ctx context.Context, scope ab.Scope, collectionID, topicID string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		if err := memberPair(ctx, tx, scope, collectionID, topicID); err != nil {
+		t, err := memberPair(ctx, tx, scope, collectionID, topicID)
+		if err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO topic_members(collection_id, topic_id, reason, added_at, removed) VALUES (?,?,?,?,1)
+		now := s.tpNow(ctx)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO topic_members(collection_id, topic_id, reason, added_at, removed) VALUES (?,?,?,?,1)
  ON CONFLICT(collection_id, topic_id) DO UPDATE SET removed = 1, reason = excluded.reason`,
-			collectionID, topicID, ab.MemberByYou, ms(s.tpNow(ctx)))
-		return err
+			collectionID, topicID, ab.MemberByYou, ms(now)); err != nil {
+			return err
+		}
+		if t.Channel != collectionID {
+			return nil
+		}
+		return tpSetChannel(ctx, tx, t, "", now)
 	})
 }
 
@@ -94,7 +136,7 @@ func (s *Store) MembersOf(ctx context.Context, scope ab.Scope, collectionID stri
 	return s.members(ctx, `collection_id = ?`, collectionID)
 }
 
-// CollectionsOf lists the collections a case currently belongs to.
+// CollectionsOf lists the channel a thread currently lives in (at most one).
 func (s *Store) CollectionsOf(ctx context.Context, scope ab.Scope, topicID string) ([]Member, error) {
 	if _, err := tpLoad(ctx, s.db, scope, topicID); err != nil {
 		return nil, err

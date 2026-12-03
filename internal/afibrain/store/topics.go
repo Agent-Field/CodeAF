@@ -17,6 +17,10 @@ import (
 // ErrTopicClosed refuses a fact or an Ask on a Topic that is no longer open.
 var ErrTopicClosed = errors.New("afibrain: that topic is closed")
 
+// ErrChannelNameTaken refuses a second channel (collection) with the same
+// name in one scope; Afi reuses the existing channel instead.
+var ErrChannelNameTaken = errors.New("afibrain: a channel with that name already exists")
+
 // ErrKeyOpen refuses a second open Topic with the same key in one scope.
 var ErrKeyOpen = errors.New("afibrain: an open topic already tracks that key")
 
@@ -72,7 +76,7 @@ func tpNewID(prefix string) string {
 
 const tpCols = `id, scope, owner, kind, class, key, title, state, status, next, deadline_at, expires_at,
  importance, sources, results, follows, pinned, rule, closed_at, archived_at, chat_id, started_from,
- origin, seen_seq, muted, shown_rev, fact_rev, created_at, updated_at, rev`
+ origin, seen_seq, muted, shown_rev, fact_rev, created_at, updated_at, rev, channel`
 
 func tpScan(r tpScanner) (ab.Topic, error) {
 	var t ab.Topic
@@ -82,7 +86,7 @@ func tpScan(r tpScanner) (ab.Topic, error) {
 	err := r.Scan(&t.ID, &scope, &t.Owner, &kind, &class, &t.Key, &t.Title, &state, &status, &next,
 		&deadline, &expires, &t.Importance, &sources, &results, &t.Follows, &pinned, &rule, &closed,
 		&archived, &t.ChatID, &t.StartedFrom, &t.Origin, &t.SeenSeq, &muted, &t.ShownRev, &t.FactRev,
-		&created, &updated, &t.Rev)
+		&created, &updated, &t.Rev, &t.Channel)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -161,21 +165,11 @@ func tpFill(ctx context.Context, q tpQuerier, t *ab.Topic, allFacts bool) error 
 	}
 	t.Facts = facts
 	t.Collections = nil
-	rows, err := q.QueryContext(ctx, `SELECT collection_id FROM topic_members WHERE topic_id = ? AND removed = 0 ORDER BY added_at, collection_id`, t.ID)
-	if err != nil {
-		return err
+	if t.Channel != "" {
+		t.Collections = []string{t.Channel}
 	}
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			rows.Close()
-			return err
-		}
-		t.Collections = append(t.Collections, c)
-	}
-	rows.Close()
+	rows, err := q.QueryContext(ctx, `SELECT id, closed_at FROM asks WHERE topic_id = ? AND scope = ? ORDER BY opened_at, id`, t.ID, string(t.Scope))
 	t.Asks, t.NeedsYou = nil, 0
-	rows, err = q.QueryContext(ctx, `SELECT id, closed_at FROM asks WHERE topic_id = ? AND scope = ? ORDER BY opened_at, id`, t.ID, string(t.Scope))
 	if err != nil {
 		return err
 	}
@@ -268,10 +262,25 @@ func tpIsUniqueErr(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
+// tpUniqueErr maps a unique-index violation on topics to the error the person
+// can act on.
+func tpUniqueErr(err error) error {
+	if !tpIsUniqueErr(err) {
+		return err
+	}
+	if strings.Contains(err.Error(), "topics.name") {
+		return ErrChannelNameTaken
+	}
+	return ErrKeyOpen
+}
+
 // CreateTopic stores a new Topic and records its "created" event. Facts,
 // Collections, Asks, NeedsYou and the post counters are derived: set facts
-// with SetFact, members with AddMember, Asks with OpenAsk. A collection is
-// always pinned. Only one open Topic per (scope, key) may exist (ErrKeyOpen).
+// with SetFact, a thread's channel with AddMember, Asks with OpenAsk. A
+// collection (channel) is always pinned and its name is its Title as one
+// lowercase word (afibrain.ChannelName), unique per scope
+// (ErrChannelNameTaken). Only one open Topic per (scope, key) may exist
+// (ErrKeyOpen).
 func (s *Store) CreateTopic(ctx context.Context, t ab.Topic) (ab.Topic, error) {
 	if !t.Scope.Valid() {
 		return ab.Topic{}, ab.ErrScopeWall
@@ -286,9 +295,15 @@ func (s *Store) CreateTopic(ctx context.Context, t ab.Topic) (ab.Topic, error) {
 	if t.Class != ab.ClassCase && t.Class != ab.ClassCollection {
 		return ab.Topic{}, fmt.Errorf("afibrain: unknown topic class %q", t.Class)
 	}
+	name := ""
 	if t.Class == ab.ClassCollection {
 		t.Pinned = true
+		if name = ab.ChannelName(t.Title); name == "" {
+			return ab.Topic{}, fmt.Errorf("afibrain: a channel name is one lowercase word, not %q", t.Title)
+		}
+		t.Title = name
 	}
+	t.Channel = ""
 	if t.State == "" {
 		t.State = ab.StateActive
 	}
@@ -303,13 +318,13 @@ func (s *Store) CreateTopic(ctx context.Context, t ab.Topic) (ab.Topic, error) {
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO topics(id, scope, owner, kind, class, key, title, state, status, next,
  deadline_at, expires_at, importance, sources, results, follows, pinned, rule, chat_id, started_from, origin,
- muted, created_at, updated_at, rev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
+ muted, created_at, updated_at, rev, name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)`,
 			t.ID, string(t.Scope), t.Owner, string(t.Kind), string(t.Class), t.Key, t.Title, string(t.State),
 			tpJSON(t.Status), tpJSON(t.Next), msp(t.DeadlineAt), msp(t.ExpiresAt), int(t.Importance),
 			tpJSON(t.Sources), tpJSON(t.Results), t.Follows, tpBool(t.Pinned), tpRuleJSON(t.Rule), t.ChatID,
-			t.StartedFrom, t.Origin, tpBool(t.Muted), ms(now), ms(now))
+			t.StartedFrom, t.Origin, tpBool(t.Muted), ms(now), ms(now), name)
 		if tpIsUniqueErr(err) {
-			return ErrKeyOpen
+			return tpUniqueErr(err)
 		}
 		if err != nil {
 			return err
@@ -325,6 +340,19 @@ func (s *Store) CreateTopic(ctx context.Context, t ab.Topic) (ab.Topic, error) {
 // GetTopic reads one Topic with its current facts and derived counts.
 func (s *Store) GetTopic(ctx context.Context, scope ab.Scope, id string) (ab.Topic, error) {
 	t, err := tpLoad(ctx, s.db, scope, id)
+	if err != nil {
+		return t, err
+	}
+	return t, tpFill(ctx, s.db, &t, false)
+}
+
+// FindChannelByName returns the scope's channel (collection) with that name.
+func (s *Store) FindChannelByName(ctx context.Context, scope ab.Scope, name string) (ab.Topic, error) {
+	name = ab.ChannelName(name)
+	if !scope.Valid() || name == "" {
+		return ab.Topic{}, ErrNotFound
+	}
+	t, err := tpScan(s.db.QueryRowContext(ctx, `SELECT `+tpCols+` FROM topics WHERE scope = ? AND class = 'collection' AND name = ?`, string(scope), name))
 	if err != nil {
 		return t, err
 	}
@@ -378,7 +406,7 @@ func (s *Store) ListTopics(ctx context.Context, scope ab.Scope, f ListFilter) ([
 		}
 	}
 	if f.CollectionID != "" {
-		q += ` AND id IN (SELECT topic_id FROM topic_members WHERE collection_id = ? AND removed = 0)`
+		q += ` AND channel = ?`
 		args = append(args, f.CollectionID)
 	}
 	rows, err := s.db.QueryContext(ctx, q+` ORDER BY updated_at DESC, rowid DESC`, args...)
@@ -410,7 +438,8 @@ func (s *Store) ListTopics(ctx context.Context, scope ab.Scope, f ListFilter) ([
 // moved on). fn edits a copy. Identity (id, scope, owner, kind, class, key,
 // created) is fixed, and derived parts (facts, members, asks, post counters,
 // fact/seen revisions) are owned by their own methods, so fn's edits to them
-// are dropped. A state change goes through afibrain.Transition and is logged;
+// are dropped; a thread's channel moves only through AddMember and
+// RemoveMember, and a channel's name is fixed. A state change goes through afibrain.Transition and is logged;
 // entering a terminal state sets ClosedAt and closes the Topic's open Asks
 // silently. ArchivedAt follows afibrain.ArchiveAt and is never set by fn.
 // Reopening a resolved Topic is ReopenTopic's job.
@@ -454,12 +483,13 @@ func (s *Store) mutateTopic(ctx context.Context, scope ab.Scope, id string, expe
 			return err
 		}
 		if t.ID != old.ID || t.Scope != old.Scope || t.Owner != old.Owner || t.Kind != old.Kind ||
-			t.Class != old.Class || t.Key != old.Key || !t.CreatedAt.Equal(old.CreatedAt) {
+			t.Class != old.Class || t.Key != old.Key || !t.CreatedAt.Equal(old.CreatedAt) ||
+			(t.Class == ab.ClassCollection && t.Title != old.Title) {
 			return errors.New("afibrain: a topic's identity cannot change")
 		}
 		t.Facts, t.Collections, t.Asks, t.NeedsYou = old.Facts, old.Collections, old.Asks, old.NeedsYou
 		t.LastPostSeq, t.LastPostAt, t.FactRev, t.SeenSeq = old.LastPostSeq, old.LastPostAt, old.FactRev, old.SeenSeq
-		t.ArchivedAt = old.ArchivedAt
+		t.ArchivedAt, t.Channel = old.ArchivedAt, old.Channel
 		if t.Class == ab.ClassCollection {
 			t.Pinned = true
 		}
