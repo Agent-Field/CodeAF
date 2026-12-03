@@ -14,7 +14,7 @@ func TestEntriesCarryTheSearchRowTheirMessageWasPostedAs(t *testing.T) {
 	appMessageRefs = func(string) ([]store.MessageRef, error) {
 		return []store.MessageRef{{Seq: 10, Key: "yes"}, {Seq: 11, Key: "ans"}, {Seq: 12, Key: "yes"}, {Seq: 13, Key: "lost"}, {Seq: 14, Key: "lost"}}, nil
 	}
-	items := []session.DisplayEntry{{RefKey: "yes"}, {RefKey: "ans"}, {}, {RefKey: "yes"}, {RefKey: "lost"}}
+	items := []session.DisplayEntry{{DisplayExtras: &session.DisplayExtras{RefKey: "yes"}}, {DisplayExtras: &session.DisplayExtras{RefKey: "ans"}}, {}, {DisplayExtras: &session.DisplayExtras{RefKey: "yes"}}, {DisplayExtras: &session.DisplayExtras{RefKey: "lost"}}}
 	entries := []appwire.Entry{{ID: "u0"}, {ID: "a0.0"}, {ID: "t0"}, {ID: "u1"}, {ID: "u2"}}
 	appStampMessageSeqs("chat", entries, []int{0, 1, 2, 3, 4}, items)
 	want := []int64{10, 11, 0, 12, 0}

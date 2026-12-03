@@ -720,7 +720,7 @@ func TestTeamPausedMembersTaskLandingIsKeptAsARecord(t *testing.T) {
 		t.Fatal("a task landing started a paused member's turn")
 	}
 	entries := web.Transcript()
-	if len(entries) != 1 || !entries[0].RoutineCompletion || len(entries[0].CompletionTasks) != 1 || entries[0].CompletionTasks[0].ID != run.row {
+	if len(entries) != 1 || !entries[0].RoutineCompletion || len(entries[0].CompletionTasks()) != 1 || entries[0].CompletionTasks()[0].ID != run.row {
 		t.Fatalf("the held landing lost its task's identity: %+v", entries)
 	}
 	journal, err := os.ReadFile(fixture.web)
@@ -780,7 +780,7 @@ func heldGraphResult(t *testing.T, agent *Agent, journalPath string, id uint64, 
 	held := false
 	for _, entry := range agent.Transcript() {
 		if strings.Contains(entry.Text, want) {
-			held = entry.RoutineCompletion && len(entry.CompletionTasks) == 1 && entry.CompletionTasks[0].ID == id
+			held = entry.RoutineCompletion && len(entry.CompletionTasks()) == 1 && entry.CompletionTasks()[0].ID == id
 		}
 	}
 	if !held {

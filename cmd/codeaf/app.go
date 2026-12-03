@@ -4768,7 +4768,7 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 			msg := m
 			entry.ID, entry.Kind, entry.Text, entry.Msg = appAnswerEntryID(n, msg), appwire.EntryAnswer, strings.TrimSpace(item.Text), &msg
 			entry.Text, entry.Anchors = afiresult.ParseAnchors(entry.Text)
-			entry.ThinkingMS = item.ThinkingMS
+			entry.ThinkingMS = item.ThinkingMS()
 			if update[i] && item.Role == "assistant" {
 				entry.Kind = appwire.EntryUpdate
 			}
