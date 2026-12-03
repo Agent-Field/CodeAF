@@ -141,3 +141,27 @@ func TestLoopCarriesToolCallsThroughTheFunnel(t *testing.T) {
 		t.Fatalf("carried reasoning = %+v", carried)
 	}
 }
+
+// One live tool turn through the funnel: the model calls the tool, its answer and working go back, and it answers.
+func TestLiveToolLoopSmoke(t *testing.T) {
+	if os.Getenv("AFI_PE_SMOKE") != "1" {
+		t.Skip("set AFI_PE=1 AFI_PE_SMOKE=1 for one live tool loop")
+	}
+	c := Open(t)
+	var reasoned bool
+	tools := []Tool{{Name: "lookup", Description: "Look up the release codename.", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}}
+	msgs := []Message{{Role: "user", Content: "Call lookup once, then tell me the release codename in one word."}}
+	first, err := c.Chat(context.Background(), "smoke-tool#0", Request{Messages: msgs, Tools: tools, MaxTokens: 2000, Reasoning: "low"})
+	if err != nil || len(first.ToolCalls) == 0 {
+		t.Fatalf("first turn: %v %+v", err, first)
+	}
+	reasoned = first.Reasoning != nil
+	msgs = append(msgs, Message{Role: "assistant", Content: first.Content, ToolCalls: first.ToolCalls, Reasoning: first.Reasoning},
+		Message{Role: "tool", ToolCallID: first.ToolCalls[0].ID, Content: "cedar"})
+	second, err := c.Chat(context.Background(), "smoke-tool#1", Request{Messages: msgs, Tools: tools, MaxTokens: 2000, Reasoning: "low"})
+	if err != nil || !strings.Contains(strings.ToLower(second.Content), "cedar") {
+		t.Fatalf("second turn: %v %q", err, second.Content)
+	}
+	ledger, _ := os.ReadFile(filepath.Join(c.Out, "ledger.jsonl"))
+	t.Logf("reasoning carried back: %v; spent $%.5f over %d calls\n%s", reasoned, c.spent, c.calls, ledger)
+}
