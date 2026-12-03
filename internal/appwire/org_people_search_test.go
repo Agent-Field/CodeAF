@@ -6,10 +6,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
-	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"testing"
+
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
@@ -84,12 +84,12 @@ func TestSearchAllAddsPeopleOnlyWithAnExplicitOrganization(t *testing.T) {
 type searchCallerKey struct{}
 type switchingSearchEngine struct {
 	universalPeopleSearchEngine
-	reads atomic.Int32
+	reads int
 }
 
 func (e *switchingSearchEngine) FactoryOrgReadScope(ctx context.Context, _ string) (context.Context, func() error, error) {
 	return context.WithValue(ctx, searchCallerKey{}, true), func() error {
-		if e.reads.Load() > 1 {
+		if e.reads > 1 {
 			return Errorf(CodeConflict, "sign-in switched")
 		}
 		return nil
@@ -97,7 +97,7 @@ func (e *switchingSearchEngine) FactoryOrgReadScope(ctx context.Context, _ strin
 }
 
 func (e *switchingSearchEngine) FactoryOrgCall(ctx context.Context, conn string, req OrgRequest, out any) error {
-	e.reads.Add(1)
+	e.reads++
 	return e.universalPeopleSearchEngine.FactoryOrgCall(ctx, conn, req, out)
 }
 
