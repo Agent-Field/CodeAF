@@ -195,7 +195,7 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 		reads, writes := []string{}, []string{}
 		if reply.Watch {
 			for _, method := range liveMethods {
-				if allowsLiveRead(c, method) {
+				if allowsLiveRead(c, method) && hasPhoneCatalog(r.cfg.Engine, method) {
 					reads = append(reads, method)
 				}
 			}
@@ -207,7 +207,18 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 				}
 			}
 		}
-		value = map[string]any{"v": clientproto.LiveVersion, "reads": reads, "queue_writes": writes}
+		capabilities := map[string]any{"v": clientproto.LiveVersion, "reads": reads, "queue_writes": writes}
+		if r.phonePush != nil {
+			capabilities["push"] = 1
+		}
+		value = capabilities
+	} else if req.Method == "phone.push.register" || req.Method == "phone.push.revoke" {
+		result, reason := r.phonePushRequest(c, req, reply.Watch)
+		if reason != "" {
+			reply.Error = reason
+			return
+		}
+		value = result
 	} else {
 		if !reply.Watch {
 			reply.Error = "watch_denied"
@@ -233,19 +244,35 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 	return
 }
 
-var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.start.rules", "phone.start.quote", "phone.models"}
+var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.receipts", "phone.start.rules", "phone.start.quote", "phone.models", "phone.history", "phone.history.index", "phone.search", "phone.projects", "phone.tasks", "phone.crews", "phone.crew.log", "phone.factory", "phone.runners", clientproto.ReadLibrary, clientproto.ReadArtifacts, clientproto.ReadStanding, "phone.library.search", "phone.roles", "phone.skills", "phone.library.ask.quote", "phone.evidence", "phone.aside.quote"}
 
 func allowsLiveRead(c Client, method string) bool {
 	switch method {
-	case "phone.receipt":
-		return slices.Contains(c.Methods, clientproto.MethodDecision) || slices.Contains(c.Methods, clientproto.MethodStart)
+	case "phone.evidence":
+		return allowsLiveRead(c, "phone.needs")
+	case "phone.aside.quote":
+		return allowsLiveRead(c, "phone.evidence") && slices.Contains(c.Methods, clientproto.MethodAside)
+	case "phone.receipt", "phone.receipts":
+		return slices.Contains(c.Methods, clientproto.MethodDecision) || slices.Contains(c.Methods, clientproto.MethodStart) || slices.Contains(c.Methods, clientproto.MethodWork) || slices.Contains(c.Methods, clientproto.MethodAside)
 	case "phone.start.rules", "phone.start.quote", "phone.models":
 		return slices.Contains(c.Methods, clientproto.MethodStart)
+	case "phone.projects", "phone.crews", "phone.crew.log":
+		return slices.Contains(c.Methods, clientproto.MethodWork) && slices.Contains(c.Reads, "agents.list")
+	case "phone.tasks":
+		return slices.Contains(c.Methods, clientproto.MethodWork) && slices.Contains(c.Reads, "tasks.list")
+	case clientproto.ReadArtifacts:
+		return slices.Contains(c.Reads, method) && slices.Contains(c.Reads, "agents.entries")
+	case "phone.library.ask.quote":
+		return slices.Contains(c.Reads, clientproto.ReadLibrary) && slices.Contains(c.Methods, clientproto.MethodAside)
+	case "phone.library.search", "phone.roles", "phone.skills":
+		return slices.Contains(c.Reads, clientproto.ReadLibrary)
+	case "phone.factory", "phone.runners":
+		return slices.Contains(c.Methods, clientproto.MethodWork)
 	case "phone.needs":
-		return slices.Contains(c.Reads, "inbox.list")
+		return slices.Contains(c.Reads, "inbox.list") || slices.Contains(c.Methods, clientproto.MethodWork)
 	case "phone.changes":
 		return allowsLiveRead(c, "phone.needs") || slices.Contains(c.Reads, "agents.list") || slices.Contains(c.Reads, "spend.today")
-	case "phone.events":
+	case "phone.events", "phone.history", "phone.history.index", "phone.search":
 		return slices.Contains(c.Reads, "agents.entries")
 	}
 	return slices.Contains(liveMethods, method) && slices.Contains(c.Reads, method)
@@ -256,18 +283,46 @@ func (r *Runner) readPhoneResource(c Client, listing directory.Listing, req clie
 		return nil, "unavailable"
 	}
 	switch req.Method {
+	case clientproto.ReadStanding:
+		return r.phoneStanding(c, req.Params)
+	case clientproto.ReadArtifacts:
+		return r.phoneArtifacts(req.Params, r.held(listing))
+	case clientproto.ReadLibrary:
+		return r.phoneLibrary(req.Params)
+	case "phone.library.ask.quote":
+		return r.quotePhoneLibrary(c, req.Params)
+	case "phone.library.search":
+		return r.phoneLibrarySearch(req.Params)
+	case "phone.roles", "phone.skills":
+		return r.phoneDirectory(req.Method, req.Params)
+	case "phone.runners":
+		return r.phoneRunners(req.Params)
+	case "phone.evidence", "phone.aside.quote":
+		return r.phoneAsideRead(c, listing, req)
+	case "phone.projects", "phone.tasks", "phone.crews", "phone.crew.log", "phone.factory":
+		return r.readPhoneWork(c, listing, req)
+	case "phone.history", "phone.history.index":
+		return r.phoneHistory(listing, req)
+	case "phone.search":
+		return r.searchPhoneHistory(listing, req)
 	case "phone.start.rules":
-		if strictJSON(req.Params, &struct{}{}) != nil {
+		var p struct {
+			V int `json:"v"`
+		}
+		if strictJSON(req.Params, &p) != nil || p.V < 0 || p.V > phoneStartRulesVersion {
 			return nil, "bad_call"
 		}
-		return phoneStartRules(), ""
+		return r.phoneStartRules(c, max(1, p.V)), ""
 	case "phone.start.quote":
 		return r.quotePhoneStart(c, listing, req.Params)
 	case "phone.models":
 		return r.phoneModels(req.Params)
 	}
+	if req.Method == "phone.receipts" {
+		return r.phoneReceipts(c, req.Params)
+	}
 	if req.Method == "phone.receipt" {
-		return r.phoneReceipt(c, req)
+		return r.phoneReceipt(c, listing, req)
 	}
 	if req.Method == "phone.needs" || req.Method == "phone.changes" {
 		return r.personalFeed(c, listing, req)

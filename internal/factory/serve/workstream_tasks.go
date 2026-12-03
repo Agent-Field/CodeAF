@@ -155,13 +155,22 @@ func (h *Handler) readTasks(r *http.Request, ws factory.OrgWorkstream) ([]factor
 	if err != nil {
 		return nil, err
 	}
-	return h.readTasksWith(ws, jobs)
+	out, err := h.readTasksWith(ws, jobs)
+	if err != nil {
+		return nil, err
+	}
+	h.fillRuns(ws.ID, out)
+	h.fillStarts(out)
+	return out, nil
 }
 
-// jobsByWorkstream is every job the caller may see, by its workstream: the
-// jobs [Handler.workstreamJobs] answers for each workstream, read from the
-// floor once for a reader that walks many workstreams.
-func (h *Handler) jobsByWorkstream(r *http.Request) (map[string]map[int]factory.Item, error) {
+// jobsByWorkstream reads the floor once for a reader walking several projects.
+// Only repositories in the requested projects are checked because a check
+// can expire a credential or report a rate limit on the request.
+func (h *Handler) jobsByWorkstream(r *http.Request, scope []factory.OrgWorkstream) (map[string]map[int]factory.Item, error) {
+	if len(scope) == 0 {
+		return nil, nil
+	}
 	items, err := h.config.Store.List()
 	if err != nil {
 		return nil, err
@@ -170,29 +179,45 @@ func (h *Handler) jobsByWorkstream(r *http.Request) (map[string]map[int]factory.
 	if err != nil {
 		return nil, err
 	}
-	sight := h.jobSight(r)
+	grouped := make(map[string][]int, len(scope))
+	for _, ws := range scope {
+		grouped[ws.ID] = nil
+	}
+	for i := range items {
+		ws := h.jobWorkstreamOf(items[i], member)
+		if _, included := grouped[ws]; included {
+			grouped[ws] = append(grouped[ws], i)
+		}
+	}
+	sight := h.jobSightWith(r, member)
+	auth, _ := r.Context().Value(authErrorKey{}).(*authErrorState)
 	repos := map[string]bool{}
-	out := map[string]map[int]factory.Item{}
-	for _, it := range items {
-		repo := itemRepo(it)
-		visible, known := repos[repo]
-		if !known {
-			visible = h.repoVisible(r, repo)
-			repos[repo] = visible
+	out := make(map[string]map[int]factory.Item, len(scope))
+	for _, ws := range scope {
+		for _, i := range grouped[ws.ID] {
+			it := items[i]
+			repo := itemRepo(it)
+			visible, known := repos[repo]
+			// A later probe can end this sign-in. In that case the current
+			// credential decides whether even a previously allowed repo is visible.
+			if !known || auth != nil && auth.err != nil {
+				visible = h.repoVisible(r, repo)
+				repos[repo] = visible
+			}
+			if !visible || !sight(it) {
+				continue
+			}
+			if out[ws.ID] == nil {
+				out[ws.ID] = map[int]factory.Item{}
+			}
+			out[ws.ID][it.ID] = it
 		}
-		if !visible || !sight(it) {
-			continue
-		}
-		ws := h.jobWorkstreamOf(it, member)
-		if out[ws] == nil {
-			out[ws] = map[int]factory.Item{}
-		}
-		out[ws][it.ID] = it
 	}
 	return out, nil
 }
 
-// readTasksWith is readTasks with ws's jobs already read.
+// readTasksWith projects the kept rows with jobs already read. It leaves run
+// facts to the caller so glance can load leases across all its projects.
 func (h *Handler) readTasksWith(ws factory.OrgWorkstream, jobs map[int]factory.Item) ([]factory.WorkstreamTask, error) {
 	if jobs == nil {
 		jobs = map[int]factory.Item{}
@@ -230,8 +255,6 @@ func (h *Handler) readTasksWith(ws factory.OrgWorkstream, jobs map[int]factory.I
 
 	slices.SortStableFunc(out, func(a, b factory.WorkstreamTask) int { return strings.Compare(a.CreatedAt, b.CreatedAt) })
 	nameTasks(h.personNames(), out)
-	h.fillRuns(ws.ID, out)
-	h.fillStarts(out)
 	return out, nil
 }
 

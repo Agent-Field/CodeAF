@@ -129,8 +129,9 @@ type chatStatus struct {
 	createdChat
 	LastActive time.Time `json:"last_active"`
 	// Title is the name the chat gave itself, left out until it has one. Reading it never starts the
-	// chat: it is what the last window to see the chat saw (title_linux.go).
-	Title string `json:"title,omitempty"`
+	// chat. Older engines report it through the wire tap.
+	Title         string         `json:"title,omitempty"`
+	PhoneQuestion *phoneQuestion `json:"phone_question,omitempty"`
 	// The fingerprint lets the organization verify its issued credential
 	// is current without this host ever sending back the credential itself.
 	ModelBearer string `json:"model_bearer"`
@@ -149,7 +150,7 @@ func (s *supervisor) status(row sessionRow, live processTable) chatStatus {
 	return chatStatus{
 		createdChat: createdChat{ID: row.ID, State: state, Created: row.Created, Warning: s.warning()},
 		LastActive:  row.LastActive,
-		Title:       row.Title,
+		Title:       s.readPhoneTitle(row),
 		ModelBearer: fingerprint,
 	}
 }
@@ -238,7 +239,7 @@ func (s *supervisor) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		path = "/v1/sessions"
 		switch r.Method {
 		case http.MethodGet:
-			s.list(w, person)
+			s.list(w, person, r.URL.Query().Get("phone") == "1")
 		case http.MethodPost:
 			s.create(w, r, person)
 		default:
@@ -327,7 +328,7 @@ func (s *supervisor) create(w http.ResponseWriter, r *http.Request, person strin
 	writeJSON(w, http.StatusCreated, s.status(row, live).createdChat)
 }
 
-func (s *supervisor) list(w http.ResponseWriter, person string) {
+func (s *supervisor) list(w http.ResponseWriter, person string, phone bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var owned []sessionRow
@@ -344,7 +345,11 @@ func (s *supervisor) list(w http.ResponseWriter, person string) {
 			return
 		}
 		for _, row := range owned {
-			statuses = append(statuses, s.status(row, live))
+			status := s.status(row, live)
+			if phone && status.State == "running" && !row.Doomed {
+				status.PhoneQuestion = s.readPhoneQuestion(row, live[row.UID])
+			}
+			statuses = append(statuses, status)
 		}
 		slices.SortFunc(statuses, func(a, b chatStatus) int {
 			if cmp := b.LastActive.Compare(a.LastActive); cmp != 0 {
@@ -437,7 +442,8 @@ func (s *supervisor) deleteSession(row sessionRow) bool {
 		s.registry.sessions[row.ID] = row
 		return false
 	}
-	if s.removeLayout(row) != nil || s.registry.remove(row.ID, s.now().UTC()) != nil {
+	if s.removeLayout(row) != nil || os.RemoveAll(s.phoneDir(row.ID)) != nil ||
+		s.registry.remove(row.ID, s.now().UTC()) != nil {
 		return false
 	}
 	s.removeEmptyPersonFolder(row)

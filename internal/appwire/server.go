@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -190,14 +191,23 @@ type request struct {
 	Params json.RawMessage `json:"params"`
 }
 
-// Serve is the whole lifetime of the connection: the hello line first, then
-// requests until stdin ends, the context is cancelled, or the app asks for
-// shutdown. Every way out closes the engine and writes every queued line
-// before it returns.
-func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine Engine) error {
+func connectionHello(hello Hello, engine Engine) Hello {
 	hello.Contract = Contract
 	hello.Methods = methodNames()
+	// Copy the caller's words as given. Seeding the set from that copy keeps
+	// duplicates in the prefix while preventing another copy of those words.
+	hello.Features = slices.Clone(hello.Features)
+	hello.featureSet = make(map[string]struct{}, len(hello.Features))
+	for _, word := range hello.Features {
+		hello.featureSet[word] = struct{}{}
+	}
 	hello = withFeature(hello, FeatureHelloMethods)
+	hello = withEngineFeatures(hello, engine)
+	hello.featureSet = nil
+	return hello
+}
+
+func withEngineFeatures(hello Hello, engine Engine) Hello {
 	if _, ok := engine.(PairedClientManager); ok {
 		hello = withFeature(hello, "clients.manage")
 	}
@@ -442,7 +452,15 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryJobEventsFeature(hello, engine)
 	hello = withFactoryRepoFactsFeature(hello, engine)
 	hello = withFactoryPipelineStepStatsFeature(hello, engine)
-	s.Emit(EventHello, hello)
+	return hello
+}
+
+// Serve is the whole lifetime of the connection: the hello line first, then
+// requests until stdin ends, the context is cancelled, or the app asks for
+// shutdown. Every way out closes the engine and writes every queued line
+// before it returns.
+func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine Engine) error {
+	s.Emit(EventHello, connectionHello(hello, engine))
 	if warmer, ok := engine.(Warmer); ok {
 		go warmer.Warm()
 	}

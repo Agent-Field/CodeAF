@@ -302,7 +302,10 @@ func (st *Store) get(id int, hydrate, readOnly bool) (factory.Item, int, error) 
 // List reads every item, newest first by Created. An unreadable or
 // newer-schema document is skipped rather than fatal: ONE DOCUMENT FROM THE
 // FUTURE, OR ONE TORN BY A FULL DISK, MUST NOT EMPTY THE WHOLE FLOOR.
-func (st *Store) List() ([]factory.Item, error) { return st.list(true, false) }
+func (st *Store) List() ([]factory.Item, error) {
+	note("List")
+	return st.list(true, false)
+}
 
 // ListSaved reads the saved snapshot for source reconciliation without looking up
 // author access. User reads and admission use List or Get instead.

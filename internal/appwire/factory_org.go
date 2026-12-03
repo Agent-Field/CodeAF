@@ -797,19 +797,7 @@ func init() {
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/requests", Body: body}, nil
 	})
-	methods["factory.team_lead_set"] = filled(orgMethod[OrgTeamLeadParams, OrgTeam]("factory.team_lead_set", func(p OrgTeamLeadParams) (OrgRequest, error) {
-		path, err := orgTeamPath(p.Team)
-		if err != nil {
-			return OrgRequest{}, err
-		}
-		lead := ""
-		if strings.TrimSpace(p.Lead) != "" {
-			if lead, err = orgHandle(p.Lead); err != nil {
-				return OrgRequest{}, err
-			}
-		}
-		return OrgRequest{Method: http.MethodPut, Path: path + "/lead", Body: map[string]string{"lead": lead}}, nil
-	}), team)
+	methods["factory.team_lead_set"] = filled(orgMethod[OrgTeamLeadParams, OrgTeam]("factory.team_lead_set", OrgTeamLeadParams.request), team)
 
 	methods["factory.org_workstreams"] = filled(orgMethod[OrgWorkstreamsParams, OrgWorkstreams]("factory.org_workstreams", func(p OrgWorkstreamsParams) (OrgRequest, error) {
 		// The server leaves archived workstreams out unless asked, so an

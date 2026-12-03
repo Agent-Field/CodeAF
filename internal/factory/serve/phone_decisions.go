@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,13 +48,23 @@ func (h *Handler) phoneOrgDecision(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	receipt, err := journal.Apply(scope, batch.Key, raw, func() (phoneops.Result, error) {
+	receipt, err := journal.ApplyTracked(scope, batch.Key, "phone.decide", raw, func() (phoneops.Result, error) {
 		result := phoneops.Result{State: "accepted", Items: make([]phoneops.Result, 0, len(batch.Items))}
 		for _, item := range batch.Items {
 			if h.clock().UnixMilli() > batch.NotAfter {
 				result.Items = append(result.Items, phoneops.Result{ID: item.ID, State: "expired", Reason: "expired"})
 			} else {
-				result.Items = append(result.Items, h.applyOrgPhoneDecision(r, item))
+				asideID := item.AsideID
+				linked, ok := journal.LinkAside(scope, item, h.clock())
+				if !ok {
+					result.Items = append(result.Items, phoneops.Result{ID: item.ID, State: "refused", Reason: "aside_unavailable"})
+					continue
+				}
+				applied := h.applyOrgPhoneDecision(r, linked)
+				if applied.State == "accepted" {
+					applied.AsideID = asideID
+				}
+				result.Items = append(result.Items, applied)
 			}
 		}
 		return result, nil
@@ -73,7 +84,30 @@ func (h *Handler) phoneOrgReceipt(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, result)
+	h.writePhoneReceipt(w, r, result)
+}
+
+func (h *Handler) phoneOrgReceipts(w http.ResponseWriter, r *http.Request) {
+	journal, scope, ok := h.orgPhoneJournal(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	p := phoneops.HistoryParams{Cursor: q.Get("cursor")}
+	if raw := q.Get("limit"); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > phoneops.MaxHistoryPage {
+			h.fail(w, http.StatusUnprocessableEntity, "bad_call")
+			return
+		}
+		p.Limit = limit
+	}
+	page, err := journal.History(scope, p, nil)
+	if errors.Is(err, phoneops.ErrHistoryCursor) {
+		h.fail(w, http.StatusConflict, err.Error())
+	} else if !h.failed(w, err) {
+		h.write(w, http.StatusOK, page)
+	}
 }
 
 func (h *Handler) orgPhoneJournal(w http.ResponseWriter, r *http.Request) (phoneops.Journal, string, bool) {
@@ -154,7 +188,11 @@ func (h *Handler) phoneJobAction(id int, item phoneops.Decision) (string, any) {
 	var body = map[string]any{}
 	ver, err := h.config.Store.Revision(id)
 	if err == nil {
-		body["expect"] = &api.Expect{Version: &ver}
+		expect := &api.Expect{Version: &ver}
+		if item.Action == "reject_plan" {
+			expect.State = api.StateNeedsYou
+		}
+		body["expect"] = expect
 	}
 	switch item.Action {
 	case "approve", "reject", "reject_plan", "request_changes":
@@ -213,17 +251,18 @@ func (h *Handler) phoneJobFresh(w http.ResponseWriter, r *http.Request, it facto
 	}
 	job := api.FromItem(it)
 	if job.NeedsYou == nil || factoryDecisionRevision(it, job.NeedsYou) != request.Item.Revision {
-		h.write(w, http.StatusConflict, phoneops.Result{ID: request.Item.ID, State: "stale", Reason: "revision_changed", Winner: factoryWinner(it)})
+		h.write(w, http.StatusConflict, phoneops.Result{ID: request.Item.ID, State: "stale", Reason: "revision_changed", Winner: h.factoryWinner(it)})
 		return false
 	}
 	return true
 }
 
-func factoryWinner(it factory.Item) *phoneops.Winner {
+func (h *Handler) factoryWinner(it factory.Item) *phoneops.Winner {
+	nameOf := h.personNames()
 	var winner *phoneops.Winner
 	offer := func(action, text, actor string, at time.Time) {
 		if !at.IsZero() && (winner == nil || at.After(winner.At)) {
-			winner = &phoneops.Winner{Option: action, Text: phonefeed.DisplayText(text, 512), Actor: actor, At: at, Source: "factory"}
+			winner = &phoneops.Winner{Option: action, Text: phonefeed.DisplayText(text, 512), Actor: nameOf(actor), ActorID: actor, At: at, Source: "factory"}
 		}
 	}
 	if a := it.Approval; a != nil {
@@ -258,10 +297,17 @@ func (h *Handler) phoneTaskFresh(w http.ResponseWriter, r *http.Request, t facto
 		e := events[i]
 		if e.Kind == factory.TaskEventAnswered && e.AskID == askID {
 			at, _ := time.Parse(time.RFC3339Nano, e.At)
-			winner = &phoneops.Winner{Option: e.Option, Text: phonefeed.DisplayText(e.Typed, 512), Actor: e.By.ID, At: at, Source: "workstream"}
+			winner = &phoneops.Winner{Option: e.Option, Text: phonefeed.DisplayText(e.Typed, 512), Actor: h.taskWinnerName(e.By), ActorID: e.By.ID, At: at, Source: "workstream"}
 			break
 		}
 	}
 	h.write(w, http.StatusConflict, phoneops.Result{ID: request.Item.ID, State: "stale", Reason: "revision_changed", Winner: winner})
 	return false
+}
+
+func (h *Handler) taskWinnerName(by factory.TaskEventBy) string {
+	if name := strings.TrimSpace(by.Name); name != "" {
+		return name
+	}
+	return h.personNames()(by.ID)
 }

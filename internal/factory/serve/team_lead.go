@@ -51,10 +51,3 @@ func (h *Handler) setTeamLead(w http.ResponseWriter, r *http.Request) {
 	h.teamChanged(r, id)
 	h.write(w, http.StatusOK, saved)
 }
-
-// leavesLead takes handle off t's lead when they no longer belong to it.
-func leavesLead(t *store.Team, handle string) {
-	if t.Lead == handle {
-		t.Lead = ""
-	}
-}

@@ -83,7 +83,7 @@ type Sidecar struct {
 	Root string
 
 	mu    sync.Mutex
-	turns map[string]*sync.Mutex
+	turns map[string]chan struct{}
 }
 
 // New is a sidecar keeping its canvases under root.
@@ -93,7 +93,7 @@ type Sidecar struct {
 // one, so a root under a symlink (macOS's /var is /private/var) would seat an
 // agent canvas-core then does not recognize.
 func New(bin, root string) *Sidecar {
-	return &Sidecar{Bin: bin, Root: realPath(root), turns: map[string]*sync.Mutex{}}
+	return &Sidecar{Bin: bin, Root: realPath(root), turns: map[string]chan struct{}{}}
 }
 
 // realPath is path with its symlinks resolved, even when its last folders
@@ -117,17 +117,17 @@ func realPath(path string) string {
 	}
 }
 
-// turn is canvas id's lock; "" (a create or an import, which make a new
-// canvas) shares one.
-func (s *Sidecar) turn(id string) *sync.Mutex {
+// turn serializes work on one canvas. An empty id shares a turn for requests
+// that create a canvas, and the channel lets an RPC stop waiting on cancellation.
+func (s *Sidecar) turn(id string) chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.turns == nil {
-		s.turns = map[string]*sync.Mutex{}
+		s.turns = map[string]chan struct{}{}
 	}
 	m := s.turns[id]
 	if m == nil {
-		m = &sync.Mutex{}
+		m = make(chan struct{}, 1)
 		s.turns[id] = m
 	}
 	return m
@@ -157,9 +157,14 @@ func (s *Sidecar) Raw(ctx context.Context, id string, req map[string]any) (json.
 	if err := os.MkdirAll(s.Root, 0o700); err != nil {
 		return nil, err
 	}
-	t := s.turn(id)
-	t.Lock()
-	defer t.Unlock()
+	turn := s.turn(id)
+	select {
+	case turn <- struct{}{}:
+		defer func() { <-turn }()
+	case <-ctx.Done():
+		// exec reports the existing cancellation error without starting the
+		// program when the context has already ended.
+	}
 	// canvas-core reads no other setting for rpc; a clean environment keeps
 	// the server's own (its tokens, its HOME) out of the child.
 	return s.exec(ctx, callTimeout, []string{"rpc", "--root", s.Root}, "", []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}, in)
@@ -202,9 +207,9 @@ func (s *Sidecar) CommandAs(ctx context.Context, id, viewer string, args []strin
 	if err := os.MkdirAll(s.Root, 0o700); err != nil {
 		return nil, err
 	}
-	t := s.turn(id)
-	t.Lock()
-	defer t.Unlock()
+	turn := s.turn(id)
+	turn <- struct{}{}
+	defer func() { <-turn }()
 	env := []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + dir, "WORKAF_CANVAS_ROOT=" + s.Root, "CODEAF_AGENT_DID=" + AgentActor}
 	if viewer != "" {
 		env = append(env, ViewerEnv+"="+viewer)

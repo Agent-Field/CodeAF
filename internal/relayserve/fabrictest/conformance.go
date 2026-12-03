@@ -554,6 +554,17 @@ func testEnrollRefusals(t *testing.T, r *Rig) {
 	// Updating an already enrolled device still succeeds at capacity.
 	higherVer := makeEnrollment(t, id, client, []string{"agents.send"}, []string{"agents.list"}, 3)
 	fabricCall(t, r, full, "PUT", path, higherVer, 204)
+
+	// Reclaim a revoked enrollment only when a new phone needs the slot.
+	fabricCall(t, r, full, "POST", "/v1/dir/devices/"+client.dev.ID()+"/revoke", nil, 204)
+	if r.Restart != nil {
+		r.Restart()
+	}
+	fabricCall(t, r, full, "PUT", "/v1/clients/"+seventeenth.dev.ID()+"/enroll", e17, 204)
+	assertFabricErr(t, fabricCall(t, r, full, "PUT", path, higherVer, 409), "exists")
+	next := newDevice(t, id)
+	assertFabricErr(t, fabricCall(t, r, full, "PUT", "/v1/clients/"+next.dev.ID()+"/enroll",
+		makeEnrollment(t, id, next, []string{"agents.send"}, []string{}, 1), 429), "full")
 }
 
 // testEnrollListIncludesRevoked checks that revoking a client deletes its state but preserves its enrollment (contract R1, R2, V4).

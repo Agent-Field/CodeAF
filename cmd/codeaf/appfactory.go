@@ -1837,3 +1837,14 @@ func (a appUserAgent) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	return a.next.RoundTrip(r)
 }
+
+// CloseIdleConnections passes the call on to the wrapped transport. An
+// http.Client reaches only a transport that spells this method itself, so
+// without it closing the hub left every idle keep-alive connection open, and a
+// connection to a factory that had gone away could be reused and fail with EOF
+// instead of a fresh dial failing as "unreachable".
+func (a appUserAgent) CloseIdleConnections() {
+	if c, ok := a.next.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
+}

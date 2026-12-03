@@ -84,3 +84,34 @@ func TestProjectAndTaskActionsForwardOnlyTheirDeclaredRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestJobRetryAndProofSendBackKeepTheirRequestsAndRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		method, path, fields string
+	}{
+		{"factory.job_retry", "/v1/jobs/7/retry", `"model":"test/model","cap_usd":0.1,"quote_id":"q1"`},
+		{"factory.job_retry_estimate", "/v1/jobs/7/retry/estimate", `"model":"test/model","cap_usd":0.1`},
+		{"factory.proof_send_back", "/v1/jobs/7/proof/send-back", `"model":"test/model","cap_usd":0.1,"quote_id":"q1","words":"Fix the proof"`},
+		{"factory.proof_send_back_estimate", "/v1/jobs/7/proof/send-back/estimate", `"model":"test/model","cap_usd":0.1,"words":"Fix the proof"`},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			e := &orgTaskActionEngine{}
+			for _, invalid := range []string{`"job":0,"rev":3`, `"job":-7,"rev":3`, `"job":7`, `"job":7,"rev":0`, `"job":7,"rev":-3`} {
+				params := json.RawMessage(`{"connection":"c",` + invalid + `,` + tc.fields + `}`)
+				_, err := Call(e, tc.method, params)
+				if codeOf(err) != CodeBadParams || err.Error() != "bad_params: job and rev are required" || e.request.Method != "" {
+					t.Fatalf("params %s returned %v and sent %+v", params, err, e.request)
+				}
+			}
+			params := json.RawMessage(`{"connection":"c","job":7,"rev":3,` + tc.fields + `}`)
+			if _, err := Call(e, tc.method, params); err != nil {
+				t.Fatal(err)
+			}
+			req := e.request
+			wantBody := `{"rev":3,` + tc.fields + `}`
+			if body, err := json.Marshal(req.Body); err != nil || string(body) != wantBody || req.Method != http.MethodPost || req.Path != tc.path || req.IfMatch != "" {
+				t.Fatalf("request %+v with body %s, %v, want POST %s with body %s", req, body, err, tc.path, wantBody)
+			}
+		})
+	}
+}

@@ -428,7 +428,7 @@ func (h *Handler) hostedList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	own, others, ok := h.hostedOwnList(w, r, v)
+	own, others, ok := h.hostedOwnList(w, r, v, "/v1/sessions")
 	if !ok {
 		return
 	}
@@ -689,7 +689,8 @@ func (h *Handler) hostedEnd(w http.ResponseWriter, r *http.Request, method, suff
 }
 
 // hostedWire checks who may attach to a chat. The owner proxy pushes the live
-// model bearer before opening the connection and copies bytes without reading frames.
+// model bearer before opening the connection. Phone callers opt in to tracked
+// answer results; other owner callers use the transparent proxy.
 func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 	v, ok := h.hostedViewer(w, r)
 	if !ok {
@@ -712,8 +713,12 @@ func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 		switch hostedWireClassFor(v, chat.item, chat.owner) {
 		case hostedWireOwner:
 			person = chat.owner
+			if r.URL.Query().Get("phone_receipts") == "1" {
+				h.hostedFramedWire(w, r, chat.item, person, v, true)
+				return
+			}
 		case hostedWireGuest:
-			h.hostedGuestWire(w, r, chat.item, chat.owner, hostedWithoutOperator(v))
+			h.hostedFramedWire(w, r, chat.item, chat.owner, hostedWithoutOperator(v), false)
 			return
 		default:
 			hostedNoSuchChatWrite(w)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 const insufficientAttentionHistory = "Not enough history yet"
@@ -59,16 +60,27 @@ func (h *Handler) nextAttention(w http.ResponseWriter, r *http.Request) {
 			next = candidate
 		}
 	}
-	for _, task := range tasks {
-		if next != nil && next.Waiting {
-			break
+	if next == nil || !next.Waiting {
+		var candidates []int
+		var ids []string
+		for i, task := range tasks {
+			if mayForecastTaskAsk(ws, v, task, now) {
+				candidates = append(candidates, i)
+				ids = append(ids, task.ID)
+			}
 		}
-		ask, err := h.nextTaskAsk(ws, v, task, now)
-		if h.failed(w, err) {
-			return
-		}
-		if ask != nil && earlierAttention(ask, next) {
-			next = ask
+		if len(candidates) != 0 {
+			leases := h.taskLeases(map[string][]string{ws.ID: ids})
+			history := h.config.Store.TaskTimingHistory()
+			for _, i := range candidates {
+				ask, err := nextTaskAsk(ws.ID, tasks[i], now, leases, history)
+				if h.failed(w, err) {
+					return
+				}
+				if ask != nil && earlierAttention(ask, next) {
+					next = ask
+				}
+			}
 		}
 	}
 	h.write(w, http.StatusOK, api.AttentionResult{Next: next})
@@ -92,18 +104,19 @@ func (h *Handler) nextJobGate(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, api.AttentionResult{Next: nextGate(job, jobs, v, h.clock())})
 }
 
-func (h *Handler) nextTaskAsk(ws factory.OrgWorkstream, v Viewer, task factory.WorkstreamTask, now time.Time) (*api.Attention, error) {
-	if task.State != factory.TaskRunning || task.DoneBy.Kind != factory.TaskByAfi {
-		return nil, nil
+func mayForecastTaskAsk(ws factory.OrgWorkstream, v Viewer, task factory.WorkstreamTask, now time.Time) bool {
+	if !hasAfiRun(task) {
+		return false
 	}
 	// The task's owner (or its editors when owned by Everyone) would answer
 	// its first own Ask. Stand-ins cannot answer an Ask that has not arrived.
 	candidate := task
 	candidate.State, candidate.Ask = factory.TaskNeeds, &factory.TaskAsk{}
-	if !factory.MayAnswer(candidate, taskActor(v, ws), factory.Standin{}, now) {
-		return nil, nil
-	}
-	run, found, err := h.config.Store.TaskRunOf(ws.ID, task.ID)
+	return factory.MayAnswer(candidate, taskActor(v, ws), factory.Standin{}, now)
+}
+
+func nextTaskAsk(ws string, task factory.WorkstreamTask, now time.Time, leases taskLeaseLookup, history *store.TaskTimingHistory) (*api.Attention, error) {
+	run, found, err := leases(ws, task.ID)
 	if err != nil || !found || run.Queued || run.Answered || run.Resumes != 0 {
 		return nil, err
 	}
@@ -111,7 +124,7 @@ func (h *Handler) nextTaskAsk(ws factory.OrgWorkstream, v Viewer, task factory.W
 	if err != nil || started.After(now) {
 		return nil, nil
 	}
-	samples, err := h.config.Store.TaskAskTimings(task)
+	samples, err := history.Ask(task)
 	if err != nil {
 		return nil, err
 	}

@@ -1,5 +1,7 @@
 # Exact production caller inventory. Exceptions are audit debt, not proof of missing charges.
+cmd/afieval/judge.go:providerJudge.Judge:CompleteWithMessages	owner: afieval invocation spend cap (cappedJudge: spend.admit quotes each judge call before it is sent; -spend-cap)
 cmd/afieval/judge.go:providerText.Text:CompleteWithMessages	owner: afieval invocation spend cap (spend.admit quotes each call before it is sent; -spend-cap)
+cmd/codeaf/app_phone_aside.go:appBackend.AnswerPhoneAside:CompleteWithMessages	owner: factoryAIAccounting records the single quoted Personal phone aside, including billed failures
 cmd/codeaf/appknowledge_recall.go:appBackend.KnowledgeRecallApproved:CompleteWithMessages	owner: Personal Library spend ledger (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/approles_build.go:appBackend.spendDraftQuote:CompleteWithMessages	owner: role draft accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/carried.go:wireCompleter.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers
@@ -97,4 +99,3 @@ internal/subharness/exec_model.go:modelEnv.work:ExecuteToolCallLoop	exception: u
 internal/factory/serve/org_library_recall.go:Handler.organizationRecallApply:CompleteWithMessages	owner: organization and member spend ledger (provider billing -> store.AddSpend on My space)
 cmd/codeaf/afibrain_completer.go:afiProviderSend:CompleteWithMessages	owner: Afi brain model calls (priced at the route rates and cleared against the daily limit by afiCompleter.Text before the send, under a strict QuoteBudget) with usage booked via factoryAIAccounting -> recordFactoryAIUsage
 internal/factory/serve/factory_meter.go:Handler.openFactoryModel:CompleteWithMessages	owner: Factory model door metering (modelapi Bank -> bookFactoryCall -> Factory ledger AddFactoryCall, the job budget and the repo, team and organization monthly caps quoted before each call)
-cmd/afieval/judge.go:providerJudge.Judge:CompleteWithMessages	owner: afieval invocation spend cap (spend.admit quotes each judge call before it is sent; -spend-cap)

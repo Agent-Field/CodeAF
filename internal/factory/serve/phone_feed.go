@@ -24,21 +24,44 @@ func (h *Handler) phoneSpace(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Limit = limit
 	}
-	s, err := h.seam.Load()
-	if h.failed(w, err) {
+	now := h.clock()
+	rows, caller, err := h.phoneOrgRows(r, now)
+	if h.authFailed(w, r) || h.failed(w, err) {
 		return
 	}
+	scope := fmt.Sprintf("%x/%s", flowCaller(r), caller)
+	method := "needs"
+	if r.URL.Path == "/v1/phone/changes" {
+		method = "changes"
+	}
+	page, err := h.phoneFeed.Read(scope, method, p, rows, now)
+	switch err {
+	case nil:
+		h.write(w, http.StatusOK, page)
+	case phonefeed.ErrCursor:
+		h.fail(w, http.StatusConflict, err.Error())
+	case phonefeed.ErrParams, phonefeed.ErrTooLarge:
+		h.fail(w, http.StatusUnprocessableEntity, err.Error())
+	default:
+		h.failed(w, err)
+	}
+}
+
+func (h *Handler) phoneOrgRows(r *http.Request, now time.Time) ([]phonefeed.Row, string, error) {
+	s, err := h.seam.Load()
+	if err != nil {
+		return nil, "", err
+	}
 	caller, err := h.callerHandle(r)
-	if h.failed(w, err) {
-		return
+	if err != nil {
+		return nil, "", err
 	}
 	s, _, whole := h.forViewer(r, s)
 	sw, err := h.repoSwitch()
-	if h.failed(w, err) || h.authFailed(w, r) {
-		return
+	if err != nil {
+		return nil, "", err
 	}
 	s = onlyOn(s, sw)
-	now := h.clock()
 	rows := make([]phonefeed.Row, 0, len(s.Items))
 	operator := h.mode() != api.FactorySolo && h.isOperator(r)
 	for _, it := range s.Items {
@@ -59,11 +82,21 @@ func (h *Handler) phoneSpace(w http.ResponseWriter, r *http.Request) {
 			if job.NeedsYou == nil {
 				continue
 			}
-			can := api.CanFor(it, caller, now)
-			if operator {
-				api.AsOperator(&can, it, caller)
+			if h.mode() == api.FactorySolo {
+				h.soloJob(&job, it, caller)
+			} else {
+				job.Can = api.CanFor(it, caller, now)
+				if operator {
+					api.AsOperator(&job.Can, it, caller)
+				}
 			}
-			rows = append(rows, factoryDecisionRow(it, job, can))
+			decision := factoryDecisionRow(it, job)
+			if h.mode() == api.FactorySolo && caller == "" && !job.Can.Approve && !factory.RecoveryPaused(it) {
+				if approval := factory.JobApproval(it); approval != nil && approval.State == "waiting" {
+					decision.ActionBlocks = map[string]string{"approve": phonefeed.BlockRequiresGitHub}
+				}
+			}
+			rows = append(rows, decision)
 		}
 	}
 	// Factory-wide spend is restricted to the same full view as /v1/queue.
@@ -73,30 +106,16 @@ func (h *Handler) phoneSpace(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, phonefeed.Row{ID: "spend", Kind: "spend", Revision: phonefeed.Revision(usd), Object: ref, Source: ref, USD: &usd})
 	}
 	tasks, err := h.phoneOrgTasks(r, now)
-	if h.failed(w, err) || h.authFailed(w, r) {
-		return
+	if err != nil {
+		return nil, "", err
 	}
 	rows = append(rows, tasks...)
-	scope := fmt.Sprintf("%x/%s", flowCaller(r), caller)
-	method := "needs"
-	if r.URL.Path == "/v1/phone/changes" {
-		method = "changes"
-	}
-	page, err := h.phoneFeed.Read(scope, method, p, rows, now)
-	switch err {
-	case nil:
-		h.write(w, http.StatusOK, page)
-	case phonefeed.ErrCursor:
-		h.fail(w, http.StatusConflict, err.Error())
-	case phonefeed.ErrParams, phonefeed.ErrTooLarge:
-		h.fail(w, http.StatusUnprocessableEntity, err.Error())
-	default:
-		h.failed(w, err)
-	}
+	rows = append(rows, h.phoneOrgHostedRows(r, caller)...)
+	return rows, caller, nil
 }
 
-func factoryDecisionRow(it factory.Item, job api.Job, can api.Can) phonefeed.Row {
-	need := job.NeedsYou
+func factoryDecisionRow(it factory.Item, job api.Job) phonefeed.Row {
+	need, can := job.NeedsYou, job.Can
 	number := strconv.Itoa(it.ID)
 	obj := phonefeed.Ref{Kind: "factory_job", ID: number}
 	row := phonefeed.Row{ID: "job:" + number + ":decision", Object: obj, Source: phonefeed.Ref{Kind: need.Kind, ID: number},

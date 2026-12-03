@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -79,11 +80,54 @@ type rowQuerier interface {
 // WorkstreamTasks are the tasks kept for ws (Factory overlays among them),
 // oldest first.
 func (st *Store) WorkstreamTasks(ws string) ([]factory.WorkstreamTask, error) {
+	note("WorkstreamTasks")
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return []factory.WorkstreamTask{}, err
 	}
 	return tasksIn(db, ws)
+}
+
+// WorkstreamTasksOf reads the selected projects together. Row id keeps the
+// same insertion order within each project as WorkstreamTasks.
+func (st *Store) WorkstreamTasksOf(ctx context.Context, ids []string) (map[string][]factory.WorkstreamTask, error) {
+	out := make(map[string][]factory.WorkstreamTask, len(ids))
+	for _, id := range ids {
+		out[id] = []factory.WorkstreamTask{}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return out, err
+	}
+	requested, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	note("WorkstreamTasksOf")
+	rows, err := db.QueryContext(ctx, `SELECT ws, rev, doc FROM tasks
+		WHERE ws IN (SELECT value FROM json_each(?))
+		AND NOT EXISTS (SELECT 1 FROM task_deletions d WHERE d.ws=tasks.ws AND d.id=tasks.id)
+		ORDER BY rowid`, string(requested))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ws, doc string
+		var rev int
+		if err := rows.Scan(&ws, &rev, &doc); err != nil {
+			return nil, err
+		}
+		task, err := decodeWorkstreamTask(rev, doc)
+		if err != nil {
+			return nil, err
+		}
+		out[ws] = append(out[ws], task)
+	}
+	return out, rows.Err()
 }
 
 func tasksIn(q rowQuerier, ws string) ([]factory.WorkstreamTask, error) {
@@ -99,14 +143,20 @@ func tasksIn(q rowQuerier, ws string) ([]factory.WorkstreamTask, error) {
 		if err := rows.Scan(&rev, &doc); err != nil {
 			return nil, err
 		}
-		var t factory.WorkstreamTask
-		if err := json.Unmarshal([]byte(doc), &t); err != nil {
+		t, err := decodeWorkstreamTask(rev, doc)
+		if err != nil {
 			return nil, err
 		}
-		t.Rev = rev
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+func decodeWorkstreamTask(rev int, doc string) (factory.WorkstreamTask, error) {
+	var task factory.WorkstreamTask
+	err := json.Unmarshal([]byte(doc), &task)
+	task.Rev = rev
+	return task, err
 }
 
 // WorkstreamTaskEvents is task's thread in ws, oldest first.
@@ -506,12 +556,48 @@ type TaskDeletion struct {
 
 // HiddenTaskIDs includes hidden derived jobs without loading historical Undo snapshots on every read.
 func (st *Store) HiddenTaskIDs(ws string) (map[string]bool, error) {
+	note("HiddenTaskIDs")
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return map[string]bool{}, err
 	}
 	return hiddenTaskIDsIn(db, ws)
 }
+
+// HiddenTaskIDsOf reads deletion keys for the selected projects together
+// without reading their historical Undo snapshots.
+func (st *Store) HiddenTaskIDsOf(ctx context.Context, ids []string) (map[string]map[string]bool, error) {
+	out := make(map[string]map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = map[string]bool{}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return out, err
+	}
+	requested, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	note("HiddenTaskIDsOf")
+	rows, err := db.QueryContext(ctx, `SELECT ws, id FROM task_deletions WHERE ws IN (SELECT value FROM json_each(?))`, string(requested))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ws, id string
+		if err := rows.Scan(&ws, &id); err != nil {
+			return nil, err
+		}
+		out[ws][id] = true
+	}
+	return out, rows.Err()
+}
+
 func hiddenTaskIDsIn(q rowQuerier, ws string) (map[string]bool, error) {
 	rows, err := q.Query(`SELECT id FROM task_deletions WHERE ws=?`, ws)
 	if err != nil {

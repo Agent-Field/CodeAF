@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/nacl/box"
@@ -17,7 +18,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/clientproto"
 	"github.com/Agent-Field/codeaf/internal/directory"
-	"time"
 )
 
 // TruncatedEntryMarker prefixes the tail of an oversized single entry so the
@@ -41,6 +41,11 @@ const (
 	// kibibyte formats clientproto.MaxSlotBytes into KiB in slot-limit errors.
 	kibibyte = 1024
 )
+
+// entryBudgetTime reserves the full JSON width of an RFC 3339 timestamp,
+// including nine fractional digits and a numeric UTC offset, plus a
+// 15-digit Unix millisecond stamp in the outer slot.
+var entryBudgetTime = time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.FixedZone("UTC+01", 3600))
 
 // Envelope is the transport-independent snapshot format inside a slot's
 // Payload JSON array. Agent is always present for chat reads, including empty
@@ -85,6 +90,9 @@ func (r *Runner) publishPass(ctx context.Context, c Client, l directory.Listing)
 		reads = reads[:clientproto.MaxComputerReads]
 	}
 	for _, method := range reads {
+		if clientproto.IsLiveOnlyRead(method) {
+			continue
+		}
 		if err := r.publishMethod(ctx, c, l, method); err != nil {
 			errs = append(errs, err)
 		}
@@ -345,7 +353,7 @@ func (r *Runner) publishMethod(ctx context.Context, c Client, l directory.Listin
 	self := r.cfg.Signer.Cert().DeviceID()
 	slotName := SlotName(method, self)
 	if method == "agents.entries" {
-		if err := trimEntries(results, self, now, slotName, c.ID, c.Ver); err != nil {
+		if err := trimEntries(results, self, slotName, c.ID, c.Ver); err != nil {
 			return r.recordSlotError(key, err)
 		}
 	}
@@ -580,23 +588,24 @@ func sealedSlotSize(slotName, clientID, writer string, atMs int64, ver uint64, p
 	return clientproto.NonceSize + box.Overhead + len(raw)
 }
 
-func measureEntriesSlot(results []Envelope, writer string, at time.Time, slotName, clientID string, ver uint64) (int, error) {
+func measureEntriesSlot(results []Envelope, writer, slotName, clientID string, ver uint64) (int, error) {
 	envelopes := make([]Envelope, len(results))
 	for i, row := range results {
-		envelopes[i] = Envelope{Writer: writer, At: at, Agent: row.Agent, Result: row.Result}
+		envelopes[i] = Envelope{Writer: writer, At: entryBudgetTime, Agent: row.Agent, Result: row.Result}
 	}
 	plain, err := json.Marshal(envelopes)
 	if err != nil {
 		return 0, err
 	}
-	return sealedSlotSize(slotName, clientID, writer, at.UnixMilli(), ver, plain), nil
+	return sealedSlotSize(slotName, clientID, writer, entryBudgetTime.UnixMilli(), ver, plain), nil
 }
 
 // trimEntries budgets the entire sealed authenticated-box slot. Oldest whole
 // entries leave first; when a single newest entry still exceeds the slot limit,
 // its tail is kept with TruncatedEntryMarker and More set so a long streaming
-// answer never vanishes into an empty list (contract L5).
-func trimEntries(results []Envelope, writer string, at time.Time, slotName, clientID string, ver uint64) error {
+// answer never vanishes into an empty list (contract L5). Using a fixed
+// timestamp size keeps the selected entries stable across publication times.
+func trimEntries(results []Envelope, writer, slotName, clientID string, ver uint64) error {
 	for i, row := range results {
 		if page, ok := row.Result.(*appwire.EntriesResult); ok {
 			cloned := *page
@@ -605,7 +614,7 @@ func trimEntries(results []Envelope, writer string, at time.Time, slotName, clie
 		}
 	}
 	budget := clientproto.MaxSlotBytes - slotSizeMargin
-	size, err := measureEntriesSlot(results, writer, at, slotName, clientID, ver)
+	size, err := measureEntriesSlot(results, writer, slotName, clientID, ver)
 	if err != nil {
 		return err
 	}
@@ -626,7 +635,7 @@ func trimEntries(results []Envelope, writer string, at time.Time, slotName, clie
 		page := results[oldest].Result.(*appwire.EntriesResult)
 		page.Entries = page.Entries[1:]
 		page.More = true
-		size, err = measureEntriesSlot(results, writer, at, slotName, clientID, ver)
+		size, err = measureEntriesSlot(results, writer, slotName, clientID, ver)
 		if err != nil {
 			return err
 		}
@@ -660,7 +669,7 @@ func trimEntries(results []Envelope, writer string, at time.Time, slotName, clie
 				cut++
 			}
 			page.Entries[0].Text = TruncatedEntryMarker + orig[cut:]
-			s, err := measureEntriesSlot(results, writer, at, slotName, clientID, ver)
+			s, err := measureEntriesSlot(results, writer, slotName, clientID, ver)
 			if err != nil {
 				return err
 			}
@@ -675,7 +684,7 @@ func trimEntries(results []Envelope, writer string, at time.Time, slotName, clie
 			return appwire.Errorf(appwire.CodeTooLarge, "chat envelopes exceed the slot limit")
 		}
 		page.Entries[0].Text = best
-		size, err = measureEntriesSlot(results, writer, at, slotName, clientID, ver)
+		size, err = measureEntriesSlot(results, writer, slotName, clientID, ver)
 		if err != nil {
 			return err
 		}

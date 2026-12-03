@@ -342,14 +342,47 @@ func resumeWords(t factory.WorkstreamTask, words string) string {
 		words
 }
 
+type taskLeaseLookup func(ws, task string) (store.TaskRun, bool, error)
+
+func (h *Handler) taskLeases(keys map[string][]string) taskLeaseLookup {
+	var leases map[string]map[string]store.TaskRun
+	if h.config.Store != nil && len(keys) > 0 {
+		var err error
+		leases, err = h.config.Store.TaskRunsOf(keys)
+		if err != nil {
+			// A bad lease must not prevent other tasks from reading their own
+			// facts or make an unrelated forecast fail.
+			return h.config.Store.TaskRunOf
+		}
+	}
+	return func(ws, task string) (store.TaskRun, bool, error) {
+		run, found := leases[ws][task]
+		return run, found, nil
+	}
+}
+
+func hasAfiRun(t factory.WorkstreamTask) bool {
+	return t.State == factory.TaskRunning && t.DoneBy.Kind == factory.TaskByAfi
+}
+
 // fillRuns writes onto each running Afi task whether a run is working on it
 // in this server now, and since when, so a person can tell a stuck task from
 // a working one and its Start is offered. It is read-time only.
 func (h *Handler) fillRuns(ws string, all []factory.WorkstreamTask) {
+	keys := map[string][]string{}
+	for _, t := range all {
+		if hasAfiRun(t) {
+			keys[ws] = append(keys[ws], t.ID)
+		}
+	}
+	h.fillRunsWith(ws, all, h.taskLeases(keys))
+}
+
+func (h *Handler) fillRunsWith(ws string, all []factory.WorkstreamTask, lease taskLeaseLookup) {
 	for i := range all {
 		t := &all[i]
 		t.Run, t.Queue = nil, nil
-		if t.State != factory.TaskRunning || t.DoneBy.Kind != factory.TaskByAfi {
+		if !hasAfiRun(*t) {
 			continue
 		}
 		run := &factory.TaskRunNow{Live: h.taskTurnRunning(ws, t.ID)}
@@ -365,10 +398,8 @@ func (h *Handler) fillRuns(ws string, all []factory.WorkstreamTask) {
 		if place > 0 {
 			t.Queue = &factory.TaskQueue{Place: place}
 		}
-		if h.config.Store != nil {
-			if l, ok, err := h.config.Store.TaskRunOf(ws, t.ID); err == nil && ok {
-				run.Since = l.Started
-			}
+		if l, ok, err := lease(ws, t.ID); err == nil && ok {
+			run.Since = l.Started
 		}
 		t.Run = run
 	}

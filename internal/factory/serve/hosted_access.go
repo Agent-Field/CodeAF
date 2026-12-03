@@ -242,11 +242,11 @@ type hostedSessionsList struct {
 	Models       []string        `json:"models,omitempty"`
 }
 
-func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer) (hostedSessionsList, []accessResource, bool) {
+func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer, path string) (hostedSessionsList, []accessResource, bool) {
 	hs := h.config.Hosted.state
 	hs.registry.RLock()
 	defer hs.registry.RUnlock()
-	status, header, body, err := hs.call(r.Context(), http.MethodGet, "/v1/sessions", v.Handle, nil)
+	status, header, body, err := hs.call(r.Context(), http.MethodGet, path, v.Handle, nil)
 	var own hostedSessionsList
 	if h.hostedFailed(w, status, err) {
 		return own, nil, false

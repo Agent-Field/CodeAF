@@ -47,6 +47,8 @@ const (
 	CodeUnreachable   = "unreachable"
 	CodeSignedOut     = "signed_out"
 	CodeGitHubExpired = "github_expired"
+	// CodeFactoryNotServing is a local refusal before a Factory write can be sent.
+	CodeFactoryNotServing = "factory_not_serving"
 	// CodeCycle refuses a collections.add that would make a collection hold
 	// itself, at any depth.
 	CodeCycle = "cycle"
@@ -179,6 +181,8 @@ func Errorf(code, format string, args ...any) *Error {
 type Hello struct {
 	// Features are additive request extensions; absent means unsupported.
 	Features []string `json:"features,omitempty"`
+	// featureSet is present while Serve owns Features and can append to it.
+	featureSet map[string]struct{}
 	// Errand is what agents.errand accepts, present with that feature.
 	Errand *ErrandCaps `json:"errand,omitempty"`
 	// Methods is every request method this engine's wire answers, sorted

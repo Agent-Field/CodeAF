@@ -308,6 +308,7 @@ func (st *Store) Blob(sha string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	note("upload blob")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrFileGone

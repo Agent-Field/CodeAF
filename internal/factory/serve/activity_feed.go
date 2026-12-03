@@ -150,14 +150,21 @@ func (h *Handler) activityVisible(r *http.Request, v Viewer, all factory.OrgWork
 // it holds.
 func (h *Handler) taskActivity(r *http.Request, v Viewer, all factory.OrgWorkstreams, floor time.Time) ([]factory.ActivityNotice, error) {
 	var rows []factory.ActivityNotice
-	jobs, err := h.jobsByWorkstream(r)
+	// Only the workstreams this reader is told about are asked for: a job's
+	// repository is checked for them and no other (jobsByWorkstream).
+	var seen []factory.OrgWorkstream
+	for _, ws := range all {
+		if !ws.Space && v.canSee(ws) {
+			seen = append(seen, ws)
+		}
+	}
+	jobs, err := h.jobsByWorkstream(r, seen)
 	if err != nil {
 		return nil, err
 	}
-	for _, ws := range all {
-		if ws.Space || !v.canSee(ws) {
-			continue
-		}
+	for _, ws := range seen {
+		// A notice reads no run fact (a task's live run, its place in the
+		// queue, whether it starts by itself), so none is filled here.
 		tasks, err := h.readTasksWith(ws, jobs[ws.ID])
 		if err != nil {
 			return nil, err

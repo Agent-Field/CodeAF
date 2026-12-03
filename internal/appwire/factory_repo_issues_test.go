@@ -120,6 +120,8 @@ func TestFactoryRepoIssuesSchemaNamesTheMethodAndTheCapability(t *testing.T) {
 			"created_at": stamp, "updated_at": stamp,
 			"body_cut":             map[string]any{"type": "boolean"},
 			"recommended_pipeline": text,
+			"recommended_reason":   text,
+			"author":               text,
 		}, []string{"id", "number", "title", "body", "url", "state", "created_at", "updated_at"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

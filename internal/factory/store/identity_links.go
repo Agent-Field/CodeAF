@@ -21,14 +21,54 @@ var (
 	ErrIdentityAccountTaken = errors.New("that account is already linked to someone in this organization")
 )
 
-const identityLinkSchema = `CREATE TABLE IF NOT EXISTS identity_links (
+const identityLinkTableSchema = `CREATE TABLE IF NOT EXISTS identity_links (
 	id TEXT PRIMARY KEY, handle TEXT NOT NULL, provider TEXT NOT NULL,
 	account TEXT NOT NULL DEFAULT '', code_hash TEXT NOT NULL DEFAULT '',
 	state TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL DEFAULT '',
 	proven_at TEXT NOT NULL DEFAULT '', linked_at TEXT NOT NULL DEFAULT ''
 )`
 
+// An index on state alone keeps the linked-account rows in their stored order
+// within that state, including rows that project to the same map key.
+// Code and account lead their indexes so a provider-only prefix does not
+// compete with the more selective handle lookup.
+const identityLinkIndexes = `
+CREATE INDEX IF NOT EXISTS identity_links_handle_created ON identity_links (handle, created_at, id);
+CREATE INDEX IF NOT EXISTS identity_links_code_provider_state ON identity_links (code_hash, provider, state);
+CREATE INDEX IF NOT EXISTS identity_links_account_provider_state ON identity_links (account, provider, state);
+CREATE INDEX IF NOT EXISTS identity_links_state_with_account ON identity_links (state) WHERE account<>'';
+`
+
+const identityLinkSchema = identityLinkTableSchema + ";" + identityLinkIndexes
+
 const identityLinkColumns = "id, handle, provider, account, state, created_at, expires_at, proven_at, linked_at"
+
+const (
+	identityLinkListSQL            = "SELECT " + identityLinkColumns + " FROM identity_links WHERE handle=? ORDER BY created_at, id"
+	identityLinkLinkedForHandleSQL = "SELECT count(*) FROM identity_links WHERE handle=? AND provider=? AND state=?"
+	identityLinkPendingCodeSQL     = "SELECT " + identityLinkColumns + " FROM identity_links WHERE provider=? AND code_hash=? AND state=?"
+	identityLinkProveAccountSQL    = "SELECT count(*) FROM identity_links WHERE provider=? AND account=? AND state=? AND handle<>?"
+	identityLinkByIDSQL            = "SELECT " + identityLinkColumns + " FROM identity_links WHERE id=? AND handle=?"
+	identityLinkConfirmAccountSQL  = "SELECT count(*) FROM identity_links WHERE provider=? AND account=? AND state=? AND id<>?"
+	identityLinkedAccountsSQL      = "SELECT provider, account, handle FROM identity_links WHERE state=? AND account<>''"
+)
+
+func identityLinkTableExists(db *sql.DB) (bool, error) {
+	var found int
+	err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='identity_links'").Scan(&found)
+	return found != 0, err
+}
+
+// addIdentityLinkIndexes upgrades an older table on open. A store with no
+// links still creates the table only when an identity link is written.
+func addIdentityLinkIndexes(db *sql.DB) error {
+	found, err := identityLinkTableExists(db)
+	if err != nil || !found {
+		return err
+	}
+	_, err = db.Exec(identityLinkIndexes)
+	return err
+}
 
 // identityCodeHash is how a code is kept: a code is shown once, and a copy of
 // the database never lets anyone post someone else's.
@@ -103,11 +143,10 @@ func (st *Store) IdentityLinks(handle string, now time.Time) ([]factory.Identity
 	if err != nil || db == nil {
 		return links, err
 	}
-	var found int
-	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='identity_links'").Scan(&found); err != nil || found == 0 {
+	if found, err := identityLinkTableExists(db); err != nil || !found {
 		return links, err
 	}
-	rows, err := db.Query("SELECT "+identityLinkColumns+" FROM identity_links WHERE handle=? ORDER BY created_at, id", handle)
+	rows, err := db.Query(identityLinkListSQL, handle)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +183,7 @@ func (st *Store) StartIdentityLink(handle, provider string, now time.Time) (fact
 			return err
 		}
 		var linked int
-		if err := tx.QueryRow("SELECT count(*) FROM identity_links WHERE handle=? AND provider=? AND state=?",
+		if err := tx.QueryRow(identityLinkLinkedForHandleSQL,
 			handle, provider, factory.IdentityLinkLinked).Scan(&linked); err != nil {
 			return err
 		}
@@ -182,7 +221,7 @@ func (st *Store) ProveIdentityLink(provider, account, code string, now time.Time
 		if _, err := tx.Exec(identityLinkSchema); err != nil {
 			return err
 		}
-		row := tx.QueryRow("SELECT "+identityLinkColumns+" FROM identity_links WHERE provider=? AND code_hash=? AND state=?",
+		row := tx.QueryRow(identityLinkPendingCodeSQL,
 			provider, identityCodeHash(code), factory.IdentityLinkPending)
 		l, err := scanIdentityLink(row)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -195,7 +234,7 @@ func (st *Store) ProveIdentityLink(provider, account, code string, now time.Time
 			return nil
 		}
 		var taken int
-		if err := tx.QueryRow("SELECT count(*) FROM identity_links WHERE provider=? AND account=? AND state=? AND handle<>?",
+		if err := tx.QueryRow(identityLinkProveAccountSQL,
 			provider, account, factory.IdentityLinkLinked, l.Handle).Scan(&taken); err != nil {
 			return err
 		}
@@ -218,7 +257,7 @@ func (st *Store) ConfirmIdentityLink(handle, id string, now time.Time) (factory.
 		if _, err := tx.Exec(identityLinkSchema); err != nil {
 			return err
 		}
-		l, err := scanIdentityLink(tx.QueryRow("SELECT "+identityLinkColumns+" FROM identity_links WHERE id=? AND handle=?", id, handle))
+		l, err := scanIdentityLink(tx.QueryRow(identityLinkByIDSQL, id, handle))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrIdentityLinkMissing
 		}
@@ -235,7 +274,7 @@ func (st *Store) ConfirmIdentityLink(handle, id string, now time.Time) (factory.
 			return ErrIdentityLinkUnproven
 		}
 		var taken int
-		if err := tx.QueryRow("SELECT count(*) FROM identity_links WHERE provider=? AND account=? AND state=? AND id<>?",
+		if err := tx.QueryRow(identityLinkConfirmAccountSQL,
 			l.Provider, l.Account, factory.IdentityLinkLinked, l.ID).Scan(&taken); err != nil {
 			return err
 		}
@@ -283,11 +322,10 @@ func (st *Store) IdentityLinkedAccounts() (map[string]string, error) {
 	if err != nil || db == nil {
 		return linked, err
 	}
-	var found int
-	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='identity_links'").Scan(&found); err != nil || found == 0 {
+	if found, err := identityLinkTableExists(db); err != nil || !found {
 		return linked, err
 	}
-	rows, err := db.Query("SELECT provider, account, handle FROM identity_links WHERE state=? AND account<>''", factory.IdentityLinkLinked)
+	rows, err := db.Query(identityLinkedAccountsSQL, factory.IdentityLinkLinked)
 	if err != nil {
 		return nil, err
 	}

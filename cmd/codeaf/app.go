@@ -5406,7 +5406,11 @@ func (b *appBackend) listTasksHeld(a *appAgent, id string) ([]appwire.Task, erro
 			if interrupted {
 				result = "Interrupted"
 			}
-			add(appwire.Task{Result: result, ID: appIndexTaskID(id, row.ID), Agent: id, Parent: parent, Title: title, State: state, UpdatedAt: at, YourCall: state == appwire.TaskUnverified})
+			add(appwire.Task{
+				ID: appIndexTaskID(id, row.ID), Agent: id, Parent: parent, Title: title,
+				State: state, Result: result, Ending: string(row.Ending),
+				UpdatedAt: at, YourCall: state == appwire.TaskUnverified,
+			})
 		}
 	}
 	owner, err := b.heldTaskViews(a)

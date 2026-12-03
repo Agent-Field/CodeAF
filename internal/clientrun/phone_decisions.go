@@ -2,10 +2,12 @@ package clientrun
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +28,7 @@ func (r *Runner) phoneJournal() phoneops.Journal {
 	return phoneops.Journal{Root: filepath.Join(r.cfg.Home, "clients", "phone-operations")}
 }
 
-func (r *Runner) phoneReceipt(c Client, req clientproto.LiveRequest) (any, string) {
+func (r *Runner) phoneReceipt(c Client, listing directory.Listing, req clientproto.LiveRequest) (any, string) {
 	var p struct {
 		Key string `json:"key"`
 	}
@@ -37,7 +39,47 @@ func (r *Runner) phoneReceipt(c Client, req clientproto.LiveRequest) (any, strin
 	if err != nil {
 		return nil, "failed"
 	}
+	if result.Aside != nil {
+		thread := result.Aside
+		switch {
+		case !r.cfg.Now().Before(thread.Expires):
+			return phoneops.Result{State: "expired", Reason: "expired"}, ""
+		case strings.HasPrefix(thread.Anchor.ID, phoneLibraryAnchor):
+			if !allowsLiveRead(c, "phone.library.ask.quote") {
+				return nil, "method_denied"
+			}
+		case !allowsLiveRead(c, "phone.evidence"):
+			return nil, "method_denied"
+		case strings.HasPrefix(thread.Anchor.ID, "job:"):
+			if !slices.Contains(c.Methods, clientproto.MethodWork) {
+				return nil, "method_denied"
+			}
+		default:
+			agent, _, _ := strings.Cut(thread.Anchor.ID, "/")
+			if !r.holdsChat(listing, agent) {
+				return nil, "not_holder"
+			}
+		}
+	}
+	r.labelPhoneWinners(&result)
 	return result, ""
+}
+
+func (r *Runner) phoneReceipts(c Client, raw json.RawMessage) (any, string) {
+	var p phoneops.HistoryParams
+	if strictJSON(raw, &p) != nil || p.Limit < 0 || p.Limit > phoneops.MaxHistoryPage {
+		return nil, "bad_call"
+	}
+	page, err := r.phoneJournal().History(c.ID, p, func(method string) bool {
+		return slices.Contains(c.Methods, method)
+	})
+	if errors.Is(err, phoneops.ErrHistoryCursor) {
+		return nil, "cursor_reset"
+	}
+	if err != nil {
+		return nil, "failed"
+	}
+	return page, ""
 }
 
 func decodeDecisionBatch(raw json.RawMessage) (phoneops.Batch, error) {
@@ -53,21 +95,65 @@ func (r *Runner) dispatchPhoneDecisions(ctx context.Context, c Client, listing d
 	if err != nil {
 		return phoneops.Result{}, err
 	}
-	return r.phoneJournal().Apply(c.ID, batch.Key, mustJSON(batch), func() (phoneops.Result, error) {
+	return r.phoneJournal().ApplyTracked(c.ID, batch.Key, clientproto.MethodDecision, mustJSON(batch), func() (phoneops.Result, error) {
 		out := phoneops.Result{State: "accepted", Items: make([]phoneops.Result, 0, len(batch.Items))}
 		for _, item := range batch.Items {
 			if r.cfg.Now().UnixMilli() > call.NotAfter {
 				out.Items = append(out.Items, phoneops.Result{ID: item.ID, State: "expired", Reason: "expired"})
 				continue
 			}
-			result, err := r.applyPhoneDecision(ctx, c, listing, item, call.FaceID)
+			asideID := item.AsideID
+			item, ok := r.phoneJournal().LinkAside(c.ID, item, r.cfg.Now())
+			if !ok {
+				out.Items = append(out.Items, phoneops.Result{ID: item.ID, State: "refused", Reason: "aside_unavailable"})
+				continue
+			}
+			var result phoneops.Result
+			var err error
+			if strings.HasPrefix(item.ID, "job:") {
+				result, err = r.applyPersonalFactoryDecision(ctx, c, item, batch.Key, call)
+			} else {
+				result, err = r.applyPhoneDecision(ctx, c, listing, item, call.FaceID)
+			}
 			if err != nil {
 				return phoneops.Result{}, err
+			}
+			if result.State == "accepted" {
+				result.AsideID = asideID
 			}
 			out.Items = append(out.Items, result)
 		}
 		return out, nil
 	})
+}
+
+func (r *Runner) applyPersonalFactoryDecision(ctx context.Context, c Client, item phoneops.Decision, key string, call clientproto.CallPlain) (phoneops.Result, error) {
+	refuse := func(reason string) (phoneops.Result, error) {
+		return phoneops.Result{ID: item.ID, State: "refused", Reason: reason}, nil
+	}
+	if _, drive := r.permits(c.ID); !drive || !r.isClientActive(c.ID) || !slices.Contains(c.Methods, clientproto.MethodWork) {
+		return refuse("method_denied")
+	}
+	factory, ok := r.cfg.Engine.(PhoneFactory)
+	if !ok {
+		return refuse("unavailable")
+	}
+	if !call.FaceID {
+		return refuse(clientproto.ReasonNeedsFaceID)
+	}
+	idWord, ok := strings.CutSuffix(strings.TrimPrefix(item.ID, "job:"), ":decision")
+	if id, err := strconv.Atoi(idWord); !ok || err != nil || id < 1 || len(item.Revision) != 32 {
+		return refuse("bad_call")
+	}
+	expires := min(call.NotAfter, r.cfg.Now().Add(time.Hour).UnixMilli())
+	result, err := factory.PhoneFactoryDecide(ctx, phoneops.Batch{Key: phonefeed.Revision([]string{c.ID, key, item.ID, item.Revision, item.Action, item.Option, item.Text}), NotAfter: expires, Items: []phoneops.Decision{item}})
+	if err != nil {
+		return phoneops.Result{ID: item.ID, State: "ambiguous", Reason: "delivery_unknown"}, nil
+	}
+	if len(result.Items) != 1 {
+		return refuse("action_refused")
+	}
+	return result.Items[0], nil
 }
 
 var errDecisionStale = errors.New("phone decision revision changed")
@@ -77,7 +163,7 @@ func (r *Runner) applyPhoneDecision(ctx context.Context, c Client, listing direc
 		return phoneops.Result{ID: item.ID, State: "refused", Reason: reason}, nil
 	}
 	agent, id, ok := strings.Cut(item.ID, "/")
-	if !ok || id == "" || len(item.ID) > 256 || len(item.Revision) != 32 || strings.HasPrefix(id, "crew:") {
+	if !ok || id == "" || len(item.ID) > 256 || len(item.Revision) != 32 {
 		return refuse("bad_call")
 	}
 	if !r.isClientActive(c.ID) {
@@ -166,7 +252,7 @@ func (r *Runner) applyPhoneDecision(ctx context.Context, c Client, listing direc
 		if err != nil {
 			return refuse("answer_refused")
 		}
-		memo = decisionMemo{Revision: personalDecisionRevision(*current), Winner: &phoneops.Winner{Option: item.Option, Text: phonefeed.DisplayText(item.Text, 512), Actor: c.ID, At: r.cfg.Now().UTC(), Source: "phone"}}
+		memo = decisionMemo{Revision: personalDecisionRevision(*current), Winner: &phoneops.Winner{Option: item.Option, Text: phonefeed.DisplayText(item.Text, 512), Actor: r.phoneActorLabel(c.ID), ActorID: c.ID, At: r.cfg.Now().UTC(), Source: "phone"}}
 		if err := r.saveDecisionMemo(item.ID, memo); err != nil {
 			return phoneops.Result{}, err
 		}
@@ -218,7 +304,7 @@ func (r *Runner) phoneDecisionWinner(id string, memo decisionMemo, current *appw
 		return nil
 	}
 	if memo.Winner != nil && (current == nil || memo.Revision == personalDecisionRevision(*current)) {
-		return memo.Winner
+		return r.labelPhoneWinner(memo.Winner)
 	}
 	inbox, ok := r.cfg.Engine.(appwire.Inboxer)
 	if !ok {
@@ -235,8 +321,53 @@ func (r *Runner) phoneDecisionWinner(id string, memo decisionMemo, current *appw
 			if source == "" {
 				source = "inbox"
 			}
-			return &phoneops.Winner{Option: answer.Option, Text: phonefeed.DisplayText(answer.Text, 512), Actor: answer.By, At: answer.At, Source: source}
+			return r.labelPhoneWinner(&phoneops.Winner{Option: answer.Option, Text: phonefeed.DisplayText(answer.Text, 512), Actor: answer.By, At: answer.At, Source: source})
 		}
 	}
 	return nil
+}
+
+func (r *Runner) phoneActorLabel(id string) string {
+	device := ""
+	if r.cfg.ClientLabel != nil {
+		device = r.cfg.ClientLabel(id)
+	}
+	if device == "" || device == id {
+		device = "Phone"
+	}
+	return r.personalActorLabel(device)
+}
+
+func (r *Runner) personalActorLabel(device string) string {
+	person := strings.TrimSpace(r.cfg.PersonName)
+	if person == "" {
+		person = "You"
+	}
+	return phonefeed.DisplayText(person, 120) + " · " + phonefeed.DisplayText(device, 120)
+}
+
+func (r *Runner) labelPhoneWinner(winner *phoneops.Winner) *phoneops.Winner {
+	if winner == nil || winner.ActorID != "" {
+		return winner
+	}
+	// Existing Personal receipts stored a raw phone device ID in actor.
+	out := *winner
+	raw, prefixed := strings.CutPrefix(out.Actor, "dev_")
+	if _, err := hex.DecodeString(raw); prefixed && len(raw) == 32 && err == nil {
+		out.ActorID, out.Actor = out.Actor, r.phoneActorLabel(out.Actor)
+	} else if out.Actor == appwire.ClosedByApp {
+		name := r.cfg.Name
+		if name == "" {
+			name = "Computer"
+		}
+		out.Actor = r.personalActorLabel(name)
+	}
+	return &out
+}
+
+func (r *Runner) labelPhoneWinners(result *phoneops.Result) {
+	result.Winner = r.labelPhoneWinner(result.Winner)
+	for i := range result.Items {
+		r.labelPhoneWinners(&result.Items[i])
+	}
 }

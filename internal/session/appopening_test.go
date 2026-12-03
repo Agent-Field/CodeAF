@@ -40,3 +40,43 @@ func TestAnAppConversationOpensWithoutTheEnginesName(t *testing.T) {
 		t.Fatalf("a child of an app conversation kept the app opening:\n%.300s", child)
 	}
 }
+
+// The engine's opening is found, and swapped for the app's and back, on a page
+// checked out with Windows line endings: there the blank line after the first
+// paragraph is CRLF CRLF, and the package once panicked at start-up because
+// only LF LF was looked for. The opening stays the page's own bytes, so the
+// swap round trip must give the CRLF page back exactly.
+func TestTheEnginesOpeningEndsAtTheFirstBlankLineWhateverTheLineEndings(t *testing.T) {
+	lf := systemPromptSource
+	if got := firstParagraph(lf); got != engineOpening || strings.Contains(got, "\n\n") || !strings.HasPrefix(lf[len(got):], "\n\n") {
+		t.Fatalf("the opening of the LF page = %q (engineOpening %q)", got, engineOpening)
+	}
+
+	crlf := strings.ReplaceAll(strings.ReplaceAll(lf, "\r\n", "\n"), "\n", "\r\n")
+	opening := firstParagraph(crlf)
+	if opening == "" || !strings.HasPrefix(crlf, opening) || strings.Contains(opening, "\r\n\r\n") || !strings.HasPrefix(crlf[len(opening):], "\r\n\r\n") {
+		t.Fatalf("the opening of the CRLF page does not end at its first blank line: %q", opening)
+	}
+	if want := strings.ReplaceAll(strings.ReplaceAll(engineOpening, "\r\n", "\n"), "\n", "\r\n"); opening != want {
+		t.Fatalf("the CRLF page's opening = %q, want the same paragraph in the page's own line endings %q", opening, want)
+	}
+	swapped := strings.Replace(crlf, opening, appOpening, 1)
+	if swapped == crlf || !strings.HasPrefix(swapped, appOpening) {
+		t.Fatal("the app opening did not take the CRLF page's opening place")
+	}
+	if back := strings.Replace(swapped, appOpening, opening, 1); back != crlf {
+		t.Fatal("swapping the app opening back did not return the CRLF page byte for byte")
+	}
+
+	for _, tc := range []struct{ name, page, want string }{
+		{"no blank line is all opening", "one\ntwo", "one\ntwo"},
+		{"empty page", "", ""},
+		{"LF first", "a\n\nb\r\n\r\nc", "a"},
+		{"CRLF first", "a\r\n\r\nb\n\nc", "a"},
+		{"CRLF alone", "a\r\nb\r\n\r\nc", "a\r\nb"},
+	} {
+		if got := firstParagraph(tc.page); got != tc.want {
+			t.Errorf("%s: firstParagraph(%q) = %q, want %q", tc.name, tc.page, got, tc.want)
+		}
+	}
+}

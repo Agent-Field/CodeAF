@@ -1064,6 +1064,21 @@ var OperatorEnvPins = []string{
 	"CODEAF_HOSTED_CANVAS_URL",
 	"CODEAF_HOSTED_GIT_URL",
 	"CODEAF_HOSTED_GIT_HOSTS",
+	// The folder sessionhost hands a hosted chat's engine for its private phone
+	// projection (internal/sessionhost wire_linux.go, read in cmd/codeaf
+	// engine.go). The launcher sets it per chat; nobody chooses it.
+	"CODEAF_HOSTED_PHONE_DIR",
+	// Phone push (internal/phonepush apns.go): the Apple push key file, its key
+	// id, the team and the app's bundle id an operator deploys on the executor or
+	// the org server, CODEAF_APNS_SANDBOX=1 for a development token, and
+	// CODEAF_PHONE_PUSH_DEV=1 to log payloads instead of sending them. Credentials
+	// and run switches, never a profile row.
+	"CODEAF_APNS_KEY_FILE",
+	"CODEAF_APNS_KEY_ID",
+	"CODEAF_APNS_SANDBOX",
+	"CODEAF_APNS_TEAM",
+	"CODEAF_APNS_TOPIC",
+	"CODEAF_PHONE_PUSH_DEV",
 	// The org server's side of hosted chats (cmd/codeaf's factory_command.go and
 	// factory_hosted_model.go): where its sessionhost answers and the secret they
 	// share, the org's model door and the provider behind it with the org's key,

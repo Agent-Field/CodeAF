@@ -141,7 +141,25 @@ const clientToolSectionEnd = "\n<!-- End tools from the app. -->"
 
 // engineOpening is the first paragraph of the engine's page
 // (prompts/system.md): who the model is, under the engine's own name.
-var engineOpening = systemPromptSource[:strings.Index(systemPromptSource, "\n\n")]
+var engineOpening = firstParagraph(systemPromptSource)
+
+// firstParagraph is the page's text before its first blank line, in the page's
+// own bytes. A checkout with Windows line endings embeds prompts/system.md
+// with CRLF, where the blank line is "\r\n\r\n" and a search for "\n\n" finds
+// nothing, which made this package panic at start-up on Windows. The opening is
+// the search text of a strings.Replace against that same page (withAppOpening
+// and clientToolsWithoutSections), so it MUST stay byte for byte what the page
+// holds and is never normalised to one line ending. Whichever blank line comes
+// first ends it, and a page with none is all opening.
+func firstParagraph(page string) string {
+	end := len(page)
+	for _, blank := range []string{"\n\n", "\r\n\r\n"} {
+		if at := strings.Index(page, blank); at >= 0 && at < end {
+			end = at
+		}
+	}
+	return page[:end]
+}
 
 // appOpening takes the engine opening's place on a conversation that carries
 // an app's tools. Such an app introduces the assistant to the person itself

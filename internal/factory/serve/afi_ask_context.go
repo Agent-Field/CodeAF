@@ -149,7 +149,7 @@ func (h *Handler) readAfiAskInput(r *http.Request, v Viewer, id string) (afiAskI
 			if matched.Key != "" {
 				return afiAskInput{}, errAskContextAmbiguous
 			}
-			matched, err = h.afiTaskAskInput(v, ws, task, ask, prefix+ask.ID)
+			matched, err = h.afiTaskAskInput(r.Context(), v, ws, task, ask, prefix+ask.ID)
 			if err != nil {
 				return afiAskInput{}, err
 			}
@@ -164,7 +164,7 @@ func (h *Handler) readAfiAskInput(r *http.Request, v Viewer, id string) (afiAskI
 	return afiAskInput{}, errAskContextMissing
 }
 
-func (h *Handler) afiTaskAskInput(v Viewer, ws factory.OrgWorkstream, task factory.WorkstreamTask, ask factory.TaskAsk, key string) (afiAskInput, error) {
+func (h *Handler) afiTaskAskInput(ctx context.Context, v Viewer, ws factory.OrgWorkstream, task factory.WorkstreamTask, ask factory.TaskAsk, key string) (afiAskInput, error) {
 	in := afiAskInput{Scope: ws.ID, Key: key, Version: strconv.Itoa(task.Rev), Kind: "task decision",
 		Sources: []factory.AfiAskSource{{Kind: "task", ID: task.ID, Label: phonefeed.DisplayText(task.Title, 240), At: task.UpdatedAt}}}
 	in.setAsk(task.Title, ask)
@@ -183,7 +183,7 @@ func (h *Handler) afiTaskAskInput(v Viewer, ws factory.OrgWorkstream, task facto
 	if err != nil {
 		return in, err
 	}
-	live, _, err := h.filesAsRead(ws, v, files, "")
+	live, _, err := h.filesAsRead(ctx, ws, v, files, "", &fileListing{})
 	if err != nil {
 		return in, err
 	}

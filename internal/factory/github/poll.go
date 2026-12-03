@@ -504,21 +504,6 @@ func sourceReads(reads []store.SourceRead) []factory.SourceRead {
 	return out
 }
 
-// newSince is how many of items the floor did not hold before the read.
-func newSince(before, items []factory.Item) int {
-	held := make(map[string]bool, len(before))
-	for _, it := range before {
-		held[factory.JobRef(it)] = true
-	}
-	n := 0
-	for _, it := range items {
-		if !held[factory.JobRef(it)] {
-			n++
-		}
-	}
-	return n
-}
-
 // SourceFacts is the github row of the floor's sources, and whether there is
 // one.
 func SourceFacts(st *store.Store, now time.Time) (factory.SourceInfo, bool) {

@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
+	"github.com/Agent-Field/codeaf/internal/phoneops"
 	"io"
 	"maps"
 	"os"
@@ -440,7 +442,7 @@ func (r *Runner) recoverStarted(ctx context.Context, c Client, e Queued, receipt
 			Reason: clientproto.ReasonFailed,
 		}
 	}
-	if receipt.Method == clientproto.MethodDecision || receipt.Method == clientproto.MethodStart {
+	if receipt.Method == clientproto.MethodDecision || receipt.Method == clientproto.MethodStart || receipt.Method == clientproto.MethodWork || receipt.Method == clientproto.MethodAside {
 		outcome.Reason = clientproto.ReasonDeliveryUnknown
 	}
 	if err := r.finishCall(receipt, outcome, createClientID); err != nil {
@@ -570,9 +572,22 @@ func (r *Runner) dispatch(ctx context.Context, c Client, e Queued, call clientpr
 		}
 		return nil
 	}
-	if call.Method == clientproto.MethodStart {
-		result, err := r.dispatchPhoneStart(ctx, c, *listing, call, &receipt, lease)
-		outcome := clientproto.Outcome{Number: e.Number, Status: clientproto.OutcomeDone, Agent: result.ID}
+	if call.Method == clientproto.MethodStart || call.Method == clientproto.MethodWork || call.Method == clientproto.MethodAside {
+		var result phoneops.Result
+		var err error
+		if call.Method == clientproto.MethodStart {
+			result, err = r.dispatchPhoneStart(ctx, c, *listing, call, &receipt, lease)
+		} else if call.Method == clientproto.MethodAside {
+			var p phoneaside.Commit
+			_ = strictJSON(call.Params, &p)
+			result, err = r.dispatchPhoneAside(ctx, c, *listing, p)
+		} else {
+			result, err = r.dispatchPhoneWork(ctx, c, *listing, call)
+		}
+		outcome := clientproto.Outcome{Number: e.Number, Status: clientproto.OutcomeDone}
+		if call.Method == clientproto.MethodStart && result.Kind == "agent" {
+			outcome.Agent = result.ID
+		}
 		switch {
 		case err != nil:
 			outcome.Status, outcome.Reason = clientproto.OutcomeRefused, clientproto.ReasonDeliveryUnknown
@@ -581,7 +596,7 @@ func (r *Runner) dispatch(ctx context.Context, c Client, e Queued, call clientpr
 		case result.State != "accepted":
 			outcome.Status, outcome.Reason = clientproto.OutcomeRefused, result.Reason
 		}
-		receipt.Agent, receipt.Status, receipt.Reason = result.ID, outcome.Status, outcome.Reason
+		receipt.Agent, receipt.Status, receipt.Reason = outcome.Agent, outcome.Status, outcome.Reason
 		return receipt, outcome, nil
 	}
 	callParams := call.Params
@@ -681,11 +696,20 @@ func (e creationRecorder) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, err
 // validateCallParams decodes call.Params strictly per method, refusing unknown
 // keys or malformed routing targets with ErrCall (Step 2 item 5).
 func phoneCallNeedsHolder(method string) bool {
-	return method != clientproto.MethodCreate && method != clientproto.MethodDecision && method != clientproto.MethodStart
+	return method != clientproto.MethodCreate && method != clientproto.MethodDecision && method != clientproto.MethodStart && method != clientproto.MethodWork && method != clientproto.MethodAside
 }
 
 func validateCallParams(call clientproto.CallPlain) (agent string, createClientID string, err error) {
 	switch call.Method {
+	case clientproto.MethodAside:
+		var p phoneaside.Commit
+		if strictJSON(call.Params, &p) != nil || !phoneops.ValidKey(p.Key) || !phoneops.ValidKey(p.Token) {
+			return "", "", clientproto.ErrCall
+		}
+		return "", "", nil
+	case clientproto.MethodWork:
+		_, err := decodePhoneWork(call.Params)
+		return "", "", err
 	case clientproto.MethodStart:
 		_, err := decodePhoneStart(call.Params)
 		return "", "", err
@@ -700,6 +724,17 @@ func validateCallParams(call clientproto.CallPlain) (agent string, createClientI
 			return "", "", clientproto.ErrCall
 		}
 		return "", p.ClientID, nil
+	case clientproto.MethodSteer, clientproto.MethodQueue:
+		var p struct {
+			ID       string `json:"id"`
+			Text     string `json:"text"`
+			ClientID string `json:"client_id"`
+		}
+		if strictJSON(call.Params, &p) != nil || strings.TrimSpace(p.ID) == "" ||
+			strings.TrimSpace(p.Text) == "" || !phoneops.ValidKey(p.ClientID) {
+			return "", "", clientproto.ErrCall
+		}
+		return p.ID, "", nil
 	case clientproto.MethodSend:
 		var p struct {
 			ID       string `json:"id"`

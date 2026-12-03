@@ -12,8 +12,11 @@ import (
 const phoneEventCapacity = 256
 
 type phoneEvent struct {
-	Agent string `json:"-"`
-	Kind  string `json:"kind"`
+	Agent      string `json:"-"`
+	Kind       string `json:"kind"`
+	MessageID  string `json:"message_id,omitempty"`
+	Settlement string `json:"settlement,omitempty"`
+	Anchor     string `json:"anchor,omitempty"`
 }
 
 type phoneEventLog struct {
@@ -31,13 +34,26 @@ func (r *Runner) RecordPhoneEvent(data any) {
 	var event phoneEvent
 	switch v := data.(type) {
 	case appwire.EntryAdded:
-		event = phoneEvent{v.Entry.Agent, appwire.EventEntryAdded}
+		event = phoneEvent{Agent: v.Entry.Agent, Kind: appwire.EventEntryAdded}
+		if v.Entry.ClientID != "" {
+			switch v.Entry.Kind {
+			case appwire.EntrySteer:
+				event.Settlement = v.Entry.State
+			case appwire.EntryUser:
+				event.Settlement = "entered"
+			case appwire.EntryError:
+				event.Settlement = "failed"
+			}
+			if event.Settlement != "" {
+				event.MessageID, event.Anchor = v.Entry.ClientID, v.Entry.ID
+			}
+		}
 	case appwire.AskOpened:
-		event = phoneEvent{v.Ask.Agent, appwire.EventAskOpened}
+		event = phoneEvent{Agent: v.Ask.Agent, Kind: appwire.EventAskOpened}
 	case appwire.AskClosed:
-		event = phoneEvent{v.Agent, appwire.EventAskClosed}
+		event = phoneEvent{Agent: v.Agent, Kind: appwire.EventAskClosed}
 	case appwire.TurnDone:
-		event = phoneEvent{v.Agent, appwire.EventTurnDone}
+		event = phoneEvent{Agent: v.Agent, Kind: appwire.EventTurnDone}
 	default:
 		return
 	}
