@@ -56,3 +56,19 @@ func TestReplayScriptedPersonAnswersTheChannelAsk(t *testing.T) {
 		}
 	}
 }
+
+// A LINE KIND THE HARNESS DOES NOT KNOW (the eval's oracle lines, labels it
+// does not read) loads and is skipped, never a failure.
+func TestReplaySkipsLineKindsItDoesNotKnow(t *testing.T) {
+	fixture := receiptLine("Stripe", "2026-11-23T09:12:00-05:00") + "\n" +
+		`{"t":"oracle","at":"2026-11-23T10:00:00-05:00","name":"mon","needs_you":[],"threads":{"expense:stripe":{"state":"open"}}}` + "\n" +
+		`{"t":"future","at":"2026-11-23T11:00:00-05:00","whatever":[1,2]}` + "\n"
+	path := filepath.Join(t.TempDir(), "kinds.jsonl")
+	if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := RunReplay(context.Background(), path, "", ReplayOptions{Dir: t.TempDir()})
+	if err != nil || m.Signals != 1 || m.ThreadsOpened != 1 {
+		t.Fatalf("replay %+v %v", m, err)
+	}
+}

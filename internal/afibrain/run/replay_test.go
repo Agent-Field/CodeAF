@@ -57,8 +57,9 @@ func TestReplaySlice(t *testing.T) {
 }
 
 // TestDotWeekGate is the end-wave replay gate over the whole Dot week. It
-// runs only with AFI_REPLAY_GATE=1. The fixture is testdata/dot-week.jsonl
-// unless AFI_REPLAY_FIXTURE names another; AFI_REPLAY_CASSETTE names the
+// runs only with AFI_REPLAY_GATE=1. The fixture is the eval package's
+// scenario (eval/testdata/scenarios/dot-week.jsonl, synthetic) unless
+// AFI_REPLAY_FIXTURE names another; AFI_REPLAY_CASSETTE names the
 // triage cassette (default: dot-week.cassette.jsonl beside the fixture; when
 // missing, the fixture's recorded answers are the cassette).
 //
@@ -67,11 +68,11 @@ func TestReplaySlice(t *testing.T) {
 // through ExtraLines; day 3 then has #money and Still open holds only Uber.
 func TestDotWeekGate(t *testing.T) {
 	if os.Getenv("AFI_REPLAY_GATE") != "1" {
-		t.Skip("end-wave gate: set AFI_REPLAY_GATE=1 (AFI_REPLAY_FIXTURE overrides testdata/dot-week.jsonl)")
+		t.Skip("end-wave gate: set AFI_REPLAY_GATE=1 (AFI_REPLAY_FIXTURE overrides the eval scenario)")
 	}
 	path := os.Getenv("AFI_REPLAY_FIXTURE")
 	if path == "" {
-		path = filepath.Join("testdata", "dot-week.jsonl")
+		path = filepath.Join("..", "eval", "testdata", "scenarios", "dot-week.jsonl")
 	}
 	cassette := os.Getenv("AFI_REPLAY_CASSETTE")
 	if cassette == "" {
