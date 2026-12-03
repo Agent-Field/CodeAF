@@ -1,6 +1,7 @@
 ---
 kind: added
 title: An organization's own server runner takes every member's job and runs it as that member
+pr: 3028
 surface: [factory, docs]
 invalidates:
   - "The organization stack's runner used to work only its own local queue, so jobs members created on the organization server never ran there. It now joins its server as the organization's server runner (CODEAF_ORG_RUNNER_URL) and takes any member's job."
