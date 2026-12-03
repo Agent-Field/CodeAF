@@ -148,8 +148,15 @@ var questionFiller = map[string]bool{
 }
 
 // sameQuestion reports whether two questions ask the same thing: their
-// content words overlap by at least three quarters of the shorter one.
+// content words overlap by at least three quarters of the shorter one, and
+// they don't name different things. When each names something the other
+// doesn't (Lena vs Priya, BL-2304 vs BL-2291, @sam vs @dana) they are two
+// questions, however alike the wording. A question that only adds detail to
+// the other ("Pay BL-2291?" vs "Pay BL-2291 (US$1,240.00)?") is the same one.
 func sameQuestion(a, b string) bool {
+	if namesDiffer(questionRefs(a), questionRefs(b)) {
+		return false
+	}
 	wa, wb := content(a), content(b)
 	if len(wa) == 0 || len(wb) == 0 {
 		return false
@@ -176,4 +183,61 @@ func content(s string) map[string]bool {
 		out[strings.TrimSuffix(w, "s")] = true
 	}
 	return out
+}
+
+var (
+	// codeRe finds ids and codes such as invoice BL-2304 or ticket 4512.
+	codeRe = regexp.MustCompile(`\b[A-Za-z]{0,5}-?\d[\d,.]*\b`)
+	// nameRe finds a capitalized word; the first word of the sentence is
+	// skipped by the caller.
+	nameRe = regexp.MustCompile(`\p{Lu}[\p{L}'-]+`)
+)
+
+// questionRefs returns the Ref-like tokens of a question, lowercased: the
+// V5 Ref values (money, time, flight, booking, @handle), ids and codes,
+// numbers, and names (a capitalized word that doesn't start the sentence).
+func questionRefs(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range refsInText(s) {
+		out[strings.ToLower(strings.TrimSpace(m.value))] = true
+	}
+	for _, c := range codeRe.FindAllString(s, -1) {
+		out[strings.ToLower(strings.TrimRight(c, ",."))] = true
+	}
+	first := true
+	for _, loc := range wordRe.FindAllStringIndex(s, -1) {
+		w := s[loc[0]:loc[1]]
+		if first {
+			first = false
+			continue
+		}
+		if nameRe.MatchString(w) && nameRe.FindString(w) == w && w != "I" {
+			out[strings.ToLower(w)] = true
+		}
+	}
+	// A money amount also yields its bare number; keep one spelling.
+	for k := range out {
+		if strings.ContainsAny(k, "$€£") {
+			delete(out, strings.TrimLeft(k, "usc$€£ "))
+		}
+	}
+	return out
+}
+
+// namesDiffer reports whether each side names something the other doesn't.
+func namesDiffer(a, b map[string]bool) bool {
+	onlyA, onlyB := false, false
+	for k := range a {
+		if !b[k] {
+			onlyA = true
+			break
+		}
+	}
+	for k := range b {
+		if !a[k] {
+			onlyB = true
+			break
+		}
+	}
+	return onlyA && onlyB
 }
