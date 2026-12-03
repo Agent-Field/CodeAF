@@ -170,6 +170,11 @@ func (a *Agent) automaticModelsLockReason() string {
 	if a.fallbackRefused() {
 		return "This conversation was launched with one-model; a fallback model is unavailable."
 	}
+	if a.config.OneModel {
+		// A saved default pins the text calls, so no automatic change applies;
+		// a fallback the person names still does.
+		return "Your default model is pinned, so automatic model changes are off."
+	}
 	return ""
 }
 func (a *Agent) SetAutomaticModels(enabled bool) error {

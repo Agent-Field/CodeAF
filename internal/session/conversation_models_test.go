@@ -319,7 +319,7 @@ func TestADefaultPinKeepsTheFallbackThePersonNames(t *testing.T) {
 	if _, err := a.SetConversationModels(ConversationModels{Main: "test/model", Fallback: "chosen/backup"}); err != nil {
 		t.Fatalf("a default pin refused the person's fallback: %v", err)
 	}
-	if reason := a.automaticModelsLockReason(); strings.Contains(reason, "one-model") {
+	if reason := a.automaticModelsLockReason(); reason == "" || strings.Contains(reason, "one-model") {
 		t.Fatalf("a default pin says %q", reason)
 	}
 	events, err := a.Submit(context.Background(), "respond")
