@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -148,6 +149,35 @@ func TestAppCommandAnswersHelloPingCrewsAndUnknownMethod(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the app did not leave when its input ended")
+	}
+}
+
+func TestAppStartsHeapSettleAfterWritingHello(t *testing.T) {
+	var out bytes.Buffer
+	started := 0
+	wire := &appHelloWriter{out: &out, afterHello: func() {
+		started++
+		var event struct{ Event string }
+		if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.Event != "hello" ||
+			!bytes.HasSuffix(out.Bytes(), []byte("\n")) {
+			t.Errorf("started heap settle before the complete hello reached the wire: %q", out.Bytes())
+		}
+	}}
+	for _, part := range []string{"{\"event\":", "\"hello\"}", "\n", "{}\n"} {
+		if _, err := io.WriteString(wire, part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if started != 1 {
+		t.Fatalf("heap settle started %d times, want 1", started)
+	}
+
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	reader.Close()
+	failed := &appHelloWriter{out: writer, afterHello: func() { t.Error("started heap settle after a failed write") }}
+	if _, err := io.WriteString(failed, "{\"event\":\"hello\"}\n"); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("write to a closed reader = %v, want a closed pipe error", err)
 	}
 }
 

@@ -116,6 +116,8 @@ type Clock struct {
 	Store    *Store
 	Presence *Presence
 	Runner   Runner
+	// OnReady runs once the clock owns the store and has recovered abandoned runs.
+	OnReady func()
 	// Now is the clock's time. Nil is the wall clock.
 	Now func() time.Time
 	// Log receives one line for anything that went wrong outside a run — a
@@ -194,6 +196,9 @@ func (c *Clock) Run(ctx context.Context) error {
 	var empty time.Time
 	ticker := time.NewTicker(pollEvery)
 	defer ticker.Stop()
+	if c.OnReady != nil {
+		c.OnReady()
+	}
 	for {
 		now := c.now()
 		windows, err := c.Presence.Count()
