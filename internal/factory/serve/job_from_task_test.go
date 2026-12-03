@@ -7,6 +7,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // A TASK IS HANDED TO A NEW FACTORY JOB: a job made with from_task in the
@@ -89,7 +90,14 @@ func TestATaskIsHandedToANewFactoryJob(t *testing.T) {
 		t.Fatalf("thread = %+v", thread.Events)
 	}
 
-	running := task(factory.TaskCreate{Title: "Running now", Owner: mine, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir"}, State: factory.TaskRunning})
+	// A running task is one an agent is on. This scene has no model key, so
+	// Afi's task is put running in the store, as the run would leave it.
+	running := task(factory.TaskCreate{Title: "Running now", Owner: mine, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	prev := running.Rev
+	running.State, running.Rev = factory.TaskRunning, prev+1
+	if err := sc.st.EditWorkstreamTasks(func(tw store.TaskWrite) error { return tw.Put(running, prev) }); err != nil {
+		t.Fatal(err)
+	}
 	before = jobs()
 	busy := api.NewJob{Repo: "acme/api", Title: running.Title, Workstream: sc.ws.ID, FromTask: running.ID}
 	if w := sc.do("POST", "/v1/jobs", sc.abir, busy, ""); w.Code != 409 {
