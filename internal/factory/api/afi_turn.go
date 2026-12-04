@@ -2,10 +2,10 @@ package api
 
 import "time"
 
-// FeatureAfiDeskTurnUndo says a task, file or automation create takes
-// afi_turn ("desk_…") beside Afi's words, and keeps that desk turn's receipt
-// so afi.turn.effects and afi.turn.undo take the creation back.
-const FeatureAfiDeskTurnUndo = "afi_desk_turn_undo"
+// FeatureAfiTurnReceipts says a task, file or automation create takes the
+// desk's Afi chat and turn beside Afi's words (factory.AfiTurnRef), and keeps
+// that turn's receipt so afi.turn.effects and afi.turn.undo take it back.
+const FeatureAfiTurnReceipts = "afi_turn_receipts"
 
 type TurnEffect struct {
 	Kind      string    `json:"kind"`

@@ -202,10 +202,10 @@ type OrgTaskCreateParams struct {
 	// Parent makes it a subtask of a task in the same workstream (hello
 	// workstream_task_subtasks).
 	Parent string `json:"parent,omitempty"`
-	// AfiTurn names the desk's Afi turn that made it ("desk_…", hello
-	// afi_desk_turn_undo), sent only with Afi's words: the server keeps the
+	// AfiTurnRef is the desk's Afi chat and turn that made it (hello
+	// afi_turn_receipts), sent only with Afi's words: the server keeps the
 	// turn's receipt for afi.turn.effects and afi.turn.undo.
-	AfiTurn string `json:"afi_turn,omitempty"`
+	factory.AfiTurnRef
 }
 
 // OrgTaskUpdateParams is a change to one task at the rev it was read at.
@@ -349,7 +349,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreamDecisions)
 		hello = withFeature(hello, FeatureWorkstreamTaskFollow)
 		hello = withFeature(hello, FeatureAfiTurnEffects)
-		hello = withFeature(hello, api.FeatureAfiDeskTurnUndo)
+		hello = withFeature(hello, api.FeatureAfiTurnReceipts)
 		hello = withFeature(hello, FeatureAfiResultAnchors)
 		hello = withFeature(hello, FeatureAfiReadRows)
 		hello = withFeature(hello, FeatureTaskSentBack)
@@ -455,8 +455,8 @@ func init() {
 			State     string          `json:"state,omitempty"`
 			WordsBy   string          `json:"words_by,omitempty"`
 			Parent    string          `json:"parent,omitempty"`
-			AfiTurn   string          `json:"afi_turn,omitempty"`
-		}{body.Title, body.Request, body.Owner, body.DoneBy, body.CameFrom, body.WaitingOn, body.Due, body.Group, body.State, strings.TrimSpace(body.WordsBy), strings.TrimSpace(body.Parent), strings.TrimSpace(body.AfiTurn)}}, nil
+			factory.AfiTurnRef
+		}{body.Title, body.Request, body.Owner, body.DoneBy, body.CameFrom, body.WaitingOn, body.Due, body.Group, body.State, strings.TrimSpace(body.WordsBy), strings.TrimSpace(body.Parent), body.AfiTurnRef}}, nil
 	})
 	methods["factory.org_workstream_task_delete"] = orgMethod[OrgTaskUpdateParams, json.RawMessage]("factory.org_workstream_task_delete", func(p OrgTaskUpdateParams) (OrgRequest, error) {
 		path, err := orgTaskPath(p.WS, p.ID)

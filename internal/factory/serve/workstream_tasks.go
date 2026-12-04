@@ -431,7 +431,7 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	deskTurn, ok := h.deskAfiTurn(w, r, body.AfiTurn, wordsClaimAfi(body.WordsBy))
+	desk, ok := h.deskAfiTurn(w, r, body.AfiTurnRef, wordsClaimAfi(body.WordsBy))
 	if !ok {
 		return
 	}
@@ -475,8 +475,8 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 			if call, ok := afiCallOf(r); ok && call.agent == "afi" && call.turn != "" {
 				return tw.RecordTurnTask(made, v.Handle, call.chat, call.turn, now.Add(taskDeleteUndo))
 			}
-			if deskTurn != "" {
-				return tw.RecordTurnTask(made, v.Handle, "", deskTurn, now.Add(taskDeleteUndo))
+			if desk != nil {
+				return tw.RecordTurnTask(made, v.Handle, desk.chat, desk.turn, now.Add(taskDeleteUndo))
 			}
 			return nil
 		}

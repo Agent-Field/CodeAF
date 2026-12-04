@@ -645,7 +645,7 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 	if !h.readFileJSON(w, r, &body) {
 		return
 	}
-	deskTurn, ok := h.deskAfiTurn(w, r, body.AfiTurn, body.MadeBy != nil && body.MadeBy.Kind == factory.MakerAfi)
+	desk, ok := h.deskAfiTurn(w, r, body.AfiTurnRef, body.MadeBy != nil && body.MadeBy.Kind == factory.MakerAfi)
 	if !ok {
 		return
 	}
@@ -782,8 +782,8 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 	var receipt *store.FileCreationReceipt
 	if call, ok := afiCallOf(r); ok && call.agent == "afi" && call.turn != "" {
 		receipt = &store.FileCreationReceipt{Person: v.Handle, Chat: call.chat, Turn: call.turn, UndoUntil: now.Add(taskDeleteUndo), DocumentVersion: documentVersion}
-	} else if deskTurn != "" {
-		receipt = &store.FileCreationReceipt{Person: v.Handle, Turn: deskTurn, UndoUntil: now.Add(taskDeleteUndo), DocumentVersion: documentVersion}
+	} else if desk != nil {
+		receipt = &store.FileCreationReceipt{Person: v.Handle, Chat: desk.chat, Turn: desk.turn, UndoUntil: now.Add(taskDeleteUndo), DocumentVersion: documentVersion}
 	}
 	files, err := h.config.Store.EditWorkstreamFilesWithReceipt(ws.ID, now.Format(time.RFC3339Nano), receipt, func(files map[string]factory.WorkstreamFile) ([]string, bool, error) {
 		if !liveFolder(files, f.Folder) {

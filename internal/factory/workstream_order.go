@@ -201,9 +201,9 @@ type WorkstreamOrderNew struct {
 	BudgetPerRunUSD float64 `json:"budget_per_run_usd,omitempty"`
 	// WordsBy only ever lowers trust in its words (TaskCreate.WordsBy).
 	WordsBy string `json:"words_by,omitempty"`
-	// AfiTurn is the desk's Afi turn that made it (TaskCreate.AfiTurn); a
-	// new order alone reads it, never an Edit.
-	AfiTurn string `json:"afi_turn,omitempty"`
+	// AfiTurnRef is the desk's Afi turn that made it, beside WordsBy "afi";
+	// a new order alone reads it, never an Edit.
+	AfiTurnRef
 	// Trigger runs it on an event in place of When, which is then empty.
 	Trigger *OrderTrigger `json:"trigger,omitempty"`
 }
