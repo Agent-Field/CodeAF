@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -257,20 +258,70 @@ CREATE TABLE IF NOT EXISTS budget (
 );
 `
 
+// ensureSchema makes the file Afi's brain, or checks that it is.
+//
+// A FRESH FILE IS MADE IN ONE COMMIT. The schema is thirty-odd statements and
+// the file's two header numbers are two more, and run one by one each was its
+// own transaction with its own disk flush (synchronous(FULL)): the desktop
+// engine waits for this store before it says hello, so a first start spent
+// most of its time flushing a file nobody had read yet. One transaction makes
+// the same tables, indexes and header, and either all of them or none.
+//
+// A FILE THAT ALREADY CARRIES BOTH NUMBERS DOES NOT HAVE THEM WRITTEN AGAIN.
+// Its header already says what these two numbers would say, and writing them
+// again was two more flushes on every start. The schema still runs on every
+// open, statement by statement as before, because every one of its statements
+// is IF NOT EXISTS and that is how a table a build adds reaches a file made by
+// an older one without a version bump.
 func (s *Store) ensureSchema(ctx context.Context) error {
-	var app int64
-	if err := s.db.QueryRowContext(ctx, `PRAGMA application_id`).Scan(&app); err != nil {
-		return fmt.Errorf("afibrain: %w", err)
-	}
-	if app != 0 && app != applicationID {
-		return fmt.Errorf("afibrain: %s is not Afi's brain", DatabaseName)
-	}
-	if _, err := s.db.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("afibrain: schema: %w", err)
-	}
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`PRAGMA application_id = %d`, applicationID)); err != nil {
+	app, version, err := s.header(ctx, s.db)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
-	return err
+	if app == applicationID && version == schemaVersion {
+		if _, err := s.db.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("afibrain: schema: %w", err)
+		}
+		return nil
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		// READ AGAIN UNDER THE WRITE LOCK: another process opening the same
+		// file may have finished it between the reads above and this lock, and
+		// then there is nothing left to write but the schema's own no-ops.
+		app, version, err := s.header(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("afibrain: schema: %w", err)
+		}
+		if app != applicationID {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA application_id = %d`, applicationID)); err != nil {
+				return err
+			}
+		}
+		if version != schemaVersion {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// header reads the file's two numbers, and refuses a file that is another
+// application's.
+func (s *Store) header(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (app, version int64, err error) {
+	if err := q.QueryRowContext(ctx, `PRAGMA application_id`).Scan(&app); err != nil {
+		return 0, 0, fmt.Errorf("afibrain: %w", err)
+	}
+	if app != 0 && app != applicationID {
+		return 0, 0, fmt.Errorf("afibrain: %s is not Afi's brain", DatabaseName)
+	}
+	if err := q.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return 0, 0, fmt.Errorf("afibrain: %w", err)
+	}
+	return app, version, nil
 }

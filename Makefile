@@ -262,6 +262,7 @@ test-quick: build-check vet fmt-check test-packed-manual changelog-check manual-
 # seconds and most pull requests never go near them.
 test-tooling:
 	python3 scripts/hosted-evidence_test.py
+	python3 scripts/engine-startup-probe_test.py
 	bash scripts/touched-packages_test.sh
 	bash scripts/touched-verdict_test.sh
 	bash scripts/one-suite_test.sh
