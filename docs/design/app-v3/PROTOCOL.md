@@ -1717,7 +1717,8 @@ task: only an order of kind `order` makes a run the workstream's task.
 
 A saved tool entry (`agents.entries`) carries `label`, the step in a person's words as its live
 `turn.tool` row ended ("Set up a watch", "Couldn't check Gmail"). The record keeps no tool's own
-failure flag, so a saved step reads as failed only when a door refused it. `ws_remind`'s label
+failure flag, so a saved step reads as failed only when its `ok` is false or a door refused
+it; a step that failed in its own words reopens as done. `ws_remind`'s label
 says "a watch" when its call carries a look.
 
 An engine whose hello carries `order_estimate` quotes an order before its switch.

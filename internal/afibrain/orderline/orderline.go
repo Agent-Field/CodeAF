@@ -15,6 +15,7 @@ package orderline
 import (
 	"context"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -74,8 +75,10 @@ func Put(ctx context.Context, st *store.Store, l Line) (Placed, error) {
 	if title == "" {
 		title = strings.TrimSpace(l.Text)
 	}
+	// Reopen: a thread the person marked done takes the order's next line
+	// back in place; a dismissed one is followed by a new thread.
 	applied, err := topics.New(st).Apply(ctx, scope, topics.Update{
-		Key: key, Title: title, Kind: ab.KindGeneric, At: at,
+		Key: key, Title: title, Kind: ab.KindGeneric, At: at, Reopen: true,
 		Facts: []store.FactInput{{Slot: "status", Value: strings.TrimSpace(l.Text)}},
 		Next:  ab.Next{Step: "read it", Owner: ab.OwnerMe, DueAt: &at},
 		Links: []ab.Link{{Label: "the line it said", Target: link}},
@@ -89,6 +92,13 @@ func Put(ctx context.Context, st *store.Store, l Line) (Placed, error) {
 // Close takes an order's line out of Today: dismissed in the Inbox, or the
 // order says no line any more. An order with no open thread is left as it is.
 func Close(ctx context.Context, st *store.Store, order string) error {
+	return CloseUpTo(ctx, st, order, math.MaxInt64)
+}
+
+// CloseUpTo closes an order's thread only while the newest line it shows was
+// said by run or an earlier run: retiring an older line never takes a newer
+// one out of Today.
+func CloseUpTo(ctx context.Context, st *store.Store, order string, run int64) error {
 	scope := ab.ScopePersonal
 	t, err := st.FindOpenByKey(ctx, scope, Key(order))
 	if errors.Is(err, store.ErrNotFound) {
@@ -97,11 +107,44 @@ func Close(ctx context.Context, st *store.Store, order string) error {
 	if err != nil {
 		return err
 	}
+	if newestRun(t, order) > run {
+		return nil
+	}
 	_, err = st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(x *ab.Topic) error {
 		x.State = ab.StateDismissed
 		return nil
 	})
 	return err
+}
+
+// Open is the orders whose line is open in Today.
+func Open(ctx context.Context, st *store.Store) ([]string, error) {
+	open, err := st.ListTopics(ctx, ab.ScopePersonal, store.ListFilter{Class: ab.ClassCase, States: store.OpenStates})
+	if err != nil {
+		return nil, err
+	}
+	var orders []string
+	for _, t := range open {
+		if rest, ok := strings.CutPrefix(t.Key, "order:"); ok {
+			if order, ok := strings.CutSuffix(rest, ":said"); ok {
+				orders = append(orders, order)
+			}
+		}
+	}
+	return orders, nil
+}
+
+// newestRun is the newest run whose line t carries.
+func newestRun(t ab.Topic, order string) int64 {
+	prefix := target(order, 0)
+	prefix = prefix[:len(prefix)-1]
+	var newest int64
+	for _, s := range t.Sources {
+		if n, err := strconv.ParseInt(strings.TrimPrefix(s.Target, prefix), 10, 64); err == nil && strings.HasPrefix(s.Target, prefix) && n > newest {
+			newest = n
+		}
+	}
+	return newest
 }
 
 func carries(t ab.Topic, link string) bool {

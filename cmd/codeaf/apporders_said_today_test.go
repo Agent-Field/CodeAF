@@ -10,6 +10,7 @@ import (
 	afistore "github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/automation"
 )
 
 // saidBrain gives the backend a running brain's store and answers the brain
@@ -74,5 +75,43 @@ func TestAReminderDismissedInTodayLeavesTheInbox(t *testing.T) {
 	backend.newAppInbox(backend.inbox.next)
 	if waiting, _, _ := backend.ListInbox(appwire.InboxWaiting, ""); len(waiting) != 0 {
 		t.Fatalf("it came back after a restart: %+v", waiting)
+	}
+}
+
+// The order's next line replaces the last in both places: the Inbox item
+// moves on and Today's one thread shows the newer line.
+func TestANewerLineReplacesTheOlderInTodayAndTheInbox(t *testing.T) {
+	backend, _, store := ordersBackend(t)
+	today := saidBrain(t, backend)
+	o, err := backend.CreateOrder(appwire.OrderCreate{Kind: appwire.OrderKindReminder, When: "every 1h", Does: "Drink water.", Workstream: "ws_party"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := store.Ratify(o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"Drink water.", "Drink water, again."} {
+		a, _ = store.Get(a.ID)
+		run, err := store.Take(a, a.Next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.Phase, run.Outcome, run.Line = automation.PhaseOver, automation.OutcomeDone, line
+		if err := store.Finish(run); err != nil {
+			t.Fatal(err)
+		}
+		if waiting, _, _ := backend.ListInbox(appwire.InboxWaiting, ""); len(waiting) != 1 || waiting[0].Ask.Title != line {
+			t.Fatalf("after %q the Inbox = %+v", line, waiting)
+		}
+	}
+	// Twice more: a stale Inbox item's retirement must not close the thread.
+	for range 2 {
+		if waiting, _, _ := backend.ListInbox(appwire.InboxWaiting, ""); len(waiting) != 1 {
+			t.Fatalf("the newer line left the Inbox: %+v", waiting)
+		}
+	}
+	if rows := todayNeedsYou(t, today); len(rows) != 1 || ab.Plain(rows[0].Fact) != "Drink water, again." {
+		t.Fatalf("today = %+v, want the newer line", rows)
 	}
 }

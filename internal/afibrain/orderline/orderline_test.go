@@ -116,3 +116,66 @@ func TestALineDismissedInTodayStaysDismissed(t *testing.T) {
 		t.Fatalf("needs you = %+v, want the next line", rows)
 	}
 }
+
+// Marked done in Today, the line is done; the order's next line still opens.
+func TestALineResolvedInTodayDoesNotSwallowTheNext(t *testing.T) {
+	r := newRig(t)
+	line := orderline.Line{Order: "r1", Title: "Stretch", Text: "Stretch", Run: 1, At: r.now}
+	if _, err := orderline.Put(ctx, r.st, line); err != nil {
+		t.Fatal(err)
+	}
+	row := r.needsYou(t)[0]
+	if _, err := r.b.ThreadAct(ctx, ab.ScopePersonal, wire.ThreadActParams{ID: row.ID, Rev: row.Rev, Act: "resolve"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := orderline.Put(ctx, r.st, line); !got.Dismissed {
+		t.Fatalf("a resolved line was put back: %+v", got)
+	}
+	line.Run, line.Text = 2, "Stretch again"
+	if got, err := orderline.Put(ctx, r.st, line); err != nil || got.Dismissed {
+		t.Fatalf("next line = %+v, %v", got, err)
+	}
+	if rows := r.needsYou(t); len(rows) != 1 || ab.Plain(rows[0].Fact) != "Stretch again" {
+		t.Fatalf("needs you = %+v, want the next line", rows)
+	}
+}
+
+// Retiring an older run leaves a newer line where it is.
+func TestClosingAnOlderRunLeavesTheNewerLine(t *testing.T) {
+	r := newRig(t)
+	for run := int64(1); run <= 2; run++ {
+		if _, err := orderline.Put(ctx, r.st, orderline.Line{Order: "w2", Title: "Mail", Text: "line " + string(rune('0'+run)), Run: run, At: r.now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := orderline.CloseUpTo(ctx, r.st, "w2", 1); err != nil {
+		t.Fatal(err)
+	}
+	if rows := r.needsYou(t); len(rows) != 1 {
+		t.Fatalf("closing run 1 took run 2's line: %+v", rows)
+	}
+	if err := orderline.CloseUpTo(ctx, r.st, "w2", 2); err != nil {
+		t.Fatal(err)
+	}
+	if rows := r.needsYou(t); len(rows) != 0 {
+		t.Fatalf("closing run 2 left %+v", rows)
+	}
+}
+
+// Open lists the orders that have a line open in Today, so the app can close
+// a deleted order's line even after a restart.
+func TestOpenListsTheOrdersWithALineInToday(t *testing.T) {
+	r := newRig(t)
+	for _, o := range []string{"a", "b"} {
+		if _, err := orderline.Put(ctx, r.st, orderline.Line{Order: o, Title: o, Text: o, Run: 1, At: r.now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := orderline.Close(ctx, r.st, "a"); err != nil {
+		t.Fatal(err)
+	}
+	open, err := orderline.Open(ctx, r.st)
+	if err != nil || len(open) != 1 || open[0] != "b" {
+		t.Fatalf("open = %v, %v; want [b]", open, err)
+	}
+}

@@ -131,27 +131,38 @@ func (b *appBackend) syncOrderSaidInbox() {
 	}
 	brain, ctx := b.afiStore(), context.Background()
 	wanted := map[string]appwire.InboxItem{}
+	saying := map[string]bool{}
 	for _, a := range all {
 		if !orderSays(a) {
 			continue
 		}
 		run, ok := orderLastSaid(store, a)
 		if !ok || run.ID <= dismissed[a.ID] {
-			if brain != nil {
-				_ = orderline.Close(ctx, brain, a.ID)
-			}
 			continue
 		}
 		item := b.appOrderSaidItem(a, run)
 		if brain != nil {
+			// The Today thread is a projection: a brain that cannot be
+			// written leaves the Inbox as the one place the line waits.
 			placed, err := orderline.Put(ctx, brain, orderline.Line{Order: a.ID, Title: a.Title, Text: item.Ask.Title, Run: run.ID, At: item.At})
-			if err == nil && placed.Dismissed {
+			if err == nil && placed.Dismissed && b.keepOrderSaidDismissed(a.ID, run.ID) == nil {
 				// Dismissed in Today: the Inbox keeps it dismissed too.
-				_ = b.keepOrderSaidDismissed(a.ID, run.ID)
 				continue
 			}
 		}
+		saying[a.ID] = true
 		wanted[item.ID] = item
+	}
+	if brain != nil {
+		// A line no order says any more (dismissed, the order changed or
+		// gone, even across a restart) leaves Today.
+		if open, err := orderline.Open(ctx, brain); err == nil {
+			for _, order := range open {
+				if !saying[order] {
+					_ = orderline.Close(ctx, brain, order)
+				}
+			}
+		}
 	}
 	var added []appwire.InboxItem
 	var gone []string
@@ -177,9 +188,6 @@ func (b *appBackend) syncOrderSaidInbox() {
 		in.next.Emit(appwire.EventInboxAdded, appwire.InboxAddedEvent{Item: item})
 	}
 	for _, id := range gone {
-		if order, _, ok := strings.Cut(strings.TrimPrefix(id, "order:"), "/"); ok && brain != nil {
-			_ = orderline.Close(ctx, brain, order)
-		}
 		b.inboxResolved(id, appwire.Entry{Text: "No longer needed · " + b.now().Format("15:04")})
 	}
 	if len(added) > 0 {
@@ -201,7 +209,8 @@ func (b *appBackend) dismissOrderSaid(id, agent, ask string) error {
 		return err
 	}
 	if brain := b.afiStore(); brain != nil {
-		_ = orderline.Close(context.Background(), brain, order)
+		// Only the line dismissed: a newer one already in Today stays.
+		_ = orderline.CloseUpTo(context.Background(), brain, order, run)
 	}
 	b.inbox.locked(func() {
 		b.inbox.closing[id] = appwire.AskClosed{Agent: agent, ID: ask, By: appwire.ClosedByApp, Option: appwire.ResolvedDismissed, At: b.now()}
@@ -211,7 +220,8 @@ func (b *appBackend) dismissOrderSaid(id, agent, ask string) error {
 }
 
 // keepOrderSaidDismissed keeps in the app's file that an order's lines up to
-// run are dismissed.
+// run are dismissed, from the Inbox or from Today, so a restart does not open
+// them again.
 func (b *appBackend) keepOrderSaidDismissed(order string, run int64) error {
 	if b.state == nil {
 		return nil
