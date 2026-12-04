@@ -92,6 +92,42 @@ func TestAppOrderNotNow(t *testing.T) {
 	}
 }
 
+// DELETE TAKES AN ORDER AWAY FOR GOOD IN ANY STATE, with its runs, and says
+// order.removed; a second delete finds nothing.
+func TestAppOrderDelete(t *testing.T) {
+	backend, rec, store := ordersBackend(t)
+	a := proposedOrder(t, store)
+	if _, err := store.Ratify(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetStatus(a.ID, automation.StatusPaused); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.QueueNow(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.DeleteOrder(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitFor(t, time.Second, func(event string, data any) bool {
+		r, ok := data.(appwire.OrderRemoved)
+		return ok && event == appwire.EventOrderRemoved && r.ID == a.ID
+	})
+	if _, err := store.Get(a.ID); !errors.Is(err, automation.ErrNotFound) {
+		t.Fatalf("the order outlived delete: %v", err)
+	}
+	if runs, err := store.ActiveForOrder(a.ID); err != nil || len(runs) != 0 {
+		t.Fatalf("its runs outlived delete: %+v, %v", runs, err)
+	}
+	b := proposedOrder(t, store)
+	if err := backend.DeleteOrder(b.ID); err != nil {
+		t.Fatalf("a proposed order: %v", err)
+	}
+	if err := backend.DeleteOrder(b.ID); err == nil {
+		t.Fatal("a deleted order was deleted twice")
+	}
+}
+
 // A RUN THAT ASKS FIRST IS SAID AS order.asking AND ANSWERED THROUGH ITS ASK:
 // not right puts the ladder back to the bottom.
 func TestAppOrderRunAsksAndIsAnswered(t *testing.T) {

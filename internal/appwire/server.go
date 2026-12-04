@@ -396,6 +396,7 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	hello = withTaskPartRetry(hello, engine)
 	hello = withOrdersMadeFeature(hello, engine)
 	hello = withOrdersAlwaysFeature(hello, engine)
+	hello = withOrdersDeleteFeature(hello, engine)
 	hello = withWorkstreamOrdersFeature(hello, engine)
 	hello = withOrderEstimateFeature(hello, engine)
 	hello = withOrderFeatures(hello, engine)

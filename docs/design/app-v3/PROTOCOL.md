@@ -5387,6 +5387,7 @@ its organisation's server, raises none.
 | `orders.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `orders.change` | `in.orderAt` | `OrderResult` |
 | `orders.create` | `OrderCreate` | `OrderResult` |
+| `orders.delete` | `in.orderAt` | `Empty` |
 | `orders.estimate` | `OrderEstimateParams` | `OrderEstimate` |
 | `orders.list` | `{agent}` | `OrdersResult` |
 | `orders.made_in` | `in.OrdersMadeAsk` | `OrdersMadeResult` |
@@ -5406,6 +5407,12 @@ keep their existing person or everyone owner. `orders.archive {id, rev}`
 checks the revision, retains the order and history, skips unstarted runs and
 requests a stop for runs already in hand. The reply wraps the order in `{order}` with
 `state: "stopped"` and the optional `archived_at` timestamp.
+
+Under hello's `orders.delete`, `orders.delete {id}` takes the order away for
+good, in any state, with its runs and their history, and says `order.removed`.
+A proposal card still up is answered with the person's no, as `orders.not_now`
+answers it. Unlike `orders.archive` nothing is kept. An unknown id is
+`not_found`.
 
 Under hello's `order_run_elapsed`, completed runs may include `elapsed_ms`.
 It is the recorded finish time minus the recorded start time. Waiting runs
