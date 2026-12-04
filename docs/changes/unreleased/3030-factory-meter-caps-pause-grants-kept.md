@@ -1,6 +1,7 @@
 ---
 kind: changed
 title: Factory monthly caps pause the job and ask, job grants survive a restart, nodes carry job access
+pr: 3030
 surface: [factory, docs]
 invalidates:
   - "A Factory step that a repo, team or organization monthly cap stopped used to end with the cap's sentence. The job now pauses and asks the person who started it to carry on once the cap is raised, or stop."

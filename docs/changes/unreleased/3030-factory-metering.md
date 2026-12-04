@@ -1,6 +1,7 @@
 ---
 kind: added
 title: Organization Factory model calls are metered, attributed and capped through the server's door
+pr: 3030
 surface: [factory, docs]
 invalidates:
   - "In an organization, the runner, SWE-AF and PR-AF used to call the model provider directly with their own copy of OPENROUTER_API_KEY, so their spend was in no ledger and no limit stopped it. They now hold a Factory model access instead of the key and reach their model through the organization server's /v1/factory/model door, which meters every call into the Factory ledger."

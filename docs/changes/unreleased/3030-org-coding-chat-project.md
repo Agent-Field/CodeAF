@@ -1,7 +1,7 @@
 ---
 kind: added
 title: A coding chat can be filed in a project as a link and listed with its chats
-pr: 0
+pr: 3030
 surface: [engine]
 invalidates:
   - "Was true: a hosted coding chat lived only in the Agents list and could not be associated with a project. Is true now: `POST /v1/hosted/sessions/{id}/project {project}` (`factory.org_hosted_file`, hello `org_coding_chat_project`) files it in a project and `GET` on the same path reads it, and the project's chat list carries `coding` rows for the coding chats the caller may view."
