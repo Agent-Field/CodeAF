@@ -123,6 +123,9 @@ type Order struct {
 	// Condition is a watch's sentence, checked against every look; absent on
 	// every other kind.
 	Condition string `json:"condition,omitempty"`
+	// LookAfi says a watch is a plain-words watch: Afi decides how to look,
+	// and each look is work that asks first until trusted.
+	LookAfi   bool   `json:"look_afi,omitempty"`
 	Wont      string `json:"wont,omitempty"`
 	AnswersIn string `json:"answers_in" enum:"chat,crew,everywhere,not_here"`
 	// Workstream is the workstream it keeps running for, absent for one that

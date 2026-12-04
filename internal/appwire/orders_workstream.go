@@ -66,14 +66,22 @@ type OrderCreate struct {
 
 // OrderLook is what a watch looks at: exactly one of a shell command run in
 // the person's home, a glob of files under it, or one tool call (with the
-// connected account it belongs to, when it is one).
+// connected account it belongs to, when it is one), OR Afi alone (hello
+// "plain_watches"): a plain-words watch, whose look Afi decides at check
+// time. That look is work: the order asks first until it is trusted.
 type OrderLook struct {
 	Command string          `json:"command,omitempty"`
 	Files   string          `json:"files,omitempty"`
 	Tool    string          `json:"tool,omitempty"`
 	Service string          `json:"service,omitempty"`
 	Args    json.RawMessage `json:"args,omitempty"`
+	Afi     bool            `json:"afi,omitempty"`
 }
+
+// FeaturePlainWatches is the hello word that says a watch's look may be
+// {afi: true}: a plain-words watch, on orders.create here and on an
+// organization's order create, and that an order says look_afi.
+const FeaturePlainWatches = "plain_watches"
 
 // OrderPreview is what orders.preview answers: the when in words and exactly,
 // and when it would next run.
@@ -94,7 +102,7 @@ func withWorkstreamOrdersFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(OrderMaker); !ok {
 		return hello
 	}
-	return withFeature(withFeature(hello, FeatureWorkstreamOrders), FeatureWorkstreamReminders)
+	return withFeature(withFeature(withFeature(hello, FeatureWorkstreamOrders), FeatureWorkstreamReminders), FeaturePlainWatches)
 }
 
 func orderMakerCall[P, R any](name string, call func(OrderMaker, P) (*R, error)) method {
@@ -138,8 +146,11 @@ func checkOrderKind(p OrderCreate) error {
 			set++
 		}
 	}
-	if set != 1 {
-		return Errorf(CodeBadParams, "a watch looks at exactly one of a command, files or a tool")
+	switch {
+	case p.Look.Afi && set != 0:
+		return Errorf(CodeBadParams, "a watch Afi looks for itself names no command, files or tool")
+	case !p.Look.Afi && set != 1:
+		return Errorf(CodeBadParams, "a watch looks at exactly one of a command, files or a tool, or lets Afi look (afi)")
 	}
 	return nil
 }

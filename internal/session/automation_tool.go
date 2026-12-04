@@ -64,7 +64,7 @@ func (a *Agent) automationTools() []bare.Tool {
 var automationDescription = "Set up work codeaf does on a clock — a reminder, scheduled work, or a watch — and manage the ones that exist. THE PERSON NEVER NAMES THIS TOOL; you recognise it from what their sentence IS.\n\n" +
 	"KINDS. A REMINDER says a fixed line at a time (`say`): \"remind me at 6 to leave\". SCHEDULED WORK runs a brief at a time or on a rhythm (`do`): \"every Monday at 9, draft the weekly update\". A WATCH looks at something on a rhythm and, when its condition turns true, says a line or runs work (`look` + `say` or `do`): \"tell me when CI on main goes red\". Automations run ONLY while codeaf is open; anything that fell due while it was closed runs once when it opens, marked late.\n\n" +
 	"NOT A RULE. \"Always use tabs here\", \"never touch the public API\", a convention or preference for future work is a memory marked always — use `remember` with always, not this tool. Something the person wants done ONCE, now, is just done now.\n\n" +
-	"PROPOSE puts a card in front of the person; nothing is saved until they say yes, and the card shows exactly what you send. Keep their sentence verbatim in `words`; give a short `title`. WHEN: `when.at` is one moment (RFC 3339 with offset, worked out from the `Now` line); `when.in` is a distance from now (\"20m\", \"2h\", \"1d\"); `when.every` is a rhythm — a five-field cron line read in the person's zone (\"0 9 * * 1\" is Mondays 09:00, \"30 8 * * 1-5\" weekdays 08:30) or an interval (\"15m\", \"2h\", \"1d\"). A moment that has already passed is refused. A WATCH needs `when.every` (how often it looks), a `look` (exactly one of `command`, `files`, or `tool` with `args`) and a `condition` (\"the latest run on main failed\"). Prefer a look whose output carries the thing itself (a status field, a file's contents), not a bare status code. `look.once` makes it tell once and stop. A watch speaks when its condition CHANGES to true, and is quiet while it stays true. Send `worktree` only for work that edits code and should be kept on a branch for review. Send `limits` only when the person named a time or a price (defaults: 30m and $5 a run).\n\n" +
+	"PROPOSE puts a card in front of the person; nothing is saved until they say yes, and the card shows exactly what you send. Keep their sentence verbatim in `words`; give a short `title`. WHEN: `when.at` is one moment (RFC 3339 with offset, worked out from the `Now` line); `when.in` is a distance from now (\"20m\", \"2h\", \"1d\"); `when.every` is a rhythm — a five-field cron line read in the person's zone (\"0 9 * * 1\" is Mondays 09:00, \"30 8 * * 1-5\" weekdays 08:30) or an interval (\"15m\", \"2h\", \"1d\"). A moment that has already passed is refused. A WATCH needs `when.every` (how often it looks), a `look` (exactly one of `command`, `files`, or `tool` with `args`; or `afi: true` alone when the person names no way to look and you should decide at check time, which is work that asks them first) and a `condition` (\"the latest run on main failed\"). Prefer a look whose output carries the thing itself (a status field, a file's contents), not a bare status code. `look.once` makes it tell once and stop. A watch speaks when its condition CHANGES to true, and is quiet while it stays true. Send `worktree` only for work that edits code and should be kept on a branch for review. Send `limits` only when the person named a time or a price (defaults: 30m and $5 a run).\n\n" +
 	"CHANGE: \"move my reminder to 5pm\" is `change` with its `id` and only what changes — never a second proposal; it raises the same card, and a new `when` wakes a finished one. MANAGE: `list` shows ids; `pause`, `resume`, `delete`, `run` (now) and `history` take an `id`."
 
 var automationSchemaJSON = `{"type":"object","properties":{` +
@@ -84,7 +84,8 @@ var automationSchemaJSON = `{"type":"object","properties":{` +
 	`"service":{"type":"string","description":"The connected account the tool belongs to."},` +
 	`"args":{"type":"object","description":"The tool's arguments."},` +
 	`"condition":{"type":"string","description":"What every look is checked against, as a plain sentence."},` +
-	`"once":{"type":"boolean","description":"Tell once, then stop watching."}}},` +
+	`"once":{"type":"boolean","description":"Tell once, then stop watching."},` +
+	`"afi":{"type":"boolean","description":"A plain-words watch: no command, files or tool; you decide how to look at check time."}}},` +
 	`"say":{"type":"string","description":"The line a reminder, or a watch, says."},` +
 	`"do":{"type":"string","description":"The brief scheduled work, or a watch, carries out."},` +
 	`"worktree":{"type":"boolean","description":"Run the work in a separate git worktree whose branch is kept for review."},` +
@@ -123,6 +124,9 @@ type automationLookArguments struct {
 	Args      json.RawMessage `json:"args"`
 	Condition string          `json:"condition"`
 	Once      *bool           `json:"once"`
+	// Afi is a plain-words watch: no command, files or tool; Afi decides how
+	// to look at check time, as work that asks first.
+	Afi *bool `json:"afi"`
 }
 
 type automationLimitsArguments struct {
@@ -219,7 +223,7 @@ func (a *Agent) proposeAutomation(ctx context.Context, store *automation.Store, 
 	proposed := ""
 	if keepProposed {
 		item.Status = automation.StatusProposed
-		if item.Action.Do != "" && item.Trust == "" {
+		if item.Works() && item.Trust == "" {
 			item.Trust = automation.TrustAsksFirst
 		}
 		held, err := store.Create(item)
@@ -308,6 +312,8 @@ func automationRunNowHandoff(item automation.Automation) string {
 	if look := item.Look; look != nil {
 		var target string
 		switch {
+		case look.Afi:
+			target = "look however you judge best, changing nothing"
 		case strings.TrimSpace(look.Command) != "":
 			target = "run this command in the project: " + look.Command
 		case strings.TrimSpace(look.Files) != "":
@@ -419,7 +425,10 @@ func automationLook(sent *automationLookArguments, base *automation.Look) *autom
 	}
 	command, files, tool := strings.TrimSpace(sent.Command), strings.TrimSpace(sent.Files), strings.TrimSpace(sent.Tool)
 	if command != "" || files != "" || tool != "" {
-		look.Command, look.Files, look.Tool, look.Service, look.Args = command, files, tool, "", nil
+		look.Command, look.Files, look.Tool, look.Service, look.Args, look.Afi = command, files, tool, "", nil, false
+	}
+	if sent.Afi != nil && *sent.Afi {
+		look.Command, look.Files, look.Tool, look.Service, look.Args, look.Afi = "", "", "", "", nil, true
 	}
 	if service := strings.TrimSpace(sent.Service); service != "" {
 		look.Service = service
@@ -698,6 +707,9 @@ func LocalZone() string {
 // model that judges its looks and how often it looks. It is empty when the
 // price is not known: an unknown figure is drawn as nothing.
 func (a *Agent) automationCostWords(item automation.Automation, now time.Time) string {
+	if item.AfiLooks() {
+		return fmt.Sprintf("each look is work Afi does, up to $%.2f a look; it asks you first until you trust it", item.Limits.Effective().USD)
+	}
 	if item.Look == nil || a.config.ModelPrice == nil {
 		return ""
 	}

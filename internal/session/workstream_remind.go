@@ -60,7 +60,7 @@ func (a *Agent) wsRemindTools() []bare.Tool {
 }
 
 var wsRemindDescription = "Set up a reminder or a watch for this workstream. THE PERSON NEVER NAMES THIS TOOL; use it when they say \"remind me…\", \"keep an eye on…\", \"tell me when…\" or \"keep track of…\".\n\n" +
-	"A REMINDER says a fixed line (`say`) at a time: `when.at` (RFC 3339 with offset, worked out from the `Now` line) or `when.in` (\"20m\", \"2h\", \"1d\") for once, `when.every` for a rhythm. A WATCH looks at something on a rhythm (`when.every`, how often it looks: \"15m\", \"1h\", or a five-field cron line in the person's zone), with a `look` (exactly one of `command`, `files`, or `tool` with `args`) and a `condition` (\"a reply from the venue arrived\"), and says its line when the condition turns true. `look.once` makes it tell once and stop.\n\n" +
+	"A REMINDER says a fixed line (`say`) at a time: `when.at` (RFC 3339 with offset, worked out from the `Now` line) or `when.in` (\"20m\", \"2h\", \"1d\") for once, `when.every` for a rhythm. A WATCH looks at something on a rhythm (`when.every`, how often it looks: \"15m\", \"1h\", or a five-field cron line in the person's zone), with a `look` (exactly one of `command`, `files`, or `tool` with `args`; or `afi: true` alone when there is no fixed way to look and you decide at check time: that look is work, so it asks the person first until they trust it) and a `condition` (\"a reply from the venue arrived\"), and says its line when the condition turns true. `look.once` makes it tell once and stop.\n\n" +
 	"The person sees a card and nothing runs until they say yes; keep their sentence verbatim in `words` and give a short `title`. When it fires, its line waits for them in Needs you. Work on a clock (\"every Monday, draft the update\") is NOT this tool: tell them to set it up under People and rules › Keeps running — Add an automation…"
 
 var wsRemindSchemaJSON = `{"type":"object","properties":{` +
@@ -78,7 +78,8 @@ var wsRemindSchemaJSON = `{"type":"object","properties":{` +
 	`"service":{"type":"string","description":"The connected account the tool belongs to."},` +
 	`"args":{"type":"object","description":"The tool's arguments."},` +
 	`"condition":{"type":"string","description":"What every look is checked against, as a plain sentence."},` +
-	`"once":{"type":"boolean","description":"Tell once, then stop watching."}}},` +
+	`"once":{"type":"boolean","description":"Tell once, then stop watching."},` +
+	`"afi":{"type":"boolean","description":"A plain-words watch: no command, files or tool; you decide how to look at check time."}}},` +
 	`"say":{"type":"string","description":"The line said to the person when it fires."}` +
 	`},"required":["when","say"]}`
 

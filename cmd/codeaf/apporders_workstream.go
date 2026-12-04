@@ -120,8 +120,9 @@ func (b *appBackend) CreateOrder(in appwire.OrderCreate) (appwire.Order, error) 
 		Status: automation.StatusProposed, Look: orderLook(in),
 	}
 	// ONLY WORK ASKS FIRST (trust.go): a reminder says a fixed line and a watch
-	// only looks, so neither has a run to say go to.
-	if a.Action.Do != "" {
+	// only looks, so neither has a run to say go to, except a plain-words
+	// watch, whose look is Afi's work.
+	if a.Works() {
 		a.Trust = automation.TrustAsksFirst
 	}
 	if a.IsMorningBrief() {
@@ -161,7 +162,7 @@ func orderLook(in appwire.OrderCreate) *automation.Look {
 	if in.Kind != appwire.OrderKindWatch {
 		return nil
 	}
-	look := &automation.Look{Condition: in.Condition, Once: in.Once}
+	look := &automation.Look{Condition: in.Condition, Once: in.Once, Afi: in.Look != nil && in.Look.Afi}
 	if l := in.Look; l != nil {
 		look.Command, look.Files, look.Tool, look.Service = strings.TrimSpace(l.Command), strings.TrimSpace(l.Files), strings.TrimSpace(l.Tool), strings.TrimSpace(l.Service)
 		if len(l.Args) > 0 && string(l.Args) != "null" {

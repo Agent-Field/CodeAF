@@ -99,3 +99,32 @@ func TestAPersonalWorkstreamsPageDoesNotDenyItsClock(t *testing.T) {
 		t.Fatal("the page denies the workstream's clock verb or does not name it")
 	}
 }
+
+// A PLAIN-WORDS WATCH ("tell me when the venue replies", no command, files or
+// tool) is kept with look.afi: Afi decides how to look at check time, and
+// that look is work, so the order asks first until the person trusts it.
+func TestAPlainWordsWatchIsKeptAsWorkThatAsksFirst(t *testing.T) {
+	store := automationStoreFor(t)
+	completer := &scriptedCompleter{steps: []step{
+		wsRemindCall("w1", map[string]any{"title": "venue reply", "when": map[string]any{"every": "1h"},
+			"look": map[string]any{"afi": true, "condition": "the venue replied about the date"}, "say": "The venue replied."}),
+		finalText("done"),
+	}}
+	agent := automationAgent(t, completer, store, func(c *Config) { c.Place = Place{Dir: markedDir(t, "ws-party"), Workspace: c.Workspace} })
+	events, err := agent.Submit(context.Background(), "tell me when the venue replies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	carded := false
+	drainAnsweringAutomation(t, events, func(event Event) {
+		carded = true
+		held, err := store.Get(event.Automation.Automation.ID)
+		if err != nil || !held.AfiLooks() || held.Kind() != automation.KindWatch || held.Trust != automation.TrustAsksFirst {
+			t.Errorf("while the card is up: %+v, %v", held, err)
+		}
+		agent.ResolveAutomation(event.Automation.ID, AutomationAnswer{Save: true})
+	})
+	if !carded {
+		t.Fatal("no card came up for a plain-words watch")
+	}
+}
