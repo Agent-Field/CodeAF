@@ -427,7 +427,7 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		}
 		return
 	}
-	isWork := a.Action.Do != ""
+	isWork := a.Works()
 	switch {
 	case isWork && c.work >= MaxWork:
 		c.mu.Unlock()
@@ -558,7 +558,7 @@ func (c *Clock) execute(ctx context.Context, a Automation, run Run) {
 // action. A watch speaks on the CHANGE: while its condition stays true it is
 // quiet, and a "no" re-arms it so the next "yes" speaks again.
 func (c *Clock) watch(ctx context.Context, a Automation, run Run) Run {
-	sight, err := c.Runner.Look(ctx, a)
+	sight, err := c.look(ctx, a, run)
 	run.USD += sight.USD
 	if err != nil {
 		return c.ended(ctx, run, OutcomeUnchecked, "couldn't look: "+oneLine(err.Error()), OutcomeUnchecked)
@@ -595,6 +595,34 @@ func (c *Clock) watch(ctx context.Context, a Automation, run Run) Run {
 	}
 	report, err := c.Runner.Work(ctx, a, run, sight.Text)
 	return c.reported(ctx, run, report, err, a.Limits.Effective())
+}
+
+// look is one look for a watch. A plain-words watch's look is a work turn
+// ([Automation.AfiLooks]): Afi is handed the condition, decides how to look,
+// changes nothing, and says what it found, which is judged as any look is.
+func (c *Clock) look(ctx context.Context, a Automation, run Run) (Sight, error) {
+	if !a.AfiLooks() {
+		return c.Runner.Look(ctx, a)
+	}
+	brief := a
+	brief.Look, brief.Action = nil, Action{Do: AfiLookBrief(a.Look.Condition)}
+	report, err := c.Runner.Work(ctx, brief, run, "")
+	sight := Sight{Text: firstNonEmpty(strings.TrimSpace(report.Detail), strings.TrimSpace(report.Line)), USD: report.USD}
+	switch {
+	case err != nil:
+		return sight, err
+	case ctx.Err() != nil:
+		return sight, ctx.Err()
+	case sight.Text == "":
+		return sight, errors.New("the look found nothing to say")
+	}
+	return sight, nil
+}
+
+// AfiLookBrief is the brief a plain-words watch's look carries out.
+func AfiLookBrief(condition string) string {
+	return "Find out whether this is true now, looking however you judge best with the tools you have: " + strings.TrimSpace(condition) +
+		"\nOnly look: change nothing, send nothing, make nothing. Say what you found, with where you looked, in a few lines."
 }
 
 // reported turns a piece of work's report, or the reason it has none, into the

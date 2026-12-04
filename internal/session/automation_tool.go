@@ -123,6 +123,9 @@ type automationLookArguments struct {
 	Args      json.RawMessage `json:"args"`
 	Condition string          `json:"condition"`
 	Once      *bool           `json:"once"`
+	// Afi is a plain-words watch: no command, files or tool; Afi decides how
+	// to look at check time, as work that asks first.
+	Afi *bool `json:"afi"`
 }
 
 type automationLimitsArguments struct {
@@ -219,7 +222,7 @@ func (a *Agent) proposeAutomation(ctx context.Context, store *automation.Store, 
 	proposed := ""
 	if keepProposed {
 		item.Status = automation.StatusProposed
-		if item.Action.Do != "" && item.Trust == "" {
+		if item.Works() && item.Trust == "" {
 			item.Trust = automation.TrustAsksFirst
 		}
 		held, err := store.Create(item)
@@ -308,6 +311,8 @@ func automationRunNowHandoff(item automation.Automation) string {
 	if look := item.Look; look != nil {
 		var target string
 		switch {
+		case look.Afi:
+			target = "look however you judge best, changing nothing"
 		case strings.TrimSpace(look.Command) != "":
 			target = "run this command in the project: " + look.Command
 		case strings.TrimSpace(look.Files) != "":
@@ -419,7 +424,10 @@ func automationLook(sent *automationLookArguments, base *automation.Look) *autom
 	}
 	command, files, tool := strings.TrimSpace(sent.Command), strings.TrimSpace(sent.Files), strings.TrimSpace(sent.Tool)
 	if command != "" || files != "" || tool != "" {
-		look.Command, look.Files, look.Tool, look.Service, look.Args = command, files, tool, "", nil
+		look.Command, look.Files, look.Tool, look.Service, look.Args, look.Afi = command, files, tool, "", nil, false
+	}
+	if sent.Afi != nil && *sent.Afi {
+		look.Command, look.Files, look.Tool, look.Service, look.Args, look.Afi = "", "", "", "", nil, true
 	}
 	if service := strings.TrimSpace(sent.Service); service != "" {
 		look.Service = service
@@ -698,6 +706,9 @@ func LocalZone() string {
 // model that judges its looks and how often it looks. It is empty when the
 // price is not known: an unknown figure is drawn as nothing.
 func (a *Agent) automationCostWords(item automation.Automation, now time.Time) string {
+	if item.AfiLooks() {
+		return fmt.Sprintf("each look is work Afi does, up to $%.2f a look; it asks you first until you trust it", item.Limits.Effective().USD)
+	}
 	if item.Look == nil || a.config.ModelPrice == nil {
 		return ""
 	}
