@@ -4657,7 +4657,6 @@ func appDressedPage(items []session.DisplayEntry, all []appwire.Entry, from []in
 				item.ToolProcess = items[from[start+i]].ToolProcess
 			}
 			page[i].ToolFacts = facts(item)
-			appDressMeaning(&page[i], item)
 		}
 	}
 	return page, nil
@@ -4707,13 +4706,23 @@ func appDressTool(entry *appwire.Entry, item session.DisplayEntry) {
 // the rules its live row was (session.ToolStepMeaning), so a reopened
 // conversation says what its live rows said.
 func appDressMeaning(entry *appwire.Entry, item session.DisplayEntry) {
-	if entry.Kind != appwire.EntryTool || strings.TrimSpace(item.Tool) == "" {
-		return
+	if entry.Kind == appwire.EntryTool {
+		entry.StepMeaning = appSavedMeaning(item, entry.ToolFacts.Connector)
 	}
-	call := session.StepCall{Tool: item.Tool, Connector: entry.ToolFacts.Connector, Args: item.Args, Output: item.Output,
-		Ended: true, OK: entry.OK == nil || *entry.OK, Asked: entry.ToolFacts.Ask != "",
-		Refused: item.ToolResult.Refused() || item.ToolResult.RejectedBeforeRun() || entry.ToolFacts.Refused}
-	entry.StepMeaning = appRedactedMeaning(session.ToolStepMeaning(call))
+}
+
+// appSavedMeaning is a recorded call's meaning, read from the record's own
+// occurrence alone. The record keeps no tool's failure flag, so a call reads
+// as failed only when a door refused it or its command said a nonzero exit.
+func appSavedMeaning(item session.DisplayEntry, connector string) session.StepMeaning {
+	if strings.TrimSpace(item.Tool) == "" {
+		return session.StepMeaning{}
+	}
+	refused := item.ToolResult.Refused() || item.ToolResult.RejectedBeforeRun()
+	exit := appExitOf(item.Output)
+	call := session.StepCall{Tool: item.Tool, Connector: connector, Args: item.Args, Output: item.Output,
+		Ended: true, OK: !refused && (exit == nil || *exit == 0), Refused: refused}
+	return appRedactedMeaning(session.ToolStepMeaning(call))
 }
 
 // appIntentCarriers is, by item index, the intent of each turn's first tool

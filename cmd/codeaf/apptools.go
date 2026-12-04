@@ -742,8 +742,10 @@ func (b *appBackend) appEntryFacts(a *appAgent, item session.DisplayEntry) appwi
 		if facts.Handoff == nil {
 			facts.Handoff = appHandoff(item.Tool, item.Args, item.Output)
 		}
+		facts.StepMeaning = appSavedMeaning(item, facts.Connector)
 		return facts
 	}
+	facts.StepMeaning = appSavedMeaning(item, "")
 	facts.Handoff = appHandoff(item.Tool, item.Args, item.Output)
 	facts.Process = process
 	facts.Invoked = item.ToolResult.Invoked()
