@@ -93,9 +93,15 @@ func TestLiveOrgAfiCreatesUndoesWatchesAsksAndRemindsFire(t *testing.T) {
 		var agent api.WorkstreamAgent
 		for deadline := time.Now().Add(liveFactoryWall); time.Now().Before(deadline); time.Sleep(time.Second) {
 			call(http.MethodGet, project+"/agent?since="+strconv.Itoa(seen), -1, nil, &agent, http.StatusOK)
-			if agent.State == "idle" && len(agent.Entries) > 0 {
-				seen = agent.Seq
-				return agent.Entries
+			// Settled is idle with the turn's last word after the person's line.
+			if n := len(agent.Entries); agent.State == "idle" && n > 0 {
+				if last := agent.Entries[n-1].Kind; last == api.AgentEntryAgent || last == api.AgentEntryNote || last == api.AgentEntryCards {
+					seen = agent.Seq
+					for _, e := range agent.Entries {
+						t.Logf("  %s %s %q", e.Kind, e.Tool, e.Text)
+					}
+					return agent.Entries
+				}
 			}
 		}
 		t.Fatalf("Afi's turn did not settle: %+v", agent.AgentState)
