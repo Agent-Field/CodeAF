@@ -1035,10 +1035,16 @@ func WordsAuthor(by, claimed string) string {
 	return TaskByAfi
 }
 
-// deskAfiTurnPattern is the name a desk gives its Afi turn: desk_ and up to
-// 120 of A-Z a-z 0-9 . _ -. The server agent's turns are turn_…, so a desk's
-// receipt never shares a turn with the server's.
-var deskAfiTurnPattern = regexp.MustCompile(`^desk_[A-Za-z0-9._-]{1,120}$`)
+// A desk names its Afi turn DeskAfiTurnPrefix and then 1 to
+// DeskAfiTurnMost of DeskAfiTurnChars. The server agent's turns are turn_…,
+// so a desk's receipt never shares a turn with the server's.
+const (
+	DeskAfiTurnPrefix = "desk_"
+	DeskAfiTurnMost   = 120
+	DeskAfiTurnChars  = "A-Za-z0-9._-"
+)
+
+var deskAfiTurnPattern = regexp.MustCompile("^" + DeskAfiTurnPrefix + "[" + DeskAfiTurnChars + "]{1," + strconv.Itoa(DeskAfiTurnMost) + "}$")
 
 // DeskAfiTurnValid is whether turn names a desk's Afi turn.
 func DeskAfiTurnValid(turn string) bool { return deskAfiTurnPattern.MatchString(turn) }

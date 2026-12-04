@@ -2371,7 +2371,12 @@ window, at the creation revision (412 "Expected the creation revision" when
 it differs), and each kind by its own conditions (a task still up next with
 nothing waiting on it, an automation still off and never run, an unused link
 or folder). A task created already running keeps no receipt. Undo on a
-Personal workstream stays the desk's own.
+Personal workstream stays the desk's own. The turn name is the desk's, and
+must be unique for the person across their chats and computers
+(`desk_<chat>.<turn>`): two turns given one name share one receipt list.
+Send `afi_turn` only when the organization's `/v1/features` lists
+`afi_desk_turn_undo` too; an older server refuses the unknown field with
+422 and makes nothing.
 
 Hello `afi_result_anchors` says Afi's results carry their causes. A cause id
 is `mail:<message id>`, `calendar:<event id>`, `slack:<channel>/<ts>`,
