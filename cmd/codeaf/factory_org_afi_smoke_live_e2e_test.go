@@ -141,7 +141,7 @@ func TestLiveOrgAfiCreatesUndoesWatchesAsksAndRemindsFire(t *testing.T) {
 	}
 
 	// 2. A plain-words watch Afi sets up asks first: it is drafted off.
-	talk("Set up a watch that checks every hour whether a file in this workstream says the venue confirmed the date, and then tells me \"The venue confirmed the date.\" once. Just set it up.")
+	talk("Set up a watch that checks every hour whether a file in this workstream says the venue confirmed the date, and then tells me \"The venue confirmed the date.\" once. Each check may spend up to $0.20. Just set it up.")
 	var orders api.WorkstreamOrders
 	call(http.MethodGet, project+"/orders", -1, nil, &orders, http.StatusOK)
 	var watch *api.WorkstreamOrder
