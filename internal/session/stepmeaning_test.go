@@ -107,6 +107,7 @@ func TestToolStepIntentRestatesTheAction(t *testing.T) {
 		{"ws_remind", `{"title":"Call the venue","when":{"words":"tomorrow at 9"},"say":"Call the venue"}`, "Set up a reminder: Call the venue, tomorrow at 9"},
 		{"gmail_send", `{"to":"venue@example.com","subject":"Dates"}`, "Send an email to venue@example.com: Dates"},
 		{"ws_task_create", `{"title":"Book the venue"}`, "Create a task: Book the venue"},
+		{"write", `{"path":"/work/notes.txt","content":"x"}`, "Write a file: notes.txt"},
 		{"ws_tasks", `{}`, ""},
 	} {
 		if got := ToolStepIntent(c.tool, c.args); got != c.want {

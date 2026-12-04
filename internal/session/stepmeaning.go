@@ -193,6 +193,10 @@ func ToolStepIntent(tool, args string) string {
 			said += ", " + when
 		}
 		return stepIntentLine(line, said)
+	case "write", "edit":
+		if p := f.firstStr("path", "file_path"); p != "" {
+			return stepIntentLine(line, path.Base(p))
+		}
 	}
 	return stepIntentLine(line, f.firstStr("title", "name", "subject"))
 }
