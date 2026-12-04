@@ -1,7 +1,7 @@
 package api
 
 import (
-	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/stepwire"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -130,7 +130,7 @@ const FeatureTurnToolMeaning = "turn_tool_meaning"
 // means, and on the turn's first acting step the turn's intent. Every part
 // is absent where the rules cannot read it.
 type AgentStepMeaning struct {
-	session.StepMeaning
+	stepwire.StepMeaning
 	Intent string `json:"intent,omitempty"`
 }
 

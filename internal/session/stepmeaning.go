@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"github.com/Agent-Field/codeaf/internal/stepwire"
 	"path"
 	"regexp"
 	"strconv"
@@ -19,96 +20,51 @@ import (
 // same meaning its live rows did. A part the rules cannot read is left out,
 // never guessed.
 
-// StepRef is one of the person's things a step touches, as a client draws it
-// as a chip: its kind, its id and the name a person knows it by.
-type StepRef struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name,omitempty"`
-}
+// A step's meaning travels in stepwire's shapes, named here as the rules in
+// this file make them.
+type (
+	StepRef     = stepwire.StepRef
+	EffectKind  = stepwire.EffectKind
+	StepEffect  = stepwire.StepEffect
+	StepFailure = stepwire.StepFailure
+	StepFix     = stepwire.StepFix
+	StepMeaning = stepwire.StepMeaning
+)
 
 // The kinds of thing a step touches.
 const (
-	StepRefConnector  = "connector"
-	StepRefProject    = "project"
-	StepRefTask       = "task"
-	StepRefFile       = "file"
-	StepRefChat       = "chat"
-	StepRefPerson     = "person"
-	StepRefAutomation = "automation"
+	StepRefConnector  = stepwire.StepRefConnector
+	StepRefProject    = stepwire.StepRefProject
+	StepRefTask       = stepwire.StepRefTask
+	StepRefFile       = stepwire.StepRefFile
+	StepRefChat       = stepwire.StepRefChat
+	StepRefPerson     = stepwire.StepRefPerson
+	StepRefAutomation = stepwire.StepRefAutomation
 )
 
-// EffectKind is what a step does for the person in the world: sends,
-// creates, changes or deletes something. [EffectNone] is a declared "only
-// looks" and never travels.
-type EffectKind string
-
+// What a step does for the person; [EffectNone] is a declared "only looks".
 const (
-	EffectNone   EffectKind = ""
-	EffectSend   EffectKind = "send"
-	EffectCreate EffectKind = "create"
-	EffectChange EffectKind = "change"
-	EffectDelete EffectKind = "delete"
+	EffectNone   = stepwire.EffectNone
+	EffectSend   = stepwire.EffectSend
+	EffectCreate = stepwire.EffectCreate
+	EffectChange = stepwire.EffectChange
+	EffectDelete = stepwire.EffectDelete
 )
-
-// StepEffect is what a step does on the person's behalf. While the step runs
-// it is what it will do; once it ended well it is what it did, with what it
-// made and how to take it back. A step that did not end well did nothing and
-// carries no effect.
-type StepEffect struct {
-	Kind EffectKind `json:"kind"`
-	// Words is the effect in one plain line, in the tense of where the step
-	// is: "Creating a task: Book the venue", "Created a task: Book the venue".
-	Words  string   `json:"words"`
-	Target *StepRef `json:"target,omitempty"`
-	// Undo is the id of the object the step made, which [StepUndoVerb] takes
-	// back as {id: undo, rev: undo_rev} for the turn the step ran in; absent
-	// when no engine path can take it back.
-	Undo    string `json:"undo,omitempty"`
-	UndoRev int    `json:"undo_rev,omitempty"`
-	// Approval says the person was asked before it ran.
-	Approval bool `json:"approval,omitempty"`
-}
 
 // StepUndoVerb is the method an Afi turn's creations are undone by: the
 // effect's undo and undo_rev go in its objects, for the turn the step ran in.
 // afi.turn.effects says whether the undo is still open.
 const StepUndoVerb = "afi.turn.undo"
 
-// StepFailure is what a failed step means for the person, in a class a
-// client can say plainly, and the fix when there is one.
-type StepFailure struct {
-	Reason string   `json:"reason"`
-	Fix    *StepFix `json:"fix,omitempty"`
-}
-
-// The classes of failure.
+// The classes of failure, and the fix that connects a connector.
 const (
-	FailureNotConnected = "not_connected"
-	FailureNoAccess     = "no_access"
-	FailureNotFound     = "not_found"
-	FailureTimedOut     = "timed_out"
-	FailureOther        = "other"
+	FailureNotConnected = stepwire.FailureNotConnected
+	FailureNoAccess     = stepwire.FailureNoAccess
+	FailureNotFound     = stepwire.FailureNotFound
+	FailureTimedOut     = stepwire.FailureTimedOut
+	FailureOther        = stepwire.FailureOther
+	FixConnect          = stepwire.FixConnect
 )
-
-// StepFix is the one action that puts a failure right.
-type StepFix struct {
-	Action    string `json:"action"`
-	Connector string `json:"connector,omitempty"`
-	Label     string `json:"label,omitempty"`
-}
-
-// FixConnect connects the named connector (plugins.describe says how).
-const FixConnect = "connect"
-
-// StepMeaning is a step's meaning beside its label. Every part is omitted
-// when the rules cannot read it.
-type StepMeaning struct {
-	Source  *StepRef     `json:"source,omitempty"`
-	Found   string       `json:"found,omitempty"`
-	Effect  *StepEffect  `json:"effect,omitempty"`
-	Failure *StepFailure `json:"failure,omitempty"`
-}
 
 // StepCall is one call as the meaning rules read it.
 type StepCall struct {
@@ -136,7 +92,7 @@ func ToolStepMeaning(c StepCall) StepMeaning {
 		m.Failure = stepFailure(c, m.Source)
 		return m
 	}
-	if kind := stepEffects[c.Tool]; kind != EffectNone {
+	if kind := stepEffectOf(c.Tool, args); kind != EffectNone {
 		m.Effect = &StepEffect{Kind: kind, Target: stepTarget(c.Tool, args), Approval: c.Asked}
 		if c.Ended {
 			if made := stepMade(c.Tool, out); made != nil {
@@ -152,19 +108,32 @@ func ToolStepMeaning(c StepCall) StepMeaning {
 	return m
 }
 
+// stepEffectOf is what a call does for the person: its tool's declared
+// effect, except where the tool only looks with these arguments
+// (workstream_pages asked to read the workstream or one page).
+func stepEffectOf(tool string, args stepFieldSet) EffectKind {
+	if tool == WorkstreamPagesTool {
+		switch args.str("ask") {
+		case "read", "page":
+			return EffectNone
+		}
+	}
+	return stepEffects[tool]
+}
+
 // ToolStepIntent is the action a call takes for the person, restated in one
 // line from its own arguments: "Send an email to venue@example.com: Dates".
 // It is "" for a call that does nothing for the person.
 func ToolStepIntent(tool, args string) string {
 	tool = strings.TrimSpace(tool)
-	if stepEffects[tool] == EffectNone {
+	f := stepFields(args)
+	if stepEffectOf(tool, f) == EffectNone {
 		return ""
 	}
 	phrase, ok := stepPhrases[tool]
 	if !ok {
 		return ""
 	}
-	f := stepFields(args)
 	line := capitalFirst(phrase.verb.base + " " + phrase.object)
 	switch tool {
 	case "gmail_send":

@@ -151,3 +151,22 @@ func TestLawEveryToolDeclaresItsEffect(t *testing.T) {
 		t.Errorf("tools whose words act but declare no effect: %s", strings.Join(silent, ", "))
 	}
 }
+
+// A workstream_pages call that only reads (ask read or page) does nothing for
+// the person: it has no effect and no intent, so a turn's intent stays with
+// the step that acts. Writing or making a page still changes something.
+func TestWorkstreamPagesReadIsNoEffect(t *testing.T) {
+	for _, ask := range []string{"read", "page"} {
+		args := `{"ask":"` + ask + `"}`
+		if m := ToolStepMeaning(StepCall{Tool: WorkstreamPagesTool, Args: args, Ended: true, OK: true}); m.Effect != nil {
+			t.Fatalf("ask %s: effect %+v", ask, m.Effect)
+		}
+		if intent := ToolStepIntent(WorkstreamPagesTool, args); intent != "" {
+			t.Fatalf("ask %s: intent %q", ask, intent)
+		}
+	}
+	m := ToolStepMeaning(StepCall{Tool: WorkstreamPagesTool, Args: `{"ask":"new","title":"Runbook"}`, Ended: true, OK: true})
+	if m.Effect == nil || m.Effect.Kind != EffectChange {
+		t.Fatalf("ask new: effect %+v", m.Effect)
+	}
+}
