@@ -230,18 +230,75 @@ def read_stderr(proc, sink):
         sink.append(line.decode("utf-8", "replace"))
 
 
+def descendants_alive(pids):
+    """The subset of pids that still exist (a zombie is not alive for this)."""
+    alive = []
+    for pid in pids:
+        try:
+            if IS_LINUX:
+                with open(f"/proc/{pid}/stat") as f:
+                    if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                        continue
+            else:
+                os.kill(pid, 0)
+        except (OSError, IndexError):
+            continue
+        alive.append(pid)
+    return alive
+
+
+def stop_started(pids, patience=10.0):
+    """Stop every process a warm-up started and wait until each one is gone.
+
+    The desktop engine starts a `codeaf clock` that outlives it (detached, so it
+    can serve another window) and holds the home's clock lock until it notices
+    its window has closed, up to a poll later. A measured `codeaf clock` started
+    in that gap finds the home held and returns at once, which is how
+    `--mode clock --restart` used to report ~125 ms and no memory. SIGTERM is the
+    clock's own way out (it stops what it runs and releases the lock); whatever
+    ignores it for `patience` seconds is killed."""
+    pids = descendants_alive(pids)
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.perf_counter() + patience
+    while pids and time.perf_counter() < deadline:
+        time.sleep(0.05)
+        pids = descendants_alive(pids)
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    deadline = time.perf_counter() + 5.0
+    while pids and time.perf_counter() < deadline:
+        time.sleep(0.05)
+        pids = descendants_alive(pids)
+
+
 def warm_start(binary, env, root, args):
-    """One throwaway start on the same home, so the measured one is a restart."""
+    """One throwaway start on the same home, so the measured one is a restart.
+
+    EVERY PROCESS THE WARM-UP STARTED IS STOPPED before this returns, whichever
+    mode is measured next: the measured engine must find the home as a person's
+    second start does, with no clock of the first still holding it."""
     argv = [binary, "app", "--home", os.path.join(root, ".codeaf")]
     proc = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=root)
     proc.stdout.readline()
     time.sleep(2.0)
+    # Taken while the engine is alive: once it ends, its clock is re-parented
+    # and no longer found as its child.
+    started = [pid for pid, _, _ in children_of(proc.pid)]
     proc.stdin.close()
     try:
         proc.wait(timeout=30)
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
+    proc.stdout.close()
+    stop_started(started)
     time.sleep(1.0)
 
 
@@ -295,6 +352,13 @@ def run_long(binary, env, args, mode, root):
             else:
                 last, since = rss, time.perf_counter()
             time.sleep(0.1)
+        if proc.poll() is not None:
+            # A clock that ends on its own was never measured. The usual cause
+            # is another process still holding the home's clock lock, which a
+            # clock answers by returning at once; say so rather than report the
+            # milliseconds it took to give up.
+            time.sleep(0.2)
+            sys.exit(f"the clock ended before it was ready (exit {proc.returncode}); is another codeaf still holding this home?\n" + "".join(stderr_lines)[-2000:])
         result["ready_ms"] = (since - start) * 1000
     result["rss_ready"] = proc_rss_mb(proc.pid)
     time.sleep(args.warm)
@@ -315,6 +379,11 @@ def run_long(binary, env, args, mode, root):
         result["children"].append({"pid": pid, "command": cmd, "rss_mb": round(rss, 1), "anon_mb": anon or 0.0, "file_mb": file or 0.0})
     if args.goroutines:
         proc.send_signal(signal.SIGQUIT)
+    elif mode == "clock":
+        # The clock speaks no wire and ignores its stdin, so closing it ended
+        # nothing and every run waited out the full timeout below; SIGTERM is
+        # the stop it handles (it releases the home's clock lock and leaves).
+        proc.terminate()
     else:
         try:
             proc.stdin.close()
