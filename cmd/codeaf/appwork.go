@@ -850,6 +850,7 @@ func appTaskStepEntry(agent, task string, step session.AppTaskStep, at int, now 
 	}
 	entry.ToolFacts = appStepFacts(step)
 	entry.ToolFacts.Task = task
+	entry.Label = appSavedStepLabel(step.Tool, "", step.Args, step.OK, entry.ToolFacts.Refused || entry.ToolFacts.RejectedBeforeRun)
 	if step.Tool == appShareTool {
 		entry.OK, entry.Detail = appShareOutcome(step.Detail, step.OK)
 		entry.ToolFacts.Input = nil

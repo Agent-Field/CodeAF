@@ -315,7 +315,7 @@ func (b *appBackend) rowLocked(agent string, c *appCall) appwire.TurnTool {
 // labelLocked is the call's step in plain words for where it is
 // (session.ToolStepWords). Callers hold the log's lock.
 func (c *appCall) labelLocked() string {
-	words := session.ToolStepWords(c.tool, c.connector)
+	words := session.ToolCallStepWords(c.tool, c.connector, c.args)
 	switch {
 	case !c.ended:
 		return words.Running
@@ -323,6 +323,21 @@ func (c *appCall) labelLocked() string {
 		return words.Done
 	}
 	return words.Failed
+}
+
+// appSavedStepLabel is a saved call's step in the words its live row ended
+// with. The record keeps no tool's own failure flag (session's loop.go), so a
+// saved call reads as failed only when it says so (ok false) or a door
+// refused it before or while it ran.
+func appSavedStepLabel(tool, connector, args string, ok *bool, refused bool) string {
+	if strings.TrimSpace(tool) == "" {
+		return ""
+	}
+	words := session.ToolCallStepWords(tool, connector, args)
+	if refused || (ok != nil && !*ok) {
+		return words.Failed
+	}
+	return words.Done
 }
 
 // sayTool reads the live meter only after the caller has released its locks,

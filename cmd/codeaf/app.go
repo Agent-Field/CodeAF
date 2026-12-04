@@ -4655,6 +4655,9 @@ func appDressedPage(items []session.DisplayEntry, all []appwire.Entry, from []in
 				item.ToolProcess = items[from[start+i]].ToolProcess
 			}
 			page[i].ToolFacts = facts(item)
+			if f := page[i].ToolFacts; f.Kind == appwire.ToolConnector && f.Connector != "" {
+				page[i].Label = appSavedStepLabel(item.Tool, f.Connector, item.Args, page[i].OK, f.Refused || f.RejectedBeforeRun)
+			}
 		}
 	}
 	return page, nil
@@ -4689,6 +4692,7 @@ func appDressTool(entry *appwire.Entry, item session.DisplayEntry) {
 		return
 	}
 	entry.Title = appChatToolTitle(item.Tool, item.Args, item.Hint)
+	entry.Label = appSavedStepLabel(item.Tool, "", item.Args, entry.OK, item.ToolResult.Refused() || item.ToolResult.RejectedBeforeRun())
 	if item.Tool == appShareTool {
 		entry.OK, entry.Detail = appShareOutcome(item.Output, entry.OK)
 		return
