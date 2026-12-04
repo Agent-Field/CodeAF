@@ -85,15 +85,17 @@ func (h *Handler) afiGlance(w http.ResponseWriter, r *http.Request) {
 type orderKey struct{ ws, order string }
 
 // afiGlanceOf sorts tasks into person's day; orders titles each standing
-// order.
+// order still kept. A run of an order that is gone (deleted) is not one of
+// today's order runs: its task stays where it is, but the aside never lists an
+// automation the person deleted, nor shows its id for want of a name.
 func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []factory.WorkstreamTask, orders map[orderKey]string) api.AfiGlance {
 	date := now.In(loc).Format(time.DateOnly)
 	out := api.AfiGlance{Date: date, Timezone: loc.String(), OrderRuns: []api.AfiGlanceOrderRun{}, Running: []api.AfiGlanceTask{},
 		DidntFinish: []api.AfiGlanceTask{}, NeedsYouBy: []api.AfiGlanceWorkstreamCount{}, You: api.AfiGlanceYou{Handle: person}}
 	needs := map[string]int{}
 	for _, t := range tasks {
-		if t.CameFrom.OrderID != "" && afiOnDate(t.CreatedAt, date, loc) {
-			out.OrderRuns = append(out.OrderRuns, api.AfiGlanceOrderRun{Workstream: t.WS, Order: t.CameFrom.OrderID, OrderTitle: orders[orderKey{t.WS, t.CameFrom.OrderID}],
+		if title, kept := orders[orderKey{t.WS, t.CameFrom.OrderID}]; kept && t.CameFrom.OrderID != "" && afiOnDate(t.CreatedAt, date, loc) {
+			out.OrderRuns = append(out.OrderRuns, api.AfiGlanceOrderRun{Workstream: t.WS, Order: t.CameFrom.OrderID, OrderTitle: title,
 				Run: t.CameFrom.Run, Task: t.ID, Title: t.Title, State: t.State, At: t.CreatedAt})
 		}
 		if !afiGlanceOwns(person, t) {

@@ -170,6 +170,35 @@ func TestReactionOnAnEngineHeldMessageReadsItsAuthor(t *testing.T) {
 	}
 }
 
+// A reaction is a badge and a lesson, never a turn (owner, Round 3, 2026-12-04: a 👍 on Afi's reply drew a
+// fresh "👍" reply from Afi). Reacting asks the model nothing and posts nothing, on Afi's message or anyone's.
+func TestAReactionOnAfisReplyPostsNoReplyAndAsksTheModelNothing(t *testing.T) {
+	w := newWorld(t)
+	posted, err := w.b.ChannelPost(ctx, personal, wire.ChannelPostParams{ID: w.travel.ID, Text: "Status?"})
+	if err != nil || len(posted) != 2 || posted[1].Author != "afi" {
+		t.Fatalf("post %+v %v", posted, err)
+	}
+	before, _ := w.b.ChannelMessages(ctx, personal, wire.ChannelMessagesParams{ID: w.travel.ID})
+	asked := len(w.comp.reqs)
+	for _, on := range []bool{true, false, true} {
+		if _, err := w.b.MessageReact(ctx, personal, wire.MessageReactParams{Conv: wire.ConvChannelPrefix + w.travel.ID,
+			MessageID: posted[1].ID, Emoji: "👍", On: on}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.b.MessageReact(ctx, personal, wire.MessageReactParams{Conv: wire.ConvHome, MessageID: "entry-1",
+		Emoji: "👍", On: true, MessageAuthor: "afi", MessageText: "I moved your 1:1."}); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := w.b.ChannelMessages(ctx, personal, wire.ChannelMessagesParams{ID: w.travel.ID})
+	if len(after.Messages) != len(before.Messages) {
+		t.Fatalf("a reaction posted %d message(s)", len(after.Messages)-len(before.Messages))
+	}
+	if len(w.comp.reqs) != asked {
+		t.Fatalf("a reaction asked the model %d time(s)", len(w.comp.reqs)-asked)
+	}
+}
+
 func TestSteerJoinsTheAgentChannelsMessages(t *testing.T) {
 	w := newWorld(t)
 	if err := w.b.ChannelSteered(ctx, personal, w.news.ID, "add robotics", "Now also covers robotics."); err != nil {

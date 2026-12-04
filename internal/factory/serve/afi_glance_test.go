@@ -69,6 +69,22 @@ func TestAfiGlanceSortsEachTaskIntoItsPlace(t *testing.T) {
 	}
 }
 
+// A DELETED AUTOMATION LEAVES TODAY'S ASIDE (owner, Round 3): its run made
+// today is not one of the day's order runs, so the aside neither counts it nor
+// lists it under its raw id. The task itself is untouched.
+func TestAfiGlanceListsNoRunOfADeletedOrder(t *testing.T) {
+	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	today := "2026-12-04T09:00:00Z"
+	tasks := []factory.WorkstreamTask{
+		{ID: "t1", WS: "ws", Title: "Brief", State: factory.TaskDone, DoneAt: today, CreatedAt: today, CameFrom: factory.TaskCameFrom{Kind: "order", OrderID: "or_kept", Run: 1}},
+		{ID: "t2", WS: "ws", Title: "Gone", State: factory.TaskDone, DoneAt: today, CreatedAt: today, CameFrom: factory.TaskCameFrom{Kind: "order", OrderID: "or_01M90V79JVAZMKBMEZA1A8K1WT", Run: 1}},
+	}
+	g := afiGlanceOf("abir", now, time.UTC, tasks, map[orderKey]string{{"ws", "or_kept"}: "Morning brief"})
+	if len(g.OrderRuns) != 1 || g.OrderRuns[0].Order != "or_kept" || g.OrderRuns[0].OrderTitle != "Morning brief" {
+		t.Fatalf("order runs = %+v, want only the kept order's run", g.OrderRuns)
+	}
+}
+
 // The aside lists what didn't finish today with its step, groups what needs
 // the person by project, names the person, and words the day without a
 // model: how full it is and whether it is on track.
