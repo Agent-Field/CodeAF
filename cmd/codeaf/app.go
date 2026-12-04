@@ -28,6 +28,7 @@ package main
 // without an open view is let go and rebuilt transparently on demand.
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -117,6 +118,23 @@ const appQuitReceiptWait = 3 * time.Second
 // PATH; testenv_test.go swaps it for a no-op.
 var inheritLoginPath = shell.InheritLoginPath
 
+// appHelloWriter starts the heap timer once the wire has actually written its
+// first line. The server holds early events until hello and can batch them in
+// the same write, so completing the first line is the readiness boundary.
+type appHelloWriter struct {
+	out        io.Writer
+	afterHello func()
+}
+
+func (w *appHelloWriter) Write(p []byte) (int, error) {
+	n, err := w.out.Write(p)
+	if err == nil && w.afterHello != nil && bytes.IndexByte(p[:n], '\n') >= 0 {
+		w.afterHello()
+		w.afterHello = nil
+	}
+	return n, err
+}
+
 func runApp(args []string) error {
 	localGUI := consumeAppLocalGUI()
 	names := newAppFlags()
@@ -172,7 +190,7 @@ func runApp(args []string) error {
 	// THE APP'S KEYS LIVE IN THIS PROCESS'S MEMORY, installed before anything
 	// can read a key, and no profile write may put one on disk while they are.
 	defer config.UseAppCredentials(config.NewAppCredentials())()
-	server := appwire.NewServer(wire)
+	server := appwire.NewServer(&appHelloWriter{out: wire, afterHello: func() { startHeapSettle(ctx) }})
 	backend := newAppBackend(server, appOpenInProcess)
 	backend.leaving = leaving
 	backend.startKeyHealth()
