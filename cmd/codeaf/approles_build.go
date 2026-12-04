@@ -112,13 +112,19 @@ func roleDraftRates(settings config.Config, cc provider.Config) (catalog.TextRat
 		return catalog.TextRates{}, false
 	}
 	rates := catalog.TextRates{Input: input, Output: output}
+	// A floating id ("~vendor/model-latest") has no endpoints of its own at the
+	// router: its endpoints are its alias target's, so that is what is priced.
+	priced := cc.Model
 	if row, ok := settings.Models.Model(cc.Model); ok {
 		rates.Request = row.RequestPrice
+		if target := strings.TrimPrefix(strings.TrimSpace(row.AliasTarget), "~"); target != "" {
+			priced = target
+		}
 	}
 	if !cc.Direct {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		endpoints, err := catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: cc.BaseURL, APIKey: cc.APIKey, HTTPClient: cc.HTTPClient}, cc.Model)
+		endpoints, err := catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: cc.BaseURL, APIKey: cc.APIKey, HTTPClient: cc.HTTPClient}, priced)
 		if err != nil {
 			return catalog.TextRates{}, false
 		}
