@@ -156,7 +156,12 @@ func TestLiveOrgAfiCreatesUndoesWatchesAsksAndRemindsFire(t *testing.T) {
 	if watch.On {
 		t.Fatalf("Afi's watch started without asking: %+v", *watch)
 	}
-	t.Logf("watch: on=%t look.afi=%t condition=%q", watch.On, watch.Look != nil && watch.Look.Afi, watch.Condition)
+	t.Logf("watch: on=%t look=%+v condition=%q", watch.On, watch.Look, watch.Condition)
+	// A condition about what a file says is judged, not read off one call:
+	// the plain-words look, which Afi decides at check time.
+	if watch.Look == nil || !watch.Look.Afi || watch.Look.Tool != "" {
+		t.Fatalf("a plain-words watch did not look in plain words: %+v", watch.Look)
+	}
 
 	// 3. The reminder fires with no model.
 	var said api.OrdersSaid
