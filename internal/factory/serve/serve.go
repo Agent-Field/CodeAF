@@ -773,6 +773,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, guestRefusal)
 		return
 	}
+	r = h.withMemberGitHub(r, worker)
 	// Noncanonical paths are refused here so ServeMux cannot replace the JSON
 	// contract with an HTML redirect that carries no factory identity.
 	if r.URL.Path != path.Clean(r.URL.Path) {

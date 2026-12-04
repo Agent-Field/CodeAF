@@ -86,6 +86,24 @@ as it does today.
 5. **Time limit.** A fetch or clone through the git door is given up after 15 minutes,
    the same limit as a direct clone.
 
+## What the server reads for a member
+
+The server's own reads for a member's job follow the same rule as the doors.
+A request a member makes of the organization's server carries that member's
+GitHub access, read once and only when a GitHub read needs it. The pipeline
+file read at create and start, the start's recheck of the job's issue, Sync,
+and a job's code owners all use it; each member's access keeps its own cache,
+so one member's read never answers another's. A member with none gets a 409
+with reason `github_access` and the sentence "Add your GitHub access to start
+jobs on owner/name.", and GitHub is not asked. A read the server runner makes
+for a job it holds is made as the job's starter. Reads with no member's
+request in hand (the queue's recipe column) ask GitHub nothing: they show the
+last member read, else the built-in steps.
+
+The server's own grant stays on the organization's own work only: the poll
+and intake of watched repositories, rule-started jobs, the repository list,
+the GitHub status line and the author-access lookup on watched items.
+
 ## What the operator sees
 
 Each door call appears in `GET /v1/factory/git-audit` with `by: "job"`,

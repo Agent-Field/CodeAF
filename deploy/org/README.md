@@ -226,6 +226,15 @@ has to pair it. When it registers it also starts its AgentField node.
 - **A member with no GitHub access is asked, not failed.** Their job waits in Needs you with "This job runs as you on the
   organization's server, and you have no GitHub access there yet." Only they can answer. A yes once they have signed in
   with GitHub or added their access sends the job back to the queue; a no stops it.
+- **The server reads GitHub for a member's job as that member.** Making a job reads the repository's
+  `.codeaf/factory.yaml`; a start rechecks its issue; Sync reads its issue again; a job's code owners are read too. Each
+  of these reads uses the member's own GitHub access, the access the job's doors use, never a connection the server
+  holds. A member with no GitHub access is answered "Add your GitHub access to start jobs on owner/name." (a 409 with
+  reason `github_access`), and GitHub is not asked. Where no member's request is in hand (the queue's recipe column, a
+  list of repositories), the server shows the pipeline file a member's read last found, else the built-in steps, and asks
+  GitHub nothing. The server's own GitHub grant is used only for the organization's own work: watching the repositories
+  the operator turned on (the poll and its intake, rule-started jobs among them), listing the repositories it can offer,
+  the GitHub status line, and the author-access lookup on those watched items.
 - **The job page shows it.** The organization's job page shows these jobs with their live state and their Needs you
   asks, the spending caps' among them, under the server's usual rule: whoever can read a job's repository sees the job,
   and only the member who started it answers its asks. The runners list shows the server runner, owned by the
