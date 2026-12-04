@@ -54,17 +54,22 @@ func TestStepMeaningSaysWhatItDoesForThePerson(t *testing.T) {
 	}
 	done := ToolStepMeaning(StepCall{Tool: "ws_task_create", Ended: true, OK: true, Asked: true,
 		Output: `{"said":"Made it","task":{"id":"t9","rev":1,"title":"Book the venue"}}`})
+	if running.Effect.Words != "Creating a task: Book the venue" {
+		t.Fatalf("running words = %q", running.Effect.Words)
+	}
 	want := &StepEffect{
 		Kind:     EffectCreate,
+		Words:    "Created a task: Book the venue",
 		Target:   &StepRef{Kind: StepRefTask, ID: "t9", Name: "Book the venue"},
-		Undo:     &StepUndo{Method: StepUndoAfiTurn, ID: "t9", Rev: 1},
+		Undo:     "t9",
+		UndoRev:  1,
 		Approval: true,
 	}
 	if !reflect.DeepEqual(done.Effect, want) {
-		t.Fatalf("done effect = %+v (target %+v undo %+v), want %+v", done.Effect, done.Effect.Target, done.Effect.Undo, want)
+		t.Fatalf("done effect = %+v (target %+v), want %+v", done.Effect, done.Effect.Target, want)
 	}
 	sent := ToolStepMeaning(StepCall{Tool: "gmail_send", Args: `{"to":"venue@example.com","subject":"Dates"}`, Ended: true, OK: true})
-	if sent.Effect == nil || sent.Effect.Kind != EffectSend || sent.Effect.Undo != nil ||
+	if sent.Effect == nil || sent.Effect.Kind != EffectSend || sent.Effect.Undo != "" || sent.Effect.Words != "Sent an email to venue@example.com" ||
 		sent.Effect.Target == nil || sent.Effect.Target.Kind != StepRefPerson || sent.Effect.Target.Name != "venue@example.com" {
 		t.Fatalf("send effect = %+v", sent.Effect)
 	}

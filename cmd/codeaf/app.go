@@ -4626,9 +4626,11 @@ func appEntryPageTotaled(id string, record session.Record, at time.Time, marks m
 // dressed and given its call's facts, which is only done for a page.
 func appDressedPage(items []session.DisplayEntry, all []appwire.Entry, from []int, start, end int, facts func(session.DisplayEntry) appwire.ToolFacts) ([]appwire.Entry, error) {
 	page := append([]appwire.Entry{}, all[start:end]...)
+	intents := appIntentCarriers(items)
 	for i := range page {
 		if start+i < len(from) && from[start+i] >= 0 {
 			appDressTool(&page[i], items[from[start+i]])
+			appDressIntent(&page[i], intents, from[start+i])
 		}
 	}
 	// Existing facts keep their last same-id source, as older pages did. Only
@@ -4669,8 +4671,10 @@ func appDressedPage(items []session.DisplayEntry, all []appwire.Entry, from []in
 // its client id, from marks; one sent before this launch has neither.
 func appEntriesOf(agent string, items []session.DisplayEntry, at time.Time, marks map[int]appTurnMark) []appwire.Entry {
 	entries, from := appEntryShapes(agent, items, at, marks)
+	intents := appIntentCarriers(items)
 	for i := range entries {
 		appDressTool(&entries[i], items[from[i]])
+		appDressIntent(&entries[i], intents, from[i])
 	}
 	return entries
 }
@@ -4710,6 +4714,31 @@ func appDressMeaning(entry *appwire.Entry, item session.DisplayEntry) {
 		Ended: true, OK: entry.OK == nil || *entry.OK, Asked: entry.ToolFacts.Ask != "",
 		Refused: item.ToolResult.Refused() || item.ToolResult.RejectedBeforeRun() || entry.ToolFacts.Refused}
 	entry.StepMeaning = appRedactedMeaning(session.ToolStepMeaning(call))
+}
+
+// appIntentCarriers is, by item index, the intent of each turn's first tool
+// call that acts for the person (session.ToolStepIntent): the call its live
+// rows carried the turn's intent on. A person's message starts a turn.
+func appIntentCarriers(items []session.DisplayEntry) map[int]string {
+	out := map[int]string{}
+	said := false
+	for i, item := range items {
+		switch {
+		case item.Role == "user":
+			said = false
+		case item.Role == "tool" && !said:
+			if intent := session.ToolStepIntent(item.Tool, item.Args); intent != "" {
+				out[i], said = redact.Secrets(intent), true
+			}
+		}
+	}
+	return out
+}
+
+func appDressIntent(entry *appwire.Entry, intents map[int]string, from int) {
+	if entry.Kind == appwire.EntryTool {
+		entry.Intent = intents[from]
+	}
 }
 
 // appEntryShapes is the entries with their ids, kinds and words, and for each

@@ -56,27 +56,24 @@ const (
 // made and how to take it back. A step that did not end well did nothing and
 // carries no effect.
 type StepEffect struct {
-	Kind   EffectKind `json:"kind"`
-	Target *StepRef   `json:"target,omitempty"`
-	// Undo is how the action is taken back through the engine's own path,
-	// absent when it cannot be.
-	Undo *StepUndo `json:"undo,omitempty"`
+	Kind EffectKind `json:"kind"`
+	// Words is the effect in one plain line, in the tense of where the step
+	// is: "Creating a task: Book the venue", "Created a task: Book the venue".
+	Words  string   `json:"words"`
+	Target *StepRef `json:"target,omitempty"`
+	// Undo is the id of the object the step made, which [StepUndoVerb] takes
+	// back as {id: undo, rev: undo_rev} for the turn the step ran in; absent
+	// when no engine path can take it back.
+	Undo    string `json:"undo,omitempty"`
+	UndoRev int    `json:"undo_rev,omitempty"`
 	// Approval says the person was asked before it ran.
 	Approval bool `json:"approval,omitempty"`
 }
 
-// StepUndo names one undo through an existing engine method: the object and
-// the revision the step left it at.
-type StepUndo struct {
-	Method string `json:"method"`
-	ID     string `json:"id"`
-	Rev    int    `json:"rev"`
-}
-
-// StepUndoAfiTurn is the method an Afi turn's creations are undone by: the
-// object goes in afi.turn.undo's objects with its rev, for the turn the step
-// ran in. afi.turn.effects says whether the undo is still open.
-const StepUndoAfiTurn = "afi.turn.undo"
+// StepUndoVerb is the method an Afi turn's creations are undone by: the
+// effect's undo and undo_rev go in its objects, for the turn the step ran in.
+// afi.turn.effects says whether the undo is still open.
+const StepUndoVerb = "afi.turn.undo"
 
 // StepFailure is what a failed step means for the person, in a class a
 // client can say plainly, and the fix when there is one.
@@ -145,8 +142,9 @@ func ToolStepMeaning(c StepCall) StepMeaning {
 			if made := stepMade(c.Tool, out); made != nil {
 				m.Effect.Target = made
 			}
-			m.Effect.Undo = stepUndo(c.Tool, out)
+			m.Effect.Undo, m.Effect.UndoRev = stepUndo(c.Tool, out)
 		}
+		m.Effect.Words = stepEffectWords(c, m.Effect.Target)
 	}
 	if c.Ended {
 		m.Found = stepFound(c.Tool, c.Output, out)
@@ -301,7 +299,11 @@ func stepConnector(c StepCall) *StepRef {
 		}
 	}
 	if c.Service != "" || c.Connector != "" {
-		return &StepRef{Kind: StepRefConnector, ID: c.Service, Name: c.Connector}
+		name := c.Connector
+		if name == "" {
+			name = c.Service
+		}
+		return &StepRef{Kind: StepRefConnector, ID: c.Service, Name: name}
 	}
 	return nil
 }
@@ -394,10 +396,10 @@ var stepUndoable = map[string]string{
 	"ws_project_create": "", "ws_order_create": "",
 }
 
-func stepUndo(tool string, out stepFieldSet) *StepUndo {
+func stepUndo(tool string, out stepFieldSet) (string, int) {
 	at, ok := stepUndoable[tool]
 	if !ok {
-		return nil
+		return "", 0
 	}
 	row := out
 	if at != "" {
@@ -405,9 +407,26 @@ func stepUndo(tool string, out stepFieldSet) *StepUndo {
 	}
 	id, rev := row.str("id"), row.int("rev")
 	if id == "" || rev <= 0 {
-		return nil
+		return "", 0
 	}
-	return &StepUndo{Method: StepUndoAfiTurn, ID: id, Rev: rev}
+	return id, rev
+}
+
+// stepEffectWords says the effect in the step's own words and tense, with
+// what it acts on: "Sent an email to venue@example.com".
+func stepEffectWords(c StepCall, target *StepRef) string {
+	words := ToolStepWords(c.Tool, c.Connector)
+	line := words.Running
+	if c.Ended {
+		line = words.Done
+	}
+	if target == nil || target.Name == "" {
+		return line
+	}
+	if target.Kind == StepRefPerson {
+		return line + " to " + target.Name
+	}
+	return line + ": " + target.Name
 }
 
 // stepLists are the list answers counted for found, by field and noun.

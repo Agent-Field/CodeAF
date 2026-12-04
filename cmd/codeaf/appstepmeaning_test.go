@@ -67,8 +67,14 @@ func TestSavedToolEntriesCarryTheStepsMeaning(t *testing.T) {
 		}
 	}
 	made := got["c1"].Effect
-	if made == nil || made.Kind != session.EffectCreate || made.Target == nil || made.Target.ID != "t9" || made.Undo == nil || made.Undo.Rev != 1 {
+	if made == nil || made.Kind != session.EffectCreate || made.Target == nil || made.Target.ID != "t9" || made.Undo != "t9" || made.UndoRev != 1 {
 		t.Fatalf("saved effect = %+v", made)
+	}
+	if got["c1"].Intent != "Create a task: Book the venue" || got["c2"].Intent != "" {
+		t.Fatalf("saved intent = %q / %q", got["c1"].Intent, got["c2"].Intent)
+	}
+	if made.Words != "Created a task: Book the venue" {
+		t.Fatalf("saved effect words = %q", made.Words)
 	}
 	if got["c2"].Found != "1 task" {
 		t.Fatalf("saved found = %q", got["c2"].Found)

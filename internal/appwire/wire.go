@@ -661,6 +661,10 @@ type Entry struct {
 	Detail  string `json:"detail,omitempty"`
 	OK      *bool  `json:"ok,omitempty"`
 	Summary string `json:"summary,omitempty"`
+	// Intent is the turn's action in one line on its first tool entry that
+	// acts for the person, as its live turn.tool rows said it
+	// ([FeatureTurnToolMeaning]).
+	Intent string `json:"intent,omitempty"`
 	// Ref is what a notice points at, and Quiet marks a notice the terminal
 	// shows as one dim line; ErrorKind and Status sort an error.
 	Ref       string `json:"ref,omitempty"`
