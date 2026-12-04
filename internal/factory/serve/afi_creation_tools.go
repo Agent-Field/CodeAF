@@ -47,6 +47,14 @@ func (d *agentDoor) createFromAfi(ctx context.Context, tool string, args json.Ra
 		When    string `json:"when"`
 		Zone    string `json:"zone"`
 		Does    string `json:"does"`
+		// A reminder or a watch (factory.WorkstreamOrder.Kind): its line,
+		// a watch's condition, look and once, and what one check may spend.
+		Kind      string             `json:"kind"`
+		Says      string             `json:"says"`
+		Condition string             `json:"condition"`
+		Look      *factory.OrderLook `json:"look"`
+		Once      bool               `json:"once"`
+		Budget    float64            `json:"budget_per_run_usd"`
 	}
 	if tool == "ws_creation_context" {
 		return d.creationContext(ctx)
@@ -57,6 +65,11 @@ func (d *agentDoor) createFromAfi(ctx context.Context, tool string, args json.Ra
 	if input.Rev == nil || *input.Rev <= 0 {
 		return nil, errors.New("read the project revision with ws_creation_context first")
 	}
+	if input.Budget != 0 && input.Kind != factory.OrderKindWatch {
+		// Afi names what one check of a watch may spend; work's budget is
+		// the person's to set.
+		return nil, errors.New("only a watch's draft names a budget per check")
+	}
 	var raw []byte
 	var err error
 	if tool == "ws_project_create" {
@@ -65,7 +78,8 @@ func (d *agentDoor) createFromAfi(ctx context.Context, tool string, args json.Ra
 	} else {
 		on := false
 		raw, err = d.call(ctx, d.h.createWorkstreamOrder, http.MethodPost, "/v1/workstreams/"+d.id+"/orders", nil,
-			factory.WorkstreamOrderNew{Title: input.Name, Does: input.Does, When: input.When, Zone: input.Zone, On: &on}, *input.Rev)
+			factory.WorkstreamOrderNew{Title: input.Name, Does: input.Does, When: input.When, Zone: input.Zone, On: &on,
+				Kind: input.Kind, Says: input.Says, Condition: input.Condition, Look: input.Look, Once: input.Once, BudgetPerRunUSD: input.Budget}, *input.Rev)
 	}
 	return json.RawMessage(raw), err
 }

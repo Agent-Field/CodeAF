@@ -70,6 +70,7 @@ func (h *Handler) workstreamOrderRoutes() {
 	h.route("/v1/workstreams/{id}/orders/{oid}", map[string]http.HandlerFunc{http.MethodPatch: h.patchWorkstreamOrder, http.MethodDelete: h.deleteWorkstreamOrder})
 	h.route("/v1/workstreams/{id}/orders/{oid}/events", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreamOrderEvents})
 	h.route("/v1/workstreams/{id}/orders/{oid}/run", map[string]http.HandlerFunc{http.MethodPost: h.runWorkstreamOrderNow})
+	h.orderSaidRoutes()
 }
 
 // orderView is one order as a client reads it: the order, and its schedule
@@ -135,7 +136,8 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if body.On == nil || *body.On {
-		if !h.serverAgentServed() {
+		// A reminder calls no model; everything else runs the agent.
+		if body.Kind != factory.OrderKindReminder && !h.serverAgentServed() {
 			h.fail(w, http.StatusConflict, errOrdersNotRun.Error())
 			return
 		}
@@ -167,6 +169,10 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	now := h.clock()
 	made, err := factory.NewWorkstreamOrder(ws.ID, h.newTaskID("or_")(), body, factory.PersonRef{ID: v.Handle, Name: h.personNames()(v.Handle)}, now)
 	if h.taskRefused(w, err) {
+		return
+	}
+	if made.On && !watchMayRun(made, ws) {
+		h.fail(w, http.StatusConflict, errWatchNeedsTrust.Error())
 		return
 	}
 	// Who wrote what each run will ask (factory.WorkstreamOrder.WordsBy).
@@ -256,7 +262,7 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "trust must be asks_first, earning or trusted")
 		return
 	}
-	if body.On != nil && *body.On && !h.serverAgentServed() {
+	if body.On != nil && *body.On && !h.serverAgentServed() && !orderIsReminder(h, ws.ID, r.PathValue("oid")) {
 		h.fail(w, http.StatusConflict, errOrdersNotRun.Error())
 		return
 	}
@@ -273,6 +279,12 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.On != nil {
 			out = cur.Switch(*body.On, now)
+			switch {
+			case out.On && cur.At != "" && out.Next == "":
+				return factory.TaskInvalid("that reminder's moment has passed: give it a new time")
+			case out.On && !watchMayRun(out, ws):
+				return errWatchNeedsTrust
+			}
 			return ow.Put(out, cur.Rev)
 		}
 		if body.Edits() {
@@ -375,7 +387,7 @@ func (h *Handler) orderRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusNotFound, "that automation is not in this workstream")
 	case errors.Is(err, store.ErrWorkstreamOrderChanged), errors.Is(err, store.ErrTaskStale):
 		h.fail(w, http.StatusPreconditionFailed, err.Error())
-	case errors.Is(err, errAfiOrderPromotion):
+	case errors.Is(err, errAfiOrderPromotion), errors.Is(err, errWatchNeedsTrust):
 		h.fail(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errOrdersFull), errors.As(err, new(factory.TaskInvalid)):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
@@ -442,7 +454,7 @@ func (h *Handler) closeOrders() {
 // cannot run Afi it makes none, and the orders wait: the first look after a
 // key arrives runs each one once, late.
 func (h *Handler) runDueOrders(now time.Time) {
-	if h.config.Store == nil || !h.serverAgentServed() {
+	if h.config.Store == nil {
 		return
 	}
 	due, err := h.config.Store.DueWorkstreamOrders(now)
@@ -450,8 +462,28 @@ func (h *Handler) runDueOrders(now time.Time) {
 		return
 	}
 	for _, o := range due {
-		h.runOrder(o, now)
+		switch {
+		case o.Speaks():
+			// A reminder or a watch is never a task (workstream_order_said.go).
+			h.fireSpeakingOrder(o, now)
+		case h.serverAgentServed():
+			h.runOrder(o, now)
+		}
 	}
+}
+
+// orderIsReminder says the order id of ws is a reminder, which runs no agent.
+func orderIsReminder(h *Handler, ws, id string) bool {
+	all, err := h.config.Store.WorkstreamOrders(ws)
+	if err != nil {
+		return false
+	}
+	for _, o := range all {
+		if o.ID == id {
+			return o.Kind == factory.OrderKindReminder
+		}
+	}
+	return false
 }
 
 // runOrder counts one run of o and makes it a task: waiting on its owner's
@@ -590,6 +622,9 @@ func (h *Handler) runWorkstreamOrderNow(w http.ResponseWriter, r *http.Request) 
 		}
 		if cur.Rev != rev {
 			return store.ErrWorkstreamOrderChanged
+		}
+		if cur.Speaks() {
+			return factory.TaskInvalid("a reminder or a watch says its line when it is due; only work runs now")
 		}
 		if cur.BudgetPerRunUSD <= 0 {
 			return errOrderRunNeedsCap

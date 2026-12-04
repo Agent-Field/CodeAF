@@ -1,6 +1,8 @@
 package factory
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -84,6 +86,125 @@ type WorkstreamOrder struct {
 	// CISeenSHA is the newest default-branch commit whose failed CI this
 	// order has already run for: each failing commit runs it once.
 	CISeenSHA string `json:"ci_seen_sha,omitempty"`
+
+	// Kind is "reminder" or "watch", and empty for work (hello
+	// "org_order_reminders"). A REMINDER OR A WATCH IS NEVER WORK AND ITS
+	// RUN IS NEVER A TASK: what it says is kept as LastSaid, for the person
+	// who made it, in their Inbox (Needs you) and Afi's Today.
+	Kind string `json:"kind,omitempty" enum:"reminder,watch"`
+	// Says is the line a reminder or a watch says; Does is then empty.
+	Says string `json:"says,omitempty"`
+	// Condition is a watch's sentence, Look how it looks, and Once ends it
+	// after it first speaks.
+	Condition string     `json:"condition,omitempty"`
+	Look      *OrderLook `json:"look,omitempty"`
+	Once      bool       `json:"once,omitempty"`
+	// At is a reminder's one moment (RFC 3339) in place of Every.
+	At string `json:"at,omitempty"`
+	// Seen is a watch's last decided judgment: "yes", "no", or empty before
+	// its first. It speaks on the change to "yes".
+	Seen string `json:"seen,omitempty"`
+	// LastSaid is the newest line it said; SaidDismissed the newest run whose
+	// line its maker dismissed. A line waits while LastSaid.Run is newer.
+	LastSaid      *OrderSaid `json:"last_said,omitempty"`
+	SaidDismissed int64      `json:"said_dismissed,omitempty"`
+}
+
+// SaidOpen is o's line still waiting for its maker, if any.
+func (o WorkstreamOrder) SaidOpen() (OrderSaid, bool) {
+	if o.LastSaid == nil || o.LastSaid.Run <= o.SaidDismissed {
+		return OrderSaid{}, false
+	}
+	return *o.LastSaid, true
+}
+
+// The kinds of an order that are not work.
+const (
+	OrderKindReminder = "reminder"
+	OrderKindWatch    = "watch"
+)
+
+// OrderLook is how an organization's watch looks. THE SERVER RUNS ONLY WHAT
+// ITS AGENT CAN: exactly one of Tool (one of [OrderLookTools], with Args) or
+// Afi alone (a plain-words watch: Afi decides how to look). Command and Files
+// are read only so they are refused in plain words: there is no computer of
+// the person's on the server.
+type OrderLook struct {
+	Tool    string          `json:"tool,omitempty"`
+	Args    json.RawMessage `json:"args,omitempty"`
+	Afi     bool            `json:"afi,omitempty"`
+	Command string          `json:"command,omitempty"`
+	Files   string          `json:"files,omitempty"`
+}
+
+// OrderLookTools are the tools an organization's watch may look with: the
+// workstream's reading tools and the web. Nothing a look calls changes
+// anything.
+var OrderLookTools = []string{"ws_tasks", "ws_files", "ws_file_read", "ws_decisions", "web_search", "web_fetch"}
+
+// OrderLookRefusal is what a watch that looks with a command or files is
+// refused with.
+const OrderLookRefusal = "this workstream's automations run on the organization's server, which has no shell and none of your files: a watch here looks with the workstream's tools (tasks, files, decisions), the web, or lets Afi look"
+
+// OrderSaid is one line an order said.
+type OrderSaid struct {
+	// Run is the run that said it, Text the line, and Detail a watch's
+	// account of what it saw.
+	Run    int64  `json:"run"`
+	Text   string `json:"text"`
+	Detail string `json:"detail,omitempty"`
+	At     string `json:"at"`
+}
+
+// Speaks says o is a reminder or a watch: it says a line, never works.
+func (o WorkstreamOrder) Speaks() bool {
+	return o.Kind == OrderKindReminder || o.Kind == OrderKindWatch
+}
+
+// Said is o having said line (its own Says when empty) at now: a moment
+// fires once and is then off; a rhythm moves on to its next slot.
+func (o WorkstreamOrder) Said(now time.Time, line, detail string) WorkstreamOrder {
+	o.Runs++
+	o.LastSaid = &OrderSaid{Run: o.Runs, Text: firstNonBlank(line, o.Says), Detail: strings.TrimSpace(detail), At: now.UTC().Format(time.RFC3339Nano)}
+	o.moveOn(now)
+	return o
+}
+
+// Looked is one decided look of watch o at now: met or not, and what it saw.
+// It speaks on the change to yes; a once-watch is off once it spoke.
+func (o WorkstreamOrder) Looked(met bool, detail string, now time.Time) (WorkstreamOrder, bool) {
+	spoke := met && o.Seen != "yes"
+	o.Seen = "no"
+	if met {
+		o.Seen = "yes"
+	}
+	if spoke {
+		o = o.Said(now, "", detail)
+		if o.Once {
+			o.On, o.Next = false, ""
+		}
+		return o, true
+	}
+	o.Runs++
+	o.moveOn(now)
+	return o, false
+}
+
+// moveOn sets o's next slot after now; a moment that fired is off.
+func (o *WorkstreamOrder) moveOn(now time.Time) {
+	if o.At != "" {
+		o.On, o.Next = false, ""
+	} else {
+		o.Next = stampOrZero(o.NextAfter(now))
+	}
+	o.Rev, o.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)
+}
+
+func firstNonBlank(a, b string) string {
+	if a = strings.TrimSpace(a); a != "" {
+		return a
+	}
+	return strings.TrimSpace(b)
 }
 
 // OrderTriggerCIFailed runs an order when the default branch's CI fails on a
@@ -116,11 +237,21 @@ func (t OrderTrigger) Check(budgetPerRunUSD float64) (OrderTrigger, error) {
 
 // Schedule is the order's schedule.
 func (o WorkstreamOrder) Schedule() automation.Schedule {
-	return automation.Schedule{Every: o.Every, Zone: o.Zone}
+	s := automation.Schedule{Every: o.Every, Zone: o.Zone}
+	if at, err := time.Parse(time.RFC3339Nano, o.At); err == nil && o.At != "" {
+		s.At = at
+	}
+	return s
 }
 
 // NextAfter is when o next runs after now, or zero when it never will.
 func (o WorkstreamOrder) NextAfter(now time.Time) time.Time {
+	if o.At != "" {
+		if at := o.Schedule().At; at.After(now) {
+			return at
+		}
+		return time.Time{}
+	}
 	next, err := o.Schedule().Next(now)
 	if err != nil {
 		return time.Time{}
@@ -203,6 +334,14 @@ type WorkstreamOrderNew struct {
 	WordsBy string `json:"words_by,omitempty"`
 	// Trigger runs it on an event in place of When, which is then empty.
 	Trigger *OrderTrigger `json:"trigger,omitempty"`
+	// Kind, Says, Condition, Look and Once make a reminder or a watch
+	// ([WorkstreamOrder.Kind]). A reminder's When may also be one moment:
+	// "at <RFC 3339>" or "in 2h".
+	Kind      string     `json:"kind,omitempty" enum:"reminder,watch"`
+	Says      string     `json:"says,omitempty"`
+	Condition string     `json:"condition,omitempty"`
+	Look      *OrderLook `json:"look,omitempty"`
+	Once      bool       `json:"once,omitempty"`
 }
 
 // WorkstreamOrderPatch is what may change on an order: on, trust, or its
@@ -263,14 +402,24 @@ func (p WorkstreamOrderPatch) fields() WorkstreamOrderPatch {
 // an order that had earned or been given trust asks first again.
 func (o WorkstreamOrder) Edited(p WorkstreamOrderPatch, wordsBy string, now time.Time) (WorkstreamOrder, error) {
 	p = p.fields()
-	in := WorkstreamOrderNew{Title: o.Title, When: "every " + o.Every, Zone: o.Zone, Does: o.Does, BudgetPerRunUSD: o.BudgetPerRunUSD, Trigger: o.Trigger}
+	in := WorkstreamOrderNew{Title: o.Title, When: "every " + o.Every, Zone: o.Zone, Does: o.Does, BudgetPerRunUSD: o.BudgetPerRunUSD, Trigger: o.Trigger,
+		Kind: o.Kind, Says: o.Says, Condition: o.Condition, Look: o.Look, Once: o.Once}
 	if o.Trigger != nil {
 		in.When = ""
+	}
+	if o.At != "" {
+		in.When = "at " + o.Schedule().At.Format(time.RFC3339)
 	}
 	if p.Title != nil {
 		in.Title = *p.Title
 	}
-	if p.Does != nil {
+	if p.Does != nil && o.Speaks() {
+		// A reminder's or a watch's words are the line it says.
+		in.Says = *p.Does
+		if p.Title == nil && strings.TrimSpace(o.Title) == orderTitleOf(o.Says) {
+			in.Title = ""
+		}
+	} else if p.Does != nil {
 		in.Does = *p.Does
 		if p.Title == nil && strings.TrimSpace(o.Title) == orderTitleOf(o.Does) {
 			in.Title = "" // a title taken from the brief follows it
@@ -289,13 +438,15 @@ func (o WorkstreamOrder) Edited(p WorkstreamOrderPatch, wordsBy string, now time
 		return WorkstreamOrder{}, taskInvalidf("an automation's title is at most %d characters", workstreamOrderTitleMost)
 	}
 	off := false
-	made, err := NewWorkstreamOrder(o.WS, o.ID, WorkstreamOrderNew{Title: in.Title, When: in.When, Zone: in.Zone, Does: in.Does, On: &off, BudgetPerRunUSD: in.BudgetPerRunUSD, Trigger: in.Trigger}, o.CreatedBy, now)
+	in.On = &off
+	made, err := NewWorkstreamOrder(o.WS, o.ID, in, o.CreatedBy, now)
 	if err != nil {
 		return WorkstreamOrder{}, err
 	}
 	out := o
 	out.Title, out.Does, out.Every, out.Zone, out.BudgetPerRunUSD, out.Trigger = made.Title, made.Does, made.Every, made.Zone, made.BudgetPerRunUSD, made.Trigger
-	if p.EditsWords() && (made.Title != o.Title || made.Does != o.Does) {
+	out.Says, out.At = made.Says, made.At
+	if p.EditsWords() && (made.Title != o.Title || made.Does != o.Does || made.Says != o.Says) {
 		out.WordsBy = wordsBy
 	}
 	if made.Does != o.Does && (o.TrustOverride == OrderTrustEarning || o.TrustOverride == OrderTrustTrusted) {
@@ -322,12 +473,12 @@ func (o WorkstreamOrder) RanOnCI(sha string, now time.Time) (WorkstreamOrder, bo
 // NewWorkstreamOrder checks in and makes the order it describes, switched on
 // unless it says otherwise.
 func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now time.Time) (WorkstreamOrder, error) {
-	does := strings.TrimSpace(in.Does)
+	does, says := strings.TrimSpace(in.Does), strings.TrimSpace(in.Says)
+	kind := strings.TrimSpace(in.Kind)
+	if err := checkOrderKind(kind, does, says, in); err != nil {
+		return WorkstreamOrder{}, err
+	}
 	switch {
-	case does == "":
-		return WorkstreamOrder{}, TaskInvalid("an automation needs something to do")
-	case utf8.RuneCountInString(does) > workstreamOrderDoesMost:
-		return WorkstreamOrder{}, taskInvalidf("what an automation does is at most %d characters", workstreamOrderDoesMost)
 	case in.BudgetPerRunUSD < 0:
 		return WorkstreamOrder{}, TaskInvalid("a budget per run is above zero")
 	}
@@ -335,20 +486,32 @@ func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now 
 	if zone == "" {
 		zone = "UTC"
 	}
-	var every string
+	var every, at string
 	var trigger *OrderTrigger
+	when := strings.TrimSpace(in.When)
 	if in.Trigger != nil {
-		if strings.TrimSpace(in.When) != "" {
+		if when != "" {
 			return WorkstreamOrder{}, TaskInvalid("an order runs on a schedule or a trigger, not both")
+		}
+		if kind != "" {
+			return WorkstreamOrder{}, TaskInvalid("only work runs on a trigger")
 		}
 		t, err := in.Trigger.Check(in.BudgetPerRunUSD)
 		if err != nil {
 			return WorkstreamOrder{}, err
 		}
 		trigger = &t
+	} else if moment, ok, err := orderMoment(when, now); ok {
+		if err != nil {
+			return WorkstreamOrder{}, err
+		}
+		if kind != OrderKindReminder {
+			return WorkstreamOrder{}, TaskInvalid(`an automation repeats: its when is "every …"; only a reminder is for one moment`)
+		}
+		at = moment.UTC().Format(time.RFC3339Nano)
 	} else {
 		var ok bool
-		every, ok = strings.CutPrefix(strings.TrimSpace(in.When), "every ")
+		every, ok = strings.CutPrefix(when, "every ")
 		every = strings.TrimSpace(every)
 		if !ok || every == "" {
 			return WorkstreamOrder{}, TaskInvalid(`an automation repeats: its when is "every …"`)
@@ -360,15 +523,112 @@ func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now 
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
-		title = orderTitleOf(does)
+		title = orderTitleOf(firstNonBlank(does, says))
 	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	o := WorkstreamOrder{ID: id, WS: ws, Title: title, Does: does, Every: every, Zone: zone, On: in.On == nil || *in.On,
-		BudgetPerRunUSD: in.BudgetPerRunUSD, CreatedBy: by, CreatedAt: stamp, UpdatedAt: stamp, Rev: 1, Trigger: trigger}
+		BudgetPerRunUSD: in.BudgetPerRunUSD, CreatedBy: by, CreatedAt: stamp, UpdatedAt: stamp, Rev: 1, Trigger: trigger,
+		Kind: kind, Says: says, At: at}
+	if kind == OrderKindWatch {
+		look := *in.Look
+		look.Tool, look.Command, look.Files = strings.TrimSpace(look.Tool), "", ""
+		if len(look.Args) == 0 || string(look.Args) == "null" {
+			look.Args = nil
+		}
+		o.Condition, o.Look, o.Once = strings.TrimSpace(in.Condition), &look, in.Once
+	}
 	if o.On && trigger == nil {
 		o.Next = stampOrZero(o.NextAfter(now))
 	}
 	return o, nil
+}
+
+// orderMoment reads a reminder's one moment: "at <RFC 3339>" or "in 2h". ok
+// is false for any other when.
+func orderMoment(when string, now time.Time) (time.Time, bool, error) {
+	if rest, ok := strings.CutPrefix(when, "at "); ok {
+		at, err := time.Parse(time.RFC3339, strings.TrimSpace(rest))
+		if err != nil {
+			return time.Time{}, true, TaskInvalid("a reminder's moment is RFC 3339 with its offset")
+		}
+		if !at.After(now) {
+			return time.Time{}, true, TaskInvalid("that moment has already passed")
+		}
+		return at, true, nil
+	}
+	if rest, ok := strings.CutPrefix(when, "in "); ok {
+		d, err := automation.ParseInterval(strings.TrimSpace(rest))
+		if err != nil {
+			return time.Time{}, true, TaskInvalid(err.Error())
+		}
+		return now.Add(d), true, nil
+	}
+	return time.Time{}, false, nil
+}
+
+// checkOrderKind is the admission law of an order's kind: work does, a
+// reminder or a watch says; only a watch looks, and it looks only with what
+// the server runs, naming what one check may spend.
+func checkOrderKind(kind, does, says string, in WorkstreamOrderNew) error {
+	text := does
+	switch kind {
+	case "":
+		if says != "" || in.Look != nil || strings.TrimSpace(in.Condition) != "" || in.Once {
+			return TaskInvalid("only a reminder or a watch says a line; only a watch looks")
+		}
+		if does == "" {
+			return TaskInvalid("an automation needs something to do")
+		}
+	case OrderKindReminder, OrderKindWatch:
+		if does != "" {
+			return TaskInvalid("a reminder or a watch says a line and does no work")
+		}
+		if says == "" {
+			return TaskInvalid("a reminder or a watch needs the line it says")
+		}
+		text = says
+	default:
+		return TaskInvalid("kind is reminder, watch, or empty for work")
+	}
+	if utf8.RuneCountInString(text) > workstreamOrderDoesMost {
+		return taskInvalidf("what an automation does or says is at most %d characters", workstreamOrderDoesMost)
+	}
+	if kind != OrderKindWatch {
+		if kind == OrderKindReminder && (in.Look != nil || strings.TrimSpace(in.Condition) != "" || in.Once) {
+			return TaskInvalid("only a watch takes a condition, a look or once")
+		}
+		return nil
+	}
+	condition := strings.TrimSpace(in.Condition)
+	switch {
+	case condition == "":
+		return TaskInvalid("a watch needs the condition it is looking for")
+	case utf8.RuneCountInString(condition) > workstreamOrderDoesMost:
+		return taskInvalidf("a watch's condition is at most %d characters", workstreamOrderDoesMost)
+	case in.Look == nil:
+		return TaskInvalid("a watch needs a look: one of the workstream's tools, the web, or Afi's own look (afi)")
+	case strings.TrimSpace(in.Look.Command) != "" || strings.TrimSpace(in.Look.Files) != "":
+		return TaskInvalid(OrderLookRefusal)
+	}
+	tool := strings.TrimSpace(in.Look.Tool)
+	if (tool != "") == in.Look.Afi {
+		return TaskInvalid("a watch looks with exactly one of a tool or Afi's own look (afi)")
+	}
+	if tool != "" && !slices.Contains(OrderLookTools, tool) {
+		return TaskInvalid("a watch here looks only with the workstream's tools (" + strings.Join(OrderLookTools, ", ") + ") or lets Afi look")
+	}
+	if len(in.Look.Args) > 0 && !json.Valid(in.Look.Args) {
+		return TaskInvalid("a watch's tool arguments are not valid JSON")
+	}
+	if !strings.HasPrefix(strings.TrimSpace(in.When), "every ") {
+		return TaskInvalid(`a watch needs a rhythm to look on: "every …"`)
+	}
+	// EVERY CHECK IS AN AGENT TURN ON THE SERVER, so it is work: it names
+	// what one check may spend before it can be switched on.
+	if in.BudgetPerRunUSD <= 0 {
+		return TaskInvalid("a watch names what one check may spend (budget_per_run_usd): each check is a turn of the workstream's agent")
+	}
+	return nil
 }
 
 // Switch turns o on or off. On, its next run is the schedule's next after

@@ -47,8 +47,24 @@ func (c Config) mayRemindInWorkstream() bool {
 	return !c.readingTask() && c.automationStore() != nil && c.AutomationRun == nil && !c.InTask && c.personalWorkstream() != ""
 }
 
+// orgRemindDoor is the organization's workstream door ws_remind drafts
+// through, when this is a private Afi conversation in an organization's
+// workstream: its server keeps and fires the order (factory's
+// workstream_order_said.go), and Afi only ever drafts one paused there.
+func (c Config) orgRemindDoor() WorkstreamWorkDoor {
+	if c.readingTask() || c.InTask || c.AutomationRun != nil || c.Workstream == nil {
+		return nil
+	}
+	door, ok := c.Workstream.(WorkstreamWorkDoor)
+	private, made := c.Workstream.(interface{ PrivateAfiCreation() bool })
+	if !ok || !made || !private.PrivateAfiCreation() {
+		return nil
+	}
+	return door
+}
+
 func (a *Agent) wsRemindTools() []bare.Tool {
-	if !a.config.mayRemindInWorkstream() {
+	if !a.config.mayRemindInWorkstream() && a.config.orgRemindDoor() == nil {
 		return nil
 	}
 	return []bare.Tool{{
@@ -80,18 +96,32 @@ var wsRemindSchemaJSON = `{"type":"object","properties":{` +
 	`"condition":{"type":"string","description":"What every look is checked against, as a plain sentence."},` +
 	`"once":{"type":"boolean","description":"Tell once, then stop watching."},` +
 	`"afi":{"type":"boolean","description":"A plain-words watch: no command, files or tool; you decide how to look at check time."}}},` +
-	`"say":{"type":"string","description":"The line said to the person when it fires."}` +
+	`"say":{"type":"string","description":"The line said to the person when it fires."},` +
+	`"budget_per_check_usd":{"type":"number","description":"An organization's watch only: the most one check may spend, as the person said it."},` +
+	`"zone":{"type":"string","description":"The person's IANA time zone, which a cron rhythm is read in."}` +
 	`},"required":["when","say"]}`
 
 // wsRemindWork is the refusal of work on a clock.
 const wsRemindWork = "Invalid arguments: this verb sets up reminders and watches only, which say a line (`say`). Work on a clock is set up under People and rules › Keeps running — Add an automation…; tell the person so."
 
+// wsRemindArguments are `automation`'s arguments and what an organization's
+// watch adds.
+type wsRemindArguments struct {
+	automationArguments
+	BudgetPerCheckUSD float64 `json:"budget_per_check_usd"`
+	Zone              string  `json:"zone"`
+}
+
 func (a *Agent) wsRemindTool(ctx context.Context, args json.RawMessage) (string, bool, error) {
-	var parsed automationArguments
+	var sent wsRemindArguments
 	if len(args) > 0 {
-		if err := decodeToolArguments(args, &parsed); err != nil {
+		if err := decodeToolArguments(args, &sent); err != nil {
 			return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 		}
+	}
+	parsed := sent.automationArguments
+	if door := a.config.orgRemindDoor(); door != nil {
+		return a.wsRemindOrg(ctx, door, sent)
 	}
 	store, workstream := a.config.automationStore(), a.config.personalWorkstream()
 	if store == nil || workstream == "" {
@@ -112,4 +142,70 @@ func (a *Agent) wsRemindTool(ctx context.Context, args json.RawMessage) (string,
 		return out, failed, err
 	}
 	return out + "\nnow: " + time.Now().Format("15:04 -07:00"), failed, nil // the card may have been up for minutes
+}
+
+// wsRemindOrgSpend refuses an organization's watch that names no budget.
+const wsRemindOrgSpend = "Invalid arguments: an organization's watch checks as a turn of the workstream's agent, so it names what one check may spend (budget_per_check_usd). Ask the person how much one check may spend."
+
+// wsRemindOrg drafts the reminder or watch PAUSED on the organization's
+// server, through the same ws_order_create a person's Afi drafts work with:
+// the person who looks after the workstream switches it on there.
+func (a *Agent) wsRemindOrg(ctx context.Context, door WorkstreamWorkDoor, sent wsRemindArguments) (string, bool, error) {
+	p := sent.automationArguments
+	if strings.TrimSpace(p.Do) != "" || strings.TrimSpace(p.Say) == "" {
+		return rejectToolArguments(ctx, wsRemindWork), true, nil
+	}
+	set := 0
+	var when string
+	for _, w := range []struct{ word, value string }{{"at", p.When.At}, {"in", p.When.In}, {"every", p.When.Every}} {
+		if v := strings.TrimSpace(w.value); v != "" {
+			set++
+			when = w.word + " " + v
+		}
+	}
+	if set != 1 {
+		return rejectToolArguments(ctx, "Invalid arguments: send exactly one of when.at, when.in or when.every"), true, nil
+	}
+	order := map[string]any{"name": strings.TrimSpace(p.Title), "kind": "reminder", "says": strings.TrimSpace(p.Say), "when": when}
+	if zone := strings.TrimSpace(sent.Zone); zone != "" {
+		order["zone"] = zone
+	}
+	if l := p.Look; l != nil {
+		if sent.BudgetPerCheckUSD <= 0 {
+			return rejectToolArguments(ctx, wsRemindOrgSpend), true, nil
+		}
+		look := map[string]any{}
+		for k, v := range map[string]string{"command": l.Command, "files": l.Files, "tool": l.Tool} {
+			if v = strings.TrimSpace(v); v != "" {
+				look[k] = v
+			}
+		}
+		if len(l.Args) > 0 && string(l.Args) != "null" {
+			look["args"] = l.Args
+		}
+		if l.Afi != nil && *l.Afi {
+			look["afi"] = true
+		}
+		order["kind"], order["look"], order["condition"], order["budget_per_run_usd"] = "watch", look, strings.TrimSpace(l.Condition), sent.BudgetPerCheckUSD
+		if l.Once != nil && *l.Once {
+			order["once"] = true
+		}
+	}
+	read, err := door.Work(ctx, "ws_creation_context", json.RawMessage(`{}`))
+	if err != nil {
+		return "Nothing changed: " + oneLine(err.Error()), true, nil
+	}
+	var context struct {
+		Rev int `json:"rev"`
+	}
+	if json.Unmarshal([]byte(read), &context) != nil || context.Rev <= 0 {
+		return "Nothing changed: the workstream's revision could not be read", true, nil
+	}
+	order["rev"] = context.Rev
+	body, _ := json.Marshal(order)
+	made, err := door.Work(ctx, "ws_order_create", body)
+	if err != nil {
+		return "Nothing changed: " + oneLine(err.Error()), true, nil
+	}
+	return made + "\nDrafted switched off on the organization's server: it says nothing until the person who looks after this workstream switches it on under People and rules › Keeps running. Tell the person so.", false, nil
 }

@@ -439,8 +439,10 @@ var privateAfiCreationTools = []WorkstreamWorkTool{
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`)},
 	{Name: "ws_project_create", Category: "create", Description: "Create a child project only when the person explicitly asks. Use the revision from ws_creation_context.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"rev":{"type":"integer"},"name":{"type":"string"},"purpose":{"type":"string"}},"required":["rev","name"],"additionalProperties":false}`)},
-	{Name: "ws_order_create", Category: "create", Description: "Draft a paused automation when the person explicitly asks. It runs only after a person switches it on. Use the revision from ws_creation_context.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"rev":{"type":"integer"},"name":{"type":"string"},"does":{"type":"string"},"when":{"type":"string","description":"A repeating schedule such as every 1h"},"zone":{"type":"string"}},"required":["rev","name","does","when"],"additionalProperties":false}`)},
+	{Name: "ws_order_create", Category: "create", Description: "Draft a paused automation when the person explicitly asks. It runs only after a person switches it on. Use the revision from ws_creation_context. For a reminder or a watch use ws_remind instead.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"rev":{"type":"integer"},"name":{"type":"string"},"does":{"type":"string"},"when":{"type":"string","description":"A repeating schedule such as every 1h; a reminder may be at <RFC 3339> or in 2h"},"zone":{"type":"string"},` +
+			`"kind":{"type":"string","enum":["reminder","watch"]},"says":{"type":"string","description":"A reminder's or a watch's line"},"condition":{"type":"string"},` +
+			`"look":{"type":"object","properties":{"tool":{"type":"string"},"args":{"type":"object"},"afi":{"type":"boolean"}},"additionalProperties":false},"once":{"type":"boolean"},"budget_per_run_usd":{"type":"number","description":"A watch's most one check may spend"}},"required":["rev","name","when"],"additionalProperties":false}`)},
 	{Name: "ws_order_pause", Category: "write", Description: "Switch an automation off when the person asks to pause it. The automation and its history are kept; it runs again only after a person switches it on. Use the automation id and revision from ws_creation_context.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"order":{"type":"string"},"rev":{"type":"integer"}},"required":["order","rev"],"additionalProperties":false}`)},
 }
