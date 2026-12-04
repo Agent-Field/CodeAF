@@ -23,7 +23,7 @@ func (d *orgRemindDoor) WritePage(context.Context, string, string, string) (stri
 	return "", nil
 }
 func (d *orgRemindDoor) Decide(context.Context, string) (string, error) { return "", nil }
-func (d *orgRemindDoor) PrivateAfiCreation() bool                        { return true }
+func (d *orgRemindDoor) PrivateAfiCreation() bool                       { return true }
 func (d *orgRemindDoor) Work(_ context.Context, tool string, args json.RawMessage) (string, error) {
 	var parsed map[string]any
 	_ = json.Unmarshal(args, &parsed)

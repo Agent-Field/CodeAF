@@ -158,7 +158,8 @@ func (b *appBackend) syncOrderSaidInbox() {
 		// gone, even across a restart) leaves Today.
 		if open, err := orderline.Open(ctx, brain); err == nil {
 			for _, order := range open {
-				if !saying[order] {
+				// An organization's lines are its server's (apporders_said_org.go).
+				if !saying[order] && !strings.HasPrefix(order, orgOrderSaidPrefix) {
 					_ = orderline.Close(ctx, brain, order)
 				}
 			}

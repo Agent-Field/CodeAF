@@ -978,6 +978,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_order_delete` | `in.OrgOrderParams` | `Empty` |
 | `factory.org_workstream_order_run` | `in.OrgOrderRunParams` | `json.RawMessage` |
 | `factory.org_workstream_order_send_to_team` | `in.OrgOrderTeamSendParams` | `api.TeamStatusSent` |
+| `factory.org_orders_said` | `in.OrgConn` | `api.OrdersSaid` |
+| `factory.org_order_said_dismiss` | `in.OrgOrderSaidDismiss` | `api.OrderSaidLine` |
 | `project.agent_pause` | `in.projectAgentPauseParams` | `api.ProjectAgentPause` |
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
@@ -1714,6 +1716,14 @@ The same line is Afi's current truth: one thread per order in `afi.today.threads
 dismissed in either place (`inbox.dismiss` closes the thread; a thread dismissed or resolved
 through `afi.thread.act` dismisses the Inbox item). A reminder's or a watch's run is never a
 task: only an order of kind `order` makes a run the workstream's task.
+
+A PLAIN-WORDS WATCH (hello `plain_watches`): `look {afi: true}` alone, with no command,
+files or tool, lets Afi decide how to look at check time. It is its own kind of look, not a
+watch without one: `afi` beside a command, files or tool, and a look with none of them and no
+`afi`, are `bad_params`. ITS LOOK IS WORK: each check is one agent turn within the order's
+limits whose account is then judged against `condition` like any look, so the order is saved
+`trust: asks_first` and each check asks first (`orders.asked`) until the person trusts it. An
+order says `look_afi: true` for such a watch.
 
 A saved tool entry (`agents.entries`) carries `label`, the step in a person's words as its live
 `turn.tool` row ended ("Set up a watch", "Couldn't check Gmail"). The record keeps no tool's own
@@ -2592,6 +2602,33 @@ agent, and only one who may change the workstream and looks after it or owns the
 run's task (403). The task must come from a standing order and the workstream be
 team-owned (422), and the run must be done (409). Sending the same run again
 delivers nothing new: those members are in `already_sent`.
+
+AN ORGANIZATION'S REMINDERS AND WATCHES (hello `org_order_reminders`).
+`factory.org_workstream_order_create` also takes `kind` (`reminder`, `watch`, absent for
+work), `says` (the line, in place of `does`), and for a watch `condition`, `look` and `once`.
+A reminder's `when` may be one moment, `at <RFC 3339>` or `in 2h`; work and a watch repeat
+(`every …`). A watch's `look` is exactly one of `{tool, args?}`, where `tool` is one of the
+workstream's reading tools or the web (`ws_tasks`, `ws_files`, `ws_file_read`,
+`ws_decisions`, `web_search`, `web_fetch`), or `{afi: true}`: the server has no shell and none
+of the person's files, so `command` or `files` is 422 with that reason in plain words. Each
+check is one capped, read-only turn of the workstream's agent as the order's maker, so a
+watch names `budget_per_run_usd` (what one check may spend) and switching one on (create
+with `on` absent or true, or `on: true`) is 409 unless start-without-asking covers that
+budget and its trust is not overridden: no check runs unapproved and none asks every hour.
+Afi drafts one only switched off (its private turn's `ws_order_create`, or `ws_remind`). A
+reminder runs no model, so a server without one keeps and fires it. Orders carry `kind`,
+`says`, `condition`, `look`, `once`, `at`, `seen` and `last_said {run, text, detail?, at}`
+with `said_dismissed`. A fired reminder or a watch that spoke is NEVER A TASK and never runs
+now (`order_run` is 422 for it): its line is said to the person who made it.
+`factory.org_orders_said {connection}` (`GET /v1/orders/said`) is the caller's own waiting
+lines, newest first: `{lines: [{ws, ws_name, order, title, kind, condition?, run, text,
+detail?, at}]}`, for the Inbox (Needs you), re-read when `factory.org_workstream_changed`
+names part `orders`. The engine keeps each line as one thread in Afi's Today
+(`afi.today.threads`, key `order:org:<connection>/<ws>/<order>:said`); a thread dismissed
+there is dismissed on the server as the list is read and left out of it.
+`factory.org_order_said_dismiss {connection, ws, id, run}` (`POST
+/v1/workstreams/{ws}/orders/{id}/said/dismiss {run}`) dismisses the order's lines up to
+`run` and closes the thread; only the order's maker dismisses (403).
 
 AFI'S PROPOSED MOVES (hello `organize_suggest`). `crews.organize_suggest_quote
 {connection, source}` (source = the person's own space) prices one pass of the
@@ -7715,6 +7752,13 @@ and an absent field means unknown.
   lead}` (`PUT /v1/teams/{id}/about`) is operator only. The lead must be a
   team member, and anyone else is refused with 422. A lead who leaves the
   team stops leading it.
+- `plain_watches` (2026-12-03): a watch's `look` may be `{afi: true}`, a
+  plain-words watch whose look is Afi's work and asks first; an order says
+  `look_afi`.
+- `org_order_reminders` (2026-12-03): an organization's order create takes
+  `kind`, `says`, `condition`, `look`, `once` and a reminder's one moment;
+  `factory.org_orders_said` and `factory.org_order_said_dismiss` carry what
+  its reminders and watches said to their maker.
 - `org_order_edit`: `factory.org_workstream_order_create` takes `on` (false
   creates the order switched off). `factory.org_workstream_order_update`
   takes exactly one of `on`, `trust` or `edit`. `edit` carries
