@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-"""Pin the start-up probe's warm-up: a restart is measured with nothing of the
-first start still running.
+"""Pin the start-up probe's warm-up: a restart is measured once the first
+start's clock has let go of the home.
 
 The engine the probe measures is replaced by a stub that has the behaviours
 that matter here, taken from `codeaf app` and `codeaf clock`:
 
   app    starts a detached clock, writes a hello line, and ends when its stdin
-         closes (the window closing). With STUB_CLOCK_AT_EXIT it starts the
-         clock only then, the way a launch that comes late would;
-  clock  returns at once when another process holds the home's clock lock, and
-         otherwise holds it, leaving a moment after the process that started it
-         has gone (the poll a real clock waits out). It records each SIGTERM it
-         is sent and leaves on it; with STUB_CLOCK_LIFETIME it leaves by itself
-         after that many seconds.
+         closes (the window closing);
+  clock  returns at once when another process holds the home's clock lock
+         (v3/automations/clock.lock), and otherwise holds it, leaving a moment
+         after the process that started it has gone (the poll a real clock
+         waits out). It records each SIGTERM it is sent and leaves on it.
 
 The stub tells the test what it is doing through files in the home, never
 through sleeps: `clock.ready` once the clock holds the lock, `term.log` for each
@@ -24,7 +22,6 @@ import importlib.util
 import os
 from pathlib import Path
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -43,23 +40,15 @@ STUB = r'''#!/usr/bin/env python3
 import fcntl, json, os, signal, subprocess, sys, time
 
 home = os.environ["CODEAF_HOME"]
-os.makedirs(home, exist_ok=True)
-
-def start_clock():
-    child = subprocess.Popen([sys.argv[0], "clock"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    with open(os.path.join(home, "clock.pid"), "w") as f:
-        f.write(str(child.pid))
+folder = os.path.join(home, "v3", "automations")
+os.makedirs(folder, exist_ok=True)
 
 if sys.argv[1] == "app":
-    late = os.environ.get("STUB_CLOCK_AT_EXIT")
-    if not late:
-        start_clock()
+    subprocess.Popen([sys.argv[0], "clock"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print(json.dumps({"event": "hello"}), flush=True)
     sys.stdin.read()
-    if late:
-        start_clock()
 elif sys.argv[1] == "clock":
-    lock = open(os.path.join(home, "clock.lock"), "a+")
+    lock = open(os.path.join(folder, "clock.lock"), "a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -70,26 +59,15 @@ elif sys.argv[1] == "clock":
         os._exit(0)
     signal.signal(signal.SIGTERM, on_term)
     open(os.path.join(home, "clock.ready"), "w").close()
-    lifetime = float(os.environ.get("STUB_CLOCK_LIFETIME", "0"))
-    started = time.time()
     parent = os.getppid()
     gone = None
     while True:
         time.sleep(0.05)
-        if lifetime and time.time() - started > lifetime:
-            break
         if os.getppid() != parent:
             gone = gone or time.time()
             if time.time() - gone > 1.5:
                 break
 '''
-
-IGNORER = (
-    "import os, signal, time\n"
-    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-    "open(os.environ['IGNORER_READY'], 'w').close()\n"
-    "time.sleep(60)\n"
-)
 
 
 def wait_for(path, seconds=10.0):
@@ -98,6 +76,10 @@ def wait_for(path, seconds=10.0):
         if time.time() > deadline:
             raise AssertionError(f"{path} never appeared")
         time.sleep(0.02)
+
+
+def lock_path(home):
+    return os.path.join(home, "v3", "automations", "clock.lock")
 
 
 def lock_is_free(path):
@@ -125,8 +107,14 @@ class WarmUpTest(unittest.TestCase):
         self.home = os.path.join(self.root, ".codeaf")
         self.env = probe.environment(self.root)
         self.args = argparse.Namespace(restart=True, inittrace=False, heap_dir="", requests=[], settle=0.3, warm=0.0, idle=0.3, goroutines=False, profile_seconds=0, profile_delay=1)
-        # Whatever a test leaves running is stopped, by the probe's own door.
-        self.addCleanup(lambda: probe.stop_home(self.home, patience=1.0))
+
+    def hold_the_home(self):
+        """A stub clock that holds the home and has this test for a parent, so it stays."""
+        holder = subprocess.Popen([self.binary, "clock"], env=self.env, start_new_session=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.terminate)
+        wait_for(os.path.join(self.home, "clock.ready"))
+        return holder
 
     def term_log(self):
         try:
@@ -135,74 +123,65 @@ class WarmUpTest(unittest.TestCase):
         except OSError:
             return []
 
-    def test_the_warm_up_leaves_nothing_of_its_own_holding_the_home(self):
-        # CONTRACT: after the warm-up returns, the clock the warm-up engine
-        # started is gone and the home's clock lock is free.
+    def test_the_warm_up_returns_only_when_the_first_starts_clock_has_let_go(self):
+        # CONTRACT: after the warm-up returns, nothing holds the home's clock
+        # lock, and nothing was signalled to make it so: the clock left by itself.
         probe.warm_start(self.binary, self.env, self.root, self.args)
-        self.assertTrue(lock_is_free(os.path.join(self.home, "clock.lock")), "the warm-up's clock still holds the home")
-        self.assertEqual(probe.home_processes(self.home), [])
+        self.assertTrue(os.path.exists(os.path.join(self.home, "clock.ready")), "the stub never started its clock")
+        self.assertTrue(lock_is_free(lock_path(self.home)), "the warm-up's clock still holds the home")
+        self.assertEqual(self.term_log(), [], "the warm-up signalled a process")
 
-    def test_a_clock_launched_as_the_engine_ends_is_still_stopped(self):
-        # CONTRACT: the processes are found after the engine has ended, so a
-        # clock that was not there when the warm-up looked is stopped too.
-        self.env["STUB_CLOCK_AT_EXIT"] = "1"
-        probe.warm_start(self.binary, self.env, self.root, self.args)
-        self.assertTrue(os.path.exists(os.path.join(self.home, "clock.pid")), "the stub never started its late clock")
-        self.assertTrue(lock_is_free(os.path.join(self.home, "clock.lock")), "the late clock still holds the home")
-        self.assertEqual(probe.home_processes(self.home), [])
+    def test_a_home_that_stays_held_is_an_error_not_a_restart(self):
+        # CONTRACT: a home still held after the patience is reported, and the
+        # holder is left alone.
+        holder = self.hold_the_home()
+        with self.assertRaises(SystemExit) as raised:
+            probe.wait_until_home_is_free(self.home, patience=0.5)
+        self.assertIn("still holds the clock lock", str(raised.exception))
+        self.assertIsNone(holder.poll(), "the probe ended a process it only meant to wait for")
+
+    def test_looking_at_the_lock_neither_creates_it_nor_takes_it(self):
+        # CONTRACT: asking whether the home is held changes nothing about it.
+        self.assertFalse(probe.home_is_held(self.home))
+        self.assertFalse(os.path.exists(lock_path(self.home)), "looking created the lock file")
+        self.hold_the_home()
+        self.assertTrue(probe.home_is_held(self.home))
+        self.assertTrue(probe.home_is_held(self.home), "looking let go of the holder's lock")
 
     def test_a_measured_clock_after_the_warm_up_reaches_ready_and_is_stopped_politely(self):
         # CONTRACT: `--mode clock --restart` reports a real reading of a clock
-        # that did run, and ends it with SIGTERM (the warm-up's clock is the
-        # first to get one, the measured clock the second).
+        # that did run, and ends it with SIGTERM (the warm-up's clock left by
+        # itself, so the measured clock is the only one signalled).
         result = probe.run_long(self.binary, self.env, self.args, "clock", self.root)
         self.assertGreater(result["ready_ms"], 0)
         self.assertGreater(result["rss_ready"], 0)
         self.assertGreater(result["rss_idle"], 0)
-        self.assertEqual(len(self.term_log()), 2, "the measured clock was not ended with SIGTERM")
+        self.assertEqual(len(self.term_log()), 1, "the measured clock was not ended with SIGTERM")
 
     def test_a_clock_that_ends_by_itself_before_ready_is_an_error_not_a_measurement(self):
         # CONTRACT: with the home held by another process the clock returns at
         # once; the probe says that instead of reporting it as a start time.
-        holder = subprocess.Popen([self.binary, "clock"], env=self.env, start_new_session=True)
-        self.addCleanup(holder.wait)
-        self.addCleanup(holder.terminate)
-        wait_for(os.path.join(self.home, "clock.ready"))
+        self.hold_the_home()
         args = argparse.Namespace(**{**vars(self.args), "restart": False})
         with self.assertRaises(SystemExit) as raised:
             probe.run_long(self.binary, self.env, args, "clock", self.root)
         self.assertIn("clock ended before it was ready", str(raised.exception))
 
-    def test_a_clock_that_leaves_during_the_idle_window_is_an_error(self):
-        # CONTRACT: readings of a process that was gone are never reported as
-        # a run that succeeded.
-        self.env["STUB_CLOCK_LIFETIME"] = "1.0"
-        args = argparse.Namespace(**{**vars(self.args), "restart": False, "idle": 2.0})
+    def test_only_a_clock_that_has_ended_is_an_error(self):
+        # CONTRACT: readings of a clock that was gone are never reported as a
+        # run that succeeded, while an app that ends is reported as it always was.
+        gone = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        gone.wait()
         with self.assertRaises(SystemExit) as raised:
-            probe.run_long(self.binary, self.env, args, "clock", self.root)
-        self.assertIn("ended during the idle window", str(raised.exception))
-
-    def test_a_process_of_the_home_that_ignores_the_polite_stop_is_killed(self):
-        # CONTRACT: stop_home returns only when none of the home's processes is
-        # left, and what ignores SIGTERM is killed.
-        ready = os.path.join(self.temp, "ignorer.ready")
-        env = dict(self.env, IGNORER_READY=ready)
-        ignorer = subprocess.Popen([sys.executable, "-c", IGNORER], env=env, start_new_session=True)
-        self.addCleanup(ignorer.wait)
-        wait_for(ready)
-        probe.stop_home(self.home, patience=0.5)
-        self.assertEqual(ignorer.wait(timeout=5), -signal.SIGKILL)
-
-    def test_a_process_that_is_not_of_the_home_is_left_alone(self):
-        # CONTRACT: a stranger (what a reused pid would be) is told apart by its
-        # environment, and is never signalled.
-        stranger_env = {k: v for k, v in os.environ.items() if not k.startswith("CODEAF_")}
-        stranger = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env=stranger_env, start_new_session=True)
-        self.addCleanup(stranger.wait)
-        self.addCleanup(stranger.kill)
-        self.assertFalse(probe.lives_in_home(stranger.pid, self.home))
-        probe.stop_home(self.home, patience=0.5)
-        self.assertIsNone(stranger.poll(), "the probe signalled a process that is not of its home")
+            probe.require_running(gone, "clock", "during the idle window", [])
+        self.assertIn("clock ended during the idle window", str(raised.exception))
+        self.assertIsNone(probe.require_running(gone, "app", "during the idle window", []))
+        probe.close_pipes(gone)
+        live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(probe.close_pipes, live)
+        self.addCleanup(live.wait)
+        self.addCleanup(live.kill)
+        self.assertIsNone(probe.require_running(live, "clock", "during the idle window", []))
 
 
 if __name__ == "__main__":

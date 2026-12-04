@@ -239,89 +239,62 @@ def read_stderr(proc, sink):
         sink.append(line.decode("utf-8", "replace"))
 
 
-def process_state(pid):
-    """The one-letter state of a process ("Z" is a zombie), or None when it is gone."""
-    if IS_LINUX:
-        try:
-            with open(f"/proc/{pid}/stat") as f:
-                return f.read().rsplit(")", 1)[1].split()[0]
-        except (OSError, IndexError):
-            return None
-    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
-    return out.stdout.strip()[:1] or None
+def clock_lock_path(home):
+    """The file the clock holds a lock on for as long as it runs (v3/automations/clock.lock)."""
+    return os.path.join(home, "v3", "automations", "clock.lock")
 
 
-def lives_in_home(pid, home):
-    """True when the live process pid carries CODEAF_HOME=<home> in its environment.
+def home_is_held(home):
+    """True when some process holds the home's clock lock.
 
-    The probe gives every engine it starts its own throwaway home, and a
-    process keeps its environment for life, so this names the engine, its clock
-    (which is detached and re-parented when the engine ends) and anything they
-    started, and cannot name a process that is not theirs: a pid some other
-    program has been handed since is told apart by its environment."""
-    if process_state(pid) in (None, "Z"):
+    It is the same non-blocking flock(2) the clock takes, tried on a read-only
+    descriptor so that looking neither creates the file nor changes who holds
+    it; a lock that was free is released again at once."""
+    import fcntl
+
+    try:
+        fd = os.open(clock_lock_path(home), os.O_RDONLY)
+    except OSError:
         return False
-    marker = "CODEAF_HOME=" + home
-    if IS_LINUX:
-        try:
-            with open(f"/proc/{pid}/environ", "rb") as f:
-                return marker.encode() in f.read().split(b"\0")
-        except OSError:
-            return False
-    out = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
-    return marker in out.stdout.split(" ")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+    return False
 
 
-def home_processes(home):
-    """Every live process of this home, except this one."""
-    if IS_LINUX:
-        pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
-    else:
-        out = subprocess.run(["ps", "-A", "-o", "pid="], capture_output=True, text=True)
-        pids = [int(word) for word in out.stdout.split()]
-    return [pid for pid in pids if pid != os.getpid() and lives_in_home(pid, home)]
-
-
-def stop_home(home, patience=10.0):
-    """Stop every process of this home and wait until none is left.
+def wait_until_home_is_free(home, patience=30.0):
+    """Wait until nothing holds the home's clock lock, or say who is in the way.
 
     The desktop engine starts a `codeaf clock` that outlives it (detached, so it
-    can serve another window) and holds the home's clock lock until it notices
-    its window has closed, up to a poll later. A measured `codeaf clock` started
-    in that gap finds the home held and returns at once, which is how
-    `--mode clock --restart` used to report ~125 ms and no memory. The processes
-    are found by their home, looked for again after the engine has ended (so a
-    clock that was launched late, or re-parented, is still found), and asked to
-    leave with SIGTERM, the clock's own way out (it stops what it runs and
-    releases the lock). Whatever ignores it for `patience` seconds is killed,
-    and a process that cannot be stopped is an error: a restart measured with
-    something still holding the home is not a restart."""
-    hard = time.perf_counter() + patience
-    give_up = hard + 5.0
+    can serve another window) and holds the lock until it notices its window has
+    closed, up to one 2 second poll later. A measured `codeaf clock` started in
+    that gap finds the home held and returns at once, which is how
+    `--mode clock --restart` used to report about a millisecond and no memory.
+    Nothing is signalled here: the clock leaves by itself, so the probe only
+    waits, and a lock that is free is looked at a second time after a pause, so
+    a clock that was only just starting is not mistaken for none. A home still
+    held after `patience` seconds is an error, because a restart measured with
+    something holding the home is not a restart."""
+    give_up = time.perf_counter() + patience
     while True:
-        alive = home_processes(home)
-        if not alive:
-            return
+        if not home_is_held(home):
+            time.sleep(1.0)
+            if not home_is_held(home):
+                return
         if time.perf_counter() > give_up:
-            sys.exit(f"the warm-up left processes holding {home}: {alive}")
-        sig = signal.SIGKILL if time.perf_counter() > hard else signal.SIGTERM
-        for pid in alive:
-            # Looked at again right before the signal, so a pid that was handed
-            # to a stranger since the list was made is not signalled.
-            if lives_in_home(pid, home):
-                try:
-                    os.kill(pid, sig)
-                except OSError:
-                    pass
-        time.sleep(0.05)
+            sys.exit(f"something still holds the clock lock of {home} {patience:.0f} seconds after the warm-up ended; is another codeaf running on it?")
+        time.sleep(0.1)
 
 
 def warm_start(binary, env, root, args):
     """One throwaway start on the same home, so the measured one is a restart.
 
-    EVERY PROCESS OF THE WARM-UP IS STOPPED before this returns, whichever mode
+    The first engine's clock is waited out before this returns, whichever mode
     is measured next: the measured engine must find the home as a person's
-    second start does, with no clock of the first still holding it."""
+    second start does, with the first start's clock no longer holding it."""
     home = os.path.join(root, ".codeaf")
     argv = [binary, "app", "--home", home]
     proc = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=root)
@@ -334,8 +307,20 @@ def warm_start(binary, env, root, args):
         proc.kill()
         proc.wait()
     proc.stdout.close()
-    stop_home(env["CODEAF_HOME"])
-    time.sleep(1.0)
+    wait_until_home_is_free(home)
+
+
+def require_running(proc, mode, when, stderr_lines, hint=""):
+    """Say so, instead of reporting readings, when a clock has ended on its own.
+
+    A clock that is gone was never measured. The usual cause is another process
+    holding the home's clock lock, which a clock answers by returning at once.
+    An app that ends is reported as it always was, so this is for the clock."""
+    if mode != "clock" or proc.poll() is None:
+        return
+    time.sleep(0.2)
+    close_pipes(proc)
+    sys.exit(f"the clock ended {when} (exit {proc.returncode}){hint}\n" + "".join(stderr_lines)[-2000:])
 
 
 def run_long(binary, env, args, mode, root):
@@ -392,26 +377,13 @@ def run_long(binary, env, args, mode, root):
             else:
                 last, since = rss, time.perf_counter()
             time.sleep(0.1)
-        if proc.poll() is not None:
-            # A clock that ends on its own was never measured. The usual cause
-            # is another process still holding the home's clock lock, which a
-            # clock answers by returning at once; say so rather than report the
-            # milliseconds it took to give up.
-            time.sleep(0.2)
-            close_pipes(proc)
-            sys.exit(f"the clock ended before it was ready (exit {proc.returncode}); is another codeaf still holding this home?\n" + "".join(stderr_lines)[-2000:])
+        require_running(proc, mode, "before it was ready", stderr_lines, "; is another codeaf still holding this home?")
         result["ready_ms"] = (since - start) * 1000
     result["rss_ready"] = proc_rss_mb(proc.pid)
     time.sleep(args.warm)
     cpu0, wall0, sw0 = proc_cpu_seconds(proc.pid), time.perf_counter(), proc_switches(proc.pid)
     time.sleep(args.idle)
-    if proc.poll() is not None:
-        # Whatever ended it, the readings below would be of a process that was
-        # not there; a clock with no window open leaves by itself after its
-        # 30 second grace, which a long --idle outlasts.
-        time.sleep(0.2)
-        close_pipes(proc)
-        sys.exit(f"the {mode} ended during the idle window (exit {proc.returncode})\n" + "".join(stderr_lines)[-2000:])
+    require_running(proc, mode, "during the idle window", stderr_lines)
     cpu1, wall1, sw1 = proc_cpu_seconds(proc.pid), time.perf_counter(), proc_switches(proc.pid)
     if sw0 is not None and sw1 is not None:
         result["wakeups_s"] = (sw1 - sw0) / (wall1 - wall0)
@@ -425,6 +397,7 @@ def run_long(binary, env, args, mode, root):
     for pid, cmd, rss in children_of(proc.pid):
         anon, file = proc_split_mb(pid)
         result["children"].append({"pid": pid, "command": cmd, "rss_mb": round(rss, 1), "anon_mb": anon or 0.0, "file_mb": file or 0.0})
+    require_running(proc, mode, "before it could be stopped", stderr_lines)
     if args.goroutines:
         proc.send_signal(signal.SIGQUIT)
     elif mode == "clock":
@@ -492,7 +465,7 @@ def main():
     parser.add_argument("--demo-bin", default="bin/codeaf-demo-home", help="the demo home seeder")
     parser.add_argument("--catalog", default="", help="a model catalog cache file to seed, dated now, so no engine fetches the listing")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--restart", action="store_true", help="start and stop the engine once on the home first (and stop everything that start launched, its clock included), so the measured start is a second start: the embedded helper already extracted, stores already created, and no earlier process holding the home")
+    parser.add_argument("--restart", action="store_true", help="start and stop the engine once on the home first and wait for its clock to let go of the home, so the measured start is a second start: the embedded helper already extracted, stores already created, and no earlier clock holding the home")
     parser.add_argument("--idle", type=float, default=10.0, help="idle seconds the CPU is averaged over")
     parser.add_argument("--warm", type=float, default=2.0, help="seconds after ready before the idle window opens")
     parser.add_argument("--settle", type=float, default=1.5, help="clock mode: seconds the RSS must hold to count as ready")
