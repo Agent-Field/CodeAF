@@ -295,7 +295,7 @@ func runApp(args []string) error {
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", appwire.FeatureKnowledgeModelEffort, "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads, appwire.FeatureTasksThinkingTokens, appwire.FeatureCrewsPeople, appwire.FeatureRolesSpend, appwire.FeatureMe}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", appwire.FeatureKnowledgeModelEffort, "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads, appwire.FeatureTasksThinkingTokens, appwire.FeatureCrewsPeople, appwire.FeatureRolesSpend, appwire.FeatureMe, appwire.FeatureTurnToolMeaning}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -4644,9 +4644,11 @@ func appEntryPageTotaled(id string, record session.Record, at time.Time, marks m
 // dressed and given its call's facts, which is only done for a page.
 func appDressedPage(items []session.DisplayEntry, all []appwire.Entry, from []int, start, end int, facts func(session.DisplayEntry) appwire.ToolFacts) ([]appwire.Entry, error) {
 	page := append([]appwire.Entry{}, all[start:end]...)
+	intents := appIntentCarriers(items)
 	for i := range page {
 		if start+i < len(from) && from[start+i] >= 0 {
 			appDressTool(&page[i], items[from[start+i]])
+			appDressIntent(&page[i], intents, from[start+i])
 		}
 	}
 	// Existing facts keep their last same-id source, as older pages did. Only
@@ -4689,8 +4691,10 @@ func appDressedPage(items []session.DisplayEntry, all []appwire.Entry, from []in
 // its client id, from marks; one sent before this launch has neither.
 func appEntriesOf(agent string, items []session.DisplayEntry, at time.Time, marks map[int]appTurnMark) []appwire.Entry {
 	entries, from := appEntryShapes(agent, items, at, marks)
+	intents := appIntentCarriers(items)
 	for i := range entries {
 		appDressTool(&entries[i], items[from[i]])
+		appDressIntent(&entries[i], intents, from[i])
 	}
 	return entries
 }
@@ -4711,12 +4715,61 @@ func appDressTool(entry *appwire.Entry, item session.DisplayEntry) {
 	}
 	entry.Title = appChatToolTitle(item.Tool, item.Args, item.Hint)
 	entry.Label = appSavedStepLabel(item.Tool, "", item.Args, entry.OK, item.ToolResult.Refused() || item.ToolResult.RejectedBeforeRun())
+	appDressMeaning(entry, item)
 	if item.Tool == appShareTool {
 		entry.OK, entry.Detail = appShareOutcome(item.Output, entry.OK)
 		return
 	}
 	entry.Summary = redact.Secrets(item.Hint)
 	entry.Detail = appDetail(redact.Secrets(item.Output))
+}
+
+// appDressMeaning writes a saved tool entry's meaning, read from its call by
+// the rules its live row was (session.ToolStepMeaning), so a reopened
+// conversation says what its live rows said.
+func appDressMeaning(entry *appwire.Entry, item session.DisplayEntry) {
+	if entry.Kind == appwire.EntryTool {
+		entry.StepMeaning = appSavedMeaning(item, entry.ToolFacts.Connector)
+	}
+}
+
+// appSavedMeaning is a recorded call's meaning, read from the record's own
+// occurrence alone. The record keeps no tool's failure flag, so a call reads
+// as failed only when a door refused it or its command said a nonzero exit.
+func appSavedMeaning(item session.DisplayEntry, connector string) session.StepMeaning {
+	if strings.TrimSpace(item.Tool) == "" {
+		return session.StepMeaning{}
+	}
+	refused := item.ToolResult.Refused() || item.ToolResult.RejectedBeforeRun()
+	exit := appExitOf(item.Output)
+	call := session.StepCall{Tool: item.Tool, Connector: connector, Args: item.Args, Output: item.Output,
+		Ended: true, OK: !refused && (exit == nil || *exit == 0), Refused: refused}
+	return appRedactedMeaning(session.ToolStepMeaning(call))
+}
+
+// appIntentCarriers is, by item index, the intent of each turn's first tool
+// call that acts for the person (session.ToolStepIntent): the call its live
+// rows carried the turn's intent on. A person's message starts a turn.
+func appIntentCarriers(items []session.DisplayEntry) map[int]string {
+	out := map[int]string{}
+	said := false
+	for i, item := range items {
+		switch {
+		case item.Role == "user":
+			said = false
+		case item.Role == "tool" && !said:
+			if intent := session.ToolStepIntent(item.Tool, item.Args); intent != "" {
+				out[i], said = redact.Secrets(intent), true
+			}
+		}
+	}
+	return out
+}
+
+func appDressIntent(entry *appwire.Entry, intents map[int]string, from int) {
+	if entry.Kind == appwire.EntryTool {
+		entry.Intent = intents[from]
+	}
 }
 
 // appEntryShapes is the entries with their ids, kinds and words, and for each

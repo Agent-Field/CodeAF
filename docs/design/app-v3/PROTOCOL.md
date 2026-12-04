@@ -5888,6 +5888,45 @@ generically ("Working on a step", "Finished a step", "A step didn't finish"),
 never by its id. Draw `label` as the step's line instead of naming the tool;
 absence means an engine that does not say it.
 
+Hello feature `turn_tool_meaning` says `turn.tool` rows, and saved tool
+entries from `agents.entries`, carry the step's meaning beside `label`. Every
+part is read from the call's own tool, arguments and answer by fixed engine
+rules (`internal/session/stepmeaning.go`), never by a model, and each is
+omitted when those rules cannot read it:
+
+- `source` `{kind, id?, name?}`: the person's thing the step looks at or acts
+  in, drawn as a chip. `kind` is `connector`, `project`, `task`, `file`,
+  `chat`, `person` (name `@handle`) or `automation`. A connector's `id` is the
+  account's `plugins.*` id (`google`, `notion`), its `name` the one a person
+  knows ("Gmail").
+- `found`: on an end row that went well, a short plain line of what a looking
+  step found, from the tool's own count line or list length: `2 messages
+  match "venue"`, `No tasks`, `3 matches`.
+- `effect` `{kind, words, target?, undo?, undo_rev?, approval?}`: what the
+  step does for the person; `kind` is `send`, `create`, `change` or `delete`,
+  and `words` says it in one plain line in the step's tense ("Creating a task:
+  Book the venue", "Sent an email to venue@example.com"). On a begin row it is
+  what the step will do (target from its arguments); on an end row that went
+  well, what it did (target from its answer, with the made thing's id).
+  `undo` is the id of the object the step made and `undo_rev` its revision:
+  take it back with `afi.turn.undo` `{ws, chat, turn, objects: [{id: undo,
+  rev: undo_rev}]}` for the turn the step ran in (Afi's tasks, files, projects
+  and automations); `afi.turn.effects` says whether that undo is still open.
+  `approval: true` says the person was asked first. A failed step carries no
+  `effect`: it did nothing. Every tool with step words declares its effect
+  kind (`none` included) in one table, held by a law test.
+- `failure` `{reason, fix?}`: on a failed end row, `reason` is
+  `not_connected`, `no_access`, `not_found`, `timed_out` or `other`; `fix`
+  `{action: "connect", connector, label}` is offered for `not_connected` when
+  the connector is known ("Notion isn't connected — answering without it ·
+  Connect Notion"; `plugins.describe` says how to connect it).
+- `intent`: the turn's action restated in one line from the
+  arguments of the turn's first step that acts for the person ("Send an
+  email to venue@example.com: Dates", "Set up a reminder: Call the venue,
+  tomorrow at 9"), on every row of that step, and on that step's saved
+  entry. Absent on a turn that only looks. A client draws it once at the head
+  of the turn.
+
 Hello feature `turn.usage` advertises optional `turn.done.usage`, with
 `input_tokens`, `output_tokens` and `cost_usd`. The figures sum the usage
 reported by completed stretches of that live turn. A figure with no reading
