@@ -440,7 +440,7 @@ def main():
     parser.add_argument("--demo-bin", default="bin/codeaf-demo-home", help="the demo home seeder")
     parser.add_argument("--catalog", default="", help="a model catalog cache file to seed, dated now, so no engine fetches the listing")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--restart", action="store_true", help="start and stop the engine once on the home first, so the measured start is a second start (the embedded helper already extracted, stores already created)")
+    parser.add_argument("--restart", action="store_true", help="start and stop the engine once on the home first (and stop everything that start launched, its clock included), so the measured start is a second start: the embedded helper already extracted, stores already created, and no earlier process holding the home")
     parser.add_argument("--idle", type=float, default=10.0, help="idle seconds the CPU is averaged over")
     parser.add_argument("--warm", type=float, default=2.0, help="seconds after ready before the idle window opens")
     parser.add_argument("--settle", type=float, default=1.5, help="clock mode: seconds the RSS must hold to count as ready")
