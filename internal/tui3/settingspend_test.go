@@ -66,9 +66,8 @@ func TestTheSpendingTabIsTheSevenRowsAndNothingElse(t *testing.T) {
 	if session.UsageDrops() > 0 {
 		want = append(want, spendUnwrittenWord)
 	}
-	if session.UnbilledCalls() > 0 {
-		want = append(want, spendUnbilledWord)
-	}
+	// The unpriced count is pinned to zero above, so that row is never drawn
+	// here, whatever the real counter says.
 	want = append(want, "daily spending limit", "per-chat spending limit", "ask before a plan costs more than", "per task", "per automation")
 	if got := spendingRows(a); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("the Spending tab reads\n  %v\nwant\n  %v", got, want)

@@ -125,7 +125,9 @@ func wantCannotJoin(t *testing.T, failed appwire.Pairing, message string) {
 // with were removed); the directory says nothing else holds its chats. The
 // computer that showed the code shared nothing, so it is still solo.
 func TestAppPairOwnChatsRefusedBeforeApproval(t *testing.T) {
-	celltest.Available(t)
+	// The reopened home is a new process, and an availability granted to this
+	// one does not reach it: it asks the real engine, so the test needs one.
+	celltest.RequireEngine(t)
 	relay := e2Relay(t)
 	t.Setenv(syncsetup.URLVar, relay.URL)
 	dirs, _ := pairedHomes(t, "B")

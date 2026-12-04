@@ -262,18 +262,33 @@ func TestATransientClaimFailureDoesNotEndDispatchForever(t *testing.T) {
 func TestIndependentAsksArePlannedSideBySide(t *testing.T) {
 	graph := openStore(t)
 	const asks = 3
-	const planning = 300 * time.Millisecond
+	// Every plan waits until all three are inside planning at once. Asks
+	// planned in single file never meet, so the first one gives up and says
+	// so; a loaded machine only makes the meeting later, never false.
+	const meetWithin = 30 * time.Second
 
 	var mu sync.Mutex
 	var spans []span
+	var inside int
+	allInside := make(chan struct{})
+	var stranded []string
 	compile := func(_ context.Context, instruction, _ string) (Compiled, error) {
 		return Compiled{Goal: instruction}, nil
 	}
 	plan := func(ctx context.Context, compiled Compiled) (store.Subtree, error) {
 		start := time.Now()
+		mu.Lock()
+		if inside++; inside == asks {
+			close(allInside)
+		}
+		mu.Unlock()
 		select {
 		case <-ctx.Done():
-		case <-time.After(planning):
+		case <-allInside:
+		case <-time.After(meetWithin):
+			mu.Lock()
+			stranded = append(stranded, compiled.Goal)
+			mu.Unlock()
 		}
 		mu.Lock()
 		spans = append(spans, span{id: compiled.Goal, start: start, end: time.Now()})
@@ -293,23 +308,22 @@ func TestIndependentAsksArePlannedSideBySide(t *testing.T) {
 		}
 	}
 
-	wall := time.Now()
 	if err := reconciler.Tick(context.Background()); err != nil {
 		t.Fatalf("tick: %v", err)
 	}
-	elapsed := time.Since(wall)
 
 	mu.Lock()
 	planned := append([]span(nil), spans...)
+	waitedAlone := append([]string(nil), stranded...)
 	mu.Unlock()
 	if len(planned) != asks {
 		t.Fatalf("planned %d asks, want %d", len(planned), asks)
 	}
-	if peak := peakConcurrency(planned); peak < 2 {
-		t.Fatalf("peak concurrent plans = %d, want at least 2 — the asks were planned in single file", peak)
+	if len(waitedAlone) > 0 {
+		t.Fatalf("%v waited %s for the other asks to be planned beside them — the asks were planned in single file", waitedAlone, meetWithin)
 	}
-	if serial := asks * planning; elapsed >= serial-planning/2 {
-		t.Fatalf("planning three asks took %s, want meaningfully under the serial %s", elapsed, serial)
+	if peak := peakConcurrency(planned); peak != asks {
+		t.Fatalf("peak concurrent plans = %d, want all %d side by side", peak, asks)
 	}
 
 	// Concurrent application, ordered settlement: every ask is resolved, and the
