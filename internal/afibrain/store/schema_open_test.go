@@ -128,9 +128,11 @@ func TestFreshBrainIsMadeInOneCommit(t *testing.T) {
 	}
 }
 
-// CONTRACT: two processes opening the same fresh file at once end with one
-// finished brain and ONE commit between them: whoever gets the write lock second
-// finds the file finished and writes nothing but the schema's own no-ops.
+// CONTRACT: several processes opening the same fresh file at once all open, see
+// the same finished brain, and commit ONCE between them. (This is a smoke test
+// of the whole race; which schedule it hits is up to the scheduler. The schedule
+// that matters, an opener that waited for the write lock, is pinned in
+// TestAnOpenerThatWaitedForTheWriteLockFindsTheBrainFinished.)
 func TestTwoOpenersOfAFreshBrainCommitOnce(t *testing.T) {
 	dir := t.TempDir()
 	const openers = 6
@@ -165,15 +167,11 @@ func TestTwoOpenersOfAFreshBrainCommitOnce(t *testing.T) {
 		select {
 		case s := <-opened:
 			stores = append(stores, s)
+			t.Cleanup(func() { _ = s.Close() })
 		case err := <-failed:
 			t.Fatalf("an opener failed: %v", err)
 		}
 	}
-	defer func() {
-		for _, s := range stores {
-			_ = s.Close()
-		}
-	}()
 	if commits := walCommits(t, dir); commits != 1 {
 		t.Fatalf("%d openers of one fresh brain committed %d times, want once", openers, commits)
 	}
@@ -182,6 +180,71 @@ func TestTwoOpenersOfAFreshBrainCommitOnce(t *testing.T) {
 		if got := shape(t, s.db); got != first {
 			t.Fatalf("two openers see different brains:\n%s\nvs:\n%s", got, first)
 		}
+	}
+}
+
+// CONTRACT: an opener that found the file fresh and then had to wait for the
+// write lock, because another process was finishing the brain, writes nothing
+// of its own when it gets the lock: the file is finished, and the numbers it
+// would set are already there. The other process is held in the schedule on
+// purpose, by a write transaction this test keeps open, so the order does not
+// depend on the scheduler.
+func TestAnOpenerThatWaitedForTheWriteLockFindsTheBrainFinished(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, DatabaseName)
+	// The file the opener will find: empty, and already in WAL mode, so that
+	// the opener's own journal-mode request has nothing to change and cannot
+	// be the thing that fails.
+	other, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = other.Close() })
+	tx, err := other.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	type opened struct {
+		store *Store
+		err   error
+	}
+	result := make(chan opened, 1)
+	go func() {
+		s, err := Open(dir)
+		result <- opened{s, err}
+	}()
+	// Long enough for the opener to read the fresh header and queue for the
+	// write lock. If it is slower than this it reads a finished file instead,
+	// and the test passes without having tested anything, never the reverse.
+	time.Sleep(400 * time.Millisecond)
+
+	for _, statement := range []string{schema, fmt.Sprintf(`PRAGMA application_id = %d`, applicationID), fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)} {
+		if _, err := tx.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	var got opened
+	select {
+	case got = <-result:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the opener never got the write lock")
+	}
+	if got.err != nil {
+		t.Fatalf("open: %v", got.err)
+	}
+	t.Cleanup(func() { _ = got.store.Close() })
+	if commits := walCommits(t, dir); commits != 1 {
+		t.Fatalf("the brain was committed %d times, want once (the other process's)", commits)
+	}
+	if !strings.Contains(shape(t, got.store.db), fmt.Sprintf("application_id=%d user_version=%d", applicationID, schemaVersion)) {
+		t.Fatal("the opened brain does not carry the two header numbers")
 	}
 }
 
