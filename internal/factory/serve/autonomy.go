@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"net/http"
@@ -194,7 +195,7 @@ func (h *Handler) judgePasses(items []factory.Item) {
 			}()
 			j := factory.PassJudgement{Key: key, Why: "there was no model to judge it with"}
 			if h.config.PassJudge != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				ctx, cancel := context.WithTimeout(jobctx.With(context.Background(), it.ID), 2*time.Minute)
 				a, err := h.config.PassJudge.Judge(ctx, cond, factory.PassEvidence(it))
 				cancel()
 				switch {

@@ -204,13 +204,14 @@ func (c *Client) settle(ctx context.Context, model string, response *ai.Response
 	}
 	result := Reconciled{
 		Tag:    callTag(ctx),
-		Billed: Billed{Node: callNode(ctx), Model: model, Billing: c.answeredBilling(traces...)},
+		Billed: Billed{Node: callNode(ctx), Model: model, Requested: model, Billing: c.answeredBilling(traces...)},
 		Reason: strings.TrimSpace(reason),
 		Hedged: hedgeLaneFrom(ctx) != "",
 	}
 	if response != nil {
 		result.Ref = canonicalGenerationID(response.ID)
 		result.GenerationID = result.Ref
+		result.Model = servedModelOr(response.Model, model)
 	}
 	// Retain measured interim usage if the final receipt cannot be recovered.
 	// The fallback and final receipt use the same sink, so only one can be banked.
@@ -402,7 +403,11 @@ func (c *Client) reconcile(work receiptWork) {
 			work.attempt.financial(last)
 			billed.GenerationID = result.Ref
 			billed.Node = result.Node
-			billed.Model = result.Model
+			// THE RECEIPT NAMES WHO SERVED THE CALL: a floating alias resolves
+			// on the router's side, and a cut answer may never have said to
+			// what. The ask stays beside it, as a live answer's row keeps it.
+			billed.Model = servedModelOr(read.model, result.Model)
+			billed.Requested = result.Requested
 			// The road is the attempt's, captured when the receipt was owed;
 			// the receipt document says nothing about it.
 			billed.Billing = result.Billing
@@ -430,6 +435,8 @@ func (c *Client) reconcile(work receiptWork) {
 // which is the only condition under which the native counts may stand in.
 type receiptWire struct {
 	Data struct {
+		// Model is the concrete model the router served the generation with.
+		Model                  string   `json:"model"`
 		TotalCost              *float64 `json:"total_cost"`
 		TokensPrompt           *int     `json:"tokens_prompt"`
 		TokensCompletion       *int     `json:"tokens_completion"`
@@ -465,6 +472,8 @@ type receiptRead struct {
 	presence  [2]bool
 	parsed    bool
 	financial FinancialObservation
+	// model is the model the receipt says served the generation, or "".
+	model string
 }
 
 func (c *Client) readReceiptAt(ctx context.Context, ref, base string) receiptRead {
@@ -526,7 +535,7 @@ func (c *Client) readReceiptAt(ctx context.Context, ref, base string) receiptRea
 		// answer's final usage block; this empty document proves neither.
 		return receiptRead{parsed: true, presence: presence, financial: UnknownCost()}
 	}
-	return receiptRead{billed: billed, found: true, parsed: true, presence: presence, financial: financial}
+	return receiptRead{billed: billed, found: true, parsed: true, presence: presence, financial: financial, model: strings.TrimSpace(wire.Data.Model)}
 }
 
 // receiptRouteMissing reads the same two meanings of a 404 as the lane sheet:

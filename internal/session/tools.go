@@ -167,6 +167,9 @@ func (a *Agent) belt() []bare.Tool {
 		if door := a.config.workstreamWorkDoor(); door != nil {
 			belt = append(belt, workstreamWorkBelt(door, a.guardDecisions)...)
 		}
+		// ws_remind drafts a reminder or a watch on the server, paused, in a
+		// private Afi conversation (workstream_remind.go).
+		belt = append(belt, a.wsRemindTools()...)
 		// The organization's Library rides beside them on a server that keeps
 		// one (tools_org_library.go); it only reads.
 		if door := a.config.orgLibraryDoor(); door != nil {

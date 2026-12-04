@@ -126,7 +126,7 @@ func orderView(asking map[string]automation.Run, a automation.Automation, now ti
 	}
 	switch {
 	case a.Look != nil:
-		o.Kind = appwire.OrderKindWatch
+		o.Kind, o.Condition, o.LookAfi = appwire.OrderKindWatch, a.Look.Condition, a.Look.Afi
 	case a.Action.Do != "":
 		o.Kind = appwire.OrderKindOrder
 	default:
@@ -971,6 +971,7 @@ func (b *appBackend) watchOrders(stop <-chan struct{}) {
 	if askingErr == nil {
 		b.sayOrderAsksFrom(store, open, runs)
 	}
+	b.syncOrderSaidInbox()
 	ticker := time.NewTicker(appOrdersEvery)
 	defer ticker.Stop()
 	for {

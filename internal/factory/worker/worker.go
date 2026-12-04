@@ -19,6 +19,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/client"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -1090,7 +1091,7 @@ func (j *job) reply(ctx context.Context, s api.WorkerSignal) {
 		return
 	}
 	j.replying = true
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(jobctx.With(ctx, j.id))
 	j.replyCancel = cancel
 	j.mu.Unlock()
 	go func() {

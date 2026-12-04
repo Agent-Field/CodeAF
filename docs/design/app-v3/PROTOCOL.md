@@ -900,6 +900,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
 | `factory.org_spend_ledger` | `in.orgSpendLedgerParams` | `OrgSpendLedger` |
+| `factory.org_factory_spend` | `in.orgFactorySpendParams` | `api.FactorySpend` |
+| `factory.org_factory_spend_job` | `in.orgFactorySpendJobParams` | `api.FactoryJobSpend` |
+| `factory.org_factory_spend_top` | `in.orgFactorySpendTopParams` | `api.FactoryTopSpend` |
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
 | `factory.org_monthly_cap` | `in.OrgConn` | `OrgMonthlyCap` |
 | `factory.org_monthly_cap_set` | `in.OrgMonthlyCapParams` | `OrgMonthlyCap` |
@@ -975,6 +978,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_order_delete` | `in.OrgOrderParams` | `Empty` |
 | `factory.org_workstream_order_run` | `in.OrgOrderRunParams` | `json.RawMessage` |
 | `factory.org_workstream_order_send_to_team` | `in.OrgOrderTeamSendParams` | `api.TeamStatusSent` |
+| `factory.org_orders_said` | `in.OrgConn` | `api.OrdersSaid` |
+| `factory.org_order_said_dismiss` | `in.OrgOrderSaidDismiss` | `api.OrderSaidLine` |
 | `project.agent_pause` | `in.projectAgentPauseParams` | `api.ProjectAgentPause` |
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
@@ -1690,6 +1695,42 @@ carries `outcome`, its own word (`done`, `your-call`, `incomplete`, `stopped`,
 workstream is the desk's own address for it, a Personal id or `org:<connection>/<id>`,
 opaque to the engine.
 
+An engine whose hello also carries `workstream_reminders` makes a reminder and a watch
+through the same door: `orders.create {kind?, title?, when, does, workstream, condition?,
+look?, once?}`. `kind` is `reminder`, `watch`, or absent for work. For a reminder `does` is
+the line said when it fires and `when` its time (`at …` or `in …` once, `every …` for a
+rhythm). For a watch `when` is how often it looks (`every …`; one moment is `bad_params`),
+`look {command | files | tool, service?, args?}` what it looks at (exactly one of the three;
+a command and a files glob are read from the person's home), `condition` the sentence each
+look is checked against, `does` the line said when the condition turns true, and `once`
+ends it after the first time it speaks. `condition`, `look` and `once` on any other kind are
+`bad_params`. Both are saved `proposed` like work (nothing runs before `orders.ratify`) and,
+having no work to say go to, never ask first (`trust: trusted`). An order says a watch's
+`condition`. A run of either that says its line (outcome `done`) opens one Inbox item
+(`inbox.added`), id `order:<order id>/said-<run id>`, `ask.title` the line,
+`ask.subject {kind: automation, ref: <order id>}`, `ask.reason` the reminder's title or the
+watch's condition, and no options: it waits until `inbox.dismiss` (or `inbox.later`), and a
+dismissed line stays out across a restart; the order's next line replaces it.
+The same line is Afi's current truth: one thread per order in `afi.today.threads`
+`needs_you`, its fact the line, updated in place by the order's next line, and gone once
+dismissed in either place (`inbox.dismiss` closes the thread; a thread dismissed or resolved
+through `afi.thread.act` dismisses the Inbox item). A reminder's or a watch's run is never a
+task: only an order of kind `order` makes a run the workstream's task.
+
+A PLAIN-WORDS WATCH (hello `plain_watches`): `look {afi: true}` alone, with no command,
+files or tool, lets Afi decide how to look at check time. It is its own kind of look, not a
+watch without one: `afi` beside a command, files or tool, and a look with none of them and no
+`afi`, are `bad_params`. ITS LOOK IS WORK: each check is one agent turn within the order's
+limits whose account is then judged against `condition` like any look, so the order is saved
+`trust: asks_first` and each check asks first (`orders.asked`) until the person trusts it. An
+order says `look_afi: true` for such a watch.
+
+A saved tool entry (`agents.entries`) carries `label`, the step in a person's words as its live
+`turn.tool` row ended ("Set up a watch", "Couldn't check Gmail"). The record keeps no tool's own
+failure flag, so a saved step reads as failed only when its `ok` is false or a door refused
+it; a step that failed in its own words reopens as done. `ws_remind`'s label
+says "a watch" when its call carries a look.
+
 An engine whose hello carries `order_estimate` quotes an order before its switch.
 `orders.estimate {does, workstream, when?, budget_per_run_usd?}` answers `{model, estimate:
 true, basis, usd_per_run, exchanges, cap_usd?, runs_per_week, usd_per_week?, past_runs,
@@ -1731,6 +1772,15 @@ answers `driver` while someone holds it. `factory.org_workstream_spend {id, usd,
 job?, chat?}` `POST /v1/workstreams/{id}/spend` posts what the driver's agent spent,
 with `key` sent as `Idempotency-Key` so a retry counts once, and answers `{spend_usd,
 budget_usd}`; the server names the spender from the session.
+
+An engine whose hello carries `org_factory_spend` serves the organization's Factory
+ledger, kept apart from chat and My space spend (`docs/design/factory-metering-wire.md`):
+`factory.org_factory_spend {by?, window?}` `GET /v1/factory/spend` (`by` job|repo|person|team,
+default job; `window` month|30d, default month), `factory.org_factory_spend_job {job}`
+`GET /v1/factory/spend/jobs/{job}` and `factory.org_factory_spend_top {window?}`
+`GET /v1/factory/spend/top`. Each answer is the server's, passed through whole with its
+lists never null. They go with the signed-in person's own access: admins read `scope`
+`all`, anyone else `mine`, and someone else's job answers 404 "That job has no Factory spend."
 
 An engine whose hello carries `org_readiness` serves `factory.org_readiness
 {connection}`: `GET /v1/org/readiness`, the operator's one read of what the
@@ -2314,6 +2364,28 @@ and `work_next_attention`. Turn undo has a 30-second window and requires the
 creation revision. External receipts use a local receipt ID and can expose an
 original `object_id`, a `provider` and an `undo_unavailable_reason`.
 
+Hello `afi_turn_receipts` (also in the server's `/v1/features`) gives the
+desk's own Afi the same undo for what it makes through the person's token in
+an organization's project. `factory.org_workstream_task_create`,
+`factory.org_workstream_order_create` and `factory.org_workstream_file_create`
+take `chat` and `turn`: the desk's Afi chat (the engine conversation's id,
+1 to 128 of `A-Z a-z 0-9 . _ -`, never a server `ch_…` chat) and that
+chat's turn number (from 0). Both are sent together, and only beside Afi's
+words (`words_by: "afi"`, or a file's `made_by: {kind: "afi"}`); otherwise
+the create is refused with 422 and nothing is made. The server keeps that
+turn's receipt for the signed-in person under the desk chat's own key, apart
+from every server chat, and `afi.turn.effects {ws, chat, turn}` and
+`afi.turn.undo {ws, chat, turn, objects:[{id, rev}]}`, with the same `chat`
+and the turn as a string (`"12"`), answer it with every rule unchanged: only
+that turn's creations, only the person who made them, within the 30-second
+window, at the creation revision (412 "Expected the creation revision" when
+it differs), and each kind by its own conditions (a task still up next with
+nothing waiting on it, an automation still off and never run, an unused link
+or folder). A task created already running keeps no receipt. Undo on a
+Personal workstream stays the desk's own. A chat and turn must name one turn
+of one person: two turns given the same pair share one receipt list. An
+older server refuses the unknown fields with 422 and makes nothing.
+
 Hello `afi_result_anchors` says Afi's results carry their causes. A cause id
 is `mail:<message id>`, `calendar:<event id>`, `slack:<channel>/<ts>`,
 `job:<factory>/<number>` or `run:<automation id>/<run id>`. A `turn.tool` end
@@ -2552,6 +2624,33 @@ agent, and only one who may change the workstream and looks after it or owns the
 run's task (403). The task must come from a standing order and the workstream be
 team-owned (422), and the run must be done (409). Sending the same run again
 delivers nothing new: those members are in `already_sent`.
+
+AN ORGANIZATION'S REMINDERS AND WATCHES (hello `org_order_reminders`).
+`factory.org_workstream_order_create` also takes `kind` (`reminder`, `watch`, absent for
+work), `says` (the line, in place of `does`), and for a watch `condition`, `look` and `once`.
+A reminder's `when` may be one moment, `at <RFC 3339>` or `in 2h`; work and a watch repeat
+(`every …`). A watch's `look` is exactly one of `{tool, args?}`, where `tool` is one of the
+workstream's reading tools or the web (`ws_tasks`, `ws_files`, `ws_file_read`,
+`ws_decisions`, `web_search`, `web_fetch`), or `{afi: true}`: the server has no shell and none
+of the person's files, so `command` or `files` is 422 with that reason in plain words. Each
+check is one capped, read-only turn of the workstream's agent as the order's maker, so a
+watch names `budget_per_run_usd` (what one check may spend) and switching one on (create
+with `on` absent or true, or `on: true`) is 409 unless start-without-asking covers that
+budget and its trust is not overridden: no check runs unapproved and none asks every hour.
+Afi drafts one only switched off (its private turn's `ws_order_create`, or `ws_remind`). A
+reminder runs no model, so a server without one keeps and fires it. Orders carry `kind`,
+`says`, `condition`, `look`, `once`, `at`, `seen` and `last_said {run, text, detail?, at}`
+with `said_dismissed`. A fired reminder or a watch that spoke is NEVER A TASK and never runs
+now (`order_run` is 422 for it): its line is said to the person who made it.
+`factory.org_orders_said {connection}` (`GET /v1/orders/said`) is the caller's own waiting
+lines, newest first: `{lines: [{ws, ws_name, order, title, kind, condition?, run, text,
+detail?, at}]}`, for the Inbox (Needs you), re-read when `factory.org_workstream_changed`
+names part `orders`. The engine keeps each line as one thread in Afi's Today
+(`afi.today.threads`, key `order:org:<connection>/<ws>/<order>:said`); a thread dismissed
+there is dismissed on the server as the list is read and left out of it.
+`factory.org_order_said_dismiss {connection, ws, id, run}` (`POST
+/v1/workstreams/{ws}/orders/{id}/said/dismiss {run}`) dismisses the order's lines up to
+`run` and closes the thread; only the order's maker dismisses (403).
 
 AFI'S PROPOSED MOVES (hello `organize_suggest`). `crews.organize_suggest_quote
 {connection, source}` (source = the person's own space) prices one pass of the
@@ -5838,6 +5937,65 @@ the step was said (the same meter as `agents.budget.get`'s `engine.spent_usd`,
 which can be ahead of the saved `Agent.spent_usd`); zero or unknown readings and
 history rows omit it, and absence means the engine did not say.
 
+`turn.tool` carries `label`, the step in a person's words in the tense of
+`phase` and `ok`: while the call runs (`phase: "begin"`) it is the running
+words ("Checking Gmail", "Drafting an automation"); once it ended with `ok:
+true` the past ("Checked Gmail"); once it ended otherwise the failure
+("Couldn't check Gmail"). A connector's own tool is said by the connector's
+display name ("Checked Notion"), and a tool with no words of its own is said
+generically ("Working on a step", "Finished a step", "A step didn't finish"),
+never by its id. Draw `label` as the step's line instead of naming the tool;
+absence means an engine that does not say it.
+
+Hello feature `turn_tool_meaning` says `turn.tool` rows, and saved tool
+entries from `agents.entries`, carry the step's meaning beside `label`. Every
+part is read from the call's own tool, arguments and answer by fixed engine
+rules (`internal/session/stepmeaning.go`), never by a model, and each is
+omitted when those rules cannot read it:
+
+- `source` `{kind, id?, name?}`: the person's thing the step looks at or acts
+  in, drawn as a chip. `kind` is `connector`, `project`, `task`, `file`,
+  `chat`, `person` (name `@handle`) or `automation`. A connector's `id` is the
+  account's `plugins.*` id (`google`, `notion`), its `name` the one a person
+  knows ("Gmail").
+- `found`: on an end row that went well, a short plain line of what a looking
+  step found, from the tool's own count line or list length: `2 messages
+  match "venue"`, `No tasks`, `3 matches`.
+- `effect` `{kind, words, target?, undo?, undo_rev?, approval?}`: what the
+  step does for the person; `kind` is `send`, `create`, `change` or `delete`,
+  and `words` says it in one plain line in the step's tense ("Creating a task:
+  Book the venue", "Sent an email to venue@example.com"). On a begin row it is
+  what the step will do (target from its arguments); on an end row that went
+  well, what it did (target from its answer, with the made thing's id).
+  `undo` is the id of the object the step made and `undo_rev` its revision:
+  take it back with `afi.turn.undo` `{ws, chat, turn, objects: [{id: undo,
+  rev: undo_rev}]}` for the turn the step ran in (Afi's tasks, files, projects
+  and automations); `afi.turn.effects` says whether that undo is still open.
+  `approval: true` says the person was asked first. A failed step carries no
+  `effect`: it did nothing. Every tool with step words declares its effect
+  kind (`none` included) in one table, held by a law test.
+- `failure` `{reason, fix?}`: on a failed end row, `reason` is
+  `not_connected`, `no_access`, `not_found`, `timed_out` or `other`; `fix`
+  `{action: "connect", connector, label}` is offered for `not_connected` when
+  the connector is known ("Notion isn't connected — answering without it ·
+  Connect Notion"; `plugins.describe` says how to connect it).
+- `intent`: the turn's action restated in one line from the
+  arguments of the turn's first step that acts for the person ("Send an
+  email to venue@example.com: Dates", "Set up a reminder: Call the venue,
+  tomorrow at 9"), on every row of that step, and on that step's saved
+  entry. Absent on a turn that only looks. A client draws it once at the head
+  of the turn.
+
+An organization's own Afi says the same: its conversation's `step` lines
+(`factory.org_workstream_agent` entries, live events and saved pages, and
+the organization set-up chat) carry `source`, `found`, `effect`, `failure`
+and `intent` beside `text`, read by the same rules on the server from each
+call's tool, arguments and answer. The server lists `turn_tool_meaning` in
+its `/v1/features`, so a client checks it per connection. A creation's
+`effect.undo` and `undo_rev` go to `afi.turn.undo {ws, chat, turn}` with the
+line's own `turn` and the conversation's `chat`. A task's run keeps its own
+log and carries none yet.
+
 Hello feature `turn.usage` advertises optional `turn.done.usage`, with
 `input_tokens`, `output_tokens` and `cost_usd`. The figures sum the usage
 reported by completed stretches of that live turn. A figure with no reading
@@ -7665,6 +7823,13 @@ and an absent field means unknown.
   lead}` (`PUT /v1/teams/{id}/about`) is operator only. The lead must be a
   team member, and anyone else is refused with 422. A lead who leaves the
   team stops leading it.
+- `plain_watches` (2026-12-03): a watch's `look` may be `{afi: true}`, a
+  plain-words watch whose look is Afi's work and asks first; an order says
+  `look_afi`.
+- `org_order_reminders` (2026-12-03): an organization's order create takes
+  `kind`, `says`, `condition`, `look`, `once` and a reminder's one moment;
+  `factory.org_orders_said` and `factory.org_order_said_dismiss` carry what
+  its reminders and watches said to their maker.
 - `org_order_edit`: `factory.org_workstream_order_create` takes `on` (false
   creates the order switched off). `factory.org_workstream_order_update`
   takes exactly one of `on`, `trust` or `edit`. `edit` carries

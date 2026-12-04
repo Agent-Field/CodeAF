@@ -661,6 +661,14 @@ type Entry struct {
 	Detail  string `json:"detail,omitempty"`
 	OK      *bool  `json:"ok,omitempty"`
 	Summary string `json:"summary,omitempty"`
+	// Label is a tool entry's step in a person's words, said as its live
+	// row ended (turn.tool's label): "Set up a watch", "Couldn't check
+	// Gmail". Absent from an engine that does not say it.
+	Label string `json:"label,omitempty"`
+	// Intent is the turn's action in one line on its first tool entry that
+	// acts for the person, as its live turn.tool rows said it
+	// ([FeatureTurnToolMeaning]).
+	Intent string `json:"intent,omitempty"`
 	// Ref is what a notice points at, and Quiet marks a notice the terminal
 	// shows as one dim line; ErrorKind and Status sort an error.
 	Ref       string `json:"ref,omitempty"`
@@ -1193,12 +1201,22 @@ type (
 		Text  string `json:"text"`
 	}
 	TurnTool struct {
-		RunID   string `json:"run_id,omitempty"`
-		Agent   string `json:"agent"`
-		Turn    uint64 `json:"turn"`
-		Call    string `json:"call"`
-		Name    string `json:"name"`
-		Title   string `json:"title,omitempty"`
+		RunID string `json:"run_id,omitempty"`
+		Agent string `json:"agent"`
+		Turn  uint64 `json:"turn"`
+		Call  string `json:"call"`
+		Name  string `json:"name"`
+		Title string `json:"title,omitempty"`
+		// Label is the step in a person's words, in the tense of Phase and
+		// OK: "Checking Gmail" while it runs, "Checked Gmail" once it ended
+		// well, "Couldn't check Gmail" once it did not. It never names a tool
+		// by its id; absent from an engine that does not say it.
+		Label string `json:"label,omitempty"`
+		// Intent is the turn's action restated in one line from the step's own
+		// arguments ("Send an email to venue@example.com: Dates"), on every row
+		// of the turn's first step that acts for the person, and absent on the
+		// others and on a turn that only looks ([FeatureTurnToolMeaning]).
+		Intent  string `json:"intent,omitempty"`
 		Detail  string `json:"detail,omitempty"`
 		Phase   string `json:"phase"`
 		OK      *bool  `json:"ok,omitempty"`

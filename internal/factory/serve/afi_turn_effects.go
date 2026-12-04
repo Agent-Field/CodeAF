@@ -22,7 +22,7 @@ func (h *Handler) afiTurnEffects(w http.ResponseWriter, r *http.Request, ws fact
 		h.fail(w, http.StatusForbidden, "Turn receipts need a signed-in person")
 		return nil, false
 	}
-	chat, ok := h.chatOf(w, ws, v.Handle, r.URL.Query().Get("chat"))
+	chat, ok := h.turnChatOf(w, ws, v.Handle, r.URL.Query().Get("chat"))
 	if !ok {
 		return nil, false
 	}

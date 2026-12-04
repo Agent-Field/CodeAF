@@ -38,6 +38,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/githubcalls"
@@ -101,6 +102,15 @@ var _ Client = (*client)(nil)
 // repository. The caller resolves it (internal/praf's githubToken: GH_TOKEN,
 // GITHUB_TOKEN, then `gh auth token`); pr-af's served node also signed in as
 // a GitHub App, which codeaf does not carry.
+// NewClientAt is a client of the GitHub API at base in place of
+// https://api.github.com: an organization server's job GitHub API door, for
+// one.
+func NewClientAt(token, base string) *client {
+	c := NewClient(token)
+	c.baseURL = strings.TrimRight(base, "/")
+	return c
+}
+
 func NewClient(token string) *client {
 	return &client{
 		token:      token,

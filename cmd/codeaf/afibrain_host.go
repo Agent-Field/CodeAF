@@ -417,6 +417,16 @@ func (h *afiHost) runClosers() {
 	}
 }
 
+// afiStore is the running brain's store, or nil while the brain is off or
+// closed.
+func (b *appBackend) afiStore() *store.Store {
+	h := b.afi.Load()
+	if h == nil || h.closed.Load() {
+		return nil
+	}
+	return h.store
+}
+
 // AfiBrain is the brain appwire serves the afi.* methods from.
 func (b *appBackend) AfiBrain() (wire.Brain, bool) {
 	return b.afi.Load().Brain()

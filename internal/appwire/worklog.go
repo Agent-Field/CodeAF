@@ -1,8 +1,11 @@
 package appwire
 
 import (
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // The work log's detail (PROTOCOL.md, "Work log detail"): the facts of every
@@ -71,7 +74,17 @@ type ToolFacts struct {
 	// the command's output: what a run changed outside the repository's files.
 	// Only on a run that ended well; absent on every other call.
 	Canvases []CanvasWrite `json:"canvases,omitempty"`
+	// StepMeaning is the step's meaning beside its label ([FeatureTurnToolMeaning]):
+	// source, found, effect and failure, each read from the call itself by
+	// fixed rules (session's stepmeaning.go), never by a model, and each
+	// omitted when the rules cannot read it.
+	session.StepMeaning
 }
+
+// FeatureTurnToolMeaning says turn.tool rows and saved tool entries carry
+// source, found, effect and failure beside label, and the turn's first acting
+// row carries intent.
+const FeatureTurnToolMeaning = api.FeatureTurnToolMeaning
 
 // CanvasWrite is one canvas a command changed, and the frame (a sheet, a doc,
 // a board) when the write named one.

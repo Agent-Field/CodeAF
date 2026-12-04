@@ -277,6 +277,7 @@ func FromItem(it factory.Item) Job {
 	// what its chat spent ([factory.JobSpent]).
 	j.Cost = factory.JobSpent(it)
 	j.LifetimeCost = factory.JobLifetimeSpent(it)
+	j.NodeCost = it.NodeSpent
 	j.Scout = fromScout(it)
 	// A JOB AN AGENTFIELD RUN HAS NOT REACHED YET HAS NO STEP: its steps are
 	// the run's calls, and the stream it was started with still holds the
@@ -327,6 +328,20 @@ func needsYou(it factory.Item) *NeedsYou {
 	asked := factory.QuestionKind(it)
 	if asked == factory.NeedsQuestion || asked == factory.NeedsOutOfAttempts || asked == factory.NeedsRunnerOffline {
 		ny.Question = needsQuestion(it)
+	}
+	// A REPO, TEAM OR ORGANIZATION MONTHLY CAP IS A REAL QUESTION, kind
+	// spend_cap, answered yes or no by the job's person only: the desk answers
+	// its own id, not the bare q<number> of whichever question is open.
+	if it.QKind == factory.QKindSpendCap {
+		ny.Question = needsQuestion(it)
+		ny.Question.Kind = factory.QKindSpendCap
+	}
+	// A JOB WAITING ON ITS STARTER'S GITHUB ACCESS asks the starter alone
+	// ([factory.QKindGitHubAccess]): yes once they added it, no to stop.
+	if it.QKind == factory.QKindGitHubAccess {
+		ny.Question = needsQuestion(it)
+		ny.Question.Kind = factory.QKindGitHubAccess
+		ny.WhoCanAnswer = factory.WhoJobPerson
 	}
 	switch asked {
 	case factory.NeedsApprovePlan:
@@ -782,7 +797,8 @@ func ToItem(j Job) factory.Item {
 	if it.Stream == nil {
 		it.ChatSpent = j.Cost
 	}
-	it.SpentBefore = max(0, j.LifetimeCost-j.Cost)
+	it.NodeSpent = j.NodeCost
+	it.SpentBefore = max(0, j.LifetimeCost-j.Cost-j.NodeCost)
 	it.Scout = toScout(j.Scout)
 	unquestions(&it, j.Questions)
 	return it

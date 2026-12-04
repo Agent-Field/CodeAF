@@ -126,10 +126,7 @@ func (lp *floorLoop) answerActs(c *loopCtl, it factory.Item, dir, words string) 
 		// the Follow PR base sync instead.
 		return words + saySep + "the factory does not rebase a branch already published as a pull request; the Follow PR base sync merges its base instead"
 	}
-	git := lp.r.opts.Git
-	if git == nil {
-		git = ExecGit{}
-	}
+	git := lp.r.gitFor(it)
 	base, said, err := RebaseOntoDefault(git, dir, target, factory.NormalizeHandle(it.Person()))
 	if err != nil {
 		lp.say(c, "fail", "could not rebase: "+err.Error())

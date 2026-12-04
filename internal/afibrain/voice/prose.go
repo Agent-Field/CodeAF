@@ -59,10 +59,25 @@ var proseBanned = []string{
 	"urgent:",
 }
 
+// workspaceWord is the engine's word for the folder the work happens in. People
+// call it the project, so Afi never says it. Google Workspace is a product's
+// name and stays sayable.
+var workspaceWord = regexp.MustCompile(`(?i)(^|[^\pL])(google\s+)?workspaces?\b`)
+
+// saysWorkspace reports whether text calls something a workspace.
+func saysWorkspace(text string) bool {
+	for _, m := range workspaceWord.FindAllStringSubmatch(text, -1) {
+		if m[2] == "" {
+			return true
+		}
+	}
+	return false
+}
+
 var sentenceEnd = regexp.MustCompile(`[.!?]+(?:\s+|$)`)
 
 // LintProse checks a message Afi speaks. The hard rules only:
-//   - V2 no read receipts, nags or filler;
+//   - V2 no read receipts, nags or filler, and never "workspace" (say project);
 //   - V8 no superseded fact, except as the from side of a change;
 //   - P1 no wall of text (brief ≤ 120 words, update ≤ 2 sentences, reply ≤ 120 words);
 //   - P2 no re-asking a question already put to the person;
@@ -75,6 +90,9 @@ func LintProse(text string, reg Register, ctx ProseContext) []Violation {
 		if strings.Contains(low, b) {
 			add("V2", "banned phrase %q", b)
 		}
+	}
+	if saysWorkspace(text) {
+		add("V2", "says %q; people say project", "workspace")
 	}
 	for _, v := range ctx.Superseded {
 		if repeats(text, v, ab.Item{Kind: ab.ItemDelta, From: v}) {

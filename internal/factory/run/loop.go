@@ -28,6 +28,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/client"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -241,7 +242,7 @@ func (r *Runner) Launch(id int) error {
 		lp.mu.Unlock()
 		return AlreadyRunning(it.Ref())
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	lp.ctls[id] = c
 	lp.results[id] = map[int]factory.StageResult{}
@@ -1384,6 +1385,16 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			c.cancel()
 			return false
 		}
+		var capStop factory.SpendCapStop
+		if errors.As(err, &capStop) {
+			// A REPO, TEAM OR ORGANIZATION CAP PAUSES THE JOB AND ASKS, as its
+			// own budget does: yes runs the round again once the cap is
+			// raised, no stops the job.
+			if !lp.askSpendCap(c, i, capStop) {
+				return false
+			}
+			continue
+		}
 		if err != nil {
 			// A step that errored is a failure, not a question. The job stops,
 			// AND WHAT THE STEP REPORTED BEFORE IT FAILED STAYS ON IT: its
@@ -2161,10 +2172,7 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		dirErr = lp.reconcilePR(it, dir)
 	}
 	if dirErr == nil && it.FollowUp != nil && it.FollowUp.Kind == "readiness" && it.FollowUp.Readiness != nil {
-		g := lp.r.opts.Git
-		if g == nil {
-			g = ExecGit{}
-		}
+		g := lp.r.gitFor(it)
 		head, e := g.Run(dir, "rev-parse", "HEAD")
 		dirErr = e
 		if dirErr == nil && strings.TrimSpace(head) != it.FollowUp.Readiness.Head {
@@ -2443,7 +2451,7 @@ func (lp *floorLoop) summarizeFailure(id int, given string) {
 	}
 	failure := *it.Failure
 	guard.Go("factory/failure-summary", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), lp.shapeWait())
+		ctx, cancel := context.WithTimeout(jobctx.With(context.Background(), it.ID), lp.shapeWait())
 		defer cancel()
 		line, err := write(ctx, it, failure)
 		if err != nil {
@@ -2631,10 +2639,7 @@ func (lp *floorLoop) land(c *loopCtl) {
 					lp.failStop(c, "land", readErr)
 					return
 				}
-				git := lp.r.opts.Git
-				if git == nil {
-					git = ExecGit{}
-				}
+				git := lp.r.gitFor(it)
 				if _, err := git.Run(dir, "rev-parse", "HEAD"); err == nil {
 					if err := commitApproved(git, dir, it, ""); err != nil {
 						_ = lp.write(c, func(saved *factory.Item) error {
@@ -3104,7 +3109,7 @@ func (r *Runner) revive(it factory.Item) error {
 		lp.mu.Unlock()
 		return AlreadyRunning(it.Ref())
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	if i := nextPhase(it.Stream.Phases); i >= 0 && it.Stream.Phases[i].State == factory.PhaseRunning {
 		c.carry = strings.TrimSpace(it.Stream.Phases[i].Chat)
@@ -3493,7 +3498,7 @@ func (r *Runner) SendBack(id int, words string) error {
 		lp.release(previous)
 		previous.wmu.Unlock()
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	lp.ctls[id] = c
 	lp.mu.Unlock()
@@ -3587,7 +3592,7 @@ func (r *Runner) Reverify(id int) error {
 		lp.release(previous)
 		previous.wmu.Unlock()
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), reverify: true, phase: -1}
 	lp.ctls[id] = c
 	lp.mu.Unlock()
@@ -3817,12 +3822,69 @@ func (lp *floorLoop) shipAgentField(c *loopCtl) {
 	lp.emit(c.id, "", EventLanded, "done")
 }
 
+// askSpendCap asks the job's person about a repo, team or organization cap
+// that paused it, and answers true when the step should run again. A YES RUNS
+// IT AGAIN ONLY WHEN THE CAP NOW ALLOWS THE REFUSED QUOTE: while a cap is still
+// in the way the job stays paused and asks again with that cap's sentence. No
+// stops the job.
+func (lp *floorLoop) askSpendCap(c *loopCtl, i int, stop factory.SpendCapStop) bool {
+	said := ""
+	for {
+		a, ok := lp.ask(c, i, factory.QKindSpendCap, factory.QKindSpendCap, stop.Words+factory.SpendCapAsk, factory.PhaseWaiting, "", said)
+		if !ok {
+			return false
+		}
+		if !factory.IsContinue(a.yes, a.words) {
+			lp.stop(c)
+			return false
+		}
+		capClear := lp.r.opts.SpendCapClear
+		if capClear == nil {
+			return true
+		}
+		// The answered question leaves needs_you while the door is asked, so
+		// a re-ask is a new wait with its own question id, even in the same
+		// words, and a second answer to the first is not taken for it.
+		if lp.write(c, func(it *factory.Item) error {
+			it.State = factory.StateRunning
+			it.Question, it.QKind = "", ""
+			return nil
+		}) != nil {
+			return false
+		}
+		still, err := capClear(c.ctx, c.id, stop)
+		if err != nil || still.Words == "" {
+			return true
+		}
+		stop, said = still, factory.SpendCapStill+still.Words
+	}
+}
+
 func (lp *floorLoop) driveRemote(c *loopCtl) {
 	if lp.r.opts.Remote == nil {
 		lp.failStop(c, "agentfield", errors.New(NoRemoteWords))
 		return
 	}
 	err := lp.r.opts.Remote(c.ctx, c.id)
+	for {
+		var capStop factory.SpendCapStop
+		if c.ctx.Err() != nil || !errors.As(err, &capStop) {
+			break
+		}
+		// A REPO, TEAM OR ORGANIZATION CAP PAUSES THE JOB AND ASKS, as at a
+		// step: yes starts its run again, no stops the job.
+		if !lp.askSpendCap(c, -1, capStop) {
+			return
+		}
+		if lp.write(c, func(it *factory.Item) error {
+			it.State = factory.StateRunning
+			it.Question, it.QKind = "", ""
+			return nil
+		}) != nil {
+			return
+		}
+		err = lp.r.opts.Remote(c.ctx, c.id)
+	}
 	if c.ctx.Err() != nil {
 		return
 	}

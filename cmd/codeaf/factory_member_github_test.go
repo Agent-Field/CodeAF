@@ -1,0 +1,110 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
+	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/home"
+)
+
+// memberGitHubStandIn is GitHub as the organization's members reach it: it
+// serves acme/api's pipeline file and keeps every access it was called with.
+func memberGitHubStandIn(t *testing.T) *[]string {
+	t.Helper()
+	t.Cleanup(resetFactoryMemberReads)
+	t.Setenv(home.EnvVar, t.TempDir())
+	// The server's own connection, which a member's read must never use.
+	t.Setenv("GH_TOKEN", "server-token")
+	var mu sync.Mutex
+	seen := &[]string{}
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		*seen = append(*seen, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		mu.Unlock()
+		if r.URL.Path != "/repos/acme/api/contents/"+pipeline.RepoFile {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"type": "file", "encoding": "base64", "sha": "abc123",
+			"content": base64.StdEncoding.EncodeToString([]byte("pipeline:\n  issue: [test]\nsteps:\n  test: The member's prompt\n"))})
+	}))
+	t.Cleanup(gh.Close)
+	previous := factoryMemberGitHubBase
+	factoryMemberGitHubBase = gh.URL
+	t.Cleanup(func() { factoryMemberGitHubBase = previous })
+	return seen
+}
+
+// A MEMBER'S READ OF A REPOSITORY'S PIPELINE on the organization's server goes
+// to GitHub with that member's own access, never the server's connection.
+func TestAMembersPipelineReadUsesTheirOwnGitHubAccess(t *testing.T) {
+	seen := memberGitHubStandIn(t)
+	ctx := factorygithub.WithMember(context.Background(), func() (string, error) { return "gh-abir", nil })
+	f, err := factoryPipelineRead(ctx, nil, "acme/api", "")
+	if err != nil || f.Source != pipeline.SourceFile || f.Steps["test"].Prompt != "The member's prompt" {
+		t.Fatalf("abir's read = %+v, %v", f.Steps, err)
+	}
+	if len(*seen) == 0 {
+		t.Fatal("abir's read never reached GitHub")
+	}
+	for _, token := range *seen {
+		if token != "gh-abir" {
+			t.Fatalf("abir's read called GitHub as %q", token)
+		}
+	}
+}
+
+// A member with no GitHub access is told what to add, and GitHub is not asked.
+func TestAMemberWithNoGitHubAccessReadsNothing(t *testing.T) {
+	seen := memberGitHubStandIn(t)
+	ctx := factorygithub.WithMember(context.Background(), func() (string, error) { return "", nil })
+	_, err := factoryPipelineRead(ctx, nil, "acme/api", "")
+	var needs factory.NeedsGitHubAccess
+	if !errors.As(err, &needs) || needs.Repo != "acme/api" {
+		t.Fatalf("a member with no access = %v", err)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("GitHub was asked as %q", *seen)
+	}
+}
+
+// THE ORGANIZATION SERVER'S OWN RECIPE READ (the queue, a repository list)
+// asks GitHub nothing: it shows what a member's read last found.
+func TestTheServersRecipeReadAsksGitHubNothing(t *testing.T) {
+	seen := memberGitHubStandIn(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seam := factory.LocalSeam(st, time.Now(), factoryServerPipelineOption(st), factory.WithRepoDirs(st.CheckoutDir))
+	if _, _, _, err := seam.RecipeAt("acme/api"); err != nil {
+		t.Fatalf("the server's recipe before any member read = %v", err)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("the server's recipe asked GitHub as %q", *seen)
+	}
+	ctx := factorygithub.WithMember(context.Background(), func() (string, error) { return "gh-abir", nil })
+	if _, err := factoryPipelineRead(ctx, nil, "acme/api", ""); err != nil {
+		t.Fatal(err)
+	}
+	asked := len(*seen)
+	r, _, _, err := seam.RecipeAt("acme/api")
+	if err != nil || len(r.Stages) != 1 || r.Stages[0].Ask != "The member's prompt" {
+		t.Fatalf("the server's recipe after abir's read = %+v, %v", r, err)
+	}
+	if len(*seen) != asked {
+		t.Fatalf("the server's recipe asked GitHub again as %q", (*seen)[asked:])
+	}
+}

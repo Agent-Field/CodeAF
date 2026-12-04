@@ -190,6 +190,12 @@ type Options struct {
 	// person stops the job, and it cancels the run then. Nil refuses a RunOn
 	// job with the words below.
 	Remote func(ctx context.Context, job int) error
+	// SpendCapClear says whether a repo, team or organization monthly cap
+	// that paused a job now leaves room for the refused call's quote: the zero
+	// stop when it does, else the cap still in the way. A yes runs the step
+	// again only when it is clear. Nil, or an error, runs the step again and
+	// leaves the model door to judge it.
+	SpendCapClear func(ctx context.Context, job int, stop factory.SpendCapStop) (factory.SpendCapStop, error)
 	// AgentFieldAnswer carries a person's decision on an AgentField run's
 	// pause to the control plane, as the runner that started the run (the
 	// one that holds its key and owns it there): nil when it was taken or the

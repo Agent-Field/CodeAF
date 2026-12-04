@@ -311,8 +311,17 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 			}
 		}
 	}
+	// The Factory's model door is the organization server's too: on when the
+	// operator gave the Factory services their accesses (factory_meter_settings.go).
+	var factoryMeter *serve.FactoryMeterConfig
+	if servedBy == "factory" && !host.appHosted {
+		if factoryMeter, err = factoryMeterSettings(env.Get, os.Getenv(config.APIKeyEnv), home.Dir()); err != nil {
+			return nil, err
+		}
+	}
 	handlerConfig := serve.Config{
 		Push:          phonepush.FromEnvironment(),
+		FactoryMeter:  factoryMeter,
 		GitHubToken:   jobWrites.Token,
 		LoopbackTrust: host.LoopbackTrust,
 
@@ -320,7 +329,10 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		ChangeAssignee: jobWrites.Assign,
 		// A read, not a write: a person's start checks the one item is still
 		// open on GitHub, so the team server keeps it too.
-		Recheck: factorygithub.Rechecker(jobWrites.Token),
+		// On an organization's server a member's start rechecks as that
+		// member, never through the server's connection
+		// (factory_member_github.go).
+		Recheck: factorygithub.Rechecker(factoryMemberToken(jobWrites.Token)),
 		// A drop deletes the job's local branch and folder on this machine,
 		// and the conversations and crew kept on this machine, never anything
 		// on GitHub, so the team server does it too.
@@ -353,7 +365,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		// A `manager when …` approval's condition is judged by the floor's AI
 		// filter, as a routing rule's question is.
 		PassJudge:     factoryJudge(st, config.Load),
-		PersonProfile: factoryPeople().Profile, PersonKnown: factoryPeople().Known, CodeOwners: factoryPeople().Owners,
+		PersonProfile: factoryMemberProfile(factoryPeople), PersonKnown: factoryPeople().Known, CodeOwners: factoryMemberOwners(factoryPeople),
 		Pipeline: func(ctx context.Context, repo, dir string) (pipeline.File, error) {
 			return factoryPipelineRead(ctx, st, repo, dir)
 		},

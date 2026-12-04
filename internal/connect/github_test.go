@@ -3,6 +3,7 @@ package connect
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -346,5 +347,20 @@ func TestGitHubIsFeaturedFirst(t *testing.T) {
 	ids, words := Featured()
 	if ids[0] != GitHubID || words[GitHubID].What == "" || words[GitHubID].Does == "" {
 		t.Fatalf("featured: %v %+v", ids, words[GitHubID])
+	}
+}
+
+// The featured copy names who uses a connection in the product's own words:
+// Afi is the assistant, and "agents" is the engine's word for its runners.
+func TestFeaturedCopySaysAfiNotAgents(t *testing.T) {
+	ids, words := Featured()
+	for _, id := range ids {
+		does := words[id].Does
+		if regexp.MustCompile(`(?i)\bagents?\b`).MatchString(does) {
+			t.Errorf("%s: %q says agents; say Afi", id, does)
+		}
+		if !strings.Contains(does, "Afi") {
+			t.Errorf("%s: %q does not say who uses it", id, does)
+		}
 	}
 }

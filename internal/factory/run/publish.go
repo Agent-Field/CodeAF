@@ -31,6 +31,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/exec"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/publish"
 )
 
@@ -154,7 +155,7 @@ func (r *Runner) Publish(id int, trailer string) error {
 		lp.mu.Unlock()
 		return r.notLanded(id)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: cancel, steer: make(chan string, 1), answers: make(chan loopAnswer, 1), phase: -1, reverify: true}
 	lp.ctls[id] = c
 	lp.mu.Unlock()
@@ -384,10 +385,7 @@ func (r *Runner) publish(ctx context.Context, it factory.Item, trailer string) (
 	if err != nil {
 		return published{}, publish.Wrap(err, "worktree")
 	}
-	git := r.opts.Git
-	if git == nil {
-		git = ExecGit{}
-	}
+	git := r.gitFor(it)
 	// COMMIT-BOUND CONSENT NEVER COMMITS NEW WORK. The proof gate already
 	// committed the reviewed work; a dirty or moved worktree needs approval again.
 	if it.HeadCommit != "" {
@@ -688,10 +686,7 @@ func (r *Runner) publishPreview(it factory.Item) string {
 	if err != nil {
 		return ""
 	}
-	git := r.opts.Git
-	if git == nil {
-		git = ExecGit{}
-	}
+	git := r.gitFor(it)
 	mode, _ := publishMode(git, dir)
 	return mode
 }

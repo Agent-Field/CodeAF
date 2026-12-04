@@ -120,6 +120,20 @@ type OrgOrderCreateParams struct {
 	// org_order_ci_trigger): {kind: "ci_failed", repo: "owner/name"}, a repo
 	// the workstream links, with budget_per_run_usd set.
 	Trigger *factory.OrderTrigger `json:"trigger,omitempty"`
+	// Kind "reminder" or "watch" (hello org_order_reminders) says Says in
+	// place of doing Does; a reminder's When may be "at <RFC 3339>" or "in
+	// 2h". A watch takes Condition, Look ({tool, args} with one of the
+	// workstream's reading tools or the web, or {afi: true}), Once, and
+	// BudgetPerRunUSD for what one check may spend.
+	Kind      string             `json:"kind,omitempty" enum:"reminder,watch"`
+	Says      string             `json:"says,omitempty"`
+	Condition string             `json:"condition,omitempty"`
+	Look      *factory.OrderLook `json:"look,omitempty"`
+	Once      bool               `json:"once,omitempty"`
+	// AfiTurnRef is the desk's Afi chat and turn that made it (hello
+	// afi_turn_receipts), sent only with Afi's words: the server keeps the
+	// turn's receipt for afi.turn.effects and afi.turn.undo.
+	factory.AfiTurnRef
 }
 
 // OrgOrderEdit is what an edit replaces: title, schedule, brief and budget.
@@ -208,6 +222,7 @@ func withFactoryOrgOrdersFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgOrderRunDraft)
 		hello = withFeature(withFeature(hello, FeatureOrgOrderEdit), FeatureOrgOrderRunNow)
 		hello = withFeature(withFeature(hello, FeatureOrgOrderCITrigger), FeatureOrgOrderTeamSend)
+		hello = withFeature(hello, FeatureOrgOrderReminders)
 	}
 	return hello
 }
@@ -248,8 +263,11 @@ func init() {
 			return OrgRequest{}, err
 		}
 		does, when := strings.TrimSpace(p.Does), strings.TrimSpace(p.When)
+		if err := orgOrderKindBody(p); err != nil {
+			return OrgRequest{}, err
+		}
 		switch {
-		case does == "":
+		case does == "" && strings.TrimSpace(p.Kind) == "":
 			return OrgRequest{}, Errorf(CodeBadParams, "an automation needs something to do")
 		case len(does) > orderTextMost:
 			return OrgRequest{}, Errorf(CodeBadParams, "what an automation does is at most %d characters", orderTextMost)
@@ -264,12 +282,19 @@ func init() {
 			Title           string                `json:"title,omitempty"`
 			When            string                `json:"when,omitempty"`
 			Zone            string                `json:"zone,omitempty"`
-			Does            string                `json:"does"`
+			Does            string                `json:"does,omitempty"`
 			BudgetPerRunUSD float64               `json:"budget_per_run_usd,omitempty"`
 			WordsBy         string                `json:"words_by,omitempty"`
 			On              *bool                 `json:"on,omitempty"`
 			Trigger         *factory.OrderTrigger `json:"trigger,omitempty"`
-		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy), p.On, p.Trigger}}, nil
+			Kind            string                `json:"kind,omitempty"`
+			Says            string                `json:"says,omitempty"`
+			Condition       string                `json:"condition,omitempty"`
+			Look            *factory.OrderLook    `json:"look,omitempty"`
+			Once            bool                  `json:"once,omitempty"`
+			factory.AfiTurnRef
+		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy), p.On, p.Trigger,
+			strings.TrimSpace(p.Kind), strings.TrimSpace(p.Says), strings.TrimSpace(p.Condition), p.Look, p.Once, p.AfiTurnRef}}, nil
 	})
 	methods["factory.org_workstream_order_update"] = orgMethod[OrgOrderUpdateParams, OrgOrder]("factory.org_workstream_order_update", func(p OrgOrderUpdateParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)

@@ -1089,6 +1089,19 @@ var OperatorEnvPins = []string{
 	"CODEAF_HOSTED_MODEL_URL",
 	"CODEAF_HOSTED_MODEL_UPSTREAM",
 	"CODEAF_HOSTED_MODEL_KEY",
+	// The Factory meter (cmd/codeaf/factory_meter_settings.go): its upstream, address and the key only the server holds.
+	"CODEAF_FACTORY_MODEL_KEY",
+	"CODEAF_FACTORY_MODEL_UPSTREAM",
+	"CODEAF_FACTORY_MODEL_URL",
+	"CODEAF_FACTORY_METER_URL",
+	// Each Factory service's scoped access to the meter: credentials, so plumbing.
+	"CODEAF_FACTORY_RUNNER_MODEL_TOKEN",
+	"CODEAF_FACTORY_SWEAF_MODEL_TOKEN",
+	"CODEAF_FACTORY_PRAF_MODEL_TOKEN",
+	// The organization server the stack's runner joins as its server runner
+	// (cmd/codeaf/factory_server_runner.go), reached with the runner's service
+	// access above: deployment wiring the operator's .env sets, so plumbing.
+	"CODEAF_ORG_RUNNER_URL",
 	"CODEAF_SERVER_KEY",
 	"CODEAF_HOSTED_SESSION_CAP_USD",
 	"CODEAF_HOSTED_HEARTBEAT",

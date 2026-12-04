@@ -62,6 +62,11 @@ func (h *Handler) v2Routes() {
 // visibility still bounds the job ids and checkouts of the caller's own rows.
 func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error) {
 	owners := h.machineOwners(r, h.machineViewer(r))
+	// THE ORGANIZATION'S SERVER RUNNER is listed to its operator and admins,
+	// who answer for the organization's machines; to nobody else.
+	if _, admin := h.roleAdministrator(r); len(owners) > 0 && (admin || h.isOperator(r)) && h.mode() == api.FactoryTeam {
+		owners = append(owners, factory.ServerRunnerHandle)
+	}
 	if len(owners) == 0 || (owner != "" && !slices.Contains(owners, factory.NormalizeHandle(owner))) {
 		return []api.Runner{}, nil
 	}

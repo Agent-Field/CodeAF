@@ -3,6 +3,7 @@ package factory
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1008,6 +1009,9 @@ type TaskCreate struct {
 	// person's token). It only ever lowers trust (WordsAuthor): "person", or
 	// leaving it out, changes nothing, and older clients send none.
 	WordsBy string `json:"words_by,omitempty"`
+	// AfiTurnRef is the desk's Afi turn that made the task, sent only
+	// beside WordsBy "afi".
+	AfiTurnRef
 	// Parent makes the new task a subtask of a live task in the same
 	// workstream that the creator can see.
 	Parent string `json:"parent,omitempty"`
@@ -1028,6 +1032,46 @@ func WordsAuthor(by, claimed string) string {
 	}
 	return TaskByAfi
 }
+
+// AfiTurnRef is the desk's Afi chat and turn that made a thing, sent on a
+// task, file or automation create beside Afi's words (hello
+// afi_turn_receipts): the server keeps the turn's receipt, so
+// afi.turn.effects and afi.turn.undo {chat, turn} take it back as they do the
+// server agent's own creations. Chat is the engine's conversation id, never
+// a server chat; both or neither are sent.
+type AfiTurnRef struct {
+	Chat string `json:"chat,omitempty"`
+	Turn *int64 `json:"turn,omitempty"`
+}
+
+// Sent is whether either half was sent.
+func (a AfiTurnRef) Sent() bool { return a.Chat != "" || a.Turn != nil }
+
+// A desk's Afi chat is 1 to DeskAfiChatMost of DeskAfiChatChars. A server
+// chat (ch_ and 26 letters and digits) is never one, so a desk turn's receipt
+// never shares a chat with the server's.
+const (
+	DeskAfiChatMost  = 128
+	DeskAfiChatChars = "A-Za-z0-9._-"
+)
+
+var (
+	deskAfiChatPattern = regexp.MustCompile("^[" + DeskAfiChatChars + "]{1," + strconv.Itoa(DeskAfiChatMost) + "}$")
+	// ServerChatPattern is a server chat's id.
+	ServerChatPattern = regexp.MustCompile(`^ch_[0-9A-Za-z]{26}$`)
+)
+
+// DeskAfiChatValid is whether chat can name a desk's Afi chat.
+func DeskAfiChatValid(chat string) bool {
+	return deskAfiChatPattern.MatchString(chat) && !ServerChatPattern.MatchString(chat)
+}
+
+// Valid is whether both halves name a desk's Afi turn.
+func (a AfiTurnRef) Valid() bool { return DeskAfiChatValid(a.Chat) && a.Turn != nil && *a.Turn >= 0 }
+
+// DeskAfiChatKey is the chat a desk turn's receipt is kept under: apart from
+// every server chat and from the workstream Afi's own ("").
+func DeskAfiChatKey(chat string) string { return "desk:" + chat }
 
 // StampWords records author as the writer of t's title and request.
 func StampWords(t *WorkstreamTask, author string) { t.TitleBy, t.RequestBy = author, author }

@@ -208,6 +208,67 @@ models; the defaults are inexpensive. A factory job runs on the pipeline a repos
 `.codeaf/factory.yaml` (a step of `kind: agentfield` with `target: swe-planner.build_issue` sends it to SWE-AF),
 and SWE-AF pauses at its plan so the owner can approve it or ask for changes.
 
+### Where jobs run: the organization's server runner
+
+In an organization, Factory runs on the organization server. The `runner` service joins its server as the
+**organization's server runner** on its own: compose gives it `CODEAF_ORG_RUNNER_URL=http://codeaf:8787`, and it
+registers there with its Factory model access (`CODEAF_FACTORY_RUNNER_MODEL_TOKEN`), not with anyone's sign-in. Nobody
+has to pair it. When it registers it also starts its AgentField node.
+
+- **It takes every member's job.** A job any member starts waits in the organization's queue, and the server runner
+  takes it. A person's own runner, joined with `codeaf runner join`, still takes only that person's jobs, plus unassigned
+  work in repositories they said yes to. Unassigned work with nobody behind it is never the server runner's.
+- **Each job runs as the member who started it.** Its model calls go through the Factory model door with the job's own
+  access (below). Its git and GitHub calls go through the job's git door and GitHub API door on the server, with that
+  member's own GitHub access, for the job's own repository only, and each call is recorded for admins and that member.
+  The runner holds no GitHub token. The pinned SWE-AF and PR-AF nodes still use the stack's `GH_TOKEN` until they accept
+  the job's doors. [docs/organizations.md](../../docs/organizations.md#where-factory-jobs-run) has the details.
+- **A member with no GitHub access is asked, not failed.** Their job waits in Needs you with "This job runs as you on the
+  organization's server, and you have no GitHub access there yet." Only they can answer. A yes once they have signed in
+  with GitHub or added their access sends the job back to the queue; a no stops it.
+- **The server reads GitHub for a member's job as that member.** Making a job reads the repository's
+  `.codeaf/factory.yaml`; a start rechecks its issue; Sync reads its issue again; a job's code owners are read too. Each
+  of these reads uses the member's own GitHub access, the access the job's doors use, never a connection the server
+  holds. A member with no GitHub access is answered "Add your GitHub access to start jobs on owner/name." (a 409 with
+  reason `github_access`), and GitHub is not asked. Where no member's request is in hand (the queue's recipe column, a
+  list of repositories), the server shows the pipeline file a member's read last found, else the built-in steps, and asks
+  GitHub nothing. The server's own GitHub grant is used only for the organization's own work: watching the repositories
+  the operator turned on (the poll and its intake, rule-started jobs among them), listing the repositories it can offer,
+  the GitHub status line, and the author-access lookup on those watched items.
+- **The job page shows it.** The organization's job page shows these jobs with their live state and their Needs you
+  asks, the spending caps' among them, under the server's usual rule: whoever can read a job's repository sees the job,
+  and only the member who started it answers its asks. The runners list shows the server runner, owned by the
+  organization, to admins and the operator.
+
+Set `CODEAF_ORG_RUNNER_URL=` (empty) in `.env` to keep the runner on its own local queue instead.
+
+### Factory spend
+
+The organization server is the only service that holds the provider key. The runner, SWE-AF and PR-AF each hold a
+**Factory model access** instead: `CODEAF_FACTORY_RUNNER_MODEL_TOKEN`, `CODEAF_FACTORY_SWEAF_MODEL_TOKEN` and
+`CODEAF_FACTORY_PRAF_MODEL_TOKEN`. `./setup.sh` creates them and adds them to an `.env` that predates them. Compose hands
+each service its own access as `OPENROUTER_API_KEY` and sets its `CODEAF_BASE_URL` to the server's door,
+`http://codeaf:8787/v1/factory/model`. The services never hold the real key.
+
+The door calls `CODEAF_FACTORY_MODEL_UPSTREAM`. When that is empty it calls the server's `CODEAF_BASE_URL`, and otherwise
+OpenRouter. For the key it uses the first of these that is set:
+
+1. `CODEAF_FACTORY_MODEL_KEY`;
+2. the server's `OPENROUTER_API_KEY`;
+3. the organization key saved in Settings.
+
+What the door does with each call:
+
+- **Records it.** Every call goes into the **Factory ledger** at the cost the provider billed, beside the door's quote.
+  The ledger is kept apart from the chat spend table, My space and the chat limits.
+- **Attributes it.** Before each AgentField step, the runner opens the job's model access at the door. The nodes' calls
+  are then booked to the job, with its step, repo, role, the person who started it and its team.
+- **Stops before the call.** Each call is quoted against the job's budget and the policy's monthly caps for the
+  organization, the repo and the team. It is refused when it would go past one of them.
+  - A job that reached its own budget pauses and asks the person who started it to raise the budget or stop.
+
+[docs/organizations.md, "Factory spend"](../../docs/organizations.md#factory-spend) covers the caps and the read routes.
+
 ## The organization's relay
 
 A **relay** is the small server a person's computers go through to find each other: it carries the pairing of a new computer, tells
@@ -442,7 +503,7 @@ organization's. Each of those is a next step, not a hidden property.
 
 - **The real model door.** `CODEAF_HOSTED_MODEL_UPSTREAM` (OpenRouter's when empty) is called with
   `CODEAF_HOSTED_MODEL_KEY`, or else the organization key an operator saved in Settings, Organizations, or no key at all for a
-  keyless stub. The door never reads the `OPENROUTER_API_KEY` variable (that one is for the runner and the nodes). The key never leaves the organization server. Every call is metered to the cent into the signed-in
+  keyless stub. The door never reads the `OPENROUTER_API_KEY` variable (that one is the Factory model door's key). The key never leaves the organization server. Every call is metered to the cent into the signed-in
   person's My space; a chat stops at `CODEAF_HOSTED_SESSION_CAP_USD` (default 5) and a person at the monthly limit the
   operator sets in Settings (`PUT /v1/myspace/limit`, default 20). A refused message is a plain sentence and makes no
   upstream call.
@@ -709,8 +770,10 @@ Docker rebuild that layer; a loose version would keep restoring the cached one. 
 ## Secrets
 
 No secret is baked into an image. The AgentField key, the organization token, the hosted-chats secret, the server key
-and the model keys come from `.env` or your environment. SWE-AF, PR-AF and the runner (not `codeaf` or `agentfield`) can be
-given a key as a mounted file instead, with `AGENTFIELD_API_KEY_FILE`, `OPENROUTER_API_KEY_FILE` or `GH_TOKEN_FILE`.
+and the model keys come from `.env` or your environment. The model keys go only to `codeaf`. SWE-AF, PR-AF and the runner
+hold a Factory model access instead ("Factory spend"). These three services (not `codeaf` or `agentfield`) can also take a
+value as a mounted file, with `AGENTFIELD_API_KEY_FILE`, `OPENROUTER_API_KEY_FILE` (the service's Factory model access) or
+`GH_TOKEN_FILE`.
 Treat `.env` like a password file (`setup.sh` writes it mode 600). The image builds ignore it, and so does git: `deploy/org/.gitignore`
 keeps `.env` and any `.env.*` copy of it (a backup, a second environment) out of the tree, apart from the committed templates
 (`.env.example`, `.env.stub`, `.env.stub.hosted`). A key file or anything else you add to the folder yourself is not covered.
@@ -843,15 +906,16 @@ Pick one; the table's Root Directory and Dockerfile Path are the same for all th
 | --- | --- | --- | --- | --- |
 | `agentfield` | `/deploy/org` | `agentfield.Dockerfile` | `/data` | `AGENTFIELD_API_KEY=${{secret(64, "abcdef0123456789")}}`, `AGENTFIELD_HOME=/data`, `AGENTFIELD_CONFIG_FILE=/dev/null`, `AGENTFIELD_PORT=8080`, `PORT=8080`, `AGENTFIELD_STORAGE_MODE=local`, `AGENTFIELD_STORAGE_LOCAL_DATABASE_PATH=/data/agentfield.db`, `AGENTFIELD_STORAGE_LOCAL_KV_STORE_PATH=/data/agentfield.bolt`, `AGENTFIELD_RUN_OWNER_REQUIRE_PROOF=true`, `AGENTFIELD_TELEMETRY_ENABLED=false`. Health check path `/api/v1/health`. |
 | `codeaf` | `/` (the repository root) | `deploy/org/codeaf.Dockerfile` | `/data` | `CODEAF_BINARY_FROM=source`, `ORG_DIR=deploy/org`, `CODEAF_ROLE=server`, `PORT=8787`, `CODEAF_ORG_NAME=...`, `CODEAF_PUBLIC_DOMAIN=${{RAILWAY_PUBLIC_DOMAIN}}`, `CODEAF_TRUSTED_PROXIES=100.64.0.0/10`, `CODEAF_SERVER_KEY=${{secret(64, "abcdef0123456789")}}`. Hosted chats: `CODEAF_HOSTED_SECRET=${{secret(64, "abcdef0123456789")}}`, `CODEAF_HOSTED_URL=http://${{sessionhost.RAILWAY_PRIVATE_DOMAIN}}:8790`, `CODEAF_HOSTED_MODEL_URL=http://${{RAILWAY_PRIVATE_DOMAIN}}:8787/v1/model`. **The model door's key: `CODEAF_HOSTED_MODEL_KEY=<your OpenRouter key>`** (or an organization key an operator saves in Settings, Organizations); `CODEAF_HOSTED_MODEL_UPSTREAM` only for a provider other than OpenRouter. The door does not read `OPENROUTER_API_KEY`. Health check path `/v1/about` (answers 200 with no sign-in; `/` answers 401). Generate a public domain for this service only, target port 8787, **before its first deploy**. |
-| `runner` | `/` | `deploy/org/codeaf.Dockerfile` | `/data` | `CODEAF_BINARY_FROM=source`, `ORG_DIR=deploy/org`, `CODEAF_ROLE=runner`, `AGENTFIELD_URL=http://${{agentfield.RAILWAY_PRIVATE_DOMAIN}}:8080`, `AGENTFIELD_API_KEY=${{agentfield.AGENTFIELD_API_KEY}}`, `ORG_MODEL=...`, `OPENROUTER_API_KEY=...`. No health check path: it serves no HTTP. |
+| `runner` | `/` | `deploy/org/codeaf.Dockerfile` | `/data` | `CODEAF_BINARY_FROM=source`, `ORG_DIR=deploy/org`, `CODEAF_ROLE=runner`, `AGENTFIELD_URL=http://${{agentfield.RAILWAY_PRIVATE_DOMAIN}}:8080`, `AGENTFIELD_API_KEY=${{agentfield.AGENTFIELD_API_KEY}}`, `ORG_MODEL=...`, `OPENROUTER_API_KEY=${{codeaf.CODEAF_FACTORY_RUNNER_MODEL_TOKEN}}`, `CODEAF_FACTORY_RUNNER_MODEL_TOKEN=${{codeaf.CODEAF_FACTORY_RUNNER_MODEL_TOKEN}}`, `CODEAF_FACTORY_METER_URL=http://${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787`, `CODEAF_BASE_URL=http://${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787/v1/factory/model`, `CODEAF_ORG_RUNNER_URL=http://${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787`. No health check path: it serves no HTTP. |
 | `sessionhost` | `/` | `deploy/org/codeaf.Dockerfile` | `/chats` | `CODEAF_BINARY_FROM=source`, `ORG_DIR=deploy/org`, `CODEAF_ROLE=sessionhost`, `CODEAF_SESSIONHOST_SECRET=${{codeaf.CODEAF_HOSTED_SECRET}}`, `CODEAF_SESSIONHOST_DATA=/chats`, `CODEAF_SESSIONHOST_MODEL=...` (the model chats use), and the limits you want (`CODEAF_SESSIONHOST_MAX_RUNNING`, `CODEAF_SESSIONHOST_MAX_PER_PERSON`). No public domain and no health check path (every request to it needs the shared secret). Give it resource limits (1 vCPU and 1 GB is plenty for a few chats). |
 | `relay` | `/` | `deploy/org/codeaf.Dockerfile` | `/data` | `CODEAF_BINARY_FROM=source`, `ORG_DIR=deploy/org`, `CODEAF_ROLE=relay`, `PORT=8788`, `CODEAF_RELAY_STORAGE=off`, `CODEAF_RELAY_STATUS=off`, `CODEAF_RELAY_TRUST_PROXY=on` (Railway's edge sets `X-Forwarded-For`). Health check path `/p/health`. Generate a public domain for this service, target port 8788, then set **`CODEAF_ORG_RELAY_URL=https://${{relay.RAILWAY_PUBLIC_DOMAIN}}` on `codeaf`**, which is what tells signed-in members where it is. It needs its own domain and cannot share `codeaf`'s: a relay's requests are signed with their path. See "The organization's relay". |
-| `swe-af` | `/deploy/org` | `swe-af.Dockerfile` | `/workspaces` | `NODE_ID=swe-planner`, `AGENTFIELD_SERVER=http://${{agentfield.RAILWAY_PRIVATE_DOMAIN}}:8080`, `AGENTFIELD_API_KEY=${{agentfield.AGENTFIELD_API_KEY}}`, `SWE_HITL_NATIVE=1`, `SWE_FENCE=off`, `SWE_PRO_ENGINE=0`, `SWE_DEFAULT_MODEL=openrouter/...`, `OPENROUTER_API_KEY=...`. |
-| `pr-af` | `/deploy/org` | `pr-af.Dockerfile` | `/workspaces` | `NODE_ID=pr-af`, `PORT=8007`, `AGENTFIELD_SERVER=http://${{agentfield.RAILWAY_PRIVATE_DOMAIN}}:8080`, `AGENTFIELD_API_KEY=${{agentfield.AGENTFIELD_API_KEY}}`, `AGENT_CALLBACK_URL=http://${{RAILWAY_PRIVATE_DOMAIN}}:8007`, `PR_AF_MODEL=...`, `OPENROUTER_API_KEY=...`. |
+| `swe-af` | `/deploy/org` | `swe-af.Dockerfile` | `/workspaces` | `NODE_ID=swe-planner`, `AGENTFIELD_SERVER=http://${{agentfield.RAILWAY_PRIVATE_DOMAIN}}:8080`, `AGENTFIELD_API_KEY=${{agentfield.AGENTFIELD_API_KEY}}`, `SWE_HITL_NATIVE=1`, `SWE_FENCE=off`, `SWE_PRO_ENGINE=0`, `SWE_DEFAULT_MODEL=openrouter/...`, `OPENROUTER_API_KEY=${{codeaf.CODEAF_FACTORY_SWEAF_MODEL_TOKEN}}`, `CODEAF_BASE_URL=http://${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787/v1/factory/model`. |
+| `pr-af` | `/deploy/org` | `pr-af.Dockerfile` | `/workspaces` | `NODE_ID=pr-af`, `PORT=8007`, `AGENTFIELD_SERVER=http://${{agentfield.RAILWAY_PRIVATE_DOMAIN}}:8080`, `AGENTFIELD_API_KEY=${{agentfield.AGENTFIELD_API_KEY}}`, `AGENT_CALLBACK_URL=http://${{RAILWAY_PRIVATE_DOMAIN}}:8007`, `PR_AF_MODEL=...`, `OPENROUTER_API_KEY=${{codeaf.CODEAF_FACTORY_PRAF_MODEL_TOKEN}}`, `CODEAF_BASE_URL=http://${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787/v1/factory/model`. |
 | `modelstub` (keyless only) | `/deploy/org` | `modelstub.Dockerfile` | none | `STUB_DELAY=2s`; then on `runner`, `swe-af`, `pr-af` and `codeaf` set `CODEAF_BASE_URL=http://${{modelstub.RAILWAY_PRIVATE_DOMAIN}}:8890/api/v1` and `OPENROUTER_API_KEY=stub-key`, on `runner`, `pr-af` and `sessionhost` the model variables to `stub/scripted` (`ORG_MODEL`, `PR_AF_MODEL`, `CODEAF_SESSIONHOST_MODEL`; SWE-AF: `SWE_DEFAULT_MODEL=openrouter/stub/scripted`), on `codeaf` also `CODEAF_HOSTED_MODEL_UPSTREAM=http://${{modelstub.RAILWAY_PRIVATE_DOMAIN}}:8890/api/v1` and `CODEAF_HOSTED_MODEL_KEY=stub-key`. For the self-test below, `swe-af` also takes `SMOKE_FIXTURE_REPO=/workspaces/smoke-fixture`. |
 
-For real work, also set `GH_TOKEN=...` on `runner`, `swe-af` and `pr-af` (it lets the nodes clone private repositories and open pull
-requests, as in "What you need"; the keyless test needs none). People's own GitHub access for hosted chats is not a variable: each
+For real work, also set `GH_TOKEN=...` on `swe-af` and `pr-af` (it lets the nodes clone private repositories and open pull
+requests, as in "What you need"; the keyless test needs none). The `runner` takes no GitHub token: a member's job reaches
+GitHub through the server with that member's own access ("Where jobs run"). People's own GitHub access for hosted chats is not a variable: each
 person stores theirs on the server (see "Keys, spend and git").
 
 Volumes: **Railway makes every volume 50 GB unless it is sized, and the CLI cannot size one.** `railway volume add` takes a mount
@@ -882,9 +946,12 @@ What a first install needs that the table does not show:
 - **Secrets are Railway's.** `${{secret(64, "abcdef0123456789")}}` works in a plain project (not only in a template): each is a fresh
   random value that lives in the service's variables, never in a file. Keep `CODEAF_SERVER_KEY` and a copy of the `codeaf` volume's
   contents safe: people's own keys are sealed with it, and a server that finds them sealed with another key refuses to start.
-- **The model keys.** `OPENROUTER_API_KEY` goes on `runner`, `swe-af` and `pr-af`. The hosted chats' model door is a different path: it
-  calls the provider with `CODEAF_HOSTED_MODEL_KEY` on `codeaf` (else an organization key saved in Settings, Organizations), so putting
-  your real key only in `OPENROUTER_API_KEY` on `codeaf` leaves hosted chats without one.
+- **The model keys.** The real key goes only on `codeaf`.
+  - `OPENROUTER_API_KEY` there is the Factory model door's key.
+  - `CODEAF_HOSTED_MODEL_KEY` there is the hosted chats' key. If it is empty, hosted chats use an organization key saved in
+    Settings, Organizations.
+  - `runner`, `swe-af` and `pr-af` get `codeaf`'s `CODEAF_FACTORY_*_MODEL_TOKEN` accesses as their `OPENROUTER_API_KEY`,
+    never the key itself.
 - **Pin what you deploy.** A service connected to a branch with a commit pinned does not follow later pushes; connect it again with
   the new commit to move it. `railway redeploy` re-runs the old build, so it does not pick up a new commit or a changed Dockerfile
   path. Changing a variable or a setting redeploys the service with the new value, and restarting `codeaf` before the organization is
@@ -985,12 +1052,12 @@ What it leaves for you:
   a project that needs only the standard library; the production run's first test project needed one third-party Python
   package and its tests could not run at all. There is no setting for this. The tools come from the `apt-get install` line in the
   runtime stage of `codeaf.Dockerfile`, and a different set means building your own image from it, which was not tried.
-- **The factory services' model calls are not counted.** SWE-AF, PR-AF and the runner call OpenRouter directly with their own copy
-  of the key (`OPENROUTER_API_KEY` on each service), not through the organization's model door. Their spend is not in the
-  spend table, in anyone's My space or in a chat's or a person's limit, and the limits above do not stop them. In the production run
-  one SWE-AF job's own view said it cost `0.00027` while OpenRouter billed about $0.56 for it. To bound that spend, set a credit
-  limit on the key at OpenRouter (the run's key had one of $50), and give these services a key of their own if you want their
-  bill apart from the chats'.
+- **Factory spend that is not attributed to a job.** The Factory services' calls are metered through the Factory model door
+  ("Factory spend").
+  - A SWE-AF or PR-AF call made while two jobs run on that node at once is recorded under no job. It is still held to the
+    smallest budget either job has left.
+  - The server does not save job grants. After a restart, the runner opens them again at its next step.
+  - A credit limit on the key at OpenRouter is still a sensible backstop.
 - **The network fence filters TCP by port.** A chat's commands may connect only to ports 443, 80, 22 and 9418 by default
   (`CODEAF_SESSIONHOST_CONNECT_PORTS`) and the ports used for the organization server's own address. Landlock has no rule
   for a destination address. Ports 80 and 443 can reach any host accessible from the chats' machine, including the internet,

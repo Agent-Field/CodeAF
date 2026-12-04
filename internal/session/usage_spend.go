@@ -445,10 +445,14 @@ func SpendShare(usd, budget float64) float64 {
 type ModelSpend struct {
 	// Model is the provider's own id, and empty where a line named none. A page
 	// makes the pretty name; this is the join key.
-	Model  string
-	Calls  int
-	Tokens int
-	USD    float64
+	Model string
+	// Requested is an id the rows asked for when the provider served them under
+	// Model (a floating alias it resolved), and empty when none said. A page
+	// that joins against the settings, which carry the asked id, reads it.
+	Requested string
+	Calls     int
+	Tokens    int
+	USD       float64
 }
 
 // UsageByModel groups by the MODEL, dearest first.
@@ -473,6 +477,9 @@ func UsageByModel(lines []UsageLine) []ModelSpend {
 		if row == nil {
 			row = &ModelSpend{Model: id}
 			totals[id] = row
+		}
+		if row.Requested == "" {
+			row.Requested = strings.TrimSpace(line.ModelRequested)
 		}
 		row.Calls += line.Calls
 		row.Tokens += line.Input + line.Output

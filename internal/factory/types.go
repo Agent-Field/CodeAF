@@ -1079,6 +1079,12 @@ type Item struct {
 	Talk string
 	// SpentBefore holds spending from runs whose work was cleared.
 	SpentBefore float64 `json:",omitempty"`
+	// NodeSpent is what the reasoner nodes (SWE-AF, PR-AF) spent on this job
+	// through the organization's model door, as the door's Factory ledger
+	// billed it: a whole-life figure the runner copies from the server, never
+	// added to, so reading it again cannot count money twice. A run clearing
+	// leaves it alone.
+	NodeSpent float64 `json:",omitempty"`
 	// SpentCleared is what the job had spent when a Bring back made it fresh
 	// ([ForgetJobSpend]). The money was spent, so the factory's spending
 	// totals still count it ([SpentIn]); the job's own total and its budget
@@ -1185,6 +1191,13 @@ func (it Item) Person() string {
 // job needs no GitHub at all, and a runner with no name to attach under left
 // such a job waiting in the queue forever.
 const LocalRunnerHandle = "this-computer"
+
+// ServerRunnerHandle is the service identity of an organization's own server
+// runner: the runner its operator registers with the server-runner access
+// (not a person's sign-in), which may take any member's job and runs each one
+// as the member who started it. THE DOUBLE DASH IS NO GITHUB LOGIN, and the
+// server refuses it as a username, so no person can ever be it.
+const ServerRunnerHandle = "org--runner"
 
 // NormalizeHandle lets workers and stored ownership compare forge handles
 // without treating display prefixes or case as a different person.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -53,6 +54,7 @@ type Door struct {
 // new one is refused at the month's or the repository's day's limit, runs,
 // is noted on the floor's scout ledger, and is written on the job ([Apply]).
 func (d Door) Look(ctx context.Context, id int, refresh bool) (factory.Scout, bool, error) {
+	ctx = jobctx.With(ctx, id)
 	it, err := d.Floor.Get(id)
 	if err != nil {
 		return factory.Scout{}, false, err
