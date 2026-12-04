@@ -225,72 +225,108 @@ def run_version(binary, env, args):
     return {"ready_ms": ready}
 
 
+def close_pipes(proc):
+    """Close the pipes of an engine that has ended, ignoring one already closed."""
+    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+        try:
+            pipe.close()
+        except (OSError, ValueError):
+            pass
+
+
 def read_stderr(proc, sink):
     for line in proc.stderr:
         sink.append(line.decode("utf-8", "replace"))
 
 
-def descendants_alive(pids):
-    """The subset of pids that still exist (a zombie is not alive for this)."""
-    alive = []
-    for pid in pids:
+def process_state(pid):
+    """The one-letter state of a process ("Z" is a zombie), or None when it is gone."""
+    if IS_LINUX:
         try:
-            if IS_LINUX:
-                with open(f"/proc/{pid}/stat") as f:
-                    if f.read().rsplit(")", 1)[1].split()[0] == "Z":
-                        continue
-            else:
-                os.kill(pid, 0)
+            with open(f"/proc/{pid}/stat") as f:
+                return f.read().rsplit(")", 1)[1].split()[0]
         except (OSError, IndexError):
-            continue
-        alive.append(pid)
-    return alive
+            return None
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return out.stdout.strip()[:1] or None
 
 
-def stop_started(pids, patience=10.0):
-    """Stop every process a warm-up started and wait until each one is gone.
+def lives_in_home(pid, home):
+    """True when the live process pid carries CODEAF_HOME=<home> in its environment.
+
+    The probe gives every engine it starts its own throwaway home, and a
+    process keeps its environment for life, so this names the engine, its clock
+    (which is detached and re-parented when the engine ends) and anything they
+    started, and cannot name a process that is not theirs: a pid some other
+    program has been handed since is told apart by its environment."""
+    if process_state(pid) in (None, "Z"):
+        return False
+    marker = "CODEAF_HOME=" + home
+    if IS_LINUX:
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                return marker.encode() in f.read().split(b"\0")
+        except OSError:
+            return False
+    out = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    return marker in out.stdout.split(" ")
+
+
+def home_processes(home):
+    """Every live process of this home, except this one."""
+    if IS_LINUX:
+        pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
+    else:
+        out = subprocess.run(["ps", "-A", "-o", "pid="], capture_output=True, text=True)
+        pids = [int(word) for word in out.stdout.split()]
+    return [pid for pid in pids if pid != os.getpid() and lives_in_home(pid, home)]
+
+
+def stop_home(home, patience=10.0):
+    """Stop every process of this home and wait until none is left.
 
     The desktop engine starts a `codeaf clock` that outlives it (detached, so it
     can serve another window) and holds the home's clock lock until it notices
     its window has closed, up to a poll later. A measured `codeaf clock` started
     in that gap finds the home held and returns at once, which is how
-    `--mode clock --restart` used to report ~125 ms and no memory. SIGTERM is the
-    clock's own way out (it stops what it runs and releases the lock); whatever
-    ignores it for `patience` seconds is killed."""
-    pids = descendants_alive(pids)
-    for pid in pids:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-    deadline = time.perf_counter() + patience
-    while pids and time.perf_counter() < deadline:
+    `--mode clock --restart` used to report ~125 ms and no memory. The processes
+    are found by their home, looked for again after the engine has ended (so a
+    clock that was launched late, or re-parented, is still found), and asked to
+    leave with SIGTERM, the clock's own way out (it stops what it runs and
+    releases the lock). Whatever ignores it for `patience` seconds is killed,
+    and a process that cannot be stopped is an error: a restart measured with
+    something still holding the home is not a restart."""
+    hard = time.perf_counter() + patience
+    give_up = hard + 5.0
+    while True:
+        alive = home_processes(home)
+        if not alive:
+            return
+        if time.perf_counter() > give_up:
+            sys.exit(f"the warm-up left processes holding {home}: {alive}")
+        sig = signal.SIGKILL if time.perf_counter() > hard else signal.SIGTERM
+        for pid in alive:
+            # Looked at again right before the signal, so a pid that was handed
+            # to a stranger since the list was made is not signalled.
+            if lives_in_home(pid, home):
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
         time.sleep(0.05)
-        pids = descendants_alive(pids)
-    for pid in pids:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-    deadline = time.perf_counter() + 5.0
-    while pids and time.perf_counter() < deadline:
-        time.sleep(0.05)
-        pids = descendants_alive(pids)
 
 
 def warm_start(binary, env, root, args):
     """One throwaway start on the same home, so the measured one is a restart.
 
-    EVERY PROCESS THE WARM-UP STARTED IS STOPPED before this returns, whichever
-    mode is measured next: the measured engine must find the home as a person's
+    EVERY PROCESS OF THE WARM-UP IS STOPPED before this returns, whichever mode
+    is measured next: the measured engine must find the home as a person's
     second start does, with no clock of the first still holding it."""
-    argv = [binary, "app", "--home", os.path.join(root, ".codeaf")]
+    home = os.path.join(root, ".codeaf")
+    argv = [binary, "app", "--home", home]
     proc = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=root)
     proc.stdout.readline()
     time.sleep(2.0)
-    # Taken while the engine is alive: once it ends, its clock is re-parented
-    # and no longer found as its child.
-    started = [pid for pid, _, _ in children_of(proc.pid)]
     proc.stdin.close()
     try:
         proc.wait(timeout=30)
@@ -298,7 +334,7 @@ def warm_start(binary, env, root, args):
         proc.kill()
         proc.wait()
     proc.stdout.close()
-    stop_started(started)
+    stop_home(env["CODEAF_HOME"])
     time.sleep(1.0)
 
 
@@ -319,13 +355,16 @@ def run_long(binary, env, args, mode, root):
     stderr_lines = []
     start = time.perf_counter()
     proc = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root)
-    threading.Thread(target=read_stderr, args=(proc, stderr_lines), daemon=True).start()
+    reader = threading.Thread(target=read_stderr, args=(proc, stderr_lines), daemon=True)
+    reader.start()
     result = {}
+    drain = None
     if mode == "app":
         line = proc.stdout.readline()
         result["ready_ms"] = (time.perf_counter() - start) * 1000
         if not line:
             time.sleep(0.2)
+            close_pipes(proc)
             sys.exit("the engine ended before its hello:\n" + "".join(stderr_lines)[-2000:])
         try:
             hello = json.loads(line)
@@ -334,7 +373,8 @@ def run_long(binary, env, args, mode, root):
         except ValueError:
             result["hello_event"] = "unreadable"
         # The wire's stdout must keep being drained, or a chatty engine blocks.
-        threading.Thread(target=lambda: [None for _ in proc.stdout], daemon=True).start()
+        drain = threading.Thread(target=lambda: [None for _ in proc.stdout], daemon=True)
+        drain.start()
         for method in args.requests:
             proc.stdin.write((json.dumps({"id": 100 + len(result), "method": method, "params": {}}) + "\n").encode())
         proc.stdin.flush()
@@ -358,12 +398,20 @@ def run_long(binary, env, args, mode, root):
             # clock answers by returning at once; say so rather than report the
             # milliseconds it took to give up.
             time.sleep(0.2)
+            close_pipes(proc)
             sys.exit(f"the clock ended before it was ready (exit {proc.returncode}); is another codeaf still holding this home?\n" + "".join(stderr_lines)[-2000:])
         result["ready_ms"] = (since - start) * 1000
     result["rss_ready"] = proc_rss_mb(proc.pid)
     time.sleep(args.warm)
     cpu0, wall0, sw0 = proc_cpu_seconds(proc.pid), time.perf_counter(), proc_switches(proc.pid)
     time.sleep(args.idle)
+    if proc.poll() is not None:
+        # Whatever ended it, the readings below would be of a process that was
+        # not there; a clock with no window open leaves by itself after its
+        # 30 second grace, which a long --idle outlasts.
+        time.sleep(0.2)
+        close_pipes(proc)
+        sys.exit(f"the {mode} ended during the idle window (exit {proc.returncode})\n" + "".join(stderr_lines)[-2000:])
     cpu1, wall1, sw1 = proc_cpu_seconds(proc.pid), time.perf_counter(), proc_switches(proc.pid)
     if sw0 is not None and sw1 is not None:
         result["wakeups_s"] = (sw1 - sw0) / (wall1 - wall0)
@@ -395,6 +443,10 @@ def run_long(binary, env, args, mode, root):
         proc.kill()
         proc.wait()
     time.sleep(0.2)
+    reader.join(timeout=2.0)
+    if drain is not None:
+        drain.join(timeout=2.0)
+    close_pipes(proc)
     text = "".join(stderr_lines)
     if args.goroutines:
         result["goroutines"] = census(text)
