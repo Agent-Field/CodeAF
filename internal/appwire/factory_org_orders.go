@@ -130,6 +130,10 @@ type OrgOrderCreateParams struct {
 	Condition string             `json:"condition,omitempty"`
 	Look      *factory.OrderLook `json:"look,omitempty"`
 	Once      bool               `json:"once,omitempty"`
+	// AfiTurnRef is the desk's Afi chat and turn that made it (hello
+	// afi_turn_receipts), sent only with Afi's words: the server keeps the
+	// turn's receipt for afi.turn.effects and afi.turn.undo.
+	factory.AfiTurnRef
 }
 
 // OrgOrderEdit is what an edit replaces: title, schedule, brief and budget.
@@ -288,8 +292,9 @@ func init() {
 			Condition       string                `json:"condition,omitempty"`
 			Look            *factory.OrderLook    `json:"look,omitempty"`
 			Once            bool                  `json:"once,omitempty"`
+			factory.AfiTurnRef
 		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy), p.On, p.Trigger,
-			strings.TrimSpace(p.Kind), strings.TrimSpace(p.Says), strings.TrimSpace(p.Condition), p.Look, p.Once}}, nil
+			strings.TrimSpace(p.Kind), strings.TrimSpace(p.Says), strings.TrimSpace(p.Condition), p.Look, p.Once, p.AfiTurnRef}}, nil
 	})
 	methods["factory.org_workstream_order_update"] = orgMethod[OrgOrderUpdateParams, OrgOrder]("factory.org_workstream_order_update", func(p OrgOrderUpdateParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)

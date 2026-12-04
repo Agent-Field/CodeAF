@@ -135,6 +135,10 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	if !h.decode(w, r, &body, false) {
 		return
 	}
+	desk, ok := h.deskAfiTurn(w, r, body.AfiTurnRef, wordsClaimAfi(body.WordsBy))
+	if !ok {
+		return
+	}
 	if body.On == nil || *body.On {
 		// A reminder calls no model; everything else runs the agent.
 		if body.Kind != factory.OrderKindReminder && !h.serverAgentServed() {
@@ -209,6 +213,10 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 		}
 		if fromAfi {
 			return ow.RecordTurnCreation(store.TurnCreation{WS: ws.ID, Person: v.Handle, Chat: call.chat, Turn: call.turn,
+				ID: made.ID, Kind: "order", Rev: made.Rev, Deadline: now.Add(taskDeleteUndo)})
+		}
+		if desk != nil {
+			return ow.RecordTurnCreation(store.TurnCreation{WS: ws.ID, Person: v.Handle, Chat: desk.chat, Turn: desk.turn,
 				ID: made.ID, Kind: "order", Rev: made.Rev, Deadline: now.Add(taskDeleteUndo)})
 		}
 		return nil

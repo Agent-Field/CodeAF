@@ -2364,6 +2364,28 @@ and `work_next_attention`. Turn undo has a 30-second window and requires the
 creation revision. External receipts use a local receipt ID and can expose an
 original `object_id`, a `provider` and an `undo_unavailable_reason`.
 
+Hello `afi_turn_receipts` (also in the server's `/v1/features`) gives the
+desk's own Afi the same undo for what it makes through the person's token in
+an organization's project. `factory.org_workstream_task_create`,
+`factory.org_workstream_order_create` and `factory.org_workstream_file_create`
+take `chat` and `turn`: the desk's Afi chat (the engine conversation's id,
+1 to 128 of `A-Z a-z 0-9 . _ -`, never a server `ch_…` chat) and that
+chat's turn number (from 0). Both are sent together, and only beside Afi's
+words (`words_by: "afi"`, or a file's `made_by: {kind: "afi"}`); otherwise
+the create is refused with 422 and nothing is made. The server keeps that
+turn's receipt for the signed-in person under the desk chat's own key, apart
+from every server chat, and `afi.turn.effects {ws, chat, turn}` and
+`afi.turn.undo {ws, chat, turn, objects:[{id, rev}]}`, with the same `chat`
+and the turn as a string (`"12"`), answer it with every rule unchanged: only
+that turn's creations, only the person who made them, within the 30-second
+window, at the creation revision (412 "Expected the creation revision" when
+it differs), and each kind by its own conditions (a task still up next with
+nothing waiting on it, an automation still off and never run, an unused link
+or folder). A task created already running keeps no receipt. Undo on a
+Personal workstream stays the desk's own. A chat and turn must name one turn
+of one person: two turns given the same pair share one receipt list. An
+older server refuses the unknown fields with 422 and makes nothing.
+
 Hello `afi_result_anchors` says Afi's results carry their causes. A cause id
 is `mail:<message id>`, `calendar:<event id>`, `slack:<channel>/<ts>`,
 `job:<factory>/<number>` or `run:<automation id>/<run id>`. A `turn.tool` end
@@ -5963,6 +5985,16 @@ omitted when those rules cannot read it:
   tomorrow at 9"), on every row of that step, and on that step's saved
   entry. Absent on a turn that only looks. A client draws it once at the head
   of the turn.
+
+An organization's own Afi says the same: its conversation's `step` lines
+(`factory.org_workstream_agent` entries, live events and saved pages, and
+the organization set-up chat) carry `source`, `found`, `effect`, `failure`
+and `intent` beside `text`, read by the same rules on the server from each
+call's tool, arguments and answer. The server lists `turn_tool_meaning` in
+its `/v1/features`, so a client checks it per connection. A creation's
+`effect.undo` and `undo_rev` go to `afi.turn.undo {ws, chat, turn}` with the
+line's own `turn` and the conversation's `chat`. A task's run keeps its own
+log and carries none yet.
 
 Hello feature `turn.usage` advertises optional `turn.done.usage`, with
 `input_tokens`, `output_tokens` and `cost_usd`. The figures sum the usage

@@ -126,7 +126,7 @@ func TestASteersStreamReportsOnlyTheTurnItStarted(t *testing.T) {
 	events <- session.Event{Kind: session.EventTextDelta, Text: "Using the shorter title."}
 	close(events)
 	var lines []string
-	if err := factoryAgentConsume(events, func(kind, text, _ string, _ bool) { lines = append(lines, kind+":"+text) }, true); err != nil {
+	if err := factoryAgentConsume(events, serve.AgentTurn{Step: func(kind, text, _ string, _ bool) { lines = append(lines, kind+":"+text) }}, true); err != nil {
 		t.Fatal(err)
 	}
 	if len(lines) != 1 || lines[0] != "agent:Using the shorter title." {

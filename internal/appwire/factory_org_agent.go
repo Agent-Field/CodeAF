@@ -107,6 +107,10 @@ type OrgAgentEntry struct {
 	// ids it made.
 	Took  int      `json:"took,omitempty"`
 	Tasks []string `json:"tasks,omitempty"`
+	// AgentStepMeaning is a step line's meaning (hello turn_tool_meaning):
+	// source, found, effect (undo and undo_rev for afi.turn.undo), failure,
+	// and on the turn's first acting step its intent.
+	api.AgentStepMeaning
 }
 
 // OrgAgentState is what the agent is doing: "idle", "working" (For is whose
