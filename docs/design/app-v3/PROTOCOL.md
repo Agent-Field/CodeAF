@@ -5949,6 +5949,16 @@ omitted when those rules cannot read it:
   entry. Absent on a turn that only looks. A client draws it once at the head
   of the turn.
 
+An organization's own Afi says the same: its conversation's `step` lines
+(`factory.org_workstream_agent` entries, live events and saved pages, and
+the organization set-up chat) carry `source`, `found`, `effect`, `failure`
+and `intent` beside `text`, read by the same rules on the server from each
+call's tool, arguments and answer. The server lists `turn_tool_meaning` in
+its `/v1/features`, so a client checks it per connection. A creation's
+`effect.undo` and `undo_rev` go to `afi.turn.undo {ws, chat, turn}` with the
+line's own `turn` and the conversation's `chat`. A task's run keeps its own
+log and carries none yet.
+
 Hello feature `turn.usage` advertises optional `turn.done.usage`, with
 `input_tokens`, `output_tokens` and `cost_usd`. The figures sum the usage
 reported by completed stretches of that live turn. A figure with no reading

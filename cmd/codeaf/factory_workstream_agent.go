@@ -42,6 +42,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/stated"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
@@ -227,10 +228,19 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		var steps atomic.Int64
 		show := turn.Step
 		progress := turn.Progress
-		turn.Step = func(kind, text, tool string, failed bool) {
-			show(kind, text, tool, failed)
+		counted := func(kind string) {
 			if kind == api.AgentEntryStep && progress != nil {
 				progress(helperUSD+max(agent.Usage().CostUSD-before, 0), helperSteps+int(steps.Add(1)))
+			}
+		}
+		turn.Step = func(kind, text, tool string, failed bool) {
+			show(kind, text, tool, failed)
+			counted(kind)
+		}
+		if meant := turn.StepMeant; meant != nil {
+			turn.StepMeant = func(kind, text, tool string, failed bool, m api.AgentStepMeaning) {
+				meant(kind, text, tool, failed, m)
+				counted(kind)
 			}
 		}
 		// A TASK'S RUN IS STEERED WHILE IT WORKS (serve's workstream_task_work.go):
@@ -244,7 +254,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		} else {
 			steered <- nil
 		}
-		failed := factoryAgentConsume(events, turn.Step, false)
+		failed := factoryAgentConsume(events, turn, false)
 		close(mainDone)
 		if err := <-steered; failed == nil {
 			failed = err
@@ -282,18 +292,30 @@ func factoryCrewAdvice(ctx context.Context, turn serve.AgentTurn, model string) 
 	return reply.Text(), usd, nil
 }
 
-// factoryAgentConsume reports one turn's stream through step: the agent's
-// words as one line each time it turns to a tool, each tool as a step. With
-// afterFallThrough the stream is a steer's view of a turn the main stream
-// already reports, so only what follows the steer falling through into a turn
-// of its own is reported. It answers the turn's error, if one ended it.
-func factoryAgentConsume(events <-chan session.Event, step func(kind, text, tool string, failed bool), afterFallThrough bool) error {
+// factoryAgentConsume reports one turn's stream through turn's Step: the
+// agent's words as one line each time it turns to a tool, each tool as a
+// step, with its meaning through StepMeant when the turn takes one
+// (factoryAgentStepMeaning). With afterFallThrough the stream is a steer's
+// view of a turn the main stream already reports, so only what follows the
+// steer falling through into a turn of its own is reported. It answers the
+// turn's error, if one ended it.
+func factoryAgentConsume(events <-chan session.Event, turn serve.AgentTurn, afterFallThrough bool) error {
 	var said strings.Builder
 	say := func() {
 		if text := strings.TrimSpace(said.String()); text != "" {
-			step(api.AgentEntryAgent, text, "", false)
+			turn.Step(api.AgentEntryAgent, text, "", false)
 		}
 		said.Reset()
+	}
+	intentSaid := false
+	tool := func(e session.Event, failed bool) {
+		if turn.StepMeant == nil {
+			turn.Step(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, failed)
+			return
+		}
+		m := factoryAgentStepMeaning(e, failed, intentSaid)
+		intentSaid = intentSaid || m.Intent != ""
+		turn.StepMeant(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, failed, m)
 	}
 	var failed error
 	live := !afterFallThrough
@@ -313,9 +335,9 @@ func factoryAgentConsume(events <-chan session.Event, step func(kind, text, tool
 			if e.Tool == session.WSTaskProposeTool {
 				continue
 			}
-			step(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, false)
+			tool(e, false)
 		case session.EventToolFailed:
-			step(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, true)
+			tool(e, true)
 		case session.EventError:
 			if e.Err != nil {
 				failed = e.Err
@@ -324,6 +346,19 @@ func factoryAgentConsume(events <-chan session.Event, step func(kind, text, tool
 	}
 	say()
 	return failed
+}
+
+// factoryAgentStepMeaning is an ended step's meaning, read from its call by
+// the rules the desktop's rows are (session.ToolStepMeaning) and redacted as
+// they are. A step that went well and acts for the person carries the turn's
+// intent unless an earlier step of the turn already did.
+func factoryAgentStepMeaning(e session.Event, failed, intentSaid bool) api.AgentStepMeaning {
+	m := api.AgentStepMeaning{StepMeaning: appRedactedMeaning(session.ToolStepMeaning(session.StepCall{
+		Tool: e.Tool, Args: e.Args, Output: e.Output, Ended: true, OK: !failed}))}
+	if !failed && !intentSaid {
+		m.Intent = redact.Secrets(session.ToolStepIntent(e.Tool, e.Args))
+	}
+	return m
 }
 
 // factoryAgentSteers hands a task run's steers to agent until the run's first
@@ -346,7 +381,7 @@ func factoryAgentSteers(ctx context.Context, agent *session.Agent, turn serve.Ag
 			turn.Step(api.AgentEntryNote, "Afi could not read that message: "+err.Error(), "", true)
 			return
 		}
-		if err := factoryAgentConsume(stream, turn.Step, after); err != nil {
+		if err := factoryAgentConsume(stream, turn, after); err != nil {
 			failed = err
 		}
 	}

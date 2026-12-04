@@ -1,6 +1,7 @@
 package appwire
 
 import (
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"strings"
 	"time"
 
@@ -83,7 +84,7 @@ type ToolFacts struct {
 // FeatureTurnToolMeaning says turn.tool rows and saved tool entries carry
 // source, found, effect and failure beside label, and the turn's first acting
 // row carries intent.
-const FeatureTurnToolMeaning = "turn_tool_meaning"
+const FeatureTurnToolMeaning = api.FeatureTurnToolMeaning
 
 // CanvasWrite is one canvas a command changed, and the frame (a sheet, a doc,
 // a board) when the write named one.

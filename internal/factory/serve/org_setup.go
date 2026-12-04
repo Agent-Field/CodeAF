@@ -349,14 +349,15 @@ func (h *Handler) startOrgSetupTurn(who, text, tz string) error {
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), About: h.orgAbout(),
 		CheckSpend: h.checkOrgMonthlyCap,
 		Org:        &AgentOrg{Name: profile.Name, Description: profile.Description, Setup: &orgSetupDoor{h: h, asker: who}},
-		Step: func(kind, text, tool string, failed bool) {
+		StepMeant: func(kind, text, tool string, failed bool, meaning api.AgentStepMeaning) {
 			switch kind {
 			case api.AgentEntryStep, api.AgentEntryAgent, api.AgentEntryNote:
 			default:
 				return
 			}
-			h.addAgentEntry(seat, api.AgentEntry{Kind: kind, By: who, Text: text, Tool: tool, Failed: failed, Turn: turn})
+			h.addAgentEntry(seat, api.AgentEntry{Kind: kind, By: who, Text: text, Tool: tool, Failed: failed, Turn: turn, AgentStepMeaning: meaning})
 		}}
+	run.Step = run.unmeant()
 	guard.Go("organization set-up agent", func() {
 		defer d.wg.Done()
 		defer cancel()

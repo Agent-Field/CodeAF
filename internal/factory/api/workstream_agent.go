@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/Agent-Field/codeaf/internal/session"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -114,6 +115,23 @@ type AgentEntry struct {
 	Tasks []string `json:"tasks,omitempty"`
 	// Files are the files a person's line was sent with.
 	Files []AgentFileRef `json:"files,omitempty"`
+	// AgentStepMeaning is a step line's meaning (hello turn_tool_meaning).
+	AgentStepMeaning
+}
+
+// FeatureTurnToolMeaning says tool steps carry their meaning: the desktop's
+// turn.tool rows and saved entries, and an organization agent's step lines.
+const FeatureTurnToolMeaning = "turn_tool_meaning"
+
+// AgentStepMeaning is what a step line means, read from its call by the
+// engine's fixed rules (session.ToolStepMeaning), never by a model: where it
+// looks (source), what it found, what it did for the person (effect, with
+// undo and undo_rev for a creation afi.turn.undo takes back), what a failure
+// means, and on the turn's first acting step the turn's intent. Every part
+// is absent where the rules cannot read it.
+type AgentStepMeaning struct {
+	session.StepMeaning
+	Intent string `json:"intent,omitempty"`
 }
 
 // AgentState is what the agent is doing: For is whose message it is
