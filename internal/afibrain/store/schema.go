@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -257,20 +258,45 @@ CREATE TABLE IF NOT EXISTS budget (
 );
 `
 
+// ensureSchema makes the file Afi's brain, or checks that it is.
+//
+// A FRESH FILE IS MADE IN ONE COMMIT. The schema is thirty-odd statements and
+// the file's two header numbers are two more, and run one by one each was its
+// own transaction with its own disk flush (synchronous(FULL)): the desktop
+// engine waits for this store before it says hello, so a first start spent
+// most of its time flushing a file nobody had read yet. One transaction makes
+// the same tables, indexes and header, and either all of them or none.
+//
+// A FINISHED FILE IS NOT WRITTEN TO. Its header already says what these two
+// numbers would say, and writing them again was two more flushes on every
+// start. The schema still runs, statement by statement as before, because
+// every one of its statements is IF NOT EXISTS and that is how a table a build
+// adds reaches a file made by an older one without a version bump.
 func (s *Store) ensureSchema(ctx context.Context) error {
-	var app int64
+	var app, version int64
 	if err := s.db.QueryRowContext(ctx, `PRAGMA application_id`).Scan(&app); err != nil {
 		return fmt.Errorf("afibrain: %w", err)
 	}
 	if app != 0 && app != applicationID {
 		return fmt.Errorf("afibrain: %s is not Afi's brain", DatabaseName)
 	}
-	if _, err := s.db.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("afibrain: schema: %w", err)
+	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return fmt.Errorf("afibrain: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`PRAGMA application_id = %d`, applicationID)); err != nil {
+	if app == applicationID && version == schemaVersion {
+		if _, err := s.db.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("afibrain: schema: %w", err)
+		}
+		return nil
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("afibrain: schema: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA application_id = %d`, applicationID)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
 		return err
-	}
-	_, err := s.db.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
-	return err
+	})
 }
