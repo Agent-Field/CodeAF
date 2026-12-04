@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"strings"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 )
@@ -49,9 +50,17 @@ type Billed struct {
 	GenerationID string
 	// Node is what [WithCallNode] named, empty when nothing did.
 	Node string
-	// Model is who actually served the call — the rung a panel picked or an
-	// escalation moved to — rather than the name the caller asked for.
+	// Model is who actually served the call: the concrete id the provider
+	// names in its answer when it names one — a floating alias such as
+	// `~deepseek/deepseek-v4-flash-latest` resolves on the router's side, per
+	// request, and the answer says what it resolved to — and otherwise the
+	// rung a panel picked or an escalation moved to.
 	Model string
+	// Requested is the id the call went out asking for — the pin or the
+	// configured model, alias and all — and equals Model when the provider
+	// named nothing. Pricing and lane keys that are spelled by the configured
+	// slug read this one.
+	Requested string
 	// ReportedModel is the model ID in the answer, when the provider supplied
 	// one. Strict callers retain this evidence even when rejecting a substitution.
 	ReportedModel string
@@ -279,7 +288,8 @@ func (c *Client) bankBilledUsage(ctx context.Context, model string, response *ai
 	billed := Billed{
 		GenerationID:     canonicalGenerationID(response.ID),
 		Node:             callNode(ctx),
-		Model:            model,
+		Model:            servedModelOr(response.Model, model),
+		Requested:        model,
 		ReportedModel:    response.Model,
 		PromptTokens:     response.Usage.PromptTokens,
 		CompletionTokens: response.Usage.CompletionTokens,
@@ -293,6 +303,26 @@ func (c *Client) bankBilledUsage(ctx context.Context, model string, response *ai
 		return
 	}
 	sink(billed)
+}
+
+// ResolvedFrom is the id this call asked for when the provider served it under
+// another — a floating alias it resolved — and empty when the two agree. It is
+// what a ledger row records beside Model.
+func (b Billed) ResolvedFrom() string {
+	requested := strings.TrimSpace(b.Requested)
+	if requested == strings.TrimSpace(b.Model) {
+		return ""
+	}
+	return requested
+}
+
+// servedModelOr is the model the provider named in its answer, or the model
+// that was asked for when the answer named none.
+func servedModelOr(reported, requested string) string {
+	if reported = strings.TrimSpace(reported); reported != "" {
+		return reported
+	}
+	return requested
 }
 
 // billAnswered bills an answer that arrived whole. One with no usage block is

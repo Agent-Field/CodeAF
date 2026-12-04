@@ -46,9 +46,12 @@ func (c Config) automationStore() *automation.Store {
 // automationTools is the `automation` tool when this conversation has a store
 // and is not itself a run of one: NOTHING AN AUTOMATION DOES MAY ARM ANOTHER.
 // [Config.mayAutomate] is that whole rule, and the page reads it too.
+//
+// A Personal workstream's conversation has `ws_remind` in its place
+// (workstream_remind.go): a reminder or a watch for the workstream.
 func (a *Agent) automationTools() []bare.Tool {
 	if !a.config.mayAutomate() {
-		return nil
+		return a.wsRemindTools()
 	}
 	return []bare.Tool{{
 		Name:        "automation",
@@ -188,6 +191,13 @@ func (a *Agent) automationPropose(ctx context.Context, store *automation.Store, 
 	if problem != "" {
 		return rejectToolArguments(ctx, problem), true, nil
 	}
+	return a.proposeAutomation(ctx, store, item, parsed.When.Words, now, a.config.StandingOrders)
+}
+
+// proposeAutomation puts a built automation on the card and keeps it on the
+// yes. keepProposed saves it as proposed before the card is up, so the app
+// lists it and NOTHING RUNS BEFORE RATIFY: the card's yes ratifies it.
+func (a *Agent) proposeAutomation(ctx context.Context, store *automation.Store, item automation.Automation, whenWords string, now time.Time, keepProposed bool) (string, bool, error) {
 	if err := item.Validate(); err != nil {
 		return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 	}
@@ -197,7 +207,7 @@ func (a *Agent) automationPropose(ctx context.Context, store *automation.Store, 
 	}
 	notice := AutomationNotice{
 		Automation: item,
-		WhenWords:  firstNonEmptyString(strings.TrimSpace(parsed.When.Words), automation.Describe(item.Schedule, now)),
+		WhenWords:  firstNonEmptyString(strings.TrimSpace(whenWords), automation.Describe(item.Schedule, now)),
 		Exact:      automation.Exact(item.Schedule),
 		Next:       next,
 		CostWords:  a.automationCostWords(item, now),
@@ -207,7 +217,7 @@ func (a *Agent) automationPropose(ctx context.Context, store *automation.Store, 
 	// lists it and can agree to it from its own window, and the card names it.
 	// Nothing runs before the yes, and the card's no takes it away again.
 	proposed := ""
-	if a.config.StandingOrders {
+	if keepProposed {
 		item.Status = automation.StatusProposed
 		if item.Action.Do != "" && item.Trust == "" {
 			item.Trust = automation.TrustAsksFirst

@@ -119,7 +119,10 @@ type Order struct {
 	When      string `json:"when"`
 	WhenExact string `json:"when_exact,omitempty"`
 	// Does is the brief, or the reminder's line; Wont what it must never do.
-	Does      string `json:"does"`
+	Does string `json:"does"`
+	// Condition is a watch's sentence, checked against every look; absent on
+	// every other kind.
+	Condition string `json:"condition,omitempty"`
 	Wont      string `json:"wont,omitempty"`
 	AnswersIn string `json:"answers_in" enum:"chat,crew,everywhere,not_here"`
 	// Workstream is the workstream it keeps running for, absent for one that

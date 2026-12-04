@@ -63,11 +63,14 @@ const (
 type appCall struct {
 	id, tool, args, hint, title string
 	run                         string
-	turn                        uint64
-	facts                       appwire.ToolFacts
-	ended                       bool
-	ok                          *bool
-	summary, detail             string
+	// connector is the display name of the account the call acts through,
+	// said at its start, so its end is said by the same name.
+	connector       string
+	turn            uint64
+	facts           appwire.ToolFacts
+	ended           bool
+	ok              *bool
+	summary, detail string
 	// path is the call's output file, open in file while output arrives;
 	// lines counts its complete lines, partial is the line still being
 	// written, and tail the last complete lines.
@@ -236,6 +239,7 @@ func (b *appBackend) callBegan(a *appAgent, agent string, turn uint64, event ses
 		}
 		c.run = event.RunID
 		c.tool, c.args, c.hint, c.title, c.turn = event.Tool, event.Args, event.Hint, title, turn
+		c.connector = event.ServiceName
 		kind := appToolKind(event.Tool, event.Service, category)
 		if c.facts.Ask != "" {
 			kind = appwire.ToolAsksFirst
@@ -300,11 +304,25 @@ func (b *appBackend) rowLocked(agent string, c *appCall) appwire.TurnTool {
 		phase = appwire.PhaseEnd
 	}
 	row := appwire.TurnTool{RunID: c.run, Agent: agent, Turn: c.turn, Call: c.id, Name: c.tool, Title: c.title, Phase: phase, OK: c.ok, Summary: c.summary, Detail: c.detail}
+	row.Label = c.labelLocked()
 	row.ToolFacts = c.factsLocked()
 	if c.ended && c.ok != nil && *c.ok && !c.facts.Refused && !c.facts.RejectedBeforeRun {
 		row.Causes = afiresult.CausesOf(c.tool, json.RawMessage(c.args))
 	}
 	return row
+}
+
+// labelLocked is the call's step in plain words for where it is
+// (session.ToolStepWords). Callers hold the log's lock.
+func (c *appCall) labelLocked() string {
+	words := session.ToolStepWords(c.tool, c.connector)
+	switch {
+	case !c.ended:
+		return words.Running
+	case c.ok != nil && *c.ok:
+		return words.Done
+	}
+	return words.Failed
 }
 
 // sayTool reads the live meter only after the caller has released its locks,

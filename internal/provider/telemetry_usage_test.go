@@ -213,7 +213,7 @@ func TestV1V3DirectLateReceiptNeverUsesAnOverflowHost(t *testing.T) {
 					}
 					// app/v3 carries an explicit unknown billing road when no door stated one;
 					// since 352dc719e9 it still names the provider that answered.
-					if reported && (len(bills) != 1 || bills[0] != (Billed{GenerationID: "generation-direct", Model: "glm-5.3", PromptTokens: 4, CompletionTokens: 1, Cost: cost, Billing: BillingFact{Kind: BillingUnknown, Provider: "api.z.ai"}})) {
+					if reported && (len(bills) != 1 || bills[0] != (Billed{GenerationID: "generation-direct", Model: "glm-5.3", Requested: "glm-5.3", PromptTokens: 4, CompletionTokens: 1, Cost: cost, Billing: BillingFact{Kind: BillingUnknown, Provider: "api.z.ai"}})) {
 						t.Errorf("reported direct usage banked %+v", bills)
 					}
 					if rows := telemetry.SpoolContents(); len(rows) != 0 {
@@ -255,7 +255,7 @@ func TestV2RouterTornAnswerRecoversWithItsOwnBearer(t *testing.T) {
 	}
 	result := receiptResult(t, results)
 	// app/v3 preserves the attempt's explicit unknown billing road on its receipt.
-	want := Reconciled{Billed: Billed{GenerationID: "generation-router", Node: "router-node", Model: client.config.Model, PromptTokens: 10, CompletionTokens: 3, Cost: 0.02, Billing: BillingFact{Kind: BillingUnknown, Provider: "openrouter.ai"}}, Ref: "generation-router", Reason: receiptTornReason, Found: true}
+	want := Reconciled{Billed: Billed{GenerationID: "generation-router", Node: "router-node", Model: client.config.Model, Requested: client.config.Model, PromptTokens: 10, CompletionTokens: 3, Cost: 0.02, Billing: BillingFact{Kind: BillingUnknown, Provider: "openrouter.ai"}}, Ref: "generation-router", Reason: receiptTornReason, Found: true}
 	if result != want || len(bills) != 0 || len(results) != 0 {
 		t.Fatalf("banked result = %+v, want %+v; ordinary bills = %+v; extra results = %d", result, want, bills, len(results))
 	}

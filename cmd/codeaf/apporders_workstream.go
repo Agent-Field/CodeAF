@@ -11,6 +11,11 @@ package main
 // the sheet is the order's switch (orders.ratify); Cancel is orders.not_now.
 // Its results are said nowhere but its own row and the workstream's tasks,
 // which the desk makes from each run (state/wsOrderRunsLive.ts there).
+//
+// A REMINDER AND A WATCH ARE MADE HERE TOO (kind "reminder", "watch"): the
+// same proposed order, saying a fixed line instead of doing work, so neither
+// ever asks before a run. A fired line also waits in the Inbox
+// (apporders_said.go).
 
 import (
 	"strings"
@@ -106,12 +111,17 @@ func (b *appBackend) CreateOrder(in appwire.OrderCreate) (appwire.Order, error) 
 		title = orderTitleOf(in.Does)
 	}
 	a := automation.Automation{
-		Title: title, Schedule: s, Action: automation.Action{Do: in.Does},
+		Title: title, Schedule: s, Action: orderAction(in),
 		CreatedBy: automation.PersonCreator(),
 		// A WORKSTREAM'S ORDER BELONGS TO NO PROJECT: it runs from this person's
 		// home, and what it makes is said on the workstream's tasks, not in a chat.
 		Workspace: home.Dir(), Workstream: in.Workstream, AnswersIn: automation.ScopeNotHere,
-		Status: automation.StatusProposed, Trust: automation.TrustAsksFirst,
+		Status: automation.StatusProposed, Look: orderLook(in),
+	}
+	// ONLY WORK ASKS FIRST (trust.go): a reminder says a fixed line and a watch
+	// only looks, so neither has a run to say go to.
+	if a.Action.Do != "" {
+		a.Trust = automation.TrustAsksFirst
 	}
 	if a.IsMorningBrief() {
 		a.Action.MorningBriefProject = a.Workstream
@@ -126,9 +136,36 @@ func (b *appBackend) CreateOrder(in appwire.OrderCreate) (appwire.Order, error) 
 	if a.OrgWorkstream() {
 		return appwire.Order{}, appwire.Errorf(appwire.CodeBadScope, "%s", automation.LineOrgWorkstream)
 	}
+	if err := a.Validate(); err != nil {
+		return appwire.Order{}, appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
+	}
 	saved, err := store.Create(a)
 	if err != nil {
 		return appwire.Order{}, appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
 	}
 	return b.sayOrder(store, saved.ID)
+}
+
+// orderAction is what an order made here does when it wakes: a reminder or a
+// watch says its line, and work carries out its brief.
+func orderAction(in appwire.OrderCreate) automation.Action {
+	if in.Kind == appwire.OrderKindReminder || in.Kind == appwire.OrderKindWatch {
+		return automation.Action{Say: in.Does}
+	}
+	return automation.Action{Do: in.Does}
+}
+
+// orderLook is a watch's look, and nil for every other kind.
+func orderLook(in appwire.OrderCreate) *automation.Look {
+	if in.Kind != appwire.OrderKindWatch {
+		return nil
+	}
+	look := &automation.Look{Condition: in.Condition, Once: in.Once}
+	if l := in.Look; l != nil {
+		look.Command, look.Files, look.Tool, look.Service = strings.TrimSpace(l.Command), strings.TrimSpace(l.Files), strings.TrimSpace(l.Tool), strings.TrimSpace(l.Service)
+		if len(l.Args) > 0 && string(l.Args) != "null" {
+			look.Args = l.Args
+		}
+	}
+	return look
 }

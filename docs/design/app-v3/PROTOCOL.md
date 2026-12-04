@@ -1693,6 +1693,23 @@ carries `outcome`, its own word (`done`, `your-call`, `incomplete`, `stopped`,
 workstream is the desk's own address for it, a Personal id or `org:<connection>/<id>`,
 opaque to the engine.
 
+An engine whose hello also carries `workstream_reminders` makes a reminder and a watch
+through the same door: `orders.create {kind?, title?, when, does, workstream, condition?,
+look?, once?}`. `kind` is `reminder`, `watch`, or absent for work. For a reminder `does` is
+the line said when it fires and `when` its time (`at …` or `in …` once, `every …` for a
+rhythm). For a watch `when` is how often it looks (`every …`; one moment is `bad_params`),
+`look {command | files | tool, service?, args?}` what it looks at (exactly one of the three;
+a command and a files glob are read from the person's home), `condition` the sentence each
+look is checked against, `does` the line said when the condition turns true, and `once`
+ends it after the first time it speaks. `condition`, `look` and `once` on any other kind are
+`bad_params`. Both are saved `proposed` like work (nothing runs before `orders.ratify`) and,
+having no work to say go to, never ask first (`trust: trusted`). An order says a watch's
+`condition`. A run of either that says its line (outcome `done`) opens one Inbox item
+(`inbox.added`), id `order:<order id>/said-<run id>`, `ask.title` the line,
+`ask.subject {kind: automation, ref: <order id>}`, `ask.reason` the reminder's title or the
+watch's condition, and no options: it waits until `inbox.dismiss` (or `inbox.later`), and a
+dismissed line stays out across a restart; the order's next line replaces it.
+
 An engine whose hello carries `order_estimate` quotes an order before its switch.
 `orders.estimate {does, workstream, when?, budget_per_run_usd?}` answers `{model, estimate:
 true, basis, usd_per_run, exchanges, cap_usd?, runs_per_week, usd_per_week?, past_runs,
@@ -5849,6 +5866,16 @@ before the engine kept it.
 the step was said (the same meter as `agents.budget.get`'s `engine.spent_usd`,
 which can be ahead of the saved `Agent.spent_usd`); zero or unknown readings and
 history rows omit it, and absence means the engine did not say.
+
+`turn.tool` carries `label`, the step in a person's words in the tense of
+`phase` and `ok`: while the call runs (`phase: "begin"`) it is the running
+words ("Checking Gmail", "Drafting an automation"); once it ended with `ok:
+true` the past ("Checked Gmail"); once it ended otherwise the failure
+("Couldn't check Gmail"). A connector's own tool is said by the connector's
+display name ("Checked Notion"), and a tool with no words of its own is said
+generically ("Working on a step", "Finished a step", "A step didn't finish"),
+never by its id. Draw `label` as the step's line instead of naming the tool;
+absence means an engine that does not say it.
 
 Hello feature `turn.usage` advertises optional `turn.done.usage`, with
 `input_tokens`, `output_tokens` and `cost_usd`. The figures sum the usage

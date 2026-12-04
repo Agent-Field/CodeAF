@@ -114,6 +114,7 @@ func (b *appBackend) ordersRefresh(store *automation.Store, stamp *string, curso
 	cursor, runs, ok := b.ordersRead(store, cursor, seen)
 	if ok {
 		b.sayOrderAsksFrom(store, open, runs)
+		b.syncOrderSaidInbox()
 		*stamp = next
 	}
 	return cursor, true

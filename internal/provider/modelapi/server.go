@@ -72,7 +72,10 @@ type Completer interface {
 // Charge is one priced answer, as the funnel billed it.
 type Charge struct {
 	// Model is the model that answered, in the funnel's own spelling.
-	Model     string
+	Model string
+	// Requested is the id the call asked for when the provider served it
+	// under another (a floating alias it resolved), and empty otherwise.
+	Requested string
 	TokensIn  int
 	TokensOut int
 	Cached    int
@@ -908,7 +911,7 @@ func (s *Server) charge(bill *tally, billed provider.Billed, late bool) {
 	spent := s.meter(billed.Cost)
 	if s.config.Bank != nil {
 		s.config.Bank(Charge{
-			Model: strings.TrimSpace(billed.Model), TokensIn: billed.PromptTokens, TokensOut: billed.CompletionTokens,
+			Model: strings.TrimSpace(billed.Model), Requested: billed.ResolvedFrom(), TokensIn: billed.PromptTokens, TokensOut: billed.CompletionTokens,
 			Cached: billed.CachedTokens, CostUSD: billed.Cost, Spent: spent, Late: late, Quote: bill.quote,
 			GenerationID: billed.GenerationID,
 		})
