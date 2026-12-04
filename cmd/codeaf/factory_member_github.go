@@ -85,18 +85,38 @@ func factoryMemberPeople(token string) *factorygithub.PeopleLoader {
 // resetFactoryMemberReads closes every member's loaders and forgets the last
 // reads, for a test.
 func resetFactoryMemberReads() {
-	factoryMemberCaches.Lock()
-	rules, people := factoryMemberCaches.rules, factoryMemberCaches.people
-	factoryMemberCaches.rules = map[string]*factorygithub.PipelineLoader{}
-	factoryMemberCaches.people = map[string]*factorygithub.PeopleLoader{}
-	factoryMemberCaches.last = map[string]pipeline.File{}
-	factoryMemberCaches.Unlock()
+	rules, people := detachFactoryMemberReads()
 	for _, loader := range rules {
 		loader.Close()
 	}
 	for _, loader := range people {
 		loader.Close()
 	}
+}
+
+func detachFactoryMemberReads() (map[string]*factorygithub.PipelineLoader, map[string]*factorygithub.PeopleLoader) {
+	factoryMemberCaches.Lock()
+	defer factoryMemberCaches.Unlock()
+	rules, people := factoryMemberCaches.rules, factoryMemberCaches.people
+	factoryMemberCaches.rules = map[string]*factorygithub.PipelineLoader{}
+	factoryMemberCaches.people = map[string]*factorygithub.PeopleLoader{}
+	factoryMemberCaches.last = map[string]pipeline.File{}
+	return rules, people
+}
+
+// keepMemberRead and lastMemberRead are each repository's last pipeline read
+// a member's request made.
+func keepMemberRead(repo string, f pipeline.File) {
+	factoryMemberCaches.Lock()
+	defer factoryMemberCaches.Unlock()
+	factoryMemberCaches.last[strings.ToLower(repo)] = f
+}
+
+func lastMemberRead(repo string) (pipeline.File, bool) {
+	factoryMemberCaches.Lock()
+	defer factoryMemberCaches.Unlock()
+	f, ok := factoryMemberCaches.last[strings.ToLower(repo)]
+	return f, ok
 }
 
 // factoryMemberAccess is the member's access for a read marked as theirs:
@@ -124,9 +144,7 @@ func factoryMainRead(ctx context.Context, repo, dir, personal string) (pipeline.
 	}
 	f, err := factoryMemberRules(token).Load(ctx, repo, dir, "")
 	if err == nil && f.Source != "" {
-		factoryMemberCaches.Lock()
-		factoryMemberCaches.last[strings.ToLower(repo)] = f
-		factoryMemberCaches.Unlock()
+		keepMemberRead(repo, f)
 	}
 	return pipeline.MergePersonal(f, personal, err)
 }
@@ -138,9 +156,7 @@ func factoryMainRead(ctx context.Context, repo, dir, personal string) (pipeline.
 // members only as them, and every reader that decides (a create, a start, a
 // merge) reads again with the member's request ([factoryPipelineRead]).
 func factoryServerRepoRead(st *store.Store, repo, dir string) (pipeline.File, error) {
-	factoryMemberCaches.Lock()
-	f, ok := factoryMemberCaches.last[strings.ToLower(repo)]
-	factoryMemberCaches.Unlock()
+	f, ok := lastMemberRead(repo)
 	var err error
 	switch {
 	case ok:
