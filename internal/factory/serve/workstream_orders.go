@@ -134,6 +134,10 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	if !h.decode(w, r, &body, false) {
 		return
 	}
+	deskTurn, ok := h.deskAfiTurn(w, r, body.AfiTurn, wordsClaimAfi(body.WordsBy))
+	if !ok {
+		return
+	}
 	if body.On == nil || *body.On {
 		if !h.serverAgentServed() {
 			h.fail(w, http.StatusConflict, errOrdersNotRun.Error())
@@ -203,6 +207,10 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 		}
 		if fromAfi {
 			return ow.RecordTurnCreation(store.TurnCreation{WS: ws.ID, Person: v.Handle, Chat: call.chat, Turn: call.turn,
+				ID: made.ID, Kind: "order", Rev: made.Rev, Deadline: now.Add(taskDeleteUndo)})
+		}
+		if deskTurn != "" {
+			return ow.RecordTurnCreation(store.TurnCreation{WS: ws.ID, Person: v.Handle, Turn: deskTurn,
 				ID: made.ID, Kind: "order", Rev: made.Rev, Deadline: now.Add(taskDeleteUndo)})
 		}
 		return nil

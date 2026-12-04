@@ -120,6 +120,10 @@ type OrgOrderCreateParams struct {
 	// org_order_ci_trigger): {kind: "ci_failed", repo: "owner/name"}, a repo
 	// the workstream links, with budget_per_run_usd set.
 	Trigger *factory.OrderTrigger `json:"trigger,omitempty"`
+	// AfiTurn names the desk's Afi turn that made it ("desk_…", hello
+	// afi_desk_turn_undo), sent only with Afi's words: the server keeps the
+	// turn's receipt for afi.turn.effects and afi.turn.undo.
+	AfiTurn string `json:"afi_turn,omitempty"`
 }
 
 // OrgOrderEdit is what an edit replaces: title, schedule, brief and budget.
@@ -269,7 +273,8 @@ func init() {
 			WordsBy         string                `json:"words_by,omitempty"`
 			On              *bool                 `json:"on,omitempty"`
 			Trigger         *factory.OrderTrigger `json:"trigger,omitempty"`
-		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy), p.On, p.Trigger}}, nil
+			AfiTurn         string                `json:"afi_turn,omitempty"`
+		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy), p.On, p.Trigger, strings.TrimSpace(p.AfiTurn)}}, nil
 	})
 	methods["factory.org_workstream_order_update"] = orgMethod[OrgOrderUpdateParams, OrgOrder]("factory.org_workstream_order_update", func(p OrgOrderUpdateParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)

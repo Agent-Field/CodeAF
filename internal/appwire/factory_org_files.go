@@ -81,6 +81,10 @@ type OrgFileCreateParams struct {
 	Data     []byte              `json:"data,omitempty"`
 	Mime     string              `json:"mime,omitempty"`
 	Target   *factory.FileTarget `json:"target,omitempty"`
+	// AfiTurn names the desk's Afi turn that made it ("desk_…", hello
+	// afi_desk_turn_undo), sent only with Afi's words: the server keeps the
+	// turn's receipt for afi.turn.effects and afi.turn.undo.
+	AfiTurn string `json:"afi_turn,omitempty"`
 }
 
 // OrgFileUpdateParams renames a file, changes its task links, or says its
@@ -188,7 +192,8 @@ func init() {
 			Data     []byte              `json:"data,omitempty"`
 			Mime     string              `json:"mime,omitempty"`
 			Target   *factory.FileTarget `json:"target,omitempty"`
-		}{p.Kind, name, p.Folder, p.FromChat, p.FromTask, p.MadeBy, p.BodyMD, p.CanvasID, p.URL, p.Repo, p.Data, p.Mime, p.Target}
+			AfiTurn  string              `json:"afi_turn,omitempty"`
+		}{p.Kind, name, p.Folder, p.FromChat, p.FromTask, p.MadeBy, p.BodyMD, p.CanvasID, p.URL, p.Repo, p.Data, p.Mime, p.Target, strings.TrimSpace(p.AfiTurn)}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/files", Body: body}, nil
 	}), one)
 	methods["factory.org_workstream_file_update"] = filled(orgMethod[OrgFileUpdateParams, OrgWorkstreamFile]("factory.org_workstream_file_update", func(p OrgFileUpdateParams) (OrgRequest, error) {

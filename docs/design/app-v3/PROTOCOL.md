@@ -2354,6 +2354,25 @@ and `work_next_attention`. Turn undo has a 30-second window and requires the
 creation revision. External receipts use a local receipt ID and can expose an
 original `object_id`, a `provider` and an `undo_unavailable_reason`.
 
+Hello `afi_desk_turn_undo` (also in the server's `/v1/features`) gives the
+desk's own Afi the same undo for what it makes through the person's token in
+an organization's project. `factory.org_workstream_task_create`,
+`factory.org_workstream_order_create` and `factory.org_workstream_file_create`
+take `afi_turn`, the desk's name for the Afi turn that made the thing:
+`desk_` and up to 120 of `A-Z a-z 0-9 . _ -` (the server agent's turns are
+`turn_…`, so the two never meet). It is sent only beside Afi's words
+(`words_by: "afi"`, or a file's `made_by: {kind: "afi"}`); otherwise, or
+misnamed, the create is refused with 422 and nothing is made. The server
+keeps that turn's receipt for the signed-in person with no chat, and
+`afi.turn.effects {ws, turn}` and `afi.turn.undo {ws, turn, objects:[{id,
+rev}]}` — `chat` left out — answer it with every rule unchanged: only that
+turn's creations, only the person who made them, within the 30-second
+window, at the creation revision (412 "Expected the creation revision" when
+it differs), and each kind by its own conditions (a task still up next with
+nothing waiting on it, an automation still off and never run, an unused link
+or folder). A task created already running keeps no receipt. Undo on a
+Personal workstream stays the desk's own.
+
 Hello `afi_result_anchors` says Afi's results carry their causes. A cause id
 is `mail:<message id>`, `calendar:<event id>`, `slack:<channel>/<ts>`,
 `job:<factory>/<number>` or `run:<automation id>/<run id>`. A `turn.tool` end

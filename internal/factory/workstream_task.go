@@ -3,6 +3,7 @@ package factory
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1008,6 +1009,11 @@ type TaskCreate struct {
 	// person's token). It only ever lowers trust (WordsAuthor): "person", or
 	// leaving it out, changes nothing, and older clients send none.
 	WordsBy string `json:"words_by,omitempty"`
+	// AfiTurn names the desk's Afi turn that made the task ("desk_…"), sent
+	// only beside WordsBy "afi": the server keeps the turn's receipt, so
+	// afi.turn.effects and afi.turn.undo take it back as they do the server
+	// agent's own creations ([DeskAfiTurnValid]).
+	AfiTurn string `json:"afi_turn,omitempty"`
 	// Parent makes the new task a subtask of a live task in the same
 	// workstream that the creator can see.
 	Parent string `json:"parent,omitempty"`
@@ -1028,6 +1034,14 @@ func WordsAuthor(by, claimed string) string {
 	}
 	return TaskByAfi
 }
+
+// deskAfiTurnPattern is the name a desk gives its Afi turn: desk_ and up to
+// 120 of A-Z a-z 0-9 . _ -. The server agent's turns are turn_…, so a desk's
+// receipt never shares a turn with the server's.
+var deskAfiTurnPattern = regexp.MustCompile(`^desk_[A-Za-z0-9._-]{1,120}$`)
+
+// DeskAfiTurnValid is whether turn names a desk's Afi turn.
+func DeskAfiTurnValid(turn string) bool { return deskAfiTurnPattern.MatchString(turn) }
 
 // StampWords records author as the writer of t's title and request.
 func StampWords(t *WorkstreamTask, author string) { t.TitleBy, t.RequestBy = author, author }

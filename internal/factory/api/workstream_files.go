@@ -74,6 +74,9 @@ type FileNew struct {
 	Data     []byte              `json:"data,omitempty"`
 	Mime     string              `json:"mime,omitempty"`
 	Target   *factory.FileTarget `json:"target,omitempty"`
+	// AfiTurn is the desk's Afi turn that made the file, sent only with
+	// made_by kind "afi" (factory.TaskCreate.AfiTurn).
+	AfiTurn string `json:"afi_turn,omitempty"`
 }
 
 // FilePatch is any subset of a file's name, task links, and whether its
