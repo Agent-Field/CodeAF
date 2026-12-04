@@ -73,6 +73,18 @@ func v3Subharnesses(settings config.Config, models *catalog.Catalog, model strin
 	if err != nil {
 		return off
 	}
+	// THE RUNNER'S MACHINERY GOES TO THE STATE ROOT, NOT THE WORKSPACE. The
+	// registry's runners are leaves (a fronted linear), and a leaf opens its
+	// turn recorder through the workspace's scratch path on every run. Without
+	// this, a program launched from a conversation in a person's repository
+	// would leave `.codeaf/trace/` untracked in it — the #1758 defect, on this
+	// surface. Same helper the headless doors reach it through; same silent-off
+	// posture as every other failure this assembly answers.
+	scratchRoot, err := scratchRootFor(space.Root())
+	if err != nil {
+		return off
+	}
+	space = space.WithScratch(scratchRoot)
 	// The client is built the way every other client on this path is
 	// (chatv3_harness.go, and internal/session's own agent.go): a plain adapter
 	// rather than [config.Config.Client]'s router. The router keeps a ledger that

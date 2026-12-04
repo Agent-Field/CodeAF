@@ -323,3 +323,86 @@ func TestExecBinaryNamesItsKeptBranchAndVerdict(t *testing.T) {
 		t.Fatalf("kept_branch = %v, want work-branch\n%s", got, fields)
 	}
 }
+
+// fakeOpenRouterWritingOneFile answers the first completion with a `write`
+// tool call and every completion after it with the finished answer, so an
+// exec run leaves exactly one file in the workspace.
+func fakeOpenRouterWritingOneFile(t *testing.T) *httptest.Server {
+	t.Helper()
+	answer, err := json.Marshal(smokeAnswer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := `{"model":"test/model","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"",` +
+		`"tool_calls":[{"id":"call-1","type":"function","function":{"name":"write","arguments":"{\"path\":\"note.txt\",\"text\":\"the note\"}"}}]}}],` +
+		`"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`
+	finish := `{"model":"test/model","choices":[{"index":0,"finish_reason":"stop",` +
+		`"message":{"role":"assistant","content":` + string(answer) + `}}],` +
+		`"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if strings.Contains(request.URL.Path, "/models") {
+			_, _ = writer.Write([]byte(`{"data":[]}`))
+			return
+		}
+		calls++
+		if calls == 1 {
+			_, _ = writer.Write([]byte(first))
+			return
+		}
+		_, _ = writer.Write([]byte(finish))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// #1758 reproduced end to end: an `exec` in a person's repository leaves no
+// untracked machinery behind, because the run's own files — the turn recorder
+// under `.codeaf/trace/`, job logs, `.obs/` spills — go to codeaf's state root
+// instead of the directory the worker worked in.
+func TestExecBinaryLeavesTheRepositoryClean(t *testing.T) {
+	binary := buildCodeafStamped(t, "v0.0.0-smoke")
+	server := fakeOpenRouter(t)
+	env, _ := smokeEnv(t, server.URL)
+	workspace := gitWorkspaceOn(t, "work-branch")
+
+	stdout, stderr, code := runSmoke(t, binary, env, "say hello\n",
+		"exec", "--json", "-w", workspace, "--turns", "3", "--budget", "20000", "--timeout", "120")
+	if code != 0 {
+		t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	out, err := gitIn(workspace, "status", "--porcelain")
+	if err != nil {
+		t.Fatalf("git status: %v\n%s", err, out)
+	}
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("the run left untracked machinery in the repository:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".codeaf")); !os.IsNotExist(err) {
+		t.Fatal(".codeaf exists inside the person's repository")
+	}
+}
+
+// The same check when the run actually produces work: `git status` shows the
+// deliverable and nothing else — the harness's own machinery must not stand
+// beside it.
+func TestExecBinaryLeavesOnlyTheOneFileTheRunWrote(t *testing.T) {
+	binary := buildCodeafStamped(t, "v0.0.0-smoke")
+	server := fakeOpenRouterWritingOneFile(t)
+	env, _ := smokeEnv(t, server.URL)
+	workspace := gitWorkspaceOn(t, "work-branch")
+
+	stdout, stderr, code := runSmoke(t, binary, env, "write note.txt\n",
+		"exec", "--json", "-w", workspace, "--turns", "3", "--budget", "20000", "--timeout", "120")
+	if code != 0 {
+		t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	out, err := gitIn(workspace, "status", "--porcelain")
+	if err != nil {
+		t.Fatalf("git status: %v\n%s", err, out)
+	}
+	if strings.TrimSpace(out) != "?? note.txt" {
+		t.Fatalf("git status shows:\n%s\nwant exactly the one file the run wrote", out)
+	}
+}
