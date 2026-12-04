@@ -91,6 +91,7 @@ var (
 	verbPropose  = stepVerb{"propose", "proposing", "proposed"}
 	verbRaise    = stepVerb{"raise", "raising", "raised"}
 	verbRead     = stepVerb{"read", "reading", "read"}
+	verbSetUp    = stepVerb{"set up", "setting up", "set up"}
 	verbRecord   = stepVerb{"record", "recording", "recorded"}
 	verbRemove   = stepVerb{"remove", "removing", "removed"}
 	verbReport   = stepVerb{"report", "reporting", "reported"}
@@ -253,6 +254,7 @@ var stepPhrases = map[string]stepPhrase{
 	"ws_task_comment":     {verbComment, "on a task"},
 	"ws_files":            {verbCheck, "files"},
 	"ws_file_read":        {verbRead, "a file"},
+	"ws_remind":           {verbSetUp, "a reminder"},
 	"ws_file_create":      {verbCreate, "a file"},
 	"ws_file_suggest":     {verbSuggest, "a file edit"},
 	"ws_file_comment":     {verbComment, "on a file"},
