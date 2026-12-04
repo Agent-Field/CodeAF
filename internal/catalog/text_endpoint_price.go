@@ -7,6 +7,8 @@ import (
 	"math"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 )
 
 // TextRates are published US dollar rates per input token, output token, and
@@ -45,6 +47,14 @@ func TextEndpointRates(ctx context.Context, opts Options, id string) (TextRates,
 		return TextRates{}, err
 	}
 	entries := envelope.Data.Endpoints
+	if len(entries) == 0 && strings.HasPrefix(id, "~") {
+		// A floating id ("~vendor/model-latest") lists no endpoints of its own:
+		// it is served, and charged, as the model it points at (owner,
+		// 2026-12-04: every Afi reply on one failed "no enforceable quote ceiling").
+		if target, ok := aliasTargetOf(ctx, opts, id); ok {
+			return TextEndpointRates(ctx, opts, target)
+		}
+	}
 	const maxTextEndpointRows = 256
 	if len(entries) == 0 || len(entries) > maxTextEndpointRows {
 		return TextRates{}, errors.New("model catalog: missing or oversized endpoint rates")
@@ -91,4 +101,41 @@ func (r *TextRates) add(fields map[string]json.RawMessage) {
 func textRate(raw json.RawMessage) (float64, bool) {
 	rate, ok := rawNumber(raw)
 	return rate, ok && rate >= 0 && !math.IsNaN(rate) && !math.IsInf(rate, 0)
+}
+
+// aliasTargetTTL is how long a floating id's target is trusted before the
+// model list is read again: the router moves "-latest" ids on new releases.
+const aliasTargetTTL = time.Hour
+
+var aliasTargets sync.Map // base URL + " " + id -> aliasTarget
+
+type aliasTarget struct {
+	id string
+	at time.Time
+}
+
+// aliasTargetOf reads where a floating id points from the router's model
+// list, which names it (alias_target.slug) where the id's own endpoint
+// listing does not. A target that floats again is not followed.
+func aliasTargetOf(ctx context.Context, opts Options, id string) (string, bool) {
+	key := strings.TrimRight(opts.BaseURL, "/") + " " + id
+	if hit, ok := aliasTargets.Load(key); ok && time.Since(hit.(aliasTarget).at) < aliasTargetTTL {
+		return hit.(aliasTarget).id, true
+	}
+	models, err := fetch(ctx, opts)
+	if err != nil {
+		return "", false
+	}
+	for _, m := range models {
+		if m.ID != id {
+			continue
+		}
+		target := strings.TrimSpace(m.AliasTarget)
+		if target == "" || target == id || strings.HasPrefix(target, "~") {
+			return "", false
+		}
+		aliasTargets.Store(key, aliasTarget{id: target, at: time.Now()})
+		return target, true
+	}
+	return "", false
 }
