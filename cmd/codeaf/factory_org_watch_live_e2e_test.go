@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -43,7 +44,10 @@ func TestLiveOrganizationReminderAndPlainWatchSayTheirLines(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "operator.json"), []byte(`{"login":"owner","claimed_at":"2026-01-01T12:00:00Z"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h := serve.New(factory.Seam{}, serve.Config{
+	seam := factory.Seam{GitHub: func(context.Context) (factory.GitHubLink, error) {
+		return factory.GitHubLink{Login: "owner"}, nil
+	}}
+	h := serve.New(seam, serve.Config{
 		Mode: api.FactoryTeam, Name: "Watch check", Address: "https://factory.test",
 		AccessToken: "test-floor-token", TokensPath: filepath.Join(dir, "tokens.json"), Store: st,
 		WorkstreamAgent: factoryWorkstreamAgent(st, func() (config.Config, error) { return config.Config{Model: model}, nil }),
