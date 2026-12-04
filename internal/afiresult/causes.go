@@ -117,11 +117,22 @@ func first(raw json.RawMessage) string {
 // readVerbs name tools that only look: a call to one is never a result.
 var readVerbs = map[string]bool{"get": true, "list": true, "search": true, "read": true, "find": true, "fetch": true, "query": true}
 
-// Acting reports whether a tool, by its name, can change something. A name
-// with a reading verb in it (get, list, search, read, find, fetch, query)
-// only looks.
+// workspaceTools are the coding harness's own tools (internal/seniordev/tool):
+// a shell command, a file read or written, a pattern searched. They are how a
+// crew works, not something it did for the person: a run that ran ten shell
+// commands has no ten results, and a command is never shown as one (owner,
+// 2026-12-04: "Afi also handled 10 things quietly" listed raw git commands).
+var workspaceTools = map[string]bool{
+	"bash": true, "read": true, "glob": true, "grep": true, "edit": true, "write": true,
+	"webfetch": true, "websearch": true, "apply_patch": true, "question": true, "submit": true,
+}
+
+// Acting reports whether a tool, by its name, can change something for the
+// person. A name with a reading verb in it (get, list, search, read, find,
+// fetch, query) only looks, and the coding harness's own tools are the work's
+// machinery, never a result.
 func Acting(tool string) bool {
-	if strings.TrimSpace(tool) == "" {
+	if strings.TrimSpace(tool) == "" || workspaceTools[strings.ToLower(strings.TrimSpace(tool))] {
 		return false
 	}
 	for _, word := range nameWords(tool) {
