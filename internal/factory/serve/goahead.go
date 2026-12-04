@@ -61,6 +61,23 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	if h.config.Store != nil {
 		out.Features = append(out.Features, api.FeatureOrgScope)
 	}
+	// A person's activity history and profile appearance are an
+	// organization's (api/org_features.go), and a canvas command line needs
+	// canvas-core beside the store.
+	if h.spacesServed() {
+		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureOrgProfileAppearance, api.FeatureOrgChatPayer)
+		// A chat is filed in a project only where chats run on this server.
+		if h.config.Hosted != nil && h.config.Hosted.state != nil {
+			out.Features = append(out.Features, api.FeatureOrgCodingChatProject)
+		}
+	}
+	if h.CanvasesServed() {
+		out.Features = append(out.Features, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply)
+	}
+	// The Factory ledger's reads are mounted with the Factory's model door.
+	if fc := h.config.FactoryMeter; fc != nil && fc.state != nil {
+		out.Features = append(out.Features, api.FeatureOrgFactorySpend)
+	}
 	h.write(w, http.StatusOK, out)
 }
 

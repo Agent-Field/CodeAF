@@ -505,6 +505,9 @@ func dropRequestID(t *testing.T, res hostedResult) map[string]any {
 func TestC10_ClientCannotSupplyIdentityHeaders(t *testing.T) {
 	rg := newHostedRig(t)
 	hostile := hostedClientHeaders()
+	hostile[hostedAuthorHeader] = "different person"
+	// A message's sender on the chat's record is the verified handle, never a display name.
+	const author = "santosh"
 	check := func(t *testing.T, what string, before int) {
 		t.Helper()
 		got := rg.host.requests()[before:]
@@ -523,17 +526,18 @@ func TestC10_ClientCannotSupplyIdentityHeaders(t *testing.T) {
 					t.Fatalf("%s: %s %s carried %s: %v", what, seen.method, seen.path, name, values)
 				}
 			}
-			// The two headers that name an owner's window are this server's own, set on the wire and nowhere else.
+			// The headers that name an owner's window are this server's own and are set only on the wire.
 			onWire := strings.HasSuffix(seen.path, "/wire")
 			for name := range seen.header {
-				ours := onWire && (name == hostedWindowHeader || name == hostedWindowDeviceHeader)
+				ours := onWire && (name == hostedWindowHeader || name == hostedWindowDeviceHeader || name == hostedAuthorHeader)
 				if strings.HasPrefix(strings.ToLower(name), "x-codeaf-") && name != "X-Codeaf-Person" && !ours {
 					t.Fatalf("%s: %s %s carried %s", what, seen.method, seen.path, name)
 				}
 			}
-			if onWire && (seen.header.Get(hostedWindowHeader) != "santosh" || seen.header.Get(hostedWindowDeviceHeader) != "own") {
-				t.Fatalf("%s: the window was named %q (device %q), and only the server may name it",
-					what, seen.header.Get(hostedWindowHeader), seen.header.Get(hostedWindowDeviceHeader))
+			if onWire && (seen.header.Get(hostedWindowHeader) != "santosh" ||
+				seen.header.Get(hostedWindowDeviceHeader) != "own" ||
+				!reflect.DeepEqual(seen.header.Values(hostedAuthorHeader), []string{author})) {
+				t.Fatalf("%s: wanted the authenticated window, device and author for the signed-in person", what)
 			}
 		}
 	}

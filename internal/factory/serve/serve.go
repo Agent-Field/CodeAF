@@ -270,6 +270,9 @@ type Config struct {
 	// its model through (hosted_proxy.go). Nil, the default, registers
 	// nothing and changes no path's answer.
 	Hosted *HostedConfig
+	// FactoryMeter turns on the Factory's model door, its grants and its
+	// spend reads (factory_meter.go). Nil, the default, registers nothing.
+	FactoryMeter *FactoryMeterConfig
 }
 
 // Handler keeps the seam and host identity together for every response.
@@ -338,6 +341,9 @@ type Handler struct {
 	// pastLimitTold is each project and month already told it went past its
 	// monthly limit (scope_limits.go tellPastLimit).
 	pastLimitTold sync.Map
+	// canvasUnreadTurns is one lock for each canvas whose unread comments the
+	// agent door has handed over (workstream_agent_canvas.go canvasUnreadTurn).
+	canvasUnreadTurns sync.Map
 	// uploadWords holds each upload's words for a Files search, by the
 	// sha256 its bytes are kept under (workstream_files_search.go).
 	uploadWords uploadWordCache
@@ -530,9 +536,11 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.chatRoutes()
 	h.accessRoutes()
 	h.hostedRoutes()
+	h.factoryMeterRoutes()
 	h.botRoutes()
 	h.reconcileChatFolders()
 	h.backfillChats()
+	h.adoptHostedPlacements()
 	h.backfillSessions()
 	h.startGrantSweep()
 	h.mySpaceRoutes()
@@ -549,6 +557,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	// After presence and the documents, so a canvas registers its own
 	// presence kind and the canvas half of the documents' access.
 	h.canvasRoutes()
+	h.workstreamCanvasCommandRoutes()
 	if config.Store != nil {
 		// A team that owns an organization workstream cannot be deleted.
 		h.SetTeamOwnership(config.Store)
@@ -594,6 +603,7 @@ func (h *Handler) Close() {
 		}
 		h.closeHostedGuests()
 		h.closeHostedModels()
+		h.closeFactoryModels()
 		h.closeHostedRemovals()
 		h.closeGrantSweep()
 		h.closeOrders()
@@ -679,12 +689,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.modelProxy(w, r)
 		return
 	}
+	// A Factory service's model call and the runner's grants prove themselves
+	// with a Factory credential and have no sign-in (factory_meter.go).
+	if h.factoryMeterPath(r) {
+		h.factoryMeter(w, r)
+		return
+	}
 	if r.URL.Path == afiOAuthCallbackPath {
 		h.afiOAuthCallback(w, r)
 		return
 	}
 	if h.gitPath(r) {
 		h.hostedGit(w, r)
+		return
+	}
+	if h.config.Hosted != nil && h.config.Hosted.state != nil && r.URL.Path == hostedCanvasPath {
+		h.hostedCanvasRequest(w, r)
 		return
 	}
 	if markPreMutation(r) {

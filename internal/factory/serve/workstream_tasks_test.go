@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -292,6 +293,29 @@ func TestTaskTransferChecksOwnerRecipientAndRevision(t *testing.T) {
 	}
 }
 
+// A comment that starts a named agent's paid turn needs Edit, as the estimate
+// it is approved from does: Comment alone adds words and spends nothing.
+func TestCanCommentCannotStartAnAgentTurnFromAComment(t *testing.T) {
+	o, path := taskOrg(t, "comment")
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Draft notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	var refused map[string]any
+	o.do(t, "abir", "POST", path+"/tasks/"+made.ID+"/comment", -1, map[string]string{
+		"text": "Tighten this.", "agent_chat": "ch_01J00000000000000000000000", "model": "openai/gpt-5", "approval": "quote",
+	}, 403, &refused)
+	if !strings.Contains(fmt.Sprint(refused), "for edit") {
+		t.Fatalf("comment's agent turn refusal = %v", refused)
+	}
+	var thread struct {
+		Events []api.WorkstreamTaskEvent `json:"events"`
+	}
+	o.do(t, "santosh", "GET", path+"/tasks/"+made.ID, -1, nil, 200, &thread)
+	for _, e := range thread.Events {
+		if e.Text == "Tighten this." {
+			t.Fatalf("the refused comment was kept: %+v", e)
+		}
+	}
+}
+
 // EW7: a task's repository comes from the Factory job that does it, whether
 // the task stands for the job or names it as its doer.
 func TestTaskJobNamesTheJobThatDoesIt(t *testing.T) {
@@ -303,5 +327,39 @@ func TestTaskJobNamesTheJobThatDoesIt(t *testing.T) {
 	}
 	if n := taskJob(factory.WorkstreamTask{ID: "tk_b"}); n != 0 {
 		t.Fatalf("a task no job does names job %d", n)
+	}
+}
+
+// "CAN COMMENT" COMMENTS (owner, 2026-11-26: Cat had Can comment and every
+// comment was refused with "only … for edit can change this workstream"). The
+// comment verb is enough for a plain comment; any other note still needs Edit,
+// and Can view is refused in words that say what is missing.
+func TestCanCommentPostsAPlainCommentAndNothingMore(t *testing.T) {
+	o, path := taskOrg(t, "comment")
+	// The row says what the role allows, so the app hides the task's Owner and Done by (owner's video, 2026-11-26).
+	var row api.Workstream
+	o.do(t, "abir", "GET", path, -1, nil, 200, &row)
+	if row.MyRole != "comment" || strings.Join(row.MyVerbs, ",") != "view,comment" {
+		t.Fatalf("comment's row: role %q verbs %v", row.MyRole, row.MyVerbs)
+	}
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Draft notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	var said api.WorkstreamTaskEvent
+	o.do(t, "abir", "POST", path+"/tasks/"+made.ID+"/comment", -1, map[string]string{"text": "Hi, this is Abir."}, 201, &said)
+	if said.Text != "Hi, this is Abir." {
+		t.Fatalf("comment = %+v", said)
+	}
+	o.do(t, "abir", "POST", path+"/tasks/"+made.ID+"/comment", -1, map[string]string{"kind": "offer", "text": "Afi can add this", "offer_for": said.ID}, 403, nil)
+	var after api.WorkstreamTask
+	o.do(t, "abir", "GET", path+"/tasks/"+made.ID, -1, nil, 200, &after)
+	if after.Rev != made.Rev {
+		t.Fatalf("a comment changed the task: rev %d → %d", made.Rev, after.Rev)
+	}
+
+	v, vpath := taskOrg(t, "view")
+	vt := v.task(t, "santosh", vpath, api.TaskCreate{Title: "Draft notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	var refused map[string]any
+	v.do(t, "abir", "POST", vpath+"/tasks/"+vt.ID+"/comment", -1, map[string]string{"text": "Hi"}, 403, &refused)
+	if !strings.Contains(fmt.Sprint(refused), "not comment") {
+		t.Fatalf("view's refusal = %v", refused)
 	}
 }

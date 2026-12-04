@@ -87,8 +87,34 @@ type Sidecar struct {
 }
 
 // New is a sidecar keeping its canvases under root.
+//
+// The root is kept as its real path: canvas-core names a canvas's manager and
+// an agent's seat by the working directory it reads, which is always the real
+// one, so a root under a symlink (macOS's /var is /private/var) would seat an
+// agent canvas-core then does not recognize.
 func New(bin, root string) *Sidecar {
-	return &Sidecar{Bin: bin, Root: root, turns: map[string]chan struct{}{}}
+	return &Sidecar{Bin: bin, Root: realPath(root), turns: map[string]chan struct{}{}}
+}
+
+// realPath is path with its symlinks resolved, even when its last folders
+// are not made yet: the deepest one that exists is resolved and the rest
+// kept as they are.
+func realPath(path string) string {
+	if path == "" {
+		return path
+	}
+	path = filepath.Clean(path)
+	rest := ""
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
 }
 
 // turn serializes work on one canvas. An empty id shares a turn for requests
@@ -163,6 +189,21 @@ const AgentActor = "afi"
 // canvas, which files. This only carries it, with an environment that names
 // nothing of the server's own but the root.
 func (s *Sidecar) Command(ctx context.Context, id string, args []string, dir string, stdin []byte) (json.RawMessage, error) {
+	return s.CommandAs(ctx, id, "", args, dir, stdin)
+}
+
+// ViewerEnv names, to the `canvas` command line, the person a command is run
+// for (`person:<handle>`). canvas-core then reads as that person: `show`,
+// `marks`, `asset list` and `doc-reply` reach only what they are shown. It is
+// read from the environment and never from a flag, so nothing in a command's
+// own words can name another reader. A canvas program from before the
+// variable ignores it, which is why the caller still cuts a read's answer to
+// that person's view itself.
+const ViewerEnv = "WORKAF_CANVAS_VIEWER"
+
+// CommandAs is [Sidecar.Command] run for viewer, the person the agent is
+// answering. An empty viewer names nobody, as Command does.
+func (s *Sidecar) CommandAs(ctx context.Context, id, viewer string, args []string, dir string, stdin []byte) (json.RawMessage, error) {
 	if err := os.MkdirAll(s.Root, 0o700); err != nil {
 		return nil, err
 	}
@@ -170,6 +211,9 @@ func (s *Sidecar) Command(ctx context.Context, id string, args []string, dir str
 	turn <- struct{}{}
 	defer func() { <-turn }()
 	env := []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + dir, "WORKAF_CANVAS_ROOT=" + s.Root, "CODEAF_AGENT_DID=" + AgentActor}
+	if viewer != "" {
+		env = append(env, ViewerEnv+"="+viewer)
+	}
 	return s.exec(ctx, commandTimeout, append([]string{"--root", s.Root}, args...), dir, env, stdin)
 }
 

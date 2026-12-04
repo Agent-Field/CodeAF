@@ -1058,8 +1058,10 @@ var OperatorEnvPins = []string{
 	// and where the org's git helper answers for which hosts. The launcher sets
 	// them; nobody chooses them.
 	"CODEAF_ENGINE_IDLE",
+	"CODEAF_ORG_SESSION",
 	"CODEAF_FENCE_REQUIRE",
 	"CODEAF_FENCE_CONNECT_PORTS",
+	"CODEAF_HOSTED_CANVAS_URL",
 	"CODEAF_HOSTED_GIT_URL",
 	"CODEAF_HOSTED_GIT_HOSTS",
 	// The folder sessionhost hands a hosted chat's engine for its private phone
@@ -1089,6 +1091,15 @@ var OperatorEnvPins = []string{
 	"CODEAF_HOSTED_MODEL_URL",
 	"CODEAF_HOSTED_MODEL_UPSTREAM",
 	"CODEAF_HOSTED_MODEL_KEY",
+	// The Factory meter (cmd/codeaf/factory_meter_settings.go): its upstream, address and the key only the server holds.
+	"CODEAF_FACTORY_MODEL_KEY",
+	"CODEAF_FACTORY_MODEL_UPSTREAM",
+	"CODEAF_FACTORY_MODEL_URL",
+	"CODEAF_FACTORY_METER_URL",
+	// Each Factory service's scoped access to the meter: credentials, so plumbing.
+	"CODEAF_FACTORY_RUNNER_MODEL_TOKEN",
+	"CODEAF_FACTORY_SWEAF_MODEL_TOKEN",
+	"CODEAF_FACTORY_PRAF_MODEL_TOKEN",
 	"CODEAF_SERVER_KEY",
 	"CODEAF_HOSTED_SESSION_CAP_USD",
 	"CODEAF_HOSTED_HEARTBEAT",

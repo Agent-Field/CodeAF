@@ -153,6 +153,54 @@ func canvasActor(v Viewer) string {
 	return "person:" + v.Handle
 }
 
+// ── who wrote a mark ──
+//
+// THE SERVER SAYS WHO WROTE A MARK, NEVER THE REQUEST. canvas-core reads a
+// mark's writer from the shape's "by", so a "by" the client sent would sign a
+// pin, a reply or a resolution as anybody, and one that is not a string made
+// the canvas's marks unreadable for everyone. Every route that writes a mark
+// therefore does two things with the caller it authenticated:
+//
+//   - it sends them to canvas-core as the request's own "author" (the same
+//     `person:<handle>` it sends as "actor"), which canvas-core takes the
+//     writer from, and
+//   - it writes that same value over any "by" in the mark's shape, and refuses
+//     a "by" that is not a string, so a canvas-core that still reads the shape
+//     reads the truth too.
+//
+// A shape that carries no "by" is left without one, and a shape that is not
+// an object cannot carry one.
+
+// errCanvasMarkAuthor refuses a mark whose shape carries a "by" that is not a string.
+var errCanvasMarkAuthor = invalidf("a comment's author is set by the server: send no `by`, or send it as text")
+
+// ownCanvasMarkAuthor writes author over the "by" of a mark's decoded shape.
+// changed says the shape was rewritten.
+func ownCanvasMarkAuthor(shape map[string]any, author string) (changed bool, err error) {
+	sent, has := shape["by"]
+	if !has {
+		return false, nil
+	}
+	if _, text := sent.(string); !text {
+		return false, errCanvasMarkAuthor
+	}
+	shape["by"] = author
+	return true, nil
+}
+
+// ownCanvasMarkShape is ownCanvasMarkAuthor for a shape still in its bytes.
+func ownCanvasMarkShape(raw json.RawMessage, author string) (json.RawMessage, error) {
+	var shape map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &shape) != nil || shape == nil {
+		return raw, nil
+	}
+	changed, err := ownCanvasMarkAuthor(shape, author)
+	if err != nil || !changed {
+		return raw, err
+	}
+	return json.Marshal(shape)
+}
+
 // ── who is asking ──
 
 // findCanvas is the canvas the path names when the caller may do verb to it.
@@ -368,7 +416,13 @@ func (h *Handler) canvasAsset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sha := r.PathValue("sha")
+	h.writeCanvasAsset(w, r, c, r.PathValue("sha"), canvasActor(v))
+}
+
+// writeCanvasAsset answers one asset's bytes as viewer sees the canvas: a
+// picture try its author has neither shared nor used is not found for anyone
+// else (canvas-core's privacy rule, asked through viewer_asset).
+func (h *Handler) writeCanvasAsset(w http.ResponseWriter, r *http.Request, c factory.OrgCanvas, sha, viewer string) {
 	if !canvasSha.MatchString(sha) {
 		h.fail(w, http.StatusNotFound, "asset not found")
 		return
@@ -378,7 +432,7 @@ func (h *Handler) canvasAsset(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 		Path string `json:"path"`
 	}
-	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_asset", "viewer": canvasActor(v), "sha": sha}, &a)) {
+	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_asset", "viewer": viewer, "sha": sha}, &a)) {
 		return
 	}
 	// The path canvas-core answers is inside this canvas's own folder; one
@@ -395,6 +449,8 @@ func (h *Handler) canvasAsset(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	w.Header().Set("Content-Type", a.Mime)
 	w.Header().Set("X-Canvas-Asset-Name", a.Name)
+	// What a viewer may fetch depends on whose picture tries are shared, so
+	// the answer is never kept.
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, f)
@@ -753,6 +809,11 @@ func cleanCanvasOps(raw []json.RawMessage, v Viewer, now time.Time) (ops []map[s
 			if props, ok := op["props"].(map[string]any); ok && t == "put" && op["type"] == "version" {
 				props["by"] = me
 			}
+			if shape, ok := op["shape"].(map[string]any); ok && t == "mark" {
+				if _, err := ownCanvasMarkAuthor(shape, me); err != nil {
+					return nil, false, invalidf("op %d: %s", i+1, err.Error())
+				}
+			}
 		case "meta":
 			handsOnly = false
 			key, _ := op["key"].(string)
@@ -833,8 +894,14 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 	if handsOnly {
 		verb = factory.RoleComment
 	}
-	if !can(v, h.canvasItem(c), verb) {
+	item := h.canvasItem(c)
+	if !can(v, item, verb) {
 		h.refuse(w, http.StatusForbidden, canvasRefusal(verb), "role", "", nil, "")
+		return
+	}
+	hasComments := slices.ContainsFunc(ops, func(op map[string]any) bool { return op["t"] == "mark" })
+	if hasComments && !can(v, item, factory.RoleComment) {
+		h.refuse(w, http.StatusForbidden, canvasRefusal(factory.RoleComment), "role", "", nil, "")
 		return
 	}
 	if v.Handle == "" {
@@ -855,7 +922,12 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 	if deletesNodes(ops) {
 		before = h.nodesBeforeRemoval(r.Context(), c.ID)
 	}
-	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_apply", "viewer": canvasActor(v), "actor": canvasActor(v), "base_seq": body.BaseSeq, "ops": ops}, &out)) {
+	apply := map[string]any{"cmd": "viewer_apply", "viewer": canvasActor(v), "actor": canvasActor(v), "base_seq": body.BaseSeq, "ops": ops}
+	if hasComments {
+		// Who wrote the batch's marks, said by the server (ownCanvasMarkAuthor).
+		apply["author"] = canvasActor(v)
+	}
+	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, apply, &out)) {
 		return
 	}
 	if k := out.Conflict; k != nil {
@@ -864,6 +936,9 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 	}
 	if !handsOnly {
 		c = h.touchCanvas(c, v)
+	}
+	if hasComments {
+		h.keepCanvasOpComments(c, v, out.Ops)
 	}
 	h.publishCanvasSeq(api.EventCanvasChanged, c, v.Handle, out.Seq)
 	h.dropRemovedNodes(r.Context(), c.ID, before)
@@ -951,16 +1026,45 @@ func (h *Handler) createCanvasMark(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if strings.TrimSpace(mark.Text) == "" {
+	// A thread is resolved by a mark that may carry no words of its own
+	// (canvas_comments.go); every other mark made here is a comment.
+	if part, thread, _ := canvasCommentOf(mark.Shape); strings.TrimSpace(mark.Text) == "" && (part != canvasCommentResolved || thread == "") {
 		h.fail(w, http.StatusBadRequest, "a comment needs words")
 		return
 	}
-	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, map[string]any{"cmd": "viewer_mark", "viewer": canvasActor(v), "actor": canvasActor(v), "mark": mark})
+	if v.Handle == "" {
+		h.fail(w, http.StatusForbidden, "sign in to comment on a canvas")
+		return
+	}
+	var err error
+	if mark.Shape, err = ownCanvasMarkShape(mark.Shape, canvasActor(v)); h.workstreamRefused(w, err) {
+		return
+	}
+	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, h.canvasMarkRequest(v, c, mark))
 	if h.canvasFailed(w, err) {
 		return
 	}
+	var saved canvasMark
+	if json.Unmarshal(raw, &saved) == nil {
+		h.keepCanvasComments(c, v, []canvasMark{saved})
+	}
 	h.publishCanvasSeq(api.EventCanvasChanged, c, v.Handle, 0)
 	h.write(w, http.StatusCreated, raw)
+}
+
+// canvasMarkRequest is the canvas-core request that writes mark on c as v.
+//
+// "author" is who wrote it, from the caller this server authenticated
+// (ownCanvasMarkAuthor). "commenter" says the caller may comment on the canvas
+// and not change it: canvas-core then lets them resolve a thread they started
+// and nobody else's, where someone who can change the canvas resolves any. It
+// is left out for a caller who can change the canvas.
+func (h *Handler) canvasMarkRequest(v Viewer, c factory.OrgCanvas, mark any) map[string]any {
+	req := map[string]any{"cmd": "viewer_mark", "viewer": canvasActor(v), "actor": canvasActor(v), "author": canvasActor(v), "mark": mark}
+	if !can(v, h.canvasItem(c), factory.RoleEdit) {
+		req["commenter"] = true
+	}
+	return req
 }
 
 func (h *Handler) putCanvasAsset(w http.ResponseWriter, r *http.Request) {
@@ -1069,7 +1173,9 @@ func (h *Handler) importCanvas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.FromLocal = from
-	var assets []map[string]any
+	// Never null: canvas-core reads "assets" as a list, and a canvas with no
+	// pictures (most of them) was refused as "bad JSON … expected a sequence".
+	assets := []map[string]any{}
 	for _, a := range body.Assets {
 		if !canvasSha.MatchString(a.Sha) || len(a.Data) > canvasAssetMost {
 			h.fail(w, http.StatusBadRequest, "each asset is its sha256 and at most 25 MB of bytes")

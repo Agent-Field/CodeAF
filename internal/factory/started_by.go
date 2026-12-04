@@ -38,3 +38,24 @@ const (
 func StampStart(it *Item, by, how string, at time.Time) {
 	it.StartedBy = &JobStart{By: NormalizeHandle(by), How: how, At: at}
 }
+
+// SpendPerson is whose a job's spend is: the person its latest start was made
+// for, else who started it, then who took it, then its assignee. Its author
+// is never it. EVERY PLACE THAT SAYS "MINE" ABOUT MONEY ASKS THIS ONE RULE:
+// the organization's spending ledger, a phone's day, and the grant the
+// Factory meter books a job's model calls under, so a person reads the same
+// jobs as theirs wherever they look. It is not [Item.Person], which is who may
+// run the job (the assignee first). "" is a job that is nobody's.
+func SpendPerson(it Item) string {
+	if it.StartedBy != nil {
+		if by := NormalizeHandle(it.StartedBy.By); by != "" {
+			return by
+		}
+	}
+	for _, who := range []string{it.Starter, it.Taker, it.Assignee} {
+		if who = NormalizeHandle(who); who != "" {
+			return who
+		}
+	}
+	return ""
+}

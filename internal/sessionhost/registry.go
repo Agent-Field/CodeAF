@@ -22,6 +22,7 @@ type sessionRow struct {
 	LastActive time.Time `json:"last_active"`
 	// Title is the name the chat's engine last stated for it (title_linux.go), kept here so a list can
 	// show it for a chat that is not running. Empty until the chat has one, and never sent as empty.
+	Model   string `json:"model,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Doomed  bool   `json:"doomed,omitempty"`
 	Missing bool   `json:"missing,omitempty"`

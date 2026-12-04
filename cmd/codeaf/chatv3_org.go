@@ -268,7 +268,8 @@ func (d *orgDoor) clean(sentence string) string {
 // ours, and a page is never printed.
 func (d *orgDoor) refusal(status int, body []byte) error {
 	var said struct {
-		Error string `json:"error"`
+		Error  string `json:"error"`
+		Reason string `json:"reason"`
 	}
 	var words string
 	var serverSaid bool
@@ -283,7 +284,7 @@ func (d *orgDoor) refusal(status int, body []byte) error {
 			words = fmt.Sprintf("%s could not answer (status %d).", d.host, status)
 		}
 	}
-	return &orgDoorError{status: status, words: words, serverSaid: serverSaid}
+	return &orgDoorError{status: status, words: words, serverSaid: serverSaid, reason: strings.TrimSpace(said.Reason)}
 }
 
 // orgDoorError keeps the HTTP outcome for callers that also need a wire code.
@@ -291,6 +292,8 @@ type orgDoorError struct {
 	status     int
 	words      string
 	serverSaid bool
+	// reason is the server's own word for the refusal, when it gave one.
+	reason string
 }
 
 func (e *orgDoorError) Error() string { return e.words }

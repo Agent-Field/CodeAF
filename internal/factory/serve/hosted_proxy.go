@@ -81,6 +81,7 @@ type hostedState struct {
 	base, upstream *url.URL
 	secret         string
 	modelURL       string
+	canvasURL      string
 	upstreamKey    string
 	calls          *http.Client
 	transport      *http.Transport
@@ -247,12 +248,16 @@ func (h *Handler) hostedRoutes() {
 	// no response-header timeout, because a model can think for minutes before
 	// its first byte.
 	own.state.modelTransport = http.DefaultTransport.(*http.Transport).Clone()
+	if base, ok := strings.CutSuffix(checked.ModelURL, "/v1/model"); ok && h.CanvasesServed() {
+		own.state.canvasURL = base + hostedCanvasPath
+	}
 	h.config.Hosted = &own
 	h.hostedLoadBearers(own.state)
 	h.hostedOpenKeys(own.state, own.ServerKey)
 	h.route("/v1/hosted/sessions", map[string]http.HandlerFunc{http.MethodGet: h.hostedList, http.MethodPost: h.hostedCreate})
 	h.route("/v1/hosted/sessions/{id}", map[string]http.HandlerFunc{http.MethodGet: h.hostedGet, http.MethodDelete: h.hostedDelete})
 	h.route("/v1/hosted/sessions/{id}/stop", map[string]http.HandlerFunc{http.MethodPost: h.hostedStop})
+	h.hostedProjectRoutes()
 	h.read("/v1/hosted/sessions/{id}/wire", h.hostedWire)
 	h.route("/v1/hosted/keys", map[string]http.HandlerFunc{http.MethodGet: h.hostedKeyList})
 	h.route("/v1/hosted/keys/{provider}", map[string]http.HandlerFunc{http.MethodPut: h.hostedKeyPut, http.MethodDelete: h.hostedKeyDelete})
@@ -315,6 +320,9 @@ func hostedGitURL(modelURL string) string {
 // the person's own secret.
 func (hs *hostedState) credentialFields(token string) map[string]any {
 	fields := map[string]any{"model_url": hs.modelURL, "model_token": token}
+	if hs.canvasURL != "" {
+		fields["canvas_url"] = hs.canvasURL
+	}
 	if hs.gitURL != "" {
 		fields["git_url"] = hs.gitURL
 		fields["git_hosts"] = hs.gitHosts
@@ -420,25 +428,32 @@ func (h *Handler) hostedList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	own, others, ok := h.hostedOwnList(w, r, v, "/v1/sessions")
+	sources := h.hostedCanvasSources()
+	own, others, ok := h.hostedOwnList(w, r, v, "/v1/sessions", sources)
 	if !ok {
 		return
 	}
-	shared, ok := h.hostedSharedList(w, r, v, others)
+	shared, ok := h.hostedSharedList(w, r, v, others, sources)
 	if !ok {
 		return
 	}
 	policy := v.acc.rules().Hosting
 	h.write(w, http.StatusOK, struct {
-		hostedSessionsList
-		Shared  []hostedSharedRow `json:"shared"`
-		Hosting hostedListPolicy  `json:"hosting"`
-	}{own, shared, hostedListPolicy{LocalSessions: policy.LocalSessionsFor(true), Words: policy.Words(true)}})
+		Sessions json.RawMessage   `json:"sessions"`
+		Shared   []hostedSharedRow `json:"shared"`
+		Hosting  hostedListPolicy  `json:"hosting"`
+	}{own.Sessions, shared, hostedListPolicy{
+		LocalSessions: policy.LocalSessionsFor(true), Words: policy.Words(true), WorkstreamSessions: true,
+		DefaultModel: own.DefaultModel, Models: own.Models,
+	}})
 }
 
 type hostedListPolicy struct {
-	LocalSessions string `json:"local_sessions"`
-	Words         string `json:"words,omitempty"`
+	DefaultModel       string   `json:"default_model,omitempty"`
+	Models             []string `json:"models,omitempty"`
+	WorkstreamSessions bool     `json:"workstream_sessions"`
+	LocalSessions      string   `json:"local_sessions"`
+	Words              string   `json:"words,omitempty"`
 }
 
 func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
@@ -462,6 +477,10 @@ func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
 			hostedNoSuchChatWrite(w)
 			return
 		}
+		if !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
+			h.hostedSourceRefused(w, v, chat.item)
+			return
+		}
 		owner = chat.owner
 		if chat.legacyBody != nil {
 			hostedRelay(w, http.StatusOK, chat.legacyHeader, chat.legacyBody)
@@ -474,6 +493,9 @@ func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
 	}
 	if owner != v.Handle && status == http.StatusOK {
 		row := hostedMetadata(v, chat.item)
+		if row.Access == "shared" {
+			row.OwnerName = h.signedInPeople([]string{owner})[factory.NormalizeHandle(owner)].Name
+		}
 		if json.Unmarshal(body, &row.hostedStatusFields) != nil || row.ID != id {
 			h.fail(w, http.StatusBadGateway, hostedUnreachable)
 			return
@@ -493,6 +515,22 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := h.config.Store
+	// A CHAT STARTED IN A PROJECT IS A CHAT FILED THERE. ?workstream= asks
+	// what filing asks (hostedProjectTarget) before anything is made, and
+	// writes the one record a filing writes (hosted_project.go), so the chat
+	// never exists unfiled and every reader finds it where it was started.
+	project := strings.TrimSpace(r.URL.Query().Get("workstream"))
+	if project != "" {
+		if st == nil {
+			h.fail(w, http.StatusServiceUnavailable, "This server keeps no projects, so a chat cannot start in one.")
+			return
+		}
+		ws, err := h.hostedProjectTarget(v, project)
+		if h.hostedFileFailed(w, err) {
+			return
+		}
+		project = ws.ID
+	}
 	person := v.Handle
 	hs := h.config.Hosted.state
 	var raw [12]byte
@@ -526,9 +564,22 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 			h.accessFailed(w, err)
 			return
 		}
+		if project != "" {
+			if _, err := st.SetHostedProject(id, project); err != nil {
+				hs.bearers.revokeToken(id, token)
+				if err := st.DeleteResource(row.Kind, row.ID); err != nil {
+					log.Printf("hosted chats: a failed registration could not be removed: %v", err)
+				}
+				h.failed(w, err)
+				return
+			}
+		}
 	}
 	fields := hs.credentialFields(token)
 	fields["id"] = id
+	if model := strings.TrimSpace(r.URL.Query().Get("model")); model != "" {
+		fields["model"] = model
+	}
 	body, _ := json.Marshal(fields)
 	status, header, data, err := hs.call(r.Context(), http.MethodPost, "/v1/sessions", person, body)
 	// A bearer for a chat that was not made is ended at once; there is
@@ -538,6 +589,9 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		if st != nil {
 			if err := st.DeleteResource(row.Kind, row.ID); err != nil {
 				log.Printf("hosted chats: a failed registration could not be removed: %v", err)
+			}
+			if project != "" {
+				h.dropHostedProject(id)
 			}
 		}
 		if !h.hostedFailed(w, status, err) {
@@ -551,7 +605,10 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		h.publishAccessEvent(row.Resource, person, h.audienceOf(item))
 		// The person who made the chat learns their verbs on it from this answer, as a list row
 		// tells them for every other chat, so no client has to work them out from a role table.
-		answer = append(hostedWithVerbs(answer, hostedVerbsOn(v, item)), '\n')
+		if project != "" {
+			h.recordHostedFiled(r, id, project)
+		}
+		answer = append(hostedWithVerbs(answer, hostedVerbsOn(v, item), project), '\n')
 	}
 	hostedRelay(w, status, header, answer)
 }
@@ -628,6 +685,7 @@ func (h *Handler) hostedEnd(w http.ResponseWriter, r *http.Request, method, suff
 			if h.failed(w, st.DeleteResource(store.SessionKind, id)) {
 				return
 			}
+			h.dropHostedProject(id)
 			hs.noteAsker(id, "")
 		}
 		h.publishAccessEvent(Ref{Kind: store.SessionKind, ID: id}, v.Handle, before)
@@ -651,6 +709,10 @@ func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 	if h.config.Store != nil {
 		chat, ok := h.resolveHostedChat(w, r, id, v)
 		if !ok {
+			return
+		}
+		if !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
+			h.hostedSourceRefused(w, v, chat.item)
 			return
 		}
 		switch hostedWireClassFor(v, chat.item, chat.owner) {
@@ -697,6 +759,7 @@ func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 			// The proxy never reads a frame, so the chats' host is asked to name this window for the others: the person,
 			// whoever the window's own computer says it is. See hostedWindowHeader.
 			pr.Out.Header.Set(hostedWindowHeader, hostedGuestLabel(v))
+			pr.Out.Header.Set(hostedAuthorHeader, hostedGuestLabel(v))
 			if v.Agent == nil {
 				pr.Out.Header.Set(hostedWindowDeviceHeader, hostedWindowDeviceOwn)
 			}

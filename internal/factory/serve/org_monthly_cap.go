@@ -24,7 +24,12 @@ func (h *Handler) orgScopeLimit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) serveOrgScopeLimit(w http.ResponseWriter, r *http.Request, guarded bool) {
-	if !h.requireVerb(w, h.spacesServed()) || !h.requireOperator(w, r) {
+	if !h.requireVerb(w, h.spacesServed()) {
+		return
+	}
+	// The cap is the operator's to save. Its read carries the month's spend
+	// of the whole organization, which its administrators read (spend_readers.go).
+	if r.Method == http.MethodPut && !h.requireOperator(w, r) || r.Method != http.MethodPut && !h.requireOrgSpendReader(w, r) {
 		return
 	}
 	now := h.clock().UTC()

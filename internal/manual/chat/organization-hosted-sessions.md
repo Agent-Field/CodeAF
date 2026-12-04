@@ -1,5 +1,26 @@
 # Chats that run on the organization's server
 
+
+## find canvases and use their assets in a hosted session
+
+Ask your session for a canvas by name or paste a WorkAF canvas link. The session can read the canvas outline, an individual frame and its comment threads, and the available assets. Each thread names who wrote the comment and each reply, and says when it was resolved. It can save selected assets into its workspace under `canvas-assets/`. The `org_canvas` tool returns links to the material it used. A search answers at most 20 canvases and looks at the 100 newest that everyone in the session can view, the canvases of the session's project first; when there are more it says so, and naming a project or pasting the canvas link reaches the rest.
+
+A session reads a canvas as everyone who can view the session would. It lists and saves the assets the canvas shows. A picture try that its author has not shared or used stays out of the session, including for the author.
+
+The organization checks Canvas access for everyone who can view the session. A source canvas is one the session read: the canvas, one of its frames, or an asset saved from it. A canvas that only appeared by name in a search's results is not a source. People who lose access to a source canvas or join the session later need access to that canvas before they can open the session. That holds for the session's owner too, counting every way they can open the canvas: an operator who still opens it as the operator keeps their own session, though that role opens nobody else's. A source canvas that was deleted asks nothing of anyone: the session stays open to the people it is shared with. A canvas whose project was removed for good is not deleted: it is still its owner's canvas, and people need access to that canvas itself. A session started from a task can bring its linked canvases along in the unsent draft.
+
+## I cannot open my own hosted chat because it read a canvas I can no longer open — what I can still do with it
+
+A session opens only for someone who can open every canvas it read, and that holds for its owner. If a canvas your session read is taken away from you, opening the session answers:
+
+`This chat read a canvas you can no longer open, so its conversation and files are closed to you. Ask for access to that canvas to open the chat again. You can still see and remove who the chat is shared with, or delete it.`
+
+The sentence says a canvas is the reason and never which one. While it holds, the session's conversation, files, title and project are closed to you, and it is on no list of chats. You also cannot share it with anyone new, file it in a project or share a copy of it.
+
+It is still your session, running with your GitHub identity, your files and your spending limits, so you keep control of who else is in it. You, and anyone who holds full on it, can still see who it is shared with, remove any of those people or lower what they can do, take it out of its project, stop it and delete it. Ask whoever owns the canvas to share it with you again, and the session opens as before.
+
+Someone the session was only shared with, who cannot open one of its canvases, is told `There is no such chat.`
+
 ## where does my chat run when I use --org — on the organization's server, not on your computer
 
 `codeaf chat --org https://your-organization` opens a chat that runs on a machine the organization keeps, and shows it in your terminal. The folder it works in, its files, its shell, git and every command it runs are there, not on your computer. Your computer only shows the screen and sends what you type.
@@ -164,6 +185,28 @@ If the server says no while you were gone, because the chat is no longer yours o
 
 The desktop app's organization window does not reconnect by itself yet: open the chat again from the list.
 
+## send a message while my hosted chat is busy — it waits in the queue and is sent when the turn ends
+
+A message sent to a chat on the organization's server while its turn is still running is not refused. It waits in the composer's queue, with its attachments, and is sent when the running turn ends; messages from several people are sent in the order they arrived. A waiting message on a hosted chat cannot be edited or taken back.
+
+If a waiting message cannot run, every window that has the chat open shows it as an error with its words, so it can be sent again. When a window comes back to a chat it lost (the laptop slept, the connection dropped), it checks its queue against the chat: a message that ran meanwhile leaves the queue, because the conversation already shows it, and one that was stopped before it ran is shown as `This message was waiting to be sent and did not run. Send it again if it is still needed.` with its words.
+
+## browse, preview, save, upload and download the files of a hosted chat — the chat's folder on the server, the 16 MB limit and the ZIP
+
+A chat on the organization's server works in a folder of its own on that server, and the desktop app lists it: its folders and files, up to 2,000 entries of one folder at a time. Anyone who can view the chat can open that list, preview a PNG, JPEG, GIF or WebP picture, save any file to their computer and download a folder as a ZIP. Sharing a chat for viewing therefore shares every file in its folder, not only the files sent with messages. The chat's conversation, its credentials and the engine's own files are kept outside that folder and are never listed.
+
+Only the chat's owner can upload. An upload goes into the folder `Uploads` and never replaces a file: a second upload called the same is refused with `this session already has an upload with that name`. Someone the chat is shared with reads `This chat is shared with you. Only its owner can do that.`
+
+One file is at most 16 MB in either direction: `This file is larger than the 16 MB transfer limit.` A ZIP is put together on your computer from the same reads, so the limit holds for each file in it. A folder with more entries than one list holds, or a file whose title a ZIP cannot carry, stops the download, and so does four minutes; nothing is left at the place you chose. Any other file that is not a picture answers `This file cannot be previewed as an image.` and can still be saved.
+
+## choose or change the model of a hosted chat — the models the organization enabled, and `This model is not enabled for sessions in this organization.`
+
+A chat on the organization's server uses the model the organization chose as its default. When the organization has enabled more, the desktop app offers them when you start a chat and in the chat itself. Only the chat's owner changes the model of a chat, and only while they may send messages in it.
+
+A model that is not on the organization's list is refused with `This model is not enabled for sessions in this organization.`, when starting a chat and when changing one. An organization that enabled nothing more offers no choice.
+
+For the operator: the default is `CODEAF_SESSIONHOST_MODEL`, and `CODEAF_SESSIONHOST_MODELS` is a comma-separated list of further model IDs to offer. Both are read when the chats' computer starts.
+
 ## how many chats can I have on the server at once — limits and waiting
 
 The operator sets how many chats may run at once, and how many one person may have running. When you are over your own limit you read: `You already have 2 chats running; stop one first.` (the number is the operator's). When the whole server is full you read: `Waiting for a free slot (3 of 3 in use).` Try again in a moment, or stop a chat you are not using.
@@ -177,6 +220,20 @@ Stopping a chat ends every process it started, including ones that detached them
 Each stop, delete or start clears what the chat's Linux user left in `/tmp`, `/dev/shm` and `/var/tmp` and in System V shared memory, message queues and semaphores. These areas are shared by every chat on the machine. The cleanup keeps a later chat that gets the same Linux user from finding the leftovers. Deleting a chat also removes its own folder. Afterwards the server answers `There is no such chat.`
 
 Both are done through the organization's server by its owner, or by someone who holds the `manage` permission on the chat (the `full` role). Anyone else who can see the chat reads `Only this chat's owner, or someone it is shared with in full, can stop or delete it.`, and anyone who cannot reads `There is no such chat.` Neither affects another chat.
+
+## put a hosted coding chat in a project — list it with the project's chats without changing who can reach it
+
+A hosted chat (a coding chat) can be filed under one project, so it shows in that project's chat list next to its project chats. Filing is a link, not a move: the chat keeps its own sandbox, its own sharing and its own access. It still cannot read the project's docs or tasks, and the project's members do not gain any access to it. The project's list shows it only to people the chat itself lets view it: its owner and those it is shared with. A member who can see the project but not the chat does not see it there, and is not told it exists.
+
+Filing needs what starting a project chat there needs, plus owning the chat. You must be signed in, own the chat or hold it in full, and be able to edit the project. Someone else reads `Only this chat's owner, or someone it is shared with in full, can file it in a project.` Someone who can only view the project reads `Only the project's owner and those it is shared with for edit can file a chat in it.` A project you cannot see answers as one that does not exist. An archived project refuses new chats, as it does for project chats. A person's own space is not a project: `A person's own space is not a project. Take the chat out of its project instead.` Taking it out of its project needs only owning the chat. Deleting the chat takes it off the project's list. A bot cannot file a chat; it reads `a bot cannot use this yet`.
+
+## start a hosted chat in a project, or move it to another project — which project is my hosted chat in
+
+A hosted chat can be started already filed in a project, and a chat that exists can be filed in one, moved to another or taken out. However it got there, the project it is in is one fact kept on the organization's server: the chat's header, its row in the chat list, the project's own chat list and every window and device read the same one, so a chat filed on one computer is filed on all of them.
+
+The rules do not depend on how you do it. Starting a chat in a project needs what filing one there needs: you can see and edit the project, it is not archived, and it is not a person's own space. Changing the project of a chat that exists needs that and owning the chat or holding it in full. A bot cannot start a chat in a project or file one.
+
+Nothing else about the chat changes when its project does. The people it is shared with, its conversation and files, the GitHub identity it pushes with and the monthly limit its spending counts against all stay with the chat and its owner; the project's limit is never charged for it. If the project is later archived the chat stays filed there. If the project is removed for good the chat is untouched and is simply in no project.
 
 ## the server says it cannot keep my chat apart — hosted chat refusals
 

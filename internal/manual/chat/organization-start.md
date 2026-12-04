@@ -70,6 +70,12 @@ An organization is a server someone runs, and the public repository has everythi
 
 In short: clone the repository and go to `deploy/org`; `./setup.sh` writes `.env` with fresh secrets, `docker compose up -d --build` starts everything, and `./operator-link.sh` prints the operator link. That link is a secret, works once and lasts 24 hours; whoever opens it first becomes the operator, who then invites people from People. Everyone needs HTTPS in front of the server, the person on the same machine included: the server takes a password only over HTTPS, and a request through Docker's published port does not count as coming from the server's own machine. Set `CODEAF_PUBLIC_DOMAIN` to the HTTPS name before asking for the link, or the link names an address that does not connect. With no desktop app, joining and sharing are requests to the server: see *join or sign in to an organization from a terminal*. The same Dockerfiles run on Railway as separate services in one project, hosted chats' machine included, when set up by hand; on Railway the operator link is read from the `codeaf` service's log, and `deploy/org/railway/operator-link.sh` prints it. A draft Railway template can be made from the published images, which are not published yet.
 
+## change my screen name or badge colour in an organization — your profile, and `that screen name is already in use`
+
+In an organization window, your profile holds a screen name and a badge colour, and the organization's server keeps both, so they follow you to every computer you sign in on. The screen name is shown with you in the People list, on your card and where people pick someone to mention; your `@handle` stays what it was, and it is still the name you are mentioned and signed in by. The badge colour is the colour of your own face badge.
+
+A screen name is 1 to 39 letters, numbers, hyphens or underscores, starting with a letter or a number; anything else answers `use 1–39 letters, numbers, hyphens or underscores, starting with a letter or number`. It must be yours alone, whatever its capitals: someone else's screen name, another member's handle, the operator's, or the handle an open invitation was made for is refused with `that screen name is already in use`. The colour is one of the twelve the app offers: `choose one of the badge colours`. Only a signed-in person changes their own profile; a bot cannot.
+
 ## Expired invitation links and your sign-ins
 
 An expired invite stays expired when you try to copy it. An operator can make

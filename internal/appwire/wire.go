@@ -1366,6 +1366,7 @@ type CreateAsk struct {
 	// does not release the first turn. Wire callers cannot supply executable hooks.
 	BeforeStart func(Agent) error `json:"-"`
 
+	Workstream      string                      `json:"workstream,omitempty"`
 	Org             string                      `json:"org,omitempty"`
 	Models          *session.ConversationModels `json:"models,omitempty"`
 	AutomaticModels *bool                       `json:"automatic_models,omitempty"`

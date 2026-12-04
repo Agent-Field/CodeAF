@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
@@ -99,5 +100,88 @@ func TestTheAnswerToAPersonsQuestionCanBeUndoneByWhoeverGaveIt(t *testing.T) {
 		if strings.HasPrefix(d.Text, "The beach photo?") && d.State != factory.DecisionWithdrawn {
 			t.Fatalf("the decision still stands: %+v", d)
 		}
+	}
+}
+
+// AN ASK GOES ONLY TO SOMEONE WHOSE ROLE ANSWERS (live 2026-11-27, C14: Bob
+// asked Ann, who had Can view; her Inbox offered Yes and No, and the server
+// refused her answer with "only Ann Avery answers this Ask"). Answering is the
+// answer verb (factory.MayAnswerAsk): an Ask to someone without it is refused
+// when it is raised, and someone whose role lost it after being asked is told
+// their role is why.
+func TestAnAskGoesOnlyToSomeoneWhoseRoleAnswers(t *testing.T) {
+	o, path := taskOrg(t, "view")
+	share := func(role string) {
+		shares := []factory.Share{{Kind: "person", ID: "abir", Role: role}}
+		o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, 200, nil)
+	}
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Pick the launch date", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh", Name: "santosh"}})
+	ask := map[string]any{"add_ask": map[string]any{"title": "The 3rd or the 10th?", "decider": map[string]string{"id": "abir", "name": "abir"}}}
+
+	var refused struct {
+		Error string `json:"error"`
+	}
+	for _, role := range []string{"view", "comment"} {
+		share(role)
+		o.do(t, "santosh", "PATCH", path+"/tasks/"+task.ID, task.Rev, ask, 422, &refused)
+		if !strings.Contains(refused.Error, "does not let them answer questions") {
+			t.Fatalf("an Ask to Can %s was refused with %q", role, refused.Error)
+		}
+	}
+
+	// Asked while they could answer, then moved to Can view: told why.
+	share("edit")
+	var asked api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+task.ID, task.Rev, ask, 200, &asked)
+	share("view")
+	o.do(t, "abir", "POST", path+"/tasks/"+task.ID+"/answer", -1, api.TaskAnswer{Ask: asked.Asks[0].ID, Option: "yes"}, 403, &refused)
+	if !strings.Contains(refused.Error, "your role in this workstream does not let you answer") {
+		t.Fatalf("a decider without Answer was refused with %q", refused.Error)
+	}
+
+	// Whoever asked hands it on, so it never waits on someone who can't answer.
+	cur := o.one(t, path, task.ID)
+	var handed api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+task.ID, cur.Rev, map[string]any{"ask_hand": map[string]any{"ask": asked.Asks[0].ID, "to": map[string]string{"id": "santosh", "name": "santosh"}}}, 200, &handed)
+	if len(handed.Asks) != 1 || handed.Asks[0].Decider == nil || handed.Asks[0].Decider.ID != "santosh" {
+		t.Fatalf("handed on: %+v", handed.Asks)
+	}
+	o.do(t, "santosh", "POST", path+"/tasks/"+task.ID+"/answer", -1, api.TaskAnswer{Ask: asked.Asks[0].ID, Option: "yes"}, 200, nil)
+}
+
+// A ROLE GIVEN BY A GRANT PUTS THEM IN THE WORKSTREAM (C15, 2026-11-27). The
+// Share sheet keeps an organization's own role as a grant; mia holds
+// "reviewer" (view, comment, answer) that way, so she is among its people with
+// her role's name and verbs, can be asked, and answers without Edit.
+func TestAPersonWithAGrantedRoleIsInTheWorkstreamAndAnswers(t *testing.T) {
+	o := newWSOrg(t)
+	o.setAccessPolicy(t, func(p *acl.Policy) {
+		p.Roles = append(p.Roles, acl.Role{Name: "reviewer", Verbs: []string{acl.VerbView, acl.VerbComment, acl.VerbAnswer}})
+	})
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+	path := "/v1/workstreams/" + ws.ID
+	shares := []factory.Share{{Kind: "person", ID: "abir", Role: "view"}}
+	o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, 200, nil)
+	o.do(t, "santosh", "POST", accessWorkstreamPath(ws.ID)+"/grants", -1, personGrant("mia", "reviewer"), 201, nil)
+
+	var got api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &got)
+	byID := map[string]api.WorkstreamMember{}
+	for _, m := range got.People {
+		byID[m.ID] = m
+	}
+	if m := byID["mia"]; !m.Granted || m.RoleName != "reviewer" || m.Role != factory.RoleComment || strings.Join(m.Verbs, ",") != "view,comment,answer" {
+		t.Fatalf("mia among the people: %+v", m)
+	}
+	if m := byID["abir"]; m.Granted || m.RoleName != "" || strings.Join(m.Verbs, ",") != "view" {
+		t.Fatalf("abir among the people: %+v", m)
+	}
+
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Pick the launch date", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh", Name: "santosh"}})
+	var asked, answered api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+task.ID, task.Rev, map[string]any{"add_ask": map[string]any{"title": "The 3rd or the 10th?", "decider": map[string]string{"id": "mia", "name": "mia"}}}, 200, &asked)
+	o.do(t, "mia", "POST", path+"/tasks/"+task.ID+"/answer", -1, api.TaskAnswer{Ask: asked.Asks[0].ID, Option: "yes"}, 200, &answered)
+	if len(answered.Asks) != 0 {
+		t.Fatalf("mia's answer left %d Asks open", len(answered.Asks))
 	}
 }

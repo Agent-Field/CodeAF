@@ -192,13 +192,13 @@ func TestHostedRowVerbsOfABotAreItsScope(t *testing.T) {
 func TestHostedWithVerbsReplacesTheHostsOwnField(t *testing.T) {
 	row := []byte(`{"id":"hs_x","state":"running","verbs":["manage"],"extra":{"n":1}}`)
 	var got map[string]json.RawMessage
-	if err := json.Unmarshal(hostedWithVerbs(row, []string{"view"}), &got); err != nil {
+	if err := json.Unmarshal(hostedWithVerbs(row, []string{"view"}, ""), &got); err != nil {
 		t.Fatal(err)
 	}
 	if string(got["verbs"]) != `["view"]` || string(got["id"]) != `"hs_x"` || string(got["state"]) != `"running"` || string(got["extra"]) != `{"n":1}` || len(got) != 4 {
 		t.Fatalf("row = %v", got)
 	}
-	if out := hostedWithVerbs([]byte(`not a row`), []string{"view"}); string(out) != `not a row` {
+	if out := hostedWithVerbs([]byte(`not a row`), []string{"view"}, ""); string(out) != `not a row` {
 		t.Fatalf("a body that is not a row was changed to %q", out)
 	}
 }

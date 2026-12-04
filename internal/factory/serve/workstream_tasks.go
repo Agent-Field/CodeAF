@@ -63,7 +63,7 @@ var errTaskAnswered = errors.New("this question was already answered")
 // ── who the caller is to the rules ──
 
 func taskActor(v Viewer, ws factory.OrgWorkstream) factory.TaskActor {
-	return factory.TaskActor{Handle: v.Handle, Edit: v.canWrite(ws) && ws.ArchivedAt == nil, Govern: v.canGovern(ws)}
+	return factory.TaskActor{Handle: v.Handle, Edit: v.canWrite(ws) && ws.ArchivedAt == nil, Comment: v.canComment(ws) && ws.ArchivedAt == nil, Answer: v.canAnswer(ws) && ws.ArchivedAt == nil, Govern: v.canGovern(ws)}
 }
 
 // taskBy is who a change is stamped with on the thread: the caller, or Afi
@@ -1154,14 +1154,29 @@ func (h *Handler) answerJob(w http.ResponseWriter, r *http.Request, n int, t fac
 }
 
 func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) {
-	ws, v, ok := h.writablePart(w, r)
-	if !ok {
-		return
-	}
+	// A PLAIN COMMENT NEEDS THE COMMENT VERB, NOT EDIT (owner, 2026-11-26: "Can
+	// comment" could not comment). The body is read first to know which it is;
+	// every other kind of note, an answer to an offer, and a comment that
+	// starts a named agent's paid turn still need Edit.
 	var body api.TaskComment
 	if !h.decode(w, r, &body, false) {
 		return
 	}
+	agentTurn := body.AgentChat != "" || body.Model != "" || body.Approval != ""
+	plain := body.Offer == nil && !agentTurn && (body.Kind == "" || body.Kind == factory.TaskEventComment)
+	var ws factory.OrgWorkstream
+	var v wsViewer
+	var ok bool
+	if plain {
+		ws, v, ok = h.commentablePart(w, r)
+	} else {
+		ws, v, ok = h.writablePart(w, r)
+	}
+	if !ok {
+		return
+	}
+	// Someone with Comment alone may add words, never change the task itself.
+	commentOnly := plain && !v.canWrite(ws)
 	now := h.clock().UTC()
 	actor, by := taskActor(v, ws), h.taskBy(r, v)
 	if body.Kind == factory.TaskEventOffer || body.Kind == factory.TaskEventRequestNote {
@@ -1189,7 +1204,7 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 	var turn commentTurn
 	var words string
 	var usd float64
-	if body.AgentChat != "" || body.Model != "" || body.Approval != "" {
+	if agentTurn {
 		if turn, ok = h.checkCommentTurn(w, r, ws, v, body); !ok {
 			return
 		}
@@ -1258,6 +1273,9 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 		}
 		ev = out.Events[0]
 		if out.Task.Rev != t.Rev {
+			if commentOnly {
+				return errWorkstreamNoWrite
+			}
 			if err := keepTask(tw, out.Task, t.Rev); err != nil {
 				return err
 			}

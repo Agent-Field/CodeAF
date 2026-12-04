@@ -15,6 +15,9 @@ const (
 
 // Only the verb classes below can pass the guest wire. An unlisted method stays with the owner.
 var hostedGuestMethods = map[string]string{
+	remote.MethodSessionFiles:      acl.VerbView,
+	remote.MethodSessionFileRead:   acl.VerbView,
+	remote.MethodSessionFileAdd:    hostedGuestOwner,
 	remote.MethodPing:              acl.VerbView,
 	remote.MethodDetach:            acl.VerbView,
 	remote.MethodTranscript:        acl.VerbView,

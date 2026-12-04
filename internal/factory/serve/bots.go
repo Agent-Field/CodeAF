@@ -74,6 +74,11 @@ func botRouteRefusal(r *http.Request) string {
 		if rest == "requestable" || rest == "import" || first == "requests" || first == "driver" || first == "jobs" {
 			return botRouteRefused
 		}
+		// The canvas command door draws as the person's Afi, with the
+		// person's whole access and none of the bot's own narrowing.
+		if first == "canvas" {
+			return botRouteRefused
+		}
 		if r.Method != http.MethodGet && first == "tasks" {
 			task, _, _ := strings.Cut(tail, "/")
 			if _, job := factory.IsJobTask(task); job {
@@ -83,6 +88,18 @@ func botRouteRefusal(r *http.Request) string {
 		if r.Method != http.MethodGet && (first == "orders" || strings.HasSuffix(subpath, "/work/messages")) {
 			return botRunRefused
 		}
+	}
+	// Filing a coding chat in a project is a person's act; a bot may read where it is filed.
+	if rest, ok := strings.CutPrefix(path, "/v1/hosted/sessions/"); ok && r.Method != http.MethodGet && strings.HasSuffix(rest, "/project") {
+		return botRouteRefused
+	}
+	// Starting a chat already filed in a project, and moving one to a project
+	// through the resource route, are the same act by other doors.
+	if path == "/v1/hosted/sessions" && r.Method == http.MethodPost && strings.TrimSpace(r.URL.Query().Get("workstream")) != "" {
+		return botRouteRefused
+	}
+	if rest, ok := strings.CutPrefix(path, "/v1/resources/session/"); ok && r.Method != http.MethodGet && strings.HasSuffix(rest, "/move") {
+		return botRouteRefused
 	}
 	// A new root workstream and a canvas import have no item permission check.
 	if (path == "/v1/workstreams" && r.Method != http.MethodGet) || path == "/v1/canvases/import" {

@@ -1079,3 +1079,29 @@ func TestACallHeldByCallsInFlightIsAskedToWaitAndLaterMade(t *testing.T) {
 		t.Fatalf("a call whose estimate alone crosses what is left got %d: %s", status, payload)
 	}
 }
+
+// EVERY CHARGE CARRIES THE QUOTE ITS CALL WAS ADMITTED ON, so a bank can keep
+// the provider's bill beside the door's estimate and flag a call that cost more
+// than it was quoted. A run with no ceiling is still quoted when the model has
+// a published price.
+func TestAChargeCarriesItsCallsQuote(t *testing.T) {
+	for _, ceiling := range []float64{0, 5} {
+		calls := &script{reply: words("ok", 0.90)}
+		var banked []modelapi.Charge
+		var mu sync.Mutex
+		_, api := open(t, modelapi.Config{
+			CompleterFor: calls.completerFor, Ceiling: ceiling,
+			ModelPrice: func(string) (float64, float64, bool) { return 0, 0.40, true },
+			Bank:       func(charge modelapi.Charge) { mu.Lock(); banked = append(banked, charge); mu.Unlock() },
+		})
+		body := `{"model":"priced/model","messages":[{"role":"user","content":"hi"}],"max_completion_tokens":1}`
+		if status, payload := post(t, api, api.Token, body); status != http.StatusOK {
+			t.Fatalf("ceiling %g: call got %d: %s", ceiling, status, payload)
+		}
+		mu.Lock()
+		if len(banked) != 1 || banked[0].Quote != 0.40 || banked[0].CostUSD != 0.90 {
+			t.Fatalf("ceiling %g: banked = %+v, want a $0.90 charge quoted at $0.40", ceiling, banked)
+		}
+		mu.Unlock()
+	}
+}

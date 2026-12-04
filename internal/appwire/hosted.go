@@ -4,11 +4,53 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 // FeatureAgentsHosted tells the app it can work with chats on its organization's server.
 const FeatureAgentsHosted = "agents.hosted"
+
+// The hello words for what a chat on an organization's server takes beyond
+// [FeatureAgentsHosted]. An engine says each only when it has that door
+// ([HostedFileEngine], [HostedChatDoors]). The organization still has its
+// say: its server and the computer a chat runs on may be older than this
+// engine, and then the door answers with that computer's refusal.
+const (
+	// FeatureHostedFiles is agents.hosted_files: the chat's files listed,
+	// uploaded, previewed, saved and archived.
+	FeatureHostedFiles = "agents.hosted_files"
+	// FeatureHostedAttachments is files with a hosted message:
+	// attachments.add and attachments.remove on a hosted chat, and attachments
+	// on agents.create with org and on agents.send.
+	FeatureHostedAttachments = "agents.hosted.attachments"
+	// FeatureHostedQueue is a message sent while the chat's turn runs:
+	// agents.send with a client_id keeps it, queue.changed lists what waits,
+	// and it is sent when the turn ends.
+	FeatureHostedQueue = "agents.hosted.queue"
+	// FeatureHostedModels is the organization's models for a hosted chat:
+	// hosting.models and hosting.default_model in agents.hosted_list, model
+	// on agents.create with org, and agents.set_model on a hosted chat.
+	FeatureHostedModels = "agents.hosted.models"
+	// FeatureHostedDelete is agents.delete on a hosted chat: the chat is
+	// deleted on its server, for whoever the server lets.
+	FeatureHostedDelete = "agents.hosted.delete"
+	// FeatureHostedProject is a hosted chat started in a project: workstream
+	// on agents.create with org files the new chat there in the same call,
+	// and hosted.workstream on each agents.hosted_list row is the project the
+	// chat is filed in. It is the record factory.org_hosted_project reads and
+	// factory.org_hosted_file changes (FeatureOrgCodingChatProject).
+	FeatureHostedProject = "agents.hosted.project"
+)
+
+// hostedDoorWords are the words a [HostedChatDoors] engine may say.
+var hostedDoorWords = []string{FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete, FeatureHostedProject}
+
+// HostedChatDoors is an engine whose hosted chats take more than a message:
+// it names which of the hosted words above its doors serve.
+type HostedChatDoors interface {
+	HostedChatDoors() []string
+}
 
 // HostedChats is the optional engine capability for organization chats.
 type HostedChats interface {
@@ -24,12 +66,14 @@ type HostedListResult struct {
 
 // HostedFacts describes the caller's access to a chat on their organization's server.
 type HostedFacts struct {
-	Org     string   `json:"org"`
-	Session string   `json:"session"`
-	Owner   string   `json:"owner,omitempty"`
-	Role    string   `json:"role,omitempty"`
-	Verbs   []string `json:"verbs"`
-	Note    string   `json:"note,omitempty"`
+	Workstream string   `json:"workstream,omitempty"`
+	Org        string   `json:"org"`
+	Session    string   `json:"session"`
+	Owner      string   `json:"owner,omitempty"`
+	OwnerName  string   `json:"owner_name,omitempty"`
+	Role       string   `json:"role,omitempty"`
+	Verbs      []string `json:"verbs"`
+	Note       string   `json:"note,omitempty"`
 }
 
 const (
@@ -68,8 +112,20 @@ func ParseHostedAgentID(id string) (session, connection string, ok bool) {
 }
 
 func withHostedFeatures(hello Hello, e Engine) Hello {
-	if _, ok := e.(HostedChats); ok {
-		hello = withFeature(hello, FeatureAgentsHosted)
+	if _, ok := e.(HostedChats); !ok {
+		return hello
+	}
+	hello = withFeature(hello, FeatureAgentsHosted)
+	if _, ok := e.(HostedFileEngine); ok {
+		hello = withFeature(hello, FeatureHostedFiles)
+	}
+	if doors, ok := e.(HostedChatDoors); ok {
+		said := doors.HostedChatDoors()
+		for _, word := range hostedDoorWords {
+			if slices.Contains(said, word) {
+				hello = withFeature(hello, word)
+			}
+		}
 	}
 	return hello
 }
@@ -99,8 +155,8 @@ type hostedActionRefuser interface {
 
 func hostedActionRefusal(e Engine, name string, raw json.RawMessage) error {
 	switch name {
-	case "agents.open", "agents.entries", "agents.send", "agents.stop", "agents.close",
-		"asks.list", "asks.answer", MethodAnswerSecret:
+	case "agents.open", "agents.entries", "agents.send", "agents.set_model", "agents.stop", "agents.close", "agents.delete", "agents.hosted_files",
+		"attachments.add", "attachments.remove", "asks.list", "asks.answer", MethodAnswerSecret:
 		return nil
 	}
 	door, ok := e.(hostedActionRefuser)

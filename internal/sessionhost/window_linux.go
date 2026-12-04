@@ -23,6 +23,7 @@ import (
 // They are spelled the same in internal/factory/serve (hostedWindowHeader), the only place that sets them.
 const (
 	windowHeader       = "X-Codeaf-Window"
+	windowAuthorHeader = "X-Codeaf-Window-Author"
 	windowDeviceHeader = "X-Codeaf-Window-Device"
 	windowDeviceOwn    = "own"
 )
@@ -37,6 +38,7 @@ const windowLineMost = 256 << 10
 
 // windowNamed is the name the server asked for on this wire, with whether the device word is kept.
 type windowNamed struct {
+	author string
 	name   string
 	device bool
 }
@@ -48,7 +50,7 @@ func windowOf(h http.Header) (windowNamed, bool) {
 	if name == "" {
 		return windowNamed{}, false
 	}
-	return windowNamed{name: name, device: h.Get(windowDeviceHeader) == windowDeviceOwn}, true
+	return windowNamed{name: name, author: windowText(h.Get(windowAuthorHeader)), device: h.Get(windowDeviceHeader) == windowDeviceOwn}, true
 }
 
 // windowText makes one word safe to draw on another person's screen: control characters go and whitespace collapses.
@@ -147,12 +149,15 @@ func (r *windowRenamer) rename(line []byte) []byte {
 	}
 	// A surface that is not text is read as no word at all: the hello is renamed either way, never passed through.
 	_ = json.Unmarshal(typed.Payload, &hello)
-	for _, name := range []string{"surface", "remote"} {
+	for _, name := range []string{"surface", "remote", "orgAuthor"} {
 		// Remote is what a door that authenticated a viewer stamps, and the engine names a window by it before it
 		// looks at the surface. A person's own window has no such door, so neither is the window's to say.
 		deleteFold(payload, name)
 	}
 	payload["surface"], _ = json.Marshal(r.window.label(hello.Surface))
+	if r.window.author != "" {
+		payload["orgAuthor"], _ = json.Marshal(r.window.author)
+	}
 	deleteFold(fields, "payload")
 	deleteFold(fields, "kind")
 	fields["kind"], _ = json.Marshal("hello")

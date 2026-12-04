@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
@@ -48,9 +50,29 @@ type hostedTestServer struct {
 	list    string
 	status  int
 	refusal string
-	guest   string
-	made    []string
-	seen    []string
+	// reason is the "reason" the server's refusal carries, when it gives one.
+	reason       string
+	guest        string
+	made         []string
+	messageFiles bool
+	seen         []string
+	// queued is the welcome's list of what still waits on the chat's computer
+	// (nil: an older session host that says nothing), history replaces the
+	// transcript the wire answers, and conn is the open wire, for dropWire.
+	queued  *[]string
+	history []session.DisplayEntry
+	conn    net.Conn
+}
+
+// dropWire closes the open conversation wire from the server's side, as a
+// laptop's sleep or a lost network does.
+func (f *hostedTestServer) dropWire() {
+	f.mu.Lock()
+	conn := f.conn
+	f.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
 }
 
 func newHostedTestServer(t *testing.T) *hostedTestServer {
@@ -63,6 +85,7 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 		f.mu.Lock()
 		f.seen = append(f.seen, r.Method+" "+r.URL.RequestURI())
 		list, status, refusal, guest, made := f.list, f.status, f.refusal, f.guest, f.made
+		reason := f.reason
 		f.mu.Unlock()
 		if r.Header.Get("Authorization") != "Bearer "+f.bearer {
 			t.Error("the organization did not receive its held sign-in in Authorization")
@@ -82,7 +105,11 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 				return
 			}
 			w.WriteHeader(status)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": refusal})
+			said := map[string]string{"error": refusal}
+			if reason != "" {
+				said["reason"] = reason
+			}
+			_ = json.NewEncoder(w).Encode(said)
 			return
 		}
 		switch r.URL.Path {
@@ -110,6 +137,9 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 		return
 	}
 	conn := websocket.NetConn(context.Background(), socket, websocket.MessageBinary)
+	f.mu.Lock()
+	f.conn = conn
+	f.mu.Unlock()
 	defer func() {
 		_ = conn.Close()
 		f.closed <- struct{}{}
@@ -130,12 +160,21 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 		if frame.Kind == "hello" {
 			f.calls <- frame
 			users := 1
-			send("welcome", 0, remote.Welcome{Version: remote.Version, Title: "Hosted chat", UserMessages: &users}, "")
+			f.mu.Lock()
+			queued := f.queued
+			f.mu.Unlock()
+			send("welcome", 0, remote.Welcome{Version: remote.Version, Title: "Hosted chat", UserMessages: &users, OrgMessages: f.messageFiles, OrgMessageFiles: f.messageFiles, OrgQueued: queued}, "")
 			continue
 		}
 		switch frame.Method {
 		case remote.MethodTranscript:
-			send("result", frame.ID, []session.DisplayEntry{{Role: "user", Text: "From this chat's history."}, {Role: "assistant", Text: "Its reply."}}, "")
+			f.mu.Lock()
+			history := f.history
+			f.mu.Unlock()
+			if history == nil {
+				history = []session.DisplayEntry{{Role: "user", Text: "From this chat's history."}, {Role: "assistant", Text: "Its reply."}}
+			}
+			send("result", frame.ID, history, "")
 		case remote.MethodQuestionWatch:
 			send("result", frame.ID, nil, "")
 			if guest != "" {
@@ -145,7 +184,7 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 		case remote.MethodQuestionResolve:
 			f.calls <- frame
 			send("result", frame.ID, nil, guest)
-		case remote.MethodSubmit:
+		case remote.MethodSubmit, remote.MethodFollowUp:
 			f.calls <- frame
 			if guest != "" {
 				send("result", frame.ID, nil, guest)
@@ -153,7 +192,7 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 			}
 			send("result", frame.ID, remote.StreamRef{Stream: frame.ID}, "")
 			send("closed", frame.ID, nil, "")
-		case remote.MethodInterrupt:
+		case remote.MethodInterrupt, remote.MethodSetModel:
 			f.calls <- frame
 			send("result", frame.ID, nil, guest)
 		default:
@@ -277,6 +316,14 @@ func TestAppHostedV1CreateOnOrganizationServer(t *testing.T) {
 	if !slices.Contains(w.hello, "agents.hosted") {
 		t.Fatal("the app did not advertise hosted chats")
 	}
+	// Each further door of a hosted chat is its own word, by which the desk
+	// offers files, attachments, a queued message, a model choice, delete and
+	// a chat started in a project.
+	for _, word := range []string{"agents.hosted_files", "agents.hosted.attachments", "agents.hosted.queue", "agents.hosted.models", "agents.hosted.delete", "agents.hosted.project", "org_chat_payer", "org_coding_chat_project"} {
+		if !slices.Contains(w.hello, word) {
+			t.Fatalf("the app did not advertise %s: %v", word, w.hello)
+		}
+	}
 	var hello remote.Hello
 	frame := hostedTestNext(t, f.calls)
 	if frame.Kind != "hello" || json.Unmarshal(frame.Payload, &hello) != nil || hello.Launch == nil || !hello.Launch.Interactive || hello.Workspace != "" {
@@ -296,6 +343,32 @@ func TestAppHostedV1CreateOnOrganizationServer(t *testing.T) {
 	}
 	if want := []string{"POST /v1/hosted/sessions", "GET /v1/hosted/sessions/" + f.session + "/wire"}; !slices.Equal(want, f.requests()) {
 		t.Fatalf("requests = %v, want %v", f.requests(), want)
+	}
+}
+
+func TestAppHostedModelChoice(t *testing.T) {
+	hostedTestHome(t)
+	f := newHostedTestServer(t)
+	f.list = `{"sessions":[],"hosting":{"default_model":"example/default","models":["example/default","example/second"]}}`
+	w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+	got := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", map[string]string{
+		"org": hostedTestOrg, "model": "example/second",
+	}).Agent
+	if requests := f.requests(); requests[0] != "POST /v1/hosted/sessions?model=example%2Fsecond" {
+		t.Fatalf("initial model did not reach the organization: %v", requests)
+	}
+	hostedTestNext(t, f.calls) // hello
+	if _, err := w.call("agents.set_model", map[string]string{"id": got.ID, "model": "example/disabled"}); err == nil {
+		t.Fatal("a model outside the org list was accepted")
+	}
+	got = hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.set_model", map[string]string{
+		"id": got.ID, "model": "example/default",
+	}).Agent
+	frame := hostedTestNext(t, f.calls)
+	var model string
+	if got.Model != "example/default" || frame.Method != remote.MethodSetModel ||
+		json.Unmarshal(frame.Payload, &model) != nil || model != got.Model {
+		t.Fatalf("set model returned %q, sent %s %s", got.Model, frame.Method, frame.Payload)
 	}
 }
 
@@ -489,7 +562,7 @@ func TestAppHostedV6FailuresNeverRunLocally(t *testing.T) {
 				code, words = appwire.CodeConflict, "This chat cannot start."
 			case "attachments":
 				params["attachments"] = []map[string]string{{"kind": "file", "path": filepath.Join(t.TempDir(), "untouched")}}
-				code, words = appwire.CodeBadParams, "Attachments cannot go to a chat on "+host+" yet."
+				code, words = appwire.CodeBadParams, "Could not read the selected file."
 			}
 			w, _ := hostedTestBackend(t, f.server.URL, token)
 			places := hostedTestPlaces(t)
@@ -503,6 +576,63 @@ func TestAppHostedV6FailuresNeverRunLocally(t *testing.T) {
 			local := hostedTestCall[appwire.AgentsResult](t, w, "agents.list", struct{}{})
 			if len(local.Agents) != 0 || !reflect.DeepEqual(places, hostedTestPlaces(t)) {
 				t.Fatal("a refused hosted chat changed local places")
+			}
+		})
+	}
+}
+
+// A CLOSED CHAT'S REFUSAL REACHES THE WINDOW IN THE SERVER'S OWN WORDS. The
+// server answers a chat's owner 403 with a reason and a sentence when the chat
+// read a canvas they can no longer open. The app turned every 403 into "Sign
+// in to <host> first.", which sends a signed-in person to do something that
+// changes nothing. That one refusal is passed through, with its reason as the
+// error's detail. A missing or ended sign-in (401), and a 403 that carries no
+// such reason, keep the sign-in wording.
+func TestAppHostedAClosedChatsRefusalReachesTheWindowInTheServersWords(t *testing.T) {
+	const closed = "This chat read a canvas you can no longer open, so its conversation and files are closed to you. " +
+		"Ask for access to that canvas to open the chat again. You can still see and remove who the chat is shared with, or delete it."
+	for _, tc := range []struct {
+		name            string
+		status          int
+		refusal, reason string
+		code            string
+		passed          bool
+	}{
+		{name: "a closed chat", status: http.StatusForbidden, refusal: closed, reason: api.ReasonSourceUnavailable, code: appwire.CodeForbidden, passed: true},
+		{name: "a 403 with another reason", status: http.StatusForbidden, refusal: "You are not a member of this organization.", reason: "not_allowed", code: appwire.CodeSignedOut},
+		{name: "a 403 with no reason", status: http.StatusForbidden, refusal: closed, code: appwire.CodeSignedOut},
+		{name: "the reason with no sentence", status: http.StatusForbidden, reason: api.ReasonSourceUnavailable, code: appwire.CodeSignedOut},
+		{name: "an ended sign-in", status: http.StatusUnauthorized, refusal: "This sign-in has expired.", reason: api.ReasonSourceUnavailable, code: appwire.CodeSignedOut},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hostedTestHome(t)
+			f := newHostedTestServer(t)
+			host := orgHostName(f.server.URL)
+			w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+			f.status, f.refusal, f.reason = tc.status, tc.refusal+" "+f.bearer, tc.reason
+			if tc.refusal == "" {
+				f.refusal = ""
+			}
+			// Opening the chat dials its wire, the door a closed chat refuses.
+			_, err := w.call("agents.open", map[string]string{"id": f.session + "_" + hostedTestOrg})
+			if err == nil || err.Code != tc.code || strings.Contains(err.Message, f.bearer) {
+				t.Fatalf("opening the chat answered %v, want %s and no sign-in in its words", err, tc.code)
+			}
+			if !tc.passed {
+				if err.Message != "Sign in to "+host+" first." {
+					t.Fatalf("the window read %q, want the sign-in sentence", err.Message)
+				}
+				return
+			}
+			if err.Message != closed {
+				t.Fatalf("the window read %q, want the server's own sentence", err.Message)
+			}
+			if detail := string(e2JSON(err.Detail)); !strings.Contains(detail, `"reason":"`+api.ReasonSourceUnavailable+`"`) {
+				t.Fatalf("the refusal's detail = %s, want the server's reason", detail)
+			}
+			// The same refusal on any other hosted door is passed through too.
+			if _, err := w.call("agents.hosted_list", map[string]string{"org": hostedTestOrg}); err == nil || err.Code != appwire.CodeForbidden || err.Message != closed {
+				t.Fatalf("the chat list answered %v, want the server's sentence", err)
 			}
 		})
 	}
@@ -528,6 +658,8 @@ func TestAppHostedV8ListAvailabilityAndHostingPolicy(t *testing.T) {
 			hosting: map[string]string{"local_sessions": "", "words": ""}},
 		{name: "enabled without policy", available: true, list: `{"sessions":[]}`},
 		{name: "disabled", status: http.StatusNotFound},
+		// What a real organization server with hosted chats off answers: its mux's own sentence for a route it lacks.
+		{name: "disabled on an organization server", status: http.StatusNotFound, refusal: api.EndpointNotFound},
 		{name: "written 404 refusal", status: http.StatusNotFound, refusal: refusal, errorCode: appwire.CodeConflict},
 		{name: "unauthorized", status: http.StatusUnauthorized, errorCode: appwire.CodeSignedOut},
 		{name: "forbidden", status: http.StatusForbidden, errorCode: appwire.CodeSignedOut},
@@ -574,4 +706,141 @@ func TestAppHostedV8ListAvailabilityAndHostingPolicy(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAppHostedMessageFilesFromLocalStagingAndFirstDraft(t *testing.T) {
+	hostedTestHome(t)
+	f := newHostedTestServer(t)
+	f.messageFiles = true
+	w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+	path := filepath.Join(t.TempDir(), "screenshot.png")
+	const image = "image bytes from the desktop"
+	if err := os.WriteFile(path, []byte(image), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(clientID, words string) {
+		t.Helper()
+		frame := hostedTestNext(t, f.calls)
+		var args remote.SubmitArgs
+		if frame.Method != remote.MethodFollowUp || json.Unmarshal(frame.Payload, &args) != nil ||
+			args.ClientID != clientID || args.Text != words || len(args.Files) != 1 ||
+			args.Files[0].Name != "screenshot.png" || string(args.Files[0].Bytes) != image {
+			t.Fatalf("hosted send = %s %+v", frame.Method, args)
+		}
+	}
+	id := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", map[string]any{
+		"org": hostedTestOrg, "text": "first", "client_id": "first-draft",
+		"attachments": []map[string]string{{"kind": "file", "path": path}},
+	}).Agent.ID
+	_ = hostedTestNext(t, f.calls) // hello
+	check("first-draft", "first")
+	staged := hostedTestCall[appwire.AttachmentResult](t, w, "attachments.add",
+		map[string]string{"agent": id, "kind": "file", "path": path}).Attachment
+	send := map[string]any{"id": id, "text": "", "client_id": "next-draft", "attachments": []string{staged.ID}}
+	hostedTestCall[appwire.TurnResult](t, w, "agents.send", send)
+	check("next-draft", "")
+	if _, err := w.call("agents.send", send); err == nil || err.Code != appwire.CodeNotFound {
+		t.Fatalf("sent attachment was still staged: %v", err)
+	}
+	hostedTestCall[appwire.Empty](t, w, "attachments.remove", map[string]string{"agent": id, "id": staged.ID})
+}
+
+// A MESSAGE WAITING ON A HOSTED CHAT IS RECONCILED WHEN THE WINDOW COMES BACK.
+// It leaves the waiting list when its turn's frame arrives. A window that was
+// away then (a laptop asleep) never saw the frame and showed the message as
+// waiting for ever, and the person could not clear it. On every attach the
+// list is checked against the chat's computer: a message the transcript shows
+// has run and leaves quietly, one that neither ran nor still waits leaves and
+// is reported with its words, and one that still waits stays.
+func TestAppHostedWaitingMessagesAreReconciledOnReattach(t *testing.T) {
+	queueOf := func(data any) []string {
+		ids := []string{}
+		for _, q := range data.(appwire.QueueChanged).Queued {
+			ids = append(ids, q.ID)
+		}
+		return ids
+	}
+	start := func(t *testing.T) (*hostedTestServer, *actionWire, *appRecorder, string) {
+		t.Helper()
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		w, out := hostedTestBackend(t, f.server.URL, f.bearer)
+		id := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", map[string]any{
+			"org": hostedTestOrg, "text": "first", "client_id": "ran-while-away",
+		}).Agent.ID
+		for _, clientID := range []string{"stopped-while-away", "still-waiting"} {
+			hostedTestCall[appwire.TurnResult](t, w, "agents.send", map[string]any{"id": id, "text": "words of " + clientID, "client_id": clientID})
+		}
+		out.waitFor(t, 5*time.Second, func(event string, data any) bool {
+			return event == appwire.EventQueueChanged && len(queueOf(data)) == 3
+		})
+		// The window loses the chat with all three still shown as waiting.
+		f.dropWire()
+		hostedTestNext(t, f.closed)
+		out.waitFor(t, 5*time.Second, func(event string, data any) bool {
+			changed, ok := data.(appwire.AgentChanged)
+			return ok && event == appwire.EventAgentChanged && changed.Agent.ID == id && changed.Agent.State == appwire.StateStopped
+		})
+		f.mu.Lock()
+		f.history = []session.DisplayEntry{
+			{Role: "user", Text: "first", Person: &session.PersonMark{ClientID: "ran-while-away"}},
+			{Role: "assistant", Text: "Its reply."},
+		}
+		f.mu.Unlock()
+		return f, w, out, id
+	}
+	last := func(t *testing.T, out *appRecorder) []string {
+		t.Helper()
+		out.mu.Lock()
+		defer out.mu.Unlock()
+		for i := len(out.events) - 1; i >= 0; i-- {
+			if out.events[i] == appwire.EventQueueChanged {
+				return queueOf(out.data[i])
+			}
+		}
+		return nil
+	}
+
+	t.Run("the chat's computer says what still waits", func(t *testing.T) {
+		f, w, out, id := start(t)
+		f.mu.Lock()
+		f.queued = &[]string{"still-waiting"}
+		f.mu.Unlock()
+		hostedTestCall[appwire.Agent](t, w, "agents.open", map[string]string{"id": id})
+		if got := last(t, out); !reflect.DeepEqual(got, []string{"still-waiting"}) {
+			t.Fatalf("after coming back the window shows %v as waiting, want only the message that still waits", got)
+		}
+		at := out.waitFor(t, 5*time.Second, func(event string, data any) bool {
+			added, ok := data.(appwire.EntryAdded)
+			return ok && added.Entry.ID == "queue-error:stopped-while-away"
+		})
+		out.mu.Lock()
+		entry := out.data[at].(appwire.EntryAdded).Entry
+		reported := 0
+		for _, data := range out.data {
+			if added, ok := data.(appwire.EntryAdded); ok && strings.HasPrefix(added.Entry.ID, "queue-error:") {
+				reported++
+			}
+		}
+		out.mu.Unlock()
+		if entry.Kind != appwire.EntryError || entry.Agent != id || entry.Text != hostedQueuedDidNotRun+"\n\nwords of stopped-while-away" || reported != 1 {
+			t.Fatalf("the stopped message's report = %+v, and %d reports in all", entry, reported)
+		}
+	})
+
+	t.Run("an older session host says nothing about what waits", func(t *testing.T) {
+		_, w, out, id := start(t)
+		hostedTestCall[appwire.Agent](t, w, "agents.open", map[string]string{"id": id})
+		if got := last(t, out); !reflect.DeepEqual(got, []string{"stopped-while-away", "still-waiting"}) {
+			t.Fatalf("with no word on what waits the window shows %v, want only the message the transcript shows removed", got)
+		}
+		out.mu.Lock()
+		defer out.mu.Unlock()
+		for _, data := range out.data {
+			if added, ok := data.(appwire.EntryAdded); ok && strings.HasPrefix(added.Entry.ID, "queue-error:") {
+				t.Fatalf("a message was reported as not run on no evidence: %+v", added.Entry)
+			}
+		}
+	})
 }

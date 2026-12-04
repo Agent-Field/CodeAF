@@ -9,38 +9,44 @@ import (
 	"image"
 	"image/png"
 	"net/http/httptest"
-	"os/exec"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/canvasrpc"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
 )
 
-// canvasOrg is the org scene with canvases kept by the real `canvas` program.
+// canvasProgram is canvas-core's `canvas` program for a test that needs the
+// real one, found the way the server finds its own (canvasrpc.Find): the one
+// CODEAF_CANVAS_BIN names, else `canvas` beside the running binary, else
+// `canvas` on PATH. Every test that needs the program asks here, so they all
+// run wherever one is available and skip together where none is.
 //
-// The program is canvas-core's, built from the desk repository
-// (crates/canvas): `cargo build --release -p canvas-core --bin canvas`, then
-// CODEAF_CANVAS_BIN=<that binary>. Without one these tests are skipped and
-// say so: canvas behaviour is canvas-core's, and a fake of it here would test
-// nothing but the fake.
+// The program is built from the desk repository (crates/canvas):
+// `cargo build --release -p canvas-core --bin canvas`. Without one these tests
+// are skipped and say so: what canvas-core decides is canvas-core's, and a
+// fake of it would test nothing but the fake. What the server itself decides
+// around it (who a command is run for, what an answer is cut to, how a
+// refusal is carried, what is recorded) is tested without it, against the
+// scripted stand-in (canvas_scripted_test.go).
+func canvasProgram(t *testing.T) string {
+	t.Helper()
+	bin := canvasrpc.Find()
+	if bin == "" {
+		t.Skipf("no canvas program: set %s to canvas-core's `canvas` (desk repo crates/canvas), or put it on PATH", canvasrpc.BinEnv)
+	}
+	return bin
+}
+
+// canvasOrg is the org scene with canvases kept by the real `canvas` program.
 func canvasOrg(t *testing.T) *wsOrg {
 	t.Helper()
-	bin := env.Get(canvasrpc.BinEnv)
-	if bin == "" {
-		if p, err := exec.LookPath("canvas"); err == nil {
-			bin = p
-		}
-	}
-	if bin == "" {
-		t.Skipf("no canvas program: set %s to canvas-core's `canvas` (desk repo crates/canvas)", canvasrpc.BinEnv)
-	}
+	bin := canvasProgram(t)
 	o := newWSOrg(t)
 	o.h.config.Canvas = canvasrpc.New(bin, o.st.CanvasRoot())
 	o.h.canvasRoutes()
@@ -210,6 +216,131 @@ func TestCanvasRolesAndPrivacy(t *testing.T) {
 	o.do(t, "santosh", "GET", path, -1, nil, 404, nil)
 }
 
+// A COMMENT THREAD ON A CANVAS IS THE DESK'S SHAPES (canvas_comments.go): a
+// reply names its thread with {"doc":"reply","thread"}, and a thread is
+// resolved by {"doc":"resolved","thread"} with no words of its own. A comment
+// and a reply are news to the canvas's other readers, under the thread's
+// first comment; a resolution and a request to write are not.
+//
+// canvas-core holds the thread's rules and the server says them in its words:
+// who may only comment resolves the threads they started and nobody else's
+// (whoever can change the canvas resolves any), a resolved thread takes no
+// more replies, and who wrote a mark is the signed-in caller whatever the
+// request's shape claims.
+func TestCanvasCommentThreadActivity(t *testing.T) {
+	o := canvasOrg(t)
+	var cv map[string]any
+	o.do(t, "santosh", "POST", "/v1/canvases", -1, api.CanvasNew{Title: "Design review", Shares: []factory.Share{{Kind: "person", ID: "mia", Role: "comment"}}}, 201, &cv)
+	id := cv["id"].(string)
+	path := "/v1/canvases/" + id
+	const frame = "f_launch00000a"
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"put","id":"f_launch00000a","type":"frame","props":{"kind":"board","name":"One"}}`), 200, nil)
+
+	var root, reply struct{ ID string }
+	// mia's pin claims to be santosh's: the server writes her over the claim.
+	o.do(t, "mia", "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": map[string]any{"x": 8, "y": 10, "by": "person:santosh"}, "text": "Please adjust the color."}, 201, &root)
+	post := func(who string, shape map[string]string, words string, status int, out any) {
+		t.Helper()
+		o.do(t, who, "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": shape, "text": words}, status, out)
+	}
+	post("santosh", map[string]string{"doc": "reply", "thread": root.ID}, "I will take a look.", 201, &reply)
+	post("santosh", map[string]string{"doc": "reply", "thread": root.ID}, "", 400, nil)
+	post("santosh", map[string]string{"doc": "resolved"}, "", 400, nil)
+
+	notices := func(who string) []factory.ActivityNotice {
+		t.Helper()
+		var feed factory.ActivityFeed
+		o.do(t, who, "GET", "/v1/profile/activity", -1, nil, 200, &feed)
+		var out []factory.ActivityNotice
+		for _, n := range feed.Notices {
+			if strings.HasPrefix(n.ID, "canvas/") {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	checkNotice := func(who, verb, markID, words string) {
+		t.Helper()
+		got := notices(who)
+		if len(got) != 1 {
+			t.Fatalf("%s: expected only the other person's notice, got %+v", who, got)
+		}
+		n := got[0]
+		target := factory.ActivityTarget{Kind: "canvas", Object: id, Sub: root.ID}
+		if n.ID != "canvas/"+id+"/"+markID || n.Read || n.Title != "New Canvas "+verb || n.Preview != words || n.Source == "" || n.Target != target {
+			t.Fatalf("%s: incorrect notice %+v", who, n)
+		}
+	}
+	checkNotice("santosh", "comment", root.ID, "Please adjust the color.")
+	checkNotice("mia", "reply", reply.ID, "I will take a look.")
+
+	// The desk writes a reply as an op beside its other changes: the same news.
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"mark","id":"m_reply00000b","frame":"`+frame+`","shape":{"doc":"reply","thread":"`+root.ID+`"},"text":"Done: it is teal now."}`), 200, nil)
+	got := notices("mia")
+	if len(got) != 2 || got[0].ID != "canvas/"+id+"/m_reply00000b" || got[0].Title != "New Canvas reply" || got[0].Target.Sub != root.ID {
+		t.Fatalf("a reply written as an op: %+v", got)
+	}
+
+	// Someone who may only comment resolves the threads they started. mia did
+	// not start santosh's: she is refused in canvas-core's words, and it stays open.
+	refused := func(who, method, route string, body any, status int, words string) {
+		t.Helper()
+		w := o.raw(t, who, method, route, body)
+		if said := errorOf(t, w.Body.Bytes()); w.Code != status || said != words {
+			t.Fatalf("%s %s %s = %d %q, want %d %q", who, method, route, w.Code, said, status, words)
+		}
+	}
+	var other struct{ ID string }
+	o.do(t, "santosh", "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": map[string]any{"x": 40, "y": 10}, "text": "Is the logo final?"}, 201, &other)
+	refused("mia", "POST", path+"/marks", map[string]any{"frame": frame, "shape": map[string]string{"doc": "resolved", "thread": other.ID}, "text": ""},
+		403, "Only whoever started this thread, or someone who can change the canvas, can resolve it.")
+
+	// Her own thread she resolves, with no comment of her own, and whoever can
+	// change the canvas resolves any; a request to write is an ask to an
+	// agent. None of it is news.
+	told, toldOwner := len(notices("mia")), len(notices("santosh"))
+	post("mia", map[string]string{"doc": "resolved", "thread": root.ID}, "", 201, nil)
+	post("santosh", map[string]string{"doc": "pending"}, "Write the summary", 201, nil)
+	if got := notices("mia"); len(got) != told {
+		t.Fatalf("a resolution or a request to write was told as news: %+v", got)
+	}
+
+	// A RESOLVED THREAD TAKES NO MORE REPLIES. The refusal is canvas-core's and
+	// is answered in its words through both doors a person's reply comes by;
+	// a reply that was not kept is told to nobody.
+	const resolved = "This comment thread is resolved."
+	refused("mia", "POST", path+"/marks", map[string]any{"frame": frame, "shape": map[string]string{"doc": "reply", "thread": root.ID}, "text": "One more thing."}, 409, resolved)
+	refused("santosh", "POST", path+"/ops", ops(`{"t":"mark","id":"m_reply00000c","frame":"`+frame+`","shape":{"doc":"reply","thread":"`+root.ID+`"},"text":"Too late."}`), 409, resolved)
+	if got := notices("mia"); len(got) != told {
+		t.Fatalf("a reply to a resolved thread was told as news: %+v", got)
+	}
+	if got := notices("santosh"); len(got) != toldOwner {
+		t.Fatalf("a refused reply reached the thread's other reader: %+v", got)
+	}
+
+	// Who wrote each mark stays with it, on a comment and on a reply, and is
+	// the person who sent it: the writer mia's pin claimed is not believed.
+	var kept struct {
+		Marks []canvasMark `json:"marks"`
+	}
+	o.do(t, "mia", "GET", path+"/marks", -1, nil, 200, &kept)
+	threads := canvasThreads(kept.Marks)
+	if len(threads) != 2 || threads[0].ID != root.ID || threads[0].By != "person:mia" || !threads[0].Resolved || threads[0].Resolution != "" ||
+		len(threads[0].Replies) != 2 || threads[0].Replies[0].By != "person:santosh" || threads[0].Replies[1].Text != "Done: it is teal now." ||
+		threads[1].ID != other.ID || threads[1].By != "person:santosh" || threads[1].Resolved {
+		t.Fatalf("the threads as the server reads them: %+v", threads)
+	}
+	for _, m := range kept.Marks {
+		if m.ID == root.ID && (m.By != "person:mia" || strings.Contains(string(m.Shape), "santosh")) {
+			t.Fatalf("the pin kept the writer its sender claimed: by %q, shape %s", m.By, m.Shape)
+		}
+	}
+	feed, err := o.st.ActivityFeed("abir", 0, "")
+	if err != nil || len(feed.Notices) != 0 {
+		t.Fatalf("unshared canvas reached Abir: %+v %v", feed, err)
+	}
+}
+
 // A CHANGE IS HEARD by those who may view the canvas, with its seq and who
 // wrote it, and by nobody else.
 func TestCanvasEventsReachOnlyItsPeople(t *testing.T) {
@@ -265,6 +396,14 @@ func TestCanvasImportMovesALaptopCanvasInOnce(t *testing.T) {
 	w := o.raw(t, "santosh", "GET", "/v1/canvases/"+first["id"].(string)+"/assets/"+sha, nil)
 	if w.Code != 200 || w.Body.String() != string(img) || w.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("asset: %d %q %s", w.Code, w.Body, w.Header())
+	}
+	// A canvas with no pictures moves too (owner's test, 2026-11-26: the server
+	// sent canvas-core "assets": null and every picture-free move failed).
+	plain := api.CanvasImport{Snapshot: json.RawMessage(`{"id":"cv_laptop000002","meta":{"title":"Invite"},"tokens":[],"members":[],"leases":[],"items":[],"seq":1,"nodes":[]}`), FromLocalID: "cv_laptop000002"}
+	var invite map[string]any
+	o.do(t, "santosh", "POST", "/v1/canvases/import", -1, plain, 201, &invite)
+	if invite["title"] != "Invite" {
+		t.Fatalf("a canvas with no pictures: %v", invite)
 	}
 	// Someone else moving their own laptop canvas of the same id gets their own.
 	var abirs map[string]any
@@ -480,4 +619,51 @@ func TestPictureTriesAreScopedToAuthenticatedViewer(t *testing.T) {
 	check("abir", false)
 	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"patch","id":"`+draft+`","props":{"state":null}}`), 200, nil)
 	check("abir", true)
+}
+
+// A comment on a picture try is read by whoever can see the try, so nobody
+// else is told of it; a comment everyone reads is told as before.
+func TestACommentOnAPrivatePictureTryTellsNobodyElse(t *testing.T) {
+	o := canvasOrg(t)
+	var cv map[string]any
+	o.do(t, "santosh", "POST", "/v1/canvases", -1, api.CanvasNew{
+		Title: "Picture", Shares: []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}},
+	}, 201, &cv)
+	path := "/v1/canvases/" + cv["id"].(string)
+	const frame = "f_picture000001"
+	const draft = "v_picture000001"
+	var imageData bytes.Buffer
+	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 256, 256))); err != nil {
+		t.Fatal(err)
+	}
+	sha := fmt.Sprintf("%x", sha256.Sum256(imageData.Bytes()))
+	r := httptest.NewRequest("PUT", path+"/assets/"+sha+"?name=draft.png", bytes.NewReader(imageData.Bytes()))
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.Header.Set("Authorization", "Bearer "+o.tokens["santosh"])
+	r.Header.Set("Content-Type", "image/png")
+	w := httptest.NewRecorder()
+	o.h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(
+		`{"t":"put","id":"`+frame+`","type":"frame","props":{"kind":"picture","name":"Hero","w":256,"h":256}}`,
+		`{"t":"put","id":"`+draft+`","parent":"`+frame+`","type":"version","props":{"asset":"`+sha+`","recipe":{"how":"generate","prompt":"draft recipe","model":"image-model"},"state":"offered","ai":true}}`,
+	), 200, nil)
+	told := func() int {
+		t.Helper()
+		feed, err := o.st.ActivityFeed("abir", 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(feed.Notices)
+	}
+	o.do(t, "santosh", "POST", path+"/marks", -1, map[string]any{"frame": frame, "node": draft, "text": "Too dark?"}, 201, nil)
+	if n := told(); n != 0 {
+		t.Fatalf("another editor was told of a comment on a try only its author sees: %d notices", n)
+	}
+	o.do(t, "santosh", "POST", path+"/marks", -1, map[string]any{"frame": frame, "text": "Ready for review"}, 201, nil)
+	if n := told(); n != 1 {
+		t.Fatalf("the other editor was told of %d comments, want the one on the frame", n)
+	}
 }

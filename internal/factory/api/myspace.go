@@ -123,6 +123,30 @@ type AgentChatList struct {
 	// may not see (P07): a number only, never a title, owner or time. Zero in
 	// a space, and for an agent or bot caller.
 	Hidden int `json:"hidden"`
+	// Coding are the coding chats (hosted chats) filed in this project that
+	// the caller may view under each chat's own access. Filing is a link: the
+	// chat's access, shares and sandbox stay its own. Absent when none are.
+	Coding []CodingChat `json:"coding,omitempty"`
+}
+
+// CodingChat is a coding chat filed in a project, as a row of its project's
+// chat list: metadata only, never a line of what is said.
+type CodingChat struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Owner     string `json:"owner"`
+	OwnerName string `json:"owner_name,omitempty"`
+	// State is what the chats' host says ("running" or "suspended"), absent
+	// when it could not be asked.
+	State        string `json:"state,omitempty"`
+	LastActivity string `json:"last_activity,omitempty"`
+}
+
+// HostedChatProject is POST and GET /v1/hosted/sessions/{id}/project: the
+// project a coding chat is filed in, "" for none.
+type HostedChatProject struct {
+	ID      string `json:"id"`
+	Project string `json:"project"`
 }
 
 // OtherChat is another person's chat as someone it is shared with sees it
@@ -257,3 +281,51 @@ type ChatRunOnState struct {
 	State string `json:"state"`
 	TTL   int    `json:"ttl_s,omitempty"`
 }
+
+// ChatPayer is GET /v1/me/chat-payer's answer: who pays for one kind of chat
+// the caller is about to talk in, and what stops it now. Kind is
+// ChatPayerProject (a chat in a project, or in the caller's own space when no
+// project was named) or ChatPayerCoding (a hosted chat with its own computer).
+type ChatPayer struct {
+	Kind string `json:"kind"`
+	// Model is what the chat answers on, "" when this server cannot say (a
+	// coding chat's model is chosen where it runs).
+	Model string `json:"model,omitempty"`
+	// Key is ChatPayerKeyOrg or ChatPayerKeyOwn: the organization's model key,
+	// or the caller's own stored one.
+	Key string `json:"key"`
+	// Limit is the monthly limit the chat counts against, absent when none
+	// applies or the caller may not read it. The organization's cap is never
+	// told here.
+	Limit *ChatPayerLimit `json:"limit,omitempty"`
+	// Cannot is the one sentence that says why the chat takes no message now,
+	// absent when it can.
+	Cannot string `json:"cannot,omitempty"`
+	// Admins are who can raise the limit this answer names, the caller left
+	// out: the operator for the caller's own monthly limit (only the operator
+	// sets it), and for a project's limit the project's owner and the operator
+	// when the policy lets the operator edit the project. A member named an
+	// administrator is not among them unless the project is theirs.
+	Admins []string `json:"admins"`
+}
+
+// ChatPayerLimit is one monthly limit as a chat's payer reads it. Of is
+// ChatPayerOfYou (the caller's own monthly limit) or ChatPayerOfProject.
+type ChatPayerLimit struct {
+	Of       string  `json:"of"`
+	LimitUSD float64 `json:"limit_usd"`
+	SpentUSD float64 `json:"spent_usd"`
+	// Month is the calendar month (UTC) the spend is for, "2026-12".
+	Month   string `json:"month"`
+	AtLimit bool   `json:"at_limit"`
+}
+
+// The words of a ChatPayer.
+const (
+	ChatPayerProject   = "project"
+	ChatPayerCoding    = "coding"
+	ChatPayerKeyOrg    = "org"
+	ChatPayerKeyOwn    = "own"
+	ChatPayerOfYou     = "you"
+	ChatPayerOfProject = "project"
+)

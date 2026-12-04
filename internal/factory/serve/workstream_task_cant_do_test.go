@@ -45,7 +45,7 @@ func TestAnAgentThatCannotDoATaskAsksTheOwnerInsteadOfFailing(t *testing.T) {
 		if option == factory.CantDoPaste {
 			words = "Notes app: v4.2 adds widgets."
 		}
-		ch, err := factory.AnswerTask(cur, "", option, words, factory.TaskActor{Handle: "mia", Edit: true}, factory.TaskEventBy{Kind: factory.TaskByPerson, ID: "mia", Name: "Priya"}, factory.Standin{}, func() string { return "e1" }, o.h.clock())
+		ch, err := factory.AnswerTask(cur, "", option, words, factory.TaskActor{Handle: "mia", Edit: true, Answer: true}, factory.TaskEventBy{Kind: factory.TaskByPerson, ID: "mia", Name: "Priya"}, factory.Standin{}, func() string { return "e1" }, o.h.clock())
 		if err != nil {
 			t.Fatal(err)
 		}

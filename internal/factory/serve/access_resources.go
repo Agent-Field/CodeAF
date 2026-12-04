@@ -27,12 +27,23 @@ const (
 // decider reads), the Item of the space it sits in, its reference, a label and,
 // for a registered resource, who created it and when.
 type accessResource struct {
-	item      Item
-	parent    *Item
+	item   Item
+	parent *Item
+	// project is the project a hosted chat is filed in, when it is in one.
+	// It is a link kept beside the registry (hosted_project.go), never the
+	// chat's parent: nothing about who may reach the chat is read from it.
+	project   *Item
 	ref       Ref
 	label     string
 	createdBy *acl.Principal
 	createdAt *time.Time
+	// sourceClosed says the resource is a hosted chat whose content the source
+	// rule closes to the reader, who manages it all the same (hosted_canvas.go).
+	sourceClosed bool
+	// added says when each of its own shares was added and by whom, when the
+	// item kept it ("person:<handle>" keys; a workstream's PeopleAdded), so
+	// its history covers shares, not only grants (C2).
+	added, addedBy map[string]string
 }
 
 // accessRoutes mounts the policy, resources and grants routes.
@@ -81,7 +92,7 @@ func workstreamResource(ws factory.OrgWorkstream) accessResource {
 	}
 	creator := acl.Principal{Kind: "person", ID: ws.CreatedBy}
 	return accessResource{item: workstreamItem(ws), ref: Ref{Kind: kind, ID: ws.ID}, label: ws.Name,
-		createdBy: &creator, createdAt: &ws.CreatedAt}
+		createdBy: &creator, createdAt: &ws.CreatedAt, added: ws.PeopleAdded, addedBy: ws.PeopleAddedBy}
 }
 
 // canvasResource is a canvas seen as a resource, inheriting what its
@@ -107,6 +118,13 @@ func (h *Handler) canvasResource(c factory.OrgCanvas, ws factory.OrgWorkstream, 
 func (h *Handler) resourceItem(row store.Resource, parent factory.OrgWorkstream) Item {
 	it := Item{Kind: row.Kind, ID: row.ID, Parent: row.Parent, Visibility: row.Visibility, registered: true,
 		Owner: factory.WorkstreamOwner{Kind: row.Owner.Kind, ID: row.Owner.ID}, Private: row.Visibility == acl.Private}
+	// A hosted session has its own audience, and the project it is filed in is
+	// a link kept beside the registry (hosted_project.go). A parent an earlier
+	// build left on its row is not read.
+	if hostedSessionItem(it) {
+		it.Parent = Ref{}
+		return it
+	}
 	if parent.ID != "" && !parent.Private {
 		it.Shares, it.parentOwner = parent.Shares, parent.Owner
 	}
@@ -125,6 +143,29 @@ func (h *Handler) registeredResource(row store.Resource, parent factory.OrgWorks
 	if parent.ID != "" {
 		item := workstreamItem(parent)
 		res.parent = &item
+	}
+	return res
+}
+
+// hostedResource is a hosted chat's registry row seen as a resource, with the
+// project it is filed in (links, the one record of it) beside it. known are
+// the workstreams when the caller already read them all; nil reads the one.
+func (h *Handler) hostedResource(row store.Resource, links map[string]string, known factory.OrgWorkstreams) accessResource {
+	res := h.registeredResource(row, factory.OrgWorkstream{})
+	project := links[row.ID]
+	if project == "" {
+		return res
+	}
+	ws, found := known[project]
+	if known == nil {
+		var err error
+		if ws, found, err = h.config.Store.Workstream(project); err != nil {
+			found = false
+		}
+	}
+	if found {
+		item := workstreamItem(ws)
+		res.project = &item
 	}
 	return res
 }
@@ -164,6 +205,9 @@ func (h *Handler) lookupAccessResource(kind, id string) (accessResource, bool, e
 		if err != nil || !ok {
 			return accessResource{}, false, err
 		}
+		if hostedRegistration(row) {
+			return h.hostedResource(row, h.hostedProjectLinks(), nil), true, nil
+		}
 		var parent factory.OrgWorkstream
 		if row.Parent.ID != "" {
 			parent, _, err = st.Workstream(row.Parent.ID)
@@ -201,6 +245,7 @@ func (h *Handler) allAccessResources(kind string) ([]accessResource, error) {
 		return nil, err
 	}
 	canvasRows := make(map[string]store.Resource)
+	var links map[string]string
 	for _, row := range rows {
 		switch row.Kind {
 		case ItemCanvas:
@@ -208,6 +253,13 @@ func (h *Handler) allAccessResources(kind string) ([]accessResource, error) {
 		case ItemWorkstream, "space":
 			// The workstream document supplies its own current relationships.
 		default:
+			if hostedRegistration(row) {
+				if links == nil {
+					links = h.hostedProjectLinks()
+				}
+				out = append(out, h.hostedResource(row, links, workstreams))
+				continue
+			}
 			out = append(out, h.registeredResource(row, workstreams[row.Parent.ID]))
 		}
 	}
@@ -225,8 +277,32 @@ func (h *Handler) allAccessResources(kind string) ([]accessResource, error) {
 
 // findAccessResource resolves the path's resource for a viewer who may view
 // it. Anyone who may not gets 404, never 403, so an id is not a way to learn
-// what exists.
+// what exists. Every route under /v1/resources/{kind}/{id} comes through here
+// or through findAccessResourceToManage.
+//
+// A hosted chat that read a canvas this viewer may not view is no chat to them
+// on its own doors (hosted_canvas.go), so it is no resource here. Its owner or
+// manager is told why instead, because this door would share the chat further
+// or reach what it holds; the routes that only manage who it is shared with
+// ask findAccessResourceToManage.
 func (h *Handler) findAccessResource(w http.ResponseWriter, r *http.Request) (accessResource, Viewer, bool) {
+	res, v, ok := h.findAccessResourceToManage(w, r)
+	if ok && res.sourceClosed {
+		h.refuse(w, http.StatusForbidden, hostedSourceClosed, api.ReasonSourceUnavailable, "", nil, "")
+		return accessResource{}, v, false
+	}
+	return res, v, ok
+}
+
+// findAccessResourceToManage is findAccessResource for the routes that read a
+// resource's record or change who it is shared with downward: the record, its
+// grants, its people, the removal of a grant, a new grant or its preview (which
+// sourceClosedRefusesGrant lets through only when it lowers a role), and the
+// move (whose one filing door decides for a hosted chat). A hosted chat's owner or
+// manager reaches these even when the source rule closes the chat's content to
+// them (READING A CHAT IS NOT MANAGING IT, hosted_canvas.go); the resource then
+// says sourceClosed and carries no label.
+func (h *Handler) findAccessResourceToManage(w http.ResponseWriter, r *http.Request) (accessResource, Viewer, bool) {
 	v, ok := h.accessViewer(w, r)
 	if !ok {
 		return accessResource{}, v, false
@@ -238,6 +314,13 @@ func (h *Handler) findAccessResource(w http.ResponseWriter, r *http.Request) (ac
 	if !found || !can(v, res.item, acl.VerbView) {
 		h.fail(w, http.StatusNotFound, "resource not found")
 		return accessResource{}, v, false
+	}
+	if h.hostedCanvasSources().hides(v, res) {
+		if !managesHostedChat(v, res.item) {
+			h.fail(w, http.StatusNotFound, "resource not found")
+			return accessResource{}, v, false
+		}
+		res.sourceClosed, res.label = true, ""
 	}
 	return res, v, true
 }
@@ -257,6 +340,9 @@ func accessResourceWire(res accessResource, v Viewer) api.OrgResource {
 	out := api.OrgResource{ResourceRef: res.ref, Label: res.label, Owner: owner,
 		Visibility: visibility, MyRole: p.RoleOf(v.caller(), data, now), MyVerbs: p.Verbs(v.caller(), data, now).List(),
 	}
+	if res.sourceClosed {
+		out.Unavailable = api.ReasonSourceUnavailable
+	}
 	if res.createdBy != nil && res.createdBy.ID != "" {
 		out.CreatedBy = res.createdBy
 	}
@@ -264,14 +350,22 @@ func accessResourceWire(res accessResource, v Viewer) api.OrgResource {
 		out.CreatedAt = res.createdAt
 	}
 	// A shared child must not identify a private parent the caller cannot see.
-	if it.Parent.ID != "" && (res.parent == nil || !res.parent.Private || can(v, *res.parent, acl.VerbView)) {
+	parentVisible := res.parent != nil && can(v, *res.parent, acl.VerbView)
+	if it.Parent.ID != "" && (parentVisible || res.parent == nil || !res.parent.Private) {
 		out.Parent = &it.Parent
+	}
+	// A hosted chat names the project it is filed in to whoever holds a view
+	// of the chat itself and can see the project. An operator's metadata
+	// access to the chat does not count: where a chat is filed says what it is
+	// about, like its title.
+	if res.project != nil && !res.sourceClosed && can(v, *res.project, acl.VerbView) && can(hostedWithoutOperator(v), it, acl.VerbView) {
+		out.Parent = &Ref{Kind: ItemWorkstream, ID: res.project.ID}
 	}
 	return out
 }
 
 func (h *Handler) getAccessResource(w http.ResponseWriter, r *http.Request) {
-	if res, v, ok := h.findAccessResource(w, r); ok {
+	if res, v, ok := h.findAccessResourceToManage(w, r); ok {
 		h.write(w, http.StatusOK, accessResourceWire(res, v))
 	}
 }
@@ -295,10 +389,20 @@ func (h *Handler) listAccessResources(w http.ResponseWriter, r *http.Request) {
 	}
 	v.acc.prefetchResources(resources)
 	out := api.ResourceList{Resources: []api.OrgResource{}}
+	// One read of the canvas index answers the source rule for every chat listed.
+	sources := h.hostedCanvasSources()
 	for _, res := range resources {
-		if can(v, res.item, acl.VerbView) {
-			out.Resources = append(out.Resources, accessResourceWire(res, v))
+		if !can(v, res.item, acl.VerbView) {
+			continue
 		}
+		if sources.hides(v, res) {
+			// Its owner or manager still finds it here, to manage it.
+			if !managesHostedChat(v, res.item) {
+				continue
+			}
+			res.sourceClosed, res.label = true, ""
+		}
+		out.Resources = append(out.Resources, accessResourceWire(res, v))
 	}
 	h.write(w, http.StatusOK, out)
 }

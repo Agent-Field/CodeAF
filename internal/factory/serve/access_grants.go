@@ -18,7 +18,7 @@ import (
 // grants the policy wrote for itself (source "policy"). A private resource
 // lists only its owner, and, once grants on itself have opened it, those grants.
 func (h *Handler) listAccessGrants(w http.ResponseWriter, r *http.Request) {
-	res, v, ok := h.findAccessResource(w, r)
+	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
 		return
 	}
@@ -29,9 +29,37 @@ func (h *Handler) listAccessGrants(w http.ResponseWriter, r *http.Request) {
 			Subject: acl.Subject{Kind: data.OwnerKind, ID: data.OwnerID}, Resource: res.ref, Role: p.OwnerRole}, Source: "owner", Live: true},
 	}}
 	if !data.Private || data.Closed {
+		// WHAT COMES FROM ITS SPACE SAYS SO (C4, 2026-11-27): a canvas or chat in
+		// a workstream holds the workstream's shares, owner and grants too, and
+		// listing them as its own let a Share sheet copy them onto it, or try to
+		// take away the workstream's grant from the canvas. They are "inherited",
+		// with the workstream as their resource.
+		fromParent := func(share acl.Share) bool {
+			if res.parent == nil {
+				return false
+			}
+			if p := accessSubject(res.parent.Owner.Kind, res.parent.Owner.ID); p.Kind == share.Kind && p.ID == share.ID && share.Role == v.acc.rules().OwnerRole {
+				return true
+			}
+			return slices.ContainsFunc(res.parent.Shares, func(s factory.Share) bool {
+				sub := accessSubject(s.Kind, s.ID)
+				return sub.Kind == share.Kind && sub.ID == share.ID && s.Role == share.Role
+			})
+		}
 		for _, share := range data.Shares {
-			out.Grants = append(out.Grants, api.GrantTuple{AccessGrant: acl.Grant{ID: "share:" + share.Kind + ":" + share.ID,
-				Subject: acl.Subject{Kind: share.Kind, ID: share.ID}, Resource: res.ref, Role: share.Role}, Source: "share", Live: true})
+			if fromParent(share) {
+				out.Grants = append(out.Grants, api.GrantTuple{AccessGrant: acl.Grant{ID: "inherited:" + share.Kind + ":" + share.ID,
+					Subject: acl.Subject{Kind: share.Kind, ID: share.ID}, Resource: res.item.Parent, Role: share.Role}, Source: "inherited", Live: true})
+				continue
+			}
+			g := acl.Grant{ID: "share:" + share.Kind + ":" + share.ID, Subject: acl.Subject{Kind: share.Kind, ID: share.ID}, Resource: res.ref, Role: share.Role}
+			if at, err := time.Parse(time.RFC3339, res.added[share.Kind+":"+share.ID]); err == nil {
+				g.CreatedAt = at
+				if by := res.addedBy[share.Kind+":"+share.ID]; by != "" {
+					g.GrantedBy = acl.Principal{Kind: "person", ID: by}
+				}
+			}
+			out.Grants = append(out.Grants, api.GrantTuple{AccessGrant: g, Source: "share", Live: true})
 		}
 		for _, g := range data.Grants {
 			if !g.Live(now) {
@@ -40,6 +68,9 @@ func (h *Handler) listAccessGrants(w http.ResponseWriter, r *http.Request) {
 			source := "grant"
 			if g.GrantedBy.Kind == "system" {
 				source = "policy"
+			}
+			if g.Resource != res.ref {
+				source = "inherited"
 			}
 			out.Grants = append(out.Grants, api.GrantTuple{AccessGrant: g, Source: source, Live: true})
 		}
@@ -115,14 +146,14 @@ func (h *Handler) requestedGrant(w http.ResponseWriter, r *http.Request, v Viewe
 // addAccessGrant adds a grant, records who made it, and tells everyone whose
 // access changed.
 func (h *Handler) addAccessGrant(w http.ResponseWriter, r *http.Request) {
-	res, v, ok := h.findAccessResource(w, r)
+	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
 		return
 	}
 	raw := v.acc.tuplesFor(res.item)
 	before := v.acc.policyItem(res.item, raw)
 	g, ok := h.requestedGrant(w, r, v, res, before, store.ErrGrantExpiry.Error())
-	if !ok {
+	if !ok || h.sourceClosedRefusesGrant(w, v, res, raw, g) {
 		return
 	}
 	var parent *Ref
@@ -137,16 +168,59 @@ func (h *Handler) addAccessGrant(w http.ResponseWriter, r *http.Request) {
 	raw.Grants = append(slices.Clone(raw.Grants), g)
 	after := v.acc.policyItem(res.item, raw)
 	h.grantChanged(r, res, v, before, after, "shared")
+	h.keepShareActivity(res, v, g)
 	if g.ExpiresAt != nil {
 		h.scheduleGrantSweep()
 	}
 	h.write(w, http.StatusCreated, g)
 }
 
+// sourceClosedRefusesGrant refuses, in the closed chat's own sentence, a new
+// grant on a hosted chat whose content the source rule closes to v, unless the
+// grant only lowers what someone already holds. It has answered when true.
+//
+// LOWERING A ROLE IS TWO WRITES, THE LOWER GRANT FIRST. A person holds the
+// verbs of every grant they have, so a client lowers a role by adding the
+// lower grant and then removing the higher one, and access is never lost by a
+// save that stopped half way. On a closed chat every new grant was refused,
+// so its manager could remove someone and not lower them. A grant that gives
+// its subject nothing they do not already hold on this chat shares it with
+// nobody new and is changing its sharing downward: the same subject already
+// has a live grant on it whose role holds every verb of the new one and that
+// does not end sooner. A new subject, a higher role and a longer time are
+// still refused.
+func (h *Handler) sourceClosedRefusesGrant(w http.ResponseWriter, v Viewer, res accessResource, raw acl.Item, g acl.Grant) bool {
+	if !res.sourceClosed || grantOnlyLowers(v.acc.rules(), raw.Grants, g, v.acc.time()) {
+		return false
+	}
+	h.refuse(w, http.StatusForbidden, hostedSourceClosed, api.ReasonSourceUnavailable, "", nil, "")
+	return true
+}
+
+// grantOnlyLowers is whether g gives its subject nothing that one of the live
+// stored grants on the same resource does not already give them.
+func grantOnlyLowers(p acl.Policy, held []acl.Grant, g acl.Grant, now time.Time) bool {
+	asked, ok := p.Role(g.Role)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(held, func(have acl.Grant) bool {
+		if have.Subject != g.Subject || have.Resource != g.Resource || !have.Live(now) {
+			return false
+		}
+		role, ok := p.Role(have.Role)
+		if !ok || slices.ContainsFunc(asked.Verbs, func(verb string) bool { return !slices.Contains(role.Verbs, verb) }) {
+			return false
+		}
+		// It may end sooner than the grant it stands under, never later.
+		return have.ExpiresAt == nil || g.ExpiresAt != nil && !g.ExpiresAt.After(*have.ExpiresAt)
+	})
+}
+
 // removeAccessGrant removes a stored grant. A legacy share is not one: the old
 // share route still owns those, and the refusal names it. NOT GENERIC YET.
 func (h *Handler) removeAccessGrant(w http.ResponseWriter, r *http.Request) {
-	res, v, ok := h.findAccessResource(w, r)
+	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
 		return
 	}
@@ -206,14 +280,14 @@ func (h *Handler) grantChanged(r *http.Request, res accessResource, v Viewer, be
 // previewAccessGrant says who would gain access if the grant were added, and
 // writes nothing.
 func (h *Handler) previewAccessGrant(w http.ResponseWriter, r *http.Request) {
-	res, v, ok := h.findAccessResource(w, r)
+	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
 		return
 	}
 	raw := v.acc.tuplesFor(res.item)
 	before := v.acc.policyItem(res.item, raw)
 	grant, ok := h.requestedGrant(w, r, v, res, before, "the expiration must be in the future")
-	if !ok {
+	if !ok || h.sourceClosedRefusesGrant(w, v, res, raw, grant) {
 		return
 	}
 	raw.Grants = append(slices.Clone(raw.Grants), grant)

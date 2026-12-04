@@ -2,14 +2,18 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/guard"
@@ -33,15 +37,17 @@ type appHostedLink struct {
 
 type appHostedRow struct {
 	orgSession
-	Owner  string `json:"owner"`
-	Role   string `json:"role"`
-	Access string `json:"access"`
+	// Title is the chat's own title. The server sends it only on a row that opens the chat
+	// (its own, or one shared with this person), so a list names the chat before it is opened.
+	Title      string `json:"title"`
+	Workstream string `json:"workstream"`
+	Owner      string `json:"owner"`
+	OwnerName  string `json:"owner_name"`
+	Role       string `json:"role"`
+	Access     string `json:"access"`
 	// Verbs is what the server's policy lets this person do in the chat, as it stood when the
 	// list was read. The server is the only party that decides it.
 	Verbs []string `json:"verbs"`
-	// Title is the chat's own title. The server sends it only on a row that opens the chat
-	// (its own, or one shared with this person), so a list names the chat before it is opened.
-	Title string `json:"title"`
 }
 
 func (o appHostedOpen) dial(ask appOpenAsk) (*appConn, error) {
@@ -115,7 +121,20 @@ func appHostedDoorError(door *orgDoor, err error) error {
 		switch call.status {
 		case 0:
 			return appHostedWords(appwire.CodeUnreachable, door, call.words)
-		case http.StatusUnauthorized, http.StatusForbidden:
+		case http.StatusUnauthorized:
+			return appHostedSignIn(door.host)
+		case http.StatusForbidden:
+			// A 403 IS NOT ALWAYS A MISSING SIGN-IN. The person is signed in and
+			// the server refused this one chat, in a sentence of its own that
+			// says why: a chat that read a canvas its owner can no longer open
+			// (api.ReasonSourceUnavailable). "Sign in first" would send them to
+			// do something that changes nothing, so the server's sentence is
+			// passed through with its reason. Any other 403 keeps the sign-in
+			// wording, as before.
+			if call.reason == api.ReasonSourceUnavailable && call.serverSaid {
+				return &appwire.Error{Code: appwire.CodeForbidden, Message: door.clean(call.words),
+					Detail: appwire.FactoryRefusal{Reason: call.reason}}
+			}
 			return appHostedSignIn(door.host)
 		case http.StatusBadRequest:
 			return appHostedWords(appwire.CodeBadParams, door, call.words)
@@ -132,6 +151,14 @@ func (link *appHostedLink) wireError(err error) error {
 		return appHostedDoorError(link.door, link.door.unreachable())
 	}
 	return appHostedWords(appwire.CodeConflict, link.door, err.Error())
+}
+
+// HostedChatDoors names what this backend's hosted chats take beyond a
+// message: files with one (sendHosted, createHostedAgent), a message queued
+// behind a running turn (sendHostedLocked), the organization's models
+// (setHostedModel) and delete (deleteHostedAgent).
+func (b *appBackend) HostedChatDoors() []string {
+	return []string{appwire.FeatureHostedAttachments, appwire.FeatureHostedQueue, appwire.FeatureHostedModels, appwire.FeatureHostedDelete, appwire.FeatureHostedProject}
 }
 
 func (b *appBackend) RefuseHostedAction(org string) error {
@@ -177,9 +204,9 @@ func appHostedVerbs(said []string) []string {
 }
 
 func appHostedFacts(ref appHostedRef, row appHostedRow, own bool, door *orgDoor) *appwire.HostedFacts {
-	facts := &appwire.HostedFacts{Org: ref.org, Session: ref.session, Note: door.clean(row.Warning), Verbs: appHostedVerbs(row.Verbs)}
+	facts := &appwire.HostedFacts{Org: ref.org, Session: ref.session, Workstream: row.Workstream, Note: door.clean(row.Warning), Verbs: appHostedVerbs(row.Verbs)}
 	if !own {
-		facts.Owner, facts.Role = door.clean(row.Owner), door.clean(row.Role)
+		facts.Owner, facts.OwnerName, facts.Role = door.clean(row.Owner), door.clean(row.OwnerName), door.clean(row.Role)
 	}
 	return facts
 }
@@ -207,7 +234,9 @@ func (b *appBackend) readHostedList(ctx context.Context, org string, door *orgDo
 	}
 	callErr := door.call(ctx, http.MethodGet, orgSessionsPath, &list)
 	if callErr != nil {
-		// With hosted chats off, the server has no list route.
+		// With hosted chats off, the server has no list route: a bare 404, or an organization server's
+		// own sentence for a route it lacks (api.EndpointNotFound, whose words never change). Any other
+		// 404 sentence is the server refusing this person, and is shown.
 		var refusal *orgDoorError
 		if !errors.As(callErr, &refusal) || refusal.status != http.StatusNotFound || (refusal.serverSaid && refusal.words != api.EndpointNotFound) {
 			return appwire.HostedListResult{}, appHostedDoorError(door, callErr)
@@ -294,8 +323,16 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 		return appwire.Agent{}, err
 	}
 	defer door.http.CloseIdleConnections()
-	if len(ask.Attachments) > 0 {
-		return appwire.Agent{}, appHostedAttachments(door.host)
+	paths := make([]string, 0, len(ask.Attachments))
+	for _, source := range ask.Attachments {
+		if source.Kind != appwire.AttachFile {
+			return appwire.Agent{}, appHostedAttachments(door.host)
+		}
+		paths = append(paths, source.Path)
+	}
+	files, err := readHostedMessageFiles(paths)
+	if err != nil {
+		return appwire.Agent{}, err
 	}
 	// A hosted conversation keeps no reads, as its agents.send refuses them.
 	if len(ask.Reads) != 0 {
@@ -308,7 +345,18 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 		return appwire.Agent{}, appwire.Errorf(appwire.CodeClosed, "codeaf is shutting down")
 	}
 	var row appHostedRow
-	if err := door.call(ctx, http.MethodPost, orgSessionsPath, &row); err != nil {
+	path := orgSessionsPath
+	query := url.Values{}
+	if ask.Workstream != "" {
+		query.Set("workstream", ask.Workstream)
+	}
+	if ask.Model != "" {
+		query.Set("model", ask.Model)
+	}
+	if len(query) != 0 {
+		path += "?" + query.Encode()
+	}
+	if err := door.call(ctx, http.MethodPost, path, &row); err != nil {
 		return appwire.Agent{}, appHostedDoorError(door, err)
 	}
 	if !appwire.ValidHostedSessionID(row.ID) {
@@ -324,11 +372,12 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	if _, err := b.attachHosted(a, door, &view); err != nil {
+	live, err := b.attachHosted(a, door, &view)
+	if err != nil {
 		return appwire.Agent{}, err
 	}
-	if words := strings.TrimSpace(ask.Text); words != "" {
-		if _, err := b.startLocked(a, words, ask.ClientID, appHostedSaid(words, ask.Said, "")); err != nil {
+	if words := strings.TrimSpace(ask.Text); words != "" || len(files) > 0 {
+		if _, err := b.sendHostedLocked(a, live, view.ID, appwire.AgentMessage{Text: words, Said: ask.Said, ClientID: ask.ClientID}, files); err != nil {
 			return appwire.Agent{}, err
 		}
 	}
@@ -441,6 +490,7 @@ func (b *appBackend) attachHosted(a *appAgent, door *orgDoor, view *appwire.Agen
 	questions, stop := conn.Conv.WatchQuestions()
 	live.stopAsks = stop
 	live.stopWakes = b.watchWakes(a, live)
+	b.reconcileHostedQueue(a, live)
 	live.stopPasses = b.watchPasses(a, live)
 	guard.Go("app/hosted asks", func() {
 		defer close(live.asksDone)
@@ -450,6 +500,38 @@ func (b *appBackend) attachHosted(a *appAgent, door *orgDoor, view *appwire.Agen
 		b.died(a, live)
 	})
 	return live, nil
+}
+
+// setHostedModel is called under the agent's gate, as are the other hosted writes.
+func (b *appBackend) setHostedModel(a *appAgent, model string) (appwire.Agent, error) {
+	live, err := b.ensureHosted(a)
+	if err != nil {
+		return appwire.Agent{}, err
+	}
+	var view appwire.Agent
+	b.locked(func() { view = a.view })
+	if facts := view.Hosted; facts == nil || facts.Owner != "" || !slices.Contains(facts.Verbs, "run") {
+		return appwire.Agent{}, b.RefuseHostedAction(a.hosted.org)
+	}
+	link := live.conn.hosted
+	list, err := b.readHostedList(context.Background(), a.hosted.org, link.door)
+	if err != nil {
+		return appwire.Agent{}, err
+	}
+	var models []string
+	if json.Unmarshal(list.Hosting["models"], &models) != nil || !slices.Contains(models, model) {
+		return appwire.Agent{}, appwire.Errorf(appwire.CodeBadParams, "This model is not enabled for sessions in this organization.")
+	}
+	if err := link.client.Agent().SetHostedModel(model); err != nil {
+		return appwire.Agent{}, appEngineError(err)
+	}
+	b.locked(func() {
+		a.view.Model = model
+		view = a.view
+	})
+	b.hostedEmit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
+	view.Unread = b.unreadOf(view.ID)
+	return view, nil
 }
 
 func appHostedAttachments(host string) error {
@@ -471,8 +553,11 @@ func (b *appBackend) sendHosted(id string, message appwire.AgentMessage) (uint64
 	if err != nil {
 		return 0, err
 	}
-	if len(message.Attachments) != 0 || message.Submission != nil {
+	if message.Submission != nil {
 		return 0, appHostedAttachments(b.hostedHost(a.hosted.org))
+	}
+	if err := appwire.CheckAttachIDs(message.Attachments); err != nil {
+		return 0, err
 	}
 	if len(message.Reads) != 0 {
 		return 0, b.RefuseHostedAction(a.hosted.org)
@@ -482,10 +567,179 @@ func (b *appBackend) sendHosted(id string, message appwire.AgentMessage) (uint64
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	if _, err := b.ensureHosted(a); err != nil {
+	live, err := b.ensureHosted(a)
+	if err != nil {
 		return 0, err
 	}
-	return b.startLocked(a, message.Text, message.ClientID, appHostedSaid(message.Text, message.Said, message.From))
+	paths := make([]string, 0, len(message.Attachments))
+	for _, attachmentID := range message.Attachments {
+		var attachment appAttach
+		var ok bool
+		b.locked(func() { attachment, ok = a.attach[attachmentID] })
+		if !ok {
+			return 0, appwire.Errorf(appwire.CodeNotFound, "there is no attachment %s", attachmentID)
+		}
+		paths = append(paths, attachment.view.Path)
+	}
+	files, err := readHostedMessageFiles(paths)
+	if err != nil {
+		return 0, err
+	}
+	turn, err := b.sendHostedLocked(a, live, id, message, files)
+	if err == nil {
+		b.locked(func() {
+			for _, attachmentID := range message.Attachments {
+				delete(a.attach, attachmentID)
+			}
+		})
+	}
+	return turn, err
+}
+
+func readHostedMessageFiles(paths []string) ([]remote.WireFile, error) {
+	files := make([]remote.WireFile, 0, len(paths))
+	remaining := remote.SessionFileMax
+	for _, path := range paths {
+		data, err := readSelectedSessionFile(path)
+		if err != nil {
+			return nil, err
+		}
+		remaining -= len(data)
+		if remaining < 0 {
+			return nil, appwire.Errorf(appwire.CodeBadParams, "A hosted message can attach up to 16 MB of files in total.")
+		}
+		files = append(files, remote.WireFile{Name: filepath.Base(path), Bytes: data})
+	}
+	return files, nil
+}
+
+func (b *appBackend) sendHostedLocked(a *appAgent, live *appLive, id string, message appwire.AgentMessage, files []remote.WireFile) (uint64, error) {
+	shown := appHostedSaid(message.Text, message.Said, message.From)
+	shared := live.conn.hosted.client.Agent()
+	if len(files) > 0 {
+		if !shared.OrgMessageFilesKnown() {
+			return 0, appwire.Errorf(appwire.CodeUnknownMethod, "Update the session host before sending attachments.")
+		}
+		if message.ClientID == "" {
+			message.ClientID = "attachment-" + rand.Text()
+		}
+	}
+	if !shared.OrgMessagesKnown() || message.ClientID == "" {
+		return b.startLocked(a, message.Text, message.ClientID, shown)
+	}
+	submission := appSubmission(message.Text, shown)
+	submission.ClientID = message.ClientID
+	// The first turn can start while this call's acknowledgement is in flight.
+	// Publish queue state under the same lock used when adopting that turn.
+	b.locked(func() {
+		a.queue = append(a.queue, appQueued{id: message.ClientID, text: message.Text, clientID: message.ClientID, shown: shown})
+		b.emit.Emit(appwire.EventQueueChanged, appwire.QueueChanged{Agent: id, Queued: appQueuedOf(a.queue)})
+	})
+	if err := shared.SendOrgMessage(submission, files...); err != nil {
+		b.removeOrgQueue(a, message.ClientID)
+		return 0, live.conn.hosted.wireError(err)
+	}
+	return 0, nil
+}
+
+// hostedQueuedDidNotRun is said of a message that was waiting on a hosted chat
+// when this window lost the chat, and that the chat's computer neither ran nor
+// still holds when the window comes back.
+const hostedQueuedDidNotRun = "This message was waiting to be sent and did not run. Send it again if it is still needed."
+
+// reconcileHostedQueue brings what this window shows as waiting on a hosted
+// chat back in line with the chat's computer, on every attach.
+//
+// A waiting message leaves the list when its turn's frame arrives, carrying
+// its client ID (watchWakes). A window that was away when that happened (a
+// laptop asleep, a dropped connection) never sees the frame: the transcript it
+// reads on the way back shows the message and its answer, and the composer
+// went on showing it as waiting for ever, with no way to clear it, because a
+// hosted chat's queue is not the app's to edit. So each attach asks:
+//
+//   - the welcome's list of what still waits there ([remote.Welcome.OrgQueued]):
+//     a message on it stays;
+//   - the transcript: a message in it has run, and leaves the list quietly;
+//   - neither: it was stopped before it ran while nobody was told, so it leaves
+//     the list and the person is told, with its words, as they would have been
+//     had the window been there.
+//
+// An older session host says nothing about what waits. Then only a message
+// the transcript shows is removed, and nothing is reported as not run.
+func (b *appBackend) reconcileHostedQueue(a *appAgent, live *appLive) {
+	var queued []appQueued
+	var id string
+	b.locked(func() { queued, id = slices.Clone(a.queue), a.view.ID })
+	if len(queued) == 0 {
+		return
+	}
+	link := live.conn.hosted
+	waiting, known := map[string]bool{}, false
+	if list := link.client.Welcome().OrgQueued; list != nil {
+		known = true
+		for _, clientID := range *list {
+			waiting[clientID] = true
+		}
+	}
+	record, err := link.client.Agent().ReadHistory()
+	ran := func(clientID string) bool {
+		for _, entries := range [][]session.DisplayEntry{record.Entries, record.Earlier} {
+			for _, entry := range entries {
+				if entry.Person != nil && entry.Person.ClientID == clientID {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	gone, stopped := map[string]bool{}, []appQueued{}
+	for _, q := range queued {
+		switch {
+		case q.clientID == "" || waiting[q.clientID]:
+		case err == nil && ran(q.clientID):
+			gone[q.clientID] = true
+		case known:
+			// It no longer waits. With the transcript unread there is no
+			// telling whether it ran, so nothing is said of it.
+			gone[q.clientID] = true
+			if err == nil {
+				stopped = append(stopped, q)
+			}
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	b.locked(func() {
+		a.queue = slices.DeleteFunc(a.queue, func(q appQueued) bool { return gone[q.clientID] })
+		b.emit.Emit(appwire.EventQueueChanged, appwire.QueueChanged{Agent: id, Queued: appQueuedOf(a.queue)})
+	})
+	for _, q := range stopped {
+		said := q.text
+		if q.shown != nil {
+			said = q.shown.text
+		}
+		b.emit.Emit(appwire.EventEntryAdded, appwire.EntryAdded{Entry: appwire.Entry{
+			ID: "queue-error:" + q.clientID, Agent: id, Kind: appwire.EntryError,
+			At: b.now(), Text: hostedQueuedDidNotRun + "\n\n" + said,
+		}})
+	}
+}
+
+func (b *appBackend) removeOrgQueue(a *appAgent, clientID string) {
+	if clientID == "" {
+		return
+	}
+	b.locked(func() {
+		for i, queued := range a.queue {
+			if queued.clientID != clientID {
+				continue
+			}
+			a.queue = append(a.queue[:i], a.queue[i+1:]...)
+			b.emit.Emit(appwire.EventQueueChanged, appwire.QueueChanged{Agent: a.view.ID, Queued: appQueuedOf(a.queue)})
+			return
+		}
+	})
 }
 
 func (b *appBackend) hostedEntries(a *appAgent, before string, limit int) (appwire.EntriesResult, error) {
@@ -511,6 +765,27 @@ func (b *appBackend) hostedEntries(a *appAgent, before string, limit int) (appwi
 	})
 	entries, more, err := appEntryPage(id, record, at, marks, before, limit, nil)
 	return appwire.EntriesResult{Entries: entries, More: more}, err
+}
+
+func (b *appBackend) deleteHostedAgent(id string) error {
+	a, err := b.find(id)
+	if err != nil {
+		return err
+	}
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	ctx := context.Background()
+	door, err := b.hostedDoor(ctx, a.hosted.org)
+	if err != nil {
+		return err
+	}
+	defer door.http.CloseIdleConnections()
+	if err := door.call(ctx, http.MethodDelete, orgSessionsPath+"/"+a.hosted.session, nil); err != nil {
+		return appHostedDoorError(door, err)
+	}
+	b.release(a)
+	b.locked(func() { delete(b.hostedAgents, id) })
+	return nil
 }
 
 func (b *appBackend) stopHosted(id string) error {
@@ -595,4 +870,43 @@ func (b *appBackend) answerHostedAsk(id, askID, option, text, scope string, secr
 		return nil
 	}
 	return appwire.Errorf(appwire.CodeNotFound, "That question is no longer open.")
+}
+
+// An org question belongs to the org's feed for the person allowed to answer.
+func (b *appBackend) noteHostedQuestion(a *appAgent, ask appwire.Ask) {
+	if a.hosted == nil || ask.Title == "" {
+		return
+	}
+	ref := *a.hosted
+	var title string
+	b.locked(func() {
+		if a.view.Hosted != nil && slices.Contains(a.view.Hosted.Verbs, acl.VerbAnswer) {
+			title = a.view.Title
+		}
+	})
+	if title == "" {
+		return
+	}
+	preview := ask.Detail
+	if ask.Secret != nil {
+		preview = ""
+	}
+	truncate := func(text string, limit int) string {
+		runes := []rune(text)
+		if len(runes) > limit {
+			return string(runes[:limit])
+		}
+		return text
+	}
+	notice := factory.ActivityNotice{
+		ID: "chat/" + ref.session + "/ask/" + ask.ID, At: b.now().UnixMilli(),
+		Title: truncate(ask.Title, 256), Source: truncate(title, 256), Preview: truncate(preview, 2048),
+		Target: factory.ActivityTarget{Kind: "chat", Object: ref.session, Sub: ask.ID},
+	}
+	guard.Go("app/hosted-question-activity", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), orgCallWithin)
+		defer cancel()
+		_ = b.FactoryOrgCall(ctx, ref.org, appwire.OrgRequest{Method: http.MethodPost, Path: "/v1/profile/activity",
+			Body: factory.ActivityUpdate{Notices: []factory.ActivityNotice{notice}}}, nil)
+	})
 }

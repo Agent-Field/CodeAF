@@ -140,12 +140,15 @@ type OrgWorkstreamSummary struct {
 	Private    bool       `json:"private"`
 	Space      bool       `json:"space,omitempty"`
 	MyRole     string     `json:"my_role"`
-	NeedsYou   int        `json:"needs_you"`
-	Merged     int        `json:"merged"`
-	Total      int        `json:"total"`
-	UpdatedAt  string     `json:"updated_at,omitempty"`
-	ArchivedAt string     `json:"archived_at,omitempty"`
-	Rev        int        `json:"rev"`
+	// MyVerbs are what MyRole lets the caller do here (the server's
+	// my_verbs); absent from an older server.
+	MyVerbs    []string `json:"my_verbs,omitempty"`
+	NeedsYou   int      `json:"needs_you"`
+	Merged     int      `json:"merged"`
+	Total      int      `json:"total"`
+	UpdatedAt  string   `json:"updated_at,omitempty"`
+	ArchivedAt string   `json:"archived_at,omitempty"`
+	Rev        int      `json:"rev"`
 	// Parent, Steward and MySteward are its structure
 	// (factory_org_structure.go): the workstream it sits inside, who looks
 	// after it, and whether that is the caller.

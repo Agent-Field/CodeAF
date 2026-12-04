@@ -197,6 +197,10 @@ func TestS5_AnOwnersWindowIsNamedByThePersonAndNotByWhatItSends(t *testing.T) {
 	if got := header.Get("X-Codeaf-Window-Device"); got != "own" {
 		t.Errorf("the owner's window was sent with device %q, want it kept as its own computer", got)
 	}
+	// A message typed there is recorded as from the same verified handle.
+	if got := header.Get(hostedAuthorHeader); got != "abir" {
+		t.Errorf("the owner's messages were to be recorded as from %q, want the handle %q", got, "abir")
+	}
 
 	bot := rg.contractBot(t, "abir", "Run bot", "edit")
 	header = hostedOwnerWire(t, rg, bot.Token, chat)
@@ -205,5 +209,65 @@ func TestS5_AnOwnersWindowIsNamedByThePersonAndNotByWhatItSends(t *testing.T) {
 	}
 	if got := header.Get("X-Codeaf-Window-Device"); got != "" {
 		t.Errorf("a bot's window was sent with device %q, and a bot has no computer", got)
+	}
+	if got := header.Get(hostedAuthorHeader); got != "abir's bot" {
+		t.Errorf("a bot's messages were to be recorded as from %q, want %q", got, "abir's bot")
+	}
+}
+
+// EVERY WIRE THIS SERVER OPENS FOR A PERSON NAMES ITS WINDOW AND THE SENDER OF
+// ITS MESSAGES, whichever door opened it. A phone's owner wire is read frame
+// by frame like a guest's, so it is dialed by the same function: it carries
+// the person's handle as the window and as the sender, and says the device is
+// their own. A guest's wire carries the guest's handle as both and no device
+// word, because the name a guest's window is given is never the guest's to
+// choose. Nothing either window sends can set any of the three.
+func TestAFramedWireNamesItsWindowAndItsSender(t *testing.T) {
+	rg := newHostedRig(t)
+	chat := rg.create(t, "abir")
+	hostedGrant(t, rg, "abir", chat, "santosh", "view")
+	opened := recordGuestHostWires(rg)
+	srv := httptest.NewServer(rg.h)
+	defer srv.Close()
+	wireHeader := func(who, query string) http.Header {
+		t.Helper()
+		before := rg.host.count()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c, _, err := websocket.Dial(ctx, wireURL(srv, chat)+query, &websocket.DialOptions{HTTPHeader: http.Header{
+			"Authorization":          {"Bearer " + rg.tokens[who]},
+			hostedWindowHeader:       {"mallory"},
+			hostedAuthorHeader:       {"mallory"},
+			hostedWindowDeviceHeader: {"nothing"},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.CloseNow()
+		guestReceive(t, opened)
+		for _, req := range rg.host.requests()[before:] {
+			if strings.HasSuffix(req.path, chat+"/wire") {
+				return req.header
+			}
+		}
+		t.Fatalf("the chats' host was never sent %s's wire", who)
+		return nil
+	}
+	for _, tc := range []struct {
+		what, who, query, device string
+	}{
+		{"the owner's phone", "abir", "?phone_receipts=1", "own"},
+		{"a guest", "santosh", "", ""},
+	} {
+		header := wireHeader(tc.who, tc.query)
+		if got := header.Values(hostedWindowHeader); len(got) != 1 || got[0] != tc.who {
+			t.Errorf("%s: the window was named %q to the host, want %q", tc.what, got, tc.who)
+		}
+		if got := header.Values(hostedAuthorHeader); len(got) != 1 || got[0] != tc.who {
+			t.Errorf("%s: its messages were to be recorded as from %q, want %q", tc.what, got, tc.who)
+		}
+		if got := header.Get(hostedWindowDeviceHeader); got != tc.device {
+			t.Errorf("%s: the window was sent with device %q, want %q", tc.what, got, tc.device)
+		}
 	}
 }

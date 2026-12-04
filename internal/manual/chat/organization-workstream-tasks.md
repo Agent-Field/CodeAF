@@ -442,6 +442,19 @@ Factory job. The engine estimates when an approval may be ready only
 when it has at least three matching observations from jobs you can see
 in the same workstream.
 
+## Your activity history in an organization — what it lists, read marks, and how long it is kept
+
+An organization's server keeps a history of what was news to you: a task
+handed to you, a question for you, a comment on your task or one that
+mentions you, a run that failed or left a result, a comment or reply on a
+canvas you can open, and a chat, canvas or workstream shared with you.
+Marking a notice read keeps it in the history, and the mark follows you to
+every computer you sign in on. A notice whose source you can no longer open
+reads `Source unavailable`.
+
+The history keeps 90 days. An older notice is forgotten, read or not. The
+task, question or comment it pointed at stays where it is.
+
 ## Approve a summary of a followed item
 
 A connected app can request a price for summarizing a followed task,
