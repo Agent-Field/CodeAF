@@ -9,5 +9,6 @@ invalidates:
   - "Was true: codeaf app was thought to hold about eighteen megabytes more file-backed memory on the hello path after the Afi step-meaning merge. Is true now: that figure was the page-cache state of the binary file, since byte-identical binaries measure ten megabytes apart at different paths; no start-up code gained a table or a decode."
 ---
 
-`scripts/engine-startup-probe.py --mode clock --restart` also stops what its warm-up started, so the measured clock
-no longer finds the home held and returns at once, and a clock that ends by itself is reported as an error.
+`scripts/engine-startup-probe.py --restart` now waits for the warm-up engine's clock to let go of the home before it
+measures, so `--mode clock --restart` no longer finds the home held and returns at once (it reported about a
+millisecond and no memory), and a clock that ends by itself is reported as an error instead of a measurement.
