@@ -1,7 +1,7 @@
 ---
 kind: added
 title: Afi's creations from the desk can be undone like the server agent's
-pr: 0
+pr: 3031
 surface: [app, docs]
 invalidates:
   - Only the organization's own agent kept turn receipts, so a task, file or automation the desk's Afi made through the person's token had no afi.turn.undo and no afi.turn.effects.

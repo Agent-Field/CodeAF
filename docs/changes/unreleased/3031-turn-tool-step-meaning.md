@@ -1,7 +1,7 @@
 ---
 kind: added
 title: Tool steps say where they look, what they found, what they do and what a failure means
-pr: 0
+pr: 3031
 surface: [app, docs]
 invalidates:
   - A turn.tool row said a step only by its label, so a client could not name the person's thing a step touched, what it found, what it did on their behalf or what a failure meant without reading tool ids and output itself.

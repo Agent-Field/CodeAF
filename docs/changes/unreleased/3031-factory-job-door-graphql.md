@@ -1,7 +1,7 @@
 ---
 kind: fixed
 title: The organization's server runner can mark a pull request ready and read resolved review threads
-pr: 0
+pr: 3031
 surface: [engine]
 invalidates:
   - "Was true: a job's GitHub API door on the organization server refused every GraphQL call, so a job on the server runner could not mark its draft pull request ready, resolve a review thread or read which review threads were resolved. Is true now: `POST /v1/factory/github/{job}/graphql` forwards exactly the four GraphQL operations a job sends (mark ready, resolve a review thread, read a pull request's review threads, page a thread's comments), with exactly their variables, for the job's own repository only; anything else is refused before it reaches GitHub, and each call is recorded as `graphql/{operation}`."
