@@ -42,6 +42,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/stated"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
@@ -227,10 +228,19 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		var steps atomic.Int64
 		show := turn.Step
 		progress := turn.Progress
-		turn.Step = func(kind, text, tool string, failed bool) {
-			show(kind, text, tool, failed)
+		counted := func(kind string) {
 			if kind == api.AgentEntryStep && progress != nil {
 				progress(helperUSD+max(agent.Usage().CostUSD-before, 0), helperSteps+int(steps.Add(1)))
+			}
+		}
+		turn.Step = func(kind, text, tool string, failed bool) {
+			show(kind, text, tool, failed)
+			counted(kind)
+		}
+		if meant := turn.StepMeant; meant != nil {
+			turn.StepMeant = func(kind, text, tool string, failed bool, m api.AgentStepMeaning) {
+				meant(kind, text, tool, failed, m)
+				counted(kind)
 			}
 		}
 		// A TASK'S RUN IS STEERED WHILE IT WORKS (serve's workstream_task_work.go):
@@ -244,7 +254,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		} else {
 			steered <- nil
 		}
-		failed := factoryAgentConsume(events, turn.Step, false)
+		failed := factoryAgentConsume(events, turn, false)
 		close(mainDone)
 		if err := <-steered; failed == nil {
 			failed = err
@@ -282,18 +292,42 @@ func factoryCrewAdvice(ctx context.Context, turn serve.AgentTurn, model string) 
 	return reply.Text(), usd, nil
 }
 
-// factoryAgentConsume reports one turn's stream through step: the agent's
-// words as one line each time it turns to a tool, each tool as a step. With
-// afterFallThrough the stream is a steer's view of a turn the main stream
-// already reports, so only what follows the steer falling through into a turn
-// of its own is reported. It answers the turn's error, if one ended it.
-func factoryAgentConsume(events <-chan session.Event, step func(kind, text, tool string, failed bool), afterFallThrough bool) error {
+// factoryAgentConsume reports one turn's stream through turn's Step: the
+// agent's words as one line each time it turns to a tool, each tool as a
+// step, with its meaning through StepMeant when the turn takes one
+// (factoryAgentStepMeaning). With afterFallThrough the stream is a steer's
+// view of a turn the main stream already reports, so only what follows the
+// steer falling through into a turn of its own is reported. It answers the
+// turn's error, if one ended it.
+func factoryAgentConsume(events <-chan session.Event, turn serve.AgentTurn, afterFallThrough bool) error {
 	var said strings.Builder
 	say := func() {
 		if text := strings.TrimSpace(said.String()); text != "" {
-			step(api.AgentEntryAgent, text, "", false)
+			turn.Step(api.AgentEntryAgent, text, "", false)
 		}
 		said.Reset()
+	}
+	// What each call's begin said, by call: the account it acts through,
+	// and the turn's intent on the turn's first acting call.
+	type began struct{ service, connector, intent string }
+	begun := map[string]began{}
+	intentSaid := false
+	tool := func(e session.Event, failed bool) {
+		if turn.StepMeant == nil {
+			turn.Step(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, failed)
+			return
+		}
+		b := begun[e.CallID]
+		delete(begun, e.CallID)
+		turn.StepMeant(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, failed, factoryAgentStepMeaning(e, failed, b.service, b.connector, b.intent))
+	}
+	begin := func(e session.Event) {
+		b := began{service: e.Service, connector: e.ServiceName}
+		if !intentSaid {
+			b.intent = redact.Secrets(session.ToolStepIntent(e.Tool, e.Args))
+			intentSaid = b.intent != ""
+		}
+		begun[e.CallID] = b
 	}
 	var failed error
 	live := !afterFallThrough
@@ -307,15 +341,16 @@ func factoryAgentConsume(events <-chan session.Event, step func(kind, text, tool
 			said.WriteString(e.Text)
 		case session.EventToolBegin:
 			say()
+			begin(e)
 		case session.EventToolEnd:
 			// A proposal is its own line already, the cards themselves
 			// (serve/workstream_agent_cards.go); a step saying so twice is noise.
 			if e.Tool == session.WSTaskProposeTool {
 				continue
 			}
-			step(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, false)
+			tool(e, false)
 		case session.EventToolFailed:
-			step(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, true)
+			tool(e, true)
 		case session.EventError:
 			if e.Err != nil {
 				failed = e.Err
@@ -324,6 +359,16 @@ func factoryAgentConsume(events <-chan session.Event, step func(kind, text, tool
 	}
 	say()
 	return failed
+}
+
+// factoryAgentStepMeaning is an ended step's meaning, read from its call by
+// the rules the desktop's rows are (session.ToolStepMeaning) and redacted as
+// they are, with the account its begin named and, on the turn's first acting
+// call, the turn's intent, whatever came of the call.
+func factoryAgentStepMeaning(e session.Event, failed bool, service, connector, intent string) api.AgentStepMeaning {
+	return api.AgentStepMeaning{StepMeaning: appRedactedMeaning(session.ToolStepMeaning(session.StepCall{
+		Tool: e.Tool, Service: service, Connector: connector, Args: e.Args, Output: e.Output, Ended: true, OK: !failed,
+		Refused: e.Refused || e.RejectedBeforeRun})), Intent: intent}
 }
 
 // factoryAgentSteers hands a task run's steers to agent until the run's first
@@ -346,7 +391,7 @@ func factoryAgentSteers(ctx context.Context, agent *session.Agent, turn serve.Ag
 			turn.Step(api.AgentEntryNote, "Afi could not read that message: "+err.Error(), "", true)
 			return
 		}
-		if err := factoryAgentConsume(stream, turn.Step, after); err != nil {
+		if err := factoryAgentConsume(stream, turn, after); err != nil {
 			failed = err
 		}
 	}
@@ -820,7 +865,7 @@ func factoryWorkstreamAgentTools(work, cards, private bool) string {
 		session.WSFileSuggestTool + " and " + session.WSFileCommentTool + " suggest edits to a document or comment on a passage. " +
 		session.WorkstreamPagesTool + " reads the workstream's overview (ask read: its name, purpose, budget and links). "
 	if private {
-		s += "Only when the person explicitly asks: ws_creation_context reads the project and its automations, ws_project_create makes a child project, ws_order_create drafts a paused automation and ws_order_pause switches one off; " +
+		s += "Only when the person explicitly asks: ws_creation_context reads the project and its automations, ws_project_create makes a child project, ws_order_create drafts a paused automation and ws_order_pause switches one off; ws_remind drafts a paused reminder or watch when they say \"remind me…\" or \"tell me when…\"; " +
 			"ws_ask_answer applies an Ask answer they approved on the quote screen, and ws_mail says whether their Mail is connected. "
 	}
 	return s + "Each tool's description says when to use it and what the person sees."

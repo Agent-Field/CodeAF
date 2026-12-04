@@ -251,7 +251,7 @@ service runner "$CODEAF_IMAGE" \
   'CODEAF_FACTORY_RUNNER_MODEL_TOKEN=${{codeaf.CODEAF_FACTORY_RUNNER_MODEL_TOKEN}}' \
   'CODEAF_FACTORY_METER_URL=http://${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787' \
   "CODEAF_BASE_URL=$FACTORY_DOOR" \
-  'GH_TOKEN=${{codeaf.GH_TOKEN}}'
+  'CODEAF_ORG_RUNNER_URL=http://${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787'
 volume_add runner /data
 
 # --- the reasoner nodes ----------------------------------------------------------------------------------------------------------------------

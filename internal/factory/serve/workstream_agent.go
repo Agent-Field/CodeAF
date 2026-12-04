@@ -128,6 +128,9 @@ type AgentTurn struct {
 	// Step reports one line of the conversation: api.AgentEntryStep with the
 	// tool's name, or api.AgentEntryAgent with the answer.
 	Step func(kind, text, tool string, failed bool)
+	// StepMeant reports a tool step with its meaning (hello
+	// turn_tool_meaning); a runner given none reports it through Step.
+	StepMeant func(kind, text, tool string, failed bool, meaning api.AgentStepMeaning)
 	// Steers, on a task's run, carries words its owner or starter sent while
 	// it works: the runner hands each to the turn at its next step, and
 	// answers it as a new turn when the turn has already ended. Nil on a
@@ -882,13 +885,13 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 			}
 			return h.checkOrgMonthlyCap(usd)
 		},
-		Step: func(kind, text, tool string, failed bool) {
+		StepMeant: func(kind, text, tool string, failed bool, meaning api.AgentStepMeaning) {
 			switch kind {
 			case api.AgentEntryStep, api.AgentEntryAgent, api.AgentEntryNote:
 			default:
 				return
 			}
-			entry := api.AgentEntry{Kind: kind, By: asker, Text: text, Tool: tool, Failed: failed, Turn: turn}
+			entry := api.AgentEntry{Kind: kind, By: asker, Text: text, Tool: tool, Failed: failed, Turn: turn, AgentStepMeaning: meaning}
 			if kind == api.AgentEntryAgent {
 				door.refMu.Lock()
 				entry.References = door.refs.Match(text)
@@ -897,6 +900,7 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 			}
 			h.addAgentEntry(seat, entry)
 		}}
+	run.Step = run.unmeant()
 	guard.Go("factory workstream agent", func() {
 		defer d.wg.Done()
 		defer close(done)
@@ -904,6 +908,12 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 		h.runAgentTurn(ctx, run)
 	})
 	return nil
+}
+
+// unmeant is StepMeant for a line said without a meaning.
+func (t AgentTurn) unmeant() func(kind, text, tool string, failed bool) {
+	meant := t.StepMeant
+	return func(kind, text, tool string, failed bool) { meant(kind, text, tool, failed, api.AgentStepMeaning{}) }
 }
 
 func (h *Handler) recordWorkstreamQuoteOverrun(person, workstream string) func(context.Context, provider.QuoteOverrun) error {

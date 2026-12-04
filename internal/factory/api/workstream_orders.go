@@ -92,3 +92,35 @@ type TeamStatusSent struct {
 	SentTo      []string `json:"sent_to"`
 	AlreadySent []string `json:"already_sent"`
 }
+
+// ── WHAT AN ORGANIZATION'S REMINDER OR WATCH SAID (hello org_order_reminders) ──
+//
+//	GET  /v1/orders/said                                   -> OrdersSaid
+//	POST /v1/workstreams/{id}/orders/{oid}/said/dismiss    OrderSaidDismiss -> OrderSaidLine
+//
+// A reminder's or a watch's line is said TO the person who made it, never as
+// a task: it waits in their Inbox (Needs you) and Afi's Today until they
+// dismiss it. The list is the caller's own lines, in the workstreams they
+// still see, newest first.
+
+// OrderSaidLine is one order's newest line not yet dismissed.
+type OrderSaidLine struct {
+	WS     string `json:"ws"`
+	WSName string `json:"ws_name"`
+	Order  string `json:"order"`
+	Title  string `json:"title"`
+	Kind   string `json:"kind" enum:"reminder,watch"`
+	// Condition is a watch's sentence.
+	Condition string `json:"condition,omitempty"`
+	factory.OrderSaid
+}
+
+// OrdersSaid is the caller's lines.
+type OrdersSaid struct {
+	Lines []OrderSaidLine `json:"lines"`
+}
+
+// OrderSaidDismiss dismisses an order's lines up to and including Run.
+type OrderSaidDismiss struct {
+	Run int64 `json:"run"`
+}

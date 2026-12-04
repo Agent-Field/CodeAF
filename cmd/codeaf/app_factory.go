@@ -633,6 +633,18 @@ func (h *appFactoryHost) targets() []factoryTarget {
 			out = append(out, target)
 		}
 	}
+	// THE ORGANIZATION'S SERVER RUNNER: the server the operator's .env names
+	// is a target of its own, reached with the runner's service access,
+	// beside this machine's own factory, which it keeps working.
+	if server, ok := serverRunnerTargetNow(); ok {
+		known := false
+		for _, t := range out {
+			known = known || strings.TrimRight(t.url, "/") == server.url
+		}
+		if !known {
+			out = append(out, server)
+		}
+	}
 	return out
 }
 func (h *appFactoryHost) workers() {
@@ -758,8 +770,22 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 	}
 	// A JOB FILED WITH run_on IS RUN BY ITS AGENTFIELD REASONER, over this
 	// factory's own connection, and kept here as an ordinary job.
-	remote := &afRemote{items: mirror, floor: h.floor, conn: h.agentFieldConn, news: afTellNews, meter: newFactoryMeterClient(env.Get)}
-	runner := buildFactoryRunnerWith(mirror, h.floor, h.workspace, h.profile, maker, turns, remote.Run, factoryrun.ExecutorFunc(remote.Step), remote.Answer, remote.SpendCapClear)
+	remote := &afRemote{items: mirror, floor: h.floor, conn: h.agentFieldConn, news: afTellNews, meter: newFactoryMeterClient(env.Get), door: serverRunnerDoor(target)}
+	if remote.meter != nil {
+		// The runner's own model calls for a job (its conversations, judging,
+		// triage) name the job to the organization's model door, which must
+		// hold the job's access first. The job is this worker's, or, on this
+		// machine's own factory, its floor's (the same job numbers).
+		lookup := func(job int) (factory.Item, error) {
+			it, err := mirror.Get(job)
+			if err != nil && target.url == h.address {
+				return h.floor.Get(job)
+			}
+			return it, err
+		}
+		defer addFactoryJobOpener(func(job int) bool { _, err := lookup(job); return err == nil }, remote.meter.jobOpener(lookup))()
+	}
+	runner := buildFactoryRunnerWith(mirror, h.floor, h.workspace, h.profile, maker, turns, remote.Run, factoryrun.ExecutorFunc(remote.Step), remote.Answer, remote.SpendCapClear, serverRunnerDoor(target))
 	dial := h.runnerDial(target)
 	machine, _ := os.Hostname()
 	kind := api.RunnerCI
@@ -780,7 +806,22 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 		takes[lease.EveryRepo] = true
 	}
 	var me api.Me
-	for ctx.Err() == nil {
+	server := serverRunnerTarget(target)
+	if server {
+		// The server runner has no person to ask about: it is the
+		// organization's, on a team factory ([serverRunnerWorker] names it).
+		me.Mode = api.FactoryTeam
+	}
+	// A RUNNER THAT REGISTERS STARTS ITS AGENTFIELD NODE when this host is
+	// connected to a control plane, so a job it leases that runs on an
+	// AgentField reasoner finds the node up. A node already running on what is
+	// kept is left as it is.
+	if node := h.agentFieldNode(); node != nil {
+		if _, _, kept := node.Conn.Kept(); kept && h.ctx != nil && h.ctx.Err() == nil {
+			_ = node.Refresh(h.ctx)
+		}
+	}
+	for ctx.Err() == nil && !server {
 		if appFactoryRequest(ctx, target, "GET", "/v1/me", nil, &me) == nil {
 			break
 		}
@@ -790,7 +831,9 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 		case <-time.After(time.Second):
 		}
 	}
-	if me.Mode == api.FactorySolo || (me.Mode == "" && factoryLoopback(target.url)) {
+	shape := serverRunnerWorker(target, factoryAttachShape{handle: me.Handle, takes: takes})
+	me.Handle, takes = shape.handle, shape.takes
+	if !server && (me.Mode == api.FactorySolo || (me.Mode == "" && factoryLoopback(target.url))) {
 		takes[lease.EveryRepo] = true
 		if runtime.GOOS == "darwin" {
 			kind = api.RunnerThisMac

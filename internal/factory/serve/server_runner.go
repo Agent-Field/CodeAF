@@ -1,0 +1,330 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
+)
+
+// ── THE ORGANIZATION'S SERVER RUNNER ───────────────────────────────────────
+//
+// In an organization, Factory runs on the organization's server. Its stack's
+// runner registers here with the runner's own service access (the one the
+// operator's ./setup.sh made for the Factory model door), not with anyone's
+// sign-in, and attaches under the reserved service identity
+// [factory.ServerRunnerHandle]. It may lease any member's job
+// ([lease.Worker.Server]); a person's runner keeps its own rule (that
+// person's jobs, and unassigned work it consented to).
+//
+// EACH JOB RUNS AS THE MEMBER WHO STARTED IT. Its model calls go through the
+// Factory model door with the job's own access (factory_meter.go), and its
+// git through the job's git door ([api.FactoryGitPath]), which calls the git
+// host with that member's own GitHub access. A job whose starter has none is
+// not leased: it asks them in Needs you ([factory.QKindGitHubAccess]).
+
+// serverRunnerAttach is a runner registration made with the runner's service
+// access: the server runner's, answered before any sign-in is asked for.
+func (h *Handler) serverRunnerAttach(r *http.Request) bool {
+	return r.Method == http.MethodPost && (r.URL.Path == "/v1/workers/attach" || r.URL.Path == "/v1/runners/attach") &&
+		h.mode() == api.FactoryTeam && h.runnerServiceAccess(bearer(r))
+}
+
+// runnerServiceAccess is whether token is the Factory runner's service access.
+func (h *Handler) runnerServiceAccess(token string) bool {
+	fc := h.config.FactoryMeter
+	if fc == nil || fc.state == nil || !FactoryServiceAccessShape(token) {
+		return false
+	}
+	service, _, ok := fc.state.who(token, h.clock())
+	return ok && service == FactoryRunner
+}
+
+// memberGitHubHook replaces the members' GitHub access in tests.
+var memberGitHubHook func(handle string) (string, error)
+
+// memberGitHub is the GitHub access a member holds on this server: their own
+// stored access first, else the access their GitHub sign-in holds. "" is none.
+func (h *Handler) memberGitHub(handle string) (string, error) {
+	if memberGitHubHook != nil {
+		return memberGitHubHook(handle)
+	}
+	handle = factory.NormalizeHandle(handle)
+	if handle == "" {
+		return "", nil
+	}
+	if key, _, err := h.hostedKeyLookup()(handle, "github"); err != nil || key != "" {
+		return key, err
+	}
+	return h.viewer.token(handle), nil
+}
+
+// withMemberGitHub marks a request to an organization's server as its
+// caller's ([factorygithub.WithMember]): every GitHub read the server makes
+// for it (a create's read of the repository's pipeline, a start's recheck of
+// its issue, its code owners) uses the caller's own GitHub access, the access
+// the job doors use, never a connection the server holds. A caller with none
+// is refused in words ([factory.NeedsGitHubAccess]). The server runner reads as
+// nobody: its jobs reach GitHub through their own doors.
+func (h *Handler) withMemberGitHub(r *http.Request, worker bool) *http.Request {
+	if h.mode() != api.FactoryTeam {
+		return r
+	}
+	if worker && lease.ServerRunner(requestWorker(r)) {
+		return r.WithContext(factorygithub.WithMember(r.Context(), nil))
+	}
+	caller := r
+	return r.WithContext(factorygithub.WithMember(r.Context(), func() (string, error) {
+		handle, err := h.callerHandle(caller)
+		if err != nil {
+			return "", err
+		}
+		return h.memberGitHub(handle)
+	}))
+}
+
+// serverRunnerAdmits is the server runner's own admission rule for a job: its
+// starter has GitHub access here. Jobs refused on it are added to asks, to be
+// put in Needs you once the pull's locks are let go.
+func (h *Handler) serverRunnerAdmits(worker lease.Worker, it factory.Item, asks map[int]bool) bool {
+	if !lease.ServerRunner(worker) {
+		return true
+	}
+	key, err := h.memberGitHub(it.Person())
+	if err != nil {
+		// Unknown is not "none": the job waits for the next look.
+		return false
+	}
+	if key == "" && it.State == factory.StateQueued {
+		asks[it.ID] = true
+	}
+	return key != ""
+}
+
+// askGitHubAccess puts each job in asks in Needs you on its starter's missing
+// GitHub access.
+func (h *Handler) askGitHubAccess(asks map[int]bool) {
+	if h.config.Store == nil {
+		return
+	}
+	for id := range asks {
+		_ = h.config.Store.Update(id, func(it *factory.Item) error {
+			if !factory.AskGitHubAccess(it) {
+				return errGitHubAskStale
+			}
+			return nil
+		})
+	}
+}
+
+// answerGitHubAccess answers a job waiting on its starter's GitHub access:
+// yes sends it back to the queue once the access is there, no stops it.
+func (h *Handler) answerGitHubAccess(w http.ResponseWriter, r *http.Request, it factory.Item, yes bool) {
+	if !yes {
+		h.stop(w, r, it)
+		return
+	}
+	key, err := h.memberGitHub(it.Person())
+	if h.failed(w, err) {
+		return
+	}
+	if key == "" {
+		h.fail(w, http.StatusConflict, factory.GitHubAccessStill)
+		return
+	}
+	err = h.config.Store.Update(it.ID, func(cur *factory.Item) error {
+		if !factory.GitHubAccessGiven(cur) {
+			return errGitHubAskStale
+		}
+		return nil
+	})
+	if errors.Is(err, errGitHubAskStale) {
+		h.fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	h.finish(w, err)
+}
+
+// runnerGitHostsHook replaces the git hosts the job git door reaches, in tests.
+var runnerGitHostsHook []string
+
+// runnerGitHosts is where the job git door may go: the hosts chats' git
+// reaches (CODEAF_HOSTED_GIT_HOSTS) when hosted chats are on, else GitHub.
+func (h *Handler) runnerGitHosts() []string {
+	if runnerGitHostsHook != nil {
+		return runnerGitHostsHook
+	}
+	if hc := h.config.Hosted; hc != nil && hc.state != nil && len(hc.state.gitHosts) > 0 {
+		return hc.state.gitHosts
+	}
+	return []string{"https://github.com"}
+}
+
+func (h *Handler) runnerGitTransport() http.RoundTripper {
+	if hc := h.config.Hosted; hc != nil && hc.state != nil && hc.state.modelTransport != nil {
+		return hc.state.modelTransport
+	}
+	return runnerGitDefaultTransport
+}
+
+// jobGitWait bounds one fetch through a job's git door: a runner's own limit
+// on a clone ([api.FactoryCloneWait]), so neither side outlasts the other.
+var jobGitWait = api.FactoryCloneWait
+
+var runnerGitDefaultTransport = &http.Transport{Proxy: nil, ResponseHeaderTimeout: 60 * time.Second, IdleConnTimeout: 90 * time.Second}
+
+// The job git door's own refusals.
+const (
+	jobGitSignIn    = "Only the organization's server runner uses this git door."
+	jobGitNotHeld   = "The server runner does not hold that job now."
+	jobGitNoAccess  = "The person who started this job has no GitHub access on this server."
+	jobGitOtherRepo = "This job's git door opens its own repository only."
+)
+
+func (h *Handler) jobGitPath(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.Path, api.FactoryGitPath) || strings.HasPrefix(r.URL.Path, api.FactoryGitHubPath)
+}
+
+// jobDoorCaller is who opens a job's door: the server runner with its service
+// access (by "runner"), or the step's node with the job's own git access
+// (cfg_…, by "job"), which opens that one job's door and no other. The job's
+// model access (cfj_…) opens no door. ok is false for
+// anyone else.
+func (h *Handler) jobDoorCaller(r *http.Request, job int) (by string, ok bool) {
+	password := ""
+	if _, p, basic := r.BasicAuth(); basic {
+		password = p
+	} else {
+		password = bearer(r)
+	}
+	if h.runnerServiceAccess(password) {
+		return FactoryRunner, true
+	}
+	fc := h.config.FactoryMeter
+	if fc == nil || fc.state == nil {
+		return "", false
+	}
+	owner, live := fc.state.gitJob(password, h.clock())
+	return "job", live && owner == job
+}
+
+// jobDoorOpen answers the job a door call names once it may go through: its
+// caller is the runner or the job's own access, the server runner holds the
+// job now, and repo is the job's own. Otherwise it has answered w. The key is
+// the GitHub access of the member who started the job.
+func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, repo string, call *api.FactoryGitCall) (key string, ok bool) {
+	by, ok := h.jobDoorCaller(r, job)
+	if !ok {
+		w.Header().Set("WWW-Authenticate", `Basic realm="codeaf"`)
+		http.Error(w, jobGitSignIn, http.StatusUnauthorized)
+		return "", false
+	}
+	call.By = by
+	if h.config.Store != nil {
+		if it, err := h.config.Store.Get(job); err == nil {
+			call.StartedBy = factory.NormalizeHandle(it.Person())
+		}
+	}
+	if h.workers == nil || h.workers.desk == nil || h.config.Store == nil {
+		http.Error(w, jobGitNotHeld, http.StatusForbidden)
+		return "", false
+	}
+	held, err := h.workers.desk.Live()
+	if err != nil {
+		http.Error(w, jobGitNotHeld, http.StatusServiceUnavailable)
+		return "", false
+	}
+	holds := false
+	for _, l := range held {
+		holds = holds || l.Job == job && factory.NormalizeHandle(l.Handle) == factory.ServerRunnerHandle
+	}
+	if !holds {
+		http.Error(w, jobGitNotHeld, http.StatusForbidden)
+		return "", false
+	}
+	it, err := h.config.Store.Get(job)
+	if err != nil {
+		http.Error(w, jobGitNotHeld, http.StatusForbidden)
+		return "", false
+	}
+	// ONE JOB OPENS ITS OWN REPOSITORY, never every one its starter's
+	// access reaches.
+	if repo != "" && !strings.EqualFold(repo, factory.RepoOf(it)) {
+		http.Error(w, jobGitOtherRepo, http.StatusForbidden)
+		return "", false
+	}
+	key, err = h.memberGitHub(it.Person())
+	if err != nil {
+		http.Error(w, gitAccessUnreadable, http.StatusForbidden)
+		return "", false
+	}
+	if key == "" {
+		http.Error(w, jobGitNoAccess, http.StatusForbidden)
+		return "", false
+	}
+	return key, true
+}
+
+// jobGit is a job's git door: the git host is called with the GitHub access
+// of the member who started the job the server runner holds. Every call that
+// names a job is recorded ([api.FactoryGitAuditPath]).
+func (h *Handler) jobGit(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, api.FactoryGitHubPath) {
+		h.jobGitHub(w, r)
+		return
+	}
+	jobPart, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, api.FactoryGitPath), "/")
+	job, err := strconv.Atoi(jobPart)
+	request, valid := parseGitRequest(r, rest)
+	if err != nil || job <= 0 || strconv.Itoa(job) != jobPart || !valid {
+		h.refuseJobDoor(w, r, job, api.FactoryDoorGit, gitNoSuchPlace)
+		return
+	}
+	call := &api.FactoryGitCall{Job: job, Repo: request.repo, Door: api.FactoryDoorGit, Method: r.Method, Class: gitCallClass(request.service)}
+	rec := &doorStatus{ResponseWriter: w}
+	defer h.auditJobDoor(call, rec)
+	key, ok := h.jobDoorOpen(rec, r, job, request.repo, call)
+	if !ok {
+		return
+	}
+	var target *url.URL
+	for _, origin := range h.runnerGitHosts() {
+		if u, err := url.Parse(origin); err == nil && u.Host == request.host {
+			target = u
+			break
+		}
+	}
+	if target == nil {
+		http.Error(rec, gitHostDenied, http.StatusForbidden)
+		return
+	}
+	// A FETCH THROUGH THE DOOR KEEPS A DIRECT CLONE'S TIME LIMIT: a git
+	// host that never finishes answering is given up, not held open for
+	// ever. A push keeps the no limit a direct push has.
+	if call.Class == "fetch" {
+		ctx, cancel := context.WithTimeout(r.Context(), jobGitWait)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
+	proxyGit(rec, r, target, request, key, h.runnerGitTransport(), func() {})
+}
+
+// gitCallClass is a git call's kind: a fetch or a push.
+func gitCallClass(service string) string {
+	if service == "git-receive-pack" {
+		return "push"
+	}
+	return "fetch"
+}
+
+// errGitHubAskStale leaves a job that is no longer queued, or already asks,
+// unwritten.
+var errGitHubAskStale = errors.New("this job no longer waits on GitHub access")

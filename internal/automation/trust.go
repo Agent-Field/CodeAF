@@ -92,8 +92,11 @@ const (
 func (a Automation) Trusted() bool { return a.Trust == "" || a.Trust == TrustTrusted }
 
 // NeedsAsk reports whether a run of it waits for the person's go: work that is
-// not yet trusted.
-func (a Automation) NeedsAsk() bool { return !a.Trusted() && a.Action.Do != "" }
+// not yet trusted. A plain-words watch's look is work ([Automation.AfiLooks]).
+func (a Automation) NeedsAsk() bool { return !a.Trusted() && a.Works() }
+
+// Works says a run of a carries out work: a brief, or a look Afi decides.
+func (a Automation) Works() bool { return a.Action.Do != "" || a.AfiLooks() }
 
 // rewrite reads one automation inside a write, lets change alter it, and saves
 // it as the person's change: a new revision, so a clock holding an older copy

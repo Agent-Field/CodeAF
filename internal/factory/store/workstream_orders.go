@@ -106,6 +106,26 @@ func (st *Store) DueWorkstreamOrders(now time.Time) ([]factory.WorkstreamOrder, 
 	return ordersIn(db, `next_ms > 0 AND next_ms <= ? ORDER BY next_ms`, now.UnixMilli())
 }
 
+// SpeakingWorkstreamOrders are every workstream's reminders and watches, the
+// orders that say lines to the person who made them.
+func (st *Store) SpeakingWorkstreamOrders() ([]factory.WorkstreamOrder, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	all, err := ordersIn(db, `1 = 1 ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, o := range all {
+		if o.Speaks() {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
 // NextWorkstreamOrder is when the soonest order switched on next runs, zero
 // when none will.
 func (st *Store) NextWorkstreamOrder() (time.Time, error) {

@@ -150,6 +150,39 @@ The organization's policy (`GET` and `PUT /v1/org/policy`; only the operator cha
 - `max_session_cost_usd`: what one hosted chat may spend before its model calls are refused. Zero keeps
   `CODEAF_HOSTED_SESSION_CAP_USD` (five dollars). The monthly limit every person's spend is held to is set by the operator in Settings (twenty dollars by default).
 
+## Where Factory jobs run
+
+In an organization, Factory runs on the organization server. The stack's runner joins its server as the
+**organization's server runner**. The operator's `.env` names the server (`CODEAF_ORG_RUNNER_URL`), and the runner
+registers with its own Factory service access, so it has a service identity of its own and no person's sign-in.
+
+- **Which jobs it takes.** Any member's job. A person's own runner keeps its rule: that person's jobs, and unassigned
+  work in repositories they agreed to take. Unassigned work with nobody behind it is never the server runner's.
+- **Who a job runs as.** The member who started it. Model calls go through the Factory model door with the job's own
+  access. Git and GitHub go through the job's two doors on the server, which call GitHub with that member's GitHub
+  access (the access they stored on the server, or else their GitHub sign-in), for the job's own repository only, and
+  only while the server runner holds the job. The git door, `/v1/factory/git/{job}/github.com/{owner}/{repo}.git/...`,
+  carries clone, fetch and push. The GitHub API door, `/v1/factory/github/{job}/...`, carries `user`, reads of the job's
+  own repository's REST API (`repos/{owner}/{repo}/...`), writes to its pull requests and issues, and the four GraphQL
+  operations a job sends (mark ready, resolve a review thread, read review threads, page a thread's comments) for its
+  own repository only; any other GraphQL, every other repository and every other write are refused. A fetch or clone through the git door
+  is given up after 15 minutes, like a direct clone. The runner holds
+  no GitHub token: its clones, fetches, pushes and pull request calls for a job all go through that job's doors with
+  the runner's service access.
+- **Each door call is recorded.** The job, the member who started it, the repository, the door, the method, the kind
+  of call (fetch, push, or the API path's shape such as `pulls/:n`), its status, who called (the runner or the job's
+  own access) and when. `GET /v1/factory/git-audit[?job=N]` returns them: every record for an admin, a member's own
+  jobs' for that member.
+- **SWE-AF and PR-AF nodes.** A node whose reasoner declares a `git_access` input field is handed the job's doors and
+  a job git access (`cfg_...`, minted with the step's model grant and opening no model call) with each step, so its git and GitHub calls go as the member too
+  ([the contract](design/factory-git-access-contract.md)). The pinned SWE-AF and PR-AF do not declare it yet, so they
+  still clone and push with the stack's `GH_TOKEN`.
+- **No GitHub access.** The job is not failed. It waits in Needs you and asks the member who started it. They answer
+  yes once they have added their GitHub access, and the job goes back to the queue, or no to stop it.
+- **Who sees it.** The organization's job page shows these jobs with their live state and Needs you asks, spending caps
+  included, under the usual rule: whoever can read a job's repository sees the job, and only the member who started it
+  answers its asks. Admins and the operator also see the server runner in the runners list.
+
 ## Factory spend
 
 The factory runner, SWE-AF and PR-AF hold no provider key. Each one holds a Factory model access of its own, which

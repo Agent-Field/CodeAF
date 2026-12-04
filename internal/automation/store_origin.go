@@ -79,7 +79,8 @@ const madeInInspected = `s.idlen <= ?6 AND s.running <= ?3`
 
 // madeInProjection is the SQL for the part of a matching row's document an
 // order's view reads, and nothing else: no words, memo, seen mark, revision,
-// update time, grant, last run or the look's content. Each value is taken
+// update time, grant, last run or what the look looks at (its condition alone,
+// which an order's view says). Each value is taken
 // with ->, which keeps it JSON, so json_object embeds it as it was. A watch's
 // memo — a column, and a copy of it an edit leaves in the document — never
 // crosses into Go, so an ordinary large memo cannot block a small order.
@@ -90,7 +91,7 @@ const madeInProjection = `json_object(
  'schedule', a.doc -> '$.schedule', 'wont', a.doc -> '$.wont', 'answersIn', a.doc -> '$.answersIn',
  'trust', a.doc -> '$.trust', 'approved', a.doc -> '$.approved', 'created', a.doc -> '$.created',
  'limits', a.doc -> '$.limits', 'createdBy', a.doc -> '$.createdBy',
- 'look', CASE WHEN json_type(a.doc, '$.look') = 'object' THEN json('{}') END,
+ 'look', CASE WHEN json_type(a.doc, '$.look') = 'object' THEN json_object('condition', a.doc -> '$.look.condition') END,
  'action', json_object('do', a.doc -> '$.action.do', 'say', a.doc -> '$.action.say'),
  'origin', json_object('sessionId', a.doc -> '$.origin.sessionId', 'transcript', a.doc -> '$.origin.transcript', 'team', a.doc -> '$.origin.team'))`
 

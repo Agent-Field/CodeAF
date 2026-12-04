@@ -15,8 +15,21 @@ done
 
 git config --global user.name "${GIT_AUTHOR_NAME:-codeaf org}"
 git config --global user.email "${GIT_AUTHOR_EMAIL:-codeaf-org@users.noreply.github.com}"
-if [ -n "${GH_TOKEN:-}" ] && command -v gh >/dev/null 2>&1; then
-  gh auth setup-git --hostname github.com --force >/dev/null 2>&1 || true
+# gh in the image (Debian's 2.23) has no `setup-git --force`; with GH_TOKEN set it needs none. Without a
+# working helper SWE-AF cannot clone a private repository, so a failed setup stops the container here.
+if [ -n "${GH_TOKEN:-}" ]; then
+  if ! command -v gh >/dev/null 2>&1; then
+    echo "node-entrypoint: GH_TOKEN is set but gh is missing; git cannot sign in to github.com" >&2
+    exit 1
+  fi
+  if ! err=$(gh auth setup-git --hostname github.com 2>&1); then
+    echo "node-entrypoint: gh auth setup-git failed: $err" >&2
+    exit 1
+  fi
+  if ! printf 'protocol=https\nhost=github.com\n\n' | GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null | grep -q '^password=.'; then
+    echo "node-entrypoint: after gh auth setup-git, git still has no credential for github.com" >&2
+    exit 1
+  fi
 fi
 
 # The keyless smoke test needs a repository for SWE-AF to plan against, on THIS container's disk

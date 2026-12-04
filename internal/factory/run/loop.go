@@ -28,6 +28,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/client"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -241,7 +242,7 @@ func (r *Runner) Launch(id int) error {
 		lp.mu.Unlock()
 		return AlreadyRunning(it.Ref())
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	lp.ctls[id] = c
 	lp.results[id] = map[int]factory.StageResult{}
@@ -2171,10 +2172,7 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		dirErr = lp.reconcilePR(it, dir)
 	}
 	if dirErr == nil && it.FollowUp != nil && it.FollowUp.Kind == "readiness" && it.FollowUp.Readiness != nil {
-		g := lp.r.opts.Git
-		if g == nil {
-			g = ExecGit{}
-		}
+		g := lp.r.gitFor(it)
 		head, e := g.Run(dir, "rev-parse", "HEAD")
 		dirErr = e
 		if dirErr == nil && strings.TrimSpace(head) != it.FollowUp.Readiness.Head {
@@ -2453,7 +2451,7 @@ func (lp *floorLoop) summarizeFailure(id int, given string) {
 	}
 	failure := *it.Failure
 	guard.Go("factory/failure-summary", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), lp.shapeWait())
+		ctx, cancel := context.WithTimeout(jobctx.With(context.Background(), it.ID), lp.shapeWait())
 		defer cancel()
 		line, err := write(ctx, it, failure)
 		if err != nil {
@@ -2641,10 +2639,7 @@ func (lp *floorLoop) land(c *loopCtl) {
 					lp.failStop(c, "land", readErr)
 					return
 				}
-				git := lp.r.opts.Git
-				if git == nil {
-					git = ExecGit{}
-				}
+				git := lp.r.gitFor(it)
 				if _, err := git.Run(dir, "rev-parse", "HEAD"); err == nil {
 					if err := commitApproved(git, dir, it, ""); err != nil {
 						_ = lp.write(c, func(saved *factory.Item) error {
@@ -3114,7 +3109,7 @@ func (r *Runner) revive(it factory.Item) error {
 		lp.mu.Unlock()
 		return AlreadyRunning(it.Ref())
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	if i := nextPhase(it.Stream.Phases); i >= 0 && it.Stream.Phases[i].State == factory.PhaseRunning {
 		c.carry = strings.TrimSpace(it.Stream.Phases[i].Chat)
@@ -3503,7 +3498,7 @@ func (r *Runner) SendBack(id int, words string) error {
 		lp.release(previous)
 		previous.wmu.Unlock()
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	lp.ctls[id] = c
 	lp.mu.Unlock()
@@ -3597,7 +3592,7 @@ func (r *Runner) Reverify(id int) error {
 		lp.release(previous)
 		previous.wmu.Unlock()
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), reverify: true, phase: -1}
 	lp.ctls[id] = c
 	lp.mu.Unlock()

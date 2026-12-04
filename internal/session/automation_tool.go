@@ -46,9 +46,12 @@ func (c Config) automationStore() *automation.Store {
 // automationTools is the `automation` tool when this conversation has a store
 // and is not itself a run of one: NOTHING AN AUTOMATION DOES MAY ARM ANOTHER.
 // [Config.mayAutomate] is that whole rule, and the page reads it too.
+//
+// A Personal workstream's conversation has `ws_remind` in its place
+// (workstream_remind.go): a reminder or a watch for the workstream.
 func (a *Agent) automationTools() []bare.Tool {
 	if !a.config.mayAutomate() {
-		return nil
+		return a.wsRemindTools()
 	}
 	return []bare.Tool{{
 		Name:        "automation",
@@ -120,6 +123,9 @@ type automationLookArguments struct {
 	Args      json.RawMessage `json:"args"`
 	Condition string          `json:"condition"`
 	Once      *bool           `json:"once"`
+	// Afi is a plain-words watch: no command, files or tool; Afi decides how
+	// to look at check time, as work that asks first.
+	Afi *bool `json:"afi"`
 }
 
 type automationLimitsArguments struct {
@@ -188,6 +194,13 @@ func (a *Agent) automationPropose(ctx context.Context, store *automation.Store, 
 	if problem != "" {
 		return rejectToolArguments(ctx, problem), true, nil
 	}
+	return a.proposeAutomation(ctx, store, item, parsed.When.Words, now, a.config.StandingOrders)
+}
+
+// proposeAutomation puts a built automation on the card and keeps it on the
+// yes. keepProposed saves it as proposed before the card is up, so the app
+// lists it and NOTHING RUNS BEFORE RATIFY: the card's yes ratifies it.
+func (a *Agent) proposeAutomation(ctx context.Context, store *automation.Store, item automation.Automation, whenWords string, now time.Time, keepProposed bool) (string, bool, error) {
 	if err := item.Validate(); err != nil {
 		return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 	}
@@ -197,7 +210,7 @@ func (a *Agent) automationPropose(ctx context.Context, store *automation.Store, 
 	}
 	notice := AutomationNotice{
 		Automation: item,
-		WhenWords:  firstNonEmptyString(strings.TrimSpace(parsed.When.Words), automation.Describe(item.Schedule, now)),
+		WhenWords:  firstNonEmptyString(strings.TrimSpace(whenWords), automation.Describe(item.Schedule, now)),
 		Exact:      automation.Exact(item.Schedule),
 		Next:       next,
 		CostWords:  a.automationCostWords(item, now),
@@ -207,9 +220,9 @@ func (a *Agent) automationPropose(ctx context.Context, store *automation.Store, 
 	// lists it and can agree to it from its own window, and the card names it.
 	// Nothing runs before the yes, and the card's no takes it away again.
 	proposed := ""
-	if a.config.StandingOrders {
+	if keepProposed {
 		item.Status = automation.StatusProposed
-		if item.Action.Do != "" && item.Trust == "" {
+		if item.Works() && item.Trust == "" {
 			item.Trust = automation.TrustAsksFirst
 		}
 		held, err := store.Create(item)
@@ -298,6 +311,8 @@ func automationRunNowHandoff(item automation.Automation) string {
 	if look := item.Look; look != nil {
 		var target string
 		switch {
+		case look.Afi:
+			target = "look however you judge best, changing nothing"
 		case strings.TrimSpace(look.Command) != "":
 			target = "run this command in the project: " + look.Command
 		case strings.TrimSpace(look.Files) != "":
@@ -409,7 +424,10 @@ func automationLook(sent *automationLookArguments, base *automation.Look) *autom
 	}
 	command, files, tool := strings.TrimSpace(sent.Command), strings.TrimSpace(sent.Files), strings.TrimSpace(sent.Tool)
 	if command != "" || files != "" || tool != "" {
-		look.Command, look.Files, look.Tool, look.Service, look.Args = command, files, tool, "", nil
+		look.Command, look.Files, look.Tool, look.Service, look.Args, look.Afi = command, files, tool, "", nil, false
+	}
+	if sent.Afi != nil && *sent.Afi {
+		look.Command, look.Files, look.Tool, look.Service, look.Args, look.Afi = "", "", "", "", nil, true
 	}
 	if service := strings.TrimSpace(sent.Service); service != "" {
 		look.Service = service
@@ -688,6 +706,9 @@ func LocalZone() string {
 // model that judges its looks and how often it looks. It is empty when the
 // price is not known: an unknown figure is drawn as nothing.
 func (a *Agent) automationCostWords(item automation.Automation, now time.Time) string {
+	if item.AfiLooks() {
+		return fmt.Sprintf("each look is work Afi does, up to $%.2f a look; it asks you first until you trust it", item.Limits.Effective().USD)
+	}
 	if item.Look == nil || a.config.ModelPrice == nil {
 		return ""
 	}

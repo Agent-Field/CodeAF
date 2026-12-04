@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/stated"
 )
@@ -149,7 +150,7 @@ func (h *Handler) handTurn(it factory.Item, hd factory.Handoff, now time.Time) b
 // while the main agent was on it (its own decision, or its person's press)
 // has no handoff left to end, and nothing is written.
 func (h *Handler) runStopTurn(ctx context.Context, it factory.Item, hd factory.Handoff, under factory.Wait, wait time.Duration) {
-	tctx, cancel := context.WithTimeout(ctx, wait)
+	tctx, cancel := context.WithTimeout(jobctx.With(ctx, it.ID), wait)
 	said, err := h.config.Stopped(tctx, it, under)
 	ran := tctx.Err() != nil
 	cancel()

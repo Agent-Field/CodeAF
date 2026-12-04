@@ -27,6 +27,10 @@ type fakeDoor struct {
 	// checks is each cap check the runner sent, and checked what it answers.
 	checks  []api.FactoryCapCheck
 	checked api.FactoryModelGrantState
+	// missing answers a grant read as the door does for a job it holds no
+	// access for; gets counts the reads.
+	missing bool
+	gets    int
 }
 
 func (d *fakeDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +49,11 @@ func (d *fakeDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		d.grants = append(d.grants, g)
 		_ = json.NewEncoder(w).Encode(api.FactoryModelAccess{Job: g.Job, Token: "cfj_x", ModelURL: api.FactoryModelPath})
 	case r.Method == http.MethodGet:
+		d.gets++
+		if d.missing {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(d.state)
 	case r.Method == http.MethodDelete:
 		d.deleted = append(d.deleted, r.URL.Path)
@@ -146,6 +155,11 @@ func TestAStepTheDoorCappedSaysWhichLimit(t *testing.T) {
 	if !errors.As(err, &stop) || stop.Limit != api.FactoryLimitRepo || !strings.Contains(stop.Words, "monthly Factory cap of $5.00") || stop.QuoteUSD != 0.25 {
 		t.Fatalf("err = %#v", err)
 	}
+	// The capped grant stays, so the door refuses every call for the paused
+	// job, the runner's own included, until the job is opened again.
+	if len(door.deleted) != 0 {
+		t.Fatalf("the capped job's access was ended: %v", door.deleted)
+	}
 }
 
 // A job with no budget of its own that the organization's default job budget
@@ -190,5 +204,73 @@ func TestTheRunnerAsksTheDoorWhetherTheCapNowAllowsTheQuote(t *testing.T) {
 	door.checked = api.FactoryModelGrantState{Job: it.ID, State: api.FactoryGrantOpen}
 	if still, err := r.SpendCapClear(context.Background(), it.ID, stop); err != nil || still.Words != "" {
 		t.Fatalf("an open cap answered %+v, err %v", still, err)
+	}
+}
+
+// THE RUNNER'S OWN CALLS FOR A JOB ARE THE JOB'S. Before one goes to the door
+// naming a job the door holds no access for (between steps, before the first),
+// the runner opens the job's access for its own calls alone, from the job's
+// repo, person, team and budget; it asks the door once, not on every call.
+func TestTheRunnerOpensAJobsAccessForItsOwnCalls(t *testing.T) {
+	door := &fakeDoor{missing: true}
+	srv := httptest.NewServer(door)
+	t.Cleanup(srv.Close)
+	st, it, _ := afStepJob(t)
+	_ = st.Update(it.ID, func(it *factory.Item) error {
+		it.Cap, it.Starter, it.Product, it.Repo = 2, "mia", "Platform", "acme/api"
+		return nil
+	})
+	meter := newFactoryMeterClient(func(k string) string {
+		return map[string]string{"CODEAF_FACTORY_METER_URL": srv.URL, "CODEAF_FACTORY_RUNNER_MODEL_TOKEN": "cfs_runner-token-0000000000000000"}[k]
+	})
+	open := meter.jobOpener(st.Get)
+	for range 2 {
+		if err := open(context.Background(), it.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(door.grants) != 1 {
+		t.Fatalf("grants = %+v, want one", door.grants)
+	}
+	g := door.grants[0]
+	if g.Job != it.ID || g.Repo != "acme/api" || g.StartedBy != "mia" || g.Team != "Platform" || g.BudgetUSD != 2 ||
+		len(g.Services) != 1 || g.Services[0] != "runner" {
+		t.Fatalf("grant = %+v, want the job's, for the runner alone", g)
+	}
+	// A job the door already holds access for (a step's, or a paused one's)
+	// is left as it is.
+	door2 := &fakeDoor{state: api.FactoryModelGrantState{Job: it.ID, State: api.FactoryGrantCapped}}
+	srv2 := httptest.NewServer(door2)
+	t.Cleanup(srv2.Close)
+	meter2 := newFactoryMeterClient(func(k string) string {
+		return map[string]string{"CODEAF_FACTORY_METER_URL": srv2.URL, "CODEAF_FACTORY_RUNNER_MODEL_TOKEN": "cfs_runner-token-0000000000000000"}[k]
+	})
+	if err := meter2.jobOpener(st.Get)(context.Background(), it.ID); err != nil || len(door2.grants) != 0 {
+		t.Fatalf("grants = %+v, err %v; want the held access left alone", door2.grants, err)
+	}
+	// A job this runner does not have is not opened.
+	if err := open(context.Background(), it.ID+100); err == nil {
+		t.Fatal("a job the runner does not have was opened")
+	}
+}
+
+// A job paused at a spending limit is never opened for the runner's own calls,
+// even once the door no longer holds its capped access: it stays paused until
+// its person says yes or raises the budget.
+func TestTheRunnerDoesNotOpenAJobPausedAtALimit(t *testing.T) {
+	door := &fakeDoor{missing: true}
+	srv := httptest.NewServer(door)
+	t.Cleanup(srv.Close)
+	st, it, _ := afStepJob(t)
+	_ = st.Update(it.ID, func(it *factory.Item) error {
+		it.Repo, it.Starter = "acme/api", "mia"
+		it.State, it.QKind, it.Question = factory.StateNeedsYou, factory.QKindSpendCap, "Carry on once the cap is raised, or stop?"
+		return nil
+	})
+	meter := newFactoryMeterClient(func(k string) string {
+		return map[string]string{"CODEAF_FACTORY_METER_URL": srv.URL, "CODEAF_FACTORY_RUNNER_MODEL_TOKEN": "cfs_runner-token-0000000000000000"}[k]
+	})
+	if err := meter.jobOpener(st.Get)(context.Background(), it.ID); err == nil || len(door.grants) != 0 {
+		t.Fatalf("opened the paused job: grants %+v, err %v", door.grants, err)
 	}
 }

@@ -154,7 +154,9 @@ func (st *Store) FactoryTotals(since string, by FactoryGroup, startedBy string) 
 		}
 		switch k := key.(type) {
 		case int64:
-			t.Key = strconv.FormatInt(k, 10)
+			if k != 0 { // job 0 is no job: the wire's empty key
+				t.Key = strconv.FormatInt(k, 10)
+			}
 		case string:
 			t.Key = k
 		case []byte:

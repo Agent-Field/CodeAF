@@ -2668,6 +2668,9 @@ func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	c.applyRequestIdentity(httpRequest)
+	if err := openFactoryJob(httpRequest); err != nil {
+		return nil, err
+	}
 	if apiKey != "" {
 		httpRequest.Header.Set("Authorization", "Bearer "+apiKey)
 	}
@@ -2716,6 +2719,7 @@ func (c *Client) applyRequestIdentity(request *http.Request) {
 		return
 	}
 	request.Header.Set("User-Agent", DirectUserAgent)
+	applyFactoryJob(request)
 	// THE HINT AND NOT THE PREFERENCE ANSWER. These headers are read by one
 	// machine's ranking page and by nothing else, so the question really is
 	// "is this that machine" (prefcarry.go says why every other site moved).

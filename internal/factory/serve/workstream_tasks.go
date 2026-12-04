@@ -431,6 +431,10 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
+	desk, ok := h.deskAfiTurn(w, r, body.AfiTurnRef, wordsClaimAfi(body.WordsBy))
+	if !ok {
+		return
+	}
 	if body.DoneBy.Kind == factory.TaskByFactory {
 		h.fail(w, http.StatusUnprocessableEntity, "a Factory task is its job: add the job to the workstream instead")
 		return
@@ -470,6 +474,9 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 			}
 			if call, ok := afiCallOf(r); ok && call.agent == "afi" && call.turn != "" {
 				return tw.RecordTurnTask(made, v.Handle, call.chat, call.turn, now.Add(taskDeleteUndo))
+			}
+			if desk != nil {
+				return tw.RecordTurnTask(made, v.Handle, desk.chat, desk.turn, now.Add(taskDeleteUndo))
 			}
 			return nil
 		}

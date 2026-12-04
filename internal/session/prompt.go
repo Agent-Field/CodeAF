@@ -493,7 +493,7 @@ func workerFooter(config Config, now time.Time) string {
 		if instructions == "" {
 			continue
 		}
-		fmt.Fprintf(&out, "\n# %s\n\nThe project's own instructions, from %s at the workspace root. They rank above your defaults and below what the person says now.\n\n",
+		fmt.Fprintf(&out, "\n# %s\n\nThe project's own instructions, from %s at the root of the project. They rank above your defaults and below what the person says now.\n\n",
 			instructionFile, instructionFile)
 		fence := fenceFor(instructions)
 		out.WriteString(fence + "markdown\n")

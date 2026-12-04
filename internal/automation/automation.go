@@ -186,7 +186,8 @@ func (a Automation) OrgWorkstream() bool {
 const LineOrgWorkstream = "an organization's automations run on its server, never on this computer"
 
 // Look is what a watch looks at, and the sentence its judgment is held to.
-// Exactly one of Command, Files or Tool is set.
+// Exactly one of Command, Files or Tool is set, OR Afi alone: a plain-words
+// watch, whose look Afi decides at check time ([Automation.AfiLooks]).
 type Look struct {
 	// Command is a shell command run in the workspace.
 	Command string `json:"command,omitempty"`
@@ -205,7 +206,15 @@ type Look struct {
 	Condition string `json:"condition"`
 	// Once finishes the watch after the first time it speaks.
 	Once bool `json:"once,omitempty"`
+	// Afi is a plain-words watch: it names no command, files or tool, and
+	// Afi decides how to look at check time. THAT LOOK IS WORK: an agent
+	// turn under the work rules (trust.go: it asks first until trusted) and
+	// within the run's limits, never a silent look.
+	Afi bool `json:"afi,omitempty"`
 }
+
+// AfiLooks says a is a plain-words watch: its look is an agent turn.
+func (a Automation) AfiLooks() bool { return a.Look != nil && a.Look.Afi }
 
 // Action is what happens when an automation wakes, or when its watch speaks.
 // Exactly one of Say or Do is set.
@@ -308,7 +317,10 @@ func (a Automation) Validate() error {
 				set++
 			}
 		}
-		if set != 1 {
+		switch {
+		case look.Afi && set != 0:
+			return errors.New("a watch Afi looks for itself names no command, files or tool")
+		case !look.Afi && set != 1:
 			return errors.New("a watch looks at exactly one of a command, files or a tool")
 		}
 		if strings.TrimSpace(look.Condition) == "" {

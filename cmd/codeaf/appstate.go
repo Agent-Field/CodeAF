@@ -60,7 +60,11 @@ type appStateFile struct {
 	// was dismissed for (appinbox_dismiss.go), by process id, so that episode
 	// stays out of the Inbox across restarts; a new episode's line opens.
 	ServiceDismissed map[string]string `json:"service_dismissed,omitempty"`
-	Setup            *appwire.Setup    `json:"setup,omitempty"`
+	// OrderSaidDismissed is the last run of each order whose said line was
+	// dismissed from the Inbox (apporders_said.go), by order id, so that line
+	// stays out across restarts; the order's next line opens.
+	OrderSaidDismissed map[string]int64 `json:"order_said_dismissed,omitempty"`
+	Setup              *appwire.Setup   `json:"setup,omitempty"`
 	// SetupSteps is how many steps the kept setup's step is counted in. A
 	// file kept before setup became three steps has none, and its step is
 	// counted in four ([appSetupStepFromFour]).
@@ -227,6 +231,10 @@ func (f appStateFile) clone() appStateFile {
 	out.ServiceDismissed = make(map[string]string, len(f.ServiceDismissed))
 	for k, v := range f.ServiceDismissed {
 		out.ServiceDismissed[k] = v
+	}
+	out.OrderSaidDismissed = make(map[string]int64, len(f.OrderSaidDismissed))
+	for k, v := range f.OrderSaidDismissed {
+		out.OrderSaidDismissed[k] = v
 	}
 	if f.Setup != nil {
 		setup := *f.Setup

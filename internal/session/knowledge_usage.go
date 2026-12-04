@@ -26,13 +26,13 @@ func init() {
 		// Library calls belonged to no conversation.
 		if billed.Empty() {
 			RecordUnbilledCall(UsageLedgerPath(), withUsageBilling(UsageLine{
-				GenerationID: billed.GenerationID, Model: billed.Model, Role: string(lane.RoleMemory),
+				GenerationID: billed.GenerationID, Model: billed.Model, ModelRequested: billed.ResolvedFrom(), Role: string(lane.RoleMemory),
 				Session: knowledge.ChargedSession(ctx), LibraryActivity: knowledge.LibraryActivity(ctx),
 			}, billed.Billing))
 			return
 		}
 		RecordUsage(UsageLedgerPath(), withUsageBilling(UsageLine{
-			GenerationID: billed.GenerationID, At: time.Now(), Model: billed.Model, Role: string(lane.RoleMemory), Session: knowledge.ChargedSession(ctx),
+			GenerationID: billed.GenerationID, At: time.Now(), Model: billed.Model, ModelRequested: billed.ResolvedFrom(), Role: string(lane.RoleMemory), Session: knowledge.ChargedSession(ctx),
 			Calls: 1, Input: billed.PromptTokens, Output: billed.CompletionTokens, USD: billed.Cost,
 			Price: usagePriceProvider, LibraryActivity: knowledge.LibraryActivity(ctx),
 		}, billed.Billing))
@@ -62,7 +62,7 @@ func (a *Agent) knowledgeCallContext(ctx context.Context) (context.Context, erro
 	ctx = provider.WithCallNode(ctx, a.id)
 	bill := func(b provider.Billed) {
 		used := Usage{Input: b.PromptTokens, Output: b.CompletionTokens, CacheRead: b.CachedTokens, CostUSD: b.Cost, Calls: 1}
-		a.bank(bankedCall{libraryActivity: knowledge.LibraryActivity(ctx), generationID: b.GenerationID, used: used, model: b.Model, role: string(lane.RoleMemory), ledger: true, late: true, billing: b.Billing, price: usagePriceProvider})
+		a.bank(bankedCall{libraryActivity: knowledge.LibraryActivity(ctx), generationID: b.GenerationID, used: used, model: b.Model, requested: b.Requested, role: string(lane.RoleMemory), ledger: true, late: true, billing: b.Billing, price: usagePriceProvider})
 		a.file.appendUsage(used, b.Model, true, string(lane.RoleMemory))
 	}
 	ctx = provider.WithBilling(ctx, bill)

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -48,7 +47,7 @@ import (
 // when it was made) beside the conversation's lines.
 
 // chatIDPattern is a chat's id as this server makes it.
-var chatIDPattern = regexp.MustCompile(`^ch_[0-9A-Za-z]{26}$`)
+var chatIDPattern = factory.ServerChatPattern
 
 // chatMeta is a chat's meta.json.
 type chatMeta struct {

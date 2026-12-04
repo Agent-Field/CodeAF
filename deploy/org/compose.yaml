@@ -143,7 +143,10 @@ services:
       CODEAF_BASE_URL: http://codeaf:8787/v1/factory/model
       CODEAF_FACTORY_METER_URL: http://codeaf:8787
       CODEAF_FACTORY_RUNNER_MODEL_TOKEN: ${CODEAF_FACTORY_RUNNER_MODEL_TOKEN:?run ./setup.sh to add the Factory's model accesses to .env}
-      GH_TOKEN: ${GH_TOKEN:-}
+      # THE ORGANIZATION'S SERVER RUNNER. The runner joins this server with its service access above (no person's
+      # sign-in), leases any member's job, and runs each as the member who started it: git goes through the server with
+      # that member's own GitHub access, so this service holds NO GitHub token. Empty keeps it on its own local queue.
+      CODEAF_ORG_RUNNER_URL: ${CODEAF_ORG_RUNNER_URL-http://codeaf:8787}
       ORG_MODEL: ${ORG_MODEL:-deepseek/deepseek-v4-flash-0731}
       CODEAF_FACTORY_NODE_ID: ${CODEAF_FACTORY_NODE_ID:-codeaf-factory}
     volumes:

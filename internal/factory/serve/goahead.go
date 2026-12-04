@@ -38,7 +38,7 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	if h.spacesServed() {
 		out.Features = append(out.Features, api.FeatureWorkChatCounts, api.FeatureChatLiveTool, api.FeatureWorkstreamTaskActivity)
 		if h.config.Store != nil {
-			out.Features = append(out.Features, api.FeatureJobFromTask)
+			out.Features = append(out.Features, api.FeatureJobFromTask, api.FeatureAfiTurnReceipts, api.FeatureTurnToolMeaning)
 		}
 	}
 	if h.folderDoor() {

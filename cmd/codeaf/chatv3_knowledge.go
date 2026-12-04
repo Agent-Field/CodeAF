@@ -37,7 +37,7 @@ func (p *v3Process) startKnowledge() {
 func knowledgeCalls(ctx context.Context, profileDir string, preauthorized bool) context.Context {
 	return knowledge.WithCompilerCalls(ctx, func() error { return session.DailyLimitReachedAt(profileDir, preauthorized) }, func(b provider.Billed) {
 		session.RecordUsage(session.UsageLedgerPath(), session.UsageLine{
-			Role: "knowledge", Model: b.Model, Calls: 1,
+			Role: "knowledge", Model: b.Model, ModelRequested: b.ResolvedFrom(), Calls: 1,
 			Input: b.PromptTokens, Output: b.CompletionTokens, USD: b.Cost,
 		})
 	})

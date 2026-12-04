@@ -227,19 +227,45 @@ func profileRoleModel(settings config.Config, role roles.Role) string {
 
 // recordFactoryAIUsage puts one factory AI call's cost on the spend ledger
 // under name in the role column, on the low seat, and answers its dollars.
-func recordFactoryAIUsage(settings config.Config, model, name string, response *ai.Response) float64 {
-	line := session.UsageLine{Model: model, Calls: 1}
+//
+// served is the model the provider named and requested the one the call asked
+// for. The row is named by served and keeps requested beside it when they
+// differ; a price the provider left out is looked up under requested first,
+// because the configured slug — a floating alias included — is what the
+// catalog lists, and only then under served.
+func recordFactoryAIUsage(settings config.Config, served, requested, name string, response *ai.Response) float64 {
+	served, requested = strings.TrimSpace(served), strings.TrimSpace(requested)
+	if served == "" {
+		served = requested
+	}
+	line := session.UsageLine{Model: served, Calls: 1}
+	if requested != served {
+		line.ModelRequested = requested
+	}
 	if response != nil && response.Usage != nil {
 		used := response.Usage
 		line.Input, line.Output = used.PromptTokens, used.CompletionTokens
 		if used.Cost != nil {
 			line.USD = *used.Cost
-		} else if prompt, completion, known := settings.ClientConfig(model).ModelPrice(model); known {
+		} else if prompt, completion, known := factoryModelPrice(settings, requested, served); known {
 			line.USD = float64(used.PromptTokens)*prompt + float64(used.CompletionTokens)*completion
 		}
 	}
 	session.RecordUsage(session.UsageLedgerPath(), session.TagUsage(line, roles.Role(name), session.SeatLow))
 	return line.USD
+}
+
+// factoryModelPrice is the first published tariff among models, in order.
+func factoryModelPrice(settings config.Config, models ...string) (prompt, completion float64, known bool) {
+	for _, model := range models {
+		if model == "" {
+			continue
+		}
+		if prompt, completion, known := settings.ClientConfig(model).ModelPrice(model); known {
+			return prompt, completion, true
+		}
+	}
+	return 0, 0, false
 }
 
 // factoryAIAccounting collects provider charges even when a failed generation
@@ -257,30 +283,30 @@ func factoryAIAccounting(ctx context.Context, settings config.Config, model, nam
 		mu.Lock()
 		defer mu.Unlock()
 		total := 0.0
-		bank := func(served string, response *ai.Response) {
-			usd := recordFactoryAIUsage(settings, served, name, response)
+		bank := func(served, requested string, response *ai.Response) {
+			usd := recordFactoryAIUsage(settings, served, requested, name, response)
 			total += usd
 			if usd > 0 && noted != nil {
 				noted(usd)
 			}
 		}
 		for i, charge := range charges {
-			served := charge.Model
-			if served == "" {
-				served = model
+			served, requested := charge.Model, charge.Requested
+			if requested == "" {
+				requested = model
 			}
 			if i == len(charges)-1 && response != nil {
-				bank(served, response)
+				bank(served, requested, response)
 				continue
 			}
 			used := &ai.Usage{PromptTokens: charge.PromptTokens, CompletionTokens: charge.CompletionTokens}
 			if charge.Cost != 0 {
 				used.Cost = &charge.Cost
 			}
-			bank(served, &ai.Response{Usage: used})
+			bank(served, requested, &ai.Response{Usage: used})
 		}
 		if len(charges) == 0 && response != nil {
-			bank(model, response)
+			bank(response.Model, model, response)
 		}
 		return total
 	}

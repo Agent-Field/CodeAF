@@ -17,6 +17,12 @@ const (
 	// whether the repo, team and organization caps now leave room for a
 	// refused quote, before a yes at a cap runs the step again.
 	FactoryCapCheckPath = FactoryModelAccessPath + "/check"
+	// FactoryGitPath is the organization's server runner's git door:
+	// {job}/{host}/{owner}/{repo}.git/… with the runner's service access as
+	// the Basic password. The server calls the git host with the GitHub
+	// access of the member who started the job the runner holds, never a
+	// shared token.
+	FactoryGitPath = "/v1/factory/git/"
 	// FactorySpendPath is the read side: ?by=…&window=…, /jobs/{job}, /top.
 	FactorySpendPath = "/v1/factory/spend"
 
@@ -54,9 +60,13 @@ type FactoryModelGrant struct {
 
 // FactoryModelAccess is a grant's answer: the job's own model access.
 type FactoryModelAccess struct {
-	Job       int     `json:"job"`
-	ModelURL  string  `json:"model_url"`
-	Token     string  `json:"token"`
+	Job      int    `json:"job"`
+	ModelURL string `json:"model_url"`
+	Token    string `json:"token"`
+	// GitToken is the job's own git access (cfg_…): it opens the job's git
+	// and GitHub API doors ([FactoryGitPath], [FactoryGitHubPath]) while the
+	// server runner holds the job, and no model call. Token opens no door.
+	GitToken  string  `json:"git_token,omitempty"`
 	ExpiresAt string  `json:"expires_at"`
 	BudgetUSD float64 `json:"budget_usd,omitempty"`
 }

@@ -707,6 +707,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.hostedCanvasRequest(w, r)
 		return
 	}
+	// The organization's server runner proves itself with the runner's
+	// service access and has no sign-in (server_runner.go): its registration
+	// and its jobs' git door.
+	if h.jobGitPath(r) {
+		h.jobGit(w, r)
+		return
+	}
+	if h.serverRunnerAttach(r) {
+		defer h.machineEvents()
+		h.attachWorker(w, r)
+		return
+	}
 	if markPreMutation(r) {
 		w.Header().Set(api.PhaseHeader, api.PhasePreMutation)
 	}
@@ -770,6 +782,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, guestRefusal)
 		return
 	}
+	r = h.withMemberGitHub(r, worker)
 	// Noncanonical paths are refused here so ServeMux cannot replace the JSON
 	// contract with an HTML redirect that carries no factory identity.
 	if r.URL.Path != path.Clean(r.URL.Path) {

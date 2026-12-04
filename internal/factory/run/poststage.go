@@ -28,6 +28,10 @@ type PostOptions struct {
 	// opened from it; the wire hands [GitPush]. Nil pushes nothing, and the
 	// pull request is opened from whatever the remote already has.
 	Push func(dir, branch string, before ...func() error) error
+	// Publisher, when set, answers the job's own source and push in place of
+	// Source and Push: the organization's server runner writes each job
+	// through that job's doors, as the member who started it.
+	Publisher func(context.Context, factory.Item) (PublishTarget, error)
 }
 
 // NewPostExecutor runs a post stage: one write through the item's source.
@@ -90,7 +94,14 @@ func NewPostExecutorWith(o PostOptions) Executor {
 		}
 
 		var src factory.Source
-		if source != nil {
+		pushBranch := o.Push
+		if o.Publisher != nil {
+			target, err := o.Publisher(ctx, it)
+			if err != nil {
+				return factory.StageResult{}, err
+			}
+			src, pushBranch = target.Source, target.Push
+		} else if source != nil {
 			src = source(it.Repo)
 		}
 		if src == nil {
@@ -129,11 +140,11 @@ func NewPostExecutorWith(o PostOptions) Executor {
 				action.Body += "\n\n" + trailer
 			}
 		}
-		if verb == "pr" && o.Push != nil {
+		if verb == "pr" && pushBranch != nil {
 			if err := check(); err != nil {
 				return factory.StageResult{}, err
 			}
-			if err := push(o.Push, job.Dir, it, action.Branch, check); err != nil {
+			if err := push(pushBranch, job.Dir, it, action.Branch, check); err != nil {
 				return factory.StageResult{}, err
 			}
 		}

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -385,5 +386,27 @@ func TestARunWhoseCloneFailsSaysWhy(t *testing.T) {
 	}
 	if st.CheckoutDir("acme/gone") != "" {
 		t.Fatal("a failed clone was recorded as the checkout")
+	}
+}
+
+// A CLONE THROUGH A JOB'S GIT DOOR KEEPS THE CLONE'S TIME LIMIT: the server
+// runner's clone goes through the job's door rather than with a token, and a
+// door that never answers must still end the clone when its wait is up, as a
+// direct clone does.
+func TestFactoryCloneThroughAJobsDoorEndsWhenItsWaitIsUp(t *testing.T) {
+	st, bin, _ := cloneRig(t)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	via := factoryrun.JobGit(factoryrun.ExecGit{Door: &factoryrun.GitDoor{Base: "http://127.0.0.1:9", Access: "service"}}, factory.Item{ID: 7, Repo: "acme/api"})
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	_, err := factoryCloneDoorVia(st, nil, via)(ctx, "acme/api")
+	if err == nil {
+		t.Fatal("a clone past its wait answered no error")
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Fatalf("the clone through the door took %s past a 300ms wait", took)
 	}
 }

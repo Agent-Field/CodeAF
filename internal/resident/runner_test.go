@@ -176,17 +176,25 @@ func TestRunnerRespectsWorkerSlots(t *testing.T) {
 		t.Fatalf("splice: %v", err)
 	}
 
+	// The worker holds its slot until the test lets it go. A worker that
+	// finished at once would hand its slot back inside the same pass, and the
+	// pass would rightly fill it again: the slot bounds how many run at once,
+	// not how many one pass may start over time.
+	release := make(chan struct{})
 	runner := NewRunner(s, func(ctx context.Context, node store.Node) (ExecResult, error) {
+		<-release
 		return ExecResult{Summary: "ok"}, nil
 	}, "test-runner", 1)
 	dispatched, err := runner.Tick(context.Background())
 	if err != nil {
+		close(release)
 		t.Fatalf("tick: %v", err)
 	}
+	close(release)
+	runner.Wait()
 	if dispatched != 1 {
 		t.Fatalf("one worker slot should dispatch exactly 1, got %d", dispatched)
 	}
-	runner.Wait()
 }
 
 func TestRunnerPausesClaimsAndPostsOneRailQuestion(t *testing.T) {

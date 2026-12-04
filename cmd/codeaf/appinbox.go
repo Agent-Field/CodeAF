@@ -352,6 +352,7 @@ func (b *appBackend) inboxCounts() {
 // query over its words and where it comes from.
 func (b *appBackend) ListInbox(list, query string) ([]appwire.InboxItem, appwire.InboxCounts, error) {
 	b.syncLibraryInbox()
+	b.syncOrderSaidInbox()
 	in := b.inbox
 	query = strings.ToLower(query)
 	matches := func(item appwire.InboxItem) bool {
