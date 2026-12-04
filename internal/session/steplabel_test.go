@@ -103,3 +103,23 @@ func spelledToolNames(t *testing.T, dirs ...string) []string {
 	}
 	return out
 }
+
+// ws_remind says what it sets up: a call with a look is a watch.
+func TestToolCallStepWordsSayAWatchAsAWatch(t *testing.T) {
+	for _, c := range []struct {
+		args string
+		want StepWords
+	}{
+		{`{"say":"call the venue","when":{"in":"2h"}}`, StepWords{Running: "Setting up a reminder", Done: "Set up a reminder", Failed: "Couldn't set up a reminder"}},
+		{`{"say":"they replied","when":{"every":"1h"},"look":{"command":"ls","condition":"a file arrived"}}`, StepWords{Running: "Setting up a watch", Done: "Set up a watch", Failed: "Couldn't set up a watch"}},
+		{`{"say":"x","look":null}`, StepWords{Running: "Setting up a reminder", Done: "Set up a reminder", Failed: "Couldn't set up a reminder"}},
+		{`not json`, StepWords{Running: "Setting up a reminder", Done: "Set up a reminder", Failed: "Couldn't set up a reminder"}},
+	} {
+		if got := ToolCallStepWords("ws_remind", "", c.args); got != c.want {
+			t.Errorf("ToolCallStepWords(ws_remind, %s) = %+v, want %+v", c.args, got, c.want)
+		}
+	}
+	if got, want := ToolCallStepWords("bash", "", `{"look":{}}`), ToolStepWords("bash", ""); got != want {
+		t.Errorf("another tool's words changed: %+v, want %+v", got, want)
+	}
+}

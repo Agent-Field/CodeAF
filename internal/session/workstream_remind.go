@@ -11,7 +11,8 @@ package session
 // unanswered card leaves it proposed, where the workstream's People and rules
 // page switches it on. It belongs to the workstream and answers nowhere but its
 // own row ([automation.ScopeNotHere]), so the app puts a fired line in the
-// Inbox (Needs you) and the desk makes the run the workstream's task.
+// Inbox (Needs you) and Afi's Today, and NEVER a task: only work (kind
+// "order") makes a run the workstream's task.
 
 import (
 	"context"

@@ -1709,6 +1709,17 @@ having no work to say go to, never ask first (`trust: trusted`). An order says a
 `ask.subject {kind: automation, ref: <order id>}`, `ask.reason` the reminder's title or the
 watch's condition, and no options: it waits until `inbox.dismiss` (or `inbox.later`), and a
 dismissed line stays out across a restart; the order's next line replaces it.
+The same line is Afi's current truth: one thread per order in `afi.today.threads`
+`needs_you`, its fact the line, updated in place by the order's next line, and gone once
+dismissed in either place (`inbox.dismiss` closes the thread; a thread dismissed or resolved
+through `afi.thread.act` dismisses the Inbox item). A reminder's or a watch's run is never a
+task: only an order of kind `order` makes a run the workstream's task.
+
+A saved tool entry (`agents.entries`) carries `label`, the step in a person's words as its live
+`turn.tool` row ended ("Set up a watch", "Couldn't check Gmail"). The record keeps no tool's own
+failure flag, so a saved step reads as failed only when its `ok` is false or a door refused
+it; a step that failed in its own words reopens as done. `ws_remind`'s label
+says "a watch" when its call carries a look.
 
 An engine whose hello carries `order_estimate` quotes an order before its switch.
 `orders.estimate {does, workstream, when?, budget_per_run_usd?}` answers `{model, estimate:

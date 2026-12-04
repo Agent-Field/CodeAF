@@ -13,12 +13,20 @@ package main
 // every time the store changes, as a Library choice is read off the Library.
 // Only a dismissal is kept, in the app's file ([appStateFile.OrderSaidDismissed]),
 // so a dismissed line stays out across a restart and the next line opens.
+//
+// THE SAME LINE IS AFI'S CURRENT TRUTH IN TODAY (internal/afibrain/orderline):
+// one thread per order, its fact the line it last said, updated in place.
+// Dismissed in either place it is gone from both: the Inbox's dismissal closes
+// the thread, and a thread the person dismissed or closed in Today is kept as
+// the Inbox's dismissal of that run.
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/Agent-Field/codeaf/internal/afibrain/orderline"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/redact"
@@ -121,14 +129,39 @@ func (b *appBackend) syncOrderSaidInbox() {
 			return
 		}
 	}
+	brain, ctx := b.afiStore(), context.Background()
 	wanted := map[string]appwire.InboxItem{}
+	saying := map[string]bool{}
 	for _, a := range all {
 		if !orderSays(a) {
 			continue
 		}
-		if run, ok := orderLastSaid(store, a); ok && run.ID > dismissed[a.ID] {
-			item := b.appOrderSaidItem(a, run)
-			wanted[item.ID] = item
+		run, ok := orderLastSaid(store, a)
+		if !ok || run.ID <= dismissed[a.ID] {
+			continue
+		}
+		item := b.appOrderSaidItem(a, run)
+		if brain != nil {
+			// The Today thread is a projection: a brain that cannot be
+			// written leaves the Inbox as the one place the line waits.
+			placed, err := orderline.Put(ctx, brain, orderline.Line{Order: a.ID, Title: a.Title, Text: item.Ask.Title, Run: run.ID, At: item.At})
+			if err == nil && placed.Dismissed && b.keepOrderSaidDismissed(a.ID, run.ID) == nil {
+				// Dismissed in Today: the Inbox keeps it dismissed too.
+				continue
+			}
+		}
+		saying[a.ID] = true
+		wanted[item.ID] = item
+	}
+	if brain != nil {
+		// A line no order says any more (dismissed, the order changed or
+		// gone, even across a restart) leaves Today.
+		if open, err := orderline.Open(ctx, brain); err == nil {
+			for _, order := range open {
+				if !saying[order] {
+					_ = orderline.Close(ctx, brain, order)
+				}
+			}
 		}
 	}
 	var added []appwire.InboxItem
@@ -172,22 +205,34 @@ func (b *appBackend) dismissOrderSaid(id, agent, ask string) error {
 	}
 	appOrderSaidMu.Lock()
 	defer appOrderSaidMu.Unlock()
-	if b.state != nil {
-		if err := b.state.write(func(f *appStateFile) error {
-			if f.OrderSaidDismissed == nil {
-				f.OrderSaidDismissed = map[string]int64{}
-			}
-			if run > f.OrderSaidDismissed[order] {
-				f.OrderSaidDismissed[order] = run
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
+	if err := b.keepOrderSaidDismissed(order, run); err != nil {
+		return err
+	}
+	if brain := b.afiStore(); brain != nil {
+		// Only the line dismissed: a newer one already in Today stays.
+		_ = orderline.CloseUpTo(context.Background(), brain, order, run)
 	}
 	b.inbox.locked(func() {
 		b.inbox.closing[id] = appwire.AskClosed{Agent: agent, ID: ask, By: appwire.ClosedByApp, Option: appwire.ResolvedDismissed, At: b.now()}
 	})
 	b.inboxResolved(id, appwire.Entry{Text: appDismissedReceipt(b.now())})
 	return nil
+}
+
+// keepOrderSaidDismissed keeps in the app's file that an order's lines up to
+// run are dismissed, from the Inbox or from Today, so a restart does not open
+// them again.
+func (b *appBackend) keepOrderSaidDismissed(order string, run int64) error {
+	if b.state == nil {
+		return nil
+	}
+	return b.state.write(func(f *appStateFile) error {
+		if f.OrderSaidDismissed == nil {
+			f.OrderSaidDismissed = map[string]int64{}
+		}
+		if run > f.OrderSaidDismissed[order] {
+			f.OrderSaidDismissed[order] = run
+		}
+		return nil
+	})
 }

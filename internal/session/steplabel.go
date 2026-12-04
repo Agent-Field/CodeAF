@@ -1,6 +1,9 @@
 package session
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // A tool call is shown to a person as a step: "Checking Gmail" while it runs,
 // "Checked Gmail" once it has ended, "Couldn't check Gmail" when it failed.
@@ -34,6 +37,28 @@ func ToolStepWords(tool, connector string) StepWords {
 		return stepPhrase{verbCheck, connector}.words()
 	}
 	return StepWords{Running: "Working on a step", Done: "Finished a step", Failed: "A step didn't finish"}
+}
+
+// ToolCallStepWords is how one call is said when its arguments change what
+// it does: `ws_remind` sets up a watch when it carries a look, and a reminder
+// otherwise. Every other call is said as [ToolStepWords] says it.
+func ToolCallStepWords(tool, connector, args string) StepWords {
+	if strings.TrimSpace(tool) == wsRemindToolName && wsRemindIsWatch(args) {
+		return stepPhrase{verbSetUp, "a watch"}.words()
+	}
+	return ToolStepWords(tool, connector)
+}
+
+// wsRemindIsWatch reports whether ws_remind's arguments carry a look.
+func wsRemindIsWatch(args string) bool {
+	var parsed struct {
+		Look json.RawMessage `json:"look"`
+	}
+	if json.Unmarshal([]byte(args), &parsed) != nil {
+		return false
+	}
+	look := strings.TrimSpace(string(parsed.Look))
+	return look != "" && look != "null"
 }
 
 // stepVerb is one verb in the three forms a step needs.

@@ -661,6 +661,10 @@ type Entry struct {
 	Detail  string `json:"detail,omitempty"`
 	OK      *bool  `json:"ok,omitempty"`
 	Summary string `json:"summary,omitempty"`
+	// Label is a tool entry's step in a person's words, said as its live
+	// row ended (turn.tool's label): "Set up a watch", "Couldn't check
+	// Gmail". Absent from an engine that does not say it.
+	Label string `json:"label,omitempty"`
 	// Ref is what a notice points at, and Quiet marks a notice the terminal
 	// shows as one dim line; ErrorKind and Status sort an error.
 	Ref       string `json:"ref,omitempty"`
