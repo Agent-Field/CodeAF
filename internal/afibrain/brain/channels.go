@@ -13,8 +13,10 @@ import (
 )
 
 // EmptyChannelsLine is the one line the channel list shows when Afi has
-// earned no channel yet. Nothing is invented.
-const EmptyChannelsLine = "Afi opens channels as things come up"
+// earned no channel yet. It says what a channel is: an empty list that only
+// said channels would come never said what they were for (owner review,
+// round 3). The desk words its fallback the same (shell/RailAfiChannels.tsx).
+const EmptyChannelsLine = "A channel gathers what Afi follows for you on one subject, like a trip or an agent’s work. Afi opens one when a subject keeps coming up."
 
 // channel reads a collection Topic in scope; a thread reads as ErrNotFound.
 func (b *Brain) channel(ctx context.Context, scope ab.Scope, id string) (ab.Topic, error) {
