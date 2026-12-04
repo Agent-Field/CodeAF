@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"sync"
 
@@ -208,16 +209,20 @@ func factoryMemberToken(token func(context.Context) string) func(context.Context
 	}
 }
 
+var errNoMemberGitHub = errors.New("this member has no GitHub access on the organization's server")
+
 // factoryMemberProfile and factoryMemberOwners are the people reads for a
 // member's request, as that member; the server's own work keeps people.
 func factoryMemberProfile(people func() *factorygithub.PeopleLoader) func(context.Context, string) (factory.GitHubPerson, error) {
 	return func(ctx context.Context, handle string) (factory.GitHubPerson, error) {
-		token, member, err := factoryMemberAccess(ctx, "")
+		token, member, err := factorygithub.Member(ctx)
 		switch {
 		case !member:
 			return people().Profile(ctx, handle)
 		case err != nil:
 			return factory.GitHubPerson{}, err
+		case token == "":
+			return factory.GitHubPerson{}, errNoMemberGitHub
 		}
 		return factoryMemberPeople(token).Profile(ctx, handle)
 	}
