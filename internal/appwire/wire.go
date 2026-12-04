@@ -1203,7 +1203,12 @@ type (
 		// OK: "Checking Gmail" while it runs, "Checked Gmail" once it ended
 		// well, "Couldn't check Gmail" once it did not. It never names a tool
 		// by its id; absent from an engine that does not say it.
-		Label   string `json:"label,omitempty"`
+		Label string `json:"label,omitempty"`
+		// Intent is the turn's action restated in one line from the step's own
+		// arguments ("Send an email to venue@example.com: Dates"), on every row
+		// of the turn's first step that acts for the person, and absent on the
+		// others and on a turn that only looks ([FeatureTurnToolMeaning]).
+		Intent  string `json:"intent,omitempty"`
 		Detail  string `json:"detail,omitempty"`
 		Phase   string `json:"phase"`
 		OK      *bool  `json:"ok,omitempty"`

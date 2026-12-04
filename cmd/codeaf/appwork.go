@@ -850,6 +850,8 @@ func appTaskStepEntry(agent, task string, step session.AppTaskStep, at int, now 
 	}
 	entry.ToolFacts = appStepFacts(step)
 	entry.ToolFacts.Task = task
+	entry.StepMeaning = appRedactedMeaning(session.ToolStepMeaning(session.StepCall{Tool: step.Tool, Service: step.Service, Connector: step.ServiceName,
+		Args: step.Args, Output: step.Detail, Ended: !step.Running, OK: step.OK == nil || *step.OK, Refused: step.Refused}))
 	if step.Tool == appShareTool {
 		entry.OK, entry.Detail = appShareOutcome(step.Detail, step.OK)
 		entry.ToolFacts.Input = nil

@@ -277,7 +277,7 @@ func runApp(args []string) error {
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", appwire.FeatureKnowledgeModelEffort, "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads, appwire.FeatureTasksThinkingTokens, appwire.FeatureCrewsPeople, appwire.FeatureRolesSpend, appwire.FeatureMe}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", appwire.FeatureKnowledgeModelEffort, "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads, appwire.FeatureTasksThinkingTokens, appwire.FeatureCrewsPeople, appwire.FeatureRolesSpend, appwire.FeatureMe, appwire.FeatureTurnToolMeaning}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -4655,6 +4655,7 @@ func appDressedPage(items []session.DisplayEntry, all []appwire.Entry, from []in
 				item.ToolProcess = items[from[start+i]].ToolProcess
 			}
 			page[i].ToolFacts = facts(item)
+			appDressMeaning(&page[i], item)
 		}
 	}
 	return page, nil
@@ -4689,12 +4690,26 @@ func appDressTool(entry *appwire.Entry, item session.DisplayEntry) {
 		return
 	}
 	entry.Title = appChatToolTitle(item.Tool, item.Args, item.Hint)
+	appDressMeaning(entry, item)
 	if item.Tool == appShareTool {
 		entry.OK, entry.Detail = appShareOutcome(item.Output, entry.OK)
 		return
 	}
 	entry.Summary = redact.Secrets(item.Hint)
 	entry.Detail = appDetail(redact.Secrets(item.Output))
+}
+
+// appDressMeaning writes a saved tool entry's meaning, read from its call by
+// the rules its live row was (session.ToolStepMeaning), so a reopened
+// conversation says what its live rows said.
+func appDressMeaning(entry *appwire.Entry, item session.DisplayEntry) {
+	if entry.Kind != appwire.EntryTool || strings.TrimSpace(item.Tool) == "" {
+		return
+	}
+	call := session.StepCall{Tool: item.Tool, Connector: entry.ToolFacts.Connector, Args: item.Args, Output: item.Output,
+		Ended: true, OK: entry.OK == nil || *entry.OK, Asked: entry.ToolFacts.Ask != "",
+		Refused: item.ToolResult.Refused() || item.ToolResult.RejectedBeforeRun() || entry.ToolFacts.Refused}
+	entry.StepMeaning = appRedactedMeaning(session.ToolStepMeaning(call))
 }
 
 // appEntryShapes is the entries with their ids, kinds and words, and for each
