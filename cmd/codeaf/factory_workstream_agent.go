@@ -307,15 +307,27 @@ func factoryAgentConsume(events <-chan session.Event, turn serve.AgentTurn, afte
 		}
 		said.Reset()
 	}
+	// What each call's begin said, by call: the account it acts through,
+	// and the turn's intent on the turn's first acting call.
+	type began struct{ service, connector, intent string }
+	begun := map[string]began{}
 	intentSaid := false
 	tool := func(e session.Event, failed bool) {
 		if turn.StepMeant == nil {
 			turn.Step(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, failed)
 			return
 		}
-		m := factoryAgentStepMeaning(e, failed, intentSaid)
-		intentSaid = intentSaid || m.Intent != ""
-		turn.StepMeant(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, failed, m)
+		b := begun[e.CallID]
+		delete(begun, e.CallID)
+		turn.StepMeant(api.AgentEntryStep, factoryAgentStepWords(e), e.Tool, failed, factoryAgentStepMeaning(e, failed, b.service, b.connector, b.intent))
+	}
+	begin := func(e session.Event) {
+		b := began{service: e.Service, connector: e.ServiceName}
+		if !intentSaid {
+			b.intent = redact.Secrets(session.ToolStepIntent(e.Tool, e.Args))
+			intentSaid = b.intent != ""
+		}
+		begun[e.CallID] = b
 	}
 	var failed error
 	live := !afterFallThrough
@@ -329,6 +341,7 @@ func factoryAgentConsume(events <-chan session.Event, turn serve.AgentTurn, afte
 			said.WriteString(e.Text)
 		case session.EventToolBegin:
 			say()
+			begin(e)
 		case session.EventToolEnd:
 			// A proposal is its own line already, the cards themselves
 			// (serve/workstream_agent_cards.go); a step saying so twice is noise.
@@ -350,15 +363,12 @@ func factoryAgentConsume(events <-chan session.Event, turn serve.AgentTurn, afte
 
 // factoryAgentStepMeaning is an ended step's meaning, read from its call by
 // the rules the desktop's rows are (session.ToolStepMeaning) and redacted as
-// they are. A step that went well and acts for the person carries the turn's
-// intent unless an earlier step of the turn already did.
-func factoryAgentStepMeaning(e session.Event, failed, intentSaid bool) api.AgentStepMeaning {
-	m := api.AgentStepMeaning{StepMeaning: appRedactedMeaning(session.ToolStepMeaning(session.StepCall{
-		Tool: e.Tool, Args: e.Args, Output: e.Output, Ended: true, OK: !failed}))}
-	if !failed && !intentSaid {
-		m.Intent = redact.Secrets(session.ToolStepIntent(e.Tool, e.Args))
-	}
-	return m
+// they are, with the account its begin named and, on the turn's first acting
+// call, the turn's intent, whatever came of the call.
+func factoryAgentStepMeaning(e session.Event, failed bool, service, connector, intent string) api.AgentStepMeaning {
+	return api.AgentStepMeaning{StepMeaning: appRedactedMeaning(session.ToolStepMeaning(session.StepCall{
+		Tool: e.Tool, Service: service, Connector: connector, Args: e.Args, Output: e.Output, Ended: true, OK: !failed,
+		Refused: e.Refused || e.RejectedBeforeRun})), Intent: intent}
 }
 
 // factoryAgentSteers hands a task run's steers to agent until the run's first

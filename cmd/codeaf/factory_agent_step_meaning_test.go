@@ -91,3 +91,27 @@ func TestOrgAgentLineCarriesItsMeaningToTheDesk(t *testing.T) {
 		t.Fatalf("saved line = %+v", saved.Entries)
 	}
 }
+
+// As on the desktop's rows, the turn's intent rides its first acting call
+// whatever came of it, and a call through a connected account names that
+// account, which its begin said.
+func TestServerAgentFailedFirstActKeepsTheIntent(t *testing.T) {
+	var steps []api.AgentStepMeaning
+	turn := serve.AgentTurn{Step: func(string, string, string, bool) {},
+		StepMeant: func(_, _, _ string, _ bool, m api.AgentStepMeaning) { steps = append(steps, m) }}
+	events := make(chan session.Event, 4)
+	for _, e := range []session.Event{
+		{Kind: session.EventToolBegin, CallID: "c1", Tool: "gmail_send", Service: "google", ServiceName: "Gmail", Args: `{"to":"venue@example.com","subject":"Dates"}`},
+		{Kind: session.EventToolFailed, CallID: "c1", Tool: "gmail_send", Args: `{"to":"venue@example.com","subject":"Dates"}`, Output: `not connected`, Refused: true, HarnessMade: true},
+	} {
+		events <- e
+	}
+	close(events)
+	if err := factoryAgentConsume(events, turn, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(steps) != 1 || steps[0].Intent == "" || steps[0].Effect != nil || steps[0].Failure == nil ||
+		steps[0].Source == nil || steps[0].Source.Name != "Gmail" {
+		t.Fatalf("steps = %+v", steps)
+	}
+}
