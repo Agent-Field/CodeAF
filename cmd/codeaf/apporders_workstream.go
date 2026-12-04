@@ -14,8 +14,9 @@ package main
 //
 // A REMINDER AND A WATCH ARE MADE HERE TOO (kind "reminder", "watch"): the
 // same proposed order, saying a fixed line instead of doing work, so neither
-// ever asks before a run. A fired line also waits in the Inbox
-// (apporders_said.go).
+// ever asks before a run. A fired line waits in the Inbox and in Afi's Today
+// (apporders_said.go), and is NEVER the workstream's task: there is no work to
+// follow, so a client makes a task of a run only for kind "order".
 
 import (
 	"strings"
