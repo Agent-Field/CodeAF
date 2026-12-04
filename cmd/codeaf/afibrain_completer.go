@@ -130,10 +130,34 @@ func (c *afiCompleter) Text(ctx context.Context, req wire.TextRequest) (string, 
 	if !confirmed {
 		return "", quote.USD, errors.New("afibrain: the provider did not confirm the call's cost")
 	}
-	if reply.Model != r.Client.Model || len(reply.Choices) != 1 {
+	if !afiQuotedModel(r.Settings, r.Client.Model, reply.Model) || len(reply.Choices) != 1 {
 		return "", cost, errors.New("afibrain: the reply did not come from the quoted model")
 	}
 	return strings.TrimSpace(reply.Text()), cost, nil
+}
+
+// afiQuotedModel reports whether a reply came from the model the call was
+// quoted for: the configured id itself, or, for a floating id
+// ("~vendor/model-latest"), the alias target the router serves it as and the
+// quote was priced by (catalog.TextEndpointRates).
+func afiQuotedModel(settings config.Config, quoted, got string) bool {
+	if got == quoted {
+		return true
+	}
+	if !strings.HasPrefix(quoted, "~") || settings.Models == nil {
+		return false
+	}
+	row, ok := settings.Models.Model(quoted)
+	target := strings.TrimPrefix(strings.TrimSpace(row.AliasTarget), "~")
+	if !ok || target == "" {
+		return false
+	}
+	if got == target {
+		return true
+	}
+	// The router may name the dated slug of the same model ("…-0731" is "…-20260731").
+	served, ok := settings.Models.Model(target)
+	return ok && served.CanonicalSlug != "" && got == served.CanonicalSlug
 }
 
 // triageRates is the route's model and published rates, per million tokens,
