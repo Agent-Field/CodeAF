@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These tests pin what opening the brain does to its file, in terms a person
@@ -122,8 +123,65 @@ func TestFreshBrainIsMadeInOneCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if commits := walCommits(t, dir); commits > 1 {
+	if commits := walCommits(t, dir); commits != 1 {
 		t.Fatalf("a fresh brain took %d commits to make, want one", commits)
+	}
+}
+
+// CONTRACT: two processes opening the same fresh file at once end with one
+// finished brain and ONE commit between them: whoever gets the write lock second
+// finds the file finished and writes nothing but the schema's own no-ops.
+func TestTwoOpenersOfAFreshBrainCommitOnce(t *testing.T) {
+	dir := t.TempDir()
+	const openers = 6
+	start := make(chan struct{})
+	opened := make(chan *Store, openers)
+	failed := make(chan error, openers)
+	for i := 0; i < openers; i++ {
+		go func() {
+			<-start
+			// A fresh file opened by several at once can be refused with
+			// SQLITE_BUSY while the first of them switches its journal to WAL.
+			// That is the connection option of Open, as it always was, so an
+			// opener told so tries again; what this test pins is the commits.
+			var s *Store
+			var err error
+			for attempt := 0; attempt < 50; attempt++ {
+				if s, err = Open(dir); err == nil || !strings.Contains(err.Error(), "locked") {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if err != nil {
+				failed <- err
+				return
+			}
+			opened <- s
+		}()
+	}
+	close(start)
+	var stores []*Store
+	for i := 0; i < openers; i++ {
+		select {
+		case s := <-opened:
+			stores = append(stores, s)
+		case err := <-failed:
+			t.Fatalf("an opener failed: %v", err)
+		}
+	}
+	defer func() {
+		for _, s := range stores {
+			_ = s.Close()
+		}
+	}()
+	if commits := walCommits(t, dir); commits != 1 {
+		t.Fatalf("%d openers of one fresh brain committed %d times, want once", openers, commits)
+	}
+	first := shape(t, stores[0].db)
+	for _, s := range stores[1:] {
+		if got := shape(t, s.db); got != first {
+			t.Fatalf("two openers see different brains:\n%s\nvs:\n%s", got, first)
+		}
 	}
 }
 
@@ -175,8 +233,11 @@ func TestOpeningAFinishedBrainStillCreatesAMissingTable(t *testing.T) {
 	}
 }
 
-// CONTRACT: a file that is not Afi's brain is refused, with the same words,
-// and is left as it was.
+// CONTRACT: a file that is not Afi's brain is refused, with the same words, and
+// its own tables and application id are left as they were. (Opening still
+// switches such a file's journal to WAL before the refusal, because that is a
+// connection option of Open and it was so before this file's header was made in
+// one commit; this test does not pretend otherwise.)
 func TestAnotherApplicationsFileIsRefusedAndLeftAlone(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, DatabaseName)
@@ -211,5 +272,12 @@ func TestAnotherApplicationsFileIsRefusedAndLeftAlone(t *testing.T) {
 	}
 	if tables != 1 {
 		t.Fatalf("the refused file now holds %d tables, want its own one", tables)
+	}
+	var app int64
+	if err := check.QueryRowContext(context.Background(), `PRAGMA application_id`).Scan(&app); err != nil {
+		t.Fatal(err)
+	}
+	if app != 12345 {
+		t.Fatalf("the refused file's application id is now %d, want 12345", app)
 	}
 }
