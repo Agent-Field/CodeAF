@@ -17,12 +17,9 @@ import (
 // It is the loop in client.go with everything but the split taken out.
 type wireDelta struct{ content, reasoning string }
 
-func splitWire(deltas []wireDelta, tools bool, prose ...bool) (drawnAnswer, drawnWorking, kept string) {
+func splitWire(deltas []wireDelta) (drawnAnswer, drawnWorking, kept string) {
 	var split answerSplit
 	var answer, working, content strings.Builder
-	if tools {
-		split.sawTools()
-	}
 	for _, delta := range deltas {
 		gotAnswer, gotWorking := split.content(delta.content)
 		if gotAnswer != "" {
@@ -30,10 +27,7 @@ func splitWire(deltas []wireDelta, tools bool, prose ...bool) (drawnAnswer, draw
 			content.WriteString(gotAnswer)
 		}
 		working.WriteString(gotWorking)
-		if delta.reasoning != "" {
-			split.reasoning(delta.reasoning)
-			working.WriteString(delta.reasoning)
-		}
+		working.WriteString(delta.reasoning)
 	}
 	heldAnswer, heldWorking := split.flush()
 	if heldAnswer != "" {
@@ -41,11 +35,6 @@ func splitWire(deltas []wireDelta, tools bool, prose ...bool) (drawnAnswer, draw
 		content.WriteString(heldAnswer)
 	}
 	working.WriteString(heldWorking)
-	wantsPromotion := len(prose) == 0 || prose[0]
-	if promoted, ok := split.promote(wantsPromotion); ok {
-		answer.WriteString(promoted)
-		content.WriteString(promoted)
-	}
 	return answer.String(), working.String(), content.String()
 }
 
@@ -57,7 +46,7 @@ func TestAnEndpointThatSplitsItsOwnChannelsIsLeftAlone(t *testing.T) {
 		{reasoning: "a definition."},
 		{content: "A mutex "},
 		{content: "guards one thing."},
-	}, false)
+	})
 	if drawn != "A mutex guards one thing." {
 		t.Fatalf("the answer drawn was %q", drawn)
 	}
@@ -69,30 +58,31 @@ func TestAnEndpointThatSplitsItsOwnChannelsIsLeftAlone(t *testing.T) {
 	}
 }
 
-// A REPLY THAT ARRIVED ONLY ON THE REASONING CHANNEL IS THE ANSWER. It is the
-// shape measured against the real router — a response with no content deltas at
-// all and thousands of characters of reasoning — and reading it as an empty
-// reply is a turn that costs money and tells the person nothing.
-func TestAReplyThatArrivedOnlyOnTheReasoningChannelIsTheAnswer(t *testing.T) {
-	drawn, _, kept := splitWire([]wireDelta{
-		{reasoning: "A mutex guards "},
-		{reasoning: "one thing at a time."},
-	}, false)
-	if drawn != "A mutex guards one thing at a time." {
-		t.Fatalf("the working was never promoted to an answer: %q", drawn)
+// WORKING THAT ARRIVED WITH NO ANSWER IS STILL WORKING. It is the shape
+// measured against the real router — no content deltas at all and a long
+// reasoning — and on 2026-12-04 it was a model that chose to say nothing: Afi,
+// given a 👍, deliberated about saying nothing, and the old promotion posted
+// that deliberation as its reply. Nothing the model kept to itself is ever
+// handed over as the answer.
+func TestWorkingThatArrivedWithNoAnswerIsNeverTheAnswer(t *testing.T) {
+	drawn, working, kept := splitWire([]wireDelta{
+		{reasoning: "The person reacted with a thumbs up. "},
+		{reasoning: "I'll respond with an empty message."},
+	})
+	if drawn != "" || kept != "" {
+		t.Fatalf("the working was handed over as the answer: %q / %q", drawn, kept)
 	}
-	if kept != drawn {
-		t.Fatalf("the transcript kept %q and the surface drew %q", kept, drawn)
+	if working != "The person reacted with a thumbs up. I'll respond with an empty message." {
+		t.Fatalf("the working drawn was %q", working)
 	}
 }
 
-// AND A TURN THAT CALLED SOMETHING IS NOT A TURN THAT LOST ITS ANSWER. Silence
-// beside a tool call is a model behaving, and promoting its working would type
-// private reasoning into the transcript as though it had been said out loud.
-func TestAToolCallWithNoWordsBesideItPromotesNothing(t *testing.T) {
+// AND A TURN THAT CALLED SOMETHING IS NOT A TURN THAT LOST ITS ANSWER: silence
+// beside a tool call stays silence.
+func TestAToolCallWithNoWordsBesideItGetsNoAnswer(t *testing.T) {
 	drawn, working, kept := splitWire([]wireDelta{
 		{reasoning: "I should read the file first."},
-	}, true)
+	})
 	if drawn != "" || kept != "" {
 		t.Fatalf("a tool-calling turn was given an answer out of its working: %q / %q", drawn, kept)
 	}
@@ -110,7 +100,7 @@ func TestWorkingFencedInTheAnswerChannelIsNeverTheAnswer(t *testing.T) {
 		{content: "nk>let me work "},
 		{content: "this out</thi"},
 		{content: "nk>\n\nA mutex guards one thing."},
-	}, false)
+	})
 	if drawn != "A mutex guards one thing." {
 		t.Fatalf("the answer drawn was %q", drawn)
 	}
@@ -125,18 +115,17 @@ func TestWorkingFencedInTheAnswerChannelIsNeverTheAnswer(t *testing.T) {
 	}
 }
 
-// A FENCE THAT NEVER CLOSED IS THE SAME SHAPE AS A REASONING-ONLY REPLY, and it
-// is answered by the same rule rather than by a second one: the response said
-// nothing and thought at length, so the thinking was the reply.
-func TestAFenceThatNeverClosedStillLeavesAnAnswer(t *testing.T) {
-	drawn, _, kept := splitWire([]wireDelta{
+// A FENCE THAT NEVER CLOSED HOLDS WORKING TO THE END, and it is read by the
+// same rule as working that came on its own field: it is never the answer.
+func TestAFenceThatNeverClosedLeavesNoAnswer(t *testing.T) {
+	drawn, working, kept := splitWire([]wireDelta{
 		{content: "<think>A mutex guards one thing at a time."},
-	}, false)
-	if drawn != "A mutex guards one thing at a time." {
-		t.Fatalf("an unclosed fence swallowed the whole reply: %q", drawn)
+	})
+	if drawn != "" || kept != "" {
+		t.Fatalf("an unclosed fence's working was handed over as the answer: %q / %q", drawn, kept)
 	}
-	if kept != drawn {
-		t.Fatalf("the transcript kept %q and the surface drew %q", kept, drawn)
+	if working != "A mutex guards one thing at a time." {
+		t.Fatalf("the working drawn was %q", working)
 	}
 }
 
@@ -148,7 +137,7 @@ func TestAnAnswerThatMentionsTheTagIsNotEatenByIt(t *testing.T) {
 	drawn, working, _ := splitWire([]wireDelta{
 		{content: "Some gateways emit "},
 		{content: "<think> and never strip it."},
-	}, false)
+	})
 	if drawn != "Some gateways emit <think> and never strip it." {
 		t.Fatalf("the answer lost its own words: %q", drawn)
 	}
@@ -160,7 +149,7 @@ func TestAnAnswerThatMentionsTheTagIsNotEatenByIt(t *testing.T) {
 // A HALF-SPELLED TAG AT THE END OF A STREAM IS TEXT THE MODEL WROTE. Nothing
 // withheld against a fence may be lost to a fence that never arrived.
 func TestAHalfSpelledTagAtTheEndOfTheStreamIsGivenBack(t *testing.T) {
-	drawn, _, kept := splitWire([]wireDelta{{content: "<thi"}}, false)
+	drawn, _, kept := splitWire([]wireDelta{{content: "<thi"}})
 	if drawn != "<thi" {
 		t.Fatalf("the withheld bytes were dropped: %q", drawn)
 	}
@@ -169,25 +158,12 @@ func TestAHalfSpelledTagAtTheEndOfTheStreamIsGivenBack(t *testing.T) {
 	}
 }
 
-// A RESPONSE THAT SAID NOTHING AND THOUGHT NOTHING IS STILL EMPTY. The
-// promotion invents nothing: an endpoint that answered with silence is a failed
-// call, and the taxonomy that reads it as one must go on being able to.
+// A RESPONSE THAT SAID NOTHING AND THOUGHT NOTHING IS STILL EMPTY: an endpoint
+// that answered with silence is a failed call, and the taxonomy that reads it
+// as one must go on being able to.
 func TestASilentResponseIsStillSilent(t *testing.T) {
-	drawn, working, kept := splitWire(nil, false)
+	drawn, working, kept := splitWire(nil)
 	if drawn != "" || working != "" || kept != "" {
 		t.Fatalf("silence became %q / %q / %q", drawn, working, kept)
-	}
-}
-
-// AND A CALL THAT ASKED FOR A VALUE GETS NO PROMOTION. A gate asks for
-// `{"work": false}` and its answer is read by a parser: a model that
-// deliberated in its working and never wrote the object did not answer, and
-// handing the deliberation over would be a task started off a draft.
-func TestACallThatAsksForAValueIsNeverGivenTheWorkingAsItsAnswer(t *testing.T) {
-	drawn, _, kept := splitWire([]wireDelta{
-		{reasoning: `this looks like work. maybe {"work": true}? no, it is a question.`},
-	}, false, false)
-	if drawn != "" || kept != "" {
-		t.Fatalf("a value slot was filled with the model's working: %q / %q", drawn, kept)
 	}
 }

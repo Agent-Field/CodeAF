@@ -36,7 +36,6 @@ func TestTerminalErrorDoesNotKeepProviderAffinity(t *testing.T) {
 			ctx := WithBilling(lineage("terminal-error"), func(b Billed) { bills = append(bills, b) })
 			var finished atomic.Int64
 			var answerBytes atomic.Int64
-			ctx = WithProseAnswer(ctx)
 			ctx = WithStreamObserver(ctx, func(event StreamEvent) {
 				if event.Kind == StreamFinished {
 					finished.Add(1)

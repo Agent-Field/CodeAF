@@ -1207,7 +1207,7 @@ func (c *Client) completionInOnePiece(
 	// request asked for a stream, and an answer that carried the model's private
 	// working into the transcript on one transport and not the other would be
 	// two accounts of one law.
-	c.splitOnePiece(ctx, &response, payload)
+	c.splitOnePiece(&response)
 	// An answer delivered whole has no first token to wait for — the whole thing
 	// arrives at once — so it is rated and never judged on TTFT, and it has no
 	// mid-stream gaps to judge either. Passing zero says "unmeasured" rather
@@ -2238,7 +2238,6 @@ func (c *Client) completeWithMessagesStreaming(
 				events, count := choice.Delta.reasoningEvents()
 				for _, event := range events[:count] {
 					event.Session = session
-					split.reasoning(event.Delta)
 					if thoughtRecord != nil {
 						thoughtRecord.WriteString(event.Delta)
 					}
@@ -2277,10 +2276,6 @@ func (c *Client) completeWithMessagesStreaming(
 				observer(StreamEvent{Kind: StreamStepsRan, Delta: string(choice.Delta.Steps), Session: session})
 			}
 			for _, fragment := range choice.Delta.ToolCalls {
-				// A response that asked for a call is a response that behaved,
-				// however little it said in words, so the split must never read
-				// its silence as a lost answer (answer.go's [answerSplit.promote]).
-				split.sawTools()
 				// One call finishing is worth saying before the whole message
 				// does, so a consumer can start on it. The marshal is per
 				// completed call rather than per token, which is the budget this
@@ -2339,11 +2334,10 @@ func (c *Client) completeWithMessagesStreaming(
 	for _, ready := range tools.flush() {
 		observeToolCallReady(observer, session, ready)
 	}
-	// AND THE SPLIT'S OWN LAST TWO ACTS, in this order and only here — the
-	// stream is over, so both questions now have answers they will not have to
-	// take back (answer.go).
+	// AND THE SPLIT'S OWN LAST ACT, only here — the stream is over, so the
+	// question now has an answer it will not have to take back (answer.go).
 	//
-	// First whatever was withheld against a fence that never completed: a `<th`
+	// Whatever was withheld against a fence that never completed: a `<th`
 	// at the end of the last delta is text the model wrote, and the person gets
 	// it rather than losing it to a tag that was never coming.
 	if heldAnswer, heldWorking := split.flush(); heldAnswer != "" || heldWorking != "" {
@@ -2355,15 +2349,9 @@ func (c *Client) completeWithMessagesStreaming(
 			observer(StreamEvent{Kind: StreamReasoning, Delta: heldWorking, FromAnswer: true, Session: session})
 		}
 	}
-	// Then the promotion: a response that asked for nothing and said nothing put
-	// its reply on the working channel, and the reply is what the person asked
-	// for. It goes out as a delta BEFORE the message is assembled, so the words
-	// the surface draws and the words the transcript keeps are the same words
-	// arriving by the same road — which is the property a replay depends on.
-	if promoted, ok := split.promote(ProseAnswerAsked(ctx)); ok {
-		content.WriteString(promoted)
-		observer(StreamEvent{Kind: StreamDelta, Delta: promoted, Session: session})
-	}
+	// AND NOTHING ELSE. A response that asked for nothing and said nothing has
+	// said nothing: its working stays working and is never handed over as the
+	// answer (answer.go's third fact).
 	response.Choices[0].Message.Content[0].Text = content.String()
 	// The rate is measured over the GENERATION window — first token to last —
 	// and not over the call, so the wait to be served is charged to TTFT once

@@ -75,6 +75,10 @@ func (b *reasoningBuffer) writeAt(event provider.StreamEvent, at time.Time) {
 	b.reasoning.Details = joinReasoningDetails(b.reasoning.Details, event.ReasoningDetails)
 }
 
+// thought says the attempt thought at all, on whatever channel: working that
+// came fenced in the answer counts, though it is never replayed.
+func (b *reasoningBuffer) thought() bool { return b != nil && !b.first.IsZero() }
+
 func (b *reasoningBuffer) snapshot() provider.MessageReasoning {
 	if b == nil {
 		return provider.MessageReasoning{}

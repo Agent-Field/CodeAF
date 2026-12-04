@@ -134,7 +134,6 @@ func TestAPacedPoolIsRoutedAroundHoweverThe429Arrived(t *testing.T) {
 
 				ctx := lineage("refusal-door")
 				if streamed {
-					ctx = WithProseAnswer(ctx)
 					ctx = WithStreamObserver(ctx, func(StreamEvent) {})
 				}
 				_, err := client.CompleteWithMessages(ctx, userMessages("hello"))
