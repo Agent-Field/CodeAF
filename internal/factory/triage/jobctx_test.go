@@ -22,7 +22,10 @@ func TestAnItemsReadNamesItsJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	named := 0
-	call := func(ctx context.Context, _ string) (string, error) { named = jobctx.Of(ctx); return `{"read":"Fix the issue"}`, nil }
+	call := func(ctx context.Context, _ string) (string, error) {
+		named = jobctx.Of(ctx)
+		return `{"read":"Fix the issue"}`, nil
+	}
 	triage.ReadThese(context.Background(), st, call, []int{row.ID}, triage.Options{})
 	if named != row.ID {
 		t.Fatalf("the read named job %d, want %d", named, row.ID)
