@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 var byMarco = TaskEventBy{Kind: TaskByPerson, ID: "marco", Name: "Marco"}
@@ -227,5 +228,32 @@ func TestAWordsAnswerIsNotUndoableAndNeverEmpty(t *testing.T) {
 	}
 	if len(plain.Task.Undoable) != 1 || plain.Task.Undoable[0].Option != "o2" {
 		t.Errorf("a plain button answer on a reversible Ask cannot be undone: %+v", plain.Task.Undoable)
+	}
+}
+
+// An automation run's own "Run … now?" is routine: Go or Skip this one is the
+// run's state, not a decision for the project's log (owner, Round 3). Another
+// Ask on the same run's task still records one.
+func TestAnAutomationRunsOwnAskIsNotADecision(t *testing.T) {
+	task := afiTask("tk_1", "marco")
+	task.CameFrom = TaskCameFrom{Kind: TaskByOrder, OrderID: "or_tea", Name: "Make tea", Run: 3}
+	task.State = TaskNeeds
+	task.Ask = &TaskAsk{ID: OrderAskPrefix + "3", Title: "Run Make tea now?", AskedAt: taskNow.Format(time.RFC3339Nano),
+		Options: []TaskAskOption{{ID: "go", Label: "Go", Recommended: true}, {ID: "skip", Label: "Skip this one"}}}
+	ch, err := AnswerTask(task, "", "skip", "", TaskActor{Handle: "marco", Edit: true, Answer: true}, byMarco, Standin{}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.Decisions) != 0 {
+		t.Fatalf("Skip this one on a run's own Ask recorded %+v", ch.Decisions)
+	}
+	if len(ch.Events) == 0 || ch.Events[0].Kind != TaskEventAnswered || ch.Events[0].Option != "skip" {
+		t.Fatalf("the answer is kept on the run's task: %+v", ch.Events)
+	}
+	other := asking(afiTask("tk_2", "marco"), taskNow)
+	other.CameFrom = task.CameFrom
+	ch, err = AnswerTask(other, "", "publish", "", TaskActor{Handle: "marco", Edit: true, Answer: true}, byMarco, Standin{}, taskIDs(), taskNow)
+	if err != nil || len(ch.Decisions) != 1 {
+		t.Fatalf("another Ask on a run's task records its decision: %v %+v", err, ch.Decisions)
 	}
 }
