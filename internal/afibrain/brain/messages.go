@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
@@ -41,7 +42,46 @@ const (
 const systemMessages = `You are Afi, the person's chief of staff, answering in a conversation.
 ` + voiceRules + `
 Use only the conversation and memory given. When a quote is given, answer about exactly the quoted text.
-If something is not known, say so instead of guessing.`
+If something is not known, say so instead of guessing.
+If the message needs no answer (a thanks, an ok, a goodbye), answer with only 👍.`
+
+// ackEmoji is Afi's answer to a message that needs no words (a thanks, an
+// ok): a 👍 on it, never a canned line.
+const ackEmoji = "👍"
+
+// ackWords are the words a message that only acknowledges is made of.
+var ackWords = map[string]bool{
+	"ok": true, "okay": true, "k": true, "kk": true, "thanks": true, "thank": true, "you": true, "thx": true, "ty": true,
+	"cheers": true, "great": true, "cool": true, "nice": true, "perfect": true, "got": true, "it": true, "sounds": true,
+	"good": true, "noted": true, "awesome": true, "so": true, "much": true, "a": true, "lot": true, "afi": true,
+	"will": true, "do": true, "bye": true, "later": true, "see": true, "ya": true, "alright": true, "all": true, "right": true,
+}
+
+// isAcknowledgement says a message only thanks or acknowledges ("ok
+// thanks", "great, thank you!", "👍"): at most six such words and emoji, and
+// at least one of them.
+func isAcknowledgement(text string) bool {
+	words := 0
+	for _, f := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r)
+	}) {
+		switch {
+		case ackWords[f]:
+			words++
+		case strings.Trim(f, "👍🙏✅🎉🙌👌❤️") == "":
+			words++
+		default:
+			return false
+		}
+	}
+	return words > 0 && words <= 6
+}
+
+// answer is what Afi gives a message: words, or a 👍 on it (react).
+type answer struct {
+	text  string
+	react bool
+}
 
 // mentionsAfi finds "@afi" as a word in a message.
 var mentionsAfi = regexp.MustCompile(`(?i)(^|[^\w@])@afi\b`)
@@ -147,18 +187,89 @@ func authorName(a string) string {
 }
 
 // answerIn composes Afi's answer in a conversation through the priced
-// Completer, like a home message.
-func (b *Brain) answerIn(ctx context.Context, scope ab.Scope, conv string, p convPrompt, message string) (string, error) {
+// Completer, like a home message: words, or a 👍 when the message needs no
+// words. When no answer can be composed it is a *wire.Unanswered, and
+// nothing is posted in Afi's name.
+func (b *Brain) answerIn(ctx context.Context, scope ab.Scope, conv string, p convPrompt, message string) (answer, error) {
+	if isAcknowledgement(message) {
+		return answer{react: true}, nil
+	}
 	if b.comp == nil {
-		return UnavailableLine, nil
+		return answer{}, &wire.Unanswered{Reason: "no model is set up for Afi"}
 	}
 	mem, err := b.memoryLines(ctx, scope, nil, message)
 	if err != nil {
-		return "", err
+		return answer{}, err
 	}
 	p.memory = mem
 	user := p.render(message)
-	return b.complete(ctx, cassetteKey("message", conv, user), systemMessages, user, voice.ProseContext{}, generalFallback), nil
+	text, err := b.completeIn(ctx, cassetteKey("message", conv, user), systemMessages, user)
+	if err != nil {
+		return answer{}, err
+	}
+	if text == "" || text == ackEmoji {
+		return answer{react: true}, nil
+	}
+	return answer{text: text}, nil
+}
+
+// completeIn asks the Completer once, and once more naming the broken rule
+// when the answer fails the Reply prose gate. An empty answer is "nothing to
+// say". A model error or a second broken answer is a *wire.Unanswered with
+// the reason in plain words.
+func (b *Brain) completeIn(ctx context.Context, key, system, user string) (string, error) {
+	req := wire.TextRequest{Key: key, System: system, User: user, MaxTokens: replyMax}
+	for attempt := 0; attempt < 2; attempt++ {
+		text, _, err := b.comp.Text(ctx, req)
+		if err != nil {
+			return "", &wire.Unanswered{Reason: strings.TrimPrefix(err.Error(), "afibrain: ")}
+		}
+		text = strings.TrimSpace(text)
+		vs := voice.LintProse(text, voice.Reply, voice.ProseContext{})
+		if len(vs) == 0 {
+			return text, nil
+		}
+		parts := make([]string, len(vs))
+		for i, v := range vs {
+			parts[i] = v.String()
+		}
+		req.User = user + "\nYour last answer broke a rule (" + strings.Join(parts, "; ") + "). Answer again without breaking it.\n"
+	}
+	return "", &wire.Unanswered{Reason: "its answers kept breaking its writing rules"}
+}
+
+// lastMine is your latest message among ms with these words: the one a Retry
+// answers again.
+func lastMine(ms []store.Message, text string) (store.Message, bool) {
+	for i := len(ms) - 1; i >= 0; i-- {
+		if m := ms[i]; m.Author == ab.AuthorMe && m.DeletedAt == nil {
+			return m, strings.TrimSpace(m.Text) == text
+		}
+	}
+	return store.Message{}, false
+}
+
+// answerAfter keeps Afi's answer to mine: its words as a message, or its 👍
+// on mine. An Unanswered comes back beside the messages already kept.
+func (b *Brain) answerAfter(ctx context.Context, scope ab.Scope, conv, parentID string, mine store.Message, out []wire.Message, a answer, err error) ([]wire.Message, error) {
+	if err != nil {
+		var u *wire.Unanswered
+		if errors.As(err, &u) {
+			return out, err
+		}
+		return nil, err
+	}
+	if a.react {
+		if _, err := b.st.React(ctx, scope, conv, mine.ID, ackEmoji, ab.AuthorAfi, true); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	afi, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: conv, ParentID: parentID, Author: ab.AuthorAfi, Text: a.text})
+	if err != nil {
+		return nil, err
+	}
+	return append(out, afi), nil
 }
 
 // channelThreads is one line per thread in the channel ("Title (needs you): fact"),
@@ -274,23 +385,18 @@ func (b *Brain) ChannelPost(ctx context.Context, scope ab.Scope, p wire.ChannelP
 	if err != nil {
 		return nil, err
 	}
-	mine, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorMe, Text: text, Quote: p.Quote})
-	if err != nil {
+	mine, again := lastMine(recent, text)
+	if p.Retry && again {
+		recent = recent[:len(recent)-1]
+	} else if mine, err = b.st.AppendMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorMe, Text: text, Quote: p.Quote}); err != nil {
 		return nil, err
 	}
 	threads, err := b.channelThreads(ctx, scope, &c)
 	if err != nil {
 		return nil, err
 	}
-	answer, err := b.answerIn(ctx, scope, conv, convPrompt{where: where(&c), earlier: recent, quote: p.Quote, threads: threads}, text)
-	if err != nil {
-		return nil, err
-	}
-	afi, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorAfi, Text: answer})
-	if err != nil {
-		return nil, err
-	}
-	return []wire.Message{mine, afi}, nil
+	a, err := b.answerIn(ctx, scope, conv, convPrompt{where: where(&c), earlier: recent, quote: p.Quote, threads: threads}, text)
+	return b.answerAfter(ctx, scope, conv, "", mine, []wire.Message{mine}, a, err)
 }
 
 // ThreadMessages is afi.thread.messages: a thread's replies, oldest first,
@@ -341,12 +447,15 @@ func (b *Brain) MessageReply(ctx context.Context, scope ab.Scope, p wire.Message
 	if err != nil {
 		return nil, err
 	}
-	mine, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: p.Conv, ParentID: p.ParentID, Author: ab.AuthorMe,
-		Text: text, Quote: p.Quote, AlsoSent: p.AlsoSend})
-	if err != nil {
+	mine, again := lastMine(earlier, text)
+	retried := p.Retry && again
+	if retried {
+		earlier = earlier[:len(earlier)-1]
+	} else if mine, err = b.st.AppendMessage(ctx, scope, store.Message{Conv: p.Conv, ParentID: p.ParentID, Author: ab.AuthorMe,
+		Text: text, Quote: p.Quote, AlsoSent: p.AlsoSend}); err != nil {
 		return nil, err
 	}
-	if p.AlsoSend && ch != nil {
+	if p.AlsoSend && ch != nil && !retried {
 		q := &wire.Quote{MessageID: p.ParentID, Text: snip(root.Text, quoteSnipRune), Author: root.Author}
 		if _, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: p.Conv, Author: ab.AuthorMe, Text: text, Quote: q}); err != nil {
 			return nil, err
@@ -360,15 +469,8 @@ func (b *Brain) MessageReply(ctx context.Context, scope ab.Scope, p wire.Message
 	if err != nil {
 		return nil, err
 	}
-	answer, err := b.answerIn(ctx, scope, p.Conv, convPrompt{where: where(ch), root: &root, earlier: lastN(earlier, convEarlier), quote: p.Quote, threads: threads}, text)
-	if err != nil {
-		return nil, err
-	}
-	afi, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: p.Conv, ParentID: p.ParentID, Author: ab.AuthorAfi, Text: answer})
-	if err != nil {
-		return nil, err
-	}
-	return append(out, afi), nil
+	a, err := b.answerIn(ctx, scope, p.Conv, convPrompt{where: where(ch), root: &root, earlier: lastN(earlier, convEarlier), quote: p.Quote, threads: threads}, text)
+	return b.answerAfter(ctx, scope, p.Conv, p.ParentID, mine, out, a, err)
 }
 
 func snip(s string, max int) string {

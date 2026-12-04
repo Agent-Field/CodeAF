@@ -46,6 +46,9 @@ type (
 		ID    string `json:"id"`
 		Text  string `json:"text"`
 		Quote *Quote `json:"quote,omitempty"`
+		// Retry asks Afi to answer your last message again (its answer
+		// failed): the message is not kept a second time.
+		Retry bool `json:"retry,omitempty"`
 	}
 	ThreadMessagesParams struct {
 		Conv     string `json:"conv"`
@@ -71,6 +74,9 @@ type (
 		// engine-held root is read from the store instead.
 		ParentAuthor string `json:"parentAuthor,omitempty"`
 		ParentText   string `json:"parentText,omitempty"`
+		// Retry asks Afi to answer your last reply here again (its answer
+		// failed): the reply is not kept a second time.
+		Retry bool `json:"retry,omitempty"`
 	}
 	MessageQuoteParams struct {
 		Conv      string `json:"conv"`
@@ -101,6 +107,14 @@ type (
 		Meaning string `json:"meaning"`
 	}
 )
+
+// Unanswered is returned, next to the messages kept, when Afi could not
+// compose an answer: no model, a refused price, a failed call, or two
+// answers that broke its rules. Nothing is posted in Afi's name; the desk
+// says what went wrong and offers Retry.
+type Unanswered struct{ Reason string }
+
+func (u *Unanswered) Error() string { return "afibrain: Afi couldn't answer: " + u.Reason }
 
 // Messages answers the afi.messages methods. The brain implements it next
 // to Brain; an engine whose brain does not serves none of them. Scope is

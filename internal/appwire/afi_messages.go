@@ -47,6 +47,16 @@ const (
 	afiAsideTextMax = ActionTextMax
 )
 
+// messagesAnswer is a post's or reply's answer: an Unanswered is not an
+// error to the caller but the reason beside the messages kept.
+func messagesAnswer(out []afiwire.Message, err error) (*AfiMessagesAnswer, error) {
+	var u *afiwire.Unanswered
+	if errors.As(err, &u) {
+		return &AfiMessagesAnswer{Messages: nonNil(out), Unanswered: u.Reason}, nil
+	}
+	return &AfiMessagesAnswer{Messages: nonNil(out)}, err
+}
+
 // Params and answers of the message methods the wire shapes do not name.
 type (
 	AfiMetaParams struct {
@@ -58,6 +68,9 @@ type (
 	}
 	AfiMessagesAnswer struct {
 		Messages []afiwire.Message `json:"messages"`
+		// Unanswered says why Afi did not answer (afiwire.Unanswered); the
+		// messages kept are still in Messages.
+		Unanswered string `json:"unanswered,omitempty"`
 	}
 	AfiMessageAnswer struct {
 		Message afiwire.Message `json:"message"`
@@ -307,7 +320,7 @@ func init() {
 		},
 		func(ctx context.Context, m afiwire.Messages, p afiwire.ChannelPostParams) (*AfiMessagesAnswer, error) {
 			out, err := m.ChannelPost(ctx, personal, p)
-			return &AfiMessagesAnswer{Messages: nonNil(out)}, err
+			return messagesAnswer(out, err)
 		},
 		func(p afiwire.ChannelPostParams, a *AfiMessagesAnswer) AfiMessagesChanged {
 			ev := AfiMessagesChanged{Conv: afiwire.ConvChannelPrefix + p.ID}
@@ -332,7 +345,7 @@ func init() {
 		},
 		func(ctx context.Context, m afiwire.Messages, p afiwire.MessageReplyParams) (*AfiMessagesAnswer, error) {
 			out, err := m.MessageReply(ctx, personal, p)
-			return &AfiMessagesAnswer{Messages: nonNil(out)}, err
+			return messagesAnswer(out, err)
 		},
 		func(p afiwire.MessageReplyParams, a *AfiMessagesAnswer) AfiMessagesChanged {
 			ev := AfiMessagesChanged{Conv: p.Conv, ParentID: p.ParentID}
