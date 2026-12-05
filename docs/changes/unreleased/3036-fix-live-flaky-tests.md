@@ -1,9 +1,9 @@
 ---
 kind: internal
-title: Four tests on the flaky-test ledger stop racing their own fixtures
+title: Fix four flaky-test families that were still failing on dev
 pr: 3036
 surface: [engine, remote]
 invalidates: []
 ---
 
-The remote frozen-connection window test, the two session steer and takeover tests, and the run-row note and plan writeback tests that leave a belt run going each raced something the test did not wait for: the guest's own leave, the scripted step's return, the presence beat's folder watch, and the cut run unwinding inside a folder being removed. Each now waits for the thing it samples, with the assertions unchanged.
+A remote window test counted attached surfaces before the guest had left, two session tests staged a steer and a takeover request without holding back the step or the presence beat, and seven run-row note and plan writeback tests left a run going while their folder was removed. Each now waits for what it checks, with every assertion unchanged.
