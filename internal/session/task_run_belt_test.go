@@ -179,8 +179,8 @@ func endBeltRun(t *testing.T, agent *Agent, double *beltRunDouble) {
 	}
 }
 
-// joinCutBeltRun is for a test that STARTS a run and returns without ending it,
-// the way the run-row note tests and the plan writeback tests do. Close cuts a
+// joinCutBeltRun is for a test that STARTS a belt run and returns without ending
+// it, the way the run-row note tests do. Close cuts a
 // live run and deliberately does not wait for it (a person's quit never blocks on
 // a worker or a program still inside its engine, [Agent.cutBeltRun]), so the cut
 // run unwinds on its own goroutine: it settles its store, gives its working copy
@@ -195,7 +195,8 @@ func endBeltRun(t *testing.T, agent *Agent, double *beltRunDouble) {
 // whole bound to the test. The test must also have no goroutine of its own still
 // starting a run when it returns, so that the run Close cuts is the run there is.
 // It is registered after the agent's own cleanup, so it runs before it, and a
-// second Close is a wait on the first.
+// second Close is a wait on the first. It joins a BELT run only: a test whose
+// work runs as graph nodes on no registered engine leaves it nothing to wait on.
 func joinCutBeltRun(t *testing.T, agent *Agent) {
 	t.Helper()
 	t.Cleanup(func() {
