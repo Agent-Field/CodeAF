@@ -112,6 +112,8 @@ A link is good for 10 minutes and one approval. If it ran out, run `codeaf pair`
 
 Yes. Skipping setup and quitting an empty chat counts as starting codeaf, with either a pairing code or a link. Its empty transcript, draft, command history, inventory and empty working folder do not require `--replace`.
 
+That holds for a computer you have only just opened or reopened, too. While the app starts it is still writing its first files (a database it is creating, a file it has not yet renamed into place), and those are not local work. If a code arrives in those first moments, pairing waits for the write to finish, for ten seconds at most, and then goes on as usual. Only something that stays locked for longer than that is refused, with the words a refusal always had.
+
 Once you send a message, that chat belongs to this computer. With one such chat, pairing says `this computer already has 1 chat of its own, so nothing was changed.` The rest of the message explains `--replace`: local chats stay here but stop syncing, and shared memories and settings are cleared. Saved knowledge, automations, project work, chat memories and unknown local files keep their existing protection.
 
 ## The desktop app says this computer has local work — archived chats, backup and one shared library
