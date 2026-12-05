@@ -17,6 +17,19 @@ import (
 
 const desktopHomebrewQuestion = "the agent says gh or brew is command not found in the desktop app, why is Homebrew missing from PATH"
 
+func TestTheChatManualExplainsWhichOllamaTagsCanBeChosen(t *testing.T) {
+	section, ok := Chat().Section("models-and-cost", "Selecting an Ollama model with a :latest tag")
+	if !ok {
+		t.Fatal("Ollama tag section is missing")
+	}
+	text := strings.Join(strings.Fields(section.Body), " ")
+	for _, want := range []string{"ollama/flint:latest", "model list codeaf last remembered for Ollama", "refuses `:nitro` and `:floor`"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Ollama tag section omits %q", want)
+		}
+	}
+}
+
 // RETRIEVAL IS THE FEATURE, NOT THE PAGES.
 //
 // The chat manual is only worth having if a question asked in a person's own
