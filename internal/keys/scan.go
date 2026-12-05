@@ -32,10 +32,16 @@ const RuleUnreadable = "unreadable"
 type rule struct {
 	name string
 	hit  func(rel string, content []byte) bool
+	// pattern and leads are what a content rule searches for: the regular
+	// expression, and the literals of which every match holds one, searched
+	// first so a clean chunk never pays for the expression. A name rule has
+	// neither.
+	pattern string
+	leads   []string
 }
 
 func nameRule(name string, globs ...string) rule {
-	return rule{name, func(rel string, _ []byte) bool {
+	return rule{name: name, hit: func(rel string, _ []byte) bool {
 		base := path.Base(rel)
 		// K3: Windows names are case-insensitive, including secret-bearing suffixes.
 		if runtime.GOOS == "windows" {
@@ -50,15 +56,33 @@ func nameRule(name string, globs ...string) rule {
 	}}
 }
 
-// contentRule matches a pattern in file content. lead is a literal every
-// match contains; a file without it is rejected by a byte search before the
-// regular expression runs, which keeps a scan of many clean files cheap.
-func contentRule(name, lead, pattern string) rule {
+// contentRule matches a pattern in file content. Every match of the pattern
+// contains at least one of the leads, so a chunk with none of them is rejected
+// by a byte search before the regular expression runs, which keeps a scan of
+// many clean files cheap.
+//
+// A LEAD MUST BE A LITERAL THAT ORDINARY TEXT RARELY HOLDS. The github-token
+// rule's lead was once the two letters "gh", which sit in "high", "right" and
+// "through", so nearly every chunk of prose and source passed the byte search
+// and paid for the regular expression: 10.3 of the 12 seconds that a first
+// scan of a 1.1 GB folder took, and that scan is what a quit waits for when a
+// chat's first save is still screening the folder. The four-byte prefixes
+// every such token begins with reject the same chunks and leave the answer
+// exactly as it was.
+func contentRule(name, pattern string, leads ...string) rule {
 	re := regexp.MustCompile(pattern)
-	leadB := []byte(lead)
+	leadB := make([][]byte, len(leads))
+	for i, lead := range leads {
+		leadB[i] = []byte(lead)
+	}
 	return rule{name, func(_ string, content []byte) bool {
-		return bytes.Contains(content, leadB) && re.Match(content)
-	}}
+		for _, lead := range leadB {
+			if bytes.Contains(content, lead) {
+				return re.Match(content)
+			}
+		}
+		return false
+	}, pattern, leads}
 }
 
 // nameRules judge a path alone; contentRules read the file.
@@ -71,12 +95,12 @@ var nameRules = []rule{
 }
 
 var contentRules = []rule{
-	contentRule("api-key-sk", "sk-", `\bsk-[A-Za-z0-9_-]{16,}`),
-	contentRule("github-token", "gh", `\bgh[pousr]_[A-Za-z0-9]{30,}`),
-	contentRule("slack-token", "xox", `\bxox[bp]-[A-Za-z0-9-]{10,}`),
-	contentRule("aws-access-key", "AKIA", `\bAKIA[0-9A-Z]{16}\b`),
-	contentRule("private-key-file", "-----BEGIN", `-----BEGIN [A-Z ]*PRIVATE KEY-----`),
-	contentRule("private-key-file", "PuTTY-User-Key-File-", `(?m)^PuTTY-User-Key-File-[23]:`),
+	contentRule("api-key-sk", `\bsk-[A-Za-z0-9_-]{16,}`, "sk-"),
+	contentRule("github-token", `\bgh[pousr]_[A-Za-z0-9]{30,}`, "ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+	contentRule("slack-token", `\bxox[bp]-[A-Za-z0-9-]{10,}`, "xox"),
+	contentRule("aws-access-key", `\bAKIA[0-9A-Z]{16}\b`, "AKIA"),
+	contentRule("private-key-file", `-----BEGIN [A-Z ]*PRIVATE KEY-----`, "-----BEGIN"),
+	contentRule("private-key-file", `(?m)^PuTTY-User-Key-File-[23]:`, "PuTTY-User-Key-File-"),
 }
 
 // ScanTree walks root and reports every file matching a secret rule, one
