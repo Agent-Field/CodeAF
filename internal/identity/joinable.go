@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"errors"
 	"os"
 	"time"
@@ -19,6 +20,15 @@ import (
 // the write is done. Anything definite ends the wait at once: work, and a home
 // that cannot be read, answer the same moment they always did.
 func Joinable(home string) (bool, error) {
+	return JoinableContext(context.Background(), home)
+}
+
+// JoinableContext is [Joinable] for a caller that can be told to stop: the wait
+// for a start's writes ends the moment ctx does, with ctx's own error, so a
+// pairing that is cancelled while it waits is not held up by the home and is not
+// told the home has work. The first look at the home is always taken, and an
+// answer that needs no waiting is given whatever ctx says.
+func JoinableContext(ctx context.Context, home string) (bool, error) {
 	rulesCopy := rules{}
 	for key, judge := range startupRules {
 		rulesCopy[key] = judge
@@ -47,7 +57,16 @@ func Joinable(home string) (bool, error) {
 		if !errors.Is(err, errUnsettled) || !time.Now().Before(until) {
 			return false, err
 		}
-		time.Sleep(joinableEvery)
+		if stopped := ctx.Err(); stopped != nil {
+			return false, stopped
+		}
+		pause := time.NewTimer(joinableEvery)
+		select {
+		case <-ctx.Done():
+			pause.Stop()
+			return false, ctx.Err()
+		case <-pause.C:
+		}
 	}
 }
 
