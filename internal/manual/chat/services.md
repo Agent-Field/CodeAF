@@ -262,8 +262,8 @@ heading for each provider, default first, in the order shown in the Connections 
 custom provider's heading is the name you gave it.
 
 The status line uses the same spelling: an unqualified default-provider id, and
-`<provider>/<model id>` for every other provider. It does not shorten
-`ollama/llama3.2:latest` to `llama3.2:latest`, because two providers may publish the
+`<provider>/<model id>` for every other provider. For example, it shows
+`ollama/llama3.2` with its provider prefix because two providers may publish the
 same model name. `via <host>` belongs only to a default-provider model with router
 hosts. A direct-provider row and status line draw no `via` at all and open no host
 sheet; that provider has one road, not a choice of hosts.
@@ -284,7 +284,7 @@ A direct provider has one host, so there is no host picker and nothing to
 choose between. That is not a fault. Price caps, privacy negotiation and provider routing
 belong to the default routed provider and are not applied to a direct call.
 
-## A local runner — Ollama, LM Studio, vLLM, llama.cpp
+## A local runner — Ollama latest models, LM Studio, vLLM, llama.cpp
 
 Choose **Ollama** in `/connect` to use its usual local OpenAI-compatible address;
 Ollama asks for no key. For LM Studio, vLLM, llama.cpp, or an Ollama address that is not
@@ -292,9 +292,17 @@ the usual one, choose **Custom OpenAI-compatible API**, then enter its base URL 
 requires.
 
 The connection check asks the local runner for its model list first. When it answers,
-its models appear under the provider's heading in `/model`. A custom address that
-fails this check remains editable with the error shown. A local
-provider has one host, so there is nothing to choose between and that is not a fault.
+its models appear under the provider's heading in `/model`. When the **Ollama**
+connection reports `name:latest`, codeaf lists, offers and saves it by its bare
+name as `ollama/name`. Pick it in **Models** in `/settings`, or pin it with
+`/crew pin worker ollama/name`; the `/crew` panel's own list offers no Ollama model.
+If you can't select an Ollama model on a tier row, check its tag. Tags such
+as `:7b` and `:q4_K_M` keep their suffix. Tier rows reserve that suffix for a
+thinking level, so those tagged models still cannot be pinned there. A **Custom
+OpenAI-compatible API** connection keeps the ids its server reports.
+
+A custom address that fails the model-list check remains editable with the
+error shown. A local provider uses a single host.
 
 ## My local model keeps timing out — Ollama gives up after 2 minutes. How do I make codeaf wait longer? (slow local model timeout and patience)
 

@@ -5209,7 +5209,7 @@ func (b *appBackend) modelRows() ([]appwire.Model, modelsource.Set, error) {
 			customIDs[group] = service.Source.ID
 		}
 	}
-	chosen := appDefaultModel()
+	chosen := appListedChoice(sources, rows, appDefaultModel())
 	models := make([]appwire.Model, 0, len(rows)+1)
 	seen := false
 	for _, row := range rows {
@@ -5277,6 +5277,30 @@ func (b *appBackend) modelRows() ([]appwire.Model, modelsource.Set, error) {
 		}
 	}
 	return models, sources, nil
+}
+
+// appListedChoice is the row the default is marked on. A default saved before
+// Ollama's list dropped its `:latest` tag still names `ollama/flint:latest`,
+// and the list now carries `ollama/flint`: left alone, the app would mark no
+// row and add a second, selectable row spelled the old way. An exact row always
+// wins, and the saved value is never rewritten.
+func appListedChoice(sources modelsource.Set, rows []tui3.Model, chosen string) string {
+	if chosen == "" {
+		return chosen
+	}
+	for _, row := range rows {
+		if row.ID == chosen {
+			return chosen
+		}
+	}
+	owner, saved := sources.For(chosen)
+	for _, row := range rows {
+		if rowOwner, listed := sources.For(row.ID); rowOwner.Source.ID == owner.Source.ID &&
+			modelsource.MatchesLegacyLatest(owner.Source.ID, saved, listed) {
+			return row.ID
+		}
+	}
+	return chosen
 }
 
 // appDefaultModel is the model a new conversation runs on, by the rule every

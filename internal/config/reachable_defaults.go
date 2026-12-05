@@ -105,15 +105,17 @@ func chooseDefault(sources modelsource.Set, slot DefaultSlot, builtIn, chosenTal
 	}
 	// With no saved conversation model, the one chosen below is the provider
 	// every other slot follows.
-	follow := chosenTalk
-	if strings.TrimSpace(follow) == "" || !offered(sources, follow, modelsOf) {
+	follow := offered(sources, chosenTalk, modelsOf)
+	if follow == "" {
 		follow = reachableDefault(sources, connected, SlotTalk, "", modelsOf)
 	}
 	// A fallback is for when the conversation model fails, so a built-in that
 	// is the conversation model itself is passed over for a different one.
-	sameAsTalk := slot == SlotFallback && strings.EqualFold(stripLevel(builtIn), stripLevel(strings.TrimSpace(follow)))
-	if builtIn != "" && !sameAsTalk && offered(sources, builtIn, modelsOf) && sameProvider(sources, builtIn, follow, modelsOf) {
-		return builtIn
+	if listed := offered(sources, builtIn, modelsOf); listed != "" {
+		sameAsTalk := slot == SlotFallback && strings.EqualFold(stripLevel(listed), stripLevel(follow))
+		if !sameAsTalk && sameProvider(sources, listed, follow, modelsOf) {
+			return listed
+		}
 	}
 	if chosen := reachableDefault(sources, connected, slot, chosenTalk, modelsOf); chosen != "" {
 		return chosen
@@ -128,7 +130,7 @@ func chooseDefault(sources modelsource.Set, slot DefaultSlot, builtIn, chosenTal
 // conversation's provider.
 func sameProvider(sources modelsource.Set, builtIn, chosenTalk string, modelsOf func(modelsource.Connected) []catalog.Model) bool {
 	chosenTalk = strings.TrimSpace(chosenTalk)
-	if chosenTalk == "" || !offered(sources, chosenTalk, modelsOf) {
+	if chosenTalk == "" || offered(sources, chosenTalk, modelsOf) == "" {
 		return true
 	}
 	talk, _ := sources.For(stripLevel(chosenTalk))
@@ -155,9 +157,9 @@ func openRouterConnected(sources modelsource.Set) bool {
 // back to a local model.
 func reachableDefault(sources modelsource.Set, connected []modelsource.Connected, slot DefaultSlot, chosenTalk string, modelsOf func(modelsource.Connected) []catalog.Model) string {
 	talk, talkService := "", ""
-	if chosenTalk = strings.TrimSpace(chosenTalk); chosenTalk != "" && offered(sources, chosenTalk, modelsOf) {
-		service, _ := sources.For(stripLevel(chosenTalk))
-		talk, talkService = chosenTalk, service.Source.ID
+	if listed := offered(sources, chosenTalk, modelsOf); listed != "" {
+		service, _ := sources.For(stripLevel(listed))
+		talk, talkService = listed, service.Source.ID
 	} else {
 		for _, service := range hostedFirst(connected) {
 			if models := usableModels(modelsOf(service)); len(models) > 0 {
@@ -241,30 +243,42 @@ func connectedServices(sources modelsource.Set) []modelsource.Connected {
 	return out
 }
 
-// offered reports whether model routes to a connected service that can serve
-// it. Routing alone is not enough: a built-in `deepseek/…` id routes to a
-// connected DeepSeek account by its prefix, and that account's own list need
-// not carry the id. So a service whose models are known must list the model;
-// one that can say nothing about its models, and the OpenRouter row, whose
-// catalog may still be cold, are trusted on routing alone.
-func offered(sources modelsource.Set, model string, modelsOf func(modelsource.Connected) []catalog.Model) bool {
-	service, bare := sources.For(stripLevel(model))
+// offered returns the model a connected service can serve, resolving a
+// saved Ollama default tag to the row if the saved spelling is absent.
+// A connected DeepSeek account can claim the `deepseek/…` prefix while its
+// list omits the requested id. Only a service with no known listing and the
+// OpenRouter row are trusted on routing alone.
+func offered(sources modelsource.Set, model string, modelsOf func(modelsource.Connected) []catalog.Model) string {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return ""
+	}
+	id, effort := roles.SplitEffort(model)
+	service, bare := sources.For(id)
 	if !service.HasCredentials() {
-		return false
+		return ""
 	}
 	if strings.EqualFold(service.Source.ID, modelsource.DefaultID) {
-		return true
+		return model
 	}
 	models := modelsOf(service)
 	if len(models) == 0 {
-		return true
+		return model
 	}
+	var legacy string
 	for _, listed := range models {
-		if strings.EqualFold(strings.TrimSpace(listed.ID), bare) {
-			return true
+		listedID := strings.TrimSpace(listed.ID)
+		if strings.EqualFold(listedID, bare) {
+			return model
+		}
+		if legacy == "" && modelsource.MatchesLegacyLatest(service.Source.ID, bare, listedID) {
+			legacy = service.Qualify(listedID)
 		}
 	}
-	return false
+	if legacy != "" && effort != "" {
+		legacy += ":" + effort
+	}
+	return legacy
 }
 
 func preferService(services []modelsource.Connected, id string) []modelsource.Connected {

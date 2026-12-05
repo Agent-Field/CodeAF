@@ -675,7 +675,7 @@ func ProveService(ctx context.Context, row PersistedSource, src modelsource.Sour
 		return modelsource.Outcome{Kind: modelsource.OutcomeUnanswered}, row, false
 	}
 	if acceptsStatus(listing.Accepts, status) {
-		outcome, ok := listedOutcome(body)
+		outcome, ok := listedOutcome(src.ID, body)
 		if !ok {
 			return modelsource.Outcome{Kind: modelsource.OutcomeUnanswered}, row, false
 		}
@@ -798,7 +798,7 @@ func proveAtDoor(ctx context.Context, row PersistedSource, src modelsource.Sourc
 	} else if listing := src.Probe; listing.Method != "" || listing.Address != "" {
 		listStatus, listBody, listAnswered := runServiceProbe(ctx, address, key, listing)
 		if listAnswered && acceptsStatus(listing.Accepts, listStatus) {
-			if listed, ok := listedOutcome(listBody); ok {
+			if listed, ok := listedOutcome(src.ID, listBody); ok {
 				outcome = listed
 				outcome.Door = door
 				outcome.PlanPaused = paused
@@ -855,7 +855,7 @@ func runServiceProbe(ctx context.Context, address, key string, probe modelsource
 	return response.StatusCode, body, true
 }
 
-func listedOutcome(body []byte) (modelsource.Outcome, bool) {
+func listedOutcome(source string, body []byte) (modelsource.Outcome, bool) {
 	var listing struct {
 		Data []json.RawMessage `json:"data"`
 	}
@@ -863,15 +863,25 @@ func listedOutcome(body []byte) (modelsource.Outcome, bool) {
 		return modelsource.Outcome{}, false
 	}
 	outcome := modelsource.Outcome{Kind: modelsource.OutcomeConnected, Listed: true, Models: len(listing.Data)}
+	var seen map[string]bool
+	if strings.EqualFold(source, modelsource.OllamaID) {
+		seen = make(map[string]bool, len(listing.Data))
+	}
 	for _, raw := range listing.Data {
 		var item struct {
 			ID string `json:"id"`
 		}
 		if json.Unmarshal(raw, &item) == nil {
-			if id := strings.TrimSpace(item.ID); id != "" {
+			if id := modelsource.ListedID(source, strings.TrimSpace(item.ID)); id != "" && !seen[id] {
 				outcome.ModelIDs = append(outcome.ModelIDs, id)
+				if seen != nil {
+					seen[id] = true
+				}
 			}
 		}
+	}
+	if seen != nil {
+		outcome.Models = len(outcome.ModelIDs)
 	}
 	return outcome, true
 }
