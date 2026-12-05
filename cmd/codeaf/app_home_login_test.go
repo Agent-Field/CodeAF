@@ -122,6 +122,7 @@ func TestPhoneServeHomeFlagIsReadBeforeTheStateRootIsRead(t *testing.T) {
 	previous := t.TempDir()
 	state := filepath.Join(t.TempDir(), "phone-state")
 	t.Setenv("HOME", login)
+	t.Setenv("USERPROFILE", login)
 	for _, tc := range []struct {
 		name string
 		args []string

@@ -74,6 +74,8 @@ A computer answers your phone only while codeaf is running on it: the app, or `c
 
 For a computer with no window open, such as a workstation or a server you keep awake, run `codeaf phone serve`. It says `serving your phone on this computer. ctrl+c stops it.` and keeps going until you stop it. If the app is already open on that computer it says `codeaf app is open on this computer and is already serving your phone.` and does nothing more.
 
+`codeaf phone serve --home <folder>` serves from that state folder from the moment it starts and reads nothing from the default one.
+
 If you run `codeaf phone serve` on a computer that has never been paired with a phone or another computer, it says `no phone is paired with this computer yet. Approve one first, then run this again.` and stops without sending anything.
 
 While a computer is offline, a new chat for it waits up to one hour, as above.
