@@ -1695,15 +1695,10 @@ func writeTierModel(profileDir, tier, raw string) error {
 	return writeProfileValue(profileDir, tierKeyFor(tier), raw)
 }
 
-// ValidateTierValue refuses blank suffixes and words that read as thinking
-// levels without being one of [roles.Efforts] (see [roles.LevelLike]). Tier rows
-// own the `:<level>` notation, so accepting those would silently turn a
-// misspelling into a model id and defer a clear settings error until a provider
-// call much later. Every other suffix is part of the model's own name and
-// passes: Ollama ids are always `name:tag` (`flint:latest`, `qwen3:8b`), and
-// routes carry theirs (`:free`, `:nitro`, `:thinking`). This used to refuse
-// every suffix but the three levels, which made a tagged local model impossible
-// to choose for any role (#3002).
+// ValidateTierValue refuses every suffix except the three thinking levels. Tier
+// rows own the `:<level>` notation, so accepting an unknown suffix here would
+// silently turn a misspelling into a model id and defer a clear settings error
+// until a provider call much later.
 func ValidateTierValue(value string) error {
 	value = strings.TrimSpace(value)
 	at := strings.LastIndex(value, ":")
@@ -1711,7 +1706,7 @@ func ValidateTierValue(value string) error {
 		return nil
 	}
 	suffix := strings.ToLower(strings.TrimSpace(value[at+1:]))
-	if suffix != "" && !roles.LevelLike(suffix) {
+	if roles.ValidEffort(suffix) {
 		return nil
 	}
 	return fmt.Errorf("%q is not a thinking level. Add %s to a model id, or leave the level off",

@@ -378,16 +378,8 @@ func TestAFreePoolCanBePinnedByName(t *testing.T) {
 	if err != nil || auto || pin.Model != "thinkingmachines/inkling-small:free" || pin.Provider != "openrouter" {
 		t.Fatalf("parse: %+v %v %v", pin, auto, err)
 	}
-	// A MISTYPED LEVEL IS STILL REFUSED, AND A MODEL'S OWN TAG IS NOT (#3002).
-	// This row used to say that any unknown suffix is refused; that is what kept
-	// an Ollama model such as `flint:latest` from being chosen for any role. The
-	// gate now refuses a suffix only when it reads as a thinking level that is not
-	// one (roles.LevelLike), so a made-up word is part of the model's id.
-	if _, _, err := ParseCrewPin("vendor/model:medum"); err == nil {
-		t.Error("a mistyped level was taken")
-	}
-	if pin, _, err := ParseCrewPin("vendor/model:loud"); err != nil || pin.Model != "vendor/model:loud" {
-		t.Errorf("a model's own suffix was refused: %+v %v", pin, err)
+	if _, _, err := ParseCrewPin("vendor/model:loud"); err == nil {
+		t.Error("an unknown suffix was taken")
 	}
 	dir := crewProfile(t)
 	got := resolveCrewPin(CrewPin{Model: "z-ai/glm-5.3-flash:free"}, CrewProvidersAt(dir))

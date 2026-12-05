@@ -38,60 +38,6 @@ func applyTaskModels(t *testing.T, dir string, change TaskModelsChange) {
 
 func modePtr(m crewroute.Mode) *crewroute.Mode { return &m }
 
-func TestTaskModelsPinKeepsListedSuffixes(t *testing.T) {
-	rows := []TaskModelRow{
-		{Model: crewroute.Model{ID: "flint:latest"}, Provider: "ollama"},
-		{Model: crewroute.Model{ID: "vendor/model"}, Provider: "openrouter"},
-		{Model: crewroute.Model{ID: "vendor/model:free"}, Provider: "openrouter"},
-	}
-	providers := []CrewProvider{{ID: "ollama", Name: "Ollama"}, {ID: "openrouter", Name: "OpenRouter"}}
-	for _, tc := range []struct {
-		id, provider, want, refusal string
-	}{
-		{id: "flint:latest", provider: "ollama", want: "flint:latest"},
-		{id: "flint", provider: "ollama", want: "flint:latest"},
-		{id: "OLLAMA/FLINT:latest", provider: "ollama", want: "flint:latest"},
-		{id: "vendor/model:free", want: "vendor/model:free"},
-		{id: "openrouter/Vendor/MODEL:Free", provider: "openrouter", want: "vendor/model:free"},
-		{id: "vendor/model", provider: "openrouter", want: "vendor/model"},
-		{id: "vendor/model:high", provider: "openrouter", want: "vendor/model"},
-		{id: "vendor/model:nitro", provider: "openrouter", refusal: "the one model: vendor/model:nitro is not a model OpenRouter lists"},
-		{id: "vendor/model:nitro", refusal: "the one model: vendor/model:nitro is not a model any connected provider lists"},
-		{id: "vendor/model:free", provider: "ollama", refusal: "the one model: vendor/model:free is not a model Ollama lists"},
-	} {
-		pin, err := taskModelsPin(rows, providers, nil, CrewPin{Model: tc.id, Provider: tc.provider}, "the one model")
-		if tc.refusal != "" {
-			if err == nil || err.Error() != tc.refusal {
-				t.Errorf("pin %q on %q: got %+v, %v, want refusal %q", tc.id, tc.provider, pin, err, tc.refusal)
-			}
-		} else if want := (CrewPin{Model: tc.want, Provider: tc.provider}); err != nil || pin != want {
-			t.Errorf("pin %q on %q: got %+v, %v, want %+v", tc.id, tc.provider, pin, err, want)
-		}
-	}
-
-	served := func(model, provider string) (string, bool) {
-		return "vendor/model:nitro", model == "vendor/model:Nitro" && provider == "openrouter"
-	}
-	pin, err := taskModelsPin(rows, providers, served, CrewPin{Model: "vendor/model:Nitro", Provider: "openrouter"}, "the one model")
-	if want := (CrewPin{Model: "vendor/model:nitro", Provider: "openrouter"}); err != nil || pin != want {
-		t.Errorf("pin from the door's list: got %+v, %v, want %+v", pin, err, want)
-	}
-}
-
-// AN ID WITHOUT A SUFFIX RESOLVES AS IT DID BEFORE #3002: the first listed row of
-// its lineage, not the row whose id happens to match it exactly.
-func TestTaskModelsPinWithoutASuffixStillResolvesThroughLineage(t *testing.T) {
-	rows := []TaskModelRow{
-		{Model: crewroute.Model{ID: "vendor/model-0731"}, Provider: "openrouter"},
-		{Model: crewroute.Model{ID: "vendor/model"}, Provider: "openrouter"},
-	}
-	providers := []CrewProvider{{ID: "openrouter", Name: "OpenRouter"}}
-	pin, err := taskModelsPin(rows, providers, nil, CrewPin{Model: "vendor/model", Provider: "openrouter"}, "the one model")
-	if want := (CrewPin{Model: "vendor/model-0731", Provider: "openrouter"}); err != nil || pin != want {
-		t.Errorf("pin vendor/model: got %+v, %v, want %+v", pin, err, want)
-	}
-}
-
 // rawRows is the task-model rows' bytes, for "nothing else moved".
 func rawRows(t *testing.T, dir string) map[string]string {
 	t.Helper()

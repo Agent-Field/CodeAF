@@ -881,28 +881,9 @@ func taskModelsPin(rows []TaskModelRow, providers []CrewProvider, served func(mo
 			return CrewPin{}, refuse("%s: %s is not a connected provider", what, provider)
 		}
 	}
-	base := pinBase(id)
-	var row TaskModelRow
-	var ok bool
-	if !strings.Contains(base, ":") {
-		// AN ID WITHOUT A SUFFIX RESOLVES AS IT ALWAYS DID, through lineage: the
-		// snapshot or alias a person typed finds the row the catalog lists.
-		row, ok = taskRowFor(rows, base, provider)
-	} else {
-		// A SUFFIXED ID IS THE MODEL'S OWN NAME (`flint:latest`, `vendor/model:free`)
-		// and only a row listing exactly that id is it. Lineage ignores such
-		// suffixes and would hand back the bare model, silently dropping the
-		// route the person chose, so it is never tried here.
-		exact := stripCrewRoute(base)
-		row, ok = taskRowExact(rows, exact, provider)
-		if !ok && provider != "" {
-			if prefix, unqualified, found := strings.Cut(exact, "/"); found && strings.EqualFold(prefix, provider) {
-				row, ok = taskRowExact(rows, unqualified, provider)
-			}
-		}
-	}
+	row, ok := taskRowFor(rows, pinBase(id), provider)
 	if !ok && served != nil {
-		if listed, offered := served(base, provider); offered {
+		if listed, offered := served(pinBase(id), provider); offered {
 			return CrewPin{Model: listed, Provider: provider}, nil
 		}
 	}
@@ -913,15 +894,6 @@ func taskModelsPin(rows []TaskModelRow, providers []CrewProvider, served func(mo
 		return CrewPin{}, refuse("%s: %s is not a model %s lists", what, id, taskProviderName(providers, provider))
 	}
 	return CrewPin{Model: row.Model.ID, Provider: provider}, nil
-}
-
-func taskRowExact(rows []TaskModelRow, id, provider string) (TaskModelRow, bool) {
-	for _, row := range rows {
-		if (provider == "" || row.Provider == provider) && strings.EqualFold(row.Model.ID, id) {
-			return row, true
-		}
-	}
-	return TaskModelRow{}, false
 }
 
 // taskProviderName is a provider as a refusal names it.
