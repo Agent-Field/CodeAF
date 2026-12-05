@@ -6,7 +6,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/filelock"
 )
 
 // AN EXEC RUN LEAVES THE PERSON'S `git status` WITH ONLY WHAT THE WORKER CHANGED
@@ -124,19 +127,67 @@ func TestWorkspaceGitScratch(t *testing.T) {
 	t.Run("appends once and honors existing ignores", func(t *testing.T) {
 		root := repo(t)
 		exclude := ".git/info/exclude"
-		const before = "# person's settings\n/private/\n /.codeaf/trace/  "
+		const before = "# person's settings\r\n/private/\r\n/.codeaf/jobs/  \r\n /.codeaf/trace/  "
 		write(t, root, exclude, before)
 		write(t, root, ".gitignore", "/.obs/\n")
 		w := workspaceAt(t, root)
 		w.KeepScratchOutOfGit()
 		path := filepath.Join(root, exclude)
 		first := read(t, path)
-		if want := before + "\n/.codeaf/jobs/\n"; first != want {
-			t.Fatalf("exclude = %q, want %q", first, want)
+		if want := before + "\n/.codeaf/trace/\n"; first != want {
+			t.Errorf("exclude = %q, want %q", first, want)
 		}
+		scratch(t, root)
+		status(t, root, "?? .gitignore")
 		w.KeepScratchOutOfGit()
 		if got := read(t, path); got != first {
 			t.Fatalf("second call changed exclude to %q, want %q", got, first)
+		}
+	})
+	t.Run("concurrent calls append each rule once", func(t *testing.T) {
+		root := repo(t)
+		start := make(chan struct{})
+		var calls sync.WaitGroup
+		for range 8 {
+			w := workspaceAt(t, root)
+			calls.Go(func() {
+				<-start
+				w.KeepScratchOutOfGit()
+			})
+		}
+		close(start)
+		calls.Wait()
+
+		exclude := read(t, filepath.Join(root, ".git", "info", "exclude"))
+		counts := make(map[string]int)
+		for _, line := range strings.Split(exclude, "\n") {
+			counts[line]++
+		}
+		for _, pattern := range []string{"/.codeaf/trace/", "/.codeaf/jobs/", "/.obs/"} {
+			if got := counts[pattern]; got != 1 {
+				t.Errorf("exclude contains %q %d times, want once", pattern, got)
+			}
+		}
+		scratch(t, root)
+		status(t, root, "")
+	})
+	t.Run("held exclude is left alone", func(t *testing.T) {
+		root := repo(t)
+		exclude := ".git/info/exclude"
+		const before = "# person's settings\n"
+		write(t, root, exclude, before)
+		path := filepath.Join(root, exclude)
+		holder, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer holder.Close()
+		if err := filelock.Lock(holder, true, true); err != nil {
+			t.Fatal(err)
+		}
+		workspaceAt(t, root).KeepScratchOutOfGit()
+		if got := read(t, path); got != before {
+			t.Errorf("held exclude = %q, want %q", got, before)
 		}
 	})
 	t.Run("outside a repository", func(t *testing.T) {

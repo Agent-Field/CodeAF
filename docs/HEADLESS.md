@@ -428,7 +428,7 @@ harness passes anything with newlines in it.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--dir dir` | `.` | The directory the worker works in, created if missing. Scratch is written here under `.codeaf/` and `.obs/`. In a Git repository, `exec` adds the exact scratch folders to `info/exclude`. `-w` is the shorthand and keeps working forever. |
+| `--dir dir` | `.` | The worker uses this directory and creates it if it is missing (`-w` is the shorthand and keeps working forever). Scratch is written here under `.codeaf/` and `.obs/`, and `exec` adds exclude rules when it can write the Git repository's `info/exclude`. |
 | `--system text` | empty | The working method, passed as the task's contract. |
 | `--max-turns N` | `200` | Runaway backstop on agent iterations. Hitting it exits `3`. |
 | `--token-budget N` | `220000` | Token budget for the whole run. Crossing it buys a bounded landing rather than a kill, so the effective ceiling is the budget, plus a fifth of it for the landing, plus the overshoot of the turn crossing the budget and of the final landing turn. Hitting it exits `3`. |
@@ -585,12 +585,10 @@ again.
   to one.
 - **No delivery gate and no replan.** Nothing judges the answer, and nothing
   notices the work was bigger than one worker.
-- **Scratch lands in `--dir`.** The harness writes `.codeaf/trace/`,
-  `.codeaf/jobs/`, and `.obs/` beside the work product. In a Git repository,
-  `exec` adds those exact folders to the repository's `info/exclude`, so
-  `git status` shows only what the worker changed. The files are still written
-  and stay where they were. Outside a repository nothing is hidden. Point
-  `--dir` at a directory you are willing to have written into.
+- **Scratch lands in `--dir`.** `exec` adds rules for `.codeaf/trace/`,
+  `.codeaf/jobs/`, and `.obs/` when it can write the repository's
+  `info/exclude`, which linked worktrees share. A `.gitignore` rule such as
+  `!/.codeaf/trace/` still wins, and Git keeps tracking files already in its index.
 
 `exec` still reads the state root for two things: the model catalog cache and,
 if you have one there, a persisted API key. `CODEAF_HOME` moves both.

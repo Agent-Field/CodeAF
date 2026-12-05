@@ -3,11 +3,14 @@ package exec
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/filelock"
 )
 
 // KeepScratchOutOfGit keeps a workspace's in-place scratch out of `git status`
@@ -18,13 +21,12 @@ import (
 // (`.codeaf/jobs/`) and its spilled observations (`.obs/`) were untracked files
 // in a person's repository (#1758). Moving them would move what the worker's own
 // fenced shell reads back, so they stay and the exact folders are listed in the
-// repository's exclude file instead: this checkout's alone, never committed and
-// never seen by anybody else. A person's own `.codeaf/` files are not hidden.
+// repository's local exclude file instead. The rules leave a person's other
+// `.codeaf/` files alone. Hiding the scratch folders matches
+// [producedSkipDir], which skips dot-directories during artifact discovery.
 //
-// IT IS BEST EFFORT AND ANSWERS NOTHING, like the other exclude writers: a folder
-// that is not a repository has nowhere to put it and needs it nowhere, and a
-// repository that will not take the lines is a `git status` with the folders in
-// it. The person's own lines are never rewritten; lines are appended once.
+// A repository that will not take the rules can still run exec, so the write
+// is best effort. Appending preserves the person's existing lines.
 func (w *Workspace) KeepScratchOutOfGit() {
 	if w.scratch != w.root {
 		return
@@ -59,11 +61,8 @@ func (w *Workspace) KeepScratchOutOfGit() {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return
 	}
-	held := make(map[string]bool)
-	for _, line := range strings.Split(string(current), "\n") {
-		held[strings.TrimSpace(line)] = true
-	}
-	var addition strings.Builder
+	held := scratchGitRules(current)
+	var missing []string
 	for _, folder := range []string{traceDir, jobsDir, obsDir} {
 		path := folder + "/"
 		pattern := "/" + prefix + path
@@ -78,23 +77,74 @@ func (w *Workspace) KeepScratchOutOfGit() {
 		if !errors.As(err, &exited) || exited.ExitCode() != 1 {
 			return
 		}
-		addition.WriteString(pattern + "\n")
+		missing = append(missing, pattern)
 	}
-	if addition.Len() == 0 || os.MkdirAll(filepath.Dir(exclude), 0o755) != nil {
+	if len(missing) == 0 || os.MkdirAll(filepath.Dir(exclude), 0o755) != nil {
 		return
 	}
-	file, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	file, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return
 	}
 	defer file.Close()
+
+	// Unsupported locks leave the write best effort, but a busy lock must
+	// keep other execs from appending the same rules. The second is how long
+	// this run waits for another exec's append, never the room a leaf is given,
+	// so it is named for what it is and stays out of the subharness table's law.
+	giveUpAt := time.Now().Add(time.Second)
+	for filelock.IsBusy(filelock.Lock(file, true, true)) {
+		remaining := time.Until(giveUpAt)
+		if remaining <= 0 {
+			return
+		}
+		time.Sleep(min(remaining, 10*time.Millisecond))
+	}
+
+	// Another exec may have added rules during discovery. The section
+	// reader uses ReadAt on the locked file to see those additions.
+	info, err := file.Stat()
+	if err != nil {
+		return
+	}
+	current, err = io.ReadAll(io.NewSectionReader(file, 0, info.Size()))
+	if err != nil {
+		return
+	}
+	held = scratchGitRules(current)
+	var addition strings.Builder
+	for _, pattern := range missing {
+		if !held[pattern] {
+			addition.WriteString(pattern + "\n")
+		}
+	}
+	if addition.Len() == 0 {
+		return
+	}
 	lines := addition.String()
 	if len(current) > 0 && current[len(current)-1] != '\n' {
 		lines = "\n" + lines
 	}
-	// A single append leaves existing bytes intact and keeps concurrent runs
-	// from interleaving their patterns.
+	// A single append keeps the rules together even without advisory locks.
 	_, _ = file.WriteString(lines)
+}
+
+func scratchGitRules(contents []byte) map[string]bool {
+	rules := make(map[string]bool)
+	for line := range strings.SplitSeq(string(contents), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		trimmed := strings.TrimRight(line, " ")
+		if len(trimmed) < len(line) {
+			// Git preserves leading space and any trailing space escaped
+			// by an odd number of backslashes.
+			backslashes := len(trimmed) - len(strings.TrimRight(trimmed, `\`))
+			if backslashes%2 != 0 {
+				trimmed = line[:len(trimmed)+1]
+			}
+		}
+		rules[trimmed] = true
+	}
+	return rules
 }
 
 // The prefix names a literal directory, even when its spelling has glob
