@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,6 +62,17 @@ func TestJoinableStillRefusesWhatOnlyLooksLikeATemporaryFile(t *testing.T) {
 			}
 		}},
 		{"a hidden file that is not a temporary file's name", func(t *testing.T, h string) { startupFile(t, h, ".tmp", "my notes") }},
+		// A start's random part is digits. A name a person chose, in a place where
+		// temporary files go, is theirs.
+		{"a note named like a temporary identity file", func(t *testing.T, h string) { startupFile(t, h, ".tmp-notes", "my notes") }},
+		{"a note named like a temporary settings file", func(t *testing.T, h string) { startupFile(t, h, ".config-mine.json", "my notes") }},
+		{"a note named like a temporary services file", func(t *testing.T, h string) { startupFile(t, h, "services/.services-mine", "my notes") }},
+		{"a note named like a temporary salt file", func(t *testing.T, h string) { startupFile(t, h, "v3/automations/.salt-mine", "my notes") }},
+		// The app's saved state is judged by what it holds, so a copy of it that is
+		// waiting to be renamed (or was left by a crash) is judged the same way.
+		{"saved settings that were never renamed into place", func(t *testing.T, h string) {
+			startupFile(t, h, "app/state.json.new", `{"setup_steps": 9}`)
+		}},
 		{"a temporary-looking name where only the start's files belong", func(t *testing.T, h string) { startupFile(t, h, "v3/.tmp-notes", "my notes") }},
 		{"a journal with no database it belongs to", func(t *testing.T, h string) { startupFile(t, h, "v3/projects.db-journal", "x") }},
 		// A journal a crash left behind is a database that must be recovered by a
@@ -75,6 +87,17 @@ func TestJoinableStillRefusesWhatOnlyLooksLikeATemporaryFile(t *testing.T) {
 				t.Fatal("a person's own entry was called a start's leftover")
 			}
 		})
+	}
+}
+
+// TestJoinableTheStartUpStateStillBeingRenamedIsJoinable: the app's own first
+// state, in the file that is about to be renamed over state.json, is what a start
+// writes and nothing of the person's.
+func TestJoinableTheStartUpStateStillBeingRenamedIsJoinable(t *testing.T) {
+	home := firstStart(t)
+	startupFile(t, home, "app/state.json.new", "{}")
+	if ok, err := identity.Joinable(home); err != nil || !ok {
+		t.Fatalf("the start-up state in flight was called local work: %v %v", ok, err)
 	}
 }
 
@@ -100,13 +123,12 @@ func lockDatabase(t *testing.T, path string) (release func()) {
 		db.Close()
 		t.Fatal(err)
 	}
-	done := false
+	var once sync.Once
 	release = func() {
-		if !done {
-			done = true
+		once.Do(func() {
 			_ = tx.Rollback()
 			_ = db.Close()
-		}
+		})
 	}
 	t.Cleanup(release)
 	return release

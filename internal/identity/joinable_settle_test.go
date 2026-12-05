@@ -113,6 +113,40 @@ func TestWithinAnEntryThatVanishedIsNotUse(t *testing.T) {
 	}
 }
 
+// TestAFileSQLiteCannotOpenBecauseItIsGoneIsNotUse: a database renamed away
+// between the check of its first bytes and the open reports "unable to open"
+// instead of "no such file". It is gone, which is no work, as long as nothing is
+// left at the path; a link at the path (whose target may be a whole library) is
+// still something there, and stays use.
+func TestAFileSQLiteCannotOpenBecauseItIsGoneIsNotUse(t *testing.T) {
+	dir := t.TempDir()
+	gone := filepath.Join(dir, "gone.db")
+	uri, err := sqliteuri.FromPath(gone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri.RawQuery = "mode=ro"
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, cannotOpen := db.Query(`SELECT name FROM sqlite_master`)
+	if !databaseCannotOpen(cannotOpen) {
+		t.Fatalf("want SQLite's unable-to-open error for a missing file, got %v", cannotOpen)
+	}
+	if err := settle(gone, cannotOpen); !errors.Is(err, errUnsettled) {
+		t.Fatalf("a database that is gone answered %v, want an unsettled entry", err)
+	}
+	link := filepath.Join(dir, "linked.db")
+	if err := os.Symlink(filepath.Join(dir, "not-mounted.db"), link); err != nil {
+		t.Skipf("no links here: %v", err)
+	}
+	if err := settle(link, cannotOpen); errors.Is(err, errUnsettled) {
+		t.Fatalf("a link at the path answered %v; it is something there, not a write in flight", err)
+	}
+}
+
 // TestJoinableRefusesEverythingItAlwaysRefused is the table of what a home
 // holds that is NOT a start's own, each beside a locked database so the
 // refusal has to come from the entry and not from the lock. They end the same

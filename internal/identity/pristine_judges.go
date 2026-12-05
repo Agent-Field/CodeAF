@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -73,18 +74,20 @@ func within(r rules) judge {
 // [Joinable] asks again within a bound, and [Pristine] keeps its old answer.
 var errUnsettled = errors.New("a start-up write is still in flight")
 
-// settle turns the two errors that only a write in flight causes into
-// [errUnsettled]: SQLite's lock refusal, and an entry that is gone now. A path
-// that still exists is not gone (a symlink whose target is missing is something
-// the person set up, and stays use), so the entry is looked up again, without
-// following a link, before it is called vanished.
+// settle turns the errors that only a write in flight causes into
+// [errUnsettled]: SQLite's lock refusal, and an entry that is gone now (the
+// listing named it and the read did not find it, or SQLite could not open a file
+// that was renamed away in between). A path that still exists is not gone (a
+// symlink whose target is missing is something the person set up, and stays
+// use), so the entry is looked up again, without following a link, before it is
+// called vanished.
 func settle(path string, err error) error {
 	switch {
 	case err == nil || errors.Is(err, errUnsettled):
 		return err
 	case databaseBusy(err):
 		return fmt.Errorf("%w: %s is locked by its writer", errUnsettled, filepath.Base(path))
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist) || databaseCannotOpen(err):
 		if _, lerr := os.Lstat(path); errors.Is(lerr, fs.ErrNotExist) {
 			return fmt.Errorf("%w: %s was renamed away", errUnsettled, filepath.Base(path))
 		}
@@ -97,24 +100,56 @@ func settle(path string, err error) error {
 // commit takes for its last moments. Extended result codes keep the primary
 // code in the low byte.
 func databaseBusy(err error) bool {
-	var e *sqlite.Error
-	if !errors.As(err, &e) {
-		return false
-	}
-	code := e.Code() & 0xff
-	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
+	code, ok := sqliteCode(err)
+	return ok && (code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED)
 }
 
+// databaseCannotOpen is SQLite not finding the file it was told to open, which
+// is also what a database renamed away mid-read looks like.
+func databaseCannotOpen(err error) bool {
+	code, ok := sqliteCode(err)
+	return ok && code == sqlite3.SQLITE_CANTOPEN
+}
+
+func sqliteCode(err error) (int, bool) {
+	var e *sqlite.Error
+	if !errors.As(err, &e) {
+		return 0, false
+	}
+	return e.Code() & 0xff, true
+}
+
+// tempShape is every name a start's atomic writes and database makers use, and
+// nothing else: the random part is digits (os.CreateTemp's), so a file a person
+// named `.tmp-notes` is not one.
+var tempShape = regexp.MustCompile(`^(\.(tmp|services|salt)-[0-9]+|\.config-[0-9]+\.json|device-name\.new|state\.json\.new|(graph\.db|knowledge\.sqlite|automations\.db|afi-brain\.db)-journal)$`)
+
 // atomicTemp is for the temporary file an atomic write leaves between creating
-// it and renaming it into place (or after a crash between the two). It holds a
-// copy of a start-up file that is judged under its own name; only a regular file
-// can be one, so a folder or a link of the same name stays use.
+// it and renaming it into place (or after a crash between the two), and for the
+// journal of a database that is being made. Only a regular file of one of those
+// exact shapes can be one, so a folder, a link or a name a person chose stays
+// use. What it holds is not read: the files these become (identity, device,
+// settings, services, salt) are never judged by their content either.
 func atomicTemp(path string) (bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return true, err
 	}
-	return !info.Mode().IsRegular(), nil
+	return !info.Mode().IsRegular() || !tempShape.MatchString(filepath.Base(path)), nil
+}
+
+// stateTemp is the temporary file of the app's saved state. Unlike the others its
+// destination is judged by content (a person's settings are work), so a copy that
+// holds anything is judged the same way; one that holds nothing yet is a write
+// that has only just begun.
+func stateTemp(path string) (bool, error) {
+	if used, err := atomicTemp(path); used || err != nil {
+		return used, err
+	}
+	if info, err := os.Lstat(path); err != nil || info.Size() == 0 {
+		return err != nil, err
+	}
+	return appStartupState(path)
 }
 
 // of is the judge that owns one name, or the judge of an unknown name.
