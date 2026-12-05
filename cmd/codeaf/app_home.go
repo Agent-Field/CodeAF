@@ -45,17 +45,25 @@ func newAppFlags() appFlags {
 	}
 }
 
-// useAppHomeEarly applies `codeaf app --home <dir>` at the very start of the
-// process, before anything reads the state root.
+// useAppHomeEarly applies `codeaf app --home <dir>` and `codeaf phone serve
+// --home <dir>` at the very start of the process, before anything reads the
+// state root.
 //
-// main reads the state root before runApp has parsed a flag: the legacy-folder
-// adoption, the first look at the root's identity (home.Witness), and the
-// crash-telemetry consent, which is read from the profile under it. Left to
-// runApp, an app started with --home would have its consent read from the
+// main reads the state root before either command has parsed a flag: the
+// legacy-folder adoption, the first look at the root's identity (home.Witness),
+// and the crash-telemetry consent, which is read from the profile under it. Left
+// to the command, one started with --home would have its consent read from the
 // command line's folder and could adopt the command line's legacy folder.
-// Whatever is wrong with the rest of the command line is runApp's to say: this
-// reads the flag the way runApp will and acts on nothing else.
+// Whatever is wrong with the rest of the command line is the command's to say:
+// this reads the flag from the command's own flag set, so the two cannot
+// disagree about what is a flag and what is its value, and acts on nothing else.
 func useAppHomeEarly(args []string) {
+	if len(args) > 1 && args[0] == "phone" && args[1] == "serve" {
+		names := newPhoneServeFlags()
+		_ = names.set.Parse(reorder(names.set, args[2:]))
+		_, _ = useAppHome(*names.home)
+		return
+	}
 	if len(args) == 0 || args[0] != "app" {
 		return
 	}

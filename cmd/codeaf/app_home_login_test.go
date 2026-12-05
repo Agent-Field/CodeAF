@@ -110,3 +110,49 @@ func TestAppHomeFlagIsLeftAloneByEveryOtherCommand(t *testing.T) {
 		}
 	}
 }
+
+// `codeaf phone serve --home <dir>` IS APPLIED BEFORE main READS THE STATE ROOT
+// (#3020), exactly as `codeaf app --home` is: the adoption, the witness and the
+// usage choice must be the named folder's, not the default folder's. The early
+// read prints nothing and acts on the flag alone, so a bad flag after --home
+// still applies it (the command's own parse says what is wrong later), and the
+// invite form and every other command leave the environment alone.
+func TestPhoneServeHomeFlagIsReadBeforeTheStateRootIsRead(t *testing.T) {
+	login := t.TempDir()
+	previous := t.TempDir()
+	state := filepath.Join(t.TempDir(), "phone-state")
+	t.Setenv("HOME", login)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"separate value", []string{"phone", "serve", "--home", state}, state},
+		{"equals value", []string{"phone", "serve", "--home=" + state}, state},
+		{"after accept flag", []string{"phone", "serve", "--accept-older-list", "--home", state}, state},
+		{"bad flag before home", []string{"phone", "serve", "--garbage", "--home", state}, previous},
+		{"bad flag after home", []string{"phone", "serve", "--home", state, "--garbage"}, state},
+		{"invite", []string{"phone", "--home", state}, previous},
+		{"another command", []string{"exec", "--home", state}, previous},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(home.EnvVar, previous)
+			t.Setenv(home.LoginEnvVar, "")
+			out, errs := captureUsage(t)
+			useAppHomeEarly(tc.args)
+			if got := home.Dir(); got != tc.want {
+				t.Errorf("state root = %q, want %q", got, tc.want)
+			}
+			wantLogin := ""
+			if tc.want == state {
+				wantLogin = login
+			}
+			if got := os.Getenv(home.LoginEnvVar); got != wantLogin {
+				t.Errorf("recorded login home = %q, want %q", got, wantLogin)
+			}
+			if out.Len() != 0 || errs.Len() != 0 {
+				t.Errorf("early parse wrote stdout %q and stderr %q", out, errs)
+			}
+		})
+	}
+}
