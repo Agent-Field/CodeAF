@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -180,7 +179,9 @@ func (d Daemon) verify(conn net.Conn) error {
 	}
 	var health struct{ Engine string }
 	_ = json.Unmarshal(response.Ok, &health)
-	if want := filepath.Base(d.Binary); strings.TrimSuffix(health.Engine, deletedExecutable) != want {
+	// The exact name stays accepted on its own, so a file whose name really ends
+	// in the suffix still matches the daemon started from it.
+	if want := filepath.Base(d.Binary); health.Engine != want && health.Engine != want+deletedExecutable {
 		return fmt.Errorf("daemon is engine %q, want %q", health.Engine, want)
 	}
 	return nil

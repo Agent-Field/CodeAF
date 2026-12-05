@@ -177,6 +177,17 @@ func TestDaemonOfAReplacedEngineFileIsStillThatEngine(t *testing.T) {
 	}
 }
 
+// The exact name keeps working: an engine file whose own name ends in the suffix
+// is the engine a daemon started from it names, as it always was.
+func TestDaemonNamedExactlyLikeItsFileIsAccepted(t *testing.T) {
+	socket := testSocket(t)
+	serveHealth(t, socket, "engine (deleted)")
+	d := Daemon{Socket: socket, Binary: "/x/engine (deleted)"}
+	if _, err := d.Do(context.Background(), Target{}, snapOp{}); errors.Is(err, ErrUnavailable) {
+		t.Fatalf("a daemon with exactly its file's name was refused: %v", err)
+	}
+}
+
 // A daemon that accepts the connection and never answers the health check is
 // wedged. The verb must give up on it as unavailable within the health bound,
 // so the spawned engine behind it gets the work, instead of a caller without a
