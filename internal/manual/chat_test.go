@@ -324,6 +324,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"does pairing a phone make my computer start syncing", "your-phone"},
 		{"can I still start a chat from my phone when relay storage is off", "your-phone"},
 		{"my phone cannot start a chat because relay storage is off", "your-phone"},
+		{"why won't the app open while phone serve is running", "your-phone#Why won't the app open while phone serve is running"},
 		{"what is cluster lead", "coordination-and-workers"},
 		{"what does codeaf cluster lead do", "coordination-and-workers"},
 		{"make this computer the leader", "coordination-and-workers"},
@@ -4108,8 +4109,13 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"where do I get the sign-in token for codeaf chat --org", "organization-hosted-sessions"},
 		{"how do I sign in again to my organization from the command line", "organization-hosted-sessions"},
 		{"can I try an organization on one machine without a domain name", "organization-start"},
+
+		// codeaf exec's scratch folders and a person's git status (#1758).
+		{"codeaf exec left .codeaf/trace and .obs as untracked files in my git repository", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
+		{"why does git status show .codeaf after codeaf exec", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
 	}
 	for _, ask := range asked {
+		page, title, _ := strings.Cut(ask.page, "#")
 		found := Chat().Search(ask.question, DefaultResults)
 		if len(found) == 0 {
 			t.Errorf("%q reaches nothing in the chat manual", ask.question)
@@ -4117,7 +4123,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		}
 		var reached bool
 		for _, section := range found {
-			if section.Page == ask.page {
+			if section.Page == page && (title == "" || section.Title == title) {
 				reached = true
 				break
 			}
@@ -4125,7 +4131,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		if !reached {
 			pages := make([]string, 0, len(found))
 			for _, section := range found {
-				pages = append(pages, section.Page)
+				name := section.Page
+				if title != "" {
+					name += "#" + section.Title
+				}
+				pages = append(pages, name)
 			}
 			t.Errorf("%q should reach %s; it reached %v", ask.question, ask.page, pages)
 		}

@@ -116,9 +116,11 @@ func streamName(leaf string) string {
 }
 
 // patchName is where a node's own change set is written out in full, beside the
-// recorder and under the same git-excluded directory — a patch file written into
-// the workspace would be part of the next diff, and the engine's auditor would
-// correctly refuse to ship it. One spelling, for [streamName]'s reason.
+// recorder and under the same scratch directory — a patch file written into
+// the workspace proper would be part of the next diff, and the engine's auditor
+// would correctly refuse to ship it. Where scratch is the workspace itself
+// (`codeaf exec`), the directory is git-excluded by [Workspace.KeepScratchOutOfGit].
+// One spelling, for [streamName]'s reason.
 func patchName(leaf string) string {
 	return filepath.Join(traceDir, fmt.Sprintf("%s.patch", pathSlug(leaf)))
 }
