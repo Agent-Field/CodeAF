@@ -403,6 +403,33 @@ func TestAPinnedSeatAlwaysRunsItsPin(t *testing.T) {
 	}
 }
 
+func TestPinnedLocalRouteKeepsItsSendInACatalogLineage(t *testing.T) {
+	candidate := Candidate{
+		Model:  Model{ID: "ollama/flint", PromptPrice: 1e-6, CompletionPrice: 2e-6},
+		Routes: []Route{{Provider: "openrouter", Send: "openrouter/ollama/flint", Kind: Metered}},
+	}
+	for _, tc := range []struct {
+		name string
+		pin  Pin
+		want Route
+	}{
+		{"local", Pin{Model: "ollama/flint:latest", Provider: "ollama", Send: "ollama/flint:latest", Kind: Local},
+			Route{Provider: "ollama", Send: "ollama/flint:latest", Kind: Local}},
+		{"metered", Pin{Model: "ollama/flint:latest", Provider: "other", Send: "other/flint:latest", Kind: Metered},
+			candidate.Routes[0]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pick := pinned(prior(), Bugfix, Worker, tc.pin, []Candidate{candidate})
+			if pick.Send != tc.want.Send || pick.Provider != tc.want.Provider || pick.Kind != tc.want.Kind || !pick.Pinned {
+				t.Errorf("pick = %+v, want pinned route %+v", pick, tc.want)
+			}
+			if tc.pin.Kind == Local && (pick.CostUSD != 0 || pick.Price != nil) {
+				t.Errorf("local pick inherited catalog pricing: %+v", pick)
+			}
+		})
+	}
+}
+
 func TestTheCheapestRouteWinsAndAPlanCostsNothing(t *testing.T) {
 	cands := []Candidate{{Model: glmFlash, Routes: []Route{
 		{Provider: "openrouter", Send: "openrouter/z-ai/glm-5.3-flash", Kind: Metered},

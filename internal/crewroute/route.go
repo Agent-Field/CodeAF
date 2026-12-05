@@ -1098,7 +1098,14 @@ func pinned(t *table, class Class, seat Seat, pin Pin, candidates []Candidate) P
 		if math.IsInf(found.CostUSD, 1) {
 			found.CostUSD = 0
 		}
-		if pin.Send != "" && (found.Send == "" || strings.EqualFold(found.Provider, pin.Provider)) {
+		if pin.Kind == Local {
+			// A catalog cousin can describe quality, but its route and tariff
+			// cannot stand in for the resolved local model.
+			if found.Kind != Local || !strings.EqualFold(found.Provider, pin.Provider) {
+				found.Price, found.CostUSD = nil, 0
+			}
+			found.Provider, found.Send, found.Kind = pin.Provider, pin.Send, pin.Kind
+		} else if pin.Send != "" && (found.Send == "" || strings.EqualFold(found.Provider, pin.Provider)) {
 			// THE PIN'S OWN SEND ON ITS OWN ROUTE: the id the person wrote (or
 			// the variant it resolved to), never the candidate's first row.
 			found.Send = pin.Send
