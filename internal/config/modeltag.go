@@ -3,8 +3,10 @@ package config
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Agent-Field/codeaf/internal/crewroute"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
@@ -56,13 +58,11 @@ func acceptsLocalModelTag(profileDir string, providers []CrewProvider, id, provi
 	if !ok {
 		return false
 	}
-	suffix := strings.ToLower(strings.TrimSpace(bare[strings.LastIndex(bare, ":")+1:]))
-	if suffix == "nitro" || suffix == "floor" || levelLikeTag(suffix) {
-		return false
-	}
 	if provider != "" {
-		named, ok := crewProviderByID(providers, provider)
-		if !ok || named.ID != local.ID {
+		if named, connected := crewProviderByID(providers, provider); connected {
+			provider = named.ID
+		}
+		if provider != local.ID {
 			return false
 		}
 	}
@@ -87,8 +87,8 @@ func acceptsLocalModelTag(profileDir string, providers []CrewProvider, id, provi
 	return false
 }
 
-// localModelTag identifies a suffix that belongs to a local model for routing.
-// A free route and a thinking level keep their existing meanings.
+// localModelTag identifies the same tag for acceptance and routing so reserved
+// suffixes and IDs with thinking levels keep their catalog behavior.
 func localModelTag(id string, providers []CrewProvider) (CrewProvider, string, bool) {
 	prefix, bare, qualified := strings.Cut(id, "/")
 	if !qualified {
@@ -98,16 +98,38 @@ func localModelTag(id string, providers []CrewProvider) (CrewProvider, string, b
 	if colon <= strings.LastIndex(bare, "/")+1 {
 		return CrewProvider{}, "", false
 	}
-	suffix := strings.TrimSpace(bare[colon+1:])
-	if suffix == "" || roles.ValidEffort(suffix) || crewroute.IsFree(id) {
+	_, level := roles.SplitEffort(id)
+	suffix := strings.ToLower(strings.TrimSpace(bare[colon+1:]))
+	if level != "" || suffix == "" || suffix == "nitro" || suffix == "floor" || levelLikeTag(suffix) || crewroute.IsFree(id) {
 		return CrewProvider{}, "", false
 	}
-	for _, provider := range providers {
-		if provider.Kind == crewroute.Local && strings.EqualFold(provider.Written, prefix) {
-			return provider, bare, true
+	// The saved rows use delimiters that would split some IDs on readback.
+	for _, r := range id {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/:+", r) {
+			return CrewProvider{}, "", false
+		}
+	}
+	if owner, connected := crewProviderOwningPrefix(providers, prefix); connected {
+		return owner, bare, owner.Kind == crewroute.Local
+	}
+	// Keep a saved tag recognizable after its default connection is removed.
+	for _, source := range modelsource.Vendored() {
+		if source.ID == "ollama" && strings.EqualFold(source.Written, prefix) {
+			return CrewProvider{ID: source.ID, Name: source.Name, Written: source.Written, Kind: crewroute.Local}, bare, true
 		}
 	}
 	return CrewProvider{}, "", false
+}
+
+// crewProviderOwningPrefix follows the wire router's first-owner rule so a
+// later local connection cannot claim a prefix already used by another source.
+func crewProviderOwningPrefix(providers []CrewProvider, prefix string) (CrewProvider, bool) {
+	for _, provider := range providers {
+		if strings.EqualFold(provider.Written, prefix) {
+			return provider, true
+		}
+	}
+	return CrewProvider{}, false
 }
 
 func levelLikeTag(suffix string) bool {

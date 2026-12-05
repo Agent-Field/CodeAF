@@ -314,8 +314,7 @@ func CrewPinAllowed(profileDir string, pin CrewPin) error {
 		if !provider.On {
 			return fmt.Errorf("%s is turned off for the crew · turn it on in /crew's providers row", provider.ID)
 		}
-		base, _ := roles.SplitEffort(pin.Model)
-		_, _, localTag := localModelTag(base, providers)
+		_, _, localTag := localModelTag(pin.Model, providers)
 		if _, ok := provider.route(pin.Model, model, known && !localTag); !ok {
 			return fmt.Errorf("%s does not serve %s", provider.Name, pin.Model)
 		}
@@ -1622,6 +1621,13 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 // names, or the connection its own prefix names, or the default service.
 func resolveCrewPin(pin CrewPin, providers []CrewProvider) (out crewroute.Pin) {
 	out = crewroute.Pin{Model: stripCrewRoute(pin.Model), Provider: pin.Provider, Send: pin.Model, Kind: crewroute.Metered}
+	local, _, localTag := localModelTag(pin.Model, providers)
+	if localTag && pin.Provider == "" {
+		// Keep a disconnected local pin on its own provider so admission can
+		// report it as unavailable instead of sending it through the default.
+		out.Provider, out.Kind = local.ID, local.Kind
+		return out
+	}
 	// A THINKING LEVEL IS THE PIN'S OWN (`z-ai/glm-5.3:high`), NOT PART OF THE
 	// MODEL'S NAME: the catalog and the routes are asked about the model alone,
 	// and the level rides whatever send they answer, to be split off at the
@@ -1638,11 +1644,11 @@ func resolveCrewPin(pin CrewPin, providers []CrewProvider) (out crewroute.Pin) {
 		// A pinned free pool runs on that pool and is weighed as one.
 		defer func() { out.Kind = crewroute.Free }()
 	}
-	// The connected local provider owns its tag. Catalog lineage can name
-	// a different model, so only other pins use the catalog for routing.
+	// Catalog lineage can name a different model, so it cannot resolve a
+	// tag owned by a local provider.
 	var model crewroute.Model
 	var known bool
-	if _, _, localTag := localModelTag(pin.Model, providers); !localTag {
+	if !localTag {
 		model, known = crewCatalogModel(pin.Model)
 	}
 	if known && !crewroute.IsFree(out.Model) && !strings.EqualFold(model.ID, stripCrewRoute(pin.Model)) {

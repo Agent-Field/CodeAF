@@ -113,10 +113,10 @@ func RenameConnectionModels(profileDir, oldWritten, newWritten string) (changed 
 			continue
 		}
 		if err := ValidateTierValue(next); err != nil {
-			// The caller can rename the connection before moving the rows.
-			// Its saved tags are valid under either current spelling.
+			// The caller renames the connection before moving the rows, so
+			// only a connected owner of the new prefix can carry the tag.
 			providers := CrewProvidersAt(profileDir)
-			if !acceptsLocalModelTag(profileDir, providers, trimmed, "", modelTagRead, nil) &&
+			if _, connected := crewProviderOwningPrefix(providers, newWritten); !connected ||
 				!acceptsLocalModelTag(profileDir, providers, next, "", modelTagRead, nil) {
 				return nil, fmt.Errorf("move tier row %s to %s: %w", key, newWritten, err)
 			}

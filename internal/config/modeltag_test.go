@@ -441,7 +441,160 @@ func TestCrewSendsTheExactOllamaTagInACatalogLineage(t *testing.T) {
 	}
 }
 
-// A rename re-spells a saved tag even when the listing is cold.
+func TestTaskAdmissionKeepsOllamaTagInACatalogLineage(t *testing.T) {
+	dir := tagProfile(t)
+	options, models := tagListing(t, dir, "flint:latest")
+	rememberTagListing(t, options, models)
+	widenCrewCatalog(t, catalog.Model{ID: "ollama/flint", PromptPrice: 1e-6, CompletionPrice: 2e-6, Parameters: []string{"tools"}})
+	const id = "ollama/flint:latest"
+	if err := SetCrewPin(dir, crewroute.Worker, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []crewroute.Mode{crewroute.ModeAuto, crewroute.ModeOne} {
+		t.Run(string(mode), func(t *testing.T) {
+			change := TaskModelsChange{Mode: &mode}
+			seats := []crewroute.Seat{crewroute.Worker}
+			if mode == crewroute.ModeOne {
+				change.One = &CrewPin{Model: id}
+				seats = crewroute.Seats
+			}
+			applyTaskModels(t, dir, change)
+			decision, err := RouteCrew(dir, CrewAsk{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if decision.Mode != mode {
+				t.Fatalf("admission mode = %q, want %q", decision.Mode, mode)
+			}
+			sources := ResolveSources(dir, APIKeyAt(dir), DefaultBaseURL)
+			for _, seat := range seats {
+				pick := decision.Seat(seat)
+				if pick.Send != id || pick.Provider != "ollama" || pick.Kind != crewroute.Local || !pick.Pinned {
+					t.Errorf("%s admitted pick = %+v, want %s pinned on Ollama", seat, pick, id)
+				}
+				cfg := ClientConfigFor(sources, pick.Send)
+				if cfg.SourceID != "ollama" || cfg.Model != "flint:latest" {
+					t.Errorf("%s wire source = %q, model = %q", seat, cfg.SourceID, cfg.Model)
+				}
+			}
+		})
+	}
+}
+
+func TestCrewLocalTagGuardsKeepLegacyCatalogRoutes(t *testing.T) {
+	dir := tagProfile(t)
+	options, models := tagListing(t, dir, "flint:latest")
+	rememberTagListing(t, options, models)
+	widenCrewCatalog(t, catalog.Model{ID: "ollama/flint", PromptPrice: 1e-6, CompletionPrice: 2e-6, Parameters: []string{"tools"}})
+	providers := CrewProvidersAt(dir)
+	for _, tc := range []struct {
+		name, model, explicit, send, provider, refusal string
+		kind                                           crewroute.RouteKind
+	}{
+		{"tag with level", "ollama/flint:latest:high", "", "ollama/flint:high", "ollama", "", crewroute.Local},
+		{"tag with level on OpenRouter", "ollama/flint:latest:high", "openrouter", "openrouter/ollama/flint:high", "openrouter", "", crewroute.Metered},
+		{"tag with level on Ollama", "ollama/flint:latest:high", "ollama", "ollama/flint:high", "ollama", "Ollama does not serve ollama/flint:latest:high", crewroute.Metered},
+		{"nitro", "ollama/flint:nitro", "", "ollama/flint", "ollama", "", crewroute.Local},
+		{"floor", "ollama/flint:floor", "", "ollama/flint", "ollama", "", crewroute.Local},
+		{"level", "ollama/flint:high", "", "ollama/flint:high", "ollama", "", crewroute.Local},
+		{"untagged", "ollama/flint", "", "ollama/flint", "ollama", "", crewroute.Local},
+		{"tag", "ollama/flint:latest", "", "ollama/flint:latest", "ollama", "", crewroute.Local},
+		{"tag on Ollama", "ollama/flint:latest", "ollama", "ollama/flint:latest", "ollama", "", crewroute.Local},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pin := CrewPin{Model: tc.model, Provider: tc.explicit}
+			want := crewroute.Pin{Model: tc.model, Send: tc.send, Provider: tc.provider, Kind: tc.kind}
+			if got := resolveCrewPin(pin, providers); got != want {
+				t.Errorf("resolveCrewPin(%s) = %+v, want %+v", pin.String(), got, want)
+			}
+			err := CrewPinAllowed(dir, pin)
+			if tc.refusal != "" {
+				checkTagRefusal(t, err, tc.refusal)
+			} else if err != nil {
+				t.Errorf("CrewPinAllowed(%s) = %v, want nil", pin.String(), err)
+			}
+		})
+	}
+}
+
+func TestSavedOllamaTagsSurviveDisconnect(t *testing.T) {
+	dir := tagProfile(t)
+	options, models := tagListing(t, dir, "flint:latest")
+	rememberTagListing(t, options, models)
+	const id = "ollama/flint:latest"
+	assertTaskTagPins(t, dir, "flint:latest", id, nil)
+	if t.Failed() {
+		return
+	}
+	if err := DisconnectService(dir, "ollama"); err != nil {
+		t.Fatal(err)
+	}
+	if pin, ok := CrewPinAt(dir, crewroute.Worker); !ok || pin.String() != id+"@ollama" {
+		t.Errorf("worker pin after disconnect = %+v, present=%v", pin, ok)
+	}
+	assertTaskTagPinsRead(t, dir, id, false)
+	assertTagWritesRefused(t, dir, id, CrewPin{Model: id}, "latest")
+}
+
+func TestOllamaTagFollowsTheFirstPrefixOwner(t *testing.T) {
+	dir := tagProfile(t)
+	options, models := tagListing(t, dir, "flint:latest")
+	rememberTagListing(t, options, models)
+	const id = "ollama/flint:latest"
+	rows := append([]PersistedSource{{
+		ID: modelsource.CustomID, Written: "ollama", Address: "http://127.0.0.1:1", KeyOptional: true, Order: 0,
+	}}, PersistedSources(dir)...)
+	// A hand-edited profile can hold duplicate prefixes that the UI disallows.
+	if err := writeProfileValue(dir, keyModelSources, rows); err != nil {
+		t.Fatal(err)
+	}
+	source, _ := ResolveSources(dir, APIKeyAt(dir), DefaultBaseURL).For(id)
+	if source.Source.ID != modelsource.CustomID {
+		t.Fatalf("prefix owner = %q, want the earlier custom source", source.Source.ID)
+	}
+	if _, _, ok := localModelTag(id, CrewProvidersAt(dir)); ok {
+		t.Error("localModelTag accepted a tag owned by the custom source")
+	}
+	assertTagWritesRefused(t, dir, id, CrewPin{Model: id}, "latest")
+	if err := writeProfileValue(dir, KeyTierWorkerModel, id); err != nil {
+		t.Fatal(err)
+	}
+	if pin, ok := CrewPinAt(dir, crewroute.Worker); ok {
+		t.Errorf("read a tag owned by the custom source: %+v", pin)
+	}
+}
+
+func TestDesktopTaskModelsRejectDelimitersInOllamaTags(t *testing.T) {
+	dir := tagProfile(t)
+	const comma = "ollama/foo:tag,insight-summary:other"
+	const at = "ollama/foo:latest@openrouter"
+	options, models := tagListing(t, dir, "foo:tag,insight-summary:other", "foo:latest@openrouter", "hf.co/user/repo:Q4_K_M", "host:5000/ns/model:tag")
+	rememberTagListing(t, options, models)
+	for _, tc := range []struct {
+		name, what, suffix string
+		change             TaskModelsChange
+	}{
+		{"comma in Insight", "the insight pin", "other", TaskModelsChange{RolePins: map[roles.Role]*CrewPin{roles.RoleInsight: {Model: comma}}}},
+		{"at in One", "the one model", "latest@openrouter", TaskModelsChange{One: &CrewPin{Model: at}}},
+		{"at in Auxiliary", "the auxiliary pin", "latest@openrouter", TaskModelsChange{AuxiliarySet: true, Auxiliary: &CrewPin{Model: at}}},
+		{"at in Insight", "the insight pin", "latest@openrouter", TaskModelsChange{RolePins: map[roles.Role]*CrewPin{roles.RoleInsight: {Model: at}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := tagProfileBytes(t, dir)
+			checkTagRefusal(t, ApplyTaskModels(context.Background(), dir, tc.change), tc.what+": "+tagRefusal(tc.suffix))
+			if !bytes.Equal(before, tagProfileBytes(t, dir)) {
+				t.Error("refusal changed the profile")
+			}
+		})
+	}
+	for _, bare := range []string{"hf.co/user/repo:Q4_K_M", "host:5000/ns/model:tag"} {
+		t.Run(bare, func(t *testing.T) {
+			assertTaskTagPins(t, dir, bare, "ollama/"+bare, nil)
+		})
+	}
+}
+
+// A completed connection rename re-spells a saved tag even with a cold listing.
 func TestRenameConnectionKeepsSavedOllamaTags(t *testing.T) {
 	for _, written := range []string{"ollama", "lab"} {
 		t.Run(written, func(t *testing.T) {
@@ -450,28 +603,33 @@ func TestRenameConnectionKeepsSavedOllamaTags(t *testing.T) {
 			if err := writeProfileValue(dir, KeyTierReflexModel, "ollama/flint:latest"); err != nil {
 				t.Fatal(err)
 			}
-			if written == "lab" {
-				sources := PersistedSources(dir)
-				sources[0].Written = written
-				if err := writeProfileValue(dir, keyModelSources, sources); err != nil {
-					t.Fatal(err)
+			if written == "ollama" {
+				before := tagProfileBytes(t, dir)
+				changed, err := RenameConnectionModels(dir, "ollama", "vendor")
+				checkTagRefusal(t, err, "move tier row "+KeyTierReflexModel+" to vendor: "+tagRefusal("latest"))
+				if len(changed) != 0 || !bytes.Equal(before, tagProfileBytes(t, dir)) {
+					t.Errorf("refused rename changed rows: %v", changed)
 				}
+				return
+			}
+			sources := PersistedSources(dir)
+			sources[0].Written = written
+			if err := writeProfileValue(dir, keyModelSources, sources); err != nil {
+				t.Fatal(err)
 			}
 			changed, err := RenameConnectionModels(dir, "ollama", "lab")
 			if err != nil || !slices.Equal(changed, []string{KeyTierReflexModel}) {
 				t.Fatalf("rename = %v, %v", changed, err)
 			}
 			assertTagRow(t, dir, KeyTierReflexModel, "lab/flint:latest")
-			if written == "lab" {
-				const id = "lab/flint:latest"
-				applyTaskModels(t, dir, TaskModelsChange{
-					One: &CrewPin{Model: "flint:latest", Provider: "lab"},
-					Served: func(model, provider string) (string, bool) {
-						return id, model == id && provider == "lab"
-					},
-				})
-				assertTagRow(t, dir, KeyTaskModelsOne, id+"@lab")
-			}
+			const id = "lab/flint:latest"
+			applyTaskModels(t, dir, TaskModelsChange{
+				One: &CrewPin{Model: "flint:latest", Provider: "lab"},
+				Served: func(model, provider string) (string, bool) {
+					return id, model == id && provider == "lab"
+				},
+			})
+			assertTagRow(t, dir, KeyTaskModelsOne, id+"@lab")
 		})
 	}
 }
