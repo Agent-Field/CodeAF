@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -119,37 +118,75 @@ func sqliteCode(err error) (int, bool) {
 	return e.Code() & 0xff, true
 }
 
-// tempShape is every name a start's atomic writes and database makers use, and
-// nothing else: the random part is digits (os.CreateTemp's), so a file a person
-// named `.tmp-notes` is not one.
-var tempShape = regexp.MustCompile(`^(\.(tmp|services|salt)-[0-9]+|\.config-[0-9]+\.json|device-name\.new|state\.json\.new|(graph\.db|knowledge\.sqlite|automations\.db|afi-brain\.db)-journal)$`)
+// exactTemp are the names a start's writes use that carry no random part: the
+// copy of the device name and of the app's saved state waiting to be renamed, and
+// the rollback journal of each database a start makes.
+var exactTemp = map[string]bool{
+	"device-name.new": true, "state.json.new": true,
+	"graph.db-journal": true, "knowledge.sqlite-journal": true, "automations.db-journal": true, "afi-brain.db-journal": true,
+}
+
+// randomTemp are the names the atomic writers of a start make with
+// os.CreateTemp: a fixed front, a random number, a fixed back. The identity and
+// device files, the settings, the services record, the automations salt, the
+// model catalog cache and the crew credential digest each have one.
+var randomTemp = []struct{ front, back string }{
+	{".tmp-", ""}, {".config-", ".json"}, {".services-", ""}, {".salt-", ""},
+	{"model-catalog.json.", ""}, {".crew-credentials-", ".json"},
+}
+
+// generatedNumber is what os.CreateTemp puts in a name: a uint32 written in
+// decimal, without leading zeros. Nothing a start makes is spelled any other way,
+// so a longer, larger or padded number is a name a person chose.
+func generatedNumber(s string) bool {
+	n, err := strconv.ParseUint(s, 10, 32)
+	return err == nil && strconv.FormatUint(n, 10) == s
+}
+
+// tempName says whether name is one a start's atomic writes or database makers use.
+func tempName(name string) bool {
+	if exactTemp[name] {
+		return true
+	}
+	for _, shape := range randomTemp {
+		if rest, ok := strings.CutPrefix(name, shape.front); ok {
+			if rest, ok = strings.CutSuffix(rest, shape.back); ok && generatedNumber(rest) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // atomicTemp is for the temporary file an atomic write leaves between creating
 // it and renaming it into place (or after a crash between the two), and for the
 // journal of a database that is being made. Only a regular file of one of those
 // exact shapes can be one, so a folder, a link or a name a person chose stays
-// use. What it holds is not read: the files these become (identity, device,
-// settings, services, salt) are never judged by their content either.
+// use. What it holds is not read: the files these become are never judged by
+// their content either. Those that are use [contentTemp].
 func atomicTemp(path string) (bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return true, err
 	}
-	return !info.Mode().IsRegular() || !tempShape.MatchString(filepath.Base(path)), nil
+	return !info.Mode().IsRegular() || !tempName(filepath.Base(path)), nil
 }
 
-// stateTemp is the temporary file of the app's saved state. Unlike the others its
-// destination is judged by content (a person's settings are work), so a copy that
-// holds anything is judged the same way; one that holds nothing yet is a write
-// that has only just begun.
-func stateTemp(path string) (bool, error) {
-	if used, err := atomicTemp(path); used || err != nil {
-		return used, err
+// contentTemp is the temporary file of a write whose destination is judged by
+// what it holds (the app's saved state, the services record, the credential
+// digest), so a copy that holds anything is judged the same way: what a crash left
+// there is the person's if it would be in the file it was about to become. One
+// that holds nothing yet is a write that has only just begun.
+func contentTemp(target judge) judge {
+	return func(path string) (bool, error) {
+		if used, err := atomicTemp(path); used || err != nil {
+			return used, err
+		}
+		if info, err := os.Lstat(path); err != nil || info.Size() == 0 {
+			return err != nil, err
+		}
+		return target(path)
 	}
-	if info, err := os.Lstat(path); err != nil || info.Size() == 0 {
-		return err != nil, err
-	}
-	return appStartupState(path)
 }
 
 // of is the judge that owns one name, or the judge of an unknown name.

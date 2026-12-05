@@ -42,19 +42,22 @@ var startupRules = rules{
 	// start that is still writing leaves a name nobody declared in the home; a
 	// crash between the two leaves it for good. Read off a real start: the
 	// identity and device files (.tmp-*), the settings (.config-*.json), the
-	// services record, the automations salt and the app's saved state. The globs
-	// only select the rule: [atomicTemp] holds the exact shapes (a random part of
-	// digits), so a note a person named `.tmp-notes` is still theirs, and the
-	// saved state's copy is judged by what it holds, as the state itself is.
-	".tmp-*":                atomicTemp,
-	".config-*.json":        atomicTemp,
-	"teams.json.lock":       never,
-	"teams.db.lock":         never,
-	"factory-rooms-swept":   never,
-	"crew-credentials.json": credentialDigestHistory,
-	"app.lock":              never,
-	"app":                   within(rules{"state.json": appStartupState, "state.json.new": stateTemp}),
-	"services":              within(rules{"lock": emptyFile, "logs": within(rules{}), "services.json": serviceStartup, ".services-*": atomicTemp}),
+	// services record, the automations salt, the app's saved state, the model
+	// catalog cache and the crew credential digest. The globs only select the
+	// rule: [tempName] holds the exact shapes (a random part that is a uint32), so
+	// a note a person named `.tmp-notes` is still theirs, and a copy of a file
+	// that is judged by what it holds is judged the same way ([contentTemp]).
+	".tmp-*":                   atomicTemp,
+	".config-*.json":           atomicTemp,
+	"model-catalog.json.*":     atomicTemp,
+	".crew-credentials-*.json": contentTemp(credentialDigestHistory),
+	"teams.json.lock":          never,
+	"teams.db.lock":            never,
+	"factory-rooms-swept":      never,
+	"crew-credentials.json":    credentialDigestHistory,
+	"app.lock":                 never,
+	"app":                      within(rules{"state.json": appStartupState, "state.json.new": contentTemp(appStartupState)}),
+	"services":                 within(rules{"lock": emptyFile, "logs": within(rules{}), "services.json": serviceStartup, ".services-*": contentTemp(serviceStartup)}),
 	".codeaf": within(rules{"skills": within(rules{
 		"workaf-canvas": within(rules{"SKILL.md": bundledCanvasSkill}),
 	})}),
