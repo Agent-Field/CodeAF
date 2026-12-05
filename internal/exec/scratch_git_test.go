@@ -12,7 +12,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/filelock"
 )
 
-// AN EXEC RUN LEAVES THE PERSON'S `git status` WITH ONLY WHAT THE WORKER CHANGED
+// AN EXEC RUN'S THREE SCRATCH FOLDERS ARE HIDDEN FROM THE PERSON'S `git status`
 // (#1758). The harness's own scratch lands inside --dir on this door, so the
 // folders it writes are listed in the repository's exclude file. Each case below
 // is a line of the contract: a fresh repository shows nothing after the three

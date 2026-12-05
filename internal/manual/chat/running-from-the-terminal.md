@@ -1487,12 +1487,12 @@ logs under `.codeaf/jobs/`, and output too long to keep in the conversation unde
 The worker's own shell reads those files back, so they stay where they are.
 
 When that folder is inside a Git repository, `codeaf exec` adds those three folders to the
-repository's `info/exclude` before it starts, so `git status` lists only what the worker
-changed. That file lives inside `.git`, is never committed, and is shared by linked
-worktrees. It is best effort: nothing is added when the folder is not a repository or the
-file cannot be written; a `.gitignore` rule such as `!/.codeaf/trace/` still wins; files Git
-already tracks stay tracked; and your own other files under `.codeaf/`, such as
-`config.json`, still show.
+repository's `info/exclude` before it starts, which hides those three scratch folders from
+`git status` when the rules take effect. That file lives inside `.git`, is never committed,
+and is shared by linked worktrees. It is best effort: nothing is added when the folder is
+not a repository or the file cannot be written; a `.gitignore` rule such as
+`!/.codeaf/trace/` still wins; files Git already tracks stay tracked; and your own other
+files under `.codeaf/`, such as `config.json`, still show.
 
 ## Continue a kept headless run — codeaf do --continue
 
