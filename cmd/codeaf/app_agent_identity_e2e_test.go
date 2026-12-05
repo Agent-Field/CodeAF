@@ -12,12 +12,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/agentdid"
 	"github.com/Agent-Field/codeaf/internal/identity"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -124,15 +126,33 @@ func TestAppAgentIdentityBinaryE2E(t *testing.T) {
 	if doc.V != agentdid.Version || doc.Signing == nil || doc.Encryption == nil || len(doc.Custody) == 0 {
 		t.Fatalf("incomplete identity after a real turn: %+v", doc)
 	}
-	// The real bash tool wrote only the public identity into its environment.
+	// The real bash tool wrote only the public identity into its environment:
+	// the agent's DID, and the run marker every command of a session carries so
+	// that a signal it sends can be checked against what it started (#3027). The
+	// marker is a fresh random value for each run of the engine and is not
+	// derived from the identity, so it is checked for its shape and not its
+	// value. No other CODEAF_AGENT_ variable may be there: that is what keeps
+	// the keys' custody out of a command's environment.
+	runMarker := regexp.MustCompile(`^[0-9a-f]{32}$`)
 	checkShell := func() {
 		did, err := os.ReadFile(filepath.Join(workspace, "did.txt"))
 		if err != nil || string(did) != doc.DID {
 			t.Fatalf("shell DID: %q %v", did, err)
 		}
 		env, err := os.ReadFile(filepath.Join(workspace, "identity-env.txt"))
-		if err != nil || string(env) != agentdid.AgentDIDEnv+"="+doc.DID+"\n" {
-			t.Fatalf("shell identity environment: %q %v", env, err)
+		if err != nil {
+			t.Fatalf("shell identity environment: %v", err)
+		}
+		seen := map[string]string{}
+		for _, line := range strings.Split(strings.TrimSuffix(string(env), "\n"), "\n") {
+			name, value, _ := strings.Cut(line, "=")
+			if _, again := seen[name]; again {
+				t.Fatalf("shell identity environment names %s twice: %q", name, env)
+			}
+			seen[name] = value
+		}
+		if len(seen) != 2 || seen[agentdid.AgentDIDEnv] != doc.DID || !runMarker.MatchString(seen[processgroup.AgentRunEnv]) {
+			t.Fatalf("shell identity environment: %q, want only %s=<the agent's DID> and %s=<a run marker>", env, agentdid.AgentDIDEnv, processgroup.AgentRunEnv)
 		}
 	}
 	checkShell()
