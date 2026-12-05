@@ -4110,6 +4110,10 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"where do I get the sign-in token for codeaf chat --org", "organization-hosted-sessions"},
 		{"how do I sign in again to my organization from the command line", "organization-hosted-sessions"},
 		{"can I try an organization on one machine without a domain name", "organization-start"},
+
+		// codeaf exec's scratch folders and a person's git status (#1758).
+		{"codeaf exec left .codeaf/trace and .obs as untracked files in my git repository", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
+		{"why does git status show .codeaf after codeaf exec", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
 	}
 	for _, ask := range asked {
 		page, title, _ := strings.Cut(ask.page, "#")

@@ -126,7 +126,13 @@ func (w *Workspace) KeepScratchOutOfGit() {
 		lines = "\n" + lines
 	}
 	// A single append keeps the rules together even without advisory locks.
-	_, _ = file.WriteString(lines)
+	// A write that stops partway (a full disk) must not leave half a rule
+	// behind: `/.codeaf/` alone would hide the person's own files there, and
+	// a later run would count the scratch folders as already ignored. The file
+	// is cut back to what it held before, which is best effort like the rest.
+	if written, err := file.WriteString(lines); err != nil || written != len(lines) {
+		_ = file.Truncate(info.Size())
+	}
 }
 
 func scratchGitRules(contents []byte) map[string]bool {
