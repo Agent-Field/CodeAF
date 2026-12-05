@@ -1,6 +1,6 @@
 ---
 kind: fixed
-title: the first secret scan of a big folder is three times faster, so quitting after a first turn waits less
+title: the first secret scan of a big folder is three times faster, so a quit after one turn waits less
 pr: 3034
 surface: [chat, engine]
 invalidates:
