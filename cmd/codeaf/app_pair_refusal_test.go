@@ -172,7 +172,9 @@ func TestAppPairOwnChatsRefusedBeforeApproval(t *testing.T) {
 		t.Fatalf("the reopened profile should start unpaired: %+v", fresh)
 	}
 	offer, join = offerAndUse(t, wa, wb)
-	q := e2PairWait(t, wa, offer, "question").Question
+	// The wait watches the joining computer too: a refusal from it (codeaf #3007)
+	// names its own words, instead of timing out on A, which was never asked.
+	q := e2PairQuestionOrRefusal(t, wa, offer, wb, join).Question
 	machineCall[appwire.PairResult](t, wa, "pair.answer", appwire.PairAnswerParams{ID: offer, Question: q.ID, Option: "y"})
 	if done := e2PairWait(t, wb, join, "done"); !done.Restart {
 		t.Fatal("pairing the newly opened home did not request a restart")
