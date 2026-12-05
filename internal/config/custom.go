@@ -86,7 +86,7 @@ func ActiveConnectionFor(model string, sources modelsource.Set) (modelsource.Con
 // THE NAME IS THE ONLY THING THAT MOVES, IN ONE WRITE. The id is re-spelled
 // under the new prefix — the SAME model, spelled the new way — and nothing else
 // about a row is touched; every re-prefixed value passes the tier gate
-// ([ValidateTierValue]) and the whole decision lands through one
+// for a saved value, and the whole decision lands through one
 // [writeProfileValues], so a failure leaves the profile byte-identical. A tier
 // row that was never held stays never held: writing one would convert an
 // inherited tier into a pinned one. Only a row whose value actually changes is
@@ -113,7 +113,13 @@ func RenameConnectionModels(profileDir, oldWritten, newWritten string) (changed 
 			continue
 		}
 		if err := ValidateTierValue(next); err != nil {
-			return nil, fmt.Errorf("move tier row %s to %s: %w", key, newWritten, err)
+			// The caller can rename the connection before moving the rows.
+			// Its saved tags are valid under either current spelling.
+			providers := CrewProvidersAt(profileDir)
+			if !acceptsLocalModelTag(profileDir, providers, trimmed, "", modelTagRead, nil) &&
+				!acceptsLocalModelTag(profileDir, providers, next, "", modelTagRead, nil) {
+				return nil, fmt.Errorf("move tier row %s to %s: %w", key, newWritten, err)
+			}
 		}
 		updates[key] = next
 	}

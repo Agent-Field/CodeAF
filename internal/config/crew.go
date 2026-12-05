@@ -199,7 +199,7 @@ func CrewPinAt(profileDir string, seat crewroute.Seat) (CrewPin, bool) {
 	if !held {
 		return CrewPin{}, false
 	}
-	pin, auto, err := ParseCrewPin(value)
+	pin, auto, err := parseCrewPinAt(profileDir, value, modelTagRead)
 	if auto || err != nil {
 		return CrewPin{}, false
 	}
@@ -208,7 +208,7 @@ func CrewPinAt(profileDir string, seat crewroute.Seat) (CrewPin, bool) {
 	// route behind, and a route chosen for one model says nothing about another.
 	if pin.Provider == "" {
 		if route, held := persistedString(profileDir, crewRouteKey(seat)); held {
-			if routed, auto, err := ParseCrewPin(route); err == nil && !auto && routed.Model == pin.Model {
+			if routed, auto, err := parseCrewPinAt(profileDir, route, modelTagRead); err == nil && !auto && routed.Model == pin.Model {
 				pin.Provider = routed.Provider
 			}
 		}
@@ -243,7 +243,7 @@ func CrewPinsAt(profileDir string) map[crewroute.Seat]CrewPin {
 // would be the one decision on the panel that contradicted another. A pin
 // naming a provider must name one that is connected, for the same reason.
 func SetCrewPin(profileDir string, seat crewroute.Seat, raw string) error {
-	pin, auto, err := ParseCrewPin(raw)
+	pin, auto, err := ParseCrewPinAt(profileDir, raw)
 	if err != nil {
 		return err
 	}
@@ -293,7 +293,8 @@ func ClearCrewPins(profileDir string) error {
 func CrewPinAllowed(profileDir string, pin CrewPin) error {
 	rule := CrewAllowedAt(profileDir)
 	model, known := crewCatalogModel(pin.Model)
-	route := resolveCrewPin(pin, CrewProvidersAt(profileDir)).Provider
+	providers := CrewProvidersAt(profileDir)
+	route := resolveCrewPin(pin, providers).Provider
 	if !crewPinAdmitted(rule, pin.Model, route) {
 		if !known && rule.Base != crewroute.BaseAll {
 			return fmt.Errorf("%s is not in the catalog, so the rule %s cannot admit it by price or licence · name it with /crew models +%s",
@@ -303,7 +304,7 @@ func CrewPinAllowed(profileDir string, pin CrewPin) error {
 			pin.Model, rule.String(), crewroute.ShortModel(pin.Model))
 	}
 	if pin.Provider != "" {
-		provider, ok := crewProviderByID(CrewProvidersAt(profileDir), pin.Provider)
+		provider, ok := crewProviderByID(providers, pin.Provider)
 		if !ok {
 			return fmt.Errorf("%s is not a connected provider · connect it with /connect, or pin the model without @%s", pin.Provider, pin.Provider)
 		}
@@ -313,7 +314,9 @@ func CrewPinAllowed(profileDir string, pin CrewPin) error {
 		if !provider.On {
 			return fmt.Errorf("%s is turned off for the crew · turn it on in /crew's providers row", provider.ID)
 		}
-		if _, ok := provider.route(pin.Model, model, known); !ok {
+		base, _ := roles.SplitEffort(pin.Model)
+		_, _, localTag := localModelTag(base, providers)
+		if _, ok := provider.route(pin.Model, model, known && !localTag); !ok {
 			return fmt.Errorf("%s does not serve %s", provider.Name, pin.Model)
 		}
 	}
@@ -1635,7 +1638,13 @@ func resolveCrewPin(pin CrewPin, providers []CrewProvider) (out crewroute.Pin) {
 		// A pinned free pool runs on that pool and is weighed as one.
 		defer func() { out.Kind = crewroute.Free }()
 	}
-	model, known := crewCatalogModel(pin.Model)
+	// The connected local provider owns its tag. Catalog lineage can name
+	// a different model, so only other pins use the catalog for routing.
+	var model crewroute.Model
+	var known bool
+	if _, _, localTag := localModelTag(pin.Model, providers); !localTag {
+		model, known = crewCatalogModel(pin.Model)
+	}
 	if known && !crewroute.IsFree(out.Model) && !strings.EqualFold(model.ID, stripCrewRoute(pin.Model)) {
 		// THE CATALOG DOES NOT LIST THE ID AS WRITTEN, only a variant of it:
 		// the pin is sent as that variant, and the line says so.
@@ -1689,7 +1698,7 @@ func standingCrewSeat(profileDir string, seat crewroute.Seat) string {
 // [SetCrewPin], which runs the same gate and the allowed-models rule besides.
 func writeTierModel(profileDir, tier, raw string) error {
 	raw = strings.TrimSpace(raw)
-	if err := ValidateTierValue(raw); err != nil {
+	if err := ValidateTierValueAt(profileDir, raw); err != nil {
 		return err
 	}
 	return writeProfileValue(profileDir, tierKeyFor(tier), raw)

@@ -61,7 +61,7 @@ func TaskOneModelAt(profileDir string) (CrewPin, bool) {
 	if !held {
 		return CrewPin{}, false
 	}
-	pin, auto, err := ParseCrewPin(value)
+	pin, auto, err := parseCrewPinAt(profileDir, value, modelTagRead)
 	if auto || err != nil {
 		return CrewPin{}, false
 	}

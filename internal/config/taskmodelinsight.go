@@ -28,7 +28,7 @@ func insightPinsAt(profileDir string, providers []CrewProvider) map[roles.Role]C
 	written, _ := ParseModelRoles(ModelRolesAt(profileDir))
 	pins := map[roles.Role]CrewPin{}
 	for _, role := range InsightRoles() {
-		pin, auto, err := ParseCrewPin(written[string(role)])
+		pin, auto, err := parseCrewPinAt(profileDir, written[string(role)], modelTagRead)
 		if auto || err != nil {
 			continue
 		}
@@ -80,7 +80,7 @@ func rolePinsRow(profileDir string, rows []TaskModelRow, providers []CrewProvide
 		if ref == nil {
 			continue
 		}
-		pin, err := taskModelsPin(rows, providers, change.Served, *ref, "the "+string(role)+" pin")
+		pin, err := taskModelsPin(profileDir, rows, providers, change.Served, *ref, "the "+string(role)+" pin")
 		if err != nil {
 			return nil, err
 		}

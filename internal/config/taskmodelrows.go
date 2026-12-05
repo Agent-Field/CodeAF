@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -561,7 +562,7 @@ func TaskAuxiliaryPinAt(profileDir string) (CrewPin, bool) {
 	if !held {
 		return CrewPin{}, false
 	}
-	pin, auto, err := ParseCrewPin(written)
+	pin, auto, err := parseCrewPinAt(profileDir, written, modelTagRead)
 	if auto || err != nil {
 		return CrewPin{}, false
 	}
@@ -766,7 +767,7 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 		}
 	}
 	if change.One != nil {
-		pin, err := taskModelsPin(rows, providers, change.Served, *change.One, "the one model")
+		pin, err := taskModelsPin(profileDir, rows, providers, change.Served, *change.One, "the one model")
 		if err != nil {
 			return nil, err
 		}
@@ -810,7 +811,7 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 			values[tier], values[route] = removeProfileKey, removeProfileKey
 			continue
 		}
-		pin, err := taskModelsPin(rows, providers, change.Served, *ref, "the "+string(seat)+" pin")
+		pin, err := taskModelsPin(profileDir, rows, providers, change.Served, *ref, "the "+string(seat)+" pin")
 		if err != nil {
 			return nil, err
 		}
@@ -828,7 +829,7 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 	if change.AuxiliarySet {
 		values[KeyTierLowModel] = removeProfileKey
 		if ref := change.Auxiliary; ref != nil {
-			pin, err := taskModelsPin(rows, providers, change.Served, *ref, "the auxiliary pin")
+			pin, err := taskModelsPin(profileDir, rows, providers, change.Served, *ref, "the auxiliary pin")
 			if err != nil {
 				return nil, err
 			}
@@ -870,12 +871,25 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 // taskModelsPin is a reference checked against the rows: a model a connected
 // provider lists, on the provider named, or one the door's own list serves
 // there ([TaskModelsChange.Served]).
-func taskModelsPin(rows []TaskModelRow, providers []CrewProvider, served func(model, provider string) (string, bool), ref CrewPin, what string) (CrewPin, error) {
+func taskModelsPin(profileDir string, rows []TaskModelRow, providers []CrewProvider, served func(model, provider string) (string, bool), ref CrewPin, what string) (CrewPin, error) {
 	id := strings.TrimSpace(ref.Model)
+	provider := strings.ToLower(strings.TrimSpace(ref.Provider))
 	if err := ValidateTierValue(id); err != nil {
+		// The picker can name the local connection separately from the ID.
+		// Keep its qualified spelling so the saved pin reaches that connection.
+		if local, ok := crewProviderByID(providers, provider); ok && local.Kind == crewroute.Local {
+			prefix, _, qualified := strings.Cut(id, "/")
+			if !qualified || !slices.ContainsFunc(providers, func(p CrewProvider) bool {
+				return strings.EqualFold(p.Written, prefix)
+			}) {
+				id = local.Written + "/" + id
+			}
+		}
+		if acceptsLocalModelTag(profileDir, providers, id, provider, modelTagWrite, served) {
+			return CrewPin{Model: id, Provider: provider}, nil
+		}
 		return CrewPin{}, refuse("%s: %v", what, err)
 	}
-	provider := strings.ToLower(strings.TrimSpace(ref.Provider))
 	if provider != "" {
 		if _, ok := crewProviderByID(providers, provider); !ok {
 			return CrewPin{}, refuse("%s: %s is not a connected provider", what, provider)
