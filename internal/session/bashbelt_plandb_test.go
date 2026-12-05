@@ -613,6 +613,7 @@ func TestPlandbCliWritebackSkipsTheWorkerSOwnDone(t *testing.T) {
 		finalText("handed off"), finalText("handed off"), finalText("handed off"),
 	})
 	agent, _ := planRunSubmit(t, completer, dir, "The whole run", "hold the run open", "keep the run open while the follow-up finishes")
+	joinCutBeltRun(t, agent)
 	// The root's worker stays held: the run stays open, and the guard on root
 	// completion reads it that way.
 	completer.awaitRequest(t, planRootID)
@@ -668,6 +669,7 @@ func TestPlandbCliDepthFloorCancelsItsUndeliverableChildren(t *testing.T) {
 		finalText("handed off"), finalText("handed off"), finalText("handed off"),
 	})
 	agent, _ := planRunSubmit(t, completer, dir, "The whole run", "hold the run open at the floor", "keep the run open at the floor")
+	joinCutBeltRun(t, agent)
 	completer.awaitRequest(t, planRootID)
 
 	// The store's own shape: a task under the root whose node will stand at

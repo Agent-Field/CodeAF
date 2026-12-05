@@ -308,20 +308,7 @@ func ownTestAgent(t *testing.T, agent *Agent) {
 	// arm can bank an unbilled marker after the old writer has already stopped.
 	// Capture this agent's ledger rather than resolving a later CODEAF_HOME.
 	t.Cleanup(func() {
-		// A RUN THE TEST LEFT GOING IS JOINED, NOT ABANDONED. Close cuts a live
-		// belt run and deliberately does not wait for it: a person's quit never
-		// blocks on a worker or a program still inside its engine
-		// ([Agent.cutBeltRun]). The cut run then unwinds on its own goroutine, and
-		// what it does last, settling its store, giving its working copy back and
-		// writing its ending, lands in the fixture's temporary folders. A test that
-		// started a run and returned without ending it therefore raced that
-		// unwinding against the removal of its own folder, and lost it under load
-		// as "directory not empty" (the run-row note tests and the plan writeback
-		// tests did, weekly). The run's own completion channel is the thing to wait
-		// on, so it is captured before Close and joined after it.
-		over := beltRunOverOf(agent)
 		_ = agent.Close()
-		awaitBeltRunOver(t, over)
 		ctx, cancel := context.WithTimeout(context.Background(), provider.ReceiptWait)
 		defer cancel()
 		if err := agent.WaitReceipts(ctx); err != nil {
@@ -340,35 +327,6 @@ func ownTestAgent(t *testing.T, agent *Agent) {
 		// The responsive-disk join is asserted by the fixture regression.
 		StopUsageWriter(agent.config.usageLedger)
 	})
-}
-
-// beltRunOverOf is the completion channel of the belt run the agent has going
-// right now, or nil when it has none. The channel closes once the run has been
-// cleared off the agent, which is after its landing, its copy given back and its
-// store closed ([Agent.releaseBeltRun]).
-func beltRunOverOf(agent *Agent) <-chan struct{} {
-	agent.beltMu.Lock()
-	defer agent.beltMu.Unlock()
-	if agent.beltRun == nil {
-		return nil
-	}
-	return agent.beltRun.over
-}
-
-// awaitBeltRunOver waits, within a bound, for a run that Close has cut to be
-// over. A run that does not end inside the bound is said and left, as it was
-// before this join existed: the fixture reports what it saw and does not turn a
-// test that never asked about the run's ending into a failure.
-func awaitBeltRunOver(t *testing.T, over <-chan struct{}) {
-	t.Helper()
-	if over == nil {
-		return
-	}
-	select {
-	case <-over:
-	case <-time.After(10 * time.Second):
-		t.Logf("fixture: a belt run the test left going was still unwinding 10s after Close cut it")
-	}
 }
 
 // collect drains one turn's stream to close, failing rather than hanging.
