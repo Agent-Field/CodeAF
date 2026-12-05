@@ -157,6 +157,26 @@ func TestDaemonOfAnotherEngineIsNotUsed(t *testing.T) {
 	}
 }
 
+// A daemon whose engine file was replaced while it ran names itself with the
+// suffix Linux gives a deleted executable. It is the same engine, so the final
+// seal of a chat goes to it (a seal never falls back to a spawn, so refusing it
+// ended the quit with "codeaf could not save this chat", #3018); the same suffix
+// on another build's name is still another engine.
+func TestDaemonOfAReplacedEngineFileIsStillThatEngine(t *testing.T) {
+	socket := testSocket(t)
+	serveHealth(t, socket, "furrow-0.1.0-newnewnewnew (deleted)")
+	// The stand-in answers the health check and hangs up, so a verb that gets
+	// past the identity check ends in a lost answer, never in "unavailable".
+	same := Daemon{Socket: socket, Binary: "/x/furrow-0.1.0-newnewnewnew"}
+	if _, err := same.Do(context.Background(), Target{}, snapOp{}); errors.Is(err, ErrUnavailable) {
+		t.Fatalf("the same engine with its file replaced was refused: %v", err)
+	}
+	other := Daemon{Socket: socket, Binary: "/x/furrow-0.1.0-othersamename"}
+	if _, err := other.Do(context.Background(), Target{}, snapOp{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("another build behind the same suffix: err = %v, want ErrUnavailable", err)
+	}
+}
+
 // A daemon that accepts the connection and never answers the health check is
 // wedged. The verb must give up on it as unavailable within the health bound,
 // so the spawned engine behind it gets the work, instead of a caller without a
