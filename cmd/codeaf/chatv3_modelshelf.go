@@ -185,13 +185,25 @@ func (s *v3ModelShelf) contextWindow(model string) int {
 		return v3ContextWindow(v3Models(s), bare)
 	}
 	rows := s.modelsForService(service)
-	window := v3ContextWindow(rows, bare)
-	if window == 0 && strings.EqualFold(service.Source.ID, modelsource.OllamaID) {
-		// A conversation saved before Ollama's default tag was dropped from its
-		// listing still names `flint:latest`; its row is the bare one.
-		window = v3ContextWindow(rows, modelsource.ListedID(service.Source.ID, bare))
+	if !strings.EqualFold(service.Source.ID, modelsource.OllamaID) {
+		return v3ContextWindow(rows, bare)
 	}
-	return window
+	// A conversation saved before Ollama's default tag was dropped from its
+	// listing still names `flint:latest`; its row is the bare one. An exact row
+	// answers first, even with no window of its own.
+	legacy := -1
+	for i, row := range rows {
+		if strings.EqualFold(row.ID, bare) {
+			return row.ContextLength
+		}
+		if legacy < 0 && modelsource.MatchesLegacyLatest(service.Source.ID, bare, row.ID) {
+			legacy = i
+		}
+	}
+	if legacy >= 0 {
+		return rows[legacy].ContextLength
+	}
+	return 0
 }
 
 // wireModel is the id a model is sent to its service under: the service's

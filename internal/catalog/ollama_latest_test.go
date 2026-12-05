@@ -17,7 +17,7 @@ func TestContract1And7OllamaRefreshAndRecall(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = io.WriteString(w, `{"data":[{"id":"flint:latest","context_length":32000},{"id":"flint","context_length":16000},{"id":"hf.co/user/repo:latest"}]}`)
+		_, _ = io.WriteString(w, `{"data":[{"id":"flint:latest","context_length":32000},{"id":"flint","context_length":16000},{"id":"hf.co/user/repo:latest"},{"id":"nested:latest:latest"}]}`)
 	}))
 	defer server.Close()
 	options := Options{Source: "ollama", BaseURL: server.URL + "/v1", Dir: t.TempDir()}
@@ -26,7 +26,7 @@ func TestContract1And7OllamaRefreshAndRecall(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rows := range [][]Model{fresh.ModelsNow(), Recall(options).ModelsNow()} {
-		if len(rows) != 2 || rows[0].ID != "flint" || rows[0].ContextLength != 32000 || rows[1].ID != "hf.co/user/repo" {
+		if len(rows) != 3 || rows[0].ID != "flint" || rows[0].ContextLength != 32000 || rows[1].ID != "hf.co/user/repo" || rows[2].ID != "nested" {
 			t.Fatalf("refresh or recalled rows = %+v", rows)
 		}
 	}

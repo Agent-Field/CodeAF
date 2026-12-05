@@ -4,7 +4,8 @@ import "testing"
 
 func TestContract4And8ListedID(t *testing.T) {
 	for _, tt := range []struct{ source, id, want string }{
-		{"ollama", "flint:latest:latest", "flint:latest"},
+		{"ollama", "flint:latest", "flint"},
+		{"ollama", "flint:latest:latest", "flint"},
 		{"OLLAMA", "Flint:latest", "Flint"},
 		{"ollama", ":latest", ":latest"},
 		{"ollama", "", ""},

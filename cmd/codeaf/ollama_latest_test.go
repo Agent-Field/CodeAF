@@ -1,8 +1,11 @@
 package main
 
 import (
+	"os"
 	"testing"
+	"time"
 
+	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
@@ -48,5 +51,59 @@ func TestContract5OllamaShelfKeepsLegacyWindow(t *testing.T) {
 	reopened.stock(source.ID, address, door, append(rows, tui3.Model{ID: "flint:latest", ContextLength: 16000}))
 	if got := reopened.contextWindow("local-runner/flint:latest"); got != 16000 {
 		t.Fatalf("exact row lost to legacy fallback: context = %d", got)
+	}
+}
+
+// THE APP'S MODEL LIST MARKS A DEFAULT SAVED UNDER THE OLD SPELLING on the row
+// that replaced it, and offers no second row spelled the old way.
+func TestContract5AppModelsListMarksALegacyOllamaDefaultOnItsRow(t *testing.T) {
+	root := resolvedTempDir(t)
+	_, _ = wakeEnvironment(t, root)
+	restore := config.UseAppCredentials(config.NewAppCredentials())
+	defer restore()
+	settings, err := config.LoadKeyless()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := sourcestub.New("flint:latest", "qwen3:8b")
+	defer stub.Close()
+	backend := newAppBackend(newAppRecorder(), nil)
+	defer backend.Close()
+	if _, err := backend.ListModels(); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.SetProvider(appwire.KeyParams{Provider: "ollama", Connection: &appwire.Connection{Address: stub.URL()}}); err != nil {
+		t.Fatal(err)
+	}
+	const legacy = "ollama/flint:latest"
+	if err := os.WriteFile(config.BudgetConfigPath(settings.ProfileDir), []byte(`{"model.talk":"`+legacy+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		models, err := backend.ListModels()
+		if err != nil {
+			t.Fatal(err)
+		}
+		byID := map[string]appwire.Model{}
+		for _, model := range models {
+			byID[model.ID] = model
+		}
+		if row, ok := byID["ollama/flint"]; ok {
+			if _, second := byID[legacy]; second {
+				t.Fatalf("the app offers the old spelling as a second row: %+v", models)
+			}
+			if !row.Default || row.Provider != "ollama" {
+				t.Fatalf("the legacy default is not marked on ollama/flint: %+v", models)
+			}
+			if saved, err := os.ReadFile(config.BudgetConfigPath(settings.ProfileDir)); err != nil || string(saved) != `{"model.talk":"`+legacy+`"}` {
+				t.Fatalf("listing the models rewrote the saved default to %s (%v)", saved, err)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("models = %+v", models)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
