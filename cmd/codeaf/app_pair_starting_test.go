@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,13 +73,12 @@ func holdDatabaseLocked(t *testing.T, path string) (release func()) {
 		db.Close()
 		t.Fatal(err)
 	}
-	done := false
+	var once sync.Once
 	release = func() {
-		if !done {
-			done = true
+		once.Do(func() {
 			_ = tx.Rollback()
 			_ = db.Close()
-		}
+		})
 	}
 	t.Cleanup(release)
 	return release
