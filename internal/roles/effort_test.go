@@ -111,6 +111,19 @@ func TestValidEffortKnowsThreeLevelsAndNotOff(t *testing.T) {
 	}
 }
 
+func TestLevelLikeRecognizesTyposOfOff(t *testing.T) {
+	for _, word := range []string{"of", "ofg", "oof", "ff", "offf", "fof"} {
+		if !LevelLike(word) {
+			t.Errorf("LevelLike(%q) = false, want true", word)
+		}
+	}
+	for _, word := range []string{"ofgg", "maxi", "mind", "note"} {
+		if LevelLike(word) {
+			t.Errorf("LevelLike(%q) = true, want false", word)
+		}
+	}
+}
+
 // EVERY TIER IS REGISTRABLE, and the list a settings surface renders is the same
 // list Register validates against — so a fifth tier is one line and not two.
 func TestEveryTierInTheListIsRegistrable(t *testing.T) {

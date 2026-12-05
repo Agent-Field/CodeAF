@@ -1695,8 +1695,8 @@ func writeTierModel(profileDir, tier, raw string) error {
 	return writeProfileValue(profileDir, tierKeyFor(tier), raw)
 }
 
-// ValidateTierValue refuses a suffix that READS AS A THINKING LEVEL BUT IS NOT
-// ONE ([roles.LevelLike]): `:off`, `:max`, `:mid`, a mistyped `:hgih`. Tier rows
+// ValidateTierValue refuses blank suffixes and words that read as thinking
+// levels without being one of [roles.Efforts] (see [roles.LevelLike]). Tier rows
 // own the `:<level>` notation, so accepting those would silently turn a
 // misspelling into a model id and defer a clear settings error until a provider
 // call much later. Every other suffix is part of the model's own name and
@@ -1711,7 +1711,7 @@ func ValidateTierValue(value string) error {
 		return nil
 	}
 	suffix := strings.ToLower(strings.TrimSpace(value[at+1:]))
-	if !roles.LevelLike(suffix) {
+	if suffix != "" && !roles.LevelLike(suffix) {
 		return nil
 	}
 	return fmt.Errorf("%q is not a thinking level. Add %s to a model id, or leave the level off",

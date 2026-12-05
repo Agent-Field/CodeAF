@@ -901,7 +901,7 @@ func ValidEffort(word string) bool {
 // LevelLike reports whether a word that is not one of [Efforts] still reads as
 // an attempt at a thinking level: a word the effort ladders use for one
 // (`off`, `max`, `xhigh`), a common abbreviation (`mid`), or a level typed
-// wrong by one insertion, deletion, substitution or adjacent swap (`hgih`).
+// wrong by one insertion, deletion, substitution or adjacent swap (`hgih`, `of`).
 //
 // It is the one question the tier gate ([config.ValidateTierValue]) asks of a
 // `:suffix`. A suffix that is NOT level-like is a model's own tag, `:latest` or
@@ -920,12 +920,15 @@ func LevelLike(word string) bool {
 	case "auto", "off", "xhigh", "max", "none", "minimal", "ultra", "mid", "med":
 		return true
 	}
+	runes := []rune(word)
 	for _, effort := range Efforts {
-		if oneEffortEdit([]rune(word), []rune(effort)) {
+		if oneEffortEdit(runes, []rune(effort)) {
 			return true
 		}
 	}
-	return false
+	// The settings gate catches typos of off as well. The other closed-list
+	// words require exact matches because their neighbors can be model tags.
+	return oneEffortEdit(runes, []rune("off"))
 }
 
 // oneEffortEdit checks whether a single insertion, deletion, substitution,

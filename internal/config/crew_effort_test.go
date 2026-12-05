@@ -106,10 +106,17 @@ func TestTierValueDistinguishesModelTagsFromThinkingLevels(t *testing.T) {
 	for _, suffix := range []string{
 		"off", "none", "minimal", "mid", "med", "max", "xhigh", "ultra", "auto",
 		"hgih", "hig", "lw", "meduim", "loow", "mEdIUmM", "hagh",
+		"of", "ofg", "oof", "ff", "offf",
 	} {
 		want := fmt.Sprintf("%q is not a thinking level. Add `low`, `medium`, `high` to a model id, or leave the level off", strings.ToLower(suffix))
 		if err := ValidateTierValue("vendor/model:" + suffix); err == nil || err.Error() != want {
 			t.Errorf("thinking suffix %q: %v, want %q", suffix, err, want)
+		}
+	}
+	for _, value := range []string{"flint:", "flint: "} {
+		const want = "\"\" is not a thinking level. Add `low`, `medium`, `high` to a model id, or leave the level off"
+		if err := ValidateTierValue(value); err == nil || err.Error() != want {
+			t.Errorf("ValidateTierValue(%q): %v, want %q", value, err, want)
 		}
 	}
 }

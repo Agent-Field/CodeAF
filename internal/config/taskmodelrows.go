@@ -881,9 +881,21 @@ func taskModelsPin(rows []TaskModelRow, providers []CrewProvider, served func(mo
 			return CrewPin{}, refuse("%s: %s is not a connected provider", what, provider)
 		}
 	}
-	row, ok := taskRowFor(rows, pinBase(id), provider)
+	base := pinBase(id)
+	exact := stripCrewRoute(base)
+	row, ok := taskRowExact(rows, exact, provider)
+	if !ok && provider != "" {
+		if prefix, unqualified, found := strings.Cut(exact, "/"); found && strings.EqualFold(prefix, provider) {
+			row, ok = taskRowExact(rows, unqualified, provider)
+		}
+	}
+	// Lineage can replace a tagged ID with a different route. Keep the
+	// alias lookup for pins that name a model without a route suffix.
+	if !ok && !strings.Contains(base, ":") {
+		row, ok = taskRowFor(rows, base, provider)
+	}
 	if !ok && served != nil {
-		if listed, offered := served(pinBase(id), provider); offered {
+		if listed, offered := served(base, provider); offered {
 			return CrewPin{Model: listed, Provider: provider}, nil
 		}
 	}
@@ -894,6 +906,15 @@ func taskModelsPin(rows []TaskModelRow, providers []CrewProvider, served func(mo
 		return CrewPin{}, refuse("%s: %s is not a model %s lists", what, id, taskProviderName(providers, provider))
 	}
 	return CrewPin{Model: row.Model.ID, Provider: provider}, nil
+}
+
+func taskRowExact(rows []TaskModelRow, id, provider string) (TaskModelRow, bool) {
+	for _, row := range rows {
+		if (provider == "" || row.Provider == provider) && strings.EqualFold(row.Model.ID, id) {
+			return row, true
+		}
+	}
+	return TaskModelRow{}, false
 }
 
 // taskProviderName is a provider as a refusal names it.

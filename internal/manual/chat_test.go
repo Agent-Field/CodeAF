@@ -2737,7 +2737,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"what does xhigh mean", "models-and-cost"},
 		{"what is the default reasoning effort", "models-and-cost"},
 		{"does the thinking level stick after a restart", "models-and-cost"},
-		{"I can't select my Ollama model flint:latest, it says latest is not a thinking level", "models-and-cost"},
+		{"I can't select my Ollama model flint:latest, it says latest is not a thinking level", "models-and-cost#Selecting an Ollama model with a :latest tag"},
 
 		// Sampling is the provider's own dial on every call, so it is asked
 		// about in the API's own words — temperature, top_p — and as the
