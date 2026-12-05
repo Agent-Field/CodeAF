@@ -1145,8 +1145,10 @@ type CrewOffer struct {
 	Allowed bool
 }
 
-// CrewOffersAt lists automatic candidates and models available for explicit
-// pins, with each offer marked against the current crew rules.
+// CrewOffersAt is every model a connected provider reaches, allowed or not,
+// in the catalog's order. It is [CrewCandidatesAt] asked under `all` and then
+// read against the rule in force, so the two can never disagree about which
+// route reaches what.
 func CrewOffersAt(profileDir string) []CrewOffer {
 	rule := CrewAllowedAt(profileDir)
 	off := CrewProvidersOffAt(profileDir)
@@ -1174,39 +1176,9 @@ func CrewOffersAt(profileDir string) []CrewOffer {
 		out = append(out, offer)
 	}
 	for _, p := range providers {
-		switch p.ID {
-		case claudemodel.ID:
+		if p.ID == claudemodel.ID {
 			out = append(out, claudeCodeOffers(p, rule, off, facts.health)...)
-		case modelsource.OllamaID:
-			service, ok := ResolveSources(profileDir, "", DefaultBaseURL).ByID(p.ID)
-			if ok {
-				out = appendOllamaOffers(out, service, profileDir, rule, off, facts.health)
-			}
 		}
-	}
-	return out
-}
-
-// appendOllamaOffers adds explicit pin choices from the local listing. Ollama
-// may publish only names, so the listing alone cannot qualify a model for Auto.
-func appendOllamaOffers(out []CrewOffer, service modelsource.Connected, profileDir string, rule crewroute.Allowed, off crewroute.ProvidersOff, health crewHealth) []CrewOffer {
-	for _, row := range serviceModelsAt(profileDir, service) {
-		model := crewModelOf(row)
-		model.ID = service.Qualify(row.ID)
-		// Tagged ids still fail the tier validator. A catalog collision keeps
-		// the existing offer because crew routing already resolves that name.
-		if strings.Contains(row.ID, ":") || !crewSpeaksText(row) ||
-			(len(row.Parameters) > 0 && !model.Tools) ||
-			slices.ContainsFunc(out, func(offer CrewOffer) bool { return strings.EqualFold(offer.Model.ID, model.ID) }) {
-			continue
-		}
-		routes := health.usable([]crewroute.Route{{Provider: service.Source.ID, Send: model.ID, Kind: crewroute.Local}})
-		if len(routes) == 0 {
-			continue
-		}
-		served := len(off.Routes(routes)) > 0
-		out = append(out, CrewOffer{Model: model, Routes: routes, Served: served,
-			Allowed: served && crewPinAdmitted(rule, model.ID, service.Source.ID)})
 	}
 	return out
 }

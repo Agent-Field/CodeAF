@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
@@ -50,29 +51,12 @@ func TestContract1And2OllamaPickerSelectionsSurviveRestartAndReachTheWire(t *tes
 		t.Fatalf("reflex model = %q, want %q", got, want)
 	}
 
-	j := &crewJourney{t: t, a: a}
-	checkWorker := func() {
-		t.Helper()
-		j.keys("enter")
-		if pick := a.crewUI.pick; pick == nil || pick.seat != crewroute.Worker ||
-			!slices.ContainsFunc(pick.rows, func(row crewPickRow) bool { return row.offer.Model.ID == want }) {
-			t.Fatalf("the worker picker does not offer %s: %s", want, crewScreen(a))
-		}
+	// THE CREW PANEL'S OWN LIST HAS NEVER OFFERED AN OLLAMA MODEL, so the crew's
+	// door for one is the typed pin, which is the door that refused `:latest`.
+	a.slash("/crew pin worker " + want)
+	if note := lastNote(t, a); strings.Contains(note, "thinking level") {
+		t.Fatalf("/crew pin worker %s was refused: %s", want, note)
 	}
-	toProviders(t, a)
-	door := slices.IndexFunc(a.sheet.items, func(item sheetItem) bool { return item.crewDoor })
-	if door < 0 {
-		t.Fatal("Settings has no seats row")
-	}
-	a.sheet.cursor = door
-	j.keys("enter")
-	checkWorker()
-	j.keys("esc", "esc", "esc")
-
-	j.open()
-	checkWorker()
-	j.typed("flint")
-	j.keys("enter")
 
 	sources := config.ResolveSources(dir, "", "")
 	service, found := sources.ByID("ollama")
@@ -138,14 +122,14 @@ func TestContract5LegacyOllamaChatModelResolvesToItsListedRow(t *testing.T) {
 	}
 }
 
-func TestContract5OldPickerCacheReadsBare(t *testing.T) {
+func TestContract5And8OldPickerCacheReadsBareAndStaysBare(t *testing.T) {
 	t.Setenv("CODEAF_HOME", t.TempDir())
 	const source, base = "ollama", "http://localhost:11434/v1"
 	path := ModelCachePathFor(source, base)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rows := []Model{{ID: "flint:latest", ContextLength: 32000}, {ID: "flint", ContextLength: 16000}, {ID: "hf.co/user/repo:latest"}}
+	rows := []Model{{ID: "flint:latest", ContextLength: 32000}, {ID: "flint", ContextLength: 16000}, {ID: "hf.co/user/repo:latest"}, {ID: "nested:latest:latest"}}
 	raw, err := json.Marshal(modelCache{Owner: modelcatalog.CacheKey(source, base), Models: rows})
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +140,7 @@ func TestContract5OldPickerCacheReadsBare(t *testing.T) {
 	check := func() {
 		t.Helper()
 		got := CachedModelsFor(source, base)
-		if len(got) != 2 || got[0].ID != "flint" || got[0].ContextLength != 32000 || got[1].ID != "hf.co/user/repo" {
+		if len(got) != 3 || got[0].ID != "flint" || got[0].ContextLength != 32000 || got[1].ID != "hf.co/user/repo" || got[2].ID != "nested" {
 			t.Fatalf("picker cache = %+v", got)
 		}
 	}

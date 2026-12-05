@@ -512,7 +512,6 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"can I use ollama", "services"},
 		{"I can't select my ollama model that ends in latest", "services"},
 		{"why does my ollama model show without latest", "services"},
-		{"can I pin my ollama model as the crew worker", "models-and-cost"},
 		{"my local model keeps timing out", "services"},
 		{"ollama gives up after 2 minutes", "services"},
 		{"how do I make codeaf wait longer for a slow model", "services"},

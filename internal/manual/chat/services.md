@@ -294,7 +294,8 @@ requires.
 The connection check asks the local runner for its model list first. When it answers,
 its models appear under the provider's heading in `/model`. When the **Ollama**
 connection reports `name:latest`, codeaf lists, offers and saves it by its bare
-name as `ollama/name`. Pick it in **Models** in `/settings` or pin it in `/crew`.
+name as `ollama/name`. Pick it in **Models** in `/settings`, or pin it with
+`/crew pin worker ollama/name`; the `/crew` panel's own list offers no Ollama model.
 If you can't select an Ollama model on a tier row, check its tag. Tags such
 as `:7b` and `:q4_K_M` keep their suffix. Tier rows reserve that suffix for a
 thinking level, so those tagged models still cannot be pinned there. A **Custom

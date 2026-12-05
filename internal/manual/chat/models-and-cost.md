@@ -750,10 +750,6 @@ which puts things back exactly as they were.
   filter; `enter` pins. **Unpinning is choosing `auto`** — the list opens on it, so it is
   `enter enter`. `→` on a model shows its routes (`any route · cheapest`, then each
   provider); `enter` on one pins the model to that provider, `←` folds them.
-- **A model your connected Ollama lists by its bare name** (`ollama/flint`, from a model
-  Ollama reports as `flint:latest`) is on the list too, for a pin only: `auto` never
-  picks a local model on a name alone. A model with another tag (`qwen3:8b`) is not
-  offered, because a tag after the colon is read as a thinking level.
 - **A model outside your allowed models** is on the list marked `not allowed`. `enter` on it
   says `<model> is not in your allowed models (<rule>) — enter to allow it`; a second
   `enter` adds the model to the rule and pins it.
