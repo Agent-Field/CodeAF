@@ -7,7 +7,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +23,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/skills"
 	"github.com/Agent-Field/codeaf/internal/sqliteuri"
 
-	_ "modernc.org/sqlite" // reads the memory graph, which is a SQLite file
+	"modernc.org/sqlite" // reads the memory graph, which is a SQLite file
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // A judge says whether one entry of a home, a file or a folder, holds anything
@@ -33,19 +37,84 @@ type rules map[string]judge
 
 // within judges a folder by its entries: each must match a glob in the rules and
 // be no use. An entry that no glob names is use, so an unknown file stays safe.
+//
+// A folder that is still being written to has entries that cannot be judged yet
+// (a database its creator holds locked, an entry that was renamed away between
+// the listing and the read). Those are not use, and they are not "no use"
+// either: the folder answers [errUnsettled] for them, but only after every other
+// entry has been read, so work found beside them is still reported at once.
 func within(r rules) judge {
 	return func(path string) (bool, error) {
 		entries, err := os.ReadDir(path)
 		if err != nil {
-			return true, err
+			return true, settle(path, err)
 		}
+		var pending error
 		for _, e := range entries {
-			if used, err := r.of(e.Name())(filepath.Join(path, e.Name())); used || err != nil {
+			child := filepath.Join(path, e.Name())
+			used, err := r.of(e.Name())(child)
+			if err = settle(child, err); errors.Is(err, errUnsettled) {
+				pending = err
+				continue
+			}
+			if used || err != nil {
 				return true, err
 			}
 		}
+		if pending != nil {
+			return true, pending
+		}
 		return false, nil
 	}
+}
+
+// errUnsettled says a judge could not tell yet because what it reads is being
+// written right now. It is an answer of "ask again shortly", never of "use":
+// [Joinable] asks again within a bound, and [Pristine] keeps its old answer.
+var errUnsettled = errors.New("a start-up write is still in flight")
+
+// settle turns the two errors that only a write in flight causes into
+// [errUnsettled]: SQLite's lock refusal, and an entry that is gone now. A path
+// that still exists is not gone (a symlink whose target is missing is something
+// the person set up, and stays use), so the entry is looked up again, without
+// following a link, before it is called vanished.
+func settle(path string, err error) error {
+	switch {
+	case err == nil || errors.Is(err, errUnsettled):
+		return err
+	case databaseBusy(err):
+		return fmt.Errorf("%w: %s is locked by its writer", errUnsettled, filepath.Base(path))
+	case errors.Is(err, fs.ErrNotExist):
+		if _, lerr := os.Lstat(path); errors.Is(lerr, fs.ErrNotExist) {
+			return fmt.Errorf("%w: %s was renamed away", errUnsettled, filepath.Base(path))
+		}
+	}
+	return err
+}
+
+// databaseBusy is SQLite refusing a read because a writer holds the file: the
+// lock the creator of a database takes while it makes the file, and the one a
+// commit takes for its last moments. Extended result codes keep the primary
+// code in the low byte.
+func databaseBusy(err error) bool {
+	var e *sqlite.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	code := e.Code() & 0xff
+	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
+}
+
+// atomicTemp is for the temporary file an atomic write leaves between creating
+// it and renaming it into place (or after a crash between the two). It holds a
+// copy of a start-up file that is judged under its own name; only a regular file
+// can be one, so a folder or a link of the same name stays use.
+func atomicTemp(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return true, err
+	}
+	return !info.Mode().IsRegular(), nil
 }
 
 // of is the judge that owns one name, or the judge of an unknown name.
