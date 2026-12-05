@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 	"time"
@@ -41,22 +42,55 @@ type Prober func(path string, args []string) string
 // execProbe runs the binary with its version arguments; the first output line
 // is the version string.
 func execProbe(path string, args []string) string {
+	line, _ := runProbe(path, args)
+	return line
+}
+
+// runProbe is execProbe that also says when the probe never got to run.
+//
+// THE SECOND VALUE IS NOT THE TOOL'S ANSWER. It is non-nil only when the child
+// process could not be started at all (the computer was out of file
+// descriptors, processes or memory, or the file cannot be executed), so the tool
+// was never asked. A tool that printed something, printed nothing, exited
+// non-zero or was killed at its own deadline has answered, and the answer is
+// "" or its first line with a nil error, as it always was.
+func runProbe(path string, args []string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, path, args...).Output() //codeaf:plumbing version probe of a binary the executor already ran
 	if err != nil {
-		return ""
+		return "", neverLaunched(ctx, err)
 	}
 	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	return strings.TrimSpace(line)
+	return strings.TrimSpace(line), nil
+}
+
+// neverLaunched keeps err only when it says the child was never started: not
+// the tool's own ending (exit status or signal) and not the probe's deadline.
+func neverLaunched(ctx context.Context, err error) error {
+	var ended *exec.ExitError
+	if errors.As(err, &ended) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 // Version prints the version line of the binary at path using the default
 // probe for name, or "" when the tool has no probe or does not answer.
 func Version(name, path string) string {
+	line, _ := VersionOrLaunchError(name, path)
+	return line
+}
+
+// VersionOrLaunchError is Version that also returns the error when the probe
+// could not be started, so a caller that asks many at once can ask that one
+// again by itself once the rest have ended. The error is nil for a tool that
+// answered in any way, including by failing or timing out, and for a name with
+// no probe.
+func VersionOrLaunchError(name, path string) (string, error) {
 	args, ok := DefaultProbes[name]
 	if !ok {
-		return ""
+		return "", nil
 	}
-	return execProbe(path, args)
+	return runProbe(path, args)
 }
