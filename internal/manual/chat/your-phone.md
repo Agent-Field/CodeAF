@@ -78,6 +78,15 @@ If you run `codeaf phone serve` on a computer that has never been paired with a 
 
 While a computer is offline, a new chat for it waits up to one hour, as above.
 
+## Why won't the app open while phone serve is running
+
+Only one of the app and `codeaf phone serve` can hold a codeaf home at a time, because two engines on one home would both spend on the same work. Whichever starts first keeps the home.
+
+- **The app first:** `codeaf phone serve` says `codeaf app is open on this computer and is already serving your phone.` and does nothing more.
+- **`codeaf phone serve` first:** opening the app on that home stops at once with `codeaf phone serve is running on this computer; stop it, then open the app again.` The command keeps serving your phone. Press ctrl+c in its terminal, then open the app.
+
+A computer with no phone paired says `no phone is paired with this computer yet. Approve one first, then run this again.` and does not hold the home, so the app opens as usual.
+
 ## Does adding a phone share my chats between my computers?
 
 No. Adding a phone does not start sharing chats between computers. A computer you have only paired with a phone stays on its own: its chats are not published for any other computer, there is no second computer to read them, and it does not take part in your other computers' sync. It sends the phone only what the phone shows, sealed so that only that phone can read it, and the requests it needs to find the phone and answer it.

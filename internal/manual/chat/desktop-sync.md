@@ -383,6 +383,8 @@ One desktop engine runs on your codeaf home at a time, so two can't spend on the
 
 If the last one is still there after about two minutes, the new one stops and the log says `another codeaf app is still closing this home`. Quit it, then open the app again. Terminal `codeaf` and headless commands can use other homes. If you open WorkAF again with a different home while it is already running, it asks you to quit the running WorkAF first.
 
+If `codeaf phone serve` is running on the same home, opening the app stops at once with `codeaf phone serve is running on this computer; stop it, then open the app again.`
+
 ## Saved-key sync when the local vault is unreadable
 
 A removal check returns a local vault read error rather than stopping the
