@@ -21,6 +21,9 @@ func Pristine(home string) (bool, error) {
 		return false, err
 	}
 	used, err := started(home)
+	if errors.Is(err, errTransientStartup) {
+		return false, nil
+	}
 	return !used && err == nil, err
 }
 
@@ -41,18 +44,18 @@ var startupRules = rules{
 	"factory-rooms-swept":   never,
 	"crew-credentials.json": credentialDigestHistory,
 	"app.lock":              never,
-	"app":                   within(rules{"state.json": appStartupState}),
-	"services":              within(rules{"lock": emptyFile, "logs": within(rules{}), "services.json": serviceStartup}),
+	"app":                   withinTransient(rules{"state.json": appStartupState}, "state.json.new"),
+	"services":              withinTransient(rules{"lock": emptyFile, "logs": within(rules{}), "services.json": serviceStartup}, ".services-*"),
 	".codeaf": within(rules{"skills": within(rules{
 		"workaf-canvas": within(rules{"SKILL.md": bundledCanvasSkill}),
 	})}),
 	"model-catalog-*.json": catalogCache, // Provider catalog caches are fetched again on demand.
-	"knowledge": within(rules{
+	"knowledge": withinTransient(rules{
 		".worker.lock":         never,
 		".discovery-asked":     never, // the Memory page asking the worker for a count
 		"knowledge.sqlite":     knowledgeStartup,
 		"knowledge.sqlite-wal": never, "knowledge.sqlite-shm": never,
-	}),
+	}, "knowledge.sqlite-journal"),
 	"catalog.json": never, "model-catalog.json": never, "model-quirks.json": never,
 	"credits.json": never, "logs": never, "bin": never, "cache": never,
 	"chat.log": never, "cas": empty,
@@ -65,11 +68,11 @@ var startupRules = rules{
 	"v3": within(rules{
 		"usage.jsonl.remote-lock": never,
 		"factory":                 within(rules{}),
-		"automations": within(rules{
+		"automations": withinTransient(rules{
 			"automations.db":     automationStartup,
 			"automations.db-wal": never, "automations.db-shm": never,
 			"clock.lock": never, "clock.log": never, "environment.salt": never, "windows": never,
-		}),
+		}, ".salt-*", "automations.db-journal"),
 		"history.jsonl": onlyCommands, "models*.json": pickerCache, "lanes.json": never, "lanes.json.lock": never,
 		"lanes.log": never, "lanes": never, // provider facts fetched from the model catalogue, fetched again on demand
 		// REMOTE CONTROL'S BOOKKEEPING IS NEVER LOCAL WORK. Watching and typing into
@@ -96,9 +99,9 @@ var startupRules = rules{
 		"projects": within(rules{"*": within(rules{"*": withinSession})}),
 		// The app opens personal Afi's brain at every start; until Afi has
 		// noted, asked or decided something, its tables are empty.
-		"afibrain": within(rules{
+		"afibrain": withinTransient(rules{
 			"afi-brain.db": afiBrainStartup, "afi-brain.db-wal": never, "afi-brain.db-shm": never,
-		}),
+		}, "afi-brain.db-journal"),
 	}),
 }
 

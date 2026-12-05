@@ -83,7 +83,12 @@ func Join(ctx context.Context, route Mailbox, j Joining, typed string, ui JoinUI
 	// still holds is refused the same way: nobody else could be offering it.
 	if !j.Replace {
 		if _, err := identity.Load(j.Home); err == nil && (identity.Solo(j.Home) || j.Alone) {
-			if can, err := identity.Joinable(j.Home); err != nil || !can {
+			if can, err := identity.JoinableContext(ctx, j.Home); err != nil {
+				if ctx.Err() != nil {
+					return Joined{}, ctx.Err()
+				}
+				return Joined{}, differentChats(j.Home)
+			} else if !can {
 				return Joined{}, differentChats(j.Home)
 			}
 		}
@@ -202,7 +207,12 @@ func adoptWithDevice(ctx context.Context, j Joining, grant Grant, dev *identity.
 		return Joined{Already: true}, nil
 	}
 	if err == nil && !j.Replace && held.ID() != grant.Identity.ID() && !slices.Contains(grant.Replaces, held.ID()) {
-		if ok, err := identity.Joinable(j.Home); err != nil || !ok {
+		if ok, err := identity.JoinableContext(ctx, j.Home); err != nil {
+			if ctx.Err() != nil {
+				return Joined{}, ctx.Err()
+			}
+			return Joined{}, differentChats(j.Home)
+		} else if !ok {
 			return Joined{}, differentChats(j.Home)
 		}
 	}
@@ -249,7 +259,12 @@ func adoptWithDevice(ctx context.Context, j Joining, grant Grant, dev *identity.
 		return j.merge(grant, dev, nil)
 	}
 	if err == nil {
-		if merge, checkErr := identity.Joinable(j.Home); checkErr != nil || !merge {
+		if merge, checkErr := identity.JoinableContext(ctx, j.Home); checkErr != nil {
+			if ctx.Err() != nil {
+				return Joined{}, ctx.Err()
+			}
+			return Joined{}, differentChats(j.Home)
+		} else if !merge {
 			return Joined{}, differentChats(j.Home)
 		}
 		if err := ctx.Err(); err != nil {

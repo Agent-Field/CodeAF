@@ -293,10 +293,30 @@ func (o *appPairOperation) announceSync() {
 	sync, _ := o.backend.SyncStatus()
 	o.backend.emit.Emit(appwire.EventSyncChanged, appwire.SyncChanged{Sync: sync})
 }
+func (b *appBackend) waitStartupReady(ctx context.Context) error {
+	if b.startupDone == nil {
+		return nil
+	}
+	select {
+	case <-b.startupDone:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (o *appPairOperation) perform(p appwire.PairStartParams) (error, bool) {
 	dir := o.backend.relayHome()
 	if reason := cell.UnavailableReason(); reason != "" {
 		return errors.New(reason), false
+	}
+	if o.joining {
+		// Wait for asynchronous startup initialization (crews sweep and
+		// automations store open) so a freshly reopened home never refuses a
+		// pairing code while startup is still finishing on disk.
+		if err := o.backend.waitStartupReady(o.ctx); err != nil {
+			return err, false
+		}
 	}
 	if p.Name != "" && !o.joining {
 		if _, err := devname.Set(dir, p.Name); err != nil {
