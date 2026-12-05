@@ -882,17 +882,24 @@ func taskModelsPin(rows []TaskModelRow, providers []CrewProvider, served func(mo
 		}
 	}
 	base := pinBase(id)
-	exact := stripCrewRoute(base)
-	row, ok := taskRowExact(rows, exact, provider)
-	if !ok && provider != "" {
-		if prefix, unqualified, found := strings.Cut(exact, "/"); found && strings.EqualFold(prefix, provider) {
-			row, ok = taskRowExact(rows, unqualified, provider)
-		}
-	}
-	// Lineage can replace a tagged ID with a different route. Keep the
-	// alias lookup for pins that name a model without a route suffix.
-	if !ok && !strings.Contains(base, ":") {
+	var row TaskModelRow
+	var ok bool
+	if !strings.Contains(base, ":") {
+		// AN ID WITHOUT A SUFFIX RESOLVES AS IT ALWAYS DID, through lineage: the
+		// snapshot or alias a person typed finds the row the catalog lists.
 		row, ok = taskRowFor(rows, base, provider)
+	} else {
+		// A SUFFIXED ID IS THE MODEL'S OWN NAME (`flint:latest`, `vendor/model:free`)
+		// and only a row listing exactly that id is it. Lineage ignores such
+		// suffixes and would hand back the bare model, silently dropping the
+		// route the person chose, so it is never tried here.
+		exact := stripCrewRoute(base)
+		row, ok = taskRowExact(rows, exact, provider)
+		if !ok && provider != "" {
+			if prefix, unqualified, found := strings.Cut(exact, "/"); found && strings.EqualFold(prefix, provider) {
+				row, ok = taskRowExact(rows, unqualified, provider)
+			}
+		}
 	}
 	if !ok && served != nil {
 		if listed, offered := served(base, provider); offered {

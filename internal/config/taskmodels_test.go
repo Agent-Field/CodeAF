@@ -78,6 +78,20 @@ func TestTaskModelsPinKeepsListedSuffixes(t *testing.T) {
 	}
 }
 
+// AN ID WITHOUT A SUFFIX RESOLVES AS IT DID BEFORE #3002: the first listed row of
+// its lineage, not the row whose id happens to match it exactly.
+func TestTaskModelsPinWithoutASuffixStillResolvesThroughLineage(t *testing.T) {
+	rows := []TaskModelRow{
+		{Model: crewroute.Model{ID: "vendor/model-0731"}, Provider: "openrouter"},
+		{Model: crewroute.Model{ID: "vendor/model"}, Provider: "openrouter"},
+	}
+	providers := []CrewProvider{{ID: "openrouter", Name: "OpenRouter"}}
+	pin, err := taskModelsPin(rows, providers, nil, CrewPin{Model: "vendor/model", Provider: "openrouter"}, "the one model")
+	if want := (CrewPin{Model: "vendor/model-0731", Provider: "openrouter"}); err != nil || pin != want {
+		t.Errorf("pin vendor/model: got %+v, %v, want %+v", pin, err, want)
+	}
+}
+
 // rawRows is the task-model rows' bytes, for "nothing else moved".
 func rawRows(t *testing.T, dir string) map[string]string {
 	t.Helper()
