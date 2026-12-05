@@ -4,12 +4,20 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sync"
 
 	"github.com/Agent-Field/codeaf/internal/inventory"
 )
 
 // serviceBinaries are the tools that also count as an available service.
 var serviceBinaries = []string{"postgres", "psql", "mysqld", "redis-server"}
+
+// probeParallel is the most version probes a look at the machine keeps running
+// at once. A probe is a child process; the bound is what keeps a computer with
+// many tools installed from being handed a burst of them in one breath, and a
+// handful of hung ones from holding the rest back for each of their five
+// seconds in turn.
+const probeParallel = 8
 
 // Local gathers the capabilities of this machine for the tools the probe table
 // knows.
@@ -18,6 +26,14 @@ func Local() Capabilities { return LocalFor(inventory.Inventory{}, os.Getenv("PA
 // LocalFor is Local that also looks for every tool and service the inventory
 // names, so a tool outside the probe table is found when it is really there,
 // and looks on pathList rather than the process's own PATH.
+//
+// THE PROBES RUN TOGETHER, THE ANSWER IS THE SAME ONE. Each tool's version is a
+// child process of its own, and on a computer with many tools (a Windows-side
+// pnpm, rustc, pip, a pyenv shim) they added up to seconds when asked one
+// after another, which is the whole time a moved chat waits to arrive. They are
+// asked at most [probeParallel] at a time, each name once, and the value is
+// built here afterwards from the answers by name, so it cannot depend on which
+// finished first.
 func LocalFor(inv inventory.Inventory, pathList string) Capabilities {
 	c := Capabilities{
 		Platform: Platform{OS: runtime.GOOS, Arch: runtime.GOARCH},
@@ -25,9 +41,10 @@ func LocalFor(inv inventory.Inventory, pathList string) Capabilities {
 		Services: map[string]string{},
 		GPU:      localGPU(),
 	}
-	for _, name := range lookupNames(inv) {
-		if path, ok := inventory.Resolve(name, pathList); ok {
-			c.Tools[name] = inventory.Version(name, path)
+	names := distinct(lookupNames(inv))
+	for i, found := range lookUp(names, func(name string) sighting { return onPath(name, pathList) }) {
+		if found.ok {
+			c.Tools[names[i]] = found.version
 		}
 	}
 	for _, name := range append(serviceBinaries, serviceNames(inv)...) {
@@ -36,6 +53,65 @@ func LocalFor(inv inventory.Inventory, pathList string) Capabilities {
 		}
 	}
 	return c
+}
+
+// sighting is what one name came to: whether it is on the path, and the version
+// line it printed ("" when it has no probe or does not answer).
+type sighting struct {
+	ok      bool
+	version string
+}
+
+// onPath finds one name on pathList and asks the binary it found for its version.
+func onPath(name, pathList string) sighting {
+	path, ok := inventory.Resolve(name, pathList)
+	if !ok {
+		return sighting{}
+	}
+	return sighting{ok: true, version: inventory.Version(name, path)}
+}
+
+// lookUp runs ask for each name, at most [probeParallel] at once, and returns
+// the answers in the order of names whichever finished first. A fault in one
+// of the lookups is raised here, in the caller's own goroutine and once the
+// rest have ended, as it would have been when they ran one after another.
+func lookUp(names []string, ask func(name string) sighting) []sighting {
+	found := make([]sighting, len(names))
+	faults := make([]any, len(names))
+	var wg sync.WaitGroup
+	gate := make(chan struct{}, probeParallel)
+	for i, name := range names {
+		gate <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-gate }()
+			defer func() { faults[i] = recover() }()
+			found[i] = ask(name)
+		}()
+	}
+	wg.Wait()
+	for _, fault := range faults {
+		if fault != nil {
+			panic(fault)
+		}
+	}
+	return found
+}
+
+// distinct keeps the first of each name. A tool the probe table knows is also
+// named by the inventory whenever the chat used it, and asking its version
+// twice would only spend the same child process again for the same answer.
+func distinct(names []string) []string {
+	seen := make(map[string]bool, len(names))
+	out := names[:0:0]
+	for _, name := range names {
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func lookupNames(inv inventory.Inventory) []string {
