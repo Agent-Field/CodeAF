@@ -1,14 +1,60 @@
 package tui3
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	modelcatalog "github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
+	"github.com/Agent-Field/codeaf/internal/modelsource/sourcestub"
 	"github.com/Agent-Field/codeaf/internal/router"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
+
+// C1 and C2 exercise the crew command because a pin must survive a fresh read
+// for the crew screen to name it, while the same command refuses unlisted tags.
+func TestCrewSnapshotOllamaPin(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	a, dir := crewLab(t)
+	stub := sourcestub.New("flint:latest", "qwen3:8b")
+	t.Cleanup(stub.Close)
+	source := testModelSource(t, "ollama")
+	source.Address = stub.URL()
+	outcome, err := config.ConnectService(context.Background(), dir, config.PersistedSource{
+		ID: "ollama", Written: "ollama", Order: 1,
+	}, source, nil)
+	if err != nil || outcome.Kind != modelsource.OutcomeConnected {
+		t.Fatalf("Ollama connection = %+v, %v", outcome, err)
+	}
+	connected, ok := config.ResolveSources(dir, config.APIKeyAt(dir), config.DefaultBaseURL).ByID("ollama")
+	if !ok {
+		t.Fatal("Ollama connection was not saved")
+	}
+	var models []modelcatalog.Model
+	for _, id := range outcome.ModelIDs {
+		models = append(models, modelcatalog.Model{ID: id})
+	}
+	if err := modelcatalog.Remember(config.CatalogOptionsFor(connected, dir), models); err != nil {
+		t.Fatal(err)
+	}
+	const refusal = "could not pin the worker · \"latest\" is not a thinking level. Add `low`, `medium`, `high` to a model id, or leave the level off"
+	typeLine(t, a, "/crew pin worker ollama/unlisted:latest")
+	if got := lastNote(t, a); got != refusal {
+		t.Errorf("unlisted pin note = %q, want %q", got, refusal)
+	}
+	const id = "ollama/flint:latest"
+	typeLine(t, a, "/crew pin worker "+id)
+	if pin, ok := config.CrewPinAt(dir, crewroute.Worker); !ok || pin.Model != id {
+		t.Fatalf("saved worker pin = %+v, present=%v; note: %s", pin, ok, lastNote(t, a))
+	}
+	if screen, want := crewScreen(a), "worker    "+a.icon(tokens.GPinned)+" flint:latest"; !strings.Contains(screen, want) {
+		t.Errorf("crew screen missing %q:\n%s", want, screen)
+	}
+}
 
 // THE CREW PANEL'S SCREENS, PINNED WORD FOR WORD. Each is the plain text of the
 // block exactly as the overlay draws it at one width, over the catalog crewLab

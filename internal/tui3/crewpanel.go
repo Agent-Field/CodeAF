@@ -1269,7 +1269,7 @@ func (a *app) crewPickEnter() tea.Cmd {
 			return config.SetCrewPin(dir, seat, raw)
 		}))
 	}
-	pin, _, err := config.ParseCrewPin(raw)
+	pin, _, err := config.ParseCrewPinAt(a.profileDir, raw)
 	if err == nil {
 		err = config.CrewPinAllowed(a.profileDir, pin)
 	}
