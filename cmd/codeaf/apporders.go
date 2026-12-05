@@ -947,8 +947,11 @@ func (b *appBackend) sayOrderResult(view appwire.Order, run automation.Run) {
 // order.changed for an order that is new or different, order.removed for one
 // that is gone, order.asking for a run waiting for the person, order.fired
 // for a run that started, and order.missed for one that started late.
-func (b *appBackend) watchOrders(stop <-chan struct{}) {
+func (b *appBackend) watchOrders(stop <-chan struct{}, onOpened func()) {
 	store := b.orderStore()
+	if onOpened != nil {
+		onOpened()
+	}
 	if store == nil {
 		return
 	}

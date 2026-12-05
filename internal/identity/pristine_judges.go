@@ -7,7 +7,9 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,34 +33,113 @@ type judge func(path string) (used bool, err error)
 // rules names the judge of each entry of a folder, by glob.
 type rules map[string]judge
 
+// errTransientStartup marks a known in-flight atomic temp file or SQLite
+// rollback journal seen while another goroutine or process is starting up.
+var errTransientStartup = errors.New("startup write in progress")
+
+const withinRescanAttempts = 5
+
 // within judges a folder by its entries: each must match a glob in the rules and
 // be no use. An entry that no glob names is use, so an unknown file stays safe.
 func within(r rules) judge {
+	return withinTransient(r)
+}
+
+// withinTransient is [within] that tags known in-flight atomic temp files and
+// SQLite rollback journals with [errTransientStartup] while still failing
+// immediately on any non-transient local work.
+func withinTransient(r rules, transient ...string) judge {
 	return func(path string) (bool, error) {
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return true, err
-		}
-		for _, e := range entries {
-			if used, err := r.of(e.Name())(filepath.Join(path, e.Name())); used || err != nil {
+		for attempt := 0; attempt < withinRescanAttempts; attempt++ {
+			entries, err := os.ReadDir(path)
+			if err != nil {
 				return true, err
 			}
+			rescan := false
+			sawTransient := false
+			for _, e := range entries {
+				child := filepath.Join(path, e.Name())
+				j, ok := r.lookup(e.Name())
+				if !ok {
+					matchesTransient, err := isTransientStartupFile(child, transient)
+					if err != nil {
+						if errors.Is(err, fs.ErrNotExist) {
+							rescan = true
+							break
+						}
+						return true, err
+					}
+					if matchesTransient {
+						sawTransient = true
+						continue
+					}
+					return true, nil
+				}
+				used, err := j(child)
+				if errors.Is(err, errTransientStartup) {
+					sawTransient = true
+					continue
+				}
+				if err != nil && errors.Is(err, fs.ErrNotExist) {
+					rescan = true
+					break
+				}
+				if used || err != nil {
+					return true, err
+				}
+			}
+			if rescan {
+				continue
+			}
+			if sawTransient {
+				return true, errTransientStartup
+			}
+			return false, nil
 		}
+		return true, errTransientStartup
+	}
+}
+
+func isTransientStartupFile(path string, patterns []string) (bool, error) {
+	if len(patterns) == 0 {
 		return false, nil
 	}
+	base := filepath.Base(path)
+	matched := false
+	for _, pattern := range patterns {
+		if ok, _ := filepath.Match(pattern, base); ok {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false, nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().IsRegular(), nil
+}
+
+func (r rules) lookup(name string) (judge, bool) {
+	// Exact startup names outrank directory globs; Go map order must never
+	// decide whether an existing file is mistaken for a directory (C30.4).
+	if exact, ok := r[name]; ok {
+		return exact, true
+	}
+	for glob, j := range r {
+		if ok, _ := filepath.Match(glob, name); ok {
+			return j, true
+		}
+	}
+	return nil, false
 }
 
 // of is the judge that owns one name, or the judge of an unknown name.
 func (r rules) of(name string) judge {
-	// Exact startup names outrank directory globs; Go map order must never
-	// decide whether an existing file is mistaken for a directory (C30.4).
-	if exact, ok := r[name]; ok {
-		return exact
-	}
-	for glob, j := range r {
-		if ok, _ := filepath.Match(glob, name); ok {
-			return j
-		}
+	if j, ok := r.lookup(name); ok {
+		return j
 	}
 	return unknown
 }
@@ -342,6 +423,9 @@ const graphRoot = "root"
 // messages, memories, charters, ...), node and fact is work the person did. It
 // is opened read-only so judging a home never changes it.
 func bareGraph(path string) (bool, error) {
+	if databaseJournalPresent(path) {
+		return true, errTransientStartup
+	}
 	if sound, err := soundDatabase(path); !sound || err != nil {
 		return true, err
 	}
@@ -350,7 +434,7 @@ func bareGraph(path string) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	uri.RawQuery = "mode=ro"
+	uri.RawQuery = readOnlySQLiteQuery
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return true, err
@@ -358,6 +442,9 @@ func bareGraph(path string) (bool, error) {
 	defer db.Close()
 	tables, err := graphTables(db)
 	if err != nil {
+		if databaseJournalPresent(path) {
+			return true, errTransientStartup
+		}
 		return true, err
 	}
 	for _, table := range tables {

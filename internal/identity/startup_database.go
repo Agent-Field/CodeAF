@@ -2,15 +2,29 @@ package identity
 
 import (
 	"database/sql"
+	"os"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/sqliteuri"
 	"github.com/Agent-Field/codeaf/internal/store"
 )
 
+// readOnlySQLiteQuery waits for a concurrent startup writer (WAL activation,
+// initial schema DDL, or empty-pass metadata) instead of failing immediately
+// with SQLITE_BUSY while a freshly opened home is still starting.
+const readOnlySQLiteQuery = "mode=ro&_pragma=busy_timeout(5000)"
+
+func databaseJournalPresent(path string) bool {
+	info, err := os.Lstat(path + "-journal")
+	return err == nil && info.Mode().IsRegular()
+}
+
 // databaseWork reads only named schemas. A new table is evidence we do not know
 // what can be lost, even when that table currently has no rows.
 func databaseWork(path string, predicates map[string]string, mergeMemory bool) (bool, error) {
+	if databaseJournalPresent(path) {
+		return true, errTransientStartup
+	}
 	if sound, err := soundDatabase(path); !sound || err != nil {
 		return true, err
 	}
@@ -18,7 +32,7 @@ func databaseWork(path string, predicates map[string]string, mergeMemory bool) (
 	if err != nil {
 		return true, err
 	}
-	uri.RawQuery = "mode=ro"
+	uri.RawQuery = readOnlySQLiteQuery
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return true, err
@@ -26,6 +40,9 @@ func databaseWork(path string, predicates map[string]string, mergeMemory bool) (
 	defer db.Close()
 	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
 	if err != nil {
+		if databaseJournalPresent(path) {
+			return true, errTransientStartup
+		}
 		return true, err
 	}
 	var names []string

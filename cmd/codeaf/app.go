@@ -277,7 +277,14 @@ func runApp(args []string) error {
 	// And the turn the Factory manager gives a job's main agent when the
 	// person has words for it (factory_foreman_press.go).
 	defer installAppLocalTell(backend)()
-	guard.Go("app/crews-start", func() { backend.crews() })
+	var startupWG sync.WaitGroup
+	startupDone := make(chan struct{})
+	backend.startupDone = startupDone
+	startupWG.Add(2)
+	guard.Go("app/crews-start", func() {
+		defer startupWG.Done()
+		backend.crews()
+	})
 	// THE APP IS AN OPEN WINDOW for as long as it runs, so the clock that runs
 	// standing orders runs while it is open (apporders.go).
 	orders, closeOrders := appOrdersStore()
@@ -287,7 +294,16 @@ func runApp(args []string) error {
 	if err := backend.settleDayLimit(); err == nil {
 		defer keepAutomationsWindow("app")()
 	}
-	guard.Go("app/orders", func() { backend.watchOrders(backend.sweepStop) })
+	var ordersOpened sync.Once
+	markOrdersOpened := func() { ordersOpened.Do(startupWG.Done) }
+	guard.Go("app/orders", func() {
+		defer markOrdersOpened()
+		backend.watchOrders(backend.sweepStop, markOrdersOpened)
+	})
+	guard.Go("app/startup-ready", func() {
+		startupWG.Wait()
+		close(startupDone)
+	})
 	// Personal Afi's brain is up before hello, which offers afi.topics only
 	// while it runs (afibrain_host.go).
 	defer backend.startAfiBrain()()
@@ -813,6 +829,9 @@ type appBackend struct {
 	// off.
 	memoryStore appMemoryStore
 	// orderStore is the automations store standing orders are kept in
+	// and startupDone closes once background startup initialization
+	// (crews and automations store open) has finished its initial writes.
+	startupDone chan struct{}
 	// (apporders.go); nil is standing orders off.
 	orderStore appOrderStore
 	// afi is personal Afi's brain while it runs (afibrain_host.go); nil is off.

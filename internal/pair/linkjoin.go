@@ -56,7 +56,7 @@ const retryPause = 2 * time.Second
 // JoinByLink asks to join, waits to be approved, and installs what it is sent.
 // It ends with ErrLinkExpired when nobody answers within the request's life.
 func JoinByLink(ctx context.Context, reqs directory.Requests, j LinkJoining, ui LinkUI) (LinkJoined, error) {
-	if _, err := j.free(); err != nil {
+	if _, err := j.freeContext(ctx); err != nil {
 		return LinkJoined{}, err
 	}
 	me, err := newAsker()
@@ -79,6 +79,10 @@ func JoinByLink(ctx context.Context, reqs directory.Requests, j LinkJoining, ui 
 // A computer that has only been started holds nothing to lose, so it joins
 // without being told to replace; one that is used keeps its chats unless told.
 func (j LinkJoining) free() (LinkJoining, error) {
+	return j.freeContext(context.Background())
+}
+
+func (j LinkJoining) freeContext(ctx context.Context) (LinkJoining, error) {
 	if j.Replace {
 		return j, nil
 	}
@@ -90,8 +94,11 @@ func (j LinkJoining) free() (LinkJoining, error) {
 	if j.Revoked && !identity.Solo(j.Home) {
 		return j, nil
 	}
-	fresh, err := identity.Joinable(j.Home)
+	fresh, err := identity.JoinableContext(ctx, j.Home)
 	if err != nil {
+		if ctx.Err() != nil {
+			return j, ctx.Err()
+		}
 		return j, ErrDifferentChats
 	}
 	if !fresh {
@@ -196,7 +203,7 @@ func (a *asker) install(ctx context.Context, j LinkJoining, g LinkGrant) (LinkJo
 	if err != nil {
 		return LinkJoined{}, ErrBadGrant
 	}
-	j, err = j.free() // the wait was long; the computer may have been used since
+	j, err = j.freeContext(ctx) // the wait was long; the computer may have been used since
 	if err != nil {
 		return LinkJoined{}, err
 	}

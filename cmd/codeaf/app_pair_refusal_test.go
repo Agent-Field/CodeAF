@@ -119,6 +119,30 @@ func wantCannotJoin(t *testing.T, failed appwire.Pairing, message string) {
 	}
 }
 
+// e2PairWaitQuestion waits for A's approval prompt while failing immediately
+// if the joining side (B) refuses or cancels, instead of timing out on A.
+func e2PairWaitQuestion(t *testing.T, wa *actionWire, offer string, wb *actionWire, join string) *appwire.PairQuestion {
+	t.Helper()
+	var got appwire.Pairing
+	appSyncWait(t, "pair question", func() bool {
+		if bp := machineCall[appwire.PairGetResult](t, wb, "pair.get", appwire.PairGetParams{ID: join}).Pairing; bp != nil {
+			if bp.State == "failed" || bp.State == "cancelled" {
+				t.Fatalf("joining computer ended early (%s): %+v", bp.State, bp.Error)
+			}
+		}
+		p := machineCall[appwire.PairGetResult](t, wa, "pair.get", appwire.PairGetParams{ID: offer}).Pairing
+		if p == nil {
+			return false
+		}
+		got = *p
+		if got.State == "failed" {
+			t.Fatalf("pair failed: %+v", got)
+		}
+		return got.State == "question"
+	})
+	return got.Question
+}
+
 // A COMPUTER WITH ITS OWN IDENTITY AND A CHAT, AND NO OTHER COMPUTER IN THAT
 // IDENTITY, IS REFUSED BEFORE THE OTHER COMPUTER IS ASKED. It is not solo (an
 // older build ended the marker when it showed a code, or the computers it shared
@@ -172,7 +196,7 @@ func TestAppPairOwnChatsRefusedBeforeApproval(t *testing.T) {
 		t.Fatalf("the reopened profile should start unpaired: %+v", fresh)
 	}
 	offer, join = offerAndUse(t, wa, wb)
-	q := e2PairWait(t, wa, offer, "question").Question
+	q := e2PairWaitQuestion(t, wa, offer, wb, join)
 	machineCall[appwire.PairResult](t, wa, "pair.answer", appwire.PairAnswerParams{ID: offer, Question: q.ID, Option: "y"})
 	if done := e2PairWait(t, wb, join, "done"); !done.Restart {
 		t.Fatal("pairing the newly opened home did not request a restart")
@@ -333,4 +357,56 @@ func TestAppPairCancelAfterYesIsNotConfirmed(t *testing.T) {
 	if got.State != "failed" || got.Error == nil || !strings.HasPrefix(got.Error.Message, "Pairing was not confirmed by B") || slices.Contains(got.Lines, appPairCancelled) {
 		t.Fatalf("a cancel after yes ended with %+v", got)
 	}
+}
+
+// A FRESHLY OPENED HOME STILL RUNNING ITS ASYNC STARTUP WAITS RATHER THAN
+// REFUSING WITH "local work of its own", AND STILL HONORS CANCEL WHILE WAITING.
+func TestAppPairUseCodeWaitsForStartupReady(t *testing.T) {
+	celltest.Available(t)
+	relay := e2Relay(t)
+	t.Setenv(syncsetup.URLVar, relay.URL)
+
+	dirA := t.TempDir()
+	_, recA, wa := appDeviceBackend(t, dirA)
+	dirB := t.TempDir()
+	if _, err := identity.EnsureSolo(dirB); err != nil {
+		t.Fatal(err)
+	}
+	joining, recB, wb := appDeviceBackend(t, dirB)
+	defer assertAppPairCopyM9(t, recA)
+	defer assertAppPairCopyM9(t, recB)
+
+	startupDone := make(chan struct{})
+	joining.startupDone = startupDone
+	// Simulate an in-flight startup file that finishes before startupDone closes.
+	inFlight := filepath.Join(dirB, "in-flight-startup-marker")
+	if err := os.WriteFile(inFlight, []byte("starting"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	offer, join := offerAndUse(t, wa, wb)
+	// Confirm B is waiting in preparing rather than failing while startup runs.
+	if got := machineCall[appwire.PairGetResult](t, wb, "pair.get", appwire.PairGetParams{ID: join}).Pairing; got == nil || got.State != "preparing" {
+		t.Fatalf("B state while startup runs = %+v, want preparing", got)
+	}
+	if err := os.Remove(inFlight); err != nil {
+		t.Fatal(err)
+	}
+	close(startupDone)
+
+	q := e2PairWaitQuestion(t, wa, offer, wb, join)
+	machineCall[appwire.PairResult](t, wa, "pair.answer", appwire.PairAnswerParams{ID: offer, Question: q.ID, Option: "y"})
+	if done := e2PairWait(t, wb, join, "done"); !done.Restart {
+		t.Fatal("pairing after startup finished did not request a restart")
+	}
+	e2PairWait(t, wa, offer, "done")
+
+	// Cancelling while waiting on startupDone unblocks immediately as cancelled.
+	dirC := t.TempDir()
+	blocked, _, wc := appDeviceBackend(t, dirC)
+	blocked.startupDone = make(chan struct{})
+	offer2, join2 := offerAndUse(t, wa, wc)
+	machineCall[appwire.PairResult](t, wc, "pair.cancel", appwire.IDParams{ID: join2})
+	e2PairWait(t, wc, join2, "cancelled")
+	machineCall[appwire.PairResult](t, wa, "pair.cancel", appwire.IDParams{ID: offer2})
 }
