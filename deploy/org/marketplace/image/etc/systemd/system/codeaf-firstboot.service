@@ -1,0 +1,18 @@
+# Apply instance configuration after cloud-init has finished collecting user data.
+[Unit]
+Description=Configure codeaf on first boot
+# Ubuntu orders cloud-final after multi-user.target, which requests this service.
+DefaultDependencies=no
+Wants=cloud-final.service
+Requires=docker.service
+After=basic.target cloud-final.service docker.service
+Before=shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=!/var/lib/codeaf/firstboot.done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/codeaf-firstboot
+
+[Install]
+WantedBy=multi-user.target

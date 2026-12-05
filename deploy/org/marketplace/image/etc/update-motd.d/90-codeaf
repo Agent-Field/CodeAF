@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Show the organization address and a link only when the server confirms it is usable.
+set -euo pipefail
+# shellcheck source=image/usr/local/lib/codeaf/common.sh
+source /usr/local/lib/codeaf/common.sh
+show_domain
+claim_status show

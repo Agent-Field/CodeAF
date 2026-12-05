@@ -1,0 +1,199 @@
+# Launch a published codeaf AMI with a public web endpoint and optional restricted SSH.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Launch a self-hosted codeaf organization server on a marketplace AMI.
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: Instance
+        Parameters: [ImageId, InstanceType, VolumeSize, KeyName]
+      - Label:
+          default: Networking
+        Parameters: [VpcId, SubnetId, AdminCidr, WebCidr, AllocateElasticIp]
+      - Label:
+          default: Organization and HTTPS
+        Parameters: [OrgName, Domain, RelayDomain, Tls, AcmeEmail]
+      - Label:
+          default: Optional service credentials
+        Parameters: [OpenRouterApiKey, GitHubToken]
+
+Parameters:
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Description: Published codeaf AMI in this region.
+    Default: ami-0123456789abcdef0
+  InstanceType:
+    Type: String
+    Default: t3.large
+    AllowedValues: [t3.large, t3.xlarge, t3a.large, t3a.xlarge, m6i.large, m6i.xlarge, m7i.large]
+  KeyName:
+    Type: String
+    Default: ''
+    Description: An existing EC2 key pair name. Leave empty to omit the key.
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Public subnet in the selected VPC with an internet gateway route.
+  Domain:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[A-Za-z0-9.-]{0,253}$'
+    Description: Organization DNS name. Leave empty to derive it from the public IPv4 address.
+  RelayDomain:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[A-Za-z0-9.-]{0,253}$'
+    Description: Separate DNS name for the relay.
+  Tls:
+    Type: String
+    Default: acme
+    AllowedValues: [acme, internal, 'off']
+  AcmeEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([A-Za-z0-9_.+%=-]+@[A-Za-z0-9.-]+)?$'
+  OrgName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[^"\\$\x00-\x1f\x7f]{0,300}$'
+  OpenRouterApiKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+    AllowedPattern: '^[A-Za-z0-9_.~+/=:@-]{0,300}$'
+  GitHubToken:
+    Type: String
+    Default: ''
+    NoEcho: true
+    AllowedPattern: '^[A-Za-z0-9_.~+/=:@-]{0,300}$'
+  AdminCidr:
+    Type: String
+    Description: An IPv4 CIDR with prefix length 1 to 32. Enter an empty value to omit SSH.
+    AllowedPattern: '^$|^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/([1-9]|[12][0-9]|3[0-2])$'
+  WebCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: IPv4 CIDR for HTTP and HTTPS. Public ACME validation needs public reachability.
+    AllowedPattern: '^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/([0-9]|[12][0-9]|3[0-2])$'
+  VolumeSize:
+    Type: Number
+    Default: 30
+    MinValue: 24
+    MaxValue: 16384
+    Description: Root gp3 volume size in GiB.
+  AllocateElasticIp:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+
+Conditions:
+  WithKey: !Not [!Equals [!Ref KeyName, '']]
+  WithAdmin: !Not [!Equals [!Ref AdminCidr, '']]
+  WithElasticIp: !Equals [!Ref AllocateElasticIp, 'true']
+  WithDomain: !Not [!Equals [!Ref Domain, '']]
+  WithTls: !Not [!Equals [!Ref Tls, 'off']]
+  WithUrl: !Or [!Condition WithDomain, !Condition WithTls]
+
+Resources:
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Web access to the codeaf organization server.
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref WebCidr
+          Description: HTTP and ACME validation.
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: !Ref WebCidr
+          Description: HTTPS.
+        - !If
+          - WithAdmin
+          - IpProtocol: tcp
+            FromPort: 22
+            ToPort: 22
+            CidrIp: !Ref AdminCidr
+            Description: Restricted SSH.
+          - !Ref AWS::NoValue
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      KeyName: !If [WithKey, !Ref KeyName, !Ref AWS::NoValue]
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: true
+          DeleteOnTermination: true
+          GroupSet: [!Ref WebSecurityGroup]
+          SubnetId: !Ref SubnetId
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+        HttpEndpoint: enabled
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: !Ref VolumeSize
+            DeleteOnTermination: true
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #cloud-config
+            # This user data carries the optional keys. The host firewall prevents containers from reaching metadata.
+            codeaf:
+              domain: "${Domain}"
+              relay_domain: "${RelayDomain}"
+              tls: "${Tls}"
+              acme_email: "${AcmeEmail}"
+              org_name: "${OrgName}"
+              openrouter_api_key: "${OpenRouterApiKey}"
+              gh_token: "${GitHubToken}"
+              public_ip: "${ReservedAddress}"
+          - ReservedAddress: !If [WithElasticIp, !Ref ElasticIp, '']
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    Condition: WithElasticIp
+    Properties:
+      Domain: vpc
+
+  ElasticIpAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Condition: WithElasticIp
+    Properties:
+      AllocationId: !GetAtt ElasticIp.AllocationId
+      InstanceId: !Ref Instance
+
+Outputs:
+  PublicIp:
+    Description: Public IPv4 address.
+    Value: !If [WithElasticIp, !Ref ElasticIp, !GetAtt Instance.PublicIp]
+  OrganizationUrl:
+    Condition: WithUrl
+    Description: HTTPS address after DNS and certificate setup.
+    Value: !If
+      - WithDomain
+      - !Sub https://${Domain}
+      - !Sub
+        - https://${DashedAddress}.sslip.io
+        - DashedAddress: !Join
+            - '-'
+            - !Split
+              - '.'
+              - !If [WithElasticIp, !Ref ElasticIp, !GetAtt Instance.PublicIp]
+  NextStep:
+    Description: With a key pair and AdminCidr configured, check the VM status over SSH.
+    Value: !Sub
+      - ssh ubuntu@${Address} sudo codeaf-status
+      - Address: !If [WithElasticIp, !Ref ElasticIp, !GetAtt Instance.PublicIp]
