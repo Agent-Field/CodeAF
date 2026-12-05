@@ -189,6 +189,54 @@ func (r record) check() error {
 	return nil
 }
 
+// storeAlreadyHolds reports whether services.json is already exactly raw, as the
+// private regular file [writeStore] makes, and makes that durable: the one case
+// where writing it again changes nothing on disk and costs a temporary file, a
+// rename and two syncs.
+//
+// ANYTHING LESS THAN EXACT IS A WRITE. A file whose bytes differ (another
+// layout, another boot), one that is a link or has another name (more than one
+// link), one with any mode but 0600 (others can read it, or it carries a
+// setuid or sticky bit), or one that changes under this look is replaced as it
+// always was, so the file stays private to the person, in the one canonical
+// form, and no other path can still write to it. Where those facts cannot be
+// read (Windows) the answer is always no.
+//
+// THE LOOK AND THE READ ARE OF ONE FILE. The name is looked at, the file is
+// opened, and the opened file must be the one the name showed and must still be
+// what the name shows afterwards; the read is bounded by the size the write
+// would make. The file is synced before the folder is: bytes that match may
+// have been put there by hand and never flushed, and the write this replaces is
+// what used to make them durable.
+func storeAlreadyHolds(dir string, raw []byte) bool {
+	path := filepath.Join(dir, storeFile)
+	named, err := os.Lstat(path)
+	if err != nil || !storePrivate(named) || named.Size() != int64(len(raw)) {
+		return false
+	}
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	held, err := file.Stat()
+	if err != nil || !os.SameFile(named, held) {
+		return false
+	}
+	have, err := io.ReadAll(io.LimitReader(file, int64(len(raw))+1))
+	if err != nil || !bytes.Equal(have, raw) || file.Sync() != nil {
+		return false
+	}
+	again, err := os.Lstat(path)
+	return err == nil && os.SameFile(held, again) && storePrivate(again)
+}
+
+// storePrivate is the file [writeStore] makes: a regular file named once, whose
+// whole mode is 0600.
+func storePrivate(info os.FileInfo) bool {
+	return info.Mode() == 0o600 && storeSingleLink(info)
+}
+
 func writeStore(dir string, raw []byte) error {
 	if len(raw) > maxStoreBytes {
 		return errors.New("kept-running service metadata is full; remove an unused service before adding another")

@@ -55,6 +55,9 @@ type Options struct {
 	Clock Clock
 	// Workers bounds concurrent checks and automatic starts; 4 when zero.
 	Workers int
+	// write puts the store's bytes on disk; [writeStore] when nil. A test
+	// hands in one that counts what Open writes.
+	write func(dir string, raw []byte) error
 }
 
 // Supervisor is the one owner of every kept-running service in this codeaf:
@@ -165,6 +168,10 @@ func Open(opts Options) (*Supervisor, error) {
 	if workers <= 0 {
 		workers = defaultWorkers
 	}
+	write := opts.write
+	if write == nil {
+		write = writeStore
+	}
 	lock, err := lockStore(opts.Dir)
 	if err != nil {
 		return nil, err
@@ -177,7 +184,7 @@ func Open(opts Options) (*Supervisor, error) {
 	}
 	base, cancel := context.WithCancel(context.Background())
 	s := &Supervisor{
-		dir: opts.Dir, rt: opts.Runtime, clock: clock, lock: lock, base: base, stop: cancel, write: writeStore,
+		dir: opts.Dir, rt: opts.Runtime, clock: clock, lock: lock, base: base, stop: cancel, write: write,
 		seq: image.Seq, entries: map[string]*entry{}, consent: image.Consent, free: workers, workers: workers,
 		listeners: map[int]func(Event){}, pending: map[string]Event{}, fences: map[string]int{},
 		kick: make(chan struct{}, 1), quit: make(chan struct{}),
@@ -1589,6 +1596,21 @@ func (s *Supervisor) save() error {
 		return ErrClosed
 	}
 	if s.wrote && gen <= s.saved {
+		return nil
+	}
+	// THE FIRST SAVE, WHICH IS OPEN'S, WRITES ONLY WHAT WOULD CHANGE THE FILE.
+	// A start that finds services.json already holding these exact bytes is
+	// the common one (nothing kept, nothing moved, the same boot), and it is on
+	// the way to the app's hello. Every later save writes as before. The file
+	// is synced as part of that look and the folder here: a codeaf that died
+	// just after renaming the file in left it visible but not yet durable, and
+	// the write this skips is what used to make it so, with a folder that has
+	// nothing pending syncing at no cost.
+	if !s.wrote && storeAlreadyHolds(s.dir, raw) {
+		if err := syncDir(s.dir); err != nil {
+			return fmt.Errorf("%w: %v", ErrNotSaved, err)
+		}
+		s.saved, s.wrote = gen, true
 		return nil
 	}
 	if err := s.write(s.dir, raw); err != nil {
