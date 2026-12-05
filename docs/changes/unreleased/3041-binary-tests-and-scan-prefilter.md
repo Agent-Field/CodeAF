@@ -1,6 +1,6 @@
 ---
 kind: internal
-title: two engine-only tests match the engine again, and the secret scan skips words that only look like a key's start
+title: two engine-only tests match the engine again, and the secret scan skips look-alike words
 pr: 3041
 surface: [engine]
 invalidates:

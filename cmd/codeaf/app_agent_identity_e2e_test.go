@@ -143,8 +143,12 @@ func TestAppAgentIdentityBinaryE2E(t *testing.T) {
 		if err != nil {
 			t.Fatalf("shell identity environment: %v", err)
 		}
+		body, ended := strings.CutSuffix(string(env), "\n")
+		if !ended {
+			t.Fatalf("shell identity environment does not end in a newline: %q", env)
+		}
 		seen := map[string]string{}
-		for _, line := range strings.Split(strings.TrimSuffix(string(env), "\n"), "\n") {
+		for _, line := range strings.Split(body, "\n") {
 			name, value, _ := strings.Cut(line, "=")
 			if _, again := seen[name]; again {
 				t.Fatalf("shell identity environment names %s twice: %q", name, env)

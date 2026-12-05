@@ -95,6 +95,9 @@ func contentRule(name, pattern string, leads ...string) rule {
 	bounded := strings.HasPrefix(pattern, `\b`)
 	for i, lead := range leads {
 		leadB[i] = []byte(lead)
+		if lead == "" {
+			panic("keys: rule " + name + " has an empty lead, which every chunk holds")
+		}
 		if bounded && !isWordByte(lead[0]) {
 			panic("keys: lead " + lead + " of rule " + name + " does not open with a word byte, so the expression's \\b cannot be used to reject it")
 		}

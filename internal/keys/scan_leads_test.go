@@ -317,6 +317,15 @@ func TestAScanFlagsKeysAndNotTheWordsThatHoldTheirLeads(t *testing.T) {
 		{"\xffsk-" + key, "api-key-sk"},
 		{"task-specific then sk-" + key, "api-key-sk"},
 		{strings.Repeat("x", 65536-6) + " sk-" + key, "api-key-sk"},
+		// THE EDGE OF A READ IS A BOUNDARY, in the old search as in the new: the scan
+		// tests each 64 KiB buffer on its own, and the second one begins at the 128
+		// bytes it keeps from the first, so a lead that sits exactly there has no
+		// byte before it. The word before "sk-" is no word to that buffer, and the
+		// file is flagged although the whole file has "asksk-" there. Kept as it is;
+		// moving the overlap is a decision for its own change.
+		{strings.Repeat("a", scanReadSize-scanOverlap) + "sk-" + key + strings.Repeat(" ", 200), "api-key-sk"},
+		{strings.Repeat("a", scanReadSize-scanOverlap-1) + " sk-" + key + strings.Repeat(" ", 200), "api-key-sk"},
+		{strings.Repeat("a", scanReadSize-scanOverlap+1) + "sk-" + key + strings.Repeat(" ", 200), ""},
 		{"xoxb-" + slack, "slack-token"},
 		{"token: xoxp-" + slack, "slack-token"},
 		{"xoxo, then xoxb-" + slack, "slack-token"},
@@ -343,8 +352,8 @@ func TestAScanFlagsKeysAndNotTheWordsThatHoldTheirLeads(t *testing.T) {
 }
 
 // A chunk of text and source that holds the lookalikes costs a byte search and
-// nothing more. Compare with `git stash`: before the boundary search it paid
-// for the "sk-" and "xox" expressions on every chunk that held "task-" or "xoxo".
+// nothing more. Before the boundary search every chunk that held "task-" or
+// "xoxo" also paid for the "sk-" and "xox" expressions.
 func BenchmarkContentRulesOnLookalikeText(b *testing.B) {
 	text := []byte(ordinaryText + lookalikeText)
 	chunk := bytes.Repeat(text, scanReadSize/len(text)+1)[:scanReadSize]
