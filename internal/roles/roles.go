@@ -17,6 +17,7 @@ package roles
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -895,6 +896,62 @@ func ValidEffort(word string) bool {
 		}
 	}
 	return false
+}
+
+// LevelLike reports whether a word that is not one of [Efforts] still reads as
+// an attempt at a thinking level: a word the effort ladders use for one
+// (`off`, `max`, `xhigh`), a common abbreviation (`mid`), or a level typed
+// wrong by one insertion, deletion, substitution or adjacent swap (`hgih`).
+//
+// It is the one question the tier gate ([config.ValidateTierValue]) asks of a
+// `:suffix`. A suffix that is NOT level-like is a model's own tag, `:latest` or
+// `:8b` or `:nitro`, and belongs to the id; only a level-like word is refused,
+// so a misspelled level still gets a clear settings error instead of becoming a
+// model id no provider serves. [SplitEffort] is the reader and is not changed.
+func LevelLike(word string) bool {
+	word = strings.ToLower(strings.TrimSpace(word))
+	if ValidEffort(word) {
+		return false
+	}
+	// The effort ladder uses auto, off, xhigh and max. The provider's
+	// modelapi reasoning parser also knows none and minimal, and its tests
+	// exercise ultra. Mid and med are common abbreviations of medium.
+	switch word {
+	case "auto", "off", "xhigh", "max", "none", "minimal", "ultra", "mid", "med":
+		return true
+	}
+	for _, effort := range Efforts {
+		if oneEffortEdit([]rune(word), []rune(effort)) {
+			return true
+		}
+	}
+	return false
+}
+
+// oneEffortEdit checks whether a single insertion, deletion, substitution,
+// or adjacent transposition accounts for the first mismatch.
+func oneEffortEdit(shorter, longer []rune) bool {
+	if len(shorter) > len(longer) {
+		shorter, longer = longer, shorter
+	}
+	extra := len(longer) - len(shorter)
+	if extra > 1 {
+		return false
+	}
+	for i, char := range shorter {
+		if char == longer[i] {
+			continue
+		}
+		if extra == 1 {
+			return slices.Equal(shorter[i:], longer[i+1:])
+		}
+		if slices.Equal(shorter[i+1:], longer[i+1:]) {
+			return true
+		}
+		return i+1 < len(shorter) && char == longer[i+1] &&
+			shorter[i+1] == longer[i] && slices.Equal(shorter[i+2:], longer[i+2:])
+	}
+	return extra == 1
 }
 
 // call is [SplitEffort] as a [Call].

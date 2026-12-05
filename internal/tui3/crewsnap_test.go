@@ -1,11 +1,14 @@
 package tui3
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
+	"github.com/Agent-Field/codeaf/internal/modelsource/sourcestub"
 	"github.com/Agent-Field/codeaf/internal/router"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
@@ -48,6 +51,37 @@ func TestCrewSnapshotPanel(t *testing.T) {
 │  cap       per task $5 · crew daily cap none                                                     │
 │            the daily limit, $500, still covers everything codeaf spends · /budget                │
 ╰─ enter change · esc close · ? keys ──────────────────────────────────────────────────────────────╯`)
+}
+
+// AN OLLAMA MODEL WITH A TAG CAN BE PINNED AND IS SHOWN IN /crew (#3002): the
+// pin `ollama/flint:latest` is written through the door the panel uses and the
+// worker row names the model. Whether the crew OFFERS local models is a separate
+// matter; this is the pin.
+func TestCrewSnapshotOllamaPin(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	a, dir := crewLab(t)
+	server := sourcestub.New("flint:latest")
+	t.Cleanup(server.Close)
+	source := testModelSource(t, "ollama")
+	source.Address = server.URL()
+	outcome, err := config.ConnectService(context.Background(), dir, config.PersistedSource{
+		ID: "ollama", Written: "ollama", Order: 1,
+	}, source, nil)
+	if err != nil || outcome.Kind != modelsource.OutcomeConnected {
+		t.Fatalf("Ollama connection = %+v, %v", outcome, err)
+	}
+	const id = "ollama/flint:latest"
+	if err := config.SetCrewPin(dir, crewroute.Worker, id); err != nil {
+		t.Fatal(err)
+	}
+	typeLine(t, a, "/crew")
+	screen := crewScreen(a)
+	want := "worker    " + a.icon(tokens.GPinned) + " flint:latest"
+	if !strings.Contains(screen, want) {
+		t.Fatalf("crew screen missing %q:\n%s", want, screen)
+	}
+	t.Logf("worker pin displays %q", want)
 }
 
 // A WEAK PINNED CHECKER IS WARNED ABOUT BY NAME, under the rows, however strong

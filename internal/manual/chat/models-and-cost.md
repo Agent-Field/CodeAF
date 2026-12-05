@@ -1292,18 +1292,29 @@ asks for high thinking separately.
   the one-shot role calls only, never the work inside a task. At a headless door —
   `codeaf do`, `exec`, `plan` or `run` — the pin fills a seat instead, and every request
   the seat sends carries its level.
-- **Any other suffix is refused**, in words: *"off" is not a thinking level. Add `low`, `medium`,
-  `high` to a model id, or leave the level off*. It is a different request shape — it asks the
-  provider to suppress thinking outright — and some endpoints refuse it. `:max`, `:none`,
-  `:xhigh` and the other near-misses are refused the same way. That refusal is about this
-  notation alone — the effort ladder has rungs called `xhigh` and `max`, and they are a
-  separate thing from a suffix on a pin (see *Making the model think harder, deeper,
-  or less*).
+- **Model tags and routes stay in the id.** This includes `:latest`, `:8b`, `:free`
+  and `:nitro`.
+- **A suffix that reads like a level but is not one is refused**, in words: *"off" is not a
+  thinking level. Add `low`, `medium`, `high` to a model id, or leave the level off*. `:off` is a
+  different request shape — it asks the provider to suppress thinking outright — and some
+  endpoints refuse it. `:max`, `:none`, `:xhigh`, `:mid` and a mistyped level such as `:hgih`
+  are refused the same way, naming the suffix. That refusal is about this notation alone — the
+  effort ladder has rungs called `xhigh` and `max`, and they are a separate thing from a suffix
+  on a pin (see *Making the model think harder, deeper, or less*).
 - Where a level is set, the role rows print it after the id, `kimi-k3:low`, which is the
   same notation the model picker and `/status` use.
 
 The **planner** row in `/settings` → Models is a text box because a picker hands back a
 bare id, while this row may hold an id with a thinking instruction on it.
+
+## Selecting an Ollama model with a :latest tag
+
+Open **Models** in `/settings` and choose the listed Ollama model for a row such as
+**reflex** or **small work**. A tag such as `:latest` in `flint:latest` or `:8b` in
+`qwen3:8b` stays in the model id. To pin the Ollama model to a crew seat, use its full id,
+for example `/crew pin worker ollama/flint:latest`.
+
+An optional `:low`, `:medium` or `:high` at the end of a pin supplies a thinking level.
 
 ## Why is my crew thinking at low — the pin is being ignored, effort=low in the log
 
