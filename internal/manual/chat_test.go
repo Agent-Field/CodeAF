@@ -36,6 +36,8 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		page     string
 	}{
 		{"how do I give you my API key safely", "giving-a-password-or-token"},
+		// C6 requires the explanation to be reachable in the shipped manual.
+		{"I can't pick my Ollama model flint:latest, it says latest is not a thinking level", "models-and-cost#Selecting an Ollama model with a :latest tag"},
 		{"what is My space", "my-space"},
 		{"is there a private place for me inside the organization", "my-space"},
 		{"can the org admin see what is in my space", "my-space"},

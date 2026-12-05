@@ -1292,11 +1292,15 @@ asks for high thinking separately.
   the one-shot role calls only, never the work inside a task. At a headless door —
   `codeaf do`, `exec`, `plan` or `run` — the pin fills a seat instead, and every request
   the seat sends carries its level.
+- **A tag listed by Ollama stays in the model id.** Write it with the connection prefix,
+  for example `ollama/flint:latest`. The row keeps the tag as written and sends it to Ollama.
 - **Any other suffix is refused**, in words: *"off" is not a thinking level. Add `low`, `medium`,
-  `high` to a model id, or leave the level off*. It is a different request shape — it asks the
-  provider to suppress thinking outright — and some endpoints refuse it. `:max`, `:none`,
-  `:xhigh` and the other near-misses are refused the same way. That refusal is about this
-  notation alone — the effort ladder has rungs called `xhigh` and `max`, and they are a
+  `high` to a model id, or leave the level off*. That covers a tag Ollama does not list, a
+  tag written without the `ollama/` prefix, and a route suffix such as `:nitro` on a model
+  row (`/crew pin` still takes a free pool's `:free`). `:off` is a different request shape —
+  it asks the provider to suppress thinking outright — and some endpoints refuse it. `:max`,
+  `:none`, `:xhigh` and the other near-misses are refused the same way. That refusal is about
+  this notation alone — the effort ladder has rungs called `xhigh` and `max`, and they are a
   separate thing from a suffix on a pin (see *Making the model think harder, deeper,
   or less*).
 - Where a level is set, the role rows print it after the id, `kimi-k3:low`, which is the
@@ -1304,6 +1308,19 @@ asks for high thinking separately.
 
 The **planner** row in `/settings` → Models is a text box because a picker hands back a
 bare id, while this row may hold an id with a thinking instruction on it.
+
+## Selecting an Ollama model with a :latest tag
+
+Pick a model that your connected Ollama service lists in the **Models** rows,
+or enter the connection prefix with the name and tag as `ollama/<name>:<tag>`.
+For example, to pin the worker, use `/crew pin worker ollama/flint:latest`.
+codeaf keeps `ollama/flint:latest` in the saved choice and sends `flint:latest` to
+Ollama. Use the spelling Ollama lists, including the tag's capitalization.
+
+A bare `flint:latest`, or a tag that the connected Ollama service does not list,
+is refused: *"latest" is not a thinking level. Add `low`, `medium`, `high` to a
+model id, or leave the level off*. Include the `ollama/` prefix when you type a
+tagged ID. A tag spelled `low`, `medium` or `high` is read as a thinking level.
 
 ## Why is my crew thinking at low — the pin is being ignored, effort=low in the log
 
