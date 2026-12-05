@@ -218,13 +218,22 @@ func TestAFrozenRemoteConnectionNeverStallsTheHostsOwnWindow(t *testing.T) {
 	}
 
 	// The frozen guest has been closed and removed from the room.
-	if got := sess.Attached(); got != 1 {
-		t.Fatalf("attached surfaces after guest write deadline = %d, want 1 (only local)", got)
-	}
+	//
+	// THE ROOM IS LEFT WHEN THE GUEST'S SERVE LOOP RETURNS, NOT WHEN THE LOCAL
+	// WINDOW HEARS THE EVENT. A guest that overruns its write deadline only has
+	// its connection closed from inside the write (failGuestWrite); the reader
+	// ends and the serve loop leaves the room afterwards, on its own goroutine.
+	// So the local window can hold the event a moment before the room has one
+	// surface fewer, and a count taken at that moment reads two on a loaded
+	// machine. The test therefore waits for the loop to return, which is the
+	// thing that leaves the room, and counts after it.
 	select {
 	case <-guestServed:
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("frozen guest server loop did not exit after deadline overrun")
+	}
+	if got := sess.Attached(); got != 1 {
+		t.Fatalf("attached surfaces after guest write deadline = %d, want 1 (only local)", got)
 	}
 	var probe [1]byte
 	if _, err := guestSurfaceRaw.Read(probe[:]); err == nil {
@@ -330,12 +339,16 @@ func TestAFrozenRemoteConnectionNeverStallsTheHostsOwnWindow(t *testing.T) {
 		t.Fatalf("local event with frozen pipe guest = %q, want watchdog-ok", got)
 	}
 	agent.finish(turnStream2)
-	if got := sess.Attached(); got != 1 {
-		t.Fatalf("attached surfaces after pipe guest watchdog = %d, want 1", got)
-	}
+	// The same law as above: the watchdog closes the connection from its own
+	// timer, 50 ms after the write began, and the guest leaves the room when
+	// its serve loop returns. The local window's event does not wait for that,
+	// so the loop is awaited first and the room counted after it.
 	select {
 	case <-pipeGuestServed:
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("frozen pipe guest server loop did not exit after watchdog deadline")
+	}
+	if got := sess.Attached(); got != 1 {
+		t.Fatalf("attached surfaces after pipe guest watchdog = %d, want 1", got)
 	}
 }
