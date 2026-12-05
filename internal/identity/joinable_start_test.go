@@ -1,7 +1,9 @@
 package identity_test
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -32,6 +34,8 @@ func TestJoinableIgnoresTheTemporaryFilesOfAStartUpWrite(t *testing.T) {
 		"v3/automations/automations.db-journal", // another one
 		"knowledge/knowledge.sqlite-journal",    // and the knowledge store
 		"graph.db-journal",                      // and the memory graph
+		"model-catalog.json.1481702123",         // the model catalog's cache
+		".crew-credentials-3391226790.json",     // and the credential digest history
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := firstStart(t)
@@ -68,6 +72,13 @@ func TestJoinableStillRefusesWhatOnlyLooksLikeATemporaryFile(t *testing.T) {
 		{"a note named like a temporary settings file", func(t *testing.T, h string) { startupFile(t, h, ".config-mine.json", "my notes") }},
 		{"a note named like a temporary services file", func(t *testing.T, h string) { startupFile(t, h, "services/.services-mine", "my notes") }},
 		{"a note named like a temporary salt file", func(t *testing.T, h string) { startupFile(t, h, "v3/automations/.salt-mine", "my notes") }},
+		// A start's random part is a uint32 written the way Go writes one, so a number
+		// that is too large, too long or padded was not made by a start.
+		{"a temporary-looking name with a number past a uint32", func(t *testing.T, h string) { startupFile(t, h, ".tmp-4294967296", "my notes") }},
+		{"a temporary-looking name with a longer number", func(t *testing.T, h string) { startupFile(t, h, "services/.services-99999999999", "my notes") }},
+		{"a temporary-looking name with a padded number", func(t *testing.T, h string) { startupFile(t, h, ".tmp-007", "my notes") }},
+		{"a copy of the catalog cache that a person kept", func(t *testing.T, h string) { startupFile(t, h, "model-catalog.json.bak", "my notes") }},
+		{"a note named like a temporary credential digest", func(t *testing.T, h string) { startupFile(t, h, ".crew-credentials-mine.json", "my notes") }},
 		// The app's saved state is judged by what it holds, so a copy of it that is
 		// waiting to be renamed (or was left by a crash) is judged the same way.
 		{"saved settings that were never renamed into place", func(t *testing.T, h string) {
@@ -98,6 +109,42 @@ func TestJoinableTheStartUpStateStillBeingRenamedIsJoinable(t *testing.T) {
 	startupFile(t, home, "app/state.json.new", "{}")
 	if ok, err := identity.Joinable(home); err != nil || !ok {
 		t.Fatalf("the start-up state in flight was called local work: %v %v", ok, err)
+	}
+}
+
+// TestJoinableACopyOfAJudgedFileIsJudgedLikeIt: the services record and the credential
+// digest history are judged by what they hold, so the copy a crash left beside
+// them is judged by what it holds, with the judge of the file it was about to
+// become. What a start writes into it passes; anything else is the person's.
+func TestJoinableACopyOfAJudgedFileIsJudgedLikeIt(t *testing.T) {
+	const (
+		startUpServices = `{"version":1,"seq":0,"services":null}`
+		digestHistory   = `{"openrouter":{"print":"0123456789abcdef"}}` + "\n"
+	)
+	for _, tc := range []struct {
+		name, file, body string
+		joinable         bool
+	}{
+		{"a services record a start writes", "services/.services-42", startUpServices, true},
+		{"a services record that has not been written into yet", "services/.services-42", "", true},
+		{"a services record with a service in it", "services/.services-42", `{"version":1,"seq":1,"services":null}`, false},
+		{"a services record with a field nobody knows", "services/.services-42", `{"version":1,"seq":0,"services":null,"unknown":true}`, false},
+		{"a services record with a repeated field", "services/.services-42", `{"version":1,"seq":0,"seq":0,"services":null}`, false},
+		{"a services record with a consent in it", "services/.services-42", `{"version":1,"seq":0,"services":null,"consent":{"future-work":{}}}`, false},
+		{"a credential digest history a start writes", ".crew-credentials-42.json", digestHistory, true},
+		{"a credential digest history with a key in it", ".crew-credentials-42.json", `{"openrouter":{"print":"0123456789abcdef","key":"sk-example"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := firstStart(t)
+			startupFile(t, home, tc.file, tc.body)
+			ok, err := identity.Joinable(home)
+			if tc.joinable && (err != nil || !ok) {
+				t.Fatalf("what a start writes into %s was called local work: %v %v", tc.file, ok, err)
+			}
+			if !tc.joinable && ok {
+				t.Fatalf("%s holding %q was called joinable", tc.file, tc.body)
+			}
+		})
 	}
 }
 
@@ -183,5 +230,40 @@ func TestJoinableAMissingHomeIsReportedAtOnce(t *testing.T) {
 	}
 	if waited := time.Since(started); waited > 2*time.Second {
 		t.Fatalf("a missing home was waited on for %v", waited)
+	}
+}
+
+// TestJoinableContextStopsWhenItsCallerDoes: a pairing that is cancelled while the
+// home is being waited for is not held up by the writer. The wait ends within a
+// tick of the cancel, with the cancel's own error: neither a "yes" nor the
+// home's refusal.
+func TestJoinableContextStopsWhenItsCallerDoes(t *testing.T) {
+	home := t.TempDir()
+	lockDatabase(t, filepath.Join(home, "graph.db"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(150*time.Millisecond, cancel)
+	started := time.Now()
+	ok, err := identity.JoinableContext(ctx, home)
+	if ok || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a wait that was cancelled answered %v, %v", ok, err)
+	}
+	if waited := time.Since(started); waited > time.Second {
+		t.Fatalf("the cancel was waited out for %v", waited)
+	}
+}
+
+// TestJoinableContextAnswersAHomeThatNeedsNoWaitingWhateverTheContextSays: the
+// context only ends a wait. A home that can be judged at once is judged.
+func TestJoinableContextAnswersAHomeThatNeedsNoWaitingWhateverTheContextSays(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if ok, err := identity.JoinableContext(ctx, firstStart(t)); err != nil || !ok {
+		t.Fatalf("a quiet home was refused because the context was done: %v %v", ok, err)
+	}
+	home := firstStart(t)
+	startupFile(t, home, "my-notes.txt", "keep this")
+	if ok, err := identity.JoinableContext(ctx, home); ok || err != nil {
+		t.Fatalf("a home with work answered %v, %v", ok, err)
 	}
 }

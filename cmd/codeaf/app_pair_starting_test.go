@@ -148,3 +148,42 @@ func TestAppPairReopenedHomeWithWorkOfItsOwnIsStillRefused(t *testing.T) {
 	}
 	machineCall[appwire.PairResult](t, wa, "pair.cancel", appwire.IDParams{ID: offer})
 }
+
+// A PAIRING THAT IS CANCELLED WHILE THE HOME IS WAITED FOR ENDS AT ONCE, as a
+// cancel. The reopened computer's memory graph stays held by its writer; the
+// person changes their mind with the code already entered. The worker does not
+// sit out the wait, and the pairing ends "cancelled", not in the words a home
+// with work of its own is refused in.
+func TestAppPairCancelWhileTheHomeIsStillBeingWrittenReturnsAtOnce(t *testing.T) {
+	celltest.RequireEngine(t)
+	relay := e2Relay(t)
+	t.Setenv(syncsetup.URLVar, relay.URL)
+	dirA := t.TempDir()
+	_, recA, wa := appDeviceBackend(t, dirA)
+	defer assertAppPairCopyM9(t, recA)
+	dirB := filepath.Join(t.TempDir(), "reopened")
+	holdDatabaseLocked(t, filepath.Join(dirB, "graph.db"))
+	reopened := e2StartAppWithSetup(t, dirB, nil)
+	wb := reopened.w
+	appDeviceList(t, wb)
+
+	offer, join := offerAndUse(t, wa, wb)
+	// Long enough that B is inside the wait; a refusal on the first read would
+	// have ended it already, and is what this checks it did not do.
+	time.Sleep(300 * time.Millisecond)
+	if b := machineCall[appwire.PairGetResult](t, wb, "pair.get", appwire.PairGetParams{ID: join}).Pairing; b == nil || b.State == "failed" {
+		t.Fatalf("the joining computer ended before it was cancelled: %+v", b)
+	}
+	started := time.Now()
+	ended := machineCall[appwire.PairResult](t, wb, "pair.cancel", appwire.IDParams{ID: join}).Pairing
+	if waited := time.Since(started); waited > time.Second {
+		t.Fatalf("the cancel was waited out for %v", waited)
+	}
+	if ended.State != "cancelled" || ended.Error != nil {
+		t.Fatalf("a cancelled pairing ended as %+v", ended)
+	}
+	if states := pairStates(recA, offer); strings.Contains(strings.Join(states, " "), "question") {
+		t.Fatalf("A was asked to approve a pairing that was cancelled: %v", states)
+	}
+	machineCall[appwire.PairResult](t, wa, "pair.cancel", appwire.IDParams{ID: offer})
+}
