@@ -24,6 +24,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/roles"
 
 	"github.com/Agent-Field/codeaf/internal/providerhttp"
@@ -341,6 +342,7 @@ type Catalog struct {
 type rows struct {
 	models []Model
 	byID   map[string]Model
+	source string
 	// fetchedAt is when these rows left OpenRouter, which is not when they were
 	// read: a catalog served from disk after a failed fetch is a day-old answer
 	// and a surface that showed it as today's would be dating someone else's
@@ -382,7 +384,7 @@ func Refresh(ctx context.Context, options Options) (*Catalog, error) {
 // facts, but a second read is never allowed to erase a listing the connection
 // probe just proved exists.
 func Remember(options Options, models []Model) error {
-	models = cleanModels(models)
+	models = cleanModels(options.Source, models)
 	if len(models) == 0 {
 		return nil
 	}
@@ -426,7 +428,7 @@ func Recall(options Options) *Catalog {
 // cachedRows is the rows a cache file holds, with the standing of the dedicated
 // listings it recorded.
 func cachedRows(cached cache, options Options, now time.Time) *rows {
-	resolved := newRowsAt(cached.Models, cached.FetchedAt)
+	resolved := newRowsAt(cached.Source, cached.Models, cached.FetchedAt)
 	if mediaEligible(options, strings.TrimSpace(options.Source), normalizeBase(options.BaseURL)) {
 		resolved.media = mediaStateOf(cached.Media, now)
 	}
@@ -623,7 +625,7 @@ func load(ctx context.Context, options Options) (*rows, error) {
 		if path != "" {
 			_ = writeCache(path, cache{FetchedAt: fetchedAt, Models: models, Source: source, Base: base, Priced: true, Media: media})
 		}
-		resolved := newRowsAt(models, fetchedAt)
+		resolved := newRowsAt(source, models, fetchedAt)
 		resolved.media = state
 		return resolved, nil
 	}
@@ -659,7 +661,7 @@ func topUpMedia(ctx context.Context, options Options, cached cache, path string)
 		cached.Models, cached.Media = models, media
 		_ = writeCache(path, cached)
 	}
-	resolved := newRowsAt(models, cached.FetchedAt)
+	resolved := newRowsAt(cached.Source, models, cached.FetchedAt)
 	resolved.media = state
 	return resolved, nil
 }
@@ -842,7 +844,7 @@ func (c *Catalog) Model(modelID string) (Model, bool) {
 	if resolved == nil {
 		return Model{}, false
 	}
-	model, ok := resolved.byID[normalizeID(modelID)]
+	model, ok := resolved.model(modelID)
 	if !ok {
 		return Model{}, false
 	}
@@ -879,7 +881,7 @@ func (c *Catalog) ContextLengthNow(modelID string) int {
 	if resolved == nil {
 		return 0
 	}
-	model, ok := resolved.byID[normalizeID(modelID)]
+	model, ok := resolved.model(modelID)
 	if !ok {
 		return 0
 	}
@@ -1058,7 +1060,7 @@ func (c *Catalog) Supports(modelID, direction, modality string) bool {
 	if resolved == nil {
 		return false
 	}
-	model, ok := resolved.byID[normalizeID(modelID)]
+	model, ok := resolved.model(modelID)
 	if !ok {
 		return false
 	}
@@ -1095,7 +1097,7 @@ func (c *Catalog) SupportsParameter(modelID, parameter string) (bool, bool) {
 	if resolved == nil {
 		return false, false
 	}
-	model, ok := resolved.byID[normalizeID(modelID)]
+	model, ok := resolved.model(modelID)
 	if !ok || len(model.Parameters) == 0 {
 		return false, false
 	}
@@ -1124,7 +1126,7 @@ func (c *Catalog) ReasoningProfile(modelID string) (ReasoningProfile, bool) {
 	if resolved == nil {
 		return ReasoningProfile{}, false
 	}
-	model, ok := resolved.byID[normalizeID(modelID)]
+	model, ok := resolved.model(modelID)
 	if !ok || !model.Reasoning.Known {
 		return ReasoningProfile{}, false
 	}
@@ -1170,7 +1172,7 @@ func (c *Catalog) PriceNow(modelID string) (prompt, completion float64, known bo
 	if resolved == nil {
 		return 0, 0, false
 	}
-	model, ok := resolved.byID[normalizeID(modelID)]
+	model, ok := resolved.model(modelID)
 	if !ok || model.PriceUnknown {
 		return 0, 0, false
 	}
@@ -1205,7 +1207,7 @@ func (c *Catalog) NearestModels(modelID string, limit int) []string {
 	if resolved == nil || limit <= 0 {
 		return nil
 	}
-	model, ok := resolved.byID[normalizeID(modelID)]
+	model, ok := resolved.model(modelID)
 	if !ok {
 		return nil
 	}
@@ -1394,7 +1396,7 @@ func fetch(ctx context.Context, options Options) ([]Model, error) {
 	}
 	// The one cleaning pass for the fetched path; what is cached and what is
 	// indexed are the same cleaned rows.
-	models = cleanModels(models)
+	models = cleanModels(options.Source, models)
 	if len(models) == 0 {
 		return nil, &statusError{status: "empty catalog"}
 	}
@@ -1527,11 +1529,11 @@ func (e *statusError) Error() string { return "model catalog: " + e.status }
 // The index keeps the first row for each normalized id, which is what a scan
 // from the top of the list would have found: cleaning dedupes on the literal
 // id, so a slug and its "~" variant can both survive it.
-func newRows(models []Model) *rows { return newRowsAt(models, time.Time{}) }
+func newRows(models []Model) *rows { return newRowsAt("", models, time.Time{}) }
 
 // newRowsAt is [newRows] for rows that have a date — everything but the
 // built-in fallbacks, which came from nowhere and are dated nowhere.
-func newRowsAt(models []Model, fetchedAt time.Time) *rows {
+func newRowsAt(source string, models []Model, fetchedAt time.Time) *rows {
 	byID := make(map[string]Model, len(models))
 	for _, model := range models {
 		id := normalizeID(model.ID)
@@ -1539,14 +1541,27 @@ func newRowsAt(models []Model, fetchedAt time.Time) *rows {
 			byID[id] = model
 		}
 	}
-	return &rows{models: models, byID: byID, fetchedAt: fetchedAt}
+	return &rows{models: models, byID: byID, source: source, fetchedAt: fetchedAt}
 }
 
-func cleanModels(models []Model) []Model {
+// model checks the previous spelling only after an exact catalog key misses.
+func (r *rows) model(id string) (Model, bool) {
+	id = normalizeID(id)
+	row, ok := r.byID[id]
+	if !ok {
+		if bare := modelsource.ListedID(r.source, id); bare != id {
+			row, ok = r.byID[bare]
+		}
+	}
+	return row, ok
+}
+
+func cleanModels(source string, models []Model) []Model {
+	source = strings.TrimSpace(source)
 	seen := make(map[string]bool, len(models))
 	cleaned := make([]Model, 0, len(models))
 	for _, model := range models {
-		model.ID = strings.TrimSpace(model.ID)
+		model.ID = modelsource.ListedID(source, strings.TrimSpace(model.ID))
 		if model.ID == "" || seen[model.ID] {
 			continue
 		}
@@ -1738,7 +1753,7 @@ func decodeCacheAny(raw []byte) (cache, bool) {
 	if json.Unmarshal(raw, &cached) != nil || cached.FetchedAt.IsZero() {
 		return cache{}, false
 	}
-	cached.Models = cleanModels(cached.Models)
+	cached.Models = cleanModels(cached.Source, cached.Models)
 	return cached, true
 }
 
@@ -1766,7 +1781,7 @@ func decodeCache(raw []byte, source, base string) (cache, bool) {
 	}
 	// The one cleaning pass for the cached path — an older cache may predate a
 	// vocabulary change, so its rows are normalized here and nowhere else.
-	cached.Models = cleanModels(cached.Models)
+	cached.Models = cleanModels(cached.Source, cached.Models)
 	return cached, len(cached.Models) > 0
 }
 
