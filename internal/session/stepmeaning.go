@@ -232,7 +232,7 @@ var stepEffects = map[string]EffectKind{
 	"team_link": EffectChange, "team_close_report": EffectSend, "team_dissolve": EffectDelete,
 	"crew_propose": EffectCreate,
 
-	WorkstreamPagesTool: EffectChange, WSCanvasTool: EffectChange,
+	WorkstreamPagesTool: EffectChange, WSCanvasTool: EffectChange, hostedCanvasTool: EffectNone,
 	"ws_project_create": EffectCreate, "ws_creation_context": EffectNone,
 	"ws_tasks": EffectNone, "ws_task_create": EffectCreate, "ws_task_propose": EffectCreate,
 	"ws_task_update": EffectChange, "ws_task_comment": EffectSend,

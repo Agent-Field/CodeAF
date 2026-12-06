@@ -1,6 +1,6 @@
 ---
 kind: fixed
-title: A floating model id ("~vendor/model-latest") is priced by its alias target, so Afi's brain answers on it
+title: A floating model id ("~vendor/model-latest") is priced by its alias target, so Afi answers on it
 pr: 3030
 surface: [engine, app]
 invalidates:

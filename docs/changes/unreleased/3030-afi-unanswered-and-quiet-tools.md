@@ -1,6 +1,6 @@
 ---
 kind: changed
-title: Afi never answers in its own name when it can't, a thanks gets its 👍, and shell calls are not results
+title: Afi never answers in its own name when it can't, a thanks gets 👍, and shell calls are not results
 pr: 3030
 surface: [engine, app]
 invalidates:
