@@ -1,0 +1,137 @@
+# Validate marketplace files on pull requests and build one cloud image on manual dispatch.
+name: Marketplace VM images
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/org/marketplace/**'
+      - '.github/workflows/marketplace-validate.yml'
+  workflow_dispatch:
+    inputs:
+      cloud:
+        description: Cloud image to build
+        type: choice
+        required: true
+        options: [aws, azure, gcp]
+      org_tag:
+        description: Published organization image tag
+        type: string
+        required: true
+        default: dev
+  # Google requires a freshly named image rebuilt each month. The owner enables this after publishing.
+  # schedule:
+  #   - cron: '17 4 1 * *'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install credential-free validators
+        run: |
+          deploy/org/marketplace/scripts/install-tools.sh
+          printf '%s\n' "$HOME/.local/bin" >>"$GITHUB_PATH"
+      - name: Validate marketplace files
+        run: deploy/org/marketplace/scripts/validate.sh
+
+  plan:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      HAVE_AWS: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
+      HAVE_AZURE: ${{ secrets.ARM_CLIENT_ID != '' && secrets.ARM_CLIENT_SECRET != '' && secrets.ARM_SUBSCRIPTION_ID != '' && secrets.ARM_TENANT_ID != '' }}
+      HAVE_GCP: ${{ secrets.GOOGLE_CREDENTIALS != '' }}
+    outputs:
+      have_aws: ${{ steps.availability.outputs.have_aws }}
+      have_azure: ${{ steps.availability.outputs.have_azure }}
+      have_gcp: ${{ steps.availability.outputs.have_gcp }}
+    steps:
+      - name: Check whether cloud credentials are configured
+        id: availability
+        run: |
+          printf 'have_aws=%s\nhave_azure=%s\nhave_gcp=%s\n' "$HAVE_AWS" "$HAVE_AZURE" "$HAVE_GCP" >>"$GITHUB_OUTPUT"
+
+  aws:
+    needs: plan
+    if: inputs.cloud == 'aws' && needs.plan.outputs.have_aws == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install image build tools
+        run: |
+          deploy/org/marketplace/scripts/install-tools.sh --build
+          printf '%s\n' "$HOME/.local/bin" >>"$GITHUB_PATH"
+      - name: Build the AMI
+        env:
+          ORG_TAG: ${{ inputs.org_tag }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+        run: deploy/org/marketplace/scripts/build.sh --cloud aws --org-tag "$ORG_TAG"
+
+  azure:
+    needs: plan
+    if: inputs.cloud == 'azure' && needs.plan.outputs.have_azure == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install image build tools
+        run: |
+          deploy/org/marketplace/scripts/install-tools.sh --build
+          printf '%s\n' "$HOME/.local/bin" >>"$GITHUB_PATH"
+      - name: Build the Compute Gallery image version
+        env:
+          ORG_TAG: ${{ inputs.org_tag }}
+          ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
+          PKR_VAR_azure_resource_group: ${{ vars.MARKETPLACE_AZURE_RESOURCE_GROUP || 'codeaf-marketplace' }}
+          PKR_VAR_azure_gallery: ${{ vars.MARKETPLACE_AZURE_GALLERY || 'codeaf' }}
+          PKR_VAR_azure_image: ${{ vars.MARKETPLACE_AZURE_IMAGE || 'codeaf' }}
+          PKR_VAR_azure_location: ${{ vars.MARKETPLACE_AZURE_LOCATION || 'eastus' }}
+          PKR_VAR_azure_image_version: ${{ vars.MARKETPLACE_AZURE_IMAGE_VERSION || format('1.0.{0}', github.run_number) }}
+        run: deploy/org/marketplace/scripts/build.sh --cloud azure --org-tag "$ORG_TAG"
+
+  gcp:
+    needs: plan
+    if: inputs.cloud == 'gcp' && needs.plan.outputs.have_gcp == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install image build tools
+        run: |
+          deploy/org/marketplace/scripts/install-tools.sh --build
+          printf '%s\n' "$HOME/.local/bin" >>"$GITHUB_PATH"
+      - name: Build the Google Compute Engine image
+        env:
+          ORG_TAG: ${{ inputs.org_tag }}
+          CODEAF_GCP_PROJECT_ID: ${{ vars.MARKETPLACE_GCP_PROJECT_ID }}
+          GCP_IMAGE_LICENSE: ${{ vars.MARKETPLACE_GCP_LICENSE }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          credential_file=$(mktemp "$RUNNER_TEMP/codeaf-google.XXXXXXXX")
+          trap 'rm -f "$credential_file"' EXIT
+          printf '%s' "$GOOGLE_CREDENTIALS" >"$credential_file"
+          chmod 0600 "$credential_file"
+          unset GOOGLE_CREDENTIALS
+          export GOOGLE_APPLICATION_CREDENTIALS="$credential_file"
+          if [[ -n $GCP_IMAGE_LICENSE ]]; then
+            PKR_VAR_gcp_image_licenses=$(jq -cn --arg license "$GCP_IMAGE_LICENSE" '[$license]')
+            export PKR_VAR_gcp_image_licenses
+          fi
+          deploy/org/marketplace/scripts/build.sh --cloud gcp --org-tag "$ORG_TAG"
