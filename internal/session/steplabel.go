@@ -270,6 +270,7 @@ var stepPhrases = map[string]stepPhrase{
 	// An organization's projects, tasks, files and automations.
 	WorkstreamPagesTool:   {verbUpdate, "project pages"},
 	WSCanvasTool:          {verbUpdate, "a canvas"},
+	hostedCanvasTool:      {verbCheck, "canvases"},
 	"ws_project_create":   {verbCreate, "a project"},
 	"ws_creation_context": {verbCheck, "the project"},
 	"ws_tasks":            {verbCheck, "tasks"},
