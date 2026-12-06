@@ -91,6 +91,12 @@ func TestATakeoverMidReplyIsAnsweredWithoutWaiting(t *testing.T) {
 // waiting is answered on the first beat after this turn ends.
 func TestARequestOlderThanTheRunningTurnWaitsForIt(t *testing.T) {
 	agent, dir := questionSession(t, "takeover", nil)
+	// THE BEAT IS STOPPED FIRST, for the reason the withdrawn-request test below
+	// states: its folder watch answers a live request as soon as AskTakeover
+	// publishes it, and on a loaded machine it can do that before this test has
+	// marked the turn as running, which is the one case this test is not about.
+	// The drain under test is the same one the beat runs, called here by hand.
+	agent.stopPresence()
 	lane, stop := agent.WatchTaskUpdates()
 	defer stop()
 	drainRoster(lane)

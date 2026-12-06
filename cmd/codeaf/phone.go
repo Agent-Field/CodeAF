@@ -111,6 +111,14 @@ func runPhoneContext(parent context.Context, args []string, out io.Writer) error
 	if !syncsetup.PhoneMayTalk(s.Home) {
 		return reportPhoneError(out, errors.New(phoneQuietLine))
 	}
+	release, err := holdPhoneHome()
+	if errors.Is(err, errAppHomeHeld) {
+		return reportPhoneError(out, errors.New(phoneAlreadyServingLine))
+	}
+	if err != nil {
+		return reportPhoneError(out, err)
+	}
+	defer release()
 
 	inheritLoginPath()
 	ctx, leaving := context.WithCancel(parent)

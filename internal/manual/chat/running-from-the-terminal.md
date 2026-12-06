@@ -1479,6 +1479,21 @@ file` from `why`, `open notebook: …`, `open competence map: …`, `open store:
 writes its transcript to a file beside the conversation, not into this store, and its room
 in the chat replays it. `why` is the reader for headless work.
 
+## Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch
+
+`codeaf exec` works in the folder `--dir` names (`-w` is the shorthand; the default is the
+current folder) and writes its own files there: the run's record under `.codeaf/trace/`, job
+logs under `.codeaf/jobs/`, and output too long to keep in the conversation under `.obs/`.
+The worker's own shell reads those files back, so they stay where they are.
+
+When that folder is inside a Git repository, `codeaf exec` adds those three folders to the
+repository's `info/exclude` before it starts, which hides those three scratch folders from
+`git status` when the rules take effect. That file lives inside `.git`, is never committed,
+and is shared by linked worktrees. It is best effort: nothing is added when the folder is
+not a repository or the file cannot be written; a `.gitignore` rule such as
+`!/.codeaf/trace/` still wins; files Git already tracks stay tracked; and your own other
+files under `.codeaf/`, such as `config.json`, still show.
+
 ## Continue a kept headless run — codeaf do --continue
 
 `codeaf do --continue <id>` carries a kept run on: the id is the part of the folder name after

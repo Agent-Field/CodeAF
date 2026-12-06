@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1285,6 +1286,110 @@ func TestPhoneServeOnAFreshHomeSaysNoPhoneIsPairedAndMakesNothing(t *testing.T) 
 		t.Fatalf("fresh-home phone serve made %d HTTP requests, want 0", got)
 	}
 }
+
+// `codeaf phone serve` HOLDS THE HOME FOR THE LIFE OF THE COMMAND (#3019). It
+// used to look at app.lock and let go, so an app started afterwards got the home
+// and two engines ran on one. Once the command is past its start check, an app
+// asking for the same home is refused at once (well inside its long wait) with
+// the sentence that names phone serve, and holds nothing; when the command has
+// stopped, the app takes the home.
+func TestPhoneServeHoldsAppHomeUntilItStops(t *testing.T) {
+	celltest.Available(t)
+	t.Setenv("CODEAF_TELEMETRY", "off")
+	t.Setenv("DO_NOT_TRACK", "1")
+	t.Setenv("CODEAF_PROFILE_DIR", "")
+	root := t.TempDir()
+	inherited := t.TempDir()
+	t.Setenv(home.EnvVar, inherited)
+	isolateAppHomeHold(t)
+	savedWait := appHomeWait
+	appHomeWait = 10 * time.Second
+	t.Cleanup(func() { appHomeWait = savedWait })
+
+	relay := relayserve.New(relayserve.Config{Store: t.TempDir()})
+	srv := httptest.NewServer(relay.Handler)
+	t.Cleanup(func() { srv.Close(); _ = relay.Close() })
+	t.Setenv(syncsetup.URLVar, srv.URL)
+	if _, err := identity.EnsureSolo(root); err != nil {
+		t.Fatal(err)
+	}
+	enrollPhoneAtHome(t, srv.URL, root, "Test Phone", nil, nil)
+	savedDirectory := phoneDirectoryOverride
+	phoneDirectoryOverride = &versionedFakeDirectory{version: 10}
+	t.Cleanup(func() { phoneDirectoryOverride = savedDirectory })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var out pairScreenText
+	done := make(chan error, 1)
+	go func() {
+		done <- runPhoneContext(ctx, []string{"serve", "--home", root}, &out)
+		close(done)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	out.waitFor(t, `serving your phone on this computer\. ctrl\+c stops it\.`)
+
+	began := time.Now()
+	if err := holdAppHome(); err == nil || err.Error() != phoneHomeRefusal {
+		t.Fatalf("holdAppHome while phone serve is running = %v, want %q", err, phoneHomeRefusal)
+	}
+	if waited := time.Since(began); waited > 3*time.Second {
+		t.Fatalf("phone holder refusal took %s with appHomeWait set to %s", waited, appHomeWait)
+	}
+	if appHomeLock != nil {
+		t.Fatal("the refused app kept a home lock")
+	}
+	if _, err := os.Stat(filepath.Join(inherited, "app.lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("phone serve touched app.lock outside --home: %v", err)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("phone serve did not stop cleanly: %v", err)
+	}
+	t.Setenv(home.EnvVar, root)
+	if err := holdAppHome(); err != nil {
+		t.Fatalf("app could not take the home after phone serve stopped: %v", err)
+	}
+	if record, err := os.ReadFile(filepath.Join(root, "app.lock")); err != nil || string(record) != fmt.Sprintf("%d\n", os.Getpid()) {
+		t.Fatalf("app holder record = %q, err = %v", record, err)
+	}
+}
+
+// A COMPUTER THAT ONLY SAYS "NO PHONE IS PAIRED" DOES NOT HOLD THE HOME: the app
+// can take it while the sentence is being written and after the command returns.
+func TestPhoneServeQuietRefusalLeavesAppHomeFree(t *testing.T) {
+	celltest.Available(t)
+	root := t.TempDir()
+	t.Setenv(home.EnvVar, root)
+	t.Setenv(syncsetup.URLVar, "http://127.0.0.1:1")
+	isolateAppHomeHold(t)
+	if _, err := identity.EnsureSolo(root); err != nil {
+		t.Fatal(err)
+	}
+	var printed string
+	out := phoneOutputFunc(func(p []byte) (int, error) {
+		printed += string(p)
+		if _, err := os.Stat(home.Join("app.lock")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the quiet refusal created app.lock: %v", err)
+		}
+		if err := holdAppHome(); err != nil {
+			t.Fatalf("the app could not take the home during the quiet refusal: %v", err)
+		}
+		_ = appHomeLock.Close()
+		appHomeLock = nil
+		return len(p), nil
+	})
+	const want = "no phone is paired with this computer yet. Approve one first, then run this again."
+	if err := runPhoneContext(context.Background(), []string{"serve", "--home", root}, out); err == nil || err.Error() != want || printed != want+"\n" {
+		t.Fatalf("quiet refusal returned %v and printed %q, want %q", err, printed, want)
+	}
+	if err := holdAppHome(); err != nil {
+		t.Fatalf("the app could not take the home after the quiet refusal: %v", err)
+	}
+}
+
+type phoneOutputFunc func([]byte) (int, error)
+
+func (f phoneOutputFunc) Write(p []byte) (int, error) { return f(p) }
 
 type versionedFakeDirectory struct {
 	directory.Client
