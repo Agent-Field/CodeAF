@@ -265,8 +265,15 @@ func runOnHomeReportsWhere(t *testing.T, saved TaskMode) {
 			t.Fatalf("worker brief lost %q:\n%s", want, doc)
 		}
 	}
-	close(double.release)
-	<-double.finished
+	// THE RUN IS NOT OVER WHEN ITS ENGINE ANSWERS. The double closes `finished`
+	// inside Start, and the run's owner then lands the copy, writes the ending
+	// and the outcome note, parks the run's storage and closes its store, all
+	// inside the place's own folder, which the fixture removes as soon as the
+	// test returns. Agent.Close joins a run only once it has marked itself
+	// ending ([Agent.waitEndingBeltRun]), and a quit never waits on an engine,
+	// so joining the engine alone lost this race under load as "directory not
+	// empty". The owner's own completion channel covers the whole ending.
+	endBeltRun(t, agent, double)
 }
 
 func TestTaskMirrorCopiesFolderUnderHome(t *testing.T) {
