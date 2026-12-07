@@ -526,8 +526,8 @@ func TestTheResourceRoutesFollowTheCanvasSourceRule(t *testing.T) {
 // the transcript, so a title answered to a chat must not reach a reader who
 // joins later without that canvas. A search used to record nothing, and a
 // later reader opened the chat with the restricted titles in it. Every canvas
-// a search names that not every member may view is now a source.
-// TestASearchOfCanvasesEveryMemberMayViewRecordsNoSource covers the open ones.
+// a search names is now a source; the tests after this one cover canvases
+// every member could view when they were found.
 func TestAHostedCanvasSearchRecordsTheRestrictedCanvasesItNames(t *testing.T) {
 	rig := newHostedRig(t)
 	canvas := newScriptedCanvasCases(t, rig.st.CanvasRoot(), []scriptedCase{
@@ -605,80 +605,237 @@ func TestAHostedCanvasSearchRecordsTheRestrictedCanvasesItNames(t *testing.T) {
 	}
 }
 
-// A SEARCH OF CANVASES EVERY MEMBER MAY VIEW RECORDS NO SOURCE. A hosted chat
-// is read only by members (a guest reaches no hosted route), so a canvas the
-// whole organization may view asks nothing of any later reader. Recorded, the
-// twenty such canvases an empty search lists would be twenty sources that
-// mean nothing until one is made private, and would then close the chat to
-// everyone over a title they had all been able to see. Only the restricted
-// canvases of the same answer are recorded.
-func TestASearchOfCanvasesEveryMemberMayViewRecordsNoSource(t *testing.T) {
+// orgOpenSearchScene is a canvas that every member may view only through a
+// grant to the organization that can end, a chat that found it by search, and
+// the doors a reader reads that chat by.
+type orgOpenSearchScene struct {
+	rig    *hostedRig
+	source string
+	chat   string
+	plain  string
+}
+
+// newOrgOpenSearchScene scripts canvas-core to answer one canvas, titled
+// title, with one frame named "Who goes", and keeps the canvas's record. The
+// operator's account owns the canvas, so it can be invited to the chat as a
+// reader who keeps it; abir is an ordinary member who can be invited as one who
+// does not. The record shares the canvas with santosh, the chat's owner, so he
+// keeps it whatever happens to the organization's grant. santosh's chat is shared with mia, who reaches the
+// canvas only through that grant. A second chat of his, which reads no canvas,
+// is the control: shared with the same people, it says they are allowed the
+// chat itself.
+func newOrgOpenSearchScene(t *testing.T, title string, record func(*hostedRig, factory.OrgCanvas) factory.OrgCanvas) *orgOpenSearchScene {
+	t.Helper()
 	rig := newHostedRig(t)
-	canvas := newScriptedCanvas(t, rig.st.CanvasRoot(), map[string]string{"summary": `{"title":"Launch cards","outline":[]}`})
+	canvas := newScriptedCanvas(t, rig.st.CanvasRoot(), map[string]string{
+		"summary": `{"title":"` + title + `","outline":[{"id":"f1","name":"Who goes","kind":"frame"}]}`,
+	})
 	rig.cfg.Canvas = canvas.side
 	rig.configure(t, func(*HostedConfig) {})
-	const open, project, restricted = "cv_0123456789ab", "cv_cdef01234567", "cv_abcdefabcdef"
-	abir := factory.WorkstreamOwner{Kind: "person", ID: "abir"}
-	santosh := []factory.Share{{Kind: "person", ID: "santosh", Role: "view"}}
-	// One canvas is shared with the organization itself, one sits in a project
-	// shared with the organization, and one is shared with santosh alone.
-	keepCanvasRecord(t, rig, factory.OrgCanvas{ID: open, Owner: abir, CreatedBy: "abir", CreatedAt: rig.h.clock()})
-	rig.do(t, "abir", http.MethodPost, "/v1/resources/canvas/"+open+"/grants", -1, api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "view"}, http.StatusCreated, nil)
-	ws := rig.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Launch"})
-	rig.do(t, "abir", http.MethodPost, "/v1/resources/workstream/"+ws.ID+"/grants", -1, api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "view"}, http.StatusCreated, nil)
-	keepCanvasRecord(t, rig, factory.OrgCanvas{ID: project, Workstream: ws.ID, Owner: abir, CreatedBy: "abir", CreatedAt: rig.h.clock()})
-	keepCanvasRecord(t, rig, factory.OrgCanvas{ID: restricted, Owner: abir, Shares: santosh, CreatedBy: "abir", CreatedAt: rig.h.clock()})
-	for _, id := range []string{open, project} {
-		if code := rig.send("mia", http.MethodGet, "/v1/resources/canvas/"+id, nil, nil).Code; code != http.StatusOK {
-			t.Fatalf("the scene needs canvas %s open to every member; mia was answered %d", id, code)
-		}
+	sc := &orgOpenSearchScene{rig: rig, source: "cv_0123456789ab"}
+	c := factory.OrgCanvas{ID: sc.source, Owner: factory.WorkstreamOwner{Kind: "person", ID: "owner"},
+		Shares: []factory.Share{{Kind: "person", ID: "santosh", Role: "view"}}, CreatedBy: "owner", CreatedAt: rig.h.clock()}
+	keepCanvasRecord(t, rig, record(rig, c))
+	sc.chat = rig.create(t, "santosh")
+	hostedGrant(t, rig, "santosh", sc.chat, "mia", "view")
+	sc.plain = rig.create(t, "santosh")
+	hostedGrant(t, rig, "santosh", sc.plain, "mia", "view")
+	return sc
+}
+
+// viewsCanvas is whether who may view the source on the canvas's own route.
+func (sc *orgOpenSearchScene) viewsCanvas(t *testing.T, who string) bool {
+	t.Helper()
+	return sc.rig.send(who, http.MethodGet, "/v1/resources/canvas/"+sc.source, nil, nil).Code == http.StatusOK
+}
+
+// search asks for query as the chat's model does and answers the body.
+func (sc *orgOpenSearchScene) search(t *testing.T, query string) string {
+	t.Helper()
+	token, err := sc.rig.h.config.Hosted.state.bearers.mint(sc.chat, "santosh", sc.rig.h.clock())
+	if err != nil {
+		t.Fatal(err)
 	}
-	search := func(chat string) string {
-		t.Helper()
-		token, err := rig.h.config.Hosted.state.bearers.mint(chat, "santosh", rig.h.clock())
-		if err != nil {
-			t.Fatal(err)
-		}
-		w := rig.send("", http.MethodGet, hostedCanvasPath+"?query=launch", nil, map[string]string{"Authorization": "Bearer " + token})
-		if w.Code != http.StatusOK {
-			t.Fatalf("the search: %d %s", w.Code, w.Body)
-		}
-		return w.Body.String()
+	w := sc.rig.send("", http.MethodGet, hostedCanvasPath+"?query="+query, nil, map[string]string{"Authorization": "Bearer " + token})
+	if w.Code != http.StatusOK {
+		t.Fatalf("the search for %q: %d %s", query, w.Code, w.Body)
 	}
-	sources := func(chat string) []string {
-		t.Helper()
-		ids, err := rig.st.SessionCanvases(chat)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ids
+	return w.Body.String()
+}
+
+// sources is the chat's recorded canvas sources.
+func (sc *orgOpenSearchScene) sources(t *testing.T) []string {
+	t.Helper()
+	ids, err := sc.rig.st.SessionCanvases(sc.chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+// reads is whether who reaches chat on each door that carries what it holds:
+// its read, the wire that carries its transcript, and the chat list. Every door
+// must agree.
+func (sc *orgOpenSearchScene) reads(t *testing.T, who, chat, title, why string) bool {
+	t.Helper()
+	read := sc.rig.send(who, http.MethodGet, hostedSessionsPath+"/"+chat, nil, nil)
+	wire := sc.rig.send(who, http.MethodGet, hostedSessionsPath+"/"+chat+"/wire", nil, nil)
+	list := sc.rig.send(who, http.MethodGet, hostedSessionsPath, nil, nil)
+	opened := read.Code == http.StatusOK
+	listed := strings.Contains(list.Body.String(), chat)
+	// The wire is no WebSocket here: a reader it lets through is told to
+	// upgrade, a reader it refuses is told there is no such chat.
+	wired := wire.Body.String() != hostNoSuchChat
+	if opened != listed || opened != wired {
+		t.Fatalf("%s: the doors disagree for %s: read %d %s, wire %d %s, listed %v", why, who, read.Code, read.Body, wire.Code, wire.Body, listed)
+	}
+	if !opened && (strings.Contains(read.Body.String(), title) || strings.Contains(wire.Body.String(), title)) {
+		t.Fatalf("%s: a refusal to %s names the title: %s %s", why, who, read.Body, wire.Body)
+	}
+	return opened
+}
+
+// A SEARCH RESULT FROM A TEMPORARY ORGANIZATION GRANT IS PROTECTED WHEN THE
+// GRANT ENDS. The canvas was open to every member, through a grant to the
+// organization on the canvas itself that had an end, when the chat's model
+// found it by a frame's name. The title stays in the transcript after the
+// grant lapses. A search used to record nothing for a canvas every member
+// could view at that moment, so after the lapse the chat still opened, title
+// and all, to a reader who had lost the canvas and to anyone it was shared
+// with afterwards. Every canvas a search names is now a source.
+func TestASearchResultFromATemporaryOrgGrantIsProtectedWhenTheGrantEnds(t *testing.T) {
+	const title = "Payroll cuts"
+	var ends time.Time
+	sc := newOrgOpenSearchScene(t, title, func(rig *hostedRig, c factory.OrgCanvas) factory.OrgCanvas {
+		keepCanvasRecord(t, rig, c)
+		ends = rig.now.Add(2 * time.Minute)
+		rig.do(t, "owner", http.MethodPost, "/v1/resources/canvas/"+c.ID+"/grants", -1,
+			api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "view", ExpiresAt: &ends}, http.StatusCreated, nil)
+		return c
+	})
+	rig := sc.rig
+	if !sc.viewsCanvas(t, "mia") || !sc.viewsCanvas(t, "abir") {
+		t.Fatal("the scene needs the canvas open to every member while the grant lasts")
 	}
 
-	// With mia already in the chat, only the open canvases are found, and nothing is recorded.
-	chat := rig.create(t, "santosh")
-	hostedGrant(t, rig, "santosh", chat, "mia", "view")
-	if body := search(chat); !strings.Contains(body, open) || !strings.Contains(body, project) || strings.Contains(body, restricted) {
-		t.Fatalf("the search = %s, want the two open canvases", body)
+	// While the grant lasts, the search finds the canvas by a frame's name.
+	if body := sc.search(t, "who+goes"); !strings.Contains(body, sc.source) || !strings.Contains(body, title) {
+		t.Fatalf("the search while the grant lasts = %s, want the canvas", body)
 	}
-	if got := sources(chat); len(got) != 0 {
-		t.Fatalf("a search of open canvases recorded %v as the chat's sources, want none", got)
+	if got := sc.sources(t); len(got) != 1 || got[0] != sc.source {
+		t.Fatalf("a search of a canvas open through a grant that ends recorded %v, want %s", got, sc.source)
 	}
-	if code := rig.send("mia", http.MethodGet, "/v1/hosted/sessions/"+chat, nil, nil).Code; code != http.StatusOK {
-		t.Fatalf("a chat that found only open canvases answered its reader %d, want 200", code)
+	if !sc.reads(t, "mia", sc.chat, title, "the grant lasts") {
+		t.Fatal("mia, who views the canvas through the grant, cannot read the chat while it lasts")
 	}
 
-	// A chat that found all three keeps only the restricted one.
-	mixed := rig.create(t, "santosh")
-	if body := search(mixed); !strings.Contains(body, open) || !strings.Contains(body, project) || !strings.Contains(body, restricted) {
-		t.Fatalf("the search = %s, want all three canvases", body)
+	// The grant lapses.
+	rig.now = ends.Add(time.Minute)
+	if err := rig.h.sweepGrants(rig.now); err != nil {
+		t.Fatal(err)
 	}
-	if got := sources(mixed); len(got) != 1 || got[0] != restricted {
-		t.Fatalf("a search of open and restricted canvases recorded %v, want only %s", got, restricted)
+	if sc.viewsCanvas(t, "mia") || sc.viewsCanvas(t, "abir") || !sc.viewsCanvas(t, "santosh") {
+		t.Fatal("the scene needs the canvas closed to mia and abir, and still open to santosh, after the lapse")
 	}
-	// The operator joins: they may view the open canvases as a member, not the restricted one.
-	hostedGrant(t, rig, "santosh", mixed, "owner", "view")
-	if code := rig.send("owner", http.MethodGet, "/v1/hosted/sessions/"+mixed, nil, nil).Code; code != http.StatusNotFound {
-		t.Fatalf("a chat that found a restricted canvas answered a reader without it %d, want 404", code)
+	// mia, already in the chat, is still allowed the chat but no longer its source.
+	if !sc.reads(t, "mia", sc.plain, title, "control") {
+		t.Fatal("mia lost the chat that read no canvas")
+	}
+	if sc.reads(t, "mia", sc.chat, title, "the grant lapsed") {
+		t.Fatal("the chat that found the canvas still opens to mia after the grant that let her view it lapsed")
+	}
+	// Someone the chat is shared with after the lapse, who never had the canvas but its grant.
+	hostedGrant(t, rig, "santosh", sc.chat, "abir", "view")
+	hostedGrant(t, rig, "santosh", sc.plain, "abir", "view")
+	if !sc.reads(t, "abir", sc.plain, title, "control") {
+		t.Fatal("the later reader is not allowed the chat that read no canvas")
+	}
+	if sc.reads(t, "abir", sc.chat, title, "shared after the lapse") {
+		t.Fatal("the chat that found the canvas opens to a reader it was shared with after the grant lapsed")
+	}
+	// Whoever keeps the canvas keeps the chat: santosh, who owns it, and the
+	// canvas's owner, invited afterwards.
+	if !sc.reads(t, "santosh", sc.chat, title, "the owner keeps the canvas") {
+		t.Fatal("the chat's owner, who keeps the canvas, lost the chat")
+	}
+	hostedGrant(t, rig, "santosh", sc.chat, "owner", "view")
+	if !sc.reads(t, "owner", sc.chat, title, "a later reader who views the canvas") {
+		t.Fatal("a reader invited after the lapse who views the canvas cannot read the chat")
+	}
+}
+
+// A SEARCH RESULT FROM A PROJECT'S ORGANIZATION GRANT IS PROTECTED WHEN THE
+// GRANT IS REMOVED. The canvas sits in a project that was shared with the
+// organization when the chat's model found it by title. The grant is then
+// removed from the project. A search used to record nothing for a canvas
+// every member could view through its project, so the chat kept its title open
+// to a reader who had lost the canvas, on a wire already open as well, and to
+// anyone it was shared with afterwards.
+func TestASearchResultFromAProjectsOrgGrantIsProtectedWhenTheGrantIsRemoved(t *testing.T) {
+	const title = "Launch cards"
+	var project string
+	var grant acl.Grant
+	sc := newOrgOpenSearchScene(t, title, func(rig *hostedRig, c factory.OrgCanvas) factory.OrgCanvas {
+		ws := rig.wsOrg.create(t, "owner", api.WorkstreamNew{Name: "Launch"})
+		project = ws.ID
+		// santosh keeps the project, and so its canvases, by a share of his own.
+		shares := c.Shares
+		rig.do(t, "owner", http.MethodPut, "/v1/workstreams/"+project+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, http.StatusOK, nil)
+		rig.do(t, "owner", http.MethodPost, "/v1/resources/workstream/"+project+"/grants", -1,
+			api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "view"}, http.StatusCreated, &grant)
+		c.Workstream, c.Shares = project, nil
+		return c
+	})
+	rig := sc.rig
+	if !sc.viewsCanvas(t, "mia") || !sc.viewsCanvas(t, "abir") {
+		t.Fatal("the scene needs the canvas open to every member through its project")
+	}
+
+	// While the project is shared with the organization, the search finds the canvas by title.
+	if body := sc.search(t, "launch"); !strings.Contains(body, sc.source) || !strings.Contains(body, title) {
+		t.Fatalf("the search while the project's grant stands = %s, want the canvas", body)
+	}
+	if got := sc.sources(t); len(got) != 1 || got[0] != sc.source {
+		t.Fatalf("a search of a canvas open through its project recorded %v, want %s", got, sc.source)
+	}
+	if !sc.reads(t, "mia", sc.chat, title, "the project's grant stands") {
+		t.Fatal("mia, who views the canvas through its project, cannot read the chat")
+	}
+	// mia watches the chat on the wire.
+	opened := recordGuestHostWires(rig)
+	srv := httptest.NewServer(rig.h)
+	defer srv.Close()
+	client, host := guestConnect(t, srv, opened, rig.tokens["mia"], sc.chat)
+
+	// The grant is removed from the project.
+	rig.do(t, "owner", http.MethodDelete, "/v1/resources/workstream/"+project+"/grants/"+grant.ID, -1, nil, http.StatusNoContent, nil)
+	if sc.viewsCanvas(t, "mia") || sc.viewsCanvas(t, "abir") || !sc.viewsCanvas(t, "santosh") {
+		t.Fatal("the scene needs the canvas closed to mia and abir, and still open to santosh, after the removal")
+	}
+	// mia's open wire is closed, and the chat is no chat to her.
+	guestAccessRemoved(t, client, host)
+	if !sc.reads(t, "mia", sc.plain, title, "control") {
+		t.Fatal("mia lost the chat that read no canvas")
+	}
+	if sc.reads(t, "mia", sc.chat, title, "the project's grant was removed") {
+		t.Fatal("the chat that found the canvas still opens to mia after the project's grant was removed")
+	}
+	// Someone the chat is shared with after the removal.
+	hostedGrant(t, rig, "santosh", sc.chat, "abir", "view")
+	hostedGrant(t, rig, "santosh", sc.plain, "abir", "view")
+	if !sc.reads(t, "abir", sc.plain, title, "control") {
+		t.Fatal("the later reader is not allowed the chat that read no canvas")
+	}
+	if sc.reads(t, "abir", sc.chat, title, "shared after the removal") {
+		t.Fatal("the chat that found the canvas opens to a reader it was shared with after the project's grant was removed")
+	}
+	// Whoever keeps the canvas keeps the chat.
+	if !sc.reads(t, "santosh", sc.chat, title, "the owner keeps the canvas") {
+		t.Fatal("the chat's owner, who keeps the canvas through the project, lost the chat")
+	}
+	hostedGrant(t, rig, "santosh", sc.chat, "owner", "view")
+	if !sc.reads(t, "owner", sc.chat, title, "a later reader who views the canvas") {
+		t.Fatal("a reader invited after the removal who views the canvas cannot read the chat")
 	}
 }
 

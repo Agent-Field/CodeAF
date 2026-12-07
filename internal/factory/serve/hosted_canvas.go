@@ -250,8 +250,7 @@ func (h *Handler) searchHostedCanvases(w http.ResponseWriter, r *http.Request, r
 	})
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
 	matches := []hostedCanvasSummary{}
-	var restricted []factory.OrgCanvas
-	member := h.hostedAnyMember()
+	var named []factory.OrgCanvas
 	visited, more := 0, false
 	for _, c := range canvases {
 		if r.Context().Err() != nil {
@@ -276,27 +275,31 @@ func (h *Handler) searchHostedCanvases(w http.ResponseWriter, r *http.Request, r
 		}
 		summary.Outline = nil
 		matches = append(matches, summary)
-		if !can(member, h.canvasItem(c), acl.VerbView) {
-			restricted = append(restricted, c)
-		}
+		named = append(named, c)
 		if len(matches) == hostedCanvasSearchLimit {
 			break
 		}
 	}
-	// A RESTRICTED CANVAS A SEARCH NAMES IS A SOURCE. The answer goes into the
+	// EVERY CANVAS A SEARCH NAMES IS A SOURCE. The answer goes into the
 	// model's conversation, which the session keeps: the tool's output stays
 	// in the transcript, and a reply can repeat a title. A frame's name can be
 	// what matched, so even which canvases were found says something of what
 	// they hold. Each title answered is of a canvas everyone in the session may
 	// view now (hostedCanvasReadable above), but a reader who joins later, or
-	// one who loses the canvas, would read it all the same. So a canvas that
-	// not every member of the organization may view is recorded as the
-	// session's source before its title is answered, and the canvas-source
-	// rule (hostedCanvasSources) asks for it on every later read. A canvas
-	// every member may view asks nothing of anyone who can reach a hosted chat
-	// (a guest reaches none), so it is not recorded: a search of the
-	// organization's open canvases leaves the session open to everyone.
-	if !h.keepHostedCanvasInputs(w, row, restricted) {
+	// one who loses the canvas, would read it all the same. So every canvas
+	// answered is recorded as the session's source before its title is, and
+	// the canvas-source rule (hostedCanvasSources) asks for it on every later
+	// read.
+	//
+	// NO CANVAS IS EXEMPT, HOWEVER OPEN IT IS NOW. A canvas reaches every
+	// member only through a grant to the organization, on the canvas itself
+	// or on its project, and either can be given an end or removed; the
+	// canvas or its project can be made private; the canvas can be moved to
+	// another project. A canvas has no visibility of its own that the
+	// organization's members are sure to keep for the life of a transcript,
+	// so a canvas open to everyone today is recorded like any other. While it
+	// stays open, its source asks nothing any member lacks.
+	if !h.keepHostedCanvasInputs(w, row, named) {
 		return
 	}
 	answer := map[string]any{"canvases": matches}
@@ -306,16 +309,6 @@ func (h *Handler) searchHostedCanvases(w http.ResponseWriter, r *http.Request, r
 		answer["more"] = true
 	}
 	h.write(w, http.StatusOK, answer)
-}
-
-// hostedAnyMember is a member of the organization with nothing of their own:
-// no handle, no team and no operator role. A canvas they may view is open to
-// every member, so naming it to a session tells no later reader anything
-// their own access does not.
-func (h *Handler) hostedAnyMember() Viewer {
-	v := h.viewerOf("")
-	v.Member = true
-	return v
 }
 
 func (h *Handler) readHostedCanvas(w http.ResponseWriter, r *http.Request, row store.Resource, c factory.OrgCanvas, summary hostedCanvasSummary) {
@@ -401,7 +394,7 @@ func (h *Handler) readHostedCanvas(w http.ResponseWriter, r *http.Request, row s
 }
 
 // keepHostedCanvasInputs records the canvases a session is about to be given
-// the content of, or a restricted canvas's name (searchHostedCanvases), as its
+// the content of, or a canvas's name (searchHostedCanvases), as its
 // sources, before any of it is returned. A later share does not open the
 // transcript or workspace to a reader missing a source.
 func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resource, canvases []factory.OrgCanvas) bool {
