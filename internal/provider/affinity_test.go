@@ -356,8 +356,8 @@ func TestRoutingOffPinsNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if prefs := prefsOn(t, recorded, 1); prefs != nil {
-		t.Fatalf("a routing-off request carried preferences: %v", prefs)
+	if prefs := prefsOn(t, recorded, 1); !onlyDataPolicy(prefs) {
+		t.Fatalf("a routing-off request carried routing preferences: %v", prefs)
 	}
 }
 

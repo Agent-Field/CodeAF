@@ -518,6 +518,10 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	// refusal carries none — so this is set at the one line that puts the
 	// object on the bytes, true or false, and nowhere earlier (prefcarry.go).
 	c.prefWentOut(wire.Provider != nil)
+	// A privacy restriction tells us nothing about whether the router honors lane preferences.
+	if c.config.deniesDataCollection(c.config.BaseURL) {
+		wire.Provider = withDeniedDataCollection(wire.Provider)
+	}
 	if !knobs.relaxed.has(relaxReasoning) {
 		if c.config.ReasoningDialect == modelsource.ReasoningEffortLowHighMax {
 			// The endpoint reads its own word and drops the object unread, so

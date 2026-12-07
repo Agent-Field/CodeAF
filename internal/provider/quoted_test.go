@@ -24,6 +24,7 @@ func TestQuotedCompletionSendsOneRequestWithFixedLimits(t *testing.T) {
 				Model     string `json:"model"`
 				MaxTokens int    `json:"max_tokens"`
 				Provider  struct {
+					DataCollection    string             `json:"data_collection"`
 					RequireParameters bool               `json:"require_parameters"`
 					MaxPrice          map[string]float64 `json:"max_price"`
 				} `json:"provider"`
@@ -33,7 +34,7 @@ func TestQuotedCompletionSendsOneRequestWithFixedLimits(t *testing.T) {
 			}
 			prices := body.Provider.MaxPrice
 			requestPrice, sent := prices["request"]
-			if body.Model != model || body.MaxTokens != 768 || !body.Provider.RequireParameters ||
+			if body.Model != model || body.MaxTokens != 768 || body.Provider.DataCollection != "deny" || !body.Provider.RequireParameters ||
 				prices["prompt"] != 0.12 || prices["completion"] != 0.24 || !sent || requestPrice != 0 {
 				t.Fatalf("quoted request = %+v", body)
 			}

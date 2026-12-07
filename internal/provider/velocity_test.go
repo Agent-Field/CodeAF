@@ -538,7 +538,7 @@ func TestRequestSortsOnPriceWhenAsked(t *testing.T) {
 	}
 }
 
-// Off is a real answer and it is about the WIRE: no preference object, ever.
+// Off leaves only the OpenRouter data policy on the wire.
 //
 // IT USED TO BE ABOUT THE LEDGER TOO and is not any more. "A session that asked
 // for no routing asked for no ledger" was the old sentence here, and it left the
@@ -551,10 +551,9 @@ func TestRoutingOffSendsNoPreferencesAndStillMeasures(t *testing.T) {
 	if _, err := client.CompleteWithMessages(context.Background(), userMessages("hello")); err != nil {
 		t.Fatal(err)
 	}
-	if raw := recorded.body(0); raw != nil {
-		if _, ok := raw["provider"]; ok {
-			t.Fatalf("provider = %v with routing off, want the field absent entirely", raw["provider"])
-		}
+	prefs, _ := recorded.body(0)["provider"].(map[string]any)
+	if len(prefs) != 1 || prefs["data_collection"] != "deny" {
+		t.Fatalf("provider = %v with routing off, want only data collection denied", prefs)
 	}
 	if _, ok := client.velocity.lastServed("vendor/fast-model"); !ok {
 		t.Fatal("a session with routing off measured nothing at all, so nothing it learns can ever be walked back")
