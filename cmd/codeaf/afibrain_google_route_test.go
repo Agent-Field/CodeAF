@@ -60,3 +60,21 @@ func TestAfiCompleterRefusesAnUnsafeRoute(t *testing.T) {
 		t.Fatalf("unsafe completion = %q, %f, %v", text, cost, err)
 	}
 }
+
+// C5: While Afi mail triage is off nothing polls Google, so status names no idle reason;
+// once it is on, an unsafe route is named.
+func TestAfiStatusNamesNoIdleReasonWhileMailTriageIsOff(t *testing.T) {
+	triage := false
+	host := &afiHost{
+		watching: func() bool { return triage },
+		routeNow: func() (string, bool) { return "deepseek-chat", false },
+	}
+	route := host.statusRoute()
+	if model, safe := route(); !safe || model != "deepseek-chat" {
+		t.Fatalf("triage off: model %q, safe %v", model, safe)
+	}
+	triage = true
+	if _, safe := route(); safe {
+		t.Fatal("triage on: an unsafe route still read as safe")
+	}
+}

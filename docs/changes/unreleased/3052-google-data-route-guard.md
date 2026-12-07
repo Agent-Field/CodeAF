@@ -15,4 +15,4 @@ endpoint at localhost or a private-network address. A chat that has received a
 result from one of them is marked, the mark survives restart, resume and a copy
 of the journal, and the chat is refused before anything is sent on any other
 route. Such a chat keeps no memories, and Afi's status carries an `idle` reason
-while its route is not eligible.
+while mail triage is on and its route is not eligible.

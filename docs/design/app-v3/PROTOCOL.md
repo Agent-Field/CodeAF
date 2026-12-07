@@ -72,6 +72,10 @@ The UI says channel and thread; the brain says collection and case Topic.
 | `afi.brain.memory.forget` | `{id}` | `Empty` |
 | `afi.brain.status` | `{}` | `{model, spendTodayUSD, capUSD, pingsToday, idle?, backfill?, replayAt?, setup?: SetupStep[]}` |
 
+`idle` is a sentence the desk can show: the brain is not reading Gmail or
+Calendar because the `afi` role's model is not on OpenRouter or the person's own
+computer. It is present only while Afi mail triage is on, and absent otherwise.
+
 In shadow mode (`CODEAF_AFI_SHADOW=1`, never in a replay) `setup` lists each
 step the shadow week still needs, in the order to ask it, and is absent once
 nothing is missing. A `SetupStep` is `{kind: model_pin|google, recommended?,
