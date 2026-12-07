@@ -690,6 +690,14 @@ func (a *app) roomFeedHooks(r *taskRoom) feedHooks {
 		now: a.now, follow: grew, touch: grew,
 		snap:   func() bool { return a.linear },
 		closed: func(*entry, session.Event) { a.tallyNode(r.id, r.entries) },
+		// The page's expansions are its own; the selection and the sheet are
+		// the page's only while it is the one on screen.
+		inserted: func(at int) {
+			shiftEntryKeys(r.capOpen, at)
+			if a.room == r {
+				a.shiftViewIndexes(at)
+			}
+		},
 	}
 }
 

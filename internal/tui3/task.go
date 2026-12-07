@@ -1034,7 +1034,9 @@ func (a *app) pilotEvent(msg taskPilotMsg) tea.Cmd {
 	if pilot == nil || pilot.gen != msg.gen {
 		return nil
 	}
-	if node := a.tasks[msg.id]; node != nil {
+	if node := a.tasks[msg.id]; node != nil && !msg.ev.FromScript() {
+		// A script's own calls leave the node's word on the script, which is
+		// what the node is doing until it ends.
 		switch msg.ev.Kind {
 		case session.EventToolAnnounced:
 			// ASKED FOR, NOT STARTED — so the name changes and the clock does not
@@ -3462,7 +3464,7 @@ func (a *app) railDrawnView(height int) ([]railLine, int) {
 		}
 		if node := carrier[run]; node != nil {
 			if at, ok := visible[node]; ok {
-				lines := a.planRailLines(kids, 1, width)
+				lines := a.planRailLines(kids, nil, width, railLevels(width))
 				under[at] = append(under[at], lines...)
 				markPlan(lines)
 				drawnPlan[run] = true

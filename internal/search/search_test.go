@@ -448,6 +448,85 @@ func TestJinaFetchIsCappedByTheRenderer(t *testing.T) {
 	}
 }
 
+// TestJinaFetchAsksForAFreshCopy: the reader keeps a 3600s page cache and
+// serves it by default, so every fetch must ask it not to, key or no key.
+func TestJinaFetchAsksForAFreshCopy(t *testing.T) {
+	const page = "# Go 1.25\n\nThe release notes, as markdown."
+	var (
+		gotNoCache string
+		gotAuth    string
+	)
+	server := serve(t, &jinaBaseURL, func(w http.ResponseWriter, r *http.Request) {
+		gotNoCache = r.Header.Get("X-No-Cache")
+		gotAuth = r.Header.Get("Authorization")
+		fmt.Fprint(w, page)
+	})
+	jinaBaseURL = server.URL + "/"
+
+	fetcher := jina{}.Bind(Options{})
+	if _, err := fetcher.Fetch(context.Background(), "https://go.dev/doc/go1.25"); err != nil {
+		t.Fatalf("Fetch error = %v", err)
+	}
+	if gotNoCache != "true" {
+		t.Errorf("X-No-Cache = %q, want the no-cache ask", gotNoCache)
+	}
+	if gotAuth != "" {
+		t.Errorf("Authorization = %q, want none without a key", gotAuth)
+	}
+
+	// A key only raises the rate ceiling, but it must ride the same ask.
+	if _, err := (jina{}).Bind(Options{JinaKey: "jina-key"}).Fetch(context.Background(), "https://go.dev"); err != nil {
+		t.Fatalf("keyed Fetch error = %v", err)
+	}
+	if gotNoCache != "true" {
+		t.Errorf("keyed X-No-Cache = %q, want the no-cache ask", gotNoCache)
+	}
+	if gotAuth != "Bearer jina-key" {
+		t.Errorf("Authorization = %q, want Bearer jina-key", gotAuth)
+	}
+}
+
+// TestJinaFetchRefusesTheReadersCacheAndReachesNothingElse: when the reader
+// marks its answer a HIT it is serving someone ELSE's snapshot, so the fetch
+// returns an error and no text — and it never requests the target itself: the
+// reader is the one party asked to reach the address, and a request from the
+// person's own machine would reach places the reader cannot.
+func TestJinaFetchRefusesTheReadersCacheAndReachesNothingElse(t *testing.T) {
+	var direct int
+	server := serve(t, &jinaBaseURL, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/http") {
+			// The reader route: a cached snapshot of the page.
+			w.Header().Set("X-Cache", "HIT")
+			fmt.Fprint(w, "# stale cached snapshot, not the page")
+			return
+		}
+		direct++
+		fmt.Fprint(w, "<html><body>the page itself</body></html>")
+	})
+	jinaBaseURL = server.URL + "/"
+
+	target := server.URL + "/page"
+	text, err := jina{}.Bind(Options{}).Fetch(context.Background(), target)
+	if err == nil {
+		t.Fatalf("Fetch of a HIT returned no error: %q", text)
+	}
+	if text != "" || strings.Contains(err.Error(), "stale cached snapshot") {
+		t.Errorf("Fetch passed the snapshot on: text=%q err=%q", text, err)
+	}
+	if !strings.Contains(err.Error(), "page cache") || !strings.Contains(err.Error(), target) {
+		t.Errorf("Fetch error = %q, want the cache and the address named", err)
+	}
+	if direct != 0 {
+		t.Errorf("the target was requested directly %d time(s); only the reader may reach it", direct)
+	}
+	// A reader that answers fresh (no X-Cache) is returned as before.
+	fresh := serve(t, &jinaBaseURL, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "# the page") })
+	jinaBaseURL = fresh.URL + "/"
+	if got, err := (jina{}).Bind(Options{}).Fetch(context.Background(), target); err != nil || got != "# the page" {
+		t.Errorf("a fresh answer = %q, %v", got, err)
+	}
+}
+
 // --- resolution -----------------------------------------------------------
 
 func TestResolveAuto(t *testing.T) {

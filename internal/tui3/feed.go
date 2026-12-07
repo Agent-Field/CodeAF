@@ -2,6 +2,7 @@ package tui3
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -160,6 +161,11 @@ type feedHooks struct {
 	// touch says the rows no longer match the entries and the next frame has to
 	// rebuild them ([app.touch]).
 	touch func()
+	// inserted says one entry went in at this index, ahead of entries that were
+	// already there. The transcript is otherwise append-only; a script's calls
+	// are the exception, and every index the view keeps at or after this one
+	// has to move down with its row ([shiftEntryKeys], [app.shiftViewIndexes]).
+	inserted func(at int)
 	// forming fires on every fragment of a call that is still ARRIVING, before
 	// the row it belongs to has been claimed. The chat draws the propose_task
 	// spawn card off it, because a proposal is a BLOCK rather than a row and a
@@ -609,6 +615,11 @@ func claimForming(es []entry, ev session.Event) int {
 //
 // It takes the list for [claimForming]'s reason: the room runs it too.
 func claimFormed(es []entry, ev session.Event) int {
+	// A script's call is never streamed or announced: the rows forming are the
+	// model's own, and none of them is this call.
+	if ev.FromScript() {
+		return -1
+	}
 	loose := -1
 	for i := range es {
 		e := &es[i]
@@ -678,6 +689,47 @@ func (f *feed) announceTool(ev session.Event) {
 	f.touch()
 }
 
+// nestedAt is where a call a script made goes: straight after its script's
+// row and the calls already drawn under it, so a batch's other rows never sit
+// between a script and its calls, and the live view draws what a reopened
+// conversation draws (session's shapeInto). A call with no parent, or whose
+// script has no row here, goes at the end.
+func (f *feed) nestedAt(parent string) int {
+	if parent == "" {
+		return len(f.entries)
+	}
+	for at := len(f.entries) - 1; at >= 0; at-- {
+		if f.entries[at].kind != entryTool || f.entries[at].callID != parent {
+			continue
+		}
+		at++
+		for at < len(f.entries) && f.entries[at].kind == entryTool && f.entries[at].nested {
+			at++
+		}
+		return at
+	}
+	return len(f.entries)
+}
+
+// insertEntry puts one entry at a position, moving the live and thinking
+// pointers that sit at or after it so they still name their own entries, and
+// telling the view, whose selection and expansions are entry indexes too
+// ([feedHooks.inserted]).
+func (f *feed) insertEntry(at int, e entry) {
+	f.entries = slices.Insert(f.entries, at, e)
+	if at < len(f.entries)-1 {
+		if f.live >= at {
+			f.live++
+		}
+		if f.think >= at {
+			f.think++
+		}
+		if f.hooks.inserted != nil {
+			f.hooks.inserted(at)
+		}
+	}
+}
+
 // beginTool is EXECUTION STARTED. It adopts the row the announcement drew —
 // the same call, one line, which is the whole point of announcing it — and
 // starts that row's clock. A begin nobody announced draws its own row, which is
@@ -710,10 +762,13 @@ func (f *feed) beginTool(ev session.Event) {
 		return
 	}
 	f.closeLive()
-	f.entries = append(f.entries, entry{
+	f.insertEntry(f.nestedAt(ev.Parent), entry{
 		kind: entryTool, tool: ev.Tool, text: ev.Hint, turn: f.turn,
 		open:   session.IsUserBashCall(ev.CallID),
 		status: toolRunning, began: f.now(), detail: toolDetail{Args: ev.Args},
+		// A SCRIPT'S CALL IS NEVER ANNOUNCED, so this is the one door its row
+		// comes through, and it hangs under the script (toolview.go).
+		nested: ev.FromScript(),
 		// AND THE ROW MINTED HERE TAKES THE ID TOO. Every other door onto a tool
 		// row records it and this one did not, which left the rows drawn for a
 		// provider that does not stream its calls — and for a surface that
@@ -736,6 +791,11 @@ func (f *feed) beginTool(ev session.Event) {
 // the one case where the two rules disagree and it does not matter — two calls
 // with the same name and the same payload are the same work, in either order.
 func (f *feed) claimAnnounced(ev session.Event) int {
+	// Only the model's own calls are announced, so a script's call takes none
+	// of their queued rows ([claimFormed] says the same of forming ones).
+	if ev.FromScript() {
+		return -1
+	}
 	fallback := -1
 	for i := range f.entries {
 		e := &f.entries[i]
@@ -766,11 +826,23 @@ func (f *feed) claimAnnounced(ev session.Event) int {
 // convention does not hold: two `bash` calls running at once resolve in whatever
 // order they finish, and the room already had to solve this because its page can
 // hold one row off the journal and one off the live lane at the same time.
+//
+// THE CALL'S OWN ID COMES BEFORE BOTH, and a script's call never falls back onto
+// a call the model made itself, or the reverse: a script's bash runs beside the
+// model's own bash in one batch, and the oldest row of that name is then the
+// wrong row whenever the payloads disagree.
 func claimRunning(es []entry, ev session.Event) int {
+	if id := strings.TrimSpace(ev.CallID); id != "" {
+		for i := range es {
+			if e := &es[i]; e.kind == entryTool && e.status.live() && e.callID == id {
+				return i
+			}
+		}
+	}
 	fallback := -1
 	for i := range es {
 		e := &es[i]
-		if e.kind != entryTool || !e.status.live() || e.tool != ev.Tool {
+		if e.kind != entryTool || !e.status.live() || e.tool != ev.Tool || e.nested != ev.FromScript() {
 			continue
 		}
 		if ev.Args != "" && e.detail.Args == ev.Args {
@@ -869,11 +941,18 @@ func (f *feed) closeTool(ev session.Event, status toolState, why string) {
 		if refused {
 			why = refusedCallWord
 		}
-		f.entries = append(f.entries, entry{
+		failed := entry{
 			kind: entryTool, tool: ev.Tool, text: why, turn: f.turn, status: toolFailed,
-			open:   !refused,
+			open: !refused, nested: ev.FromScript(), callID: strings.TrimSpace(ev.CallID),
 			detail: toolDetail{Args: ev.Args, Output: sentence},
-		})
+		}
+		// A script's failed call is drawn under its script, where its begin
+		// would have put it.
+		if ev.FromScript() {
+			f.insertEntry(f.nestedAt(ev.Parent), failed)
+		} else {
+			f.entries = append(f.entries, failed)
+		}
 		f.follow()
 		f.touch()
 	}
@@ -896,7 +975,9 @@ func (f *feed) finishTool(ev session.Event) {
 	fallback := -1
 	for i := range f.entries {
 		e := &f.entries[i]
-		if e.kind != entryTool || !e.status.live() || e.ran > 0 || e.tool != ev.Tool {
+		// A script's call never times the model's own row, or the reverse, as
+		// [claimRunning] keeps them apart.
+		if e.kind != entryTool || !e.status.live() || e.ran > 0 || e.tool != ev.Tool || e.nested != ev.FromScript() {
 			continue
 		}
 		if ev.CallID != "" && e.callID != "" {

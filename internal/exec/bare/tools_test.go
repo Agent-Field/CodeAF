@@ -1303,3 +1303,19 @@ func TestBashWithoutATimeoutIsBoundedAtTheCeiling(t *testing.T) {
 		t.Fatalf("the call did not say it was bounded: %q", text)
 	}
 }
+
+// EXIT OBSERVERS CHAIN: a caller that adds its own observer never takes the
+// status from one a caller further out already set.
+func TestBashExitObserversChain(t *testing.T) {
+	tools := Tools(t.TempDir())
+	var outer, inner []int
+	ctx := WithBashExit(context.Background(), func(code int) { outer = append(outer, code) })
+	ctx = WithBashExit(ctx, func(code int) { inner = append(inner, code) })
+	raw, _ := json.Marshal(map[string]any{"command": "exit 2"})
+	if _, _, err := tools[1].Execute(ctx, raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(outer) != 1 || outer[0] != 2 || len(inner) != 1 || inner[0] != 2 {
+		t.Errorf("outer saw %v and inner saw %v; want both told 2 once", outer, inner)
+	}
+}
