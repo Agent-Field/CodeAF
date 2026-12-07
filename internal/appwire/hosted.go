@@ -50,13 +50,27 @@ const ReasonHostedChatMade = "chat_made"
 // after the organization's server made the chat: attaching to it or sending
 // its first message did not finish. The error's code and message are that
 // step's own. The chat exists and keeps whatever its first message did, so a
-// caller keeps the draft and sends again with chat set to Agent and the same
-// client_id ([CreateAsk.Chat]), which makes no second chat and runs the
-// message at most once.
+// caller keeps the draft and sends again with chat set to Agent, the same
+// client_id and the same workstream ([CreateAsk.Chat]), which makes no second
+// chat and runs the message at most once.
 type HostedChatMade struct {
 	Reason string `json:"reason"`
 	// Agent is the chat's id (hs_…_<org>), as agents.create would answer it.
 	Agent string `json:"agent"`
+	// Misplaced is a chat that is not in the project the create asked for
+	// (Workstream is where it is, "" for no project). Nothing was attached or
+	// sent. Sending again sends nothing until the chat is where it was asked
+	// to be: the person moves it, opens it, or starts another chat.
+	Misplaced bool `json:"misplaced,omitempty"`
+	// Workstream is the project a Misplaced chat is in, "" for none.
+	Workstream string `json:"workstream,omitempty"`
+	// Unconfirmed is a first message that may have reached the chat, on a
+	// session host that keeps no message ids, so whether it did cannot be
+	// checked by its client_id. Sending again with the same client_id never
+	// sends it a second time on its own: the engine reads the chat first and
+	// sends only when the chat shows nothing from the person, or when the
+	// caller asks again with resend ([CreateAsk.Resend]).
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
 }
 
 // hostedDoorWords are the words a [HostedChatDoors] engine may say.
