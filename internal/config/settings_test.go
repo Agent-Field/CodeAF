@@ -377,6 +377,66 @@ func TestSettingEditorsRefuseNonsenseInPlainLanguage(t *testing.T) {
 	}
 }
 
+func TestAfiMailTriageRequiresOptInAndHonorsBooleanEnvironmentPins(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CODEAF_HOME", dir)
+	t.Setenv("CODEAF_AFI_BRAIN", "")
+	t.Setenv(env.Legacy(AfiMailTriageEnv), "on")
+	row, ok := registry(t, dir).Row("afi.mail_triage")
+	if !ok || row.Kind != SettingBool || row.Label != "Afi mail triage" || row.Env != "CODEAF_AFI_BRAIN" {
+		t.Fatalf("Afi mail triage row = %+v, found %v", row, ok)
+	}
+	if DefaultAfiMailTriage || AfiMailTriageAt(dir) || AfiMailTriageOn() || row.Value() != "off" {
+		t.Fatal("a fresh profile opted in to Afi mail triage")
+	}
+	if p := row.ChatPresentation(); p.Label != row.Label || p.Activation != "Applies immediately" {
+		t.Fatalf("presentation = %+v", p)
+	}
+	if row.SelfService() {
+		t.Fatal("the chat settings tool can opt in on the person's behalf")
+	}
+	for _, tc := range []struct {
+		name, env  string
+		stored, on bool
+		pinned     bool
+	}{
+		{"saved on", "", true, true, false},
+		{"saved off", "", false, false, false},
+		{"invalid env with saved on", "maybe", true, true, false},
+		{"invalid env with saved off", "maybe", false, false, false},
+		{"one", "1", false, true, true},
+		{"on", " On ", false, true, true},
+		{"true", "true", false, true, true},
+		{"yes", "yes", false, true, true},
+		{"zero", "0", true, false, true},
+		{"off", " Off ", true, false, true},
+		{"false", "false", true, false, true},
+		{"no", "no", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CODEAF_AFI_BRAIN", "")
+			if err := row.Apply(formatBool(tc.stored)); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CODEAF_AFI_BRAIN", tc.env)
+			if at, on, value := AfiMailTriageAt(dir), AfiMailTriageOn(), row.Value(); at != tc.on || on != tc.on || value != formatBool(tc.on) {
+				t.Fatalf("effective values = %v, %v, %q, want %v", at, on, value, tc.on)
+			}
+			name, pinned := row.PinnedBy()
+			if pinned != tc.pinned || (pinned && name != "CODEAF_AFI_BRAIN") {
+				t.Fatalf("pin = %q, %v, want pinned %v", name, pinned, tc.pinned)
+			}
+			err := row.Apply(formatBool(!tc.stored))
+			if tc.pinned && (err == nil || err.Error() != "Afi mail triage is set by CODEAF_AFI_BRAIN") {
+				t.Fatalf("pinned write = %v", err)
+			}
+			if !tc.pinned && err != nil {
+				t.Fatalf("unpinned write = %v", err)
+			}
+		})
+	}
+}
+
 func TestRemoteControlIsOffByDefaultAndTheEnvironmentOverridesTheRow(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CODEAF_HOME", dir)
