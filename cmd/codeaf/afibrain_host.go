@@ -369,14 +369,19 @@ func (h *afiHost) runLive(ctx context.Context, o afiHostOptions, deps AfiDeps, w
 			continue
 		}
 		hadSources := h.runLiveClock(watch, o, deps, writer)
-		h.mu.Lock()
-		h.stopWatching()
-		h.stopWatching = nil
-		h.mu.Unlock()
+		h.endWatch()
 		if hadSources && ctx.Err() == nil {
 			newAfiRunner(deps, writer)
 		}
 	}
+}
+
+// endWatch releases the live clock's context once its clock has stopped.
+func (h *afiHost) endWatch() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stopWatching()
+	h.stopWatching = nil
 }
 
 func (h *afiHost) runLiveClock(watch context.Context, o afiHostOptions, deps AfiDeps, writer wire.HomeWriter) bool {
