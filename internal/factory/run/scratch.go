@@ -57,7 +57,7 @@ func scratchBrief(scratch string) string {
 	if scratch == "" {
 		return ""
 	}
-	return "scratch: " + scratch + " is this job's own folder outside the checkout, for copies of the repository, experiments, logs and other throwaway files. Make none of them inside the checkout: everything left in the checkout is published with the change."
+	return "scratch: " + scratch + " is this job's folder outside the checkout for copies of the repository, experiments, logs and other throwaway files. Make none of them inside the checkout: everything left there is published with the change."
 }
 
 // repoCopies is the folders among the job's added files that are a copy of

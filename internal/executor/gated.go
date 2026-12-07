@@ -9,7 +9,7 @@ import (
 const TakeBackWithin = 15 * time.Second
 
 // TakeBackRetryLine keeps an unknown ownership write distinct from displacement.
-const TakeBackRetryLine = "couldn't confirm taking this chat back from the sync service; try again"
+const TakeBackRetryLine = "couldn't confirm taking this chat back from the relay; try again"
 
 // WorkRefusal retains the drive's sentence and the device that continued the
 // chat. Surfaces may dress the facts without classifying the sentence.
@@ -128,3 +128,4 @@ func (g gated) Settle(ctx context.Context) { Settle(ctx, g.Seat) }
 
 // Drain forwards the pending capture boundary to the seat beneath.
 func (g gated) Drain(ctx context.Context) error { return Drain(ctx, g.Seat) }
+func (g gated) capturesBeneath() bool           { return Captures(g.Seat) }

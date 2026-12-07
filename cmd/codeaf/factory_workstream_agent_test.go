@@ -5,17 +5,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
 type agentTestDoor struct {
@@ -35,13 +40,16 @@ func (d *agentTestDoor) WritePage(_ context.Context, page, title, body string) (
 func (d *agentTestDoor) Decide(context.Context, string) (string, error) { return "proposed", nil }
 
 // THE SERVER'S AGENT IS THE ENGINE'S OWN CONVERSATION, run with the
-// organization's key and the workstream's one tool. The model is asked with
-// that key and offered that tool alone; its call reaches the workstream through
-// the door; its steps and answer are reported; and what it spent is answered.
+// organization's key and the workstream's one tool, and the web's two reading
+// hands beside it (finding #38). The model is asked with that key and offered
+// those tools alone, and told it can look things up; its call reaches the
+// workstream through the door; its steps and answer are reported; and what it
+// spent is answered.
 func TestTheServerAgentIsASessionWithTheOrgKeyAndOneTool(t *testing.T) {
 	var mu sync.Mutex
 	var auth []string
 	var tools [][]string
+	var toldWeb []bool
 	calls := 0
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -69,6 +77,7 @@ func TestTheServerAgentIsASessionWithTheOrgKeyAndOneTool(t *testing.T) {
 		}
 		if len(names) > 0 {
 			tools = append(tools, names)
+			toldWeb = append(toldWeb, strings.Contains(string(raw), "You can look things up on the web") && !strings.Contains(string(raw), "use the web"))
 		}
 		mu.Unlock()
 		delta, finish := map[string]any{"content": "Made the runbook."}, "stop"
@@ -109,8 +118,11 @@ func TestTheServerAgentIsASessionWithTheOrgKeyAndOneTool(t *testing.T) {
 		}
 	}
 	for i, names := range tools {
-		if strings.Join(names, ",") != session.WorkstreamPagesTool {
+		if strings.Join(names, ",") != session.WorkstreamPagesTool+",web_search,web_fetch" {
 			t.Fatalf("call %d offered %v (all %v, door %v, steps %q)", i, names, tools, door.pages, steps)
+		}
+		if !toldWeb[i] {
+			t.Fatalf("call %d offered the web but its prompt did not say so, or still said it cannot use the web", i)
 		}
 	}
 	if strings.Join(door.pages, ";") != "Runbook:Page someone." {
@@ -238,5 +250,323 @@ func TestTheServerAgentWithWorkCarriesTheTaskToolsAndRaisesAnAsk(t *testing.T) {
 	}
 	if !strings.Contains(system, "Decisions is the first row in Files") || !strings.Contains(system, "Never write an id") {
 		t.Errorf("the server's prompt lacks the wording rule")
+	}
+}
+
+func TestTheServerAgentConsultsCrewHelperBeforeManager(t *testing.T) {
+	var helper, manager atomic.Bool
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+			Tools []json.RawMessage `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode request: %v", err)
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		if len(req.Messages) > 0 && strings.Contains(req.Messages[0].Content, "You are a crew helper") {
+			helper.Store(true)
+			if len(req.Tools) != 0 || len(req.Messages) != 2 || req.Messages[1].Content != "Plan the release." {
+				t.Errorf("helper received %+v", req)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Verify the rollout metrics.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.03}}\n\ndata: [DONE]\n\n")
+			return
+		}
+		if len(req.Tools) > 0 && len(req.Messages) > 0 && strings.Contains(req.Messages[0].Content, "Verify the rollout metrics.") {
+			manager.Store(true)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"The rollout metrics are in the plan.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.02}}\n\ndata: [DONE]\n\n")
+	}))
+	defer model.Close()
+	saved := factoryWorkstreamAgentBase
+	factoryWorkstreamAgentBase = model.URL
+	t.Cleanup(func() { factoryWorkstreamAgentBase = saved })
+
+	run := factoryWorkstreamAgent(nil, nil)
+	end, err := run(t.Context(), serve.AgentTurn{Workstream: "ws_1", Name: "Release", Turn: "turn_1", Asker: "mia",
+		Text: "Plan the release.", Key: "sk-or-v1-organization", Dir: t.TempDir(), Door: &agentTestDoor{},
+		Agent: &serve.AgentPersona{Name: "Release crew", Instructions: "Plan the release.", Helper: "Review rollout metrics."},
+		Step:  func(string, string, string, bool) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !helper.Load() || !manager.Load() || end.USD < 0.049 || end.USD > 0.051 {
+		t.Fatalf("helper called=%t manager used advice=%t spend=%v", helper.Load(), manager.Load(), end.USD)
+	}
+}
+
+type sourceStampedFactoryDoor struct {
+	serve.AgentDoor
+	key string
+}
+
+func (d *sourceStampedFactoryDoor) ProjectSourceSessionKey(context.Context) (string, error) {
+	return d.key, nil
+}
+
+func TestHostedSourcePolicyRefusesStalePacketsAndLaterDispatch(t *testing.T) {
+	ctx := context.Background()
+	door := &sourceStampedFactoryDoor{key: "current"}
+	before := "before"
+	turn := serve.AgentTurn{Door: door, SourceScopeKey: &before}
+	run := factoryWorkstreamAgent(nil, nil)
+	if _, err := run(ctx, turn); err == nil || !strings.Contains(err.Error(), "source scope changed") {
+		t.Fatalf("stale task packet admission = %v", err)
+	}
+
+	key, canDispatch, err := factoryProjectSourceGuard(ctx, serve.AgentTurn{Door: door})
+	if err != nil || key != "current" || canDispatch == nil || canDispatch(ctx) != nil {
+		t.Fatalf("current source policy could not be pinned: %q (%v)", key, err)
+	}
+	door.key = "tightened"
+	if err := canDispatch(ctx); err == nil || !strings.Contains(err.Error(), "source scope changed") {
+		t.Fatalf("later dispatch used stale scope: %v", err)
+	}
+}
+
+func TestScopedHostedTurnsDoNotReplayEarlierSourceText(t *testing.T) {
+	var second atomic.Bool
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "Second scoped prompt") {
+			second.Store(true)
+			if strings.Contains(string(body), "First scoped prompt") {
+				t.Error("second scoped turn replayed the first turn's text")
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Done.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"cost\":0.01}}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(model.Close)
+	t.Setenv("CODEAF_BASE_URL", model.URL)
+	run := factoryWorkstreamAgent(nil, nil)
+	turn := serve.AgentTurn{Workstream: "ws_1", Name: "Project", Asker: "mia",
+		Key: "sk-or-v1-organization", Dir: t.TempDir(),
+		Door: &sourceStampedFactoryDoor{AgentDoor: &agentTestDoor{}, key: "scope"},
+		Step: func(string, string, string, bool) {}}
+	for i, prompt := range []string{"First scoped prompt", "Second scoped prompt"} {
+		turn.Turn = fmt.Sprintf("turn_%d", i)
+		turn.Text = prompt
+		if _, err := run(t.Context(), turn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !second.Load() {
+		t.Fatal("second turn did not reach the configured test provider")
+	}
+}
+
+// THE ORGANIZATION'S PROJECT CHAT ANSWERS ON THE MODEL THE HOST WAS TOLD TO USE
+// (live round 5): a Team host started with --one-model --model and a saved chat
+// model answered an organization project chat on the built-in default instead,
+// because the server agent read neither the launch's pin nor the saved choice,
+// and a profile with no key of its own fell through to the bottom rung. The
+// pin wins, as it does for every factory text call; without one, the saved
+// choice is honoured before the built-in default.
+func TestTheServerAgentAnswersOnTheHostsConfiguredModel(t *testing.T) {
+	const pinned, saved = "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-pro"
+	var mu sync.Mutex
+	var asked []string
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model string `json:"model"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) == nil && req.Model != "" {
+			mu.Lock()
+			asked = append(asked, req.Model)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello.\"}}]}\n\n"+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.001}}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(model.Close)
+	base := factoryWorkstreamAgentBase
+	factoryWorkstreamAgentBase = model.URL
+	t.Cleanup(func() { factoryWorkstreamAgentBase = base })
+	t.Setenv(home.EnvVar, t.TempDir())
+	t.Setenv(config.ModelEnv, "")
+	noKey := func() (config.Config, error) { return config.Config{}, config.ErrNoAPIKey }
+	answeredOn := func(t *testing.T) []string {
+		t.Helper()
+		mu.Lock()
+		asked = nil
+		mu.Unlock()
+		run := factoryWorkstreamAgent(nil, noKey)
+		if _, err := run(t.Context(), serve.AgentTurn{Workstream: "ws_1", Name: "Organization Model", Turn: "turn_1", Asker: "mia",
+			Text: "Say hello.", Key: "sk-or-v1-organization", Dir: t.TempDir(), Door: &agentTestDoor{}, Step: func(string, string, string, bool) {}}); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), asked...)
+	}
+	if err := config.WriteChatModel(config.ProfileDir(), saved); err != nil {
+		t.Fatal(err)
+	}
+
+	resetFactoryParent(t, session.Config{})
+	setFactoryModelPin(pinned, true)
+	if got := answeredOn(t); len(got) == 0 || slices.ContainsFunc(got, func(m string) bool { return m != pinned }) {
+		t.Fatalf("under the host's one-model pin the chat asked %q; want only %q", got, pinned)
+	}
+
+	resetFactoryParent(t, session.Config{})
+	if got := answeredOn(t); len(got) == 0 || slices.ContainsFunc(got, func(m string) bool { return m != saved }) {
+		t.Fatalf("with no pin the chat asked %q; want the saved choice %q", got, saved)
+	}
+}
+
+// A TEAM HOST WHOSE ONLY KEY IS THE ORGANIZATION'S STILL ANSWERS ON ITS
+// CODEAF_MODEL (review of live round 5): the server's profile holds no key,
+// so its settings never load, and with no pin, no factory default and no
+// saved choice every unpinned surface — the project chat, Afi's brief and
+// Library recall — fell to the built-in default past the model the host was
+// started with.
+func TestUnpinnedOrganizationSurfacesAnswerOnTheHostsCodeafModel(t *testing.T) {
+	const named = "deepseek/deepseek-v4.1-flash"
+	var mu sync.Mutex
+	var asked []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/endpoints") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"data":{"endpoints":[{"pricing":{"prompt":"0.0000001","completion":"0.0000004"}}]}}`)
+			return
+		}
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"data":[{"id":%q,"name":"Flash","context_length":131072,"pricing":{"prompt":"0.0000001","completion":"0.0000004"},"architecture":{"input_modalities":["text"],"output_modalities":["text"]}}]}`, named)
+			return
+		}
+		var req struct {
+			Model string `json:"model"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) == nil && req.Model != "" {
+			mu.Lock()
+			asked = append(asked, req.Model)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello.\"}}]}\n\n"+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.001}}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(server.Close)
+	base := factoryWorkstreamAgentBase
+	factoryWorkstreamAgentBase = server.URL
+	t.Cleanup(func() { factoryWorkstreamAgentBase = base })
+	t.Setenv(home.EnvVar, t.TempDir())
+	t.Setenv(config.ModelEnv, named)
+	resetFactoryParent(t, session.Config{})
+	noKey := func() (config.Config, error) { return config.Config{}, config.ErrNoAPIKey }
+
+	run := factoryWorkstreamAgent(nil, noKey)
+	if _, err := run(t.Context(), serve.AgentTurn{Workstream: "ws_1", Name: "Organization Model", Turn: "turn_1", Asker: "mia",
+		Text: "Say hello.", Key: "sk-or-v1-organization", Dir: t.TempDir(), Door: &agentTestDoor{}, Step: func(string, string, string, bool) {}}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	chat := append([]string(nil), asked...)
+	mu.Unlock()
+	if len(chat) == 0 || slices.ContainsFunc(chat, func(m string) bool { return m != named }) {
+		t.Fatalf("the project chat asked %q; want only the host's %q", chat, named)
+	}
+	if got := factoryWorkstreamAgentModel(nil, noKey, home.Dir()); got != named {
+		t.Fatalf("Afi's brief would answer on %q; want %q", got, named)
+	}
+	recall, _, err := factoryOrgRecallModel(nil, home.Dir())(t.Context(), "sk-or-v1-organization")
+	if err != nil || recall.Model != named {
+		t.Fatalf("Library recall = %q, %v; want %q", recall.Model, err, named)
+	}
+}
+
+// ONE MODEL MEANS ONE MODEL (live round 6). A host launched with --one-model
+// --model runs every text call on its pin, including a turn that names its
+// own model through a plan: the turn is sent to the pin. A quote is priced on
+// the pin when it is made, so an approved quote naming another model is
+// refused for a new quote, never moved onto the pin (live round 9).
+func TestAOneModelPinWinsOverAModelATurnNames(t *testing.T) {
+	const pin, other = "deepseek/deepseek-v4.1-flash", "acme/other-model"
+	var mu sync.Mutex
+	var asked []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/endpoints") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"data":{"endpoints":[{"pricing":{"prompt":"0.0000001","completion":"0.0000004"}}]}}`)
+			return
+		}
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			row := `{"id":%q,"name":%q,"context_length":131072,"pricing":{"prompt":%q,"completion":%q},"architecture":{"input_modalities":["text"],"output_modalities":["text"]}}`
+			fmt.Fprintf(w, `{"data":[`+row+`,`+row+`]}`, pin, "Flash", "0.0000001", "0.0000004", other, "Other", "0.00001", "0.00004")
+			return
+		}
+		var req struct {
+			Model string `json:"model"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) == nil && req.Model != "" {
+			mu.Lock()
+			asked = append(asked, req.Model)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello.\"}}]}\n\n"+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.001}}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(server.Close)
+	base := factoryWorkstreamAgentBase
+	factoryWorkstreamAgentBase = server.URL
+	t.Cleanup(func() { factoryWorkstreamAgentBase = base })
+	t.Setenv(home.EnvVar, t.TempDir())
+	resetFactoryParent(t, session.Config{Model: pin, OneModel: true})
+	noKey := func() (config.Config, error) { return config.Config{}, config.ErrNoAPIKey }
+
+	// A quote or a plan is priced on the pin, never on the model it names.
+	priced, err := factoryPricedTextModel(t.Context(), home.Dir(), "sk-or-v1-organization", other)
+	if err != nil || priced.ID != pin {
+		t.Fatalf("a quote naming %s is priced on %q (%v); want the pin %s", other, priced.ID, err, pin)
+	}
+	run := factoryWorkstreamAgent(nil, noKey)
+	turn := func(id string, quote *provider.QuoteBudget) error {
+		_, err := run(t.Context(), serve.AgentTurn{Workstream: "ws_1", Name: "Organization Model", Turn: id, Asker: "mia",
+			Text: "Say hello.", Model: other, Quote: quote, Key: "sk-or-v1-organization", Dir: t.TempDir(), Door: &agentTestDoor{}, Step: func(string, string, string, bool) {}})
+		return err
+	}
+	if err := turn("turn_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	sent := append([]string(nil), asked...)
+	mu.Unlock()
+	if len(sent) == 0 || slices.ContainsFunc(sent, func(m string) bool { return m != pin }) {
+		t.Fatalf("a turn naming %s asked %q; want only the pin %s", other, sent, pin)
+	}
+	// A quote is priced on the pin when it is made, so an approved quote that
+	// names another model was approved before the pin moved. It is refused
+	// and asks for a new quote; it is never rewritten onto the pin.
+	quote := &provider.QuoteBudget{ID: "q_1", Model: other, USD: 1}
+	err = turn("turn_2", quote)
+	if words, ok := stated.Words(err); !ok || !strings.Contains(words, "new quote") {
+		t.Fatalf("a quote naming %s under the pin %s answered %v; want a stated refusal asking for a new quote", other, pin, err)
+	}
+	if quote.Model != other || quote.PromptPerMillion != 0 || quote.USD != 1 {
+		t.Fatalf("the approved quote was rewritten to %q at %v per million prompt tokens, ceiling %v; want %s as approved", quote.Model, quote.PromptPerMillion, quote.USD, other)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != len(sent) {
+		t.Fatalf("the refused quote still asked %q", asked[len(sent):])
 	}
 }

@@ -15,6 +15,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/shell"
 )
 
+const desktopHomebrewQuestion = "the agent says gh or brew is command not found in the desktop app, why is Homebrew missing from PATH"
+
 // RETRIEVAL IS THE FEATURE, NOT THE PAGES.
 //
 // The chat manual is only worth having if a question asked in a person's own
@@ -110,11 +112,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"what happens to someone's tasks when I remove them from a workstream", "workstream-people-and-rules"},
 		{"what does the orange dot with a number next to a workstream mean", "workstream-people-and-rules"},
 		{"how many things are waiting on me in each workstream", "workstream-people-and-rules"},
-		{"add a standing order to my workstream every Monday", "workstream-people-and-rules"},
-		{"why does this workstream task say it came from a standing order", "workstream-people-and-rules"},
-		{"can a workstream standing order run when a release ships", "workstream-people-and-rules"},
-		{"does my organization standing order run on my laptop with a shell", "workstream-people-and-rules"},
-		{"can my teammates see the standing orders in our organization workstream", "workstream-people-and-rules"},
+		{"add an automation to my workstream every Monday", "workstream-people-and-rules"},
+		{"why does this workstream task say it came from an automation", "workstream-people-and-rules"},
+		{"can a workstream automation run when a release ships", "workstream-people-and-rules"},
+		{"does my organization automation run on my laptop with a shell", "workstream-people-and-rules"},
+		{"can my teammates see the automations in our organization workstream", "workstream-people-and-rules"},
 		{"what happens to running tasks when I archive a workstream", "workstream-people-and-rules"},
 		{"keep files in the parent when I archive a workstream inside it", "workstream-people-and-rules"},
 		{"my mac went to sleep, is my workstream work lost", "workstream-people-and-rules"},
@@ -241,6 +243,9 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"queue a message for my other computer while its turn is working", "desktop-sync"},
 		{"my message to the other computer was never delivered because it is offline", "desktop-sync"},
 		{"message to my other computer didn't send, can't reach relay", "desktop-sync"},
+		{"can my laptop watch or type into a chat that is running on my desktop", "desktop-sync"},
+		{"does someone watching my chat from another computer stop it being closed when it goes idle", "desktop-sync"},
+		{"I closed a chat on this desktop and my other computer says it closed", "desktop-sync"},
 		{"my crew from the other computer shows as loose chats in the desktop", "desktop-sync"},
 		{"can I continue a crew made on another computer here", "desktop-sync"},
 		// C9: Windows shell questions must reach the self-contained Git Bash section.
@@ -305,6 +310,21 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"can my phone lead", "coordination-and-workers"},
 		{"can my phone be the leader", "coordination-and-workers"},
 		{"can my phone coordinate my computers", "coordination-and-workers"},
+		// Your phone (internal/manual/chat/your-phone.md): connecting a phone,
+		// starting a chat remotely, capabilities/limits, and lost/stolen removal.
+		{"can I use codeaf on my phone", "your-phone"},
+		{"start a chat on my other computer from my phone", "your-phone"},
+		{"my phone was stolen", "your-phone"},
+		{"what can my phone do", "your-phone"},
+		{"how do I add a phone", "your-phone"},
+		{"two phones have the same name how do I remove them all", "your-phone"},
+		{"my phone no longer lists a chat after I restarted my computer", "your-phone"},
+		{"a new chat with nothing typed is missing from my phone", "your-phone"},
+		{"if I add my phone will my chats be shared between my computers", "your-phone"},
+		{"does pairing a phone make my computer start syncing", "your-phone"},
+		{"can I still start a chat from my phone when relay storage is off", "your-phone"},
+		{"my phone cannot start a chat because relay storage is off", "your-phone"},
+		{"why won't the app open while phone serve is running", "your-phone#Why won't the app open while phone serve is running"},
 		{"what is cluster lead", "coordination-and-workers"},
 		{"what does codeaf cluster lead do", "coordination-and-workers"},
 		{"make this computer the leader", "coordination-and-workers"},
@@ -1742,6 +1762,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"where is a job's log path", "tasks"},
 		{"stop a job from its page", "tasks"},
 		{"do you ask before running rm", "permissions"},
+		{"can the agent run rm -rf / or delete my home folder with no Approve button", "permissions"},
 		{"why did it say denied by the person when I did not deny", "permissions"},
 		{"does git status need approval", "permissions"},
 		{"what is yolo mode", "permissions"},
@@ -3574,6 +3595,12 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// gate that would have caught the omission is
 		// TestTheChatManualMentionsEveryVerbTheCommandLineAnswersTo.
 		{"can I run this without the chat", "running-from-the-terminal"},
+		{desktopHomebrewQuestion, "running-from-the-terminal"},
+		{"how do I stop an automation asking before every run", "running-from-the-terminal"},
+		{"what does Go, and stop asking do on a standing order", "running-from-the-terminal"},
+		{"trust my standing order when I agree to it so its first run does not ask", "running-from-the-terminal"},
+		{"my hourly order has a run waiting for my go, will it ask again every hour", "running-from-the-terminal"},
+		{"I trusted an order while a run was waiting for my go, what happens to that run", "running-from-the-terminal"},
 		{"how do I list my chats on every machine from the terminal", "running-from-the-terminal"},
 		{"codeaf cell list --all", "running-from-the-terminal"},
 		{"a chat is running on my other computer how does home show it", "home"},
@@ -3808,6 +3835,10 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"send Jira tickets to a repository with a routing rule", "factory"},
 		{"route inbox work to a pipeline and start it by itself", "factory"},
 		{"make a new pipeline for docs jobs", "factory"},
+		// Contract P4: These questions must find the factory's pipeline guidance.
+		{"my factory.yaml pipeline is ignored", "factory"},
+		{"jobs run the built-in steps instead of my pipeline", "factory"},
+		{"what is the issues key in factory.yaml", "factory"},
 		{"reuse a pipeline across repos", "factory"},
 		{"where are my pipelines kept", "factory"},
 		{"which pipeline wins, the repo's or the library's", "factory"},
@@ -3956,6 +3987,66 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"does the sync service see my chat title or folder name when I move a chat without sync storage", "relay-what-it-stores-and-sees"},
 		{"why can't I message a chat on another computer while sync storage is off", "desktop-sync"},
 		{"Sync storage is off for this account, so a message can't wait for another computer", "desktop-sync"},
+		// The organization's own relay (organization-relay.md): the team stack runs
+		// one, `codeaf pair --org` looks it up, and a relay named outright still wins.
+		{"does my organization run its own relay", "organization-relay"},
+		{"what is a self-hosted team relay", "organization-relay"},
+		{"how do I pair my computers through my company's relay", "organization-relay"},
+		{"what does codeaf pair --org do", "organization-relay"},
+		{"pair --org says my organization does not run a relay for my computers", "organization-relay"},
+		{"how do I make my team's hosted stack run a relay for everyone in it", "organization-relay"},
+		{"what is CODEAF_ORG_RELAY_URL", "organization-relay"},
+		{"does my organization's relay keep my chats", "organization-relay"},
+		{"can a stranger use my team's relay", "organization-relay"},
+		{"can I still use my own relay if my organization has one", "organization-relay"},
+		// Remote control (internal/manual/chat/remote-control.md): working in a chat
+		// another of the person's computers is running, without moving it.
+		{"how do I see my chat from my other computer", "remote-control"},
+		{"can I drive a chat on my desktop from my laptop without moving it", "remote-control"},
+		{"open a chat that is running on another computer live", "remote-control"},
+		{"why can't I type in a chat that is running on my other computer", "remote-control"},
+		{"what does watch only mean", "remote-control"},
+		{"who has the keyboard when two computers have the same chat open", "remote-control"},
+		{"my desktop went offline while I was looking at its chat", "remote-control"},
+		{"my live view says my desktop turned remote control off", "remote-control"},
+		{"does remote control work when relay storage is off", "remote-control"},
+		{"how do I stop my laptop from controlling my desktop's chats", "remote-control"},
+		{"can the relay read what I type on my other computer", "remote-control"},
+		{"why was I disconnected after ten minutes", "remote-control"},
+		{"it says daily limit and watch only", "remote-control"},
+		{"how do I turn remote control on", "remote-control"},
+		{"what is the difference between remote control and move here", "remote-control"},
+		{"can my laptop answer a question that is waiting on my desktop", "remote-control"},
+		{"remote control says restart codeaf on the other computer", "remote-control"},
+		{"do I need to restart codeaf after I turn remote control on", "remote-control"},
+		{"I turned remote control on in settings but enter still asks to move the chat", "remote-control"},
+		{"does remote control work for the chats in my organization", "remote-control"},
+		{"my organization's chat is open on two of my computers and I cannot tell which one has the keyboard", "remote-control"},
+		{"my codeaf chat --org window lost its connection when my laptop went to sleep", "organization-hosted-sessions"},
+		{"in a shared hosted chat who is typing right now", "organization-hosted-sessions"},
+		{"after I open a chat live from my other computer Home's project is a folder that does not exist on this computer", "remote-control"},
+		{"does opening a chat live change the project on home", "remote-control"},
+		{"is remote control the same as codeaf serve and --at", "remote-control"},
+		// The direct road (the same page): two computers on one network connect
+		// without the relay, what /status says, and the switches that govern it.
+		{"does my remote view go through the relay", "remote-control"},
+		{"can my two computers connect directly", "remote-control"},
+		{"how do I see if remote control is direct", "remote-control"},
+		{"make remote control only use the relay", "remote-control"},
+		{"what is STUN and does codeaf contact Google", "remote-control"},
+		{"why does status say live direct", "remote-control"},
+		{"does remote control work on a network that blocks UDP", "remote-control"},
+		// The desktop's own switch (desktop-sync.md): where it is and why it says restart.
+		{"how do I turn on remote control in the desktop app", "desktop-sync"},
+		{"the Remote control switch in the desktop settings says restart", "desktop-sync"},
+		{"Remote control is set by CODEAF_REMOTE_CONTROL and the switch is greyed out", "desktop-sync"},
+		// The keyboard of a chat the desktop runs (desktop-sync.md): who is typing, and Type here.
+		{"my desktop chat says Typing from another computer now and I can't type", "desktop-sync"},
+		{"how do I take the keyboard back in the desktop app from my other computer", "desktop-sync"},
+		{"what does the Type here button do in the desktop", "desktop-sync"},
+		// A new chat on another computer's Home (remote-control.md): when the row first appears.
+		{"my new chat does not show on my other computer while its first message is still running", "remote-control"},
+		{"when does a chat appear on my other computer's Home with remote control on", "remote-control"},
 		// Sharing and moving inside an organization: roles, grants, the
 		// operator's policy, a shared chat read-only, move against share, an
 		// expiry, and Afi's pane and a task's conversation as sessions.
@@ -3967,11 +4058,64 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"is moving a chat the same as sharing it", "organization-sharing"},
 		{"move my chat from my space into a workstream", "organization-sharing"},
 		{"why can't I move a chat that is answering me", "organization-sharing"},
+		{"can someone I shared my chat with move it to another workstream", "organization-sharing"},
+		{"how do I let people with manage permission move chats in the organization policy", "organization-sharing"},
 		{"can I give someone access until a date, and what happens when it ends", "organization-sharing"},
 		{"can I share my Afi pane with someone in the organization", "organization-sharing"},
 		{"what is a grant on a workstream and who may add one", "organization-sharing"},
+		{"are my chats private by default in a shared workstream", "organization-sharing"},
+		{"can other people in the workstream see the title of my chat", "organization-sharing"},
+		{"how do I make a bot token for a script that calls the organization server", "organization-sharing"},
+		{"can a bot do more than the person who made it", "organization-sharing"},
+		{"what happens to a bot when its creator is removed from the organization", "organization-sharing"},
+		{"does a request from the server's own computer have to sign in on a team factory", "factory"},
+		{"what does loopback_trust do", "factory"},
+		{"is a request through a reverse proxy on the same machine treated as local", "factory"},
+		{"can a runner on the same machine as my team server attach without a token", "factory"},
+		{"my new repository is not in Add repos, I created it on GitHub just now", "factory"}, // Contract M1.
+		// Joining, living in and hosting an organization, in the words of the
+		// person who joins one and of the person who runs one.
+		{"can my admin read my chats", "organization-hosted-sessions"},
+		{"can a hosted chat reach the cloud metadata address", "organization-hosted-sessions"},
+		{"can a chat on the organization's server connect to other services on my network", "organization-hosted-sessions"},
+		{"can a hosted chat reach other machines on my company network", "organization-hosted-sessions"},
+		{"is there a disk or memory limit for each hosted chat", "organization-hosted-sessions"},
+		{"why can't my hosted chat run pytest or pip install", "organization-hosted-sessions"},
+		{"what tools does a hosted chat have installed", "organization-hosted-sessions"},
+		{"does a factory job count toward the organization's spending limit", "organization-hosted-sessions"},
+		{"why is the spend table lower than my openrouter bill", "organization-hosted-sessions"},
+		{"what happens to the shares someone holds when I remove them from the organization", "inviting-people"},
+		{"what happens to a person's chats when I remove them while the chat machine is down", "organization-hosted-sessions"},
+		{"why does my chat say it is already making as many requests as it may at once", "organization-hosted-sessions"},
+		{"can a bot with view scope start a hosted chat", "organization-hosted-sessions"},
+		{"can my company's IT see my conversations in the organization", "organization-hosted-sessions"},
+		{"who pays for a shared chat", "organization-hosted-sessions"},
+		{"who pays for a chat I shared with a teammate", "organization-hosted-sessions"},
+		{"how do I join my company's codeaf", "organization-start"},
+		{"I got an invite link from my company, what do I do with it", "organization-start"},
+		{"how do I switch between my personal account and my company's organization", "organization-hosted-sessions"},
+		{"does a chat I start in the organization's window run on my laptop", "organization-hosted-sessions"},
+		{"what happens to my chat if the organization's server is down", "organization-hosted-sessions"},
+		{"can the organization see the chats in my personal account", "organization-hosted-sessions"},
+		{"how do I host my own codeaf organization with docker compose", "organization-start"},
+		{"can I run the organization's server on Railway", "organization-start"},
+		{"where is the operator's guide for running an organization", "organization-start"},
+		{"how do I give a teammate read-only access to my hosted chat", "organization-hosted-sessions"},
+		{"can a teammate send messages in my chat while I am using it", "organization-hosted-sessions"},
+		{"what is the sandbox around a hosted chat", "organization-hosted-sessions"},
+		{"can I add my own API key to the organization's chats", "organization-hosted-sessions"},
+		// The Compose walk as a stranger: a person with no desktop app, and an operator with no domain.
+		{"how do I join an organization from the terminal without the desktop app", "organization-hosted-sessions"},
+		{"where do I get the sign-in token for codeaf chat --org", "organization-hosted-sessions"},
+		{"how do I sign in again to my organization from the command line", "organization-hosted-sessions"},
+		{"can I try an organization on one machine without a domain name", "organization-start"},
+
+		// codeaf exec's scratch folders and a person's git status (#1758).
+		{"codeaf exec left .codeaf/trace and .obs as untracked files in my git repository", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
+		{"why does git status show .codeaf after codeaf exec", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
 	}
 	for _, ask := range asked {
+		page, title, _ := strings.Cut(ask.page, "#")
 		found := Chat().Search(ask.question, DefaultResults)
 		if len(found) == 0 {
 			t.Errorf("%q reaches nothing in the chat manual", ask.question)
@@ -3979,7 +4123,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		}
 		var reached bool
 		for _, section := range found {
-			if section.Page == ask.page {
+			if section.Page == page && (title == "" || section.Title == title) {
 				reached = true
 				break
 			}
@@ -3987,11 +4131,64 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		if !reached {
 			pages := make([]string, 0, len(found))
 			for _, section := range found {
-				pages = append(pages, section.Page)
+				name := section.Page
+				if title != "" {
+					name += "#" + section.Title
+				}
+				pages = append(pages, name)
 			}
 			t.Errorf("%q should reach %s; it reached %v", ask.question, ask.page, pages)
 		}
 	}
+}
+
+// Contract M1: The exact question reaches the recovery steps, and the refresh
+// section explains how a picker request fits with the ordinary cache interval.
+func TestNewRepositoryInAddReposHelp(t *testing.T) {
+	chat := Chat()
+	for _, tc := range []struct {
+		question string
+		heading  string
+		facts    []string
+	}{
+		{
+			"my new repository is not in Add repos, I created it on GitHub just now",
+			"my new repository is not in Add repos",
+			[]string{"restarted", "repository not found"},
+		},
+		{
+			"when does the factory repository list refresh available_read_at",
+			"factory repository list refresh",
+			[]string{"five minutes", "30 seconds", "factory.repos_refresh"},
+		},
+	} {
+		found := false
+		for _, section := range chat.Search(tc.question, DefaultResults) {
+			if section.Page != "factory" || !strings.HasPrefix(section.Title, tc.heading) {
+				continue
+			}
+			found = true
+			for _, fact := range tc.facts {
+				if !strings.Contains(section.Body, fact) {
+					t.Errorf("%q omits %q", section.Title, fact)
+				}
+			}
+			break
+		}
+		if !found {
+			t.Errorf("%q did not reach %q", tc.question, tc.heading)
+		}
+	}
+}
+
+// Contract M1: The Homebrew question reaches the section that explains the login PATH probe.
+func TestTheDesktopAppHomebrewQuestionReachesLoginPathGuidance(t *testing.T) {
+	for _, section := range Chat().Search(desktopHomebrewQuestion, DefaultResults) {
+		if section.Page == "running-from-the-terminal" && strings.Contains(section.Body, "$SHELL -l -c") {
+			return
+		}
+	}
+	t.Errorf("%q did not reach the desktop login PATH guidance", desktopHomebrewQuestion)
 }
 
 // #1351: a worker given a repository deleted its `.git` and the folder guard let
@@ -4041,6 +4238,25 @@ func TestTheGitMetadataQuestionsReachTheSectionsThatRefuseIt(t *testing.T) {
 			t.Errorf("%q does not reach %s · %q; it reached %v", ask.question, ask.page, ask.title, where)
 		}
 	}
+}
+
+// Contract C7: The question about wiping a protected folder reaches the
+// section that explains the hard refusal and the approval of other removals.
+func TestProtectedDeletionQuestionReachesItsPermissionsSection(t *testing.T) {
+	question := "can the agent run rm -rf / or delete my home folder with no Approve button"
+	for _, section := range Chat().Search(question, DefaultResults) {
+		if section.Page != "permissions" || !strings.HasPrefix(section.Title, "Can the agent run rm -rf / or delete my home folder") {
+			continue
+		}
+		for _, phrase := range []string{"every approval mode", "`--yolo`", "`!` commands", "There is no Approve option.",
+			"`rm --no-preserve-root`", "`find ... -delete`", "`rm -rf /var/tmp/x`", "`rm -rf build`"} {
+			if !strings.Contains(section.Body, phrase) {
+				t.Errorf("the protected-deletion section omits %q", phrase)
+			}
+		}
+		return
+	}
+	t.Fatalf("%q did not reach the protected-deletion section", question)
 }
 
 func TestMemoryTabNameAndMemoriesQuestions(t *testing.T) {
@@ -4998,6 +5214,38 @@ func TestFactoryNoSizeQuestionsReachTheHowBigIsAJobSection(t *testing.T) {
 	}
 }
 
+// Contract P4: The questions reach the section that explains the fallback
+// and quotes the job record lines.
+func TestFactoryIssuePipelineQuestionsReachTheFallbackSection(t *testing.T) {
+	for _, asked := range []string{
+		"my factory.yaml pipeline is ignored",
+		"jobs run the built-in steps instead of my pipeline",
+		"what is the issues key in factory.yaml",
+	} {
+		found := false
+		for _, section := range Chat().Search(asked, DefaultResults) {
+			if section.Page != "factory" || !strings.HasPrefix(section.Title, "my factory.yaml pipeline is ignored") {
+				continue
+			}
+			found = true
+			for _, want := range []string{
+				"pipeline:\n  issue: [plan, write]",
+				"`issues:`", "`size.issue`", "`model`", "`label`", "library",
+				"This repository has no .codeaf/factory.yaml on its main branch, so this job runs the built-in steps.",
+				".codeaf/factory.yaml has no pipeline: issue: list, so this job runs the built-in steps.",
+			} {
+				if !strings.Contains(section.Body, want) {
+					t.Errorf("section reached by %q is missing %q", asked, want)
+				}
+			}
+			break
+		}
+		if !found {
+			t.Errorf("%q does not reach the issue pipeline fallback section", asked)
+		}
+	}
+}
+
 func TestFactoryRecipeHeldWriteQuestionReachesFactory(t *testing.T) {
 	for _, asked := range []string{"factory_recipe bank it refused held folder", "factory recipe cannot write while a program holds the folder"} {
 		found := false
@@ -5147,8 +5395,8 @@ func TestTheDeviceQuestionsReachTheirPages(t *testing.T) {
 	const add, cont, naming = "add-or-remove-a-computer", "continuing-a-chat-on-another-computer", "naming-a-device"
 	for _, probe := range []struct{ asked, page, says string }{
 		{"why can't I type in this chat", cont, "Your words stay in the box"},
-		{"my message did not send and home opened with a question", cont, "Continue this chat here?"},
-		{"continue on this machine", cont, "Continue tower's latest chat here?"},
+		{"my message did not send and home opened with a question", cont, "Move this chat here?"},
+		{"continue on this machine", cont, "Move tower's latest chat here?"},
 		{"what does running on tower mean", cont, "Move here"},
 		{"what does moved from tower in 3.2s mean", cont, "Everything as you left it."},
 		{"what is the card that says set this machine up", cont, "set up"},
@@ -5232,7 +5480,7 @@ func TestTheCrossComputerQuestionsReachTheFactThatAnswersThem(t *testing.T) {
 		{"is the task history carried to the other computer", "continuing-a-chat-on-another-computer", "rebuilt from the chat's own record"},
 		{"does /remember work on my other computer", "what-i-remember", "within one sync round"},
 		{"how do I take a chat back from my other computer", "continuing-a-chat-on-another-computer", "Nothing has to be returned or switched off first."},
-		{"what happens if two computers continue the same chat at once", "continuing-a-chat-on-another-computer", "The slower one sees `another device continued this chat first`"},
+		{"what happens if two computers continue the same chat at once", "continuing-a-chat-on-another-computer", "The slower one sees `another device moved this chat first`"},
 		{"where does sync go by default", "relay-hosted-or-your-own", "https://codeaf.agentfield.ai/fabric"},
 		{"which relay does a dev build or staging build use", "relay-hosted-or-your-own", "https://caf-fabric-dev.instrument-santosh.workers.dev"},
 		{"do dev and stable builds sync with each other", "relay-hosted-or-your-own", "Channels do not sync with each other"},
@@ -5406,7 +5654,7 @@ func TestStorageOptInSettingsAndTeamsQuestions(t *testing.T) {
 		t.Run(probe.question, func(t *testing.T) {
 			for _, section := range Chat().Search(probe.question, DefaultResults) {
 				if section.Page == probe.page && strings.HasPrefix(section.Title, probe.heading) {
-					if !strings.Contains(section.Body, "sync storage approval") {
+					if !strings.Contains(section.Body, "relay storage approval") {
 						t.Fatalf("approval missing: %s", section.Body)
 					}
 					return

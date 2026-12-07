@@ -100,7 +100,7 @@ func TestARoutedJobStartsOnTheRulesPipeline(t *testing.T) {
 	if len(r.loaded) == 0 || r.loaded[0] != "acme/demo" {
 		t.Fatalf("read the file of %v, want acme/demo", r.loaded)
 	}
-	if got.Route != "jira FL" || got.Repo != "acme/demo" || stageNames(got.Stages) != "write proof" || got.Priority == nil || got.Priority.Value != "urgent" {
+	if got.Route != "jira FL" || got.Repo != "acme/demo" || got.SelectedPipeline != "quick" || stageNames(got.Stages) != "write proof" || got.Priority == nil || got.Priority.Value != "urgent" {
 		t.Fatalf("routed job %+v stages %s", got, stageNames(got.Stages))
 	}
 }

@@ -1069,6 +1069,9 @@ func (c *Client) sentParams(request *ai.Request, knobs callKnobs, model string) 
 	if request.Temperature != nil {
 		params = append(params, "temperature")
 	}
+	if knobs.seed != nil {
+		params = append(params, "seed")
+	}
 	if carriesAttachments(request.Messages) {
 		params = append(params, "image/file parts")
 	}

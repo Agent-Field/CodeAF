@@ -362,6 +362,9 @@ func TestPollCreatesThenUpdatesWithoutClobbering(t *testing.T) {
 	if !meta.Polled.Equal(now()) || meta.Trouble != "" {
 		t.Fatalf("the poll's record is %+v", meta)
 	}
+	if len(meta.Reads) != 3 || meta.Reads[2].Filed != 1 || meta.Reads[1].Filed != 0 || meta.Reads[0].Filed != 0 {
+		t.Fatalf("only the first poll files the issue: %+v", meta.Reads)
+	}
 }
 
 // A failed poll records its trouble and keeps the last good time; the facts

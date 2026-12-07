@@ -207,6 +207,18 @@ it first". A config is sent to the control plane and nowhere else, and no
 refusal quotes it. (`factory.agentfield_sources` and
 `factory.agentfield_trigger_add` are the older pair of the same calls.)
 
+## edit or remove an AgentField trigger with Afi
+
+Ask Afi to change which events an existing trigger accepts, turn it on or off,
+or remove it. The signed-in Factory operator sees a card with the change and
+presses Save trigger or Remove trigger. Removal stops that trigger from
+filing new jobs. Existing jobs stay in the Factory.
+
+Only triggers set up through the UI and aimed at this Factory's intake can
+be changed here. A trigger declared in agent code is maintained there. If
+the trigger or operator changes before approval, read it again and ask for a
+fresh card.
+
 ## the AgentField execution — progress, the pull request link and stuck jobs
 
 A dispatched trigger is one AgentField execution. When the intake files a job
@@ -434,7 +446,7 @@ list, over these fields.
 
 A step that ran the codeaf harness has a chat like any step this factory runs:
 open it from the job's rail and it shows the same entries — words, thinking,
-tool cards, diffs — streamed as the node works, because the node relays the
+tool cards, diffs — streamed as the node works, because the node passes on the
 run's own conversation record line by line and the factory keeps it as an
 ordinary conversation on this machine. The factory is the record: the control
 plane holds a line only until the factory has kept it, and a factory that was
@@ -799,12 +811,11 @@ does every question of a job in Manual.
 
 - Only the factory on this machine connects; a team factory (`codeaf factory
   serve`) does not run the node.
-- The runner still needs GitHub, even when every job comes from AgentField.
-  Turning it on without a GitHub sign-in is refused with "connect GitHub
-  before turning the runner on: the factory needs to know whose jobs these
-  are": every job the runner takes is held under a person's GitHub login.
-  AgentField entries are still filed while the runner is off, and are routed
-  and started once it is on.
+- The runner on this machine starts without GitHub, as `this-computer`, but
+  what needs GitHub waits: reading issues, cloning a repository it has no
+  checkout of and opening a pull request (see "the runner without GitHub"). A
+  runner of a team factory still runs as a named person. AgentField entries are
+  still filed while the runner is off, and are routed and started once it is on.
 - No DID or verifiable-credential signing: the node does not sign or check
   AgentField DIDs; the link's key and the HTTP bearer are its protection, and
   both are the control plane's global values, not one per node.
@@ -817,8 +828,10 @@ does every question of a job in Manual.
 - A note to a step reaches it at its next turn boundary, not mid-sentence.
 - A harness step on a node is not sandboxed. It runs codeaf with every tool
   allowed, the same gate a factory step has by default, so its shell can
-  install software or pull images on the node's machine; only codeaf's
-  built-in floor of critical commands is refused, with nobody there to ask.
+  install software or pull images on the node's machine. Recursive deletes of
+  `/`, the home folder or a top-level system folder are refused outright.
+  Other critical commands, such as `rm -rf /var/tmp/x`, would ask in chat
+  and are refused on the node because nobody is there to answer.
   Confine the node's machine itself if that matters.
 - Jira is not an AgentField source; it has its own connector (see "connect
   Jira").

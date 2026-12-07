@@ -37,7 +37,12 @@ func (h *Handler) jobVerbs() {
 	h.postJob("start_now", h.seam.Launch != nil, h.guardedStart())
 	h.postJob("run-as-new", stored && h.seam.NewJob != nil && h.seam.Launch != nil, h.onlyOwner(h.runAsNew))
 	h.postJob("run_again", stored && h.seam.Launch != nil, h.guarded("run_again", h.onlyOwner(h.runAgain)))
+	h.postJob("retry/estimate", stored, h.onlyOwner(h.jobRetry(true, false)))
+	h.postJob("retry", stored && h.workers != nil, h.onlyOwner(h.jobRetry(false, false)))
+	h.postJob("proof/send-back/estimate", stored && h.config.TaskCommentEstimate != nil, h.onlyOwner(h.jobRetry(true, true)))
+	h.postJob("proof/send-back", stored && h.workers != nil, h.onlyOwner(h.jobRetry(false, true)))
 	h.postJob("close", stored && h.workers != nil, h.closeJob)
+	h.postJob(ReapproveVerb, stored, h.onlyOwner(h.reapprove))
 	// factory.job_reject on a job whose AgentField run paused is the run's
 	// Reject: the runner that owns the run carries it, then the job ends
 	// rejected (agentFieldAnswer, lease.Doors.AnswerAgentField).
@@ -52,6 +57,7 @@ func (h *Handler) jobVerbs() {
 	h.postJob("nudge", stored, h.nudgeJob)
 	h.postJob("follow", stored, h.followJob)
 	h.postJob("priority", stored, h.setPriority)
+	h.postJob(ScheduleStartVerb, stored, h.onlyOwner(h.scheduleStart))
 	h.postJob(SetRepoVerb, stored, h.setRepo)
 	h.postJob("stop-after-step", stored, h.onlyOwner(h.stopAfterStep))
 	h.postJob("raise_budget", stored, h.onlyOwner(h.raiseBudget))
@@ -136,6 +142,12 @@ func (h *Handler) pickRefused(w http.ResponseWriter, it factory.Item, pick strin
 // startRefused answers every refusal a start makes before it writes, and true
 // when it refused.
 func (h *Handler) startRefused(w http.ResponseWriter, r *http.Request, it factory.Item) bool {
+	if h.orgSpendRefused(w) || h.factoryPeriodRefused(w, factory.RepoOf(it)) {
+		return true
+	}
+	if h.projectSpendRefused(w, h.checkJobProjectMonthlyCap(it.ID)) {
+		return true
+	}
 	if factory.RecoveryPaused(it) {
 		h.refuse(w, http.StatusConflict, factory.DecisionPauseDetail(it), "conflict", "", nil, factory.JobState(it))
 		return true
@@ -178,9 +190,15 @@ func (h *Handler) startRefused(w http.ResponseWriter, r *http.Request, it factor
 // queues the job at the top and waits for a slot like any other.
 func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.Item, pick string, also func(*factory.Item)) bool {
 	mark, queued := false, false
+	// prevStart is the job's start before this one, put back if the launch
+	// is refused ([factory.Item.StartedBy]).
+	var prevStart *factory.JobStart
 	if st := h.config.Store; st != nil {
 		cur, err := st.Get(it.ID)
 		if h.failed(w, err) {
+			return false
+		}
+		if h.teamResourceRefused(w, st.CheckJobTeamExecution(cur, pick)) {
 			return false
 		}
 		who, err := h.callerHandle(r)
@@ -263,11 +281,16 @@ func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.I
 						return fmt.Errorf("%s has already run, so it keeps its steps", cur.Ref())
 					}
 					cur.Stages = factory.CopyStages(picked)
+					cur.SelectedPipeline = pick
 					// A queued job's run was laid out on its old steps.
 					run.RelayTail(cur)
 				}
 				if file != nil {
-					cur.DecidePipeline(file.Copy, h.clock())
+					if fileErr == nil {
+						file.DecideJobPipeline(cur, h.clock(), pick)
+					} else {
+						cur.DecidePipeline(file.Copy, h.clock())
+					}
 				}
 				if rules != nil && !queued {
 					// A person's start judges nothing: what the factory's own
@@ -287,15 +310,28 @@ func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.I
 					cur.OverLimit = true
 					if cur.Stream != nil {
 						cur.Stream.Paused = false
+						factory.ClearQueueHold(cur)
 					}
 				}
 				cur.Marked = cur.Marked || mark
 				if cur.Starter == "" {
 					cur.Starter = factory.NormalizeHandle(who)
 				}
+				prevStart = cur.StartedBy
+				factory.StampStart(cur, who, factory.StartByHand, h.clock())
 				if cur.Cap <= 0 {
 					cur.Cap = budget
 				}
+				return nil
+			})
+			if h.failed(w, err) {
+				return false
+			}
+		} else {
+			// A start that changes nothing else on the job still keeps who made it.
+			err := st.Update(it.ID, func(cur *factory.Item) error {
+				prevStart = cur.StartedBy
+				factory.StampStart(cur, who, factory.StartByHand, h.clock())
 				return nil
 			})
 			if h.failed(w, err) {
@@ -313,6 +349,9 @@ func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.I
 		started = err == nil
 		if err != nil && mark {
 			_ = h.config.Store.Update(it.ID, func(cur *factory.Item) error { cur.Marked = false; return nil })
+		}
+		if err != nil && h.config.Store != nil {
+			_ = h.config.Store.Update(it.ID, func(cur *factory.Item) error { cur.StartedBy = prevStart; return nil })
 		}
 		return err
 	}))
@@ -631,6 +670,7 @@ func forgetRun(it *factory.Item, recipe factory.Recipe) {
 	it.MergePolicy, it.Merging, it.MergeOfferedAt = nil, nil, time.Time{}
 	it.Notes = nil
 	it.Stages, it.Adapted = factory.CopyStages(recipe.For(it.Kind)), nil
+	it.SelectedPipeline = "default"
 	it.StartRules, it.RuleHold, it.RuleChecks = nil, "", nil
 	// The pipeline file it was decided on goes too: its next start decides
 	// afresh ([factory.Item.DecidePipeline]).
@@ -647,6 +687,7 @@ func forgetRun(it *factory.Item, recipe factory.Recipe) {
 // before (the one its conversations are deleted by) still names them.
 func forgetChats(it *factory.Item) {
 	it.Talk, it.Thread, it.Heard = "", nil, time.Time{}
+	it.StepMessages = nil
 	if it.Stream == nil {
 		return
 	}
@@ -1002,7 +1043,7 @@ func (h *Handler) undoJob(w http.ResponseWriter, r *http.Request, it factory.Ite
 	}
 	now := h.clock()
 	err = h.config.Store.Update(it.ID, func(cur *factory.Item) error {
-		if a := cur.Approval; a != nil && a.State == "approving" && now.Before(a.UndoUntil) && a.DecidedBy == who {
+		if a := cur.Approval; a != nil && a.State == "approving" && now.Before(a.UndoUntil) && (a.Local && h.localFolderApprover(r, *cur) || !a.Local && a.DecidedBy == who) {
 			cur.Approval = nil
 			return nil
 		}
@@ -1079,13 +1120,17 @@ func (h *Handler) approveAs(w http.ResponseWriter, r *http.Request, it factory.I
 	}
 	if a.Kind == "proof" {
 		if err := run.ApprovalRefused(&it, body.Edited); err != nil {
-			h.refuse(w, 409, err.Error(), "conflict", "", nil, factory.JobState(it))
+			h.refuseApproval(w, err, factory.JobState(it))
 			return
 		}
 	}
 	who, err := h.callerHandle(r)
 	if h.failed(w, err) {
 		return
+	}
+	local := who == "" && h.localFolderApprover(r, it)
+	if local {
+		who = factory.LocalRunnerHandle
 	}
 	if who == "" && h.mode() == api.FactorySolo {
 		h.fail(w, 422, "Sign in to GitHub before approving this job")
@@ -1100,6 +1145,7 @@ func (h *Handler) approveAs(w http.ResponseWriter, r *http.Request, it factory.I
 	a.Error = ""
 	a.State = "approving"
 	a.DecidedBy = who
+	a.Local = local
 	a.At = h.clock().UTC()
 	a.UndoUntil = a.At.Add(factory.ApprovalUndo)
 	a.Commit = it.HeadCommit
@@ -1535,15 +1581,33 @@ func approvalWords(it factory.Item) string {
 
 // A plain question is answered once. The second writer receives the exact
 // collision copy, even when they did not include a document revision.
+//
+// ONLY A CLICK ON THE QUESTION ALREADY ANSWERED IS THE SECOND WRITER. id names
+// the question the client saw ([api.QuestionID]): the open one goes on to the
+// answer, an answered one is refused with its answer. A blank id, or the
+// job's bare id older clients send, names whichever question is open; it is
+// the second writer when nothing is open or its revision is not the job's.
 func (h *Handler) questionCollision(w http.ResponseWriter, r *http.Request, it factory.Item, id string, exp *api.Expect) bool {
-	if len(it.AnsweredQuestions) == 0 {
+	if len(it.AnsweredQuestions) == 0 || (it.Question != "" && id == api.QuestionID(it)) {
 		return false
 	}
 	q := it.AnsweredQuestions[len(it.AnsweredQuestions)-1]
-	if q.Answer == nil || q.Kind == factory.QKindApprove || q.Kind == factory.QKindAskFirst {
+	if id != "" && !api.IsJobQuestionID(it, id) {
+		found := false
+		for i := len(it.AnsweredQuestions) - 1; i >= 0 && !found; i-- {
+			if it.AnsweredQuestions[i].ID == id {
+				q, found = it.AnsweredQuestions[i], true
+			}
+		}
+		// A question this job never showed is not an answer collision:
+		// [Handler.fresh] and the answer door judge it.
+		if !found && it.Question != "" {
+			return false
+		}
+	} else if it.Question != "" && (exp == nil || exp.Version == nil || *exp.Version == h.withVersion(api.FromItem(it)).Version) {
 		return false
 	}
-	if it.Question != "" && (id == "" || id != fmt.Sprintf("q%d", it.ID)) && (exp == nil || exp.Version == nil || *exp.Version == h.withVersion(api.FromItem(it)).Version) {
+	if q.Answer == nil || q.Kind == factory.QKindApprove || q.Kind == factory.QKindAskFirst {
 		return false
 	}
 	elapsed := max(0, int(h.clock().Sub(q.Answer.At).Seconds()))

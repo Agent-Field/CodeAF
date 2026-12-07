@@ -16,11 +16,14 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/home"
 )
+
+const phoneHomeRefusal = "codeaf phone serve is running on this computer; stop it, then open the app again."
 
 // The command's real signal and wire doors are exercised in separate processes.
 // Only final disk saving is replaced, by a disk that never answers its caller.
@@ -34,6 +37,15 @@ func TestAppOneEngine(t *testing.T) {
 			}
 		case "impatient":
 			appHomeWait = 300 * time.Millisecond
+		case "phone":
+			t.Setenv(home.EnvVar, os.Getenv("CODEAF_TEST_ONE_HOME"))
+			release, err := holdPhoneHome()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			fmt.Println("phone lock held")
+			select {}
 		case "parent":
 			t.Setenv(home.EnvVar, os.Getenv("CODEAF_TEST_ONE_HOME"))
 			if err := holdAppHome(); err != nil {
@@ -66,6 +78,48 @@ func TestAppOneEngine(t *testing.T) {
 		waitOneEngineFile(t, filepath.Join(root, "saving"))
 		return first
 	}
+	t.Run("the app refuses while phone serve keeps running", func(t *testing.T) {
+		t.Setenv("OPENROUTER_API_KEY", "")
+		root := t.TempDir()
+		phone := startOneEngine(t, root, "phone")
+		select {
+		case line := <-phone.lines:
+			if line != "phone lock held" {
+				t.Fatalf("phone holder was not ready: %s", line)
+			}
+		case <-phone.done:
+			t.Fatalf("phone holder exited: %s", phone.stderr.String())
+		case <-time.After(5 * time.Second):
+			t.Fatal("phone holder did not start")
+		}
+		if record, err := os.ReadFile(filepath.Join(root, "app.lock")); err != nil || string(record) != fmt.Sprintf("%d\nphone serve\n", phone.cmd.Process.Pid) {
+			t.Fatalf("phone holder record = %q, err = %v", record, err)
+		}
+		app := startOneEngine(t, root, "ordinary")
+		select {
+		case <-app.done:
+		case <-time.After(5 * time.Second):
+			app.kill(t)
+			t.Fatalf("app did not refuse within 5s: %s", app.stderr.String())
+		}
+		if code, stderr := app.cmd.ProcessState.ExitCode(), app.stderr.String(); code != 1 || !strings.Contains(stderr, phoneHomeRefusal) || strings.Contains(stderr, "waiting for the engine") {
+			t.Fatalf("app exit = %d, stderr = %q, want exit 1 and the phone refusal", code, stderr)
+		}
+		for len(app.lines) > 0 {
+			if line := <-app.lines; strings.Contains(line, `"event":"hello"`) {
+				t.Fatalf("app started while phone serve held the home: %s", line)
+			}
+		}
+		select {
+		case <-phone.done:
+			t.Fatalf("phone holder exited: %s", phone.stderr.String())
+		default:
+		}
+		phone.kill(t)
+		next := startOneEngine(t, root, "ordinary")
+		next.hello(t)
+		next.leave(t)
+	})
 	t.Run("the second engine waits and starts when the first ends", func(t *testing.T) {
 		root := t.TempDir()
 		first := closing(t, root)
@@ -267,6 +321,85 @@ func TestAppOneEngine(t *testing.T) {
 				t.Fatalf("%s waited on the app's lock", mode)
 			}
 		}
+	})
+}
+
+// A STALE `phone serve` RECORD MUST NOT REFUSE AN APP THAT ARRIVES BEHIND A
+// CLOSING ONE. Between a holder taking the lock and writing its record, the
+// file still carries the last holder's. The app refuses only when the same phone
+// holder is read on two polls in a row; a different pid, or a record that is no
+// longer a phone record, keeps it waiting for the lock as before.
+func TestAppHomeRechecksPhoneHolder(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(home.EnvVar, root)
+	isolateAppHomeHold(t)
+	file, err := os.OpenFile(filepath.Join(root, "app.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	write := func(t *testing.T, record string) {
+		t.Helper()
+		if err := file.Truncate(0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.WriteAt([]byte(record), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := filelock.Lock(file, true, true); err != nil {
+		t.Fatal(err)
+	}
+	write(t, "123\nphone serve\n")
+	if line := appHomeWaitingLine(file); !strings.Contains(line, "(pid 123)") {
+		t.Errorf("waiting line could not read the PID from a phone record: %q", line)
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		done := make(chan error, 1)
+		go func() { done <- holdAppHome() }()
+		// The fake clock pauses before each poll so the new holder can replace
+		// the stale record after the waiter has seen it once.
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("app acted on the first phone record: %v", err)
+		default:
+		}
+		write(t, "456\nphone serve\n")
+		time.Sleep(appHomePoll)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("app treated two different phone records as the same holder: %v", err)
+		default:
+		}
+		write(t, "789\n")
+		time.Sleep(appHomePoll)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("app refused after the desktop holder replaced the stale record: %v", err)
+		default:
+		}
+		if err := filelock.Unlock(file); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("app did not take the home after the desktop holder released it: %v", err)
+		}
+	})
+}
+
+func isolateAppHomeHold(t *testing.T) {
+	t.Helper()
+	saved := appHomeLock
+	appHomeLock = nil
+	t.Cleanup(func() {
+		if appHomeLock != nil {
+			_ = appHomeLock.Close()
+		}
+		appHomeLock = saved
 	})
 }
 

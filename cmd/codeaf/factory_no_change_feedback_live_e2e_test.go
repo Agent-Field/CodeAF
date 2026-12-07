@@ -18,6 +18,7 @@ import (
 // A captured local PR snapshot carries the same comment revisions as GitHub.
 // The runner, conversation, tools and model are real; nothing writes to GitHub.
 func TestLiveFollowPRConsidersNothingToChangeWithoutDiff(t *testing.T) {
+	needWholeFence(t)
 	if os.Getenv(liveFactoryOptIn) != "1" {
 		t.Skip("opt-in live factory lane")
 	}

@@ -89,6 +89,15 @@ type MediaParams struct {
 	MaxInputReferences int `json:"max_input_references,omitempty"`
 	// MaxOutputs is how many images one request may return.
 	MaxOutputs int `json:"max_outputs,omitempty"`
+	// Mask says the model publishes a `mask` knob: it takes a real mask beside
+	// its first reference and edits only the area the mask opens. False is the
+	// ordinary answer and means unpublished, never "known not to".
+	Mask bool `json:"mask,omitempty"`
+	// Transparent says the model publishes a transparent-background option:
+	// a `background` knob whose values include "transparent", or a boolean
+	// `transparent_background` knob. False means unpublished. It is a fact
+	// about the model; generate_image does not ask for it.
+	Transparent bool `json:"transparent,omitempty"`
 }
 
 // MediaKind is what a catalog knows about one dedicated listing.
@@ -634,24 +643,63 @@ func imageRow(raw json.RawMessage) (Model, bool) {
 // imageParams reads the supported_parameters object: each knob is an enum with
 // values, a range with bounds, or a boolean.
 func imageParams(raw json.RawMessage) *MediaParams {
-	var knobs map[string]struct {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) == 0 {
+		return nil
+	}
+	type knob struct {
 		Values []string `json:"values"`
 		Max    *float64 `json:"max"`
 	}
-	if json.Unmarshal(raw, &knobs) != nil || len(knobs) == 0 {
-		return nil
+	read := func(name string) knob {
+		var k knob
+		_ = json.Unmarshal(fields[name], &k)
+		return k
 	}
 	params := MediaParams{
-		Resolutions:  cleanList(knobs["resolution"].Values),
-		AspectRatios: cleanList(knobs["aspect_ratio"].Values),
+		Resolutions:  cleanList(read("resolution").Values),
+		AspectRatios: cleanList(read("aspect_ratio").Values),
 	}
-	if max := knobs["input_references"].Max; max != nil && *max > 0 && *max < 1000 {
+	if max := read("input_references").Max; max != nil && *max > 0 && *max < 1000 {
 		params.MaxInputReferences = int(*max)
 	}
-	if max := knobs["n"].Max; max != nil && *max > 0 && *max < 1000 {
+	if max := read("n").Max; max != nil && *max > 0 && *max < 1000 {
 		params.MaxOutputs = int(*max)
 	}
+	params.Mask = imageMaskKnob(fields["mask"])
+	for _, value := range read("background").Values {
+		if strings.EqualFold(strings.TrimSpace(value), "transparent") {
+			params.Transparent = true
+		}
+	}
+	if strings.TrimSpace(string(fields["transparent_background"])) == "true" || imageMaskKnob(fields["transparent_background"]) {
+		params.Transparent = true
+	}
 	return &params
+}
+
+// imageMaskKnob reads the `mask` knob. Only a bare true or a described knob (an
+// object) is a yes, and an object that says it is not supported is a no:
+// a wrong yes sends a mask field the model drops without a word, while a wrong
+// no costs only a guide picture the result owns up to.
+func imageMaskKnob(value json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(value))
+	if trimmed == "true" {
+		return true
+	}
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	var described map[string]json.RawMessage
+	if json.Unmarshal(value, &described) != nil {
+		return false
+	}
+	for _, field := range []string{"supported", "enabled"} {
+		if said, named := described[field]; named && strings.TrimSpace(string(said)) != "true" {
+			return false
+		}
+	}
+	return true
 }
 
 // ImageEndpointPrices is the lazy, single-model price door for an image
@@ -665,6 +713,16 @@ func imageParams(raw json.RawMessage) *MediaParams {
 // is never part of startup, and it answers an error rather than an empty list
 // when nothing was published.
 func ImageEndpointPrices(ctx context.Context, options Options, modelID string) ([]MediaPrice, error) {
+	return imageEndpointPrices(ctx, options, modelID, false)
+}
+
+// ImageEndpointQuoteRates includes variable and unrecognized billing components.
+// A quote must account for them or refuse the endpoint.
+func ImageEndpointQuoteRates(ctx context.Context, options Options, modelID string) ([]MediaPrice, error) {
+	return imageEndpointPrices(ctx, options, modelID, true)
+}
+
+func imageEndpointPrices(ctx context.Context, options Options, modelID string, forQuote bool) ([]MediaPrice, error) {
 	source := strings.TrimSpace(options.Source)
 	if !mediaEligible(options, source, normalizeBase(options.BaseURL)) {
 		return nil, &statusError{status: "no dedicated image catalog for this service"}
@@ -688,10 +746,10 @@ func ImageEndpointPrices(ctx context.Context, options Options, modelID string) (
 	if err != nil {
 		return nil, err
 	}
-	return endpointPrices(body)
+	return endpointPrices(body, forQuote)
 }
 
-func endpointPrices(body []byte) ([]MediaPrice, error) {
+func endpointPrices(body []byte, forQuote bool) ([]MediaPrice, error) {
 	var payload struct {
 		Endpoints []json.RawMessage `json:"endpoints"`
 	}
@@ -709,6 +767,7 @@ func endpointPrices(body []byte) ([]MediaPrice, error) {
 			Pricing []struct {
 				Billable string   `json:"billable"`
 				Unit     string   `json:"unit"`
+				Variant  string   `json:"variant"`
 				Cost     *float64 `json:"cost_usd"`
 			} `json:"pricing"`
 		}
@@ -717,24 +776,38 @@ func endpointPrices(body []byte) ([]MediaPrice, error) {
 		}
 		provider := strings.TrimSpace(endpoint.Slug)
 		if provider == "" {
+			if forQuote {
+				continue // A display name cannot pin a paid route.
+			}
 			provider = strings.TrimSpace(endpoint.Name)
 		}
 		for _, entry := range endpoint.Pricing {
 			unit := strings.ToLower(strings.TrimSpace(entry.Unit))
 			billable := strings.ToLower(strings.TrimSpace(entry.Billable))
 			if entry.Cost == nil || *entry.Cost < 0 || math.IsNaN(*entry.Cost) || math.IsInf(*entry.Cost, 0) {
+				if forQuote {
+					prices = append(prices, MediaPrice{Provider: provider})
+				}
 				continue
 			}
-			if unit != "image" && unit != "megapixel" {
+			switch billable {
+			case "input_image":
+				billable = "image_input"
+			case "output_image":
+				billable = "image_output"
+			default:
+				if !forQuote {
+					continue
+				}
+			}
+			if !forQuote && unit != "image" && unit != "megapixel" {
 				continue
 			}
-			if billable != "output_image" && billable != "input_image" {
-				continue
+			price := MediaPrice{Billable: billable, Unit: unit, Provider: provider, USD: *entry.Cost}
+			if forQuote {
+				price.Variant = strings.ToLower(strings.TrimSpace(entry.Variant))
 			}
-			prices = append(prices, MediaPrice{
-				Billable: map[string]string{"output_image": "image_output", "input_image": "image_input"}[billable],
-				Unit:     unit, Provider: provider, USD: *entry.Cost,
-			})
+			prices = append(prices, price)
 		}
 	}
 	if len(prices) == 0 {

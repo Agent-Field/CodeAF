@@ -4,9 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"path/filepath"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/cell"
@@ -57,6 +54,7 @@ CREATE TABLE IF NOT EXISTS resources (
 	created_at TEXT NOT NULL,
 	PRIMARY KEY (kind, id)
 );
+CREATE INDEX IF NOT EXISTS resources_parent ON resources (kind, parent_kind, parent_id);
 CREATE TABLE IF NOT EXISTS resource_move_cleanup (
 	kind TEXT NOT NULL,
 	id TEXT NOT NULL,
@@ -69,7 +67,7 @@ CREATE TABLE IF NOT EXISTS org_policy (
 	updated_at TEXT NOT NULL,
 	updated_by TEXT NOT NULL
 );
-`
+` + botsSchema
 
 // grantColumns is the column list every grant read and write uses.
 const grantColumns = `id, subject_kind, subject_id, resource_kind, resource_id, role,
@@ -83,16 +81,7 @@ func (st *Store) AddGrant(g acl.Grant) (acl.Grant, error) {
 
 // AddGrantAtPolicy rejects a grant authorized against a policy that has since changed.
 func (st *Store) AddGrantAtPolicy(g acl.Grant, rev int, now func() time.Time, parent *acl.Resource) (acl.Grant, error) {
-	if g.Resource.Kind != "canvas" {
-		return st.addGrant(g, &rev, now, parent)
-	}
-	var added acl.Grant
-	err := st.underLock(filepath.Join(st.root, canvasesLock), func() error {
-		var err error
-		added, err = st.addGrant(g, &rev, now, parent)
-		return err
-	})
-	return added, err
+	return st.addGrant(g, &rev, now, parent)
 }
 
 // addGrant inserts the grant inside one transaction, first re-checking the
@@ -139,11 +128,12 @@ func (st *Store) checkGrantTarget(tx *sql.Tx, ref acl.Resource, parent *acl.Reso
 	workstream := ref.ID
 	switch ref.Kind {
 	case "canvas":
-		canvas, kept, err := st.Canvas(ref.ID)
+		canvases, err := st.readCanvases(tx)
+		canvas, kept := canvases[ref.ID]
 		if err != nil {
 			return err
 		}
-		if !kept || canvas.Private && (canvas.Workstream == "" || canvas.PolicyPrivate) {
+		if !kept || canvas.Private && (canvas.Workstream == "" || canvas.PolicyPrivate) || parent != nil && parent.ID != canvas.Workstream {
 			return ErrGrantTargetChanged
 		}
 		workstream = canvas.Workstream
@@ -216,6 +206,25 @@ func (st *Store) RemoveGrantAtPolicy(id string, rev int) error {
 	return st.removeGrant(id, &rev)
 }
 
+// RemoveGrantsOfSubject deletes every grant that names one subject, lapsed ones
+// included, in one transaction, and answers how many it deleted. It is what
+// removing a person from the organization does to what others gave them: a
+// grant left behind would apply again to anyone who later joins under the same
+// handle. Like RemoveGrant it keeps nothing; the serve layer writes the record.
+func (st *Store) RemoveGrantsOfSubject(kind, id string) (int, error) {
+	removed := 0
+	err := st.wsTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`DELETE FROM grants WHERE subject_kind = ? AND subject_id = ?`, kind, id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		removed = int(n)
+		return err
+	})
+	return removed, err
+}
+
 // removeGrant deletes the row inside one transaction, first checking the
 // policy revision when one is given.
 func (st *Store) removeGrant(id string, rev *int) error {
@@ -233,27 +242,30 @@ func (st *Store) removeGrant(id string, rev *int) error {
 // GrantsOn lists every stored grant on one resource, lapsed ones included.
 // Callers filter with Grant.Live, so the audit rows stay readable.
 func (st *Store) GrantsOn(kind, id string) ([]acl.Grant, error) {
+	note("GrantsOn")
 	return st.readGrants(`resource_kind = ? AND resource_id = ?`, kind, id)
 }
 
-// GrantsOnMany reads the grants on many resources in a few queries, so a list
-// of items does not cost a query per item.
+// GrantsOnMany reads the grants on many resources together. Using one JSON
+// argument keeps the request independent of SQLite's bind parameter limit.
 func (st *Store) GrantsOnMany(refs []acl.Resource) (map[acl.Resource][]acl.Grant, error) {
 	out := make(map[acl.Resource][]acl.Grant, len(refs))
-	// Keep batches below SQLite's parameter limit.
-	for batch := range slices.Chunk(refs, 400) {
-		args := make([]any, 0, 2*len(batch))
-		for _, ref := range batch {
-			args = append(args, ref.Kind, ref.ID)
-		}
-		values := strings.TrimSuffix(strings.Repeat("(?, ?),", len(batch)), ",")
-		grants, err := st.readGrants(`(resource_kind, resource_id) IN (VALUES `+values+`)`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for _, g := range grants {
-			out[g.Resource] = append(out[g.Resource], g)
-		}
+	if len(refs) == 0 {
+		return out, nil
+	}
+	requested, err := json.Marshal(refs)
+	if err != nil {
+		return nil, err
+	}
+	note("GrantsOnMany")
+	grants, err := st.readGrants(`(resource_kind, resource_id) IN (
+		SELECT json_extract(value,'$.kind'), json_extract(value,'$.id') FROM json_each(?)
+	)`, string(requested))
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range grants {
+		out[g.Resource] = append(out[g.Resource], g)
 	}
 	return out, nil
 }
@@ -368,26 +380,33 @@ func (st *Store) RegisterResource(r Resource, grant *acl.Grant, rev int, save fu
 // something else with it.
 func (st *Store) putResource(r Resource, replace bool, grant *acl.Grant, rev *int, save func() error) error {
 	return st.wsTx(func(tx *sql.Tx) error {
-		if rev != nil {
-			if err := checkPolicyRev(tx, *rev); err != nil {
-				return err
-			}
-		}
-		if err := writeResource(tx, r, replace, rev == nil); err != nil {
+		if err := st.writeRegisteredResource(tx, r, replace, grant, rev); err != nil {
 			return err
-		}
-		if grant != nil {
-			g := *grant
-			g.Resource = r.Resource
-			if err := st.insertGrant(tx, &g); err != nil {
-				return err
-			}
 		}
 		if save != nil {
 			return save()
 		}
 		return nil
 	})
+}
+
+func (st *Store) writeRegisteredResource(tx *sql.Tx, r Resource, replace bool, grant *acl.Grant, rev *int) error {
+	if rev != nil {
+		if err := checkPolicyRev(tx, *rev); err != nil {
+			return err
+		}
+	}
+	if err := writeResource(tx, r, replace, rev == nil); err != nil {
+		return err
+	}
+	if grant != nil {
+		g := *grant
+		g.Resource = r.Resource
+		if err := st.insertGrant(tx, &g); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // writeResource keeps backfill and creation on the same registry schema.
@@ -444,6 +463,30 @@ func (st *Store) Resources(kind string) ([]Resource, error) {
 		args = append(args, kind)
 	}
 	rows, err := db.Query(q+` ORDER BY kind, id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Resource{}
+	for rows.Next() {
+		r, err := scanResource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ResourcesIn lists the registrations of one kind that sit directly under
+// parent, so a list of one workstream's chats reads only that workstream's rows.
+func (st *Store) ResourcesIn(kind string, parent acl.Resource) ([]Resource, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT `+resourceColumns+` FROM resources WHERE kind = ? AND parent_kind = ? AND parent_id = ? ORDER BY id`,
+		kind, parent.Kind, parent.ID)
 	if err != nil {
 		return nil, err
 	}

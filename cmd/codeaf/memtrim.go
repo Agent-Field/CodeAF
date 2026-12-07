@@ -39,6 +39,51 @@ const (
 	heapGCMax    = 400
 )
 
+// Opening the stores and decoding the model list can leave free pages on the
+// heap while the process waits for work. A few seconds after readiness, look
+// once and make a best-effort release if enough free pages are still backed by
+// memory. The periodic trimmer's floor is sized for much larger bursts.
+const (
+	heapSettleAfter = 3 * time.Second
+	heapSettleFloor = 8 << 20
+)
+
+func settleHeap(ctx context.Context, settle <-chan time.Time, readFree func() uint64, free func()) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-settle:
+	}
+	// An expired timer and cancellation can both be ready. Check again after
+	// the sample too, since taking it can overlap teardown.
+	if ctx.Err() != nil {
+		return
+	}
+	if readFree() >= heapSettleFloor && ctx.Err() == nil {
+		free()
+	}
+}
+
+func startHeapSettle(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	timer := time.NewTimer(heapSettleAfter)
+	guard.Go("heap/settle", func() {
+		defer timer.Stop()
+		settleHeap(ctx, timer.C, readFreeHeap, debug.FreeOSMemory)
+	})
+}
+
+func readFreeHeap() uint64 {
+	samples := [1]metrics.Sample{{Name: "/memory/classes/heap/free:bytes"}}
+	metrics.Read(samples[:])
+	if samples[0].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return samples[0].Value.Uint64()
+}
+
 // heapGCPercent is the collector percent that lets a heap of live bytes build
 // about heapHeadroom of garbage before it is collected.
 func heapGCPercent(live uint64) int {

@@ -27,10 +27,12 @@ func TestSetupContractFreshDefaultsAndSavedChoices(t *testing.T) {
 		t.Fatalf("fresh model = %q; want CLI default %q", setup.DefaultModel, config.DefaultModel)
 	}
 	chosen := "example/explicit-model"
+	t.Setenv(config.ModelEnv, chosen)
 	setup.DefaultModel = chosen
 	if _, err := b.SetSetup(setup); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(config.ModelEnv, "")
 	setup, err = b.Setup()
 	if err != nil || setup.DefaultModel != chosen {
 		t.Fatalf("saved setup = %+v, %v", setup, err)

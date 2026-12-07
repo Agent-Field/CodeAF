@@ -4,7 +4,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,6 +128,7 @@ const (
 	KeyAttribution        = "attribution"
 	KeyAttributionModel   = "attribution.model"
 	KeyIdleHandoff        = "idle_handoff"
+	KeyRemoteControl      = "remote_control"
 	KeySplitPct           = "split_pct"
 
 	// The two rows the v3 chat surface keeps on disk BESIDE the conversation:
@@ -1032,6 +1035,79 @@ var ModelPoolChoices = []string{"on", "read", "off"}
 // planner internals. They are listed read-only in the sheet's environment
 // footer and never become editable rows.
 var OperatorEnvPins = []string{
+	// The hosted-chat service an organization runs (internal/sessionhost) is
+	// configured by its operator at launch: where its chats keep their state,
+	// the uid range each chat is given, the shared secret the org server signs
+	// with, which outbound ports a chat may reach, how long an idle chat lives,
+	// and whether the machine may run chats on the user switch alone. Server
+	// plumbing an operator sets once in the deployment, never a person's
+	// preference.
+	"CODEAF_SESSIONHOST_CONNECT_PORTS",
+	"CODEAF_SESSIONHOST_DATA",
+	"CODEAF_SESSIONHOST_FORCE_PROBE",
+	"CODEAF_SESSIONHOST_IDLE",
+	"CODEAF_SESSIONHOST_REQUIRE",
+	"CODEAF_SESSIONHOST_SECRET",
+	"CODEAF_SESSIONHOST_UID_BASE",
+	"CODEAF_SESSIONHOST_UID_COUNT",
+	// The prefix internal/sessionhost/config.go joins each of those names to.
+	"CODEAF_SESSIONHOST_",
+	// What sessionhost hands each chat's engine when it launches it
+	// (internal/sessionhost/launcher_linux.go): how long the chat may sit idle,
+	// whether its fence is required, which outbound ports the fence leaves open,
+	// and where the org's git helper answers for which hosts. The launcher sets
+	// them; nobody chooses them.
+	"CODEAF_ENGINE_IDLE",
+	"CODEAF_FENCE_REQUIRE",
+	"CODEAF_FENCE_CONNECT_PORTS",
+	"CODEAF_HOSTED_GIT_URL",
+	"CODEAF_HOSTED_GIT_HOSTS",
+	// The folder sessionhost hands a hosted chat's engine for its private phone
+	// projection (internal/sessionhost wire_linux.go, read in cmd/codeaf
+	// engine.go). The launcher sets it per chat; nobody chooses it.
+	"CODEAF_HOSTED_PHONE_DIR",
+	// Phone push (internal/phonepush apns.go): the Apple push key file, its key
+	// id, the team and the app's bundle id an operator deploys on the executor or
+	// the org server, CODEAF_APNS_SANDBOX=1 for a development token, and
+	// CODEAF_PHONE_PUSH_DEV=1 to log payloads instead of sending them. Credentials
+	// and run switches, never a profile row.
+	"CODEAF_APNS_KEY_FILE",
+	"CODEAF_APNS_KEY_ID",
+	"CODEAF_APNS_SANDBOX",
+	"CODEAF_APNS_TEAM",
+	"CODEAF_APNS_TOPIC",
+	"CODEAF_PHONE_PUSH_DEV",
+	// The org server's side of hosted chats (cmd/codeaf's factory_command.go and
+	// factory_hosted_model.go): where its sessionhost answers and the secret they
+	// share, the org's model door and the provider behind it with the org's key,
+	// the server key that seals each person's own keys, the per-chat spending
+	// cap, and how often a guest's access is decided again. Deployment
+	// credentials and endpoints an operator writes into the stack's
+	// environment, never a profile row.
+	"CODEAF_HOSTED_URL",
+	"CODEAF_HOSTED_SECRET",
+	"CODEAF_HOSTED_MODEL_URL",
+	"CODEAF_HOSTED_MODEL_UPSTREAM",
+	"CODEAF_HOSTED_MODEL_KEY",
+	// The Factory meter (cmd/codeaf/factory_meter_settings.go): its upstream, address and the key only the server holds.
+	"CODEAF_FACTORY_MODEL_KEY",
+	"CODEAF_FACTORY_MODEL_UPSTREAM",
+	"CODEAF_FACTORY_MODEL_URL",
+	"CODEAF_FACTORY_METER_URL",
+	// Each Factory service's scoped access to the meter: credentials, so plumbing.
+	"CODEAF_FACTORY_RUNNER_MODEL_TOKEN",
+	"CODEAF_FACTORY_SWEAF_MODEL_TOKEN",
+	"CODEAF_FACTORY_PRAF_MODEL_TOKEN",
+	// The organization server the stack's runner joins as its server runner
+	// (cmd/codeaf/factory_server_runner.go), reached with the runner's service
+	// access above: deployment wiring the operator's .env sets, so plumbing.
+	"CODEAF_ORG_RUNNER_URL",
+	"CODEAF_SERVER_KEY",
+	"CODEAF_HOSTED_SESSION_CAP_USD",
+	"CODEAF_HOSTED_HEARTBEAT",
+	// The sign-in `codeaf chat --org` uses when no saved one is at hand
+	// (cmd/codeaf/chatv3_org.go): a credential, so plumbing.
+	"CODEAF_ORG_TOKEN",
 	// The factory page's developer switch. CODEAF_FACTORY_FIXTURE puts a still,
 	// made-up floor on the page in place of the person's own. It is for the
 	// people who build the page; a row offering to hide your real floor behind a
@@ -1041,6 +1117,10 @@ var OperatorEnvPins = []string{
 	// CODEAF_APP_LOCAL_GUI; the engine consumes it at start. It is launch
 	// plumbing a person never sets, not a preference.
 	"CODEAF_APP_LOCAL_GUI",
+	// CODEAF_COMMAND marks every process a bash call starts (internal/processgroup)
+	// so a timed-out command can end them all. The engine sets it on its own
+	// children; a person never sets it, so plumbing.
+	"CODEAF_COMMAND",
 	// Factory worker routing and stage posture are launch plumbing, not
 	// editable profile preferences.
 	"CODEAF_FACTORY_BENCHES",
@@ -1110,6 +1190,41 @@ var OperatorEnvPins = []string{
 	// CODEAF_FURROW names a furrow to use instead of the one codeaf carries
 	// (internal/furrow). A path to a program is plumbing.
 	"CODEAF_FURROW",
+	// Afi's brain (cmd/codeaf afibrain_host.go): CODEAF_AFI_BRAIN=0 turns the
+	// brain off for a run; CODEAF_AFI_REPLAY and CODEAF_AFI_CASSETTE name a
+	// synthetic fixture and its recorded answers for an eval replay, played at
+	// CODEAF_AFI_REPLAY_SPEED, through the real model with
+	// CODEAF_AFI_REPLAY_LIVE; CODEAF_AFI_SHADOW runs the brain read-only on the
+	// real sources with pings off. Paths and run switches for evaluation, never
+	// a person's preference.
+	"CODEAF_AFI_BRAIN",
+	"CODEAF_AFI_CASSETTE",
+	"CODEAF_AFI_REPLAY",
+	"CODEAF_AFI_REPLAY_LIVE",
+	"CODEAF_AFI_REPLAY_SPEED",
+	"CODEAF_AFI_SHADOW",
+	// An organization's Afi sources (cmd/codeaf factory_command.go): the OAuth
+	// app credentials the org server signs Google and Slack in with, the
+	// origin their redirects return to, and the key that seals stored source
+	// tokens. Credentials and addresses an operator deploys, never a setting.
+	"CODEAF_AFI_GOOGLE_CLIENT_ID",
+	"CODEAF_AFI_GOOGLE_CLIENT_SECRET",
+	"CODEAF_AFI_SLACK_CLIENT_ID",
+	"CODEAF_AFI_SLACK_CLIENT_SECRET",
+	"CODEAF_AFI_REDIRECT_ORIGIN",
+	"CODEAF_AFI_SOURCE_KEY",
+	// CODEAF_BROWSER names a browser program in place of the ones the headless
+	// finder looks for (internal/headless); a program path is plumbing.
+	"CODEAF_BROWSER",
+	// The engine sets these on the processes it starts, never a person:
+	// CODEAF_CLI names the codeaf running a Factory step; CODEAF_FACTORY_STEP
+	// and CODEAF_FACTORY_JOB mark a step's and a drive's processes so they can
+	// be reaped; CODEAF_AGENT_RUN tags an agent's commands so a signal it sends
+	// is checked against what it started (internal/processgroup).
+	"CODEAF_CLI",
+	"CODEAF_FACTORY_STEP",
+	"CODEAF_FACTORY_JOB",
+	"CODEAF_AGENT_RUN",
 	// CODEAF_ENGINE_DAEMON=0 makes every engine verb spawn the engine instead
 	// of asking its long-lived daemon (internal/cellstore). It is an escape
 	// hatch that changes speed and never results, so it is plumbing.
@@ -1472,6 +1587,22 @@ var OperatorEnvPins = []string{
 	// (internal/syncsetup). It is the owners' off switch while that road is
 	// new, not a preference, so it stays in the environment.
 	"CODEAF_PASSTHROUGH",
+	// CODEAF_REMOTE_CONTROL overrides the persisted remote_control row: it is a
+	// switch while the feature is new, and a row can set it too.
+	"CODEAF_REMOTE_CONTROL",
+	// CODEAF_REMOTE_DAILY_MB moves the live door's daily allowance of carrier
+	// bytes (internal/livedoor) off its built-in 256 MiB, for an operator
+	// measuring a relay. It is a safety rail's size, not a preference, so it
+	// stays in the environment.
+	"CODEAF_REMOTE_DAILY_MB",
+	// CODEAF_REMOTE_ROAD=relay keeps every remote view on the relay on the
+	// computer that sets it, and CODEAF_REMOTE_STUN replaces the public STUN
+	// servers a direct connection asks for this computer's address (a comma
+	// list, or "off" for none) (internal/directroad). Both are an operator's
+	// off switch and address book while the direct road is new, and the person
+	// has one switch, Remote control, so neither is a row.
+	"CODEAF_REMOTE_ROAD",
+	"CODEAF_REMOTE_STUN",
 }
 
 // Defaults the registry owns beyond the ones config.go already declares.
@@ -1501,9 +1632,12 @@ const (
 	DefaultAttributionModel = true
 
 	// DefaultIdleHandoff leaves an open chat's hold on the computer that
-	// holds it and keeps remote chats waiting for Continue here unless the
+	// holds it and keeps remote chats waiting for Move here unless the
 	// person turns idle handoff on.
 	DefaultIdleHandoff = false
+
+	// DefaultRemoteControl keeps remote control off until the person turns it on.
+	DefaultRemoteControl = false
 
 	// The divider clamps so neither pane can be set into uselessness. The TUI
 	// reads these so the drag, the [ ] nudge, and the sheet agree.
@@ -2284,6 +2418,12 @@ func (s *Settings) build() []Setting {
 			write: func(raw string) error { return writeProfileCount(dir, KeyBashBackgroundAfter, raw) },
 		},
 		Setting{
+			Key: KeyFactoryCommandTimeout, Category: CategorySafety, Kind: SettingCount,
+			Label: "factory command limit", Unit: "s", Hint: FactoryCommandTimeoutHint,
+			read:  func() string { return strconv.Itoa(FactoryCommandTimeoutAt(dir)) },
+			write: func(raw string) error { return writeProfileCount(dir, KeyFactoryCommandTimeout, raw) },
+		},
+		Setting{
 			Key: KeyRouting, Category: CategoryModels, Kind: SettingChoice,
 			Label: "routing", Choices: RoutingModes,
 			Hint: "one model id is served by many hosts, and they answer at very " +
@@ -2608,7 +2748,7 @@ func (s *Settings) build() []Setting {
 		Setting{
 			Key: KeyKnowledgeModel, Category: CategoryModels, Kind: SettingText,
 			Label: "knowledge", EmptyLabel: "follows your model",
-			Hint: "the model that builds your Library in the background. Blank makes it follow the model you chose; changes apply to the next compilation.",
+			Hint: "the model that builds your Library in the background. Blank makes it follow the model you chose; changes apply to the next compilation. Add `:low`, `:medium` or `:high` to set how hard a Library question thinks.",
 			read: func() string { return KnowledgeModelRowAt(dir) },
 			write: func(raw string) error {
 				return writeText(dir, KeyKnowledgeModel, strings.TrimSpace(raw))
@@ -2845,6 +2985,13 @@ func (s *Settings) build() []Setting {
 			Hint:  IdleHandoffHint,
 			read:  func() string { return formatBool(IdleHandoffAt(dir)) },
 			write: func(raw string) error { return writeBool(dir, KeyIdleHandoff, raw) },
+		},
+		Setting{
+			Key: KeyRemoteControl, Category: CategoryInterface, Kind: SettingBool,
+			Label: "Remote control", Env: "CODEAF_REMOTE_CONTROL",
+			Hint:  RemoteControlHint,
+			read:  func() string { return formatBool(RemoteControlAt(dir)) },
+			write: func(raw string) error { return writeBool(dir, KeyRemoteControl, raw) },
 		},
 		// The ssh carrier is local surface policy, so its overrides live beside
 		// the other interface choices. Keeping them in the registry matters more
@@ -3354,7 +3501,7 @@ func AssistedByModelAt(profileDir, model string) string {
 // shared chat goes idle with the row on, and what happens with it off. It never
 // says "pair": that word is how a person searching settings finds the Devices
 // tab, and a General row matching it took the search there instead.
-const IdleHandoffHint = "On, an idle chat shared with your other computers releases its hold after upload and free shared chats open here without asking; off, open chats keep their hold and remote chats wait for Continue here."
+const IdleHandoffHint = "On, an idle chat shared with your other computers releases its hold after upload and free shared chats open here without asking; off, open chats keep their hold and remote chats wait for Move here."
 
 // IdleHandoffAt resolves whether an idle chat on a paired computer releases its
 // hold to the relay after upload and whether free shared chats auto-open. A
@@ -3370,6 +3517,105 @@ func IdleHandoffAt(profileDir string) bool {
 		return value
 	}
 	return DefaultIdleHandoff
+}
+
+// RemoteControlHint is the `remote_control` row's hint: what turning remote
+// control on allows another computer of the person's to do.
+const RemoteControlHint = "lets another computer of yours open this computer's running chats and, if you allow it, type into them. Off until you turn it on."
+
+// RemoteControlOn reports whether another computer of this person's may open
+// this computer's running chats and, when permitted, type into them.
+func RemoteControlOn() bool {
+	return RemoteControlAt(ProfileDir())
+}
+
+// RemoteControlAt resolves KeyRemoteControl for profileDir with precedence:
+// CODEAF_REMOTE_CONTROL (when a valid boolean) > persisted row > off.
+func RemoteControlAt(profileDir string) bool {
+	if raw := strings.TrimSpace(env.Get("CODEAF_REMOTE_CONTROL")); raw != "" {
+		if value, err := parseBool(raw); err == nil {
+			return value
+		}
+	}
+	if value, ok := persistedBool(profileDir, KeyRemoteControl); ok {
+		return value
+	}
+	return DefaultRemoteControl
+}
+
+// The two STUN servers a direct connection asks for this computer's public
+// address by default. Cloudflare comes first because the same company already
+// carries the hosted relay, and Google comes second so one dead server cannot
+// silently turn off direct connections across two networks. A STUN server is
+// told only that an app on some public address asked for its mapping.
+const (
+	DefaultRemoteSTUNPrimary   = "stun:stun.cloudflare.com:3478"
+	DefaultRemoteSTUNSecondary = "stun:stun.l.google.com:19302"
+
+	// remoteSTUNPort is the port a STUN entry without one means.
+	remoteSTUNPort = "3478"
+)
+
+// RemoteRoadRelayOnly reports whether CODEAF_REMOTE_ROAD=relay keeps every
+// remote view on the relay on this computer: it offers no direct connection,
+// refuses any offer, and contacts no STUN server. Unset, or any other value,
+// leaves the road automatic. It is operator plumbing and not a Settings row,
+// because a person who wants less than direct has the Remote control switch.
+func RemoteRoadRelayOnly() bool {
+	return strings.EqualFold(strings.TrimSpace(env.Get("CODEAF_REMOTE_ROAD")), "relay")
+}
+
+// RemoteSTUN is the list of STUN server URLs a direct connection may ask, in
+// the order to prefer them, each spelled stun:host:port. CODEAF_REMOTE_STUN
+// replaces the defaults with a comma-separated list of host:port or stun: URLs,
+// and the single word "off" means none, so only addresses on a shared network
+// are offered. An entry that is not a usable STUN address is dropped, and a
+// value with no usable entry at all is read as unset, so a typo cannot turn off
+// direct connections across networks without saying "off".
+//
+// NO TURN SERVER IS EVER ACCEPTED HERE: a turn: or turns: entry is dropped. A
+// relayed media server would carry the bytes of a person's chats through a third
+// company, and the relay this program already has is the only road that does.
+func RemoteSTUN() []string {
+	raw := strings.TrimSpace(env.Get("CODEAF_REMOTE_STUN"))
+	if strings.EqualFold(raw, "off") {
+		return []string{}
+	}
+	var servers []string
+	for _, entry := range strings.Split(raw, ",") {
+		if url, ok := remoteSTUNEntry(entry); ok && !slices.Contains(servers, url) {
+			servers = append(servers, url)
+		}
+	}
+	if len(servers) == 0 {
+		return []string{DefaultRemoteSTUNPrimary, DefaultRemoteSTUNSecondary}
+	}
+	return servers
+}
+
+// remoteSTUNEntry normalises one entry of CODEAF_REMOTE_STUN to stun:host:port.
+func remoteSTUNEntry(entry string) (string, bool) {
+	entry = strings.TrimSpace(entry)
+	if entry == "" || strings.ContainsAny(entry, " \t/?#@") {
+		return "", false
+	}
+	if scheme, rest, found := strings.Cut(entry, ":"); found && strings.EqualFold(scheme, "stun") {
+		entry = rest
+	} else if found && (strings.EqualFold(scheme, "turn") || strings.EqualFold(scheme, "turns") || strings.EqualFold(scheme, "stuns")) {
+		return "", false
+	}
+	host, port, err := net.SplitHostPort(entry)
+	if err != nil {
+		// A bare host, or a bare IPv6 address, means the default port.
+		host, port = strings.Trim(entry, "[]"), remoteSTUNPort
+	}
+	if host == "" || port == "" {
+		return "", false
+	}
+	if number, err := strconv.Atoi(port); err != nil || number < 1 || number > 65535 {
+		return "", false
+	}
+	return "stun:" + net.JoinHostPort(host, port), true
 }
 
 // HistoryEnabledAt resolves whether the v3 chat surface records what was typed

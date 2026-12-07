@@ -28,6 +28,7 @@ package main
 // without an open view is let go and rebuilt transparently on demand.
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -49,24 +50,33 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
+	"github.com/Agent-Field/codeaf/internal/clientrun"
 	"github.com/Agent-Field/codeaf/internal/clipboard"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/directory"
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/leave"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
+	"github.com/Agent-Field/codeaf/internal/ollamalimits"
 	"github.com/Agent-Field/codeaf/internal/orchestrate"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/remote"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/shell"
+	"github.com/Agent-Field/codeaf/internal/skills"
 	"github.com/Agent-Field/codeaf/internal/store"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 	"github.com/Agent-Field/codeaf/internal/tui3"
@@ -103,6 +113,28 @@ const appReleaseWait = 5 * time.Second
 // seventy of [provider.ReceiptWait].
 const appQuitReceiptWait = 3 * time.Second
 
+// inheritLoginPath is a variable so the tests that run the app in this process
+// neither probe the developer's own login shell nor change the test binary's
+// PATH; testenv_test.go swaps it for a no-op.
+var inheritLoginPath = shell.InheritLoginPath
+
+// appHelloWriter starts the heap timer once the wire has actually written its
+// first line. The server holds early events until hello and can batch them in
+// the same write, so completing the first line is the readiness boundary.
+type appHelloWriter struct {
+	out        io.Writer
+	afterHello func()
+}
+
+func (w *appHelloWriter) Write(p []byte) (int, error) {
+	n, err := w.out.Write(p)
+	if err == nil && w.afterHello != nil && bytes.IndexByte(p[:n], '\n') >= 0 {
+		w.afterHello()
+		w.afterHello = nil
+	}
+	return n, err
+}
+
 func runApp(args []string) error {
 	localGUI := consumeAppLocalGUI()
 	names := newAppFlags()
@@ -121,6 +153,10 @@ func runApp(args []string) error {
 		_, err = os.Stdout.Write(out)
 		return err
 	}
+	// THE ENGINE'S OWN PATH IS WHAT EVERY AGENT SHELL INHERITS. The desktop app
+	// starts this process with the GUI's minimal PATH, which omits Homebrew's
+	// folders, so it is extended here, once, before anything can start a shell.
+	inheritLoginPath()
 	restoreHome, homeErr := useAppHome(*homeFlag)
 	if homeErr != nil {
 		return homeErr
@@ -154,7 +190,7 @@ func runApp(args []string) error {
 	// THE APP'S KEYS LIVE IN THIS PROCESS'S MEMORY, installed before anything
 	// can read a key, and no profile write may put one on disk while they are.
 	defer config.UseAppCredentials(config.NewAppCredentials())()
-	server := appwire.NewServer(wire)
+	server := appwire.NewServer(&appHelloWriter{out: wire, afterHello: func() { startHeapSettle(ctx) }})
 	backend := newAppBackend(server, appOpenInProcess)
 	backend.leaving = leaving
 	backend.startKeyHealth()
@@ -174,6 +210,7 @@ func runApp(args []string) error {
 		}
 	}()
 	backend.useSyncDrives(syncDrives)
+	backend.startPhoneRunner()
 	// A chat's banked pipeline line takes the editor's road while the app
 	// holds the factory (factory_recipe_road.go).
 	appPipelineRoad.Store(backend)
@@ -219,10 +256,20 @@ func runApp(args []string) error {
 		}
 		return proc.Search.SearchConversations(terms, limit)
 	}
+	// An entries read never opens the engine for this: until something else
+	// has opened the conversation store, entries carry no search row.
+	appMessageRefs = func(chat string) ([]store.MessageRef, error) {
+		proc := openedEngineProcess()
+		if proc == nil || proc.Search == nil {
+			return nil, nil
+		}
+		return proc.Search.MessageRefs(chat)
+	}
 	// ONE SUPERVISOR FOR EVERY CONVERSATION THE APP BUILDS (appservices.go).
 	services := openAppServices()
 	appServiceDoor.Store(services)
 	appClientToolsBackend.Store(backend)
+	defer backend.serveChatStarts()()
 	backend.attachServices(services)
 	// And the press a job's manager makes Merge and Mark ready through, the
 	// job page's own (factory_manager_press.go).
@@ -241,11 +288,14 @@ func runApp(args []string) error {
 		defer keepAutomationsWindow("app")()
 	}
 	guard.Go("app/orders", func() { backend.watchOrders(backend.sweepStop) })
+	// Personal Afi's brain is up before hello, which offers afi.topics only
+	// while it runs (afibrain_host.go).
+	defer backend.startAfiBrain()()
 	// And what the last quit stopped in the middle of a reply waits for the
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments"}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", appwire.FeatureKnowledgeModelEffort, "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads, appwire.FeatureTasksThinkingTokens, appwire.FeatureCrewsPeople, appwire.FeatureRolesSpend, appwire.FeatureMe, appwire.FeatureTurnToolMeaning}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -314,6 +364,9 @@ type appConversation interface {
 // new one in a workspace. Minted is a folder this process minted a moment ago
 // for agents.create: nobody else can be holding it, so it is never joined.
 type appOpenAsk struct {
+	jobManager         bool
+	firstQuote         *provider.QuoteBudget
+	Hosted             *appHostedOpen
 	IntentSiblingNames func() []string
 	Models             *session.ConversationModels
 	AutomaticModels    *bool
@@ -333,9 +386,19 @@ type appOpenAsk struct {
 }
 
 // appConn is an opened conversation and the one way to give it back.
+type appConsentBatchResolver interface {
+	ResolveConsentBatch(string, []session.Answer, func() error) error
+}
+
 type appConn struct {
-	Note        string
-	Interrupted []string
+	firstQuote        *provider.QuoteBudget
+	consentBatch      appConsentBatchResolver
+	modelAvailability appModelAvailabilityReader
+	chatPictures      appChatPictureRenderer
+	mediaTasks        liveTaskMediaReader
+	hosted            *appHostedLink
+	Note              string
+	Interrupted       []string
 	// UserMessages comes from the opener's replay, including compacted history.
 	UserMessages int
 
@@ -361,6 +424,18 @@ type appConn struct {
 	// Lent says this is a factory stage the factory owns, lent as a view
 	// (app_lend.go): its model, posture and budget are not the app's to set.
 	Lent bool
+	// Remote says this is a LIVE VIEW of a chat another computer holds
+	// (app_live_open.go): the conversation runs there, and its model, posture,
+	// budget and client tools are that computer's to set, never this one's.
+	Remote bool
+	// Gone is closed when the connection is released, for what watches it and
+	// must stop with it; nil where nothing does.
+	Gone <-chan struct{}
+	// Held says this desktop keeps the chat behind its holder door
+	// ([appDeskHost]), so another computer may be in it and the keyboard may be
+	// theirs. It is false with remote control off, which is the chat as it
+	// always was.
+	Held bool
 }
 
 type appOpener func(appOpenAsk) (*appConn, error)
@@ -372,13 +447,17 @@ const appHostDialTimeout = 500 * time.Millisecond
 // appHostJoinWait is one budget for discovering and joining an existing host.
 var appHostJoinWait = 5 * time.Second
 
+func appLaunchShape(ask appOpenAsk) *remote.LaunchShape {
+	clock := ask.ClockS
+	return &remote.LaunchShape{TeamListeningSince: ask.TeamListeningSince, Interactive: true, IntentNames: true, HandOverOnAsk: true, ProposalClockS: &clock, ChoiceClockS: clock, QuitGraceS: appQuitGraceS, LiveToolOutput: true, StandingOrders: true, QuickTasks: true}
+}
+
 // appOpenInProcess opens a conversation for the app. A saved conversation that
 // a window's host already holds is JOINED there, as a second view of the same
 // conversation, because opening it here as well would be a second writer on its
 // journal. Everything else is built in this process.
 func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
-	clock := ask.ClockS
-	launch := &remote.LaunchShape{TeamListeningSince: ask.TeamListeningSince, Interactive: true, IntentNames: true, HandOverOnAsk: true, ProposalClockS: &clock, ChoiceClockS: clock, QuitGraceS: appQuitGraceS, LiveToolOutput: true, StandingOrders: true, QuickTasks: true}
+	launch := appLaunchShape(ask)
 	if conn, err := appJoinExisting(ask, launch); conn != nil || err != nil {
 		if err == nil {
 			err = enableAppConversationModels(conn.Conv)
@@ -407,39 +486,73 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		// carry on by itself (appinterrupted.go).
 		HoldInterruptedWork: ask.HoldInterruptedWork,
 	}
+	conn, err := appOpenAssembled(hello, func(h remote.Hello) (*remote.Engine, error) {
+		// THE APP'S OWN OPENER FIRST, so a process half that failed for the
+		// want of a key before the window handed one over is opened again
+		// now; [assembleEngine] then finds it open. Without it a first
+		// message sent after the key arrived failed on the memo's old error.
+		if _, err := openAppEngineProcess(); err != nil {
+			return nil, err
+		}
+		eng, err := assembleEngine(h, workspace, transcript, workspace, ask.IntentSiblingNames)
+		if err == nil {
+			eng.LocalSubmitContext = appTurnQuoteContext(chatStartSubmitContext(ask.firstQuote))
+			// In-process chats are the desktop's hot path. Remote surfaces keep
+			// one frame per event until someone measures them.
+			eng.DeltaWindow = remote.DefaultDeltaWindow
+			err = enableAppConversationModels(eng.Agent, ask.Models)
+		}
+		if err == nil && ask.AutomaticModels != nil {
+			if door, ok := eng.Agent.(interface{ SetAutomaticModels(bool) error }); ok {
+				err = door.SetAutomaticModels(*ask.AutomaticModels)
+			} else {
+				err = fmt.Errorf("model selection policy is unsupported")
+			}
+		}
+		return eng, err
+	})
+	if err == nil {
+		conn.firstQuote = ask.firstQuote
+	}
+	return conn, err
+}
+
+// appOpenAssembled opens the conversation boot builds as the app's own, over
+// one in-process attach, and returns the connection the app holds it by.
+//
+// WHEN REMOTE CONTROL IS ON the conversation is kept by a persistent session the
+// desktop's holder door can hand to another computer's viewer ([appDeskHost]);
+// when it is off, or the door could not start, it is the loopback it has always
+// been. Either way the connection's release ends the chat, and what the app sees
+// through it is the same.
+func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engine, error)) (*appConn, error) {
 	// The agent this boot built, kept so the app can tell when somebody else
-	// closes it (below). Boot runs once, before Loopback returns.
+	// closes it (below). Boot runs once, before the attach returns.
 	var booted atomic.Pointer[closedAgent]
-	loop, err := remote.Loopback(hello, remote.Options{
-		Boot: func(h remote.Hello) (*remote.Engine, error) {
-			// THE APP'S OWN OPENER FIRST, so a process half that failed for the
-			// want of a key before the window handed one over is opened again
-			// now; [assembleEngine] then finds it open. Without it a first
-			// message sent after the key arrived failed on the memo's old error.
-			if _, err := openAppEngineProcess(); err != nil {
-				return nil, err
+	var batchResolver atomic.Pointer[appConsentBatchResolver]
+	var modelAvailability atomic.Pointer[appModelAvailabilityReader]
+	var chatPictures atomic.Pointer[appChatPictureRenderer]
+	var mediaTasks atomic.Pointer[liveTaskMediaReader]
+	loop, held, err := deskHost.open(hello, func(h remote.Hello) (*remote.Engine, error) {
+		eng, err := boot(h)
+		if err == nil && eng != nil {
+			if batch, ok := eng.Agent.(appConsentBatchResolver); ok {
+				batchResolver.Store(&batch)
 			}
-			eng, err := assembleEngine(h, workspace, transcript, workspace, ask.IntentSiblingNames)
-			if err == nil {
-				// In-process chats are the desktop's hot path. Remote surfaces keep
-				// one frame per event until someone measures them.
-				eng.DeltaWindow = remote.DefaultDeltaWindow
-				err = enableAppConversationModels(eng.Agent, ask.Models)
+			if reader, ok := eng.Agent.(liveTaskMediaReader); ok {
+				mediaTasks.Store(&reader)
 			}
-			if err == nil && ask.AutomaticModels != nil {
-				if door, ok := eng.Agent.(interface{ SetAutomaticModels(bool) error }); ok {
-					err = door.SetAutomaticModels(*ask.AutomaticModels)
-				} else {
-					err = fmt.Errorf("model selection policy is unsupported")
-				}
+			if renderer, ok := eng.Agent.(appChatPictureRenderer); ok {
+				chatPictures.Store(&renderer)
 			}
-			if err == nil {
-				if c, ok := eng.Agent.(closedAgent); ok {
-					booted.Store(&c)
-				}
+			if reader, ok := eng.Agent.(appModelAvailabilityReader); ok {
+				modelAvailability.Store(&reader)
 			}
-			return eng, err
-		},
+			if c, ok := eng.Agent.(closedAgent); ok {
+				booted.Store(&c)
+			}
+		}
+		return eng, err
 	})
 	if err != nil {
 		return nil, err
@@ -447,7 +560,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 	// AN AGENT THE APP OWNS CAN BE CLOSED UNDERNEATH IT. A paused factory stage
 	// is booted here as the app's own conversation by a crew tick; when the
 	// stage resumes, the stage maker takes the journal by closing this agent
-	// (stageTakeJournal), which a remote.Session is never told. Without a watch
+	// (session.ReleaseIdleJournal), which a remote.Session is never told. Without a watch
 	// the view is a zombie that stays held and the resumed stage's card reaches
 	// nobody. The app owns this agent, so its own release closes it as before;
 	// the watch only learns that somebody else did.
@@ -456,13 +569,34 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 	release := func() {
 		once.Do(func() {
 			close(stop)
+			// OFF THE DOOR FIRST, so nobody joins a chat that is closing.
+			held.drop()
+			held.endViewers()
 			recordFinalSaveFailure(loop.Close())
+			held.close()
 		})
 	}
 	if c := booted.Load(); c != nil {
 		watchAgentClosed(*c, stop, release)
 	}
-	return appConnOf(loop.Client, release, true), nil
+	conn := appConnOf(loop.Client, release, true)
+	if batch := batchResolver.Load(); batch != nil {
+		conn.consentBatch = *batch
+	}
+	if reader := mediaTasks.Load(); reader != nil {
+		conn.mediaTasks = *reader
+	}
+	if renderer := chatPictures.Load(); renderer != nil {
+		conn.chatPictures = *renderer
+	}
+	if reader := modelAvailability.Load(); reader != nil {
+		conn.modelAvailability = *reader
+	}
+	if held != nil {
+		// WHAT WATCHES THE KEYBOARD STOPS WITH THE CHAT ([appBackend.watchHeldDriver]).
+		conn.Held, conn.Gone = true, stop
+	}
+	return conn, nil
 }
 
 // appJoinExisting joins only a conversation an engine already holds.
@@ -472,10 +606,15 @@ func appJoinExisting(ask appOpenAsk, launch *remote.LaunchShape) (*appConn, erro
 		// A JOIN CARRIES THE APP'S LAUNCH, and the engine applies what of it a
 		// conversation another window opened can carry (engine.go's JoinedWith).
 		hello := remote.Hello{Workspace: ask.Workspace, Session: ask.Transcript, Join: true, Launch: launch}
-		// A CONVERSATION THIS PROCESS ALREADY HOLDS IS LENT, NEVER REOPENED:
-		// the factory worker's running stage is the app's own, not another
-		// window's (app_lend.go). Only a factory stage is lent.
-		if agent, ok := liveStageFor(ask.Transcript); ok {
+		// A stage or a job's manager that this process already holds can
+		// share its journal with the desk through a borrowed view.
+		live := func() (*session.Agent, bool) {
+			if ask.jobManager {
+				return session.LiveAgentFor(ask.Transcript)
+			}
+			return liveStageFor(ask.Transcript)
+		}
+		if agent, ok := live(); ok {
 			return appLendLive(agent, ask, hello)
 		}
 		deadline := time.Now().Add(appHostJoinWait)
@@ -516,6 +655,9 @@ func appJoinExisting(ask appOpenAsk, launch *remote.LaunchShape) (*appConn, erro
 		// one holding it answers; opening it here as well would be refused by
 		// its journal's lock, and is never tried while somebody holds it.
 		if session.InUse(ask.Transcript) {
+			if agent, ok := live(); ok {
+				return appLendLive(agent, ask, hello)
+			}
 			dialer.Timeout = appHostDialTimeout
 			for _, path := range enginehost.Sockets() {
 				if expired() {
@@ -597,13 +739,44 @@ func appConnOf(client *remote.Client, release func(), assembled bool) *appConn {
 
 // appBackend is the [appwire.Engine] over this process's conversations.
 type appBackend struct {
-	clientTools    appClientTools
-	libraryWatch   sync.Once
-	libraryInboxMu sync.Mutex
-	pluginPauses   map[string]appPluginPause
-	pluginOllama   appPluginOllama
-	pluginAuth     map[string]*appPluginAttempt
-	chats          appChats
+	chatStartMu     sync.Mutex
+	chatStartQuotes map[string]appChatQuote
+
+	pictureMu        sync.Mutex
+	pictureQuotes    map[string]appChatPictureQuote
+	picturePrices    func(context.Context, string) ([]catalog.MediaPrice, error)
+	pictureChatRates func(context.Context, string) ([]catalog.ChatImageRates, error)
+
+	// clientRunner is open while sync is on and this computer has a shared identity.
+	clientRunner     atomic.Pointer[clientrun.Runner]
+	clientInit       sync.Mutex
+	clientCancel     context.CancelFunc
+	clientDone       chan struct{}
+	clientPhonesStop func()
+	clientNamesMu    sync.Mutex
+	clientNames      map[string]string
+
+	// Hosted views go straight to the wire and stay out of local inventory.
+	hostedAgents    map[string]*appAgent
+	hostedEmit      appwire.Emitter
+	clientTools     appClientTools
+	libraryWatch    sync.Once
+	roleBuild       appRoleBuild
+	knowledgeRecall appKnowledgeRecall
+	// askContexts keeps asks.context's summaries; the three funcs are its
+	// key, price and model call, nil for the real ones (appask_context.go).
+	askContexts   appAskContexts
+	askContextKey func() string
+	// askContextModel is the summary's model (the afi role's, [afiModelFor]);
+	// a test stands in for the settings file.
+	askContextModel func() (string, error)
+	askContextPrice func(context.Context, string, string) (factory.AfiPrice, error)
+	askContextRun   func(ctx context.Context, key, model, input string, price factory.AfiPrice) (string, string, float64, error)
+	libraryInboxMu  sync.Mutex
+	pluginPauses    map[string]appPluginPause
+	pluginOllama    appPluginOllama
+	pluginAuth      map[string]*appPluginAttempt
+	chats           appChats
 	// credentials is what a door gave this launch to keep, waiting for the
 	// app to take it (appkept_credentials.go).
 	credentials appKeptCredentials
@@ -626,6 +799,7 @@ type appBackend struct {
 
 	// organizeProposer supplies a naming door when the backend is embedded without held conversations.
 	organizeProposer session.TeamProposer
+	organizeQuote    *appOrganizeQuote
 
 	// factoryRooms runs this connection's one-time stamp of teams the factory made before the
 	// stamp was kept (factoryStampStoredRooms).
@@ -641,6 +815,8 @@ type appBackend struct {
 	// orderStore is the automations store standing orders are kept in
 	// (apporders.go); nil is standing orders off.
 	orderStore appOrderStore
+	// afi is personal Afi's brain while it runs (afibrain_host.go); nil is off.
+	afi atomic.Pointer[afiHost]
 	// stopPhases puts the engine's phase news back the way it was, and
 	// stopProgress the factory runner's progress news (appfactory_progress.go).
 	stopPhases   func()
@@ -660,7 +836,8 @@ type appBackend struct {
 	clipboard clipboard.Copier
 	// local is the factory this engine serves or joined for its own person,
 	// only once a window asks (appfactory_setup.go).
-	local appLocalFactory
+	local      appLocalFactory
+	hostedOrgs appHostedOrgs
 	// setupGitHub is the first run's browser sign-ins (appfactory_setup_github.go).
 	setupGitHub appSetupGitHub
 	// startedAt is when this backend was made, and lastResume what its start
@@ -681,7 +858,7 @@ type appBackend struct {
 	emit       appwire.Emitter
 	open       appOpener
 	// listModels answers models.list for checks that must agree with it (a
-	// factory step's model); nil is [appBackend.ListModels]. Tests set it.
+	// factory step's model); nil is [appBackend.offeredModels]. Tests set it.
 	listModels func() ([]appwire.Model, error)
 	now        func() time.Time
 	// after is the claim-expiry clock, replaceable without sleeping in tests.
@@ -690,6 +867,14 @@ type appBackend struct {
 	footerMu      sync.Mutex
 	turns         atomic.Uint64
 	assembled     atomic.Bool
+
+	// liveMu guards liveHosts, the roads to the other computers this process
+	// holds live views on (app_live_open.go). It is a leaf lock: nothing else is
+	// taken or called while it is held. liveViews counts the live agents, so the
+	// hook every agents.* call goes through costs nothing when there are none.
+	liveMu    sync.Mutex
+	liveHosts map[string]*appLiveHost
+	liveViews atomic.Int32
 
 	// unreadSay is held from working an agent's unread and saved spend out
 	// to saying them, so the last readings the window hears are the latest
@@ -728,6 +913,10 @@ type appBackend struct {
 
 	sweepStop chan struct{}
 	sweepDone chan struct{}
+
+	// The factory outbox (appfactory_outbox.go), made on first use.
+	outboxOnce    sync.Once
+	factoryOutbox *appFactoryOutbox
 	// left closes when Close begins, whatever started the leaving: the app's
 	// pipe closing, its shutdown request, a signal or the app's process ending.
 	// runApp bounds the leaving from that moment (appleave.go).
@@ -743,7 +932,7 @@ type appBackend struct {
 	spent float64
 	// mint makes a new conversation's folder and answers its transcript path:
 	// the one piece of agents.create that happens before the answer.
-	mint func(workspace string) (string, error)
+	mint func(workspace string, before ...func(string) error) (string, error)
 	// unmint takes back a folder mint made when what it was made for was
 	// refused (appteamstart.go); nil is [appUnmint].
 	unmint func(transcript string)
@@ -796,6 +985,20 @@ type appBackend struct {
 	// stopModelNotices removes the model completion subscription and joins
 	// the initial catalog waiter and cancellable sender when this app closes.
 	stopModelNotices func()
+	// tellModels says models.changed through that subscription's queue;
+	// ollamaRelist is the models of the Ollama service a turn's end should ask
+	// the app to list again (not running, or a small window, at the last list),
+	// ollamaRelisted those a turn has asked that for since, ollamaQuiet those
+	// whose asked-for list still found them unloaded, ollamaToldWindow the
+	// small window the first list after such a notice read, and ollamaSeen
+	// what this app has seen of that service's models, for the lists after
+	// ([appBackend.addModelLimits]).
+	tellModels       func()
+	ollamaRelist     map[string]bool
+	ollamaRelisted   map[string]bool
+	ollamaQuiet      map[string]bool
+	ollamaToldWindow map[string]int
+	ollamaSeen       *ollamalimits.Memory
 	// state is the app's own file: setup, its settings, budgets and raises.
 	state *appState
 	// dayAuth is the daily limit's one-time hand-over from this file's old cap.
@@ -837,6 +1040,8 @@ type appBackend struct {
 // appAgent is every agent this process has heard of: listed off the disk,
 // created or opened. live is nil while no conversation is held for it.
 type appAgent struct {
+	pictureRequest string // guarded by the backend mutex
+	hosted         *appHostedRef
 	// syncGate keeps startup facts ahead of later live drive notices.
 	syncGate      sync.Mutex
 	syncOutage    bool   // guarded by syncGate
@@ -846,6 +1051,13 @@ type appAgent struct {
 	// viewOpen preserves the person's open view through idle sweeps. Retiring
 	// it would let its next read immediately take back the released hold.
 	viewOpen bool
+	// liveRemote is set once the agent has been opened as a live view of a chat
+	// another computer holds (app_live_open.go); nil for every other agent.
+	liveRemote *appLiveRemote
+	// heldKeyboard is who holds the keyboard of this chat when it is held here
+	// and another window than the desktop's own has it (app_held_keyboard.go);
+	// nil says the desktop's window holds it. Guarded by the backend's lock.
+	heldKeyboard *appwire.LiveDriver
 	// crewHeld keeps an established crew hold due after its engine closes.
 	crewHeld bool
 	// What it has said to the person (appunread.go): repliedAt its last
@@ -969,10 +1181,11 @@ type appTurnMark struct {
 
 // appBoot is agents.create's ask, kept for the background open.
 type appBoot struct {
-	models    *session.ConversationModels
-	automatic *bool
-	model     string
-	budget    *float64
+	firstQuote *provider.QuoteBudget
+	models     *session.ConversationModels
+	automatic  *bool
+	model      string
+	budget     *float64
 }
 
 // appDials are the conversation's own dials agents.create named ("" leaves
@@ -998,6 +1211,7 @@ type appFirst struct {
 
 // appLive is one conversation the process holds.
 type appLive struct {
+	pictureEpoch string // guarded by the owning agent gate
 	// replayJobs holds history facts recovered once, before the standing lane opens.
 	replayJobs map[int]session.JobNotice
 
@@ -1074,11 +1288,13 @@ type appLive struct {
 	// steers are about to become turns; batchDone are the answered calls of
 	// each batch of asks; notes are the notes sent to each task not yet
 	// read, and noteN counts them; closed says the conversation was let go.
-	steers    int
-	adopting  int
-	batchDone map[string][]appwire.BatchItem
-	notes     map[string][]appNotePending
-	noteN     int
+	steers         int
+	adopting       int
+	batchDone      map[string][]appwire.BatchItem
+	batchReceipted sync.Map
+	batchEpoch     string
+	notes          map[string][]appNotePending
+	noteN          int
 	// msgBase and noteBase are where the next turn's answer and notice counts
 	// start, and lastN, lastMsgs and lastNotices are where the last turn left
 	// them under the person's message it answered.
@@ -1127,14 +1343,20 @@ func newAppBackend(emit appwire.Emitter, open appOpener) *appBackend {
 		keys = config.NewAppCredentials()
 	}
 	b := &appBackend{
-		keys:      keys,
-		state:     &appState{},
-		chats:     appChats{publicationWake: make(chan struct{}, 1)},
-		turnLong:  appTurnLong,
-		toolQuiet: appToolQuiet,
-		follows:   map[string]*appFollow{},
-		open:      open,
-		now:       time.Now,
+		keys:       keys,
+		state:      &appState{},
+		chats:      appChats{publicationWake: make(chan struct{}, 1)},
+		turnLong:   appTurnLong,
+		toolQuiet:  appToolQuiet,
+		follows:    map[string]*appFollow{},
+		hostedEmit: emit,
+		open: func(ask appOpenAsk) (*appConn, error) {
+			if ask.Hosted != nil {
+				return ask.Hosted.dial(ask)
+			}
+			return open(ask)
+		},
+		now: time.Now,
 		after: func(d time.Duration, fn func()) func() {
 			t := time.AfterFunc(d, fn)
 			return func() { t.Stop() }
@@ -1169,8 +1391,8 @@ func newAppBackend(emit appwire.Emitter, open appOpener) *appBackend {
 // host's new conversation is minted as, with the workspace stamped as where the
 // person stood. It is a directory and a small file, so agents.create can answer
 // with the agent's lasting id before anything slow happens.
-func appMint(workspace string) (string, error) {
-	place, err := v3NextSessionFrom(session.Place{}, workspace, workspace)
+func appMint(workspace string, before ...func(string) error) (string, error) {
+	place, err := v3NextSessionFrom(session.Place{}, workspace, workspace, before...)
 	if err != nil {
 		return "", err
 	}
@@ -1315,11 +1537,18 @@ func (b *appBackend) rememberRowLocked(a *appAgent, row session.SessionRow, loca
 // find answers the agent for id, reading the disk for one this process has not
 // heard of yet.
 func (b *appBackend) find(id string) (*appAgent, error) {
+	if session, org, ok := appwire.ParseHostedAgentID(id); ok {
+		return b.findHosted(id, appHostedRef{org: org, session: session})
+	}
+	return b.findLocal(id)
+}
+
+func (b *appBackend) findLocal(id string) (*appAgent, error) {
 	var a *appAgent
 	held := false
 	b.locked(func() {
 		a = b.agents[id]
-		held = a != nil && a.transcript != ""
+		held = a != nil && (a.transcript != "" || a.liveRemote != nil)
 	})
 	if held {
 		// A cached transcript is not a lease on another window's working state.
@@ -1421,7 +1650,7 @@ func (b *appBackend) ListAgents(workspace string) ([]appwire.Agent, error) {
 	var beyond []beyondWalk
 	b.locked(func() {
 		for id, a := range b.agents {
-			if !seen[id] && !a.view.FactoryOwned && !factoryOwnedConversation(a.transcript) && (a.live != nil || a.opening) && matches(a.view.Workspace) {
+			if !seen[id] && !a.view.FactoryOwned && !a.liveOnly() && !factoryOwnedConversation(a.transcript) && (a.live != nil || a.opening) && matches(a.view.Workspace) {
 				beyond = append(beyond, beyondWalk{view: a.view, transcript: a.transcript, said: a.saidLocked()})
 			}
 		}
@@ -1473,13 +1702,41 @@ func (b *appBackend) listedView(row session.SessionRow, stale time.Time) appwire
 // agent is named by them. A conversation that cannot be opened says so as a
 // failed turn and a stopped agent.
 func (b *appBackend) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, error) {
+	if ask.Org != "" {
+		return b.createHostedAgent(ask)
+	}
 	prep, err := b.prepareCreate(ask)
 	if err != nil {
 		return appwire.Agent{}, err
 	}
-	view, launch, err := b.createAgentHeld(prep, "")
+	minted := ""
+	if ask.BeforeMint != nil {
+		minted, err = b.mint(prep.resolved, ask.BeforeMint)
+		if err != nil {
+			return appwire.Agent{}, err
+		}
+	}
+	return b.commitCreate(prep, minted)
+}
+
+func (b *appBackend) commitCreate(prep appCreatePrep, minted string) (appwire.Agent, error) {
+	ask := prep.ask
+	view, launch, err := b.createAgentHeld(prep, minted)
 	if err != nil {
 		return appwire.Agent{}, err
+	}
+	if ask.BeforeStart != nil {
+		if err := ask.BeforeStart(view); err != nil {
+			a := b.agent(view.ID)
+			b.locked(func() {
+				a.opening, a.starting, a.boot = false, false, nil
+				if a.openDone != nil {
+					close(a.openDone)
+					a.openDone = nil
+				}
+			})
+			return view, err
+		}
 	}
 	launch()
 	return view, nil
@@ -1492,10 +1749,14 @@ func (b *appBackend) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, error) {
 // attachments a second time, so a file that goes away in between cannot turn
 // into a refusal after the thing it was refused for already exists.
 type appCreatePrep struct {
-	ask      appwire.CreateAsk
-	resolved string
-	text     string
-	kept     []appAttach
+	firstQuote       *provider.QuoteBudget
+	roleInstructions string
+	ask              appwire.CreateAsk
+	resolved         string
+	text             string
+	kept             []appAttach
+	// reads are the first message's reads as the record keeps them.
+	reads []session.MessageRead
 	// creation is what the first message states ([appSending.creation]):
 	// an explicit none from [appBackend.prepareCreate], a crew's id when a
 	// crew start sets it, nil for a bare open with no words.
@@ -1538,7 +1799,16 @@ func (b *appBackend) prepareCreate(ask appwire.CreateAsk) (appCreatePrep, error)
 	if err := appAttachChars(kept); err != nil {
 		return appCreatePrep{}, err
 	}
-	return appCreatePrep{ask: ask, resolved: resolved, text: strings.TrimSpace(ask.Text), kept: kept, creation: appNoTeam()}, nil
+	// THE FIRST MESSAGE'S READS ARE CHECKED WHOLE WITH THE REST, as
+	// agents.send checks them: a read that is refused makes nothing.
+	reads, err := appKeptReads(ask.Reads)
+	if err != nil {
+		return appCreatePrep{}, err
+	}
+	if len(reads) > 0 && strings.TrimSpace(ask.Text) == "" && len(kept) == 0 {
+		return appCreatePrep{}, appwire.Errorf(appwire.CodeBadParams, "reads need a first message to keep them on")
+	}
+	return appCreatePrep{ask: ask, resolved: resolved, text: strings.TrimSpace(ask.Text), kept: kept, creation: appNoTeam(), reads: reads}, nil
 }
 
 // createAgentHeld is [appBackend.CreateAgent] after its preparation and up to,
@@ -1589,6 +1859,9 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 			kept[i].view.ID = "at" + strconv.Itoa(a.attachN)
 		}
 		first.words = appAttachWords(text, kept)
+		if prep.roleInstructions != "" {
+			first.words = "Saved role instructions:\n" + prep.roleInstructions + "\n\nFirst message and attachments:\n" + first.words
+		}
 		// THE PERSON'S OWN WORDS are what the entry and the record show when
 		// they gave them, exactly as given, as agents.send keeps said; the
 		// model is sent first.words either way.
@@ -1600,6 +1873,14 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 		if first.shown == nil && ask.Said != nil && first.words != "" {
 			first.shown = &appSending{text: said}
 		}
+		// THE FIRST MESSAGE KEEPS ITS READS as a sent one does: the entry shows
+		// what the app read for its references.
+		if len(prep.reads) > 0 && first.words != "" {
+			if first.shown == nil {
+				first.shown = &appSending{text: said}
+			}
+			first.shown.reads = prep.reads
+		}
 		// The first words are the person's own message, so they state the
 		// creation context the door knows: an explicit none for agents.create,
 		// the crew's id for the goal crews.start hands its new manager.
@@ -1608,6 +1889,20 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 				first.shown = &appSending{text: said, bare: true}
 			}
 			first.shown.creation = prep.creation
+		}
+		if prep.firstQuote != nil {
+			if first.shown == nil {
+				first.shown = &appSending{text: said, bare: true}
+			}
+			first.shown.firstQuote = prep.firstQuote
+		}
+		// What the app read to write the first message is kept on it, as
+		// agents.send keeps a later message's reads.
+		if first.words != "" && len(prep.reads) > 0 {
+			if first.shown == nil {
+				first.shown = &appSending{text: said}
+			}
+			first.shown.reads = prep.reads
 		}
 		a.transcript = transcript
 		// THE NAME THE TAB DRAWS UNTIL THE ENGINE'S ARRIVES is the one the engine
@@ -1633,7 +1928,7 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 			a.starting, a.stopAsked, a.early = true, false, nil
 		}
 		a.view.UpdatedAt = b.now()
-		a.boot = &appBoot{model: model, budget: ask.BudgetUSD, automatic: ask.AutomaticModels, models: ask.Models}
+		a.boot = &appBoot{model: model, budget: ask.BudgetUSD, automatic: ask.AutomaticModels, models: ask.Models, firstQuote: prep.firstQuote}
 		a.dials = nil
 		if ask.Effort != "" || ask.ApprovalPosture != "" {
 			a.dials = &appDials{effort: ask.Effort, posture: ask.ApprovalPosture}
@@ -1752,15 +2047,17 @@ const appStoppedBeforeStart = "stopped before it started; the message was not se
 func (b *appBackend) bootStopped(a *appAgent, first appFirst) {
 	var view appwire.Agent
 	b.locked(func() {
-		a.failed, a.failedKind, a.failedShown, a.failedClient = first.words, appwire.ErrorStopped, first.shown, first.clientID
-		a.view.Retryable = true
+		if first.shown == nil || first.shown.firstQuote == nil {
+			a.failed, a.failedKind, a.failedShown, a.failedClient = first.words, appwire.ErrorStopped, first.shown, first.clientID
+			a.view.Retryable = true
+		}
 		a.boot = nil
 		a.view.State = appwire.StateStopped
 		a.view.UpdatedAt = b.now()
 		view = a.view
 	})
 	turn := b.turns.Add(1)
-	b.emit.Emit(appwire.EventTurnDone, appwire.TurnDone{Agent: view.ID, Turn: turn, OK: false, Error: appStoppedBeforeStart, ErrorKind: appwire.ErrorStopped})
+	b.emit.Emit(appwire.EventTurnDone, appwire.TurnDone{Agent: view.ID, Turn: turn, ClientID: first.clientID, OK: false, Error: appStoppedBeforeStart, ErrorKind: appwire.ErrorStopped})
 	b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 }
 
@@ -1787,7 +2084,7 @@ func (b *appBackend) bootFailed(a *appAgent, first appFirst, err error) {
 	}
 	var view appwire.Agent
 	b.locked(func() {
-		if text != "" && !unsure {
+		if text != "" && !unsure && (first.shown == nil || first.shown.firstQuote == nil) {
 			a.failed, a.failedKind, a.failedShown, a.failedClient = text, appwire.ErrorOther, first.shown, first.clientID
 			a.view.Retryable = true
 		}
@@ -1801,7 +2098,7 @@ func (b *appBackend) bootFailed(a *appAgent, first appFirst, err error) {
 	})
 	if text != "" {
 		turn := b.turns.Add(1)
-		b.emit.Emit(appwire.EventTurnDone, appwire.TurnDone{Agent: view.ID, Turn: turn, OK: false, Error: words, ErrorKind: kind})
+		b.emit.Emit(appwire.EventTurnDone, appwire.TurnDone{Agent: view.ID, Turn: turn, ClientID: first.clientID, OK: false, Error: words, ErrorKind: kind})
 	}
 	b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 }
@@ -1830,6 +2127,9 @@ func appSendUnsure(err error) bool {
 
 // OpenAgent attaches a conversation to a saved agent and answers it.
 func (b *appBackend) OpenAgent(id string) (appwire.Agent, error) {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.openHostedAgent(id, false)
+	}
 	// Only a row already read for this paired identity can enable automatic
 	// pull. Ordinary local opens and single-device homes add no relay request.
 	if b.idleHandoffEnabled() {
@@ -1868,7 +2168,17 @@ func (c *appChats) rowFor(id string) (appwire.ChatRow, bool) {
 func (b *appBackend) WarmAgent(id string) (appwire.Agent, error) { return b.openAgent(id, true) }
 
 func (b *appBackend) openAgent(id string, warm bool) (appwire.Agent, error) {
-	a, err := b.find(id)
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.openHostedAgent(id, warm)
+	}
+	if run, ok := automation.ParseRunConversationID(id); ok {
+		row, err := b.findOrderBrief(id, run)
+		if err != nil {
+			return appwire.Agent{}, err
+		}
+		return appRowView(row), nil
+	}
+	a, err := b.findLocal(id)
 	if err != nil {
 		return appwire.Agent{}, err
 	}
@@ -1915,6 +2225,9 @@ func (b *appBackend) ensure(a *appAgent) (appwire.Agent, bool, error) {
 
 // ensureLocked is [appBackend.ensure] for a caller already holding a.gate.
 func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
+	if a.hosted != nil {
+		return appwire.Agent{}, false, b.RefuseHostedAction(a.hosted.org)
+	}
 	// Opening includes initialization after b.open returns. Readers must not
 	// queue on the gate in the gap before the live owner is ready.
 	defer b.locked(func() {
@@ -1925,7 +2238,14 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 		}
 	})
 	var moved bool
-	b.locked(func() { moved = a.windowMoved })
+	var liveRemote *appLiveRemote
+	b.locked(func() { moved, liveRemote = a.windowMoved, a.liveRemote })
+	// A LIVE VIEW IS OPENED OVER THE LIVE DOOR, NEVER BUILT HERE: the chat runs
+	// on another computer, so this process spends nothing on it, moves nothing
+	// and is not held by the day's cap (app_live_open.go).
+	if liveRemote != nil {
+		return b.ensureLive(a, liveRemote)
+	}
 	if moved {
 		return appwire.Agent{}, false, appwire.Errorf(appwire.CodeConflict, "%s", appWindowConflict)
 	}
@@ -1953,7 +2273,7 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	}
 	// A stored conversation carries its model even before another turn.
 	// Opening without it would replace the saved choice with the profile default.
-	ask := appOpenAsk{Workspace: workspace, Transcript: transcript, Model: view.Model, ClockS: appProposedClockS}
+	ask := appOpenAsk{Workspace: workspace, Transcript: transcript, Model: view.Model, ClockS: appProposedClockS, jobManager: jobModel != nil}
 	b.locked(func() { ask.TeamListeningSince = a.listening })
 	ask.IntentSiblingNames = func() []string {
 		var names []string
@@ -1978,6 +2298,7 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	ask.HoldInterruptedWork = b.holdOpen(view.ID, transcript)
 	if boot != nil {
 		ask.Model, ask.Minted = boot.model, true
+		ask.firstQuote = boot.firstQuote
 		ask.AutomaticModels = boot.automatic
 		ask.Models = boot.models
 	}
@@ -2040,13 +2361,9 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	return b.hold(a, conn, workspace), true, nil
 }
 
-// hold makes conn the agent's live conversation. Callers hold a.gate.
-func (b *appBackend) hold(a *appAgent, conn *appConn, workspace string) appwire.Agent {
-	if conn.Assembled {
-		b.markAssembled()
-	}
-	live := &appLive{
-		conn: conn, box: appwire.NewOutbox(b.emit), lastUse: b.now(),
+func (b *appBackend) newLive(conn *appConn, emit appwire.Emitter) *appLive {
+	return &appLive{
+		conn: conn, box: appwire.NewOutbox(emit), lastUse: b.now(),
 		tasks: map[string]appwire.Task{}, lanesDone: make(chan struct{}), asksDone: make(chan struct{}),
 		questions: map[string]session.Question{}, answered: map[string]string{},
 		consents: map[uint64]appConsentCall{}, money: map[string]appMoneyAsk{},
@@ -2054,6 +2371,14 @@ func (b *appBackend) hold(a *appAgent, conn *appConn, workspace string) appwire.
 		processes: map[string]appwire.Process{}, logs: map[string]string{},
 		said: map[string]string{}, calls: map[string]string{}, pilots: map[string]func(){},
 	}
+}
+
+// hold makes conn the agent's live conversation. Callers hold a.gate.
+func (b *appBackend) hold(a *appAgent, conn *appConn, workspace string) appwire.Agent {
+	if conn.Assembled {
+		b.markAssembled()
+	}
+	live := b.newLive(conn, b.emit)
 	replayTranscript := conn.Transcript
 	if replayTranscript == "" {
 		b.locked(func() { replayTranscript = a.transcript })
@@ -2126,6 +2451,9 @@ func (b *appBackend) hold(a *appAgent, conn *appConn, workspace string) appwire.
 	b.flushSync(a)
 	b.locked(func() { view = a.view })
 	b.openingNotices(a, conn)
+	if conn.Held {
+		b.watchHeldDriver(a, conn)
+	}
 	lane, stop := conn.Conv.WatchTaskUpdates()
 	live.stopTasks = stop
 	id := view.ID
@@ -2181,6 +2509,7 @@ func appAskOf(agent string, q session.Question) appwire.Ask {
 		ask.Options = append(ask.Options, appwire.AskOption{ID: option.id, Label: option.label})
 	}
 	ask.Subject = appAskSubject(agent, q.Subject)
+	ask.Questions = appAskQuestionsOf(q.Questions)
 	if q.SecretAnswer() {
 		ask.Secret = &appwire.AskSecret{Placeholder: strings.TrimSpace(q.Input.Prompt)}
 		// Only the model's own question keeps what was typed in a file
@@ -2191,6 +2520,21 @@ func appAskOf(agent string, q session.Question) appwire.Ask {
 		}
 	}
 	return ask
+}
+
+// appAskQuestionsOf is a question's several questions in the app's words,
+// each saying whether it takes words beside its options.
+func appAskQuestionsOf(items []session.AskItem) []appwire.AskItem {
+	var out []appwire.AskItem
+	for _, item := range items {
+		other := item.AllowsOther()
+		row := appwire.AskItem{ID: item.ID, Question: item.Question, AllowOther: &other, Optional: item.Optional}
+		for _, option := range item.Options {
+			row.Options = append(row.Options, appwire.AskItemOption{ID: option.ID, Label: option.Label, Recommended: option.Recommended, Detail: option.Detail})
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 // appAskSubject is what a question is about, in the app's words: an order is
@@ -2351,6 +2695,9 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 				restated = true
 				live.questions[askID] = q
 				ask.Batch, _ = b.batchLocked(live, q)
+				if len(ask.Batch) > 0 {
+					ask.BatchRev = live.approvalBatchRevision(q.Batch)
+				}
 				for i := range live.asks {
 					if live.asks[i].ID == askID {
 						ask.Later = live.asks[i].Later
@@ -2391,6 +2738,9 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 					answer = &session.Answer{}
 				}
 				option = appOptionOfKey(live.questions[askID], answer.Key)
+				if _, batched := live.batchReceipted.Load(askID); batched {
+					by = appwire.ClosedByApp
+				}
 			}
 			if given := live.answered[askID]; given != "" {
 				by, option = appwire.ClosedByApp, strings.TrimPrefix(given, appAnsweredMark)
@@ -2439,8 +2789,10 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 			receipt.Text = "Always allowed · " + scope + " · you · " + at.Local().Format("15:04")
 			receipt.Link = &appwire.EntryLink{Label: "Settings › Permissions", Target: "settings:permissions"}
 		}
-		_ = b.keepAppEntry(a, receipt, q.Subject.CallID)
-		live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: receipt})
+		if _, batched := live.batchReceipted.LoadAndDelete(askID); !batched {
+			_ = b.keepAppEntry(a, receipt, q.Subject.CallID)
+			live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: receipt})
+		}
 		if moved {
 			live.box.Event(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 		}
@@ -2543,6 +2895,9 @@ func (b *appBackend) liveOf(a *appAgent) *appLive {
 // in its turn was made in no crew. Words the app writes itself go through
 // [appBackend.send] with nothing stated, and stay unknown.
 func (b *appBackend) Send(id, text, clientID string) (uint64, error) {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.sendHosted(id, appwire.AgentMessage{Text: text, ClientID: clientID})
+	}
 	b.resetCloseResumes(id)
 	return b.send(id, text, clientID, appStated(text, appNoTeam()))
 }
@@ -2664,8 +3019,10 @@ func (b *appBackend) startLocked(a *appAgent, text, clientID string, shown *appS
 type appTurnStarter func(*appLive, string) (<-chan session.Event, error)
 
 func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *appSending, start appTurnStarter) (uint64, error) {
-	if err := b.workAllowed(a); err != nil {
-		return 0, err
+	if a.hosted == nil {
+		if err := b.workAllowed(a); err != nil {
+			return 0, err
+		}
 	}
 	var id string
 	var live *appLive
@@ -2675,6 +3032,8 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		switch {
 		case live == nil:
 			refused = appwire.Errorf(appwire.CodeEngine, "the conversation was let go before the turn could start")
+		case a.pictureRequest != "":
+			refused = appwire.Errorf(appwire.CodeBusy, "wait for the chat picture request to finish")
 		case live.running:
 			refused = appwire.Errorf(appwire.CodeBusy, "this agent is already working on a turn")
 		}
@@ -2682,6 +3041,19 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	if refused != nil {
 		return 0, refused
 	}
+	var firstQuote *provider.QuoteBudget
+	if shown != nil {
+		firstQuote = shown.firstQuote
+	}
+	if firstQuote != nil && (start != nil || live.conn.firstQuote != firstQuote || appKeptClientID(live.conn.Conv, clientID) != firstQuote.ID) {
+		return 0, provider.ErrQuoteUnsupported
+	}
+	if start == nil {
+		if err := appModelRefusal(live); err != nil {
+			return 0, err
+		}
+	}
+
 	// A HOST THAT CANNOT KEEP MARKS IS SENT THE WORDS of a message whose only
 	// extra is its creation context, exactly as it always was: it would drop the
 	// context anyway, and the team is unknown there, which is true.
@@ -2737,29 +3109,50 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	}
 	// THE DAY CAP IS CHECKED BEFORE THE ENGINE HEARS OF THE TURN: a refused
 	// turn sends nothing and costs nothing, and its words wait for a raise.
-	now := b.now()
-	// A LIMIT NOBODY CAN READ REFUSES THE TURN: not the default, not none.
-	limit, limitErr := b.dayCap(now)
-	if limitErr != nil {
-		return 0, appEngineError(limitErr)
-	}
-	if limit > 0 {
-		spent, err := b.spentTodayChecked(now)
-		if err != nil {
+	if a.hosted == nil {
+		now := b.now()
+		// A LIMIT NOBODY CAN READ REFUSES THE TURN: not the default, not none.
+		limit, limitErr := b.dayCap(now)
+		if limitErr != nil {
+			return 0, appEngineError(limitErr)
+		}
+		if limit > 0 {
+			spent, err := b.spentTodayChecked(now)
+			if err != nil {
+				return 0, appEngineError(err)
+			}
+			if spent >= limit {
+				if err := b.knownWorkRefusal(a); err != nil {
+					return 0, err
+				}
+				if firstQuote != nil {
+					return 0, appwire.Errorf(appwire.CodeConflict, "the destination reached its daily spending limit")
+				}
+				turn := b.dayRefused(a, live, text, clientID, spent, limit)
+				b.locked(func() { a.failedShown = shown })
+				return turn, nil
+			}
+		}
+		// A ROLE'S DAY BUDGET is held the same way: every chat of the role
+		// together, refused before the engine hears of the turn.
+		if _, roleLimit, chats := b.roleDayBudget(id); roleLimit > 0 {
+			spent, err := roleSpentToday(chats, now)
+			if err != nil {
+				return 0, appLedgerError(err)
+			}
+			if spent >= roleLimit {
+				if firstQuote != nil {
+					return 0, appwire.Errorf(appwire.CodeConflict, "the destination reached its role's day budget")
+				}
+				turn := b.roleDayRefused(a, live, text, clientID, spent, roleLimit)
+				b.locked(func() { a.failedShown = shown })
+				return turn, nil
+			}
+		}
+		// The agent's budget is bound again, so a raise for today ends at midnight.
+		if err := b.bindBudgetConn(id, live.conn); err != nil {
 			return 0, appEngineError(err)
 		}
-		if spent >= limit {
-			if err := b.knownWorkRefusal(a); err != nil {
-				return 0, err
-			}
-			turn := b.dayRefused(a, live, text, clientID, spent, limit)
-			b.locked(func() { a.failedShown = shown })
-			return turn, nil
-		}
-	}
-	// The agent's budget is bound again, so a raise for today ends at midnight.
-	if err := b.bindBudgetConn(id, live.conn); err != nil {
-		return 0, appEngineError(err)
 	}
 	var turn uint64
 	var n int
@@ -2825,10 +3218,13 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		refusedWork := errors.As(err, &workRefusal)
 		b.locked(func() {
 			live.running = false
-			if start != nil || refusedWork {
+			if start != nil || refusedWork || live.conn.hosted != nil {
 				delete(a.marks, n)
 			}
 		})
+		if live.conn.hosted != nil {
+			return 0, live.conn.hosted.wireError(err)
+		}
 		if start != nil || refusedWork {
 			return 0, appEngineError(err)
 		}
@@ -2875,10 +3271,14 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		defer long.Stop()
 		defer tails()
 		b.pump(a, id, live, turn, n, text, shown, events)
-		b.sendQueued(a, live)
+		if a.hosted == nil {
+			b.sendQueued(a, live)
+		}
 	})
-	if err := b.touchJobConversation(a.transcript); err != nil {
-		return turn, &appUnsureSend{err: appEngineError(err)}
+	if a.hosted == nil {
+		if err := b.touchJobConversation(a.transcript); err != nil {
+			return turn, &appUnsureSend{err: appEngineError(err)}
+		}
 	}
 	return turn, nil
 }
@@ -2893,6 +3293,11 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	ok, failure := true, ""
 	retryable := true
 	kind, status := "", 0
+	var metered appwire.TurnUsage
+	var quoteOverrun *provider.QuoteOverrun
+	firstQuoted := shown != nil && shown.firstQuote != nil
+	var latestAnswer string
+	var discarded bool
 	entry := func(e appwire.Entry) {
 		e.Agent, e.Turn = id, turn
 		if e.At.IsZero() {
@@ -2918,8 +3323,20 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	defer func() {
 		b.locked(func() { live.lastN, live.lastMsgs, live.lastNotices = n, msg, notices })
 	}()
-	turnKey := b.openRouterTurnKey(live.conn.Conv.Model())
+	var turnKey string
+	if a.hosted == nil {
+		turnKey = b.openRouterTurnKey(live.conn.Conv.Model())
+	}
 	var reply strings.Builder
+	var refs replyrefs.List
+	// markers keeps the reply's cause markers off the streamed words; the
+	// reply's entry carries them as anchors instead ([afiresult.ParseAnchors]).
+	var markers afiresult.Stream
+	sayText := func(text string) {
+		if shown := markers.Write(text); shown != "" {
+			live.box.Delta(id, turn, msg, appwire.DeltaText, shown)
+		}
+	}
 	// replyRun is the run that streamed the reply so far, or empty once two
 	// runs have streamed into it.
 	var replyRun string
@@ -2927,6 +3344,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	// ([session.NoChangeReply]), so they are kept back from the page until
 	// they cannot be: a reply that is only the token is never drawn.
 	withheld := true
+	// thoughtMS is how long the agent thought before the message being
+	// streamed, which its entry carries ([appwire.Entry.ThinkingMS]).
+	var thoughtMS int64
 	// sayReply ends the message being streamed and says it as kind, unless it
 	// said nothing or only withdrew itself.
 	//
@@ -2947,30 +3367,46 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			reply.Reset()
 			withheld = true
 			replyRun = ""
+			thoughtMS = 0
+			markers = afiresult.Stream{}
 		}()
 		if words == "" || session.IsNoChangeReply(words) {
 			return
 		}
 		if withheld {
-			live.box.Delta(id, turn, msg, appwire.DeltaText, reply.String())
+			sayText(reply.String())
 		}
+		if rest := markers.Flush(); rest != "" {
+			live.box.Delta(id, turn, msg, appwire.DeltaText, rest)
+		}
+		words, anchors := afiresult.ParseAnchors(words)
 		b.locked(func() { live.lastAnswer = words })
 		at := msg
 		msg++
-		entry(appwire.Entry{ID: appAnswerEntryID(n, at), Kind: kind, Text: words, Msg: &at, RunID: run})
+		entryID := appAnswerEntryID(n, at)
+		if kind == appwire.EntryAnswer && !discarded {
+			latestAnswer = entryID
+		}
+		entry(appwire.Entry{ID: entryID, Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words), Anchors: anchors, ThinkingMS: thoughtMS})
 	}
 	// A THOUGHT IS SHOWN WHILE IT HAPPENS AND NEVER SAVED: its words go out
 	// as turn.thinking, and its length once the agent moves on.
 	var thoughtAt time.Time
 	endThought := func() {
 		if !thoughtAt.IsZero() {
-			live.box.Event(appwire.EventTurnThinkingDone, appwire.TurnThinkingDone{Agent: id, Turn: turn, Seconds: appwire.ThinkingSeconds(b.now().Sub(thoughtAt))})
+			took := b.now().Sub(thoughtAt)
+			thoughtMS += took.Milliseconds()
+			live.box.Event(appwire.EventTurnThinkingDone, appwire.TurnThinkingDone{Agent: id, Turn: turn, Seconds: appwire.ThinkingSeconds(took)})
 			thoughtAt = time.Time{}
 		}
 	}
 	titles := map[string]string{}
 	for event := range events {
 		switch event.Kind {
+		case session.EventModelAvailability:
+			if event.Availability != nil && live.conn.modelAvailability != nil {
+				live.box.Event(appwire.EventModelAvailability, *event.Availability)
+			}
 		case session.EventModelIdentity:
 			if event.ModelIdentity != nil {
 				var view appwire.Agent
@@ -2990,7 +3426,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 				}
 			}
 		case session.EventCloseContinued:
-			b.closeWakeStarted(id, live, event.Text)
+			if a.hosted == nil {
+				b.closeWakeStarted(id, live, event.Text)
+			}
 		case session.EventTextDelta:
 			if reply.Len() == 0 {
 				replyRun = event.RunID
@@ -3001,10 +3439,10 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			reply.WriteString(event.Text)
 			switch {
 			case !withheld:
-				live.box.Delta(id, turn, msg, appwire.DeltaText, event.Text)
+				sayText(event.Text)
 			case !strings.HasPrefix(session.NoChangeReply, strings.TrimLeft(reply.String(), " \t\r\n")):
 				withheld = false
-				live.box.Delta(id, turn, msg, appwire.DeltaText, reply.String())
+				sayText(reply.String())
 			}
 		case session.EventAssistantDone:
 			// THE REPLY IS IN THE RECORD AND COMPLETE, made in words alone, so
@@ -3017,11 +3455,13 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			}
 			live.box.Delta(id, turn, msg, appwire.DeltaThinking, event.Text)
 		case session.EventRetrying:
+			latestAnswer, discarded = "", false
 			// The attempt is void: what it streamed is dropped, here and on
 			// the page, and a move to another model is said once.
 			reply.Reset()
+			markers = afiresult.Stream{}
 			withheld = true
-			thoughtAt = time.Time{}
+			thoughtAt, thoughtMS = time.Time{}, 0
 			// A wait already said with its countdown is not said twice; the
 			// attempt is the turn's own count of them either way.
 			announce := false
@@ -3061,11 +3501,15 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			b.locked(func() { live.steps++ })
 			endThought()
 			sayReply(appwire.EntryUpdate)
-			title := redact.Secrets(tui3.ToolTitle(event.Tool, event.Args, event.Hint))
+			title := appChatToolTitle(event.Tool, event.Args, event.Hint)
 			titles[event.CallID] = title
-			b.stepMoved(a, live, title)
+			if a.hosted == nil {
+				b.stepMoved(a, live, title)
+			}
 			row := b.callBegan(a, id, turn, event, title)
-			row.Summary = event.Hint
+			if event.Tool != appShareTool {
+				row.Summary = event.Hint
+			}
 			live.sayTool(row)
 		case session.EventToolOutput:
 			b.callOutput(a, id, live, event)
@@ -3073,6 +3517,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			b.callFinished(a, event)
 		case session.EventToolEnd, session.EventToolFailed:
 			succeeded := event.Kind == session.EventToolEnd
+			if succeeded {
+				refs.Add(event.References)
+			}
 			summary := event.Hint
 			if summary == "" && !succeeded {
 				summary = event.Text
@@ -3083,7 +3530,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			summary = redact.Secrets(summary)
 			title := titles[event.CallID]
 			if title == "" {
-				title = redact.Secrets(tui3.ToolTitle(event.Tool, event.Args, ""))
+				title = appChatToolTitle(event.Tool, event.Args, "")
 			}
 			live.sayTool(b.callEnded(a, id, turn, event, title, summary, appDetail(summary), succeeded))
 			b.noteContext(a, live)
@@ -3094,7 +3541,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			}
 		case session.EventConsentAllowed:
 			receipt := appwire.Entry{ID: "ra" + event.CallID, Agent: id, Turn: turn, At: b.now(), Kind: appwire.EntryReceipt,
-				Text: "Allowed automatically · " + tui3.ToolTitle(event.Tool, event.Args, "") + " · you always allow " + event.Rule,
+				Text: "Allowed automatically · " + appChatToolTitle(event.Tool, event.Args, "") + " · you always allow " + event.Rule,
 				Why:  "Matches your rule " + event.Rule + " in Settings › Permissions"}
 			_ = b.keepAppEntry(a, receipt, event.CallID)
 			live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: receipt})
@@ -3126,8 +3573,18 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 					notice.NoticeKind = event.NoticeKind
 				}
 				notice.Skills = append([]string(nil), event.Skills...)
+				if len(event.Skills) > 0 {
+					_ = skills.NoteUses(config.ProfilePath(b.profileDir, ""), event.Skills, id, b.now())
+				}
 				notice.Unrecorded = event.Unrecorded
 				entry(notice)
+				// The profile keeps which skills each turn carried, for the
+				// Library's Used counts and Recent uses (L08, L09). A log
+				// that cannot be written costs a count, never the turn.
+				if event.NoticeKind == session.NoticeKindSkills && len(event.Skills) > 0 {
+					dir, names := config.ProfilePath(b.profileDir, ""), append([]string(nil), event.Skills...)
+					guard.Go("app/skills-record-use", func() { _ = skills.RecordUse(dir, id, names, time.Now()) })
+				}
 				// AN UNRECORDED NOTICE IS IN NO RECORD A RETURNING SURFACE
 				// REDRAWS ([session.Event.Unrecorded]): memory's lines and a
 				// factory's progress are said for the moment or held in memory
@@ -3140,14 +3597,31 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 				notices++
 			}
 		case session.EventError:
+			discarded = event.Discard
 			ok = false
 			kind, status, failure = appTurnFailure(event)
-			keyFailure, _ := provider.RouteFailureOf(&provider.APIError{Status: status})
-			if keyFailure == provider.RouteAuth {
-				b.keyHealth.invalid(turnKey)
+			if errors.As(event.Err, &quoteOverrun) {
+				kind, status, failure = appwire.CodeQuoteOverrun, 0, quoteOverrun.Error()
+			}
+			if firstQuoted || quoteOverrun != nil {
+				metered.Input += event.Usage.Input
+				metered.Output += event.Usage.Output
+				metered.CostUSD += event.Usage.CostUSD
+			}
+			if a.hosted == nil {
+				keyFailure, _ := provider.RouteFailureOf(&provider.APIError{Status: status})
+				if keyFailure == provider.RouteAuth {
+					b.keyHealth.invalid(turnKey)
+				}
+			} else if strings.Contains(failure, live.conn.hosted.door.token) {
+				failure = live.conn.hosted.door.clean(failure)
 			}
 			retryable = !provider.ReasoningUnsupported(status, failure)
 		case session.EventTurnDone:
+			discarded = false
+			metered.Input += event.Usage.Input
+			metered.Output += event.Usage.Output
+			metered.CostUSD += event.Usage.CostUSD
 			// A turn the person steered ends once per stretch; the last ending
 			// on the stream is the turn's.
 			ok, failure, kind, status = true, "", "", 0
@@ -3181,12 +3655,16 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		}
 		a.failed, a.failedKind, a.failedShown, a.failedClient = "", "", nil, ""
 		a.view.Retryable = false
-		if !ok && retryable {
+		if !ok && retryable && a.hosted == nil && !firstQuoted && quoteOverrun == nil {
 			a.failed, a.failedKind, a.failedShown = text, kind, shown
 			a.view.Retryable = text != ""
 		}
 		keptWords = a.failed
 	})
+	var caveat *appwire.TurnCaveat
+	if !ok && latestAnswer != "" {
+		caveat = &appwire.TurnCaveat{Kind: appwire.TurnCaveatPartialResult, Entry: latestAnswer}
+	}
 	switch {
 	case !ok && kind == appwire.ErrorStopped:
 		// A STOP IS NOT AN ANSWER AND NOT AN ERROR. It is said once, as a
@@ -3199,22 +3677,39 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			words = "Stopped by you · " + at.Local().Format("15:04")
 		}
 		footer := appFooter(appStopEntryID(n), id, turn, appwire.FooterStoppedByYou, words, at)
+		footer.Caveat = caveat
 		_ = b.keepAppEntry(a, footer, "")
 		entry(footer)
 	case !ok && kind == appwire.ErrorProvider:
 		footer := appFooter(appErrorEntryID(n), id, turn, appwire.FooterProviderFailed, failure, b.now())
-		footer.ErrorKind, footer.Status = kind, status
+		footer.ErrorKind, footer.Status, footer.Caveat = kind, status, caveat
 		_ = b.keepAppFailure(a, footer, keptWords)
 		entry(footer)
 	case !ok:
-		errEntry := appwire.Entry{ID: appErrorEntryID(n), Agent: id, Turn: turn, At: b.now(), Kind: appwire.EntryError, Text: failure, ErrorKind: kind, Status: status}
+		errEntry := appwire.Entry{ID: appErrorEntryID(n), Agent: id, Turn: turn, At: b.now(), Kind: appwire.EntryError, Text: failure, ErrorKind: kind, Status: status, Caveat: caveat, QuoteOverrun: quoteOverrun}
 		_ = b.keepAppFailure(a, errEntry, keptWords)
 		entry(errEntry)
 	}
-	if ok {
+	if ok && a.hosted == nil {
 		b.resetCloseAfterReply(id)
 	}
-	live.box.Event(appwire.EventTurnDone, appwire.TurnDone{Agent: id, Turn: turn, OK: ok, Error: failure, ErrorKind: kind, Status: status})
+	// THE TURN'S END NAMES THE MESSAGE THAT STARTED IT ([appwire.TurnDone.ClientID]).
+	var startedBy string
+	b.locked(func() {
+		if mark, ok := a.marks[n]; ok && mark.turn == turn {
+			startedBy = mark.clientID
+		}
+	})
+	done := appwire.TurnDone{Agent: id, Turn: turn, ClientID: startedBy, OK: ok, Error: failure, ErrorKind: kind, Status: status, Caveat: caveat, QuoteOverrun: quoteOverrun}
+	if metered != (appwire.TurnUsage{}) {
+		done.Usage = &metered
+	}
+	live.box.Event(appwire.EventTurnDone, done)
+	// A hosted chat's turn ran on its organisation's server, whose models are
+	// not this computer's Ollama ones, however alike their names.
+	if a.hosted == nil {
+		b.modelLoadedBy(live.conn.Conv.Model())
+	}
 	held := false
 	var view appwire.Agent
 	b.locked(func() {
@@ -3232,7 +3727,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	if held {
 		live.box.Event(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 	}
-	b.spendMoved(func(spend appwire.Spend) { b.moneyAfter(a, live, spend.TodayUSD) })
+	if a.hosted == nil {
+		b.spendMoved(func(spend appwire.Spend) { b.moneyAfter(a, live, spend.TodayUSD) })
+	}
 }
 
 // ── entry ids ───────────────────────────────────────────────────────────────
@@ -3426,6 +3923,9 @@ func appTaskState(state string) string {
 // workEvent is one task, phase or process event, from the turn's stream or
 // the task lane: both carry the same news and each change is said once.
 func (b *appBackend) workEvent(id string, live *appLive, event session.Event) {
+	if live.conn.hosted != nil {
+		return
+	}
 	switch event.Kind {
 	case session.EventTakeover, session.EventMoved:
 		b.windowMoved(id, live, event.Kind == session.EventTakeover, event.Text)
@@ -3462,6 +3962,9 @@ func (b *appBackend) workEvent(id string, live *appLive, event session.Event) {
 // started, or is interrupted the moment it is ([appBackend.bootSettle]). No
 // stop waits on the gate an open holds.
 func (b *appBackend) Stop(id string) error {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.stopHosted(id)
+	}
 	a, endRead, err := b.findCrewOwner(id)
 	if err != nil {
 		return err
@@ -3508,6 +4011,13 @@ func (b *appBackend) CloseAgent(id string) error {
 	a, err := b.find(id)
 	if err != nil {
 		return err
+	}
+	if a.hosted != nil {
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		view := b.closeAgentLocked(a)
+		b.hostedEmit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
+		return nil
 	}
 	// CLOSING AN AGENT STOPS WHAT IT KEPT RUNNING, and waits for it to be
 	// gone; letting it go idle does not. A process that would not stop leaves
@@ -3561,7 +4071,9 @@ func (b *appBackend) release(a *appAgent) {
 		return
 	}
 	b.finish(live)
-	b.forgetAsksOf(id, live)
+	if a.hosted == nil {
+		b.forgetAsksOf(id, live)
+	}
 }
 
 func (b *appBackend) releaseIdle(a *appAgent) bool {
@@ -3630,6 +4142,9 @@ func (b *appBackend) finish(live *appLive) {
 // ListAsks answers the agent's open asks. An agent with no conversation held
 // has none this process can answer.
 func (b *appBackend) ListAsks(id string) ([]appwire.Ask, error) {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.listHostedAsks(id)
+	}
 	// A member at rest has no question a held conversation would add: one
 	// waiting on the person says so in its presence and is not at rest.
 	a, endRead, err := b.findCrewReader(id)
@@ -3671,6 +4186,13 @@ func (b *appBackend) answerAskScope(id, askID, option, text, scope string) error
 // app's UI2_WIRE_LOG). Refused here, every ordinary door refuses them at once:
 // asks.answer, its scoped and batched forms, and anything added beside them.
 func (b *appBackend) answerAskThrough(id, askID, option, text, scope string, secretDoor bool) error {
+	return b.answerAskThroughChecked(id, askID, option, text, scope, secretDoor, nil)
+}
+
+func (b *appBackend) answerAskThroughChecked(id, askID, option, text, scope string, secretDoor bool, check func([]appwire.Ask) error) error {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.answerHostedAsk(id, askID, option, text, scope, secretDoor)
+	}
 	b.resetCloseResumes(id)
 	if handled, err := b.answerOrderAsk(askID, option); handled {
 		return err
@@ -3701,6 +4223,18 @@ func (b *appBackend) answerAskThrough(id, askID, option, text, scope string, sec
 		if !open {
 			refused = appwire.Errorf(appwire.CodeNotFound, "the ask %s is not open; it may have been answered elsewhere", askID)
 			return
+		}
+		if check != nil {
+			var asks []appwire.Ask
+			for _, ask := range live.asks {
+				if ask.ID == askID && live.answered[askID] == "" {
+					asks = append(asks, ask)
+					break
+				}
+			}
+			if refused = check(asks); refused != nil {
+				return
+			}
 		}
 		q = b.connectedPluginQuestion(q)
 		if q.SecretAnswer() && !secretDoor && strings.TrimSpace(text) != "" {
@@ -3842,9 +4376,22 @@ func (b *appBackend) Entries(id, before string, limit int) ([]appwire.Entry, boo
 }
 
 func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.EntriesResult, error) {
+	if run, ok := automation.ParseRunConversationID(id); ok {
+		return b.orderBriefEntries(id, run, before, limit)
+	}
 	a, err := b.find(id)
 	if err != nil {
 		return appwire.EntriesResult{}, err
+	}
+	// A LIVE VIEW READS ITS HISTORY OVER THE LIVE DOOR, never from a folder
+	// here and never from a saved head (app_live_open.go).
+	var liveView bool
+	b.locked(func() { liveView = a.liveRemote != nil })
+	if liveView {
+		return b.liveEntries(a, before, limit)
+	}
+	if a.hosted != nil {
+		return b.hostedEntries(a, before, limit)
 	}
 	page, more, head, remoteErr := b.remoteEntries(a, before, limit)
 	if head != "" {
@@ -3853,6 +4400,8 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 
 	var transcript string
 	var at time.Time
+	var totals appwire.EntryTotals
+	var older int
 	marks := map[int]appTurnMark{}
 	b.locked(func() {
 		transcript, at = a.transcript, a.view.UpdatedAt
@@ -3869,10 +4418,13 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		}
 	}
 	err = appRecords.WithRecord(transcript, func(record session.Record) error {
+		var activePicture string
+		b.locked(func() { activePicture = a.pictureRequest })
 		footers, err := b.readAppFooters(transcript)
 		if err != nil {
 			return err
 		}
+		appMarkInterruptedPictures(footers, activePicture)
 		notes := func() (*appNoticeReader, error) { return b.noticeLog().Reader(id) }
 		rows, _ := session.ReadProcessNotices(transcript)
 		jobs := make(map[int]session.JobNotice, len(rows))
@@ -3882,16 +4434,16 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		appFillJobHistory(jobs, appRecordItems(record))
 		record.Earlier = appLinkJobHistory(record.Earlier, jobs)
 		record.Entries = appLinkJobHistory(record.Entries, jobs)
-		page, more, err = appEntryPageOf(id, record, at, marks, notes, before, limit, func(item session.DisplayEntry) appwire.ToolFacts {
+		page, more, older, err = appEntryPageTotaled(id, record, at, marks, notes, before, limit, func(item session.DisplayEntry) appwire.ToolFacts {
 			return b.appEntryFacts(a, item)
-		}, b.crewFormedEntries(id), footers)
+		}, b.crewFormedEntries(id), &totals, footers)
 		return err
 	})
 	if err != nil {
 		return appwire.EntriesResult{}, appEntriesBusy(err)
 	}
 	appMarkStepBrief(page, transcript)
-	return appwire.EntriesResult{Entries: page, More: more, LocalFallback: remoteErr != nil}, nil
+	return appwire.EntriesResult{Entries: page, More: more, Older: &older, LocalFallback: remoteErr != nil, Messages: &totals}, nil
 }
 
 // appEntriesBusy says a reading refused at the gate as busy, so a client asks
@@ -3936,9 +4488,32 @@ func appEntryPageWith(id string, record session.Record, at time.Time, marks map[
 // however long the record is, and a notice's id is a cursor like any other
 // entry's.
 func appEntryPageOf(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, kept ...[]appKeptFooter) ([]appwire.Entry, bool, error) {
+	page, more, _, err := appEntryPageTotaled(id, record, at, marks, notes, before, limit, facts, formed, nil, kept...)
+	return page, more, err
+}
+
+// appEntryPageCounted is appEntryPageOf with older: how many of the record's
+// own entries (messages, tool rows, formed rows) sit before the page. Service
+// notices are not counted.
+func appEntryPageCounted(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, kept ...[]appKeptFooter) ([]appwire.Entry, bool, int, error) {
+	return appEntryPageTotaled(id, record, at, marks, notes, before, limit, facts, formed, nil, kept...)
+}
+
+// appEntryPageTotaled is [appEntryPageCounted] that also counts the whole
+// transcript's messages into totals when it is not nil, from the same shaped
+// entries every page is cut from.
+func appEntryPageTotaled(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, totals *appwire.EntryTotals, kept ...[]appKeptFooter) ([]appwire.Entry, bool, int, error) {
 	items, places := appRecordPlaced(record)
 	all, from := appEntryShapes(id, items, at, marks)
+	appStampMessageSeqs(id, all, from, items)
 	appMarkProgress(all, from, places, record.Progress)
+	if len(record.ReplyReferences) > 0 {
+		for i, item := range from {
+			if place := places[item]; place >= 0 {
+				all[i].References = record.ReplyReferences[place]
+			}
+		}
+	}
 	if len(kept) > 0 {
 		all, from = appInsertFooters(all, from, kept[0], items)
 	}
@@ -3954,11 +4529,14 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 	if words := strings.TrimSpace(record.Unreadable); words != "" {
 		all = append(all, appwire.Entry{ID: "unreadable", Agent: id, Kind: appwire.EntryNotice, At: at, Text: words})
 	}
+	if totals != nil {
+		*totals = appEntryTotalsOf(all)
+	}
 	var reader *appNoticeReader
 	if notes != nil {
 		r, err := notes()
 		if err != nil {
-			return nil, false, err
+			return nil, false, 0, err
 		}
 		reader = r
 	}
@@ -3997,7 +4575,7 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 			}
 		}
 		if end < 0 {
-			return nil, false, appwire.Errorf(appwire.CodeNotFound, "this conversation has no entry %s", before)
+			return nil, false, 0, appwire.Errorf(appwire.CodeNotFound, "this conversation has no entry %s", before)
 		}
 	}
 	if reader != nil && bound != nil {
@@ -4044,7 +4622,7 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 	}
 	transcript, err := appDressedPage(items, all, from, start, end, facts)
 	if err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	page := make([]appwire.Entry, 0, len(order))
 	ti, ni := 0, len(notices)-1
@@ -4053,20 +4631,24 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 			page = append(page, notices[ni])
 			ni--
 		} else {
-			page = append(page, transcript[ti])
+			row := transcript[ti]
+			row.References = slices.Clone(row.References)
+			page = append(page, row)
 			ti++
 		}
 	}
-	return page, more, nil
+	return page, more, start, nil
 }
 
 // appDressedPage is the transcript entries start to end, each tool row
 // dressed and given its call's facts, which is only done for a page.
 func appDressedPage(items []session.DisplayEntry, all []appwire.Entry, from []int, start, end int, facts func(session.DisplayEntry) appwire.ToolFacts) ([]appwire.Entry, error) {
 	page := append([]appwire.Entry{}, all[start:end]...)
+	intents := appIntentCarriers(items)
 	for i := range page {
 		if start+i < len(from) && from[start+i] >= 0 {
 			appDressTool(&page[i], items[from[start+i]])
+			appDressIntent(&page[i], intents, from[start+i])
 		}
 	}
 	// Existing facts keep their last same-id source, as older pages did. Only
@@ -4093,6 +4675,9 @@ func appDressedPage(items []session.DisplayEntry, all []appwire.Entry, from []in
 				item.ToolProcess = items[from[start+i]].ToolProcess
 			}
 			page[i].ToolFacts = facts(item)
+			if f := page[i].ToolFacts; f.Kind == appwire.ToolConnector && f.Connector != "" {
+				page[i].Label = appSavedStepLabel(item.Tool, f.Connector, item.Args, page[i].OK, f.Refused || f.RejectedBeforeRun)
+			}
 		}
 	}
 	return page, nil
@@ -4106,10 +4691,19 @@ func appDressedPage(items []session.DisplayEntry, all []appwire.Entry, from []in
 // its client id, from marks; one sent before this launch has neither.
 func appEntriesOf(agent string, items []session.DisplayEntry, at time.Time, marks map[int]appTurnMark) []appwire.Entry {
 	entries, from := appEntryShapes(agent, items, at, marks)
+	intents := appIntentCarriers(items)
 	for i := range entries {
 		appDressTool(&entries[i], items[from[i]])
+		appDressIntent(&entries[i], intents, from[i])
 	}
 	return entries
+}
+
+func appChatToolTitle(tool, args, hint string) string {
+	if tool == appShareTool {
+		return appShareTitle
+	}
+	return redact.Secrets(tui3.ToolTitle(tool, args, hint))
 }
 
 // appDressTool writes a tool entry's title, summary and detail line, which
@@ -4119,9 +4713,63 @@ func appDressTool(entry *appwire.Entry, item session.DisplayEntry) {
 	if entry.Kind != appwire.EntryTool {
 		return
 	}
-	entry.Title = redact.Secrets(tui3.ToolTitle(item.Tool, item.Args, item.Hint))
+	entry.Title = appChatToolTitle(item.Tool, item.Args, item.Hint)
+	entry.Label = appSavedStepLabel(item.Tool, "", item.Args, entry.OK, item.ToolResult.Refused() || item.ToolResult.RejectedBeforeRun())
+	appDressMeaning(entry, item)
+	if item.Tool == appShareTool {
+		entry.OK, entry.Detail = appShareOutcome(item.Output, entry.OK)
+		return
+	}
 	entry.Summary = redact.Secrets(item.Hint)
 	entry.Detail = appDetail(redact.Secrets(item.Output))
+}
+
+// appDressMeaning writes a saved tool entry's meaning, read from its call by
+// the rules its live row was (session.ToolStepMeaning), so a reopened
+// conversation says what its live rows said.
+func appDressMeaning(entry *appwire.Entry, item session.DisplayEntry) {
+	if entry.Kind == appwire.EntryTool {
+		entry.StepMeaning = appSavedMeaning(item, entry.ToolFacts.Connector)
+	}
+}
+
+// appSavedMeaning is a recorded call's meaning, read from the record's own
+// occurrence alone. The record keeps no tool's failure flag, so a call reads
+// as failed only when a door refused it or its command said a nonzero exit.
+func appSavedMeaning(item session.DisplayEntry, connector string) session.StepMeaning {
+	if strings.TrimSpace(item.Tool) == "" {
+		return session.StepMeaning{}
+	}
+	refused := item.ToolResult.Refused() || item.ToolResult.RejectedBeforeRun()
+	exit := appExitOf(item.Output)
+	call := session.StepCall{Tool: item.Tool, Connector: connector, Args: item.Args, Output: item.Output,
+		Ended: true, OK: !refused && (exit == nil || *exit == 0), Refused: refused}
+	return appRedactedMeaning(session.ToolStepMeaning(call))
+}
+
+// appIntentCarriers is, by item index, the intent of each turn's first tool
+// call that acts for the person (session.ToolStepIntent): the call its live
+// rows carried the turn's intent on. A person's message starts a turn.
+func appIntentCarriers(items []session.DisplayEntry) map[int]string {
+	out := map[int]string{}
+	said := false
+	for i, item := range items {
+		switch {
+		case item.Role == "user":
+			said = false
+		case item.Role == "tool" && !said:
+			if intent := session.ToolStepIntent(item.Tool, item.Args); intent != "" {
+				out[i], said = redact.Secrets(intent), true
+			}
+		}
+	}
+	return out
+}
+
+func appDressIntent(entry *appwire.Entry, intents map[int]string, from int) {
+	if entry.Kind == appwire.EntryTool {
+		entry.Intent = intents[from]
+	}
 }
 
 // appEntryShapes is the entries with their ids, kinds and words, and for each
@@ -4194,6 +4842,8 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 			}
 			msg := m
 			entry.ID, entry.Kind, entry.Text, entry.Msg = appAnswerEntryID(n, msg), appwire.EntryAnswer, strings.TrimSpace(item.Text), &msg
+			entry.Text, entry.Anchors = afiresult.ParseAnchors(entry.Text)
+			entry.ThinkingMS = item.ThinkingMS()
 			if update[i] && item.Role == "assistant" {
 				entry.Kind = appwire.EntryUpdate
 			}
@@ -4313,8 +4963,8 @@ func (b *appBackend) SetModel(id, model string) (appwire.Agent, error) {
 		live = a.live
 		live.lastUse = b.now()
 	})
-	if live.conn.Lent {
-		return appwire.Agent{}, errLentStage("model")
+	if live.conn.Lent || live.conn.Remote {
+		return appwire.Agent{}, appFenceError(live.conn, "model")
 	}
 	if checked, ok := live.conn.Conv.(interface{ SetModelChecked(string) error }); ok {
 		if err := checked.SetModelChecked(model); err != nil {
@@ -4494,12 +5144,33 @@ const appModelsWait = 3 * time.Second
 // Connected is the rule providers.list answers signed_in by
 // ([appBackend.providerConnected]), so the two never disagree.
 func (b *appBackend) ListModels() ([]appwire.Model, error) {
+	// What a local server says about its models is asked inside the list's
+	// own wait, so a list that spent the wait on a catalog asks nothing.
+	until := time.Now().Add(appModelsWait)
+	models, sources, err := b.modelRows()
+	if err != nil {
+		return nil, err
+	}
+	b.addModelLimits(until, models, sources)
+	return models, nil
+}
+
+// offeredModels is [appBackend.ListModels] for a check on what a person
+// picked: the same rows, without the limits, which no check reads and which
+// cost a question to a local server.
+func (b *appBackend) offeredModels() ([]appwire.Model, error) {
+	models, _, err := b.modelRows()
+	return models, err
+}
+
+// modelRows is the rows of models.list and the services they were read from.
+func (b *appBackend) modelRows() ([]appwire.Model, modelsource.Set, error) {
 	if !b.providerConnected() {
-		return []appwire.Model{}, nil
+		return []appwire.Model{}, modelsource.Set{}, nil
 	}
 	proc, err := b.process()
 	if err != nil {
-		return nil, appEngineError(err)
+		return nil, modelsource.Set{}, appEngineError(err)
 	}
 	// THE DEFAULT SERVICE'S CATALOG IS WAITED FOR EVEN WHEN ANOTHER SERVICE HAS
 	// ANSWERED: a list read before it lands is every other service's models
@@ -4605,7 +5276,7 @@ func (b *appBackend) ListModels() ([]appwire.Model, error) {
 			models[i].Provider = id
 		}
 	}
-	return models, nil
+	return models, sources, nil
 }
 
 // appDefaultModel is the model a new conversation runs on, by the rule every
@@ -4804,7 +5475,11 @@ func (b *appBackend) listTasksHeld(a *appAgent, id string) ([]appwire.Task, erro
 			if interrupted {
 				result = "Interrupted"
 			}
-			add(appwire.Task{Result: result, ID: appIndexTaskID(id, row.ID), Agent: id, Parent: parent, Title: title, State: state, UpdatedAt: at, YourCall: state == appwire.TaskUnverified})
+			add(appwire.Task{
+				ID: appIndexTaskID(id, row.ID), Agent: id, Parent: parent, Title: title,
+				State: state, Result: result, Ending: string(row.Ending),
+				UpdatedAt: at, YourCall: state == appwire.TaskUnverified,
+			})
 		}
 	}
 	owner, err := b.heldTaskViews(a)
@@ -4863,10 +5538,13 @@ func (b *appBackend) Close() error {
 	}
 	b.clientTools.disconnect()
 	appClientToolsBackend.CompareAndSwap(b, nil)
+	// The links to other computers go first: a view being redialled would
+	// otherwise hold the relay's tunnel while the app leaves.
+	b.closeLive()
 	already := false
 	var waitClosed chan struct{}
 	var crews *appCrewRun
-	var agents []*appAgent
+	var agents, hosted []*appAgent
 	var warmed chan struct{}
 	var balances *appBalances
 	var stopModelNotices func()
@@ -4908,6 +5586,9 @@ func (b *appBackend) Close() error {
 		for _, a := range b.agents {
 			agents = append(agents, a)
 		}
+		for _, a := range b.hostedAgents {
+			hosted = append(hosted, a)
+		}
 	})
 	if already {
 		<-waitClosed
@@ -4936,6 +5617,7 @@ func (b *appBackend) Close() error {
 	if b.devices != nil {
 		b.devices.close()
 	}
+	b.stopClients()
 	// THIS MACHINE'S FACTORY IS LET GO BEFORE ANYTHING THAT WAITS ON A
 	// CONVERSATION. Stopping the close watch waits for a carry-on that may be
 	// opening a conversation, and nothing below it is the factory's business;
@@ -4949,6 +5631,7 @@ func (b *appBackend) Close() error {
 		balances.stop()
 	}
 	b.closeFactories()
+	b.closeHostedOrgs()
 	lap("factories")
 	// What was mid-reply and what was running is written down before anything
 	// stops, so the next start can carry on (appquit.go).
@@ -5002,13 +5685,24 @@ func (b *appBackend) Close() error {
 			// A conversation joined on a window's host is that window's, and
 			// is only detached from.
 			if live := b.liveOf(a); live != nil && live.conn.Assembled {
-				live.conn.Conv.Interrupt()
+				// The app is leaving; the person did not press stop.
+				appInterruptFor(live.conn.Conv, session.StopByClosing)
 			}
 			b.letGoTimed(a, os.Stderr)
 		})
 	}
+	for _, a := range hosted {
+		wg.Add(1)
+		guard.Go("app/hosted close", func() {
+			defer wg.Done()
+			b.letGo(a)
+		})
+	}
 	wg.Wait()
 	lap("conversations")
+	// THE HOLDER DOOR GOES DOWN LAST OF THE CHATS' BUSINESS: every chat has
+	// been let go, so nothing is left for another computer to be handed.
+	deskHost.closeListener()
 	// An unfinished crew open owns its gate but has no held conversation to
 	// release. Optional file cleanup must not join that open; retain its files.
 	var settled []*appAgent
@@ -5134,6 +5828,17 @@ func (b *appBackend) sweepAgent(a *appAgent, now time.Time) {
 		live = a.live
 		keep = live == nil || a.viewOpen || live.running || a.readers > 0 || now.Sub(live.lastUse) < appAgentIdle
 	})
+	// A CHAT ANOTHER COMPUTER IS WATCHING THROUGH THIS DESKTOP IS KEPT, whatever
+	// the clock says: the viewer is somebody looking at it, the same as a view
+	// open here (app_live.go). The clock starts again when the viewer leaves.
+	if !keep && b.deskViewed(a) {
+		b.locked(func() {
+			if a.live == live {
+				live.lastUse = b.now()
+			}
+		})
+		return
+	}
 	// A member of an open crew stays held while it has work in flight or a
 	// reason the crew would open it again at once; one with nothing to do goes
 	// like any other, and the crew opens it when traffic comes (applazy.go).
@@ -5185,7 +5890,7 @@ func appEngineError(err error) error {
 	if errors.Is(err, directory.ErrRevoked) {
 		return &appwire.Error{Code: appwire.CodeEngine, Message: appRemoved}
 	}
-	return &appwire.Error{Code: appwire.CodeEngine, Message: redact.Secrets(plainWords(err.Error()))}
+	return appwire.Because(appwire.CodeEngine, redact.Secrets(plainWords(err.Error())), err)
 }
 
 // appMissingKey says whether err is the refusal for want of any provider: the

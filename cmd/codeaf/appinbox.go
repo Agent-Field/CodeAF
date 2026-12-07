@@ -71,6 +71,10 @@ type appInboxTap struct {
 }
 
 func (t *appInboxTap) Emit(event string, data any) {
+	// A PHONE'S PARTIAL IS UPDATED BEFORE EITHER READER IS TOLD, and its runner is told after
+	// the event has gone out (appclients.go).
+	client := t.b.clientBefore(data)
+	defer t.b.clientAfter(client, event, data)
 	// A QUESTION COUNTS FOR UNREAD BEFORE THE WINDOW HEARS OF IT, so a mark
 	// sent once the window has it is never stamped ahead of it.
 	var opening *appwire.InboxItem
@@ -348,6 +352,7 @@ func (b *appBackend) inboxCounts() {
 // query over its words and where it comes from.
 func (b *appBackend) ListInbox(list, query string) ([]appwire.InboxItem, appwire.InboxCounts, error) {
 	b.syncLibraryInbox()
+	b.syncOrderSaidInbox()
 	in := b.inbox
 	query = strings.ToLower(query)
 	matches := func(item appwire.InboxItem) bool {

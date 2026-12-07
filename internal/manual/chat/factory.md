@@ -17,12 +17,24 @@ list, a failed discovery still reports its error. After a failure, a read may
 start another discovery after 30 seconds; a success restores the five-minute
 refresh interval.
 
+A read can also ask for a refresh. `GET /v1/repos?refresh=1` (over the app
+protocol, `factory.repos_refresh`, announced in `hello` as the feature of the
+same name) starts a discovery now even when the saved list is younger than five
+minutes, and waits for it, sharing one that is already running. The factory
+starts at most one discovery every 30 seconds however often it is asked,
+counting from when the last one started; inside that window the saved list is
+answered. A read that does not ask keeps the five-minute rule, and a factory
+older than this ignores the query and answers its ordinary list.
+
 A saved list belongs to the GitHub identity and credential that read it. A
 different connection must read its own list. The existing GitHub identity and
 caller-access checks still apply. A transient identity-lookup failure can reuse
 the saved list only with the same credential; a refused sign-in fails the read.
 Turning a repository on or off changes `watched` immediately, including a newly
-watched repository absent from the saved available list. A repository removed
+watched repository absent from the saved available list. On a team factory, when
+the operator turns on a repository that only the saved list could have shown
+them and the list lacks it, the factory reads GitHub once (under the same
+30-second limit) before it answers `repository not found`. A repository removed
 on GitHub disappears from the available list after the next successful discovery.
 
 Discovery preserves registered checkout folders and uses conditional GitHub reads.
@@ -31,6 +43,30 @@ it keeps the previous issue counts without another GraphQL count request. A
 partial failed walk cannot restore removed repositories on a retry. Open pipeline
 pull requests reuse their files for the same head SHA and base SHA in the bounded
 process cache. A change to either SHA reads the files again.
+
+## my new repository is not in Add repos — created it on GitHub just now, refresh the repository list, repository not found when turning it on
+
+The list Add repos shows is read from GitHub at most every five minutes, so a
+repository created a moment ago can be missing from it. Nothing has to be
+restarted: the next read after five minutes brings it in, and a client can ask
+the factory to read again sooner (`factory.repos_refresh`), at most once every 30
+seconds however often it is asked. The app's Add repos picker does not ask for
+that refresh yet; until it does, wait for the five-minute read.
+
+Turning on a repository that is missing from the list no longer fails at once on
+a team factory: the factory reads GitHub one more time, and only if the
+repository is still not there does the switch say `repository not found`. The
+factory's GitHub connection has to be able to read the repository for either
+to find it.
+
+## remove a repository from the factory — Remove repo…, turn off or remove, Can't undo, "so it was not removed"
+
+Factory › Repos › ⋯ › **Remove repo…** removes a connected repository from the organization. Only the operator sees it, and only on an engine that serves `factory.repo_remove`. **Turn off…** hides the repository's jobs and brings them back as they were when it is turned on; **Remove repo…** drops the connection.
+
+- **It asks first and is held to confirm.** "Remove owner/name?" says the organization stops working on it and forgets its settings here (who keeps it, its branch prefix), its finished jobs stay in Done, and GitHub access is not changed. "Can't undo." Hold **Remove repo** to confirm; **Keep it** changes nothing.
+- **Finished jobs stay.** They stay in Done, with the repository's name, and open as before. Jobs not started are hidden; adding the repository again from Add repos brings them back and starts its settings fresh.
+- **Work under way is never ended by a removal.** While a job of the repository is running, queued or waiting on you, removal is refused with "owner/name has 1 job running (name#12), so it was not removed." Stop or finish those jobs, then remove it.
+- **GitHub is not touched**: the connection to GitHub, its tokens and the app installation stay as they were. The removal shows in Activity as "disconnected repo" by the person who removed it.
 
 ## save a job note after steps finish — who reads it and PR comments
 
@@ -59,11 +95,14 @@ Three things make one factory:
 
 A machine with no factory set up has none of this: the chat's factory tools are absent from its belt rather than present and failing.
 
+A factory remembers whether it has ever run a job, even after its jobs are cleared. Someone who sees the whole floor can tell a factory that has never run anything from one whose queue is empty now, and sees when its first job ran and which job it was. A factory that had jobs before it started keeping this names the earliest run its jobs still showed, and never claims it has never run. On a team factory the same view names who claimed it as operator.
+
 ## a job on a folder on this computer — a local repository, a repo that isn't on GitHub, "A folder on this computer…", Open a pull request
 
 On the factory that runs on this computer (Personal), Factory › New job can point a job at a folder instead of a repository: open the Repo field, pick **A folder on this computer…** and choose a folder that holds a git repository (a folder inside one works on the whole repository). The job runs the same steps in its own worktree on its own branch, so your checkout and its uncommitted changes are never touched.
 
 - **It finishes on a local branch.** After its proof the job is done and says "Finished on branch <branch> in <folder>. Nothing was pushed." There is no publish approval: nothing leaves the computer.
+- **In Manual it waits for your proof approval first**, as every job does in Manual. Approving it finishes it on its local branch with the same words; nothing is pushed or published, and the approval is recorded like any other.
 - **Open a pull request** is offered on the finished job only when the folder's `origin` is on GitHub and GitHub is connected. It pushes the job's branch (never forced, your checkout untouched) and opens a draft pull request. Otherwise the button is absent; asked anyway: "A pull request needs the folder to have a GitHub remote and GitHub to be connected."
 - **Refusals**: "<folder> isn't a git repository · pick the folder that holds one." A folder that later moved or lost its repository: "the folder is gone or no longer holds a git repository."
 - **No GitHub needed.** A folder job runs with GitHub not connected: the runner on this computer attaches under the local name `this-computer`, used only while GitHub is not connected, and takes the job. GitHub is needed only for jobs on GitHub repositories and for Open a pull request. Factory setup's first step has **Skip GitHub for now**, which opens the Factory on this computer without connecting.
@@ -105,13 +144,22 @@ Existing saved jobs keep their identity and work, without a migration.
 
 Every job from outside GitHub carries a trust, the same three a GitHub author has: `owner`, `collaborator` or `stranger`. It is set by whoever sends the work:
 
-- `"trust"` in the desktop's `factory.intake_add`. Left out, it is `owner`, because only the person at the factory's own machine files work there. Work relaying other people's words should be sent as `collaborator` or `stranger`.
+- `"trust"` in the desktop's `factory.intake_add`. Left out, it is `owner`, because only the person at the factory's own machine files work there. Work that passes on other people's words should be sent as `collaborator` or `stranger`.
 - AgentField work is held to the connection's trust ceiling, `collaborator` by default (see "AgentField and the factory", `factory-agentfield`).
 - Jira sets it itself: a reporter with a seat on the site, an automation, or a reporter this account cannot see is a `collaborator`; a service-desk customer who raised the ticket from a portal is a `stranger`.
 
 What it changes: a stranger's job never runs a step that can change files ("This job came from someone without write access to this repository, …"), and a routing rule's AI yes can at most hold a stranger's job at "Approval needed: start". A collaborator's job runs like an owner's.
 
 A later delivery can LOWER the trust, never raise it: a ticket handed to a stranger stops writing at once, while trusting someone more is done on the job, not by the outside system. Any other word is refused with "trust must be owner, collaborator or stranger".
+
+## Can I start a job when I hand a chat to the Factory?
+
+In the desktop app, a named chat can hand its saved messages to a Factory job
+with a named assignee. Choose **Start now** to see the job budget before you
+confirm. When you choose an organization workstream, you need edit access to
+it. Confirming saves the copy, files it in the chosen workstream and queues the
+job together. Get a fresh quote if the chat, budget or workstream changes.
+Choose **Backlog** to file the handoff for later.
 
 ## send work to the factory from Jira, a script or a webhook — built-in connectors in the app, custom triggers through AgentField
 
@@ -196,6 +244,14 @@ Lowering the limit lets admitted jobs finish and withholds new jobs until there
 is room. Raising it admits queued work up to the new limit. There are no CPU or
 memory limits per job: the computer's own system shares them.
 
+On your own factory one computer can be registered under more than one name:
+the name it used before GitHub was linked, and your GitHub login after (or your
+old login after a rename). It is still one computer with one Jobs at once. Jobs
+running under every name count against it, a name that attaches later takes the
+saved number whatever it asks for, and a change in Your computers applies to
+every name. If an older factory saved different numbers under different names,
+the smallest holds until you set one.
+
 Jobs over the limit wait in the queue in priority order, then oldest first (see "priority orders the queue"). When the owner's eligible
 computers are full, queued jobs say **Waiting for capacity** and show the
 number of occupied execution slots and the configured limit. The notice points
@@ -237,13 +293,23 @@ same person's same computer attaches again, the factory forgets its older
 registrations that have been silent past the runner timeout and hold no job,
 so the list of registrations does not grow without end.
 
+Each slot says which one it is when it attaches, and a job names the slot that
+holds it beside its computer ("Runs on build-02 · slot 3"). A job held by an
+older codeaf that does not say its slot names the computer alone.
+
 Idle Follow PR monitoring uses the factory's background GitHub poll, with no
 execution slot or model turn. New actionable review feedback, failing CI or a
 conflict queues a bounded maintenance pass. Only the worker executing that pass
 holds a slot; completing it releases capacity and resumes background monitoring.
 Budgets, ownership, publication consent and duplicate-repair protection still apply.
 
-The config keys are `name`, `listen`, `access_token`, `repos` (a list of `owner/name`), `github_client_id` (an OAuth app with device flow on), `team` (GitHub handles), `mode` (`solo` or `team`) and the HTTPS keys `tls`, `domain`, `cert_file`, `key_file`, `cache_dir`, `trusted_proxies` and `hsts_include_subdomains` (`true` adds `includeSubDomains` to HSTS; off by default; only for a domain you own whose every name is HTTPS). Unknown keys are refused. `domain: localhost` is taken only with `tls: files` and a certificate of your own (no certificate authority issues one for it); it is how passkeys are tried on one machine. Serving plain HTTP on a non-loopback address prints a warning, because access tokens and sign-in sessions would cross the network unencrypted. `--model slug` and `--one-model` pin the model its triage reads use. `--new-operator-link` prints a fresh one-time operator recovery link. Only one service runs per codeaf home (`serve.lock`); a second one says so.
+The config keys are `name`, `listen`, `access_token`, `repos` (a list of `owner/name`), `github_client_id` (an OAuth app with device flow on), `team` (GitHub handles), `mode` (`solo` or `team`), `loopback_trust` (`true` or `false`; see below) and the HTTPS keys `tls`, `domain`, `cert_file`, `key_file`, `cache_dir`, `trusted_proxies` and `hsts_include_subdomains` (`true` adds `includeSubDomains` to HSTS; off by default; only for a domain you own whose every name is HTTPS). Unknown keys are refused. `domain: localhost` is taken only with `tls: files` and a certificate of your own (no certificate authority issues one for it); it is how passkeys are tried on one machine. Serving plain HTTP on a non-loopback address prints a warning, because access tokens and sign-in sessions would cross the network unencrypted; the warning stays quiet when `trusted_proxies` lists the reverse proxy that serves HTTPS in front. `--model slug` and `--one-model` pin the model its triage reads use. `--new-operator-link` prints a fresh one-time operator recovery link. Only one service runs per codeaf home (`serve.lock`); a second one says so.
+
+## Does a request from the server's own computer need to sign in — loopback_trust, a team factory behind a reverse proxy on the same machine
+
+On a single-person factory (`mode: solo`, and a window's own service) a request from the same computer with no sign-in is taken to be its owner: that is how the terminal and the desktop reach their own factory. On a team factory it is not. An organization's server never treats a request as a person because of where it came from: every request carries an identity, a person's token or sign-in, or a bot's token. A request from 127.0.0.1 with none is refused with the same 401 as one from another computer, so a reverse proxy, a container's health probe or a script on the server's own machine cannot act as the machine's owner.
+
+The config key `loopback_trust` sets this. Unset, it is `true` in solo mode and `false` in team mode. A team factory that really is used by one person at one computer can set `loopback_trust: true` and gets the old behaviour back. It never makes a forwarded request local: a request that arrives through a proxy carrying `X-Forwarded-For`, `X-Forwarded-Proto`, `Forwarded` or `X-Real-Ip` is not treated as coming from this computer, whatever the key says, unless a proxy listed in `trusted_proxies` names a loopback caller in `X-Forwarded-For`. `/v1/about` and the sign-in routes stay open. Registering a runner follows the same setting: on a team factory with it off, a runner on the server's own computer needs a runner credential like any remote one, the factory's access token or a signed-in person's session (`codeaf runner join <link>` or `--token`), and must name its handle unless its session does; the factory's own person never stands in for a runner that names none. On a solo factory nothing changes.
 
 ## GitHub rate limit on a team factory — "GitHub is rate-limited until", github_limited, operator access link after the reset
 
@@ -253,7 +319,7 @@ The operator access link of a fresh team factory is printed at once: it is not n
 
 ## join an organization — an invite link, joining a factory, where Factory settings went in the desktop app
 
-A person joins an **organization**, never Factory on its own. An organization is one server (`codeaf factory serve`), and joining it brings everything it holds at once: its workstreams, canvases, chats, teams and Factory's jobs and pipelines. There is no separate step to connect or join Factory; in an organization, Factory is just there, as one of its places.
+A person joins an **organization**, never Factory on its own. An organization is one server (`codeaf factory serve`), and joining it brings what it holds at once: its workstreams, canvases, teams and Factory's jobs and pipelines, and the chats shared with you (a chat is private to its owner until it is shared). There is no separate step to connect or join Factory; in an organization, Factory is just there, as one of its places.
 
 In the desktop app there are three ways in, and all three open the same **Join an organization** page:
 
@@ -263,7 +329,7 @@ In the desktop app there are three ways in, and all three open the same **Join a
 
 The page is headed **Sign in to WorkAF**. Paste your organization's link (the one `codeaf factory serve` printed) or the invite link someone sent you. Signing in creates your account. Once it is read, the page says **You're invited to** and the organization's name, then offers a passkey, a username and password, or GitHub, in the order the server prefers; a way the server does not take is named in one line ("Acme does not take passkeys yet."). The operator of an organization nobody has set up lands on **Start your organization** next (see the page on starting an organization). **Or join by your organization's address** takes the address (and an access token, if you were given one) instead.
 
-**Settings › Organizations** has one section per organization you are in: your account there (password, passkeys, sign out, **Leave organization…**), its invite links, **People in** the organization (invite someone by email with a team and workstreams; see the page on inviting people), the model key and where agents run, then **Teams in** the organization, then **Factory** for that organization (repositories, AI notes, and the line to its rules, limits and computers). It was called Settings › Factory before.
+**Settings › Organizations** has one section per organization you are in: your account there (password, passkeys, sign out, **Leave organization…**), its invite links, **People in** the organization (invite someone by email with a team and workstreams; see the page on inviting people), the model key and where agents run, then **Teams in** the organization, then **Factory** for that organization (repositories, AI notes, and the line to its rules, limits and computers). **Settings › Factory**, for everyone including Personal, lists the Factory you have with **Open**, or **Set up or connect…** when you have none (set one up on this computer or connect to one already running), and points to jobs at once (Settings › Computers) and to Settings › Organizations.
 
 Invite links keep their old spelling, `codeaf://factory/join?url=…#token=…`, so every link already sent still works.
 
@@ -353,13 +419,23 @@ In the desktop app, a sign-in to a team factory (GitHub sign-in, an access link,
 
 A runner runs only its owner's jobs, with its owner's keys; keys are shown by name and never by value. One process per codeaf home holds the runner role; a second `runner join` shares the first one's session and waits to take over when it stops, so joining twice registers one machine. An access link that was used or expired is refused with a plain sentence and no session is kept. The service has no separate expiring runner token: a link made to expire in an hour is the one-time command.
 
+The desk's **Register this computer** action uses your current Factory sign-in. It requires a Factory that can bind runners to that sign-in. Revoking the session blocks new jobs. If a previous sign-in's runner is still stopping, retry after it stops.
+
+In an organization's factory the operator can make one of their own runners **the organization's**: the Computers list then says it is owned by the organization ("owned by Acme") and still names who enrolled it, and it stays the organization's when it joins again. Nothing else changes: it runs the same jobs, with the same sign-in and keys, and the same people see it. Nobody but the operator can do this.
+
+### the organization's server runner — jobs members start run on the organization server, "no GitHub access there yet"
+
+In an organization, Factory runs on the organization server. Its stack's runner joins the server as **the organization's server runner** on its own (the operator's `CODEAF_ORG_RUNNER_URL`), with its Factory service access and no person's sign-in, and starts its AgentField node when it registers. It takes any member's job; a person's own runner still takes only that person's jobs. Each job runs as the member who started it: its model calls are the job's own at the Factory model door, and its git goes through the server with that member's GitHub access.
+
+A job whose starter has no GitHub access on the server waits in Needs you: "This job runs as you on the organization's server, and you have no GitHub access there yet." Only the starter answers. Sign in with GitHub or add your GitHub access in Settings, then answer yes and the job goes back to the queue; a yes before that is refused with "You still have no GitHub access on the organization's server." No stops the job. The Computers list shows the server runner, owned by the organization, to admins and the operator.
+
 ### a runner's model provider — needs a model provider, provider base URL is required
 
 A joined runner runs every step with the model provider of its own codeaf home: the same service, base URL and key `codeaf chat` on that home would use, from the shell (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `CODEAF_BASE_URL`) or from the home's saved key and connected services. Nothing is entered again at `runner join`; `--model` and `--one-model` only choose the model. A home with no provider configured joins and shows on the factory's runner list as **needs a model provider** (state `needs_provider`), and the factory leases it no step, so queued jobs wait for a runner that can run them instead of failing with "provider base URL is required".
 
 Add or remove a key on that home: the runner rereads its provider before each lease poll and updates this state within one poll, without restarting. The app's `keys.set` and `keys.remove` update its running factory runner the same way. Replacing a usable key keeps queued work available, and changing a key leaves a step already running alone.
 
-## from chat to the factory — factory_add, factory_recipe, factory_item and the manager's tools
+## from chat to the factory — hand an issue to the factory with factory_add, factory_recipe, factory_item and the manager's tools
 
 On a machine with a factory set up, a conversation can hand work over. Every one of these raises a card and writes nothing until you say yes; none of them starts a job. The terminal chat draws the `factory_item` card (answered as described below); see the limit in that section for the other two.
 
@@ -373,6 +449,16 @@ In a Git repository, banking a recipe commits the change as `codeaf <agentfield-
 Banking a recipe never writes into a folder held by a running program. A separate change worktree can still be written when it is outside that hold. If the change has to be saved in the held checkout, nothing is written: wait for that run to end, or stop it, then bank the line again. A Git error and your confirmation do not bypass this check.
 
 The conversation that manages an item also has `factory_run` (shape its run), `factory_start` (start, resume or continue it when you ask), `factory_follow_pr` (request maintenance of the same open PR after publication approval), `factory_status` (read current saved progress, its pending decision, the public acts that wait and the open review threads), `factory_answer` (answer the temporary inbox question, save an exact persisted step reply, or send a waiting plan back with your requested changes; send critical decisions to you; settle a stop; and, when you ask, press the job page's Merge, Mark ready or publication approval), `factory_act` (propose public acts on the job's pull request) and `factory_task` (send a delegate into the job's checkout). The factory's own manager, opened from the app, has `factory_floor` (see the factory's own manager). These are absent from every other conversation, from `--once` runs and from windows over `--host` or `--at`.
+
+## read a step's conversation when the step ran on another runner — an organization's factory, earlier rounds, "no conversation was kept for this step"
+
+A step's chat lives on the runner that ran it. When a round of a step ends, a runner of an organization's factory now sends that round's conversation to the factory: the brief, the step's replies, each tool call it made by name and caption, and lines the session wrote itself. The factory keeps each round by job, step and round, so anyone who may see the job can read a step's conversation from the job's page wherever the step ran, round by round (method `factory.job_step_conversation`, route `GET /v1/jobs/{id}/steps/{step}/conversation`). Someone who may not see the job is told it does not exist, as for the job's thread.
+
+Limits: a round keeps its newest 400 lines, and says how many earlier ones were left out; a line longer than 4,000 bytes is shortened and marked. A page shows 100 lines. A round still running has nothing kept yet. A step whose round ran before this, or a factory or runner too old to send it, answers "no conversation was kept for this step". Dropping a job, or bringing it back fresh, deletes its steps' kept conversations with its other conversations. Opening a step's live chat still needs the machine that ran it.
+
+## message a running step — the step's composer on a job, "that step is not running now", pending, delivered, undelivered
+
+On a job's page you can write to the step running now, wherever it runs (method `factory.job_step_message`, route `POST /v1/jobs/{id}/step_message`). The factory keeps your message on the job and hands it to the runner on its next heartbeat; the runner gives it to that step's conversation, where it then appears. Each message shows **pending**, then **delivered**, or **undelivered** with why: a message still waiting when the step's round ended is never kept for a later round. Only the step running now takes a message; any other step answers "that step is not running now". You may write to a step when you may reply to the job's manager: you are the job's person, you can edit its workstream, or you run the factory. Limits: 8 messages waiting on a job at once, 16 KiB each.
 
 ## what a job's manager knows — "nothing waiting", Auto gates, step count, can't read the pull request
 
@@ -464,7 +550,9 @@ While the manager holds a stop, the job reads as running, with **The main agent 
 
 A stop that is already yours answers a hand-over with **This stop is already with the person**. A third task from the manager on one stop is refused, as a third round is.
 
-A step the manager or you accepted as it stands no longer blocks the publish approval: what it left unshown is listed on the pull request under **Accepted as it stands:**. Checked work with a claim that still stands is not an approval to give: the job asks you to decide, and takes sending it back with what to change, Resume pipeline on an open pull request, or, in Auto, telling Auto to carry on.
+An acceptance is the factory's own record of that step on that round, with who accepted it: you, or the job's main agent. It is written where your answer arrives, so a runner holding the job, a step's report, or a claim marked accepted in one accepts nothing. A step run again, or a note in a step's report that says it was accepted, accepts nothing either. Only your acceptance reaches later steps. A failing check you accepted on an earlier step does not count against a later one, and a Proof claim about it is taken as accepted only when all of these hold: it names that check's exact command, the same program by the same path; the factory measured that check failing again in Proof, in the same folder, and Proof's own record keeps that measurement; and it did so on the same files the check failed on when you accepted it. Your acceptance is bound to the one measurement of the check you saw: its full command, the folder it ran in and that measurement itself. When two measurements could be the check your step names (the same command in two places, or two programs with the same name), the acceptance binds neither and nothing is carried from it. A runner's report that marks a claim accepted carries nothing either: the factory works the carry out itself from what the step measured. A claim filed as a repository policy row is never accepted this way. What the main agent accepts lets the run go on, and its later steps still count that failure. A step you accepted as it stands no longer blocks the publish approval: the validation section of the pull request lists the step’s acceptance and each unproven claim it covers. If approval is refused, the job page names the claims that still block it. Checked work with a claim that still stands is not an approval to give: the job asks you to decide, and takes sending it back with what to change, Resume pipeline on an open pull request, or, in Auto, telling Auto to carry on.
+
+A job that lands on an acceptance that is not yours waits for you. When the main agent accepted, the job says "The main agent accepted proof as it stands; only your acceptance counts. Approve its acceptance, or send the work back with what to change." A job that landed before the factory recorded who accepted carries its acceptance only in the step's note, or in a record that names nobody; that counts for nothing too, and the job says "proof was accepted before codeaf recorded who accepted it, so it does not count. Approve the acceptance again, or send the work back with what to change." Either way the step shows **needs re-approval** (`needs_reapproval` on the step), and the job offers `reapprove`. Pressing it (`POST /v1/jobs/{id}/reapprove` with the step's name) writes your acceptance on that step as it stands: the same report, round and checks, and the reason given. Then the job goes on as if you had accepted on the card: in Manual it asks for your publish approval, in Auto it publishes. Only the job's recorded person can press it, and only on a landed job: a job with no person has nobody whose acceptance it could be, so take it first. Anyone else, a Personal factory's other callers included, and the job's main agent, on its own or for you, are refused, and nothing is written. Your acceptance records your handle. In the app it is **Approve acceptance** on the step (`can.reapprove`, method `factory.job_reapprove`). Auto does not repair a finding that waits for you. A step run again since needs a new acceptance instead.
 
 ## the Factory manager — the factory's own manager, what's running, start the oldest p1, what did we ship today, the foreman
 
@@ -484,11 +572,11 @@ Every row the Factory manager reads says who the job waits on, from the wait the
 
 When you ask, it presses one action the job accepts from you, as you, through the job page's own door: `approve`, `answer`, `reject_plan`, `accept_step`, `acts_approve`, `acts_decline`, `merge`, `pr_ready`, `retry_publish`, `resume`, `resume_pipeline`, `resume_auto`, `rerun_step`, `start`, `task` and `raise_budget` (to 5, 10, 20 or 30 USD, or the job's next budget).
 
-The factory checks this itself, in Manual and in Auto. A press on a turn you did not write in answers "Nothing changed: you press a job's action only when the person asks for it, and nothing in this turn came from them." An action the job does not accept now is refused with what it does accept, such as "does not accept merge now. It waits on GitHub (a review)." A question that lists choices (a step out of rounds: `try_once_more`, `send_back`, `accept`) takes only a choice, never other words. Stopping a job, `spend_answer` and `publish_anyway` stay on the job page, and so do an approval a rule asks you for, one that names someone else, and an approve step only a person passes. Ask it to show you what would be posted before you approve public acts.
+The factory checks this itself, in Manual and in Auto. A press on a turn you did not write in answers "Nothing changed: you press a job's action only when the person asks for it, and nothing in this turn came from them." An action the job does not accept now is refused with what it does accept, such as "does not accept merge now. It waits on GitHub (a review)." A question that lists choices (a step out of rounds: `try_once_more`, `send_back`, `accept`) takes only a choice, never other words. Stopping a job, `spend_answer` and `publish_anyway` stay on the job page, and so do `reapprove` (only you can approve an acceptance that is not yours), an approval a rule asks you for, one that names someone else, and an approve step only a person passes. Ask it to show you what would be posted before you approve public acts.
 
 ## tell a job's main agent through the Factory manager — pass my words to a job, ask the job's manager to rebase from the Factory manager
 
-"Tell #12 to rebase on main": the Factory manager passes your words to that job's main agent (its manager), which gets one turn of its own conversation and answers, and the Factory manager relays the answer. The note the main agent reads begins "The person told the Factory manager, for you:". The turn is charged to the job's budget and is stopped after 3 minutes; what the main agent did before that stands.
+"Tell #12 to rebase on main": the Factory manager passes your words to that job's main agent (its manager), which gets one turn of its own conversation and answers, and the Factory manager passes the answer on. The note the main agent reads begins "The person told the Factory manager, for you:". The turn is charged to the job's budget and is stopped after 3 minutes; what the main agent did before that stands.
 
 It is refused, and nothing is passed on, when the message was not yours, when the job has no main agent conversation yet (one is made when the job starts or when you open the job's chat), when the job is finished or you stopped it, and when its budget is spent. A main agent in the middle of a turn of its own is not interrupted: the words are not passed on, and you ask again.
 
@@ -538,6 +626,8 @@ Every approve step says who may pass it, in one field: `pass:` on the step in `.
 
 A newly added approve step is **Only a person** unless you choose otherwise. An approve step that says nothing (every pipeline written before the field, and the default steps) passes as **A person or the manager**. An approve step the repository fixes (`fixed: [approve]`) is always only a person's; the editor shows it locked. An unreadable `pass:` word is read as only a person's, and the file says why.
 
+The factory's rules can also say who passes Review, Test and Proof (`step_pass`, set by an operator: `{review: person}`, `{proof: "manager when every claim is shown"}`). Such a step finishing its own until rule no longer moves the job on by itself: every new job holds right after it at an approve step with that pass, waiting on the factory's approver, as any approve step does. An approve step already right after it is made at least as strict instead. Jobs already staged keep their steps.
+
 ## an approve step passed — who passed it and when
 
 A passed approve step reads "passed by the manager", "passed by you" or "passed by @handle" on the job's step rail, with when; open it for the time and, when the manager judged a condition, its one sentence. The run's activity says it too: `approve passed by the manager`. Until 2026-11-07 a job run on a computer could go on past an approve step Auto had passed while the step still read "waits for you"; the proof approval was then refused with `has an approve step nobody has passed yet`. That is fixed: an approval passes the approve step it answers.
@@ -577,7 +667,7 @@ Only the factory's operator may save or stop a copy, as with the factory's own r
 
 ## make a new pipeline — a named pipeline of your own, a docs pipeline, rename or remove a pipeline
 
-A repository's `.codeaf/factory.yaml` holds one list of steps per pipeline under `pipeline:`. `issue` is the one a job runs when nothing picks another; any other name (`docs`, `quick`, `careful`) is a pipeline of your own that a person picks at Start or a routing rule names with `then.pipeline`.
+A repository's `.codeaf/factory.yaml` holds one list of steps per pipeline under `pipeline:`. Issue jobs use `issue` by default, with the factory's library or built-in steps filling in when the file omits it. A custom name such as `docs`, `quick` or `careful` names a pipeline a person can pick at Start or a routing rule can pick with `then.pipeline`.
 
 Making one is an edit of the file, previewed like adding a step (`factory.pipeline_preview` over the app protocol), so the result lands the same ways: a pull request, **Use on this factory**, or the factory's library. The app's repository editor has no New pipeline button of its own yet.
 
@@ -595,6 +685,7 @@ The factory keeps a **pipeline library**: named pipelines and the step definitio
 - A library pipeline runs the library's own words for its steps, never a repository step of the same name.
 - It is read and written over the app protocol, `factory.library`, `factory.library_preview` (the same edits as the pipeline editor, `add_pipeline` included) and `factory.library_set`. A change sent after someone else changed the library is refused: read it again, then make the change.
 - A library that names `issue` is what a repository runs when its own file does not list `issue` itself.
+- Each library pipeline says who changed it last and when ("Priya · 2d"): a save marks only the pipelines whose steps it changed, including a change to a step a pipeline uses. A pipeline nobody has changed since this was kept shows no name until its next change.
 
 ## remove a library pipeline — its steps go with it, add a step of the same name again, "There is already a step named"
 
@@ -611,6 +702,26 @@ A pipeline's name (picked at Start, named by a routing rule, or a job's own `iss
 3. the built-in steps, which only name `issue`.
 
 **A repository pipeline of the same name wins** over the library's. For **Pick the pipeline**, the factory lists every pipeline a job on that repository can run from all of these (`factory.pipeline`, its `pipelines`), each saying where it comes from: `repo`, `factory_copy`, `library` or `built_in`, and which lower one it overrides. A name found nowhere is refused: Start answers `pipeline not found`, and a routing rule is refused with the job left unchanged. With no library, every repository runs exactly what it ran before.
+
+## my factory.yaml pipeline is ignored — jobs run the built-in steps
+
+To set the default steps for issue jobs, put `issue:` under `pipeline:` in `.codeaf/factory.yaml`.
+
+```yaml
+pipeline:
+  issue: [plan, write]
+```
+
+If the file leaves out that list, the default is the factory library's `issue` pipeline when it has one. Otherwise jobs run the built-in steps.
+
+A key such as `issues:` or `isue:` loads as a pipeline of your own, and the file's check points to its line and asks `` Did you mean `issue`? ``. A capitalized `Issue:` loads as the lowercase key and also gets a spelling suggestion.
+
+The separate `size.issue` setting controls sizing. Use `model` to have the model read the item's text, or `label` to use the sizing label on the item.
+
+When the job's pipeline is first decided, its record explains a fallback to the built-in steps with one of these lines.
+
+- `This repository has no .codeaf/factory.yaml on its main branch, so this job runs the built-in steps.`
+- `.codeaf/factory.yaml has no pipeline: issue: list, so this job runs the built-in steps.`
 
 ## my pipelines — kept on this Mac, versus the factory's library
 
@@ -641,6 +752,10 @@ you, including in Auto, rather than continuing without the repository's rules.
 The factory's own rules being unread still prevents a start and leaves the job
 new. A clean read with no positive default budget still refuses a job that has
 no budget of its own.
+
+## an ask to change nothing — read only, make no changes, held before the write step
+
+A new job whose ask says the work is to change nothing ("make no changes", "change nothing", "don't modify any files", "a read-only review", "(read-only)") waits for you before it starts when the pipeline it will run has a Write step that is on: that step must change something. It reads `Approval needed: start · the ask says to change nothing, and its write step must change something`; start it anyway, pick a pipeline without Write, or drop it. The decision is made on the pipeline you picked, so a job on a pipeline with no Write step, including a Start now hand-off, starts as usual. Words that only name something read-only ask for a change to it and are not held: "fix the read-only flag", "make the cache read-only", "add a read-only mode", and anything inside quotes. A hand-off held this way is never recorded as started on its own, even if you start it before the hand-off finishes.
 
 ## a rule asks first — protected paths, Auto paused at the plan, a plan that touches auth, why a job waits on a rule
 
@@ -987,6 +1102,8 @@ One check, in code, decides every merge; no model does. Ask the job's manager in
 
 **Auto-merge** is off unless the repository's `.codeaf/factory.yaml` says `merge: {auto: on}` (`method: merge`, `squash` or `rebase`; omitted lets the repository's settings choose). A personal `~/.codeaf/factory.yaml` may only turn it off. The setting is fixed on a job when its proof is approved. An auto-merge also needs every claim proven and at least one passing check, and until then it waits quietly. A merge that failed is the person's to look at, says why, and is never tried again on its own.
 
+**Named merge rules** narrow auto-merge: under `merge:` the file may list `rules`, each with a `name` and optional `max_size` (`xs`, `s`, `m`, `l`, `xl`, read from a person's size label or GitHub's measured diff) and `paths` (folders or path rules every changed file must fall under), for example `- name: docs merge by itself` with `paths: [docs/]`. With rules, an auto-merge also needs one rule whose every condition holds, and the job's Merged by says which ("rule: docs merge by itself"). When none holds, or a fact is unknown, the job waits for a person's Merge. A rule never lets through what auto-merge alone would refuse. A personal file cannot set rules.
+
 ## which files a merge changes — the pull request's file list, removed files, renamed files
 
 Every job with an open pull request carries that pull request's own file list, read from GitHub, whoever built it: a run on this factory, a run on AgentField, or any run that delivered a pull request. Each file has its path and its status: `added`, `modified`, `removed` or `renamed` (a rename also says the path it came from), and GitHub's other words as GitHub spells them. The job page's Merge card reads it to say what a merge puts on the base branch, and names every removed file before you press.
@@ -1059,9 +1176,10 @@ job carries on. It is offered when the step reported what it found and fell
 short of its rule: a check still failing, a finding still open, a claim not
 shown. Typing `accept` in the manager chat does the same. The job's manager
 can also accept when the stop is handed to it, with a reason that is recorded
-where you see it. Each check that was still failing is kept on the
-step as accepted, a later step is not stopped by that same failure, and the
-pull request lists what was accepted. A new or different failure still stops
+where you see it. When you accept, each check that was still failing is kept
+on the step as accepted, a later step is not stopped by that same failure,
+and the pull request lists what was accepted. When the manager accepts, the
+run goes on, but a later step still counts that failure. A new or different failure still stops
 the job. Plan and Write cannot be accepted, nor can a step that never reported.
 
 A Test step that ends with failing Go tests has them compared with the job's
@@ -1207,6 +1325,14 @@ On a factory on your own machine, a person's Start, Run, Start now or Run again 
 
 A factory that was never given repositories to watch has no switch, so nothing on it is off.
 
+## job branch prefix — jobs branch from fx/, name a repository's job branches, change the branch prefix
+
+**Each repository can have its own job branch prefix.** By default a job's branch starts with the handle of the person it is for, such as `sam/12-fix-login`, or `factory/12-fix-login` when it is for nobody. The factory's operator can give a repository a prefix instead, such as `fx`, and every new job on it branches as `fx/12-fix-login`.
+
+**What a prefix can be.** One word of lower-case letters, digits and dashes, at most 32 characters, not starting or ending with a dash; a trailing `/` is optional. `team-a/web` or `Fix Me` is refused, because a runner that restarts finds a job's branch again only under a one-word prefix. An empty prefix puts the repository back on the default.
+
+**A job keeps the branch it has.** A job takes its repository's prefix when it first starts and keeps it. Changing the prefix later names only branches not made yet: a job that already has a branch, or already started under another prefix, keeps its branch. Only the operator can set or change a prefix.
+
 ## connect GitHub in the app — sign in with GitHub in the browser, the one-time code, gh already signed in, paste a token instead
 
 The desktop app's first run connects GitHub with **Connect GitHub**. The app shows a one-time code such as `WDJB-MJHT`, with **Copy code**, and opens github.com/login/device in the browser. Type or paste the code there and approve. The app waits while you do, saying `Waiting for you to approve on GitHub…`, and moves on by itself once GitHub answers: `Connected as @you`. Nothing is typed in Terminal, and no token is shown or copied by hand.
@@ -1227,7 +1353,7 @@ The token from either way is kept in the system keychain, the place a pasted tok
 
 **Setup shows each repository's size** in megabytes, as GitHub quotes it, and checks a checkout folder before cloning: whether you can write there and how much free space its disk has, measured at the nearest folder that already exists. A file in the way says `~/notes.txt is a file, not a folder`, and a folder you may not open says `codeaf cannot look inside ~/private`. Checking makes no folder; on Windows it makes and removes one small check file to learn whether you can write there.
 
-## how big is a job — size of a job, complexity, the size: filter, why there is no size, risky, no price guess
+## how big is a job — size of a job, complexity, the size: filter, why does my issue have no size, risky, no price guess
 
 A job's size comes from the first of these that exists, and nothing else is a size:
 
@@ -1296,7 +1422,7 @@ Where the reason shows: the answer and its sentence are kept on the job, and sho
 
 Factory reads, manager turns and step conversations follow Task models. With one model selected, every text role uses that exact model on its selected connection. A missing, unreachable or mismatched choice refuses the turn; it does not choose a fallback. The daily crew cap also refuses new factory admission when reached. A job's own spending ceiling remains separate.
 
-An explicit `--one-model` launch keeps its pin. Interactive chats keep their own model. Under the saved one-model policy, a factory manager turn uses its governed factory conversation. If an open chat holds that manager conversation, close it before the background turn can proceed. A running conversation keeps the model it started with.
+An explicit `--one-model` launch keeps its pin. When Task models is set to Auto, Factory job steps and new manager conversations use the selected chat default when you saved one in Models or set `CODEAF_MODEL`. Factory model choices apply to Factory work. A running conversation keeps the model it started with. When the local runner holds the manager conversation, the job page opens the same conversation so you can send it a message.
 
 
 
@@ -1306,7 +1432,9 @@ A factory can keep three settings for every repository it watches, said once ins
 
 - **Default budget per job**: the budget a job gets when it has none and its repository's file names no `default_budget`. Without it the built-in $5 applies. A job always has a budget, so it is a positive amount; clearing it gives the $5 back. A repository's own `default_budget` stands.
 - **Most a job may cost to start on its own**: a job whose budget is above it asks you before it starts by itself (with Start on its own on); a job you start is not held by it. Without it the built-in $5 applies. Where a repository sets `start.max_cost`, the stricter of the two holds. Zero makes every such job ask first.
-- **Default model**: the model a step runs on when neither the step nor its job names one; without it steps run on your worker seat (Settings › Models › worker), and only without that on the runner's own default. The app offers only models it lists. With Task models on one model, steps keep that one model. A job carries the default that stood when it was queued, so a runner on another machine uses it too.
+- **Default model**: the model a step runs on when neither the step nor its job names one; without it steps run on your worker seat (Settings › Models › worker), and only without that on the runner's own default. The app offers only models it lists. With Task models on one model, steps keep that one model. With Task models on Auto and a selected chat default, steps keep the selected chat default. A job carries the default that stood when it was queued, so a runner on another machine uses it too.
+
+A repository with a daily cap can also keep **Tell me at** a share of that cap (1 to 99 percent, such as 80%). It is kept with the cap and goes when the cap goes. The first time in a UTC day a repository's spend reaches that share, the factory notes it, and the Spending page shows it for the rest of the day with what had been spent.
 
 Each figure is at most $10,000. A change applies to jobs queued after it; a job already queued keeps its budget and model. A settings file the factory cannot read refuses to start jobs rather than starting them on figures nobody chose.
 
@@ -1593,7 +1721,7 @@ model cost still counts toward the job's spend. A normal manual job gets two
 additional writes: at proof approval and after publication. Ordinary step
 updates remain subject to the $0.03 per-version and 5% spend-share guard.
 
-If a refresh fails, the Brief's previous top line stays visible. The engine marks it out
+If a refresh fails, the Brief's previous top line stays visible. The brief read says why in two parts: `failure` is the reason code the app acts on (`over_budget` when the day's crew cap refused the job's manager, so the app offers to raise the limit; `not_open` when the manager could not be opened for another reason), and `failure_detail` is the refusal's own sentence when it gave one for a person, such as the cap's. An upstream error's own text is never shown; it is kept in the log. The engine marks it out
 of date when its saved inputs differ from the job's current inputs, including a
 changed state or newer step. The desk uses `verdict_behind` to show this. Retry
 asks for a fresh Brief. The writer receives the approval, PR and outcome facts;
@@ -1618,6 +1746,10 @@ Automatic brief writes keep their existing limit: the last kept version must
 cost at most $0.03, and the kept versions plus one more at that cost must fit
 within 5% of the job's actual spend. Correcting a duplicate charge can therefore
 hold back an automatic write sooner. A requested retry still bypasses this guard.
+
+A brief write that the day's crew cap refuses makes no call and costs nothing.
+Its failure reads `over_budget`, never `model_failed`: retrying meets the same
+cap until it is raised (`/crew cap`) or the day turns.
 
 ## Setting a job's budget to any amount — custom budget, $1 minimum, not only $5 $10 $20 $30
 
@@ -1723,6 +1855,10 @@ run too. These are job totals placed in a range, not exact call totals for that
 range. Earlier spending without a kept model split appears as unknown. The
 daily spending rail keeps its existing reading.
 
+A Personal job on a folder on this computer counts like any other, under the
+folder's own name (its last part), never its path. Two folders with the same
+name share one line.
+
 App job and queue reads show only saved spending. Ledger tags and workspace
 paths can be shared by jobs from different factories, so ledger recovery is
 disabled. Older jobs show what their saved fields know. Earlier money recorded
@@ -1770,3 +1906,49 @@ infer which old marks came only from viewing, so this fix does not migrate them.
 ## A selected task's side panel follows its current step
 
 The All jobs side panel reads the selected job's live details through the same source as its own job page. Its current step and round change while work continues. A publication pause keeps the publishing failure's remedy once; it does not repeat “retry publishing” after a remedy that already says it.
+
+## Pause all Factory jobs
+
+Pause all applies the normal Pause action to each visible queued or running
+job and to decisions that can be paused. Each job keeps its own permissions
+and state checks. The result shows which jobs paused and why any job refused.
+
+## Recover a new Factory job after a lost reply
+
+A Factory that supports create recovery can find a job by the request ID the
+desk used when it created the job. Use the job number from a confirmed result.
+A pending result means the Factory may still be creating the job. Look for
+it in the queue before trying another create. A confirmed receipt stays available while you can
+read the job.
+
+## Project Factory merge policy · inherit or manual only
+
+A project's Factory policy can require a person to press Merge. Manual only stops the automatic merge pass for jobs in the project. Pressing Merge still requires the usual proof, permissions and repository checks. Inherit uses the existing pipeline merge rules.
+
+## Project Factory proof recipients
+
+Use the project's Factory policy to choose which people receive its proof sheets.
+Each recipient must be able to view the project and the proof's repository when
+they read it. Removing a recipient stops delivery. The proof stays on its source job.
+
+## Factory setup and spending limits — attach a Factory, check readiness, pause and resume all
+
+A Factory operator can attach a shared Factory address to the organization.
+Members can read that address and sign in to the Factory with their own account.
+Setup readiness uses the repository list the Factory last read successfully and
+the runner roster, including runners that say they need a model provider.
+
+Pause all applies Pause to each visible running or queued job that can be
+paused. Resume all applies Resume to paused jobs. Both return the result for
+each job and keep the usual permission checks. Request changes and Ask for more
+on a landed proof price the next prove round. Confirm the estimate and cap
+to send your note back for a new decision.
+
+An operator can set a daily job spending cap per repository and a weekly
+job spending limit for the entire Factory. The days use UTC and the week
+starts Monday. Reaching either limit blocks new work in scope. Work a runner
+already took can still report its spending.
+
+Add this computer starts the usual runner under your Factory sign-in.
+Check the runner list to confirm that it joined. Another runner already using
+this computer's worker lock must release it before this runner can start.

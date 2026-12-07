@@ -186,6 +186,26 @@ func (b *appBackend) located(a *appAgent, location *appwire.Location) {
 		if old == nil && location == nil {
 			return
 		}
+		// A LIVE VIEW'S FACTS ARE THE LIVE LINK'S: the chat list says where the
+		// chat is held, not how this window's view of it stands, so an update
+		// from the list keeps what the link last said.
+		if a.liveRemote != nil && old != nil && old.Live != nil && location != nil && location.Live == nil && !location.Here {
+			kept := *location
+			kept.Live = old.Live
+			location = &kept
+		}
+		// A CHAT HELD HERE KEEPS WHAT THE ENGINE LAST SAID OF ITS KEYBOARD: the
+		// chat list says where the chat is held, never who is typing in it, so
+		// an update from the list lays the fact back over its own word.
+		if kb := a.heldKeyboard; kb != nil {
+			if location == nil {
+				location = &appwire.Location{Here: true, Keyboard: kb}
+			} else if location.Here {
+				kept := *location
+				kept.Keyboard = kb
+				location = &kept
+			}
+		}
 		if reflect.DeepEqual(old, location) {
 			return
 		}
@@ -222,6 +242,7 @@ func (b *appBackend) syncStatusLocked() appwire.Sync {
 		state.Unshared = b.sync.unshared
 		if id, err := identity.Load(b.relayHome()); err == nil {
 			storage := &appwire.SyncStorage{State: syncsetup.StorageState(b.relayHome(), state.Relay.URL, id.ID())}
+			storage.UsedBytes, storage.LimitBytes = syncsetup.StorageUsage(b.relayHome(), state.Relay.URL, id.ID())
 			if storage.State == "off" {
 				storage.LiveTransfer = syncsetup.LiveTransferForHome(b.relayHome())
 				storage.RequestCode = id.ID()
@@ -305,7 +326,10 @@ func (b *appBackend) AcknowledgeSync(id string) error {
 }
 
 func appLocationRefusal(location *appwire.Location) error {
-	if location == nil || location.Here {
+	// A LIVE VIEW IS NEVER A REFUSAL: the chat is held elsewhere on purpose and
+	// is worked from here through the live door, which says for itself, per
+	// call, whether the person may type (app_live_open.go).
+	if location == nil || location.Here || location.Live != nil {
 		return nil
 	}
 	return &appwire.Error{Code: appwire.CodeConflict, Message: location.Line, Detail: appwire.HeldElsewhere{Kind: "held_elsewhere", Holder: location.Holder}}

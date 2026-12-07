@@ -545,7 +545,7 @@ func (lp *floorLoop) afterTask(c *loopCtl, name string, changed bool) {
 			if factory.IsTask(p) {
 				continue
 			}
-			again := factory.Phase{Name: p.Name, Kind: p.Kind, Note: p.Note, State: factory.PhasePending, RoundCosts: p.RoundCosts, Result: p.Result, Rounds: p.Rounds}
+			again := factory.Phase{Name: p.Name, Kind: p.Kind, Note: p.Note, State: factory.PhasePending, RoundCosts: p.RoundCosts, RoundModelCosts: p.RoundModelCosts, Result: p.Result, Rounds: p.Rounds}
 			if p.Round > 0 {
 				again.Round = p.Round + 1
 			}

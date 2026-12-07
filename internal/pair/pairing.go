@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Agent-Field/codeaf/internal/devname"
 	"github.com/Agent-Field/codeaf/internal/pair/cpace"
 	"github.com/Agent-Field/codeaf/internal/relay"
 	"github.com/flynn/noise"
@@ -178,6 +179,7 @@ func pairAsMachine(conn io.ReadWriteCloser, machineName, code string, me Device,
 // sit in a list without wrecking it. A device gets to say what it is called and
 // does not get to say it in three hundred characters or in control codes.
 func readableLabel(said string) string {
+	said = devname.Shown(said)
 	const most = 32
 	kept := make([]rune, 0, most)
 	for _, r := range said {

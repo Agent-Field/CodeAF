@@ -364,8 +364,9 @@ type providerPrefs struct {
 // prompt ceiling that the same endpoint's tariff is derived from. That is a
 // real limit of the mechanism and not an omission here.
 type maxPrice struct {
-	Prompt     float64 `json:"prompt"`
-	Completion float64 `json:"completion"`
+	Request    *float64 `json:"request,omitempty"`
+	Prompt     float64  `json:"prompt"`
+	Completion float64  `json:"completion"`
 }
 
 // latencyPriceCeiling is how far above a model's own published list price an
@@ -549,6 +550,14 @@ func (c *Client) providerPreferences(model string, knobs callKnobs) *providerPre
 // request was offered no first rung and climbed every other one still pinned to
 // the machine that had refused it (issue #266).
 func (c *Client) wirePreferences(model string, knobs callKnobs) *providerPrefs {
+	if knobs.quotedPrice != nil {
+		fallback, required := false, true
+		return &providerPrefs{RequireParameters: &required, AllowFallbacks: &fallback, MaxPrice: knobs.quotedPrice}
+	}
+	if c.config.quotedTariff != nil {
+		fallback, required := false, true
+		return &providerPrefs{MaxPrice: c.config.quotedTariff, AllowFallbacks: &fallback, RequireParameters: &required}
+	}
 	if knobs.noProvider {
 		// THE ONE ENCODE THAT ASKS THE OPPOSITE QUESTION. See [callKnobs] —
 		// this is the widened retry that finds out whether a base's 400 was
@@ -556,6 +565,7 @@ func (c *Client) wirePreferences(model string, knobs callKnobs) *providerPrefs {
 		return nil
 	}
 	prefs := hedgePreference(c.providerPreferences(model, knobs), knobs)
+	prefs = c.withCallerOrder(prefs, knobs)
 	// AND THE LANES A RETRY OF THIS CALL ALREADY SAW FAIL (retryavoid.go) go in
 	// beside the hedge's demand, before the ladder and the set-servable law read
 	// the object — so a widened rung can still take the list off and the law can

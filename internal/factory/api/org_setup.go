@@ -8,10 +8,17 @@ import "github.com/Agent-Field/codeaf/internal/factory"
 // line (Afi reads it), and whether anyone has set it up yet. SetUp false is
 // an organization whose operator lands on Afi's set-up conversation.
 type OrgProfile struct {
+	// FactoryURL names the separate Factory attached to this organization.
+	FactoryURL      string `json:"factory_url,omitempty"`
+	FactoryRevision int    `json:"factory_revision,omitempty"`
+
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	SetUp       bool   `json:"set_up"`
 	ByHand      bool   `json:"by_hand,omitempty"`
+	// Relay is the address of the relay this organization runs for its members' computers, when the operator named one
+	// (`relay_url` in the server's config). It is how a member's codeaf finds it after signing in; nothing here is a secret.
+	Relay string `json:"relay,omitempty"`
 }
 
 // OrgProfilePut is PUT /v1/org, the operator's "Start your organization".

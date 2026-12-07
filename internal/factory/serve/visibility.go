@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -177,6 +178,12 @@ type repoSightOf struct {
 // doors that ask more of a repository reached through the organization alone
 // (a new job on one is made in a workstream the caller can edit).
 func (h *Handler) repoSight(r *http.Request, keys []string) (repoSightOf, bool) {
+	if call, _ := agentCallOf(r); call.bot != "" {
+		// Workstream tasks can include jobs. A bot can see the organization's
+		// repositories there without using any person's GitHub credential.
+		org := h.orgRepos(r, call.handle)
+		return repoSightOf{allow: org, viaOrg: org}, true
+	}
 	var session accessSession
 	var ok bool
 	trial, isTrial := r.Context().Value(trialSessionKey{}).(*accessSession)
@@ -236,6 +243,54 @@ func (h *Handler) repoSight(r *http.Request, keys []string) (repoSightOf, bool) 
 	return sight, true
 }
 
+// jobReadable is whether the caller may read this one job: its repository
+// is visible to them, or it has none and [Handler.repolessReader] lets them,
+// and [Handler.jobVisible] agrees.
+func (h *Handler) jobReadable(r *http.Request, it factory.Item) bool {
+	return (h.repoVisible(r, itemRepo(it)) || h.repolessReader(r)(it)) && h.jobVisible(r, it)
+}
+
+// repolessReader answers which jobs with no repository yet (a Slack message
+// no rule has routed) the caller may read. NO REPOSITORY IS NOT EVERYONE'S:
+// such a job is read by the organization's owner and administrators, and by
+// the person who started it, named by their confirmed link to the account
+// that sent it ([factory.Item.AuthorAccount]); every other member is told it
+// does not exist. A job with a repository answers false here: its repository
+// decides.
+func (h *Handler) repolessReader(r *http.Request) func(factory.Item) bool {
+	var (
+		once   sync.Once
+		admin  bool
+		me     string
+		linked map[string]string
+	)
+	resolve := func() {
+		if h.isOperator(r) {
+			admin = true
+			return
+		}
+		handle, err := h.callerHandle(r)
+		if err != nil || handle == "" {
+			return
+		}
+		me = factory.NormalizeHandle(handle)
+		if admin = h.isStoredAdmin(me); admin || h.config.Store == nil {
+			return
+		}
+		linked, _ = h.config.Store.IdentityLinkedAccounts()
+	}
+	return func(it factory.Item) bool {
+		if itemRepo(it) != "" {
+			return false
+		}
+		once.Do(resolve)
+		if admin {
+			return true
+		}
+		return me != "" && it.AuthorAccount != "" && factory.NormalizeHandle(linked[it.AuthorAccount]) == me
+	}
+}
+
 func (h *Handler) repoVisible(r *http.Request, name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
 	allow, filter := h.repoAccess(r, []string{name})
@@ -267,6 +322,9 @@ func (h *Handler) repoAllowed(r *http.Request, token, key string) (allow, known 
 			h.githubLimitMet(r, limit.retry)
 			return false, false
 		}
+	}
+	if p := passiveReadOf(r); p != nil && !p.asksGitHub {
+		return false, false
 	}
 	allow, cache, retry := h.askRepo(r, token, key)
 	switch {
@@ -410,13 +468,16 @@ func (h *Handler) forViewerRepos(r *http.Request, s factory.Snapshot) (factory.S
 	if !filter {
 		return s, "", true
 	}
-	if !anyAllowed(allow) {
+	// Jobs with no repository pass on the caller's own sight of each
+	// ([Handler.repolessReader]), not on a repository's.
+	reads := h.repolessReader(r)
+	if !anyAllowed(allow) && !slices.ContainsFunc(s.Items, reads) {
 		return emptyView(s), api.ReasonNoVisibleRepos, false
 	}
-	if coversFloor(s, allow) {
+	if coversFloor(s, allow, reads) {
 		return s, "", true
 	}
-	return narrowView(s, allow), "", false
+	return narrowView(s, allow, reads), "", false
 }
 
 // withWatchedRepos adds each watched repository the floor has no job in yet,
@@ -477,10 +538,18 @@ func anyAllowed(allow map[string]bool) bool {
 	return false
 }
 
-func coversFloor(s factory.Snapshot, allow map[string]bool) bool {
+// itemAllowed is whether one job is on the caller's floor: by its
+// repository, or, with none, by repoless (nil reads none).
+func itemAllowed(it factory.Item, allow map[string]bool, repoless func(factory.Item) bool) bool {
+	if key := itemRepo(it); key != "" {
+		return allow[key]
+	}
+	return repoless != nil && repoless(it)
+}
+
+func coversFloor(s factory.Snapshot, allow map[string]bool, repoless func(factory.Item) bool) bool {
 	for _, it := range s.Items {
-		key := itemRepo(it)
-		if key == "" || !allow[key] {
+		if !itemAllowed(it, allow, repoless) {
 			return false
 		}
 	}
@@ -528,13 +597,12 @@ func emptyView(s factory.Snapshot) factory.Snapshot {
 	return out
 }
 
-func narrowView(s factory.Snapshot, allow map[string]bool) factory.Snapshot {
+func narrowView(s factory.Snapshot, allow map[string]bool, repoless func(factory.Item) bool) factory.Snapshot {
 	out := s
 	items := make([]factory.Item, 0, len(s.Items))
 	ids := map[int]bool{}
 	for _, it := range s.Items {
-		key := itemRepo(it)
-		if key == "" || !allow[key] {
+		if !itemAllowed(it, allow, repoless) {
 			continue
 		}
 		items = append(items, it)
@@ -692,7 +760,7 @@ func (h *Handler) viewerWantsTick(r *http.Request, data string) bool {
 	}
 	for _, it := range snap.Items {
 		if it.ID == id {
-			return h.repoVisible(r, itemRepo(it)) && h.jobVisible(r, it)
+			return h.jobReadable(r, it)
 		}
 	}
 	return false

@@ -24,6 +24,7 @@ daily_budget_usd
 document_engine
 draft.persist
 effort
+factory.command_timeout_seconds
 google_oauth_client
 google_oauth_secret
 history.enabled
@@ -77,6 +78,7 @@ practice_idle
 prompt.profile
 propose_new_skills
 rail_state
+remote_control
 reply.guard
 response.attempts
 response.lift_after
@@ -116,6 +118,8 @@ telemetry
 tenure_after
 tools.approval
 tools.approvalMode
+tools.approval_answer_times
+tools.mcp_servers
 tools.bashPatterns
 ui.hints
 ui.icons

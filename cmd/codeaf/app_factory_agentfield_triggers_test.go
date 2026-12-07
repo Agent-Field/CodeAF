@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -239,5 +240,84 @@ func TestTheOrganizationsOwnNodeIsNeverAnAgentToRunOn(t *testing.T) {
 	}
 	if _, err := s.backend.FactoryPipelineCopySet(ctx, appwire.FactoryPipelineCopySetParams{Factory: id, Repo: "acme/demo", Text: self, Expect: &appwire.FactoryPipelineCopyExpect{Version: 1}}); !errors.As(err, &wireErr) || !strings.Contains(err.Error(), "this organization itself") {
 		t.Fatalf("saving a copy with a step on the own node: %v", err)
+	}
+}
+
+func TestExistingAgentFieldTriggerChangesUseTheReviewedVersion(t *testing.T) {
+	var writes []string
+	var enabled = true
+	var exists = true
+	var version = 1
+	plane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sources":
+			_, _ = io.WriteString(w, `{"sources":[{"name":"linear","event_types":["Issue.create"]}]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/triggers":
+			list := []map[string]any{{"id": "other", "source_name": "linear", "target_node_id": "someone-else", "target_reasoner": "intake",
+				"managed_by": "ui", "updated_at": "2026-12-01T10:00:01Z"}}
+			if exists {
+				list = append(list, map[string]any{"id": "owned", "source_name": "linear", "target_node_id": "codeaf-factory",
+					"target_reasoner": "intake", "managed_by": "ui", "enabled": enabled,
+					"updated_at": fmt.Sprintf("2026-12-01T10:00:0%dZ", version)})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"triggers": list})
+		case r.URL.Path == "/api/v1/triggers/owned" && r.Method == http.MethodPut:
+			body, _ := io.ReadAll(r.Body)
+			writes = append(writes, string(body))
+			enabled = false
+			version++
+		case r.URL.Path == "/api/v1/triggers/owned" && r.Method == http.MethodDelete:
+			writes = append(writes, "DELETE")
+			exists = false
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer plane.Close()
+	s, id := agentFieldKept(t, plane.URL)
+	ctx := context.Background()
+	me, err := s.backend.FactoryMe(ctx, id)
+	if err != nil || me.Handle == "" {
+		t.Fatalf("local operator: %+v, %v", me, err)
+	}
+	read := func() appwire.FactoryAgentFieldTrigger {
+		t.Helper()
+		out, err := s.backend.FactoryAgentFieldTriggers(ctx, id)
+		if err != nil || len(out.Triggers) != 1 || out.Triggers[0].Revision == "" {
+			t.Fatalf("read: %+v, %v", out, err)
+		}
+		return out.Triggers[0]
+	}
+	send := func(ask appwire.FactoryAgentFieldChangeTriggerParams, code string) {
+		t.Helper()
+		out, err := s.backend.FactoryAgentFieldChangeTrigger(ctx, ask)
+		var wireErr *appwire.Error
+		if code == "" {
+			if err != nil || out.Factory != id {
+				t.Fatalf("change: %+v, %v", out, err)
+			}
+		} else if !errors.As(err, &wireErr) || wireErr.Code != code {
+			t.Fatalf("wanted %s, got %v", code, err)
+		}
+	}
+	target := read()
+	off := false
+	all := []string{}
+	ask := appwire.FactoryAgentFieldChangeTriggerParams{Factory: id, Trigger: target.ID, Revision: target.Revision, Viewer: me.Handle,
+		Changes: &appwire.AgentFieldTriggerChanges{Enabled: &off, EventTypes: &all}}
+	foreign := ask
+	foreign.Trigger = "other"
+	send(foreign, appwire.CodeConflict)
+	wrongViewer := ask
+	wrongViewer.Viewer = "different"
+	send(wrongViewer, appwire.CodeConflict)
+	send(ask, "")
+	send(ask, appwire.CodeConflict)
+	fresh := read()
+	ask.Revision, ask.Changes, ask.Remove = fresh.Revision, nil, true
+	send(ask, "")
+	send(ask, appwire.CodeConflict)
+	if !slices.Equal(writes, []string{`{"event_types":[],"enabled":false}`, "DELETE"}) {
+		t.Fatalf("writes: %v", writes)
 	}
 }

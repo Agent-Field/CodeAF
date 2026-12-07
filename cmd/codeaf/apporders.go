@@ -19,16 +19,21 @@ package main
 // which the app says as order.missed.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
@@ -69,11 +74,11 @@ func appOrdersStore() (open appOrderStore, close func()) {
 // ordersOf is the store, or the refusal that says there is none.
 func (b *appBackend) ordersOf() (*automation.Store, error) {
 	if b.orderStore == nil {
-		return nil, appwire.Errorf(appwire.CodeEngine, "standing orders are off")
+		return nil, appwire.Errorf(appwire.CodeEngine, "automations are off")
 	}
 	store := b.orderStore()
 	if store == nil {
-		return nil, appwire.Errorf(appwire.CodeEngine, "standing orders are off")
+		return nil, appwire.Errorf(appwire.CodeEngine, "automations are off")
 	}
 	return store, nil
 }
@@ -87,8 +92,11 @@ func orderError(err error) error {
 	if errors.As(err, &wire) {
 		return err
 	}
+	if errors.Is(err, automation.ErrOrderArchived) || errors.Is(err, automation.ErrOrderRevision) {
+		return appwire.Errorf(appwire.CodeConflict, "%s", err)
+	}
 	if errors.Is(err, automation.ErrNotFound) {
-		return appwire.Errorf(appwire.CodeNotFound, "there is no such order")
+		return appwire.Errorf(appwire.CodeNotFound, "there is no such automation")
 	}
 	return appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
 }
@@ -109,11 +117,16 @@ func orderView(asking map[string]automation.Run, a automation.Automation, now ti
 		ApprovedRuns: a.Approved,
 		TrustAfter:   automation.TrustAfter,
 		CreatedAt:    a.Created,
+		ArchivedAt:   a.ArchivedAt,
 	}
 	o.Agent = orderAgent(a)
+	if a.CreatedBy != nil {
+		creator := factory.PersonRef(*a.CreatedBy)
+		o.CreatedBy = &creator
+	}
 	switch {
 	case a.Look != nil:
-		o.Kind = appwire.OrderKindWatch
+		o.Kind, o.Condition, o.LookAfi = appwire.OrderKindWatch, a.Look.Condition, a.Look.Afi
 	case a.Action.Do != "":
 		o.Kind = appwire.OrderKindOrder
 	default:
@@ -182,6 +195,13 @@ func orderAsking(runs []automation.Run) map[string]automation.Run {
 // orderRunView is one run as an order's row says it.
 func orderRunView(run automation.Run) appwire.OrderRun {
 	v := appwire.OrderRun{ID: run.ID, DueAt: run.Due, Late: run.Why == automation.WhyLate, Line: run.Line, USD: run.USD, Transcript: run.Transcript}
+	// The run's words reach the desk without cause markers; where each
+	// caused sentence ends rides beside them as anchors.
+	v.Line, _ = afiresult.ParseAnchors(v.Line)
+	if run.Outcome == automation.OutcomeDone && run.ConversationID != "" {
+		v.ConversationID = run.ConversationID
+		v.Detail, v.Anchors = afiresult.ParseAnchors(run.Detail)
+	}
 	if !run.Started.IsZero() {
 		at := run.Started
 		v.At = &at
@@ -191,6 +211,10 @@ func orderRunView(run automation.Run) appwire.OrderRun {
 	}
 	if run.Phase != automation.PhaseOver {
 		return v
+	}
+	if !run.Started.IsZero() && !run.Finished.IsZero() && !run.Finished.Before(run.Started) {
+		elapsed := run.Finished.Sub(run.Started).Milliseconds()
+		v.ElapsedMS = &elapsed
 	}
 	v.Outcome = string(run.Outcome)
 	if v.At == nil && !run.Finished.IsZero() {
@@ -231,7 +255,14 @@ func (b *appBackend) Orders(agent string) ([]appwire.Order, error) {
 		if agent != "" && orderAgent(a) != agent {
 			continue
 		}
-		out = append(out, orderView(asking, a, now))
+		view := orderView(asking, a, now)
+		// The references are read here, on the person's own read, and not in
+		// orderView: the order watcher builds that view every few seconds.
+		if view.LastRun != nil {
+			briefReferences(a, view.LastRun)
+			b.runResults(a, view.LastRun)
+		}
+		out = append(out, view)
 	}
 	return out, nil
 }
@@ -246,11 +277,128 @@ func (b *appBackend) OrderRuns(id string, limit int) ([]appwire.OrderRun, error)
 	if err != nil {
 		return nil, orderError(err)
 	}
+	a, _ := store.Get(id)
 	out := make([]appwire.OrderRun, 0, len(runs))
 	for _, run := range runs {
-		out = append(out, orderRunView(run))
+		v := orderRunView(run)
+		briefReferences(a, &v)
+		b.runResults(a, &v)
+		out = append(out, v)
 	}
 	return out, nil
+}
+
+// briefReferences names the tasks a finished Morning brief's answer mentions,
+// read from its Personal project as it is now, on orders.list and
+// orders.runs only. A run of any other order, a
+// brief with no answer, or a project that cannot be read gets none: the
+// references are left out rather than guessed.
+func briefReferences(a automation.Automation, v *appwire.OrderRun) {
+	if v.Detail == "" || !a.IsMorningBrief() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	refs, err := session.MorningBriefReferences(ctx, a.Workstream, v.Detail)
+	if err != nil {
+		return
+	}
+	for _, ref := range refs {
+		v.References = append(v.References, appwire.OrderRunReference{Kind: "task", ID: ref.ID, Title: ref.Title, State: ref.State})
+	}
+}
+
+// orderRunResultsMost bounds the results one run carries.
+const orderRunResultsMost = 64
+
+// runResults lists the acting calls a finished run made, read from the run's
+// own saved conversation on orders.list and orders.runs only. A run whose
+// conversation is not in its own folder of the store gets none.
+func (b *appBackend) runResults(a automation.Automation, v *appwire.OrderRun) {
+	if v.Result == "" {
+		return
+	}
+	var journal string
+	if v.ConversationID != "" {
+		row, err := b.findOrderBrief(v.ConversationID, v.ID)
+		if err != nil {
+			return
+		}
+		journal = row.Transcript
+	} else if journal = b.orderRunJournal(a.ID, v.ID, v.Transcript); journal == "" {
+		return
+	}
+	record := session.ReadTranscript(journal)
+	items := record.Earlier
+	if record.Floor >= 0 && record.Floor <= len(record.Entries) {
+		items = append(append([]session.DisplayEntry(nil), items...), record.Entries[record.Floor:]...)
+	}
+	v.Results = orderRunResults(items)
+}
+
+// orderRunJournal is the journal of a run of work kept in that run's own
+// folder of the store, or "" when the saved folder is anywhere else.
+func (b *appBackend) orderRunJournal(order string, run int64, saved string) string {
+	store, err := b.ordersOf()
+	if err != nil || saved == "" || !orderFolderName(order) {
+		return ""
+	}
+	rel := filepath.Join("runs", order, strconv.FormatInt(run, 10))
+	if filepath.Clean(saved) != filepath.Join(store.Root(), rel) {
+		return ""
+	}
+	root, err := filepath.EvalSymlinks(store.Root())
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(root, rel)
+	if real, err := filepath.EvalSymlinks(dir); err != nil || real != dir {
+		return ""
+	}
+	journal := (session.Place{Dir: dir}).Transcript()
+	if real, err := filepath.EvalSymlinks(journal); err != nil || real != journal {
+		return ""
+	}
+	if info, err := os.Stat(journal); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return journal
+}
+
+// orderRunResults is each call in items that ran, succeeded and could change
+// something, with the source items its arguments name.
+func orderRunResults(items []session.DisplayEntry) []appwire.OrderRunResult {
+	var out []appwire.OrderRunResult
+	for _, item := range items {
+		if len(out) >= orderRunResultsMost {
+			break
+		}
+		if item.Role != "tool" || item.CallID == "" || !item.Answered || !afiresult.Acting(item.Tool) {
+			continue
+		}
+		flags := item.ToolResult
+		if flags.RejectedBeforeRun() || flags.Refused() || flags.HarnessMade() || appResultFailed(item.Output) {
+			continue
+		}
+		causes := afiresult.CausesOf(item.Tool, json.RawMessage(item.Args))
+		if causes == nil {
+			causes = []string{}
+		}
+		out = append(out, appwire.OrderRunResult{Call: item.CallID, Action: item.Tool, Title: appChatToolTitle(item.Tool, item.Args, item.Hint), Causes: causes})
+	}
+	return out
+}
+
+// appResultFailed reads a saved call's result as a failure when it opens by
+// saying so; the record keeps no separate failure mark.
+func appResultFailed(output string) bool {
+	head := strings.ToLower(strings.TrimSpace(output))
+	for _, word := range []string{"error", "failed", "denied", "refused"} {
+		if strings.HasPrefix(head, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // sayOrder reads an order back and says it as order.changed.
@@ -296,6 +444,9 @@ func (b *appBackend) RatifyOrder(id string, edits *appwire.OrderEdits) (appwire.
 		return appwire.Order{}, err
 	}
 	if edits != nil {
+		if edits.Run != nil {
+			return appwire.Order{}, appwire.Errorf(appwire.CodeBadParams, "run feedback belongs to orders.change")
+		}
 		if _, err := b.changeOrder(store, id, *edits); err != nil {
 			return appwire.Order{}, err
 		}
@@ -339,10 +490,30 @@ func (b *appBackend) ChangeOrder(id string, edits appwire.OrderEdits) (appwire.O
 	if err != nil {
 		return appwire.Order{}, err
 	}
-	if _, err := b.changeOrder(store, id, edits); err != nil {
+	if edits.Run != nil {
+		if err := orderRunFeedback(store, id, edits); err != nil {
+			return appwire.Order{}, err
+		}
+	} else if _, err := b.changeOrder(store, id, edits); err != nil {
 		return appwire.Order{}, err
 	}
 	return b.sayOrder(store, id)
+}
+
+// orderRunFeedback resets trust without changing the finished run or any other run.
+func orderRunFeedback(store *automation.Store, id string, edits appwire.OrderEdits) error {
+	if edits.Trust == nil || *edits.Trust != appwire.TrustAsksFirst || edits != (appwire.OrderEdits{Run: edits.Run, Trust: edits.Trust}) {
+		return appwire.Errorf(appwire.CodeBadParams, "run feedback only resets trust to asks first")
+	}
+	run, err := store.Run(*edits.Run)
+	if err != nil || run.AutomationID != id {
+		return appwire.Errorf(appwire.CodeNotFound, "that run belongs to a different automation")
+	}
+	if run.Phase != automation.PhaseOver || run.Outcome == "" || run.Outcome == automation.OutcomeSkipped {
+		return appwire.Errorf(appwire.CodeBadParams, "that run has no reviewable result")
+	}
+	_, err = store.SetTrust(id, automation.TrustAsksFirst)
+	return orderError(err)
 }
 
 // changeOrder lays edits over the order and saves it through the store's own
@@ -450,7 +621,7 @@ func (b *appBackend) SetOrderState(id, state string) (appwire.Order, error) {
 	case appwire.OrderActive:
 		_, err = store.SetStatus(id, automation.StatusActive)
 	default:
-		err = fmt.Errorf("an order cannot be put %s", state)
+		err = fmt.Errorf("an automation cannot be put %s", state)
 	}
 	if err != nil {
 		return appwire.Order{}, orderError(err)
@@ -506,11 +677,11 @@ func (b *appBackend) OrderVerdict(id string, run int64, verdict string) (appwire
 			}
 		}
 		if run == 0 {
-			return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "no run of this order is waiting for you")
+			return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "no run of this automation is waiting for you")
 		}
 	}
 	if r, err := store.Run(run); err != nil || r.AutomationID != id {
-		return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "that run is not this order's")
+		return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "that run belongs to a different automation")
 	}
 	if _, err := store.Answer(run, automation.Reply(verdict)); err != nil {
 		return appwire.Order{}, orderError(err)
@@ -559,11 +730,15 @@ func (b *appBackend) answerOrderAsk(askID, option string) (bool, error) {
 
 func appValidateOrderAnswer(id, option string) error {
 	switch option {
-	case appwire.VerdictGo, appwire.VerdictSkip, appwire.VerdictNotRight:
+	case appwire.VerdictGo, appwire.VerdictAlways, appwire.VerdictSkip, appwire.VerdictNotRight:
 		return nil
 	}
-	return appwire.Errorf(appwire.CodeBadParams, "the ask %s offers go, skip or not_right", id)
+	return appwire.Errorf(appwire.CodeBadParams, "the ask %s offers go, always, skip or not_right", id)
 }
+
+// TakesOrderAlways says this engine takes the verdict always, "Go, and stop
+// asking" ([appwire.FeatureOrdersAlways]).
+func (b *appBackend) TakesOrderAlways() {}
 
 // appOrderAnswered is the runs this app answered, with the option, so the
 // ask's closing says it was answered here.
@@ -586,6 +761,7 @@ func appOrderRunAsk(view appwire.Order, run automation.Run) appwire.Ask {
 		Asked:   appOrderRunAskedAt(run),
 		Options: []appwire.AskOption{
 			{ID: appwire.VerdictGo, Label: "Go"},
+			{ID: appwire.VerdictAlways, Label: "Go, and stop asking"},
 			{ID: appwire.VerdictSkip, Label: "Skip this one"},
 			{ID: appwire.VerdictNotRight, Label: "Not right"},
 		},
@@ -685,23 +861,46 @@ func (b *appBackend) sayOrderAsksFrom(store *automation.Store, open map[int64]ap
 		receipt := appwire.Entry{}
 		switch {
 		case answeredElsewhere:
-			receipt.Text = appReceipt(appwire.ClosedByElsewhere, closed.Option, &session.Answer{}, now)
+			receipt.Text = appOrderReceipt(appwire.ClosedByElsewhere, closed.Option, &session.Answer{}, now)
 		case closed.By != appwire.ClosedByApp:
 			receipt.Text = "No longer needed · " + now.Format("15:04")
 		case closed.Option == appwire.ResolvedDismissed:
 			receipt.Text = appDismissedReceipt(now)
 		default:
-			receipt.Text = appReceipt(appwire.ClosedByApp, closed.Option, nil, now)
+			receipt.Text = appOrderReceipt(appwire.ClosedByApp, closed.Option, nil, now)
 		}
 		b.inboxResolved(appInboxID(ask.Agent, ask.ID), receipt)
 	}
 }
 
+// appOrderReceipt is the Inbox's receipt for a run's answer: the words every
+// other answer leaves, except "Go, and stop asking", whose option is spelled
+// "always" as a permission's is and must not read as "Always allowed".
+func appOrderReceipt(by, option string, answer *session.Answer, at time.Time) string {
+	if option != appwire.VerdictAlways {
+		return appReceipt(by, option, answer, at)
+	}
+	return "Went ahead, and stopped asking · you · " + at.Local().Format("15:04")
+}
+
+// appOrderWentAhead is the answer that sent a run on: Go, or "Go, and stop
+// asking" when the order has been trusted without the go's that earn it. A run
+// is the same in the store either way, so the order says which.
+func appOrderWentAhead(store *automation.Store, run automation.Run) string {
+	if a, err := store.Get(run.AutomationID); err == nil && a.Trusted() && a.Approved < automation.TrustAfter {
+		return appwire.VerdictAlways
+	}
+	return appwire.VerdictGo
+}
+
 // appOrderAnsweredElsewhere reads a run that stopped waiting for the answer
 // the person gave it from another surface: Go queued it (so it is queued,
 // running, or over without being passed over), Skip and Not right passed it
-// over with their own line. A run passed over because its order was stopped,
-// or one gone from the store, was not answered.
+// over with their own line. A run that went ahead on an order trusted without
+// the go's that earn it was answered "Go, and stop asking" (or the person
+// trusted the order, which sends the waiting run on the same way). A run
+// passed over because its order was stopped, or one gone from the store, was
+// not answered.
 func appOrderAnsweredElsewhere(store *automation.Store, id int64) (string, bool) {
 	run, err := store.Run(id)
 	if err != nil {
@@ -709,11 +908,11 @@ func appOrderAnsweredElsewhere(store *automation.Store, id int64) (string, bool)
 	}
 	switch {
 	case run.Phase == automation.PhaseQueued || run.Phase == automation.PhaseRunning:
-		return appwire.VerdictGo, true
+		return appOrderWentAhead(store, run), true
 	case run.Phase != automation.PhaseOver:
 		return "", false
 	case run.Outcome != automation.OutcomeSkipped:
-		return appwire.VerdictGo, true
+		return appOrderWentAhead(store, run), true
 	case run.Line == automation.LineNotRight:
 		return appwire.VerdictNotRight, true
 	case run.Line == automation.LineSkipped:
@@ -772,6 +971,7 @@ func (b *appBackend) watchOrders(stop <-chan struct{}) {
 	if askingErr == nil {
 		b.sayOrderAsksFrom(store, open, runs)
 	}
+	b.syncOrderSaidInbox()
 	ticker := time.NewTicker(appOrdersEvery)
 	defer ticker.Stop()
 	for {

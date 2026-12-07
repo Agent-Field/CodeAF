@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/readme/hero.jpg" alt="CodeAF, the open-source software factory. Direct the work from your terminal, servers or phone. Built for open models: DeepSeek, Qwen, GLM, Kimi, MiniMax, Ollama and more." width="100%">
+<a href="https://agentfield.ai/codeaf?utm_source=github-readme&utm_medium=readme&utm_campaign=codeaf-readme&utm_content=team-banner&utm_id=codeaf-readme-banner"><img src="assets/readme/team-banner.webp" alt="CodeAF and WorkAF, opening soon as open source. Rethink work: people and agents, one team. Sheets, canvases, pipelines on AgentField, a shared knowledge base, a software factory and much more, with agents working beside your team. Runs on your model and your tokens: Nemotron, Kimi, GLM, DeepSeek, Qwen, MiniMax, Inkling or any model." width="100%"></a>
 
 <br>
 
@@ -37,7 +37,7 @@ Codex, OpenCode, Kilo and DeepSeek's own harness, at the lowest cost per solved
 issue ([benchmarks](#benchmarks)).
 
 Written in Go as one small binary, with nothing else to install or run. Apache
-2.0. By [AgentField AI](https://agentfield.ai?utm_source=github-readme&utm_campaign=codeaf-readme&utm_id=codeaf-readme-byline).
+2.0. By [AgentField AI](https://agentfield.ai/?utm_source=github-readme&utm_medium=readme&utm_campaign=codeaf-readme&utm_content=byline&utm_id=codeaf-readme-byline).
 
 > **Early preview.** CodeAF is young and moving fast. Expect rough edges, and tell
 > us where you hit them on [Discord](https://discord.gg/aBHaXMkpqh) or in an [issue](https://github.com/Agent-Field/codeaf/issues).
@@ -278,6 +278,14 @@ Still local over a connection: spend, search and memory. Reaching a machine
 with no ssh at all, through a relay and a pairing code, is built and switches on
 when the hosted relay does. [How it works](docs/REMOTE.md).
 
+## Run it for a team: an organization
+
+An organization is a codeaf server your company hosts. People join it from the desktop app, keep their work in a
+separate organization account, and run their chats on the organization's machines: every chat in its own sandbox,
+private until its owner shares it, with the model key and git access kept out of the chat. One `docker compose up` in
+[`deploy/org`](deploy/org/README.md) brings up the server, the AgentField control plane, SWE-AF and PR-AF.
+[What an organization is, and a ten-minute path to a first hosted chat](docs/organizations.md).
+
 ## What a copilot does, and what CodeAF does
 
 | | a copilot | CodeAF |
@@ -308,6 +316,7 @@ Sixteen of ours fit in half a gigabyte; claude's fourth tab alone needs more.
 - `codeaf manual`, or `alt+.` for the key map. The manual ships in the binary and the chat reads it too.
 - [Guide](docs/GUIDE.md): every flag, key, slash command and exit code.
 - [Documentation map](docs/README.md): product manuals, developer architecture, contracts and history.
+- [Organizations](docs/organizations.md): host one for your team, or join one; [`deploy/org`](deploy/org/README.md) is the operator's walkthrough.
 - [Contributing](CONTRIBUTING.md): setup, validation and pull requests.
 
 ## Telemetry

@@ -797,7 +797,22 @@ var automationFacts = []beltFact{{
 		"rhythm or a condition to watch behind you, so say so plainly rather than\n" +
 		"promising to check back later. Work already handed off is a different thing\n" +
 		"and is not affected.",
+	// A PERSONAL WORKSTREAM'S CONVERSATION has no `automation` and holds
+	// `ws_remind` in its place (workstream_remind.go), so its absent case is
+	// that verb's, and never the denial above.
+	fill: wsRemindFact,
 }}
+
+// wsRemindFact is the automation fact for a belt that holds `ws_remind`.
+func wsRemindFact(c Config, text string) string {
+	if c.mayAutomate() || !c.mayRemindInWorkstream() {
+		return text
+	}
+	return "A REMINDER OR A WATCH FOR THIS WORKSTREAM is `ws_remind`'s: \"remind me\n" +
+		"tomorrow at 9\", \"tell me when the venue answers\". PROPOSE IT, never do it\n" +
+		"instead. Work on a clock is not yours to set up here: it goes to People and\n" +
+		"rules."
+}
 
 // revisionFacts uses the same capability predicate as the tool and joins the
 // other conditional fragments, so the prompt contract can check both directions.

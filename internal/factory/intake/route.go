@@ -9,6 +9,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/inbox"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
 	"github.com/Agent-Field/codeaf/internal/factory/route"
 )
@@ -81,7 +82,7 @@ func (in *Intake) routeFor(ctx context.Context, rules []route.Rule, it factory.I
 			thisPass[out.Pending] = route.Answer{Key: key}
 			continue
 		}
-		v, err := in.opts.Judge.Judge(ctx, rule.When.Ask, it)
+		v, err := in.opts.Judge.Judge(jobctx.With(ctx, it.ID), rule.When.Ask, it)
 		if err != nil {
 			v = route.Answer{Why: "couldn't judge: " + err.Error()}
 		} else {
@@ -108,7 +109,7 @@ func (in *Intake) keepAnswer(id int, rule route.Rule, v route.Answer) error {
 		if cur.Judged == nil {
 			cur.Judged = map[string]factory.RouteAnswer{}
 		}
-		cur.Judged[rule.Name] = factory.RouteAnswer{Yes: v.Yes, Why: v.Why, Model: v.Model, Key: v.Key, At: time.Now()}
+		cur.Judged[rule.Name] = factory.RouteAnswer{Yes: v.Yes, Why: v.Why, Model: v.Model, Key: v.Key, At: time.Now(), USD: v.USD}
 		return nil
 	})
 }
@@ -210,6 +211,7 @@ func startReason(r *routing) string {
 // whatever its routing rule decides ([applyRoute]).
 func stage(cur *factory.Item, f pipeline.File, r *routing) error {
 	cur.Stages = factory.CopyStages(f.Recipe().For(cur.Kind))
+	cur.SelectedPipeline = "default"
 	if r == nil {
 		return nil
 	}
@@ -244,12 +246,13 @@ func applyRoute(cur *factory.Item, rule route.Rule, f pipeline.File) error {
 	}
 	if steps != nil {
 		cur.Stages = factory.CopyStages(steps)
+		cur.SelectedPipeline = rule.Then.Pipeline
 	}
 	// A JOB A RULE RUNS ON AN AGENTFIELD REASONER HAS THE RUN'S STEPS, NOT A
 	// PIPELINE'S: it waits with none, as a job filed with run_on does, and
 	// its steps are the run's calls once it starts.
 	if rule.Then.RunOn != "" {
-		cur.RunOn, cur.Stages = rule.Then.RunOn, nil
+		cur.RunOn, cur.Stages, cur.SelectedPipeline = rule.Then.RunOn, nil, ""
 	}
 	withdrawWaiting(cur)
 	return nil

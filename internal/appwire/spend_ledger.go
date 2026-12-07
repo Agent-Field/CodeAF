@@ -114,7 +114,11 @@ type SpendLedgerRow struct {
 	Task       string    `json:"task,omitempty"`
 	Automation string    `json:"automation,omitempty"`
 	Workspace  string    `json:"workspace,omitempty"`
-	Models     []string  `json:"models"`
+	// Workstream is the project the row's conversation is marked as belonging
+	// to (a task row's by its root conversation); absent when unmarked or the
+	// conversation is no longer held. Hello spend.ledger_workstream.
+	Workstream string   `json:"workstream,omitempty"`
+	Models     []string `json:"models"`
 	// UnnamedModelRecords is calls whose model nobody wrote down.
 	UnnamedModelRecords int      `json:"unnamed_model_records,omitempty"`
 	Records             int      `json:"records"`

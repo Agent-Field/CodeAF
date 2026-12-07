@@ -493,6 +493,9 @@ func TestNoWholeNumberArgumentIsDeclaredANumber(t *testing.T) {
 	fractionalIn := map[string]map[string]bool{
 		"tools_factory_item.go": {"cap": true},
 		"tools_floor.go":        {"budget": true},
+		// What one check of an organization's watch may spend, in dollars.
+		"tools_workstream_work.go": {"budget_per_run_usd": true},
+		"workstream_remind.go":     {"budget_per_check_usd": true},
 	}
 	for _, path := range toolArgumentSources(t) {
 		body, err := os.ReadFile(path)

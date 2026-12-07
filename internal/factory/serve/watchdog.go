@@ -11,6 +11,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/guard"
 )
@@ -422,6 +423,9 @@ func (h *Handler) watchTurn(it factory.Item, st factory.Stall, now time.Time) {
 		if !sameStall(cur, st) {
 			return errWatchMoved
 		}
+		if err := h.config.Store.CheckJobTeamExecution(*cur, ""); err != nil {
+			return err
+		}
 		next := *cur.Stall
 		if handing {
 			next = next.GivenUp(factory.StallUnmoved)
@@ -462,7 +466,7 @@ func (h *Handler) watchTurn(it factory.Item, st factory.Stall, now time.Time) {
 // log. A job that moved while the manager was on it has no stall left to
 // count on, and only the log line is written.
 func (h *Handler) runStallTurn(ctx context.Context, it factory.Item, st factory.Stall) {
-	tctx, cancel := context.WithTimeout(ctx, watchTurnFor)
+	tctx, cancel := context.WithTimeout(jobctx.With(ctx, it.ID), watchTurnFor)
 	said, err := h.config.Stalled(tctx, it, st)
 	cancel()
 	if ctx.Err() != nil {

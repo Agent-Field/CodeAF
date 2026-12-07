@@ -95,6 +95,13 @@ func Message(ctx context.Context, st *store.Store, s Said, now time.Time) (Heard
 	if err != nil {
 		return Heard{}, err
 	}
+	ws, err := st.JobTeamProject(it.ID)
+	if err != nil {
+		return Heard{}, err
+	}
+	if err := st.CheckProjectTeamResource(ws, "triggers", s.Source); err != nil {
+		return Heard{}, err
+	}
 	id, err := messageID()
 	if err != nil {
 		return Heard{}, err

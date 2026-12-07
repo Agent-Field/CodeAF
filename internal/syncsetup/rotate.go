@@ -59,7 +59,7 @@ func (s *Sync) Rotation(eng cellstore.Engine, held func(id string) (cell.Cell, b
 				}
 				return err
 			}
-			return SaveStorage(s.Home, s.Relay, id, counts.Storage)
+			return SaveStorageCounts(s.Home, s.Relay, id, counts)
 		},
 		StorageAllowed: func(ctx context.Context, successor blobstore.Store) (bool, error) {
 			if !IsHostedRelay(s.Relay) {

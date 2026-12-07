@@ -237,6 +237,19 @@ func (m *Manager) Capabilities(service string) []Capability {
 // listed, cannot be set, and the only safe reading of it is that nothing runs
 // under it.
 func (m *Manager) CapabilityState(service, capability string) CapabilityState {
+	if strings.HasPrefix(service, customMCPPrefix) {
+		if capability != CapabilityAct {
+			return StateOff
+		}
+		_, saved, err := m.customMCP(service)
+		if err != nil || saved.Access == "off" {
+			return StateOff
+		}
+		if saved.Access == "yes" {
+			return StateYes
+		}
+		return StateAsk
+	}
 	service, capability = normalize(service), normalize(capability)
 	declared, ok := lookupCapability(service, capability)
 	if !ok {

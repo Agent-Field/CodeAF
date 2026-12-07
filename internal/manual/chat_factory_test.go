@@ -72,6 +72,12 @@ func TestTheFactoryQuestionsReachTheirSections(t *testing.T) {
 			says:     []string{"Each call replaces the one before", "never cut off", "updated 2 times"},
 		},
 		{
+			question: "can the proof step attach its screenshot so I can see the image when I approve the proof",
+			page:     "factory-stage-conversations",
+			title:    "a claim's screenshots and files",
+			says:     []string{"`files`", "at most 6 files", "8 MB", "`factory.claim_file`"},
+		},
+		{
 			question: "the plan step stopped without reporting, how do I try again",
 			page:     "factory-stage-conversations",
 			title:    "a step stopped without reporting",

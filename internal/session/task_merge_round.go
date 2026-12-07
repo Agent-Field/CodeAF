@@ -367,6 +367,7 @@ func (a *Agent) runResolver(ctx context.Context, node *TaskNode, tree taskTree, 
 	// written before the files were merged and changed again.
 	node.keepWorkerConclusion(lastSaid(child), log)
 	node.keepReceipts(lastToolReceipts(child, auditReceiptCount))
+	node.keepTestReceipts(lastTestReceipts(child))
 	switch {
 	case stopped != "":
 		fmt.Fprintf(log, "merge round: %s\n", stopped)

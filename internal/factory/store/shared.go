@@ -70,6 +70,7 @@ var sharedAround = []string{"repos.json", "checkouts.json"}
 // every job whose file has not changed since the last shared listing. The
 // items are shared with every other caller: see the law above.
 func (st *Store) ListShared() ([]factory.Item, error) {
+	st.RecoverQueuedWorkstreamJobs()
 	entries, err := os.ReadDir(st.root)
 	if err != nil {
 		if os.IsNotExist(err) {

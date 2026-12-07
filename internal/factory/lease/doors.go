@@ -115,6 +115,9 @@ func (d *Doors) Launch(id int) error {
 	if err != nil {
 		return err
 	}
+	if err := d.desk.store.CheckJobTeamExecution(it, ""); err != nil {
+		return err
+	}
 	if err := factory.CheckPersonStop(it); err != nil {
 		return err
 	}
@@ -130,38 +133,9 @@ func (d *Doors) Launch(id int) error {
 	if run.StoredPaused(it) {
 		return d.Hold(id, false)
 	}
-	// THE FACTORY'S OWN RULES GO WITH THE JOB ([factory.Item.House]), read
-	// here, on the factory that queues it, because a runner on another machine
-	// cannot read this store. A rules file that cannot be read refuses the
-	// start: rules that silently vanished would let work begin that a person
-	// said must not.
-	house, err := d.desk.store.HouseRules()
+	start, err := d.prepareLaunch(context.Background(), it)
 	if err != nil {
 		return err
-	}
-	// THE FACTORY'S DEFAULT MODEL GOES WITH THE JOB on the same terms, and a
-	// spending file that cannot be read refuses the start the same way.
-	spending, err := d.desk.store.Spending()
-	if err != nil {
-		return err
-	}
-	// THE REPOSITORY IS READ AS A PERSON'S START READS IT: with the factory's
-	// rules unread nothing starts; with only the repository's file unread the
-	// job keeps the steps it has and is marked so its plan waits for a person.
-	var file *pipeline.File
-	var copied *factory.PipelineCopy
-	var readErr error
-	unread, decide := false, false
-	if d.read != nil {
-		f, err := d.read(context.Background(), it)
-		if errors.Is(err, pipeline.ErrHouseRulesUnread) {
-			return err
-		}
-		if err == nil {
-			file = &f
-		}
-		readErr, unread = err, err != nil
-		copied, decide = f.Copy, true
 	}
 	var refusal error
 	err = d.update(id, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
@@ -182,44 +156,9 @@ func (d *Doors) Launch(id int) error {
 			it.MarkPublishing("queued", "", "", now)
 			return true, nil
 		}
-		// A JOB THAT NEVER RAN RUNS THE PIPELINE ITS FILE SAYS NOW, not the
-		// one it was stamped with when it arrived; the run is built from
-		// these steps just below.
-		if file != nil {
-			pipeline.StampSteps(it, *file)
-		}
-		// THE JOB'S PIPELINE FILE IS DECIDED AT ITS FIRST START, ONCE
-		// ([factory.Item.DecidePipeline]): the factory's copy this read used
-		// goes with the job ([factory.Item.PipelineCopy]), as the factory's
-		// rules do, so a runner on another machine reads it from the job and
-		// never from its own read of main; no copy decides main's file alone.
-		// A job already decided read its own file above and keeps it, so a
-		// copy saved or stopped since never reaches its steps, rules or
-		// merge. Even a read of main that failed decides: the job runs
-		// main's file, or the copy the read still used.
-		if decide {
-			it.DecidePipeline(copied, now)
-		}
-		// EVERY START CARRIES ITS START RULES ([factory.Item.StartRules]), so
-		// the approval after the plan is checked whichever door started it.
-		// One a door already stamped keeps them.
-		if it.StartRules == nil {
-			switch {
-			case file != nil:
-				it.StartRules = pipeline.StartRulesOf(*file)
-			case unread:
-				it.StartRules = &factory.StartRules{AskFirst: append([]string{}, house.AskFirst...), Never: append([]string{}, house.Never...)}
-				pipeline.MarkUnread(it.StartRules, readErr)
-				if !it.StartRules.Pending {
-					it.Note(now, pipeline.UnreadNote)
-				}
-			default:
-				it.StartRules = &factory.StartRules{AskFirst: append([]string{}, house.AskFirst...), Never: append([]string{}, house.Never...)}
-			}
-			it.RuleHold = ""
-		}
-		if unread && it.Cap <= 0 {
-			it.Cap = factory.DefaultJobBudget
+		start.apply(it, now)
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
 		}
 		if err := run.QueueItem(it, now); err != nil {
 			var refused run.WriteAccessRefusal
@@ -229,13 +168,12 @@ func (d *Doors) Launch(id int) error {
 			}
 			return false, err
 		}
+		start.stamp(it)
 		for i := range doc.Receipts {
 			if doc.Receipts[i].Lease.Job == id {
 				doc.Receipts[i].Restarted = true
 			}
 		}
-		it.House = &house
-		it.FactoryModel = spending.DefaultModel
 		_, stale := doc.Signals[id]
 		for _, receipt := range doc.Receipts {
 			if receipt.Lease.Job == id {
@@ -249,6 +187,156 @@ func (d *Doors) Launch(id int) error {
 		return err
 	}
 	return refusal
+}
+
+type launchRules struct {
+	house          factory.HouseRules
+	model          string
+	file           *pipeline.File
+	copied         *factory.PipelineCopy
+	readErr        error
+	unread, decide bool
+	// branchPrefix is the job's repository's job branch prefix now ("" for
+	// the default), stamped on a job that has no branch yet.
+	branchPrefix string
+}
+
+func (d *Doors) prepareLaunch(ctx context.Context, it factory.Item) (launchRules, error) {
+	// THE FACTORY'S OWN RULES GO WITH THE JOB ([factory.Item.House]), read
+	// here, on the factory that queues it, because a runner on another machine
+	// cannot read this store. A rules file that cannot be read refuses the
+	// start: rules that silently vanished would let work begin that a person
+	// said must not.
+	house, err := d.desk.store.HouseRules()
+	if err != nil {
+		return launchRules{}, err
+	}
+	// THE FACTORY'S DEFAULT MODEL GOES WITH THE JOB on the same terms, and a
+	// spending file that cannot be read refuses the start the same way.
+	spending, err := d.desk.store.Spending()
+	if err != nil {
+		return launchRules{}, err
+	}
+	// THE REPOSITORY IS READ AS A PERSON'S START READS IT: with the factory's
+	// rules unread nothing starts; with only the repository's file unread the
+	// job keeps the steps it has and is marked so its plan waits for a person.
+	var file *pipeline.File
+	var copied *factory.PipelineCopy
+	var readErr error
+	unread, decide := false, false
+	if d.read != nil {
+		f, err := d.read(ctx, it)
+		if errors.Is(err, pipeline.ErrHouseRulesUnread) {
+			return launchRules{}, err
+		}
+		if err == nil {
+			file = &f
+		}
+		readErr, unread = err, err != nil
+		copied, decide = f.Copy, true
+	}
+	// THE REPOSITORY'S JOB BRANCH PREFIX GOES WITH THE JOB the same way, so a
+	// runner on another machine names the branch as the operator asked; a
+	// prefix that cannot be read refuses the start rather than name the
+	// branch some other way.
+	prefixes, err := d.desk.store.RepoBranchPrefixes()
+	if err != nil {
+		return launchRules{}, err
+	}
+	return launchRules{house: house, model: spending.ModelFor(it.Repo), file: file, copied: copied, readErr: readErr, unread: unread, decide: decide,
+		branchPrefix: prefixes[strings.ToLower(strings.TrimSpace(it.Repo))]}, nil
+}
+
+// stampBranchPrefix gives a job with no branch yet its repository's prefix,
+// ONCE ([factory.Item.BranchPrefix]): a job already stamped, or one whose
+// branch is already made or recorded, keeps the branch it has.
+func (start launchRules) stampBranchPrefix(it *factory.Item) {
+	if it.BranchPrefix != "" || start.branchPrefix == "" {
+		return
+	}
+	if it.Change != nil && it.Change.Branch != "" {
+		return
+	}
+	if it.Stream != nil {
+		for _, line := range it.Stream.Log {
+			if strings.HasPrefix(line.Text, "branch: ") {
+				return
+			}
+		}
+	}
+	it.BranchPrefix = start.branchPrefix
+}
+
+func (start launchRules) apply(it *factory.Item, now time.Time) {
+	// A JOB THAT NEVER RAN RUNS THE PIPELINE ITS FILE SAYS NOW, not the
+	// one it was stamped with when it arrived; the run is built from
+	// these steps just below.
+	if start.file != nil {
+		pipeline.StampSteps(it, *start.file)
+	}
+	start.stampBranchPrefix(it)
+	// THE JOB'S PIPELINE FILE IS DECIDED AT ITS FIRST START, ONCE
+	// ([factory.Item.DecidePipeline]): the factory's copy this read used
+	// goes with the job ([factory.Item.PipelineCopy]), as the factory's
+	// rules do, so a runner on another machine reads it from the job and
+	// never from its own read of main; no copy decides main's file alone.
+	// A job already decided read its own file above and keeps it, so a
+	// copy saved or stopped since never reaches its steps, rules or
+	// merge. Even a read of main that failed decides: the job runs
+	// main's file, or the copy the read still used.
+	if start.decide {
+		it.DecidePipeline(start.copied, now)
+	}
+	// EVERY START CARRIES ITS START RULES ([factory.Item.StartRules]), so
+	// the approval after the plan is checked whichever door started it.
+	// One a door already stamped keeps them.
+	if it.StartRules == nil {
+		switch {
+		case start.file != nil:
+			it.StartRules = pipeline.StartRulesOf(*start.file)
+		case start.unread:
+			it.StartRules = &factory.StartRules{AskFirst: append([]string{}, start.house.AskFirst...), Never: append([]string{}, start.house.Never...)}
+			pipeline.MarkUnread(it.StartRules, start.readErr)
+			if !it.StartRules.Pending {
+				it.Note(now, pipeline.UnreadNote)
+			}
+		default:
+			it.StartRules = &factory.StartRules{AskFirst: append([]string{}, start.house.AskFirst...), Never: append([]string{}, start.house.Never...)}
+		}
+		it.RuleHold = ""
+	}
+	if start.unread && it.Cap <= 0 {
+		it.Cap = factory.DefaultJobBudget
+	}
+}
+
+func (start launchRules) stamp(it *factory.Item) {
+	it.House = &start.house
+	it.FactoryModel = start.model
+}
+
+// PrepareNewLaunch applies ordinary Start checks to a draft before its first
+// store write. New jobs have no lease and no prior-run receipts to update.
+func (d *Doors) PrepareNewLaunch(ctx context.Context, it *factory.Item, now time.Time) error {
+	if it.ID != 0 || it.State != factory.StateNew {
+		return errors.New("queue preparation requires an unsaved new job")
+	}
+	if err := factory.CheckPersonStop(*it); err != nil {
+		return err
+	}
+	if factory.NamesNoRepo(*it) {
+		return factory.ErrNoRepo
+	}
+	start, err := d.prepareLaunch(ctx, *it)
+	if err != nil {
+		return err
+	}
+	start.apply(it, now)
+	if err := run.QueueItem(it, now); err != nil {
+		return err
+	}
+	start.stamp(it)
+	return nil
 }
 
 // Stop puts the job back to new and takes its lease away: the worker learns
@@ -375,6 +463,9 @@ func (d *Doors) Hold(id int, on bool) error {
 		case held == nil && on:
 			return false, run.PauseItem(it, now)
 		case !on:
+			if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+				return false, err
+			}
 			// Resume queues even while the old worker drains its cancelled
 			// round. It must take capacity through Pull again.
 			if err := run.ResumeItem(it, now); err != nil {
@@ -420,6 +511,11 @@ func (d *Doors) Answer(id int, yes bool, words string) error {
 		return d.desk.store.Update(id, func(it *factory.Item) error { return run.DeclineAskFirst(it, words) })
 	}
 	return d.update(id, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+		if yes {
+			if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+				return false, err
+			}
+		}
 		return answerLocked(doc, held, id, it, yes, words, now)
 	})
 }
@@ -531,9 +627,16 @@ func (d *Doors) SignOff(id int, edited bool) (bool, error) {
 		if err := run.CheckWriteAccess(*it, "publish"); err != nil {
 			return false, err
 		}
-		trailer, err := d.trailer(id, it.HeadCommit)
+		trailer, err := d.consent(id, it.HeadCommit)
 		if err != nil {
 			return false, err
+		}
+		folder := factory.FolderWaitsForApproval(*it)
+		if run.LocalApproval(trailer) && !folder {
+			return false, run.ErrLocalApproval
+		}
+		if !run.ValidTrailer(trailer) && !run.LocalApproval(trailer) {
+			return false, run.ErrNoApproval
 		}
 		if it.Cap > 0 && factory.JobLifetimeSpent(*it) >= it.Cap {
 			return false, fmt.Errorf("job budget reached; raise Budget before publishing")
@@ -541,8 +644,13 @@ func (d *Doors) SignOff(id int, edited bool) (bool, error) {
 		if err := factory.CheckAutomaticApproval(*it); err != nil {
 			return false, err
 		}
-		if run.TrailerCommit(trailer) != it.HeadCommit {
+		if trailerCommit(trailer) != it.HeadCommit {
 			return false, publish.ErrCommitChanged
+		}
+		// A FOLDER JOB MANUAL HELD IS APPROVED WHERE IT IS: it lands on its
+		// local branch and nothing is published, so no worker is signalled.
+		if folder {
+			return true, run.LandInFolder(it, edited, now)
 		}
 		if it.PublishStatus != nil && it.PublishStatus.State == "failed" {
 			it.State = factory.StateQueued
@@ -566,7 +674,8 @@ func (d *Doors) SignOff(id int, edited bool) (bool, error) {
 		signal(doc, id, Signal{Verb: SignalPublish, Words: trailer})
 		return true, nil
 	})
-	if err != nil || edited {
+	// A folder job landed where it is published nothing, and offers no habit.
+	if err != nil || edited || repo == "" {
 		return false, err
 	}
 	return run.HabitDue(d.desk.store, repo), nil
@@ -604,21 +713,24 @@ func (d *Doors) Merge(id int, m factory.MergeRun) error {
 	})
 }
 
-// trailer is the job's recorded approval as its trailer line, read from the
-// record beside the desk's store: the one consent a publish may cite.
-func (d *Doors) trailer(id int, commit string) (string, error) {
+// consent is the job's recorded approval as its trailer line, read from the
+// record beside the desk's store: the one consent a publish may cite, or
+// this computer's approval of a folder job ([run.LocalApproval]), which only
+// lands it. The sign-off door decides which it may use.
+func (d *Doors) consent(id int, commit string) (string, error) {
 	history, err := record.Open(d.desk.store, record.Options{})
 	if err != nil {
 		return "", err
 	}
-	trailer, err := history.TrailerFor(context.Background(), id, commit)
-	if err != nil {
-		return "", err
+	return history.TrailerFor(context.Background(), id, commit)
+}
+
+// trailerCommit is the approved head a consent names, either kind.
+func trailerCommit(trailer string) string {
+	if parts := strings.Fields(trailer); len(parts) == 4 && (run.ValidTrailer(trailer) || run.LocalApproval(trailer)) {
+		return parts[3]
 	}
-	if !run.ValidTrailer(trailer) {
-		return "", run.ErrNoApproval
-	}
-	return trailer, nil
+	return ""
 }
 
 // SendBack queues a landed job again with one more step, prove.
@@ -632,6 +744,9 @@ func (d *Doors) SendBack(id int, words string) error {
 // it runs its checks again rather than its steps.
 func (d *Doors) Reverify(id int) error {
 	return d.update(id, func(doc *document, _ *Lease, it *factory.Item, _ time.Time) (bool, error) {
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
+		}
 		if err := run.RecheckItem(it); err != nil {
 			return false, err
 		}

@@ -45,6 +45,10 @@ func (h *Handler) transcriptNotFound(w http.ResponseWriter) {
 }
 
 func (h *Handler) readAccessTranscript(v Viewer, kind, id string, since int) (api.SessionTranscript, bool, error) {
+	return h.readAccessTranscriptSource(v, kind, id, since, false)
+}
+
+func (h *Handler) readAccessTranscriptSource(v Viewer, kind, id string, since int, all bool) (api.SessionTranscript, bool, error) {
 	// A move must not change the folder between the access check and the read.
 	h.agentDesk.mu.Lock()
 	defer h.agentDesk.mu.Unlock()
@@ -67,10 +71,17 @@ func (h *Handler) readAccessTranscript(v Viewer, kind, id string, since int) (ap
 		if !h.chatExists(seat) {
 			return api.SessionTranscript{}, false, nil
 		}
-		out.State, out.Seq, entries = h.agentTranscript(seat)
+		persona, personaErr := h.chatPersona(ws, seat)
+		out.State, out.Seq, entries, err = h.agentTranscript(seat, personaErr == nil && persona == nil)
+		if err != nil {
+			return out, false, err
+		}
 	case kind == store.SessionKind && row.Owner.Kind == api.OwnerPerson &&
 		personHandle.MatchString(row.Owner.ID) && id == store.AfiSessionID(ws.ID, row.Owner.ID):
-		out.State, out.Seq, entries = h.agentTranscript(agentSeat{ws: ws.ID, person: row.Owner.ID})
+		out.State, out.Seq, entries, err = h.agentTranscript(agentSeat{ws: ws.ID, person: row.Owner.ID}, true)
+		if err != nil {
+			return out, false, err
+		}
 	case kind == store.SessionKind && taskSession(Item{Kind: kind, ID: id}):
 		key, ok, err := h.taskTranscriptKey(row, ws)
 		if err != nil || !ok || !existsOnDisk(h.taskRunDir(key.ws, key.task)) {
@@ -85,18 +96,29 @@ func (h *Handler) readAccessTranscript(v Viewer, kind, id string, since int) (ap
 		return api.SessionTranscript{}, false, nil
 	}
 
-	out.Entries = append(out.Entries, agentEntriesSince(entries, since)...)
+	if !all {
+		entries = agentEntriesSince(entries, since)
+	}
+	out.Entries = append(out.Entries, entries...)
 	return out, true, nil
 }
 
 // agentTranscript reads current memory or the saved lines without loading a
 // seat, since loading an Afi seat can seed its files from an old conversation.
-func (h *Handler) agentTranscript(seat agentSeat) (string, int, []api.AgentEntry) {
-	if a := h.agentDesk.agents[seat]; a != nil && a.loaded {
-		return a.state.State, a.seq, a.entries
+func (h *Handler) agentTranscript(seat agentSeat, afi bool) (string, int, []api.AgentEntry, error) {
+	a := h.agentDesk.agents[seat]
+	if a == nil || !a.loaded {
+		entries, seq := readAgentEntries(filepath.Join(h.agentDir(seat), agentEntriesFile))
+		a = &wsAgent{entries: entries, seq: seq, state: api.AgentState{State: api.AgentIdle}}
 	}
-	entries, seq := readAgentEntries(filepath.Join(h.agentDir(seat), agentEntriesFile))
-	return api.AgentIdle, seq, entries
+	if afi {
+		prefs, err := h.readAfiPreferenceState(seat.ws, seat.person)
+		if err != nil {
+			return "", 0, nil, err
+		}
+		return a.state.State, a.seq, h.retainedAfiEntriesLocked(seat, a, prefs, h.clock()), nil
+	}
+	return a.state.State, a.seq, a.entries, nil
 }
 
 func (h *Handler) taskTranscriptKey(row store.Resource, ws factory.OrgWorkstream) (taskRunKey, bool, error) {

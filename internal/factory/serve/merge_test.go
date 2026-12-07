@@ -319,3 +319,36 @@ func TestAutoMergeSeesPreservedMtimeChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectManualMergePolicyAppliesToAnAlreadyApprovedJob(t *testing.T) {
+	f, it := mergeFixture(t, &factory.MergePolicy{Auto: true})
+	_, err := f.st.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
+		const id = "ws_manual_merge_policy"
+		all[id] = factory.OrgWorkstream{ID: id, Name: "Manual merge", Jobs: []int{it.ID}, ManualMergeOnly: true}
+		return []string{id}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.settleMerges(true, []factory.Item{it}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := f.st.Get(it.ID)
+	if err != nil || saved.Merging != nil {
+		t.Fatalf("project auto-merge bypassed policy: merge %+v, err %v", saved.Merging, err)
+	}
+	path := fmt.Sprintf("/v1/jobs/%d/merge", it.ID)
+	f.request(t, "POST", path, "operator-secret", map[string]string{"commit": mergeTestHead}, 200, nil)
+	f.now = f.now.Add(factory.MergeUndo)
+	pressed, err := f.st.Get(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.settleMerges(false, []factory.Item{pressed}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = f.st.Get(it.ID)
+	if err != nil || saved.Merging == nil || saved.Merging.State != factory.MergeQueued {
+		t.Fatalf("manual merge did not pass its normal gates: merge %+v, err %v", saved.Merging, err)
+	}
+}

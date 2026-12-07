@@ -153,6 +153,9 @@ func (r *Runner) merge(ctx context.Context, it factory.Item, commit string) (*fa
 	if !strings.EqualFold(v.Commit, commit) {
 		return &fresh, "", "the pull request has commits you did not approve"
 	}
+	if err := r.publishBoundary(ctx, it.ID); err != nil {
+		return &fresh, "", err.Error()
+	}
 	rcpt, err := src.Write(ctx, factory.Action{Verb: "merge", Item: check, Commit: commit, Method: method})
 	if err != nil {
 		// A LOST ANSWER MAY HIDE A MERGE. Read the pull request again before

@@ -2,9 +2,17 @@
 
 ## People and rules — the sheet behind People in a workstream's header
 
-Every workstream has one People and rules sheet, opened from People in its header (below 1100 points wide, from More › People). It shows, in order: the people and teams in it, "Owner of incoming work", "If unanswered for a day", "Start without asking", "Afi asks before publishing or sending", and "Keeps running" (the Factory and each standing order, each with a switch). Every change applies at once and can be undone for five seconds; there is no Save button, and Done only closes the sheet.
+Every workstream has one People and rules sheet, opened from People in its header (below 1100 points wide, from More › People). It shows, in order: the people and teams in it, "Owner of incoming work", "If unanswered for a day", "Start without asking", "Afi asks before publishing or sending", and "Keeps running" (the Factory and each automation, each with a switch). Every change applies at once and can be undone for five seconds; there is no Save button, and Done only closes the sheet.
 
 Only the person who looks after the workstream (its steward — the person who made it, until they hand it on) changes this sheet. Everyone else in it sees the same sheet, read-only. Asking to change it when you do not look after it is refused with "only the person who looks after this workstream can change its rules or hand it on".
+
+## Search for organization people and see related work
+
+Search by display name or handle. In a workstream, related results stay within
+that workstream. A result can show workstreams the person is in, tasks they own
+or did, and open Asks they sent that you can answer. Related results follow
+your access to the work. Presence comes from the organization roster. A time
+zone appears after a member saves their own profile time zone. Clear it to hide local time.
 
 ## adding people or a team to a workstream — add a team, everyone in it now and later
 
@@ -66,37 +74,47 @@ When more than 10 Asks are waiting in one workstream and at least 3 of them shar
 
 **Yes, stop asking about docs wording** adds the kind to "Afi decides without asking". **Not now** hides that suggestion for 7 days. Afi never suggests a kind you mostly answered differently from its recommendation, and never changes the rule by itself. Nobody else in the workstream sees the suggestion.
 
-## the Factory switch and standing orders in a workstream — what works here without anyone asking
+## the Factory switch and automations in a workstream — what works here without anyone asking
 
-"Keeps running" lists what works in the workstream without anyone asking. The Factory switch says whether the Factory turns new issues into tasks here. Each standing order belonging to the workstream has its own row — when it runs ("Every Monday at 09:00"), then what it does and who owns its tasks — and one switch. Switching it off pauses it; switching it on again resumes it. Each switch says itself in a note with Undo for five seconds. An order that belongs to no workstream runs exactly as it always did.
+"Keeps running" lists what works in the workstream without anyone asking. The Factory switch says whether the Factory turns new issues into tasks here. Each automation belonging to the workstream has its own row — when it runs ("Every Monday at 09:00"), then what it does and who owns its tasks — and one switch. Switching it off pauses it; switching it on again resumes it. Each switch says itself in a note with Undo for five seconds. An automation that belongs to no workstream runs exactly as it always did.
 
 On an organization, the server does the Factory switch's work with no app open: each issue opened after the switch went on joins the workstream, owned by the "Owner of incoming work". A workstream listing the issue's repository among its sources takes it first, then one listing no repository; the oldest wins a tie. Its labels never start it: "Start without asking" does, within that amount, or it waits for its owner.
 
 Before an order is switched on, its row opens a preview: the next three times it will run, and the task each run adds — its title, that Afi does it, and its owner (the workstream's "Owner of incoming work"). The switch inside the preview is what turns it on.
 
-## adding a standing order to a workstream — every Monday, each morning, the 1st of the month
+## adding an automation to a workstream — every Monday, each morning, the 1st of the month
 
-"Add a standing order…" at the foot of People and rules opens two questions: "What to do", in your own words, and "When": Each morning, Every weekday, Every week (pick the day), Every month (pick the day of the month), or Every hour, with the time of day. The preview under them shows the next three runs and the task each run will add. "Switch on" saves it and turns it on; Cancel keeps nothing. Only the person who looks after the workstream adds one.
+"Add an automation…" at the foot of People and rules opens two questions: "What to do", in your own words, and "When": Each morning, Every weekday, Every week (pick the day), Every month (pick the day of the month), or Every hour, with the time of day. The preview under them shows the next three runs and the task each run will add. "Switch on" saves it and turns it on; Cancel keeps nothing. Only the person who looks after the workstream adds one.
 
 The sheet sets a schedule. It cannot start an order on an event, such as "when a release ships": nothing in the sheet watches for one, so it is not offered.
 
+## remind me, or tell me when — a reminder or a watch in a workstream's chat
+
+In a Personal workstream's chat, say it: "remind me tomorrow at 9 to send the head count", "tell me when the venue answers". Afi puts a card in front of you and nothing is kept running until you say yes; a card you leave unanswered keeps it waiting on People and rules, where its switch turns it on. A reminder says its line at its time. A watch looks on a rhythm, at a command, some files or a connected account, and says its line when what it watches for turns true; it says nothing while it stays true. Neither does any work, so neither asks before it runs. When one goes off, its line waits for you in the Inbox until you dismiss it; a dismissed line stays dismissed, and the next one it says replaces it. Work on a clock is still added here with "Add an automation…". An organization's workstream has neither in its chats: its server keeps its automations.
+
 In Personal, an order runs on your computer while codeaf is open there; what fell due while it was closed runs once, late, when it opens. An organization's workstream is different: its server keeps and runs them (next section).
 
-## standing orders in an organization's workstream — kept and run by its server, never your computer
+## who created an automation and Not right on a finished run
 
-In an organization's workstream, standing orders are kept and run by the organization's server. Everyone who can see the workstream sees them under "Keeps running"; only the person who looks after it adds, switches or removes one. They run while every member's computer is off.
+Afi's Automations lists the automations you started, including those in projects and organizations. Work's Automations shows the automations you can see. The list can identify the creator when it was recorded. Older automations without that information have an unknown creator.
+
+In a local order's run history, select a finished run and choose "Not right". The order goes back to asking first. The run keeps its outcome, and any run waiting for your answer stays open.
+
+## Can my teammates see automations in our organization workstream?
+
+In an organization's workstream, automations are kept and run by the organization's server. Everyone who can see the workstream sees them under "Keeps running"; only the person who looks after it adds, switches or removes one. They run while every member's computer is off.
 
 Each run is the workstream's own agent on the server, with only the workstream's tools (its tasks, files and documents): no shell, and nothing on anybody's computer. It asks the owner of incoming work "Run … now?" on its task unless "Start without asking" covers what one run may spend; Go starts it as whoever said go, and the task's Stop ends it. A run missed while the server was down runs once, late.
 
-The server runs them only when the operator has given it a model key. Without one, "Add a standing order…" is absent and the sheet says "Standing orders run on the organization's server, which needs a model key from the operator."
+The server runs them only when the operator has given it a model key. Without one, "Add an automation…" is absent and the sheet says "Automations run on the organization's server, which needs a model key from the operator."
 
-A standing order is never run on a person's own computer for an organization: codeaf refuses it there ("an organization's standing orders run on its server, never on this computer"), and an organization's order made on a computer before 2026-11-17 no longer runs.
+An automation is never run on a person's own computer for an organization: codeaf refuses it there ("an organization's automations run on its server, never on this computer"), and an organization's automation made on a computer before 2026-11-17 no longer runs.
 
-## a standing order's tasks — Came from, the group in Tasks, and when it asks
+## an automation's tasks — Came from, the group in Tasks, and when it asks
 
-Each run of a workstream's standing order adds one task to it. The task says where it came from on its document ("From the standing order Every Monday at 09:00"), is done by Afi, and is owned by the workstream's "Owner of incoming work". In Tasks, an order's tasks fold into one group named after it, so forty runs never bury the work people added by hand.
+Each run of a workstream's automation adds one task to it. The task says where it came from on its document ("From the automation Every Monday at 09:00"), is done by Afi, and is owned by the workstream's "Owner of incoming work". In Tasks, an automation's tasks fold into one group named after it, so forty runs never bury the work people added by hand.
 
-When "Start without asking" covers what one run may spend, the order runs alone. Otherwise each run first asks its owner "Run … now?" on its task, with Go, Skip this one and Not right; that reaches the owner's Inbox like any question. A run that ends needing a person's call asks on its task too. A run that did not finish shows Failed with its reason; one you skip or stop shows Stopped by you.
+When "Start without asking" covers what one run may spend, the order runs alone unless its steward has set its trust to Asks first or Earning. Trusted still uses the workstream’s spending limit. The order’s trust history records who changed it and when. Existing questions still need an answer from their task owners. Otherwise each run first asks its owner "Run … now?" on its task, with Go, Skip this one and Not right; that reaches the owner's Inbox like any question. A run that ends needing a person's call asks on its task too. A run that did not finish shows Failed with its reason; one you skip or stop shows Stopped by you.
 
 ## a workstream inside a workstream — nesting, one level only, and what it shares with its parent
 
@@ -124,7 +142,7 @@ Delete appears in More instead of Archive only for a workstream that holds nothi
 
 ## my computer is asleep or offline — is the work lost? no internet, connection refused, message not sent
 
-No. When the computer running the agents is asleep or offline (this Mac's engine stopped, or an organization's server cannot be reached), the workstream keeps showing what it last read, and the line under its name says so: "This Mac is offline · answers send when it is back; work is paused, not lost" (or "The organization's server is offline · …"). Its tasks, files, Asks and decisions are all kept. An agent's turn that was running stops with the computer; when the computer is back, the task is still there, and a task that did not finish can be started again from its document. Closing the app stops the turns it was running; such a task reads "Interrupted: the app closed while this was running", and Start runs it again.
+No. When the computer running the agents is asleep or offline (this Mac's engine stopped, or an organization's server cannot be reached), the workstream keeps showing what it last read, and the line under its name says so: "This Mac is offline · answers send when it is back; work is paused, not lost" (or "The organization's server is offline · …"). Its tasks, files, Asks and decisions are all kept. An agent's turn that was running stops with the computer; when the computer is back, the task is still there, and a task that did not finish can be started again from its document. Closing the app stops the turns it was running on this computer (an organization's server keeps working without it); such a task reads "Interrupted: the app closed while this was running", and Start runs it again.
 
 A message sent while this computer cannot reach the model is kept, not failed: it reads "Paused · can't reach the model from this computer" and "It sends again by itself when the connection is back.", in grey, and is not counted as failed. The chat looks again on a slowing clock (30 seconds, then up to every five minutes) and sends it as soon as the model answers; Retry message sends it at once. Quitting and reopening the app keeps it, with Retry message still offered.
 
@@ -141,3 +159,17 @@ The toast's **Undo** returns the moved work and the chats to the original workst
 Bringing a chat into a workstream also carries its recorded outputs and message attachments, files made for its tasks, and files attached as those tasks' inputs. A chat that began outside any workstream brings these into Files too. Attachments keep their original maker. Their task links remain on the files in the destination's Files. Folders and deleted files are not a chat's work.
 
 Moving a Personal workstream into an organization carries its Files, including upload bytes, documents, canvases and task links, together with its non-Factory tasks and their threads. A Personal chat brought into an organization's workstream carries just that chat's tasks and files. The chat conversation stays private on this desk and appears in the destination's Chats. Factory jobs stay where they ran. Each upload keeps the normal 25 MiB limit; the import request, including base64 and metadata, is bounded at 36 MiB. An unreadable or oversized upload prevents the move; it is never replaced with a path the organization's server cannot open.
+
+## External link preview consent
+
+An organization starts with external link previews off. Its operator can turn
+them on in organization settings. A member still needs to allow previews for
+the link's site before the organization host fetches it. The host fetches
+public HTTPS pages with a size and time limit and sends no sign-in credentials.
+
+## Sharing an unanswered question in the organization Library
+
+After an unanswered Library search, choose whether to share the question with
+your organization. Only explicitly shared questions appear with their authors
+in the organization's unanswered question list. The author or operator can
+close the question once someone answers it.

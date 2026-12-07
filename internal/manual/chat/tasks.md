@@ -473,7 +473,7 @@ the opening line within an 80-byte limit. It stops at a whole word and removes
 trailing glue such as `and` or `of`. A single word longer than the limit is
 shortened without breaking its characters. The full brief stays with the task.
 
-## Why my task is called something I did not type — who names a task, why a row is named after a folder path or the first few words I typed, and can I rename it
+## Why my task is called something I did not type — who names a task, why the task on the right is named after a folder path like /var/folders or the first few words I typed, and can I rename it
 
 The name on the roster is written by a model, not cut out of your sentence.
 
@@ -1771,7 +1771,11 @@ review` and `unverified` are gone the same way. The engine still calls one of it
 word names the gap it is tying off.
 
 The three reasons a queued task gives for waiting are `slot`, `machine busy` and
-`rate limited`. A named prerequisite outranks any of them, because a name is something you
+`rate limited`. On the app's task page a task the machine holds says why in words, with
+the setting that moves it: `Waiting for this computer to be less busy · load is <n> per
+core and a task starts below <limit> (task.max_load)`, or `Waiting for free memory ·
+<n> MiB is free and a task starts with <n> MiB (task.min_free_mb)`. The saved task
+row keeps the same words while it waits. A named prerequisite outranks any of them, because a name is something you
 can act on and a queue clears itself.
 
 How a branch came home is a **fact**, not a state: `merged`, `branch kept · <branch>`,
@@ -5623,6 +5627,13 @@ offer Retry.
 The existing task updates in place in the sidebar, task list, card and conversation
 receipt. It keeps its ID, original assignment, branch and journal. Earlier attempts stay
 in the journal; the current status and outcome follow the new attempt.
+
+**A handed-over task that failed or was stopped is retried as a new task.** Its row is a
+run's, not a task of this conversation's tree, so Retry starts the same instructions
+again as a new task with its own number, through the same start as any hand-off: the
+machine, the day's limit and the task limit still apply. The stopped row stays as it
+ended, names the task that took its work on, and offers Retry no more. A row that kept
+no instructions offers no Retry.
 
 **`continue` also re-arms the same task.** A failed or finished task can be
 continued by saying `continue task 7`, or by the `tasks` tool with `id` and `continue`.

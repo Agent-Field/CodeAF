@@ -80,6 +80,7 @@ func (h *Handler) canvasRoutes() {
 	h.route("/v1/canvases/import", map[string]http.HandlerFunc{http.MethodPost: h.importCanvas})
 	h.route("/v1/canvases/{id}", map[string]http.HandlerFunc{http.MethodGet: h.getCanvas, http.MethodPatch: h.patchCanvas, http.MethodDelete: h.deleteCanvas})
 	h.route("/v1/canvases/{id}/shares", map[string]http.HandlerFunc{http.MethodPut: h.setCanvasShares})
+	h.canvasWriterRoutes()
 	h.route("/v1/canvases/{id}/snapshot", map[string]http.HandlerFunc{http.MethodGet: h.canvasSnapshot})
 	h.route("/v1/canvases/{id}/ops", map[string]http.HandlerFunc{http.MethodGet: h.canvasOps, http.MethodPost: h.applyCanvasOps})
 	h.route("/v1/canvases/{id}/versions", map[string]http.HandlerFunc{http.MethodGet: h.canvasVersions, http.MethodPost: h.createCanvasVersion})
@@ -305,11 +306,11 @@ func (h *Handler) getCanvas(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) canvasSnapshot(w http.ResponseWriter, r *http.Request) {
-	c, _, ok := h.findCanvas(w, r, factory.RoleView)
+	c, v, ok := h.findCanvas(w, r, factory.RoleView)
 	if !ok {
 		return
 	}
-	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, map[string]any{"cmd": "snapshot"})
+	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, map[string]any{"cmd": "viewer_snapshot", "viewer": canvasActor(v)})
 	if h.canvasFailed(w, err) {
 		return
 	}
@@ -317,7 +318,7 @@ func (h *Handler) canvasSnapshot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) canvasOps(w http.ResponseWriter, r *http.Request) {
-	c, _, ok := h.findCanvas(w, r, factory.RoleView)
+	c, v, ok := h.findCanvas(w, r, factory.RoleView)
 	if !ok {
 		return
 	}
@@ -331,7 +332,7 @@ func (h *Handler) canvasOps(w http.ResponseWriter, r *http.Request) {
 		since = n
 	}
 	var out api.CanvasOps
-	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "ops", "since": since}, &out)) {
+	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_ops", "viewer": canvasActor(v), "since": since}, &out)) {
 		return
 	}
 	out.Ops = nonNil(out.Ops)
@@ -351,11 +352,11 @@ func (h *Handler) canvasVersions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) canvasMarks(w http.ResponseWriter, r *http.Request) {
-	c, _, ok := h.findCanvas(w, r, factory.RoleView)
+	c, v, ok := h.findCanvas(w, r, factory.RoleView)
 	if !ok {
 		return
 	}
-	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, map[string]any{"cmd": "marks"})
+	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, map[string]any{"cmd": "viewer_marks", "viewer": canvasActor(v)})
 	if h.canvasFailed(w, err) {
 		return
 	}
@@ -363,7 +364,7 @@ func (h *Handler) canvasMarks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) canvasAsset(w http.ResponseWriter, r *http.Request) {
-	c, _, ok := h.findCanvas(w, r, factory.RoleView)
+	c, v, ok := h.findCanvas(w, r, factory.RoleView)
 	if !ok {
 		return
 	}
@@ -377,7 +378,7 @@ func (h *Handler) canvasAsset(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 		Path string `json:"path"`
 	}
-	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "asset", "sha": sha}, &a)) {
+	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_asset", "viewer": canvasActor(v), "sha": sha}, &a)) {
 		return
 	}
 	// The path canvas-core answers is inside this canvas's own folder; one
@@ -394,7 +395,7 @@ func (h *Handler) canvasAsset(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	w.Header().Set("Content-Type", a.Mime)
 	w.Header().Set("X-Canvas-Asset-Name", a.Name)
-	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, f)
 }
@@ -467,6 +468,10 @@ func (h *Handler) createCanvas(w http.ResponseWriter, r *http.Request) {
 	if v.Agent != nil {
 		c.Owner = factory.WorkstreamOwner{Kind: "person", ID: v.Handle}
 		c.AgentCreated = true
+	}
+	if isBotCall(r) && (!can(v, h.canvasItem(c), factory.RoleEdit) || len(c.Shares) > 0) {
+		h.fail(w, http.StatusForbidden, "a bot needs edit permission to make a canvas and can only share it after creation")
+		return
 	}
 	var created struct {
 		ID string `json:"id"`
@@ -743,11 +748,21 @@ func cleanCanvasOps(raw []json.RawMessage, v Viewer, now time.Time) (ops []map[s
 		}
 		t, _ := op["t"].(string)
 		switch t {
-		case "put", "patch", "move", "del", "token", "version", "mark", "item":
+		case "put", "patch", "move", "del", "token", "version", "mark", "item", "cells":
 			handsOnly = false
+			if props, ok := op["props"].(map[string]any); ok && t == "put" && op["type"] == "version" {
+				props["by"] = me
+			}
 		case "meta":
 			handsOnly = false
 			key, _ := op["key"].(string)
+			if key == "picture-tries-shared" {
+				value, ok := op["value"].(string)
+				if !ok || (value != "" && value != "on") {
+					return nil, false, invalidf("op %d: picture tries sharing is on or off", i+1)
+				}
+				op["key"] = "picture-tries-shared:" + me
+			}
 			if slicesContains(canvasReservedMeta, key) || hasAnyPrefix(key, canvasReservedMetaPrefixes) {
 				return nil, false, invalidf("op %d: %q is not a key a person sets on a canvas", i+1, key)
 			}
@@ -840,7 +855,7 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 	if deletesNodes(ops) {
 		before = h.nodesBeforeRemoval(r.Context(), c.ID)
 	}
-	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "apply", "actor": canvasActor(v), "base_seq": body.BaseSeq, "ops": ops}, &out)) {
+	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_apply", "viewer": canvasActor(v), "actor": canvasActor(v), "base_seq": body.BaseSeq, "ops": ops}, &out)) {
 		return
 	}
 	if k := out.Conflict; k != nil {
@@ -912,7 +927,7 @@ func (h *Handler) restoreCanvas(w http.ResponseWriter, r *http.Request) {
 	}
 	var out api.CanvasOps
 	before := h.nodesBeforeRemoval(r.Context(), c.ID)
-	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "restore", "actor": canvasActor(v), "version": r.PathValue("vid")}, &out)) {
+	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_restore", "viewer": canvasActor(v), "actor": canvasActor(v), "version": r.PathValue("vid")}, &out)) {
 		return
 	}
 	c = h.touchCanvas(c, v)
@@ -940,7 +955,7 @@ func (h *Handler) createCanvasMark(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusBadRequest, "a comment needs words")
 		return
 	}
-	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, map[string]any{"cmd": "mark", "actor": canvasActor(v), "mark": mark})
+	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, map[string]any{"cmd": "viewer_mark", "viewer": canvasActor(v), "actor": canvasActor(v), "mark": mark})
 	if h.canvasFailed(w, err) {
 		return
 	}
@@ -1054,7 +1069,7 @@ func (h *Handler) importCanvas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.FromLocal = from
-	var assets []map[string]any
+	assets := make([]map[string]any, 0, len(body.Assets))
 	for _, a := range body.Assets {
 		if !canvasSha.MatchString(a.Sha) || len(a.Data) > canvasAssetMost {
 			h.fail(w, http.StatusBadRequest, "each asset is its sha256 and at most 25 MB of bytes")
@@ -1157,9 +1172,10 @@ func (h *Handler) publishCanvasFiles(c factory.OrgCanvas, by string, gone bool) 
 	if err != nil {
 		return
 	}
+	audience := h.audienceOf(canvasItemIn(c, ws))
 	for _, f := range files {
 		if f.CanvasID == c.ID {
-			h.publishWorkstreamPart(ws, api.PartFiles, f.ID, by, f.Rev, gone)
+			h.publishWorkstreamPartTo(ws, api.PartFiles, f.ID, by, f.Rev, gone, &audience)
 		}
 	}
 }

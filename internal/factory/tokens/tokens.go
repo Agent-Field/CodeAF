@@ -70,6 +70,9 @@ type Token struct {
 	// RevokedAt is when the operator ended the link. Rows revoked before the
 	// field existed leave it empty.
 	RevokedAt time.Time `json:"revoked_at,omitempty"`
+	// DeclinedAt is when the person the link was made for declined it. A
+	// declined link is also Revoked, so nothing can use it after.
+	DeclinedAt time.Time `json:"declined_at,omitempty"`
 	// Invite is set on a link made for one named person through People ›
 	// Invite someone (POST /v1/invites): who they are before they join, the
 	// team and workstreams they join, and what happened when they did. A plain
@@ -84,6 +87,10 @@ type Invite struct {
 	Name        string   `json:"name,omitempty"`
 	Team        string   `json:"team,omitempty"`
 	Workstreams []string `json:"workstreams,omitempty"`
+	// Guest admits the joiner to Workstreams only, never to the organization:
+	// they are not a member, are given no team, see only what is shared with
+	// them by name, and reach only their projects' routes.
+	Guest bool `json:"guest,omitempty"`
 	// Emailed is when the link was last mailed; zero when it never was,
 	// because the server has no mailer or the invite has no address.
 	Emailed time.Time `json:"emailed,omitempty"`
@@ -154,6 +161,31 @@ func Change(path, id string, change func(*Token) error) error {
 type Joiner struct {
 	Profile Profile   `json:"profile"`
 	Joined  time.Time `json:"joined"`
+	// Removed is when the operator removed this person from the organization.
+	// THE USE STAYS SPENT, so the link never reopens and the handle stays
+	// reserved, but the person no longer counts as a member. A person already
+	// counted who signs in through the same link again, as joinHuman has
+	// always let them, is back in and the mark is cleared. Zero for everyone
+	// who is still in.
+	Removed time.Time `json:"removed,omitzero"`
+}
+
+// EndMember marks every use of this row that handle consumed as removed at
+// now, and says whether anything changed. A row from before Joiners existed
+// names its one person only through Profile, so that person is written down
+// first, as joinHuman does before it adds the next. It serves a person who
+// joined by an anonymous link, which carries no handle of its own to find.
+func (t *Token) EndMember(handle string, now time.Time) bool {
+	members, ended := t.Members(), false
+	for i := range members {
+		if strings.EqualFold(members[i].Profile.Handle, handle) && members[i].Removed.IsZero() {
+			members[i].Removed, ended = now.UTC(), true
+		}
+	}
+	if ended {
+		t.Joiners = members
+	}
+	return ended
 }
 
 // MaxLinkPeople bounds an up-to-N human link.
@@ -393,6 +425,12 @@ func (t Token) valid() error {
 		}
 		return nil
 	}
+	if t.Operator && t.AccessLink && t.Token == "" {
+		raw, err := hex.DecodeString(t.TokenHash)
+		if err == nil && len(raw) == sha256.Size {
+			return nil
+		}
+	}
 	if t.Token == "" || strings.TrimSpace(t.Token) != t.Token || strings.ContainsAny(t.Token, " \t\r\n") {
 		return errors.New("access token must contain no whitespace")
 	}
@@ -510,6 +548,8 @@ func joinHuman(row *Token, profile Profile, now time.Time) (Joined, error) {
 		for k := range row.Joiners {
 			if row.Joiners[k].Profile.Handle == profile.Handle {
 				row.Joiners[k].Profile = profile
+				// Back in through the same link: removed no longer.
+				row.Joiners[k].Removed = time.Time{}
 			}
 		}
 		return Joined{}, nil

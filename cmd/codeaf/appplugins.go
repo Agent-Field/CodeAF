@@ -306,3 +306,66 @@ func (b *appBackend) connectedPluginQuestion(q session.Question) session.Questio
 	}
 	return q
 }
+
+// SavedMCPServers reads the owner's saved endpoints. Saving settings does not
+// arm tools or make a request to the endpoint.
+func (b *appBackend) SavedMCPServers() ([]config.MCPServer, error) {
+	rows, err := config.SavedMCPServers(b.crewProfile())
+	if err != nil {
+		return nil, appEngineError(err)
+	}
+	return rows, nil
+}
+
+func (b *appBackend) SaveMCPServer(id string, rev int, spec config.MCPServerSpec) (config.MCPServer, error) {
+	row, err := config.SaveMCPServer(b.crewProfile(), id, rev, spec)
+	switch {
+	case errors.Is(err, config.ErrMCPServerInvalid):
+		err = appwire.Errorf(appwire.CodeBadParams, "%s", err)
+	case errors.Is(err, config.ErrMCPServerStale):
+		err = appwire.Errorf(appwire.CodeConflict, "%s", err)
+	case errors.Is(err, config.ErrMCPServerMissing):
+		err = appwire.Errorf(appwire.CodeNotFound, "%s", err)
+	case err != nil:
+		err = appEngineError(err)
+	}
+	if err == nil {
+		b.emit.Emit(appwire.EventPluginsChanged, appwire.PluginsChanged{ID: row.ID})
+	}
+	return row, err
+}
+
+// GoogleDay reads the person's own Google for Today's aside, with no model: a
+// Google that is not connected answers empty, and a half whose read capability
+// the person turned off is not read.
+func (b *appBackend) GoogleDay(p appwire.PluginsGoogleDayParams) (connect.GoogleDayData, error) {
+	m, err := b.pluginManager()
+	if err != nil {
+		return connect.GoogleDayData{}, err
+	}
+	const google = "google"
+	if !m.Connected(google) {
+		return connect.GoogleDayData{}, nil
+	}
+	// Ask governs a model's calls: it puts the question before an agent's
+	// tool runs. This read has no model; it is the person's own aside showing
+	// them their own counts, so only Off withholds it.
+	reads := connect.GoogleDayReads{
+		Mail:     m.CapabilityState(google, "mail-read") != connect.StateOff,
+		Calendar: m.CapabilityState(google, "calendar-read") != connect.StateOff,
+	}
+	if !reads.Mail && !reads.Calendar {
+		return connect.GoogleDayData{}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client, err := m.Client(ctx, google)
+	if err != nil {
+		return connect.GoogleDayData{}, appEngineError(err)
+	}
+	day, err := connect.GoogleDay(ctx, client, p.Timezone, time.Now(), reads)
+	if err != nil {
+		return connect.GoogleDayData{}, appEngineError(err)
+	}
+	return day, nil
+}

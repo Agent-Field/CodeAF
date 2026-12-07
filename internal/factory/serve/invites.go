@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/mail"
 	"slices"
@@ -49,7 +50,9 @@ var errInviteGone = errors.New("that invite is not there any more")
 
 func (h *Handler) inviteRoutes() {
 	h.route("/v1/invites", map[string]http.HandlerFunc{http.MethodGet: h.listInvites, http.MethodPost: h.postInvite})
+	h.inviteSuggestionRoutes()
 	h.route("/v1/invites/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.withdrawInvite})
+	h.read("/v1/invites/{id}/copy", h.copyInvite)
 	h.route("/v1/invites/{id}/resend", map[string]http.HandlerFunc{http.MethodPost: h.resendInvite})
 	h.route("/v1/me/welcome", map[string]http.HandlerFunc{http.MethodGet: h.myWelcome})
 	h.route("/v1/me/welcome/seen", map[string]http.HandlerFunc{http.MethodPost: h.seenWelcome})
@@ -120,6 +123,9 @@ func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, s
 	if err != nil {
 		return api.Invite{}, "", err
 	}
+	if in.Guest && (len(wsIDs) == 0 || in.Team != "") {
+		return api.Invite{}, "", inviteInvalid("a guest is invited to at least one project and to no team")
+	}
 	now := h.now()
 	by := h.orgActor(r)
 	secret, err := tokens.Mint()
@@ -150,7 +156,7 @@ func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, s
 		row = secret
 		row.Created, row.Expires, row.InvitedBy = now, now.Add(tokens.HumanLinkTTL), by
 		row.AccessLink, row.MaxUses, row.InvitedName = true, 1, in.Name
-		row.Invite = &tokens.Invite{Email: in.Email, Name: in.Name, Team: in.Team, Workstreams: wsIDs}
+		row.Invite = &tokens.Invite{Email: in.Email, Name: in.Name, Team: in.Team, Workstreams: wsIDs, Guest: in.Guest}
 		return append(rows, row), nil
 	})
 	if err != nil {
@@ -168,6 +174,11 @@ func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, s
 // sameInvitee is whether old is the open invite in would refresh.
 func sameInvitee(old tokens.Token, in api.InviteNew, now time.Time) bool {
 	if old.Invite == nil || old.Revoked || !old.Invite.Settled.IsZero() || old.Used() > 0 {
+		return false
+	}
+	// A guest invite and a member invite are never one invite: refreshing
+	// one into the other would change what the person is admitted to.
+	if old.Invite.Guest != in.Guest {
 		return false
 	}
 	if in.Email != "" {
@@ -245,6 +256,10 @@ func (h *Handler) shareWithInvitee(row tokens.Token, by string) error {
 			ws.Shares = append(slices.Clone(ws.Shares), factory.Share{Kind: factory.ShareToPerson, ID: ref, Role: factory.RoleEdit})
 			ws.PeopleAdded = maps1(ws.PeopleAdded)
 			ws.PeopleAdded[factory.ShareToPerson+":"+ref] = now.Format(time.RFC3339)
+			if who := factory.NormalizeHandle(by); who != "" {
+				ws.PeopleAddedBy = maps1(ws.PeopleAddedBy)
+				ws.PeopleAddedBy[factory.ShareToPerson+":"+ref] = who
+			}
 			ws.UpdatedAt = now
 			all[id] = ws
 			changed = append(changed, id)
@@ -305,7 +320,7 @@ func (h *Handler) inviteWire(row tokens.Token, now time.Time) api.Invite {
 		inv = &tokens.Invite{}
 	}
 	out := api.Invite{ID: row.ID, Ref: tokens.InviteRef(row.ID), Email: inv.Email, Name: inv.Name, Team: inv.Team,
-		Workstreams: slices.Clone(inv.Workstreams), WorkstreamNames: []string{}, InvitedBy: row.InvitedBy,
+		Workstreams: slices.Clone(inv.Workstreams), WorkstreamNames: []string{}, InvitedBy: row.InvitedBy, Guest: inv.Guest,
 		CreatedAt: row.Created, ExpiresAt: row.Expires, State: api.InviteInvited, Handle: inv.Handle,
 		Emailed: !inv.Emailed.IsZero() && !inv.Emailed.Before(row.Expires.Add(-tokens.HumanLinkTTL))}
 	if out.Workstreams == nil {
@@ -324,6 +339,8 @@ func (h *Handler) inviteWire(row tokens.Token, now time.Time) api.Invite {
 	if members := row.Members(); len(members) > 0 {
 		at := members[0].Joined
 		out.State, out.JoinedAt, out.Handle = api.InviteJoined, &at, members[0].Profile.Handle
+	} else if !row.DeclinedAt.IsZero() {
+		out.State = api.InviteDeclined
 	} else if row.Reason(now) == "expired" {
 		out.State = api.InviteExpired
 	}
@@ -342,13 +359,37 @@ func (h *Handler) listInvites(w http.ResponseWriter, r *http.Request) {
 	now := h.now()
 	out := api.Invites{Invites: []api.Invite{}, Mailer: h.config.SendMail != nil}
 	for _, row := range rows {
-		if row.Invite == nil || row.Revoked {
+		if row.Invite == nil || row.Revoked && row.DeclinedAt.IsZero() {
 			continue
 		}
 		out.Invites = append(out.Invites, h.inviteWire(row, now))
 	}
 	sort.SliceStable(out.Invites, func(i, j int) bool { return out.Invites[i].CreatedAt.Before(out.Invites[j].CreatedAt) })
 	h.write(w, http.StatusOK, out)
+}
+
+// copyInvite reads the existing link without refreshing or mailing it.
+func (h *Handler) copyInvite(w http.ResponseWriter, r *http.Request) {
+	if !h.requireOperator(w, r) || !h.requireVerb(w, h.config.TokensPath != "" && h.config.Store != nil) {
+		return
+	}
+	rows, err := tokens.Load(h.config.TokensPath)
+	if h.failed(w, err) {
+		return
+	}
+	id := r.PathValue("id")
+	for _, row := range rows {
+		if row.ID != id || row.Invite == nil || row.Revoked {
+			continue
+		}
+		if row.Token == "" || row.Expires.IsZero() || row.Reason(h.now()) != "" || row.Used() > 0 || !row.Invite.Settled.IsZero() {
+			h.fail(w, http.StatusUnprocessableEntity, "only a pending, unexpired invitation can be copied")
+			return
+		}
+		h.write(w, http.StatusOK, api.InviteCopy{URL: accessLinkURL(h.factory.Address, row), ExpiresAt: row.Expires})
+		return
+	}
+	h.inviteFailed(w, errInviteGone)
 }
 
 // resendInvite is Send again: the same invite with a new link for seven more
@@ -486,25 +527,45 @@ func (h *Handler) rebindPerson(r *http.Request, from, to, by string, keep bool) 
 		var changed []string
 		for id, ws := range all {
 			at := slices.IndexFunc(ws.Shares, func(s factory.Share) bool { return s.Kind == factory.ShareToPerson && s.ID == from })
-			if at < 0 {
+			// Whoever `from` added reads as added by `to` from now on: the
+			// people list never names a person (or an invite) that is gone.
+			addedSome := slices.Contains(slices.Collect(maps.Values(ws.PeopleAddedBy)), from)
+			if at < 0 && !addedSome {
 				continue
 			}
 			befores[id] = ws
-			role := ws.Shares[at].Role
-			shares := slices.Delete(slices.Clone(ws.Shares), at, at+1)
-			if keep {
-				if j := slices.IndexFunc(shares, func(s factory.Share) bool { return s.Kind == factory.ShareToPerson && s.ID == to }); j >= 0 {
-					shares[j].Role = factory.HigherRole(shares[j].Role, role)
-				} else if !(ws.Owner.Kind == api.OwnerPerson && ws.Owner.ID == to) {
-					shares = append(shares, factory.Share{Kind: factory.ShareToPerson, ID: to, Role: role})
+			if at >= 0 {
+				role := ws.Shares[at].Role
+				shares := slices.Delete(slices.Clone(ws.Shares), at, at+1)
+				if keep {
+					if j := slices.IndexFunc(shares, func(s factory.Share) bool { return s.Kind == factory.ShareToPerson && s.ID == to }); j >= 0 {
+						shares[j].Role = factory.HigherRole(shares[j].Role, role)
+					} else if !(ws.Owner.Kind == api.OwnerPerson && ws.Owner.ID == to) {
+						shares = append(shares, factory.Share{Kind: factory.ShareToPerson, ID: to, Role: role})
+					}
+				}
+				ws.Shares = shares
+				ws.PeopleAdded = maps1(ws.PeopleAdded)
+				if added, ok := ws.PeopleAdded[factory.ShareToPerson+":"+from]; ok {
+					delete(ws.PeopleAdded, factory.ShareToPerson+":"+from)
+					if keep {
+						ws.PeopleAdded[factory.ShareToPerson+":"+to] = added
+					}
+				}
+				if addedBy, ok := ws.PeopleAddedBy[factory.ShareToPerson+":"+from]; ok {
+					ws.PeopleAddedBy = maps1(ws.PeopleAddedBy)
+					delete(ws.PeopleAddedBy, factory.ShareToPerson+":"+from)
+					if keep {
+						ws.PeopleAddedBy[factory.ShareToPerson+":"+to] = addedBy
+					}
 				}
 			}
-			ws.Shares = shares
-			ws.PeopleAdded = maps1(ws.PeopleAdded)
-			if added, ok := ws.PeopleAdded[factory.ShareToPerson+":"+from]; ok {
-				delete(ws.PeopleAdded, factory.ShareToPerson+":"+from)
-				if keep {
-					ws.PeopleAdded[factory.ShareToPerson+":"+to] = added
+			if addedSome {
+				ws.PeopleAddedBy = maps1(ws.PeopleAddedBy)
+				for k, v := range ws.PeopleAddedBy {
+					if v == from {
+						ws.PeopleAddedBy[k] = to
+					}
 				}
 			}
 			ws.UpdatedAt = now
@@ -616,13 +677,16 @@ func (h *Handler) myWelcome(w http.ResponseWriter, r *http.Request) {
 	}
 	h.settleInvites(r)
 	row, ok := h.welcomeRow(handle)
-	if !ok || !row.Invite.WelcomeSeen.IsZero() {
+	if !ok {
 		h.write(w, http.StatusOK, out)
 		return
 	}
+	// Got it ends the line, never the record of how the caller came in.
 	wire := h.inviteWire(row, h.now())
-	out.Show, out.InvitedBy, out.InvitedByName = true, row.InvitedBy, h.personNames()(row.InvitedBy)
+	out.Show, out.InvitedBy, out.InvitedByName = row.Invite.WelcomeSeen.IsZero(), row.InvitedBy, h.personNames()(row.InvitedBy)
 	out.Workstreams, out.WorkstreamNames, out.Team, out.TeamName = wire.Workstreams, wire.WorkstreamNames, wire.Team, wire.TeamName
+	joined := row.Invite.Settled.UTC()
+	out.JoinedAt = &joined
 	h.write(w, http.StatusOK, out)
 }
 
@@ -656,7 +720,10 @@ func tokenHash(secret string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// closeInvitesOf ends every invite that admitted handle; the list skips an ended invite.
+// closeInvitesOf ends the standing of a removed person on every link that admitted them, in one save. A named
+// invite carries the handle it admitted and is revoked, which the list skips. An anonymous access link carries
+// none, so it cannot be found by handle and cannot be revoked (that would turn away the others who joined by it):
+// the person's own use is marked removed instead. Either way the use stays spent, so no link reopens.
 func closeInvitesOf(path, handle string, now time.Time) error {
 	if path == "" {
 		return nil
@@ -667,6 +734,7 @@ func closeInvitesOf(path, handle string, now time.Time) error {
 			if t.Invite != nil && !t.Revoked && t.Invite.Handle != "" && factory.NormalizeHandle(t.Invite.Handle) == handle {
 				t.TokenHash, t.Token, t.Revoked, t.RevokedAt = tokenHash(t.Token), "", true, now.UTC()
 			}
+			t.EndMember(handle, now)
 		}
 		return rows, nil
 	})

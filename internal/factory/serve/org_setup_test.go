@@ -271,3 +271,21 @@ func hasTeamShare(ws factory.OrgWorkstream, team string) bool {
 	}
 	return false
 }
+
+func TestAttachFactoryToOrganizationRequiresOperatorAndRevision(t *testing.T) {
+	o := newWSOrg(t)
+	path := "/v1/org/factory"
+	body := map[string]any{"url": "https://factory.example", "revision": 0}
+	o.do(t, "abir", "PUT", path, -1, body, 403, nil)
+	o.do(t, "owner", "PUT", path, -1, body, 200, nil)
+	body["url"] = "https://other.example"
+	o.do(t, "owner", "PUT", path, -1, body, 409, nil)
+	var p struct {
+		FactoryURL      string `json:"factory_url"`
+		FactoryRevision int    `json:"factory_revision"`
+	}
+	o.do(t, "abir", "GET", "/v1/org", -1, nil, 200, &p)
+	if p.FactoryURL != "https://factory.example" || p.FactoryRevision != 1 {
+		t.Fatalf("organization attachment: %+v", p)
+	}
+}

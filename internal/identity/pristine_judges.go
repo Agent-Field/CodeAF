@@ -7,7 +7,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +23,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/skills"
 	"github.com/Agent-Field/codeaf/internal/sqliteuri"
 
-	_ "modernc.org/sqlite" // reads the memory graph, which is a SQLite file
+	"modernc.org/sqlite" // reads the memory graph, which is a SQLite file
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // A judge says whether one entry of a home, a file or a folder, holds anything
@@ -33,18 +37,155 @@ type rules map[string]judge
 
 // within judges a folder by its entries: each must match a glob in the rules and
 // be no use. An entry that no glob names is use, so an unknown file stays safe.
+//
+// A folder that is still being written to has entries that cannot be judged yet
+// (a database its creator holds locked, an entry that was renamed away between
+// the listing and the read). Those are not use, and they are not "no use"
+// either: the folder answers [errUnsettled] for them, but only after every other
+// entry has been read, so work found beside them is still reported at once.
 func within(r rules) judge {
 	return func(path string) (bool, error) {
 		entries, err := os.ReadDir(path)
 		if err != nil {
-			return true, err
+			return true, settle(path, err)
 		}
+		var pending error
 		for _, e := range entries {
-			if used, err := r.of(e.Name())(filepath.Join(path, e.Name())); used || err != nil {
+			child := filepath.Join(path, e.Name())
+			used, err := r.of(e.Name())(child)
+			if err = settle(child, err); errors.Is(err, errUnsettled) {
+				pending = err
+				continue
+			}
+			if used || err != nil {
 				return true, err
 			}
 		}
+		if pending != nil {
+			return true, pending
+		}
 		return false, nil
+	}
+}
+
+// errUnsettled says a judge could not tell yet because what it reads is being
+// written right now. It is an answer of "ask again shortly", never of "use":
+// [Joinable] asks again within a bound, and [Pristine] keeps its old answer.
+var errUnsettled = errors.New("a start-up write is still in flight")
+
+// settle turns the errors that only a write in flight causes into
+// [errUnsettled]: SQLite's lock refusal, and an entry that is gone now (the
+// listing named it and the read did not find it, or SQLite could not open a file
+// that was renamed away in between). A path that still exists is not gone (a
+// symlink whose target is missing is something the person set up, and stays
+// use), so the entry is looked up again, without following a link, before it is
+// called vanished.
+func settle(path string, err error) error {
+	switch {
+	case err == nil || errors.Is(err, errUnsettled):
+		return err
+	case databaseBusy(err):
+		return fmt.Errorf("%w: %s is locked by its writer", errUnsettled, filepath.Base(path))
+	case errors.Is(err, fs.ErrNotExist) || databaseCannotOpen(err):
+		if _, lerr := os.Lstat(path); errors.Is(lerr, fs.ErrNotExist) {
+			return fmt.Errorf("%w: %s was renamed away", errUnsettled, filepath.Base(path))
+		}
+	}
+	return err
+}
+
+// databaseBusy is SQLite refusing a read because a writer holds the file: the
+// lock the creator of a database takes while it makes the file, and the one a
+// commit takes for its last moments. Extended result codes keep the primary
+// code in the low byte.
+func databaseBusy(err error) bool {
+	code, ok := sqliteCode(err)
+	return ok && (code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED)
+}
+
+// databaseCannotOpen is SQLite not finding the file it was told to open, which
+// is also what a database renamed away mid-read looks like.
+func databaseCannotOpen(err error) bool {
+	code, ok := sqliteCode(err)
+	return ok && code == sqlite3.SQLITE_CANTOPEN
+}
+
+func sqliteCode(err error) (int, bool) {
+	var e *sqlite.Error
+	if !errors.As(err, &e) {
+		return 0, false
+	}
+	return e.Code() & 0xff, true
+}
+
+// exactTemp are the names a start's writes use that carry no random part: the
+// copy of the device name and of the app's saved state waiting to be renamed, and
+// the rollback journal of each database a start makes.
+var exactTemp = map[string]bool{
+	"device-name.new": true, "state.json.new": true,
+	"graph.db-journal": true, "knowledge.sqlite-journal": true, "automations.db-journal": true, "afi-brain.db-journal": true,
+}
+
+// randomTemp are the names the atomic writers of a start make with
+// os.CreateTemp: a fixed front, a random number, a fixed back. The identity and
+// device files, the settings, the services record, the automations salt, the
+// model catalog cache and the crew credential digest each have one.
+var randomTemp = []struct{ front, back string }{
+	{".tmp-", ""}, {".config-", ".json"}, {".services-", ""}, {".salt-", ""},
+	{"model-catalog.json.", ""}, {".crew-credentials-", ".json"},
+}
+
+// generatedNumber is what os.CreateTemp puts in a name: a uint32 written in
+// decimal, without leading zeros. Nothing a start makes is spelled any other way,
+// so a longer, larger or padded number is a name a person chose.
+func generatedNumber(s string) bool {
+	n, err := strconv.ParseUint(s, 10, 32)
+	return err == nil && strconv.FormatUint(n, 10) == s
+}
+
+// tempName says whether name is one a start's atomic writes or database makers use.
+func tempName(name string) bool {
+	if exactTemp[name] {
+		return true
+	}
+	for _, shape := range randomTemp {
+		if rest, ok := strings.CutPrefix(name, shape.front); ok {
+			if rest, ok = strings.CutSuffix(rest, shape.back); ok && generatedNumber(rest) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// atomicTemp is for the temporary file an atomic write leaves between creating
+// it and renaming it into place (or after a crash between the two), and for the
+// journal of a database that is being made. Only a regular file of one of those
+// exact shapes can be one, so a folder, a link or a name a person chose stays
+// use. What it holds is not read: the files these become are never judged by
+// their content either. Those that are use [contentTemp].
+func atomicTemp(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return true, err
+	}
+	return !info.Mode().IsRegular() || !tempName(filepath.Base(path)), nil
+}
+
+// contentTemp is the temporary file of a write whose destination is judged by
+// what it holds (the app's saved state, the services record, the credential
+// digest), so a copy that holds anything is judged the same way: what a crash left
+// there is the person's if it would be in the file it was about to become. One
+// that holds nothing yet is a write that has only just begun.
+func contentTemp(target judge) judge {
+	return func(path string) (bool, error) {
+		if used, err := atomicTemp(path); used || err != nil {
+			return used, err
+		}
+		if info, err := os.Lstat(path); err != nil || info.Size() == 0 {
+			return err != nil, err
+		}
+		return target(path)
 	}
 }
 

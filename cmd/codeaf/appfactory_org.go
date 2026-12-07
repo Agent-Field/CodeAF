@@ -22,14 +22,85 @@ import (
 
 var _ appwire.FactoryOrg = (*appBackend)(nil)
 
+type appOrgReadScopeKey struct{}
+
+type appOrgReadScope struct {
+	id    string
+	row   appFactoryRow
+	token string
+	check func() error
+}
+
+// FactoryOrgSoloDirectory confirms the compatibility case for the old
+// people search RPC. Only the mode from the anonymous probe is retained.
+func (b *appBackend) FactoryOrgSoloDirectory(ctx context.Context, id string) (bool, error) {
+	h := b.factoryHub()
+	row, token, err := h.lookup(id)
+	if err != nil || token != "" || row.Local || id == appLocalID || row.Mode != "" && row.Mode != api.FactorySolo {
+		return false, err
+	}
+	mode, err := h.probeMode(ctx, row)
+	if err != nil || mode != api.FactorySolo {
+		return false, err
+	}
+	current, credential, err := h.lookup(id)
+	if err != nil {
+		return false, err
+	}
+	if credential != "" || current.URL != row.URL || current.Local {
+		return false, appwire.Errorf(appwire.CodeConflict, "the sign-in changed while this was loading; try again")
+	}
+	return true, ctx.Err()
+}
+
+func (b *appBackend) FactoryOrgReadScope(ctx context.Context, id string) (context.Context, func() error, error) {
+	h := b.factoryHub()
+	row, token, err := h.lookup(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if token == "" {
+		return nil, nil, appwire.Errorf(appwire.CodeSignedOut, "sign in to this organization")
+	}
+	check := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current, credential, err := h.lookup(id)
+		if err != nil {
+			return err
+		}
+		if credential != token || current.URL != row.URL {
+			return appwire.Errorf(appwire.CodeConflict, "the sign-in changed while this was loading; try again")
+		}
+		return nil
+	}
+	scope := &appOrgReadScope{id: id, row: row, token: token, check: check}
+	return context.WithValue(ctx, appOrgReadScopeKey{}, scope), check, nil
+}
+
 // FactoryOrgCall sends req once. A read that cannot reach the server is
 // unreachable; a write that may have left is uncertain, never retried. A 2xx
 // answer is decoded into out (a 204 leaves it as it is).
 func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.OrgRequest, out any) error {
 	h := b.factoryHub()
-	row, token, err := h.credentialed(ctx, id)
-	if err != nil {
-		return err
+	var row appFactoryRow
+	var token string
+	scope, _ := ctx.Value(appOrgReadScopeKey{}).(*appOrgReadScope)
+	if scope != nil {
+		if scope.id != id || req.Method != http.MethodGet {
+			return appwire.Errorf(appwire.CodeBadParams, "read scope does not match the request")
+		}
+		if err := scope.check(); err != nil {
+			return err
+		}
+		row, token = scope.row, scope.token
+	} else {
+		var err error
+		row, token, err = h.credentialed(ctx, id)
+		if err != nil {
+			return err
+		}
 	}
 	write := req.Method != http.MethodGet
 	var body io.Reader
@@ -48,6 +119,9 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	}
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("User-Agent", "codeaf-app")
+	if req.TaskCrewDoer {
+		r.Header.Set(api.TaskCrewDoerHeader, "1")
+	}
 	if req.RawBody != nil {
 		r.Header.Set("Content-Type", req.ContentType)
 	} else if body != nil {
@@ -62,7 +136,11 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := h.client.Do(r)
+	client := h.client
+	if req.Timeout > client.Timeout {
+		client = &http.Client{Transport: client.Transport, Timeout: req.Timeout, CheckRedirect: client.CheckRedirect, Jar: client.Jar}
+	}
+	resp, err := client.Do(r)
 	if err != nil {
 		if write {
 			return orgUncertain(appFactoryWriteError(err))
@@ -73,7 +151,9 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	// A workstream carries its pages whole, so the answer may be larger than
 	// a job write's; it is still bounded, and refused rather than cut.
 	most := int64(appFactoryBody)
-	if req.MaxAnswer > most {
+	if scope != nil && req.MaxAnswer > 0 {
+		most = req.MaxAnswer
+	} else if req.MaxAnswer > most {
 		// A canvas's snapshot, op log or asset is allowed more.
 		most = req.MaxAnswer
 	}
@@ -87,21 +167,27 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 		}
 		return appwire.Errorf(appwire.CodeTooLarge, "the factory's answer is too large to read")
 	}
-	if err := h.staleCredential(id, token); err != nil && !write {
+	if scope != nil {
+		if err := scope.check(); err != nil {
+			return err
+		}
+	} else if err := h.staleCredential(id, token); err != nil && !write {
 		return err
 	}
 	reply := appFactoryReply{status: resp.StatusCode, header: resp.Header, body: data}
 	if reply.status < 200 || reply.status >= 300 {
 		err := orgFailure(reply, write)
-		if w, ok := err.(*appwire.Error); ok && w.Code == appwire.CodeSignedOut {
+		if w, ok := err.(*appwire.Error); scope == nil && ok && w.Code == appwire.CodeSignedOut {
 			h.refused(id, token)
 		}
 		return err
 	}
-	h.touch(id)
-	// The connection answers as an organization, so its changes are
-	// followed from here on (appfactory_org_events.go).
-	h.followOrg(id, token)
+	if scope == nil {
+		h.touch(id)
+		// Ordinary organization calls activate event following. Saved
+		// projections must never open a second, active request.
+		h.followOrg(id, token)
+	}
 	if raw, ok := out.(*appwire.OrgBytes); ok {
 		// An asset is its bytes, not JSON.
 		raw.Data, raw.Type = data, resp.Header.Get("Content-Type")
@@ -140,6 +226,9 @@ func orgFailure(r appFactoryReply, write bool) error {
 	case r.status == http.StatusForbidden:
 		return appwire.Errorf(appwire.CodeForbidden, "%s", or("the organization does not let you do that"))
 	case r.status == http.StatusConflict:
+		if quote := appQuoteOverrunRefusal(r); quote != nil {
+			return quote
+		}
 		e := appwire.Errorf(appwire.CodeConflict, "%s", or("the organization refused that as things stand"))
 		// A live document's refusals say what to do next by their reason
 		// (seeded, reset, snapshot_needed), so the desk is told it. A canvas

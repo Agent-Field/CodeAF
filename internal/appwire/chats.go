@@ -1,6 +1,9 @@
 package appwire
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 const (
 	FeatureChatsTake = "chats.take"
@@ -20,14 +23,34 @@ const (
 	// computer puts in the chat's queue, so it runs when the turn there ends.
 	// It is absent while the account's hosted sync storage is off ([ChatsSendOffer]).
 	FeatureChatsSend = "chats.send"
-	// FeatureChatsRead says agents.entries follows saved remote heads without taking the chat.
+	// FeatureChatsRead says agents.entries follows saved remote heads without
+	// taking the chat. It means that and nothing else: a client that sees it
+	// has NOT been told the chats.read method exists (that is
+	// [FeatureChatsReadPaged]), so the word keeps the one meaning it was
+	// shipped with.
 	FeatureChatsRead = "chats.read"
+	// FeatureChatsReadPaged says the chats.read method exists: the transcript
+	// of a chat another computer holds, read page by page from what that
+	// computer last sealed, fetching only the chunks under the page and
+	// keeping them in the store a later agents.take fetches into, without
+	// taking the chat and without downloading its project folder. It is a
+	// word of its own, added beside [FeatureChatsRead] and never in its place,
+	// because the two arrived on different branches and a client must be able
+	// to tell which one it got. It is absent unless a relay is configured AND
+	// the engine codeaf seals with can read one path of a snapshot (a
+	// capability that cannot work is absent).
+	FeatureChatsReadPaged = "chats.read.paged"
 	// FeatureChatsCrew says chat rows carry crew, crew_name, crew_manager and
 	// crew_kind: the crew a chat belongs to on the computer that holds it, so a
 	// client can show a crew made on another computer as one crew. A row from
 	// a holder whose build or relay does not say carries none (a loose row).
 	FeatureChatsCrew = "chats.crew"
 	FeatureSyncRelay = "sync.relay"
+	// FeatureChatsLive says chats.open_live and chats.live_keyboard exist and
+	// chat rows carry can_live: a chat another computer holds can be opened as a
+	// live view and typed into there, with nothing moved. It is absent unless
+	// the engine can dial that computer and remote control is on.
+	FeatureChatsLive = "chats.live"
 	EventChatChanged = "chat.changed"
 	EventChatRemoved = "chat.removed"
 )
@@ -75,6 +98,9 @@ type ChatRow struct {
 	// Working says the holder has a turn or background work still to settle
 	// and save (status running only). Absent while it is merely open there.
 	Working bool `json:"working,omitempty"`
+	// CanLive says chats.open_live may be asked for this chat now: the computer
+	// holding it is online and running it, and this engine can dial it.
+	CanLive bool `json:"can_live,omitempty"`
 	// Notes are the messages this computer wrote to the chat while another
 	// computer held it, oldest first: waiting until that computer takes one into
 	// the chat's queue, then delivered. Delivered ones are kept while this engine
@@ -173,6 +199,56 @@ type TakeParams struct {
 type TakeResult struct {
 	Agent Agent `json:"agent"`
 }
+
+// ChatOpenLiveParams is chats.open_live: the chat another computer holds, by
+// its cell id.
+type ChatOpenLiveParams struct {
+	Cell string `json:"cell"`
+}
+
+// ChatOpenLiveResult is the chat as a local-looking agent. Its location carries
+// live; a send into it is agents.send, never chats.send.
+type ChatOpenLiveResult struct {
+	Agent Agent `json:"agent"`
+}
+
+// ChatLiveKeyboardParams is chats.live_keyboard: take, or only ask who holds,
+// the keyboard of an agent opened live.
+type ChatLiveKeyboardParams struct {
+	Agent string `json:"agent"`
+	Take  bool   `json:"take,omitempty"`
+}
+
+// ChatLiveKeyboardResult says who holds the keyboard now.
+type ChatLiveKeyboardResult struct {
+	Driver LiveDriver `json:"driver"`
+}
+
+// ChatsLiveOpener opens a chat another computer holds as a live view.
+type ChatsLiveOpener interface {
+	OpenLive(ChatOpenLiveParams) (Agent, error)
+	LiveKeyboard(ChatLiveKeyboardParams) (ChatLiveKeyboardResult, error)
+}
+
+// CallNoter is an optional engine door that hears of each agents.* call as it
+// arrives, before it is run. It must not block: it only notes that the person
+// touched the agent the params name.
+type CallNoter interface {
+	NoteCall(method string, params json.RawMessage)
+}
+
+// LiveRefused is the detail of a refused chats.open_live: the closed reason a
+// live door gives (not-running, not-allowed, holder-old, removed, ...), beside
+// the sentence the person reads.
+type LiveRefused struct {
+	Kind   string `json:"kind" enum:"live_refused"`
+	Reason string `json:"reason"`
+}
+
+// ChatsLiveOffer is an engine's answer to whether live views are on now. A
+// capability that cannot work is absent, not broken: an engine that answers
+// false does not advertise chats.live, so no client shows the verb.
+type ChatsLiveOffer interface{ ChatsLiveOffered() bool }
 type TakeCancelParams struct {
 	Cell string `json:"cell"`
 }
@@ -186,6 +262,43 @@ type HolderChanged struct {
 type ChatsTaker interface {
 	ListChats() (ChatsResult, error)
 	TakeAgent(TakeParams) (Agent, error)
+}
+
+// ChatReadParams asks for one page of a remote chat's transcript. Before is the
+// cursor a previous page answered; empty is the newest page. Limit is the
+// fewest entries a page holds before it reaches the start (a turn is never
+// split, so a page can hold more); zero or less is ChatReadLimit.
+type ChatReadParams struct {
+	Cell   string `json:"cell"`
+	Before string `json:"before,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+// ChatReadLimit is the page size when a client names none.
+const ChatReadLimit = 50
+
+// ChatReadResult is one page, oldest to newest within it, newest page first.
+// Entries are the same Entry agents.entries answers for a chat on this
+// computer. Before is the cursor of the next older page and More is false once
+// the page reaches the start of the transcript. Head is the snapshot the page
+// was read at, and SealedAtMs when that turn was sealed, when known. The
+// transcript is what the holder last sealed: a turn running there now is not
+// on it. FetchedBytes is what this call pulled from the relay, 0 when this
+// computer already held every byte it needed.
+type ChatReadResult struct {
+	Entries      []Entry `json:"entries"`
+	More         bool    `json:"more"`
+	Before       string  `json:"before,omitempty"`
+	Head         string  `json:"head"`
+	SealedAtMs   int64   `json:"sealed_at_ms,omitempty"`
+	FetchedBytes int64   `json:"fetched_bytes"`
+}
+
+// ChatsReader reads chats other computers hold. CanReadChats is asked at every
+// hello, so the feature appears and disappears with the relay and the engine.
+type ChatsReader interface {
+	CanReadChats() bool
+	ReadChat(ChatReadParams) (ChatReadResult, error)
 }
 
 // ChatsMover cancels a move agents.take is running or has queued.
@@ -223,6 +336,10 @@ type ChatPreviewReader interface {
 }
 
 func withChatsFeatures(h Hello, e Engine) Hello {
+	if d, ok := e.(ChatsStarter); ok && d.ChatsStartOffered() {
+		h = withFeature(h, FeatureChatsStart)
+		h = withFeature(h, "chats.start_context")
+	}
 	if _, ok := e.(ChatPreviewReader); ok {
 		h = withFeature(h, FeatureChatsPreview)
 	}
@@ -245,6 +362,14 @@ func withChatsFeatures(h Hello, e Engine) Hello {
 		if offer, asked := e.(ChatsSendOffer); !asked || offer.ChatsSendOffered() {
 			h = withFeature(h, FeatureChatsSend)
 		}
+	}
+	if _, ok := e.(ChatsLiveOpener); ok {
+		if offer, asked := e.(ChatsLiveOffer); asked && offer.ChatsLiveOffered() {
+			h = withFeature(h, FeatureChatsLive)
+		}
+	}
+	if d, ok := e.(ChatsReader); ok && d.CanReadChats() {
+		h = withFeature(h, FeatureChatsReadPaged)
 	}
 	if d, ok := e.(ChatsCrewer); ok && d.ChatRowsCarryCrews() {
 		h = withFeature(h, FeatureChatsCrew)
@@ -278,7 +403,7 @@ func init() {
 	methods["agents.take"] = typed(func(e Engine, p TakeParams) (*TakeResult, error) {
 		d, ok := e.(ChatsTaker)
 		if !ok {
-			return nil, Errorf(CodeUnknownMethod, "this engine does not continue chats here")
+			return nil, Errorf(CodeUnknownMethod, "this engine does not move chats here")
 		}
 		if _, err := required("cell", p.Cell); err != nil {
 			return nil, err
@@ -302,6 +427,43 @@ func init() {
 		}
 		got, err := d.SendToChat(p)
 		return &ChatSendResult{Note: got}, err
+	})
+	methods["chats.open_live"] = typed(func(e Engine, p ChatOpenLiveParams) (*ChatOpenLiveResult, error) {
+		d, ok := e.(ChatsLiveOpener)
+		if offer, asked := e.(ChatsLiveOffer); !ok || !asked || !offer.ChatsLiveOffered() {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not open chats on other computers live")
+		}
+		if _, err := required("cell", p.Cell); err != nil {
+			return nil, err
+		}
+		got, err := d.OpenLive(p)
+		return &ChatOpenLiveResult{Agent: got}, err
+	})
+	methods["chats.live_keyboard"] = typed(func(e Engine, p ChatLiveKeyboardParams) (*ChatLiveKeyboardResult, error) {
+		d, ok := e.(ChatsLiveOpener)
+		if offer, asked := e.(ChatsLiveOffer); !ok || !asked || !offer.ChatsLiveOffered() {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not open chats on other computers live")
+		}
+		if _, err := required("agent", p.Agent); err != nil {
+			return nil, err
+		}
+		got, err := d.LiveKeyboard(p)
+		return &got, err
+	})
+	methods["chats.read"] = typed(func(e Engine, p ChatReadParams) (*ChatReadResult, error) {
+		d, ok := e.(ChatsReader)
+		if !ok || !d.CanReadChats() {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not read chats on other computers")
+		}
+		if _, err := required("cell", p.Cell); err != nil {
+			return nil, err
+		}
+		if p.Limit <= 0 {
+			p.Limit = ChatReadLimit
+		}
+		got, err := d.ReadChat(p)
+		got.Entries = nonNil(got.Entries)
+		return &got, err
 	})
 	methods["agents.take_cancel"] = typed(func(e Engine, p TakeCancelParams) (*TakeCancelResult, error) {
 		d, ok := e.(ChatsMover)

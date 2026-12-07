@@ -101,7 +101,11 @@ func askAnswerText(q Question, answer Answer, theirs map[string]string, prior *A
 	if q.SecretAnswer() {
 		return secretAnswerText(q, answer)
 	}
-	return askAnswerLead(q, answer, prior) + "\n" + answerJSON(askInTheirKeys(answer, q, theirs))
+	lead := askAnswerLead(q, answer, prior)
+	if lines := askQuestionLines(q, answer); lines != "" {
+		lead += "\n" + lines
+	}
+	return lead + "\n" + answerJSON(askInTheirKeys(answer, q, theirs))
 }
 
 // askAnswerLead is that sentence. Its first word is the fact — answered,

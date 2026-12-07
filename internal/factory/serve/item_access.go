@@ -96,8 +96,12 @@ func (h *Handler) itemViewer(r *http.Request) (Viewer, error) {
 	v.Operator = v.Solo || h.isOperator(r)
 	v.Member = v.Solo || v.Member && !h.profileless(r)
 	if call, ok := agentCallOf(r); ok && call.agent != "" {
-		v.Agent = &acl.Agent{ID: call.agent, Sponsor: v.Handle}
-		v.Operator = v.Solo || v.Handle != "" && v.Handle == factory.NormalizeHandle(h.operatorLogin(r))
+		v.Agent = &acl.Agent{ID: call.agent, Sponsor: v.Handle, Only: call.only}
+		if call.bot == "" {
+			v.Operator = v.Solo || v.Handle != "" && v.Handle == factory.NormalizeHandle(h.operatorLogin(r))
+		} else {
+			v.Operator = false
+		}
 	}
 	return v, nil
 }
@@ -108,7 +112,7 @@ func (h *Handler) itemViewer(r *http.Request) (Viewer, error) {
 // naming a person) asks what someone may do.
 func (h *Handler) viewerOf(handle string) Viewer {
 	v := Viewer{Handle: factory.NormalizeHandle(handle), Teams: map[string]bool{}, acc: h.access()}
-	v.Member = v.Handle != ""
+	v.Member = v.Handle != "" && !h.isGuest(v.Handle)
 	if v.Member {
 		for _, team := range h.Membership().TeamsOf(v.Handle) {
 			v.Teams[team] = true
@@ -131,11 +135,19 @@ type Access struct {
 
 // access reads the policy and opens a grant reader for one request.
 func (h *Handler) access() *Access {
-	return h.accessAt(h.clock())
+	return h.accessAt(h.clock(), nil)
+}
+
+type accessSnapshot struct {
+	policy acl.Policy
+	grants func(kind, id string) []acl.Grant
 }
 
 // accessAt fixes the check time so the same rules can read an expiry audience.
-func (h *Handler) accessAt(now time.Time) *Access {
+func (h *Handler) accessAt(now time.Time, snapshot *accessSnapshot) *Access {
+	if snapshot != nil {
+		return &Access{policy: snapshot.policy, grants: snapshot.grants, now: func() time.Time { return now }}
+	}
 	policy := acl.DefaultPolicy()
 	if h.config.Store != nil {
 		var err error
@@ -284,15 +296,27 @@ func (acc *Access) tuplesFor(it Item) acl.Item {
 }
 
 // policyItem requires a private registration to have its own grant before sharing it.
-// The parent's relationships alone cannot open it.
+// The parent's relationships alone cannot open it, and neither can its own first
+// grant: a private registration that has been shared stays private and is its
+// owner's and its grantees' alone (Closed), so the space's shares, the space's
+// grants, the space's owner and the operator stay out of it. Otherwise sharing a
+// chat with one person would open it, title and all, to everyone who can see the
+// workstream.
 func (acc *Access) policyItem(it Item, tuples acl.Item) acl.Item {
 	if it.registered && it.Visibility == acl.Private && tuples.Private {
 		now, p := acc.time(), acc.rules()
-		tuples.Private = !slices.ContainsFunc(tuples.Grants, func(g acl.Grant) bool {
+		own := func(g acl.Grant) bool { return g.Resource.Kind == it.Kind && g.Resource.ID == it.ID }
+		shared := slices.ContainsFunc(tuples.Grants, func(g acl.Grant) bool {
 			_, exists := p.Role(g.Role)
-			return g.Resource.Kind == it.Kind && g.Resource.ID == it.ID && exists && g.Live(now) &&
+			return own(g) && exists && g.Live(now) &&
 				g.Subject.Kind != "agent" && (g.Subject.Kind != tuples.OwnerKind || g.Subject.ID != tuples.OwnerID)
 		})
+		if shared {
+			tuples.Closed = true
+			tuples.Shares = nil
+			tuples.Grants = slices.DeleteFunc(slices.Clone(tuples.Grants), func(g acl.Grant) bool { return !own(g) })
+			return tuples
+		}
 	}
 	if !tuples.Private && it.parentOwner.Kind != "" {
 		parent := accessSubject(it.parentOwner.Kind, it.parentOwner.ID)

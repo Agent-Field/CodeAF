@@ -28,7 +28,7 @@ func (engine) Start(ctx context.Context, spec session.RunSpec) session.RunSummar
 	// THE REVIEW ROUND IS ON for every task the chat's door opens: a leaf
 	// that lands done is checked against its acceptance, and a check that
 	// does not hold becomes a fix task the run waits on.
-	limits := Limits{CostUSD: spec.CostUSD, CostCeiling: spec.CostCeiling, Elapsed: spec.Elapsed, StepsPerTask: spec.StepsPerTask, ReviewRound: true}
+	limits := Limits{CostUSD: spec.CostUSD, CostCeiling: spec.CostCeiling, Elapsed: spec.Elapsed, StepsPerTask: spec.StepsPerTask, ReviewRound: !spec.SinglePart}
 	// THE CREW IS THE PROFILE'S, read again at each launch, and the seat's
 	// provider is the door's own completer through the one seam a test
 	// scripts ([CrewFactory]).
@@ -176,5 +176,5 @@ func init() { session.RegisterRunEngine(engine{}) }
 // engineWorkerOptions are what a chat's run hands each of its workers: where it
 // works, and whose conversation it acts for.
 func engineWorkerOptions(spec session.RunSpec) []WorkerOption {
-	return []WorkerOption{WithWorkspaceURI(spec.WorkspaceURI), WithWorkspaceSet(spec.WorkspaceSet), WithAgentDID(spec.AgentDID), WithConversation(spec.Conversation)}
+	return []WorkerOption{WithWorkspaceURI(spec.WorkspaceURI), WithWorkspaceSet(spec.WorkspaceSet), WithAgentDID(spec.AgentDID), WithConversation(spec.Conversation), func(w *BashWorker) { w.configureShare = spec.ConfigureWorkerShare }}
 }

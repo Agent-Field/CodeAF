@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -46,6 +47,13 @@ func (h *Handler) fillForYou(ws factory.OrgWorkstream, v Viewer, tasks []factory
 	if me == "" || len(tasks) == 0 {
 		return
 	}
+	if v.Agent == nil {
+		if follows, err := h.config.Store.FollowedTasks(ws.ID, me); err == nil {
+			for i := range tasks {
+				tasks[i].Following = follows[tasks[i].ID]
+			}
+		}
+	}
 	// Handed to you, shown once: a task handed to v that v has not opened.
 	if unopened, err := h.config.Store.HandedUnopened(ws.ID, me); err == nil && len(unopened) > 0 {
 		for i := range tasks {
@@ -55,7 +63,7 @@ func (h *Handler) fillForYou(ws factory.OrgWorkstream, v Viewer, tasks []factory
 		}
 	}
 	since := h.clock().Add(-forYouWindow).UTC().Format(time.RFC3339Nano)
-	unread, err := h.config.Store.UnreadComments(ws.ID, me, since)
+	unread, err := h.config.Store.UnreadTaskEvents(ws.ID, me, since)
 	if err != nil || len(unread) == 0 {
 		return
 	}
@@ -69,12 +77,22 @@ func (h *Handler) fillForYou(ws factory.OrgWorkstream, v Viewer, tasks []factory
 			continue
 		}
 		t := &tasks[i]
+		if c.Event.Kind != factory.TaskEventComment {
+			if t.Following && c.Followed {
+				if t.FollowUpdates == nil {
+					t.FollowUpdates = &factory.TaskFollowUpdates{}
+				}
+				t.FollowUpdates.Count++
+				t.FollowUpdates.Last = c.Event
+			}
+			continue
+		}
 		named := false
 		for _, m := range c.Event.Mentions {
 			named = named || factory.NormalizeHandle(m) == me
 		}
 		owns := t.Owner.Kind == factory.TaskOwnerPerson && factory.NormalizeHandle(t.Owner.ID) == me
-		if !owns && !named {
+		if !owns && !named && !(t.Following && c.Followed) {
 			continue
 		}
 		if t.ForYou == nil {
@@ -91,4 +109,30 @@ func (h *Handler) fillForYou(ws factory.OrgWorkstream, v Viewer, tasks []factory
 // failed mark leaves the comments unread, which is the safe side.
 func (h *Handler) markRead(ws factory.OrgWorkstream, v Viewer, task string) {
 	_ = h.config.Store.MarkTaskRead(ws.ID, task, v.Handle)
+}
+
+// followWorkstreamTask changes only the signed-in person's subscription.
+func (h *Handler) followWorkstreamTask(w http.ResponseWriter, r *http.Request) {
+	ws, v, task, _, ok := h.oneTask(w, r)
+	if !ok {
+		return
+	}
+	_, agent := agentCallOf(r)
+	_, afi := afiCallOf(r)
+	if v.Handle == "" || agent || afi {
+		h.fail(w, http.StatusForbidden, "only a signed-in person can follow a task")
+		return
+	}
+	var body api.TaskFollow
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	if body.On == nil {
+		h.fail(w, http.StatusUnprocessableEntity, "on is required")
+		return
+	}
+	if h.failed(w, h.config.Store.SetTaskFollowing(ws.ID, task.ID, v.Handle, *body.On)) {
+		return
+	}
+	h.write(w, http.StatusOK, api.TaskFollowState{Following: *body.On})
 }

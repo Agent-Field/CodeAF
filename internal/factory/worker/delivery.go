@@ -35,7 +35,13 @@ type pendingDelivery struct {
 	ReconciliationAt time.Time     `json:",omitzero"`
 	Thread           []factory.Message
 	Delivered        []string
-	Reason           string `json:",omitempty"`
+	// Conversations are the step rounds ([conversationKey]) whose
+	// conversations this request carries, marked sent once it lands.
+	Conversations []string `json:",omitempty"`
+	// StepMessages are the step messages whose receipts this request
+	// carries, forgotten once it lands.
+	StepMessages     []string `json:",omitempty"`
+	Reason           string   `json:",omitempty"`
 	Deadline         time.Time
 	NextAt           time.Time
 	Attempts         int
@@ -200,6 +206,13 @@ func (j *job) sendPending(ctx context.Context) bool {
 		j.acknowledged[id] = true
 	}
 	j.mu.Unlock()
+	if len(p.Conversations) > 0 && j.conversed == nil {
+		j.conversed = map[string]bool{}
+	}
+	for _, key := range p.Conversations {
+		j.conversed[key] = true
+	}
+	j.settleStepReceipts(p.StepMessages)
 	j.thread = append(j.thread, p.Thread...)
 	if len(j.thread) > factory.ThreadMost {
 		j.thread = j.thread[len(j.thread)-factory.ThreadMost:]
@@ -272,6 +285,9 @@ func (j *job) clearMirror() {
 		return
 	}
 	_ = os.Remove(j.o.Mirror.ItemPath(j.id))
+	// Every claim file a report kept was handed over before that report was
+	// prepared, so the factory holds what the job names and these are spare.
+	_ = j.o.Mirror.DeleteClaimFiles(j.id)
 }
 
 // A separately keyed, zero-cost question makes a deterministic reporting block

@@ -254,6 +254,22 @@ func (a *Agent) factoryJobName() string {
 	return ""
 }
 
+// JobLedgerNumber is the optional half of a [JobChat] that numbers the job
+// its calls are spent for, so each model call names it to the organization's
+// model door ([jobctx.With]).
+type JobLedgerNumber interface {
+	FactoryJobID() int
+}
+
+// factoryJobID is the number of the job this agent's calls are spent for, 0
+// for none.
+func (a *Agent) factoryJobID() int {
+	if numbered, ok := a.jobBudgetOf().(JobLedgerNumber); ok {
+		return numbered.FactoryJobID()
+	}
+	return 0
+}
+
 // jobChatOf is the job this conversation is the own chat of, asked of the
 // door ONCE PER AGENT: a conversation is made a job's before anything opens
 // it, and is never made another job's while it is open.

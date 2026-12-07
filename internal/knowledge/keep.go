@@ -3,6 +3,7 @@ package knowledge
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
@@ -29,10 +30,19 @@ const KeptPassagePrefix = "desk:"
 // to the Library ([KindWorkstreamFile]).
 const WorkstreamFileSourcePrefix = "workstream-file:"
 
+// UploadSourcePrefix starts the id of a file a person added from their own
+// disk ([KindUpload]): "upload:<hash>".
+const UploadSourcePrefix = "upload:"
+
+// KindUpload is the provenance of a file a person added from disk. Like a
+// kept workstream file it is theirs to vouch for, and it leads nowhere but
+// the Library, because the engine never keeps a path to the person's disk.
+const KindUpload = "upload"
+
 // DeliberateSource reports whether a source id is one a person added on
-// purpose: a kept workstream file or a kept passage.
+// purpose: a kept workstream file, a file from disk or a kept passage.
 func DeliberateSource(id string) bool {
-	return strings.HasPrefix(id, WorkstreamFileSourcePrefix) || strings.HasPrefix(id, KeptPassagePrefix)
+	return strings.HasPrefix(id, WorkstreamFileSourcePrefix) || strings.HasPrefix(id, UploadSourcePrefix) || strings.HasPrefix(id, KeptPassagePrefix)
 }
 
 // LearnedFromChats reports whether any of a page's evidence came from learning
@@ -103,4 +113,32 @@ func (v *Vault) Write(ctx context.Context, key, session string) error {
 	ctx = context.WithValue(ctx, deliberateKey{}, true)
 	ctx = WithOwnerSessions(provider.WithSession(ctx, session), []string{session})
 	return v.Flush(ctx, key, true)
+}
+
+// LearnedAt is the newest moment a chat said something the page was learned
+// from: the latest timestamp on its evidence from chats (not on what a person
+// added on purpose), as RFC 3339. It is "" for a page nothing was learned
+// into, or whose chat evidence carries no time.
+func LearnedAt(p Page) string {
+	var newest time.Time
+	note := func(list []Evidence) {
+		for _, e := range list {
+			if e.Source == "" || DeliberateSource(e.Source) || e.TS == "" {
+				continue
+			}
+			if at, err := time.Parse(time.RFC3339Nano, e.TS); err == nil && at.After(newest) {
+				newest = at
+			}
+		}
+	}
+	note(p.Evidence)
+	for _, s := range p.Sections {
+		for _, para := range s.Paragraphs {
+			note(para.Evidence)
+		}
+	}
+	if newest.IsZero() {
+		return ""
+	}
+	return newest.UTC().Format(time.RFC3339Nano)
 }

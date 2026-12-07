@@ -23,6 +23,9 @@ import (
 func Diff(prev, cur factory.Item) (factory.RunReport, bool) {
 	ps, cs := streamOf(prev), streamOf(cur)
 	var r factory.RunReport
+	if cur.ModelQuote != nil && !reflect.DeepEqual(prev.ModelQuote, cur.ModelQuote) {
+		r.ModelQuote = cur.ModelQuote
+	}
 	if !reflect.DeepEqual(prev.FollowUp, cur.FollowUp) {
 		r.FollowUp = cur.FollowUp
 	}
@@ -231,13 +234,13 @@ func stepsMoved(prev, cur []factory.Phase) []factory.StageReport {
 	var out []factory.StageReport
 	for _, ph := range cur {
 		old, seen := was[ph.Name]
-		if seen && reflect.DeepEqual(old.RoundCosts, ph.RoundCosts) && old.SkipReason == ph.SkipReason && old.Chat == ph.Chat && old.State == ph.State && old.Round == ph.Round && old.RoundLimit == ph.RoundLimit && reflect.DeepEqual(old.Verification, ph.Verification) && old.Started.Equal(ph.Started) && reflect.DeepEqual(old.Result, ph.Result) && reflect.DeepEqual(old.Rounds, ph.Rounds) && reflect.DeepEqual(old.Failure, ph.Failure) {
+		if seen && reflect.DeepEqual(old.RoundCosts, ph.RoundCosts) && old.SkipReason == ph.SkipReason && old.Chat == ph.Chat && old.State == ph.State && old.Round == ph.Round && old.RoundLimit == ph.RoundLimit && reflect.DeepEqual(old.Verification, ph.Verification) && old.Started.Equal(ph.Started) && reflect.DeepEqual(old.Result, ph.Result) && reflect.DeepEqual(old.Rounds, ph.Rounds) && reflect.DeepEqual(old.Failure, ph.Failure) && reflect.DeepEqual(old.Copies, ph.Copies) && reflect.DeepEqual(old.Checks, ph.Checks) {
 			continue
 		}
 		if ph.Kind == factory.StageGate && ph.State != factory.PhaseSkipped {
 			continue
 		}
-		step := factory.StageReport{RoundCosts: maps.Clone(ph.RoundCosts), Name: ph.Name, Chat: ph.Chat, SkipReason: ph.SkipReason, State: ph.State, Round: ph.Round, RoundLimit: ph.RoundLimit, Verification: ph.Verification, Started: ph.Started}
+		step := factory.StageReport{RoundCosts: maps.Clone(ph.RoundCosts), RoundModelCosts: factory.CloneRoundModelCosts(ph.RoundModelCosts), Name: ph.Name, Chat: ph.Chat, SkipReason: ph.SkipReason, State: ph.State, Round: ph.Round, RoundLimit: ph.RoundLimit, Verification: ph.Verification, Started: ph.Started, Copies: ph.Copies, Checks: ph.Checks}
 		if ph.State != factory.PhaseSkipped && ph.Result != nil && (!seen || !reflect.DeepEqual(old.Result, ph.Result)) {
 			res := *ph.Result
 			res.Edit = nil
@@ -277,7 +280,7 @@ func claimsMoved(prev, cur []factory.Claim) []factory.Claim {
 	for _, cl := range cur {
 		held := false
 		for _, p := range prev {
-			if p == cl {
+			if p.Same(cl) {
 				held = true
 				break
 			}

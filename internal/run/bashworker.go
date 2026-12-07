@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/agentdid"
@@ -58,11 +59,12 @@ import (
 // CODEAF_TASK_BELT names the older belt, so on that road not one byte of any
 // prompt, belt or landing changes — nothing constructs this worker.
 type BashWorker struct {
-	profileDir   string
-	store        *plandb.Store
-	workspace    string
-	model        string
-	conversation string
+	profileDir     string
+	store          *plandb.Store
+	workspace      string
+	model          string
+	conversation   string
+	configureShare func(*session.Config, string, func() int)
 	// always is the memory section over this place — every line kept for the
 	// person, this machine and this project — rendered by the door
 	// ([session.MemoryWorld]) and closed on by the worker's brief. It is the
@@ -184,7 +186,10 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 			return Report{}, fmt.Errorf("stamp the trajectory opening line: %w", err)
 		}
 	}
-	agent, err := session.NewBeltWorker(session.Config{
+	// The belt waits for each recorded end before executing the next call.
+	// A publication inside the tool can therefore name that next trajectory row.
+	var nextStep atomic.Int64
+	cfg := session.Config{
 		Effort:           w.taskEffort,
 		ApprovalGate:     session.BeltWorkerApprovalGate(w.profileDir),
 		Workspace:        w.workspace,
@@ -205,7 +210,11 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 		WorkerDID:           workerDID(w.store, task, w.agentDID),
 		AttributionOff:      w.attributionOff,
 		AttributionModelOff: w.attributionModelOff,
-	}, w.completer, &task, w.store.Path(), w.store.RootID(), w.conversation)
+	}
+	if w.configureShare != nil {
+		w.configureShare(&cfg, task.ID, func() int { return int(nextStep.Load()) })
+	}
+	agent, err := session.NewBeltWorker(cfg, w.completer, &task, w.store.Path(), w.store.RootID(), w.conversation)
 	if err != nil {
 		return Report{}, err
 	}
@@ -226,6 +235,8 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 	if len(past) > 0 {
 		stepNumber = past[len(past)-1].Step
 	}
+
+	nextStep.Store(int64(stepNumber + 1))
 
 	// THE BRIEF IS SAID ONCE, on the first round. Every round after it goes out
 	// on the harness's own note, because a round only begins again when the last
@@ -356,6 +367,7 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 					_ = appendTrajectory(storeDir, task.ID, Step{Kind: trajectoryEndKind, ExitsRecorded: true, Reason: "the record failed: " + err.Error()})
 					return Report{Steps: steps}, err
 				}
+				nextStep.Store(int64(stepNumber + 1))
 				// THE STEP IS NO LONGER RUNNING, so its live reading goes with it: the
 				// end-of-step append clears the live step the begin event published.
 				w.clearLiveStep(task.ID)

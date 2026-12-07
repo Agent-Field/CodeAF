@@ -8,8 +8,8 @@
 // them: discovery reads them IN PLACE and reports the original directory, so
 // the caller can register the folder itself as the artifact.
 //
-// The package is pure on purpose. It reads directories the foreign harnesses
-// own and writes nothing; it takes the project and home directories as
+// Discovery reads directories the foreign harnesses own without writing to them.
+// The package takes the project and home directories as
 // arguments rather than resolving them; and it knows nothing about the store —
 // what a discovery becomes is the resident's decision. That is what keeps the
 // scan testable against fixture trees, and keeps the fact shape another
@@ -379,12 +379,27 @@ func readSkill(dir, root, scope string, sized bool) (Skill, skillState) {
 	return skill, stateLoaded
 }
 
+// Description is the one-line description a SKILL.md's frontmatter gives, or
+// "" when the frontmatter has none or will not parse. It is the same lenient
+// read Discover makes, so a catalog says what the skill says about itself.
+func Description(text string) string {
+	_, description, _ := parseSkillMarkdown(text)
+	return description
+}
+
 // parseSkillMarkdown reads the frontmatter of one SKILL.md leniently, the way
 // the agentskills.io client guide recommends. Two kinds of defect, two
 // dispositions: a skill whose name breaks the field rules or does not match
 // its folder still LOADS, with the defect in the returned warning; a skill
 // with no description, no name, or frontmatter that will not parse is SKIPPED,
 // and the returned warning says why.
+// Describe is a SKILL.md's frontmatter description, one line, or "" when it
+// has none that parses.
+func Describe(text string) string {
+	_, description, _ := parseSkillMarkdown(text)
+	return description
+}
+
 func parseSkillMarkdown(text string) (name, description, warning string) {
 	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	if !strings.HasPrefix(normalized, "---\n") {

@@ -31,6 +31,10 @@ func (h *Handler) memberList() []api.Member {
 		}
 		return by[handle]
 	}
+	// guests joined only through a guest invite: their sign-in and sight
+	// below do not make them members either (guests.go). One who also joined
+	// by another link is a member.
+	guests, joined := map[string]bool{}, map[string]bool{}
 	for _, tok := range h.tokenRows() {
 		// An invite ended by Remove from <organization> (closeInvitesOf) no longer makes its joiner a member: the
 		// person removed is gone from People, while the row keeps counting its use so the link never reopens.
@@ -38,9 +42,16 @@ func (h *Handler) memberList() []api.Member {
 			continue
 		}
 		for _, joiner := range tok.Members() {
-			if joiner.Profile.Handle == "" {
+			// A joiner the operator removed (closeInvitesOf) keeps their spent use but is no longer a member.
+			if joiner.Profile.Handle == "" || !joiner.Removed.IsZero() {
 				continue
 			}
+			// A guest joins projects, never the organization.
+			if tok.Invite != nil && tok.Invite.Guest {
+				guests[factory.NormalizeHandle(joiner.Profile.Handle)] = true
+				continue
+			}
+			joined[factory.NormalizeHandle(joiner.Profile.Handle)] = true
 			m := take(joiner.Profile.Handle)
 			m.profile = joiner.Profile
 			if !joiner.Joined.IsZero() && (m.joined.IsZero() || joiner.Joined.Before(m.joined)) {
@@ -48,11 +59,18 @@ func (h *Handler) memberList() []api.Member {
 			}
 		}
 	}
+	guestOnly := func(handle string) bool {
+		handle = factory.NormalizeHandle(handle)
+		return guests[handle] && !joined[handle]
+	}
 	// Copy under each lock separately. Holding the viewer lock and then the
 	// session lock would invert the lock order liveSession uses.
 	if h.viewer != nil {
 		h.viewer.mu.Lock()
 		for handle, person := range h.viewer.people {
+			if guestOnly(handle) {
+				continue
+			}
 			m := take(handle)
 			if m.profile.Handle == "" {
 				m.profile = person.profile
@@ -75,7 +93,7 @@ func (h *Handler) memberList() []api.Member {
 	}
 	h.sessions.mu.Lock()
 	for _, session := range h.sessions.ids {
-		if session.profile == nil || !h.sessionUsable(session) {
+		if session.profile == nil || !h.sessionUsable(session) || guestOnly(session.profile.Handle) {
 			continue
 		}
 		m := take(session.profile.Handle)
@@ -121,7 +139,7 @@ func (h *Handler) mySessions(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		list = append(list, api.Session{
-			ID: session.id, Device: session.device, Created: session.created,
+			ID: session.id, Device: session.device, OS: deviceOS(session.device), Created: session.created,
 			LastSeen: session.lastSeen, Current: session.id != "" && session.id == caller.id,
 		})
 	}

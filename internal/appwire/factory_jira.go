@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // ── factory.jira_connect, factory.jira_status, factory.jira_disconnect ─────
@@ -61,6 +63,82 @@ type FactoryJiraStatus struct {
 	// LastError is what the last read that failed said, cleared by the next
 	// read that works.
 	LastError string `json:"last_error,omitempty"`
+	// ReadEverySeconds is how long the factory's own poll waits between
+	// reads of Jira while it runs ([FeatureFactoryJiraReadEvery]); a read that
+	// fails doubles the wait, up to ten minutes. Absent while no poll runs.
+	ReadEverySeconds int `json:"read_every_seconds,omitempty"`
+	// Reads is the factory's earlier reads of Jira, newest first, at most
+	// twenty ([FeatureFactoryJiraReads]). Absent before the first read.
+	Reads []FactorySourceRead `json:"reads,omitempty"`
+	// Refused is the tickets the factory refused before they became jobs,
+	// newest first, at most twenty, each listed once at its latest refusal
+	// ([FeatureFactoryJiraRefused]). Absent when none was refused.
+	Refused []FactorySourceRefusal `json:"refused,omitempty"`
+	// Replies is which moments the factory writes back on a ticket
+	// ([FeatureFactoryJiraReplies]); present while connected.
+	Replies *FactoryJiraReplies `json:"replies,omitempty"`
+	// Moves is the status each moment moves a ticket to
+	// ([FeatureFactoryJiraMoves]); present while connected, "" for none.
+	Moves *FactoryJiraMoves `json:"moves,omitempty"`
+	// Week is this UTC week's counts. Hello factory.source_week.
+	Week *factory.SourceWeek `json:"week,omitempty"`
+	// WriteBack is which ticket comments are on, the pull request's link and
+	// the merge, as [FactoryJiraStatus.Replies] holds them; absent while not
+	// connected. Hello factory.jira_write_back.
+	WriteBack *JiraWriteBack `json:"write_back,omitempty"`
+}
+
+// JiraWriteBack is the two ticket comments a person may switch: the pull
+// request's link when a job opens it, and again when it merges.
+type JiraWriteBack struct {
+	PRLink bool `json:"pr_link"`
+	Merged bool `json:"merged"`
+}
+
+// FeatureFactoryJiraWriteBack says factory.jira_write_back exists and the
+// status carries write_back.
+const FeatureFactoryJiraWriteBack = "factory.jira_write_back"
+
+// FactoryJiraWriteBackParams switches either comment; an absent one stays.
+type FactoryJiraWriteBackParams struct {
+	Factory string `json:"factory"`
+	PRLink  *bool  `json:"pr_link,omitempty"`
+	Merged  *bool  `json:"merged,omitempty"`
+}
+
+// FactoryJiraWriteBacker is the engine's half of factory.jira_write_back.
+type FactoryJiraWriteBacker interface {
+	FactoryJiraWriteBack(ctx context.Context, p FactoryJiraWriteBackParams) (FactoryJiraStatus, error)
+}
+
+// FeatureFactoryJiraReads is announced in hello when factory.jira_status
+// carries reads, the log of the factory's earlier reads of Jira.
+const FeatureFactoryJiraReads = "factory.jira_reads"
+
+// FactorySourceRead is one read of a source: when it ended, whether the read
+// itself worked (ok), how many items it fetched and how many new jobs it
+// filed, and what went wrong, redacted. A read that worked but refused an
+// item is ok with an error.
+type FactorySourceRead struct {
+	At      time.Time `json:"at"`
+	OK      bool      `json:"ok"`
+	Fetched int       `json:"fetched,omitempty"`
+	Filed   int       `json:"filed,omitempty"`
+	Error   string    `json:"error,omitempty"`
+}
+
+// FeatureFactoryJiraRefused is announced in hello when factory.jira_status
+// carries refused, the tickets refused before they became jobs.
+const FeatureFactoryJiraRefused = "factory.jira_refused"
+
+// FactorySourceRefusal is one item a source handed over that the factory
+// refused before it became a job: when, its id at the source, its title as
+// far as it could be read, and why (redacted).
+type FactorySourceRefusal struct {
+	At    time.Time `json:"at"`
+	ID    string    `json:"id,omitempty"`
+	Title string    `json:"title,omitempty"`
+	Why   string    `json:"why"`
 }
 
 // FactoryJira is the engine's half of the three methods.
@@ -76,8 +154,16 @@ func withFactoryJiraFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryJira); ok {
 		hello = withFeature(hello, FeatureFactoryJira)
+		hello = withFeature(hello, FeatureFactoryJiraReads)
+		hello = withFeature(hello, FeatureFactoryJiraRefused)
 	}
-	return hello
+	if _, ok := e.(FactoryJiraReplier); ok {
+		hello = withFeature(hello, FeatureFactoryJiraReplies)
+	}
+	if _, ok := e.(FactoryJiraWriteBacker); ok {
+		hello = withFeature(hello, FeatureFactoryJiraWriteBack)
+	}
+	return withFactoryJiraMovesFeature(hello, e)
 }
 
 // CheckJiraConnect bounds a connect without asking anyone. It never quotes the
@@ -108,6 +194,27 @@ func CheckJiraConnect(p FactoryJiraConnectParams) (FactoryJiraConnectParams, err
 }
 
 func init() {
+	methods[FeatureFactoryJiraWriteBack] = typed(func(e Engine, p FactoryJiraWriteBackParams) (*FactoryJiraStatus, error) {
+		w, ok := e.(FactoryJiraWriteBacker)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not serve %s", FeatureFactoryJiraWriteBack)
+		}
+		id, err := factoryID(strings.TrimSpace(p.Factory))
+		if err != nil {
+			return nil, err
+		}
+		if p.PRLink == nil && p.Merged == nil {
+			return nil, Errorf(CodeBadParams, "name pr_link or merged to switch")
+		}
+		p.Factory = id
+		ctx, cancel := factoryCall()
+		defer cancel()
+		out, err := w.FactoryJiraWriteBack(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		return &out, nil
+	})
 	const connect = "factory.jira_connect"
 	methods[connect] = shaped[FactoryJiraConnectParams, FactoryJiraStatus](func(e Engine, raw json.RawMessage) (*FactoryJiraStatus, error) {
 		j, err := jiraEngine(e, connect)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -110,8 +111,12 @@ func factoryTaskOneModel(profileDir string, sources modelsource.Set) (send strin
 	}
 	d, err := config.RouteCrew(profileDir, config.CrewAsk{})
 	// THE PERSON'S DAILY CREW CAP IS NOT SILENTLY BYPASSED: the stages are not
-	// crew-routed, so nothing else would enforce it. Every other refusal keeps
-	// its own action text (reconnect, add credit, choose the one model).
+	// crew-routed, so nothing else would enforce it. It says the day's spend,
+	// the cap and how to raise it. Every other refusal keeps its own action
+	// text (reconnect, add credit, choose the one model).
+	if errors.Is(err, config.ErrCrewAtCap) {
+		return "", true, config.CrewAtCapError(profileDir)
+	}
 	if err != nil {
 		return "", true, err
 	}
@@ -168,7 +173,7 @@ func factoryCheckIdentity(sources modelsource.Set, provider, pinned, picked, sen
 }
 
 // factoryApplyTaskPolicy settles cfg on the saved Task models policy. Auto
-// returns cfg EXACTLY as it came (the old path); an explicit --one-model launch
+// uses the chosen chat default when present; an explicit --one-model launch
 // pin wins untouched; a saved one model replaces the model and clears every
 // ladder, router, judge and launch-model figure that could name another model.
 // A policy that cannot be met returns [factoryRefusedParent] and the reason.
@@ -180,11 +185,21 @@ func factoryApplyTaskPolicy(cfg session.Config, profileDir string) (session.Conf
 	send, one, err := factoryTaskOneModel(profileDir, cfg.Sources)
 	switch {
 	case !one:
+		if v3HasDefaultModelPin(profileDir) {
+			chosen := v3TalkModel("", config.Config{ProfileDir: profileDir, Model: strings.TrimSpace(env.Get(config.ModelEnv))})
+			cfg.Sources = sources
+			return factoryPinTaskModel(cfg, chosen), nil
+		}
 		return cfg, nil
 	case err != nil:
 		return factoryRefusedParent(cfg), err
 	}
 	cfg.Sources = sources
+	return factoryPinTaskModel(cfg, send), nil
+}
+
+// factoryPinTaskModel configures every text role for one model.
+func factoryPinTaskModel(cfg session.Config, send string) session.Config {
 	cfg.Model, cfg.OneModel, cfg.TaskModel = send, true, ""
 	cfg.RolesSource, cfg.RouteCrew, cfg.ModelFallbacks, cfg.NearestModels = nil, nil, nil, nil
 	cfg.ModelFallbacksNow = nil
@@ -192,7 +207,7 @@ func factoryApplyTaskPolicy(cfg session.Config, profileDir string) (session.Conf
 	// and the launch model's window is not the one model's.
 	cfg.TaskLanded = nil
 	cfg.ContextWindow = 0
-	return cfg, nil
+	return cfg
 }
 
 // factoryGovernedParent is the parent config a factory worker builds for

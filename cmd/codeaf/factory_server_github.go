@@ -21,7 +21,7 @@ func factoryServerSeam(st *store.Store, tokensPath string, limit *githubLimit) f
 		return token
 	}
 	registerFactoryTierResolver(st, home.Dir(), grantPath)
-	seam := factory.LocalSeam(st, time.Now(), factoryRunnerDoors(st), factoryPipelineOption(st), factory.WithRepoDirs(st.CheckoutDir),
+	seam := factory.LocalSeam(st, time.Now(), factoryRunnerDoors(st), factoryServerPipelineOption(st), factory.WithRepoDirs(st.CheckoutDir),
 		factory.WithRepoLister(func(ctx context.Context) ([]factory.RepoInfo, error) {
 			token, _, err := factorygithub.ReadTokenAt(ctx, home.Dir(), grantPath)
 			if err != nil || token == "" {
@@ -29,9 +29,9 @@ func factoryServerSeam(st *store.Store, tokensPath string, limit *githubLimit) f
 			}
 			repos, err := forge.NewClient(token).Repos(ctx)
 			return factorygithub.RepoInfos(repos), err
-		}), factory.WithRefetch(factorygithub.Refetcher(st, func(ctx context.Context) *factorygithub.Source {
-			return factoryGitHub(ctx, st, readToken)
-		})))
+		}), factory.WithRefetch(factoryMemberRefetch(factorygithub.Refetcher(st, func(ctx context.Context) *factorygithub.Source {
+			return factoryGitHub(ctx, st, factoryMemberToken(readToken))
+		}))))
 	seam.GitHub = func(ctx context.Context) (factory.GitHubLink, error) {
 		token, via, err := factorygithub.ReadTokenAt(ctx, home.Dir(), grantPath)
 		if err != nil || token == "" {

@@ -255,3 +255,50 @@ func ids(log []appwire.Entry) string {
 	}
 	return strings.Join(out, " ")
 }
+
+func TestTaskShareStepUsesDisplayCopyInsteadOfItsReceipt(t *testing.T) {
+	const args = `{"operation_id":"share-lantern-default-1","paths":["lantern-default.jpg"]}`
+	const receipt = `{"operation_id":"share-lantern-default-1","status":"accepted","files":[{"id":"clipped`
+	conv := &fakeConversation{appTasks: []session.AppTaskView{{
+		ID: "1", Title: "Share lantern", State: "done", StepsKnown: true,
+		Steps: []session.AppTaskStep{
+			{
+				ID: "trajectory:1", Tool: "share_deliverable", Source: session.AppStepTrajectory,
+				Command: args, Args: args, Detail: receipt, Tail: []string{receipt},
+			},
+			{
+				ID: "trajectory:2", Tool: "share_deliverable", Source: session.AppStepTrajectory,
+				Command: args, Detail: `{"operation_id":"share-internal","status":"refused","reason":"There is no file there."}`,
+			},
+		},
+	}}}
+	backend, _, agent := workBackend(t, conv)
+	page, err := backend.GetTask(agent.ID + ":1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := entriesOfKind(page.Log, appwire.EntryTool)
+	if len(steps) != 2 || steps[0].Title != "Share deliverable" || steps[0].Detail != "" ||
+		steps[0].ToolFacts.Input != nil || len(steps[0].ToolFacts.Tail) != 0 || steps[0].OK == nil || !*steps[0].OK {
+		t.Fatalf("task share step = %+v", steps)
+	}
+	if failed := steps[1]; failed.OK == nil || *failed.OK || failed.Detail != "There is no file there." {
+		t.Fatalf("refused task share = %+v", failed)
+	}
+}
+
+func TestChatShareHistoryUsesDisplayCopy(t *testing.T) {
+	const receipt = `{"operation_id":"share-internal","status":"accepted"}`
+	rows := appEntriesOf("chat", []session.DisplayEntry{{
+		Role: "tool", Tool: "share_deliverable", CallID: "call", Args: receipt, Hint: receipt, Output: receipt,
+	}, {
+		Role: "tool", Tool: "share_deliverable", CallID: "fail",
+		Output: `{"operation_id":"share-internal","status":"refused","reason":"There is no file there."}`,
+	}}, time.Time{}, nil)
+	if len(rows) != 2 || rows[0].Title != "Share deliverable" || rows[0].Detail != "" || rows[0].Summary != "" {
+		t.Fatalf("share history = %+v", rows)
+	}
+	if failed := rows[1]; failed.OK == nil || *failed.OK || failed.Detail != "There is no file there." {
+		t.Fatalf("refused chat share = %+v", failed)
+	}
+}

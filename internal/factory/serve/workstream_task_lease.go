@@ -89,14 +89,14 @@ func (h *Handler) leaseSince() time.Time {
 // answers the drop the run calls when it ends here. It runs inside the run's
 // goroutine, after the write that started the run has ended: that store has
 // one connection.
-func (h *Handler) holdTaskLease(ctx context.Context, key taskRunKey, owner, starter, words string, started time.Time, resumes int, beat func() float64) func() {
+func (h *Handler) holdTaskLease(ctx context.Context, key taskRunKey, owner, starter, words, typed string, started time.Time, resumes int, answered bool, beat func() float64) func() {
 	st := h.config.Store
 	if st == nil {
 		return func() {}
 	}
 	stamp := func() string { return h.clock().UTC().Format(time.RFC3339Nano) }
 	_ = st.PutTaskRun(store.TaskRun{WS: key.ws, Task: key.task, Owner: owner, Starter: starter,
-		Started: started.UTC().Format(time.RFC3339Nano), Beat: stamp(), Resumes: resumes, Words: words})
+		Started: started.UTC().Format(time.RFC3339Nano), Beat: stamp(), Resumes: resumes, Answered: answered, Words: words, Typed: typed})
 	done := make(chan struct{})
 	guard.Go("factory workstream task lease", func() {
 		tick := time.NewTicker(taskLeaseBeat)
@@ -116,6 +116,9 @@ func (h *Handler) holdTaskLease(ctx context.Context, key taskRunKey, owner, star
 	return func() {
 		once.Do(func() {
 			close(done)
+			// A fresh run that finished its task is history for the next
+			// run's forecast (task_run_timing.go).
+			_ = st.ObserveTaskRunEnd(key.ws, key.task, owner, h.clock())
 			_ = st.DropTaskRun(key.ws, key.task, owner)
 		})
 	}
@@ -140,6 +143,10 @@ func (h *Handler) startTaskSweep() {
 	d.mu.Unlock()
 	guard.Go("factory workstream task sweep", func() {
 		defer close(done)
+		// An answer kept while nothing could run Afi is carried on at start
+		// when the server now has a key (set before a restart, say), as a
+		// key set while it runs carries it on (org_keys.go).
+		h.resumeParkedAnswers()
 		tick := time.NewTicker(taskLeaseBeat)
 		defer tick.Stop()
 		for {
@@ -183,6 +190,7 @@ func (h *Handler) sweepTaskRuns() {
 			continue
 		}
 		for _, t := range tasks {
+			h.fireRetryOnFiles(ws, t)
 			key := taskRunKey{ws.ID, t.ID}
 			if t.State != factory.TaskRunning || t.DoneBy.Kind != factory.TaskByAfi || h.taskTurnRunning(ws.ID, t.ID) {
 				continue
@@ -197,7 +205,7 @@ func (h *Handler) sweepTaskRuns() {
 				// It was waiting for its place, not working: it waits again,
 				// with nothing to say on its thread, and a run an answer
 				// started is still that run (D1's answered, kept on the lease).
-				_ = h.startTaskRun(ws, t, l.Starter, l.Words, l.Resumes, l.Answered)
+				_ = h.startTaskRunTyped(ws, t, l.Starter, l.Words, l.Typed, l.Resumes, l.Answered)
 			case (!leased || l.Owner != me) && last.Before(since) && now.Sub(since) >= taskRestartSettle:
 				h.settleCutRun(ws, t, l, leased)
 			case now.Sub(last) >= taskNoReportAfter:
@@ -247,7 +255,7 @@ func (h *Handler) settleCutRun(ws factory.OrgWorkstream, seen factory.Workstream
 		events := []factory.WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: afiBy, Kind: factory.TaskEventState, Text: taskInterruptedLine}}
 		t.Rev++
 		t.UpdatedAt = stamp
-		if resumes < taskResumesMost && h.serverAgentServed() {
+		if !t.RetryActive && resumes < taskResumesMost && h.serverAgentServed() {
 			events = append(events, factory.WorkstreamTaskEvent{ID: newID(), Task: t.ID, At: stamp, By: afiBy, Kind: factory.TaskEventState, Text: taskResumedLine})
 			if err := keepTask(tw, t, seen.Rev); err != nil {
 				return err
@@ -256,9 +264,10 @@ func (h *Handler) settleCutRun(ws factory.OrgWorkstream, seen factory.Workstream
 				return err
 			}
 			settled = t
-			return h.startTaskRun(ws, t, starter, resumeWords(t, l.Words), resumes+1, false)
+			return h.startTaskRunTyped(ws, t, starter, resumeWords(t, l.Words), l.Typed, resumes+1, false)
 		}
 		t.State, t.StateReason = factory.TaskInterrupted, taskInterruptedWhy
+		t.RetryActive = false
 		if err := keepTask(tw, t, seen.Rev); err != nil {
 			return err
 		}
@@ -333,14 +342,47 @@ func resumeWords(t factory.WorkstreamTask, words string) string {
 		words
 }
 
+type taskLeaseLookup func(ws, task string) (store.TaskRun, bool, error)
+
+func (h *Handler) taskLeases(keys map[string][]string) taskLeaseLookup {
+	var leases map[string]map[string]store.TaskRun
+	if h.config.Store != nil && len(keys) > 0 {
+		var err error
+		leases, err = h.config.Store.TaskRunsOf(keys)
+		if err != nil {
+			// A bad lease must not prevent other tasks from reading their own
+			// facts or make an unrelated forecast fail.
+			return h.config.Store.TaskRunOf
+		}
+	}
+	return func(ws, task string) (store.TaskRun, bool, error) {
+		run, found := leases[ws][task]
+		return run, found, nil
+	}
+}
+
+func hasAfiRun(t factory.WorkstreamTask) bool {
+	return t.State == factory.TaskRunning && t.DoneBy.Kind == factory.TaskByAfi
+}
+
 // fillRuns writes onto each running Afi task whether a run is working on it
 // in this server now, and since when, so a person can tell a stuck task from
 // a working one and its Start is offered. It is read-time only.
 func (h *Handler) fillRuns(ws string, all []factory.WorkstreamTask) {
+	keys := map[string][]string{}
+	for _, t := range all {
+		if hasAfiRun(t) {
+			keys[ws] = append(keys[ws], t.ID)
+		}
+	}
+	h.fillRunsWith(ws, all, h.taskLeases(keys))
+}
+
+func (h *Handler) fillRunsWith(ws string, all []factory.WorkstreamTask, lease taskLeaseLookup) {
 	for i := range all {
 		t := &all[i]
 		t.Run, t.Queue = nil, nil
-		if t.State != factory.TaskRunning || t.DoneBy.Kind != factory.TaskByAfi {
+		if !hasAfiRun(*t) {
 			continue
 		}
 		run := &factory.TaskRunNow{Live: h.taskTurnRunning(ws, t.ID)}
@@ -356,10 +398,8 @@ func (h *Handler) fillRuns(ws string, all []factory.WorkstreamTask) {
 		if place > 0 {
 			t.Queue = &factory.TaskQueue{Place: place}
 		}
-		if h.config.Store != nil {
-			if l, ok, err := h.config.Store.TaskRunOf(ws, t.ID); err == nil && ok {
-				run.Since = l.Started
-			}
+		if l, ok, err := lease(ws, t.ID); err == nil && ok {
+			run.Since = l.Started
 		}
 		t.Run = run
 	}

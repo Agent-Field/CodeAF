@@ -112,10 +112,16 @@ func TestBeginAuthAndWait(t *testing.T) {
 	if query.Get("prompt") != "consent" {
 		t.Errorf("the request must force a fresh grant, got %q", query.Get("prompt"))
 	}
-	for _, scope := range (google{}).Service().Scopes {
-		if !strings.Contains(query.Get("scope"), scope) {
-			t.Errorf("the request must ask for %s, got %q", scope, query.Get("scope"))
-		}
+	// LEAST PRIVILEGE: the sign-in asks for these three and for nothing else.
+	// The list is written out here on purpose, not read back from the plug, so
+	// that widening the ask (gmail.modify, say) fails this test instead of
+	// following the code.
+	if got, want := strings.Fields(query.Get("scope")), []string{
+		"https://www.googleapis.com/auth/gmail.readonly",
+		"https://www.googleapis.com/auth/gmail.send",
+		"https://www.googleapis.com/auth/calendar.events",
+	}; strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("the request must ask for exactly %v, got %v", want, got)
 	}
 	state := query.Get("state")
 	if state == "" {
@@ -346,9 +352,21 @@ func TestWaitRecordsWhatWasGranted(t *testing.T) {
 	}{
 		{
 			name:      "the service names a narrower set than was asked for",
-			said:      "https://www.googleapis.com/auth/gmail.modify",
-			want:      []string{"https://www.googleapis.com/auth/gmail.modify"},
+			said:      "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events",
+			want:      []string{"https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.events"},
 			connected: false,
+		},
+		{
+			name:      "the service leaves out the calendar",
+			said:      "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send",
+			want:      []string{"https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"},
+			connected: false,
+		},
+		{
+			name:      "the service names exactly what was asked for",
+			said:      "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events",
+			want:      wholeGrant(),
+			connected: true,
 		},
 		{
 			name:      "the service says nothing",

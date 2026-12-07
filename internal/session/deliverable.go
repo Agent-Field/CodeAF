@@ -126,6 +126,7 @@ type DeliverableFact struct {
 	Turn    string   `json:"turn,omitempty"`
 	Run     string   `json:"run,omitempty"`
 	Task    string   `json:"task,omitempty"`
+	Step    string   `json:"step,omitempty"`
 	From    []string `json:"from,omitempty"`
 	State   string   `json:"state,omitempty"`
 	Profile string   `json:"profile,omitempty"`

@@ -53,8 +53,11 @@ var errSpaceFixed = errors.New("My space is yours alone: it cannot be shared, ha
 var errSpaceNoTasks = errors.New("My space holds no tasks: a task belongs in a workstream, where others can see it. Move this into a workstream, or make the task there")
 
 func (h *Handler) mySpaceRoutes() {
+	h.route("/v1/org/limits", map[string]http.HandlerFunc{http.MethodGet: h.orgScopeLimit, http.MethodPut: h.orgScopeLimit})
+	h.route("/v1/org/monthly-cap", map[string]http.HandlerFunc{http.MethodGet: h.orgMonthlyCap, http.MethodPut: h.orgMonthlyCap})
 	h.route("/v1/myspace", map[string]http.HandlerFunc{http.MethodGet: h.getMySpace})
 	h.route("/v1/myspace/totals", map[string]http.HandlerFunc{http.MethodGet: h.mySpaceTotals})
+	h.route("/v1/org/spend/ledger", map[string]http.HandlerFunc{http.MethodGet: h.orgSpendLedger})
 	h.route("/v1/myspace/limit", map[string]http.HandlerFunc{http.MethodPut: h.putMySpaceLimit})
 }
 
@@ -113,9 +116,24 @@ func (h *Handler) getMySpace(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, "My space is someone's; sign in first")
 		return
 	}
-	space, err := h.ensureSpace(v.Handle)
-	if h.failed(w, err) {
-		return
+	var space factory.OrgWorkstream
+	if isBotCall(r) {
+		// The bot reads its creator's existing space through the item evaluator.
+		all, err := h.config.Store.Workstreams()
+		if h.failed(w, err) {
+			return
+		}
+		var found bool
+		space, found = spaceOf(all, v.Handle)
+		if !found || !v.canSee(space) {
+			h.fail(w, http.StatusNotFound, errWorkstreamGone.Error())
+			return
+		}
+	} else {
+		space, err = h.ensureSpace(v.Handle)
+		if h.failed(w, err) {
+			return
+		}
 	}
 	body, err := h.workstreamBody(space, v)
 	if h.failed(w, err) {

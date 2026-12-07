@@ -600,6 +600,12 @@ type Answer struct {
 	AskedBack []Exchange `json:"askedBack,omitempty"`
 	// Blanks are the fields of a small form, keyed by [Blank.Label].
 	Blanks map[string]string `json:"blanks,omitempty"`
+	// Answers are the answers to an ask's several questions, keyed by
+	// question id: an option's label or the person's own words
+	// ([Question.ResolveAnswers]). LeftToAgent are the question ids nobody
+	// answered, so the asker decides them.
+	Answers     map[string]string `json:"answers,omitempty"`
+	LeftToAgent []string          `json:"leftToAgent,omitempty"`
 	// Dial is the number a dial was left on, and nil where there was no dial —
 	// which is not the same as a dial left at zero.
 	Dial *float64 `json:"dial,omitempty"`
@@ -645,6 +651,11 @@ type Answer struct {
 	// asked reads that nothing was decided ([consentDismissed]) rather than that
 	// the person said no, and no decision is recorded, because none was.
 	Dismissed bool `json:"dismissed,omitempty"`
+	// Remote is set only by the door that carried the answer from another
+	// computer (internal/remote stamps it, overwriting whatever the surface
+	// sent), never trusted; it is why this answer may not settle a question
+	// only the host may settle.
+	Remote bool `json:"remote,omitempty"`
 }
 
 // Keys is what was picked, however the answer spelled it: [Answer.Picked] where
@@ -731,6 +742,9 @@ func deliverAnswer(sessionDir string, answer Answer) error {
 	if dir == "" {
 		return errNoSessionFolder
 	}
+	// The doorstep file on disk never persists the transient wire stamp from
+	// another computer.
+	answer.Remote = false
 	line, err := json.Marshal(answer)
 	if err != nil {
 		return err

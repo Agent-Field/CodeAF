@@ -18,6 +18,7 @@ import (
 // launch. Starting it before the pin must not leave a manager or stage on the
 // first launch's model, tiers or role pins.
 func TestFactoryConversationsInheritALaterOneModelLaunch(t *testing.T) {
+	needWholeFence(t)
 	const pinned = "deepseek/deepseek-v4.1-flash"
 	model := newStageModel(t)
 	t.Setenv("CODEAF_BASE_URL", model.server.URL)

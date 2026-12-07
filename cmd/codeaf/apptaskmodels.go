@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/competence"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -31,6 +32,9 @@ import (
 // taskModelsReadWindow bounds one read of the task models, the competence
 // map's bound: a person is waiting on the page.
 const taskModelsReadWindow = 10 * time.Second
+
+// Leave time for the Settings reply inside the desk's ten-second RPC deadline.
+const taskModelsGetWindow = 9 * time.Second
 
 // taskModelsRead reads the whole configuration inside the read window.
 func taskModelsRead(profile string) (config.TaskModelsState, []config.TaskModelRow, error) {
@@ -61,12 +65,49 @@ func taskModelsError(err error) error {
 
 // TaskModels is settings.models.get.
 func (b *appBackend) TaskModels() (appwire.TaskModels, error) {
-	profile := config.ProfileDir()
-	state, _, err := taskModelsRead(profile)
-	if err != nil {
-		return appwire.TaskModels{}, err
+	ctx, cancel := context.WithTimeout(context.Background(), taskModelsGetWindow)
+	defer cancel()
+	out, err := b.taskModelsWithReads(ctx, config.TaskModelsAt, (competence.Reader{}).CheckedWorkerResults)
+	if err != nil || ctx.Err() != nil {
+		return out, err
 	}
-	return b.taskModelsWire(profile, state), nil
+	// The planner's and checker's checked results (settings.models.role_results):
+	// the outcomes of the checked tasks a model planned or checked.
+	if byRole, err := (competence.Reader{}).CheckedRoleResults(ctx); err == nil {
+		withRoleResults(&out.Roles, byRole)
+	}
+	return out, nil
+}
+
+// withRoleResults puts the planner's and checker's checked results on their
+// rows; a role with no checked task keeps none.
+func withRoleResults(roles *appwire.TaskModelRoles, byRole map[string]competence.Counts) {
+	for role, row := range map[string]*appwire.TaskModelRole{"planner": &roles.Planner, "checker": &roles.Checker} {
+		if c := byRole[role]; c.Passed+c.Failed > 0 {
+			row.CheckedResults = &appwire.TaskModelCheckedResults{Passed: c.Passed, Sample: c.Passed + c.Failed}
+		}
+	}
+}
+
+func (b *appBackend) taskModelsWithReads(ctx context.Context,
+	readConfig func(context.Context, string) (config.TaskModelsState, []config.TaskModelRow, error),
+	readChecked func(context.Context) (competence.Counts, error),
+) (appwire.TaskModels, error) {
+	profile := config.ProfileDir()
+	state, _, err := readConfig(ctx, profile)
+	if err != nil {
+		return appwire.TaskModels{}, taskModelsError(err)
+	}
+	out := b.taskModelsWire(profile, state)
+	if ctx.Err() != nil {
+		return out, nil
+	}
+	if checked, err := readChecked(ctx); err == nil {
+		out.Roles.Worker.CheckedResults = &appwire.TaskModelCheckedResults{
+			Passed: checked.Passed, Sample: checked.Passed + checked.Failed,
+		}
+	}
+	return out, nil
 }
 
 // taskModelsWire is the configuration as the wire carries it.
@@ -84,9 +125,15 @@ func (b *appBackend) taskModelsWire(profile string, state config.TaskModelsState
 	if state.One != nil {
 		out.OneModel = &appwire.ModelRef{ID: state.One.Model, Provider: state.One.Provider}
 		out.OneModelWarning = wireWord(state.OneWarning)
+		out.FollowsDefault = state.FollowsDefault
 	}
 	view := func(r config.TaskModelRole) appwire.TaskModelRole {
 		view := appwire.TaskModelRole{Warning: wireWord(r.Warning), EligibleCount: r.Eligible}
+		if rates := r.EligiblePriceRange; rates != nil {
+			view.EligiblePriceRange = &appwire.TaskModelPriceRange{
+				Min: appwire.TaskModelPrice(rates.Min), Max: appwire.TaskModelPrice(rates.Max),
+			}
+		}
 		if r.Pin != nil {
 			view.Pin = &appwire.ModelRef{ID: r.Pin.Model, Provider: r.Pin.Provider}
 		}
@@ -110,10 +157,15 @@ func (b *appBackend) taskModelsWire(profile string, state config.TaskModelsState
 	for _, p := range state.Providers {
 		view := appwire.TaskModelsProvider{
 			ID: p.ID, Name: p.Name, State: p.State, Reason: p.Reason, Fix: appwire.FixNone,
-			ModelCount: p.Models, AllowedCount: p.Allowed,
+			ModelCount: p.Models, AllowedCount: p.Allowed, CatalogCount: p.Catalog,
 		}
 		if service, ok := sources.ByID(p.ID); ok && p.Connected {
 			view.KeyHint = appKeyHint(service.Key)
+		}
+		if p.Connected {
+			if via, label := config.SourceKeyOriginAt(profile, p.ID); via != "" {
+				view.Source = &appwire.TaskModelsKeySource{Owner: "you", Via: via, Label: label}
+			}
 		}
 		view.Fix = b.taskModelsFix(p)
 		out.Providers = append(out.Providers, view)
@@ -247,7 +299,9 @@ func taskModelsCursorAt(cursor, fingerprint string) (int, error) {
 func (b *appBackend) SetTaskModels(p appwire.TaskModelsPatch) (appwire.TaskModels, error) {
 	profile := config.ProfileDir()
 	change := config.TaskModelsChange{Revision: p.Revision}
-	if p.Mode != nil {
+	if p.Mode != nil && *p.Mode == appwire.TaskModelsDefault {
+		change.UseDefault = true
+	} else if p.Mode != nil {
 		mode := crewroute.ModeAuto
 		if *p.Mode == appwire.TaskModelsOne {
 			mode = crewroute.ModeOne
@@ -260,7 +314,7 @@ func (b *appBackend) SetTaskModels(p appwire.TaskModelsPatch) (appwire.TaskModel
 	if p.Pins != nil {
 		change.Pins = map[crewroute.Seat]*config.CrewPin{}
 		for role, ref := range p.Pins {
-			if slices.Contains(appwire.InsightRoleKeys, role) {
+			if slices.Contains(appwire.InsightRoleKeys, role) || role == appwire.RoleAfi {
 				if change.RolePins == nil {
 					change.RolePins = map[roles.Role]*config.CrewPin{}
 				}
@@ -315,7 +369,7 @@ func (b *appBackend) servedModel() func(model, provider string) (string, bool) {
 		return nil
 	}
 	listed := sync.OnceValue(func() []appwire.Model {
-		models, _ := b.ListModels()
+		models, _ := b.offeredModels()
 		return models
 	})
 	return func(model, provider string) (string, bool) {

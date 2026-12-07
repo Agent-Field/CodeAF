@@ -330,3 +330,41 @@ func TestWorkstreamPageReadMarksTaskUses(t *testing.T) {
 		t.Fatalf("Uses = %v", got)
 	}
 }
+
+// AN ASK CARRIES THE WORDS IT CAME FROM. ws_task_update offers ask.quote, so
+// the server door takes it: trimmed, dropped with no words, and checked as
+// the store checks every Ask (at most 600 characters, from one of the seven
+// places, its time RFC 3339).
+func TestAnAgentsAskKeepsTheQuoteItCameFrom(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	ws := strings.TrimPrefix(path, "/v1/workstreams/")
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Venue shortlist", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	d := &agentDoor{h: o.h, id: ws, asker: "santosh"}
+	ask := func(quote string) error {
+		_, err := d.Work(context.Background(), "ws_task_update", json.RawMessage(`{"task":"`+task.ID+`","ask":{"title":"Which room?","options":[{"label":"The hall"}],"quote":`+quote+`}}`))
+		return err
+	}
+	if err := ask(`{"text":"  Somewhere with a garden ","kind":" chat ","by":" Maya ","name":"Party plans","id":"c9","at":" 2026-12-01T10:00:00Z "}`); err != nil {
+		t.Fatalf("an Ask with its quote: %v", err)
+	}
+	got := o.one(t, path, task.ID)
+	want := factory.TaskAskQuote{Text: "Somewhere with a garden", Kind: "chat", By: "Maya", Name: "Party plans", ID: "c9", At: "2026-12-01T10:00:00Z"}
+	if got.Ask == nil || got.Ask.Quote == nil || *got.Ask.Quote != want {
+		t.Fatalf("the Ask kept %+v, want quote %+v", got.Ask, want)
+	}
+	if err := ask(`{"text":"   ","kind":"chat"}`); err != nil {
+		t.Fatalf("an Ask with an empty quote: %v", err)
+	}
+	if got := o.one(t, path, task.ID); got.Ask == nil || got.Ask.Quote != nil {
+		t.Fatalf("an empty quote was kept: %+v", got.Ask)
+	}
+	for quote, says := range map[string]string{
+		`{"text":"` + strings.Repeat("a", 601) + `","kind":"chat"}`: "at most 600 characters",
+		`{"text":"x","kind":"rumour"}`:                              "a quote comes from one of",
+		`{"text":"x","kind":"chat","at":"yesterday"}`:               "RFC 3339",
+	} {
+		if err := ask(quote); err == nil || !strings.Contains(err.Error(), says) {
+			t.Fatalf("quote %s: %v; want a refusal saying %q", quote, err, says)
+		}
+	}
+}

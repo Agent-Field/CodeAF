@@ -99,7 +99,21 @@ func TestAppPassThroughTitleAndPreview(t *testing.T) {
 		l := changed.Agent.Location
 		return l != nil && !l.Here && l.Cell == row.Cell && l.Seen != nil && l.Seen.Device == remote.Seen.Device
 	})
-	page := machineCall[appwire.EntriesResult](t, a.w, "agents.entries", appwire.EntriesParams{ID: created.ID})
+	// THE EVENT AND THE READ ARE TWO DOORS ONTO ONE FACT, and the first read after
+	// the event is not always the verdict: on a loaded machine it answered the
+	// local copy (no remote head, no fallback) in three runs of eight. The likely
+	// reason is that an agent.changed is dressed from the chat list's cache,
+	// which is updated a step before the agent's own location that agents.entries
+	// reads. The contract is that once the other computer holds the chat the page
+	// is its saved one at that head, so that is what is polled for, with a
+	// ceiling long enough for a loaded runner.
+	var page appwire.EntriesResult
+	for until := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		page = machineCall[appwire.EntriesResult](t, a.w, "agents.entries", appwire.EntriesParams{ID: created.ID})
+		if page.RemoteHead == remote.Seen.Head || time.Now().After(until) {
+			break
+		}
+	}
 	if page.LocalFallback || page.RemoteHead != remote.Seen.Head || len(page.Entries) == 0 {
 		t.Fatalf("the moved chat did not return a saved page at head %s: %+v", remote.Seen.Head, page)
 	}

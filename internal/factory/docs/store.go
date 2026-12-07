@@ -180,6 +180,11 @@ func readHead(tx *sql.Tx, doc string) (head, error) {
 // the store's lock, once the update is committed, so whatever it publishes
 // leaves in sequence order.
 func (s *Store) Append(doc, by string, at time.Time, data []byte, base int64, seed bool, after func(Update)) (Update, bool, error) {
+	return s.AppendChecked(doc, by, at, data, base, seed, nil, after)
+}
+
+// AppendChecked revalidates access once the document writer lock is held.
+func (s *Store) AppendChecked(doc, by string, at time.Time, data []byte, base int64, seed bool, check func() error, after func(Update)) (Update, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
@@ -187,6 +192,11 @@ func (s *Store) Append(doc, by string, at time.Time, data []byte, base int64, se
 		return Update{}, false, err
 	}
 	defer tx.Rollback()
+	if check != nil {
+		if err := check(); err != nil {
+			return Update{}, false, err
+		}
+	}
 	h, err := readHead(tx, doc)
 	if err != nil {
 		return Update{}, false, err
@@ -367,4 +377,23 @@ func (s *Store) Rename(from, to string) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// WithHead holds the same database writer lock as Append while change runs.
+func (s *Store) WithHead(doc string, expected int64, change func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	head, err := readHead(tx, doc)
+	if err != nil {
+		return err
+	}
+	if head.seq != expected {
+		return ErrAhead
+	}
+	return change()
 }

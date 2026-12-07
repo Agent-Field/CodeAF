@@ -6,7 +6,7 @@ package session
 // session's one door into it, and the door out a reader uses to ask whether a
 // result's source still exists.
 //
-// THE DOOR IS A RUN'S DECLARED CHECKS, AS THEY RAN ([Agent.recordRunProven]).
+// THE DOOR IS A RUN'S DECLARED CHECKS, AS THEY RAN ([Agent.recordRunAssessment]).
 // This is the road every approved task takes by default (task.go's
 // commitProposalToRun): the run's check seats re-run the declared checks
 // through their bash, the plan store records each declared command's physical
@@ -45,8 +45,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/plandb"
 )
 
-// recordRunProven writes a settled run's declared-check exits as one result,
-// under the task row the conversation knows the run by.
+// recordRunAssessment writes a settled run's declared-check exits as one result
+// under its task row. A completed run without conclusive exits is unchecked.
 //
 // THE EXITS ARE THE PLAN STORE'S, read off the check's own trajectory by the
 // gate that settled it, never a checker's words: only a check task whose
@@ -63,7 +63,7 @@ import (
 // attribute; none, or an answer that named no model, is a run nobody can name.
 // Neither is guessed, and the model a seat was BUILT on is never read here. A
 // program's run is work an outside program did, and is not this ledger's.
-func (a *Agent) recordRunProven(run *beltRun) {
+func (a *Agent) recordRunAssessment(run *beltRun, complete bool) {
 	if run == nil || run.store == nil || run.delegate != nil || strings.TrimSpace(run.ground) == "" {
 		return
 	}
@@ -91,24 +91,25 @@ func (a *Agent) recordRunProven(run *beltRun) {
 			checks = append(checks, task)
 		}
 	}
-	if len(checks) == 0 {
-		return
-	}
 	model, ok := planOneWorkModel(run.store.Path(), ids)
 	if !ok {
 		return
 	}
+	planner, _ := planOneRoleModel(run.store.Path(), plandb.RolePlan, ids)
+	checker, _ := planOneRoleModel(run.store.Path(), plandb.RoleCheck, ids)
 	sort.SliceStable(checks, func(i, j int) bool { return checks[i].CompletedAt.Before(checks[j].CompletedAt) })
 	// A DECLARED CHECK THAT COULD NOT RUN LEAVES THE RUN UNPROVEN, NOT PROVEN BY
 	// THE REST. Dropping it and folding the others would turn "the tests passed
 	// and the linter never started" into a pass on a run whose declared checks
-	// were not all read, so one such exit means the run is not written at all.
+	// were not all read, so one such exit leaves only an unchecked receipt when the run completed.
 	var runs []competence.CheckRun
+	conclusive := len(checks) > 0
 	for _, check := range checks {
 		for _, ran := range check.VerdictBasis.Runs {
 			outcome, read := exitReading(ran.ExitCode)
 			if !read {
-				return
+				conclusive = false
+				break
 			}
 			runs = append(runs, competence.CheckRun{Command: ran.Command, Outcome: outcome})
 		}
@@ -117,19 +118,24 @@ func (a *Agent) recordRunProven(run *beltRun) {
 		ended = time.Now()
 	}
 	task := strconv.FormatUint(run.row, 10)
-	_ = competence.Append(competence.LedgerPath(), competence.Record{
+	record := competence.Record{
 		Kind: competence.KindResult, ID: competence.TaskID(agent, task), At: ended,
 		Model: model, Place: run.ground, PlaceKind: placeKindOf(run.ground),
 		Work: competence.WorkOf(run.title), Title: run.title,
-		Source: competence.Source{Kind: competence.SourceTask, Agent: agent, Task: task, Transcript: a.config.SessionFile},
-		Checks: runs,
-	})
+		Source:  competence.Source{Kind: competence.SourceTask, Agent: agent, Task: task, Transcript: a.config.SessionFile},
+		Planner: planner, Checker: checker,
+	}
+	if conclusive {
+		record.Checks = runs
+		_ = competence.Append(competence.LedgerPath(), record)
+	} else if complete {
+		_ = competence.AppendUnchecked(competence.LedgerPath(), record)
+	}
 }
 
 // exitReading is what one recorded exit says: zero passed, any other exit the
 // check gave failed, and the shell's own "could not run it" codes (126, 127)
-// and a negative code are not a reading of the work — and a run holding one is
-// not written ([Agent.recordRunProven]).
+// and a negative code leave a run without a conclusive reading of the work.
 //
 // A check a signal killed arrives as the shell's 128+signal (internal/exec/
 // bare), and one the run cut off or whose ending nobody saw arrives as 1 (the
@@ -148,20 +154,41 @@ func exitReading(code int) (competence.Outcome, bool) {
 // runTasks is the run's root and everything under it. A conversation's plan
 // store may hold more than one run, and only this one's tasks are its.
 func runTasks(all []*plandb.Task, root string) []*plandb.Task {
-	children := make(map[string][]*plandb.Task, len(all))
-	var out []*plandb.Task
+	return newPlanIndex(all).run(root)
+}
+
+// planIndex indexes a plan's tasks by parent once, so a listing that asks for
+// many runs' tasks walks one index instead of rebuilding it per run.
+type planIndex struct {
+	byID     map[string]*plandb.Task
+	children map[string][]*plandb.Task
+}
+
+func newPlanIndex(all []*plandb.Task) *planIndex {
+	tree := &planIndex{byID: make(map[string]*plandb.Task, len(all)), children: make(map[string][]*plandb.Task, len(all))}
 	for _, task := range all {
-		if task.ID == root {
-			out = append(out, task)
-			continue
+		if _, seen := tree.byID[task.ID]; !seen {
+			tree.byID[task.ID] = task
 		}
-		children[task.ParentID] = append(children[task.ParentID], task)
+		tree.children[task.ParentID] = append(tree.children[task.ParentID], task)
+	}
+	return tree
+}
+
+// run is root and everything under it, root first, then breadth first.
+func (tree *planIndex) run(root string) []*plandb.Task {
+	var out []*plandb.Task
+	if task := tree.byID[root]; task != nil {
+		out = append(out, task)
 	}
 	queue := []string{root}
 	for len(queue) > 0 {
 		id := queue[0]
 		queue = queue[1:]
-		for _, child := range children[id] {
+		for _, child := range tree.children[id] {
+			if child.ID == root {
+				continue
+			}
 			out = append(out, child)
 			queue = append(queue, child.ID)
 		}
@@ -181,6 +208,12 @@ func runTasks(all []*plandb.Task, root string) []*plandb.Task {
 // whole run unattributable even when its name matches the answered rows. It is
 // false too when the work was answered by no model or by more than one.
 func planOneWorkModel(path string, ids []string) (string, bool) {
+	return planOneRoleModel(path, plandb.RoleWork, ids)
+}
+
+// planOneRoleModel is the one model that answered role's calls for ids;
+// none, or more than one, is no model.
+func planOneRoleModel(path, role string, ids []string) (string, bool) {
 	if len(ids) == 0 {
 		return "", false
 	}
@@ -191,7 +224,7 @@ func planOneWorkModel(path string, ids []string) (string, bool) {
 	defer db.Close()
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	args := make([]any, 0, len(ids)+1)
-	args = append(args, plandb.RoleWork)
+	args = append(args, role)
 	for _, id := range ids {
 		args = append(args, id)
 	}

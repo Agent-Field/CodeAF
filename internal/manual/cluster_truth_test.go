@@ -22,7 +22,7 @@ func TestR30ClusterQuestionsReachCompleteAnswers(t *testing.T) {
 		facts    []string
 	}{
 		// The design law removes unusable manual leadership for this release, per #2559.
-		{"can my phone lead", []string{"no codeaf phone app yet", "cannot lead yet", "persistent storage", "the coordinating computer cannot be chosen by hand", "`codeaf cluster status` shows which computer coordinates", "Tracked in issue #2559"}},
+		{"can my phone lead", []string{"cannot lead yet", "persistent storage", "the coordinating computer cannot be chosen by hand", "`codeaf cluster status` shows which computer coordinates", "Tracked in issue #2559"}},
 		// The design law replaces the transfer promise with the release limit, per #2559.
 		{"what is cluster lead", []string{"the coordinating computer cannot be chosen by hand", "`codeaf cluster status` shows which computer coordinates", "Tracked in issue #2559", "there is no `codeaf cluster lead`."}},
 		{"what happens if my leader goes away", []string{"restore the third anchor", "does not automatically regain leadership", "saved chats", cs.LeadershipUnavailable}},
@@ -79,7 +79,7 @@ func TestR30CoordinationQuotesMatchProductStrings(t *testing.T) {
 	for page, body := range flatChatPages(t) {
 		for _, match := range quotes.FindAllStringSubmatch(body, -1) {
 			text := match[1]
-			for _, prefix := range []string{"this cluster", "this computer must join", "this computer is still joining", "this codeaf build", "the leadership request", "codeaf: directory upgrade", "this work may be incomplete", "another device continued this chat first"} {
+			for _, prefix := range []string{"this cluster", "this computer must join", "this computer is still joining", "this codeaf build", "the leadership request", "codeaf: directory upgrade", "this work may be incomplete", "another device moved this chat first"} {
 				if strings.HasPrefix(text, prefix) {
 					if _, ok := seen[text]; !ok {
 						t.Errorf("%s quotes a sentence absent from the product: %q", page, text)

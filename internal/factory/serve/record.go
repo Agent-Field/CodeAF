@@ -111,6 +111,12 @@ func (h *Handler) recordApproval(r *http.Request, it factory.Item, edited bool) 
 		}
 	}
 	actor := record.Actor{}
+	// THIS COMPUTER'S APPROVAL IS KNOWN BY ITS MARK: the one its approval
+	// was given under, checked where the person pressed, or the caller here
+	// being this computer's person. Never by the name it is shown under.
+	if it.Approval != nil && it.Approval.Local && it.Approval.State == "approving" || handle == "" && h.localFolderApprover(r, it) {
+		handle, actor = "", record.Actor{Kind: record.ActorComputer, Name: "this computer"}
+	}
 	if it.Approval != nil && it.Approval.Automatic {
 		handle, actor = "", record.Actor{Kind: "factory"}
 		detail += " · Auto mode"
@@ -216,12 +222,13 @@ func (h *Handler) keepAnswered(it factory.Item, answer factory.Answer) error {
 	}
 	// Keep the ask as it stood before the answer cleared the open gate.
 	qs := api.FromItem(it).Questions
+	id := api.QuestionID(it)
 	return h.config.Store.Update(it.ID, func(cur *factory.Item) error {
 		for _, q := range qs {
 			if q.Answer != nil || (q.With != "" && q.With != factory.AskedYou) {
 				continue
 			}
-			q.State = "answered"
+			q.ID, q.State = id, "answered"
 			kept := answer
 			q.Answer = &kept
 			cur.AnsweredQuestions = append(cur.AnsweredQuestions, q)

@@ -307,7 +307,7 @@ purpose, and says `this window is reading this conversation, not typing into it`
 
 ## How do I work on the same conversation from two computers — open multiple terminals and have things just transfer
 
-Hosted sync storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence and live `--at` still work. After pairing, press enter on **Settings → Devices → sync storage** to ask for approval. A self-hosted sync service with `--store` needs no request.
+Hosted relay storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence, remote control (once it is turned on) and live `--at` still work. After pairing, press enter on **Settings → Devices → relay storage** to ask for approval. A self-hosted relay with `--store` needs no request.
 
 Moving chats and pairing are available by default on Linux, macOS and native Windows on every build with a compatible engine. Pair both computers first.
 
@@ -962,3 +962,13 @@ Pings are five seconds apart. After six seconds without an answered ping, the
 latency disappears, including while the next ping is still waiting. The next
 answer restores the reading. This is a link measurement, not proof that sync
 or chat ownership is available.
+
+## Start a chat on another computer with a folder or attachments
+
+In the desktop composer, choose a paired computer that grants Type. A folder
+names a directory on that computer. Pick files from this computer or add a link
+or paste. A remote start carries up to 32 KiB of files in total.
+
+Review the destination's estimate, which includes that context, before sending.
+Keep the picked files unchanged until the start is confirmed. The destination
+saves its own copies and applies its usual approval and spending settings.

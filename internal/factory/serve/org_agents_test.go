@@ -1,8 +1,10 @@
 package serve
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -254,4 +256,54 @@ func (o *wsOrg) doersOf(t *testing.T, id string) []WorkstreamAgent {
 		t.Fatal(err)
 	}
 	return o.h.workstreamAgents(all[id])
+}
+
+// AN AGENT SAYS HOW OFTEN IT IS USED (W08 "212×"): every chat started with it,
+// by anyone, counts. When the caller last started one is theirs alone (the
+// Recent tab); nobody reads another person's.
+func TestAnAgentCountsItsChatsAndTellsEachPersonTheirOwnLastUse(t *testing.T) {
+	o := newWSOrg(t)
+	o.driverMode(t, spaceRunner(0.1, new([]AgentTurn)))
+	reviewer := o.agent(t, "santosh", "Reviewer", "Read the change and list what could break.")
+	o.do(t, "santosh", "PUT", "/v1/agents/"+reviewer.ID+"/roster", -1, api.OrgAgentRosterPut{On: true}, 200, nil)
+	o.do(t, "owner", "PUT", "/v1/agents/"+reviewer.ID+"/roster", -1, api.OrgAgentRosterPut{On: true}, 200, nil)
+	if a := o.agents(t, "santosh")["Reviewer"]; a.Uses != 0 || a.UsedAt != "" {
+		t.Fatalf("an unused agent = %+v", a)
+	}
+
+	var space api.MySpace
+	o.do(t, "santosh", "GET", "/v1/myspace", -1, nil, 200, &space)
+	o.do(t, "santosh", "POST", "/v1/workstreams/"+space.Workstream.ID+"/chats", -1, api.AgentChatNew{Agent: reviewer.ID}, 201, nil)
+	ws := o.create(t, "abir", api.WorkstreamNew{Name: "Release 2.4"})
+	o.do(t, "abir", "PUT", "/v1/workstreams/"+ws.ID+"/agents/"+reviewer.ID, -1, nil, 200, nil)
+	o.do(t, "abir", "POST", "/v1/workstreams/"+ws.ID+"/chats", -1, api.AgentChatNew{Agent: reviewer.ID}, 201, nil)
+	o.do(t, "abir", "POST", "/v1/workstreams/"+ws.ID+"/chats", -1, api.AgentChatNew{}, 201, nil)
+
+	for _, who := range []string{"santosh", "abir"} {
+		if a := o.agents(t, who)["Reviewer"]; a.Uses != 2 || a.UsedAt == "" {
+			t.Fatalf("%s reads %+v", who, a)
+		}
+	}
+	if a := o.agents(t, "owner")["Reviewer"]; a.Uses != 2 || a.UsedAt != "" {
+		t.Fatalf("the operator, who never used it, reads %+v", a)
+	}
+}
+
+// AN AGENT SAYS THE MODEL ITS CHATS RUN ON: the organization's one model on
+// this server, the same for every role. A server that cannot run agents (no
+// runner, or no key) names none rather than one it would not use.
+func TestAnAgentSaysTheModelItsChatsRunOn(t *testing.T) {
+	o := newWSOrg(t)
+	o.h.config.AfiBriefModel = func() string { return "vendor/picked" }
+	o.agent(t, "santosh", "Copywriter", "Write short, plain launch copy.")
+	if got := o.agents(t, "santosh")["Copywriter"].Model; got != "" {
+		t.Fatalf("a server with no runner names model %q", got)
+	}
+	o.h.config.WorkstreamAgent = func(context.Context, AgentTurn) (AgentTurnEnd, error) { return AgentTurnEnd{}, nil }
+	if _, err := o.st.SetOrgKey("openrouter", testOrgKey, "owner", o.h.clock().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if got := o.agents(t, "santosh")["Copywriter"].Model; got != "vendor/picked" {
+		t.Fatalf("model = %q, want the organization's", got)
+	}
 }

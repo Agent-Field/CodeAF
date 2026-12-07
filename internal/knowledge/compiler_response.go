@@ -45,13 +45,49 @@ type modelCheck struct {
 	Supported, Useful, Grounded bool
 }
 
+// compilerAnswer names a role's answer: the key its JSON object is built
+// around, and what that key holds. The validator requires the key unless it is
+// optional ([validateCompilerResponse]); the ask after a malformed answer names
+// it ([compilerRetryPrompt]), so a retry is told the role's own shape.
+type compilerAnswer struct {
+	key, holds string
+	// also are further arrays the shape holds when it includes them.
+	also     []string
+	optional bool
+}
+
+var compilerAnswers = map[string]compilerAnswer{
+	"update":               {key: "claims", holds: "an array"},
+	"discover":             {key: "subjects", holds: "an array"},
+	"organize_subjects":    {key: "subjects", holds: "an array"},
+	"consolidate_subjects": {key: "groups", holds: "an array"},
+	"curate_guide":         {key: "sections", holds: "an array"},
+	"review_additions":     {key: "checks", holds: "an array"},
+	"integrate_answers":    {key: "decisions", holds: "an array"},
+	"merge_integration":    {key: "sections", holds: "an array"},
+	"review_integration":   {key: "checks", holds: "an array", also: []string{"coverage"}},
+	"understand":           {key: "sections", holds: "an array", also: []string{"questions", "conflicts"}},
+	"review_understanding": {key: "checks", holds: "an array", also: []string{"questions", "conflicts"}, optional: true},
+	"resolve_questions":    {key: "matches", holds: "an array"},
+	"curate_questions":     {key: "keep", holds: "an array"},
+	"frontier":             {key: "selected", holds: "an array"},
+	"learner_step":         {key: "action", holds: "a string", also: []string{"sections", "gaps"}},
+	"review_guide":         {key: "checks", holds: "an array", optional: true},
+	"investigate":          {key: "answers", holds: "an array"},
+	"review_answers":       {key: "checks", holds: "an array", optional: true},
+	"compose":              {key: "notes", holds: "an array"},
+	"review_articles":      {key: "checks", holds: "an array", optional: true},
+	"audit_omissions":      {key: "omissions", holds: "an array"},
+	"recall":               {key: "answer", holds: "a string", also: []string{"citations"}},
+	"query":                {key: "terms", holds: "an array", also: []string{"notes"}},
+}
+
 func validateCompilerResponse(role string, result document) error {
 	raw, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
 	var target any
-	required := ""
 	switch role {
 	case "update":
 		target = &struct {
@@ -60,7 +96,6 @@ func validateCompilerResponse(role string, result document) error {
 			Relations []modelRelation
 			Aliases   []modelAlias
 		}{}
-		required = "claims"
 	case "discover", "organize_subjects":
 		target = &struct {
 			Subjects []struct {
@@ -69,7 +104,6 @@ func validateCompilerResponse(role string, result document) error {
 				Aliases, Notes, Folder                []string
 			}
 		}{}
-		required = "subjects"
 	case "consolidate_subjects":
 		target = &struct {
 			Groups []struct {
@@ -77,7 +111,6 @@ func validateCompilerResponse(role string, result document) error {
 				Title, Scope, Purpose string
 			}
 		}{}
-		required = "groups"
 	case "curate_guide":
 		target = &struct {
 			Sections []struct {
@@ -85,15 +118,12 @@ func validateCompilerResponse(role string, result document) error {
 				Paragraphs []string
 			}
 		}{}
-		required = "sections"
 	case "review_additions":
 		target = &struct{ Checks []modelCheck }{}
-		required = "checks"
 	case "integrate_answers":
 		target = &struct {
 			Decisions []struct{ ID, Action, Section, Heading, Reason string }
 		}{}
-		required = "decisions"
 	case "merge_integration":
 		target = &struct {
 			Sections []struct {
@@ -104,7 +134,6 @@ func validateCompilerResponse(role string, result document) error {
 				}
 			}
 		}{}
-		required = "sections"
 	case "review_integration":
 		target = &struct {
 			Checks []struct {
@@ -116,14 +145,12 @@ func validateCompilerResponse(role string, result document) error {
 				Preserved  bool
 			}
 		}{}
-		required = "checks"
 	case "understand":
 		target = &struct {
 			Sections  []modelSection
 			Questions []modelQuestion
 			Conflicts []modelConflict
 		}{}
-		required = "sections"
 	case "review_understanding":
 		target = &struct{ Checks, Questions, Conflicts []modelCheck }{}
 	case "resolve_questions":
@@ -133,13 +160,10 @@ func validateCompilerResponse(role string, result document) error {
 				Claims               []string
 			}
 		}{}
-		required = "matches"
 	case "curate_questions":
 		target = &struct{ Keep []struct{ ID, Reason string } }{}
-		required = "keep"
 	case "frontier":
 		target = &struct{ Selected []struct{ ID, Reason string } }{}
-		required = "selected"
 	case "learner_step":
 		target = &struct {
 			Action, Query, Source string
@@ -153,7 +177,6 @@ func validateCompilerResponse(role string, result document) error {
 			}
 			Gaps []string
 		}{}
-		required = "action"
 	case "review_guide":
 		target = &struct {
 			Checks []struct {
@@ -169,7 +192,6 @@ func validateCompilerResponse(role string, result document) error {
 				Evidence                []modelEvidence
 			}
 		}{}
-		required = "answers"
 	case "review_answers":
 		target = &struct {
 			Checks []struct {
@@ -184,32 +206,28 @@ func validateCompilerResponse(role string, result document) error {
 				Sections []modelSection
 			}
 		}{}
-		required = "notes"
 	case "review_articles":
 		target = &struct{ Checks []modelCheck }{}
 	case "audit_omissions":
 		target = &struct {
 			Omissions []struct{ Source, Text, Quote, Reason string }
 		}{}
-		required = "omissions"
 	case "recall":
 		target = &struct {
 			Answer    string
 			Citations []string
 			Abstain   bool
 		}{}
-		required = "answer"
 	case "query":
 		target = &struct{ Terms, Notes []string }{}
-		required = "terms"
 	default:
 		return fmt.Errorf("unknown native compiler role %q", role)
 	}
 	if err = json.Unmarshal(raw, target); err != nil {
 		return errors.New("knowledge provider result has invalid field or reference types")
 	}
-	if required != "" {
-		value, ok := result[required]
+	if answer := compilerAnswers[role]; answer.key != "" && !answer.optional {
+		value, ok := result[answer.key]
 		if !ok || value == nil {
 			return errors.New("knowledge provider result is missing its required collection")
 		}

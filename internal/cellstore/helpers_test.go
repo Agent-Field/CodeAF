@@ -38,12 +38,20 @@ func engineFor(t testing.TB, dataRoot string) Engine {
 	engine := Engine{Binary: bin, DataRoot: dataRoot, Transport: current.make(t, bin)}
 	// Retire this fixture before stopping its daemon, or a background group could
 	// restart that writer while Windows removes its now-closed catalog (U4/C28).
+	retireEngine(t, dataRoot, transportSocket(engine.Transport))
+	return engine
+}
+
+// retireEngine drops, when the test ends, every engine debt for stores under
+// dataRoot or on socket. The background group commit is the process's: a debt
+// left behind takes the store's operation lock after the test, recreating the
+// store's folder while the test's temporary folder is being removed.
+func retireEngine(t testing.TB, dataRoot, socket string) {
 	t.Cleanup(func() {
 		// Join the background group before retiring its routes. Otherwise an
 		// already-copied debt could reopen a fixture after its daemon stopped.
 		commits.flushing <- struct{}{}
 		defer func() { <-commits.flushing }()
-		socket := transportSocket(engine.Transport)
 		engineCommits.Lock()
 		defer engineCommits.Unlock()
 		for root, debt := range engineCommits.cells {
@@ -52,7 +60,6 @@ func engineFor(t testing.TB, dataRoot string) Engine {
 			}
 		}
 	})
-	return engine
 }
 
 // A transportCase is one way the real engine is reached; every real-engine
@@ -112,7 +119,9 @@ type fakeEngine struct {
 }
 
 func (f *fakeEngine) engine(t *testing.T) Engine {
-	return Engine{Binary: "engine", DataRoot: t.TempDir(), Run: f.run}
+	dataRoot := t.TempDir()
+	retireEngine(t, dataRoot, "")
+	return Engine{Binary: "engine", DataRoot: dataRoot, Run: f.run}
 }
 
 func (f *fakeEngine) run(_ context.Context, _ string, _ []string, argv ...string) ([]byte, error) {

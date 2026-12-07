@@ -41,7 +41,21 @@ func (b *appBackend) SpendReport(ask appwire.SpendReportAsk) (appwire.SpendRepor
 	if err != nil {
 		return appwire.SpendReportResult{}, appReportError(err)
 	}
-	return appReportResult(ask.Filter, report, session.UsageDrops()), nil
+	out := appReportResult(ask.Filter, report, session.UsageDrops())
+	appReportWorkstreams(out.Cells, report.Cells, b.ledgerNamer())
+	return out, nil
+}
+
+// appReportWorkstreams marks each cell with its conversation's project, as
+// the ledger's rows are; cells and from are the same cells in the same order.
+func appReportWorkstreams(cells []appwire.SpendReportCell, from []session.UsageReportCell, names *appLedgerNamer) {
+	for i := range cells {
+		if i >= len(from) {
+			return
+		}
+		c := from[i]
+		cells[i].Workstream = names.workstreamOf(session.UsageEntry{Kind: c.Kind, Subject: c.Subject, Root: c.Root})
+	}
 }
 
 // appReportResult is the report on the wire. A figure no line carried is
@@ -57,7 +71,7 @@ func appReportResult(f appwire.SpendLedgerFilter, report session.UsageReport, dr
 	cells := make([]appwire.SpendReportCell, 0, len(report.Cells))
 	for _, c := range report.Cells {
 		cells = append(cells, appwire.SpendReportCell{
-			LibraryActivity: c.LibraryActivity, Day: c.Day, Model: c.Model, Kind: appLedgerKind(c.Kind), Subject: c.Subject, Root: c.Root, Session: c.Session, Agent: c.Agent,
+			LibraryActivity: c.LibraryActivity, Day: c.Day, Model: c.Model, Kind: appLedgerKind(c.Kind), Subject: c.Subject, Root: c.Root, Session: c.Session, Agent: c.Agent, Provider: c.Provider,
 			Records: c.Records, Calls: c.Calls, TokensIn: c.Input, TokensOut: c.Output,
 			CostUSD: figure(c.USD, c.Priced()), UnpricedRecords: c.Unpriced, UnbilledRecords: c.Unbilled,
 		})

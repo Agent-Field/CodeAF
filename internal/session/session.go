@@ -24,6 +24,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/knowledge"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/teams"
 	"sync"
 	"sync/atomic"
@@ -728,7 +729,8 @@ const (
 	// EventModelIdentity updates execution facts without adding a transcript note.
 	EventModelIdentity = EventConsentAllowed + 1
 	// EventChatStart asks the attached terminal to open an independent chat.
-	EventChatStart EventKind = iota
+	EventChatStart         EventKind = iota
+	EventModelAvailability EventKind = EventChatStart + 1
 )
 
 // TaskReplyTag is the task identity a surface places beside the answer its
@@ -770,12 +772,15 @@ type TaskReplyTag struct {
 // today — sees all of it in order and needs no second rule; a caller that stops
 // at the terminal event stops at the terminal event of the FIRST turn.
 type Event struct {
-	ChatStart      *ChatStart     `json:",omitempty"`
-	ModelIdentity  *ModelIdentity `json:"ModelIdentity,omitempty"`
-	ModelSwitch    *ModelSwitch   `json:"ModelSwitch,omitempty"`
-	RunID          string         `json:"RunID,omitempty"`
-	ReplayCursor   ReplayCursor   `json:",omitempty"`
-	ReplayObserved bool           `json:"-"`
+	Availability *ModelAvailability `json:",omitempty"`
+	// References on a completed work tool are candidates from its structured result.
+	References     []replyrefs.Reference `json:"references,omitempty"`
+	ChatStart      *ChatStart            `json:",omitempty"`
+	ModelIdentity  *ModelIdentity        `json:"ModelIdentity,omitempty"`
+	ModelSwitch    *ModelSwitch          `json:"ModelSwitch,omitempty"`
+	RunID          string                `json:"RunID,omitempty"`
+	ReplayCursor   ReplayCursor          `json:",omitempty"`
+	ReplayObserved bool                  `json:"-"`
 
 	Discussion *QuestionDiscussion `json:",omitempty"`
 
@@ -1404,6 +1409,15 @@ type TaskLanding struct {
 }
 
 type Config struct {
+	// BriefTimeZone reads the run's authenticated profile preference on demand.
+	BriefTimeZone func(context.Context) (string, error)
+
+	// JournalHandoff admits the assembly that reserved the transcript.
+	JournalHandoff *JournalHandoff
+
+	// HostedPhoneDir is the session host's private phone projection.
+	HostedPhoneDir string
+
 	// ConversationModels is the desktop conversation's explicit main/fallback pair.
 	// Nil retains the terminal's existing routing policy.
 	ConversationModels *ConversationModels
@@ -1914,6 +1928,14 @@ type Config struct {
 	// unwired session always did.
 	ModelPrice func(model string) (prompt, completion float64, known bool)
 
+	// PricedID is the id whose endpoint listing publishes a model's rates,
+	// which for a floating alias is its target (internal/catalog's PricedID).
+	// A quoted call reads its ceiling there; the request still names the model.
+	//
+	// NIL PRICES THE MODEL AS WRITTEN, so an alias's empty listing still
+	// refuses a quoted call exactly as an unwired session always did.
+	PricedID func(model string) string
+
 	// TaskProgressCheck is the test seam for leash checkpoints. Production uses
 	// the node's ordinary read-only checker; a test may answer deterministically.
 	TaskProgressCheck func(brief string, evidence []string) (working bool, reason string)
@@ -2115,6 +2137,12 @@ type Config struct {
 	// MediaAdmission optionally keeps connected generation capabilities explainable
 	// when no safe default exists. It is evaluated for the actual invocation.
 	MediaAdmission func(modality, word string) MediaAdmission
+	// PictureRoute, when set, routes generate_image instead of MediaAdmission:
+	// the picture maker chosen for this canvas or Everywhere, or Automatic's
+	// ladder, checked against what the ask needs (tools_image_route.go). The
+	// tool fills the call's word, this session's workspace and whether the
+	// call works from a picture; the surface fills the rest.
+	PictureRoute func(config.PictureAsk) config.PictureRoute
 
 	// MediaPick is the just-in-time half of the pair above: where MediaModel
 	// answers "the default for this modality", MediaPick answers "the model
@@ -2317,6 +2345,15 @@ type Config struct {
 	// config.KeyBashBackgroundAfter). 0 TURNS THE CLOCK OFF, preserving the
 	// timeout-only posture for tests and callers that do not use the v3 door.
 	BashBackgroundAfterSeconds int
+
+	// CommandLimitSeconds is a hard bound on every foreground command, for a
+	// worker nobody watches (a Factory step, config.KeyFactoryCommandTimeout).
+	// Past it the command is KILLED with its process group and the call says
+	// it timed out: it is never kept running as a job, because a step that
+	// waits on a hung command (a headless browser that never answers) shows
+	// "working" for as long as the command hangs. A model's own timeout under
+	// it is honoured. 0 is no such bound.
+	CommandLimitSeconds int
 
 	// TaskRepairRounds is how many times a node whose work came back with gaps
 	// is handed back to a fresh worker in the SAME worktree before it lands as
@@ -2608,6 +2645,13 @@ type Config struct {
 	// DOOR. When it is set the belt is `workstream_pages` and nothing else:
 	// the server's agent touches no shell, file or machine.
 	Workstream WorkstreamDoor
+	// ProjectSourceGuard rechecks the hosted source policy before model dispatch.
+	ProjectSourceGuard func(context.Context) error
+	// WebLeashWords, on a server workstream agent, are the words of this run
+	// a person wrote; web_fetch reads only an address in them or in this
+	// run's web_search results (tools_web_leash.go). The text submitted is
+	// composed and is never read for addresses.
+	WebLeashWords []string
 
 	// OrgSetup is an organization server's door for its setup conversation
 	// (tools_org_setup.go). NIL IS NO DOOR. When it is set the belt is
@@ -2654,6 +2698,7 @@ type Config struct {
 	// whose. It is set only by the conversation that owns the task graph, when it
 	// builds the worker ([Agent.deliverSinkLocked]); a worker never sets its own.
 	deliverSink *deliverableSink
+	workerShare func(ShareProvenance) (shareTarget, bool)
 	// ownSpace marks a worker standing in THE CONVERSATION'S OWN SPACE rather
 	// than in a project: an owned conversation's work/ repository, or a worktree
 	// cut from it (task_run.go's standingInOwnSpace). One line of the prompt
@@ -2709,6 +2754,12 @@ type Config struct {
 	usageLedger string
 	receipts    *receiptTracker
 
+	// knowledgeClock is the capture watch's two intervals. Zero is the product's
+	// [knowledgeSafetyTick] and [knowledgeCatchUp]; no surface sets it. A test sets
+	// it on its own agent, so asking in milliseconds what the product decides in
+	// seconds touches no other test's watch.
+	knowledgeClock knowledgeClock
+
 	// rootSession is the CONVERSATION every dollar this agent spends belongs to,
 	// and it is empty in a conversation — where the agent's own journal already
 	// names it — and set on every agent built for a piece of work, however deep
@@ -2743,13 +2794,17 @@ type Config struct {
 	// task. It rides on the config for [Config.taskID]'s reason: the money a run
 	// spends has to be attributable to the automation the person saved, and the
 	// only thing that knows which one is the runner that built this config.
-	automationID string
+	automationID            string
+	automationReadOnlyBrief bool
 
 	// SpendRailUSD stops a session that has spent this much. 0 is off. The
 	// check happens BEFORE a turn starts (rail.go) and reads the session's own
 	// journaled usage, so the rail is exact rather than an estimate, and a turn
 	// already in flight is never cut in half by it.
 	SpendRailUSD float64
+	// ModelSpendGuard reserves the cost of a priced model call against a
+	// caller's approved budget. Children of this session share the same guard.
+	ModelSpendGuard *SpendGuard
 
 	// Unattended retains the legacy opt-in to automatic goal continuation.
 	// Together with Budget it selects a Steward only when Interactive is false.
@@ -2784,6 +2839,11 @@ type Config struct {
 	// unsupported pin leaves the operation unavailable instead of substituting.
 	// Unpinned media keeps its existing discovery behavior.
 	OneModel bool
+	// DefaultPinned says OneModel comes from a saved default model or
+	// CODEAF_MODEL rather than the `--one-model` flag. The text calls still
+	// ride the conversation's model, but a fallback the person names for this
+	// conversation is theirs to use ([Agent.fallbackRefused]).
+	DefaultPinned bool
 
 	// Budget bounds automatic continuation in a fixed headless run. For an
 	// interactive conversation it bounds new turn admission independently of
@@ -2858,9 +2918,10 @@ type Agent struct {
 	// the receiver already explained this exact change on continuation.
 	continuedModelNoticed string
 
-	modelIdentity   ModelIdentity
-	automaticModels atomic.Int32
-	errands         errandState
+	modelIdentity     ModelIdentity
+	modelObservations map[string]modelObservation
+	automaticModels   atomic.Int32
+	errands           errandState
 	// rewindUndo keeps one reversible cut; a new cut replaces it.
 	rewindUndo *rewindUndo
 	debugRun   string
@@ -3789,9 +3850,11 @@ type Agent struct {
 	// (issue #381). It is made under the same lock that sets `closed`, so a
 	// caller that loses the race is guaranteed to find a channel to wait on
 	// rather than a nil one.
-	closeDone    chan struct{}
-	closedSignal chan struct{}
-	localDurable bool
+	closeDone      chan struct{}
+	journalClosing bool
+	journalWork    int
+	closedSignal   chan struct{}
+	localDurable   bool
 	// takenOver says another window has asked for this conversation and this
 	// process has not let go of it yet (takeover.go). Set once, never cleared:
 	// the only way out is the close the ask is for.
@@ -3898,6 +3961,10 @@ type Agent struct {
 	// A manager's action that only the person may ask for reads it
 	// ([Agent.turnPersonWords]), so the model cannot take one on its own.
 	personWords string
+	// webLeash is which pages a server workstream agent's web_fetch may read
+	// (tools_web_leash.go): addresses in the person's or task's words, and in
+	// this run's web_search results. It has its own lock.
+	webLeash webLeash
 	// turnSpend is what the RUNNING turn has cost so far, moved by [Agent.bank]
 	// on the same call that moves the session's meter and reset when a turn
 	// opens. It is the "last known spend" an abandoned turn is journaled with:
@@ -4131,6 +4198,9 @@ type Agent struct {
 	// runSources is the source captured for a run row before its first publish,
 	// by the row's number (task_source.go). The first publish consumes it.
 	runSources sync.Map
+	// runRetries holds a run row's number while a Retry of it starts, so two
+	// presses of Retry start its work once ([Agent.retryRunRow]).
+	runRetries sync.Map
 	// runSummaryBusy holds the roots whose card reading is being bought right
 	// now ([Agent.RefreshRunSummary]), so a second surface that asks in the same
 	// moment keeps the last reading rather than paying for a second one.
@@ -4312,6 +4382,9 @@ type Agent struct {
 	// carried the moment it exists, and a skill deleted from the shelf stops
 	// being carried without anybody having to tidy this list.
 	attachedSkills []string
+	// skillDefaultsSeen is set once this conversation's first message was
+	// offered the person's new-chat skill defaults (skilldefaults.go).
+	skillDefaultsSeen bool
 
 	// phase is the one stage this agent is holding open and the beat that keeps
 	// saying it while it lasts (phasenews.go). It has a lock of its own rather

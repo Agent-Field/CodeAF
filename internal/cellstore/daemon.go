@@ -157,6 +157,16 @@ func (d Daemon) Do(ctx context.Context, t Target, op Op) ([]byte, error) {
 // engine and not a stale one from before an upgrade: any other identity is
 // treated as no daemon at all, so the caller falls back to spawning. It only
 // checks when the engine's name is known (d.Binary set).
+//
+// A DAEMON WHOSE ENGINE FILE WAS REPLACED OR REMOVED WHILE IT RAN IS STILL THIS
+// ENGINE. Linux reads the path of a running program whose file is gone as
+// "<path> (deleted)", and the daemon names itself from that path, so the same
+// build answered `furrow-0.3.6-<stamp> (deleted)` to a health check that wants
+// `furrow-0.3.6-<stamp>` and the final seal of a chat was refused (#3018). The
+// stamp in the name is a hash of the embedded engine, so the name and the suffix
+// together say the daemon runs exactly the code the file of that name holds. A
+// seal and a sync never fall back to a spawn (see [Spawn.Do]), so refusing it
+// ended the quit with "codeaf could not save this chat".
 func (d Daemon) verify(conn net.Conn) error {
 	if d.Binary == "" {
 		return nil
@@ -169,11 +179,17 @@ func (d Daemon) verify(conn net.Conn) error {
 	}
 	var health struct{ Engine string }
 	_ = json.Unmarshal(response.Ok, &health)
-	if want := filepath.Base(d.Binary); health.Engine != want {
+	// The exact name stays accepted on its own, so a file whose name really ends
+	// in the suffix still matches the daemon started from it.
+	if want := filepath.Base(d.Binary); health.Engine != want && health.Engine != want+deletedExecutable {
 		return fmt.Errorf("daemon is engine %q, want %q", health.Engine, want)
 	}
 	return nil
 }
+
+// deletedExecutable is what Linux appends to the path of a running program whose
+// file was deleted or replaced (/proc/<pid>/exe).
+const deletedExecutable = " (deleted)"
 
 // healthWait is how long a daemon has to answer the health check. The check is
 // one line each way on a local socket, so a daemon that takes longer is wedged;

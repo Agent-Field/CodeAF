@@ -3,6 +3,8 @@ package appwire
 import (
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/searchtext"
 )
 
 // Wave 7: closing, archiving, finding (PROTOCOL.md). A closed agent keeps its
@@ -23,33 +25,55 @@ const (
 
 // The kinds of a search group.
 const (
-	HitAgent   = "agent"
-	HitCrew    = "crew"
-	HitTask    = "task"
-	HitMessage = "message"
-	HitJob     = "job"
+	HitAgent       = "agent"
+	HitCrew        = "crew"
+	HitTask        = "task"
+	HitMessage     = "message"
+	HitJob         = "job"
+	HitPerson      = "person"
+	HitWorkstream  = "workstream"
+	HitLibraryPage = "library_page"
 )
 
 // Hit is one search result: what it is, the agent it belongs to, its title,
 // and for a message the words around the match.
 type Hit struct {
-	Kind       string     `json:"kind" enum:"agent,crew,task,message,job"`
-	ID         string     `json:"id"`
-	Agent      string     `json:"agent,omitempty"`
-	Title      string     `json:"title"`
-	Excerpt    string     `json:"excerpt,omitempty"`
-	At         *time.Time `json:"at,omitempty"`
-	Factory    string     `json:"factory,omitempty"`
-	DocumentID int        `json:"document_id,omitempty"`
-	Repo       string     `json:"repo,omitempty"`
-	Number     int        `json:"number,omitempty"`
-	State      string     `json:"state,omitempty"`
+	// Role is the recorded conversation role. ToolName is the recorded tool
+	// name, when known. Other result groups omit both.
+	Role     string `json:"role,omitempty"`
+	ToolName string `json:"tool_name,omitempty"`
+	Kind     string `json:"kind" enum:"agent,crew,task,message,job,person,workstream,library_page"`
+	ID       string `json:"id"`
+	// Entry is the agents.entries id a message hit's row was posted from, on
+	// a chat this computer reads locally, where the record proves it. Hello
+	// word `search.message_entry`.
+	Entry      string             `json:"entry,omitempty"`
+	Agent      string             `json:"agent,omitempty"`
+	Title      string             `json:"title"`
+	Excerpt    string             `json:"excerpt,omitempty"`
+	At         *time.Time         `json:"at,omitempty"`
+	Factory    string             `json:"factory,omitempty"`
+	DocumentID int                `json:"document_id,omitempty"`
+	Repo       string             `json:"repo,omitempty"`
+	Number     int                `json:"number,omitempty"`
+	State      string             `json:"state,omitempty"`
+	Matches    []searchtext.Match `json:"matches,omitempty"`
+	// OpenAsks is the number of open Asks raised by this person and addressed to the viewer.
+	OpenAsks *int `json:"open_asks,omitempty"`
+	// Rank is the one-based position across groups in an organization search.
+	Rank       int    `json:"rank,omitempty"`
+	Workstream string `json:"workstream,omitempty"`
 }
 
 // HitGroup is the hits of one kind.
 type HitGroup struct {
-	Kind string `json:"kind" enum:"agent,crew,task,message,job"`
+	Kind string `json:"kind" enum:"agent,crew,task,message,job,person,workstream,library_page"`
 	Hits []Hit  `json:"hits"`
+	// Searched is how many objects of this kind the search read through,
+	// so an empty group can say what came up empty (hello
+	// search.all.searched). It is absent where the count is not known
+	// exactly, never a guess.
+	Searched *int `json:"searched,omitempty"`
 }
 
 // FeatureSearchJobs announces factory queue jobs in search.all.
@@ -180,30 +204,17 @@ var tidyMethods = map[string]method{
 		}
 		return &IDsResult{nonNil(ids)}, nil
 	}),
-	"search.all": tidyCall("search.all", func(t Tidier, p struct {
-		Query    string `json:"query"`
-		PerGroup int    `json:"limit_per_group"`
-	}) (*GroupsResult2, error) {
-		if strings.TrimSpace(p.Query) == "" {
-			return nil, Errorf(CodeBadParams, "search.all needs a query")
-		}
-		if p.PerGroup <= 0 || p.PerGroup > 50 {
-			p.PerGroup = 8
-		}
-		groups, err := t.SearchAll(strings.TrimSpace(p.Query), p.PerGroup)
-		if err != nil {
-			return nil, err
-		}
-		for i := range groups {
-			groups[i].Hits = nonNil(groups[i].Hits)
-		}
-		return &GroupsResult2{nonNil(groups)}, nil
-	}),
+	"search.all": typed(searchAll),
 }
 
 // The answers of this file's methods.
 type (
 	GroupsResult2 struct {
-		Groups []HitGroup `json:"groups"`
+		Truncated bool       `json:"truncated,omitempty"`
+		Groups    []HitGroup `json:"groups"`
+		// Alternatives are near queries offered when a local search found
+		// nothing, each with the hits a real search of it found (hello
+		// search.all.alternatives).
+		Alternatives []SearchAlternative `json:"alternatives,omitempty"`
 	}
 )

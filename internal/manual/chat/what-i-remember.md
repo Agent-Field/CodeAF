@@ -661,7 +661,7 @@ one line on a failed row is the whole of what it says.
 
 ## Are my memories shared across computers? Does /remember work on my other computer — hand edited memories follow my paired computers, memory missing on the new laptop
 
-Shared memories wait for hosted sync storage approval (Settings → Devices → sync storage). A self-hosted sync service with `--store` needs no request. A chat's own memory history moves with the chat.
+Shared memories wait for hosted relay storage approval (Settings → Devices → relay storage). A self-hosted relay with `--store` needs no request. A chat's own memory history moves with the chat.
 
 Person and project memory follow your paired computers through the encrypted vault within one sync round, including hand-edited lines in the Memory place and lines written by older chats. No chat needs to be continued first. Concurrent edits of different lines both survive; for the same line the later edit wins, including forgetting a line. The service receives ciphertext only.
 
@@ -669,7 +669,7 @@ Machine-scoped memories describe one computer and stay there. An unpaired home s
 
 ## Memory in older local conversations and new moving chats
 
-On the hosted sync service, the memory that syncs through the encrypted vault waits for sync storage approval (Settings → Devices → sync storage); a chat's own memory history moves with the chat.
+On the hosted relay, the memory that syncs through the encrypted vault waits for relay storage approval (Settings → Devices → relay storage); a chat's own memory history moves with the chat.
 
 Memories use the local store on each computer. After pairing, an older conversation gets an independent movable copy with its earlier memory history sealed into `.cell/memories.jsonl`; the original is untouched. Person and project memory also sync independently through the encrypted vault.
 
@@ -719,6 +719,9 @@ is refused. Adding the same file again with the same words does nothing new;
 after you edit the file, adding it keeps the new words beside the old. A guide
 built from a file leads back to that file, not to a chat. Removing a file from
 Files does not take its words out of the Library; delete the guide for that.
+The Library can search kept files before learning has written a guide, and
+search their published citations once learning has processed them. Opening
+the original file uses the workstream’s usual access rules.
 The other way round, a Files shortcut can open a Library page: Copy Link on
 the page, then New › Shortcut to a File Elsewhere… in Files, and paste it.
 
@@ -741,6 +744,8 @@ workstream's words there.
 The desktop sidebar separates Home from To review. Collections start
 collapsed; opening a guide reveals its collection and topic. To review opens
 the review list without putting that queue above the collection tree.
+Learned collections named for a workspace path show the folder name, or `~`
+for your home directory. Each workspace keeps its own collection.
 
 A guide with two conflicting accounts also appears as a question in Inbox.
 Open it to compare the source chats and keep an account. Later keeps the question
@@ -751,10 +756,13 @@ either Library or the terminal removes its Inbox question.
 
 ## Home, Library questions, cross-links and numbered sources
 
-Home starts with “Ask anything about your Library…”: an explicit question uses
-the saved guides and your Library model, even while learning is paused. Answers
-include sources; Continue with an agent opens a draft with the question, answer
-and cited pages. An answer without enough saved evidence offers the agent handoff.
+Home starts with “Ask anything about your Library…”. A question searches saved
+guides and shows the model, how many pages it will read, and the maximum price.
+Choose **Approve and ask** within two minutes to run it. If the selected pages
+or price ceiling change, get a fresh estimate. Asking from a guide uses that
+guide. You can ask while learning is paused. Answers cite a page and section
+with an excerpt you can verify. Continue in a chat opens a draft with the
+question, answer and cited pages.
 
 Collections remain available for browsing. A collection groups guides by topic and lets you find
 a guide by its title or summary without a model call. The collection's saved
@@ -792,3 +800,10 @@ Use `/remember` to recreate the rules you still want at their intended scope;
 use `/automations` for schedules. No rules or schedules are imported automatically.
 A remote home has its own report and acknowledgement; headless work does not
 consume the notice. A home with no old items says nothing.
+
+## Add a memory note directly from Settings
+
+A desktop client that offers **Add a note** in Settings can save a line for you
+everywhere, without opening a chat. Your profile's `remember` permission must
+allow the write. The note appears under your saved memories and can be forgotten
+there. Writing it makes no model call.

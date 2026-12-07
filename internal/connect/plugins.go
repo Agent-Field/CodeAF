@@ -11,26 +11,60 @@ import (
 )
 
 type Plugin struct {
-	ConnectedAt  string         `json:"connected_at,omitempty"`
-	KeySavedAt   string         `json:"key_saved_at,omitempty"`
-	ID           string         `json:"id"`
-	Name         string         `json:"name"`
-	Kind         string         `json:"kind" enum:"browser,key,server"`
-	Category     string         `json:"category"`
-	Blurb        string         `json:"blurb"`
-	Connected    bool           `json:"connected"`
-	Account      string         `json:"account,omitempty"`
-	KeyEnv       string         `json:"key_env,omitempty"`
-	KeyCheckable bool           `json:"key_checkable"`
-	Expired      bool           `json:"expired,omitempty"`
-	Ask          *PluginAsk     `json:"ask,omitempty"`
-	KeyHint      *PluginKeyHint `json:"key_hint,omitempty"`
+	ConnectedAt  string `json:"connected_at,omitempty"`
+	KeySavedAt   string `json:"key_saved_at,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind" enum:"browser,key,server"`
+	Category     string `json:"category"`
+	Blurb        string `json:"blurb"`
+	Connected    bool   `json:"connected"`
+	Account      string `json:"account,omitempty"`
+	KeyEnv       string `json:"key_env,omitempty"`
+	KeyCheckable bool   `json:"key_checkable"`
+	// Reads are the named reads a connected key's probe proved ("invoices"),
+	// absent when unprobed or none passed (hello plugins.key_reads).
+	Reads   []string       `json:"reads,omitempty"`
+	Expired bool           `json:"expired,omitempty"`
+	Ask     *PluginAsk     `json:"ask,omitempty"`
+	KeyHint *PluginKeyHint `json:"key_hint,omitempty"`
 	// AlsoKey says a browser plugin ALSO takes plugins.connect_key: GitHub
 	// signs in in the browser or takes a pasted token.
 	AlsoKey bool `json:"also_key,omitempty"`
 	// LocalLogin is a login already on this computer that plugins.connect_local
 	// adopts — for GitHub, gh's own. Absent when there is none.
 	LocalLogin *PluginLocalLogin `json:"local_login,omitempty"`
+	// Capabilities is what the connector can do, as it declares it, with the
+	// person's answer for each: the same id, phrase, acts and state that
+	// plugins.describe gives, without describe's tool lists (which a server
+	// connector only knows by asking the server). Hello feature
+	// plugins.list_capabilities.
+	Capabilities []PluginCapabilityLine `json:"capabilities,omitempty"`
+	// Scope is who installed the connector: "personal" for every connector
+	// this engine holds (keys and sign-ins live in the person's own profile).
+	// Hello plugins.scope_used_by.
+	Scope string `json:"scope,omitempty" enum:"personal"`
+	// UsedBy is what this computer saw use it: chats, work folders, last use.
+	// Absent when nothing has. Hello plugins.scope_used_by.
+	UsedBy *PluginUse `json:"used_by,omitempty"`
+}
+
+// PluginCapabilityLine is one declared capability on a catalog row.
+type PluginCapabilityLine struct {
+	ID     string          `json:"id"`
+	Phrase string          `json:"phrase"`
+	Acts   bool            `json:"acts"`
+	State  CapabilityState `json:"state" enum:"yes,ask,off"`
+}
+
+// capabilityLines is a connector's declared capabilities with the person's
+// answers; nil when it declares none.
+func (m *Manager) capabilityLines(id string) []PluginCapabilityLine {
+	var out []PluginCapabilityLine
+	for _, c := range m.Capabilities(id) {
+		out = append(out, PluginCapabilityLine{ID: c.ID, Phrase: c.Phrase, Acts: c.Acts, State: m.CapabilityState(id, c.ID)})
+	}
+	return out
 }
 
 // PluginLocalLogin names a login already on this computer and the program
@@ -94,7 +128,9 @@ func (m *Manager) Plugins() []Plugin {
 		if m.MCPService(s.ID) {
 			kind = "server"
 		}
-		p := Plugin{ID: s.ID, Name: s.Name, Kind: kind, Category: s.Category, Blurb: PluginBlurb(s.Service), Connected: s.Connected, Account: s.Account, KeyEnv: s.KeyEnv}
+		p := Plugin{ID: s.ID, Name: s.Name, Kind: kind, Category: s.Category, Blurb: PluginBlurb(s.Service), Connected: s.Connected, Account: s.Account, KeyEnv: s.KeyEnv, Reads: allowanceNames(s.Allowances)}
+		p.Capabilities = m.capabilityLines(s.ID)
+		p.Scope, p.UsedBy = "personal", m.Use(s.ID)
 		if plug, err := m.plug(s.ID); err == nil {
 			if keyed, ok := plug.(*keyPlug); ok {
 				p.KeyCheckable = keyed.probe.address != ""
@@ -138,8 +174,10 @@ func (m *Manager) DescribePlugin(ctx context.Context, id string) (PluginDescript
 	d := PluginDescription{Capabilities: []PluginCapability{}, ScopesWords: []string{}}
 	for _, scope := range s.Scopes {
 		switch scope {
-		case "https://www.googleapis.com/auth/gmail.modify":
-			d.ScopesWords = append(d.ScopesWords, "Read, change and send your Gmail")
+		case "https://www.googleapis.com/auth/gmail.readonly":
+			d.ScopesWords = append(d.ScopesWords, "Read your Gmail")
+		case "https://www.googleapis.com/auth/gmail.send":
+			d.ScopesWords = append(d.ScopesWords, "Send email as you")
 		case "https://www.googleapis.com/auth/calendar.events":
 			d.ScopesWords = append(d.ScopesWords, "See and edit your calendar events")
 		default:

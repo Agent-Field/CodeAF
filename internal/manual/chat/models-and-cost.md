@@ -621,8 +621,14 @@ and only when nothing answers, the conversation model.
 
 ## The crew — which models a task runs on, and /crew
 
+When a conversation opens with a saved default model or `CODEAF_MODEL`,
+that choice pins its text calls, including the task worker, planner, checker
+and auxiliary calls. A saved default takes precedence over `CODEAF_MODEL`.
+Task and daily spending limits still apply.
+
 The crew is three seats: the **worker** that does the work, the **planner** that
-structures it, and the **checker** that reads the result. **By default all three are auto.**
+structures it, and the **checker** that reads the result. With no default model
+pin, all three start in Auto.
 codeaf picks each seat for each task: it reads what kind of work the task is — a
 **bugfix**, a **complex fix**, **open-ended** work, or **other** — and picks the model for
 each seat from what its catalog row says about it, weighed against what the model costs.
@@ -1329,7 +1335,8 @@ Calls you did not type and no task asked for run in the background: the title a
 conversation gives itself, the reflex pass after every turn (the running summary and what to
 remember), task and job names, the step captions, the router that asks whether a message
 should have been a task and its second look (`routerconfirm`), suggested replies, the safety
-gate, the page AI, and the compiler that builds your Library. **Every one of them runs on the
+gate, the page AI, Afi's reading of what arrives for you (`afi`), and the compiler that
+builds your Library. **Every one of them runs on the
 model you chose** — the one `/model` and the desktop's model setting name — and, on an
 organization's server, on the model the organization chose. codeaf ships no model of its own
 for any of them, so picking one model means paying for one model.
@@ -1341,7 +1348,8 @@ You can still make them cheaper on purpose:
 
 - **small work** and **reflex** in `/settings` → Models (or Small jobs in the desktop's Task
   Models) point those calls at a model you name. Both ship empty.
-- A role's own pin (`models.roles`, e.g. `title:vendor/model`) moves that one call.
+- A role's own pin (`models.roles`, e.g. `title:vendor/model`) moves that one call;
+  `afi:vendor/model` moves every call Afi's brain makes, and the brain's status names it.
 - **knowledge** (`knowledge.model`) moves the Library compiler.
 
 What does **not** move them: the crew's worker, checker and planner. Those rows belong to
@@ -4665,7 +4673,7 @@ These totals do not prove a complete bill. Repair the named
 record or explicitly set a valid limit, then retry. Per-task and per-role limits
 remain separate. Native media has no shared dispatch reservation. A monthly cap is not available yet. Provider charges already in
 flight can exceed a limit. If startup could not establish the limit, repair it
-and reopen the app before standing orders can start.
+and reopen the app before automations can start.
 
 ## Why is my conversation blocked
 
@@ -4744,8 +4752,13 @@ The app's **Settings → Models → Task models** page is the same crew `/crew` 
 words: the **worker**, **planner** and **checker** are the three seats, a role set to a model
 is a pin, and the allowed models are the same rule.
 
-- **Auto** (the default) picks each role per task from the models you allow, inside the
-  per-task and daily caps. A pinned role always runs its pin.
+- **The default** runs the worker, planner and checker all on your workspace default model,
+  the one new chats start on (Settings → Models → New chats and crews), and follows it when
+  you change it. The page shows it as **One model for every task** with that model. A profile
+  that already pinned a role, ticked allowed models or chose a one model before stays on Auto.
+- **Auto per role** is your choice, never the default: it picks each role per task from the
+  models you allow, inside the per-task and daily caps, and the option shows the price range
+  of the models it may pick. A pinned role always runs its pin.
 - **One model for every task** runs the worker, planner and checker all on the one model
   you choose, on the provider you choose, and picks nothing. Your pins and allowed models
   are kept, unchanged, for when you switch back. A one model that cannot be reached when a
@@ -4774,6 +4787,11 @@ checks the updated limit. A raise for today lasts until the next local midnight.
 The Agent panel shows a recorded or observed individual cap, never the current global default
 as a guess. If an older conversation has no saved individual limit and is not open, its cap
 can remain unknown until its engine answers. Changing the default is a separate Settings action.
+
+In desktop chat options, resetting a chat's budget clears its amount, any
+explicit Unlimited choice, and temporary raises. The open chat returns to the
+limit it inherited when it opened. When opened again it inherits the default
+then in effect.
 
 ## Desktop engine methods for crew model rules and the crew daily cap
 
@@ -4822,7 +4840,7 @@ a chain ends after ten requests rather than waiting forever.
 
 ## Do my crew settings follow me to my other computer?
 
-Shared settings wait for hosted sync storage approval (Settings → Devices → sync storage). A self-hosted sync service with `--store` needs no request.
+Shared settings wait for hosted relay storage approval (Settings → Devices → relay storage). A self-hosted relay with `--store` needs no request.
 
 After pairing, crew seat model pins, allowed-model choices, the crew daily cap,
 per-task cap and free-route choice follow synced preferences within a few seconds,
@@ -4914,3 +4932,11 @@ Model-only calls also keep a local receipt record until sealing succeeds. An
 older build can lose that receipt detail when it rewrites the call log. The
 pending usage journal remains the source for exact money recovery; downgrading
 can lose model-call receipt detail, never money already saved by this journal.
+
+## When the selected model is unavailable
+
+When a provider reports that the selected model is unavailable on its route,
+the desktop can show that result for the model and provider it observed.
+A send during that brief hold keeps your draft. Wait for the suggested retry
+time or deliberately pick a model you can use. A general connection error
+does not identify which model is unavailable.

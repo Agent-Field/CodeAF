@@ -48,11 +48,11 @@ type shareTarget struct {
 	// it is. reach are folders a file may only be read FROM, into an owned
 	// copy under copies, which is inside the owner's own artifacts folder (a
 	// task worker's tree, which may be removed once its work lands).
-	roots  []string
-	reach  []string
-	copies string
-	prov   ShareProvenance
-	task   string
+	roots      []string
+	reach      []string
+	copies     string
+	prov       ShareProvenance
+	legacyTask bool
 	// emit is told of every row once it has been found again on the index.
 	emit func(Artifact)
 }
@@ -122,7 +122,7 @@ func publishShare(ctx context.Context, target shareTarget, operationID string, p
 		result.Status, result.Reason = shareResultInvalid, shareReason(err, "the arguments are not a share this conversation can record")
 		return result
 	}
-	claim, err := AdmitShareOperation(filepath.Dir(target.index), target.session, operationID, asked, target.prov, time.Time{})
+	claim, err := admitShareOperation(filepath.Dir(target.index), target.session, operationID, asked, target.prov, time.Time{}, target.ownsReceipt)
 	if err != nil {
 		return shareRefusedClaim(result, claim, err)
 	}
@@ -130,6 +130,29 @@ func publishShare(ctx context.Context, target shareTarget, operationID string, p
 	defer cancel()
 	result.Replayed = claim.Outcome == ShareClaimReplay
 	return target.settle(ctx, claim, result)
+}
+
+// ownsReceipt runs before a claim can expose any existing file metadata.
+func (t shareTarget) ownsReceipt(receipt ShareReceipt, samePayload bool) bool {
+	if task := receipt.Provenance.Task; task != "" {
+		return task == t.prov.Task
+	}
+	// Old plans persisted the task on each row instead of the receipt.
+	for _, planned := range receipt.Planned {
+		if planned.Row != nil && planned.Row.Deliver.Task != t.prov.Task {
+			return false
+		}
+	}
+	if t.prov.Task == "" {
+		return true
+	}
+	if !t.legacyTask {
+		return false
+	}
+	// Unplanned V1 receipts have no row that identifies their task. Only
+	// the node-worker path may finish a pending receipt or replay a refusal
+	// for an identical payload.
+	return receipt.PlanWritten() || samePayload && (receipt.Status == ShareOpPending || receipt.Status == ShareOpRefused)
 }
 
 // shareRefusedClaim reports an admission that took nothing, and makes sure of
@@ -141,8 +164,12 @@ func shareRefusedClaim(result ShareResult, claim *ShareClaim, err error) ShareRe
 	switch {
 	case errors.Is(err, ErrShareOpConflict):
 		result.Status, result.Reason = shareResultConflict, "this operation_id was already used for different paths; choose a new operation_id for a new share"
-		result.Replayed = true
-		result.Files = shareResultFiles(claim.Receipt)
+		result.Replayed = claim.Receipt.OperationID != ""
+		if result.Replayed {
+			result.Files = shareResultFiles(claim.Receipt)
+		} else {
+			result.Reason = "this operation_id is unavailable here; choose a new operation_id"
+		}
 	case claim != nil && claim.Outcome == ShareClaimInvalid:
 		result.Status, result.Reason = shareResultInvalid, shareReason(err, "the arguments are not valid")
 	default:
@@ -354,8 +381,11 @@ func (t shareTarget) row(receipt ShareReceipt, planned SharePlannedRow, file, so
 	identity := file.File
 	now := time.Now().UTC()
 	fact := DeliverableFact{
-		ID: planned.ID, At: now, Turn: prov.Turn, Run: prov.Run, Call: prov.Call, Task: t.task,
+		ID: planned.ID, At: now, Turn: prov.Turn, Run: prov.Run, Call: prov.Call, Task: prov.Task, Step: prov.Step,
 		Origin: DeliverOriginSharedByAgent, File: &identity, Version: "sha256:" + identity.SHA256,
+	}
+	if t.legacyTask && fact.Task == "" {
+		fact.Task = t.prov.Task
 	}
 	if source.Path != "" {
 		original := source.File
@@ -367,6 +397,9 @@ func (t shareTarget) row(receipt ShareReceipt, planned SharePlannedRow, file, so
 		// the plan's row and never mints another.
 		media := file.Media
 		media.ID, media.Run, media.Tool, media.Message = NewMediaID(), prov.Run, prov.Call, prov.Turn
+		if prov.Task != "" && prov.Step != "" {
+			media.TaskID, media.StepID = receipt.Session+":"+prov.Task, prov.Step
+		}
 		row.Media = &media
 	}
 	return row

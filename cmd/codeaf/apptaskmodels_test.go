@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/competence"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -51,7 +55,9 @@ func TestAppTaskModelsGetIsHeadersOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Mode != appwire.TaskModelsAuto || got.OneModel != nil || got.ReadAt.IsZero() || got.Revision == "" {
+	// An untouched profile is on the default, one model for every role: the
+	// workspace default (dogfood t-9iie); Auto is the person's opt-in.
+	if got.Mode != appwire.TaskModelsOne || got.OneModel == nil || got.OneModel.ID != config.ChatDefaultAt(config.ProfileDir()) || got.ReadAt.IsZero() || got.Revision == "" {
 		t.Fatalf("got %+v", got)
 	}
 	or := got.Providers[0]
@@ -427,5 +433,103 @@ func TestAppTaskModelsInsightPinsReadSetAndClear(t *testing.T) {
 	}
 	if row := config.ModelRolesAt(config.ProfileDir()); row != "title:z-ai/glm-5.3-flash" {
 		t.Fatalf("the pins row after clearing = %q", row)
+	}
+}
+
+func TestTaskModelsGetReportsOnlyAttributedChecksAndEligiblePrices(t *testing.T) {
+	backend, _ := taskModelsBackend(t)
+	at := time.Now().Add(-time.Minute)
+	appendCheck := func(id string, outcome competence.Outcome) {
+		t.Helper()
+		record := competence.Record{
+			Kind: competence.KindResult, ID: id, At: at, Model: "z-ai/glm-5.3-flash",
+			Place: t.TempDir(), PlaceKind: "folder", Work: "tests", Title: "Check the changes",
+			Source: competence.Source{Kind: competence.SourceTask, Agent: "agent", Task: id},
+			Checks: []competence.CheckRun{{Command: "go test", Outcome: outcome}},
+		}
+		if err := competence.Append(competence.LedgerPath(), record); err != nil {
+			t.Fatal(err)
+		}
+		if id == "undone" {
+			record.Kind, record.At = competence.KindUndo, at.Add(time.Second)
+			if err := competence.Append(competence.LedgerPath(), record); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	appendCheck("passed", competence.Passed)
+	appendCheck("failed", competence.Failed)
+	appendCheck("undone", competence.Passed)
+	catalogRows := config.CrewCatalog()
+	config.CrewCatalog = func() []catalog.Model {
+		rows := slices.Clone(catalogRows)
+		dated := rows[0]
+		dated.ID += "-20260101"
+		rows[0].PriceUnknown = true
+		rows = append(rows, dated)
+		return append(rows, catalog.Model{
+			ID: "z-ai/planner-short", OpenWeights: true, PromptPrice: 7e-7, CompletionPrice: 2e-6,
+			IntelligenceIndex: 48, CodingIndex: 76, AgenticIndex: 58, ContextLength: 48000,
+			Parameters: []string{"tools"},
+		})
+	}
+
+	if err := config.SetCrewAllowed(config.ProfileDir(), "z-ai/glm-5.3-flash z-ai/glm-next z-ai/planner-short"); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := appwire.Call(backend, "settings.models.get", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(reply)
+	type checked struct{ Passed, Sample int }
+	type priceRange struct{ Min, Max appwire.TaskModelPrice }
+	var result struct {
+		TaskModels struct {
+			Roles map[string]struct {
+				Checked    *checked    `json:"checked_results"`
+				PriceRange *priceRange `json:"eligible_price_range"`
+			}
+		} `json:"task_models"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	worker := result.TaskModels.Roles["worker"]
+	if worker.Checked == nil || *worker.Checked != (checked{Passed: 1, Sample: 2}) {
+		t.Errorf("worker checked = %+v", worker.Checked)
+	}
+	exact := appwire.TaskModelPrice{InPerM: 0.15, OutPerM: 0.5}
+	if worker.PriceRange == nil || *worker.PriceRange != (priceRange{Min: exact, Max: exact}) {
+		t.Errorf("worker price range = %+v", worker.PriceRange)
+	}
+	planner := result.TaskModels.Roles["planner"]
+	if want := (priceRange{Min: exact, Max: appwire.TaskModelPrice{InPerM: 0.7, OutPerM: 2}}); planner.PriceRange == nil || *planner.PriceRange != want {
+		t.Errorf("planner price range = %+v, want %+v", planner.PriceRange, want)
+	}
+	for _, name := range []string{"planner", "checker", "auxiliary"} {
+		if row := result.TaskModels.Roles[name]; row.Checked != nil && row.Checked.Sample != 0 {
+			t.Errorf("%s counted work-seat results: %+v", name, row.Checked)
+		}
+	}
+}
+
+func TestTaskModelsDoesNotRenewBudgetForOptionalEvidence(t *testing.T) {
+	backend, _ := taskModelsBackend(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	read := func(got context.Context, _ string) (config.TaskModelsState, []config.TaskModelRow, error) {
+		if got != ctx {
+			t.Fatal("configuration received a different request context")
+		}
+		cancel()
+		return config.TaskModelsState{Revision: "saved-config"}, nil, nil
+	}
+	got, err := backend.taskModelsWithReads(ctx, read, func(context.Context) (competence.Counts, error) {
+		t.Fatal("evidence started after the request budget expired")
+		return competence.Counts{}, nil
+	})
+	if err != nil || got.Revision != "saved-config" || got.Roles.Worker.CheckedResults != nil {
+		t.Fatalf("settings after deadline = %+v, %v", got, err)
 	}
 }

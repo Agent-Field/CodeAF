@@ -762,6 +762,9 @@ type Question struct {
 	// engine would drop (taskpresence.go's law about the presence file's
 	// options, which is the same law one layer up).
 	Options []AnswerOption `json:"options,omitempty"`
+	// Questions are several separate questions asked at once, each with its
+	// own suggested answers (ask_questions.go). Empty on a single question.
+	Questions []AskItem `json:"questions,omitempty"`
 	// Input is what a person may give besides a pick.
 	Input InputShape `json:"input,omitzero"`
 	// Pick is the asker's own answer, or nil where it genuinely has none.
@@ -947,8 +950,11 @@ func (q Question) Check(records []DecisionRecord) error {
 		// the schema's word for a list of things to fill in is right there.
 		// The refusal names the move rather than making it, per the header.
 		return errQuestionChecklistWithoutOptions
-	case q.Ask.needsOptions() && len(q.Options) < 2:
+	case q.Ask.needsOptions() && len(q.Options) < 2 && len(q.Questions) == 0:
 		return errQuestionTooFewOptions
+	}
+	if err := checkAskItems(q.Questions); err != nil {
+		return err
 	}
 	for at, option := range q.Options {
 		if strings.TrimSpace(option.Label) == "" {
@@ -1396,6 +1402,12 @@ func decisionRecordOf(q Question, answer Answer) DecisionRecord {
 	for _, key := range picked {
 		if option, ok := q.Option(key); ok && strings.TrimSpace(option.Label) != "" {
 			labels = append(labels, option.Label)
+		}
+	}
+	// Several questions are recorded one label each, as the asker read them.
+	for _, item := range q.Questions {
+		if value, ok := answer.Answers[item.ID]; ok {
+			labels = append(labels, item.ID+": "+value)
 		}
 	}
 	at := answer.At
@@ -1991,14 +2003,21 @@ var (
 // on a question no surface in this program could draw, let alone answer. They
 // are on this door now, so a surface has one thing to call.
 func (a *Agent) ResolveQuestion(answer Answer) error {
+	_, err := a.ResolveQuestionWithOutcome(answer)
+	return err
+}
+
+// ResolveQuestionWithOutcome returns the question when this call settled it.
+// An already-settled answer or a clarification has no question outcome.
+func (a *Agent) ResolveQuestionWithOutcome(answer Answer) (Question, error) {
 	if child, original, ok := a.discussionAnswer(answer); ok {
-		return child.ResolveQuestion(original)
+		return child.ResolveQuestionWithOutcome(original)
 	}
 	if answer.Clarify {
-		return a.clarifyQuestion(answer)
+		return Question{}, a.clarifyQuestion(answer)
 	}
 	if len(a.discussionQuestions()) > 0 {
-		return errors.New("answer the clarification's question first")
+		return Question{}, errors.New("answer the clarification's question first")
 	}
 	if answer.At.IsZero() {
 		answer.At = time.Now()
@@ -2014,6 +2033,12 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 	if strings.TrimSpace(answer.Key) == "" {
 		answer.Key = answer.FirstKey()
 	}
+	if err := a.refuseRemoteAnswer(answer); err != nil {
+		return Question{}, err
+	}
+	// Clear the transport stamp once the remote gate has passed so no
+	// persisted record or rendered message carries wire metadata.
+	answer.Remote = false
 	// A REVISION IS THE OTHER THING AN ANSWER CAN BE, and it takes its own road
 	// for one reason: every lane below is a resolver handing an answer to
 	// somebody WAITING for it, and a question that has been settled has nobody
@@ -2024,7 +2049,7 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 	if answer.Revises {
 		q, prior, err := a.reviseLane(answer)
 		if err != nil {
-			return err
+			return Question{}, err
 		}
 		record := decisionRecordOf(q, answer)
 		if prior != nil {
@@ -2032,7 +2057,7 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 		}
 		a.recordDecision(record)
 		a.emitQuestion(EventQuestionAnswered, q, &answer)
-		return nil
+		return q, nil
 	}
 	// THE WORDS ARE CLAIMED BEFORE THE LANE IS TOUCHED. The lane is about to
 	// return and let go of this question, and letting go of one nobody answered
@@ -2059,14 +2084,14 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 			// second record here is how the record and the windows came to show
 			// one answer while the model had been told the other. The question is
 			// NOT put back: it really is answered.
-			return nil
+			return Question{}, nil
 		}
 		// NOTHING WAS DECIDED, SO NOTHING IS FORGOTTEN. The question is still a
 		// question and still has to be drawn.
 		if said && resolvesQuestion(answer) {
 			a.putBackQuestion(q)
 		}
-		return err
+		return Question{}, err
 	}
 	// AND A SECRET'S WORDS GO NO FURTHER THAN THE LANE THAT ASKED FOR THEM,
 	// which has just had them on the line above. Everything below this point
@@ -2081,7 +2106,7 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 	// announce as answered — a lane event saying so would close the question in
 	// every window but this one, over a decision nobody has made yet.
 	if !resolvesQuestion(answer) {
-		return nil
+		return Question{}, nil
 	}
 	// THE RECORD IS WRITTEN FROM THE QUESTION AND THE ANSWER TOGETHER, and it is
 	// written after the lane took it: a decision recorded for work that was never
@@ -2119,7 +2144,7 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 	// oldest complaint about this lane ([Agent.raiseQuestion] says the same for
 	// the raise).
 	a.nudgePresence()
-	return nil
+	return q, nil
 }
 
 // questionForLandingAnswer is the words a landing answer is ABOUT, captured

@@ -14,7 +14,10 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // A TASK AFI WORKS ON THE SERVER RUNS IN A SEAT OF ITS OWN, NEVER IN A
@@ -38,6 +41,13 @@ var errTaskBusy = errors.New("this task is already being worked on")
 // errTaskNoRunner is the refusal when this server cannot run Afi at all: no
 // runner, or no model key from the operator.
 var errTaskNoRunner = errors.New("this organization's server cannot run Afi: it has no model key")
+
+// errAgentPaused is the refusal while the project's agent is paused.
+var errAgentPaused = errors.New("this project's agent is paused: resume it to start new work")
+
+// NoRunnerAnsweredLine is the thread's line when an answer to Afi's question
+// lands on a server that cannot run Afi: the answer is kept, the task waits.
+const NoRunnerAnsweredLine = "Answer kept · Afi carries on once this organization has a model key"
 
 // taskRunKey names one task's run.
 type taskRunKey struct{ ws, task string }
@@ -75,8 +85,19 @@ func (h *Handler) runTaskTurn(ws factory.OrgWorkstream, task factory.WorkstreamT
 // (workstream_task_queue.go) and is accepted all the same: it starts as soon
 // as a place is free.
 func (h *Handler) startTaskRun(ws factory.OrgWorkstream, task factory.WorkstreamTask, starter, words string, resumes int, answered bool) error {
+	return h.startTaskRunTyped(ws, task, starter, words, "", resumes, answered)
+}
+
+// startTaskRunTyped is startTaskRun with typed: words a person typed for this
+// run (an answer's own words, a Keep going's note), which the run's web_fetch
+// may follow an address in (taskLeashWords). words itself is composed, partly
+// from what the model wrote, and is never trusted that way.
+func (h *Handler) startTaskRunTyped(ws factory.OrgWorkstream, task factory.WorkstreamTask, starter, words, typed string, resumes int, answered bool) error {
 	if !h.serverAgentServed() {
 		return errTaskNoRunner
+	}
+	if ws.AgentPause != nil {
+		return errAgentPaused
 	}
 	starter = factory.NormalizeHandle(starter)
 	if starter == "" {
@@ -100,18 +121,28 @@ func (h *Handler) startTaskRun(ws factory.OrgWorkstream, task factory.Workstream
 		return errTaskBusy
 	}
 	d.mu.Unlock()
-	return h.admitTaskRun(pendingRun{key: key, ws: ws, task: task, starter: starter, words: words, resumes: resumes, answered: answered})
+	return h.admitTaskRun(pendingRun{key: key, ws: ws, task: task, starter: starter, words: words, typed: typed, resumes: resumes, answered: answered})
 }
 
 // admitTaskRun starts run now when there is room under the limits, and
 // otherwise puts it in the queue.
 func (h *Handler) admitTaskRun(run pendingRun) error {
+	return h.admitTaskRunAfter(run, 0)
+}
+
+// A delayed retry may only follow the run that scheduled it. An ordinary
+// admission has no predecessor to check.
+func (h *Handler) admitTaskRunAfter(run pendingRun, predecessor int) error {
 	d := &h.agentDesk
 	ws, key := run.ws, run.key
 	d.mu.Lock()
 	if d.ctx == nil || d.ctx.Err() != nil {
 		d.mu.Unlock()
 		return errors.New("this factory is closing")
+	}
+	if predecessor != 0 && d.gen[key] != predecessor {
+		d.mu.Unlock()
+		return errSettledElsewhere
 	}
 	if _, busy := d.tasks[key]; busy || d.queuedLocked(key) >= 0 {
 		d.mu.Unlock()
@@ -127,6 +158,33 @@ func (h *Handler) admitTaskRun(run pendingRun) error {
 	err := h.launchLocked(run)
 	d.mu.Unlock()
 	return err
+}
+
+// launchTaskRetry reserves a running place. Quoted runs require immediate admission
+// because the normal queue replays work after restart without a quote.
+func (h *Handler) launchTaskRetry(run pendingRun) error {
+	if !h.serverAgentServed() {
+		return errTaskNoRunner
+	}
+	if run.ws.AgentPause != nil {
+		return errAgentPaused
+	}
+	d := &h.agentDesk
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ctx == nil {
+		d.ctx, d.stop = context.WithCancel(context.Background())
+	}
+	if d.ctx.Err() != nil {
+		return errors.New("this factory is closing")
+	}
+	if _, busy := d.tasks[run.key]; busy || d.queuedLocked(run.key) >= 0 || !d.roomLocked(run.ws.ID) {
+		return errTaskBusy
+	}
+	if d.tasks == nil {
+		d.tasks = make(map[taskRunKey]context.CancelFunc)
+	}
+	return h.launchLocked(run)
 }
 
 // launchLocked starts run now. d.mu is held, and run's task has no run.
@@ -169,23 +227,67 @@ func (h *Handler) launchLocked(r pendingRun) error {
 	owner := d.ownerLocked()
 
 	door := &agentDoor{h: h, id: ws.ID, asker: starter, wrote: &taskWrites{}, runTask: task.ID, goesOn: r.answered || resumes > 0}
-	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: starter, Text: strings.TrimSpace(r.words), Now: now, About: h.orgAbout(),
+	if task.CameFrom.Kind == factory.TaskByOrder && ws.Owner.Kind == "team" {
+		door.team, door.maker = ws.Owner.ID, factory.NormalizeHandle(task.CreatedBy.ID)
+	}
+	var crewID string
+	switch task.DoneBy.Kind {
+	case factory.TaskByCrew:
+		crewID = task.DoneBy.CrewID
+	case factory.TaskByAgent:
+		if task.DoneBy.Crew {
+			crewID = task.DoneBy.AgentID
+		}
+	}
+	checkSpend := func(usd float64) error {
+		var kind string
+		switch {
+		case h.overBudget(ws.ID, usd):
+			kind = pauseBudget
+		case h.checkProjectMonthlyCap(ws.ID, usd) != nil:
+			kind = pauseProjectMonthlyBudget
+		case h.checkCrewMonthlyCap(crewID, usd) != nil:
+			kind = pauseCrewMonthlyBudget
+		case h.checkOrgMonthlyCap(usd) != nil:
+			kind = pauseOrgBudget
+		default:
+			return nil
+		}
+		cause := runPause{kind: kind, usd: usd}
+		pause(cause)
+		return cause
+	}
+	run := AgentTurn{CrewID: crewID, Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: starter, Text: strings.TrimSpace(r.words), LeashWords: taskLeashWords(task, r.typed), Now: now, About: h.orgAbout(),
 		Task: &AgentTask{ID: task.ID, Title: task.Title},
 		Key:  h.orgModelKey(), Dir: filepath.Join(h.taskRunDir(ws.ID, task.ID), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		// Every line is a line of the task's Working conversation, and its
 		// last step is what the running row says it is doing.
-		Step:     watch.noting(h.taskWorkStep(key, turn)),
-		Progress: watch.progress(limit, pause)}
+		Step:       watch.noting(h.taskWorkStep(key, turn)),
+		Progress:   watch.progress(limit, pause),
+		CheckSpend: checkSpend}
+	if r.retry != nil {
+		run.Model, run.SpendCapUSD = r.retry.Model, r.retry.CapUSD
+		run.Quote = &provider.QuoteBudget{ID: r.retry.ID, Model: r.retry.Model, USD: r.retry.CapUSD, StrictLimit: true,
+			RecordOverrun: h.recordWorkstreamQuoteOverrun(starter, ws.ID)}
+		run.Dir = filepath.Join(h.taskRunDir(ws.ID, task.ID), "attempts", r.retry.ID, "agent")
+		run.Progress = watch.progress(r.retry.CapUSD, pause)
+	}
 	guard.Go("factory workstream task", func() {
 		// Counted out last of all, after the Working conversation has closed and
 		// told its watchers: Close waits for this run, and nothing of it may
 		// write once Close has returned.
 		defer d.wg.Done()
+		if r.retryCommit != nil && !<-r.retryCommit {
+			release()
+			cancel()
+			h.dispatchQueued()
+			return
+		}
 		// The Working conversation opens here, never in launchLocked: it takes
 		// the desk's lock and publishes, and launchLocked holds that lock (a
 		// queued run starts from inside it). Steers wait in its inbox until
 		// the run reads them.
-		run.Steers = h.openTaskWork(key, turn, starter)
+		run.Steers = h.openTaskWork(key, turn, starter, r.answered)
 		var next *taskResume
 		var failed error
 		defer func() {
@@ -195,7 +297,7 @@ func (h *Handler) launchLocked(r pendingRun) error {
 			release()
 			cancel()
 			if next != nil {
-				h.resumeTaskRun(ws, next.task, next.starter, next.words)
+				h.resumeTaskRun(ws, next.task, next.starter, next.words, next.typed)
 			}
 			h.dispatchQueued()
 		}()
@@ -209,13 +311,11 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// dropped when the run ends here (before an answer that came meanwhile
 		// starts the next run, whose lease it is not), unless the server is
 		// closing, which is exactly the cut the next start must find.
-		lease := h.holdTaskLease(ctx, key, owner, starter, run.Text, now, resumes, func() float64 {
+		lease := h.holdTaskLease(ctx, key, owner, starter, run.Text, r.typed, now, resumes, r.answered, func() float64 {
 			// Every beat: a workstream that has spent its budget pauses
 			// the run.
 			usd := watch.spent()
-			if h.overBudget(ws.ID, usd) {
-				pause(runPause{kind: pauseBudget, usd: usd})
-			}
+			_ = checkSpend(usd)
 			return usd
 		})
 		defer func() {
@@ -227,15 +327,47 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// ended: runTaskTurn touches no workstreams database before it returns.
 		// It comes after the lease, which keeps the plain words: a resume
 		// replays them through startTaskRun, and so through a fresh packet.
-		run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text)
+		sourceKey, err := door.ProjectSourceSessionKey(ctx)
+		if err == nil {
+			run.SourceScopeKey = &sourceKey
+			if r.retry != nil {
+				if sourceKey != r.retryScopeKey {
+					err = errRetryQuote
+				} else {
+					var files []factory.WorkstreamFile
+					files, err = h.retryRunFiles(ctx, door, r)
+					if err == nil {
+						run.Text = r.retryPacket
+						for _, f := range files {
+							door.usedByTask(ctx, f, ws)
+						}
+					}
+				}
+			} else {
+				run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text)
+			}
+		}
+		if err == nil && crewID != "" {
+			// A queued crew run has to follow the current project roster.
+			fresh, found, readErr := h.config.Store.Workstream(ws.ID)
+			a, listed := h.taskCrew(fresh, crewID)
+			switch {
+			case readErr != nil:
+				err = readErr
+			case !found || !listed:
+				err = errCrewNotHere
+			case a.Helper != "":
+				run.Agent = &AgentPersona{ID: a.ID, Name: a.Name, Instructions: a.Brief, Helper: a.Helper}
+			}
+		}
 		wall := time.AfterFunc(taskWallMost, func() { pause(runPause{kind: pauseWall, usd: watch.spent()}) })
 		defer wall.Stop()
 		var end AgentTurnEnd
-		var err error
-		if h.overBudget(ws.ID, 0) {
-			// Checked before the run spends anything.
-			pause(runPause{kind: pauseBudget})
-		} else {
+		pending := 0.0
+		if r.retry != nil {
+			pending = r.retry.CapUSD
+		}
+		if err == nil && ctx.Err() == nil && checkSpend(pending) == nil {
 			end, err = h.config.WorkstreamAgent(ctx, run)
 		}
 		if ctx.Err() == nil {
@@ -267,7 +399,11 @@ func (h *Handler) launchLocked(r pendingRun) error {
 				// next run at once.
 				lease()
 				release()
-				h.pauseTaskRun(ws, task.ID, p)
+				if r.retry != nil {
+					h.finishTaskRun(door, task.ID, mine, p)
+				} else {
+					h.pauseTaskRun(ws, task.ID, p)
+				}
 			}
 			// Otherwise stopped: whoever stopped it has already said so.
 			return
@@ -277,19 +413,35 @@ func (h *Handler) launchLocked(r pendingRun) error {
 			// the answer's run is the one try, never a retry beside it.
 			return
 		}
-		if err != nil && end.Transient && !r.retried {
-			h.retryTaskRun(r, err)
+		if err != nil && end.Transient && !r.retried && r.retry == nil {
+			h.retryTaskRun(r, mine, err)
 			return
 		}
-		h.finishTaskRun(door, task.ID, err)
+		h.finishTaskRun(door, task.ID, mine, err)
 	})
 	return nil
 }
 
+func (h *Handler) retryRunFiles(ctx context.Context, door *agentDoor, r pendingRun) ([]factory.WorkstreamFile, error) {
+	fresh, err := door.Workstream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if fresh.Rev != r.ws.Rev || fresh.ArchivedAt != nil || !door.viewer().canWrite(fresh) {
+		return nil, errRetryQuote
+	}
+	q := taskRetryQuote{ws: fresh.ID, input: api.TaskRetry{FileIDs: r.retryFileIDs}}
+	files, err := h.retryFiles(&q)
+	if err == nil && !slices.Equal(q.fileRevs, r.retryFileRevs) {
+		return nil, errRetryQuote
+	}
+	return files, err
+}
+
 // taskResume is a run to start on a task once its current one has ended.
 type taskResume struct {
-	task           factory.WorkstreamTask
-	starter, words string
+	task                  factory.WorkstreamTask
+	starter, words, typed string
 }
 
 // AN ANSWERED ASK PUTS AFI BACK TO WORK. An Afi task the server runs pauses
@@ -302,7 +454,7 @@ type taskResume struct {
 // resumeTaskRun starts Afi again on t, as starter, telling it words; when t's
 // run is still going it waits for that run to end. A task that is no longer
 // running by then (done, stopped, asked again) is left as it is.
-func (h *Handler) resumeTaskRun(ws factory.OrgWorkstream, t factory.WorkstreamTask, starter, words string) {
+func (h *Handler) resumeTaskRun(ws factory.OrgWorkstream, t factory.WorkstreamTask, starter, words, typed string) {
 	d := &h.agentDesk
 	key := taskRunKey{ws.ID, t.ID}
 	d.mu.Lock()
@@ -310,7 +462,7 @@ func (h *Handler) resumeTaskRun(ws factory.OrgWorkstream, t factory.WorkstreamTa
 		if d.resume == nil {
 			d.resume = map[taskRunKey]taskResume{}
 		}
-		d.resume[key] = taskResume{task: t, starter: starter, words: words}
+		d.resume[key] = taskResume{task: t, starter: starter, words: words, typed: typed}
 		d.mu.Unlock()
 		return
 	}
@@ -322,9 +474,141 @@ func (h *Handler) resumeTaskRun(ws factory.OrgWorkstream, t factory.WorkstreamTa
 	}
 	// A server with no runner was never running Afi here (the same answer a
 	// Start gets), so only an unexpected refusal is worth a line in the log.
-	if err := h.startTaskRun(ws, cur, starter, words, 0, true); err != nil && !errors.Is(err, errTaskBusy) && !errors.Is(err, errTaskNoRunner) {
+	if err := h.startTaskRunTyped(ws, cur, starter, words, typed, 0, true); err != nil && !errors.Is(err, errTaskBusy) && !errors.Is(err, errTaskNoRunner) && !errors.Is(err, errAgentPaused) {
 		log.Printf("factory: workstream %s: task %s was answered but Afi could not go on: %v", ws.ID, t.ID, err)
 	}
+}
+
+// AN ANSWER KEPT WHILE NOTHING COULD RUN AFI IS CARRIED ON ONCE SOMETHING CAN
+// (review fix, 2026-11-25). The answer route parks Afi's task Up next with
+// NoRunnerAnsweredLine on a server without a model key; when the operator sets
+// one, every task parked that way is set running again and resumed with the
+// answer it was given, the same words a normal answered resume tells Afi.
+
+// taskResumedWithKeyLine is the thread's line when a parked answer is taken up.
+const taskResumedWithKeyLine = "Afi carries on with the answer, now that this organization has a model key"
+
+// resumeParkedAnswers starts Afi again on every task an answer parked while
+// this server could not run Afi. It is called once a model key is set.
+func (h *Handler) resumeParkedAnswers() {
+	st := h.config.Store
+	if st == nil || !h.serverAgentServed() {
+		return
+	}
+	wss, err := st.Workstreams()
+	if err != nil {
+		return
+	}
+	for _, ws := range wss {
+		tasks, err := st.WorkstreamTasks(ws.ID)
+		if err != nil {
+			continue
+		}
+		for _, t := range tasks {
+			if t.State != factory.TaskUpNext || t.DoneBy.Kind != factory.TaskByAfi || h.taskTurnRunning(ws.ID, t.ID) {
+				continue
+			}
+			if _, job := factory.IsJobTask(t.ID); job {
+				continue
+			}
+			events, err := st.WorkstreamTaskEvents(ws.ID, t.ID)
+			if err != nil {
+				continue
+			}
+			answered, ok := parkedAnswer(events)
+			if !ok {
+				continue
+			}
+			h.resumeParkedAnswer(ws, t, answered)
+		}
+	}
+}
+
+// parkedAnswer is the answer a task's thread says was kept while nothing could
+// run Afi: the task's last state line is NoRunnerAnsweredLine, and the answer
+// is the last one given before it.
+func parkedAnswer(events []factory.WorkstreamTaskEvent) (factory.WorkstreamTaskEvent, bool) {
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		if e.Kind != factory.TaskEventState {
+			continue
+		}
+		if e.Text != NoRunnerAnsweredLine {
+			return factory.WorkstreamTaskEvent{}, false
+		}
+		for j := i - 1; j >= 0; j-- {
+			if events[j].Kind == factory.TaskEventAnswered {
+				return events[j], true
+			}
+		}
+		return factory.WorkstreamTaskEvent{}, false
+	}
+	return factory.WorkstreamTaskEvent{}, false
+}
+
+// resumeParkedAnswer sets seen running and starts Afi on it with the answer,
+// as whoever answered, in one write: a start Afi cannot take keeps nothing,
+// and the task stays Up next with its line.
+func (h *Handler) resumeParkedAnswer(ws factory.OrgWorkstream, seen factory.WorkstreamTask, answered factory.WorkstreamTaskEvent) {
+	starter := ""
+	if answered.By.Kind == factory.TaskByPerson {
+		starter = answered.By.ID
+	}
+	if starter == "" {
+		starter = seen.CreatedBy.ID
+		if seen.Owner.Kind == factory.TaskOwnerPerson && seen.Owner.ID != "" {
+			starter = seen.Owner.ID
+		}
+	}
+	var resumed factory.WorkstreamTask
+	err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+		t, ok := keptTask(tw, ws.ID, seen.ID)
+		if !ok || t.State != factory.TaskUpNext || t.Rev != seen.Rev {
+			return errSettledElsewhere
+		}
+		stamp := h.clock().UTC().Format(time.RFC3339Nano)
+		t.State, t.StateReason = factory.TaskRunning, ""
+		t.Rev++
+		t.UpdatedAt = stamp
+		if err := keepTask(tw, t, seen.Rev); err != nil {
+			return err
+		}
+		if err := tw.Append(ws.ID, factory.WorkstreamTaskEvent{ID: h.newTaskID("te_")(), Task: t.ID, At: stamp, By: afiBy,
+			Kind: factory.TaskEventState, Text: taskResumedWithKeyLine}); err != nil {
+			return err
+		}
+		resumed = t
+		words := answeredWords(t, factory.TaskAsk{Title: answered.Question}, answered.Answer, answered.By.Name)
+		return h.startTaskRunTyped(ws, t, starter, words, answered.Typed, 0, true)
+	})
+	if err != nil {
+		if !errors.Is(err, errSettledElsewhere) && !wakeRefused(err) {
+			h.stopTaskTurn(ws.ID, seen.ID)
+			log.Printf("factory: workstream %s: task %s kept an answer but Afi could not go on with it: %v", ws.ID, seen.ID, err)
+		}
+		return
+	}
+	h.publishTasks(ws, afiBy.Name, resumed)
+}
+
+// taskLeashWords are the words of a task's run that a person wrote, the only
+// words its web_fetch may follow an address in (session's tools_web_leash.go):
+// the task's title and request when a person last wrote them, and typed, what
+// a person typed for this run. Never what the model wrote: a task Afi made or
+// retitled, an Ask's title or an option's label could carry an address a page
+// told it to fetch, with the workstream's data in it.
+func taskLeashWords(t factory.WorkstreamTask, typed string) []string {
+	var out []string
+	if t.TitleBy == factory.TaskByPerson && strings.TrimSpace(t.Title) != "" {
+		out = append(out, t.Title)
+	}
+	if t.RequestBy == factory.TaskByPerson && strings.TrimSpace(t.Request) != "" {
+		out = append(out, t.Request)
+	}
+	if typed = strings.TrimSpace(typed); typed != "" {
+		out = append(out, typed)
+	}
+	return out
 }
 
 // answeredWords is what Afi is told when an answer puts it back to work.
@@ -382,13 +666,21 @@ func (h *Handler) taskTurnRunning(ws, task string) bool {
 // restart) counts the files the task made as written: the asking run wrote
 // the page, and the run after the answer often only replies. A run that wrote
 // nothing, or ended on an error, is failed with why in plain words.
-func (h *Handler) finishTaskRun(door *agentDoor, task string, err error) {
-	ctx := context.Background()
-	t, terr := door.task(ctx, task)
-	if terr != nil || t.State != factory.TaskRunning {
+func (h *Handler) finishTaskRun(door *agentDoor, task string, generation int, err error) {
+	if err != nil {
+		h.failEndedTask(taskRunKey{door.id, task}, generation, "Afi could not finish: "+cutRunes(err.Error(), 300))
 		return
 	}
-	if err == nil && len(t.WaitingOn) > 0 {
+	ctx := context.Background()
+	t, terr := door.task(ctx, task)
+	if terr != nil {
+		h.failEndedTask(taskRunKey{door.id, task}, generation, "Afi could not finish settling the task")
+		return
+	}
+	if t.State != factory.TaskRunning {
+		return
+	}
+	if len(t.WaitingOn) > 0 {
 		if all, lerr := door.tasks(ctx); lerr == nil && len(factory.UnfinishedWaits(t, all)) > 0 {
 			args, _ := json.Marshal(map[string]any{"state": factory.TaskUpNext})
 			if _, perr := door.call(ctx, h.patchWorkstreamTask, http.MethodPatch, "/v1/workstreams/"+door.id+"/tasks/"+url.PathEscape(task), map[string]string{"tid": task}, json.RawMessage(args), t.Rev); perr == nil {
@@ -400,10 +692,10 @@ func (h *Handler) finishTaskRun(door *agentDoor, task string, err error) {
 		}
 	}
 	wrote := door.wrote.list()
-	if err == nil && len(wrote) == 0 && door.goesOn {
+	if len(wrote) == 0 && door.goesOn {
 		wrote = door.madeByTask(ctx, task)
 	}
-	if err == nil && len(wrote) > 0 {
+	if len(wrote) > 0 {
 		results := []map[string]string{}
 		for _, r := range t.Results {
 			switch {
@@ -435,12 +727,50 @@ func (h *Handler) finishTaskRun(door *agentDoor, task string, err error) {
 			return
 		}
 	}
-	why := "Afi stopped before saying the task was done"
-	if err != nil {
-		why = "Afi could not finish: " + cutRunes(err.Error(), 300)
+	h.failEndedTask(taskRunKey{door.id, task}, generation, "Afi stopped before saying the task was done")
+}
+
+// failEndedTask records the engine's own failure. This is housekeeping for
+// an admitted run, even if its starter can no longer see or edit the task.
+// It confers no authority on the run's tools, results, or source reads.
+func (h *Handler) failEndedTask(key taskRunKey, generation int, reason string) {
+	var failed factory.WorkstreamTask
+	err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+		all, err := tw.Tasks(key.ws)
+		if err != nil {
+			return err
+		}
+		t, ok := findTask(all, key.task)
+		if !ok || t.State != factory.TaskRunning || !factory.AgentDoes(t) {
+			return errSettledElsewhere
+		}
+		d := &h.agentDesk
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if _, resumed := d.resume[key]; resumed || d.queuedLocked(key) >= 0 || d.gen[key] != generation {
+			return errSettledElsewhere
+		}
+		stamp := h.clock().UTC().Format(time.RFC3339Nano)
+		t.State, t.StateReason, t.RetryActive = factory.TaskFailed, reason, false
+		t.Rev, t.UpdatedAt = t.Rev+1, stamp
+		t.DoneAt, t.StoppedBy = "", nil
+		if err := keepTask(tw, t, t.Rev-1); err != nil {
+			return err
+		}
+		failed = t
+		return tw.Append(key.ws, factory.WorkstreamTaskEvent{
+			ID: h.newTaskID("te_")(), Task: t.ID, At: stamp, By: afiBy,
+			Kind: factory.TaskEventState, Text: factory.StateWords(t.State),
+		})
+	})
+	if errors.Is(err, errSettledElsewhere) || errors.Is(err, store.ErrTaskGone) {
+		return
 	}
-	// An error is Failed: written straight to the task, never through the
-	// tool, which turns an agent's own "failed" into an Ask to the owner.
-	p := map[string]any{"state": factory.TaskFailed, "state_reason": why}
-	_, _ = door.call(ctx, h.patchWorkstreamTask, http.MethodPatch, "/v1/workstreams/"+door.id+"/tasks/"+url.PathEscape(task), map[string]string{"tid": task}, p, t.Rev)
+	if err != nil {
+		log.Printf("factory: workstream %s: could not settle task %s: %v", key.ws, key.task, err)
+		return
+	}
+	if ws, found, err := h.config.Store.Workstream(key.ws); err == nil && found {
+		h.publishTasks(ws, afiBy.Name, failed)
+	}
 }

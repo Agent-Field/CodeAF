@@ -6,9 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // spaceRunner answers every turn with one line and spends usd.
@@ -147,8 +149,16 @@ func TestMySpaceChatsRunOnTheServerAndStayPrivate(t *testing.T) {
 	if len(abirs.Chats) != 0 {
 		t.Fatalf("abir lists santosh's chat: %+v", abirs.Chats)
 	}
-	// v2 ruling C10: abir sees that santosh has a chat called Side, its state
-	// and when it last moved, and nothing that was said in it.
+	// CONTRACT CHANGE (org-follow A2, A4, Abir 2026-11-24): a chat is private by
+	// default, so abir is told nothing of santosh's chat called Side (v2 ruling C10
+	// once listed its title, state and last activity to the whole workstream) until
+	// santosh shares it. Shared, abir sees that it exists, its state and when it
+	// last moved, and nothing that was said in it.
+	if len(abirs.Others) != 0 {
+		t.Fatalf("abir is shown santosh's private chat: %+v", abirs.Others)
+	}
+	o.do(t, "santosh", "POST", "/v1/resources/chat/"+side.ID+"/grants", -1, personGrant("abir", "view"), 201, nil)
+	o.do(t, "abir", "GET", "/v1/workstreams/"+ws.ID+"/chats", -1, nil, 200, &abirs)
 	if len(abirs.Others) != 1 || abirs.Others[0].ID != side.ID || abirs.Others[0].Title != "Side" || abirs.Others[0].Owner != "santosh" ||
 		abirs.Others[0].Workstream != ws.ID || abirs.Others[0].LastActivity == "" || abirs.Others[0].State == "" {
 		t.Fatalf("abir's view of others' chats = %+v", abirs.Others)
@@ -243,4 +253,130 @@ func TestALeavingPersonsSpaceGoesToTheHeir(t *testing.T) {
 	if still.Workstream.ID != heirs.Workstream.ID {
 		t.Fatalf("the heir's own space changed: %q, was %q", still.Workstream.ID, heirs.Workstream.ID)
 	}
+}
+
+func TestOrgMonthlyCapIsOperatorOnlyAndStopsOtherSpaces(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(1, &turns))
+	const capPath = "/v1/org/monthly-cap"
+	limit := map[string]any{"limit_usd": 1}
+	o.do(t, "abir", "GET", capPath, -1, nil, 403, nil)
+	o.do(t, "abir", "PUT", capPath, -1, limit, 403, nil)
+	o.do(t, "owner", "PUT", capPath, -1, limit, 200, nil)
+	var first, second api.MySpace
+	o.do(t, "abir", "GET", "/v1/myspace", -1, nil, 200, &first)
+	o.do(t, "mia", "GET", "/v1/myspace", -1, nil, 200, &second)
+	o.do(t, "abir", "POST", "/v1/workstreams/"+first.Workstream.ID+"/agent/messages", -1, api.AgentMessageNew{Text: "hello"}, 202, nil)
+	o.settle()
+	var got api.WorkstreamAgent
+	o.do(t, "mia", "GET", "/v1/workstreams/"+second.Workstream.ID+"/agent", -1, nil, 200, &got)
+	if got.CanTalk || !strings.Contains(got.Cannot, "organization's monthly") {
+		t.Fatalf("second space can spend past the org cap: %+v", got)
+	}
+	var cap map[string]any
+	o.do(t, "owner", "GET", capPath, -1, nil, 200, &cap)
+	if cap["limit_usd"] != float64(1) || cap["spent_usd"] != float64(1) {
+		t.Fatalf("cap = %v", cap)
+	}
+	o.do(t, "owner", "PUT", capPath, -1, map[string]any{"limit_usd": 2}, 200, nil)
+	o.do(t, "mia", "GET", "/v1/workstreams/"+second.Workstream.ID+"/agent", -1, nil, 200, &got)
+	if !got.CanTalk {
+		t.Fatalf("raising the org cap did not reopen the second space: %+v", got)
+	}
+	o.do(t, "owner", "POST", "/v1/org/setup/messages", -1, api.AgentMessageNew{Text: "hello"}, 202, nil)
+	o.settle()
+	o.do(t, "owner", "GET", capPath, -1, nil, 200, &cap)
+	if cap["at_limit"] != true || cap["spent_usd"] != float64(2) {
+		t.Fatalf("setup spend did not reach the shared cap: %v", cap)
+	}
+	o.do(t, "owner", "PUT", capPath, -1, map[string]any{"limit_usd": 3}, 200, nil)
+	o.do(t, "owner", "PUT", "/v1/myspace/limit", -1, map[string]any{"limit_usd": 0}, 200, nil)
+	o.do(t, "mia", "GET", "/v1/workstreams/"+second.Workstream.ID+"/agent", -1, nil, 200, &got)
+	if got.CanTalk || got.Cannot != spaceAtLimit {
+		t.Fatalf("org cap displaced the person's cap: %+v", got)
+	}
+}
+
+func TestOrgMonthlyCapCountsReceiptsAtUTCBoundary(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "abir", api.WorkstreamNew{Name: "Spend receipts"})
+	start := time.Date(o.now.Year(), o.now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	for i, stamp := range []time.Time{start.Add(-time.Nanosecond), start.Add(time.Nanosecond), start.AddDate(0, 1, 0)} {
+		at := stamp.Format(time.RFC3339Nano)
+		if _, err := o.st.AddSpend(ws.ID, store.Spend{At: at, By: "abir", USD: float64(i + 1), Key: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got struct {
+		SpentUSD float64 `json:"spent_usd"`
+	}
+	o.do(t, "owner", "GET", "/v1/org/monthly-cap", -1, nil, 200, &got)
+	if got.SpentUSD != 2 {
+		t.Fatalf("spend this month = %v, want 2", got.SpentUSD)
+	}
+}
+
+func TestRevisionedOrgMonthlyCapOnlyLetsTheOperatorChangeCurrentPolicy(t *testing.T) {
+	o := newWSOrg(t)
+	const path = "/v1/org/limits"
+	var got struct {
+		Rev      int      `json:"rev"`
+		Month    string   `json:"month"`
+		LimitUSD *float64 `json:"limit_usd"`
+		AtLimit  bool     `json:"at_limit"`
+	}
+	o.do(t, "owner", "GET", path, -1, nil, 200, &got)
+	revision := got.Rev
+	zero := map[string]any{"limit_usd": 0, "month": got.Month}
+	o.do(t, "abir", "PUT", path, revision, zero, 403, nil)
+	o.do(t, "owner", "PUT", path, -1, zero, 428, nil)
+	o.do(t, "owner", "PUT", path, revision, zero, 200, &got)
+	if got.Rev != revision+1 || got.LimitUSD == nil || *got.LimitUSD != 0 || !got.AtLimit {
+		t.Fatalf("saved cap = %+v", got)
+	}
+	clear := map[string]any{"limit_usd": nil, "month": got.Month}
+	o.do(t, "owner", "PUT", path, revision, clear, 412, nil)
+	o.do(t, "owner", "PUT", path, got.Rev, clear, 200, nil)
+	got.LimitUSD = nil
+	o.do(t, "owner", "GET", path, -1, nil, 200, &got)
+	if got.LimitUSD != nil || got.AtLimit {
+		t.Fatalf("cleared cap = %+v", got)
+	}
+}
+
+// A CHAT'S DAILY CAP ONLY TIGHTENS: set when the chat is made, it is echoed
+// on the chat, a turn that would pass it today is refused, the chat says why,
+// and a bad amount is refused before the chat is made.
+func TestAChatsDailyCapStopsItsTurnsForTheDay(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.serverMode(t, spaceRunner(0.84, &turns))
+	var mine api.MySpace
+	o.do(t, "santosh", "GET", "/v1/myspace", -1, nil, 200, &mine)
+	path := "/v1/workstreams/" + mine.Workstream.ID
+	bad := -1.0
+	o.do(t, "santosh", "POST", path+"/chats", -1, api.AgentChatNew{Title: "x", DayCapUSD: &bad}, 422, nil)
+	capUSD := 0.5
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", path+"/chats", -1, api.AgentChatNew{Title: "Capped", DayCapUSD: &capUSD}, 201, &chat)
+	if chat.DayCapUSD == nil || *chat.DayCapUSD != 0.5 {
+		t.Fatalf("the new chat's cap = %v", chat.DayCapUSD)
+	}
+	o.do(t, "santosh", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: "first", Chat: chat.ID}, 202, nil)
+	o.settle()
+	var got api.WorkstreamAgent
+	o.do(t, "santosh", "GET", path+"/agent?chat="+chat.ID, -1, nil, 200, &got)
+	if got.CanTalk || got.Cannot != chatAtDayCap {
+		t.Fatalf("at its cap the chat says %q (can talk %v)", got.Cannot, got.CanTalk)
+	}
+	o.do(t, "santosh", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: "again", Chat: chat.ID}, 409, nil)
+	var list api.AgentChatList
+	o.do(t, "santosh", "GET", path+"/chats", -1, nil, 200, &list)
+	if len(list.Chats) != 1 || list.Chats[0].DayCapUSD == nil || *list.Chats[0].DayCapUSD != 0.5 {
+		t.Fatalf("the chat list = %+v", list.Chats)
+	}
+	var free api.AgentChat
+	o.do(t, "santosh", "POST", path+"/chats", -1, api.AgentChatNew{Title: "Free"}, 201, &free)
+	o.do(t, "santosh", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: "uncapped", Chat: free.ID}, 202, nil)
 }

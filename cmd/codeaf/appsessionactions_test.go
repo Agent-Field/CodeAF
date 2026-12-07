@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1039,7 +1040,8 @@ func TestWithoutTheEngineHalfTheMethodsAreUnknown(t *testing.T) {
 	scanner := bufio.NewScanner(outR)
 	scanner.Buffer(make([]byte, 1<<20), 1<<20)
 	scanner.Scan()
-	if strings.Contains(scanner.Text(), appwire.FeatureSessionActions) {
+	// Features is the opt-in signal; Methods lists every wire method (7ce53994c6).
+	if slices.Contains(helloFeatures(t, scanner.Text()), appwire.FeatureSessionActions) {
 		t.Fatalf("hello announced it: %s", scanner.Text())
 	}
 	for i, m := range []string{"session.actions", "session.act", "session.action.get"} {

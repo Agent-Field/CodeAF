@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +24,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -63,11 +67,27 @@ type AgentRunner func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error)
 
 // AgentTurn is one message for a workstream's agent to answer.
 type AgentTurn struct {
+	// SourceScopeKey pins the policy that admitted a task packet's inputs.
+	SourceScopeKey *string
+	CrewID         string
 	// Workstream is the workstream's id, Name its name when the turn began.
 	Workstream, Name string
 	// Turn names this message; Asker is the handle of who sent it.
 	Turn, Asker string
 	Text        string
+	AskContext  string
+	// Model overrides the configured model for this turn only.
+	Model       string
+	SpendCapUSD float64
+	Preferences api.AfiPreferencesSet
+	Quote       *provider.QuoteBudget
+	Planning    *store.AfiPlanningQuote
+	// LeashWords are words in this turn a person wrote: a chat's message and
+	// the person's earlier messages in it, or a task's title and request when
+	// a person last wrote them and what a person typed for the run. Text is
+	// composed and may hold words the model wrote; only an address in these
+	// may be read by web_fetch (session's tools_web_leash.go).
+	LeashWords []string
 	// Now is when the message arrived, and TZ the asker's time zone (an
 	// IANA name) when their app sent one: the agent is told today's date in
 	// it, so it never takes a date it read for today (L3 F-17).
@@ -103,9 +123,14 @@ type AgentTurn struct {
 	// Library is true when Door also reads the organization's Library
 	// (org_library.go), so the agent is told it has that tool.
 	Library bool
+	// Skills are the enabled, text-only organization skills for this chat.
+	Skills []api.OrgSkill
 	// Step reports one line of the conversation: api.AgentEntryStep with the
 	// tool's name, or api.AgentEntryAgent with the answer.
 	Step func(kind, text, tool string, failed bool)
+	// StepMeant reports a tool step with its meaning (hello
+	// turn_tool_meaning); a runner given none reports it through Step.
+	StepMeant func(kind, text, tool string, failed bool, meaning api.AgentStepMeaning)
 	// Steers, on a task's run, carries words its owner or starter sent while
 	// it works: the runner hands each to the turn at its next step, and
 	// answers it as a new turn when the turn has already ended. Nil on a
@@ -115,6 +140,8 @@ type AgentTurn struct {
 	// spent so far and how many steps it has taken, so the server can pause
 	// it at a limit (workstream_task_limits.go). Nil on a person's message.
 	Progress func(usd float64, steps int)
+	// CheckSpend applies the remaining place budget between crew members.
+	CheckSpend func(spent float64) error
 }
 
 // AgentOrg is what the set-up conversation knows of its organization, and
@@ -127,6 +154,7 @@ type AgentOrg struct {
 // AgentPersona is a named agent a turn speaks as.
 type AgentPersona struct {
 	ID, Name, Instructions string
+	Helper                 string
 }
 
 // AgentTask is the task a turn works.
@@ -169,12 +197,16 @@ const workstreamArchivedWords = "This workstream is archived."
 var errAgentBusy = errors.New("busy")
 
 type wsAgent struct {
-	loaded  bool
-	entries []api.AgentEntry
-	seq     int
-	state   api.AgentState
-	cancel  context.CancelFunc
-	done    <-chan struct{}
+	retention afiRetention
+	loaded    bool
+	entries   []api.AgentEntry
+	seq       int
+	// messages counts every person and agent line in the file, past the
+	// entries kept in memory ([chatMessageCount]).
+	messages int
+	state    api.AgentState
+	cancel   context.CancelFunc
+	done     <-chan struct{}
 }
 
 // runEnded checks the run's final signal because idle is set before the
@@ -241,8 +273,19 @@ type agentDesk struct {
 }
 
 func (h *Handler) agentRoutes() {
+	h.attentionRoutes()
+	h.orderRunDraftRoutes()
+	h.followRoutes()
+	h.route("/v1/workstreams/{id}/agent/permissions/{action}", map[string]http.HandlerFunc{http.MethodGet: h.afiPermission, http.MethodPut: h.afiPermission})
+	h.route("/v1/workstreams/{id}/tasks/{tid}/afi-answer-quote", map[string]http.HandlerFunc{http.MethodPost: h.quoteAfiAskAnswer})
+	h.route("/v1/workstreams/{id}/agent/preferences", map[string]http.HandlerFunc{http.MethodGet: h.afiPreference, http.MethodPut: h.afiPreference})
+	h.route("/v1/workstreams/{id}/agent/turns/{turn}/effects", map[string]http.HandlerFunc{http.MethodGet: h.getAfiTurnEffects})
+	h.route("/v1/workstreams/{id}/agent/turns/{turn}/undo", map[string]http.HandlerFunc{http.MethodPost: h.undoAfiTurn})
 	h.route("/v1/workstreams/{id}/agent", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamAgent})
+	h.route("/v1/workstreams/{id}/agent/planning-quote", map[string]http.HandlerFunc{http.MethodPost: h.quoteAfiPlanning})
 	h.route("/v1/workstreams/{id}/agent/messages", map[string]http.HandlerFunc{http.MethodPost: h.postAgentMessage})
+	h.route("/v1/workstreams/{id}/agent/messages/estimate", map[string]http.HandlerFunc{http.MethodPost: h.estimateAgentMessage})
+	h.route("/v1/workstreams/{id}/agent/messages/{turn}/unfurl", map[string]http.HandlerFunc{http.MethodDelete: h.orgDismissAgentUnfurl})
 	h.route("/v1/workstreams/{id}/agent/stop", map[string]http.HandlerFunc{http.MethodPost: h.stopWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/cards/{seq}", map[string]http.HandlerFunc{http.MethodPost: h.postAgentCards})
 }
@@ -286,7 +329,7 @@ func (h *Handler) agentOfLocked(s agentSeat) *wsAgent {
 		if _, err := os.Stat(path); s.chat == "" && errors.Is(err, os.ErrNotExist) {
 			h.seedFromShared(s, path)
 		}
-		a.entries, a.seq = readAgentEntries(path)
+		a.entries, a.seq, a.messages = readAgentEntriesCounted(path)
 	}
 	return a
 }
@@ -323,13 +366,19 @@ func (h *Handler) seedFromShared(s agentSeat, path string) {
 // readAgentEntries reads a conversation file, keeping the newest lines. A
 // line that does not parse (a write cut by a crash) is skipped.
 func readAgentEntries(path string) ([]api.AgentEntry, int) {
+	out, seq, _ := readAgentEntriesCounted(path)
+	return out, seq
+}
+
+// readAgentEntriesCounted is [readAgentEntries] with the file's message count.
+func readAgentEntriesCounted(path string) ([]api.AgentEntry, int, int) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, 0
+		return nil, 0, 0
 	}
 	defer f.Close()
 	var out []api.AgentEntry
-	seq := 0
+	seq, messages := 0, 0
 	scan := bufio.NewScanner(f)
 	scan.Buffer(make([]byte, 64<<10), 4<<20)
 	for scan.Scan() {
@@ -338,6 +387,10 @@ func readAgentEntries(path string) ([]api.AgentEntry, int) {
 			continue
 		}
 		seq = e.Seq
+		if e.Kind == afiRetentionCursor {
+			continue
+		}
+		messages += chatMessageCount([]api.AgentEntry{e})
 		out = append(out, e)
 		if len(out) > 2*agentEntriesKept {
 			out = slices.Clone(out[len(out)-agentEntriesKept:])
@@ -346,7 +399,7 @@ func readAgentEntries(path string) ([]api.AgentEntry, int) {
 	if len(out) > agentEntriesKept {
 		out = out[len(out)-agentEntriesKept:]
 	}
-	return out, seq
+	return out, seq, messages
 }
 
 // addAgentEntry keeps one line of s's conversation, on disk and in memory,
@@ -357,6 +410,7 @@ func (h *Handler) addAgentEntry(s agentSeat, e api.AgentEntry) api.AgentEntry {
 	a.seq++
 	e.Seq = a.seq
 	e.At = h.clock().UTC().Format(time.RFC3339Nano)
+	a.messages += chatMessageCount([]api.AgentEntry{e})
 	a.entries = append(a.entries, e)
 	if len(a.entries) > agentEntriesKept {
 		a.entries = slices.Clone(a.entries[len(a.entries)-agentEntriesKept:])
@@ -426,48 +480,114 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 	if !v.canWrite(ws) || h.config.WorkstreamAgent == nil {
 		return false, ""
 	}
+	if chat != "" && h.chatRunsOn(agentSeat{ws.ID, factory.NormalizeHandle(v.Handle), chat}) != "" {
+		// A read scope set after the chat was made keeps it from its
+		// computer too: the computer reads only chatRunsElsewhereWords as
+		// leave to run it (chat_run_on.go).
+		if scopes, err := h.projectReadScopes(ws.ID); err != nil || len(scopes) != 0 {
+			return false, errChatRunOnScope.Error()
+		}
+		return false, chatRunsElsewhereWords
+	}
 	serverAlways := chat != "" || ws.Space
 	switch {
 	case ws.ArchivedAt != nil:
 		return false, workstreamArchivedWords
+	case ws.AgentPause != nil:
+		return false, "This project's agent is paused. Resume it in People and rules to start new work."
 	case !serverAlways && h.agentRunner() != factory.AgentRunnerServer:
 		return false, "This organization runs its workstreams' agents on the laptop of whoever drives them."
 	case h.orgModelKey() == "":
-		return false, "The organization has no model key yet. Its operator adds one in Settings › Organizations."
+		return false, "The organization has no model key yet. Its operator opens the organization’s Settings and chooses Agents and keys."
 	}
+	if words := h.limitsCannot(ws, factory.NormalizeHandle(v.Handle), chat); words != "" {
+		return false, words
+	}
+	return true, ""
+}
+
+// localCannot is what stops a turn in a chat run on its person's computer
+// (chat_run_on.go), "" when nothing does: the project's archive and pause and
+// its limits, never the organization's key or runner choice, which that
+// computer does not use. Hello org_chat_run_on_caps.
+func (h *Handler) localCannot(ws factory.OrgWorkstream, person, chat string) string {
+	switch {
+	case ws.ArchivedAt != nil:
+		return workstreamArchivedWords
+	case ws.AgentPause != nil:
+		return "This project's agent is paused. Resume it in People and rules to start new work."
+	}
+	return h.limitsCannot(ws, person, chat)
+}
+
+// limitsCannot is the first of ws's spending limits it has reached, as the
+// pane says it, "" when none is. person and chat name the chat whose own
+// daily cap also counts ("" chat for Afi's pane).
+func (h *Handler) limitsCannot(ws factory.OrgWorkstream, person, chat string) string {
 	if ws.Space {
 		if limit, spent := h.spaceMonth(ws.ID); spent >= limit {
-			return false, spaceAtLimit
+			return spaceAtLimit
 		}
 	}
 	if ws.BudgetUSD != nil {
 		spent, _ := h.config.Store.WorkstreamSpend()
 		if spent[ws.ID] >= *ws.BudgetUSD {
-			return false, "This workstream has spent its budget."
+			return "This workstream has spent its budget."
 		}
 	}
-	return true, ""
+	if h.chatDayCapHit(ws.ID, person, chat, 0) {
+		return chatAtDayCap
+	}
+	if err := h.checkProjectMonthlyCap(ws.ID, 0); err != nil {
+		if errors.Is(err, errProjectMonthlyCap) {
+			return err.Error()
+		}
+		return "The project spending cap could not be checked."
+	}
+	if err := h.checkOrgMonthlyCap(0); err != nil {
+		_, words := orgMonthlyCapRefused(err)
+		return words
+	}
+	return ""
 }
 
 // agentWire is person's own conversation with ws's agent, as v reads it.
 func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat string, since int) api.WorkstreamAgent {
-	out := api.WorkstreamAgent{ID: ws.ID, Chat: chat, AgentState: api.AgentState{State: api.AgentIdle}, Entries: []api.AgentEntry{}, Private: true}
+	out := api.WorkstreamAgent{ID: ws.ID, Chat: chat, AgentState: api.AgentState{State: api.AgentIdle}, Entries: []api.AgentEntry{}, Private: true, Sees: api.SeesOf(ws)}
 	if person != "" {
 		h.agentDesk.mu.Lock()
 		seat := agentSeat{ws.ID, person, chat}
 		if h.chatExists(seat) {
 			a := h.agentOfLocked(seat)
 			out.AgentState, out.Seq = a.state, a.seq
-			out.Entries = append(out.Entries, agentEntriesSince(a.entries, since)...)
+			entries := a.entries
+			if persona, err := h.chatPersona(ws, seat); err == nil && persona == nil {
+				prefs, err := h.readAfiPreferenceState(ws.ID, person)
+				if err != nil {
+					entries = nil
+				} else {
+					entries = h.retainedAfiEntriesLocked(seat, a, prefs, h.clock())
+				}
+			}
+			out.Entries = append(out.Entries, agentEntriesSince(entries, since)...)
 		}
 		h.agentDesk.mu.Unlock()
 		if chat == "" {
 			h.keepAfiSession(ws, person)
 		}
 	}
+	h.fillAgentLinkDismissals(person, out.Entries)
 	out.CanTalk, out.Cannot = h.agentCannot(ws, v, chat)
 	if person == "" {
 		out.CanTalk, out.Cannot = false, ""
+	} else {
+		out.Model, out.Effort = h.agentServingModel(ws, v, agentSeat{ws.ID, person, chat})
+	}
+	if out.Cannot == chatRunsElsewhereWords {
+		// Only the computer the chat runs on reads this, and only while the
+		// pane says it may run there.
+		local := h.localCannot(ws, person, chat)
+		out.LocalCannot = &local
 	}
 	return out
 }
@@ -499,60 +619,129 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !v.canWrite(ws) {
-		h.fail(w, http.StatusForbidden, "only its owner and those it is shared with for edit can talk to this workstream's agent")
-		return
-	}
-	if h.config.WorkstreamAgent == nil {
-		h.fail(w, http.StatusNotFound, "this organization's server does not run agents")
-		return
-	}
-	var body api.AgentMessageNew
-	if !h.decode(w, r, &body, false) {
-		return
-	}
-	chat, ok := h.chatOf(w, ws, h.orgActor(r), body.Chat)
+	asker, chat, ok := h.sendAgentMessage(w, r, ws, v, nil)
 	if !ok {
 		return
 	}
+	h.write(w, http.StatusAccepted, h.agentWire(ws, v, asker, chat, 0))
+}
+
+// sendAgentMessage is one person's message to ws's agent, in Afi's
+// conversation or one of their own chats, with every check a message meets.
+// body nil reads it from r once the caller may talk here. It writes the
+// refusal and answers ok false; on ok the turn has started.
+func (h *Handler) sendAgentMessage(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, v wsViewer, sent *api.AgentMessageNew) (asker, chat string, ok bool) {
+	if !v.canWrite(ws) {
+		h.fail(w, http.StatusForbidden, "only its owner and those it is shared with for edit can talk to this workstream's agent")
+		return "", "", false
+	}
+	if h.config.WorkstreamAgent == nil {
+		h.fail(w, http.StatusNotFound, "this organization's server does not run agents")
+		return "", "", false
+	}
+	var body api.AgentMessageNew
+	if sent != nil {
+		body = *sent
+	} else if !h.decode(w, r, &body, false) {
+		return "", "", false
+	}
+	chat, ok = h.chatOf(w, ws, h.orgActor(r), body.Chat)
+	if !ok {
+		return "", "", false
+	}
 	if can, cannot := h.agentCannot(ws, v, chat); !can {
 		h.fail(w, http.StatusConflict, cannot)
-		return
+		return "", "", false
 	}
 	text := strings.TrimSpace(body.Text)
 	if text == "" || len(text) > api.AgentMessageMost {
 		h.fail(w, http.StatusUnprocessableEntity, "a message is 1 to 16384 bytes of words")
-		return
+		return "", "", false
 	}
-	asker := h.orgActor(r)
+	asker = h.orgActor(r)
 	if asker == "" {
 		h.fail(w, http.StatusForbidden, "talking to this workstream's agent needs a signed-in person")
-		return
+		return "", "", false
 	}
-	err := h.startAgentTurn(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards)
+	files, ok := h.messageFiles(r.Context(), w, ws, v, body.Files)
+	if !ok {
+		return "", "", false
+	}
+	if len(files) > 0 && (body.PlanningApproved || body.PlanningQuoteID != "") {
+		h.fail(w, http.StatusUnprocessableEntity, "a planning message carries no files")
+		return "", "", false
+	}
+	persona, err := h.chatPersona(ws, agentSeat{ws.ID, asker, chat})
+	if err == nil && h.crewSpendRefused(w, h.checkCrewMonthlyCap(crewForPersona(persona), 0)) {
+		return "", "", false
+	}
+	if body.Approval != "" || body.Model != "" {
+		if body.Approval == "" {
+			h.fail(w, http.StatusConflict, errCommentApproval.Error())
+			return "", "", false
+		}
+		var priced bool
+		if priced, err = h.startPricedAgentMessage(w, r, ws, v, body); !priced {
+			return "", "", false
+		}
+	} else if body.PlanningApproved || body.PlanningQuoteID != "" {
+		if _, agent := agentCallOf(r); agent || v.Agent != nil {
+			h.fail(w, http.StatusForbidden, "A planning turn needs a signed-in editor")
+			return "", "", false
+		}
+		if !body.PlanningApproved || body.PlanningQuoteID == "" || body.Cards || h.config.AfiPlanningEstimate == nil {
+			h.fail(w, http.StatusConflict, store.ErrAfiPlanningQuote.Error())
+			return "", "", false
+		}
+		err = h.startQuotedAfiPlanning(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.PlanningQuoteID)
+	} else {
+		err = h.startAgentTurnApproved(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards, nil, nil, nil, files)
+	}
+	switch {
+	case errors.Is(err, store.ErrAfiPlanningQuote), errors.Is(err, errCommentApproval):
+		h.fail(w, http.StatusConflict, err.Error())
+		return "", "", false
+	case errors.Is(err, store.ErrTaskStale), errors.Is(err, store.ErrTaskGone):
+		h.taskRefused(w, err)
+		return "", "", false
+	case errors.Is(err, errOrgMonthlyCap), errors.Is(err, errSummaryWorkstreamCap), errors.Is(err, errProjectMonthlyCap):
+		h.fail(w, http.StatusPaymentRequired, err.Error())
+		return "", "", false
+	}
+	if h.afiSpendPolicyRefused(w, err) {
+		return "", "", false
+	}
 	if errors.Is(err, errChatNotHere) {
 		h.fail(w, http.StatusNotFound, errChatNotHere.Error())
-		return
+		return "", "", false
 	}
 	var gone chatAgentGone
 	if errors.As(err, &gone) {
 		h.fail(w, http.StatusConflict, gone.Error())
-		return
+		return "", "", false
 	}
 	if errors.Is(err, errAgentBusy) {
 		h.write(w, http.StatusConflict, map[string]string{"error": "the agent is still answering your last message; wait for it, or stop it", "reason": "busy", "by": asker})
-		return
+		return "", "", false
 	}
 	if h.failed(w, err) {
-		return
+		return "", "", false
 	}
-	h.write(w, http.StatusAccepted, h.agentWire(ws, v, asker, chat, 0))
+	return asker, chat, true
 }
 
 // startAgentTurn claims asker's conversation with ws's agent for one message
 // and runs it in the background. It is errAgentBusy while their previous
 // message is answered; other people's conversations never make it busy.
 func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool) error {
+	return h.startAgentTurnWith(ws, v, asker, chat, text, tz, cards, nil, nil)
+}
+
+func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, quote *provider.QuoteBudget, before func(*AgentPersona) error) error {
+	return h.startAgentTurnApproved(ws, v, asker, chat, text, tz, cards, quote, before, nil, nil)
+}
+
+func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, quote *provider.QuoteBudget, before func(*AgentPersona) error, planning *store.AfiPlanningQuote, files []api.AgentFileRef) error {
 	now := h.clock().UTC()
 	tid, err := cell.NewID(now)
 	if err != nil {
@@ -566,10 +755,33 @@ func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, ch
 		d.mu.Unlock()
 		return errChatNotHere
 	}
+	if h.chatRunsOn(seat) != "" {
+		// Whatever asked, a chat run on its person's computer is not
+		// answered here (chat_run_on.go).
+		d.mu.Unlock()
+		return errAgentRunsElsewhere
+	}
 	persona, err := h.chatPersona(ws, seat)
 	if err != nil {
 		d.mu.Unlock()
 		return err
+	}
+	if persona != nil && planning != nil {
+		d.mu.Unlock()
+		return store.ErrAfiPlanningQuote
+	}
+	orgSkills, err := h.chatSkills(ws, seat, persona)
+	if err != nil {
+		d.mu.Unlock()
+		return err
+	}
+	if persona == nil {
+		// An approved quote (a planning one, or a priced message's) is the
+		// asking that Afi's spend permission "ask" waits for.
+		if err := h.checkAfiSpend(ws.ID, asker, planning != nil || quote != nil); err != nil {
+			d.mu.Unlock()
+			return err
+		}
 	}
 	if d.ctx == nil {
 		d.ctx, d.stop = context.WithCancel(context.Background())
@@ -583,6 +795,42 @@ func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, ch
 		d.mu.Unlock()
 		return errAgentBusy
 	}
+	if before != nil {
+		if err := before(persona); err != nil {
+			d.mu.Unlock()
+			return err
+		}
+	}
+	entries := a.entries
+	if persona == nil {
+		prefs, err := h.readAfiPreferenceState(ws.ID, asker)
+		if err != nil {
+			d.mu.Unlock()
+			return err
+		}
+		if planning != nil && (planning.Seq != a.seq || planning.PrefsRev != prefs.Rev || !now.Before(planning.Expires)) {
+			d.mu.Unlock()
+			return store.ErrAfiPlanningQuote
+		}
+		entries = h.retainedAfiEntriesLocked(seat, a, prefs, now)
+	}
+	// What the person wrote in this conversation, this message last: the
+	// only words its web_fetch may follow an address in.
+	leash := []string{}
+	var askContext string
+	if chat != "" && ws.Space && len(entries) >= 2 && entries[0].Seq == 1 && entries[1].Seq == 2 &&
+		entries[1].Kind == api.AgentEntryAgent && entries[1].Turn == "" {
+		if seed, ok := strings.CutPrefix(entries[1].Text, afiAskSeedPrefix); ok {
+			askContext = entries[0].Text + "\n" + seed
+			entries = entries[2:]
+		}
+	}
+	for _, e := range entries {
+		if e.Kind == api.AgentEntryPerson {
+			leash = append(leash, e.Text)
+		}
+	}
+	leash = append(leash, text)
 	ctx, cancel := context.WithCancel(d.ctx)
 	done := make(chan struct{})
 	a.cancel, a.done = cancel, done
@@ -591,25 +839,62 @@ func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, ch
 	d.wg.Add(1)
 	d.mu.Unlock()
 
-	h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryPerson, By: asker, Text: text, Turn: turn})
+	h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryPerson, By: asker, Text: text, Turn: turn, Files: files})
 	if chat != "" {
 		h.chatTouched(seat, text)
 	}
 	h.publishAgent(seat, api.AgentEvent{AgentState: &state})
-	door := &agentDoor{h: h, id: ws.ID, asker: asker, operator: v.Operator, cards: cards && chat == "" && !ws.Space, space: ws.Space, allWork: ws.Space && chat == ""}
+	door := &agentDoor{h: h, id: ws.ID, asker: asker, operator: v.Operator, chat: chat, turn: turn, cards: cards && chat == "" && !ws.Space, space: ws.Space, allWork: ws.Space && chat == ""}
 	if persona != nil {
 		door.agent = persona.ID
 	}
-	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona,
+	var model string
+	if quote != nil {
+		model = quote.Model
+		quote.RecordOverrun = h.recordWorkstreamQuoteOverrun(asker, ws.ID)
+	} else if planning != nil {
+		model = planning.Model
+	} else {
+		model = h.chatModel(seat)
+	}
+	run := AgentTurn{CrewID: crewForPersona(persona), Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: withAttachedFiles(text, files), AskContext: askContext, Model: model, Quote: quote, Planning: planning, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
-		Step: func(kind, text, tool string, failed bool) {
+		CheckSpend: func(usd float64) error {
+			if ws.Space {
+				if limit, spent := h.spaceMonth(ws.ID); spent+usd >= limit {
+					return errors.New(spaceAtLimit)
+				}
+			}
+			if h.overBudget(ws.ID, usd) {
+				return errors.New("This workstream has spent its budget.")
+			}
+			if h.chatDayCapHit(ws.ID, seat.person, chat, usd) {
+				return errors.New(chatAtDayCap)
+			}
+			if err := h.checkProjectMonthlyCap(ws.ID, usd); err != nil {
+				return err
+			}
+			if err := h.checkCrewMonthlyCap(crewForPersona(persona), usd); err != nil {
+				return err
+			}
+			return h.checkOrgMonthlyCap(usd)
+		},
+		StepMeant: func(kind, text, tool string, failed bool, meaning api.AgentStepMeaning) {
 			switch kind {
 			case api.AgentEntryStep, api.AgentEntryAgent, api.AgentEntryNote:
 			default:
 				return
 			}
-			h.addAgentEntry(seat, api.AgentEntry{Kind: kind, By: asker, Text: text, Tool: tool, Failed: failed, Turn: turn})
+			entry := api.AgentEntry{Kind: kind, By: asker, Text: text, Tool: tool, Failed: failed, Turn: turn, AgentStepMeaning: meaning}
+			if kind == api.AgentEntryAgent {
+				door.refMu.Lock()
+				entry.References = door.refs.Match(text)
+				entry.Read = door.newlyRead()
+				door.refMu.Unlock()
+			}
+			h.addAgentEntry(seat, entry)
 		}}
+	run.Step = run.unmeant()
 	guard.Go("factory workstream agent", func() {
 		defer d.wg.Done()
 		defer close(done)
@@ -619,16 +904,98 @@ func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, ch
 	return nil
 }
 
+// unmeant is StepMeant for a line said without a meaning.
+func (t AgentTurn) unmeant() func(kind, text, tool string, failed bool) {
+	meant := t.StepMeant
+	return func(kind, text, tool string, failed bool) { meant(kind, text, tool, failed, api.AgentStepMeaning{}) }
+}
+
+func (h *Handler) recordWorkstreamQuoteOverrun(person, workstream string) func(context.Context, provider.QuoteOverrun) error {
+	return func(ctx context.Context, event provider.QuoteOverrun) error {
+		if h.config.Record == nil {
+			return nil
+		}
+		detail := fmt.Sprintf("quote %s: approved %.8f USD, ceiling %.8f USD, actual %.8f USD", event.QuoteID, event.ApprovedUSD, event.CeilingUSD, event.ActualUSD)
+		_, err := h.config.Record.Append(ctx, record.Event{
+			Kind: record.WorkstreamChanged, Verb: "model quote overrun", Object: orgObjectWorkstream + workstream,
+			Handle: person, Detail: detail, Actor: record.Actor{Kind: "person", Name: "@" + person},
+		})
+		return err
+	}
+}
+
 // runAgentTurn answers one message, posts what it spent, and leaves the
 // person's conversation idle again.
 func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	seat := agentSeat{run.Workstream, run.Asker, run.Chat}
+	var end AgentTurnEnd
+	// Once the runner can dispatch, only a returned result can settle spend.
+	runnerReturned := true
+	if run.Planning != nil {
+		defer func() {
+			if !runnerReturned {
+				h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "Planning stopped without reporting its result.", Turn: run.Turn})
+				h.setAgentState(seat, api.AgentState{State: api.AgentIdle})
+				return
+			}
+			spent := end.USD
+			if !validSummaryCost(spent) {
+				spent = run.Planning.USD
+			}
+			if err := h.config.Store.SettleAfiPlanning(*run.Planning, spent); err == nil {
+				if ws, ok, err := h.config.Store.Workstream(run.Workstream); err == nil && ok {
+					h.publishWorkstreamPart(ws, api.PartSpend, "", run.Asker, 0, false)
+				}
+			}
+		}()
+	}
 	if err := os.MkdirAll(run.Dir, 0o700); err != nil {
 		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "The agent could not start: " + err.Error(), Turn: run.Turn})
 		h.setAgentState(seat, api.AgentState{State: api.AgentIdle})
 		return
 	}
-	end, err := h.config.WorkstreamAgent(ctx, run)
+	err := h.checkCrewMonthlyCap(run.CrewID, 0)
+	if err == nil {
+		err = stampChatSourceScope(ctx, &run)
+	}
+	var p afiPreferenceState
+	private := run.Agent == nil && run.Org == nil
+	if err == nil && private {
+		// A priced message's approved quote is the asking "ask" waits for; a
+		// task run's quote keeps the rule it had.
+		err = h.checkAfiSpend(run.Workstream, run.Asker, run.Planning != nil || run.Quote != nil && run.Task == nil)
+		if err == nil {
+			p, err = h.readAfiPreferenceState(run.Workstream, run.Asker)
+			run.Preferences = p.AfiPreferencesSet
+			if err == nil && run.Planning != nil && (p.Rev != run.Planning.PrefsRev || h.afiPlanningModel(seat, p.PlanningModel) != run.Model || !h.clock().Before(run.Planning.Expires)) {
+				err = store.ErrAfiPlanningQuote
+			}
+		}
+	}
+	if err == nil && run.Planning == nil && private {
+		var cleanup func()
+		run.Dir, cleanup, err = afiSessionDir(run.Dir, p)
+		if cleanup != nil {
+			defer cleanup()
+		}
+	}
+	if err == nil {
+		runCtx := ctx
+		if run.Preferences.PauseSeconds != 0 {
+			var cancel context.CancelFunc
+			runCtx, cancel = context.WithTimeout(ctx, time.Duration(run.Preferences.PauseSeconds)*time.Second)
+			defer cancel()
+		}
+		runnerReturned = false
+		end, err = h.config.WorkstreamAgent(runCtx, run)
+		runnerReturned = true
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			err = errors.New("paused at your private turn time limit")
+		}
+	}
+	if err == nil && ctx.Err() == nil && len(run.Skills) != 0 {
+		h.recordChatSkillUsage(run)
+	}
 	stopped := ""
 	h.agentDesk.mu.Lock()
 	if a := h.agentOfLocked(seat); a.state.State == api.AgentStopping {
@@ -641,12 +1008,13 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	case err != nil && ctx.Err() == nil:
 		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "The agent could not finish: " + err.Error(), Turn: run.Turn})
 	}
-	// THE SET-UP CONVERSATION HAS NO WORKSTREAM TO POST TO; what it spent is
-	// in the organization's record instead (org_setup.go).
-	if end.USD > 0 && run.Org == nil {
+	if end.USD > 0 && run.Planning == nil {
 		h.postAgentSpend(run, end.USD)
-	} else if end.USD > 0 {
-		h.recordAs(context.Background(), run.Asker, record.SettingsChanged, "Afi set-up spend", orgObjectFactory, strconv.FormatFloat(end.USD, 'f', -1, 64)+" USD")
+		if run.Org != nil {
+			// Setup has no project, so its receipt uses the internal setup
+			// seat for the shared cap and still goes in the org audit record.
+			h.recordAs(context.Background(), run.Asker, record.SettingsChanged, "Afi set-up spend", orgObjectFactory, strconv.FormatFloat(end.USD, 'f', -1, 64)+" USD")
+		}
 	}
 	h.setAgentState(seat, api.AgentState{State: api.AgentIdle})
 }
@@ -654,9 +1022,12 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 // postAgentSpend posts what one turn cost to its workstream, under the person
 // whose message it answered, once per turn.
 func (h *Handler) postAgentSpend(run AgentTurn, usd float64) {
-	usd = min(usd, spendOneMostUSD)
-	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Chat: "agent", Key: "agent:" + run.Turn}
+	if run.Quote == nil {
+		usd = min(usd, spendOneMostUSD)
+	}
+	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Crew: run.CrewID, Chat: chatSpendKey(run.Chat), Key: store.AgentReceiptKey + run.Turn}
 	if _, err := h.config.Store.AddSpend(run.Workstream, s); err != nil {
+		slog.Error("could not post workstream agent spend", "turn", run.Turn, "actual_usd", usd, "error", err)
 		return
 	}
 	if ws, ok, err := h.config.Store.Workstream(run.Workstream); err == nil && ok {
@@ -731,18 +1102,24 @@ func (h *Handler) recordAs(ctx context.Context, who, kind, verb, object, detail 
 	if h.config.Record == nil || who == "" {
 		return
 	}
-	_, _ = h.config.Record.Append(ctx, record.Event{Kind: kind, Verb: verb, Object: object,
+	_, err := h.config.Record.Append(ctx, record.Event{Kind: kind, Verb: verb, Object: object,
 		Handle: who, Detail: strings.TrimSpace(detail), Actor: record.Actor{Kind: "person", Name: "@" + who}})
+	logRefusedOrgChange(kind, verb, err)
 }
 
 // ── the door the agent reads and writes through ──
 
 type agentDoor struct {
-	h        *Handler
-	id       string
-	asker    string
-	agent    string
-	operator bool
+	refMu sync.Mutex
+	refs  replyrefs.List
+	// readSent is how many of refs an agent line has already listed as read.
+	readSent   int
+	h          *Handler
+	id         string
+	asker      string
+	agent      string
+	chat, turn string
+	operator   bool
 	// wrote is set for a task's run alone: the files the run made or rewrote,
 	// so a run that ends having written its work is not called a failure
 	// (finishTaskRun). A person's conversation leaves it nil.
@@ -766,6 +1143,10 @@ type agentDoor struct {
 	space bool
 	// allWork is the read-only scope of Afi in My space, never a named chat.
 	allWork bool
+	// team and maker are set for a standing order's run in a team-owned
+	// project alone: the owning team and the order's maker, whose sight
+	// bounds the run's read-only team work (team_work.go).
+	team, maker string
 }
 
 // madeByTask is the files Afi made for task, which an earlier run of it
@@ -816,6 +1197,21 @@ func (w *taskWrites) list() []string {
 
 // viewer is the asker as the access core sees them now: their teams are read
 // again on every call, so a membership taken away mid-answer counts.
+// agentReadMost bounds one line's read list; the rest ride the next line.
+const agentReadMost = 64
+
+// newlyRead is the rows observed since the last agent line listed them. The
+// caller holds refMu.
+func (d *agentDoor) newlyRead() []replyrefs.Reference {
+	if d.readSent >= len(d.refs) {
+		return nil
+	}
+	end := min(len(d.refs), d.readSent+agentReadMost)
+	out := append([]replyrefs.Reference{}, d.refs[d.readSent:end]...)
+	d.readSent = end
+	return out
+}
+
 func (d *agentDoor) viewer() wsViewer {
 	v := d.h.viewerOf(d.asker)
 	v.Solo = d.h.mode() == api.FactorySolo
@@ -846,6 +1242,9 @@ func (d *agentDoor) Workstream(context.Context) (factory.OrgWorkstream, error) {
 	}
 	if !ok || !d.viewer().canSee(ws) {
 		return factory.OrgWorkstream{}, errWorkstreamGone
+	}
+	if err := d.restrictProjectRead(&ws); err != nil {
+		return factory.OrgWorkstream{}, err
 	}
 	return ws, nil
 }
@@ -991,7 +1390,7 @@ func (h *Handler) agentEditedFile(ws factory.OrgWorkstream, page, by string) {
 	}
 	for _, f := range files {
 		if f.PageID == page && f.Kind == factory.FileDocument {
-			h.publishFileChange(ws, f, by, true)
+			h.publishFileChange(ws, f, by, true, false)
 			return
 		}
 	}

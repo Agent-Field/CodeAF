@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
 )
@@ -63,7 +64,7 @@ func (h *Handler) workstreamPeople(ws factory.OrgWorkstream, nameOf func(string)
 	steward := ws.StewardHandle()
 	book := h.Membership()
 	member := func(kind, id, role string) api.WorkstreamMember {
-		m := api.WorkstreamMember{Kind: kind, ID: id, Name: id, Role: role, AddedAt: ws.PeopleAdded[kind+":"+id]}
+		m := api.WorkstreamMember{Kind: kind, ID: id, Name: id, Role: role, AddedAt: ws.PeopleAdded[kind+":"+id], AddedBy: ws.PeopleAddedBy[kind+":"+id]}
 		if kind == api.MemberTeam {
 			m.Name = h.wsTeamName(id)
 			m.Members = book.Members(id)
@@ -154,14 +155,17 @@ func rulesFor(ws factory.OrgWorkstream, nameOf func(string) string) api.Workstre
 }
 
 // stampPeopleAdded writes when each person or team new to next was added.
-func stampPeopleAdded(next *factory.OrgWorkstream, before factory.OrgWorkstream, now time.Time) {
+func stampPeopleAdded(next *factory.OrgWorkstream, before factory.OrgWorkstream, now time.Time, by string) {
 	had := map[string]bool{before.Owner.Kind + ":" + before.Owner.ID: true}
 	for _, s := range before.Shares {
 		had[s.Kind+":"+s.ID] = true
 	}
-	added := map[string]string{}
+	added, addedBy := map[string]string{}, map[string]string{}
 	for k, v := range next.PeopleAdded {
 		added[k] = v
+	}
+	for k, v := range next.PeopleAddedBy {
+		addedBy[k] = v
 	}
 	keys := []string{next.Owner.Kind + ":" + next.Owner.ID}
 	for _, s := range next.Shares {
@@ -170,6 +174,11 @@ func stampPeopleAdded(next *factory.OrgWorkstream, before factory.OrgWorkstream,
 	for _, k := range keys {
 		if !had[k] {
 			added[k] = now.UTC().Format(time.RFC3339)
+			if by != "" {
+				addedBy[k] = by
+			} else {
+				delete(addedBy, k)
+			}
 		}
 	}
 	for k := range added {
@@ -177,7 +186,16 @@ func stampPeopleAdded(next *factory.OrgWorkstream, before factory.OrgWorkstream,
 			delete(added, k)
 		}
 	}
+	for k := range addedBy {
+		if !slices.Contains(keys, k) {
+			delete(addedBy, k)
+		}
+	}
 	next.PeopleAdded = added
+	next.PeopleAddedBy = addedBy
+	if len(addedBy) == 0 {
+		next.PeopleAddedBy = nil
+	}
 }
 
 // peopleOf is the handles of everyone ws reaches by name or by team now.
@@ -337,6 +355,10 @@ func keepUnsentRules(before factory.WorkstreamRules, next *factory.WorkstreamRul
 	if next.NotNow == nil {
 		next.NotNow = slices.Clone(before.NotNow)
 	}
+	// A client that never heard of rules in words sends none: it keeps them.
+	if next.Said == nil {
+		next.Said = slices.Clone(before.Said)
+	}
 	if next.AsksBefore == "" {
 		next.AsksBefore = before.AsksBefore
 	}
@@ -370,7 +392,7 @@ func sameWorkstreamRules(a, b factory.WorkstreamRules) bool {
 	return a.DefaultOwner.Kind == b.DefaultOwner.Kind && a.DefaultOwner.ID == b.DefaultOwner.ID && fa == fb &&
 		a.StartWithoutAskingUSD == b.StartWithoutAskingUSD && a.KeepsRunning.Factory == b.KeepsRunning.Factory &&
 		slices.Equal(a.KeepsRunning.Orders, b.KeepsRunning.Orders) && a.PublishesWithoutAsking == b.PublishesWithoutAsking &&
-		a.AsksBefore == b.AsksBefore && a.FallbackAfterHours == b.FallbackAfterHours &&
+		a.AsksBefore == b.AsksBefore && a.FallbackAfterHours == b.FallbackAfterHours && slices.Equal(a.Said, b.Said) &&
 		slices.EqualFunc(a.Exceptions, b.Exceptions, func(x, y factory.AskException) bool { return x.Kind == y.Kind }) &&
 		slices.EqualFunc(a.NotNow, b.NotNow, func(x, y factory.AskNotNow) bool { return x.Kind == y.Kind && x.At == y.At })
 }
@@ -401,34 +423,40 @@ func (h *Handler) syncStartWithoutAsking(ids ...string) {
 		return
 	}
 	for _, id := range ids {
-		ws, ok, err := h.config.Store.Workstream(id)
-		if err != nil || !ok {
-			continue
-		}
-		rules := ws.RulesOrDefault()
-		_, kept, err := h.config.Store.Policy(id)
-		if err != nil || (!kept && rules.StartWithoutAskingUSD <= 0) {
-			continue
-		}
-		owner := ""
-		if rules.DefaultOwner.Kind == factory.RulesOwnerPerson {
-			owner = rules.DefaultOwner.ID
-		}
-		usd := rules.StartWithoutAskingUSD
-		if ws.ArchivedAt != nil {
-			usd = 0
-		}
-		now := h.clock()
-		changed := false
-		_, _ = h.config.Store.ChangePolicy(id, func(p *factory.GroupPolicy) error {
-			changed = factory.ApplyStartWithoutAsking(p, ws.Jobs, usd, owner, now)
-			if !changed {
-				return errNoPolicyChange
-			}
-			p.UpdatedAt = now.UTC()
-			return nil
-		})
+		_ = h.syncWorkstreamStartPolicy(id)
 	}
+}
+
+func (h *Handler) syncWorkstreamStartPolicy(id string) error {
+	ws, ok, err := h.config.Store.Workstream(id)
+	if err != nil || !ok {
+		return err
+	}
+	rules := ws.RulesOrDefault()
+	_, kept, err := h.config.Store.Policy(id)
+	if err != nil || (!kept && rules.StartWithoutAskingUSD <= 0) {
+		return err
+	}
+	owner := ""
+	if rules.DefaultOwner.Kind == factory.RulesOwnerPerson {
+		owner = rules.DefaultOwner.ID
+	}
+	usd := rules.StartWithoutAskingUSD
+	if ws.ArchivedAt != nil {
+		usd = 0
+	}
+	now := h.clock()
+	_, err = h.config.Store.ChangePolicy(id, func(p *factory.GroupPolicy) error {
+		if !factory.ApplyStartWithoutAsking(p, ws.Jobs, usd, owner, now) {
+			return errNoPolicyChange
+		}
+		p.UpdatedAt = now.UTC()
+		return nil
+	})
+	if errors.Is(err, errNoPolicyChange) {
+		return nil
+	}
+	return err
 }
 
 // errNoPolicyChange ends a policy change that would write what is kept.
@@ -439,11 +467,30 @@ var errNoPolicyChange = errors.New("no change")
 // workstreamArchiveKeep answers what a child could leave in its parent when
 // it is archived, for whoever can read it.
 func (h *Handler) workstreamArchiveKeep(w http.ResponseWriter, r *http.Request) {
-	ws, _, ok := h.findWorkstream(w, r)
+	ws, viewer, ok := h.findWorkstream(w, r)
 	if !ok {
 		return
 	}
-	h.write(w, http.StatusOK, api.WorkstreamArchiveKeep{Parent: ws.Parent, Keep: factory.ArchiveKeep(ws)})
+	out := api.WorkstreamArchiveKeep{Parent: ws.Parent, Keep: factory.ArchiveKeep(ws)}
+	if !ws.Space && ws.ArchivedAt == nil && can(viewer, workstreamItem(ws), acl.VerbManage) {
+		orders, err := h.config.Store.WorkstreamOrders(ws.ID)
+		if h.failed(w, err) {
+			return
+		}
+		stops := &api.WorkstreamArchiveStops{Orders: []api.WorkstreamArchiveOrder{}}
+		for _, order := range orders {
+			if order.On {
+				stops.Orders = append(stops.Orders, api.WorkstreamArchiveOrder{ID: order.ID, Title: order.Title})
+			}
+		}
+		runner := h.agentRunner()
+		if runner == factory.AgentRunnerServer && h.serverAgentServed() ||
+			runner == factory.AgentRunnerDriver && h.workstreamDriver(ws.ID) != nil {
+			stops.Agent = &api.WorkstreamArchiveAgent{ID: ws.ID, Name: "Afi", Runner: runner}
+		}
+		out.Stops = stops
+	}
+	h.write(w, http.StatusOK, out)
 }
 
 // foldWorkstream retains the older parent-only door, using the same complete

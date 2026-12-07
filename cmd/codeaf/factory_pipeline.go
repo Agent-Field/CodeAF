@@ -272,13 +272,14 @@ func factoryJobRead(ctx context.Context, st *store.Store, it factory.Item, dir s
 // rules: main's file with the personal file, or the factory's copy in its
 // place when st keeps one ([pipeline.WithFactoryCopy], which is handed main's
 // read before the personal file and merges it itself). A nil st keeps no
-// copy.
+// copy. A read for a member's request on the organization's server is made
+// as that member ([factoryMainRead]).
 func factoryRepoRead(ctx context.Context, st *store.Store, repo, dir string) (pipeline.File, error) {
 	personal := home.Join("factory.yaml")
 	if st == nil {
-		return factoryRules().Load(ctx, repo, dir, personal)
+		return factoryMainRead(ctx, repo, dir, personal)
 	}
-	f, err := factoryRules().Load(ctx, repo, dir, "")
+	f, err := factoryMainRead(ctx, repo, dir, "")
 	return pipeline.WithFactoryCopy(f, err, st, repo, personal)
 }
 

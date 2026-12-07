@@ -91,6 +91,12 @@ func TestKnowledgeTickersShareOneConsentRead(t *testing.T) {
 // above build them, answering every turn with the same words.
 func consentChat(t *testing.T, profile string) *Agent {
 	t.Helper()
+	return consentChatWith(t, profile, nil)
+}
+
+// consentChatWith is [consentChat] with one more change to its config.
+func consentChatWith(t *testing.T, profile string, more func(*Config)) *Agent {
+	t.Helper()
 	agent, _ := newTestAgent(t, &scriptedCompleter{steps: []step{
 		func(context.Context, []ai.Message) (*ai.Response, error) {
 			return textResponse("The queue keeps work durable."), nil
@@ -99,6 +105,9 @@ func consentChat(t *testing.T, profile string) *Agent {
 		c.ProfileDir = profile
 		c.SessionFile = filepath.Join(t.TempDir(), "chat.jsonl")
 		c.usageLedger = filepath.Join(t.TempDir(), "usage.jsonl")
+		if more != nil {
+			more(c)
+		}
 	})
 	return agent
 }

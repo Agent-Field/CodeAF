@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -195,9 +196,30 @@ func TestSetupGitHubBrowserSignInIsAbsentWithoutAClientID(t *testing.T) {
 		t.Skip("this build was stamped with a client ID")
 	}
 	s := newLocalSetup(t)
-	if strings.Contains(s.hello, appwire.FeatureFactorySetupGitHub) {
+	// Features is the opt-in signal; hello's Methods lists every wire method,
+	// these included, since 7ce53994c6 (hello.methods).
+	if slices.Contains(helloFeatures(t, s.hello), appwire.FeatureFactorySetupGitHub) {
 		t.Fatalf("hello announces %s with no client ID", appwire.FeatureFactorySetupGitHub)
 	}
 	s.start()
 	s.mustFail("factory.setup_github_start", map[string]any{"caller": "w1"}, appwire.CodeUnknownMethod)
+}
+
+// helloFeatures is the features a hello line announces, whether the line is
+// the bare hello or an event carrying it.
+func helloFeatures(t *testing.T, line string) []string {
+	t.Helper()
+	var h struct {
+		Features []string `json:"features"`
+		Data     struct {
+			Features []string `json:"features"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(line), &h); err != nil {
+		t.Fatalf("hello is not JSON: %v", err)
+	}
+	if len(h.Features) == 0 && len(h.Data.Features) == 0 {
+		t.Fatalf("hello carries no features: %.200s", line)
+	}
+	return append(h.Features, h.Data.Features...)
 }

@@ -142,6 +142,7 @@ func libraryAnswer(id string, got api.PipelineLibraryAnswer) (appwire.FactoryLib
 		}
 		out.Pipelines = append(out.Pipelines, c)
 	}
+	out.Steps = appwire.LibrarySteps(out.Text, out.Pipelines)
 	return out, true
 }
 

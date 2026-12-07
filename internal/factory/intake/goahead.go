@@ -85,6 +85,10 @@ func (in *Intake) GoAheads(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if s := it.ScheduledStart; s != nil && !now.Before(s.At) {
+			errs = append(errs, in.startScheduled(ctx, it, sw, now))
+			continue
+		}
 		list := covers[it.ID]
 		if len(list) == 0 || it.PolicyRun != "" || !neverRan(it) || sw.OffJob(it) {
 			errs = append(errs, in.block(it, nil, now))
@@ -240,11 +244,15 @@ func (in *Intake) startGoAhead(ctx context.Context, it factory.Item, c covering,
 		}
 		if file != nil {
 			cur.Stages = factory.CopyStages(file.Recipe().For(cur.Kind))
+			cur.SelectedPipeline = "default"
 			cur.StartRules, cur.RuleHold = pipeline.StartRulesOf(*file), ""
-			cur.DecidePipeline(file.Copy, now)
+			file.DecideJobPipeline(cur, now, "")
 			if cur.Cap <= 0 {
 				cur.Cap = file.DefaultBudget
 			}
+		}
+		if err := in.st.CheckJobTeamExecution(*cur, ""); err != nil {
+			return err
 		}
 		if cur.Cap <= 0 {
 			cur.Cap = factory.DefaultJobBudget
@@ -285,6 +293,78 @@ func (in *Intake) startGoAhead(ctx context.Context, it factory.Item, c covering,
 	if handle == "" {
 		handle = owner
 	}
+	in.stampStart(it.ID, handle, factory.StartByAllowance, now)
 	_, err = in.opts.Record.Append(ctx, record.Event{Kind: record.AutoStarted, Job: it.ID, Handle: handle, Detail: GoAheadDetail(c.allowance.ID)})
 	return budget, err
+}
+
+// ScheduledStartDetail is the start record's detail for a job its scheduled
+// start started.
+const ScheduledStartDetail = "scheduled start"
+
+// startScheduled is one due scheduled start. The job starts only when it
+// still never ran, its repository is on, and it is unowned or still the
+// setter's: a start made in advance is the setter's start, never a way to
+// start someone else's job. It takes its file's steps and rules, as a
+// go-ahead's start does, and its own budget; the factory's spend caps hold
+// at every pull as for any start. Either way the schedule is spent, so it
+// starts at most once.
+func (in *Intake) startScheduled(ctx context.Context, it factory.Item, sw factory.RepoSwitch, now time.Time) error {
+	setter := factory.NormalizeHandle(it.ScheduledStart.By)
+	may := setter != "" && it.PolicyRun == "" && neverRan(it) && !sw.OffJob(it) &&
+		(it.Person() == "" || it.Person() == setter) &&
+		!factory.ClosedForAutomation(ctx, in.st.Root(), it, in.opts.Standing)
+	var file *pipeline.File
+	if may && (in.opts.Load != nil || in.opts.LoadJob != nil) {
+		f, err := in.load(it)
+		if err != nil {
+			return err
+		}
+		file = &f
+	}
+	started := false
+	err := in.st.Update(it.ID, func(cur *factory.Item) error {
+		if cur.ScheduledStart == nil || !cur.ScheduledStart.At.Equal(it.ScheduledStart.At) {
+			return errMoved
+		}
+		cur.ScheduledStart = nil
+		if !may || cur.PolicyRun != "" || !neverRan(*cur) || cur.Person() != "" && cur.Person() != setter {
+			return nil
+		}
+		if err := in.canStart(ctx, *cur); err != nil {
+			return nil
+		}
+		if file != nil {
+			cur.Stages = factory.CopyStages(file.Recipe().For(cur.Kind))
+			cur.SelectedPipeline = "default"
+			cur.StartRules, cur.RuleHold = pipeline.StartRulesOf(*file), ""
+			file.DecideJobPipeline(cur, now, "")
+			if cur.Cap <= 0 {
+				cur.Cap = file.DefaultBudget
+			}
+		}
+		if err := in.st.CheckJobTeamExecution(*cur, ""); err != nil {
+			return nil
+		}
+		if cur.Cap <= 0 {
+			cur.Cap = factory.DefaultJobBudget
+		}
+		if cur.Person() == "" {
+			cur.Starter = setter
+		}
+		started = true
+		return nil
+	})
+	if errors.Is(err, errMoved) {
+		return nil
+	}
+	if err != nil || !started {
+		return err
+	}
+	if err := in.opts.Launch(it.ID); err != nil {
+		return fmt.Errorf("scheduled start of job %d: %w", it.ID, err)
+	}
+	in.stampStart(it.ID, setter, factory.StartBySchedule, now)
+	_, err = in.opts.Record.Append(ctx, record.Event{Kind: record.AutoStarted, Job: it.ID, Handle: setter, Detail: ScheduledStartDetail})
+	return err
 }

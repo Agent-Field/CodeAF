@@ -27,6 +27,7 @@ const orgKeyMost = 512
 func (h *Handler) orgKeyRoutes() {
 	h.route("/v1/org/keys", map[string]http.HandlerFunc{http.MethodGet: h.listOrgKeys})
 	h.route("/v1/org/keys/{provider}", map[string]http.HandlerFunc{http.MethodPut: h.putOrgKey, http.MethodDelete: h.deleteOrgKey})
+	h.route("/v1/org/readiness", map[string]http.HandlerFunc{http.MethodGet: h.orgReadiness})
 }
 
 func (h *Handler) listOrgKeys(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +75,9 @@ func (h *Handler) putOrgKey(w http.ResponseWriter, r *http.Request) {
 		h.drivers.dropAll()
 	}
 	h.machineEvents()
+	// An answer kept while nothing could run Afi is carried on now
+	// (NoRunnerAnsweredLine).
+	h.resumeParkedAnswers()
 	h.write(w, http.StatusOK, api.OrgKey(saved))
 }
 
@@ -105,4 +109,21 @@ func (h *Handler) orgModelKey() string {
 	}
 	key, _ := h.config.Store.OrgKey(modelsource.DefaultID)
 	return key
+}
+
+// orgModelProviders names the providers the organization holds a key for,
+// for a matched access link's preview: names only, never a key or its tail.
+func (h *Handler) orgModelProviders() []string {
+	if h.config.Store == nil {
+		return nil
+	}
+	keys, err := h.config.Store.OrgKeys()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, k := range keys {
+		out = append(out, k.Provider)
+	}
+	return out
 }

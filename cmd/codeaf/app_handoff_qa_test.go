@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,11 +14,12 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/cell/celltest"
 	"github.com/Agent-Field/codeaf/internal/syncsetup"
 )
 
-// Observe the same row a second desktop uses to arm Continue here, with a real
+// Observe the same row a second desktop uses to arm Move here, with a real
 // background process and its owed follow-up on the first desktop.
 func TestQAMoveWaitsForBackgroundJobAndItsReply(t *testing.T) {
 	celltest.RequireEngine(t)
@@ -80,7 +82,7 @@ func TestQAMoveWaitsForBackgroundJobAndItsReply(t *testing.T) {
 		rows := machineCall[appwire.ChatsResult](t, b.w, "chats.list", struct{}{}).Chats
 		for _, r := range rows {
 			if r.Cell == row.Cell && !r.Working {
-				t.Fatalf("Continue here became ready while the background job was running; source processes: %+v", machineCall[appwire.ProcessesResult](t, a.w, "processes.list", map[string]any{"agent": created.ID}).Processes)
+				t.Fatalf("Move here became ready while the background job was running; source processes: %+v", machineCall[appwire.ProcessesResult](t, a.w, "processes.list", map[string]any{"agent": created.ID}).Processes)
 			}
 		}
 		time.Sleep(30 * time.Millisecond)
@@ -116,6 +118,18 @@ func TestQAMoveWaitsForBackgroundJobAndItsReply(t *testing.T) {
 	}
 	if process.EndedAt == nil || process.EndedAt.Sub(process.StartedAt) < time.Second {
 		t.Fatal("the moved job lost its real elapsed time")
+	}
+	// A MOVED CHAT OPENS AHEAD OF ITS FILES. A read of its saved process records
+	// waits for them for appwire.ProcessReadTimeout at most and then answers a
+	// deadline error (appprocesspage.go, #2843), and what is read here is the
+	// carried output, so the test waits for the arrival itself, as the take
+	// tests beside it do. The arrival ends only after the look at this
+	// computer's tools (preflight.Arrive runs a version probe for every tool),
+	// which outlasts the 2 s read bound on a computer with many tools installed.
+	arrived, stop := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer stop()
+	if err := cell.WaitWorkspace(arrived, takeRootForAt(dirB, taken.ID)); err != nil {
+		t.Fatalf("the moved chat's files did not arrive: %v", err)
 	}
 	log := machineCall[appwire.LinesNextLineResult](t, b.w, "processes.output", map[string]any{"id": process.ID, "from_line": 0})
 	if !strings.Contains(strings.Join(log.Lines, "\n"), output) {
@@ -169,7 +183,7 @@ func TestQAReadOnlyChatFollowsRemoteSavesWithoutTaking(t *testing.T) {
 	a = e2StartApp(t, dirA)
 	old := workingChatRow(t, a, row.Cell, func(r appwire.ChatRow) bool { return !r.Here && r.Seen.Device != row.Seen.Device })
 	// Reading the remote saved history must not replace the journal/tools root
-	// that an eventual Continue here still needs to reconcile.
+	// that an eventual Move here still needs to reconcile.
 	local := takeRootForAt(dirA, row.Cell)
 	before, err := os.ReadFile(filepath.Join(local, ".cell", "transcript.jsonl"))
 	if err != nil {

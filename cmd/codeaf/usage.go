@@ -357,6 +357,9 @@ func usageForCommand(name string) string {
 	if name == "devbox" {
 		return devboxUsage
 	}
+	if name == "phone" || name == "phone serve" {
+		return phoneUsage
+	}
 	// Collection editing has its own short reference page so the front page
 	// can introduce organization without listing every membership operation.
 	if name == "collections" {
@@ -537,8 +540,8 @@ func commandWords() []string {
 // programs this build carries are joined to it where it is read
 // ([commandWords]).
 var knownCommands = []string{
-	"chat", "resume", "pair", "serve", "devbox", "devices", "cluster", "do", "plan", "revise", "run", "exec",
-	"show", "models", "pool", "notebook", "collections", "competence", "services", "patch",
+	"chat", "resume", "pair", "serve", "devbox", "devices", "cluster", "org", "task", "do", "plan", "revise", "run", "exec",
+	"show", "models", "pool", "notebook", "collections", "competence", "services", "browser", "patch",
 	"doc", "web", "image",
 	"doctor",
 	"logs", "cache", "rebuild", "why", "manual", "version", "help",

@@ -96,11 +96,12 @@ var selfServiceGuards = map[string]string{
 	KeyContextReuse:     guardSpending,
 
 	// The machine's own ceilings.
-	KeyTaskParallel:        guardPressure,
-	KeyTaskMaxLoad:         guardPressure,
-	KeyTaskMinFreeMB:       guardPressure,
-	KeyCellBudget:          guardPressure,
-	KeyBashBackgroundAfter: guardPressure,
+	KeyTaskParallel:          guardPressure,
+	KeyTaskMaxLoad:           guardPressure,
+	KeyTaskMinFreeMB:         guardPressure,
+	KeyCellBudget:            guardPressure,
+	KeyBashBackgroundAfter:   guardPressure,
+	KeyFactoryCommandTimeout: guardPressure,
 
 	// The team defaults: a team's day and the share a sub-team is handed are
 	// money; how deep a manager may build teams is how much unattended work it

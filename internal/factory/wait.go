@@ -2,6 +2,7 @@ package factory
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -81,8 +82,12 @@ const (
 	// DoRequestChanges sends landed work back to be changed, with the
 	// person's words.
 	DoRequestChanges = "request_changes"
-	DoRaiseBudget    = "raise_budget"
-	DoStart          = "start"
+	// DoReapprove is the owner accepting again, on the record, a step the
+	// job landed with an acceptance that names nobody ([NeedsReapproval]).
+	// Only the person is offered it.
+	DoReapprove   = "reapprove"
+	DoRaiseBudget = "raise_budget"
+	DoStart       = "start"
 	// The two answers to public acts that wait: one yes or one no for all.
 	DoActsApprove = "acts_approve"
 	DoActsDecline = "acts_decline"
@@ -427,7 +432,7 @@ func youWait(it Item) Wait {
 		// back, resume the pipeline on an open pull request, or tell Auto to
 		// carry on past the finding.
 		if proofBlocked(it) {
-			return you(ActDecide, firstNonEmpty(AutonomyBlockReason(it), proofBlockedWords(it)))
+			return you(ActDecide, firstNonEmpty(reapprovalWords(it), AutonomyBlockReason(it), proofBlockedWords(it)))
 		}
 		if f := it.FollowUp; f != nil && f.State == "ready_approval" {
 			return you(ActApproveReady, f.Reason)
@@ -511,6 +516,23 @@ func proofBlockedWords(it Item) string {
 	return "The proof has " + itoa(n) + " claims not shown, so this cannot be published as it stands. Send it back with what to change."
 }
 
+// reapprovalWords says, when the job landed with an acceptance that is not
+// the owner's ([NeedsReapproval]), which steps wait for the owner and why.
+func reapprovalWords(it Item) string {
+	steps := NeedsReapproval(it)
+	if len(steps) == 0 {
+		return ""
+	}
+	legacy := false
+	for _, ph := range it.Stream.Phases {
+		legacy = legacy || (slices.Contains(steps, ph.Name) && LegacyAccepted(ph))
+	}
+	if legacy {
+		return strings.Join(steps, ", ") + " was accepted before codeaf recorded who accepted it, so it does not count. Approve the acceptance again, or send the work back with what to change."
+	}
+	return "The main agent accepted " + strings.Join(steps, ", ") + " as it stands; only your acceptance counts. Approve its acceptance, or send the work back with what to change."
+}
+
 // budgetLeft says the job may spend more: it has no budget, or has not
 // reached it.
 func budgetLeft(it Item) bool { return it.Cap <= 0 || JobLifetimeSpent(it) < it.Cap }
@@ -589,6 +611,9 @@ func OffersOf(it Item) []Offer {
 		// Resume pipeline, offered below.
 		if pr := it.PullRequest; pr == nil || pr.State != PROpen {
 			add(OfferByYou, DoRequestChanges)
+		}
+		if len(NeedsReapproval(it)) > 0 {
+			add(OfferByYou, DoReapprove)
 		}
 	} else if a := JobApproval(it); a != nil && a.State == "waiting" {
 		add(OfferByYou, DoApprove)

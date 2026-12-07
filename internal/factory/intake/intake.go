@@ -183,6 +183,11 @@ func (in *Intake) admit(ctx context.Context, it factory.Item, rules []route.Rule
 	if err != nil {
 		return nil, false, err
 	}
+	// A RULE THAT SENDS TO A TEAM needs no repository: the ticket becomes a
+	// request in the team's intake, once.
+	if routed != nil && routed.rule.Then.Team != "" {
+		return routed, it.TeamRequest == nil, nil
+	}
 	target := routedTo(it, routed)
 	switch {
 	case routed == nil && it.Route != "":
@@ -265,6 +270,9 @@ func Cost(book estimate.Book, it factory.Item) pipeline.Measured {
 // nil when no rule matched; everything that changes goes through the routing
 // seam (route.go).
 func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Book, routed *routing) error {
+	if routed != nil && routed.rule.Then.Team != "" {
+		return in.sendToTeam(ctx, it, routed)
+	}
 	f, err := in.load(routedTo(it, routed))
 	if err != nil {
 		return err
@@ -310,6 +318,10 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 		}
 	}
 	kind, reason := record.AutoStarted, startReason(routed)
+	var pick string
+	if routed != nil {
+		pick = routed.rule.Then.Pipeline
+	}
 	var staged []factory.Stage
 	if decision.Ask {
 		kind, reason = record.AskedFirst, strings.Join(decision.Reasons, "; ")
@@ -322,7 +334,7 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 			}
 			staged = cur.Stages
 			cur.StartRules, cur.RuleHold = pipeline.StartRulesOf(f), ""
-			cur.DecidePipeline(f.Copy, time.Now())
+			f.DecideJobPipeline(cur, time.Now(), pick)
 			if cur.Cap <= 0 {
 				cur.Cap = f.DefaultBudget
 			}
@@ -342,11 +354,14 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 			if err := stage(cur, f, routed); err != nil {
 				return err
 			}
+			if err := in.st.CheckJobTeamExecution(*cur, ""); err != nil {
+				return err
+			}
 			staged = cur.Stages
 			cur.StartRules, cur.RuleHold = pipeline.StartRulesOf(f), ""
 			// THE JOB'S FILE IS DECIDED WITH ITS STEPS: the launch just below
 			// reads this one, not a copy saved in between.
-			cur.DecidePipeline(f.Copy, time.Now())
+			f.DecideJobPipeline(cur, time.Now(), pick)
 			own(cur)
 			cur.SetStartCheck(factory.CheckPassed)
 			if cur.Cap <= 0 {
@@ -376,6 +391,13 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 	handle := it.Person()
 	if handle == "" {
 		handle = owner
+	}
+	if !decision.Ask {
+		how := factory.StartByRule
+		if routed != nil {
+			how = factory.StartByRouting
+		}
+		in.stampStart(it.ID, handle, how, in.now())
 	}
 	_, err = in.opts.Record.Append(ctx, record.Event{Kind: kind, Job: it.ID, Handle: handle, Detail: reason})
 	return err

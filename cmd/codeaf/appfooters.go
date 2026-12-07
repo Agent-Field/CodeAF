@@ -32,7 +32,9 @@ type appKeptFooter struct {
 	// Retry is the person's words of a failed turn, kept beside that turn's
 	// error entry so Retry message is still offered after the app restarts.
 	// It is empty for every other entry and for a failure that keeps no words.
-	Retry string `json:"retry,omitempty"`
+	Retry        string `json:"retry,omitempty"`
+	BatchRequest string `json:"batch_request,omitempty"`
+	PictureQuote string `json:"picture_quote,omitempty"`
 }
 
 func (b *appBackend) readAppFooters(transcript string) ([]appKeptFooter, error) {
@@ -107,8 +109,15 @@ func (b *appBackend) keepAppFailure(a *appAgent, entry appwire.Entry, words stri
 }
 
 func (b *appBackend) keepAppEntriesWith(a *appAgent, entries []appwire.Entry, afterCall, retry string) error {
+	if a.hosted != nil {
+		return nil
+	}
 	var transcript, id string
 	b.locked(func() { transcript, id = a.transcript, a.view.ID })
+	return b.keepEntriesInTranscript(transcript, id, entries, afterCall, appKeptFooter{Retry: retry})
+}
+
+func (b *appBackend) keepEntriesInTranscript(transcript, id string, entries []appwire.Entry, afterCall string, metadata appKeptFooter) error {
 	b.footerMu.Lock()
 	defer b.footerMu.Unlock()
 	kept, err := appReadFooters(transcript)
@@ -145,7 +154,9 @@ func (b *appBackend) keepAppEntriesWith(a *appAgent, entries []appwire.Entry, af
 		return err
 	}
 	for _, entry := range pending {
-		kept = append(kept, appKeptFooter{AfterID: &afterID, AfterHash: afterHash, Entry: entry, Retry: retry})
+		row := metadata
+		row.AfterID, row.AfterHash, row.Entry = &afterID, afterHash, entry
+		kept = append(kept, row)
 	}
 	raw, err := json.Marshal(kept)
 	if err != nil {
@@ -161,10 +172,19 @@ func (b *appBackend) keepAppEntriesWith(a *appAgent, entries []appwire.Entry, af
 		_ = temp.Close()
 		return err
 	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	return fsreplace.Rename(temp.Name(), path)
+	if err := fsreplace.Rename(temp.Name(), path); err != nil {
+		return err
+	}
+	// The one door that flushes a directory entry, because Windows refuses a plain Sync on
+	// the read-only handle os.Open returns and would fail every footer write there.
+	return fsreplace.SyncDir(filepath.Dir(path))
 }
 
 func (b *appBackend) emitAppFooter(a *appAgent, key string) {
