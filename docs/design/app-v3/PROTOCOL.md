@@ -70,7 +70,7 @@ The UI says channel and thread; the brain says collection and case Topic.
 | `afi.brain.memory.list` | `{}` | `MemoryView` |
 | `afi.brain.memory.edit` | `{id, value}` | `{fact}` |
 | `afi.brain.memory.forget` | `{id}` | `Empty` |
-| `afi.brain.status` | `{}` | `{model, spendTodayUSD, capUSD, pingsToday, backfill?, replayAt?, setup?: SetupStep[]}` |
+| `afi.brain.status` | `{}` | `{model, spendTodayUSD, capUSD, pingsToday, idle?, backfill?, replayAt?, setup?: SetupStep[]}` |
 
 In shadow mode (`CODEAF_AFI_SHADOW=1`, never in a replay) `setup` lists each
 step the shadow week still needs, in the order to ask it, and is absent once

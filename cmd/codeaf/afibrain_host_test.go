@@ -17,6 +17,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
@@ -24,7 +25,7 @@ import (
 
 func afiTestRoute(context.Context) (afiRoute, error) {
 	return afiRoute{
-		Client: provider.Config{Model: "deepseek/deepseek-v4.1-flash", BaseURL: "https://openrouter.ai/api/v1"},
+		Client: provider.Config{Model: "deepseek/deepseek-v4.1-flash", SourceID: modelsource.DefaultID, BaseURL: "https://openrouter.ai/api/v1"},
 		Rates:  catalog.TextRates{Input: 0.051e-6, Output: 0.48e-6},
 	}, nil
 }

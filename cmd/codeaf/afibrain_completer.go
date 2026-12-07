@@ -13,7 +13,9 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/googleroute"
 	"github.com/Agent-Field/codeaf/internal/lane"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -53,16 +55,23 @@ func afiPinned(profileDir string) bool {
 // settings file alone (no provider, no price), for afi.brain.status; "" when
 // it can't be read.
 func afiModelNow() string {
+	model, _ := afiRouteNow()
+	return model
+}
+
+func afiRouteNow() (string, bool) {
 	settings, err := config.LoadKeyless()
 	if err != nil {
-		return ""
+		return "", false
 	}
 	settings.Model = v3TalkModel("", settings)
 	model, err := afiModelFor(settings)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return model
+	bare, _ := roles.SplitEffort(model)
+	service, _ := settings.Sources.OrDefault(settings.APIKey, settings.BaseURL).For(bare)
+	return model, googleroute.Safe(service)
 }
 
 // afiMaxOutput bounds one brain call's output.
@@ -74,6 +83,15 @@ type afiRoute struct {
 	Client   provider.Config
 	// Rates are USD per token, as the provider publishes them.
 	Rates catalog.TextRates
+}
+
+func afiClientSafe(client provider.Config) bool {
+	if client.SourceID == modelsource.DefaultID && client.Direct {
+		return false
+	}
+	return googleroute.Safe(modelsource.Connected{
+		Source: modelsource.Source{ID: client.SourceID}, Address: client.BaseURL,
+	})
 }
 
 // afiCompleter is the host's wire.Completer.
@@ -109,6 +127,9 @@ func (c *afiCompleter) Text(ctx context.Context, req wire.TextRequest) (string, 
 	}
 	if r.Client.Model == "" {
 		return "", 0, errors.New("afibrain: no model is configured")
+	}
+	if !afiClientSafe(r.Client) {
+		return "", 0, errors.New(googleroute.AfiIdle)
 	}
 	messages := []ai.Message{judgeMessage("system", req.System), judgeMessage("user", req.User)}
 	quote, err := afiQuote(r, messages, format, req.MaxTokens)
@@ -215,6 +236,9 @@ func (b *appBackend) afiCompleterFor() *afiCompleter {
 				return afiRoute{}, err
 			}
 			cc := settings.ClientConfig(model)
+			if !afiClientSafe(cc) {
+				return afiRoute{}, errors.New(googleroute.AfiIdle)
+			}
 			rates, known := roleDraftRates(settings, cc)
 			if !known {
 				return afiRoute{}, errors.New("afibrain: the configured model has no available price")
