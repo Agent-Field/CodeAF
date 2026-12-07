@@ -24,6 +24,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/remote"
 )
 
@@ -54,11 +55,45 @@ var ErrHostRunning = errors.New("engine host: another host already holds this wo
 // (internal/remote's automations.go). A host with nobody attached holds no
 // window, so whether it stays up or leaves changes nothing the clock counts.
 // sessionIdle is a var rather than a const so a test can ask what the policy
-// DECIDES without waiting half an hour to find out. Nothing in the product
-// writes it.
+// DECIDES without waiting half an hour to find out. The product writes it in
+// exactly one place, [ApplyIdleOverride], once, at host start-up.
 var sessionIdle = 30 * time.Minute
 
-const hostIdle = 2 * time.Minute
+// hostIdle is how long a host with nothing left to hold waits before it
+// leaves. It is a var for [ApplyIdleOverride]'s reason, and like sessionIdle it
+// is written once, before the host starts its clock.
+var hostIdle = 2 * time.Minute
+
+// MinIdleOverride is the shortest idle window [ApplyIdleOverride] accepts. A
+// window shorter than this would retire a conversation between two keystrokes
+// of somebody typing slowly, which is a misconfiguration and never a policy.
+const MinIdleOverride = 5 * time.Second
+
+// minSweepSpan is the quickest the policy ever looks, so a short window does
+// not turn the sweep into a busy loop.
+const minSweepSpan = 500 * time.Millisecond
+
+// ApplyIdleOverride shrinks (or sets) the idle policy for a host whose
+// supervisor wants chats to be let go sooner than a person's own laptop would:
+// the window a quiet conversation is kept becomes d, the wait before an empty
+// host leaves becomes the smaller of its usual two minutes and d, and the
+// sweep looks at least four times per window, never faster than twice a
+// second and never slower than its usual half-minute. It answers whether it
+// applied anything: a d below [MinIdleOverride] is ignored, and a host that is
+// never given an override keeps every number as it was.
+//
+// IT MUST BE CALLED BEFORE [Run]: the three numbers are read by the host's
+// goroutines and are not guarded, because they are written once at start-up
+// and never again.
+func ApplyIdleOverride(d time.Duration) bool {
+	if d < MinIdleOverride {
+		return false
+	}
+	sessionIdle = d
+	hostIdle = min(2*time.Minute, d)
+	sweepEvery.Store(int64(min(30*time.Second, max(d/4, minSweepSpan))))
+	return true
+}
 
 // sweepEvery is how often the policy above looks: a product's half-minute, or a
 // test's override, since a test watching a host take its quiet moment should not
@@ -72,6 +107,11 @@ func sweepSpan() time.Duration {
 	}
 	return 30 * time.Second
 }
+
+// SessionIdleAfter is how long a host keeps a conversation nobody is in before
+// it lets go of the conversation's journal lock, for a sentence that tells
+// someone how long a "running" row can last.
+func SessionIdleAfter() time.Duration { return sessionIdle }
 
 // The two numbers a stand-down is measured in.
 //
@@ -114,6 +154,15 @@ type Options struct {
 	// no door behind it means, and the empty string it answers for a hello that
 	// named nothing is then the boot's problem rather than an identity.
 	Key func(remote.Hello) string
+
+	// Cells is the cells mode this host runs in, fixed when it starts. It is
+	// told to every asker ([remote.HostSelf.Cells]) so a door in the other mode
+	// can replace an idle host or refuse a busy one instead of attaching.
+	Cells bool
+
+	// HomeRemoved ends the process when shutdown can no longer save into its
+	// original home. The command owns process exit; libraries only call this hook.
+	HomeRemoved func()
 }
 
 // Host is one workspace's conversations, and the socket they are reached
@@ -188,9 +237,9 @@ func Run(workspace string, opts Options) error {
 	}
 
 	// THE LOCK IS THE HOST'S LIFE AND NOT A MOMENT OF IT. It is taken before
-	// the socket exists and released only when this process ends, so "is there
-	// a host" is a question the operating system answers rather than a file
-	// somebody has to remember to delete.
+	// the socket exists and released only when this host stops serving, so "is
+	// there a host" is a question the operating system answers rather than a
+	// file somebody has to remember to delete.
 	lock, err := takeLock(filepath.Join(dir, lockName))
 	if err != nil {
 		return ErrHostRunning
@@ -199,7 +248,9 @@ func Run(workspace string, opts Options) error {
 	// THE ENVIRONMENT IS RECORDED BEFORE THE SOCKET ANSWERS. Only the lock
 	// owner writes it, so a replacement cannot publish the previous host's
 	// fingerprint during its birth. A failed write leaves the answer unknown.
-	_ = os.Remove(filepath.Join(dir, environmentName))
+	for _, name := range []string{environmentName, syncEnvironmentName, syncUnnamedName} {
+		_ = os.Remove(filepath.Join(dir, name))
+	}
 	_ = writeEnvironment(dir, workspace)
 
 	// Whatever socket file is lying there belongs to a host that is gone: the
@@ -530,6 +581,7 @@ func (h *Host) whois(ask remote.WhoIs) remote.HostSelf {
 	self.Started = h.started
 	self.BuiltAt = h.binary.builtAt()
 	self.Surfaces = h.live - h.probes
+	self.Cells = h.opts.Cells
 	for _, sess := range h.sessions {
 		if sess != nil && !sess.Ended() && !deletedJournal(sess.File()) {
 			self.Conversations++
@@ -784,9 +836,52 @@ func (h *Host) stopped() bool {
 	return h.closed
 }
 
-// shutdown is the exit: every conversation is closed, which flushes every
-// journal, and the socket and the lock go last.
+// shutdown is the exit: the workspace is handed over, and then every
+// conversation is closed, which flushes every journal.
+//
+// THE SOCKET AND THE LOCK GO FIRST, BEFORE ANY CONVERSATION IS SAVED. Closing a
+// conversation waits for its last save, and in a large folder that save can
+// take the whole of its bound. A host holding the lock through it left the next
+// launch nothing to do but wait for a socket nobody was going to open, and then
+// fall back to a conversation in its own process. The lock says who serves this
+// workspace, and from here on that is nobody; each conversation still holds its
+// own journal lock until its save is done, so the next host cannot open a
+// conversation that is still being written.
+//
+// The socket is removed while the lock is still held, so the path removed is
+// always this host's own and never a successor's.
+//
+// THE SAVES ARE STILL VISIBLE. The saving lock is taken before the workspace
+// lock is let go and released after the last conversation is closed, so a
+// caller that asked this host to go can wait a moment for the journals it is
+// about to reopen ([waitForSaves]) while a launch that only needs the slot does
+// not wait at all. A second host already saving holds it too; this one then
+// saves without it.
 func (h *Host) shutdown() {
+	if h.opts.HomeRemoved != nil {
+		root := home.Dir()
+		if home.Removed(root) {
+			h.opts.HomeRemoved()
+			return
+		}
+		finished := make(chan struct{})
+		defer close(finished)
+		go func() {
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-finished:
+					return
+				case <-ticker.C:
+					if home.Removed(root) {
+						h.opts.HomeRemoved()
+						return
+					}
+				}
+			}
+		}()
+	}
 	h.mu.Lock()
 	h.closed = true
 	sessions := make([]*remote.Session, 0, len(h.sessions))
@@ -795,13 +890,15 @@ func (h *Host) shutdown() {
 		delete(h.sessions, key)
 	}
 	h.mu.Unlock()
-	for _, sess := range sessions {
-		_ = sess.Close()
-	}
+	saving, _ := takeLock(filepath.Join(h.dir, savingName))
 	socket := filepath.Join(h.dir, socketName)
 	_ = h.listener.Close()
 	_ = os.Remove(socket)
 	_ = releaseLock(h.lock)
+	for _, sess := range sessions {
+		_ = sess.Close()
+	}
+	_ = releaseLock(saving)
 }
 
 // note appends one line to the host's log. It is best-effort by construction:

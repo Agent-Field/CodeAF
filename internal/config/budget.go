@@ -1,7 +1,9 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -13,42 +15,12 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/filememo"
 	"github.com/Agent-Field/codeaf/internal/home"
 )
 
-// DailyBudgetUSDAt resolves env → persisted config → built-in default. The env
-// remains the explicit headless override; /budget default writes the middle
-// layer used by both chat and one-shot runs.
-func DailyBudgetUSDAt(profileDir string) (float64, error) {
-	if raw := strings.TrimSpace(env.Get("CODEAF_DAILY_BUDGET")); raw != "" {
-		return parseDailyBudget(raw, "CODEAF_DAILY_BUDGET")
-	}
-	values, err := readProfileConfig(profileDir)
-	if err != nil {
-		return 0, err
-	}
-	encoded, ok := values[KeyDailyBudget]
-	if !ok {
-		return DefaultDailyBudgetUSD, nil
-	}
-	var value float64
-	if err := json.Unmarshal(encoded, &value); err != nil {
-		return 0, fmt.Errorf("read budget config: %s: %w", KeyDailyBudget, err)
-	}
-	return validateDailyBudget(value, KeyDailyBudget)
-}
-
-// WriteDailyBudgetUSD atomically persists the default rail while preserving any
-// unrelated future keys in the JSON object.
-func WriteDailyBudgetUSD(profileDir string, amount float64) error {
-	amount, err := validateDailyBudget(amount, KeyDailyBudget)
-	if err != nil {
-		return err
-	}
-	return writeProfileValue(profileDir, KeyDailyBudget, amount)
-}
+// DailyBudgetUSDAt, DailyBudgetBaseUSDAt and WriteDailyBudgetUSD live in
+// dailylimit.go, which owns the daily limit's persisted authority.
 
 // profileConfigMemo is the profile's config.json, PARSED AT MOST ONCE PER
 // CHANGE.
@@ -65,8 +37,9 @@ func WriteDailyBudgetUSD(profileDir string, amount float64) error {
 // internal/filememo spends one stat to decide whether it may answer, and
 // [SettingsGeneration] is folded in beside it so a value this process persisted
 // can never be served back stale, whatever a filesystem's timestamp resolution
-// is. File metadata also notices ordinary writes by another process; the
-// counter covers this process's writes where timestamp granularity cannot.
+// is. What the memo does not see is what the counter below already documents it
+// cannot: a same-inode write that restores both size and modification time.
+// Ordinary external edits and atomic replacements are seen on the next read.
 var profileConfigMemo = filememo.Stamped(SettingsGeneration,
 	func(_ string, data []byte, missing bool) (map[string]json.RawMessage, error) {
 		// A file that is not there yet is an empty object, not an error.
@@ -77,10 +50,13 @@ var profileConfigMemo = filememo.Stamped(SettingsGeneration,
 		if err := json.Unmarshal(data, &values); err != nil {
 			return nil, fmt.Errorf("read config: %w", err)
 		}
+		if values == nil {
+			return nil, fmt.Errorf("read config: expected a JSON object")
+		}
 		return values, nil
 	})
 
-// readProfileConfig is the single reader of the profile's config.json.
+// readProfileConfig is the ordinary reader of the profile's config.json.
 //
 // EVERY CALLER GETS THE SAME MAP AND NOBODY MAY WRITE IT. A memo hands back the
 // value it holds rather than a copy, so the eight readers in this package treat
@@ -95,6 +71,12 @@ var profileConfigMemo = filememo.Stamped(SettingsGeneration,
 // exists to remove. The law is free; the clone is not.
 func readProfileConfig(profileDir string) (map[string]json.RawMessage, error) {
 	return profileConfigMemo.Read(BudgetConfigPath(profileDir))
+}
+
+// readProfileConfigStrict preserves read errors at spending, privacy and write boundaries.
+// Absence still means a new profile; an unreadable existing file does not.
+func readProfileConfigStrict(profileDir string) (map[string]json.RawMessage, error) {
+	return profileConfigMemo.ReadStrict(BudgetConfigPath(profileDir))
 }
 
 // writeProfileValue is the single writer every persisted setting goes through:
@@ -127,33 +109,99 @@ var removeProfileKey = profileKeyRemoval{}
 // spell a removal any other way.
 type profileKeyRemoval struct{}
 
+// profileChange is what one write does to the file: the rows it sets, already
+// encoded, and the rows it takes out.
+type profileChange struct {
+	set     map[string]json.RawMessage
+	removed []string
+}
+
+// encodeChange turns the caller's updates into a profileChange. A value that
+// cannot be encoded is refused here, before any lock is taken, because
+// user-defined marshalers do not belong inside the profile critical section.
+func encodeChange(updates map[string]any) (profileChange, error) {
+	change := profileChange{set: make(map[string]json.RawMessage, len(updates))}
+	for name, value := range updates {
+		if _, remove := value.(profileKeyRemoval); remove {
+			change.removed = append(change.removed, name)
+			continue
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return profileChange{}, fmt.Errorf("write config %s: %w", name, err)
+		}
+		change.set[name] = encoded
+	}
+	return change, nil
+}
+
+// empty reports a change that sets and removes nothing, which is not written.
+func (c profileChange) empty() bool { return len(c.set) == 0 && len(c.removed) == 0 }
+
+// applyTo is held with the change made. THE WRITER OWNS ITS OWN MAP:
+// [readProfileConfig] hands back the map its memo is holding, and adding a row
+// to that map in place would rewrite what every reader in this package is about
+// to be told the file says, including on the path where the write then fails.
+func (c profileChange) applyTo(held map[string]json.RawMessage) map[string]json.RawMessage {
+	values := make(map[string]json.RawMessage, len(held)+len(c.set))
+	maps.Copy(values, held)
+	maps.Copy(values, c.set)
+	for _, name := range c.removed {
+		delete(values, name)
+	}
+	return values
+}
+
 func writeProfileValues(profileDir string, updates map[string]any) error {
+	return writeProfileValuesExpecting(profileDir, nil, updates)
+}
+
+// errProfileMoved is a write refused because a row it was decided on changed
+// between the read and the write ([writeProfileValuesExpecting]).
+var errProfileMoved = errors.New("these settings changed while the change was being made")
+
+// writeProfileValuesExpecting is [writeProfileValues] that first checks, UNDER
+// THE SAME LOCK AS THE WRITE, that every row in expect still holds exactly the
+// bytes it was read with (a nil value: still absent), and refuses with
+// [errProfileMoved] otherwise. It is how a change computed from several rows —
+// a rule edited a tick at a time, a pin judged against that rule — lands on the
+// rows it was computed from, or not at all, rather than over a write that came
+// in between.
+func writeProfileValuesExpecting(profileDir string, expect map[string]json.RawMessage, updates map[string]any) error {
 	if len(updates) == 0 {
 		return nil
 	}
-	// The key in the error messages is a DETERMINISTIC one — a map has no order,
-	// and a failure that named a different row on every attempt would be a
-	// failure nobody could search for.
-	key := errorKey(updates)
-	encodedUpdates := make(map[string]json.RawMessage, len(updates))
-	var removed []string
-	for name, value := range updates {
-		if _, remove := value.(profileKeyRemoval); remove {
-			removed = append(removed, name)
-			continue
-		}
-		encodedValue, err := json.Marshal(value)
-		if err != nil {
-			return fmt.Errorf("write config %s: %w", name, err)
-		}
-		encodedUpdates[name] = encodedValue
+	change, err := encodeChange(updates)
+	if err != nil {
+		return err
 	}
+	// The key in the error messages is a DETERMINISTIC one, since a map has no
+	// order and a failure that named a different row on every attempt would be a
+	// failure nobody could search for.
+	return editProfile(profileDir, errorKey(updates), func(held map[string]json.RawMessage) (profileChange, error) {
+		for name, want := range expect {
+			got, present := held[name]
+			if present != (want != nil) || (present && !bytes.Equal(bytes.TrimSpace(got), bytes.TrimSpace(want))) {
+				return profileChange{}, errProfileMoved
+			}
+		}
+		return change, nil
+	})
+}
 
+// editProfile is THE ONE WRITER of config.json and the seam every write passes:
+// under the process mutex and the cross-process file lock it reads the file as
+// it is NOW, asks decide what to change given that reading, and renames the
+// result into place. A caller that must compute its change from what the file
+// holds (a service row's key, the list of connected services, a rule added to a
+// list) does that inside decide, so it can never write back a copy it loaded
+// before another writer, or another machine's restore, put something new in the
+// file. Whatever decide does not name is carried over untouched.
+func editProfile(profileDir, key string, decide func(held map[string]json.RawMessage) (profileChange, error)) error {
 	// A settings write is one read-copy-rename transaction. Two surface actions
 	// may reach it together; serializing the whole transaction keeps the second
 	// read behind the first rename instead of letting either rename discard the
-	// other action. Marshal before the lock because user-defined marshalers do
-	// not belong inside the profile critical section.
+	// other action.
 	profileWriteMu.Lock()
 	defer profileWriteMu.Unlock()
 
@@ -167,56 +215,57 @@ func writeProfileValues(profileDir string, updates map[string]any) error {
 	}
 	defer profileLock.Close()
 
-	held, err := readProfileConfig(profileDir)
+	held, err := readProfileConfigStrict(profileDir)
 	if err != nil {
 		return fmt.Errorf("write config: preserve existing file: %w", err)
 	}
-	// THE WRITER OWNS ITS OWN MAP. [readProfileConfig] hands back the map its
-	// memo is holding, and adding a row to that map in place would rewrite what
-	// every reader in this package is about to be told the file says — including
-	// on the path where the write itself then fails.
-	values := make(map[string]json.RawMessage, len(held)+len(updates))
-	maps.Copy(values, held)
-	for name, encodedValue := range encodedUpdates {
-		values[name] = encodedValue
+	change, err := decide(held)
+	if err != nil {
+		return err
 	}
-	for _, name := range removed {
-		delete(values, name)
+	if change.empty() {
+		return nil
 	}
-	encoded, err := json.MarshalIndent(values, "", "  ")
+	// Computed changes pass the same credential guard as direct writes, against the locked reading.
+	if err := refuseAppCredentialUpdates(held, change); err != nil {
+		return err
+	}
+	pruneApprovalTimes(held, &change)
+	stampPreferences(profileDir, held, &change)
+	encoded, err := json.MarshalIndent(change.applyTo(held), "", "  ")
 	if err != nil {
 		return fmt.Errorf("write config %s: %w", key, err)
 	}
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".config-*.json")
-	if err != nil {
+	if err := replaceProfileFile(path, append(encoded, '\n')); err != nil {
 		return fmt.Errorf("write config %s: %w", key, err)
 	}
-	temporaryPath := temporary.Name()
-	removeTemporary := true
-	defer func() {
-		if removeTemporary {
-			_ = os.Remove(temporaryPath)
-		}
-	}()
-	if err := temporary.Chmod(0o600); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("write config %s: %w", key, err)
-	}
-	if _, err := temporary.Write(append(encoded, '\n')); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("write config %s: %w", key, err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("write config %s: %w", key, err)
-	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		return fmt.Errorf("write config %s: %w", key, err)
-	}
-	removeTemporary = false
 	// EVERY PERSISTED WRITE PASSES HERE, which is what makes one counter enough
 	// for a live reader to know its snapshot is stale (see [SettingsGeneration]).
 	bumpSettingsGeneration()
 	return nil
+}
+
+// replaceProfileFile writes body to a temporary file beside path and renames it
+// over path, so a reader sees the old file or the new one and never half of
+// either. The file is owner-only from its first byte.
+func replaceProfileFile(path string, body []byte) error {
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".config-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary.Name()) // a no-op once the rename has moved it
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if _, err := temporary.Write(body); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporary.Name(), path)
 }
 
 // errorKey is the key a multi-key write blames, chosen deterministically: the

@@ -179,6 +179,42 @@ func endBeltRun(t *testing.T, agent *Agent, double *beltRunDouble) {
 	}
 }
 
+// joinCutBeltRun is for a test that STARTS a belt run and returns without ending
+// it, the way the run-row note tests do. Close cuts a
+// live run and deliberately does not wait for it (a person's quit never blocks on
+// a worker or a program still inside its engine, [Agent.cutBeltRun]), so the cut
+// run unwinds on its own goroutine: it settles its store, gives its working copy
+// back and writes its ending inside the test's temporary folders, which the
+// fixture removes as soon as Close has returned. That race was lost under load as
+// "directory not empty". The run's own completion channel is the thing to wait
+// on, and Close records it, so this closes the agent and joins that channel
+// before any folder goes.
+//
+// IT IS OPT-IN, FOR AN ENGINE DOUBLE THAT HONOURS ITS CONTEXT. A double that
+// ignores the cut never lets the run end, and joining it would only add its
+// whole bound to the test. The test must also have no goroutine of its own still
+// starting a run when it returns, so that the run Close cuts is the run there is.
+// It is registered after the agent's own cleanup, so it runs before it, and a
+// second Close is a wait on the first. It joins a BELT run only: a test whose
+// work runs as graph nodes on no registered engine leaves it nothing to wait on.
+func joinCutBeltRun(t *testing.T, agent *Agent) {
+	t.Helper()
+	t.Cleanup(func() {
+		_ = agent.Close()
+		agent.mu.Lock()
+		over := agent.closingBeltDone
+		agent.mu.Unlock()
+		if over == nil {
+			return
+		}
+		select {
+		case <-over:
+		case <-time.After(30 * time.Second):
+			t.Errorf("a run the test left going was still unwinding 30s after Close cut it")
+		}
+	})
+}
+
 // beltRunStoreAt is a fresh handle on the run's store, adopted by path — the
 // same road [planState.open] takes. Every assertion reads the file rather than
 // a copy, because the run's own writers have been at it since any earlier read.
@@ -1405,10 +1441,13 @@ func TestPlanReadsWithoutArchiveStayIdentical(t *testing.T) {
 	tasks := store.Tasks(plandb.Filter{Chat: "chat-a"})
 	wantRows := make([]PlanTaskRow, 0, len(tasks))
 	for _, task := range tasks {
-		row := planTaskRow(store, dir, task, planSpendByTask(path), store.LiveSteps())
+		row := planTaskRow(store, dir, task, planSpendByTask(path), store.LiveSteps(), len(planTrajectory(dir, task.ID)))
 		// The listing says where the run works, once per row, exactly as the
 		// single-store read did before there was an archive to aggregate.
 		row.Folder = agent.config.Workspace
+		// And the same per-row run facts the listing lays over every row: here
+		// no run drives the store, so ready work reads as retained, not running.
+		agent.markPlanMachineHold(&row, path, task.ID == store.RootID())
 		wantRows = append(wantRows, row)
 		if task.ID == store.RootID() {
 			applyPlanRootProgress(&wantRows[len(wantRows)-1], tasks, store.RootID())

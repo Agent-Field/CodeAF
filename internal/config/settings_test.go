@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/cell/celltest"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/pool/poolcfg"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
 )
@@ -111,12 +113,6 @@ func TestRegistryCoversEveryUserFacingEnvironmentPin(t *testing.T) {
 		}
 	}
 	for _, name := range OperatorEnvPins {
-		registered[name] = true
-	}
-	// A RETIRED ROW'S VARIABLE IS READ ONLY TO BE TOLD IT IS GONE
-	// ([retiredRowEnv]), which is the opposite of a pin: nothing it says is
-	// obeyed, so it has no row to be.
-	for _, name := range retiredRowEnv {
 		registered[name] = true
 	}
 
@@ -381,16 +377,131 @@ func TestSettingEditorsRefuseNonsenseInPlainLanguage(t *testing.T) {
 	}
 }
 
+func TestRemoteControlIsOffByDefaultAndTheEnvironmentOverridesTheRow(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CODEAF_HOME", dir)
+	t.Setenv("CODEAF_REMOTE_CONTROL", "")
+
+	rows := registry(t, dir)
+	row, ok := rows.Row(KeyRemoteControl)
+	if !ok {
+		t.Fatalf("%s is not registered", KeyRemoteControl)
+	}
+	if RemoteControlAt(dir) || RemoteControlOn() || row.Value() != "off" {
+		t.Fatalf("default remote_control = %v / %v / %q, want off", RemoteControlAt(dir), RemoteControlOn(), row.Value())
+	}
+
+	pres := row.ChatPresentation()
+	if pres.Label != "remote control" {
+		t.Fatalf("presentation label = %q, want %q", pres.Label, "remote control")
+	}
+	for _, wantAlias := range []string{"other computer", "type from another computer", "drive"} {
+		if !slices.Contains(pres.Aliases, wantAlias) {
+			t.Fatalf("presentation aliases %v missing %q", pres.Aliases, wantAlias)
+		}
+	}
+
+	if err := row.Apply("on"); err != nil {
+		t.Fatalf("apply on: %v", err)
+	}
+	if !RemoteControlAt(dir) || !RemoteControlOn() || row.Value() != "on" {
+		t.Fatalf("row on remote_control = %v / %v / %q, want on", RemoteControlAt(dir), RemoteControlOn(), row.Value())
+	}
+
+	t.Setenv("CODEAF_REMOTE_CONTROL", "0")
+	if RemoteControlAt(dir) || RemoteControlOn() {
+		t.Fatalf("env 0 with row on should be off")
+	}
+
+	t.Setenv("CODEAF_REMOTE_CONTROL", "maybe")
+	if !RemoteControlAt(dir) || !RemoteControlOn() {
+		t.Fatalf("env maybe with row on should be ignored and keep row on")
+	}
+
+	t.Setenv("CODEAF_REMOTE_CONTROL", "")
+	if err := row.Apply("off"); err != nil {
+		t.Fatalf("apply off: %v", err)
+	}
+	t.Setenv("CODEAF_REMOTE_CONTROL", "1")
+	if !RemoteControlAt(dir) || !RemoteControlOn() {
+		t.Fatalf("env 1 with row off should be on")
+	}
+
+	t.Setenv("CODEAF_REMOTE_CONTROL", "maybe")
+	if RemoteControlAt(dir) || RemoteControlOn() {
+		t.Fatalf("env maybe with row off should be ignored and keep row off")
+	}
+}
+
+// THE ATTRIBUTION ROW defaults on, turns signing off when requested, and obeys
+// the shell pin.
+func TestTheAttributionRowDefaultsOnAndTurnsSigningOff(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CODEAF_ATTRIBUTION", "")
+	rows := registry(t, dir)
+	row, ok := rows.Row(KeyAttribution)
+	if !ok {
+		t.Fatalf("%s is not registered", KeyAttribution)
+	}
+	if KeyAttribution != "attribution" || row.Label != "attribution" ||
+		row.Env != "CODEAF_ATTRIBUTION" || row.Category != CategoryInterface || row.Kind != SettingBool {
+		t.Fatalf("the attribution row = %+v", row)
+	}
+	if want := "On, codeaf signs the commits, pull requests, issues and comments it writes; off, it adds no marks."; row.Hint != want || AttributionHint != want {
+		t.Fatalf("hint = %q, want %q", row.Hint, want)
+	}
+	if !PreferenceKey(KeyAttribution) {
+		t.Fatal("attribution is not a preference key")
+	}
+	if row.SelfService() {
+		t.Fatal("attribution must not be self-service")
+	}
+	if row.Value() != "on" || !AttributionAt(dir) {
+		t.Fatalf("attribution is not on by default: %q", row.Value())
+	}
+	if err := row.Apply("off"); err != nil {
+		t.Fatal(err)
+	}
+	if AttributionAt(dir) {
+		t.Fatal("off still leaves attribution enabled")
+	}
+	if reread, _ := registry(t, dir).Row(KeyAttribution); reread.Value() != "off" {
+		t.Fatalf("the reread row lost the persisted choice: %q", reread.Value())
+	}
+	if err := row.Apply("on"); err != nil {
+		t.Fatal(err)
+	}
+	if !AttributionAt(dir) {
+		t.Fatal("on did not turn attribution back on")
+	}
+	if err := row.Apply("off"); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CODEAF_ATTRIBUTION", "on")
+	if !AttributionAt(dir) {
+		t.Fatal("the environment lost to the persisted file")
+	}
+	pinned, _ := registry(t, dir).Row(KeyAttribution)
+	if name, isPinned := pinned.PinnedBy(); !isPinned || name != "CODEAF_ATTRIBUTION" {
+		t.Fatalf("the attribution row did not report its pin: %q", name)
+	}
+	t.Setenv("CODEAF_ATTRIBUTION", "off")
+	if AttributionAt(dir) {
+		t.Fatal("CODEAF_ATTRIBUTION=off did not turn attribution off")
+	}
+	t.Setenv("CODEAF_ATTRIBUTION", "sure")
+	if !AttributionAt(dir) {
+		t.Fatal("a malformed pin did not fall back to the default")
+	}
+}
+
 // THE MODEL'S NAME IN THE `Assisted-by` LINE is on until someone says
-// otherwise, off leaves the line bare, and the shell still wins. The signature
-// itself is not a row at all.
+// otherwise, off leaves the line bare, and the shell still wins.
 func TestTheModelNameRowDefaultsOnAndTurnsOnlyTheNameOff(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CODEAF_ATTRIBUTION_MODEL", "")
 	rows := registry(t, dir)
-	if _, ok := rows.Row("attribution"); ok {
-		t.Fatal("the attribution row is still registered, so signing can still be turned off")
-	}
 	row, ok := rows.Row(KeyAttributionModel)
 	if !ok {
 		t.Fatalf("%s is not registered", KeyAttributionModel)
@@ -427,6 +538,58 @@ func TestTheModelNameRowDefaultsOnAndTurnsOnlyTheNameOff(t *testing.T) {
 	t.Setenv("CODEAF_ATTRIBUTION_MODEL", "sure")
 	if !AttributionModelAt(dir) {
 		t.Fatal("a malformed pin did not fall back to the default")
+	}
+}
+
+func TestTheIdleHandoffRowDefaultsOffAndRespectsProfileAndEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CODEAF_IDLE_HANDOFF", "")
+	rows := registry(t, dir)
+	row, ok := rows.Row(KeyIdleHandoff)
+	if !ok {
+		t.Fatalf("%s is not registered", KeyIdleHandoff)
+	}
+	if KeyIdleHandoff != "idle_handoff" || row.Env != "CODEAF_IDLE_HANDOFF" ||
+		row.Category != CategoryInterface || row.Kind != SettingBool || row.Label != "idle handoff" {
+		t.Fatalf("the idle-handoff row = %+v", row)
+	}
+	if row.Hint != IdleHandoffHint {
+		t.Fatalf("hint = %q, want %q", row.Hint, IdleHandoffHint)
+	}
+	if row.Value() != "off" || IdleHandoffAt(dir) {
+		t.Fatalf("idle handoff must be off by default: %q", row.Value())
+	}
+	if err := row.Apply("on"); err != nil {
+		t.Fatal(err)
+	}
+	if !IdleHandoffAt(dir) {
+		t.Fatal("on did not enable idle handoff")
+	}
+	if reread, _ := registry(t, dir).Row(KeyIdleHandoff); reread.Value() != "on" {
+		t.Fatalf("the reread row lost the persisted choice: %q", reread.Value())
+	}
+	if err := row.Apply("off"); err != nil {
+		t.Fatal(err)
+	}
+	if IdleHandoffAt(dir) {
+		t.Fatal("off did not turn idle handoff back off")
+	}
+
+	t.Setenv("CODEAF_IDLE_HANDOFF", "on")
+	if !IdleHandoffAt(dir) {
+		t.Fatal("the environment lost to the persisted file")
+	}
+	pinned, _ := registry(t, dir).Row(KeyIdleHandoff)
+	if name, isPinned := pinned.PinnedBy(); !isPinned || name != "CODEAF_IDLE_HANDOFF" {
+		t.Fatalf("the idle-handoff row did not report its pin: %q", name)
+	}
+	t.Setenv("CODEAF_IDLE_HANDOFF", "off")
+	if IdleHandoffAt(dir) {
+		t.Fatal("CODEAF_IDLE_HANDOFF=off did not turn idle handoff off")
+	}
+	t.Setenv("CODEAF_IDLE_HANDOFF", "sure")
+	if IdleHandoffAt(dir) {
+		t.Fatal("a malformed pin did not fall back to the default off")
 	}
 }
 
@@ -728,23 +891,24 @@ func TestMaskCredentialHidesTheKeyAndItsLength(t *testing.T) {
 // The three throttle rows read their defaults, take a person's answer, and hand
 // it back to the accessor the session door calls — which is the whole of what a
 // settings row has to do.
-// THE TWO ROWS THAT ARE NOT CREW SEATS SHIP POINTED AT A MODEL, and the two
-// answers a person can give one are different from each other: never touching
-// it is this build's own choice, emptying it on purpose is "follow the
-// conversation". The crew's three seats ship with NO model: unpinned, a seat is
-// routed, and a profile with no provider connected has nothing to route to.
-func TestEveryTierShipsWithAModelAndCanStillBeCleared(t *testing.T) {
+// THE TWO ROWS THAT ARE NOT CREW SEATS SHIP EMPTY: their calls are
+// background seats and follow the model the person chose (internal/roles'
+// background.go). A row the person writes is theirs, and clearing it goes back
+// to following. The crew's three seats ship with NO model either: unpinned, a
+// seat is routed, and a profile with no provider connected has nothing to
+// route to.
+func TestNoTierShipsWithAModelAndAWrittenRowIsHonoured(t *testing.T) {
 	dir := t.TempDir()
 	row := mustRow(t, registry(t, dir), KeyTierReflexModel)
 
-	if got := TierModelAt(dir, ModelTierReflex); got != DefaultReflexModel {
-		t.Fatalf("an untouched profile resolves the reflex tier to %q, want %q", got, DefaultReflexModel)
+	if got := TierModelAt(dir, ModelTierReflex); got != "" {
+		t.Fatalf("an untouched profile resolves the reflex tier to %q, want it to follow the conversation", got)
 	}
-	if got := row.Value(); got != DefaultReflexModel {
-		t.Fatalf("the reflex row reads %q in an untouched profile, want %q", got, DefaultReflexModel)
+	if got := row.Value(); got != "follows the conversation" {
+		t.Fatalf("the reflex row reads %q in an untouched profile, want its empty label", got)
 	}
-	if got := TierModelAt(dir, ModelTierLow); got != DefaultLowModel {
-		t.Fatalf("the low tier resolves %q in an untouched profile, want %q", got, DefaultLowModel)
+	if got := TierModelAt(dir, ModelTierLow); got != "" {
+		t.Fatalf("the low tier resolves %q in an untouched profile, want it to follow the conversation", got)
 	}
 	for _, tier := range []string{ModelTierWorker, ModelTierHigh, ModelTierMastermind} {
 		if seat := TierSeatAt(dir, tier); seat.Source != SeatRouted {
@@ -775,7 +939,9 @@ func TestEveryTierShipsWithAModelAndCanStillBeCleared(t *testing.T) {
 	}
 }
 
+// C27.7 exercises this behaviour without an opt-in switch.
 func TestTheTaskThrottleRowsRoundTrip(t *testing.T) {
+	celltest.Available(t)
 	dir := t.TempDir()
 	rows := registry(t, dir)
 
@@ -824,6 +990,18 @@ func TestTheTaskThrottleRowsRoundTrip(t *testing.T) {
 	}
 	if err := load.Apply("0"); err != nil || TaskMaxLoadAt(dir) != 0 {
 		t.Fatalf("turning the load check off: %v, %v", err, TaskMaxLoadAt(dir))
+	}
+
+	// The cell budget takes a fraction of a GB, and shows it back the same way.
+	budget := mustRow(t, rows, KeyCellBudget)
+	if got := budget.Value(); got != "20" {
+		t.Fatalf("unset cell.budget_gb reads %q, want 20", got)
+	}
+	if err := budget.Apply("0.5"); err != nil || CellBudgetGBAt(dir) != 0.5 {
+		t.Fatalf("cell.budget_gb after 0.5: %v, %v", err, CellBudgetGBAt(dir))
+	}
+	if err := budget.Apply("lots"); err == nil {
+		t.Fatal("cell.budget_gb accepted a word")
 	}
 
 	memory := mustRow(t, rows, KeyTaskMinFreeMB)
@@ -1316,7 +1494,7 @@ func TestThePromptProfileRowRoundTripsAndItsPinWinsForOneLaunch(t *testing.T) {
 // three words poolcfg.Resolve accepts from the environment, so a row and a
 // shell spell one thing — and the resolver in this package is the one place
 // the process environment is read for the pool.
-func TestTheModelPoolRowDefaultsToOnAndFollowsItsStoredWordAndItsPin(t *testing.T) {
+func TestTheModelPoolRowDefaultsToOffAndFollowsItsStoredWordAndItsPin(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CODEAF_MODEL_POOL", "")
 	t.Setenv("CI", "")
@@ -1333,10 +1511,10 @@ func TestTheModelPoolRowDefaultsToOnAndFollowsItsStoredWordAndItsPin(t *testing.
 	if row.Category != CategoryModels || row.Kind != SettingChoice || row.Label != "model pool" {
 		t.Fatalf("model pool row = %+v", row)
 	}
-	if row.Value() != "on" {
-		t.Fatalf("the pool does not default to on: %q", row.Value())
+	if row.Value() != "off" {
+		t.Fatalf("the pool does not default to off: %q", row.Value())
 	}
-	if got := ModelPoolAt(dir); got.Mode != poolcfg.On || got.Source.Mode != "default" {
+	if got := ModelPoolAt(dir); got.Mode != poolcfg.Off || got.Source.Mode != "default" {
 		t.Fatalf("an untouched profile resolved %+v", got)
 	}
 
@@ -1378,8 +1556,8 @@ func TestTheModelPoolRowDefaultsToOnAndFollowsItsStoredWordAndItsPin(t *testing.
 	if err := writeProfileValue(dir, KeyModelPool, "maybe"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ModelPoolAt(dir); got.Mode != poolcfg.On {
-		t.Fatalf("a stale word did not fall back to on: %+v", got)
+	if got := ModelPoolAt(dir); got.Mode != poolcfg.Off {
+		t.Fatalf("a stale word did not fall back to off: %+v", got)
 	}
 }
 
@@ -1430,5 +1608,78 @@ func TestTheTaskModelRowSaysTheCrewPicksWhenBlank(t *testing.T) {
 	}
 	if !strings.Contains(row.Hint, "/crew") || strings.Contains(row.Hint, "the model you are talking to when") {
 		t.Fatalf("the task model row's hint: %q", row.Hint)
+	}
+}
+
+// V36 / D14 / D15: the road and STUN variables are read through the one
+// environment door (so the legacy spelling still works the way every other
+// codeaf variable's does), the road is relay-only only for the exact word
+// "relay", and the STUN list is the default pair, a custom list, or none.
+func TestTheRoadAndStunVariablesAreReadThroughTheEnvironmentDoor(t *testing.T) {
+	road, stun := "CODEAF_REMOTE_ROAD", "CODEAF_REMOTE_STUN"
+	t.Setenv(road, "")
+	t.Setenv(stun, "")
+	t.Setenv(env.Legacy(road), "")
+	t.Setenv(env.Legacy(stun), "")
+
+	if RemoteRoadRelayOnly() {
+		t.Fatal("an unset CODEAF_REMOTE_ROAD kept the road on the relay")
+	}
+	for _, value := range []string{"relay", "RELAY", "  Relay  "} {
+		t.Setenv(road, value)
+		if !RemoteRoadRelayOnly() {
+			t.Fatalf("CODEAF_REMOTE_ROAD=%q did not keep the road on the relay", value)
+		}
+	}
+	for _, value := range []string{"auto", "direct", "relayed", "1", "off"} {
+		t.Setenv(road, value)
+		if RemoteRoadRelayOnly() {
+			t.Fatalf("CODEAF_REMOTE_ROAD=%q kept the road on the relay; only \"relay\" does", value)
+		}
+	}
+	// The retired spelling of the variable is still honoured through the door.
+	t.Setenv(road, "")
+	t.Setenv(env.Legacy(road), "relay")
+	if !RemoteRoadRelayOnly() {
+		t.Fatal("the door's fallback spelling of CODEAF_REMOTE_ROAD was not read")
+	}
+	t.Setenv(env.Legacy(road), "")
+
+	defaults := []string{"stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"}
+	if got := RemoteSTUN(); !slices.Equal(got, defaults) {
+		t.Fatalf("the default STUN list = %v, want Cloudflare then Google %v", got, defaults)
+	}
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{"off means none", "off", []string{}},
+		{"off is case blind", " OFF ", []string{}},
+		{"one host and port", "stun.example.org:3478", []string{"stun:stun.example.org:3478"}},
+		{"a stun url", "stun:stun.example.org:19302", []string{"stun:stun.example.org:19302"}},
+		{"a list keeps its order and drops repeats", "a.example.org:1, stun:b.example.org:2 ,a.example.org:1", []string{"stun:a.example.org:1", "stun:b.example.org:2"}},
+		{"a bare host takes the standard port", "stun.example.org", []string{"stun:stun.example.org:3478"}},
+		{"an ipv6 address", "[2001:db8::1]:3478", []string{"stun:[2001:db8::1]:3478"}},
+		{"no turn server is ever accepted", "turn:relay.example.org:3478,turns:relay.example.org:5349", defaults},
+		{"a bad port is dropped and the rest kept", "a.example.org:99999,b.example.org:3478", []string{"stun:b.example.org:3478"}},
+		{"nothing usable reads as unset", "http://x.example.org/, ,", defaults},
+	} {
+		t.Setenv(stun, tc.value)
+		if got := RemoteSTUN(); !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: CODEAF_REMOTE_STUN=%q gave %v, want %v", tc.name, tc.value, got, tc.want)
+		}
+	}
+	// The off switch returns an empty list and never nil-versus-default: a
+	// caller has to be able to tell "none" from "unset".
+	t.Setenv(stun, "off")
+	if got := RemoteSTUN(); got == nil || len(got) != 0 {
+		t.Fatalf("off returned %#v, want an empty non-nil list", got)
+	}
+	// And the retired spelling works through the door here too.
+	t.Setenv(stun, "")
+	t.Setenv(env.Legacy(stun), "off")
+	if got := RemoteSTUN(); len(got) != 0 {
+		t.Fatalf("the door's fallback spelling of CODEAF_REMOTE_STUN was not read: %v", got)
 	}
 }

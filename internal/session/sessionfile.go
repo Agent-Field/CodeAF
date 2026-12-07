@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -105,6 +103,11 @@ type sessionHeader struct {
 }
 
 type sessionEntry struct {
+	ModelSwitch *ModelSwitch `json:"modelSwitch,omitempty"`
+	// KnowledgeProject scopes subsequent original messages after a workspace anchor.
+	KnowledgeProject         string `json:"knowledgeProject,omitempty"`
+	KnowledgePreviousProject string `json:"knowledgePreviousProject,omitempty"`
+
 	// Presentation is the source-authored audience of this occurrence, never a
 	// rule inferred from its words. Older entries omit it and use conservative
 	// compatibility handling only for complete reserved bookkeeping records.
@@ -124,6 +127,10 @@ type sessionEntry struct {
 	// resumed conversation that has since switched models does not replay
 	// one endpoint's encrypted thinking to another. Absent in older files.
 	ReasoningModel string `json:"reasoningModel,omitempty"`
+	// ThinkingMS is how long the model thought before this message, from its
+	// first streamed reasoning to its last. Absent where it did not think and
+	// in files written before it was kept.
+	ThinkingMS int64 `json:"thinkingMs,omitempty"`
 
 	// Parts are the message's non-text content parts as durable references, in
 	// the order they sit in the message AFTER its text. Absent on every message
@@ -232,6 +239,27 @@ type sessionEntry struct {
 	// Summarized is how many messages a summary note replaced
 	// (compact_summary.go). The note itself is in the window like any line.
 	Summarized int `json:"summarized,omitempty"`
+	// The rest of the pass as facts (compaction_facts.go): what the
+	// conversation weighed after it, the summary it spliced (Kept, its body
+	// without the note's framing) and the model that wrote it, how many of the
+	// person's messages that summary stands for and when they were written,
+	// and why a summary it asked for did not land. On a `compaction_failed`
+	// line only TokensBefore, TokensAfter, Failed and Full are set. All are
+	// absent from a marker written before they existed, which a reader takes
+	// as unknown.
+	TokensAfter int    `json:"tokensAfter,omitempty"`
+	Kept        string `json:"kept,omitempty"`
+	KeptModel   string `json:"keptModel,omitempty"`
+	KeptTurns   int    `json:"keptTurns,omitempty"`
+	KeptFrom    string `json:"keptFrom,omitempty"`
+	KeptUntil   string `json:"keptUntil,omitempty"`
+	SummaryFail string `json:"summaryFailed,omitempty"`
+	// StartedAt is when the pass began and Arrived how many message lines
+	// written before this one joined the conversation after it began (while
+	// its summary was being written); the pass is placed before them.
+	StartedAt   string `json:"startedAt,omitempty"`
+	Arrived     int    `json:"arrived,omitempty"`
+	ContextFull bool   `json:"contextFull,omitempty"`
 
 	// Window is HOW MANY MESSAGE LINES THE PASS RE-JOURNALED BEHIND THIS MARKER
 	// — the length of the rebuilt window [sessionFile.appendCompaction] writes
@@ -266,8 +294,12 @@ type sessionEntry struct {
 	// created, and the name is not known until the first turn has been
 	// answered. A line is also how a name can be rewritten later without any
 	// reader having to rewrite the file: the replay takes the LAST title line.
-	Title      string `json:"title,omitempty"`
-	ShortTitle string `json:"shortTitle,omitempty"` // Deprecated: accepted for old records; never used as a name.
+	Title string `json:"title,omitempty"`
+	// LiteralName says the title is a rule's or a person's exact words rather
+	// than a generated label, so the replay keeps it verbatim (appnames.go).
+	LiteralName bool             `json:"literalName,omitempty"`
+	IntentName  *intentNameState `json:"intentName,omitempty"`
+	ShortTitle  string           `json:"shortTitle,omitempty"` // Deprecated: accepted for old records; never used as a name.
 
 	// Usage is what one COMPLETED turn — or one auxiliary call beside it — cost,
 	// and it is on its own line rather than on the assistant message that ended
@@ -418,12 +450,11 @@ type journalRule struct {
 
 // journalAbandoned is ONE TURN NOBODY WAITED FOR THE END OF.
 //
-// IT IS THE ONE LINE THAT COULD NOT BE RECONSTRUCTED. Every other record of what
-// a turn did is written when the turn ENDS — the seal carries its cost, the
-// principal line carries its decision — and the whole definition of an abandoned
-// turn is that its ending never came. Before this line a turn let go of at a
-// bound was indistinguishable in this file from a turn that simply stopped
-// talking, which is exactly the reading that made issue #265's four minutes
+// IT IS THE ONE LINE THAT COULD NOT BE RECONSTRUCTED. The seal carries a turn's
+// cost, but cannot say that the session let go of it while tools still ran.
+// Before this line a turn let go of at a bound was indistinguishable in this
+// file from a turn that simply stopped talking, which is exactly the reading
+// that made issue #265's four minutes
 // unaccountable: the surface was freed, the person moved on, and the file said a
 // turn had been stopped and nothing about the fact that something may still have
 // been running under it.
@@ -431,9 +462,10 @@ type journalRule struct {
 // Reason is why the turn was let go of ([AbandonReason]); today the only one is
 // the stop bound. The token and money figures are THE TURN'S LAST KNOWN SPEND —
 // what [Agent.bank] had moved by the moment the door was opened — and they are
-// EVIDENCE AND NEVER SPEND, for [journalCall]'s reason exactly: every one of
-// those calls already wrote its own line and moved the machine's ledger, so a
-// replay that summed this one too would bill the abandoned turn twice.
+// EVIDENCE AND NEVER SPEND: the displaced loop writes its conversation steps
+// in a usage seal, while on-clock errands already wrote auxiliary usage lines.
+// The calls also moved the machine's ledger when banked. Replaying this tally
+// as spend would count those charges twice.
 //
 // A turn abandoned before it had spent anything writes the line with no figures
 // on it, which is the emptiness law: the fact worth recording is that the turn
@@ -474,10 +506,10 @@ type journalCreated struct {
 
 // journalCall is what ONE provider response reported, on its own line.
 //
-// IT IS EVIDENCE AND NEVER SPEND. The seal above already carries every one of
-// these numbers, summed; a replay that added these lines too would bill the
-// session twice for the same calls. Nothing reads them back into the session's
-// totals, and [replaySessionFile] says so where it drops them.
+// AN ORDINARY ROW IS EVIDENCE AND NEVER SPEND. The seal above already carries
+// every one of these numbers, summed; a replay that added these lines too would
+// bill the session twice for the same calls. Only a late receipt, marked by
+// Arm below, restores money from its own row rather than from a seal.
 //
 // It exists because a turn is sixty-odd requests with wildly different shapes —
 // a cold first call, then fifty that are almost all cache read — and the sum of
@@ -513,9 +545,10 @@ type journalCreated struct {
 // fires when the first answer is slow, a receipt is fetched when a stream was
 // cut — and a journal that records every cheap call and none of the dear ones
 // answers a cost autopsy wrongly: the measured session's call lines summed to
-// barely half its bill until the arms wrote theirs. The money is already banked
-// by the reconciliation itself, so the row is evidence here and never spend,
-// the same as every other line of this shape.
+// barely half its bill until the arms wrote theirs. The money was banked LATE,
+// outside every turn seal, so this row is the only record a replay has of that
+// charge. Restoring it adds no turn: the receipt is a call, not a new step of
+// the conversation.
 type journalCall struct {
 	Model      string  `json:"model,omitempty"`
 	Endpoint   string  `json:"endpoint,omitempty"`
@@ -698,23 +731,18 @@ type journalMark struct {
 // this is an act — and because a handover can fire with no reading behind it at
 // all (a sidecar nobody could reach still meets the ceiling).
 //
-// Decision is `moved`, `dropped:nothing-left` — the running model declared the
-// work finished AND the mark's own reader agreed nothing remained — or one of the
-// two ways a handover ends with no task of its own: `dropped:no-brief`, when
-// nothing could be written down for anybody, and `dropped:work-already-out`, when
-// everything there was to write down was about pieces this conversation is still
-// holding and therefore nobody else's to take (checkpoint.go's custody road). On a
-// run with a goal owner two more are possible, and both mean the turn was sealed
-// at the handover with no task started: `dropped:stopped`, the owner read the
-// ending and stopped the run with a reason, and `dropped:done`, the owner read it
-// and said the ask was met (checkpoint.go's [Agent.endTurnUnderSteward]). And the
-// write seam writes one more of its own, `dropped:delivering-own-result`: the turn
-// is finishing the delivery of a result this conversation already owns, so the
-// counter stood down and the work stayed here (writeseam.go's
-// [Agent.writeSeamFires]). TaskID names the node when one was ADMITTED, and is
-// absent otherwise by the emptiness law the rest of the line keeps — the delivery
-// row admits nothing and names its result in Reason instead, so a bench counting
-// tasks started off that field still counts only tasks.
+// Decision is `moved`, `dropped:nothing-left` — the running model declared the work
+// finished AND the mark's own reader agreed nothing remained — or one of the two ways a
+// handover ends with no task of its own: `dropped:no-brief`, when nothing could be written
+// down for anybody, and `dropped:work-already-out`, when everything there was to write
+// down was about pieces this conversation is still holding and therefore nobody else's to
+// take (checkpoint.go's custody road). And the write seam writes one more of its own,
+// `dropped:delivering-own-result`: the turn is finishing the delivery of a result this
+// conversation already owns, so the counter stood down and the work stayed here
+// (writeseam.go's [Agent.writeSeamFires]). TaskID names the node when one was ADMITTED,
+// and is absent otherwise by the emptiness law the rest of the line keeps — the delivery
+// row admits nothing and names its result in Reason instead, so a bench counting tasks
+// started off that field still counts only tasks.
 //
 // Carry NAMES THE RUNG THAT SUPPLIED THE BRIEF the task actually opened on
 // (checkpoint.go's [Agent.handOverRunningTurn]): `handoff`, `draft` or `ask`.
@@ -871,15 +899,25 @@ type journalDivision struct {
 // counts every request to the provider, Turns only the ones a turn of the
 // person's made (see [Agent.addAuxiliaryUsage]).
 type journalUsage struct {
-	Model      string  `json:"model,omitempty"`
-	Input      int     `json:"input,omitempty"`
-	Output     int     `json:"output,omitempty"`
-	CacheRead  int     `json:"cacheRead,omitempty"`
-	CacheWrite int     `json:"cacheWrite,omitempty"`
-	CostUSD    float64 `json:"costUsd,omitempty"`
-	Calls      int     `json:"calls,omitempty"`
-	DurationMS int64   `json:"durationMs,omitempty"`
-	Aux        bool    `json:"aux,omitempty"`
+	CallID string `json:"call_id,omitempty"`
+	// Folded keeps a worker's already-billed share in the conversation's books
+	// without reconstructing it as another model call on the machine ledger.
+	Folded       bool   `json:"folded,omitempty"`
+	Billing      string `json:"billing,omitempty"`
+	BillingBasis string `json:"billing_basis,omitempty"`
+	Unbilled     bool   `json:"unbilled,omitempty"`
+	FactoryJob   string `json:"factory_job,omitempty"`
+	// RemoteEvent makes mirrored charges idempotent across cursor replay.
+	RemoteEvent string  `json:"remote_event,omitempty"`
+	Model       string  `json:"model,omitempty"`
+	Input       int     `json:"input,omitempty"`
+	Output      int     `json:"output,omitempty"`
+	CacheRead   int     `json:"cacheRead,omitempty"`
+	CacheWrite  int     `json:"cacheWrite,omitempty"`
+	CostUSD     float64 `json:"costUsd,omitempty"`
+	Calls       int     `json:"calls,omitempty"`
+	DurationMS  int64   `json:"durationMs,omitempty"`
+	Aux         bool    `json:"aux,omitempty"`
 	// Empty marks a paid auxiliary call that reached its output ceiling without
 	// returning any answer. Role says which errand it was; today only a reflex
 	// writes the mark.
@@ -1042,6 +1080,10 @@ type journalPart struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 	MIME   string `json:"mime,omitempty"`
+	// Bytes is the picture's size when it was accepted, absent on a line written
+	// before it was recorded. It lets a request know what a picture costs
+	// without opening the file.
+	Bytes int64 `json:"bytes,omitempty"`
 }
 
 // contentPart turns one reference back into content for the live transcript.
@@ -1053,31 +1095,20 @@ type journalPart struct {
 // the same bytes on the wire. Anything else — moved, deleted, edited, unreadable,
 // grown past the limit — is a text part that says which picture is missing.
 func (p journalPart) contentPart() ai.ContentPart {
-	if p.Type != journalPartImage {
-		return p.placeholder()
-	}
-	info, err := os.Stat(p.Path)
-	if err != nil || info.IsDir() || info.Size() > maxImageBytes {
-		return p.placeholder()
-	}
-	data, err := os.ReadFile(p.Path)
-	if err != nil || len(data) > maxImageBytes {
-		return p.placeholder()
-	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != p.SHA256 {
+	if p.Type != journalPartImage || len(p.SHA256) != 64 {
 		return p.placeholder()
 	}
 	mediaType := strings.TrimSpace(p.MIME)
 	if mediaType == "" {
 		mediaType = imageMediaTypes[strings.ToLower(filepath.Ext(p.Path))]
 	}
-	if mediaType == "" {
+	if mediaType == "" || strings.TrimSpace(p.Path) == "" {
 		return p.placeholder()
 	}
-	return ai.ContentPart{Type: "image_url", ImageURL: &ai.ImageURLData{
-		URL: "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(data),
-	}}
+	// NO FILE IS OPENED HERE. A replay of two hundred pictures is two hundred
+	// references; the bytes are read, and checked against this digest, by the
+	// request that carries them (imageref.go).
+	return imageRef{Path: p.Path, MIME: mediaType, Bytes: p.Bytes, SHA256: p.SHA256}.part()
 }
 
 // reference is one journaled part as a REFERENCE AND NOTHING MORE: where the
@@ -1128,10 +1159,15 @@ func (p journalPart) placeholderBecause(reason string) ai.ContentPart {
 // lock orders the writes, this one keeps a write from being interleaved by
 // anything that reaches the file another way.
 type sessionFile struct {
-	mu     sync.Mutex
-	file   *os.File
-	locked bool
-	closed bool
+	remoteSeen map[string]bool
+	// onWrite hears each line that reached the file, once the lock is released.
+	onWrite   func()
+	mu        sync.Mutex
+	file      *os.File
+	locked    bool
+	closed    bool
+	onRelease func()
+	released  chan struct{}
 	// title is the name replayed from the file at open, so a resumed session
 	// keeps the one it was given instead of paying to be named again.
 	title      string
@@ -1209,8 +1245,12 @@ type sessionFile struct {
 	// no duration, which is the lie a room opened after landing used to tell.
 	tooks map[string]journalTook
 
+	// stamps is when each message's line was written (entrytime.go).
+	stamps *stampIndex
+
 	// restored is what this conversation had already spent when the file was
-	// opened: the SUM of its usage lines, replayed once and never updated after.
+	// opened: the SUM of its usage lines and late-receipt call lines, replayed
+	// once and never updated after.
 	// It is the file's answer to "what did this cost before today", and the agent
 	// seeds its own running total from it at construction (agent.go). Nothing
 	// stores a second copy of the total — the lines are the record, and this is
@@ -1219,7 +1259,8 @@ type sessionFile struct {
 }
 
 // RestoredUsage is what the conversation in this file had spent before it was
-// opened, and the zero Usage for a file that is new or holds no usage lines.
+// opened, and the zero Usage for a file that is new or holds no usage lines or
+// late-receipt call lines.
 func (s *sessionFile) RestoredUsage() Usage {
 	if s == nil {
 		return Usage{}
@@ -1332,7 +1373,7 @@ func (s *sessionFile) isNote(message ai.Message) bool {
 	if s == nil {
 		return false
 	}
-	if mark := s.presentation.of(message); mark != nil && message.Role == "user" && mark.Audience == "human" {
+	if mark := s.presentation.of(message); mark != nil && message.Role == "user" && (mark.Audience == "human" || mark.Audience == audiencePerson) {
 		// A person's quotation cannot inherit a runtime receipt's text hash
 		// when compaction writes the two occurrences back to the journal.
 		return false
@@ -1722,7 +1763,15 @@ func openSessionFile(path, cwd, model, id string) (*sessionFile, replayedSession
 	journal.steers = replayed.steers
 	journal.captions = replayed.captions
 	journal.tooks = replayed.tooks
+	journal.stamps = replayed.stamps
+	if journal.stamps == nil {
+		journal.stamps = &stampIndex{}
+	}
 	journal.restored = replayed.usage
+	journal.remoteSeen = replayed.remoteSeen
+	if info, err := file.Stat(); err == nil {
+		replayed.readBytes = info.Size()
+	}
 
 	if !replayed.existed {
 		// The header names the session once. A resumed file keeps its
@@ -1735,12 +1784,22 @@ func openSessionFile(path, cwd, model, id string) (*sessionFile, replayedSession
 			Type:      "session",
 			Version:   sessionFileVersion,
 			ID:        journal.id,
-			Cwd:       cwd,
+			Cwd:       headerCwd(path, cwd),
 			Model:     model,
 			Timestamp: stamp(),
 		})
 	}
 	return journal, replayed, nil
+}
+
+// headerCwd is the working directory a new journal's header records. A cell's
+// journal is sealed and travels, so it names no folder of this machine (L1);
+// the workspace is the summary's to know ([Digest.Derive] keeps it).
+func headerCwd(path, cwd string) string {
+	if _, sealed := (cellLayout{}).folder(path); sealed {
+		return ""
+	}
+	return cwd
 }
 
 // lockSessionFile claims the journal for this process with a non-blocking
@@ -1851,18 +1910,24 @@ func replaySessionFile(path string) (replayedSession, error) {
 // both reading doors, because it is the same fact about the same file.
 func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, error) {
 	var (
-		messages   []ai.Message
-		reasoning  []provider.MessageReasoning
-		earlier    []ai.Message
-		overlap    int
-		title      string
-		shortTitle string
-		id         string
-		lines      int
-		scanned    int
-		spent      Usage
-		created    []fileChange
-		requests   RequestBooks
+		modelSwitches []ModelSwitch
+		messages      []ai.Message
+		reasoning     []provider.MessageReasoning
+		earlier       []ai.Message
+		overlap       int
+		passes        []CompactionFact
+		// earlierRows is countEntries(earlier), kept as the region grows so
+		// placing a pass never re-counts the conversation above it.
+		earlierRows int
+		title       string
+		shortTitle  string
+		intentName  *intentNameState
+		id          string
+		lines       int
+		scanned     int
+		spent       Usage
+		created     []fileChange
+		requests    RequestBooks
 	)
 	// The picture index is built as the messages are, because this is the one
 	// pass that holds both halves at once: the reference the journal wrote and
@@ -1870,10 +1935,16 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 	// compaction marker for the same reason the title does — where a picture came
 	// from is a fact about the file, not about the tail of the transcript.
 	images := make(map[string]string)
+	remoteSeen := make(map[string]bool)
 	// And the note index with it, for the same reason and in the same pass: the
 	// mark is on the LINE, and once the line has been rebuilt into a message
 	// there is nothing left to read it off (see [sessionFile.notes]).
 	presentation := &presentationIndex{}
+	// And when each message was written, off the same line (entrytime.go).
+	stamps := &stampIndex{}
+	// Physical origins belong only to display records. A resumed agent must not
+	// retain graph navigation metadata in its per-turn working set.
+	var userLines map[any]int
 	notes := make(map[string]bool)
 	// And the caption index, for the notes' reason exactly: a `caption` line is
 	// news about a batch that is not carried by any message, so this pass is the
@@ -1898,6 +1969,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 	// the time anybody has a transcript.
 	asked := false
 	var stopped StopDoor
+	skipped := false
 	scanner := bufio.NewScanner(reader)
 	// A tool result can be tens of kilobytes; the default 64KiB token limit
 	// would end the replay at the first big one.
@@ -1920,6 +1992,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 		lines++
 		var entry sessionEntry
 		if err := json.Unmarshal(line, &entry); err != nil {
+			skipped = true
 			continue
 		}
 		switch entry.Type {
@@ -1930,6 +2003,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// looking complete and is not. Say so instead.
 			var header sessionHeader
 			if err := json.Unmarshal(line, &header); err != nil {
+				skipped = true
 				continue
 			}
 			if header.Version > sessionFileVersion {
@@ -1943,8 +2017,15 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			if id == "" {
 				id = strings.TrimSpace(header.ID)
 			}
+		case "model_switch":
+			if entry.ModelSwitch != nil {
+				modelSwitches = append(modelSwitches, *entry.ModelSwitch)
+			} else {
+				skipped = true
+			}
 		case "message":
 			if entry.Role == "" {
+				skipped = true
 				continue
 			}
 			// EVERY MESSAGE CLOSES THE SHAPE AND ONLY ONE OPENS IT. A line of
@@ -1962,6 +2043,16 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 				mark = legacyPresentation(entry)
 			}
 			presentation.remember(message, mark)
+			stamps.remember(message, lineInstant(entry.Timestamp))
+			stamps.rememberThought(message, entry.ThinkingMS)
+			if !rebuild && entry.Role == "user" && !entry.Note {
+				if key := stampKey(message); key != nil {
+					if userLines == nil {
+						userLines = make(map[any]int)
+					}
+					userLines[key] = scanned
+				}
+			}
 			rememberParts(images, message, entry.Parts)
 			if entry.Note {
 				rememberNote(notes, message)
@@ -1980,7 +2071,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			reasoning = append(reasoning, provider.MessageReasoning{
 				Field: entry.ReasoningField, Text: entry.Reasoning,
 				Details: append(json.RawMessage(nil), entry.ReasoningDetails...),
-				Model:   entry.ReasoningModel,
+				Model:   entry.ReasoningModel, ThinkingMS: entry.ThinkingMS,
 			})
 		case "compaction":
 			// THE REGION THIS MARKER REPLACES IS KEPT BEFORE IT IS THROWN AWAY,
@@ -2000,11 +2091,31 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// re-read of the lines above the marker (which would resurrect turns
 			// a rewind took back).
 			//
-			// The LAST marker wins because each one overwrites the snapshot the
-			// one before it took. See [replayedSession.earlier] for why the
-			// nested regions are not stacked.
+			// A RESUME KEEPS ONE HOP AND A READING KEEPS THE WHOLE. A conversation
+			// being resumed needs only the region the latest marker replaced —
+			// the snapshot each marker overwrites — because that is all a live
+			// agent holds for scrollback, and holding more would undo the
+			// memory compaction exists to save. A READING for display (rebuild
+			// false: [ReadTranscript], the record cache behind a page) is
+			// transient and wants the conversation told once and whole, so its
+			// region is STACKED: the region the older markers left followed by
+			// what the transcript held beyond their floor. One hop stopped being
+			// whole once a pass could summarize the person's own words — after
+			// a second summary it opened on the first summary's note.
 			asked, stopped = false, ""
-			earlier = append(earlier[:0], messages...)
+			// THE PASS STANDS WHERE IT BEGAN: the messages that arrived while
+			// its summary was written are journaled above its marker, and are
+			// placed after it.
+			start := earlierRows
+			if rebuild {
+				earlier = append(earlier[:0], messages...)
+			} else {
+				beyond := messages[min(overlap, len(messages)):]
+				before := max(0, len(beyond)-max(entry.Arrived, 0))
+				start += countEntries(beyond[:before])
+				earlier = append(earlier, beyond...)
+				earlierRows += countEntries(beyond)
+			}
 			// Everything before this marker is what the pass replaces. The
 			// name is not a message and survives the cut: a compacted session
 			// is the same session, still called what it was called.
@@ -2015,8 +2126,19 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// conversation — a reader that could not say where the copy ends has
 			// nothing it can honestly draw, and drops the region rather than
 			// showing the session to itself twice.
+			placed := true
 			if overlap = compactionOverlap(entry); overlap < 0 {
-				earlier, overlap = earlier[:0], 0
+				skipped = true
+				earlier, overlap, earlierRows, placed = earlier[:0], 0, 0, false
+			}
+			passes = appendPass(passes, entry, start, rebuild)
+			// A REGION THAT CANNOT BE PLACED TAKES ITS PASSES' PLACES WITH IT:
+			// the conversation they stood in is no longer told, so they are
+			// kept as facts (their sequence still counts) placed nowhere.
+			if !placed {
+				for index := range passes {
+					passes[index].Entry = -1
+				}
 			}
 			messages = append(messages[:0], rebuilt...)
 			reasoning = append(reasoning[:0], make([]provider.MessageReasoning, len(rebuilt))...)
@@ -2026,6 +2148,16 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			if len(entry.Parts) > 0 && len(rebuilt) > 0 {
 				rememberParts(images, rebuilt[0], entry.Parts)
 			}
+		case "compaction_failed":
+			// A summary that did not land in a pass that changed nothing. The
+			// transcript did not move, so the fact is placed at the end of the
+			// conversation as it stood then, and nothing is rebuilt.
+			place := 0
+			if !rebuild {
+				tail := messages[min(overlap, len(messages)):]
+				place = earlierRows + countEntries(tail[:max(0, len(tail)-max(entry.Arrived, 0))])
+			}
+			passes = appendPass(passes, entry, place, rebuild)
 		case "caption":
 			// ONE BATCH'S NARRATION. It rebuilds no message — nothing was ever
 			// said to the model here — so it only indexes, and the LAST line for
@@ -2033,10 +2165,12 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// speak twice about one step while it runs, and what a person was
 			// left looking at is what the record should give back.
 			if entry.Caption == nil {
+				skipped = true
 				continue
 			}
 			mark := *entry.Caption
 			if strings.TrimSpace(mark.CallID) == "" || strings.TrimSpace(mark.Text) == "" {
+				skipped = true
 				// A line with no anchor names no step, and a line with no words
 				// says nothing. Either would be a caption that could only ever
 				// be found by accident.
@@ -2048,10 +2182,12 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// said to the model here — so it only indexes, and the LAST line for
 			// a call wins the way a caption's last line does.
 			if entry.Took == nil {
+				skipped = true
 				continue
 			}
 			mark := *entry.Took
 			if strings.TrimSpace(mark.CallID) == "" || mark.DurationMS <= 0 {
+				skipped = true
 				continue
 			}
 			tooks[mark.CallID] = mark
@@ -2078,6 +2214,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// saying the thing better — so the replay drops N and keeps reading
 			// rather than stopping here.
 			if entry.Dropped <= 0 {
+				skipped = true
 				continue
 			}
 			if entry.Dropped >= len(messages) {
@@ -2088,13 +2225,20 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			messages = messages[:len(messages)-entry.Dropped]
 			reasoning = reasoning[:len(reasoning)-entry.Dropped]
 		case "usage":
-			// EVERY line is added, and none is ever taken back. This is the one
-			// arm that accumulates rather than rebuilds: a compaction below
-			// replaces the message window, and money spent before it stays spent.
+			// EVERY line is added, and none is ever taken back. Charges accumulate
+			// rather than rebuild: a compaction below replaces the message window,
+			// and money spent before it stays spent.
 			if entry.Usage == nil {
+				skipped = true
 				continue
 			}
 			used := entry.Usage
+			if used.RemoteEvent != "" {
+				if remoteSeen[used.RemoteEvent] {
+					continue
+				}
+				remoteSeen[used.RemoteEvent] = true
+			}
 			spent.Input += used.Input
 			spent.Output += used.Output
 			spent.CacheRead += used.CacheRead
@@ -2113,18 +2257,30 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 				spent.Turns += used.Calls
 			}
 		case "call":
-			// NEVER BILLED, and this arm exists to say so rather than to leave it
-			// to the switch falling off the end. A call line is the SHAPE of one
-			// request — who served it, how much of its prompt was warm — and every
-			// dollar on it is already counted in the seal that closed its turn.
-			// Folding it into `spent` would bill the session twice for the same
-			// money.
+			// Ordinary call lines are NEVER BILLED, and this arm exists to say so
+			// rather than to leave it to the switch falling off the end. A call line
+			// is the SHAPE of one request — who served it, how much of its prompt
+			// was warm — and every ordinary dollar on it is already counted in the
+			// seal that closed its turn. Folding it into `spent` would bill the
+			// session twice for the same money.
+			//
+			// AN ARM IS THE EXCEPTION: its money was banked late, outside every
+			// seal, so this line is the only record a replay has of that charge.
+			// It restores one call and no turn, exactly as [Agent.reconciled] banked.
 			//
 			// IT IS READ FOR ITS SHAPE, which is what it was written for: the
 			// size of each request and what came back from it, for a page that
 			// watches this work with no lane to it ([RequestBooks]).
 			if entry.Call != nil {
 				requests.observe(*entry.Call)
+				if call := entry.Call; call.Arm != "" {
+					spent.Input += call.Input
+					spent.Output += call.Output
+					spent.CacheRead += call.CacheRead
+					spent.CacheWrite += call.CacheWrite
+					spent.CostUSD += call.CostUSD
+					spent.Calls++
+				}
 			}
 		case "error":
 			// DROPPED ON PURPOSE, for the reason a call line is, and one of its
@@ -2145,13 +2301,13 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 				}
 			}
 		case "abandoned":
-			// DROPPED ON PURPOSE, for the reason a call line is and one of its
-			// own. Every dollar on it is already counted — the calls it sums each
-			// wrote their own line and each moved the machine's ledger when they
-			// were made (usage_ledger.go) — so folding it in would bill the
-			// abandoned turn twice. And it is not a message: what the turn had
-			// said before it was let go of is already in the transcript above it,
-			// and a resumed session must open on that rather than on a note about
+			// Evidence only: conversation steps belong to the displaced loop's
+			// usage seal, and errands to their own auxiliary usage lines. This
+			// tally mixes both, so billing it would count errands twice even in
+			// older journals whose abandoned turns have no step seal. It is not
+			// a message either: what the turn said before it was let go of is
+			// already in the transcript above it. A resumed session opens on
+			// that rather than on a note about
 			// how the last one ended. The line is for whoever reads the file.
 		case "mark", "ceiling", "division", "carry", "failure", "flight":
 			// DROPPED ON PURPOSE, for the reason a call line is: these are the
@@ -2178,6 +2334,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// by looking at everything it made and being unable to say what it
 			// had made ([journalCreated]).
 			if entry.Created == nil || strings.TrimSpace(entry.Created.Path) == "" {
+				skipped = true
 				continue
 			}
 			created = append(created, fileChange{
@@ -2192,16 +2349,25 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// transcript — the brief the turn carried on with, the line the
 			// person read — and replaying it would put machinery into somebody's
 			// conversation.
+		case "intent_name":
+			intentName = entry.IntentName
 		case "title":
+			intentName = entry.IntentName
 			// LAST one wins. A name written twice is a name that was changed,
 			// and the file's order is the order it was changed in. A name that
 			// is the namer's own instruction is read as NO name ([healedTitle],
 			// title.go), which is what heals the sessions that were already
 			// written down under one.
-			if named := healedTitle(entry.Title); named != "" {
+			if named := entry.savedTitle(); named != "" {
 				title = named
 				shortTitle = ""
 			}
+		case "pace":
+			skipped = skipped || entry.Pace == nil
+		case "rule":
+			skipped = skipped || entry.Rule == nil
+		default:
+			skipped = true
 		}
 	}
 	// The line the reading stopped at, and zero for a file read to its end. It is
@@ -2224,18 +2390,25 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 		stopped = ""
 	}
 	return replayedSession{
+		remoteSeen:     remoteSeen,
 		stopped:        stopped,
 		messages:       messages,
+		skipped:        skipped,
 		unread:         unread,
 		reasoning:      reasoning,
 		earlier:        earlier,
 		overlap:        overlap,
+		passes:         passes,
 		title:          title,
+		intentName:     intentName,
+		modelSwitches:  modelSwitches,
 		shortTitle:     shortTitle,
 		id:             id,
 		images:         images,
 		notes:          notes,
 		presentation:   presentation,
+		stamps:         stamps,
+		userLines:      userLines,
 		replyTags:      replyTags,
 		delivered:      delivered,
 		noteDeliveries: noteDeliveries,
@@ -2381,7 +2554,15 @@ func legacyCompactionNote(summary string) string {
 // the name arrived here after the other two — and a reader of a call site
 // should not have to count positions to know which bool is which.
 type replayedSession struct {
-	messages []ai.Message
+	skipped bool
+	// readBytes lets the resume caller release a large replay's working memory
+	// after shaping, without looking up the journal's path a second time.
+	readBytes     int64
+	modelSwitches []ModelSwitch
+	// userLines is read-only physical provenance for display reads, nil on resume.
+	userLines  map[any]int
+	remoteSeen map[string]bool
+	messages   []ai.Message
 	// requests is what the file's request lines said, read beside the rebuild
 	// for a page watching the work with no lane to it ([RequestBooks]).
 	requests RequestBooks
@@ -2393,8 +2574,10 @@ type replayedSession struct {
 	// still holds in full and the model no longer carries. Nil for a journal
 	// that was never compacted, which is nearly all of them.
 	//
-	// THE REGION IS ONE HOP AND IS NOT STACKED, and that is a deliberate reading
-	// of a file that could be read the other way. A modern pass RE-JOURNALS THE
+	// ON A RESUME THE REGION IS ONE HOP; a reading for display stacks it
+	// (readJournal's `compaction` case says why each), applying every older
+	// marker's floor so nothing is told twice. What follows is why the one-hop
+	// reading is safe for a live agent to hold. A modern pass RE-JOURNALS THE
 	// WHOLE REBUILT WINDOW behind its marker ([sessionFile.appendCompaction]), so
 	// the lines after an older marker already contain everything before it, edited
 	// — a walk that ignored the older markers to "reach the raw beginning" would
@@ -2411,8 +2594,13 @@ type replayedSession struct {
 	//
 	// Zero whenever earlier is empty, and never anything else: a region that
 	// cannot be placed is not kept.
-	overlap    int
+	overlap int
+	// passes is every compaction marker and failed summary the file records,
+	// in order. A reading for display places each in the conversation told
+	// once and keeps its summary; a resume keeps neither.
+	passes     []CompactionFact
 	title      string
+	intentName *intentNameState
 	shortTitle string
 	// id is the header's session id, empty for a file that has no header yet.
 	id string
@@ -2439,6 +2627,8 @@ type replayedSession struct {
 	// tooks is how long each call ran, keyed by the call's own id — the index
 	// [sessionFile.tooks] is opened holding.
 	tooks map[string]journalTook
+	// stamps is when each message's line was written (entrytime.go).
+	stamps *stampIndex
 	// unread is the 1-based line of the file this reading could not get past, and
 	// zero for a file read to its end. Everything above it is in `messages`; the
 	// number is what lets a caller say WHICH line rather than "something went
@@ -2698,11 +2888,14 @@ func (s *sessionFile) appendSteer(message ai.Message, mark SteerMark) bool {
 	rememberSteer(s.steers, message, mark)
 	s.mu.Unlock()
 	return s.writeLine(sessionEntry{
-		Type:      "message",
-		Role:      message.Role,
-		Content:   messageContentText(message),
-		Steer:     &journalSteer{At: steerStamp(mark.At), Consumed: mark.Consumed, Landing: mark.Landing},
-		Timestamp: stamp(),
+		// A correction the person sent with attachments keeps them on its own
+		// line, as every other message of theirs does ([Agent.SubmitMessage]).
+		Presentation: s.presentation.of(message).person(),
+		Type:         "message",
+		Role:         message.Role,
+		Content:      messageContentText(message),
+		Steer:        &journalSteer{At: steerStamp(mark.At), Consumed: mark.Consumed, Landing: mark.Landing},
+		Timestamp:    stamp(),
 	})
 }
 
@@ -2789,6 +2982,7 @@ func (s *sessionFile) appendWithReasoning(message ai.Message, note bool, refs []
 	if presentation == nil && message.Role == "assistant" {
 		presentation = &messagePresentation{Audience: "human"}
 	}
+	written := stamp()
 	wrote := s.writeLine(sessionEntry{
 		Presentation:     presentation,
 		Type:             "message",
@@ -2800,12 +2994,25 @@ func (s *sessionFile) appendWithReasoning(message ai.Message, note bool, refs []
 		Reasoning:        reasoning.Text,
 		ReasoningDetails: append(json.RawMessage(nil), reasoning.Details...),
 		ReasoningModel:   reasoning.Model,
+		ThinkingMS:       reasoning.ThinkingMS,
 		Parts:            refs,
 		Note:             note,
 		ReplyTags:        tags,
 		Deliveries:       deliveries,
-		Timestamp:        stamp(),
+		Timestamp:        written,
 	})
+	if wrote {
+		s.mu.Lock()
+		if s.stamps == nil {
+			s.stamps = &stampIndex{}
+		}
+		stamps := s.stamps
+		s.mu.Unlock()
+		// The instant the line carries, read back the way a resume reads it,
+		// so the live reading and a reopened one are the same reading.
+		stamps.remember(message, lineInstant(written))
+		stamps.rememberThought(message, reasoning.ThinkingMS)
+	}
 	// The ids are indexed only once the line is really on disk: this index is
 	// what a resume trusts to say a landing has already been told.
 	if wrote && len(deliveries) > 0 {
@@ -2842,6 +3049,66 @@ func (s *sessionFile) appendWithReasoning(message ai.Message, note bool, refs []
 //
 // The counts ride the marker so a surface reading the file back can say what the
 // pass did without re-deriving it. Nothing rebuilds from them.
+// appendCompactionFailed records a summary that did not land in a pass that
+// changed nothing. It is not a marker — the transcript did not move — so a
+// reader keeps it as a fact and rebuilds nothing from it.
+func (s *sessionFile) appendCompactionFailed(fact CompactionFact) {
+	if s == nil {
+		return
+	}
+	s.writeLine(sessionEntry{
+		Type:         "compaction_failed",
+		TokensBefore: fact.TokensBefore,
+		TokensAfter:  fact.TokensAfter,
+		SummaryFail:  fact.Failed,
+		ContextFull:  fact.Full,
+		StartedAt:    journalInstant(fact.StartedAt),
+		Arrived:      fact.Arrived,
+		Timestamp:    journalInstant(fact.At),
+	})
+}
+
+// passStamp is a pass's own instant as its marker's timestamp, or now.
+func passStamp(at time.Time) string {
+	if at.IsZero() {
+		return stamp()
+	}
+	return journalInstant(at)
+}
+
+// appendPass numbers one journaled pass and keeps it. A resume keeps no
+// summary bodies ([Agent.restorePasses] takes the count and the newest
+// provenance), so a long conversation's notes are not held to be dropped.
+func appendPass(passes []CompactionFact, entry sessionEntry, place int, rebuild bool) []CompactionFact {
+	fact := compactionFactOf(entry, place)
+	fact.Seq = len(passes) + 1
+	if rebuild {
+		fact.Summary = ""
+	}
+	return append(passes, fact)
+}
+
+// journalInstant is a time as the journal spells one, and "" for none.
+func journalInstant(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	return at.UTC().Format(time.RFC3339Nano)
+}
+
+// compactionFactOf is a journaled marker or failure line as the fact it
+// records, placed at entry.
+func compactionFactOf(entry sessionEntry, place int) CompactionFact {
+	return CompactionFact{
+		At: lineInstant(entry.Timestamp), StartedAt: lineInstant(entry.StartedAt), Arrived: entry.Arrived, Entry: place,
+		TokensBefore: entry.TokensBefore, TokensAfter: entry.TokensAfter,
+		Stubbed: entry.Stubbed, Folded: entry.Folded, Summarized: entry.Summarized,
+		Summary: entry.Kept, Model: entry.KeptModel, Turns: entry.KeptTurns,
+		CoversFrom: lineInstant(entry.KeptFrom), CoversUntil: lineInstant(entry.KeptUntil),
+		Failed: entry.SummaryFail, Full: entry.ContextFull,
+	}
+}
+
 func (s *sessionFile) appendCompaction(pass compactionPass, tokensBefore int, window []ai.Message, sidecars ...[]provider.MessageReasoning) {
 	s.writeLine(sessionEntry{
 		Type:         "compaction",
@@ -2849,13 +3116,28 @@ func (s *sessionFile) appendCompaction(pass compactionPass, tokensBefore int, wi
 		Stubbed:      pass.stubbed,
 		Folded:       pass.folded,
 		Summarized:   pass.summarized,
+		TokensAfter:  pass.tokensAfter,
+		Kept:         pass.summary,
+		KeptModel:    pass.summaryModel,
+		KeptTurns:    pass.turns,
+		KeptFrom:     journalInstant(pass.coversFrom),
+		KeptUntil:    journalInstant(pass.coversUntil),
+		SummaryFail:  pass.failed,
+		ContextFull:  pass.full,
+		StartedAt:    journalInstant(pass.startedAt),
+		Arrived:      pass.arrived,
 		// The length is written BEFORE the window it describes, which is the only
 		// order that survives a crash halfway through: a reader that finds fewer
 		// lines than the number promised has a truncated file and can say so,
 		// where a count written afterwards would simply never arrive.
 		Window:    len(window),
-		Timestamp: stamp(),
+		Timestamp: passStamp(pass.at),
 	})
+	s.appendWindow(window, sidecars...)
+}
+
+// appendWindow re-journals original messages with their provenance after a shape edit.
+func (s *sessionFile) appendWindow(window []ai.Message, sidecars ...[]provider.MessageReasoning) {
 	for index, message := range window {
 		// Marks belong to the original message, before projecting a fresh
 		// journal copy. The live window still carries the model's context.
@@ -2875,6 +3157,14 @@ func (s *sessionFile) appendCompaction(pass compactionPass, tokensBefore int, wi
 		}
 		if message.Role == "user" && presentation != nil && presentation.SkillsBlock != "" {
 			message = textMessage("user", s.presentation.personWords(message))
+			// The copy without the block is a new message, and what the person
+			// said about it goes with it, or the next resume reads their line
+			// back without its attachments.
+			if kept := presentation.person(); kept != nil {
+				s.presentation.remember(message, kept)
+				// That copy is read by the write below and by nothing after it.
+				defer s.presentation.forget(message)
+			}
 		}
 		// AND SO IS A SPLICED ONE, for the same reason: a steer re-written without
 		// its mark would come back from the next resume as a question of its own,
@@ -2908,6 +3198,16 @@ func (s *sessionFile) appendRewind(dropped int) {
 // other: a later name simply lands after this one, and the replay takes the
 // last. Nothing rewrites the file.
 func (s *sessionFile) appendTitle(title, _ string) {
+	s.appendNamedTitle(title, false)
+}
+
+// appendNamedTitle is [sessionFile.appendTitle] with the literal mark: a name
+// the replay must keep exactly as written rather than heal like a label.
+func (s *sessionFile) appendNamedTitle(title string, literal bool) {
+	s.appendNamedTitleWithIntent(title, literal, nil)
+}
+
+func (s *sessionFile) appendNamedTitleWithIntent(title string, literal bool, intent *intentNameState) {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return
@@ -2915,7 +3215,7 @@ func (s *sessionFile) appendTitle(title, _ string) {
 	s.mu.Lock()
 	s.title, s.shortTitle = title, ""
 	s.mu.Unlock()
-	s.writeLine(sessionEntry{Type: "title", Title: title, Timestamp: stamp()})
+	s.writeLine(sessionEntry{Type: "title", Title: title, LiteralName: literal, IntentName: intent, Timestamp: stamp()})
 }
 
 // appendUsage journals what one seal cost: the turn's own figures, or one
@@ -2934,7 +3234,7 @@ func (s *sessionFile) appendTitle(title, _ string) {
 // The NIL RECEIVER writes nothing, for the reason [sessionFile.isNote] answers
 // false: a memory-only session has no journal, and the caller should not have
 // to test for a file before sealing a turn.
-func (s *sessionFile) appendUsage(used Usage, model string, aux bool, role string) {
+func (s *sessionFile) appendUsage(used Usage, model string, aux bool, role string, folded ...bool) {
 	if s == nil {
 		return
 	}
@@ -2966,6 +3266,7 @@ func (s *sessionFile) appendUsage(used Usage, model string, aux bool, role strin
 		for i, name := range names {
 			share := (*used.byModel)[name]
 			line := journalUsage{
+				Folded:     len(folded) > 0 && folded[0],
 				Model:      name,
 				Input:      share.Input,
 				Output:     share.Output,
@@ -2987,6 +3288,7 @@ func (s *sessionFile) appendUsage(used Usage, model string, aux bool, role strin
 	s.writeLine(sessionEntry{
 		Type: "usage",
 		Usage: &journalUsage{
+			Folded:     len(folded) > 0 && folded[0],
 			Model:      strings.TrimSpace(model),
 			Input:      used.Input,
 			Output:     used.Output,
@@ -3003,8 +3305,8 @@ func (s *sessionFile) appendUsage(used Usage, model string, aux bool, role strin
 	})
 }
 
-// appendCall writes ONE response's own accounting down, beside the seal that
-// will sum it.
+// appendCall writes ONE response's own accounting down. An ordinary response
+// sits beside the seal that will sum it; a late receipt is its own record.
 //
 // A RESPONSE THAT REPORTED NO USAGE WRITES NOTHING. The emptiness law, and the
 // same test the seal keeps: a call with no tokens and no cost is a call the
@@ -3196,16 +3498,37 @@ func (s *sessionFile) writeLine(entry any) bool {
 	// the model exactly as they wrote it. The broader shape scrub belongs to the
 	// records people share — the call log and the debug record — not here.
 	payload = trace.ScrubRegistered(payload)
+	entryLine, _ := entry.(sessionEntry)
+	paid := entryLine.Type == "usage" || entryLine.Type == "call" && entryLine.Call != nil && entryLine.Call.Arm != ""
+	if !s.appendLine(payload, paid) {
+		return false
+	}
+	if s.onWrite != nil {
+		s.onWrite()
+	}
+	return true
+}
+
+func (s *sessionFile) appendLine(payload []byte, paid bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return false
+		if !paid {
+			return false
+		}
+		// Paid work can outlive its stage. Keep its usage seals and late arm
+		// receipts in the same journal under this file's mutex so reopening
+		// restores the full paid total.
+		file, err := os.OpenFile(s.file.Name(), os.O_WRONLY|os.O_APPEND, 0600)
+		if err != nil {
+			return false
+		}
+		defer file.Close()
+		_, err = file.Write(append(payload, '\n'))
+		return err == nil
 	}
-	payload = append(payload, '\n')
-	if _, err := s.file.Write(payload); err != nil {
-		return false
-	}
-	return true
+	_, err := s.file.Write(append(payload, '\n'))
+	return err == nil
 }
 
 // Close flushes the file, releases the claim, and closes the descriptor.
@@ -3216,7 +3539,7 @@ func (s *sessionFile) writeLine(entry any) bool {
 // flock on its own — but it states the release at the place a reader looks for
 // it, and it puts the release before the close rather than as a side effect of
 // it. Nothing can slip into the gap: closed is already set, so no write reaches
-// the file after this point.
+// the file after this point, except paid accounting appended by path.
 func (s *sessionFile) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -3233,7 +3556,27 @@ func (s *sessionFile) Close() error {
 		s.locked = false
 		_ = filelock.Unlock(s.file)
 	}
-	return s.file.Close()
+	err := s.file.Close()
+	if s.onRelease != nil {
+		s.onRelease()
+		s.onRelease = nil
+	}
+	if s.released != nil {
+		close(s.released)
+	}
+	return err
+}
+
+func (s *sessionFile) releaseSignal() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.released == nil {
+		s.released = make(chan struct{})
+		if s.closed {
+			close(s.released)
+		}
+	}
+	return s.released
 }
 
 func stamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }

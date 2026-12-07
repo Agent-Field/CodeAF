@@ -1,6 +1,7 @@
 package lane
 
 import (
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -63,7 +64,7 @@ var levelSpread = [Levels]float64{1.2, 0.9, 0.6, 0.5}
 // event lasts, a model's size and shape in hours, and the world's pace in a day.
 //
 // They are the only numbers here that are guesses about how fast the world
-// changes rather than about how fast a lane is, and `bench/lanelab` fits them
+// changes rather than about how fast a lane is, and `the benchmark harness` fits them
 // against replayed sightings.
 var levelHalfLife = [Levels]time.Duration{
 	LevelWorld: 24 * time.Hour,
@@ -136,7 +137,7 @@ type subject [Levels]string
 // say. Sharing it out left the pair believed BETWEEN the world's pace and the
 // published one: a lane the sheet published at 430 ms predicted about 1.2 s,
 // because μ holds most of the variance and may not move, so the level that may
-// took a sixth of the difference. `bench/lanelab` measured what that cost — the
+// took a sixth of the difference. `the benchmark harness` measured what that cost — the
 // controller wanted a second request on a lane it had been told was fast.
 //
 // So a published row's levels take the WHOLE difference between the row and
@@ -239,6 +240,22 @@ type chains struct {
 	// opened yesterday and has measured nothing knows less about the world's
 	// pace than it did when it opened.
 	Since time.Time `json:"since,omitzero"`
+}
+
+// copied is this hierarchy with every map of its own, so that nothing a later
+// observation writes into the original can reach the copy. A struct copy is not
+// that: it carries the same map headers, which is how the belief writer once
+// encoded the ledger's live maps while a sighting wrote to them
+// (snapshot_race_test.go). The levels are small (a few dozen lanes and models,
+// a few hundred pairs) and a compaction is rare, so the copy costs nothing
+// that matters beside the file it is about to write.
+func (c chains) copied() chains {
+	c.Lane = maps.Clone(c.Lane)
+	c.Model = maps.Clone(c.Model)
+	c.Pair = maps.Clone(c.Pair)
+	c.Drift = maps.Clone(c.Drift)
+	c.Spread = maps.Clone(c.Spread)
+	return c
 }
 
 // levelVariance is the prior variance at one level.
@@ -546,6 +563,14 @@ type tally struct {
 type tallies struct {
 	Lane  map[string]tally `json:"lane,omitempty"`
 	Model map[string]tally `json:"model,omitempty"`
+}
+
+// copied is these tallies with maps of their own, for the reason
+// [chains.copied] gives.
+func (t tallies) copied() tallies {
+	t.Lane = maps.Clone(t.Lane)
+	t.Model = maps.Clone(t.Model)
+	return t
 }
 
 // observe folds one outcome into both parents, forgetting first so that three

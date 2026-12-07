@@ -1,6 +1,6 @@
 // place.go is the one answer to "where does this conversation keep things".
 //
-// A v3 session is a FOLDER (docs/CHAT-V3.md, Decision 26): the transcript, the
+// A v3 session is a FOLDER: the transcript, the
 // working state, the task checkpoint, the node journals, the droppings, the
 // worktrees and — for an owned session — the workspace itself all live inside
 // one directory, so deleting a session is removing one folder and exporting
@@ -16,16 +16,20 @@
 package session
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/fsreplace"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
+	"github.com/Agent-Field/codeaf/internal/cell"
 )
 
 // The names inside a session folder. They are constants and not configuration:
@@ -41,10 +45,12 @@ const (
 	// peek.go admits only transcript-shaped .jsonl files, and sweep.go descends
 	// only into directories, so neither conversation scan can mistake it for a
 	// conversation or a thing to reap.
-	placeMetaLock     = "meta.lock"
+	placeMetaLock = "meta.lock"
+	// MetaLockName is the empty lock file kept beside conversation metadata.
+	MetaLockName      = placeMetaLock
 	placeNodeJournals = "tasks"
 	placeLogs         = "logs"
-	placeTrees        = "trees"
+	placeTrees        = cell.TreesDir
 	placeWork         = "work"
 	placeArtifacts    = "artifacts"
 	// placeTeamCursors is how far into each of its teams' Traffic this
@@ -74,6 +80,15 @@ func (p Place) join(parts ...string) string {
 		return ""
 	}
 	return filepath.Join(append([]string{p.Dir}, parts...)...)
+}
+
+// truth answers a truth file of the session folder: at the top in the legacy
+// layout, inside .cell/ in the cell layout, or "" on the legacy zero Place.
+func (p Place) truth(name string) string {
+	if strings.TrimSpace(p.Dir) == "" {
+		return ""
+	}
+	return truthPath(p.Dir, name)
 }
 
 // canonicalPath gives every repository and worktree path one spelling.
@@ -121,10 +136,15 @@ func (p Place) ID() string {
 }
 
 // Transcript is the journal, and the flock that guards the session lives on it.
-func (p Place) Transcript() string { return p.join(placeTranscript) }
+func (p Place) Transcript() string {
+	if strings.TrimSpace(p.Dir) == "" {
+		return ""
+	}
+	return layoutOf(p.Dir).transcript(p.Dir)
+}
 
 // State is the BPE working-state file (Decision 22).
-func (p Place) State() string { return p.join(placeState) }
+func (p Place) State() string { return p.truth(placeState) }
 
 // Card is the state card: what the work is FOR and where it stands, maintained
 // by the post-turn extractor and rendered into every system prompt (card.go).
@@ -135,14 +155,15 @@ func (p Place) State() string { return p.join(placeState) }
 func (p Place) Card() string { return p.join(placeCard) }
 
 // Tasks is the live graph checkpoint (Decision 19).
-func (p Place) Tasks() string { return p.join(placeTasks) }
+func (p Place) Tasks() string { return p.truth(placeTasks) }
 
 // MetaPath is the identity file a picker reads without opening the journal.
 func (p Place) MetaPath() string { return p.join(placeMeta) }
 
 // NodeJournals is where task nodes and their audits keep their transcripts —
-// beside the conversation that commissioned them, not in a parallel tree.
-func (p Place) NodeJournals() string { return p.join(placeNodeJournals) }
+// beside the conversation that commissioned them, not in a parallel tree. They
+// are truth, so in the cell layout they sit inside .cell/ and travel with it.
+func (p Place) NodeJournals() string { return p.truth(placeNodeJournals) }
 
 // Logs holds the droppings — job logs and stubbed tool results. Everything in it is
 // re-creatable and carries the sweep's 7-day TTL; nothing in it is a
@@ -151,10 +172,11 @@ func (p Place) Logs() string { return p.join(placeLogs) }
 
 // Artifacts holds deliverables that have no natural home in the workspace —
 // a generated image in a borrowed session lands here rather than littering
-// the person's repo, and its row in the global index is how it is found.
-// An owned session's deliverables land in work/ instead; this directory is
-// the borrowed session's answer.
-func (p Place) Artifacts() string { return p.join(placeArtifacts) }
+// the person's repo. It is truth, so in the cell layout it sits inside .cell/
+// and travels with the chat; its ledger ([Place.ArtifactLedger]) is how the
+// files are found again on any machine. An owned session's deliverables land
+// in work/ instead; this directory is the borrowed session's answer.
+func (p Place) Artifacts() string { return p.truth(placeArtifacts) }
 
 // Trees holds the git worktrees, one per running node. Session deletion runs
 // git worktree remove/prune against [Meta.Workspace] BEFORE this directory
@@ -174,24 +196,76 @@ func (p Place) Work() string {
 	return p.join(placeWork)
 }
 
+// OwnsFolder reports whether workspace is the work/ folder of a session folder
+// on this machine. A chat that arrives from another machine whose project is not
+// here works in such a folder while its record still calls it borrowed: the
+// record travels between machines, so it cannot say "owned" without being wrong
+// on the machine the project is on. The folder itself is the fact that holds
+// here, and a surface that names places asks it of the folder.
+func OwnsFolder(workspace string) bool {
+	workspace = filepath.Clean(strings.TrimSpace(workspace))
+	if filepath.Base(workspace) != placeWork {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(filepath.Dir(workspace), placeMeta))
+	return err == nil
+}
+
+// OriginOf is the project folder the chat working in workspace was left in on
+// another machine, and "" when the folder is not a chat's own or none is known.
+func OriginOf(workspace string) string {
+	if !OwnsFolder(workspace) {
+		return ""
+	}
+	m, _ := LoadMeta(filepath.Dir(filepath.Clean(strings.TrimSpace(workspace))))
+	return m.Origin
+}
+
+// TitleOf is the name of the chat whose own folder workspace is.
+func TitleOf(workspace string) string {
+	m, _ := LoadMeta(filepath.Dir(filepath.Clean(strings.TrimSpace(workspace))))
+	return strings.TrimSpace(m.Title)
+}
+
 // Meta is one session's identity, written where a picker can read it without
 // parsing a journal. It is a citation, not a copy: every conversation fact in
 // it is recoverable from the transcript, while Build names the codeaf that
 // wrote the citation. A session whose meta.json is missing or corrupt is a
 // session with a blank row, never a session that will not open.
 type Meta struct {
+	AutomaticModels *bool          `json:"automaticModels,omitempty"`
+	ModelIdentity   *ModelIdentity `json:"modelIdentity,omitempty"`
 	// ID is the session's id — the same 16-hex id the transcript header
 	// carries, and the folder's name.
 	ID string `json:"id"`
+	// ChatURI is stable conversation identity carried in the sealed truth.
+	ChatURI string `json:"chat_uri,omitempty"`
+	// AgentIdentity is the agent's DID (agent_identity.go): written with the
+	// conversation's first identity write after it opens, and never replaced.
+	// It is bound to ID, so a copy or branch that takes a new id mints its own.
+	AgentIdentity   *AgentIdentity   `json:"agent_identity,omitempty"`
+	WorkspacePolicy *WorkspacePolicy `json:"workspace_policy,omitempty"`
 	// Title is what a picker row says. Empty until something names the
 	// session; an empty title marks a session the launch groom may reuse.
-	Title      string `json:"title,omitempty"`
-	ShortTitle string `json:"shortTitle,omitempty"` // Deprecated: accepted for old records; never used as a name.
+	Title string `json:"title,omitempty"`
+	// LiteralName distinguishes a rule's or a person's exact name from a
+	// generated label, which is healed on read and this is not.
+	LiteralName bool   `json:"literalName,omitempty"`
+	ShortTitle  string `json:"shortTitle,omitempty"` // Deprecated: accepted for old records; never used as a name.
 	// Workspace is the REAL workspace path — the resolved git root for a
 	// borrowed session, the work/ directory for an owned one. The encoded
 	// bucket directory above the session folder is derived from it and is
 	// NOT an identity; this field is.
 	Workspace string `json:"workspace"`
+	// Origin is the project folder a chat that moved here was left in on the
+	// machine it came from, when that folder is not on this one. It is this
+	// machine's own note, never sealed, so it cannot follow the chat back.
+	Origin string `json:"origin,omitempty"`
+	// FromDevice and FromWorkspace describe this arrival, including a take-back
+	// into the original project. They stay outside the sealed truth because
+	// the next computer must record its own arrival.
+	FromDevice    string `json:"fromDevice,omitempty"`
+	FromWorkspace string `json:"fromWorkspace,omitempty"`
 	// LaunchDir is where the person actually stood when the session opened —
 	// the repo subdirectory, or the temp dir whose presence marks the session
 	// as sweepable litter.
@@ -200,6 +274,9 @@ type Meta struct {
 	Owned bool `json:"owned,omitempty"`
 	// Model is the conversation's model at last save, for the picker row.
 	Model string `json:"model,omitempty"`
+	// ModelProvider identifies the selected model's service even before its
+	// first call, when execution history cannot identify a custom alias.
+	ModelProvider string `json:"modelProvider,omitempty"`
 	// Build names the codeaf that most recently wrote this identity.
 	Build string `json:"build,omitempty"`
 	// Effort is the rung on the effort ladder this conversation was set to —
@@ -220,6 +297,14 @@ type Meta struct {
 	// a gate a person opened from inside a conversation must be open when they
 	// come back to it.
 	Approval string `json:"approval,omitempty"`
+	// Scope is conversation when the model is told only about its own work.
+	// Project or absence keeps the project's reading of other conversations' work.
+	Scope string `json:"scope,omitempty"`
+	// Workstream names the workstream this conversation belongs to: its Afi or
+	// one of its chats (workstream_mark.go). What it makes goes to that
+	// workstream's Files, so it is never captured into the Library and has no
+	// app-wide `automation` verb. Absent is an ordinary conversation.
+	Workstream string `json:"workstream,omitempty"`
 	// Created is when the session was minted.
 	Created time.Time `json:"created"`
 	// LastUserAt is when the PERSON last said something. Resume order is on
@@ -227,6 +312,14 @@ type Meta struct {
 	// file is not a person returning to a conversation
 	// (internal/store/session_rooms.go holds the original of this law).
 	LastUserAt time.Time `json:"lastUserAt,omitempty"`
+	// LastReplyAt is when the conversation last FINISHED SPEAKING TO THE
+	// PERSON: a turn that sealed on an answer, a harness run's report among
+	// them. A turn that ended on tool steps or thinking alone does not move it.
+	// It is stamped beside the spend at the seal (placemeta.go's
+	// [Agent.stampSealed]) so a surface can say "something new here" without
+	// opening the journal. Zero is a conversation that has not answered since
+	// the field arrived.
+	LastReplyAt time.Time `json:"lastReplyAt,omitempty"`
 	// SpentUSD and Tokens are WHAT THE TALKING HAS COST — this conversation's
 	// own running total, every turn and every auxiliary call beside it, as
 	// [Usage] holds it while the session is open.
@@ -237,7 +330,8 @@ type Meta struct {
 	// asking about every conversation on the machine (world.go) reads a folder,
 	// a meta.json and a presence file per session and must not grow a transcript
 	// scan per row — so the running total is stamped here at the end of every
-	// turn (placemeta.go's [Agent.stampSpend]) and read from here.
+	// turn and after a late receipt (placemeta.go's [Agent.stampSpend]) and read
+	// from here.
 	//
 	// Zero is "nobody has said", exactly as an absent Title is, and every
 	// surface draws nothing for it rather than $0.00 (the emptiness law).
@@ -285,7 +379,35 @@ type Meta struct {
 // LoadMeta reads a session folder's identity. A missing file, an unparsable
 // file, or a file with no id answers a zero Meta and no error — see [Meta] —
 // and only an I/O failure that is not absence is worth reporting.
-func LoadMeta(dir string) (Meta, error) {
+func LoadMeta(dir string) (Meta, error) { return LoadMetaIn(dir, "") }
+
+// LoadMetaIn is [LoadMeta] for a caller that knows where this machine keeps
+// the session's workspace: a folder whose meta.json names none (a sealed tree
+// just materialized here) resolves its sealed paths against workspace, and
+// answers it as the Meta's workspace.
+func LoadMetaIn(dir, workspace string) (Meta, error) {
+	meta, err := readMeta(dir)
+	if err != nil {
+		return Meta{}, err
+	}
+	if strings.TrimSpace(meta.Workspace) == "" {
+		meta.Workspace = workspace
+	}
+	meta, err = overlayTruth(dir, meta)
+	// K3 keeps persisted paths portable; callers use native local drive paths.
+	if runtime.GOOS == "windows" {
+		for _, field := range []*string{&meta.Workspace, &meta.Origin, &meta.FromWorkspace} {
+			if windowsSource(*field) {
+				*field = filepath.FromSlash(*field)
+			}
+		}
+	}
+	return meta, err
+}
+
+// readMeta reads meta.json alone: the derived summary, plus whatever truth a
+// legacy folder keeps beside it.
+func readMeta(dir string) (Meta, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, placeMeta))
 	if errors.Is(err, fs.ErrNotExist) {
 		return Meta{}, nil
@@ -307,10 +429,13 @@ func LoadMeta(dir string) (Meta, error) {
 	// before the name arrived. Only a folder that actually holds one of these
 	// pays for that read ([openingPlaceholder]), and the next thing said in the
 	// session stamps the words back onto the file ([Agent.stampUserLocked]).
-	if strings.TrimSpace(meta.Title) != "" && healedTitle(meta.Title) == "" {
-		meta.Title = openingPlaceholder(dir)
+	if !meta.LiteralName {
+		title := healedTitle(meta.Title)
+		if strings.TrimSpace(meta.Title) != "" && title == "" {
+			title = healedTitle(openingPlaceholder(dir))
+		}
+		meta.Title = title
 	}
-	meta.Title = healedTitle(meta.Title)
 	meta.ShortTitle = "" // Old tab labels no longer participate in naming.
 	return meta, nil
 }
@@ -331,7 +456,7 @@ func SetArchived(dir string, archived bool) error {
 			return nil
 		}
 		meta.Archived = archived
-		return SaveMeta(dir, meta)
+		return saveMetaLocked(dir, meta)
 	})
 }
 
@@ -358,41 +483,136 @@ func SetTaskArchived(dir, sessionID, taskID string, archived bool) error {
 		} else {
 			delete(meta.ArchivedTasks, taskID)
 		}
-		return SaveMeta(dir, meta)
+		return saveMetaLocked(dir, meta)
 	})
 }
 
 // SaveMeta writes the identity whole, temp-and-rename, never partially: a
-// picker that reads a half-written meta.json would draw a phantom row.
+// picker that reads a half-written meta.json would draw a phantom row. In the
+// cell layout the truth-only fields go to .cell/ first and meta.json keeps the
+// summary alone, so no field lives in two files.
 func SaveMeta(dir string, meta Meta) error {
+	return withMetaLock(dir, func() error { return saveMetaLocked(dir, meta) })
+}
+
+// saveMetaLocked preserves immutable identity while a metadata transaction holds the lock.
+func saveMetaLocked(dir string, meta Meta) error {
 	if strings.TrimSpace(dir) == "" {
 		return fmt.Errorf("save session meta: no session directory")
-	}
-	meta.Build = buildinfo.String()
-	raw, err := json.MarshalIndent(meta, "", "  ")
-	if err != nil {
-		return fmt.Errorf("save session meta: %w", err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("save session meta: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, ".meta-*.json")
+	current, err := LoadMeta(dir)
 	if err != nil {
-		return fmt.Errorf("save session meta: %w", err)
+		return fmt.Errorf("read session identity: %w", err)
 	}
-	name := tmp.Name()
-	if _, err := tmp.Write(append(raw, '\n')); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return fmt.Errorf("save session meta: %w", err)
+	if err := validateWorkspacePolicy(meta.WorkspacePolicy); err != nil {
+		return err
 	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return fmt.Errorf("save session meta: %w", err)
+	if current.WorkspacePolicy != nil {
+		if meta.WorkspacePolicy != nil && *meta.WorkspacePolicy != *current.WorkspacePolicy {
+			return fmt.Errorf("save session meta: workspace policy cannot be replaced")
+		}
+		meta.WorkspacePolicy = current.WorkspacePolicy
 	}
-	if err := os.Rename(name, filepath.Join(dir, placeMeta)); err != nil {
-		os.Remove(name)
+	if current.ChatURI != "" {
+		if meta.ChatURI != "" && meta.ChatURI != current.ChatURI {
+			return fmt.Errorf("save session meta: conversation identity cannot be replaced")
+		}
+		meta.ChatURI = current.ChatURI
+	}
+	if meta.Scope == "" {
+		meta.Scope = current.Scope
+	}
+	meta.AgentIdentity = keptAgentIdentity(current, meta)
+	meta.AgentIdentity, err = protectAgentIdentity(meta.AgentIdentity)
+	if err != nil {
+		return fmt.Errorf("save agent identity: %w", err)
+	}
+	// K3: schema paths use slashes even when their source machine is Windows.
+	for _, field := range []*string{&meta.Workspace, &meta.Origin, &meta.FromWorkspace} {
+		if windowsSource(*field) {
+			*field = strings.ReplaceAll(*field, "\\", "/")
+		} else {
+			*field = filepath.ToSlash(*field)
+		}
+	}
+	meta.Build = buildinfo.String()
+	if path := layoutOf(dir).metaTruth(dir); path != "" {
+		if err := writeTruth(dir, path, meta); err != nil {
+			return fmt.Errorf("save session meta: %w", err)
+		}
+		meta = meta.derived()
+	}
+	if err := writeJSONAtomic(filepath.Join(dir, placeMeta), meta); err != nil {
 		return fmt.Errorf("save session meta: %w", err)
 	}
 	return nil
 }
+
+// writeJSONAtomic preserves file identity for identical JSON. It checks size
+// before comparing bytes; changed values still land whole through a private
+// temporary file and atomic rename.
+func writeJSONAtomic(path string, v any) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	switch value := v.(type) {
+	case Meta:
+		if value.AgentIdentity != nil {
+			raw = value.AgentIdentity.PreserveJSON(raw)
+		}
+	case SessionTruth:
+		if value.AgentIdentity != nil {
+			raw = value.AgentIdentity.PreserveJSON(raw)
+		}
+	}
+	raw = append(raw, '\n')
+	if sameFileBytes(path, raw) {
+		return nil
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".meta-*.json")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		os.Remove(name)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(name)
+		return err
+	}
+	if err := fsreplace.Rename(name, path); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return nil
+}
+
+// sameFileBytes rejects nonregular files before reading; only equal sizes need
+// a content comparison. Read failures leave replacement to the atomic writer.
+func sameFileBytes(path string, raw []byte) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(raw)) {
+		return false
+	}
+	previous, err := os.ReadFile(path)
+	return err == nil && bytes.Equal(previous, raw)
+}
+
+// MovedCopyWord is how every surface marks a chat that works in its own copy
+// of a project that lives on another machine: "proj-a (copy from another
+// machine)". It is one const because the footer (internal/tui3's [movedWord])
+// and the home screen's project rows must say the same thing about the same
+// chat, and two spellings would drift apart the day one of them was reworded.
+//
+// It names the machine the project is ON and not a folder here: the folder
+// the chat works in is its own work/, which says nothing anybody can act on,
+// and the origin folder is not on this machine — a label that repeated its
+// name without the marker would be claiming a local folder that is not there.
+const MovedCopyWord = " (copy from another machine)"

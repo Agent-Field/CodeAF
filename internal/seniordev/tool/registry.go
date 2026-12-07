@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +16,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Agent-Field/codeaf/internal/approval"
+	"github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/seniordev/baked"
 	"github.com/Agent-Field/codeaf/internal/seniordev/config"
 	"github.com/Agent-Field/codeaf/internal/seniordev/core"
@@ -399,6 +403,28 @@ func definition(name, description, schema string, validate func(json.RawMessage)
 // Execute dispatches an already-validated call to its named tool.
 func (r *Registry) Execute(ctx context.Context, call steploop.ToolCall) (steploop.ToolResult, error) {
 	r = r.forContext(ctx)
+	// This program runs its own tool loop and does not come through the session's
+	// approval gate, so the credential floor is asked here for every tool it has.
+	if read, hit := approval.DefaultCredentialScope(r.workDir).Read(call.Name, call.Input); hit {
+		return steploop.ToolResult{}, errors.New(read.Message())
+	}
+	// And so is the access floor: this loop has nobody to ask, so a change of
+	// who may reach something is refused here (internal/approval's access.go).
+	if rule, hit := approval.ChangesAccess(call.Name, call.Input); hit {
+		return steploop.ToolResult{}, errors.New(approval.AccessChangeRefusal(rule))
+	}
+	// Nor does it stop a process it did not start (processgroup's
+	// signalguard.go): its own are the ones carrying its markers.
+	if call.Name == "bash" {
+		var input struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(call.Input, &input) == nil {
+			if why := processgroup.SignalRefusal(input.Command, executor.AgentMarkers(ctx)); why != "" {
+				return steploop.ToolResult{}, errors.New(why)
+			}
+		}
+	}
 	var result steploop.ToolResult
 	var err error
 	switch call.Name {

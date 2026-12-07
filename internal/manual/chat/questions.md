@@ -28,7 +28,7 @@ A question with more behind it than the block draws **opens out into a page of
 its own** — `O` opens it, `esc` closes it, and the sections below say what you
 can do in there.
 
-## The squiggle, the tick and the amber mark at the start of a card
+## The squiggle (a squiggly line), the tick and the amber mark at the start of a card
 
 Every question opens with **one cell**, and it says whether the card in front of
 you is waiting for you at all:
@@ -163,7 +163,7 @@ Answer against the model's pick and add why. The decision and your reason are
 kept in `decisions.jsonl` as the record of what happened. An answer is not turned
 into a memory on its own: when the reason should hold in every conversation, say
 "remember that…" or type `/remember <the reason>`, and the conversation says
-`remembered · …`; the Memories tab forgets it.
+`remembered · …`; the Memory tab forgets it.
 
 ## A finished task waiting on your word counts as needing you
 
@@ -426,6 +426,36 @@ confirm, and a question whose `←` `→` move something (a dial, a choice insid
 sentence). There is no "same answer for all of these" key on tabs; for
 permissions there is `allow all`, on permissions.md's grouped frame. Under sixty
 columns the questions come one at a time.
+
+## Several settings in one ask — language, config format, license, the Several questions card
+
+When the agent needs several separate settings or decisions, it asks them as
+separate `questions` in one ask, each with its own suggested answers and the one
+it favours marked recommended, instead of one free-text question you would have
+to answer in a paragraph. At most 8 questions go in one ask.
+
+The desktop draws this as the **Several questions** card: one row per question,
+the suggested answers plus Other, the recommended one preselected, and one
+**Send answers**. Other is offered unless the agent said the question takes only
+its options. A question the agent marked optional may be left blank; every
+other question needs an answer before the card sends.
+
+The agent reads your answers one line per question, by the name it gave each
+one:
+
+```
+language: Go
+config format: TOML
+left to you: license
+```
+
+`left to you:` names the optional questions you left blank, which the agent
+then decides. **Later** puts the whole card aside as for any question. **Let
+agent decide** takes each question's recommended answer and leaves any question
+without one to the agent.
+
+The terminal's question box does not draw these rows yet: it shows the ask's
+headline and reason, and words you type reach the agent as your answer.
 
 ## The question disappeared — it vanished without me answering, withdrawal
 
@@ -771,6 +801,12 @@ a run whose output you are piping somewhere still says what was taken in your
 absence. Where the asker recommended nothing there is nothing to take: the line
 reads `your call: <what was asked> (nobody to ask)` and the work stops there
 rather than guessing.
+
+One `--once` run does have somebody to ask: `codeaf chat --once` with both
+`--events` and `--steer`, which is how an AgentField node runs a WorkAF step.
+There a question is written on the events file and the run waits for its
+answer on the steer file, so the factory watching the step puts it to the job's
+manager and person and the step goes on with their answer.
 
 ## What stays behind after you answer
 
@@ -1448,3 +1484,36 @@ Saving is not forever: pausing or deleting one later is `/automations`, or askin
 (*Automations*). A rule such as "always use tabs" is not an automation — it has no
 time and nothing to run — so it is kept as a memory, with `/remember` (*Rules are not
 automations*).
+
+## Desktop Hold — stop a model question's countdown
+
+Hold on a model question stops its clock in the engine without answering it.
+The same question stays open past its original deadline. Its countdown goes
+away in the chat and Inbox, and later listings keep showing it without a clock.
+Hold on a task proposal still uses the task's existing hold action. A clock
+that has not been held still takes its declared suggestion when it expires.
+
+## Desktop Catch me up — why is it asking, what each answer would do
+
+**Catch me up** behind a desktop ask writes a short private summary: one line
+for the card, what is already known or decided, why it is asked, and what each
+answer would do, including **Later** and **Let agent decide**. For an ask from a
+chat or an agent it reads the ask and the recent turns of that conversation and
+names the messages it used; for a card with no ask of its own it reads only the
+card's visible text (at most 4 KB). Everything it reads is treated as data,
+never as instructions.
+
+It is one `deepseek/deepseek-v4.1-flash` call through your OpenRouter
+connection, refused if it would cost more than $0.01, and it shows in your spend
+like any other model call. The summary is kept for that ask until the engine
+restarts, so opening it again costs nothing. Without an OpenRouter key, for an
+ask already answered, or when the call fails, the sheet says "Afi couldn't
+write the summary". It never answers, holds or changes the ask.
+
+## A receipt for several permission requests
+
+A permission batch can label each action so you can decide what to allow
+once and what to deny. When the chat supports a combined answer, the whole
+set of pending requests must still match the card when you answer. A changed
+batch asks you to refresh the card. The conversation keeps one receipt with
+the decision on every row you submitted.

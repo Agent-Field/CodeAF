@@ -115,17 +115,25 @@ func TestEveryRowIsGroupedNamedAndReadable(t *testing.T) {
 // wave apiece — so what is named here is the thing the reader touches, not the
 // spelling of the key.
 var settingReaders = map[string]string{
+	KeyTaskRunsOn:        "TaskRunsOnAt",
+	KeyKnowledgeModel:    "KnowledgeModelAt",
 	KeyChatModelRotation: "ChatModelRotationAt",
 	KeyWork:              "workMode",
 	KeyIcons:             "iconMode",
+	KeyTeamsShare:        "TeamsShareAt",
+	KeyRemoteControl:     "RemoteControlOn",
 	KeyDailyBudget:       "DailyBudgetUSD",
 	KeyPlanConsent:       "PlanConsentUSD",
 	KeyDocumentEngine:    "DocumentEngine",
 	KeyVisionModel:       "VisionModel",
+	// The attribution row names the resolver every door asks whether this
+	// launch signs what it writes.
+	KeyAttribution: "AttributionAt",
 	// The model-name row names the one resolver every door turns it into a
 	// name through: the leaf loops' doors hand [AssistedByModelAt]'s answer to
 	// the attribution line.
 	KeyAttributionModel: "AssistedByModelAt",
+	KeyIdleHandoff:      "IdleHandoffAt",
 	// The pool row is read through [ModelPoolAt] since the telemetry off switch
 	// started capping the pool at read: `codeaf pool` calls [ModelPoolResolved]
 	// with its injected environment (`codeaf telemetry` did too, until the
@@ -191,7 +199,10 @@ var settingReaders = map[string]string{
 	// accessor and nothing downstream of it.
 	KeyConsentTimeout:      "ConsentTimeoutAt",
 	KeyBashBackgroundAfter: "BashBackgroundAfterAt",
-	KeyMouse:               "MouseEnabledAt",
+	// A Factory step reads its command limit when the stage opens
+	// (cmd/codeaf's factory_stage.go).
+	KeyFactoryCommandTimeout: "FactoryCommandTimeoutAt",
+	KeyMouse:                 "MouseEnabledAt",
 	// The timestamps row is read by the v3 surface itself — at boot and at every
 	// turn end, beside the mouse and the gate posture — and becomes what the
 	// transcript draws of the clock (internal/tui3's timestamps.go).
@@ -249,6 +260,7 @@ var settingReaders = map[string]string{
 	KeyTaskParallel:  "TaskParallelAt",
 	KeyTaskMaxLoad:   "TaskMaxLoadAt",
 	KeyTaskMinFreeMB: "TaskMinFreeMBAt",
+	KeyCellBudget:    "CellBudgetGBAt",
 	// The task model is read by the v3 door and becomes session.Config.TaskModel,
 	// which a proposal that names no model of its own resolves through
 	// (internal/session's taskmodel.go). It names the accessor the door touches,
@@ -312,6 +324,10 @@ var settingReaders = map[string]string{
 	// and lanes.go). The chooser reads the pin too, through the same reader.
 	LaneSettingKey(LaneSlotTalk): "LaneAt",
 	KeyLaneGuard:                 "LaneGuardAt",
+	// The patience row is INSTALLED into internal/lane's process-wide figure
+	// (InstallResponsePatience) rather than handed down, and the wait bounds
+	// across the transport and the turn read it back through PatienceFor.
+	KeyResponsePatience: "PatienceFor",
 	// The five team defaults are read together by internal/teams' DefaultsAt,
 	// which hands them to the resolver that walks a team's parent chain; they
 	// are one snapshot for [KeySSHControlPersist]'s reason.

@@ -3,9 +3,9 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/env"
@@ -101,6 +101,9 @@ func defaultKeyEndpoint(base string) bool {
 // different rung than the client actually used. On OpenRouter a connected key
 // outranks the compatibility variable; custom endpoints retain their old order.
 func apiKeyResolution(values map[string]json.RawMessage) (string, string) {
+	if key, ok := appKey(modelsource.DefaultID); ok {
+		return key, "the app's key"
+	}
 	base := env.Get("CODEAF_BASE_URL")
 	profile, fallback := persistedAPIKeyFrom(values), usableOpenAIKey(base)
 	candidates := []struct{ value, source string }{
@@ -150,11 +153,12 @@ func APIKeySourceForModel(profileDir string, sources modelsource.Set, model stri
 }
 
 // WriteAPIKey persists a key a person handed over, through the same atomic
-// writer every other setting uses. The file is created owner-readable only
-// (writeProfileValues), which is the property [EnsurePersistedAPIKey] tightens
-// after the fact on a file that predated any secret in it.
+// writer every other setting uses. Each write replaces the file with an
+// owner-readable-only file, including when the profile predates any secret.
 func WriteAPIKey(profileDir, key string) error {
-	return writeProfileValue(profileDir, KeyAPIKey, strings.TrimSpace(key))
+	return crewCredentialWrite(profileDir, func() error {
+		return writeProfileValue(profileDir, KeyAPIKey, strings.TrimSpace(key))
+	})
 }
 
 // LooksLikeAPIKey is the shape check the first-run setup applies to a pasted
@@ -177,6 +181,9 @@ func LooksLikeAPIKey(key string) bool {
 // the path that holds it.
 func EnsurePersistedAPIKey(profileDir string) (bool, string, error) {
 	path := BudgetConfigPath(profileDir)
+	if AppMode() {
+		return false, path, ErrAppKeys
+	}
 	if PersistedAPIKey(profileDir) != "" {
 		return false, path, nil
 	}
@@ -185,38 +192,33 @@ func EnsurePersistedAPIKey(profileDir string) (bool, string, error) {
 		return false, path, nil
 	}
 
-	values := map[string]json.RawMessage{}
-	if raw, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(raw, &values); err != nil {
-			return false, path, fmt.Errorf("persist api key: existing config is not valid JSON: %w", err)
+	change, err := encodeChange(map[string]any{KeyAPIKey: key})
+	if err != nil {
+		return false, path, fmt.Errorf("persist api key: %w", err)
+	}
+	persisted := false
+	err = editProfile(profileDir, KeyAPIKey, func(held map[string]json.RawMessage) (profileChange, error) {
+		// Check again under the profile lock, so another writer's key wins.
+		if persistedAPIKeyFrom(held) != "" {
+			return profileChange{}, nil
 		}
-	} else if !os.IsNotExist(err) {
-		return false, path, fmt.Errorf("persist api key: %w", err)
-	}
-	encoded, err := json.Marshal(key)
+		persisted = true
+		return change, nil
+	})
 	if err != nil {
 		return false, path, fmt.Errorf("persist api key: %w", err)
 	}
-	values[KeyAPIKey] = encoded
+	return persisted, path, nil
+}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, path, fmt.Errorf("persist api key: %w", err)
+// PersistedClientConfig is the provider client for a profile's own saved key
+// at the default endpoint (cmd/afieval's live run). It is here because only
+// internal/config turns an account into provider settings. ok is false when
+// the profile holds no key.
+func PersistedClientConfig(profileDir string) (cfg provider.Config, ok bool) {
+	key := PersistedAPIKey(profileDir)
+	if key == "" {
+		return provider.Config{}, false
 	}
-	body, err := json.MarshalIndent(values, "", "  ")
-	if err != nil {
-		return false, path, fmt.Errorf("persist api key: %w", err)
-	}
-	temporaryPath := path + ".tmp"
-	if err := os.WriteFile(temporaryPath, append(body, '\n'), 0o600); err != nil {
-		return false, path, fmt.Errorf("persist api key: %w", err)
-	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		_ = os.Remove(temporaryPath)
-		return false, path, fmt.Errorf("persist api key: %w", err)
-	}
-	// The file now carries a secret; tighten it even if it predated the key.
-	if err := os.Chmod(path, 0o600); err != nil {
-		return true, path, fmt.Errorf("persist api key: chmod: %w", err)
-	}
-	return true, path, nil
+	return provider.Config{APIKey: key, BaseURL: DefaultBaseURL}, true
 }

@@ -27,10 +27,9 @@ package session
 //     does it by hand, and the model's `forget` is the one place it is asked
 //     for in words.
 //
-//   - THE SWITCH GOVERNS NOTICING, NOT MEMORY. The person's `memory.enabled`
-//     row turns the noticing pass off; saved lines remain available and
-//     /remember goes on working. It is read live, at the end of every
-//     turn, so a long-lived engine follows a change without a restart.
+//   - THE SWITCH GOVERNS AUTOMATIC LEARNING. The person's memory.enabled
+//     row stops noticing and knowledge compilation. Saved lines remain
+//     available and /remember goes on working. Each memory step reads it live.
 //
 // A READ-ONLY POSTURE (an automation's run, [Config.bindingOnlyMemory]) reads
 // the block and does nothing else: no noticing, no verbs, no lines said.
@@ -179,6 +178,10 @@ type memoryBrain struct {
 	// typed is whether the person typed the turn now running. The model's
 	// `remember` and `forget` act only on such a turn ([Agent.memoryTools]).
 	typed atomic.Bool
+	// refused is whether a call in the turn now running did not run for want of
+	// a yes: the person said no, put the question away, or never answered
+	// ([Agent.markRefused]). The pass after such a turn keeps nothing.
+	refused atomic.Bool
 	// failureSaid is when the last failure line went out.
 	failureSaid time.Time
 	// surfaced prevents a cache refresh from rehearsing the same line repeatedly.
@@ -528,11 +531,11 @@ func (a *Agent) refreshMemoryLocked() {
 // because the notice it guards is about what the store's lines now do.
 func memoryUpgradeMarker() string { return home.Join("v3", "memory-upgrade-noticed") }
 
-// noteMemoryOffUpgradeLocked is the owner's ruling for a person who had memory
-// OFF before this build: off used to keep their saved lines out of every
-// prompt, and now it governs only the noticing, so the lines ride again. That
-// is said ONCE PER MACHINE — on the first start after the upgrade, in the
-// first conversation that turn starts in — and nothing about the lines changes.
+// noteMemoryOffUpgradeLocked is for a person who had memory OFF before this build: off
+// used to keep their saved lines out of every prompt, and now it governs only the
+// noticing, so the lines ride again. That is said ONCE PER MACHINE — on the first start
+// after the upgrade, in the first conversation that turn starts in — and nothing about the
+// lines changes.
 //
 // THE MARKER IS CREATED FIRST, EXCLUSIVELY, WHATEVER THE SETTING SAYS. The
 // first start after the upgrade is the one moment "had memory off before" is
@@ -572,7 +575,7 @@ func memoryOffUpgradeWords(count int) string {
 	if count == 1 {
 		lines = "1 kept memory line now rides every conversation it holds in"
 	}
-	return lines + " — memory off now only stops noticing · see or forget them on the Memories tab"
+	return lines + " — memory off stops automatic learning · see or forget them on the Memories tab"
 }
 
 // memoryOverflowWords is that one line.
@@ -624,7 +627,7 @@ func (a *Agent) keepDurable(text, scope, origin string, replaced *store.Memory, 
 	}
 	// EVERY DOOR REDACTS. A person pasting a token beside what they want kept
 	// must not have it stored and rendered in front of every later turn.
-	text = redact.Secrets(strings.Join(strings.Fields(text), " "))
+	text = memoryNoteText(text)
 	if text == "" {
 		return store.Memory{}, "", false, errors.New("there is nothing to keep")
 	}
@@ -659,6 +662,24 @@ func (a *Agent) keepDurable(text, scope, origin string, replaced *store.Memory, 
 		return result.Memory, reach, false, nil
 	}
 	return result.Memory, reach, true, nil
+}
+
+// RememberPersonalNote is the profile owner's explicit note from Settings.
+// Like /always everywhere, the note belongs to the person and uses the same
+// redaction, type and duplicate checks as a chat remember.
+func RememberPersonalNote(s *store.Store, text string) (store.Memory, error) {
+	text = memoryNoteText(text)
+	if text == "" {
+		return store.Memory{}, errors.New("there is nothing to keep")
+	}
+	result, err := s.Write(store.WriteRequest{
+		Owner: store.OwnerUser, Text: text, Type: memoryTypeOf(text), Origin: store.OriginPerson,
+	})
+	return result.Memory, err
+}
+
+func memoryNoteText(text string) string {
+	return redact.Secrets(strings.Join(strings.Fields(text), " "))
 }
 
 // ── forgetting ──────────────────────────────────────────────────────────────
@@ -763,6 +784,11 @@ func (a *Agent) RememberAlways(text string, everywhere bool) (string, error) {
 }
 
 func (a *Agent) rememberAs(text, scope string) (string, error) {
+	a.settingsWrites.Add(1)
+	defer a.settingsWrites.Add(-1)
+	if err := a.CheckSettingsWork(); err != nil {
+		return "", err
+	}
 	memory, reach, added, err := a.keep(text, scope, store.OriginPerson, nil)
 	if errors.Is(err, store.ErrMemoryFull) {
 		return "", a.memoryFullError(err)
@@ -814,6 +840,11 @@ func (a *Agent) AlwaysMemories(everywhere bool) ([]MemoryLine, error) {
 // or `project` (this conversation's project, or the person everywhere when it
 // has none). It answers the receipt.
 func (a *Agent) MoveMemory(id, scope string) (string, error) {
+	a.settingsWrites.Add(1)
+	defer a.settingsWrites.Add(-1)
+	if err := a.CheckSettingsWork(); err != nil {
+		return "", err
+	}
 	if !a.memoryWritable() {
 		return "", errors.New("this conversation keeps no memory")
 	}
@@ -863,13 +894,21 @@ func memoryLines(found []store.Memory) []MemoryLine {
 // ([userMessage.authored]); a line kept from one of those would be a line about
 // the person that the person never said.
 func (a *Agent) learnFromTurn(user userMessage, answer string) {
+	a.learnFromTurnWithContext(context.Background(), user, answer)
+}
+
+func (a *Agent) learnFromTurnWithContext(ctx context.Context, user userMessage, answer string) {
 	if !a.memoryWritable() {
 		return
 	}
 	// AN ASK-HERE ERRAND IS NOT NOTICED: it is usually one exchange, so the
 	// line saying what was kept would have no turn after it to be said on, and
 	// what is typed there is a reminder or a watch rather than a preference.
-	askMemory := personTyped(user) && a.noticing() && !a.config.Errand
+	//
+	// NOR IS A TURN IN WHICH A PERMISSION WAS REFUSED, DISMISSED OR LEFT
+	// UNANSWERED ([Agent.markRefused]): its state card is still kept, and
+	// nothing is kept about the person from it.
+	askMemory := personTyped(user) && a.noticing() && !a.config.Errand && !a.memory.refused.Load()
 	words := user.said
 	if strings.TrimSpace(words) == "" {
 		words = user.text()
@@ -881,10 +920,15 @@ func (a *Agent) learnFromTurn(user userMessage, answer string) {
 	kept := append([]store.Memory(nil), a.memory.selected...)
 	usedContext := a.memory.selectionContext
 	a.memory.mu.Unlock()
+	// The reflex runs on a separate ledger and lifetime. Keep local imports
+	// while skipping the paid request when the turn is covered by a quote.
+	mayNotice := a.checkUnquotedSideCall(ctx) == nil
 	go func() {
 		defer a.memoryJobs.Done()
 		a.importMemoryFile()
-		a.noticeTurn(words, answer, askMemory, kept, usedContext, personTyped(user))
+		if mayNotice {
+			a.noticeTurn(words, answer, askMemory, kept, usedContext, personTyped(user))
+		}
 	}()
 }
 
@@ -929,9 +973,9 @@ func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Me
 	a.keepNoticedDurable(found.Keep, found.Scope, replaced, found.Durability)
 }
 
-// reportNoticeFailure excludes deliberate chat shutdown from provider failures.
+// reportNoticeFailure records provider failures while memory work is admitted.
 func (a *Agent) reportNoticeFailure(err error) {
-	if a.memoryCtx.Err() == nil {
+	if a.memoryCtx.Err() == nil && !provider.IsQuoteRefusal(err) {
 		a.journalMemoryFailure("notice", err)
 	}
 }
@@ -941,6 +985,9 @@ func (a *Agent) reportNoticeFailure(err error) {
 // set stay together, so a correction never applies to a newer turn's memories.
 // The job remains owned by memoryCtx and memoryJobs, including its backoff.
 func (a *Agent) noticeWithRecovery(client reflex.Completer, words, answer string, texts []string, askMemory bool) (reflex.NoticeResult, error) {
+	if !config.MemoryEnabledAt(a.config.ProfileDir) {
+		return reflex.NoticeResult{}, nil
+	}
 	found, err := reflex.Notice(a.memoryCtx, client, words, answer, texts, askMemory)
 	kind, _ := provider.RouteFailureOf(err)
 	if err == nil || kind != provider.RouteTransient || a.memoryCtx.Err() != nil {
@@ -955,6 +1002,9 @@ func (a *Agent) noticeWithRecovery(client reflex.Completer, words, answer string
 	}
 	if err := a.memoryCtx.Err(); err != nil {
 		return reflex.NoticeResult{}, err
+	}
+	if !config.MemoryEnabledAt(a.config.ProfileDir) {
+		return reflex.NoticeResult{}, nil
 	}
 	return reflex.Notice(a.memoryCtx, client, words, answer, texts, askMemory)
 }
@@ -992,14 +1042,13 @@ func (a *Agent) keepNoticedDurable(text, scope string, replaced *store.Memory, d
 // [Agent.SetModel]'s sake: the last rung of the reflex ladder is the model the
 // conversation is talking to.
 func (a *Agent) reflexClient() reflex.Completer {
-	a.mu.Lock()
-	source, model := a.config.RolesSource, a.model
-	a.mu.Unlock()
-	named, err := reflex.Model(roles.Source(source), model)
+	reader := a.roleModels()
+	model := reader.model
+	named, err := reflex.Model(reader.Source(), model)
 	if err != nil {
 		return nil
 	}
-	fallback := reflex.FallbackModel(roles.Source(source), model)
+	fallback := reflex.FallbackModel(reader.Source(), model)
 	routed := a.routedCompleter()
 	if routed == nil {
 		return nil
@@ -1016,6 +1065,10 @@ type billedCompleter struct {
 }
 
 func (b billedCompleter) CompleteWithMessages(ctx context.Context, messages []ai.Message, options ...ai.Option) (*ai.Response, error) {
+	// A Factory quote may become active while a reflex job is queued.
+	if err := b.agent.checkUnquotedSideCall(ctx); err != nil {
+		return nil, err
+	}
 	// EVERY REFLEX CALL IS A MEMORY CALL, and the role is what keeps it off
 	// the status line: it runs beside an answer somebody is reading.
 	if !provider.RoleFrom(ctx).Known() {
@@ -1081,10 +1134,26 @@ func personTyped(user userMessage) bool {
 // session opened — a task's landing, a job's ending, an answer to a question —
 // is not armed, with one exception: the empty turn started to answer a line the
 // person typed in the last seconds of the turn before
-// ([userMessage.answersPerson]), which is answering them.
+// ([userMessage.answersPerson]), which is answering them. It also clears the
+// turn's refused mark, which belongs to one turn.
 func (a *Agent) armMemoryVerbs(user userMessage) {
 	if a.memory != nil {
 		a.memory.typed.Store(personTyped(user) || user.answersPerson)
+		a.memory.refused.Store(false)
+	}
+}
+
+// markRefused says a call in this turn did not run for want of a yes: the person
+// refused it, put its question away, or never answered. It keeps the pass after
+// the turn from reading the exchange for memory ([Agent.learnFromTurn]).
+//
+// A REFUSED CALL IS AN EVENT AND NEVER A RULE. The assistant's closing words
+// then talk about a tool that "was denied", and a small reading model takes
+// that for something the person said and keeps "shell commands are denied" for
+// every conversation they have. One answer to one question is not that.
+func (a *Agent) markRefused() {
+	if a.memory != nil {
+		a.memory.refused.Store(true)
 	}
 }
 
@@ -1112,14 +1181,14 @@ func (a *Agent) memoryTools() []bare.Tool {
 		Name:        "remember",
 		Description: rememberDescription,
 		Schema:      json.RawMessage(rememberSchemaJSON),
-		Execute: func(_ context.Context, args json.RawMessage) (string, bool, error) {
+		Execute: func(ctx context.Context, args json.RawMessage) (string, bool, error) {
 			var parsed struct {
 				Text       string `json:"text"`
 				Scope      string `json:"scope"`
 				Durability string `json:"durability"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			if !a.memory.typed.Load() {
 				return memoryNotTypedWords, true, nil
@@ -1146,12 +1215,12 @@ func (a *Agent) memoryTools() []bare.Tool {
 		Name:        "forget",
 		Description: forgetDescription,
 		Schema:      json.RawMessage(forgetSchemaJSON),
-		Execute: func(_ context.Context, args json.RawMessage) (string, bool, error) {
+		Execute: func(ctx context.Context, args json.RawMessage) (string, bool, error) {
 			var parsed struct {
 				Text string `json:"text"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			if strings.TrimSpace(parsed.Text) == "" {
 				return "Name the line to forget by its words.", true, nil
@@ -1185,7 +1254,7 @@ func (a *Agent) sayMemory(text string) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	event := Event{Kind: EventNotice, Text: text, Unrecorded: true}
+	event := Event{Kind: EventNotice, Text: text, Unrecorded: true, NoticeKind: NoticeKindMemory}
 	if a.hub.send(event) {
 		return
 	}
@@ -1272,7 +1341,7 @@ func appendMemoryFailureLog(path, via, reason, storeErr string) {
 func (a *Agent) startMemoryJob() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || a.workStopped || a.memoryCtx == nil {
+	if a.closed || a.journalClosing || a.workStopped || a.memoryCtx == nil {
 		return false
 	}
 	a.memoryJobs.Add(1)

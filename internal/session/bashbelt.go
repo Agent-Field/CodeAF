@@ -12,7 +12,7 @@ import (
 )
 
 // The experiment belt: one honest shell and the few hands that cannot be a
-// shell command (docs/design/bash-task-loop/DESIGN.md, Decision 1).
+// shell command.
 //
 // THE EXPERIMENT IS A SECOND BELT, NOT AN ENGINE CHANGE. A task worker's belt
 // is composed by the same [Agent.belt] as the conversation's, differentiated by
@@ -59,7 +59,10 @@ func bashBeltSourceCaps() bare.Caps {
 // in the order [Agent.belt] composes today's node belt so a worker sees the
 // same list minus what came off.
 func (a *Agent) bashBelt() []bare.Tool {
-	tools := []bare.Tool{a.branchBash()}
+	var tools []bare.Tool
+	if hand := a.branchBash(); hand.Name != "" {
+		tools = append(tools, a.skillScriptsGuardedBash(hand))
+	}
 	tools = append(tools, a.documentTool(), a.jobsTool(), a.manualTool())
 	// ASK IS OFF THIS BELT. A bash-belt worker coordinates through the plan CLI
 	// and reports through `plandb done`; there is no consent gate to reach the
@@ -85,9 +88,14 @@ func (a *Agent) bashBelt() []bare.Tool {
 	tools = append(tools, a.assignmentTools()...)
 	tools = append(tools, a.automationTools()...)
 	tools = append(tools, a.automationReportTools()...)
+	tools = append(tools, a.factoryTools()...)
+	tools = append(tools, a.floorTools()...)
 	tools = append(tools, a.harnessTools()...)
 	tools = append(tools, a.subharnessTools()...)
+	// Only workers with an owning conversation and an addressable task can publish.
+	tools = append(tools, a.shareTools()...)
 	tools = append(tools, a.memoryTools()...)
+	tools = append(tools, a.knowledgeTools()...)
 	tools = append(tools, a.anchorWorkspaceTools()...)
 	tools = append(tools, a.workspaceTools()...)
 	tools = append(tools, a.conversationTools()...)
@@ -119,6 +127,9 @@ func (a *Agent) branchBash() bare.Tool {
 			hand = tool
 			break
 		}
+	}
+	if hand.Name == "" {
+		return hand
 	}
 	// THE DESCRIPTION IS THE BRANCH'S OWN, because the cut it names is: the
 	// model reads a description that promises the last N lines and plans

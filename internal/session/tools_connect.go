@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/connect"
@@ -112,7 +113,7 @@ func (a *Agent) servicesTool() bare.Tool {
 			}
 			if len(args) > 0 {
 				if err := decodeToolArguments(args, &parsed); err != nil {
-					return "Invalid arguments: " + err.Error(), true, nil
+					return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 				}
 			}
 			return renderServices(a.connect.Services(), parsed.Filter, a.connectedFor), false, nil
@@ -238,11 +239,11 @@ func (a *Agent) useServiceTool() bare.Tool {
 				Tools   string `json:"tools"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			id := strings.TrimSpace(parsed.Service)
 			if id == "" {
-				return "Invalid arguments: service is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: service is required"), true, nil
 			}
 			return a.useService(ctx, id, parsed.Tools)
 		},
@@ -317,6 +318,10 @@ func (a *Agent) connectService(ctx context.Context, service connectStatus) (acco
 		return "", connectAnswerFailure(service.Name, answer)
 	}
 
+	if fresh, known := a.service(service.ID); known && fresh.Connected {
+		return fresh.Account, ""
+	}
+
 	// An account opened with a key has no page to send anybody to: the person
 	// has already done the only step there is, and the whole of what is left is
 	// one call that either works or says why not.
@@ -331,12 +336,12 @@ func (a *Agent) connectService(ctx context.Context, service connectStatus) (acco
 		return status.Account, ""
 	}
 
-	url, wait, err := a.connect.BeginAuth(ctx, service.ID, answer.key)
+	url, code, wait, err := a.connect.BeginAuth(ctx, service.ID, answer.key)
 	if err != nil {
 		a.sendConnect(Event{Kind: EventConnectDone, Service: service.ID, Failed: true})
 		return "", "Connecting " + service.Name + " did not work: " + connect.SignInFailureReason(err)
 	}
-	a.sendConnect(Event{Kind: EventConnectAuth, Service: service.ID, AuthURL: url})
+	a.sendConnect(Event{Kind: EventConnectAuth, Service: service.ID, AuthURL: url, AuthCode: code})
 
 	// The ceiling is on a context of this call's own, so the wait ends on the
 	// turn being interrupted OR on the person never finishing — and the two are
@@ -469,7 +474,13 @@ func (a *Agent) familyTools(service connectStatus) []bare.Tool {
 		}
 	}
 	if service.keyed() {
-		return []bare.Tool{a.serviceRequestTool(service)}
+		tools := []bare.Tool{a.serviceRequestTool(service)}
+		// A read the key PROVED arms its own read-only tool beside the raw
+		// call. Unproved, it is not on the belt (key_allowance.go).
+		if strings.EqualFold(service.ID, "stripe") && service.allows(connect.AllowanceInvoices) {
+			tools = append(tools, a.stripeListInvoicesTool(service))
+		}
+		return tools
 	}
 	return nil
 }
@@ -552,10 +563,10 @@ func (a *Agent) serviceRequestTool(service connectStatus) bare.Tool {
 				Body   string `json:"body"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			if strings.TrimSpace(parsed.Path) == "" {
-				return "Invalid arguments: path is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: path is required"), true, nil
 			}
 			if failed := a.serviceStanding(ctx, id, name); failed != "" {
 				return failed, true, nil
@@ -580,11 +591,11 @@ func (a *Agent) gmailSearchTool() bare.Tool {
 				Max   *int   `json:"max"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			query := strings.TrimSpace(parsed.Query)
 			if query == "" {
-				return "Invalid arguments: query is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: query is required"), true, nil
 			}
 			limit := gmailSearchDefaultMax
 			if parsed.Max != nil && *parsed.Max > 0 {
@@ -613,11 +624,11 @@ func (a *Agent) gmailReadTool() bare.Tool {
 				ID string `json:"id"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			id := strings.TrimSpace(parsed.ID)
 			if id == "" {
-				return "Invalid arguments: id is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: id is required"), true, nil
 			}
 			client, failed := a.serviceClient(ctx, "google", "Google")
 			if failed != "" {
@@ -643,11 +654,11 @@ func (a *Agent) slackSearchTool() bare.Tool {
 				Max   *int   `json:"max"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			query := strings.TrimSpace(parsed.Query)
 			if query == "" {
-				return "Invalid arguments: query is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: query is required"), true, nil
 			}
 			limit := slackSearchDefaultMax
 			if parsed.Max != nil && *parsed.Max > 0 {
@@ -677,14 +688,14 @@ func (a *Agent) slackReadThreadTool() bare.Tool {
 				TS      string `json:"ts"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			channel, ts := strings.TrimSpace(parsed.Channel), strings.TrimSpace(parsed.TS)
 			if channel == "" {
-				return "Invalid arguments: channel is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: channel is required"), true, nil
 			}
 			if ts == "" {
-				return "Invalid arguments: ts is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: ts is required"), true, nil
 			}
 			client, failed := a.serviceClient(ctx, "slack", "Slack")
 			if failed != "" {
@@ -710,7 +721,7 @@ func (a *Agent) slackListChannelsTool() bare.Tool {
 				Max    *int   `json:"max"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			limit := slackChannelDefaultMax
 			if parsed.Max != nil && *parsed.Max > 0 {
@@ -754,13 +765,13 @@ func (a *Agent) gmailSendTool() bare.Tool {
 				Body    string `json:"body"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			if strings.TrimSpace(parsed.To) == "" {
-				return "Invalid arguments: to is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: to is required"), true, nil
 			}
 			if strings.TrimSpace(parsed.Subject) == "" && strings.TrimSpace(parsed.Body) == "" {
-				return "Invalid arguments: a message needs a subject or a body", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: a message needs a subject or a body"), true, nil
 			}
 			client, failed := a.serviceClient(ctx, "google", "Google")
 			if failed != "" {
@@ -787,13 +798,13 @@ func (a *Agent) slackSendTool() bare.Tool {
 				ThreadTS string `json:"thread_ts"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			if strings.TrimSpace(parsed.Channel) == "" {
-				return "Invalid arguments: channel is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: channel is required"), true, nil
 			}
 			if strings.TrimSpace(parsed.Text) == "" {
-				return "Invalid arguments: text is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: text is required"), true, nil
 			}
 			client, failed := a.serviceClient(ctx, "slack", "Slack")
 			if failed != "" {
@@ -823,13 +834,13 @@ func (a *Agent) calendarCreateTool() bare.Tool {
 				Description string `json:"description"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			if strings.TrimSpace(parsed.Title) == "" {
-				return "Invalid arguments: title is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: title is required"), true, nil
 			}
 			if strings.TrimSpace(parsed.Start) == "" {
-				return "Invalid arguments: start is required, as 2026-08-18T09:00:00Z or YYYY-MM-DD", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: start is required, as 2026-08-18T09:00:00Z or YYYY-MM-DD"), true, nil
 			}
 			client, failed := a.serviceClient(ctx, "google", "Google")
 			if failed != "" {
@@ -856,11 +867,11 @@ func (a *Agent) calendarListTool() bare.Tool {
 				To   string `json:"to"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			from, to := strings.TrimSpace(parsed.From), strings.TrimSpace(parsed.To)
 			if from == "" || to == "" {
-				return "Invalid arguments: from and to are both required, as YYYY-MM-DD", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: from and to are both required, as YYYY-MM-DD"), true, nil
 			}
 			client, failed := a.serviceClient(ctx, "google", "Google")
 			if failed != "" {
@@ -905,6 +916,16 @@ func (a *Agent) serviceClient(ctx context.Context, id, name string) (*http.Clien
 // hand the model when it could not be put right, and with NOTHING when the
 // account is ready — see [Agent.serviceClient] for the law it holds.
 func (a *Agent) serviceStanding(ctx context.Context, id, name string) string {
+	failed := a.serviceStandingCheck(ctx, id, name)
+	if failed == "" {
+		if noter, ok := a.connect.(useNoter); ok {
+			_ = noter.NoteUse(id, a.id, a.config.Workspace, time.Now())
+		}
+	}
+	return failed
+}
+
+func (a *Agent) serviceStandingCheck(ctx context.Context, id, name string) string {
 	if a.connect == nil {
 		return name + " is not reachable from this conversation."
 	}

@@ -1,0 +1,136 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
+)
+
+// CanvasesFile is the legacy organization canvas index, read until the first
+// write. Canvas-core keeps the actual canvas data in CanvasRoot.
+const CanvasesFile = "factory-canvases.json"
+
+const canvasesSchema = `CREATE TABLE IF NOT EXISTS canvas_index (
+	singleton INTEGER PRIMARY KEY CHECK (singleton = 1), doc TEXT NOT NULL
+);`
+
+func (st *Store) CanvasRoot() string {
+	return filepath.Join(st.root, "canvases")
+}
+
+// Canvases returns the index. A file or row that cannot be read is an
+// error, so an edit can never replace a damaged index with an empty one.
+func (st *Store) Canvases() (factory.OrgCanvases, error) {
+	note("Canvases")
+	db, err := st.wsDB(false)
+	if err != nil {
+		return nil, err
+	}
+	if db == nil {
+		return st.legacyCanvases()
+	}
+	return st.readCanvases(db)
+}
+
+func (st *Store) readCanvases(q interface{ QueryRow(string, ...any) *sql.Row }) (factory.OrgCanvases, error) {
+	var raw []byte
+	err := q.QueryRow("SELECT doc FROM canvas_index WHERE singleton=1").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return st.legacyCanvases()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return decodeCanvases(raw)
+}
+
+func (st *Store) legacyCanvases() (factory.OrgCanvases, error) {
+	raw, err := os.ReadFile(filepath.Join(st.root, CanvasesFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return factory.OrgCanvases{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return decodeCanvases(raw)
+}
+
+func decodeCanvases(raw []byte) (factory.OrgCanvases, error) {
+	out := factory.OrgCanvases{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, errors.New("the organization's canvases cannot be read")
+	}
+	if out == nil {
+		out = factory.OrgCanvases{}
+	}
+	return out, nil
+}
+
+func putCanvases(tx *sql.Tx, all factory.OrgCanvases) error {
+	raw, err := json.Marshal(all)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO canvas_index (singleton,doc) VALUES (1,?)
+		ON CONFLICT(singleton) DO UPDATE SET doc=excluded.doc`, string(raw))
+	return err
+}
+
+func (st *Store) Canvas(id string) (factory.OrgCanvas, bool, error) {
+	all, err := st.Canvases()
+	c, ok := all[id]
+	return c, ok, err
+}
+
+// EditCanvases changes the index and removed registrations in one transaction.
+func (st *Store) EditCanvases(edit func(factory.OrgCanvases) (bool, error)) (factory.OrgCanvases, error) {
+	var out factory.OrgCanvases
+	err := st.wsTx(func(tx *sql.Tx) error {
+		all, err := st.readCanvases(tx)
+		if err != nil {
+			return err
+		}
+		before := make(map[string]bool, len(all))
+		for id, canvas := range all {
+			before[id] = canvas.Private
+		}
+		changed, err := edit(all)
+		if err != nil {
+			return err
+		}
+		out = all
+		if !changed {
+			return nil
+		}
+		for id, private := range before {
+			canvas, kept := all[id]
+			if !kept || canvas.Private && !private {
+				if err := deleteResource(tx, "canvas", id); err != nil {
+					return err
+				}
+			}
+		}
+		return putCanvases(tx, all)
+	})
+	return out, err
+}
+
+// RegisterCanvas keeps the canvas index and its registration in one commit.
+func (st *Store) RegisterCanvas(c factory.OrgCanvas, row Resource, grant *acl.Grant, rev int) error {
+	return st.wsTx(func(tx *sql.Tx) error {
+		all, err := st.readCanvases(tx)
+		if err != nil {
+			return err
+		}
+		if err := st.writeRegisteredResource(tx, row, false, grant, &rev); err != nil {
+			return err
+		}
+		all[c.ID] = c
+		return putCanvases(tx, all)
+	})
+}

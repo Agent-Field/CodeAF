@@ -23,10 +23,7 @@ import (
 // THE MODEL'S OWN CELL — `glm-5.3-flash (deepinfra)` — so the two halves of
 // "who is answering" read as one word (render.go's [app.modelRiderAt]).
 //
-// THE CONVERSATION'S NAME IS NOT ON IT. It was, from 2026-09-09 until
-// 2026-09-17, and the owner ruled it off: a title takes up the room the
-// numbers need, and it is already on the tab strip and the breadcrumb bar
-// (chattabs.go, title.go). The machine on a `--host` session still leads the
+// THE CONVERSATION'S NAME IS NOT ON IT. The machine on a `--host` session still leads the
 // line — it is the half nobody can reconstruct from anything else on screen.
 //
 // THE NUMBERS ARE GROUPED BY THE QUESTION EACH GROUP ANSWERS, three cells of
@@ -101,7 +98,7 @@ func segGroup(kind hudSeg) hudGroup {
 		return groupElse
 	case segYolo:
 		return groupPosture
-	case segRate, segLink, segQuestions, segState:
+	case segRate, segLink, segQuestions, segFiles, segSeal, segState:
 		return groupAlive
 	}
 	return groupOff
@@ -327,7 +324,7 @@ type statusDoor struct {
 // doorKinds is which segments are doors at all.
 func doorKind(kind hudSeg) bool {
 	switch kind {
-	case segCost, segCache, segCtx, segETA:
+	case segCost, segCache, segCtx, segETA, segFiles:
 		return true
 	}
 	return false
@@ -344,7 +341,7 @@ func (a *app) markDoors(parts []hudPart, base, row int) {
 	for i, part := range parts {
 		at += ansi.StringWidth(partSep(parts, i))
 		width := ansi.StringWidth(part.text)
-		if doorKind(part.kind) {
+		if doorKind(part.kind) && (part.kind != segFiles || a.filesMoveFailed()) {
 			a.doors = append(a.doors, statusDoor{kind: part.kind, span: hudSpan{from: at, to: at + width}, row: row})
 		}
 		if part.kind == segCost {
@@ -384,6 +381,10 @@ func (a *app) doorPress(door statusDoor) (tea.Cmd, bool) {
 		return a.openSpending(spendTodayKey), true
 	case segCtx, segETA:
 		return a.runStatusNote(), true
+	case segFiles:
+		if a.filesMoveFailed() {
+			return a.retryFilesMove(), true
+		}
 	}
 	return nil, false
 }
@@ -429,15 +430,13 @@ func (a *app) runStatusNote() tea.Cmd {
 //
 // THE LADDER IS [seamLadder], read top to bottom, and it never clips.
 //
-// THREE CELLS ON THIS CLUSTER ARE CONTROLS AND ALL THREE RETURN THEIR COLUMNS:
-// the model opens the picker ([app.legendModelPress]), the rung walks one step
-// ([app.legendEffortPress]) and the approvals chip walks the gate's wheel one
-// stop ([app.legendApprovalPress]). The rider stands between the model and
-// the rung — the owner's ruling of 2026-09-17 that the model and its machine
-// read as one thing — and is outside the model's span, so a press on `via`
-// opens nothing; the rung and the chip are measured past it (seamSpans). A
-// room comes through [app.roomSeamIdentity] with the way out where the name
-// slot is.
+// THREE CELLS ON THIS CLUSTER ARE CONTROLS AND ALL THREE RETURN THEIR COLUMNS: the model
+// opens the picker ([app.legendModelPress]), the rung walks one step
+// ([app.legendEffortPress]) and the approvals chip walks the gate's wheel one stop
+// ([app.legendApprovalPress]). The rider stands between the model and the rung because the
+// model and its machine read as one thing. It is outside the model's span, so a press on
+// `via` opens nothing; the rung and the chip are measured past it (seamSpans). A room
+// comes through [app.roomSeamIdentity] with the way out where the name slot is.
 func (a *app) seamIdentity(width, room int, tier seamTier) (string, hudSpan, hudSpan, hudSpan) {
 	pieces := a.seamPieces(width)
 	return seamLay(&pieces, room, tier)
@@ -502,12 +501,8 @@ type seamPieces struct {
 }
 
 func (a *app) seamPieces(width int) seamPieces {
-	// THE NAME SLOT IS EMPTY ON A CONVERSATION. The title stood here from
-	// 2026-09-09 (with the folder standing in until the session had named
-	// itself) until the owner ruled it off on 2026-09-17: it took the room the
-	// numbers need, and the tab strip and the breadcrumb bar already say it.
-	// The slot is still a slot because a room writes its way out into it
-	// (roomseam.go).
+	// THE NAME SLOT IS EMPTY ON A CONVERSATION. The slot is still a slot because a room
+	// writes its way out into it (roomseam.go).
 	//
 	// THE MODEL KEEPS ITS FULL ADDRESS, AND HOW HARD IT IS ASKED TO THINK IS THE
 	// CELL AFTER IT. The level used to be spelled onto the id with a colon —
@@ -524,14 +519,14 @@ func (a *app) seamPieces(width int) seamPieces {
 	// AND A PINNED LANE RIDES THE ID AS `@lane` ([app.modelWord]), which is the
 	// one place the pin is written on the chrome: the status row and the phone
 	// deck take the same word from the same function.
-	pieces := seamPieces{host: a.host, model: a.modelWord(), exchange: a.modelCycleSuffix(),
+	pieces := seamPieces{host: a.seamHost(), model: a.modelWord(), exchange: a.modelCycleSuffix(),
 		project: a.seamProjectWord()}
 	// AND IN A MANAGED TEAM THE SLOT SAYS WHERE THE WORDS GO, once there are
 	// words: the empty box says it as its placeholder (teamrailpointer.go's
 	// [app.trafficHint]), and the first keystroke took the placeholder away with
 	// the one fact a person typing to a team needs. `to ◆ manager`, or
 	// `to @web` with a member in front.
-	if !a.input.empty() {
+	if !a.input.empty() && a.liveFront() == nil {
 		pieces.name = a.trafficHint()
 	}
 	if pieces.model != "" {
@@ -603,8 +598,7 @@ var seamLadder = []seamTry{
 //
 // THE RIDER IS WRITTEN ONTO THE MODEL — `glm-5.3-flash (deepinfra)` — and the
 // rung and the gate come after the pair, so the two halves of "who is
-// answering" are never separated by a cell about something else (the owner's
-// ruling of 2026-09-17).
+// answering" are never separated by a cell about something else.
 func (p seamPieces) lay(try seamTry, room int) (string, hudSpan, hudSpan, hudSpan, bool) {
 	none := hudSpan{}
 	if try.cut && p.name == "" {

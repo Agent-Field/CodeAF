@@ -11,7 +11,7 @@ import (
 
 // The one-action envelope, and the road a malformed response takes.
 //
-// THE ENVELOPE IS THE EXPERIMENT'S SECOND BET (docs/design/bash-task-loop/
+// THE ENVELOPE IS THE EXPERIMENT'S SECOND BET (the implementation
 // DESIGN.md, Decision 2): a bash-belt worker gets the one-action discipline —
 // exactly one tool call per response — in exchange for parallelism moving into
 // the shell, where `&` and `xargs -P` have always lived. A response carrying
@@ -124,11 +124,11 @@ func (a *Agent) beltCarries(name string) bool {
 func (a *Agent) rejectBashEnvelope(hub *eventHub, calls []ai.ToolCall, diagnostic string) {
 	if bashCallsAddressable(calls) {
 		for _, call := range calls {
-			a.record(ai.Message{
+			a.recordToolResult(ai.Message{
 				Role:       "tool",
 				ToolCallID: call.ID,
 				Content:    []ai.ContentPart{{Type: "text", Text: diagnostic}},
-			})
+			}, toolResult{text: diagnostic, isError: true, harness: true})
 			hub.send(Event{
 				Kind:        EventToolFailed,
 				Tool:        call.Function.Name,

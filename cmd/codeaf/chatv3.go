@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,16 +16,20 @@ import (
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/codexauth"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/connect"
+	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/gitidentity"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/handoff"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/leave"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/openrouterauth"
 	"github.com/Agent-Field/codeaf/internal/resident"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -34,6 +37,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/store"
 	"github.com/Agent-Field/codeaf/internal/subharness"
+	"github.com/Agent-Field/codeaf/internal/syncsetup"
 	"github.com/Agent-Field/codeaf/internal/trace"
 	"github.com/Agent-Field/codeaf/internal/tui3"
 	codeupdate "github.com/Agent-Field/codeaf/internal/update"
@@ -97,6 +101,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	reasoning := flags.String("reasoning", "", "reasoning override: auto (inherit), low, medium, high, xhigh or max; off is an alias for auto")
 	host := flags.String("host", "", "run the session on another machine over ssh: host, user@host, or host:path/to/project")
 	at := flags.String("at", "", "reach a machine that has no ssh, by the name `codeaf serve` prints there: otter-lamp-42, or otter-lamp-42:path/to/project")
+	org := flags.String("org", "", "run the session on your organization's server: its address, such as https://org.example.com")
 	// --no-host is the escape hatch off the local dial, and it means here
 	// exactly what it means on `codeaf engine`: open this conversation in this
 	// process and never look for a session host. It exists because a fallback
@@ -118,9 +123,17 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		"how many dollars an unattended --yolo session may carry its own work on (env CODEAF_MAX_COST)")
 	debug := flags.Bool("debug", false,
 		debugFlagHelp()+" · /debug turns it on mid-session")
+	// The three live flags of a headless turn (chat_once_live.go).
+	onceEvents := flags.String("events", "", "with --once: copy every line of this conversation's record to this file as it is written")
+	onceSteer := flags.String("steer", "", "with --once: read each line appended to this file as a note into the running turn")
+	onceJSON := flags.Bool("json", false, "with --once: print one machine-readable object {ok, stop, answer, model, error} instead of the reply")
 	if err := parseCommandFlags(flags, reorder(flags, args)); err != nil {
 		return err
 	}
+	if (*onceEvents != "" || *onceSteer != "" || *onceJSON) && strings.TrimSpace(*once) == "" {
+		return fmt.Errorf("--events, --steer and --json go with --once")
+	}
+	chatOnceLive = onceLive{events: *onceEvents, steer: *onceSteer, json: *onceJSON}
 	// THE RECORD'S SWITCH IS READ HERE AND THE RUN ID IS MINTED HERE, at the
 	// door, before anything can make a call — because a record written under a
 	// second id, or under none, is a record nothing can be joined to. The id is
@@ -139,9 +152,9 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		// the sessions there ARE, so naming one on the command line is the other
 		// door, and nobody is watching a headless one.
 		if pickSession {
-			return fmt.Errorf(`usage: codeaf resume [--model slug] [--reasoning level] [--host host[:path]] [--at name[:path]] [--no-host] [--no-compact] [--yolo [--max-hours n] [--max-cost n]] [--one-model] [--debug]`)
+			return fmt.Errorf(`usage: codeaf resume [--model slug] [--reasoning level] [--host host[:path]] [--at name[:path]] [--org https://host] [--no-host] [--no-compact] [--yolo [--max-hours n] [--max-cost n]] [--one-model] [--debug]`)
 		}
-		return fmt.Errorf(`usage: codeaf chat [--model slug] [--reasoning level] [--session path] [--host host[:path]] [--at name[:path]] [--no-host] [--once "text"] [--no-compact] [--yolo [--max-hours n] [--max-cost n]] [--one-model] [--debug]`)
+		return fmt.Errorf(`usage: codeaf chat [--model slug] [--reasoning level] [--session path] [--host host[:path]] [--at name[:path]] [--org https://host] [--no-host] [--once "text"] [--no-compact] [--yolo [--max-hours n] [--max-cost n]] [--one-model] [--debug]`)
 	}
 	// --one-model is about THIS machine's settings rows, and over --host the
 	// rows that answer are the far machine's (chatv3_host.go). A flag that
@@ -171,7 +184,24 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	// which they meant would open a conversation on a machine they did not
 	// name.
 	if strings.TrimSpace(*host) != "" && strings.TrimSpace(*at) != "" {
-		return fmt.Errorf("--host reaches a machine over ssh and --at reaches one through a relay: name one or the other, not both")
+		return fmt.Errorf("--host reaches a machine over ssh and --at reaches one through the relay: name one or the other, not both")
+	}
+	// --org IS THE FOURTH WAY TO NAME WHERE THE CONVERSATION IS, and it refuses
+	// what --at refuses (chatv3_org.go's check), beside the --at refusals above
+	// and before anything is resolved on this machine.
+	if strings.TrimSpace(*org) != "" {
+		if err := (orgLaunch{
+			target:    strings.TrimSpace(*org),
+			noCompact: *noCompact,
+			yolo:      *yolo,
+			budget:    chatBudget(*maxHours, *maxCost).Set(),
+			oneModel:  *oneModel,
+			noHost:    *noHost,
+			host:      *host,
+			at:        *at,
+		}).check(); err != nil {
+			return err
+		}
 	}
 
 	// A BUDGET IS A SENTENCE ABOUT AN UNATTENDED SESSION, so it is refused
@@ -185,7 +215,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	// cannot travel at all and each door says so in its own words
 	// (chatv3_host.go's and chatv3_at.go's checks); two refusals for one flag
 	// would send somebody to add --yolo and straight into the second one.
-	if budget := chatBudget(*maxHours, *maxCost); budget.Set() && !*yolo && strings.TrimSpace(*host) == "" && strings.TrimSpace(*at) == "" {
+	if budget := chatBudget(*maxHours, *maxCost); budget.Set() && !*yolo && strings.TrimSpace(*host) == "" && strings.TrimSpace(*at) == "" && strings.TrimSpace(*org) == "" {
 		return fmt.Errorf("--max-hours and --max-cost bound a session that carries its own work on; say --yolo as well, or leave them off")
 	}
 	// A picker with nobody watching is not a picker. --once is the headless
@@ -262,7 +292,29 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		return finishChatRestart(err, restart, "")
 	}
 
-	// The fourth door, and the only one with no machine in it: this workspace's
+	// THE ORGANIZATION'S DOOR, and it forks beside --at for --at's reason: the
+	// conversation, its models, its keys and its folder are the far side's, and
+	// resolving this machine's would be answering a launch nobody asked for. It
+	// differs from --at only in what carries the frames (chatv3_org.go).
+	if address := strings.TrimSpace(*org); address != "" {
+		err := openChatV3Org(orgLaunch{
+			target:    address,
+			session:   strings.TrimSpace(*file),
+			model:     strings.TrimSpace(*model),
+			level:     level,
+			once:      strings.TrimSpace(*once),
+			pick:      pickSession,
+			noCompact: *noCompact,
+			yolo:      *yolo,
+			budget:    chatBudget(*maxHours, *maxCost).Set(),
+			oneModel:  *oneModel,
+			noHost:    *noHost,
+			restart:   restart,
+		})
+		return finishChatRestart(err, restart, "")
+	}
+
+	// The fifth door, and the only one with no machine in it: this workspace's
 	// own session host, on a unix socket. It is the ordinary road for an
 	// interactive launch — the work outlives this terminal and the next window
 	// here joins the same conversation — and [v3HostRoad] names the launches
@@ -282,7 +334,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	// way it is shown on the surface's own notice line below rather than printed
 	// into a terminal the surface is about to take over.
 	entryNotice := ""
-	if workspace, take := v3HostRoad(v3HostChoice{
+	hostWorkspace, take := v3HostRoad(v3HostChoice{
 		noHost: *noHost,
 		once:   strings.TrimSpace(*once) != "",
 		// THE SWITCH AND NOT THE FLAG. --debug has already turned the record on
@@ -292,9 +344,10 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		// record ([v3HostChoice.debug]).
 		debug: trace.Enabled(),
 		setup: !v3MachineIsSetUp(),
-	}); take {
+	})
+	if take {
 		err := openChatV3Local(localLaunch{
-			workspace: workspace,
+			workspace: hostWorkspace,
 			session:   strings.TrimSpace(*file),
 			model:     strings.TrimSpace(*model),
 			level:     level,
@@ -311,7 +364,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		case errors.As(err, &unreachable):
 			entryNotice = "this conversation opened in this terminal instead, and ends with it: " + unreachable.reason
 		default:
-			return finishChatRestart(err, restart, workspace)
+			return finishChatRestart(err, restart, hostWorkspace)
 		}
 	}
 
@@ -342,6 +395,11 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	}
 	seed := v3Options{
 		Model: *model,
+		// Anchor the in-process launch (--no-host, --debug, CODEAF_DEBUG=1, or a
+		// fallback from the host road) to the same resolved workspace the hosted
+		// door hands the engine, so both doors open the folder with the same
+		// project identity, memories and rules.
+		Workspace: hostWorkspace,
 		// A TERMINAL DOOR IS STEERED unless --once is it: --once is the
 		// headless fork below. The seed carries the fact into the boot
 		// launch, the seam's /new and /resume, and the hosted shape.
@@ -371,6 +429,13 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		// neither of them is a gate that quietly opens because the terminal
 		// happens to be a pipe.
 		cfg.AskConsent = false
+		// AND ITS COMMANDS ARE FENCED to the folder it runs in (fence.go):
+		// nobody watches them, so the jail holds what a person would have.
+		fence, err := unattendedFence(workspace, settings.ProfileDir)
+		if err != nil {
+			return err
+		}
+		cfg.Fence = fence
 		// AND NOTHING MAY BE SET UP HERE. An automation spends money at times
 		// nobody chose, so it needs a yes; a headless run has nobody to give
 		// one, and a clock that armed it anyway would be the harness agreeing on
@@ -428,7 +493,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	// which is the safe direction and not the useful one ([beltWatch] states the
 	// ordering problem this closes).
 	launch.Subharnesses.Belt.watch(agent.ToolOnBelt)
-	if notice != "" {
+	if cfg.SessionFile != launch.SessionFile {
 		// The session file moved under us, so everything downstream that names
 		// it — /help, /new, the resumed line — has to name the new one.
 		transcript, resumed = cfg.SessionFile, false
@@ -481,7 +546,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	draft := ""
 	if keepDraft {
 		if dir, err := v3Dir(); err == nil {
-			draft = tui3.DraftFile(dir, workspace)
+			draft = tui3.ChatDraftFile(dir, "", workspace, cfg.SessionFile)
 		}
 	}
 	// THE AGENT-BUILDING SEAM (chatv3_process.go's [v3Seam]). Every conversation
@@ -511,6 +576,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	err = runSurface(ctx, tui3.Options{
 		Agent:             agent,
 		Build:             buildinfo.String(),
+		Seal:              sealSeamOf(agent, cfg.Seals),
 		UnreadProfileKeys: append([]string(nil), proc.UnreadProfileKeys...),
 		// The memory place reads the conversation's store; a store that would not
 		// open supplies no seam.
@@ -671,7 +737,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		// the top of the conversation — rather than growing surfaces of their
 		// own. An ordinary attended launch with the same file on disk is still
 		// shown nothing whatever.
-		Notice:        joinV3Notices(entryNotice, notice, session.UnattendedNotice(cfg), buildinfo.StaleNotice()),
+		Notice:        v3Interrupted(cfg, joinV3Notices(entryNotice, notice, session.UnattendedNotice(cfg), buildinfo.StaleNotice(), v3UpgradeNotice(cfg.Place.Dir, cfg.Interactive))),
 		ContextWindow: cfg.ContextWindow,
 		History:       recall,
 		DraftFile:     draft,
@@ -779,6 +845,12 @@ type v3Options struct {
 	// posture every session has always had, where the model stopping is the
 	// session stopping.
 	Budget session.Budget
+	// LaunchDir is where the person stood, when the door knows it better than
+	// the process does. Empty is the process's own launch directory, which is
+	// every terminal door; `codeaf app` holds conversations in many folders
+	// from one process started wherever the desktop app was, so it names the
+	// workspace the person asked for instead.
+	LaunchDir string
 }
 
 // joinV3Notices puts the launch's dim lines on one row, in the order they were
@@ -874,7 +946,7 @@ func openV3Launch(proc *v3Process, opts v3Options) (*v3Launch, error) {
 	// resolved once, at the door (chatv3_process.go). Everything below this line
 	// is a function of the DIRECTORY this conversation is about, which is the
 	// whole of what makes a launch different from the process it runs in.
-	settings := proc.Settings
+	settings := proc.launchSettings()
 	chosen := v3TalkModel(opts.Model, settings)
 	// WHERE THE PERSON IS STANDING, which is not the same fact as which project
 	// this is: `codeaf` typed in repo/cmd/ is a conversation about the
@@ -882,6 +954,9 @@ func openV3Launch(proc *v3Process, opts v3Options) (*v3Launch, error) {
 	// (Decision 26). A door that named a workspace has already answered the
 	// project question and its answer is taken as given.
 	launchDir := proc.LaunchDir
+	if named := strings.TrimSpace(opts.LaunchDir); named != "" {
+		launchDir = named
+	}
 
 	project, owned := v3Workspace(launchDir, opts.Workspace)
 	found, err := v3ResolveSession(strings.TrimSpace(opts.Session), project,
@@ -914,17 +989,27 @@ func openV3Launch(proc *v3Process, opts v3Options) (*v3Launch, error) {
 	var taskLanded func(session.TaskLanding)
 	// AN INDEPENDENT JUDGE CANNOT SHARE THE CREW MODEL. A one-model
 	// launch therefore leaves this optional scoring to an ordinary launch;
-	// it must neither judge new landings nor sweep earlier pending work.
-	if !opts.OneModel {
-		taskLanded = poolJudgeHook(settings, settings.ProfileDir, workspace,
-			config.CrewCatalog, poolJudgeAsk(proc.liveSettings(settings), settings.ProfileDir), time.Now, "task")
+	// it must neither judge new landings nor sweep earlier pending work. The
+	// saved one-model setting can change while this process runs, so the hook
+	// and the sweep read it themselves at the moment they would ask
+	// ([poolJudgeStandsDown]).
+	if !opts.OneModel && !v3HasDefaultModelPin(settings.ProfileDir) {
+		if config.ModelPoolAt(settings.ProfileDir).CanRead() {
+			held := proc.poolErrands
+			hook := poolJudgeHookContext(held.ctx, settings, settings.ProfileDir,
+				config.CrewCatalog, poolJudgeAsk(proc.liveSettings(settings), settings.ProfileDir), time.Now, "task")
+			taskLanded = func(landing session.TaskLanding) {
+				held.goCtx("pool/judge", func(context.Context) { hook(landing) })
+			}
+		}
 		// The runs a live process would have judged but a process death left unjudged,
 		// and the headless doors that never had this hook: at start, on a goroutine
 		// nobody waits on, judge the resumed session's own final-state nodes and the
 		// pending file's rows, each exactly once, bounded so it never holds the prompt. The
 		// process tracker cancels and joins it at close.
-		poolErrandGoCtx(settings.ProfileDir, "pool/judge-sweep", func(ctx context.Context) {
-			poolJudgeSweepRun(ctx, settings, settings.ProfileDir, found.Place.Tasks(),
+		poolProfile := config.ProfilePath(settings.ProfileDir, "")
+		poolErrandGoCtx(proc.poolErrands, "pool/judge-sweep", func(ctx context.Context) {
+			poolJudgeSweepRun(ctx, settings, poolProfile, found.Place.Tasks(),
 				config.CrewCatalog, poolJudgeAsk(proc.liveSettings(settings), settings.ProfileDir), time.Now)
 		})
 	}
@@ -972,7 +1057,7 @@ func openV3Launch(proc *v3Process, opts v3Options) (*v3Launch, error) {
 // resumes the person's newest conversation in a project, and an automation
 // that did that would be writing into somebody's chat.
 func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place session.Place, transcript string, taskLanded func(session.TaskLanding)) (session.Config, *catalog.Catalog, v3Subharness, error) {
-	settings := proc.Settings
+	settings := proc.launchSettings()
 	chosen := v3TalkModel(opts.Model, settings)
 	// The model catalog and the sub-harness registry, borrowed from the process
 	// rather than opened here (chatv3_process.go states why each must be one).
@@ -1011,6 +1096,12 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 	}
 
 	cfg := session.Config{
+		// The page names codeaf's own data folder when CODEAF_HOME moved it
+		// ([session.Config.StateHome]), so a model that read `~/.codeaf` in the
+		// manual does not go looking in the person's default home instead.
+		StateHome:      v3StateHome(),
+		TeamComputers:  teamComputers,
+		TeamsPaired:    teamPaired,
 		Workspace:      workspace,
 		Model:          chosen,
 		APIKey:         settings.APIKey,
@@ -1113,6 +1204,9 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 		// ask: this session wants the fastest endpoint, not the dearest one
 		// wearing the model's name (internal/provider's latencyPriceCeiling).
 		ModelPrice: activeModels.PriceNow,
+		// And where that price is published: a floating alias lists no
+		// endpoints of its own, so a quoted turn reads its target's.
+		PricedID: activeModels.PricedID,
 		// Where a conversation goes when nothing serving its model will take the
 		// request at all. Closures again, and for the same reason as the vision
 		// gate: the question is about the model the failing turn was ON, which
@@ -1187,9 +1281,20 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 	// What this session may do without asking, which model answers its
 	// auxiliary calls, and what it may spend. All three are settings rows, and a
 	// row that cannot be read stops the launch here rather than downstream.
-	cfg, err := applyV3Governance(cfg, settings.ProfileDir, opts.Yolo, opts.OneModel)
+	pinnedDefault := v3HasDefaultModelPin(settings.ProfileDir)
+	cfg, err := applyV3Governance(cfg, settings.ProfileDir, opts.Yolo, opts.OneModel || pinnedDefault)
 	if err != nil {
 		return session.Config{}, nil, v3Subharness{}, err
+	}
+	// Keep task admission and its spending guards for profile and environment
+	// pins. The measurement flag retains its own launch behavior.
+	if pinnedDefault && !opts.OneModel {
+		// A default pin is not the launch flag: a fallback the person names
+		// for this conversation stays theirs.
+		cfg.DefaultPinned = true
+		cfg.RouteCrew = func(ask config.CrewAsk) (crewroute.Decision, error) {
+			return config.RoutePinnedCrew(settings.ProfileDir, firstNonEmptyString(ask.ChatModel, chosen), ask.Task)
+		}
 	}
 	// AND WHO THIS SESSION IS WORKING FOR (internal/session's
 	// principal.go): the unattended flag and its ceiling, plus the door's own
@@ -1199,7 +1304,7 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 	cfg.Unattended = opts.Yolo
 	cfg.Interactive = opts.Interactive
 	if !opts.Interactive {
-		gate := v3ApprovalGate{workspace: cfg.Workspace, profileDir: settings.ProfileDir, headless: true}
+		gate := &v3ApprovalGate{workspace: cfg.Workspace, profileDir: settings.ProfileDir, headless: true}
 		cfg.ApprovalGate = gate
 		cfg.ApprovalPolicy, cfg.Guardian, err = gate.Build(cfg.ApprovalPosture)
 		if err != nil {
@@ -1226,6 +1331,8 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 		cfg.Media = v3MediaClient(mediaSettings)
 		cfg.MediaModel = v3MediaModel(activeModels, settings.ProfileDir, cfg.RolesSource, cfg.OneModel)
 		cfg.MediaPick = v3MediaPick(activeModels)
+		cfg.MediaAdmission = v3MediaAdmission(activeModels, settings.ProfileDir, cfg.RolesSource)
+		cfg.PictureRoute = v3PictureRoute(activeModels, settings.ProfileDir, cfg.RolesSource)
 	}
 
 	// AND THE RUN DOOR IS BUILT FROM THE SAME PAIR. A saved harness may name a
@@ -1239,8 +1346,9 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 	// the same row in `/files`. Left out, the run's belt fell to the legacy dot
 	// directory and recorded nothing, which made a harness's work invisible.
 	cfg.RunHarness = v3RunHarness(harnesses, settings, chosen, workspace, session.HarnessBeltSeams{
-		Media: cfg.Media, MediaModel: cfg.MediaModel, MediaPick: cfg.MediaPick,
-		Place: cfg.Place, ArtifactsIndex: cfg.ArtifactsIndex,
+		Media: cfg.Media, MediaModel: cfg.MediaModel, MediaPick: cfg.MediaPick, MediaAdmission: cfg.MediaAdmission,
+		PictureRoute: cfg.PictureRoute,
+		Place:        cfg.Place, ArtifactsIndex: cfg.ArtifactsIndex,
 	})
 	// AND THE SAME DOOR PUTS THAT STORE ON THE LIST. A program saved as a page is
 	// a program this conversation can run, so it belongs on `/subharness` beside
@@ -1378,6 +1486,11 @@ func v3TalkModel(asked string, settings config.Config) string {
 	return settings.Model
 }
 
+// v3HasDefaultModelPin distinguishes a chosen default from the built-in model.
+func v3HasDefaultModelPin(profileDir string) bool {
+	return config.ChatModelAt(profileDir) != "" || strings.TrimSpace(env.Get(config.ModelEnv)) != ""
+}
+
 // v3ImageGen is the hand generate_image calls through, or NIL — which is the
 // tool absent rather than the tool refusing (session.Config's ImageGenClient
 // states that law and internal/session's tools_image.go applies it).
@@ -1423,7 +1536,7 @@ func v3Connections(manager *connect.Manager) tui3.Connections {
 // since two writers on one journal is a corrupted journal.
 //
 // SILENTLY STARTING A NEW CONVERSATION IS DEAD, and killing it is the point of
-// this lane. This door used to mint a sibling session and say "session open
+// this implementation. This door used to mint a sibling session and say "session open
 // elsewhere — started a new one", which sounds like an explanation and is
 // actually the defect: the conversation the person came back for was still
 // running a few inches away, in another terminal or in this workspace's session
@@ -1442,6 +1555,37 @@ func v3Connections(manager *connect.Manager) tui3.Connections {
 // cannot be shown a fuel gate (engine.go) — and a door deciding that for itself
 // would be this file guessing who is watching.
 func openV3Agent(cfg session.Config, workspace string, open func(session.Config) (*session.Agent, error)) (*session.Agent, session.Config, string, error) {
+	// A chat in the middle of being taken over here is not opened: a session booted
+	// now would read the journal from before the swap (see [handoff.Arrive]).
+	if handoff.Arriving(cfg.Place.Dir) {
+		return nil, cfg, "", errors.New(chatArrivingSentence)
+	}
+	// A CHAT THIS COMPUTER HOLDS WHOSE FILES FAILED TO ARRIVE IS RESTARTED BY
+	// BEING OPENED, here, in the one function every terminal open ends in (#2781).
+	restartHeldFilesBeforeOpen(cfg.Place.Dir)
+	model, modelNotice, err := continuedModel(cfg)
+	if err != nil {
+		var missing *continuedModelUnavailable
+		if !errors.As(err, &missing) {
+			return nil, cfg, "", err
+		}
+		// Taking and opening a chat do not require a usable model. Retain the
+		// incoming identity even if seating seals local bookkeeping first.
+		cfg.PrepareModel = missing.prepare
+	}
+	if model != "" {
+		cfg.Model = model
+	}
+	cfg, claim := v3SeatedPending(v3Migrated(cfg))
+	defer claim(false)
+	constructed := false
+	defer func() {
+		if !constructed {
+			if seals, ok := cfg.Seals.(interface{ Retire() }); ok {
+				seals.Retire()
+			}
+		}
+	}()
 	// Restore the gate before construction, so restored work cannot start behind
 	// the profile default. Return the launch config unchanged: a subsequent new
 	// conversation must not inherit this one's saved override.
@@ -1473,18 +1617,31 @@ func openV3Agent(cfg session.Config, workspace string, open func(session.Config)
 	}
 	agent, err := open(restored)
 	if err == nil {
+		claim(true)
+		if model != "" {
+			if err := agent.ContinueWithModel(model, modelNotice); err != nil {
+				closeV3Agent(agent)
+				return nil, cfg, "", err
+			}
+		}
 		if restoredPosture != "" {
 			if err := agent.SetApprovalPosture(restoredPosture); err != nil {
-				_ = agent.Close()
+				closeV3Agent(agent)
 				return nil, cfg, "", fmt.Errorf("restore conversation approvals: %w", err)
 			}
 		}
 		if savedEffort != "" {
 			agent.SetConversationEffort(savedEffort)
 		}
-		return agent, cfg, "", nil
+		constructed = true
+		return agent, cfg, modelNotice, nil
 	}
 	if !errors.Is(err, session.ErrSessionLocked) {
+		// With account storage off, startup is purely local and makes no relay
+		// writes, so retaining the drive lets callers observe watch retirement.
+		if syncsetup.ChatStorageOffForHome(home.Dir()) {
+			claim(true)
+		}
 		return nil, cfg, "", err
 	}
 	return nil, cfg, "", &sessionHeldElsewhere{
@@ -1492,6 +1649,10 @@ func openV3Agent(cfg session.Config, workspace string, open func(session.Config)
 		reason:     sessionHeldElsewhereSentence(workspace),
 	}
 }
+
+// chatArrivingSentence is what a door says about a chat that is being moved onto
+// this computer right now: it opens by itself when the move ends.
+const chatArrivingSentence = "this chat is arriving on this computer; it opens by itself in a moment"
 
 // sessionHeldElsewhere is a conversation another window is writing, named so a
 // door with a SCREEN can do something better than print the sentence.
@@ -1537,11 +1698,8 @@ func v3TakeOverInstead(cfg session.Config, workspace string) (*session.Agent, se
 	if err != nil {
 		return nil, cfg, err
 	}
-	agent, err := v3OpenSession(fresh)
-	if err != nil {
-		return nil, cfg, err
-	}
-	return agent, fresh, nil
+	agent, fresh, _, err := openV3Agent(fresh, workspace, v3OpenSession)
+	return agent, fresh, err
 }
 
 // sessionHeldElsewhereSentence is what a person reads when the conversation
@@ -1697,12 +1855,18 @@ func applyV3Governance(cfg session.Config, profileDir string, yolo, oneModel boo
 	// picked, by being cloned. Which models a person's questions may go to is
 	// theirs to say.
 	cfg.ModelFallbacks = config.ParseModelFallbacks(config.ModelFallbacksAt(profileDir))
+	// The default chain follows the providers connected since launch: a client
+	// built for a provider connected mid-session asks for it again.
+	cfg.ModelFallbacksNow = func() []string {
+		return config.ParseModelFallbacks(config.ModelFallbacksAt(profileDir))
+	}
 	if oneModel {
 		// A chain that hops to a second model on a failure is the one remaining
 		// way a single-model run stops being one, and it fires exactly when
 		// nobody is watching. Empty is "no hop", which is what this build has
 		// always done for a person who set no chain.
 		cfg.ModelFallbacks = nil
+		cfg.ModelFallbacksNow = nil
 		// AND THE CATALOG'S GUESS WITH IT. Nilling the row alone was not enough
 		// and quietly never had been: the chain falls through to NearestModels
 		// when no row is written (internal/provider's fallbackChain), so a
@@ -1724,7 +1888,7 @@ func applyV3Governance(cfg session.Config, profileDir string, yolo, oneModel boo
 	// posture an untouched conversation starts at rather than only as the
 	// policy it starts on, so the seam can say what it is and the wheel can
 	// walk away from it (internal/session's approvalposture.go).
-	cfg.ApprovalGate = v3ApprovalGate{workspace: workspace, profileDir: profileDir}
+	cfg.ApprovalGate = &v3ApprovalGate{workspace: workspace, profileDir: profileDir}
 	if yolo {
 		cfg.ApprovalPosture = session.PostureAllow
 	}
@@ -1757,16 +1921,16 @@ func applyV3Governance(cfg session.Config, profileDir string, yolo, oneModel boo
 	// law; taskaudit_law_test.go now makes a second reader or an unwired door fail
 	// on the day it lands.
 	cfg.TaskAudit = config.TaskAuditEnabledAt(profileDir)
-	// AND WHETHER THE SIGNATURE ON THE GIT WORK codeaf DOES NAMES THE MODEL,
-	// read here for the reason the audit row above it is read here: every v3
-	// door comes through this function, and a row honoured in the conversation
-	// but not in an automation's run is a row the person cannot trust. The
-	// signature itself has no row: codeaf always signs. PROFILE-ONLY — a
-	// repository that could change what a visitor's commits say about them by
-	// being cloned would be writing into somebody else's provenance. The
-	// CONTRIBUTING file a repository writes still wins over the signature, but
-	// it wins by being read and obeyed, not by rewriting somebody's profile
-	// (internal/exec's AttributionLaw).
+	// AND WHETHER THE SIGNATURE ON THE GIT WORK codeaf DOES IS WRITTEN AT ALL,
+	// OR NAMES THE MODEL, read here for the reason the audit row above it is
+	// read here: every v3 door comes through this function, and a row honoured
+	// in the conversation but not in an automation's run is a row the person
+	// cannot trust. PROFILE-ONLY — a repository that could change what a
+	// visitor's commits say about them by being cloned would be writing into
+	// somebody else's provenance. The CONTRIBUTING file a repository writes
+	// still wins over the signature, but it wins by being read and obeyed, not
+	// by rewriting somebody's profile (internal/exec's AttributionLaw).
+	cfg.AttributionOff = !config.AttributionAt(profileDir)
 	cfg.AttributionModelOff = !config.AttributionModelAt(profileDir)
 	// Whether a reply that comes apart is cut and asked again. PROFILE-ONLY, and
 	// the reason is not trust this time but taste: it is a judgement about
@@ -1922,6 +2086,9 @@ func v3Connect(profileDir string) *connect.Manager {
 	if err != nil {
 		return nil
 	}
+	// GitHub is the factory's own connection, hung here once so every door
+	// that opens accounts — chat, the app, a task — reads the same one.
+	manager.UseGitHub(v3GitHubDoors(profileDir))
 	return manager
 }
 
@@ -1960,25 +2127,71 @@ func v3Policy(workspace, profileDir string, yolo bool) (*approval.Policy, error)
 // ordinary launch — so the exceptions, the shell rules and the floor cannot
 // differ between them.
 func v3PolicyMode(workspace, profileDir, mode string) (*approval.Policy, error) {
-	if mode == "" {
-		row, err := config.ProjectStringAt(workspace, profileDir, config.KeyToolApprovalMode)
-		if err != nil {
-			return nil, err
-		}
-		mode = row
-	}
-	raw := map[string]any{"default": mode}
-	text, err := config.ProjectStringAt(workspace, profileDir, config.KeyToolApprovals)
+	rows, err := v3ApprovalRowsAt(workspace, profileDir, mode, false)
 	if err != nil {
 		return nil, err
 	}
+	return rows.build()
+}
+
+// v3ApprovalRows is the complete input to an immutable policy. Comparing the
+// resolved rows lets a live gate reuse its policy without duplicating the
+// configuration reader's file freshness rules.
+type v3ApprovalRows struct {
+	mode, tools, bash string
+	profileReadError  string
+}
+
+func v3ApprovalRowsAt(workspace, profileDir, mode string, headless bool) (rows v3ApprovalRows, err error) {
+	project, err := config.LoadProjectConfig(workspace)
+	if err != nil {
+		return v3ApprovalRows{}, err
+	}
+	// Every profile read participates, including a read that fails after an
+	// earlier row succeeded. Returning an ordinary error would retain an old,
+	// potentially permissive live policy instead of asking the person.
+	defer func() {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) && pathErr.Path == config.BudgetConfigPath(profileDir) {
+			rows, err = v3ApprovalRows{profileReadError: err.Error()}, nil
+		}
+	}()
+	if _, err := config.ReadProfileApprovalConfig(profileDir); err != nil {
+		return v3ApprovalRows{}, err
+	}
+	if mode == "" {
+		if headless {
+			mode, err = config.HeadlessToolApprovalModeAt(workspace, profileDir)
+		} else {
+			mode, err = project.ResolveString(profileDir, config.KeyToolApprovalMode)
+		}
+		if err != nil {
+			return v3ApprovalRows{}, err
+		}
+	}
+	tools, err := project.ResolveString(profileDir, config.KeyToolApprovals)
+	if err != nil {
+		return v3ApprovalRows{}, err
+	}
+	bash, err := project.ResolveString(profileDir, config.KeyBashApprovals)
+	if err != nil {
+		return v3ApprovalRows{}, err
+	}
+	return v3ApprovalRows{mode: mode, tools: tools, bash: bash}, nil
+}
+
+func (rows v3ApprovalRows) build() (*approval.Policy, error) {
+	if rows.profileReadError != "" {
+		return &approval.Policy{ProfileReadError: rows.profileReadError}, nil
+	}
+	raw := map[string]any{"default": rows.mode}
 	// The repository's exceptions REPLACE the person's, whole (internal/config
 	// states the merge law): a rule set assembled from two files is a rule set
 	// neither file's reader could read back. Whichever file wins, what it says
 	// lands ON TOP of the built-in floor below rather than instead of it.
 	exceptions := v3BuiltinApprovals()
-	if text != "" {
-		tools, err := config.ParseToolApprovals(text)
+	if rows.tools != "" {
+		tools, err := config.ParseToolApprovals(rows.tools)
 		if err != nil {
 			return nil, fmt.Errorf("settings row %q: %w", config.KeyToolApprovals, err)
 		}
@@ -1993,12 +2206,8 @@ func v3PolicyMode(workspace, profileDir, mode string) (*approval.Policy, error) 
 	// the top of the row outranks anything a consent card appended below it.
 	// --yolo does not touch them either — the flag replaces the default and
 	// nothing a person wrote down.
-	rules, err := config.ProjectStringAt(workspace, profileDir, config.KeyBashApprovals)
-	if err != nil {
-		return nil, err
-	}
-	if rules != "" {
-		parsed, err := config.ParseBashApprovals(rules)
+	if rows.bash != "" {
+		parsed, err := config.ParseBashApprovals(rows.bash)
 		if err != nil {
 			return nil, fmt.Errorf("settings row %q: %w", config.KeyBashApprovals, err)
 		}
@@ -2090,9 +2299,11 @@ func v3PolicyMode(workspace, profileDir, mode string) (*approval.Policy, error) 
 // actions: a rule is written per tool name, so one tool could not have been
 // free to read and asked about to write.
 //
-// Nothing on this list acts outside this machine, so internal/approval's floor
-// under calls made in the person's name is untouched by every entry on it — as
-// is the critical-command table, which sits above this whole row either way.
+// Nothing on this list but the job manager's `factory_act` and `factory_task`
+// acts outside this machine (their own note says who consents to those), so
+// internal/approval's floor under calls made in the person's name is untouched
+// by every entry on it — as is the critical-command table, which sits above
+// this whole row either way.
 func v3BuiltinApprovals() map[string]any {
 	return map[string]any{
 		"read": "allow", "grep": "allow", "find": "allow", "ls": "allow",
@@ -2108,6 +2319,39 @@ func v3BuiltinApprovals() map[string]any {
 		// A conflict raised to the manager above the parties: a packet and a
 		// line of Traffic, and nothing spent or started.
 		"team_raise": "allow",
+		// A factory stage's report and its proposal of stages (internal/session's
+		// tools_stage.go): each hands words to the runner waiting in code, and
+		// neither changes, posts or starts anything. They are on a stage's belt
+		// alone, and a stage has nobody at its keyboard to ask, so without this
+		// line the headless floor refused every report and no stage could end.
+		"stage_result": "allow", "plan_edit": "allow",
+		// The manager's reply to a step's question (tools_factory_answer.go):
+		// words handed to the runner waiting in code, on a turn nobody is at
+		// the keyboard of.
+		"factory_answer": "allow",
+		// THE MANAGER'S PEN ON ITS OWN ITEM'S STEPS (tools_factory_run.go): it
+		// changes the stages of the one item the conversation manages, within
+		// the bounds factory.Edit holds in code, and posts, starts and spends
+		// nothing. Its shaping turns are headless, so without this line every
+		// edit met `needs approval but no resolver is attached: default` and the
+		// recipe stood by accident.
+		"factory_run": "allow",
+		// THE MANAGER'S START (tools_factory_start.go): the run button on the
+		// item's page, pressed from the manager's chat when the person asks; it
+		// launches, resumes or continues the one item the conversation manages,
+		// within the floor's own rules.
+		"factory_start": "allow",
+		// THE MANAGER'S PUBLIC ACTS AND ITS OPEN TASK (tools_factory_manager.go).
+		// A turn the factory starts on a stop has nobody at its keyboard, so
+		// without these lines the manager could settle nothing there. THEY ARE
+		// THE ONE PAIR ON THIS LIST THAT CAN REACH OUTSIDE THIS MACHINE, and
+		// the consent for that is the job's own, held by the factory and not by
+		// this row: in Manual every public act waits for the person's approval
+		// on the job, in Auto the person has said the job's manager may carry
+		// them out, and a merge is never carried out for the manager in either
+		// (internal/factory's manager_authority.go, cmd/codeaf's
+		// factory_manager_press.go).
+		"factory_act": "allow", "factory_task": "allow",
 		// A manager taking back a team that never held anyone, which the
 		// person declined in its own conversation: one record nobody used is
 		// forgotten, and nothing is started, stopped or spent. A team that
@@ -2185,6 +2429,9 @@ func v3Memory(profileDir string) *store.Store {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "memory is unavailable in this session: "+err.Error())
 		return nil
+	}
+	if cell.Available() {
+		brain.SetMemoryLedger(session.CellMemories)
 	}
 	return brain
 }
@@ -2387,7 +2634,51 @@ func (c *v3Crew) snapshot() (map[string]string, error) {
 			values[roles.PinKey(roles.Role(role))] = model
 		}
 	}
-	return values, nil
+	return v3SettleOneModel(values, c.profileDir), nil
+}
+
+// v3SettleOneModel answers every text tier with the saved one model while the
+// profile's task models are in one-model mode, and drops the text pins.
+//
+// ONE MODEL MEANS ONE MODEL AT EVERY RUNG, HERE AS UNDER `--one-model`. The
+// flag withholds these rows and lets each errand fall to the conversation's
+// model; the saved setting names its model, so the rows answer that model
+// instead, and the crew-only callers that pass an empty floor (the mark's
+// reader, the brief's writer) reach it too rather than a tier nobody chose.
+// The snapshot is rebuilt whenever the settings move, so a mode switched
+// mid-process reaches the next errand. Media pins stay: a media slot is
+// capability-qualified, exactly as under the flag. A one model that cannot be
+// used right now answers no tier at all, never another model.
+func v3SettleOneModel(values map[string]string, profileDir string) map[string]string {
+	send, one, err := factoryTaskOneModel(profileDir, modelsource.Set{})
+	if !one {
+		return values
+	}
+	media := map[string]bool{}
+	for _, role := range v3MediaPin {
+		media[roles.PinKey(role)] = true
+	}
+	settled := map[string]string{}
+	for key, model := range values {
+		if media[key] {
+			settled[key] = model
+		}
+	}
+	if err != nil {
+		return settled
+	}
+	for _, tier := range roles.Tiers {
+		settled[roles.TierKey(tier)] = send
+	}
+	// A BACKGROUND ROLE ON A CREW TIER DOES NOT READ ITS TIER (internal/roles'
+	// background.go) — it falls to the conversation's model — so the one model
+	// is written as its pin too, and one model stays one model at every rung.
+	for _, role := range roles.Vocabulary() {
+		if roles.Background(role) {
+			settled[roles.PinKey(role)] = send
+		}
+	}
+	return settled
 }
 
 // v3Catalog is the ONE question this door asks a model catalog, and it is a
@@ -2454,6 +2745,9 @@ func v3Models(models v3Catalog) []tui3.Model {
 			// resolve what actually travels (catalog's ReasoningWord states the
 			// same three states in words).
 			Reasoning: row.Reasons() || row.ReasoningLevels(),
+		}
+		if row.Created > 0 {
+			model.ListedAt = row.Created
 		}
 		// PriceUnknown is OpenRouter's "-1", which it uses for its own routers:
 		// they charge whatever the model they pick charges, and nobody yet knows
@@ -2715,7 +3009,7 @@ func warmV3Models(ctx context.Context, models *catalog.Catalog, agent *session.A
 	}
 	// THE CLOSE REACHES THE WAIT, and that is the point of the context here: the
 	// catalog's own resolution is a network round-trip on a cold cache, and this
-	// errand rides the profile's start-up tracker ([v3Process.warmModels]), whose
+	// errand rides the process's start-up tracker ([v3Process.warmModels]), whose
 	// context [stopPoolErrands] cancels. A process that closes ends the wait HERE
 	// rather than leaving the write below to land in whatever state root happens
 	// to be current when the rows finally arrive.
@@ -2735,7 +3029,8 @@ func warmV3Models(ctx context.Context, models *catalog.Catalog, agent *session.A
 // terminal ownership. Everything the surface would draw as chrome goes to
 // stderr and only what the model said goes to stdout, so a probe can compare
 // stdout with the sentence it asked for.
-func runChatV3Once(ctx context.Context, cfg session.Config, workspace, text, level string, resumed bool) error {
+func runChatV3Once(ctx context.Context, cfg session.Config, workspace, text, level string, resumed bool) (onceErr error) {
+	var onceFailure error
 	// The leaving road stands before session opening because opening can take
 	// time, and a signal there would otherwise take the default disposition and
 	// skip every defer — the whole of #471. Cancelling the turn is all the
@@ -2771,16 +3066,51 @@ func runChatV3Once(ctx context.Context, cfg session.Config, workspace, text, lev
 	// directory for an OWNED conversation — there it is the session's private
 	// work folder under ~/.codeaf/v3/projects — so the launch's own workspace is
 	// carried in rather than read back off the config.
+	// A LIVE, STEERABLE RUN HAS SOMEONE TO ASK (chat_once_live.go's onceAsker).
+	var asker *onceAsker
+	if chatOnceLive.events != "" && chatOnceLive.steer != "" {
+		asker = newOnceAsker(chatOnceLive.events)
+		cfg.Asker = asker
+	}
 	agent, cfg, notice, err := openV3Agent(cfg, workspace, v3OpenSession)
 	if err != nil {
 		return reported(err)
 	}
 	agent.SetReasoning(level)
+	live := chatOnceLive
+	usageBefore := agent.Usage()
+	var answer *lockedWriter
+	// Closing settles late calls; serialize after both the agent and ledger close.
+	defer func() {
+		if answer == nil {
+			return
+		}
+		failure := onceFailure
+		if failure == nil {
+			failure = onceErr
+		}
+		used := agent.Usage()
+		usage := envelopeUsage{SpendUSD: used.CostUSD - usageBefore.CostUSD,
+			Tokens: envelopeTokens{In: used.Input - usageBefore.Input, Out: used.Output - usageBefore.Output}}
+		writeOnceEnvelope(os.Stdout, answer.String(), cfg.Model, usage, failure)
+	}()
+	// --events' LAST COPY WAITS FOR THE RECORD TO BE CLOSED. Closing the
+	// agent and the usage ledger still writes lines — a background helper's
+	// usage row lands a moment after the answer — and a copy that stopped
+	// before them would leave the watcher's conversation one line short of
+	// this one. Defers run last-in-first-out, so this one, registered before
+	// both closes, runs after them.
+	var finishEvents func()
+	defer func() {
+		if finishEvents != nil {
+			finishEvents()
+		}
+	}()
 	defer session.CloseUsage()
 	if notice != "" {
 		fmt.Fprintln(os.Stderr, notice+": "+cfg.SessionFile)
 	}
-	defer func() { _ = agent.Close() }()
+	defer func() { closeV3Agent(agent) }()
 	var wakes <-chan (<-chan session.Event)
 	if cfg.Unattended && cfg.Budget.Set() {
 		var stopWakes func()
@@ -2810,11 +3140,24 @@ func runChatV3Once(ctx context.Context, cfg session.Config, workspace, text, lev
 		}
 	})
 
+	var reply io.Writer = os.Stdout
+	if live.json {
+		answer = &lockedWriter{}
+		reply = answer
+	}
+	var steers sync.WaitGroup
+	finishSteer, finishCopy := startOnceLive(agent, cfg.SessionFile, live, asker, reply, os.Stderr, &steers)
+	finishEvents = finishCopy
+	defer finishSteer()
+
 	events, err := agent.Submit(ctx, text)
 	if err != nil {
+		onceFailure = err
 		return reported(err)
 	}
-	failure := drainOnceEvents(events, os.Stdout, os.Stderr)
+	failure := drainOnceEvents(events, reply, os.Stderr)
+	defer func() { steers.Wait() }()
+	onceFailure = failure
 	if wakes == nil {
 		return reported(failure)
 	}
@@ -2843,7 +3186,7 @@ func runChatV3Once(ctx context.Context, cfg session.Config, workspace, text, lev
 				return reported(failure)
 			}
 			settled = false
-			if streamFailure := drainOnceEvents(stream, os.Stdout, os.Stderr); streamFailure != nil {
+			if streamFailure := drainOnceEvents(stream, reply, os.Stderr); streamFailure != nil {
 				failure = streamFailure
 			}
 		case <-ctx.Done():
@@ -2951,4 +3294,13 @@ func v3RecentSessions(bucket string) []tui3.Session {
 		})
 	}
 	return rows
+}
+
+// v3StateHome is codeaf's own data folder when CODEAF_HOME names one other than
+// the person's default, and "" otherwise.
+func v3StateHome() string {
+	if strings.TrimSpace(env.Get(home.EnvVar)) == "" {
+		return ""
+	}
+	return home.Dir()
 }

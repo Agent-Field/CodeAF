@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +33,9 @@ import (
 // that a caller holds nothing but a [Manager]. The cost is one round-trip of
 // setting up, on top of a call that is already crossing the internet.
 //
-// WHAT IS NOT PAID TWICE IS THE TOOL LIST. See [Manager.MCPTools].
+// THE BELT'S TOOL LIST IS NOT PAID TWICE, BUT EVERY CALL LISTS FOR ITSELF, because a
+// session only knows the tools it has listed. See [Manager.MCPTools] and the
+// note in [Manager.MCPCall].
 
 const (
 	// mcpCallTimeout is the outer backstop on one exchange with a tool server.
@@ -66,6 +69,26 @@ var (
 // that got no tools would arm nothing and say nothing, and the person would be
 // left wondering why the thing they connected does nothing.
 func (m *Manager) MCPTools(ctx context.Context, service string) ([]MCPTool, error) {
+	if strings.HasPrefix(service, customMCPPrefix) {
+		record, saved, err := m.customMCP(service)
+		if err != nil {
+			return nil, err
+		}
+		if saved.Access == "off" || len(record.Enabled) == 0 {
+			return nil, nil
+		}
+		tools, err := record.tools(ctx)
+		if err != nil {
+			return nil, err
+		}
+		enabled := tools[:0]
+		for _, tool := range tools {
+			if record.Enabled[tool.Name] {
+				enabled = append(enabled, tool)
+			}
+		}
+		return enabled, nil
+	}
 	plug, err := m.server(service)
 	if err != nil {
 		return nil, err
@@ -108,6 +131,9 @@ func (m *Manager) MCPTools(ctx context.Context, service string) ([]MCPTool, erro
 // the tool — is not one a caller here can act on differently, and collapsing it
 // keeps one shape for "this did not happen".
 func (m *Manager) MCPCall(ctx context.Context, service, tool string, args json.RawMessage) (string, error) {
+	if strings.HasPrefix(service, customMCPPrefix) {
+		return m.callCustomMCP(ctx, service, tool, args)
+	}
 	plug, err := m.server(service)
 	if err != nil {
 		return "", err
@@ -126,6 +152,31 @@ func (m *Manager) MCPCall(ctx context.Context, service, tool string, args json.R
 	}
 	defer func() { _ = session.Close() }()
 
+	// THE SESSION MUST HAVE LISTED THE TOOLS BEFORE IT CALLS ONE. A tool's input
+	// schema can mark an argument with `x-mcp-header` (GitHub's server does this
+	// for owner and repo), and from protocol 2026-07-28 a call that does not carry
+	// the matching `Mcp-Param-*` headers is refused with a 400. The SDK builds
+	// those headers only from the tool definitions this session has already
+	// listed, and every call here opens a session of its own, so without this
+	// line every GitHub tool that takes an owner or a repo failed. The price is
+	// one extra `tools/list` round trip per call, which is small beside a call a
+	// model is already waiting on.
+	if err := listToolsForCall(ctx, session); err != nil && ctx.Err() == nil {
+		// A SERVER THAT WILL NOT LIST IS NOT A SERVER THAT WILL NOT CALL. Carry on
+		// to the call and let it say what is wrong. The SDK can treat a refused
+		// listing as a lost session and reject the next request on it, so the call
+		// goes out on a session that has not been through that.
+		fresh, openErr := m.open(ctx, plug)
+		if openErr != nil {
+			return "", openErr
+		}
+		// THE DEFERRED CLOSE ABOVE READS THIS VARIABLE, so it closes the session in
+		// use at return; the one set aside is closed here, after its replacement
+		// exists, so a failed reopen never leaves a nil session to close.
+		_ = session.Close()
+		session = fresh
+	}
+
 	answer, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", plug.service.Name, err)
@@ -140,6 +191,18 @@ func (m *Manager) MCPCall(ctx context.Context, service, tool string, args json.R
 	return said, nil
 }
 
+// listToolsForCall reads every page of the session's tool list and answers the
+// first error. Only the side effect matters: the SDK keeps what a session has
+// listed and consults it when that session calls a tool.
+func listToolsForCall(ctx context.Context, session *mcp.ClientSession) error {
+	for _, err := range session.Tools(ctx, nil) {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // open connects to one tool server on the person's behalf.
 //
 // The connection carries the stored keys and renews them underneath itself when
@@ -149,6 +212,17 @@ func (m *Manager) MCPCall(ctx context.Context, service, tool string, args json.R
 // until it is restarted.
 func (m *Manager) open(ctx context.Context, plug *toolServer) (*mcp.ClientSession, error) {
 	service := plug.service
+	if plug.bearer {
+		// GitHub: the machine's one token, carried as it is (github.go).
+		if !m.offered(service) {
+			return nil, fmt.Errorf("%s is not connected", service.Name)
+		}
+		client, address, err := m.githubClient(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return m.connectServer(ctx, service, address, client)
+	}
 	entry, ok := m.standing(plug)
 	if !ok {
 		return nil, fmt.Errorf("%s is not connected", service.Name)
@@ -176,7 +250,12 @@ func (m *Manager) open(ctx context.Context, plug *toolServer) (*mcp.ClientSessio
 	}
 	client := oauth2.NewClient(ctx, source)
 	client.Timeout = mcpCallTimeout
+	return m.connectServer(ctx, service, address, client)
+}
 
+// connectServer opens one session with a tool server over client, which
+// already carries whatever the service is signed in with.
+func (m *Manager) connectServer(ctx context.Context, service Service, address string, client *http.Client) (*mcp.ClientSession, error) {
 	session, err := mcpClient().Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint:   address,
 		HTTPClient: client,
@@ -201,11 +280,18 @@ func mcpClient() *mcp.Client {
 func asTool(tool *mcp.Tool) MCPTool {
 	out := MCPTool{
 		Name:        strings.TrimSpace(tool.Name),
+		Title:       strings.TrimSpace(tool.Title),
 		Description: strings.TrimSpace(tool.Description),
 		Schema:      schemaOf(tool.InputSchema),
 	}
 	if tool.Annotations != nil {
 		out.ReadOnly = tool.Annotations.ReadOnlyHint
+		if out.Title == "" {
+			out.Title = strings.TrimSpace(tool.Annotations.Title)
+		}
+	}
+	if out.Title == "" {
+		out.Title = out.Name
 	}
 	return out
 }

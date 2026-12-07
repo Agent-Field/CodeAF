@@ -9,7 +9,7 @@ package main
 //
 //	big-machine$ codeaf serve
 //	  this machine is reachable as  otter-lamp-42
-//	  pair a new device with code   715 302   (valid 10 minutes)
+//	  let a device use this machine with code   42-715-302   (valid 10 minutes)
 //
 //	laptop$ codeaf chat --at otter-lamp-42
 //	  pairing with otter-lamp-42 — enter the code shown there: ______
@@ -40,15 +40,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
+	"github.com/Agent-Field/codeaf/internal/devname"
+	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/identity"
 	"github.com/Agent-Field/codeaf/internal/pair"
 	"github.com/Agent-Field/codeaf/internal/remote"
+	"github.com/Agent-Field/codeaf/internal/taskdoor"
 	codeupdate "github.com/Agent-Field/codeaf/internal/update"
 )
 
@@ -146,13 +151,15 @@ func openChatV3At(launch atLaunch) error {
 		return err
 	}
 	reach := pair.Reach{
-		Name:     name,
-		Device:   device,
-		Machines: pair.MachineBook(),
-		Label:    pair.ThisMachineLabel(),
+		WeightOnApprover: true,
+		Name:             name,
+		Device:           device,
+		Machines:         pair.MachineBook(),
+		Label:            pair.ThisMachineLabel(),
 		// EVERY LINE OF THE PAIRING GOES TO STDERR, so that `--once` piped into
 		// a file is the reply and nothing else.
-		Say: func(line string) { fmt.Fprintln(os.Stderr, line) },
+		Say:  func(line string) { fmt.Fprintln(os.Stderr, line) },
+		Sync: syncRelayURL(),
 	}
 	if stdinIsTerminal(os.Stdin) {
 		reach.AskCode = askPairingCode
@@ -201,6 +208,10 @@ func openChatV3At(launch atLaunch) error {
 	// first one is open, so the second reach is the same reach with nobody to
 	// question (a prompt raised behind a running surface would be a question on a
 	// terminal the surface owns).
+	if shown := client.Welcome().Machine; shown != "" {
+		name = devname.Shown(shown)
+		client.SetDisplayName(name)
+	}
 	quiet := reach
 	quiet.AskCode = nil
 	fleet := newEngineFleet(name, client, shutBoot, func(ask engineAsk) (*engineConn, error) {
@@ -261,23 +272,25 @@ func askPairingCode(name string) (string, error) {
 // walks out to the relay and stays there.
 func runServe(args []string) error {
 	flags := commandFlags("serve")
+	takeTasks := flags.Bool(taskdoor.TakeTasksFlag, false, "take tasks from your paired computers")
 	workspace := flags.String("workspace", "", "directory a connection works in when it does not name one; empty is the directory this command was run in")
-	relayAddress := flags.String("relay", "", "the relay to be reachable through; empty reads "+pair.RelayEnv)
+	relayAddress := flags.String("via", "", "the relay to be reachable through; empty reads "+pair.RelayEnv+", ~/.codeaf/v3/remote/relay, then the address this machine syncs through")
+	renamedFlag(flags, "relay", "via")
 	if err := parseCommandFlags(flags, args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("usage: codeaf serve [--workspace path] [--relay https://…]")
+		return errors.New("usage: codeaf serve [--workspace path] [--via https://…] [--" + taskdoor.TakeTasksFlag + "]")
 	}
 
 	service := strings.TrimSpace(*relayAddress)
 	if service == "" {
-		service = pair.Relay()
+		service = pair.Relay(syncRelayURL())
 	}
 	if service == "" {
-		// THE HONEST STATE, AND THE ONE MOST PEOPLE WILL MEET. The relay is a
-		// service and this build does not assume one exists.
-		return errors.New("no relay is set up on this machine, so there is nowhere to be reachable from — set " + pair.RelayEnv + " to a relay's address, or let people in over ssh with `codeaf chat --host` from their side")
+		// Only a machine whose person turned sync off and named no relay
+		// gets here; every other machine has sync's address.
+		return errors.New("no relay is set up on this machine, so there is nowhere to be reachable from — set " + pair.RelayEnv + " to your relay")
 	}
 
 	here := strings.TrimSpace(*workspace)
@@ -293,20 +306,29 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	host := &pair.Host{
-		Service: service,
-		Device:  device,
-		Devices: pair.DeviceBook(),
-		Desk:    &pair.Desk{},
-		Say:     func(line string) { fmt.Fprintln(os.Stdout, line) },
-		Open:    func(tunnel io.ReadWriteCloser) { serveOneConnection(tunnel, here) },
-	}
-
 	// ctrl+c is how this command ends, so it is caught rather than left to kill
 	// the process mid-registration: the machine gives its name up on the way
 	// out instead of leaving the relay to notice.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	defer startServeKeeping(ctx, service)()
+	if *takeTasks {
+		defer serveTasks(ctx, service)()
+	}
+	shown := ""
+	if _, err := identity.Load(home.Dir()); err == nil && !identity.Solo(home.Dir()) {
+		shown = devname.Name(home.Dir())
+	}
+	host := &pair.Host{
+		DisplayName: shown,
+		Service:     service,
+		Device:      device,
+		Devices:     pair.DeviceBook(),
+		Desk:        &pair.Desk{},
+		Approve:     serveApprover(ctx, os.Stdin, os.Stdout),
+		Say:         func(line string) { fmt.Fprintln(os.Stdout, line) },
+		OpenNamed:   func(_ string, tunnel io.ReadWriteCloser) error { return serveOneConnection(tunnel, here) },
+	}
 	if err := host.Run(ctx); err != nil {
 		return err
 	}
@@ -324,101 +346,28 @@ func runServe(args []string) error {
 // per process is also the lifetime the engine was written for — it chdirs into
 // its workspace and opens one session — so two connections are two processes
 // and never two conversations fighting over one.
-func serveOneConnection(tunnel io.ReadWriteCloser, workspace string) {
+func serveOneConnection(tunnel io.ReadWriteCloser, workspace string) error {
 	self, err := os.Executable()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "could not find this program on disk:", err)
-		return
+		return errors.New("this computer could not start the chat")
 	}
 	engine := exec.Command(self, "engine", "--workspace", workspace)
 	engine.Stdin = tunnel
 	engine.Stdout = tunnel
-	// The engine's own stderr is this machine's, where a person running
-	// `codeaf serve` can see it. It is never put on the tunnel: stdout is the
-	// protocol and one stray line there is a frame the surface cannot parse.
-	engine.Stderr = os.Stderr
+	// Child diagnostics belong to a local log, never the serving terminal or
+	// the tunnel, whose stdout carries only protocol frames.
+	logPath := filepath.Join(home.Dir(), "logs", "serve.log")
+	var diagnostics io.Writer = io.Discard
+	if err := os.MkdirAll(filepath.Dir(logPath), 0700); err == nil {
+		if file, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+			defer file.Close()
+			diagnostics = file
+		}
+	}
+	engine.Stderr = diagnostics
 	if err := engine.Run(); err != nil && !errors.Is(err, context.Canceled) {
-		fmt.Fprintln(os.Stderr, "that connection ended:", err)
-	}
-}
-
-// ── the machine: codeaf devices ─────────────────────────────────────────────
-
-// runDevices lists the devices this machine lets in, and stops one.
-//
-// THE LIST AND THE STOPPING BOTH BELONG TO THIS MACHINE. A device cannot list
-// itself out of somebody's machine and cannot stop another device; this command
-// answers about the machine it is typed on, which is the same law the rest of
-// codeaf keeps about remote surfaces.
-func runDevices(args []string) error {
-	device, err := pair.ThisDevice(pair.OpenKeeper())
-	if err != nil {
+		log.New(diagnostics, "", log.LstdFlags).Print(err)
 		return err
 	}
-	book := pair.DeviceBook()
-
-	if len(args) > 0 && args[0] == "revoke" {
-		return revokeDevice(book, args[1:])
-	}
-	if askedForHelp(args) {
-		return commandHelp("devices")
-	}
-	if len(args) > 0 {
-		return fmt.Errorf("usage: codeaf devices [revoke <name> [--all]]")
-	}
-
-	paired, err := book.Devices()
-	if err != nil {
-		return err
-	}
-	fmt.Print(pair.DevicesList(device.Name(), paired, pair.OpenKeeper(), time.Now()))
-	known, err := pair.Machines()
-	if err != nil {
-		return err
-	}
-	fmt.Print(pair.MachinesList(known, time.Now()))
-	return nil
-}
-
-// revokeDevice stops one device, or every device answering to one name.
-//
-// --ALL IS A FLAG LIKE EVERY OTHER FLAG IN THIS BINARY. It used to be read by
-// hand, and only when it was the FIRST word after `revoke`, so `codeaf devices
-// revoke laptop --all` was refused — with a usage line that did not mention
-// `--all` at all. A person taking back access to their own machine was told the
-// wrong grammar for the gesture they had just typed correctly. Through
-// [commandFlags] and [reorder] it is now accepted in either position, printed
-// by `codeaf devices revoke --help`, and named in the one usage table.
-func revokeDevice(book *pair.Book, args []string) error {
-	flags := commandFlags("devices revoke")
-	all := flags.Bool("all", false, "stop every device answering to that name, not just the one")
-	if err := parseCommandFlags(flags, reorder(flags, args)); err != nil {
-		return err
-	}
-	if flags.NArg() != 1 {
-		return errors.New("usage: codeaf devices revoke <name> [--all] — `codeaf devices` lists the names")
-	}
-	name := flags.Arg(0)
-	if *all {
-		count, err := book.RevokeAll(name)
-		if err != nil {
-			return err
-		}
-		// ONE DEVICE STOPPED IS ONE DEVICE STOPPED, whichever flag was typed:
-		// `--all` over a name only one device answers to reads as the plain
-		// form, in the plain form's own sentence, rather than as a second kind
-		// of event with a count in front of it.
-		if count == 1 {
-			fmt.Println(pair.RevokedLine(name))
-			return nil
-		}
-		fmt.Printf("%d devices called %s have been stopped — each needs a new pairing code to come back.\n", count, name)
-		return nil
-	}
-	gone, err := book.Revoke(name)
-	if err != nil {
-		return err
-	}
-	fmt.Println(pair.RevokedLine(gone.Label))
 	return nil
 }

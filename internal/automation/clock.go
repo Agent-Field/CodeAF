@@ -103,11 +103,12 @@ type Judgment struct {
 type Report struct {
 	// Outcome is done, incomplete or your call. A run that ends because its
 	// context ended is recorded by the clock, whatever it reports.
-	Outcome    Outcome
-	Line       string
-	Detail     string
-	USD        float64
-	Transcript string
+	Outcome        Outcome
+	Line           string
+	Detail         string
+	USD            float64
+	Transcript     string
+	ConversationID string
 }
 
 // Clock runs automations while windows are open.
@@ -115,6 +116,8 @@ type Clock struct {
 	Store    *Store
 	Presence *Presence
 	Runner   Runner
+	// OnReady runs once the clock owns the store and has recovered abandoned runs.
+	OnReady func()
 	// Now is the clock's time. Nil is the wall clock.
 	Now func() time.Time
 	// Log receives one line for anything that went wrong outside a run — a
@@ -127,6 +130,14 @@ type Clock struct {
 	// fail every check and every piece of work for as long as any window
 	// stayed open. Empty never leaves for this reason.
 	Env string
+	// Orphaned says the window that started this clock has gone. THE CLOCK
+	// LEAVES WITH THE WINDOW THAT STARTED IT once nothing is in hand: an
+	// engine restarted by its desk used to find the old engine's clock still
+	// running, a process of the build it had just replaced, and keep it for
+	// as long as it stayed open (the seventh live A+B run). Any window still
+	// open starts the next clock within [keepEvery]. Nil never leaves for
+	// this reason.
+	Orphaned func() bool
 
 	mu       sync.Mutex
 	inflight map[int64]*flight
@@ -181,16 +192,13 @@ func (c *Clock) Run(ctx context.Context) error {
 	}
 	defer release()
 	c.inflight = map[int64]*flight{}
-	// A CLOCK IS ONLY EVER TAKEN FROM A PROCESS THAT IS GONE, so a run still
-	// recorded as running is one nobody is running any more.
-	if n, err := c.Store.Abandoned(LineClosed); err != nil {
-		c.log("could not close runs a previous clock left: " + err.Error())
-	} else if n > 0 {
-		c.log(fmt.Sprintf("closed %d run(s) a previous clock left running", n))
-	}
+	c.closeAbandoned()
 	var empty time.Time
 	ticker := time.NewTicker(pollEvery)
 	defer ticker.Stop()
+	if c.OnReady != nil {
+		c.OnReady()
+	}
 	for {
 		now := c.now()
 		windows, err := c.Presence.Count()
@@ -202,10 +210,19 @@ func (c *Clock) Run(ctx context.Context) error {
 		case windows > 0:
 			empty = time.Time{}
 			c.pass(ctx, now)
-			if c.outgrown() {
-				c.log("a window started with a different environment is open; leaving so it starts the clock")
+			if why := c.leaveFor(); why != "" {
+				c.log(why)
 				return nil
 			}
+		case c.orphaned():
+			// THE WINDOW THAT STARTED THIS CLOCK HAS CLOSED AND NO OTHER IS
+			// OPEN, with nothing in hand: there is nothing to wait the grace
+			// out for. The grace covers a window restarting onto a new build,
+			// and that window starts its own clock. Waiting it out left the
+			// ninth live WorkAF round's clock running 30–33 seconds after its
+			// engine had gone.
+			c.log("the window that started this clock has closed and no other is open; leaving")
+			return nil
 		case empty.IsZero():
 			empty = now
 		case now.Sub(empty) >= closingGrace:
@@ -219,6 +236,41 @@ func (c *Clock) Run(ctx context.Context) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// closeAbandoned closes the runs a previous clock left. A CLOCK IS ONLY EVER
+// TAKEN FROM A PROCESS THAT IS GONE, so a run still recorded as running is one
+// nobody is running any more.
+func (c *Clock) closeAbandoned() {
+	if n, err := c.Store.Abandoned(LineClosed); err != nil {
+		c.log("could not close runs a previous clock left: " + err.Error())
+	} else if n > 0 {
+		c.log(fmt.Sprintf("closed %d run(s) a previous clock left running", n))
+	}
+}
+
+// leaveFor is why this clock should leave an open window to start the next,
+// or "" to stay: the window that started it has gone, or a newer window says
+// a different environment. Either waits until nothing is in hand.
+func (c *Clock) leaveFor() string {
+	switch {
+	case c.orphaned():
+		return "the window that started this clock has closed; leaving so an open one starts its own"
+	case c.outgrown():
+		return "a window started with a different environment is open; leaving so it starts the clock"
+	}
+	return ""
+}
+
+// orphaned reports whether the window that started this clock has gone, with
+// nothing in hand to stop by leaving.
+func (c *Clock) orphaned() bool {
+	if c.Orphaned == nil || !c.Orphaned() {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.inflight) == 0
 }
 
 // outgrown reports whether the newest open window says a different environment
@@ -275,6 +327,14 @@ func (c *Clock) pass(ctx context.Context, now time.Time) {
 	}
 	busy := c.busyAutomations()
 	for _, a := range due {
+		if a.OrgWorkstream() {
+			// Never here (Automation.OrgWorkstream): its slot passes with
+			// nothing queued, so nothing spends and nothing asks.
+			if err := c.skip(a, now); err != nil && !errors.Is(err, errChanged) {
+				c.log("could not move " + a.Title + " on: " + err.Error())
+			}
+			continue
+		}
 		if busy[a.ID] {
 			// ONE RUN AT A TIME PER AUTOMATION. A slot that comes while the
 			// last run is still going is passed over, not queued behind it: a
@@ -351,16 +411,23 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		c.mu.Unlock()
 		return
 	}
-	if err != nil {
+	if over, line := endsUnstarted(a, err); over {
 		c.mu.Unlock()
-		run.Outcome, run.Line = OutcomeStopped, lineDeleted
-		if errors.Is(err, ErrNotFound) {
-			_ = c.Store.Start(run.ID)
-			c.finish(run)
+		if line != "" {
+			c.finishUnstarted(run.ID, line)
 		}
 		return
 	}
-	isWork := a.Action.Do != ""
+	// WORK NOT YET TRUSTED WAITS FOR THE PERSON'S GO (trust.go), unless this
+	// is the run they already said go to.
+	if a.NeedsAsk() && a.Granted != run.ID {
+		c.mu.Unlock()
+		if err := c.Store.AskRun(run.ID); err != nil {
+			c.log("could not ask about a run of " + a.Title + ": " + err.Error())
+		}
+		return
+	}
+	isWork := a.Works()
 	switch {
 	case isWork && c.work >= MaxWork:
 		c.mu.Unlock()
@@ -378,8 +445,11 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		c.looks++
 	}
 	c.mu.Unlock()
-	if err := c.Store.Start(run.ID); err != nil {
+	if err := c.Store.startQueued(run.ID, a); err != nil {
+		cancel(err)
+		c.landed(run.ID)
 		c.log("could not start a run of " + a.Title + ": " + err.Error())
+		return
 	}
 	run.Started = c.now()
 	c.wg.Add(1)
@@ -388,6 +458,34 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		defer c.landed(run.ID)
 		c.execute(runCtx, a, run)
 	}()
+}
+
+func (c *Clock) finishUnstarted(id int64, line string) {
+	if err := c.Store.finishQueued(id, line); err != nil {
+		c.log(fmt.Sprintf("could not close queued run %d: %v", id, err))
+	}
+}
+
+// endsUnstarted says whether a queued run ends without starting, and the line
+// it ends with; an empty line leaves it queued untouched, for a store that
+// could not be read this time.
+//
+//   - Its automation was deleted: it is over, saying so.
+//   - AN ORGANIZATION'S ORDER IS NEVER RUN HERE (Automation.OrgWorkstream),
+//     however its run was queued, "run it now" included. It ends before it
+//     asks, so nobody is asked to say go to something that cannot go.
+func endsUnstarted(a Automation, err error) (bool, string) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return true, lineDeleted
+	case err != nil:
+		return true, ""
+	case a.OrgWorkstream():
+		return true, LineOrgWorkstream
+	case a.Status == StatusStopped:
+		return true, lineStopped
+	}
+	return false, ""
 }
 
 // landed takes a run out of hand.
@@ -460,7 +558,7 @@ func (c *Clock) execute(ctx context.Context, a Automation, run Run) {
 // action. A watch speaks on the CHANGE: while its condition stays true it is
 // quiet, and a "no" re-arms it so the next "yes" speaks again.
 func (c *Clock) watch(ctx context.Context, a Automation, run Run) Run {
-	sight, err := c.Runner.Look(ctx, a)
+	sight, err := c.look(ctx, a, run)
 	run.USD += sight.USD
 	if err != nil {
 		return c.ended(ctx, run, OutcomeUnchecked, "couldn't look: "+oneLine(err.Error()), OutcomeUnchecked)
@@ -499,12 +597,41 @@ func (c *Clock) watch(ctx context.Context, a Automation, run Run) Run {
 	return c.reported(ctx, run, report, err, a.Limits.Effective())
 }
 
+// look is one look for a watch. A plain-words watch's look is a work turn
+// ([Automation.AfiLooks]): Afi is handed the condition, decides how to look,
+// changes nothing, and says what it found, which is judged as any look is.
+func (c *Clock) look(ctx context.Context, a Automation, run Run) (Sight, error) {
+	if !a.AfiLooks() {
+		return c.Runner.Look(ctx, a)
+	}
+	brief := a
+	brief.Look, brief.Action = nil, Action{Do: AfiLookBrief(a.Look.Condition)}
+	report, err := c.Runner.Work(ctx, brief, run, "")
+	sight := Sight{Text: firstNonEmpty(strings.TrimSpace(report.Detail), strings.TrimSpace(report.Line)), USD: report.USD}
+	switch {
+	case err != nil:
+		return sight, err
+	case ctx.Err() != nil:
+		return sight, ctx.Err()
+	case sight.Text == "":
+		return sight, errors.New("the look found nothing to say")
+	}
+	return sight, nil
+}
+
+// AfiLookBrief is the brief a plain-words watch's look carries out.
+func AfiLookBrief(condition string) string {
+	return "Find out whether this is true now, looking however you judge best with the tools you have: " + strings.TrimSpace(condition) +
+		"\nOnly look: change nothing, send nothing, make nothing. Say what you found, with where you looked, in a few lines."
+}
+
 // reported turns a piece of work's report, or the reason it has none, into the
 // run's record. The context's end is read FIRST: a run that was stopped or ran
 // out of time is that, whatever the work managed to say on its way out.
 func (c *Clock) reported(ctx context.Context, run Run, report Report, err error, limits Limits) Run {
 	run.USD += report.USD
 	run.Transcript = firstNonEmpty(report.Transcript, run.Transcript)
+	run.ConversationID = firstNonEmpty(report.ConversationID, run.ConversationID)
 	run.Detail = firstNonEmpty(report.Detail, run.Detail)
 	if ctx.Err() != nil {
 		ended := c.ended(ctx, run, "", "", OutcomeIncomplete)
@@ -560,9 +687,16 @@ func (c *Clock) finish(run Run) {
 		run.Outcome, run.Line = OutcomeIncomplete, firstNonEmpty(run.Line, "it ended without an outcome")
 	}
 	run.Line = clipRunes(oneLine(run.Line), 400)
-	run.Detail = clipRunes(run.Detail, 16*1024)
+	if run.ConversationID == "" {
+		run.Detail = clipRunes(run.Detail, 16*1024)
+	}
 	if err := c.Store.Finish(run); err != nil {
 		c.log(fmt.Sprintf("could not record run %d: %v", run.ID, err))
+		return
+	}
+	// Listeners hear the run as the store recorded it: over, with its end.
+	if recorded, err := c.Store.Run(run.ID); err == nil {
+		runDone(recorded)
 	}
 }
 

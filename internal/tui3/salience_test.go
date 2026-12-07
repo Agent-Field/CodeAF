@@ -4,8 +4,7 @@ package tui3
 //
 //	THE LENS MAY LOWER SALIENCE; IT MAY NOT DROP A FACT.
 //
-// That sentence is the whole of docs/design/lens/DESIGN.md's Decision 4, and
-// this file is the whole of its enforcement. A page may fold a fact away, dim
+// This file enforces that rule. A page may fold a fact away, dim
 // it, put it a keypress down or draw it somewhere else entirely — what it may
 // not do is fail to have it.
 //
@@ -22,13 +21,14 @@ package tui3
 // does. The enumeration is read back out of internal/session's own source, so a
 // kind added there and forgotten here fails this test rather than shipping.
 //
-// Lane L3 extends the same shape with the journal-role half — a steer mark, a
+// Journal replay extends the same shape with the journal-role half — a steer mark, a
 // note, a divider replayed through both shapers — which is why the case carries
 // a name and a reason rather than a bare pair of event kinds.
 
 import (
-	"os"
-	"regexp"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"sort"
 	"strings"
 	"testing"
@@ -114,14 +114,14 @@ var salienceTable = []salienceCase{
 		ev: session.Event{Kind: session.EventTaskPhase, Task: &session.TaskNotice{ID: 4}}},
 	{name: "EventTurnDone", chatOnly: "the two lines a turn ends with — what it changed and what it cost — are " +
 		"the conversation's receipts. A room's numbers aggregate in its header instead of dribbling down the " +
-		"scroll (docs/design/lens/DESIGN.md, Decision 3)",
+		"scroll",
 		ev: session.Event{Kind: session.EventTurnDone}},
 	{name: "EventSteerAccepted", chatOnly: "the elbow's landing clause is the chat's today; a room's steer " +
-		"becomes the same elbow in lane L3 (docs/design/lens/DESIGN.md, Decision 2 and ruling 4)",
+		"uses the same elbow during journal replay",
 		ev: session.Event{Kind: session.EventSteerAccepted, Steer: &session.SteerNote{ID: 1, Words: "use the other file"}}},
-	{name: "EventSteerConsumed", chatOnly: "the other half of the elbow's lifecycle, and lane L3's for the same " +
+	{name: "EventSteerConsumed", chatOnly: "the other half of the elbow's lifecycle, and journal replay uses it for the same " +
 		"reason", ev: session.Event{Kind: session.EventSteerConsumed, Steer: &session.SteerNote{ID: 1, Words: "use the other file"}}},
-	{name: "EventSteerFellThrough", chatOnly: "the third half of the elbow's lifecycle, and lane L3's for the " +
+	{name: "EventSteerFellThrough", chatOnly: "the third half of the elbow's lifecycle, and journal replay uses it for the " +
 		"same reason", ev: session.Event{Kind: session.EventSteerFellThrough, Steer: &session.SteerNote{ID: 1, Words: "use the other file"}}},
 	{name: "EventConnectAsk", chatOnly: "connecting an account is a question, and a node cannot be asked one",
 		ev: session.Event{Kind: session.EventConnectAsk, Service: "google", ServiceName: "Google"}},
@@ -180,10 +180,44 @@ var salienceTable = []salienceCase{
 	{name: "EventAutomationUpdate", chatOnly: "automations belong to the machine and the conversation that made " +
 		"them, not to one node's work: the line is the conversation's (automation.go)",
 		ev: session.Event{Kind: session.EventAutomationUpdate}},
+	{name: "EventSummaryStarted", ev: session.Event{Kind: session.EventSummaryStarted,
+		Compaction: &session.CompactionFact{Seq: 1, TokensBefore: 120000}}},
+	{name: "EventSummaryFailed", ev: session.Event{Kind: session.EventSummaryFailed,
+		Compaction: &session.CompactionFact{Seq: 1, Failed: session.SummaryFailedError}}},
+	{name: "EventChatStart", chatOnly: "only interactive conversations request new chats; task workers carry no start_chat tool",
+		ev: session.Event{Kind: session.EventChatStart}},
 	{name: "EventQuestionDiscussion", chatOnly: "a clarification belongs to the person's pending decision and arrives on the conversation's question subscription",
 		ev: session.Event{Kind: session.EventQuestionDiscussion, Discussion: &session.QuestionDiscussion{
 			ID: "clarify-1", Seq: 1, Event: &session.Event{Kind: session.EventTextDelta, Text: "the command only reads the report"},
 		}}},
+	// FLAGGED FOR THE SALIENCE OWNER. The fourteen rows from EventKeepRunning to
+	// EventModelAvailability were added when this law began reading the engine's
+	// event kinds with the Go parser: the regular expression it used before never
+	// saw the explicitly numbered kinds, so none of them was held to this table.
+	// Each row records what the rooms draw for the kind TODAY, and the chatOnly
+	// reasons below were written by the pass that added them, not by whoever
+	// decided the behaviour. Confirm or correct each one.
+	{name: "EventKeepRunning", chatOnly: "the process permission card belongs to the person who can keep the command running",
+		ev: session.Event{Kind: session.EventKeepRunning, Keep: &session.KeepNotice{ID: 1, Name: "preview server"}}},
+	{name: "EventRenderUpdate", ev: session.Event{Kind: session.EventRenderUpdate, Render: &session.RenderRecord{ID: "render-1"}}},
+	{name: "EventMediaUpdate", ev: session.Event{Kind: session.EventMediaUpdate, Media: &session.MediaChange{ID: "media-1"}}},
+	{name: "EventArtifactUpdate", ev: session.Event{Kind: session.EventArtifactUpdate, Artifact: &session.ArtifactChange{ID: "artifact-1"}}},
+	{name: "EventFactoryProposal", chatOnly: "adding factory work requires the person's approval",
+		ev: session.Event{Kind: session.EventFactoryProposal, Factory: &session.FactoryNotice{ID: "propose-1", Title: "Update the docs"}}},
+	{name: "EventFactoryAdded", chatOnly: "the receipt belongs with the factory proposal the person approved",
+		ev: session.Event{Kind: session.EventFactoryAdded, Factory: &session.FactoryNotice{ID: "propose-1", Item: 1}}},
+	{name: "EventRecipeProposal", chatOnly: "changing a repository's recipe requires the person's approval",
+		ev: session.Event{Kind: session.EventRecipeProposal, Recipe: &session.RecipeNotice{ID: "recipe-1", Policy: "Run the focused tests"}}},
+	{name: "EventRecipeBanked", chatOnly: "the receipt belongs with the recipe proposal the person approved",
+		ev: session.Event{Kind: session.EventRecipeBanked, Recipe: &session.RecipeNotice{ID: "recipe-1", Note: "written"}}},
+	{name: "EventItemProposal", chatOnly: "a change to a factory job asks the person for approval",
+		ev: session.Event{Kind: session.EventItemProposal, FactoryItem: &session.ItemNotice{ID: "item-1", Item: 1}}},
+	{name: "EventItemChanged", chatOnly: "the receipt belongs with the factory job proposal the person approved",
+		ev: session.Event{Kind: session.EventItemChanged, FactoryItem: &session.ItemNotice{ID: "item-1", Item: 1}}},
+	{name: "EventCloseContinued", ev: session.Event{Kind: session.EventCloseContinued}},
+	{name: "EventConsentAllowed", ev: session.Event{Kind: session.EventConsentAllowed, Tool: "read", Rule: "read files"}},
+	{name: "EventModelIdentity", ev: session.Event{Kind: session.EventModelIdentity, ModelIdentity: &session.ModelIdentity{Active: "fixture/model"}}},
+	{name: "EventModelAvailability", ev: session.Event{Kind: session.EventModelAvailability, Availability: &session.ModelAvailability{Model: "fixture/model", State: "unavailable"}}},
 }
 
 // errSalience is the engine failing, in the one shape both pumps read.
@@ -236,24 +270,26 @@ func TestEveryEventKindIsInTheSalienceTable(t *testing.T) {
 // block, read off the source.
 func declaredEventKinds(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile("../session/session.go")
+	file, err := parser.ParseFile(token.NewFileSet(), "../session/session.go", nil, parser.SkipObjectResolution)
 	if err != nil {
 		t.Fatalf("reading the engine's event list: %v", err)
 	}
-	body := string(raw)
-	start := strings.Index(body, "EventTextDelta EventKind = iota")
-	if start < 0 {
-		t.Fatal("internal/session/session.go no longer opens its event const block with " +
-			"EventTextDelta; this test reads that block and has to be pointed at the new one")
-	}
-	end := strings.Index(body[start:], "\n)\n")
-	if end < 0 {
-		t.Fatal("the engine's event const block has no end")
-	}
-	line := regexp.MustCompile(`(?m)^\tEvent[A-Za-z]+ ?(?:EventKind = iota)?$`)
 	var out []string
-	for _, m := range line.FindAllString(body[start-len("\tEventTextDelta EventKind = iota")+len("\t"):start+end], -1) {
-		out = append(out, strings.Fields(m)[0])
+	for _, decl := range file.Decls {
+		block, ok := decl.(*ast.GenDecl)
+		if !ok || block.Tok != token.CONST || len(block.Specs) == 0 ||
+			block.Specs[0].(*ast.ValueSpec).Names[0].Name != "EventTextDelta" {
+			continue
+		}
+		for _, spec := range block.Specs {
+			for _, name := range spec.(*ast.ValueSpec).Names {
+				// Blank declarations reserve wire ordinals without naming events.
+				if name.Name != "_" {
+					out = append(out, name.Name)
+				}
+			}
+		}
+		break
 	}
 	if len(out) < 20 {
 		t.Fatalf("only %d event kinds were read out of internal/session; the scan is broken, "+
@@ -340,7 +376,7 @@ func TestANodesRowSaysWhatTheCallTook(t *testing.T) {
 }
 
 // AND TWO CALLS OF ONE NAME RESOLVE BY THEIR ARGUMENTS, on BOTH pages — ruling
-// 3 of docs/design/lens/DESIGN.md. The chat used to take the oldest row of that
+// 3 of the implementation. The chat used to take the oldest row of that
 // name, which is right by convention and wrong half the time two same-name
 // calls are in flight at once.
 func TestAnEndPairsByArgumentsInTheConversationToo(t *testing.T) {

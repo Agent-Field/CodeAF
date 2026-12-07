@@ -14,10 +14,11 @@ terminal* page, under *How do I install or update codeaf*.
 ## Getting started — first time setup, what happens the first time I run codeaf
 
 The first time `codeaf` opens a new local conversation with no provider connected,
-setup begins with **choose a model provider**. Its one flat list shows every built-in provider.
-On a short terminal the key hint yields before any provider row. There is no scrolling viewport
-or page counter. Arrow keys or the mouse wheel move the selection; `home` and `end`
-jump to either end. Press `enter` or click a row to choose it. No key is collected on the chooser.
+setup begins with **choose a model provider**. The chooser puts the built-in providers
+in one list. On a short terminal the key hint yields first, and the list scrolls to
+keep the selected provider visible. Use the arrow keys or mouse wheel to move the
+selection and `home` or `end` to jump to either end. Press `enter` or click a row to
+choose it. No key is collected on the chooser.
 
 Choosing a provider opens its connection screen, followed by **Basic settings**:
 
@@ -48,6 +49,23 @@ The second screen's way out is **`Start a conversation`**. Every control on it o
 the value you already have, so pressing `enter` there agrees to exactly what is on the
 screen. Its heading is `Basic settings`, one line, with the keys line directly under it
 (until 2026-10-01 it was `Models and spending` over `Keep these choices or change them.`).
+
+## I already use codeaf on a second computer — the code field on the first screen
+
+Hosted relay storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence, remote control (once it is turned on) and live `--at` still work. After pairing, press enter on **Settings → Devices → relay storage** to ask for approval. A self-hosted relay with `--store` needs no request.
+
+Moving chats and pairing are available by default on Linux, macOS and native Windows on every build with a compatible engine. Pair both computers first.
+
+Older chats move through an independent copy. Once paired, codeaf prepares chats active in the last 30 days in the background, one at a time; opening another older chat prepares its copy then. This build shows and writes to the copy. The original files stay untouched and remain usable in older codeaf builds.
+
+The first screen has one field for you if your chats are on another computer:
+
+```
+have a code from another device?
+use your own relay: codeaf pair <code> --via <url>
+```
+
+On the computer that has your chats, type `/pair` to show a code like `42-715-302`. Type that code in the field. Compare the three words on both screens. The other computer asks `y / n`. On `y`, this computer has your identity; chats copy here when relay storage is enabled, and move by blind pass-through while both computers are running codeaf when it is off. Read *Pairing your chats with a second computer* for the rest.
 
 ## Skipping setup and reading its header
 
@@ -394,8 +412,10 @@ asked about at the moment they matter rather than before you have started.
 
 A first run opens on this build's default unless you picked something else on the setup
 screen's **Chat model** row, and `/model` is the door that moves it afterwards. If that first prompt's provider
-goes quiet before a word arrives, codeaf does not sit silent until the ninety-second
-cut: it tries another provider and says so, naming the door —
+goes quiet before a word arrives, codeaf can try another provider before the
+give-up time. That time is ninety seconds for a hosted endpoint with default
+settings. A local endpoint gets ten times as long by default. When another
+provider can answer, codeaf says so, naming the door —
 
 ```
 still no answer — trying another provider · /model switches

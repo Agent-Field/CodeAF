@@ -43,9 +43,8 @@ func TestTheClockProcessSaysADueReminder(t *testing.T) {
 
 	clock := osexec.Command(binary, "clock")
 	clock.Env = append(os.Environ(), home.EnvVar+"="+state, "HOME="+filepath.Join(state, "home"))
-	if err := clock.Start(); err != nil {
-		t.Fatal(err)
-	}
+	// The clock is this test's: it goes with the test, killed or not.
+	startOwnedChild(t, clock)
 	exited := make(chan error, 1)
 	go func() { exited <- clock.Wait() }()
 	defer func() {

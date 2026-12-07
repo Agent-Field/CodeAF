@@ -31,6 +31,18 @@ func TestPlanReadyPartHeldByMachineReadsAsQueuedWithReason(t *testing.T) {
 	}
 }
 
+// L-LOOP2 C8, C6: retained ready work has queued presence as well as its word.
+func TestPlanRetainedReadyPartReadsQueuedWithoutAWorker(t *testing.T) {
+	row := session.PlanTaskRow{ID: "t-leaf", Status: "ready", Undriven: true}
+	if status := planStatus(row); status.Presence != session.TaskPresenceQueued || status.RowWord() != "queued" {
+		t.Fatalf("retained ready row still looks active: %+v", status)
+	}
+	row.Undriven = false
+	if status := planStatus(row); status.Presence != session.TaskPresenceWorking || status.RowWord() != "running" {
+		t.Fatalf("live ready row changed: %+v", status)
+	}
+}
+
 func TestPlanUnstartedRunningRootShowsMachineHold(t *testing.T) {
 	row := session.PlanTaskRow{ID: "t-root", Status: "running", Hold: "machine busy"}
 	status := planStatus(row)
@@ -780,5 +792,20 @@ func TestAHeldPlanRailRowKeepsItsReasonAndQueuedRoomState(t *testing.T) {
 	}
 	if got := a.roomStateWord(node); got != "queued · machine busy" {
 		t.Fatalf("held plan room state = %q, want queued · machine busy", got)
+	}
+}
+
+func TestRecoveredCompletedPlanShowsReviewWithoutDisablingPausedWork(t *testing.T) {
+	recovered := session.PlanTaskRow{ID: "t-7", Title: "Mock completed work", Status: string(session.TaskUnverified)}
+	if planStateWord(recovered) != "your call" || planNodeState(recovered) != session.TaskUnverified || planStatus(recovered).Tier != session.TaskTierYourCall || !planEnded(recovered) || len((&app{}).tasksPlanKeyWords(recovered)) != 0 {
+		t.Fatal("completed review does not read as an ended worker needing an explicit decision")
+	}
+	paused := session.PlanTaskRow{ID: "t-part", Parent: "t-root", Status: "paused"}
+	if planEnded(paused) {
+		t.Fatal("recovered review disabled existing paused task controls")
+	}
+	words := strings.Join((&app{}).tasksPlanKeyWords(paused), " · ")
+	if !strings.Contains(words, tasksPlanResumeWord) || !strings.Contains(words, tasksPlanCancelWord) {
+		t.Fatalf("paused task lost resume/Stop: %q", words)
 	}
 }

@@ -24,9 +24,11 @@ the last row of the frame is the keys that work right now, and nothing else.
 **The tray row** carries what the next message takes with it besides its words —
 a picked sub-harness, an attached picture, an attached file. The **thinking rung** is not
 on it: it moved onto the rule above the box, beside the model, on 2026-09-09 (see *The
-line above the message box* below, and *The thinking chip above the message box* on the
+line above the message box* below, and *What is the chip above the message box — the thinking chip, `alt+e`, `/effort`, and how to make this one chat think harder* on the
 keys page). The tray is drawn only when it has something on it: with nothing attached, the
 row is not there and the box sits straight under the gap.
+
+## The right-hand task column — when it appears and alt+l
 
 Beside the conversation, on the right, the column (the right-hand bar, sidebar, task
 panel, whatever you call it) takes a quarter of the frame, 28 to 40 columns (30 at 120),
@@ -47,9 +49,11 @@ column closed the conversation is laid out at the full width of the terminal, ru
 still draws the strip along the top, and the keys row under the box reads `alt+l tasks`
 once the session has tasks to come back to and no running-turn line owns that row.
 
+## Which places take the whole frame — the tab bar, rewind and architecture map
+
 **Seven places take the whole frame instead of sharing it**, at every width: home, AI
 teams, activity, automations, memory, spend and settings. All seven are on the tab bar with
-the way back to the chats, `Home  Chats  AI teams  Activity  Memories  Automations  Spend
+the way back to the chats, `Home  Chats  AI teams  Activity  Memory  Automations  Spend
 Settings`; `tab` walks the rooms on the bar.
 `alt+1` … `alt+8` (`opt+1` … `opt+8` on a Mac) jump straight to any of those seven or back
 to the chats from wherever you are standing, a place or a conversation — by number and not
@@ -57,13 +61,19 @@ by position on the bar, so memories, the fifth word, is `alt+8`, and automations
 each has commands of its own (`/home`, `/teams`, `/history`,
 `/automations`, `/memory`, `/settings`). The rewind timeline (`/rewind`) takes the frame the same way and is
 deliberately not one of the seven: it is something you do to this conversation rather than
-a room in the machine.
+a room in the machine. The architecture map (`/atlas`, or `codeaf atlas` from the shell)
+takes the frame the same way and is not one of the seven either: it is a map you read, and
+`esc` or `q` gives the frame back. Bare `/atlas` opens a picker first — every map with its
+name and its one-line description; `enter` opens the one the cursor is on, `esc` or `q`
+leaves and gives the chat back exactly as it was.
 
 While any of them is up nothing else is drawn — no conversation, no box, no status line —
 and `esc` gives the frame back. **Only one is ever up:** opening any one closes the rest.
 
+## Full-page navigation and the home message box
+
 Every place is drawn in one frame, top to bottom: the top line (the `codeaf` wordmark, the
-six places with the one you stand in lit, and the machine's own signs on the far end), the
+place names with the one you stand in lit, and the machine's own signs on the far end), the
 tab strip of your chats, a dim rule, the place's body, a rule carrying the place's own count
 or note, and the hint line last. See the **Places** page.
 
@@ -107,7 +117,7 @@ navigation from reading. The strip is that chat's row. Home, teams, sessions, sp
 settings and every other place do not draw it:
 
 ```
- >● codeaf   home  chats  AI teams  activity  memories  automations  spend  settings                 $1.20 / $20 · thu 10:31pm
+ >● codeaf   home  chats  AI teams  activity  memory  automations  spend  settings                 $1.20 / $20 · thu 10:31pm
      openrouter price scrape       Refactor the rail scope...      Shipping the parser ×   +   ▦ All
   ──────────────────────────────────────────────────────────────────────────────────────────────────
 ```
@@ -218,6 +228,40 @@ change what Enter opens. Without color both markers remain visible; ASCII mode u
 straight corners and a plain dot. Short windows give up inner vertical space before
 the selected row.
 
+## Desktop conversation names, short tab names, vague first messages and personal renames
+
+The desktop asks the configured `title` model for a name in 2–4 words and at most
+24 characters, in the language you wrote in; the terminal asks for the same kind of
+name. It asks for sentence case with proper nouns kept, as in
+"Release review" and "Why is CI slow?". It puts the distinguishing word first,
+using your own words and names, and reads up to 20 other currently open conversation
+names at each naming call to avoid repeats. Renamed, closed and archived tabs
+are reflected in the next call.
+Your first message, or attached file names when you type nothing, supplies the
+placeholder while naming runs. The placeholder can use up to 40 characters.
+
+If your first message has fewer than four words, or the model gives a generic
+name, the engine looks for a concrete topic in the first three finished
+exchanges. Each check uses your opening message, that exchange's message and
+the opening 400 characters of its reply. A vague exchange keeps the current
+name. Echoing a vague opening, such as "Look at this", keeps the original
+placeholder exactly as written. A greeting or empty request needs a topic or
+file from you before the model can replace that placeholder. The first concrete
+topic earns one final model
+name. If all three stay vague, the opening name stays and later messages do not
+restart naming.
+
+Only a handled naming answer advances the check cursor. Each check reads the
+first unchecked finished exchange from the conversation history, among the
+first three. Cancelling leaves that exchange eligible after reopening, so you
+can say "continue" without repeating its topic. The remaining cursor and final
+naming decision survive reopening the conversation. A name you choose yourself stops this process, even while a
+model answer is on its way.
+
+A model name longer than 24 characters ends at the last whole word that fits,
+without an ellipsis. If no word fits, the model gets one request to answer
+shorter. An unusable shorter answer leaves the current name in place.
+
 ## What is my chat called before it has a name — unnamed tab, when does a chat get its name, how do I rename this conversation, why it no longer says Untitled
 
 **Naming starts when your first message is accepted.** The small model on the `title`
@@ -265,7 +309,7 @@ words supply the name until the generated title arrives. The project is a separa
 
 Answers to questions, including credential prompts, never supply a draft tab title.
 
-## Closing a tab — the × on a tab, Ctrl+W, where do I go next
+## How do I stop just this chat without touching the others — closing one tab with Ctrl+W or ×
 
 **`×` or `ctrl+w` closes the tab in front.** Closing another tab leaves the
 current chat selected. Closing the current tab selects the most recently used
@@ -289,21 +333,26 @@ every door — the ordinary socket, `--host`, `--at` and `--no-host` alike. Sele
 next tab replaces nothing: that chat has its own connection and carries on. Closing the
 last tab to Home leaves its connection in place.
 
-**Quitting is a different act from closing a tab.** `ctrl+w` and `×` take a view off the
-row, and a working one is answered by the card below. `/quit` and `ctrl+c` end the whole
-program, ask
-their own question about work in flight, and act on every conversation this window holds
-at once. Closing a tab never quits codeaf, and quitting is not what any of the card's
-three answers does. An automation running is no reason to ask: closing codeaf pauses it,
-and a run it cut off runs again when a window is next open (*Automations*).
+## Closing a tab versus quitting codeaf — /quit and ctrl+c
+
+`/quit` closes the conversation in front and asks about its work in flight.
+If this window holds another conversation, codeaf stays open with that conversation.
+Only quitting the last held conversation ends the program. `ctrl+c` ends the whole program,
+asks its own question about work in flight, and acts on every conversation this window holds.
+`ctrl+w` and `×` take a view off the row; a working conversation offers the close card below.
+Closing a tab never quits codeaf. An automation running is no reason to ask: closing codeaf
+pauses it, and a run it cut off runs again when a window is next open (*Automations*).
 The session cancels its routing-cache refresh and waits for that refresh's remaining
 local writes before shutdown completes.
+The process also waits up to about 50 milliseconds for its lane-note writer
+and final flush. If that deadline passes, it prints
+`codeaf: lane saving timed out; quitting without waiting further` and exits.
 
 On the switcher card, `ctrl+w` closes a selected background tab while keeping
 its work running, and that row drops behind the fold. For the current conversation it uses the same close card when
 work is active. On New chat it closes
 the start page and parks its unfinished first message. Stop on a task page
-ends that task; `/quit` ends the program.
+ends that task; `/quit` closes the conversation in front, leaving codeaf open while another conversation is held.
 
 ## Keep running, stop work or cancel — what keep running does when you close a tab on a chat that is still working
 
@@ -391,7 +440,7 @@ that live view ends; reopen the chat after reconnecting to recover its current
 record and live output. This does not promise that a hidden tab’s status stays
 live across a broken connection.
 
-## Starting a new chat with Ctrl+T or the `+` plus button beside the tabs
+## Starting a new chat with Ctrl+T or the `+` plus button beside the tabs — and how do I get out of the new chat page
 
 **`ctrl+t` or `+` at the tab strip opens a start page. It does not create anything.** No session, no
 agent, no file, nothing on the switcher — pressing it three times and escaping three times
@@ -758,7 +807,7 @@ auto → low → medium → high → xhigh → max, and back to auto — which i
 back to `auto` again; `/effort auto` gets there in one move. Each brightens
 under the pointer over exactly its own cells, so you can see which of the two you are
 about to press. With the mouse turned off (`ui.mouse`), `/model`, `/effort` and `alt+e`
-do all three jobs. See "The thinking chip above the message box" on the keys page.
+do all three jobs. See "What is the chip above the message box — the thinking chip, `alt+e`, `/effort`, and how to make this one chat think harder" on the keys page.
 
 Until 2026-09-09 the rung was spelled onto the model id with a colon
 (`glm-5.3-flash:high`) and there was a second chip for it at the right end of the tray
@@ -803,7 +852,7 @@ long title could never push the numbers off the frame, and the name moved off ag
 **The keys row under the box** — the last row of the frame — is the hint slot. Until
 2026-09-17 it was the right end of the rule above the box; the numbers took that end and
 the keys got a row of their own. Since 2026-09-22 it carries `project: <path>` at its right
-end, and its LOWEST RUNG is the earned tip (see *hints and tips*): a conversation's tip
+end (on plain `codeaf`, `codeaf chat --no-host`, and `CODEAF_DEBUG=1 codeaf` alike), and its LOWEST RUNG is the earned tip (see *hints and tips*): a conversation's tip
 lives on this row, under every state's own keys, and takes the slot from the rest state
 whenever nothing is happening. Home's tip is the row above the rule instead. It names the
 keys that work right now when a state has
@@ -1167,6 +1216,23 @@ redial the existing sentence — `reconnecting to devbox — trying for up to 5 
 takes the segment. `/status` spells the healthy fact out as `the round trip to devbox is
 about 3ms` under `connection`.
 
+## Why does the status line say not sealed — calls that rewind cannot reach
+
+While a conversation's calls are being sealed and the last seal failed, the status line
+carries `✗ not sealed` beside the state word. It is drawn for as long as it is true and it
+goes the moment a seal holds; a conversation whose calls are sealing normally, or whose
+folder is not sealed at all, draws nothing. Each conversation shows its own: another chat's failure never appears on this one. It shows on every launch, including the ordinary one where the conversation runs in a separate engine process, because the engine states the fact to the screen. A failed seal never fails the call or stops
+the conversation, so this segment is the only sign that rewind cannot reach what came
+after the failure.
+
+Three changes are also said once in the conversation: sealing starting to fail, with the
+cause; its cause changing while it is still failing; and sealing working again. The same
+failure repeating says nothing more, because the segment already does. The calls made
+while sealing was down are not lost: they ride the next seal that holds, and `codeaf cell
+log` lists them as `unsealed  <n> call(s) since <time>` until then, including after the
+conversation has closed. `/status` prints the segment under `sealing`. A narrow terminal
+drops it only after the connection and before the question chip.
+
 ## Why the numbers on the status line fade
 
 The telemetry cluster on the right of the status line is painted by how recently each
@@ -1349,7 +1415,7 @@ The **state word, the `YOLO` badge and the connection are not in that list**. On
 you are looking at the line, the second is why you should be, and the third is the reason
 none of the numbers beside it are moving. On the rule they still have to fit beside the
 conversation's name, so once every figure above is gone they go too, in this order —
-the connection, the badge, the question chip — and the state word is the last thing
+the connection, the badge, the `not sealed` mark, the question chip — and the state word is the last thing
 standing. The name and the model are cut or dropped only when not even the state word fits
 beside them whole.
 
@@ -1440,11 +1506,10 @@ The top line is the program's name and the places on the left, and the machine's
 signs on the right:
 
 ```
- >● codeaf   home  chats  AI teams  activity  memories  automations  spend  settings   2 want you · 4 moving · $0.55 / $20 · thu 1:11pm
+ >● codeaf   home  chats  AI teams  activity  memory  automations  spend  settings   2 want you · 4 moving · $0.55 / $20 · thu 1:11pm
 ```
 
-When there is not room for all of it, things give way **one at a time, in a fixed order**
-(the owner's order, 2026-09-24):
+When there is not room for all of it, things give way **one at a time, in a fixed order**:
 
 ```
 clock (and `on <machine>`) → moving → `2 want you` becomes `2 ?` → the allowance → the places fold into `more ▾` → the day's spend
@@ -1971,7 +2036,7 @@ field gets no link.
 ## Click a file path to open it — open a file from the chat, why is this file path not clickable?
 
 **Every file path on this screen that names a file that really exists is a real
-hyperlink.** Click it and the file opens the way your desktop would open it. In most
+hyperlink.** Click it and the file opens the way your desktop would open it: that is how you open a file from the chat. In most
 terminals that is **cmd+click** on a Mac and **ctrl+click** on Linux; a few open on a
 plain click, and most will offer it on the right-click menu as well.
 
@@ -1983,7 +2048,7 @@ This works everywhere a path appears in codeaf's own text:
   attached a picture to, and the `Transcript: file:///…` line an `@task` mention
   leaves behind.
 - **in codeaf's dim `·` notes** — `/status`'s `file` row, `/help`'s `session · …`,
-  `exported · …`, `resumed …`, `new session · …`.
+  `exported · …`, `resumed …`. A new chat says `new conversation · proj-a`, using the project’s base name without a transcript path.
 - **on a tool row** — the target of a `read`, an `edit` or a `write`, and the file name
   above an edit's diff, even when the row was too narrow to show the whole path.
 - **the dim line under a picture**, which is the picture's whole absolute path.
@@ -2061,8 +2126,8 @@ below is drawn as plain text on purpose:
   they arrived. Sweeping them for pathish words would underline half a test log. What
   **is** linked on a tool card is the part codeaf wrote itself: the call's own target.
 - **Everything on a task's page and inside a task's room** — that is the `/history`
-  page and a room both. A task works in its own copy of your folder, so `internal/tui3/app.go`
-  on one of those rows means THAT tree's copy and not this one's, and a link built
+  page and a room both. A task works in a folder of its own, so `internal/tui3/app.go`
+  on one of those rows means a file in THAT folder and not this one's, and a link built
   against the wrong tree opens a file with the right name and the wrong contents. The
   `/history` page names no file paths of its own anyway: a row says what a task did and
   which branch it left behind, never where its journal is.
@@ -3112,10 +3177,7 @@ legend while one is up. Its whole value is that seeing it anywhere means one thi
 settings — paint from the table you just read.** Same inks, same three background steps, same
 terminal background showing through. A place is the chat's palette applied to a list.
 
-For a while they were not. A wave painted a page of their own — a near-black `#12121A`
-under every cell, with the design's own brighter greys on top of it — and the owner tried
-it and asked for it back: *"i want bg color and text color to be same as in inside chat…
-this new bg looks weird."* So there is one palette again.
+Home and chat use one shared palette.
 
 | What a place is saying | The colour it uses | Where you have seen it |
 | --- | --- | --- |
@@ -3798,7 +3860,7 @@ and then a slow answer is simply waited out — the status line still says what 
 and how long it has been, and draws no countdown, because nothing is going to happen at
 the end of one.
 
-## Why did the reply restart, what does "trying again" mean, and where did the text that was on screen go — the text it was writing disappeared
+## It says trying again — why did the reply restart, what does "trying again" mean, and where did the text that was on screen go — the text it was writing disappeared
 
 Sometimes the wait line stops naming a model and reads this instead:
 
@@ -3831,6 +3893,8 @@ One more row reads the same way and is not a cut request: `the reply stopped whe
 conversation moved — asking again` is a whole turn being asked again, in the window a
 conversation was moved to, because the turn it left behind had said nothing at all.
 
+
+## Does trying again change my model — the endpoint and fallback
 
 The model is **not** named on `trying again`. The name was on the line that was just cut,
 and the retry still asks that same model. When the router identified an endpoint that went
@@ -4331,3 +4395,8 @@ A generated title containing model control tokens is rejected. The initial
 prompt remains the provisional name until a usable title is generated. Old
 saved titles containing these tokens are also ignored when read; the conversation
 and its messages remain intact.
+
+## Why a finished reading caption stops counting time
+
+When reading is handed to a quick task, its tool rows finish as soon as the answer
+returns. Their elapsed time stays fixed while the conversation is idle.

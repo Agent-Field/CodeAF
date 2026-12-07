@@ -244,7 +244,7 @@ func seatTranscript(s *seat) string {
 // cannot see either of the two failures that matters:
 //
 //   - A NOTE REACHING A WORKER IT WAS NOT ADDRESSED TO. The reader is scoped to
-//     the worker's own task ([unreadNotes] takes the task's id), and with one
+//     the worker's own task (its note reader takes the task's id), and with one
 //     worker at a time a reader that ignored the scope would look correct,
 //     because there is nothing else in the store to deliver.
 //   - A NOTE LOST TO A MARK TWO LOOPS SHARE. The mark is a map local to one
@@ -257,6 +257,9 @@ func seatTranscript(s *seat) string {
 // to each while both are in flight, and each seat is asserted to have been
 // handed its own note and NEVER the other's.
 func TestTwoWorkersLiveAtOnceEachGetOnlyItsOwnNote(t *testing.T) {
+	// This fixture measures note delivery; optional workspace-engine discovery
+	// must not consume the bounded wait for the first worker command.
+	t.Setenv("CODEAF_FURROW", filepath.Join(t.TempDir(), "not-installed"))
 	t.Setenv("CODEAF_TASK_BELT", "bash")
 	t.Setenv("CODEAF_PLANDB_BIN", realPlandbDoor(t))
 	store := runOpenStore(t)

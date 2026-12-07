@@ -74,10 +74,13 @@ func TestRunEndsItsBashBackgroundProcesses(t *testing.T) {
 				var pid int
 				deadline := time.Now().Add(5 * time.Second)
 				for time.Now().Before(deadline) {
+					// The shell creates the file before it writes the number,
+					// so an empty read is the write still in flight, not a pid.
 					data, readErr := os.ReadFile(pidFile)
 					if readErr == nil {
-						pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
-						break
+						if pid, _ = strconv.Atoi(strings.TrimSpace(string(data))); pid > 0 {
+							break
+						}
 					}
 					time.Sleep(10 * time.Millisecond)
 				}

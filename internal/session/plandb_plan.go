@@ -1,6 +1,6 @@
 package session
 
-// The plan side of the bash belt (docs/design/plandb-cli/DESIGN.md, the
+// The plan side of the bash belt (the implementation, the
 // wiring section): the store the worker's `plandb` calls write, and the two
 // pulse points that make the graph and the store one thing. THE STORE IS THE
 // WORKER'S CLI's STORE and this file's store at once — one SQLite database in
@@ -24,12 +24,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/plandb"
+	"github.com/Agent-Field/codeaf/internal/shell"
 )
 
 // planState is one run's plan: where the store lives, and whether the bin
@@ -47,7 +49,10 @@ type planState struct {
 	// own plan ([NewBeltWorker]) from the run's open handle. It is what the
 	// worker's `plandb` checks the store at path against ([plandb.RunEnv]), so
 	// a later store at the same path cannot take the worker's writes.
-	root    string
+	root string
+	// task binds creation to the run worker's own store task, independently of
+	// PLANDB_AGENT, which remains the identity used for claims and completion.
+	task    string
 	shimmed bool
 	// archives holds read handles for ended stores. Ended stores are immutable,
 	// so each is opened at most once for the life of this conversation.
@@ -508,7 +513,7 @@ func (g *TaskGraph) planPulse() {
 		if parent == nil || parent.state == TaskQueued || parent.depth+1 > taskDepthLimit {
 			continue
 		}
-		if refused := g.claimChild(parent.nodeID); refused != "" {
+		if refused := g.claimChild(parent.nodeID, task.Title); refused != "" {
 			continue
 		}
 		spec := taskSpec{
@@ -721,7 +726,11 @@ func (p *planState) armShim() error {
 		return err
 	}
 	words := make([]string, 0, len(argv)+1)
-	for _, word := range argv {
+	for i, word := range argv {
+		// Only the exec target is a shell path; native CLI arguments keep their bytes.
+		if i == 0 {
+			word = shell.ListPath(word)
+		}
 		words = append(words, quoteShWord(word))
 	}
 	if err := writeShim(filepath.Join(bin, planShimFilename), "#!/bin/sh\nexec "+strings.Join(words, " ")+" \"$@\"\n"); err != nil {
@@ -795,16 +804,19 @@ func (g *TaskGraph) planBashPrefix() string {
 	if bin == "" {
 		return ""
 	}
-	prefix := "export PATH=" + quoteShWord(bin) + ":$PATH PLANDB_DB=" + quoteShWord(plan.path)
+	prefix := "export PATH=" + quoteShWord(shell.ListPath(bin)) + ":$PATH PLANDB_DB=" + quoteShWord(plan.path)
 	// AND THE RUN IS BOUND, NOT ONLY THE PATH. A path says where the run's store
 	// was when the run opened it; a later request can set that store aside and
 	// seed another at the same path, and a worker bound by the path alone then
 	// wrote its children and its `done`s into a run that was not its own
-	// (measured on the owner's session: four children and ten `done`s). The
+	// (observed in a session: four children and ten `done`s). The
 	// root names which run this is, and the CLI refuses a store at the path
 	// whose root is another's ([plandb.RunEnv]).
 	if plan.root != "" {
 		prefix += " " + plandb.RunEnv + "=" + quoteShWord(plan.root)
+		if plan.task != "" {
+			prefix += " " + plandb.TaskEnv + "=" + quoteShWord(plan.task)
+		}
 	}
 	return prefix + "; "
 }
@@ -839,7 +851,7 @@ func codeafShimScript() string {
 	if runningCLI == "" {
 		return "#!/bin/sh\necho " + quoteShWord(codeafShimRefusal) + " >&2\nexit 127\n"
 	}
-	return "#!/bin/sh\nexec " + quoteShWord(runningCLI) + " \"$@\"\n"
+	return "#!/bin/sh\nexec " + quoteShWord(shell.ListPath(runningCLI)) + " \"$@\"\n"
 }
 
 // planCLIBinEnv is the resolver's one override: it names a binary that
@@ -930,7 +942,9 @@ func fileExecutable(path string) bool {
 // line. A path with a space in it is ordinary on this machine and the shim
 // is read by /bin/sh, which splits on spaces without this.
 func quoteShWord(word string) string {
-	if !strings.ContainsAny(word, " \t\"'$`\\") {
+	// Drive conversion removes backslashes that used to force quoting. Windows
+	// shim words stay quoted even when their only punctuation is a parenthesis.
+	if runtime.GOOS != "windows" && !strings.ContainsAny(word, " \t\"'$`\\") {
 		return word
 	}
 	return "'" + strings.ReplaceAll(word, "'", "'\\''") + "'"
@@ -1026,7 +1040,11 @@ func (a *Agent) recordPlanSpend(used Usage, model string) {
 	if children {
 		role = "plan"
 	}
-	go g.planRecordSpend(planID, model, role, used.CostUSD, used.Input, used.Output)
+	g.planSpend.Add(1)
+	go func() {
+		defer g.planSpend.Done()
+		g.planRecordSpend(planID, model, role, used.CostUSD, used.Input, used.Output)
+	}()
 }
 
 // planRunSpend answers the dollars the run's ledger holds in the store — the

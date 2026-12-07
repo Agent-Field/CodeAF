@@ -364,14 +364,10 @@ func (s *Store) AddMemory(m Memory) (Memory, error) {
 	if exists != 0 {
 		return Memory{}, fmt.Errorf("add memory: %w: %q already exists", ErrInvalid, payload.ID)
 	}
-	seq, _, err := appendEvent(tx, payload.ID, EventMemoryAdd, payload)
+	seq, err := s.commitMemoryEvent(tx, payload.ID, EventMemoryAdd, payload, func(seq int64) error {
+		return applyMemoryAdd(tx, payload, seq)
+	})
 	if err != nil {
-		return Memory{}, fmt.Errorf("add memory: %w", err)
-	}
-	if err := applyMemoryAdd(tx, payload, seq); err != nil {
-		return Memory{}, fmt.Errorf("add memory: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
 		return Memory{}, fmt.Errorf("add memory: %w", err)
 	}
 	return memoryFromPayload(payload, seq), nil
@@ -394,50 +390,61 @@ func memoryFromPayload(payload memoryPayload, seq int64) Memory {
 // oversight: its one caller is the person's own memory place, which may manage
 // any row it is showing.
 func (s *Store) UpdateMemory(id, text string) error {
+	_, err := s.updateMemory(id, text, "", nil)
+	return err
+}
+
+// UpdateMemoryFromSession attributes the same checked wording change to the
+// conversation that supplied it, so its sealed ledger can carry the edit.
+func (s *Store) UpdateMemoryFromSession(id, text, sourceSession string) error {
+	_, err := s.updateMemory(id, text, sourceSession, nil)
+	return err
+}
+
+func (s *Store) updateMemory(id, text, sourceSession string, noteRev *int64) (int64, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return fmt.Errorf("update memory: %w: id is required", ErrInvalid)
+		return 0, fmt.Errorf("update memory: %w: id is required", ErrInvalid)
 	}
 	tx, err := s.beginWrite()
 	if err != nil {
-		return fmt.Errorf("update memory: %w", err)
+		return 0, fmt.Errorf("update memory: %w", err)
 	}
 	defer tx.Rollback()
+	if err := requireManualMemoryRevision(tx, id, noteRev); err != nil {
+		return 0, err
+	}
 	var rawTags, owner string
 	if err := tx.QueryRow(`SELECT tags, owner FROM memories WHERE id = ? AND status = ?`, id, MemoryActive).Scan(&rawTags, &owner); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("update memory: %w: %q is not an active memory", ErrInvalid, id)
+			return 0, fmt.Errorf("update memory: %w: %q is not an active memory", ErrInvalid, id)
 		}
-		return fmt.Errorf("update memory: %w", err)
+		return 0, fmt.Errorf("update memory: %w", err)
 	}
 	var tags []string
 	if err := json.Unmarshal([]byte(rawTags), &tags); err != nil {
-		return fmt.Errorf("update memory: %w", err)
+		return 0, fmt.Errorf("update memory: %w", err)
 	}
 	title, text, tags, err := validMemoryBody(MemoryTitleOf(redact.Secrets(text)), text, tags)
 	if err != nil {
-		return fmt.Errorf("update memory: %w", err)
+		return 0, fmt.Errorf("update memory: %w", err)
 	}
 	// A WORDING ITS OWNER ALREADY KEEPS WOULD BE ONE THING SAID TWICE.
 	if kept, err := memoryDuplicateOn(tx, owner, text, id); err != nil || kept != "" {
-		return fmt.Errorf("update memory: %w", cmp.Or(err, ErrMemoryKept))
+		return 0, fmt.Errorf("update memory: %w", cmp.Or(err, ErrMemoryKept))
 	}
 	// A LONGER WORDING IS A BIGGER LINE, and it is measured like a new one.
 	if err := memoryRoomOn(tx, owner, text, id); err != nil {
-		return fmt.Errorf("update memory: %w", err)
+		return 0, fmt.Errorf("update memory: %w", err)
 	}
-	payload := memoryUpdatePayload{ID: id, Title: title, Text: text, Tags: tags}
-	seq, _, err := appendEvent(tx, id, EventMemoryUpdate, payload)
+	payload := memoryUpdatePayload{ID: id, Title: title, Text: text, Tags: tags, SourceSession: strings.TrimSpace(sourceSession)}
+	seq, err := s.commitMemoryEvent(tx, id, EventMemoryUpdate, payload, func(seq int64) error {
+		return applyMemoryUpdate(tx, payload, seq)
+	})
 	if err != nil {
-		return fmt.Errorf("update memory: %w", err)
+		return 0, fmt.Errorf("update memory: %w", err)
 	}
-	if err := applyMemoryUpdate(tx, payload, seq); err != nil {
-		return fmt.Errorf("update memory: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("update memory: %w", err)
-	}
-	return nil
+	return seq, nil
 }
 
 // SupersedeMemoryForOwners retires one memory and admits its replacement as one
@@ -469,7 +476,8 @@ func (s *Store) SupersedeMemoryForOwners(owners []string, oldID string, m Memory
 	}
 	if kept != "" {
 		// The words are already kept there: the old line goes, that one stands.
-		if err := forgetOn(tx, oldID, fresh.Owner, fresh.SourceSession); err != nil {
+		at, err := forgetOn(tx, oldID, fresh.Owner, fresh.SourceSession)
+		if err != nil {
 			return Memory{}, false, fmt.Errorf("supersede memory: %w", err)
 		}
 		found, err := queryMemoriesOn(tx, "WHERE id = ?", []any{kept}, "", 1)
@@ -479,19 +487,18 @@ func (s *Store) SupersedeMemoryForOwners(owners []string, oldID string, m Memory
 		if err != nil {
 			return Memory{}, false, fmt.Errorf("supersede memory: %w", err)
 		}
+		if err := s.seal(oldID, EventMemoryForget, at, memoryForgetPayload{ID: oldID, Owner: fresh.Owner, SourceSession: fresh.SourceSession}); err != nil {
+			return Memory{}, false, fmt.Errorf("supersede memory: %w", err)
+		}
 		return found[0], false, nil
 	}
 	if err := memoryRoomOn(tx, fresh.Owner, fresh.Text, oldID); err != nil {
 		return Memory{}, false, fmt.Errorf("supersede memory: %w", err)
 	}
 	payload := memorySupersedePayload{OldID: oldID, New: fresh, SourceSession: fresh.SourceSession}
-	seq, _, err := appendEvent(tx, fresh.ID, EventMemorySupersede, payload)
-	if err == nil {
-		err = applyMemorySupersede(tx, payload, seq)
-	}
-	if err == nil {
-		err = tx.Commit()
-	}
+	seq, err := s.commitMemoryEvent(tx, fresh.ID, EventMemorySupersede, payload, func(seq int64) error {
+		return applyMemorySupersede(tx, payload, seq)
+	})
 	if err != nil {
 		return Memory{}, false, fmt.Errorf("supersede memory: %w", err)
 	}
@@ -543,20 +550,20 @@ func supersedeTargetOn(tx *sql.Tx, owners []string, oldID, freshOwner string) er
 // forgetOn lets one line go inside a caller's own transaction — the doors that
 // find the words they were about to make active already kept, and let the
 // duplicate go rather than keep it twice.
-func forgetOn(tx *sql.Tx, id, owner, sourceSession string) error {
+func forgetOn(tx *sql.Tx, id, owner, sourceSession string) (time.Time, error) {
 	payload := memoryForgetPayload{ID: id, Owner: owner, SourceSession: sourceSession}
-	seq, _, err := appendEvent(tx, id, EventMemoryForget, payload)
+	seq, at, err := appendEvent(tx, id, EventMemoryForget, payload)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	return applyMemoryForget(tx, payload, seq)
+	return at, applyMemoryForget(tx, payload, seq)
 }
 
 // ForgetMemory tombstones a memory by id. It refuses a memory that is already
 // forgotten rather than returning quietly: "forget that" is an instruction a
 // person expects to have had an effect.
 func (s *Store) ForgetMemory(id string) error {
-	return s.forgetMemory(nil, id, "")
+	return s.forgetMemory(nil, id, "", nil)
 }
 
 // ForgetMemoryForOwners tombstones only a row owned by the named owners.
@@ -564,10 +571,10 @@ func (s *Store) ForgetMemoryForOwners(owners []string, id, sourceSession string)
 	if len(owners) == 0 {
 		return fmt.Errorf("forget memory: %w: no owner was named", ErrInvalid)
 	}
-	return s.forgetMemory(owners, id, sourceSession)
+	return s.forgetMemory(owners, id, sourceSession, nil)
 }
 
-func (s *Store) forgetMemory(owners []string, id, sourceSession string) error {
+func (s *Store) forgetMemory(owners []string, id, sourceSession string, noteRev *int64) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return fmt.Errorf("forget memory: %w: id is required", ErrInvalid)
@@ -577,6 +584,9 @@ func (s *Store) forgetMemory(owners []string, id, sourceSession string) error {
 		return fmt.Errorf("forget memory: %w", err)
 	}
 	defer tx.Rollback()
+	if err := requireManualMemoryRevision(tx, id, noteRev); err != nil {
+		return err
+	}
 	if owners != nil {
 		if err := requireMemoryOwners(tx, owners, id); err != nil {
 			return fmt.Errorf("forget memory: %w", err)
@@ -590,7 +600,7 @@ func (s *Store) forgetMemory(owners []string, id, sourceSession string) error {
 		return fmt.Errorf("forget memory: %w", err)
 	}
 	payload := memoryForgetPayload{ID: id, Owner: rowOwner, SourceSession: strings.TrimSpace(sourceSession)}
-	seq, _, err := appendEvent(tx, id, EventMemoryForget, payload)
+	seq, at, err := appendEvent(tx, id, EventMemoryForget, payload)
 	if err != nil {
 		return fmt.Errorf("forget memory: %w", err)
 	}
@@ -600,7 +610,7 @@ func (s *Store) forgetMemory(owners []string, id, sourceSession string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("forget memory: %w", err)
 	}
-	return nil
+	return s.seal(id, EventMemoryForget, at, payload)
 }
 
 // RestoreMemory puts a forgotten or replaced memory back in the active view.
@@ -661,14 +671,10 @@ func (s *Store) restoreMemory(owners []string, id string) error {
 		return fmt.Errorf("restore memory: %w", err)
 	}
 	payload := memoryRestorePayload{ID: id}
-	seq, _, err := appendEvent(tx, id, EventMemoryRestore, payload)
+	_, err = s.commitMemoryEvent(tx, id, EventMemoryRestore, payload, func(seq int64) error {
+		return applyMemoryRestore(tx, payload, seq)
+	})
 	if err != nil {
-		return fmt.Errorf("restore memory: %w", err)
-	}
-	if err := applyMemoryRestore(tx, payload, seq); err != nil {
-		return fmt.Errorf("restore memory: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("restore memory: %w", err)
 	}
 	return nil
@@ -725,7 +731,8 @@ func moveMemoryOn(tx *sql.Tx, id, owner, projectName string) (bool, error) {
 		return false, err
 	}
 	if kept != "" {
-		return true, forgetOn(tx, id, oldOwner, "")
+		_, err := forgetOn(tx, id, oldOwner, "")
+		return true, err
 	}
 	if err := memoryRoomOn(tx, owner, text, id); err != nil {
 		return false, err

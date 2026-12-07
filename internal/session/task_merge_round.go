@@ -184,7 +184,7 @@ func (a *Agent) spendMergeRound(ctx context.Context, node *TaskNode, tree taskTr
 	}
 	node.spendMergeRoundCount()
 
-	out, err := git(tree.dir, append(codeafGitIdentity(), "merge", "--no-edit", home)...)
+	out, err := privateGit(tree.dir, append(codeafGitIdentity(), "merge", "--no-edit", home)...)
 	if err == nil {
 		// The two branches had nothing to argue about after all — a merge git
 		// could do by itself, which is the cheapest possible round.
@@ -284,7 +284,7 @@ func settleResolvedMerge(tree taskTree, files []string) string {
 	if still := conflictedPaths(tree.dir); len(still) > 0 {
 		return "git still holds " + namedFew(still, conflictNamesShown) + " as unresolved"
 	}
-	if out, err := git(tree.dir, append(codeafGitIdentity(), "commit", "--no-edit")...); err != nil {
+	if out, err := privateGit(tree.dir, append(codeafGitIdentity(), "commit", "--no-edit")...); err != nil {
 		return "the merge could not be committed — " + firstLine(out)
 	}
 	return ""
@@ -367,6 +367,7 @@ func (a *Agent) runResolver(ctx context.Context, node *TaskNode, tree taskTree, 
 	// written before the files were merged and changed again.
 	node.keepWorkerConclusion(lastSaid(child), log)
 	node.keepReceipts(lastToolReceipts(child, auditReceiptCount))
+	node.keepTestReceipts(lastTestReceipts(child))
 	switch {
 	case stopped != "":
 		fmt.Fprintf(log, "merge round: %s\n", stopped)
@@ -515,8 +516,16 @@ func (n *TaskNode) releaseResolving(gen uint64) {
 // has nothing to resolve IN, and a node whose round is already running must not
 // be given a second worker in the same directory as the first.
 func (a *Agent) ResolveConflict(id uint64) error {
+	a.settingsWrites.Add(1)
+	defer a.settingsWrites.Add(-1)
+	if err := a.CheckSettingsWork(); err != nil {
+		return err
+	}
 	node := a.taskNode(id)
 	if node == nil {
+		if _, found, err := a.resolveCompletedRun(context.Background(), id, TaskAccept, "", TaskAskOwnerPerson); found {
+			return err
+		}
 		return fmt.Errorf("no task %d in this session", id)
 	}
 	// THE ROUND IN FLIGHT IS ASKED ABOUT FIRST, and it is not tidiness: the
@@ -537,7 +546,7 @@ func (a *Agent) ResolveConflict(id uint64) error {
 		return fmt.Errorf("task %d has no working copy to resolve in — its work is on %s, and merging it is yours to do",
 			id, strings.TrimSpace(tree.branch))
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(a.rootContext())
 	// NO JOB ROW, NO ROUND. The registry is where the cancel is registered, so a
 	// goroutine started without one would run on a bare context: no `jobs kill`,
 	// no death at [Agent.Close], and a worker still editing a working copy in a

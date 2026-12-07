@@ -60,6 +60,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 )
 
 // Record is one session file read for display: the conversation the model still
@@ -74,16 +77,35 @@ import (
 // be showing a person the pass's own shortened copy of their work as though it
 // were the work: the calls above the marker come back as stubs, and the prose
 // comes back as one folded line. THE LENS MAY LOWER SALIENCE; IT MAY NOT DROP A
-// FACT (docs/design/lens/DESIGN.md).
+// FACT.
 //
 // Earlier is empty, and Floor zero, for every record that was never compacted —
 // which is nearly all of them — and for one compacted by a build that did not
 // write the window's length, where the region cannot be placed and is dropped
 // rather than drawn twice ([replayedSession.earlier]).
 type Record struct {
-	Entries []DisplayEntry
-	Earlier []DisplayEntry
-	Floor   int
+	skipped       bool
+	ModelSwitches []ModelSwitch
+	// userLines is immutable, sparse provenance shared by record copies. Entry
+	// vectors and live folds carry no physical addresses or graph-only bytes.
+	userLines []recordUserLine
+	Entries   []DisplayEntry
+	Earlier   []DisplayEntry
+	Floor     int
+	// Passes is every compaction pass the record holds, oldest first, each
+	// placed in `Earlier` followed by `Entries[Floor:]` ([CompactionFact.Entry]).
+	Passes []CompactionFact
+	// Progress is the mark of each factory runner's line that reports one
+	// step's round ([factory.StepProgress]), by the line's place in `Earlier`
+	// followed by `Entries[Floor:]`, the place a pass is counted in; nil when
+	// none has one. It sits beside the entries rather than on them because
+	// nearly no entry has one and an entry is paid for on every line. The mark
+	// is journaled on the line itself (its presentation's `step`), so every
+	// reading of the file, after a restart or a compaction, finds it again.
+	Progress map[int]factory.StepProgress
+	// ReplyReferences names rows observed by each reply, at the same record
+	// positions as Progress. Keeping this sparse preserves DisplayEntry size.
+	ReplyReferences map[int][]replyrefs.Reference
 	// Unreadable is what a page must SAY about this reading, and "" for a record
 	// read whole — which is nearly all of them.
 	//
@@ -231,18 +253,47 @@ func transcriptFrom(replayed replayedSession, err error) Record {
 		steers:       replayed.steers,
 		captions:     replayed.captions,
 		tooks:        replayed.tooks,
+		stamps:       replayed.stamps,
 	}
 	overlap := replayed.overlap
 	if overlap > len(replayed.messages) {
 		overlap = len(replayed.messages)
 	}
+	entries, entryFacts := shapeWithRecordFacts(replayed.messages, journal)
+	earlier, earlierFacts := shapeWithRecordFacts(replayed.earlier, journal)
+	floor := len(shapeEntries(replayed.messages[:overlap], journal))
 	return Record{
-		Entries:    shapeEntries(replayed.messages, journal),
-		Earlier:    shapeEntries(replayed.earlier, journal),
-		Floor:      len(shapeEntries(replayed.messages[:overlap], journal)),
-		Unreadable: unreadPastLine(replayed.unread),
-		Requests:   replayed.requests,
+		userLines:       recordUserLines(replayed),
+		ModelSwitches:   replayed.modelSwitches,
+		Entries:         entries,
+		Earlier:         earlier,
+		Floor:           floor,
+		Passes:          replayed.passes,
+		Progress:        placedEntryFacts(earlierFacts.steps, len(earlier), entryFacts.steps, floor),
+		ReplyReferences: placedEntryFacts(earlierFacts.refs, len(earlier), entryFacts.refs, floor),
+		Unreadable:      unreadPastLine(replayed.unread),
+		skipped:         replayed.skipped,
+		Requests:        replayed.requests,
 	}
+}
+
+// placedEntryFacts is the sparse metadata of `Earlier` and of `Entries` at their places
+// in `Earlier` followed by `Entries[floor:]`: the entries under the floor are
+// the earlier region's own lines again, and are counted there.
+func placedEntryFacts[T any](earlier map[int]T, told int, entries map[int]T, floor int) map[int]T {
+	if len(earlier) == 0 && len(entries) == 0 {
+		return nil
+	}
+	out := make(map[int]T, len(earlier)+len(entries))
+	for at, step := range earlier {
+		out[at] = step
+	}
+	for at, step := range entries {
+		if at >= floor {
+			out[told+at-floor] = step
+		}
+	}
+	return out
 }
 
 // ── WHAT A SHORT READING SAYS ───────────────────────────────────────────────

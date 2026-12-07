@@ -5,13 +5,15 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"github.com/Agent-Field/codeaf/internal/approval"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	procexec "github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/shell"
 )
 
 // These refusals are shared with the composer so a late engine refusal gives
@@ -43,6 +45,9 @@ func (a *Agent) SubmitBash(ctx context.Context, text string) (<-chan Event, erro
 	if a.config.InTask {
 		return nil, errors.New("run ! commands from the parent conversation")
 	}
+	if _, err := shell.Bash(); err != nil {
+		return nil, err
+	}
 	user := userText(text)
 	user.bash = command
 	return a.submitUser(ctx, user)
@@ -54,30 +59,35 @@ func (a *Agent) SubmitBash(ctx context.Context, text string) (<-chan Event, erro
 // question uses, so the floor's card reaches both roads alike; with no hub the
 // critical question has nobody to put it to and refuses unattended.
 func (a *Agent) approveUserBash(ctx context.Context, hub *eventHub, call ai.ToolCall) (toolResult, bool) {
+	decision, governed := a.decide(call)
+	if decision.Never {
+		return refusal(decision.Rule), false
+	}
 	if off := a.capabilityRefusal(call.Function.Name, json.RawMessage(call.Function.Arguments)); off != "" {
 		return refusal(off), false
 	}
-	decision, governed := a.decide(call)
-	if governed && decision.Action == approval.ActionDeny {
+	// THE PERSON'S OWN COMMAND IS NOT THE AGENT'S. Typing `! gh auth token` is what
+	// the credential floor sends a person to do, so it does not refuse them here.
+	if governed && decision.Action == approval.ActionDeny && !decision.Credential {
 		return refusal("denied by approval rule: " + decision.Rule), false
 	}
 	args := json.RawMessage(call.Function.Arguments)
 	// THE FLOOR STILL ASKS. Enter consents to ordinary shell work, but it
 	// cannot answer the critical table on behalf of a question not yet shown.
-	if governed && approval.AlwaysAsks(call.Function.Name, args) {
+	if governed && (decision.ProfileReadError != "" || approval.AlwaysAsks(call.Function.Name, args)) {
 		// An allow-only policy asks the same critical matcher for the rule
 		// shown on the card, even when the person's policy said "default".
-		decision = (approval.Policy{Default: approval.ActionAllow}).Check(call.Function.Name, args)
+		if decision.ProfileReadError == "" {
+			decision = (approval.Policy{Default: approval.ActionAllow}).Check(call.Function.Name, args)
+		}
 		if !a.config.AskConsent || hub == nil {
 			return refusal("needs approval but no resolver is attached: " + decision.Rule), false
 		}
-		allowed, err := a.ask(ctx, hub, call, decision)
+		answer, err := a.askAnswer(ctx, hub, call, decision)
 		if err != nil {
 			return refusal(notApprovedWording(err)), false
 		}
-		if !allowed {
-			return refusal("denied by the person: " + decision.Rule), false
-		}
+		return a.consentVerdict(answer, decision)
 	}
 	return toolResult{}, true
 }
@@ -96,7 +106,7 @@ func displayToolOutput(id, output string) string {
 // is retained across writes so remote JSON frames cannot corrupt split runes.
 type shellOutput struct {
 	hub          *eventHub
-	id           string
+	id, tool     string
 	bytes, lines int
 	pending      []byte
 	cut          bool
@@ -122,12 +132,12 @@ func (w *shellOutput) Write(p []byte) (int, error) {
 		}
 	}
 	if end > 0 {
-		w.hub.send(Event{Kind: EventToolOutput, Tool: "bash", CallID: w.id, Text: strings.ToValidUTF8(string(w.pending[:end]), "�")})
+		w.hub.send(Event{Kind: EventToolOutput, Tool: w.tool, CallID: w.id, Text: strings.ToValidUTF8(string(w.pending[:end]), "�")})
 	}
 	w.pending = append(w.pending[:0], w.pending[end:]...)
 	if w.cut {
 		w.pending = nil
-		w.hub.send(Event{Kind: EventToolOutput, Tool: "bash", CallID: w.id, Text: "\n[Live output limit reached; the final result includes the saved output path.]\n"})
+		w.hub.send(Event{Kind: EventToolOutput, Tool: w.tool, CallID: w.id, Text: "\n[Live output limit reached; the final result includes the saved output path.]\n"})
 	}
 	return n, nil
 }
@@ -149,20 +159,28 @@ func (a *Agent) runUserBash(ctx context.Context, hub *eventHub, command string) 
 	// Only the consent hook distinguishes a command the person entered directly.
 	ep := a.newEpisode()
 	ep.userBash = true
-	checked, refused, allowed := ep.preAction(ctx, hub, call)
 	var output string
 	var failed bool
-	if !allowed {
-		output, failed = refused.text, true
-	} else if ctx.Err() != nil {
-		output, failed = "Command cancelled", true
+	if err := a.waitWorkspaceReady(ctx, "bash"); err != nil {
+		output, failed = err.Error(), true
 	} else {
-		caps := a.resultCaps()
-		writer := &shellOutput{hub: hub, id: call.ID, bytes: caps.MaxBytes, lines: caps.MaxLines}
-		var err error
-		output, failed, err = bare.RunBash(ctx, a.config.Workspace, json.RawMessage(checked.Function.Arguments), caps, writer)
-		if err != nil {
-			output, failed = err.Error(), true
+		checked, refused, allowed := ep.preAction(ctx, hub, call)
+		if !allowed {
+			output, failed = refused.text, true
+		} else if ctx.Err() != nil {
+			output, failed = "Command cancelled", true
+		} else {
+			caps := a.resultCaps()
+			writer := &shellOutput{hub: hub, id: call.ID, tool: "bash", bytes: caps.MaxBytes, lines: caps.MaxLines}
+			var err error
+			// C5 includes changes made by the person as well as model tools.
+			// Bash has unknown changes, so its recorded call visits the whole tree.
+			output, failed, err = a.executeRecorded(procexec.Deferring(ctx), bare.Tool{Name: "bash", Execute: func(runCtx context.Context, args json.RawMessage) (string, bool, error) {
+				return bare.RunBash(runCtx, a.config.Workspace, args, caps, writer)
+			}}, json.RawMessage(checked.Function.Arguments))
+			if err != nil {
+				output, failed = err.Error(), true
+			}
 		}
 	}
 	result := textMessage("tool", output)

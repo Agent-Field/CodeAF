@@ -58,15 +58,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/chatlist"
+	"github.com/Agent-Field/codeaf/internal/syncwords"
+	"github.com/Agent-Field/codeaf/internal/wireauth"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
+	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/store"
@@ -125,11 +131,38 @@ type WrappedAgent interface {
 	RewindAt(index int) ([]session.DisplayEntry, error)
 }
 
+// boundedStopper is an agent whose stop can carry its own second stage: one
+// asked of the agent rather than required of [WrappedAgent], so a wrapped
+// agent that has never heard of abandoning a turn keeps the plain stop.
+type boundedStopper interface {
+	InterruptWithin(grace time.Duration)
+}
+
+// doorBoundedStopper is a [boundedStopper] whose bounded stop names its door:
+// the person's Pause ([session.StopByPause]) is bounded as their Stop is.
+// Machinery's stops are never bounded, whatever a surface sends.
+type doorBoundedStopper interface {
+	InterruptWithinFor(door session.StopDoor, grace time.Duration)
+}
+
 // Engine is one opened conversation and the doors that replace it. The door
 // that builds it (cmd/codeaf) owns config resolution, session-file resolution
 // and the locked-file fallback; this package owns nothing about how an agent is
 // made and everything about how one is spoken to.
 type Engine struct {
+	// EntryNotice reads home-owned recovery news when an interactive surface opens.
+	EntryNotice func(string) string
+	// ClientTools is the conversation's connection-owned forwarding door.
+	ClientTools *ClientToolHub
+	// SyncService is the engine's address for chat outage notices.
+	SyncService string
+	// DeltaWindow lets each of this conversation's streams fold streamed text
+	// for up to this long before it is framed (deltawindow.go): the first chunk
+	// still goes at once and nothing but text ever waits. Every delta otherwise
+	// costs a frame's encoding and a handful of goroutine handoffs on the way to
+	// the surface. Zero keeps one frame per event, which is what every surface
+	// that has not opted in, and its replay tests, are written against.
+	DeltaWindow time.Duration
 	// Headless records the approval context the agent was built for. Reusing an
 	// interactive agent must not silently give a headless caller its default gate.
 	Headless bool
@@ -156,10 +189,17 @@ type Engine struct {
 	// conversation in it. Nil for a door that retains nothing. It changes no
 	// wire shape — a conversation ending is already the end of its stream.
 	Closed func(agent WrappedAgent)
+	// FinishSaving publishes and releases a closed writer before its reply is sent.
+	FinishSaving func(agent WrappedAgent) error
+	// ReleaseOnLeave enables immediate idle retirement after the last deliberate
+	// detach for a paired movable chat. Torn links retain their existing grace.
+	ReleaseOnLeave func(WrappedAgent) bool
 	// ProfileDir is the profile directory this engine process resolved. It is
 	// carried in Welcome so a linked-local surface writes every local row back
 	// to the profile the running conversation actually reads. A remote surface
 	// does not use the path for local writes.
+	// TeamsPaired supplies the engine computer's current pairing gate.
+	TeamsPaired       func() bool
 	ProfileDir        string
 	UnreadProfileKeys []string
 	// Workspace is the directory the engine resolved and works in — the answer
@@ -182,7 +222,8 @@ type Engine struct {
 	// Note is the one sentence worth showing once: "session open elsewhere —
 	// started a new one" travels here, the same words the local door puts on
 	// the surface's entry notice.
-	Note string
+	Note        string
+	Interrupted []string
 	// Launch is the shape this conversation was built with, echoed on every
 	// welcome so a surface can tell the conversation it asked for from the one
 	// it joined ([LaunchShape]). Nil is the engine's own defaults.
@@ -280,6 +321,16 @@ type Engine struct {
 	// is automations off on this engine, the welcome says nothing, and every
 	// door answers a refusal rather than an empty list.
 	Automations *EngineAutomations
+
+	// JoinedWith takes the launch a window that JOINED this conversation asked
+	// for ([Hello.Join] with [Hello.Launch]) and applies what of it can be
+	// applied to a conversation another window opened, until release. Nil
+	// applies nothing.
+	JoinedWith func(shape LaunchShape) (release func())
+
+	// LocalSubmitContext binds an in-process approval to the matching first
+	// message. Paired viewers cannot supply or invoke this hook.
+	LocalSubmitContext func(context.Context, string) (context.Context, error)
 }
 
 // Options is what [Serve] needs, which is one function: how to open the
@@ -287,7 +338,9 @@ type Engine struct {
 // handshake, because the workspace and the session file are things the surface
 // says.
 type Options struct {
-	Boot func(Hello) (*Engine, error)
+	// SyncService carries the engine's service choice to remote outage notices.
+	SyncService string
+	Boot        func(Hello) (*Engine, error)
 }
 
 // AttachOptions is [ServeAttach]'s one function: which conversation this hello
@@ -334,7 +387,37 @@ const frameCap = 64 << 20
 // of the session file, everything that landed is in it, and the surface reads
 // it anyway. The ring exists for the one thing the journal cannot answer — a
 // turn that is still being written — and for nothing else.
-const ringEvents = 4096
+const (
+	ringEvents = 4096
+	// ringBytes caps the total payload bytes one running stream's replay ring
+	// retains beside ringEvents. The newest event is always kept even when it
+	// exceeds this bound on its own, so first and last remain exact.
+	ringBytes = 1 << 20
+
+	// messageRepeatCap bounds the per-Session table of recent remote sends
+	// keyed by (Remote.Device, SubmitArgs.ClientID).
+	messageRepeatCap = 256
+	// messageRepeatTailScan bounds how many entries at the tail of the
+	// persisted transcript are checked for a PersonMark.ClientID before a new
+	// remote send is delivered.
+	messageRepeatTailScan = 200
+)
+
+var (
+	ringEventLimit = ringEvents
+	ringByteLimit  = ringBytes
+)
+
+type messageRepeatKey struct {
+	device   string
+	clientID string
+}
+
+type messageRepeatEntry struct {
+	done    chan struct{}
+	payload json.RawMessage
+	ok      bool
+}
 
 // Serve runs one engine on one pipe until the pipe dies or the protocol does.
 // It returns nil for an ordinary hang-up and an error for everything the
@@ -360,6 +443,9 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 				return nil, errors.New("this engine opens one conversation for one connection, so there is none already open here to join")
 			}
 			engine, err := opts.Boot(hello)
+			if engine != nil && engine.SyncService == "" {
+				engine.SyncService = opts.SyncService
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -398,7 +484,19 @@ type Session struct {
 	engine     *Engine
 	agent      WrappedAgent
 	persistent bool
-	instance   string
+	// releaseOnIdle remembers a paired window's clean departure while its last
+	// stream finishes. A new attached window cancels that departure (C31.1).
+	releaseOnIdle  bool
+	instance       string
+	closeDone      chan struct{}
+	localSaved     chan struct{}
+	localSavedOnce sync.Once
+	// closeErr retains the completed saving result for concurrent and repeated departures.
+	closeErr     error
+	closeNotices []string
+	// renewalStop ends idle health forwarding when this conversation changes or closes.
+	renewalStop chan struct{}
+	renewalDone chan struct{}
 
 	// generation counts the session swaps. Every pump remembers the generation
 	// it was born in and goes quiet the moment it is not the current one — see
@@ -446,15 +544,10 @@ type Session struct {
 	// a status line may not be able to stall the turn it is measuring.
 	newsfeeds map[*server]*newsFeed
 
-	// lastLane is the last finished answer's sighting this conversation
-	// produced — which machine answered — kept so that a window arriving
-	// AFTER the answer is told who answered (news.go's [Session.watchNews]).
-	// Without it a window attached to a conversation the host had been
-	// holding for an hour drew the model and no machine until the next
-	// answer, which the owner read as the provider having gone missing
-	// (2026-09-17). Rescues in flight and withdrawals are not kept: they are
-	// claims about a moment, and only a landed answer is a fact about the
-	// conversation.
+	// lastLane is the last finished answer's sighting this conversation produced — which
+	// machine answered — kept so that a window arriving AFTER the answer is told who answered
+	// (news.go's [Session.watchNews]). Rescues in flight and withdrawals are not kept: they
+	// are claims about a moment, and only a landed answer is a fact about the conversation.
 	lastLane *session.LaneNews
 
 	// lanes is the same arrangement for the harness subscription version 11
@@ -475,6 +568,11 @@ type Session struct {
 	// are driver.go's, and that file is the whole of the rule.
 	driver   *server
 	arrivals uint64
+	// kept is the keyboard a remote viewer held when its link ended, held for
+	// that same viewer for [keyboardKeepFor] (driver.go's keptKeyboard). It is
+	// what lets a road swap, which closes the old link BEFORE the new one
+	// arrives, hand the keyboard back to the viewer that had it.
+	kept *keptKeyboard
 	// factsRev counts the fact sets this session has stated. It is minted under
 	// mu beside the reading it labels, which is what makes it an ORDER and not
 	// a timestamp: two facts can move in the same instant and the two pushes
@@ -500,6 +598,10 @@ type Session struct {
 	// unattended door takes can say which window it believed had gone. It is a
 	// label, never an identity, and empty when nobody was ever here.
 	lastWatch string
+
+	repeatMu    sync.Mutex
+	repeats     map[messageRepeatKey]*messageRepeatEntry
+	repeatOrder []messageRepeatKey
 }
 
 // watchGrace is how long a window goes on counting as somebody watching after
@@ -529,6 +631,8 @@ func NewSession(engine *Engine, persistent bool) *Session {
 		agent:      engine.Agent,
 		persistent: persistent,
 		instance:   rand.Text(),
+		closeDone:  make(chan struct{}),
+		localSaved: make(chan struct{}),
 		rings:      map[uint64]*ring{},
 		follows:    map[uint64]followQueued{},
 		held:       newHeldSet(),
@@ -536,6 +640,7 @@ func NewSession(engine *Engine, persistent bool) *Session {
 		tasklanes:  map[*server]*taskFeed{},
 		lanes:      map[laneName]map[*server]*laneFeed{},
 		newsfeeds:  map[*server]*newsFeed{},
+		repeats:    map[messageRepeatKey]*messageRepeatEntry{},
 		empty:      time.Now(),
 	}
 	// The conversation watches its own turns from the moment it exists, so a
@@ -543,6 +648,7 @@ func NewSession(engine *Engine, persistent bool) *Session {
 	// arriving surface reads in its welcome — and the turn itself is journalled
 	// either way, because the engine is the only writer of the session file.
 	sess.watchOwnTurns()
+	sess.watchRenewals()
 	// AND THE CONVERSATION IS FILED UNDER THE NAME ITS OWN NEWS ARRIVES UNDER,
 	// from the moment it exists, so the phase of a wake that runs before
 	// anybody attaches has somewhere to be steered to (news.go).
@@ -764,28 +870,53 @@ func (sess *Session) lastWatched() string {
 // interrupted with its journal flushed, exactly as a person's own /quit would.
 // The window is that walk, not the whole idle span.
 func (sess *Session) RetireIfIdle(olderThan time.Duration) bool {
+	retired, _ := sess.retireIfIdle(olderThan)
+	return retired
+}
+
+func (sess *Session) retireIfIdle(olderThan time.Duration) (bool, error) {
+	if sess.releasePending() {
+		olderThan = 0
+	}
 	idle := sess.IdleSince()
 	if idle.IsZero() || time.Since(idle) <= olderThan {
-		return false
+		return false, nil
 	}
 	sess.mu.Lock()
 	if again := sess.idleSinceLocked(); again.IsZero() || time.Since(again) <= olderThan {
 		// Somebody came back, a turn opened, or a card was raised while the
 		// question was being asked. The conversation stays.
 		sess.mu.Unlock()
-		return false
+		return false, nil
 	}
 	agent, already := sess.agent, sess.closed
 	name := sess.lastWatch
 	sess.closed = true
 	sess.mu.Unlock()
-	_ = sess.shutDown(agent, already, session.StopByRetired, name)
-	return true
+	return true, sess.shutDown(agent, already, session.StopByRetired, name)
 }
 
 // shutDown is what ending a conversation does once the caller has won the
 // closed flag: every lane left, the turn interrupted, the journal flushed.
-func (sess *Session) shutDown(agent WrappedAgent, already bool, door session.StopDoor, name string) error {
+func (sess *Session) shutDown(agent WrappedAgent, already bool, door session.StopDoor, name string) (saveErr error) {
+	if already {
+		// A concurrent final stream may already be releasing this chat. Its
+		// closed flag cannot acknowledge a departure before that release ends.
+		if sess.closeDone != nil {
+			<-sess.closeDone
+		}
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+		return sess.closeErr
+	}
+	defer func() {
+		sess.mu.Lock()
+		sess.closeErr = saveErr
+		sess.mu.Unlock()
+		if sess.closeDone != nil {
+			close(sess.closeDone)
+		}
+	}()
 	// The rails are left BEFORE the agent is, so no lane is still delivering off
 	// a conversation that is being flushed and shut (tasklane.go), and version
 	// 11's subscription goes the same way (standinglane.go).
@@ -795,13 +926,14 @@ func (sess *Session) shutDown(agent WrappedAgent, already bool, door session.Sto
 	// a rail left open on a conversation being flushed is a subscription the
 	// sweep has already decided is over (wakelane.go).
 	sess.stopWakeLane()
+	sess.stopRenewals()
 	// AND THE NEWSROOM LOSES THIS CONVERSATION, which is what puts the two
 	// global readers back when the last one on this process goes: a host
 	// holding nothing has to read as a build with nobody watching, because that
 	// is what decides whether a stalled pinned lane is asked about or quietly
 	// borrowed against (news.go).
 	sess.dropNews()
-	if agent == nil || already {
+	if agent == nil {
 		return nil
 	}
 	// THE DOOR IS THE ONE THIS ENDING CAME THROUGH, not a single sentence
@@ -816,8 +948,10 @@ func (sess *Session) shutDown(agent WrappedAgent, already bool, door session.Sto
 		agent.InterruptFor(door)
 	}
 	err := agent.Close()
-	sess.noteClosed(agent)
-	return err
+	if err == nil && sess.localSaved != nil {
+		sess.localSavedOnce.Do(func() { close(sess.localSaved) })
+	}
+	return errors.Join(err, sess.noteClosed(agent))
 }
 
 // noteClosed tells the door that built this agent that its conversation is
@@ -829,11 +963,30 @@ func (sess *Session) shutDown(agent WrappedAgent, already bool, door session.Sto
 // It is read off the engine rather than captured at construction for the reason
 // [Session.folder] gives about its own reading — the engine behind a session
 // can be swapped under it.
-func (sess *Session) noteClosed(agent WrappedAgent) {
-	if agent == nil || sess.engine == nil || sess.engine.Closed == nil {
-		return
+func (sess *Session) noteClosed(agent WrappedAgent) error {
+	if agent == nil || sess.engine == nil {
+		return nil
 	}
-	sess.engine.Closed(agent)
+	var err error
+	if sess.engine.FinishSaving != nil {
+		err = sess.engine.FinishSaving(agent)
+	}
+	if sess.engine.Closed != nil {
+		sess.engine.Closed(agent)
+	}
+	var lines []string
+	if source, ok := agent.(interface{ TakeSavingNotices() []string }); ok {
+		lines = append(lines, source.TakeSavingNotices()...)
+	}
+	if source, ok := agent.(interface{ TakeSealNotice() string }); ok {
+		for line := source.TakeSealNotice(); line != ""; line = source.TakeSealNotice() {
+			lines = append(lines, line)
+		}
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	sess.closeNotices = append(sess.closeNotices, lines...)
+	return err
 }
 
 // folder is where a picture arriving on this wire gets written down: the
@@ -967,14 +1120,30 @@ type ring struct {
 	// zero means "nothing of this stream has been seen" (wire.go's Frame.Seq).
 	first  uint64
 	last   uint64
+	bytes  int
 	events []json.RawMessage
 }
 
 func (r *ring) add(payload json.RawMessage) uint64 {
 	r.last++
 	r.events = append(r.events, payload)
-	if len(r.events) > ringEvents {
-		r.events = r.events[len(r.events)-ringEvents:]
+	r.bytes += len(payload)
+	maxEvents := ringEventLimit
+	if maxEvents < 1 {
+		maxEvents = 1
+	}
+	maxBytes := ringByteLimit
+	evicted := 0
+	for len(r.events)-evicted > 1 && (len(r.events)-evicted > maxEvents || (maxBytes > 0 && r.bytes > maxBytes)) {
+		r.bytes -= len(r.events[evicted])
+		r.events[evicted] = nil
+		evicted++
+	}
+	if evicted > 0 {
+		r.events = r.events[evicted:]
+		if cap(r.events) > 2*maxEvents && cap(r.events) >= 64 {
+			r.events = append([]json.RawMessage(nil), r.events...)
+		}
 		r.first = r.last - uint64(len(r.events)) + 1
 	}
 	return r.last
@@ -1050,7 +1219,15 @@ func (sess *Session) attach(s *server, hello Hello) error {
 	// THE ARRIVAL IS NUMBERED BEFORE THE WELCOME IS BUILT, because the welcome
 	// says which questions THIS surface is owed and the number is how a card
 	// names the surfaces that have already drawn it (held.go).
-	s.name = machineLabel(hello.Surface)
+	if hello.Remote != nil && s.remote == nil {
+		copied := *hello.Remote
+		s.remote = &copied
+	}
+	surface := hello.Surface
+	if s.remote != nil {
+		surface = s.remote.Label
+	}
+	s.name = machineLabel(surface)
 	s.clientID = strings.TrimSpace(hello.ClientID)
 	// THE ARRIVAL IS AN ACT. A window that has just been welcomed is
 	// watching, and a pipe that tears on the way in — or a getter that
@@ -1062,18 +1239,24 @@ func (sess *Session) attach(s *server, hello Hello) error {
 	}
 	sess.arrivals++
 	s.arrived = sess.arrivals
+	// THE NEWEST WINDOW DRIVES, and a window that merely lost its link is not a
+	// new one (driver.go states the whole rule, [Hello.Back] states why the
+	// difference is load-bearing). A WATCHER IS NEITHER: it never drives, and the
+	// flag is recorded so no later hand-on can give it the keyboard either. For a
+	// remote viewer the host decides from the door's stamp rather than trusting
+	// the viewer's own Watch flag.
+	s.watching = hello.Watch || (s.remote != nil && !s.remote.Drive)
 	// Attached counts the OTHERS, so it is read before this one is added
 	// (wire.go's Welcome.Attached states why the number is carried at all).
 	welcome := sess.welcomeLocked(s)
+	// The initial capability reads the arrival directly, preserving the machine's
+	// existing point at which a watcher becomes registered.
+	welcome.TaskComputers = !s.watching && sess.engine.SessionFile != "" && taskComputersKnown(sess.agent)
 	welcome.Encoding = s.encoding
 	welcome.Attached = len(sess.surfaces)
 	sess.surfaces[s] = struct{}{}
 	sess.empty = time.Time{}
-	// THE NEWEST WINDOW DRIVES, and a window that merely lost its link is not a
-	// new one (driver.go states the whole rule, [Hello.Back] states why the
-	// difference is load-bearing). A WATCHER IS NEITHER: it never drives, and the
-	// flag is recorded so no later hand-on can give it the keyboard either.
-	s.watching = hello.Watch
+	sess.releaseOnIdle = false
 	if hello.Join {
 		// WHAT THIS CONNECTION IS BOUND TO is the conversation it named, confirmed
 		// against the one open under this same lock a few lines above. The engine's
@@ -1085,9 +1268,18 @@ func (sess *Session) attach(s *server, hello Hello) error {
 	// window may replace that stale driver, because Attached counts every live
 	// surface and cannot distinguish the returning window from another one.
 	// Replacing the driver pointer makes the old pipe a non-driver immediately;
-	// its later detach therefore cannot take the keyboard away again.
-	sameReturningWindow := hello.Back && s.clientID != "" && sess.driver != nil && sess.driver.clientID == s.clientID
-	if !s.watching && (!hello.Back || sess.driver == nil || sameReturningWindow) {
+	// its later detach therefore cannot take the keyboard away again. A remote
+	// viewer never takes the keyboard on arrival; it takes only via MethodTake,
+	// EXCEPT THAT A REMOTE VIEWER WHICH IS THE ONE THAT HOLDS IT, OR HELD IT A
+	// MOMENT AGO, keeps it (driver.go's [Session.remoteKeepsKeyboardLocked]).
+	// A redial, and a swap of the road under a view, are the same viewer coming
+	// back, and a viewer that lost the keyboard on every one of them could never
+	// type through a road change.
+	sameReturningWindow := hello.Back && s.clientID != "" && sess.driver != nil && sess.driver.remote == nil && s.remote == nil && sess.driver.clientID == s.clientID
+	switch {
+	case !s.watching && s.remote == nil && (!hello.Back || sess.driver == nil || sameReturningWindow):
+		sess.takeLocked(s)
+	case !s.watching && s.remote != nil && sess.remoteKeepsKeyboardLocked(s):
 		sess.takeLocked(s)
 	}
 	welcome.Driver = sess.driverForLocked(s)
@@ -1121,6 +1313,7 @@ func (sess *Session) attach(s *server, hello Hello) error {
 // gets around to reporting the end, which may be after the window that replaced
 // it has already been welcomed (held.go states the whole rule).
 func (sess *Session) detach(s *server, deliberate bool) {
+	s.dropClientTools()
 	// THE RAIL'S SUBSCRIPTION GOES WITH THE WINDOW. It is left before anything
 	// else because leaving it is what ends the goroutine pumping frames at a
 	// pipe that is closing (tasklane.go).
@@ -1137,6 +1330,7 @@ func (sess *Session) detach(s *server, deliberate bool) {
 	// (driver.go's handOnLocked).
 	moved := false
 	if sess.driver == s {
+		sess.keepKeyboardLocked(s, deliberate)
 		sess.handOnLocked()
 		moved = true
 	}
@@ -1191,9 +1385,69 @@ func steerRepeatKnown(agent any) bool {
 	return ok && door.SteerRepeatKnown()
 }
 
+// queuedMarksKnown is whether the agent this engine has open keeps a message's
+// mark at all: this build's Submit hands a queued mark to that door and to
+// nothing else.
+func queuedMarksKnown(agent any) bool {
+	_, ok := agent.(interface {
+		SubmitMessage(context.Context, session.Submission) (<-chan session.Event, error)
+	})
+	return ok
+}
+
 func memoryCommandsKnown(agent any) bool {
 	door, ok := agent.(MemoryCommands)
 	return ok && door.Remembers()
+}
+
+// composedDoor is the agent's door for a Submit that carries pictures.
+type composedDoor interface {
+	SubmitComposed(context.Context, session.Submission) (session.SubmissionReceipt, <-chan session.Event, error)
+}
+
+func composedKnown(agent any) bool {
+	_, ok := agent.(composedDoor)
+	return ok
+}
+
+func messageMarksKnown(agent any) bool {
+	_, ok := agent.(interface {
+		SubmitMessage(context.Context, session.Submission) (<-chan session.Event, error)
+	})
+	return ok
+}
+
+// markedDoor is the agent's door for a marked Steer or FollowUp.
+type markedDoor = func(session.Submission) (<-chan session.Event, error)
+
+func steerMarksDoor(agent any) (markedDoor, bool) {
+	door, ok := agent.(interface {
+		SteerMessage(session.Submission) (<-chan session.Event, error)
+	})
+	if !ok {
+		return nil, false
+	}
+	return door.SteerMessage, true
+}
+
+func followUpMarksDoor(agent any) (markedDoor, bool) {
+	door, ok := agent.(interface {
+		FollowUpMessage(session.Submission) (<-chan session.Event, error)
+	})
+	if !ok {
+		return nil, false
+	}
+	return door.FollowUpMessage, true
+}
+
+func steerMarksKnown(agent any) bool {
+	_, ok := steerMarksDoor(agent)
+	return ok
+}
+
+func followUpMarksKnown(agent any) bool {
+	_, ok := followUpMarksDoor(agent)
+	return ok
 }
 
 func (sess *Session) welcomeLocked(s *server) Welcome {
@@ -1201,13 +1455,42 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 	// this reading in the welcome is what makes an old persistent engine say
 	// it was replaced before somebody has to spend a turn to discover it.
 	note := strings.TrimSpace(sess.engine.Note)
+	if !sess.engine.Headless && sess.engine.EntryNotice != nil {
+		if recovery := sess.engine.EntryNotice(sess.engine.SessionFile); recovery != "" {
+			if note != "" {
+				note += " · "
+			}
+			note += recovery
+		}
+	}
 	if newer := buildinfo.StaleNotice(); newer != "" {
 		if note != "" {
 			note += " · "
 		}
 		note += newer
 	}
+	var users *int
+	if counter, ok := sess.agent.(interface{ UserMessageCount() int }); ok {
+		count := counter.UserMessageCount()
+		users = &count
+	}
+	_, workAdmission := sess.agent.(interface{ CheckWork() error })
 	return Welcome{
+		ClientTools:                sess.engine.ClientTools != nil,
+		WorkAdmission:              workAdmission,
+		UserMessages:               users,
+		MessageMarks:               messageMarksKnown(sess.agent),
+		ComposedMessages:           composedKnown(sess.agent),
+		MessageReceipts:            composedKnown(sess.agent),
+		MessageClientIDs:           messageMarksKnown(sess.agent),
+		MessageFrom:                messageMarksKnown(sess.agent),
+		HarnessRequests:            harnessRequestsKnown(sess.agent),
+		AttachmentSources:          messageMarksKnown(sess.agent),
+		SteerMarks:                 steerMarksKnown(sess.agent),
+		FollowUpMarks:              followUpMarksKnown(sess.agent),
+		LocalSavingReceipts:        s.localSavingReceipts,
+		Machine:                    MachineName(),
+		SyncService:                sess.engine.SyncService,
 		Version:                    Version,
 		Workspace:                  sess.engine.Workspace,
 		SessionFile:                sess.engine.SessionFile,
@@ -1216,6 +1499,7 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		Build:                      buildinfo.String(),
 		Title:                      sess.agent.Title(),
 		Note:                       note,
+		Interrupted:                append([]string(nil), sess.engine.Interrupted...),
 		ApprovalMode:               sess.engine.ApprovalMode,
 		BashBackgroundAfterSeconds: sess.engine.BashBackgroundAfterSeconds,
 		ProfileDir:                 sess.engine.ProfileDir,
@@ -1228,6 +1512,9 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		Launch:                     sess.engine.Launch,
 		Facts:                      sess.factsLocked(),
 		SteerRepeat:                steerRepeatKnown(sess.agent),
+		MessageRepeat:              s.remote != nil,
+		QueuedMarks:                queuedMarksKnown(sess.agent),
+		AppTaskReceipt:             appTaskReceiptKnown(sess.agent),
 		// Whether this engine can hold a folder at all, asked of the agent it has
 		// open — for [Welcome.Folders]'s stated reason: the surface's own type
 		// assertion cannot see across the wire.
@@ -1247,12 +1534,17 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		// And the wrap-up's two doors, for the same reason.
 		WrapUp: true,
 		// The two model asks are the agent's, so they are asked of it.
-		TeamAsk: teamAskKnown(sess.agent),
+		TeamAsk:          teamAskKnown(sess.agent),
+		TeamQuoteCeiling: teamAskKnown(sess.agent),
+		ReplySuggestion:  replySuggestionKnown(sess.agent),
+		Errand:           errandKnown(sess.agent),
 		// This revision checks it in the handler, for every engine behind it
 		// ([Session.agentOf]), so the answer is about the wire and not the agent.
-		SteerOwner: true,
-		TaskSetup:  taskSetupKnown(sess.agent),
-		TaskRetry:  taskRetryKnown(sess.agent),
+		SteerOwner:    true,
+		TaskSetup:     taskSetupKnown(sess.agent),
+		TaskRetry:     taskRetryKnown(sess.agent),
+		TaskComputers: !s.watching && sess.engine.SessionFile != "" && taskComputersKnown(sess.agent),
+		TaskWorkspace: taskWorkspaceKnown(sess.agent),
 		// Whether this engine has a dial on the conversation's own thinking,
 		// asked of the agent it has open — for [Welcome.Effort]'s stated reason:
 		// neither a type assertion at the far end nor the rung itself can tell an
@@ -1271,14 +1563,28 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		// Whether this conversation can carry skills put in front of it by
 		// hand, asked of the agent it has open — for [Welcome.Skills]'s stated
 		// reason (skills.go).
-		Skills: skillsKnown(sess.agent),
+		Skills:       skillsKnown(sess.agent),
+		SkillFolders: skillsKnown(sess.agent),
 		// Whether this engine answers the automations doors, and the zone a
 		// rhythm typed over the connection is read in. Both are about the
 		// MACHINE and not the conversation, so they are asked of the engine and
 		// survive every swap (wire_automations.go).
 		Automations:     sess.engine.Automations.on(),
 		AutomationsZone: sess.engine.Automations.zone(),
+		// The side ask is the agent's, so it is asked of it (sideask.go).
+		SideAsk:       sideAskKnown(sess.agent),
+		SideAskStream: sideAskStreamKnown(sess.agent),
+		Setup:         setupKnown(sess.agent),
+		Remote:        remoteCopy(s.remote),
 	}
+}
+
+func remoteCopy(r *RemoteViewer) *RemoteViewer {
+	if r == nil {
+		return nil
+	}
+	copied := *r
+	return &copied
 }
 
 // factsLocked is the fact set as it stands, numbered.
@@ -1338,7 +1644,8 @@ func (sess *Session) announce() {
 // text and reasoning deltas carry no changed frame facts.
 func factsMoved(kind session.EventKind) bool {
 	switch kind {
-	case session.EventTurnDone, session.EventError, session.EventTitleChanged, session.EventCompacted,
+	case session.EventModelIdentity, session.EventTurnDone, session.EventError, session.EventTitleChanged, session.EventCompacted,
+		session.EventSummaryStarted, session.EventSummaryFailed,
 		session.EventConsentRequest, session.EventToolEnd, session.EventToolFailed,
 		session.EventConnectAsk, session.EventConnectDone,
 		session.EventTaskProposal, session.EventTaskUpdate,
@@ -1420,7 +1727,16 @@ func (sess *Session) replayLocked(cursors []StreamCursor) []Frame {
 
 	var frames []Frame
 	for _, id := range ids {
-		from, events := sess.rings[id].after(seen[id])
+		r := sess.rings[id]
+		seq := seen[id]
+		if seq+1 < r.first {
+			frames = append(frames, Frame{
+				Kind:    "gap",
+				ID:      id,
+				Payload: mustJSON(Gap{Stream: id, Have: seq, First: r.first}),
+			})
+		}
+		from, events := r.after(seq)
 		for offset, payload := range events {
 			frames = append(frames, Frame{
 				Kind:    "event",
@@ -1464,8 +1780,18 @@ func (sess *Session) mintLocked() (id, generation uint64) {
 func (sess *Session) pump(id, generation uint64, events <-chan session.Event) {
 	defer sess.pumps.Done()
 	defer guard.Recover("remote/engine stream")
-	for event := range events {
-		sess.emit(id, generation, event)
+	sess.mu.Lock()
+	var window time.Duration
+	if sess.engine != nil {
+		window = sess.engine.DeltaWindow
+	}
+	sess.mu.Unlock()
+	if window > 0 {
+		pumpDeltaWindow(window, events, func(event session.Event) { sess.emit(id, generation, event) })
+	} else {
+		for event := range events {
+			sess.emit(id, generation, event)
+		}
 	}
 	sess.finish(id, generation)
 }
@@ -1554,6 +1880,9 @@ func (sess *Session) finish(id, generation uint64) {
 	for _, surface := range watching {
 		_ = surface.send(frame)
 	}
+	if sess.releasePending() {
+		sess.RetireIfIdle(0)
+	}
 }
 
 func (sess *Session) watchingLocked() []*server {
@@ -1580,6 +1909,7 @@ func (sess *Session) swap(asked *server, build func() (WrappedAgent, string, boo
 	if next == nil {
 		return nil, errors.New("engine: the session swap opened no conversation")
 	}
+	sess.stopRenewals()
 	sess.mu.Lock()
 	previous := sess.agent
 	sess.agent = next
@@ -1588,10 +1918,19 @@ func (sess *Session) swap(asked *server, build func() (WrappedAgent, string, boo
 	sess.follows = map[uint64]followQueued{}
 	sess.held.forget()
 	sess.engine.SessionFile = file
+	// AND THE APP TOOLS OF THE CONVERSATION LEFT BEHIND STAY WITH IT. The hub
+	// is shared across openings, so without this an app that joined the old
+	// conversation would lend its tools, and its calls, to the new one. It is
+	// done before the new agent is reachable, so its first step already sees
+	// the empty snapshot.
+	if sess.engine.ClientTools != nil {
+		sess.engine.ClientTools.forget(file)
+	}
 	sess.engine.Resumed = resumed
 	// The note belonged to the launch and to nothing after it: a swap the
 	// person asked for is not a session that moved under them.
 	sess.engine.Note = ""
+	sess.engine.Interrupted = nil
 	welcome := sess.welcomeLocked(asked)
 	welcome.Attached = len(sess.surfaces) - 1
 	if welcome.Attached < 0 {
@@ -1622,6 +1961,7 @@ func (sess *Session) swap(asked *server, build func() (WrappedAgent, string, boo
 	sess.retakeTaskLanes()
 	sess.retakeLanes()
 	sess.retakeWakeLane()
+	sess.watchRenewals()
 	// AND THE NEWSROOM IS TOLD THE ROOM'S NAME HAS CHANGED. /new and /resume
 	// mint a whole new agent, whose news arrives under a name of its own, and a
 	// conversation still filed under the old one would draw a status row that
@@ -1633,17 +1973,31 @@ func (sess *Session) swap(asked *server, build func() (WrappedAgent, string, boo
 // ── one connection ──────────────────────────────────────────────────────────
 
 type server struct {
+	clientToolsGone atomic.Bool
 	// write guards the writer. ONE FRAME IS ONE LINE IS ONE WRITE: a torn frame
 	// is not a slow surface, it is a surface that can never parse this stream
 	// again, so every writer on this process goes through here.
 	write sync.Mutex
+	in    io.Reader
 	out   io.Writer
 	// dead records that the far end stopped listening. A write error is not
 	// worth reporting twice and there is nowhere left to report it to.
 	dead bool
+	// lagging records that a remote guest overran GuestWriteDeadline and was
+	// dropped so it could not stall the holder or other windows.
+	lagging atomic.Bool
+	// droppedOversize counts outbound non-result, non-event frames dropped
+	// because their uncompressed line exceeded DefaultMaxLine on a guest link.
+	droppedOversize atomic.Uint64
 	// encoding is selected from the hello before the welcome is sent. Empty is
 	// the old wire, which keeps a new engine compatible with an older surface.
-	encoding string
+	encoding            string
+	localSavingReceipts bool
+	syncNoticeWords     bool
+	// renewalNotices remain owned by this window until a live write or saving reply.
+	// The session mutex protects the queue; the writer serializes its delivery.
+	renewalNotices []string
+	renewalWrite   <-chan struct{}
 
 	open    func(Hello) (*Session, error)
 	session *Session
@@ -1671,6 +2025,9 @@ type server struct {
 	// because a welcome proves whose conversation this was at the instant of
 	// arriving and another window can replace it a second later.
 	joined string
+	// remote is a copy of the viewer stamp from [Hello.Remote], or nil for a
+	// local or full-machine connection.
+	remote *RemoteViewer
 
 	// pending is the stream a call has just opened and dispatch has not yet let
 	// speak. It is one slot rather than a queue, and it needs no lock, because
@@ -1692,8 +2049,9 @@ type server struct {
 	// running does not write into a session that has already been closed.
 	side sync.WaitGroup
 	// Observers leave with the view, independently of the durable turn pump.
-	observersMu sync.Mutex
-	observers   map[uint64]*taskFeed
+	workspaceCalls sync.Map
+	observersMu    sync.Mutex
+	observers      map[uint64]*taskFeed
 
 	// leaving records how this connection ends, and it is the whole of version
 	// 2's three-roads-out. detached is [MethodDetach] — the surface is going and
@@ -1708,6 +2066,7 @@ type server struct {
 	// happens after the lane has drained.
 	detached atomic.Bool
 	goodbye  atomic.Bool
+	left     atomic.Bool
 
 	// window releases the automations presence this connection holds on this
 	// machine because its hello said it is a window ([Hello.Window]), and nil
@@ -1715,9 +2074,13 @@ type server struct {
 	// go once, on the way out ([server.letWindowGo]); both happen on the one
 	// goroutine that runs [server.serve], so it needs no lock.
 	window func()
+	// joinedWith releases what a joining window's launch applied
+	// ([Engine.JoinedWith]), on the same road out as window.
+	joinedWith func()
 }
 
 func (s *server) serve(in io.Reader) (err error) {
+	s.in = in
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			// A panic in a handler must not end the process in silence: the
@@ -1735,6 +2098,10 @@ func (s *server) serve(in io.Reader) (err error) {
 		// the conversation, and it holds on every road out — the detach, the
 		// torn pipe, the close, the refusal and the fault alike.
 		s.letWindowGo()
+		if release := s.joinedWith; release != nil {
+			s.joinedWith = nil
+			release()
+		}
 	}()
 
 	scan := bufio.NewScanner(in)
@@ -1762,6 +2129,7 @@ func (s *server) serve(in io.Reader) (err error) {
 	s.ordered = newOrderedLane()
 	go s.ordered.run(s.dispatch)
 	defer func() {
+		s.dropClientTools()
 		s.ordered.close()
 		s.ordered.wait()
 	}()
@@ -1807,6 +2175,12 @@ func (s *server) serve(in io.Reader) (err error) {
 			return nil
 		}
 	}
+	// A GUEST THAT WAS DROPPED FOR LAGGING ENDS HERE LIKE ANY HANG-UP, not as the
+	// protocol breaking: closing its connection is what made the read fail. A
+	// local surface keeps reporting the read error it always did.
+	if s.remote != nil && s.hungUp() {
+		return nil
+	}
 	if err := scan.Err(); err != nil {
 		// A line too long or a read that failed is the protocol breaking, not a
 		// person leaving.
@@ -1841,15 +2215,25 @@ func (s *server) serve(in io.Reader) (err error) {
 //     money into a journal nobody will reopen. The interrupt goes first so the
 //     turn stops where it is and keeps its partial reply — exactly what ctrl+c
 //     does locally — and then the agent is closed, which flushes the file.
-func (s *server) leave() {
+func (s *server) leave() error {
+	if s.left.Swap(true) {
+		return nil
+	}
 	sess := s.session
 	if sess == nil {
-		return
+		return nil
 	}
 	sess.detach(s, s.detached.Load())
+	if s.detached.Load() {
+		sess.mu.Lock()
+		engine, agent := sess.engine, sess.agent
+		sess.mu.Unlock()
+		if engine != nil && engine.ReleaseOnLeave != nil && engine.ReleaseOnLeave(agent) {
+			return sess.releaseAfterLeave()
+		}
+	}
 	if s.goodbye.Load() {
-		_ = sess.closeLeaving()
-		return
+		return sess.closeLeaving()
 	}
 	if !sess.persistent {
 		// AND THIS ONE IS THE UNATTENDED DOOR BY CONSTRUCTION, whatever the
@@ -1857,8 +2241,9 @@ func (s *server) leave() {
 		// conversation's whole life, so nothing is ever going to attach to it
 		// again and there is no window left to come back. It names the one it
 		// had, which is the last thing anybody reading the journal can use.
-		_ = sess.closeFor(session.StopByRetired, sess.lastWatched())
+		return sess.closeFor(session.StopByRetired, sess.lastWatched())
 	}
+	return nil
 }
 
 // handshake reads the first line and answers it. A version mismatch and a line
@@ -1884,21 +2269,21 @@ func (s *server) handshake(line []byte) error {
 		return s.refuse("engine: the hello did not parse")
 	}
 	if hello.Version != Version {
-		reason := fmt.Sprintf("engine: this build speaks protocol %d and the surface speaks %d — the two halves have to be the same build", Version, hello.Version)
-		if s.host != nil {
-			// THE CLAUSE THAT WAS MISSING THE DAY THIS SENTENCE LIED. A host
-			// outlives the connection, so the process saying this may be an
-			// older codeaf that is still running on a machine whose binary was
-			// updated an hour ago — and the sentence above sent the person off
-			// to update something that was already updated. When there is a
-			// host behind this connection, say the other thing that is true.
-			reason += ", and this machine is still running the older one — run codeaf engine --stop here to retire it"
-		}
-		return s.refuse(reason)
+		return s.refuse(wireMismatchSentence(MachineName(), Version, hello.Version, buildinfo.String()))
 	}
+	if hello.Remote != nil {
+		if !hello.Join || hello.New {
+			return s.refuse("remote control opens a chat that is already running; it never starts one")
+		}
+		copied := *hello.Remote
+		s.remote = &copied
+	}
+
 	if supportsEncoding(hello.Encodings, frameEncodingGzip) {
 		s.encoding = frameEncodingGzip
 	}
+	s.localSavingReceipts = hello.LocalSavingReceipts
+	s.syncNoticeWords = hello.SyncNoticeWords
 	sess, err := s.open(hello)
 	if err != nil {
 		return s.refuse("engine: " + err.Error())
@@ -1917,6 +2302,14 @@ func (s *server) handshake(line []byte) error {
 	// are open already includes it (automations.go's [server.holdWindow]). A
 	// refusal below lets it go on the way out with everything else.
 	s.holdWindow(hello)
+	if hello.Join && hello.Launch != nil {
+		sess.mu.Lock()
+		apply := sess.engine.JoinedWith
+		sess.mu.Unlock()
+		if apply != nil {
+			s.joinedWith = apply(*hello.Launch)
+		}
+	}
 	// The arrival is one act: attached, welcomed, and caught up, with this
 	// connection's writer held throughout so nothing overtakes the welcome.
 	s.write.Lock()
@@ -2010,12 +2403,62 @@ func (s *server) dispatch(call Frame) {
 	// here — the one funnel every keystroke takes — is what keeps that
 	// gap from reading as an empty room.
 	s.noteAct()
+	// A progress receipt precedes the upload wait and carries no transcript or key.
+	progressDone := make(chan struct{})
+	if s.localSavingReceipts && (call.Method == MethodClose || call.Method == MethodDetach) && s.session != nil {
+		saved := s.session.localSaved
+		go func() {
+			select {
+			case <-saved:
+				_ = s.send(Frame{Kind: "localSaved", ID: call.ID})
+			case <-progressDone:
+			}
+		}()
+	}
 	payload, err := s.invoke(call)
+	close(progressDone)
+	if err == nil && call.Method == MethodAppRename {
+		// Acknowledgement is a read-after-write boundary: the local title
+		// replica must see owner facts before RenameByPerson returns, even
+		// without a standing title event. Existing revisions reject old facts.
+		s.session.announce()
+	}
 	result := Frame{Kind: "result", ID: call.ID, Payload: payload}
+	if call.Method == MethodQuestionResolve && len(payload) != 0 {
+		result.Method = call.Method
+	}
+	if (call.Method == MethodClose || call.Method == MethodDetach) && s.session != nil {
+		select {
+		case <-s.session.localSaved:
+			if s.localSavingReceipts {
+				result.LocalSaved = true
+			} else if syncwords.UploadPending(err) {
+				// A legacy surface cannot distinguish an upload from a local
+				// failure. A completed local close keeps its successful reply.
+				err = nil
+			}
+		default:
+		}
+	}
+
 	if err != nil {
 		result.Payload, result.Error = nil, err.Error()
+		var refusal *executor.WorkRefusal
+		if errors.As(err, &refusal) {
+			result.WorkRefusal = refusal
+		}
+		result.SyncPending = result.LocalSaved && syncwords.UploadPending(err)
+		result.StorageOff = result.SyncPending && errors.Is(err, wireauth.ErrStorageOff)
+		var unsaved *session.UnsavedChatError
+		if errors.As(err, &unsaved) {
+			result.UnsavedTranscript = unsaved.Transcript
+		}
 	}
-	_ = s.send(result)
+	if s.session != nil && (call.Method == MethodClose || call.Method == MethodDetach || call.Method == MethodSessionNew || call.Method == MethodSessionOpen) {
+		_ = s.sendSavingResult(result)
+	} else {
+		_ = s.send(result)
+	}
 	// And only now does a turn opened by that call begin to speak.
 	// ONLY A TURN EVER OPENS A STREAM, so only a turn releases one: two calls
 	// of any other class running at once would race the one slot, and one of
@@ -2066,7 +2509,11 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 	// model, resolving a card, reviving a node, opening another session and
 	// closing this one all change the conversation without a word being said, and
 	// every one of them was open to a reader before this ([Hello.Watch]).
-	if s.watching && !watcherMay(call.Method) {
+	if s.remote != nil {
+		if !GuestMay(call.Method, s.remote.Drive) {
+			return nil, errors.New(GuestRefusal(HostName(), call.Method, s.remote.Drive))
+		}
+	} else if s.watching && !watcherMay(call.Method) {
 		return nil, fmt.Errorf("%s (%s)", watchingWord, call.Method)
 	}
 	// THE DOORS THAT PUT WORDS INTO THE CONVERSATION ARE THE DRIVER'S, and
@@ -2075,14 +2522,36 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 	// card, switching a model, interrupting a turn — stays open to every surface
 	// in the room: a watcher is a person watching their own work, not a guest.
 	switch call.Method {
-	case MethodSubmitBash, MethodSubmit, MethodFollowUp, MethodUnqueueFollowUp, MethodSteer, MethodQuestionReplace, MethodSubmitImage, MethodSubmitFiles,
-		MethodTaskSteer, MethodTaskStop, MethodTaskRetry:
+	case MethodRunHarness, MethodSubmitBash, MethodSubmitSetup, MethodSubmit, MethodFollowUp, MethodUnqueueFollowUp, MethodSteer, MethodQuestionReplace, MethodSubmitImage, MethodSubmitFiles,
+		MethodTaskSteer, MethodTaskStop, MethodTaskRetry, MethodProcessRerun, MethodProcessRerunAt, MethodProcessStopAt, MethodProcessStopAll, MethodRenderCancel, MethodAppTaskAction, MethodAppQuickTaskAction, MethodAppMoveToTask, MethodAppResumeAfterQuit, MethodAppResumeAfterClose, MethodAppContinueInterrupted, MethodAppRename,
+		MethodAppTaskRoutingAct, MethodTaskWorkspaceReview, MethodTaskWorkspaceApply, MethodTaskStartOn, MethodTaskRunHere:
 		if err := s.mayDrive(); err != nil {
 			return nil, err
 		}
 	}
 
+	if out, handled, err := invokeConversation(sess.engine, agent, call.Method, call.Payload); handled {
+		return out, err
+	}
 	switch call.Method {
+	case MethodClientToolsSet, MethodClientToolAnswer:
+		return s.invokeClientTools(call)
+	case MethodProcessList, MethodProcessRerun, MethodProcessPage, MethodProcessRecord,
+		MethodProcessActions, MethodProcessRerunAt, MethodProcessStopAt, MethodProcessStopAll:
+		return serveAppProcesses(agent, call)
+	case MethodRenderList, MethodRenderGet, MethodRenderCancel:
+		return dispatchRender(agent, call)
+	case MethodAppTasks, MethodAppTask, MethodAppTaskAction, MethodAppQuickTasks, MethodAppQuickTaskAction, MethodAppMoveToTask, MethodAppResumeAfterQuit, MethodAppResumeAfterClose, MethodAppContinueInterrupted, MethodAppRename,
+		MethodAppTaskRouting, MethodAppTaskRoutingAct, MethodAppTaskRoutingOptions, MethodAppProgramActions:
+		return dispatchAppTask(agent, call)
+	case MethodTaskStartOn, MethodTaskRunHere:
+		return s.taskComputerInvoke(call)
+	case MethodTaskWorkspaceReview, MethodTaskWorkspaceApply, MethodTaskWorkspaceCancel:
+		args, err := arg[taskWorkspaceArgs](call)
+		if err != nil {
+			return nil, err
+		}
+		return s.taskWorkspaceInvoke(call.Method, args)
 	case MethodTaskRetry:
 		args, err := arg[TaskSetupArgs](call)
 		if err != nil {
@@ -2272,6 +2741,20 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		// including the one it is already carrying (standinglane.go).
 		sess.watchLane(s, laneTitle)
 		return nil, nil
+	case MethodClaimChatStart:
+		id, err := arg[string](call)
+		if err != nil {
+			return nil, err
+		}
+		door, ok := agent.(interface{ ClaimChatStart(string) (bool, error) })
+		if !ok {
+			return nil, errors.New("engine: this session cannot claim new-chat requests")
+		}
+		claimed, err := door.ClaimChatStart(id)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(claimed)
 	case MethodQuestionResolve:
 		args, err := arg[QuestionArgs](call)
 		if err != nil {
@@ -2286,7 +2769,28 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		if !ok {
 			return nil, errors.New("engine: this session cannot answer questions from here")
 		}
-		return nil, door.ResolveQuestion(args.Answer)
+		args.Answer.Remote = s.remote != nil
+		var settled session.Question
+		if withOutcome, ok := agent.(interface {
+			ResolveQuestionWithOutcome(session.Answer) (session.Question, error)
+		}); ok && args.Answer.Kind == session.QuestionAsk && !args.Answer.Revises {
+			settled, err = withOutcome.ResolveQuestionWithOutcome(args.Answer)
+		} else {
+			err = door.ResolveQuestion(args.Answer)
+		}
+		if err != nil {
+			if errors.Is(err, session.ErrRemoteIrreversible) {
+				return nil, errors.New(chatlist.LiveNeedsItsOwnOK(HostName()))
+			}
+			if errors.Is(err, session.ErrRemoteWidening) {
+				return nil, errors.New(chatlist.LiveNotAllowedHere(HostName()))
+			}
+			return nil, err
+		}
+		if settled.Kind == session.QuestionAsk && !args.Answer.Dismissed {
+			return json.Marshal(AnsweredAsk{ID: settled.ID, Subject: settled.Head, Asked: settled.Asked})
+		}
+		return nil, nil
 	case MethodQuestionHold:
 		args, err := arg[QuestionHoldArgs](call)
 		if err != nil {
@@ -2302,6 +2806,47 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		}
 		door.HoldQuestion(args.Kind, args.Token)
 		return nil, nil
+	case MethodQuestionDismiss:
+		args, err := arg[QuestionHoldArgs](call)
+		if err != nil {
+			return nil, err
+		}
+		// A MISSING DOOR REFUSES: a person told their dismissal landed would
+		// leave a question standing that the model is still waiting on.
+		door, ok := agent.(interface{ DismissQuestion(string) error })
+		if !ok || args.Kind != session.QuestionAsk {
+			return nil, errors.New("engine: this session cannot dismiss that question")
+		}
+		return nil, door.DismissQuestion(args.Token)
+	case MethodQuestionClock:
+		args, err := arg[QuestionClockArgs](call)
+		if err != nil {
+			return nil, err
+		}
+		// A MISSING DOOR REFUSES here, where Hold's costs nothing: a surface
+		// told this clock was deferred would hold a question whose suggestion
+		// is still being counted down unseen.
+		door, ok := agent.(interface {
+			DeferQuestionClock(session.QuestionKind, string) bool
+			StartQuestionClock(session.QuestionKind, string) bool
+			OpenQuestions() []session.Question
+		})
+		if !ok {
+			return nil, errors.New("engine: this session cannot defer a question's clock")
+		}
+		changed := false
+		if args.Start {
+			changed = door.StartQuestionClock(args.Kind, args.Token)
+		} else {
+			changed = door.DeferQuestionClock(args.Kind, args.Token)
+		}
+		reply := QuestionClockReply{Changed: changed}
+		for _, q := range door.OpenQuestions() {
+			if q.Kind == args.Kind && q.Token() == args.Token {
+				reply.Deadline = q.Deadline
+			}
+		}
+		return json.Marshal(reply)
 
 	case MethodAutonomy:
 		// THE READ SIDE OF THE ROW BELOW. It is asserted rather than called on
@@ -2360,7 +2905,7 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 			return nil, errors.New("engine: this session has no task proposals to answer")
 		}
 		door.ResolveTask(args.ID, session.TaskAnswer{
-			Approved: args.Approved, Redirect: args.Redirect, Model: args.Model,
+			Approved: args.Approved, Redirect: args.Redirect, Model: args.Model, Computer: args.Computer,
 		})
 		return nil, nil
 	case MethodTaskSettle:
@@ -2480,6 +3025,11 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		// The empty answer is the point: elapsed time belongs to the surface's
 		// clock, so the engine contributes no timestamp and no machine-clock skew.
 		return nil, nil
+	case MethodCheckWork:
+		if door, ok := agent.(interface{ CheckWork() error }); ok {
+			return nil, door.CheckWork()
+		}
+		return nil, nil
 
 	case MethodTyping:
 		// SOMEBODY IS WRITING, WHICH IS THE CHEAPEST THING THIS ENGINE IS EVER
@@ -2503,6 +3053,23 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		}
 		return nil, nil
 
+	case MethodRunHarness:
+		args, err := arg[RunHarnessArgs](call)
+		if err != nil {
+			return nil, err
+		}
+		door, ok := agent.(harnessRequestDoor)
+		if !ok {
+			return nil, errors.New("harnesses are unavailable here")
+		}
+		var events <-chan session.Event
+		if marked, ok := agent.(harnessClientDoor); ok && args.ClientID != "" {
+			events, err = marked.RunHarnessRequestWithClientID(context.Background(), args.Name, args.Text, args.Model, args.ClientID)
+		} else {
+			events, err = door.RunHarnessRequest(context.Background(), args.Name, args.Text, args.Model)
+		}
+		return s.stream(MethodRunHarness, args.Text, events, err)
+
 	case MethodSubmitBash:
 		args, err := arg[SubmitArgs](call)
 		if err != nil {
@@ -2517,13 +3084,72 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		events, err := door.SubmitBash(context.Background(), args.Text)
 		return s.stream(MethodSubmitBash, args.Text, events, err)
 
+	case MethodSetupPlan:
+		return serveSetupPlan(agent)
+
+	case MethodSubmitSetup:
+		events, err := submitSetup(agent)
+		return s.stream(MethodSubmitSetup, setupSaid, events, err)
+
 	case MethodSubmit:
 		args, err := arg[SubmitArgs](call)
 		if err != nil {
 			return nil, err
 		}
-		events, err := agent.Submit(context.Background(), args.Text)
-		return s.stream(MethodSubmit, args.Text, events, err)
+		return s.deliverIdempotent(agent, args.ClientID, func() (json.RawMessage, error) {
+			ctx := context.Background()
+			if s.remote == nil && args.ClientID != "" {
+				s.session.mu.Lock()
+				supply := s.session.engine.LocalSubmitContext
+				s.session.mu.Unlock()
+				if supply != nil {
+					ctx, err = supply(ctx, args.ClientID)
+					if err != nil {
+						return nil, err
+					}
+				}
+			}
+			// A MESSAGE WITH A MARK IS RECORDED WITH IT OR REFUSED WHOLE. Running
+			// only its words would silently lose what the person attached or read.
+			var events <-chan session.Event
+			door, marked := agent.(interface {
+				SubmitMessage(context.Context, session.Submission) (<-chan session.Event, error)
+			})
+			hasMark := args.marked()
+			if s.remote != nil && !marked {
+				withoutID := args
+				withoutID.ClientID = ""
+				hasMark = withoutID.marked()
+			}
+			if args.composed() || args.WantReceipt {
+				// PICTURES ARE SENT WITH THE MESSAGE OR THE MESSAGE IS NOT SENT, and the
+				// receipt rides the answer that names the stream.
+				composer, ok := agent.(composedDoor)
+				if !ok {
+					return nil, errors.New("engine: this session cannot take pictures with a message; update the engine before sending it")
+				}
+				receipt, events, err := composer.SubmitComposed(ctx, args.submission())
+				if err != nil {
+					return nil, err
+				}
+				if _, err := s.stream(MethodSubmit, args.Text, events, nil); err != nil {
+					return nil, err
+				}
+				return json.Marshal(StreamRef{Stream: s.pending.id, Receipt: &receipt})
+			}
+			if hasMark && !marked {
+				return nil, errors.New("engine: this session cannot keep a message's description; update the engine before sending it")
+			}
+			// A creation context alone is no mark a door must keep, but a door that
+			// can take it is handed it; one that cannot runs the words, and the team
+			// stays unknown there.
+			if hasMark || (marked && (args.Creation != nil || args.ClientID != "")) {
+				events, err = door.SubmitMessage(ctx, args.submission())
+			} else {
+				events, err = agent.Submit(ctx, args.Text)
+			}
+			return s.stream(MethodSubmit, args.Text, events, err)
+		})
 
 	case MethodQuestionReplace:
 		args, err := arg[QuestionArgs](call)
@@ -2543,8 +3169,36 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		if err != nil {
 			return nil, err
 		}
-		events, err := agent.FollowUp(args.Text)
-		return s.stream(MethodFollowUp, args.Text, events, err)
+		return s.deliverIdempotent(agent, args.ClientID, func() (json.RawMessage, error) {
+			// A MARKED FOLLOW-UP IS QUEUED WITH ITS MARK OR REFUSED before anything
+			// is queued; its stream is registered for the take-back below exactly as
+			// a plain one's is.
+			var events <-chan session.Event
+			if args.composed() {
+				return nil, errors.New("engine: a queued message carries no pictures; send them as a message")
+			}
+			door, ok := followUpMarksDoor(agent)
+			hasMark := args.marked()
+			if s.remote != nil && !ok {
+				withoutID := args
+				withoutID.ClientID = ""
+				hasMark = withoutID.marked()
+			}
+			switch {
+			case hasMark && !ok:
+				return nil, errors.New("engine: this session cannot keep a follow-up's description; update the engine before sending it")
+			case ok:
+				// A FOLLOW-UP BY THIS WIRE IS THE PERSON'S, marked or not, and the
+				// agent's mark door is its person door ([session.Agent.FollowUpMessage]):
+				// plain FollowUp is also an engine door and counts nobody. A creation
+				// context rides to it too; a door that cannot keep one queues the
+				// words and the team stays unknown.
+				events, err = door(args.submission())
+			default:
+				events, err = agent.FollowUp(args.Text)
+			}
+			return s.stream(MethodFollowUp, args.Text, events, err)
+		})
 
 	case MethodUnqueueFollowUp:
 		args, err := arg[UnqueueArgs](call)
@@ -2579,8 +3233,36 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		if err != nil {
 			return nil, err
 		}
-		events, err := agent.Steer(args.Text)
-		return s.stream(MethodSteer, args.Text, events, err)
+		return s.deliverIdempotent(agent, args.ClientID, func() (json.RawMessage, error) {
+			// A MARKED CORRECTION IS SPLICED WITH ITS MARK OR REFUSED before it
+			// reaches the turn.
+			var events <-chan session.Event
+			if args.composed() {
+				return nil, errors.New("engine: a correction carries no pictures; send them as a message")
+			}
+			door, ok := steerMarksDoor(agent)
+			hasMark := args.marked()
+			if s.remote != nil && !ok {
+				withoutID := args
+				withoutID.ClientID = ""
+				hasMark = withoutID.marked()
+			}
+			switch {
+			case hasMark && !ok:
+				return nil, errors.New("engine: this session cannot keep a correction's description; update the engine before sending it")
+			case args.marked() && ok:
+				events, err = door(args.submission())
+			case ok:
+				// A CORRECTION BY THIS WIRE IS THE PERSON'S, marked or not, and the
+				// agent's mark door is its person door ([session.Agent.SteerMessage]):
+				// plain Steer is also the engine's and runners' door and counts
+				// nobody. The words go alone, as they did by Steer.
+				events, err = door(session.Submission{Text: args.Text})
+			default:
+				events, err = agent.Steer(args.Text)
+			}
+			return s.stream(MethodSteer, args.Text, events, err)
+		})
 
 	case MethodSubmitImage:
 		args, err := arg[SubmitImageArgs](call)
@@ -2636,8 +3318,23 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		if err != nil {
 			return nil, err
 		}
-		if door := session.StopDoor(strings.TrimSpace(args.Door)); door != "" && door != session.StopByPerson {
+		door := session.StopDoor(strings.TrimSpace(args.Door))
+		// THE PERSON'S PAUSE CARRIES THE SAME BOUND: it is their act from the
+		// same surface, through a door of its own ([doorBoundedStopper]).
+		if bounded, ok := agent.(doorBoundedStopper); ok && door == session.StopByPause && args.Within > 0 {
+			bounded.InterruptWithinFor(door, time.Duration(args.Within)*time.Millisecond)
+			return nil, nil
+		}
+		if door != "" && door != session.StopByPerson {
 			agent.InterruptFor(door)
+			return nil, nil
+		}
+		// A PERSON'S STOP THAT CAME WITH A BOUND ARMS THE SECOND STAGE HERE,
+		// because the surface that sent it has no door of its own to press
+		// when the bound runs out ([InterruptArgs]). An agent that cannot be
+		// abandoned is stopped as it always was.
+		if bounded, ok := agent.(boundedStopper); ok && args.Within > 0 {
+			bounded.InterruptWithin(time.Duration(args.Within) * time.Millisecond)
 			return nil, nil
 		}
 		agent.Interrupt()
@@ -2661,7 +3358,7 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		return mustJSON(door.AnswerLaneOffer(yes)), nil
 
 	case MethodCompact:
-		err := agent.Compact(context.Background())
+		err := sess.compactSaid(agent)
 		if why, skipped := session.SummarySkippedWhy(err); skipped {
 			// An older surface ignores a successful call's optional result and
 			// still reads a true success, while a newer one can show the reason.
@@ -2674,6 +3371,7 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		return nil, err
 
 	case MethodClose:
+		s.dropClientTools()
 		// The surface said goodbye politely, and it is saying it about the
 		// CONVERSATION rather than about this window — so [server.leave] closes
 		// the session behind it whoever else is attached. The journal is flushed
@@ -2684,12 +3382,14 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		return nil, sess.closeLeaving()
 
 	case MethodDetach:
-		// THE ONE METHOD WHOSE VALUE IS THE DIFFERENCE BETWEEN IT AND SILENCE.
-		// Nothing is interrupted and nothing is closed; the reader loop sees
-		// this flag on its next pass and ends the connection, leaving the turn
-		// to finish (wire.go's MethodDetach states the whole case).
+		_, err := arg[DetachArgs](call)
+		if err != nil {
+			return nil, err
+		}
 		s.detached.Store(true)
-		return nil, nil
+		// An idle writer's final save belongs in the departure reply while
+		// somebody can still hear its failure. Running work stays hosted.
+		return nil, s.leave()
 
 	case MethodHeldQuestions:
 		sess.mu.Lock()
@@ -2700,6 +3400,39 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 	case MethodModel:
 		return json.Marshal(agent.Model())
 
+	case MethodSetAutomaticModels:
+		enabled, err := arg[bool](call)
+		if err != nil {
+			return nil, err
+		}
+		door, ok := agent.(interface{ SetAutomaticModels(bool) error })
+		if !ok {
+			return nil, fmt.Errorf("automatic model selection is unsupported")
+		}
+		if err := door.SetAutomaticModels(enabled); err != nil {
+			return nil, err
+		}
+		s.session.announce()
+		return nil, nil
+	case MethodSetConversationModels:
+		pair, err := arg[session.ConversationModels](call)
+		if err != nil {
+			return nil, err
+		}
+		door, ok := agent.(interface {
+			SetConversationModels(session.ConversationModels) ([]session.ModelSwitch, error)
+		})
+		if !ok {
+			return nil, errors.New("main/fallback selection is unsupported by this engine")
+		}
+		if refresh := sess.engine.RefreshModelSources; refresh != nil {
+			refresh()
+		}
+		notes, err := door.SetConversationModels(pair)
+		if err == nil {
+			s.session.announce()
+		}
+		return mustJSON(notes), err
 	case MethodSetModel:
 		model, err := arg[string](call)
 		if err != nil {
@@ -2708,13 +3441,26 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		if refresh := sess.engine.RefreshModelSources; refresh != nil {
 			refresh()
 		}
-		agent.SetModel(model)
+		if checked, ok := agent.(interface{ SetModelChecked(string) error }); ok {
+			if err := checked.SetModelChecked(model); err != nil {
+				return nil, err
+			}
+		} else {
+			agent.SetModel(model)
+		}
 		// AND EVERY SURFACE IS TOLD, not only the one that turned the knob. Two
 		// windows on one conversation is a shape this protocol supports
 		// ([Welcome.Attached]), and a model changed in one of them is a fact the
 		// other one's status line is drawing right now.
 		s.session.announce()
 		return nil, nil
+
+	case MethodResetSpendRail:
+		binder, ok := agent.(interface{ ResetSpendRail() error })
+		if !ok {
+			return nil, errors.New("conversation limit cannot be reset here")
+		}
+		return nil, binder.ResetSpendRail()
 
 	case MethodSetSpendRail:
 		usd, err := arg[float64](call)
@@ -2726,6 +3472,13 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 			return nil, errors.New("conversation limit cannot be changed here")
 		}
 		return nil, binder.SetSpendRail(usd)
+
+	case MethodSpendRail:
+		reader, ok := agent.(interface{ SpendRail() float64 })
+		if !ok {
+			return nil, errors.New("conversation limit cannot be read here")
+		}
+		return json.Marshal(reader.SpendRail())
 
 	case MethodSetContext:
 		tokens, err := arg[int](call)
@@ -2750,6 +3503,9 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		agent.SetReasoningFor(args.Model, args.Level)
 		s.session.announce()
 		return nil, nil
+
+	case MethodSkillFolders:
+		return serveSkillFolders(s.session.engine.Workspace)
 
 	case MethodAttachSkills, MethodDetachSkill, MethodAttachedSkills, MethodClearSkills, MethodSkillShelf:
 		payload, err := serveSkills(agent, call)
@@ -2778,7 +3534,15 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		if err != nil {
 			return nil, err
 		}
-		took := door.SetConversationEffort(rung)
+		var took bool
+		if checked, ok := agent.(interface{ SetConversationEffortChecked(string) (bool, error) }); ok {
+			took, err = checked.SetConversationEffortChecked(rung)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			took = door.SetConversationEffort(rung)
+		}
 		// AND EVERY SURFACE IS TOLD, on [MethodSetModel]'s terms: the rung rides
 		// the fact set every window on this conversation draws from, and a dial
 		// moved in one of them is a cell the others are painting right now.
@@ -2815,6 +3579,28 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		args, err := arg[ConsentArgs](call)
 		if err != nil {
 			return nil, err
+		}
+		if s.remote != nil {
+			// A GUEST NEVER TAKES THE PLAIN ROAD. An engine that cannot say whether an
+			// ask is one only this computer may settle is an engine a guest may not
+			// answer for, so a missing door refuses rather than falling through to
+			// [session.Agent.ResolveConsent], which settles whatever it is handed.
+			door, ok := agent.(interface {
+				ResolveConsentFrom(uint64, bool, bool) error
+			})
+			if !ok {
+				return nil, errors.New("engine: this session cannot answer questions from here")
+			}
+			if err := door.ResolveConsentFrom(args.ID, args.Allow, true); err != nil {
+				if errors.Is(err, session.ErrRemoteIrreversible) {
+					return nil, errors.New(chatlist.LiveNeedsItsOwnOK(HostName()))
+				}
+				if errors.Is(err, session.ErrRemoteWidening) {
+					return nil, errors.New(chatlist.LiveNotAllowedHere(HostName()))
+				}
+				return nil, err
+			}
+			return nil, nil
 		}
 		agent.ResolveConsent(args.ID, args.Allow)
 		return nil, nil
@@ -2890,6 +3676,13 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 	case MethodTranscript:
 		return json.Marshal(agent.Transcript())
 
+	case MethodTranscriptPage:
+		args, err := arg[TranscriptPageArgs](call)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(transcriptPage(agent.Transcript(), args))
+
 	case MethodEarlier:
 		return json.Marshal(agent.EarlierHistory())
 
@@ -2927,6 +3720,18 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		}
 		page, found := door.PlanTaskPage(args.ID)
 		return json.Marshal(PlanTaskPageResult{Page: page, OK: found})
+
+	case MethodOpenPlanTaskWork:
+		args, err := arg[PlanTaskArgs](call)
+		if err != nil {
+			return nil, err
+		}
+		door, ok := agent.(session.PlanWorkOpener)
+		if !ok {
+			return json.Marshal(PlanTaskWorkResult{Work: session.PlanTaskWork{NoDoor: true}})
+		}
+		work, found := door.OpenPlanTaskWork(args.ID)
+		return json.Marshal(PlanTaskWorkResult{Work: work, OK: found})
 
 	case MethodPlanTaskWork:
 		args, err := arg[PlanTaskArgs](call)
@@ -3143,6 +3948,9 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 	// bargain: a surface that meets it says the sentence its place has always
 	// said rather than waiting on a call nobody is going to answer
 	// (wire_places.go states the law).
+	if payload, handled, err := s.modelForNowCall(agent, call); handled {
+		return payload, err
+	}
 	if payload, handled, err := s.placesCall(call); handled {
 		return payload, err
 	}
@@ -3153,7 +3961,20 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 	if payload, handled, err := s.delegationCall(call); handled {
 		return payload, err
 	}
+	if payload, handled, err := factoryStatusCall(agent, call); handled {
+		return payload, err
+	}
+	if payload, handled, err := replySuggestionCall(agent, call); handled {
+		return payload, err
+	}
+	if payload, handled, err := errandCall(agent, call); handled {
+		return payload, err
+	}
 	if payload, handled, err := teamAskCall(agent, call); handled {
+		return payload, err
+	}
+	// And the side ask, additive in the same way (sideask.go).
+	if payload, handled, err := sideAskCall(agent, call, s.send); handled {
 		return payload, err
 	}
 	// And the automations doors, which answer about this MACHINE's store and
@@ -3230,6 +4051,136 @@ func arg[T any](call Frame) (T, error) {
 		return value, fmt.Errorf("engine: %s: %w", call.Method, err)
 	}
 	return value, nil
+}
+
+// transcriptPage cuts one entry- and byte-bounded window ending at args.Before
+// from the full transcript list. It trims from the older end first so a page
+// always ends at the requested index and the older entries arrive on the next
+// backward call; when a single entry exceeds maxBytes on its own, that entry is
+// returned alone with its text shortened and marked rather than dropped.
+func transcriptPage(all []session.DisplayEntry, args TranscriptPageArgs) Page {
+	total := len(all)
+	before := args.Before
+	if before <= 0 || before > total {
+		before = total
+	}
+	limit := args.Limit
+	if limit <= 0 {
+		limit = defaultTranscriptPageLimit
+	} else if limit > maxTranscriptPageLimit {
+		limit = maxTranscriptPageLimit
+	}
+	maxBytes := args.MaxBytes
+	if maxBytes <= 0 || maxBytes > maxTranscriptPageBytes {
+		maxBytes = maxTranscriptPageBytes
+	}
+	if total == 0 || before <= 0 {
+		return Page{Total: total}
+	}
+
+	from := max(0, before-limit)
+	base := before - 1
+	used := 0
+	for i := before - 1; i >= from; i-- {
+		raw, err := json.Marshal(all[i])
+		if err != nil {
+			break
+		}
+		if i == before-1 {
+			if len(raw) > maxBytes {
+				shortened := shortenDisplayEntry(all[i], maxBytes)
+				return Page{
+					Entries: []session.DisplayEntry{shortened},
+					Base:    i,
+					Total:   total,
+					More:    i > 0,
+				}
+			}
+			used = len(raw)
+			base = i
+			continue
+		}
+		if used+1+len(raw) > maxBytes {
+			break
+		}
+		used += 1 + len(raw)
+		base = i
+	}
+
+	entries := make([]session.DisplayEntry, before-base)
+	copy(entries, all[base:before])
+	return Page{
+		Entries: entries,
+		Base:    base,
+		Total:   total,
+		More:    base > 0,
+	}
+}
+
+// shortenDisplayEntry truncates the largest text field of entry and appends
+// transcriptShortenedMarker so a single oversized entry still crosses within
+// maxBytes without mutating the caller's transcript slice.
+func shortenDisplayEntry(entry session.DisplayEntry, maxBytes int) session.DisplayEntry {
+	field := &entry.Text
+	if len(entry.Output) > len(*field) {
+		field = &entry.Output
+	}
+	if len(entry.Args) > len(*field) {
+		field = &entry.Args
+	}
+	if len(entry.Hint) > len(*field) {
+		field = &entry.Hint
+	}
+	orig := *field
+	*field = transcriptShortenedMarker
+	shell, err := json.Marshal(entry)
+	if err != nil {
+		*field = truncateUTF8(orig, max(0, maxBytes-len(transcriptShortenedMarker))) + transcriptShortenedMarker
+		return entry
+	}
+	budget := maxBytes - len(shell)
+	if budget <= 0 {
+		return entry
+	}
+	prefix := truncateUTF8(orig, budget)
+	*field = prefix + transcriptShortenedMarker
+	for len(prefix) > 0 {
+		raw, err := json.Marshal(entry)
+		if err != nil || len(raw) <= maxBytes {
+			break
+		}
+		excess := len(raw) - maxBytes
+		if excess >= len(prefix) {
+			prefix = ""
+		} else {
+			prefix = truncateUTF8(prefix, len(prefix)-excess)
+		}
+		*field = prefix + transcriptShortenedMarker
+	}
+	return entry
+}
+
+// truncateUTF8 cuts s to at most maxBytes without splitting a multi-byte UTF-8
+// rune at the end, so JSON serialisation never expands a torn rune into a
+// replacement escape sequence.
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	s = s[:maxBytes]
+	for i := len(s) - 1; i >= 0 && len(s)-i <= utf8.UTFMax; i-- {
+		if !utf8.RuneStart(s[i]) {
+			continue
+		}
+		if r, width := utf8.DecodeRuneInString(s[i:]); r == utf8.RuneError && width == 1 {
+			return s[:i]
+		}
+		return s
+	}
+	return s
 }
 
 // stream turns a submitted turn into a stream id. The id is answered
@@ -3336,6 +4287,33 @@ func (s *server) send(frame Frame) error {
 // what an arrival uses ([Session.attach]) so that the welcome and the replay
 // behind it cannot be overtaken by a live event.
 func (s *server) sendLocked(frame Frame) error {
+	if !s.syncNoticeWords && frame.Kind == "event" {
+		var event EventWire
+		if err := json.Unmarshal(frame.Payload, &event); err != nil {
+			return err
+		}
+		if event.Kind == session.EventNotice {
+			text := chatlist.LegacySyncNotice(event.Text)
+			if text != event.Text {
+				event.Text = text
+				payload, err := json.Marshal(event)
+				if err != nil {
+					return err
+				}
+				frame.Payload = payload
+			}
+		}
+	}
+
+	if s.remote != nil {
+		var keep bool
+		var err error
+		frame, keep, err = s.capGuestFrame(frame)
+		if err != nil || !keep {
+			return err
+		}
+	}
+
 	if frame.Kind != "welcome" {
 		if err := compressFrame(&frame, s.encoding); err != nil {
 			return err
@@ -3349,11 +4327,152 @@ func (s *server) sendLocked(frame Frame) error {
 	if s.dead {
 		return io.ErrClosedPipe
 	}
+	if s.remote != nil {
+		return s.writeGuestLocked(line)
+	}
 	if _, err := s.out.Write(line); err != nil {
 		s.dead = true
+		s.dropClientTools()
 		return err
 	}
-	return flushFrame(s.out)
+	err = flushFrame(s.out)
+	if err != nil {
+		s.dropClientTools()
+	}
+	return err
+}
+
+const (
+	guestOversizeResultError = "too large for remote control; use the paged read"
+	guestOversizeEventText   = "an update was too large to show here"
+)
+
+// capGuestFrame enforces DefaultMaxLine on the uncompressed frame a remote
+// viewer would decode. Oversized results become a refusal result on the same
+// call ID, oversized events become a notice event on the same stream and
+// sequence number so replay cursors stay contiguous, and any other frame kind
+// is dropped and counted.
+func (s *server) capGuestFrame(frame Frame) (Frame, bool, error) {
+	size, err := plainFrameLineLen(frame)
+	if err != nil {
+		return Frame{}, false, err
+	}
+	if size <= DefaultMaxLine {
+		return frame, true, nil
+	}
+	switch frame.Kind {
+	case "result":
+		return Frame{
+			Kind:  "result",
+			ID:    frame.ID,
+			Error: guestOversizeResultError,
+		}, true, nil
+	case "event":
+		notice := WireEvent(session.Event{
+			Kind: session.EventNotice,
+			Text: guestOversizeEventText,
+		})
+		return Frame{
+			Kind:    "event",
+			ID:      frame.ID,
+			Seq:     frame.Seq,
+			Payload: mustJSON(notice),
+		}, true, nil
+	default:
+		s.droppedOversize.Add(1)
+		return Frame{}, false, nil
+	}
+}
+
+type writeDeadliner interface {
+	SetWriteDeadline(time.Time) error
+}
+
+// writeGuestLocked writes one frame line to a remote viewer connection under
+// GuestWriteDeadline. When the underlying writer supports SetWriteDeadline it
+// uses that deadline directly; otherwise a watchdog timer closes the connection
+// if the write blocks past the deadline. On an overrun the guest connection is
+// marked lagging, leaves the session like a normal hang-up, and is closed so a
+// stalled viewer cannot block the holder.
+func (s *server) writeGuestLocked(line []byte) error {
+	deadline := GuestWriteDeadline
+	if deadliner, ok := s.out.(writeDeadliner); ok && deadline > 0 {
+		if err := deadliner.SetWriteDeadline(time.Now().Add(deadline)); err != nil {
+			s.failGuestWrite(err, isWriteTimeout(err))
+			return err
+		}
+		_, err := s.out.Write(line)
+		if err == nil {
+			err = flushFrame(s.out)
+		}
+		_ = deadliner.SetWriteDeadline(time.Time{})
+		if err != nil {
+			s.failGuestWrite(err, isWriteTimeout(err))
+			return err
+		}
+		return nil
+	}
+
+	var timedOut atomic.Bool
+	var timer *time.Timer
+	if deadline > 0 {
+		timer = time.AfterFunc(deadline, func() {
+			timedOut.Store(true)
+			s.closeConn()
+		})
+	}
+	_, err := s.out.Write(line)
+	if err == nil {
+		err = flushFrame(s.out)
+	}
+	if timer != nil {
+		timer.Stop()
+	}
+	overran := timedOut.Load() || isWriteTimeout(err)
+	if overran && err == nil {
+		err = os.ErrDeadlineExceeded
+	}
+	if err != nil {
+		if overran {
+			err = os.ErrDeadlineExceeded
+		}
+		s.failGuestWrite(err, overran)
+		return err
+	}
+	return nil
+}
+
+func (s *server) failGuestWrite(_ error, overran bool) {
+	s.dead = true
+	s.dropClientTools()
+	if overran {
+		s.lagging.Store(true)
+		// THE CONNECTION IS CLOSED AND NOTHING ELSE IS DONE HERE. This runs with the
+		// write lock held, and leaving the room waits on goroutines that are blocked
+		// on that same lock, so leaving from here could wait on itself. Closing the
+		// connection ends the reader, and serve's own exit leaves the room on the
+		// ordinary hang-up road, once the lock is free.
+		s.closeConn()
+	}
+}
+
+func (s *server) closeConn() {
+	if closer, ok := s.out.(io.Closer); ok {
+		_ = closer.Close()
+	}
+	if s.in != nil && any(s.in) != any(s.out) {
+		if closer, ok := s.in.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	}
+}
+
+func isWriteTimeout(err error) bool {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var netErr interface{ Timeout() bool }
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func (s *server) hungUp() bool {
@@ -3376,4 +4495,126 @@ func mustJSON(value any) json.RawMessage {
 		return nil
 	}
 	return encoded
+}
+
+// releaseAfterLeave retains a clean departure until the final stream ends.
+// The idle decision still checks attached windows and unfinished work together.
+func (sess *Session) releaseAfterLeave() error {
+	func() {
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+		sess.releaseOnIdle = len(sess.surfaces) == 0
+	}()
+	_, err := sess.retireIfIdle(0)
+	return err
+}
+
+func (sess *Session) releasePending() bool {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.releaseOnIdle
+}
+
+func (sess *Session) takeCloseNotices() []string {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	lines := sess.closeNotices
+	sess.closeNotices = nil
+	return lines
+}
+
+// deliverIdempotent ensures a remote viewer's send carrying a non-empty
+// ClientID is applied at most once per (Remote.Device, ClientID), answering
+// repeats from the per-Session table or the persisted transcript tail without
+// delivering a second message to the engine.
+func (s *server) deliverIdempotent(agent WrappedAgent, clientID string, deliver func() (json.RawMessage, error)) (json.RawMessage, error) {
+	if s.remote == nil || clientID == "" || s.session == nil {
+		return deliver()
+	}
+	sess := s.session
+	key := messageRepeatKey{device: s.remote.Device, clientID: clientID}
+	for {
+		sess.repeatMu.Lock()
+		if sess.repeats == nil {
+			sess.repeats = map[messageRepeatKey]*messageRepeatEntry{}
+		}
+		existing, found := sess.repeats[key]
+		if found {
+			sess.repeatMu.Unlock()
+			<-existing.done
+			if existing.ok {
+				return append(json.RawMessage(nil), existing.payload...), nil
+			}
+			continue
+		}
+		entry := &messageRepeatEntry{done: make(chan struct{})}
+		sess.repeats[key] = entry
+		sess.repeatMu.Unlock()
+
+		var (
+			out json.RawMessage
+			err error
+		)
+		if sess.transcriptHasClientID(agent, clientID) {
+			out, err = json.Marshal(StreamRef{})
+		} else {
+			out, err = deliver()
+		}
+
+		sess.repeatMu.Lock()
+		if err != nil {
+			if sess.repeats[key] == entry {
+				delete(sess.repeats, key)
+			}
+			close(entry.done)
+			sess.repeatMu.Unlock()
+			return nil, err
+		}
+		entry.payload = append(json.RawMessage(nil), out...)
+		entry.ok = true
+		sess.repeatOrder = append(sess.repeatOrder, key)
+		for len(sess.repeatOrder) > messageRepeatCap {
+			oldest := sess.repeatOrder[0]
+			sess.repeatOrder = sess.repeatOrder[1:]
+			delete(sess.repeats, oldest)
+		}
+		if cap(sess.repeatOrder) >= 2*messageRepeatCap {
+			sess.repeatOrder = append(make([]messageRepeatKey, 0, messageRepeatCap), sess.repeatOrder...)
+		}
+		close(entry.done)
+		sess.repeatMu.Unlock()
+		return out, nil
+	}
+}
+
+func (sess *Session) transcriptHasClientID(agent WrappedAgent, clientID string) bool {
+	if clientID == "" {
+		return false
+	}
+	if agent != nil {
+		entries := agent.Transcript()
+		if entriesHaveClientID(entries, clientID) {
+			return true
+		}
+		if len(entries) > 0 {
+			return false
+		}
+	}
+	if file := sess.File(); file != "" {
+		return entriesHaveClientID(session.ReadTranscript(file).Entries, clientID)
+	}
+	return false
+}
+
+func entriesHaveClientID(entries []session.DisplayEntry, clientID string) bool {
+	start := 0
+	if len(entries) > messageRepeatTailScan {
+		start = len(entries) - messageRepeatTailScan
+	}
+	for i := len(entries) - 1; i >= start; i-- {
+		if entries[i].Person != nil && entries[i].Person.ClientID == clientID {
+			return true
+		}
+	}
+	return false
 }

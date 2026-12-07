@@ -1,7 +1,7 @@
 package main
 
 // chatv3_clock.go is the process side of automations (internal/automation;
-// docs/design/automations/DESIGN.md): `codeaf clock`, the one process that runs
+// the implementation): `codeaf clock`, the one process that runs
 // them while a codeaf window is open, and the window's half — holding presence
 // for as long as it is open and starting a clock when none is running.
 //
@@ -20,9 +20,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -36,6 +38,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/remote"
@@ -288,9 +291,13 @@ func runClock(args []string) error {
 		// headless default. The runner then takes the person away — nobody is
 		// there to ask — and nothing it does may arm another automation.
 		cfg, _, _, err := v3ConfigFor(proc, v3Options{Interactive: true}, workspace, session.Place{}, "", nil)
+		cfg.BriefTimeZone = clockProfileTimeZone
 		return cfg, err
 	}, store.Root())
-	clock := &automation.Clock{Store: store, Presence: automation.NewPresence(root), Runner: runner, Log: logf, Env: clockEnvironment(root)}
+	looks, closeLooks := afiClockLooks(os.Getenv)
+	defer closeLooks()
+	runner = automation.WithLooks{Runner: runner, Tools: looks}
+	clock := &automation.Clock{Store: store, Presence: automation.NewPresence(root), Runner: runner, Log: logf, Env: clockEnvironment(root), Orphaned: parentGone()}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -298,11 +305,62 @@ func runClock(args []string) error {
 	defer retire()
 	stopMemoryMaintenance := startClockMemoryMaintenance(ctx, proc.Memory, logf)
 	defer stopMemoryMaintenance()
+	// Wait for the clock to hold the store and finish recovery before starting
+	// the one-shot timer. Cancel it before closing the process and stores.
+	settleCtx, stopSettle := context.WithCancel(ctx)
+	defer stopSettle()
+	clock.OnReady = func() { startHeapSettle(settleCtx) }
 	err = clock.Run(ctx)
 	if errors.Is(err, automation.ErrHeld) {
 		return nil
 	}
 	return err
+}
+
+// The standalone clock uses the Factory attachment available to its own
+// profile. The desktop process's in-memory sessions are unavailable here.
+func clockProfileTimeZone(ctx context.Context) (string, error) {
+	attached, ok := readFactoryAttachment()
+	if !ok || attached.Token == "" {
+		return "", nil
+	}
+	origin, err := appFactoryOrigin(attached.URL)
+	if err != nil {
+		return "", err
+	}
+	timeout := 5 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		// The optional read gets at most a tenth of the remaining brief budget.
+		timeout = min(timeout, time.Until(deadline)/10)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	hub := newAppFactoryHub()
+	defer hub.client.CloseIdleConnections()
+	reply, err := hub.send(ctx, origin, attached.Token, http.MethodGet, "/v1/me/time-zone", nil, appFactorySmall, nil)
+	if err != nil {
+		return "", err
+	}
+	if reply.status != http.StatusOK {
+		return "", errors.New("the factory did not return a time zone")
+	}
+	var profile factory.PersonTimeZone
+	if err := json.Unmarshal(reply.body, &profile); err != nil {
+		return "", err
+	}
+	return profile.TimeZone, nil
+}
+
+// parentGone says the process that started this one has ended: on unix an
+// orphan is handed to another parent, so its parent's pid changes. A clock
+// started by no window it could outlive (a parent of pid 1, or a system that
+// does not hand orphans on) never answers yes.
+func parentGone() func() bool {
+	parent := os.Getppid()
+	if parent <= 1 {
+		return nil
+	}
+	return func() bool { return os.Getppid() != parent }
 }
 
 // clockRereadKeys puts the profile's key and connected services, as they are on
@@ -370,16 +428,7 @@ func openV3ClockProcess() (*v3Process, func(), error) {
 		LaunchDir:         workspace,
 	}
 	proc.Skills, proc.skillsDir = v3SkillShelf(proc.Memory)
-	stop := func() {
-		processStop()
-		if memory != nil {
-			_ = memory.Close()
-		}
-		if search != nil && search != memory {
-			_ = search.Close()
-		}
-	}
-	return proc, stop, nil
+	return proc, proc.closeAll, nil
 }
 
 // retireWhenReplaced ends the clock when its own binary has been replaced and
