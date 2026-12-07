@@ -88,3 +88,25 @@ func TestStageBudgetRefusalReadsTheDocumentOnlyWhenItChanged(t *testing.T) {
 		t.Fatal("a lowered cap was not read on the next ask")
 	}
 }
+
+// A PRICED CALL BOOKS ITS ANSWERING MODEL ON THE STEP'S ROUND beside the
+// round's receipt, so the step's cost can be told by model.
+func TestStageBudgetBooksTheAnsweringModelOnTheRound(t *testing.T) {
+	st, _ := chatSpendFloor(t)
+	it, err := st.Create(factory.Item{Repo: "acme/api", Cap: 5, Stream: &factory.Stream{Phases: []factory.Phase{{Name: "build", RoundCosts: map[int]float64{}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &stageBudget{floor: st, item: it, stage: "build", round: 2}
+	b.SpendModel(.25, "deepseek/deepseek-v4.1-flash", 1, 100, 10)
+	b.SpendModel(.5, "deepseek/deepseek-v4.1-flash", 1, 100, 10)
+	b.Spend(.1)
+	got, _ := st.Get(it.ID)
+	ph := got.Stream.Phases[0]
+	if ph.RoundCosts[2] < .8499 || ph.RoundCosts[2] > .8501 {
+		t.Fatalf("round receipt %v", ph.RoundCosts)
+	}
+	if m := ph.RoundModelCosts[2]; len(m) != 1 || m["deepseek/deepseek-v4.1-flash"] != .75 {
+		t.Fatalf("round model costs %v", ph.RoundModelCosts)
+	}
+}

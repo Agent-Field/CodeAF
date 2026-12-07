@@ -33,30 +33,40 @@ const ProjectJailAllow = "jail.allow"
 // JailAllowEnv is the environment's spelling.
 const JailAllowEnv = "CODEAF_JAIL_ALLOW"
 
-// JailAllowAt is every widening word for a run whose repository is repo, under
-// profileDir. A project file that is there and cannot be read is an error,
-// as every project-layer read is ([LoadProjectConfig]).
-func JailAllowAt(repo, profileDir string) ([]string, error) {
-	var words []string
+// JailWords are the widening words by who wrote them: the Repository's, which
+// whoever writes the repository wrote, and the Owner's (the profile and the
+// environment), which only this machine's owner can write. A fence takes the
+// repository's words as a request, never as a way to take it down.
+type JailWords struct {
+	Repository []string
+	Owner      []string
+}
+
+// JailAllowFrom is every widening word for a run whose repository is repo,
+// under profileDir, kept apart by who wrote it. A project file that is there
+// and cannot be read is an error, as every project-layer read is
+// ([LoadProjectConfig]).
+func JailAllowFrom(repo, profileDir string) (JailWords, error) {
+	var out JailWords
 	if strings.TrimSpace(repo) != "" {
 		project, err := LoadProjectConfig(repo)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		listed, _, err := project.Names(ProjectJailAllow)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
-		words = append(words, listed...)
+		out.Repository = append(out.Repository, listed...)
 	}
 	if strings.TrimSpace(profileDir) != "" {
 		values, _ := readProfileConfig(profileDir)
-		words = append(words, jailWords(values[ProjectJailAllow])...)
+		out.Owner = append(out.Owner, jailWords(values[ProjectJailAllow])...)
 	}
 	if v := strings.TrimSpace(env.Get(JailAllowEnv)); v != "" {
-		words = append(words, v)
+		out.Owner = append(out.Owner, v)
 	}
-	return words, nil
+	return out, nil
 }
 
 // jailWords reads a profile row that is a list or one string.

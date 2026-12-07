@@ -150,3 +150,43 @@ func TestMergeGateSaysWhyAPullRequestIsStillADraft(t *testing.T) {
 		}
 	}
 }
+
+// THE FACTORY'S MERGE CONDITIONS ONLY TIGHTEN AUTO-MERGE. Each condition
+// holds an automatic merge the pipeline would make, says why in words, and
+// never touches a person's press.
+func TestHouseMergeConditionsOnlyTightenAutoMerge(t *testing.T) {
+	small := func() Item {
+		it := mergeable()
+		it.PullRequest.FilesHead, it.PullRequest.FilesTotal = mergeHead, 4
+		it.PullRequest.Reviews = []PRReview{{By: "mei", State: "approved"}, {By: "ola", State: "approved"}}
+		return it
+	}
+	for name, c := range map[string]struct {
+		cond MergeConditions
+		it   func() Item
+		why  string
+	}{
+		"off":       {MergeConditions{Off: true}, small, "the factory's rules keep auto-merge off"},
+		"approvals": {MergeConditions{Approvals: 3}, small, "the factory's rules: auto-merge waits for 3 approving reviews; 2 so far"},
+		"untrusted review": {MergeConditions{Approvals: 1}, func() Item {
+			it := small()
+			it.PullRequest.Reviews = []PRReview{{By: "x", State: "approved", Untrusted: true}}
+			return it
+		}, "the factory's rules: auto-merge waits for 1 approving review; 0 so far"},
+		"checks":         {MergeConditions{Checks: 4}, small, "the factory's rules: auto-merge waits for 4 passing checks; 3 so far"},
+		"too many files": {MergeConditions{MaxFiles: 3}, small, "the factory's rules: auto-merge takes at most 3 changed files; this changes 4"},
+		"files unread":   {MergeConditions{MaxFiles: 10}, mergeable, "the factory's rules: auto-merge waits for the changed files to be read"},
+	} {
+		cond := c.cond
+		if v := MergeGate(c.it(), MergeAsk{Auto: true, House: &cond}); v.OK || v.Why != c.why {
+			t.Fatalf("%s: auto verdict = %+v", name, v)
+		}
+		if v := MergeGate(c.it(), MergeAsk{By: "jm", House: &cond}); !v.OK {
+			t.Fatalf("%s: a person's merge was refused: %+v", name, v)
+		}
+	}
+	met := MergeConditions{Approvals: 2, Checks: 3, MaxFiles: 4}
+	if v := MergeGate(small(), MergeAsk{Auto: true, House: &met}); !v.OK {
+		t.Fatalf("conditions met, auto verdict = %+v", v)
+	}
+}

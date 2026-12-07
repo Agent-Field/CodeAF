@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -88,7 +89,7 @@ func TestLocalFactoryAbsentWithoutIt(t *testing.T) {
 		t.Fatalf("a non-local engine announced %v", got.Features)
 	}
 	got := withFactoryLocalFeature(Hello{}, &localEngine{})
-	if len(got.Features) != 1 || got.Features[0] != FeatureFactoryLocal {
+	if !slices.Equal(got.Features, []string{FeatureFactoryLocal, FeatureFactoryLocalMachine}) {
 		t.Fatalf("a local engine announced %v", got.Features)
 	}
 }

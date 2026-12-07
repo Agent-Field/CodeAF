@@ -486,7 +486,7 @@ func runCarriedHost(ctx context.Context, inv *delegate.Invocation) error {
 			// THE MACHINE'S SPENDING LEDGER, one row per call, written here and
 			// nowhere else: nothing else in this process meters these calls.
 			line := session.UsageLine{
-				Model: charge.Model, Calls: 1, Input: charge.TokensIn, Output: charge.TokensOut, USD: charge.CostUSD,
+				Model: charge.Model, ModelRequested: charge.Requested, Calls: 1, Input: charge.TokensIn, Output: charge.TokensOut, USD: charge.CostUSD,
 				Reconciled: charge.Late, Workspace: inv.Workspace, Task: subject,
 			}
 			session.RecordUsage(ledger, session.TagUsage(line, roles.RoleWorker, session.SeatWorker))

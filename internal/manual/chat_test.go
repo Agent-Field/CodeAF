@@ -112,11 +112,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"what happens to someone's tasks when I remove them from a workstream", "workstream-people-and-rules"},
 		{"what does the orange dot with a number next to a workstream mean", "workstream-people-and-rules"},
 		{"how many things are waiting on me in each workstream", "workstream-people-and-rules"},
-		{"add a standing order to my workstream every Monday", "workstream-people-and-rules"},
-		{"why does this workstream task say it came from a standing order", "workstream-people-and-rules"},
-		{"can a workstream standing order run when a release ships", "workstream-people-and-rules"},
-		{"does my organization standing order run on my laptop with a shell", "workstream-people-and-rules"},
-		{"can my teammates see the standing orders in our organization workstream", "workstream-people-and-rules"},
+		{"add an automation to my workstream every Monday", "workstream-people-and-rules"},
+		{"why does this workstream task say it came from an automation", "workstream-people-and-rules"},
+		{"can a workstream automation run when a release ships", "workstream-people-and-rules"},
+		{"does my organization automation run on my laptop with a shell", "workstream-people-and-rules"},
+		{"can my teammates see the automations in our organization workstream", "workstream-people-and-rules"},
 		{"what happens to running tasks when I archive a workstream", "workstream-people-and-rules"},
 		{"keep files in the parent when I archive a workstream inside it", "workstream-people-and-rules"},
 		{"my mac went to sleep, is my workstream work lost", "workstream-people-and-rules"},
@@ -310,6 +310,21 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"can my phone lead", "coordination-and-workers"},
 		{"can my phone be the leader", "coordination-and-workers"},
 		{"can my phone coordinate my computers", "coordination-and-workers"},
+		// Your phone (internal/manual/chat/your-phone.md): connecting a phone,
+		// starting a chat remotely, capabilities/limits, and lost/stolen removal.
+		{"can I use codeaf on my phone", "your-phone"},
+		{"start a chat on my other computer from my phone", "your-phone"},
+		{"my phone was stolen", "your-phone"},
+		{"what can my phone do", "your-phone"},
+		{"how do I add a phone", "your-phone"},
+		{"two phones have the same name how do I remove them all", "your-phone"},
+		{"my phone no longer lists a chat after I restarted my computer", "your-phone"},
+		{"a new chat with nothing typed is missing from my phone", "your-phone"},
+		{"if I add my phone will my chats be shared between my computers", "your-phone"},
+		{"does pairing a phone make my computer start syncing", "your-phone"},
+		{"can I still start a chat from my phone when relay storage is off", "your-phone"},
+		{"my phone cannot start a chat because relay storage is off", "your-phone"},
+		{"why won't the app open while phone serve is running", "your-phone#Why won't the app open while phone serve is running"},
 		{"what is cluster lead", "coordination-and-workers"},
 		{"what does codeaf cluster lead do", "coordination-and-workers"},
 		{"make this computer the leader", "coordination-and-workers"},
@@ -3581,6 +3596,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// TestTheChatManualMentionsEveryVerbTheCommandLineAnswersTo.
 		{"can I run this without the chat", "running-from-the-terminal"},
 		{desktopHomebrewQuestion, "running-from-the-terminal"},
+		{"how do I stop an automation asking before every run", "running-from-the-terminal"},
+		{"what does Go, and stop asking do on a standing order", "running-from-the-terminal"},
+		{"trust my standing order when I agree to it so its first run does not ask", "running-from-the-terminal"},
+		{"my hourly order has a run waiting for my go, will it ask again every hour", "running-from-the-terminal"},
+		{"I trusted an order while a run was waiting for my go, what happens to that run", "running-from-the-terminal"},
 		{"how do I list my chats on every machine from the terminal", "running-from-the-terminal"},
 		{"codeaf cell list --all", "running-from-the-terminal"},
 		{"a chat is running on my other computer how does home show it", "home"},
@@ -4089,8 +4109,13 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"where do I get the sign-in token for codeaf chat --org", "organization-hosted-sessions"},
 		{"how do I sign in again to my organization from the command line", "organization-hosted-sessions"},
 		{"can I try an organization on one machine without a domain name", "organization-start"},
+
+		// codeaf exec's scratch folders and a person's git status (#1758).
+		{"codeaf exec left .codeaf/trace and .obs as untracked files in my git repository", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
+		{"why does git status show .codeaf after codeaf exec", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
 	}
 	for _, ask := range asked {
+		page, title, _ := strings.Cut(ask.page, "#")
 		found := Chat().Search(ask.question, DefaultResults)
 		if len(found) == 0 {
 			t.Errorf("%q reaches nothing in the chat manual", ask.question)
@@ -4098,7 +4123,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		}
 		var reached bool
 		for _, section := range found {
-			if section.Page == ask.page {
+			if section.Page == page && (title == "" || section.Title == title) {
 				reached = true
 				break
 			}
@@ -4106,7 +4131,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		if !reached {
 			pages := make([]string, 0, len(found))
 			for _, section := range found {
-				pages = append(pages, section.Page)
+				name := section.Page
+				if title != "" {
+					name += "#" + section.Title
+				}
+				pages = append(pages, name)
 			}
 			t.Errorf("%q should reach %s; it reached %v", ask.question, ask.page, pages)
 		}

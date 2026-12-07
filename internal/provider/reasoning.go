@@ -28,6 +28,11 @@ type MessageReasoning struct {
 	// restored from a journal written before the field existed; that one is
 	// replayed on trust and repaired on refusal (client.go's sendRepaired).
 	Model string
+
+	// ThinkingMS is how long the working streamed, from its first delta to
+	// its last, in milliseconds. It is the engine's own reading, never sent
+	// to a model, and zero where the step did not think or was not timed.
+	ThinkingMS int64
 }
 
 // producedElsewhere reports that this working belongs to some other model and

@@ -595,7 +595,7 @@ func TestNoShippedWriterKeyIsReportedUnread(t *testing.T) {
 		values[row.Key] = json.RawMessage(`"x"`)
 	}
 	for _, key := range []string{
-		KeySetupSeen, KeySplitPct,
+		KeySetupSeen, KeySplitPct, approvalTimesKey,
 		KeyResponseAttempts, KeyResponseLiftAfter, KeyResponseLiftCap,
 		keyModelSources,
 	} {

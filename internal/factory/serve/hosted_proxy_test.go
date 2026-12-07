@@ -40,7 +40,8 @@ type fakeChatHost struct {
 	running map[string]bool
 	// titles holds the name a chat has given itself, as the real host keeps it from the chat's own wire. A chat with
 	// no entry has no title, and its rows carry no title field at all.
-	titles map[string]string
+	titles         map[string]string
+	phoneQuestions map[string]any
 }
 
 type hostSeen struct {
@@ -177,15 +178,18 @@ func (f *fakeChatHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if rest == "" && r.Method == http.MethodGet {
 		f.mu.Lock()
-		var mine []map[string]string
+		var mine []map[string]any
 		for id, owner := range f.owners {
 			if owner == person {
-				mine = append(mine, map[string]string{
+				mine = append(mine, map[string]any{
 					"id": id, "state": "suspended", "created": "2026-11-24T00:00:00Z", "last_active": "2026-11-24T00:01:00Z",
 					"model_bearer": fingerprintOf(f.tokens[id]), "warning": "A warning for the chat's owner.",
 				})
 				if title := f.titles[id]; title != "" {
 					mine[len(mine)-1]["title"] = title
+				}
+				if ask := f.phoneQuestions[id]; ask != nil {
+					mine[len(mine)-1]["phone_question"] = ask
 				}
 			}
 		}

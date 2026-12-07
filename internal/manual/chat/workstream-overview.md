@@ -19,3 +19,16 @@ The side column is 280 points wide and has at most three blocks. People shows si
 ## An empty workstream, its plan and Start
 
 A workstream that has not started shows its purpose, its plan as one open Ask, and a line saying what arrives as work starts. Start runs only the selected tasks that can run now. A task that cannot run says why: it waits for unfinished work, needs a repository, is a person’s work, or cannot start here. Nothing is marked Running just because Start was pressed; the doer must start it.
+
+## Project appearance in an organization
+
+A project editor can save an icon and color for the shared project mark. People
+who can see the project see the same choices. Clearing a choice restores the
+client's default. If someone changes the project while its appearance is open,
+refresh the project before saving again.
+
+## What archiving a project would stop
+
+The organization archive preview can name the project agent and enabled
+automations. Archiving prevents new turns and scheduled runs for the project.
+Opening the preview leaves the agent and orders alone.

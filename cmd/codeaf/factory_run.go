@@ -179,12 +179,12 @@ func setFactoryProcess(change func()) {
 // is handed no ledger: what a round spent goes on the item (its spend, its
 // cap, today's rail) and nowhere else.
 func buildFactoryRunner(items, floor *store.Store, workspace, profileDir string, maker factoryrun.ConversationMaker, turns *shapeTurns) *factoryrun.Runner {
-	return buildFactoryRunnerWith(items, floor, workspace, profileDir, maker, turns, nil, nil, nil)
+	return buildFactoryRunnerWith(items, floor, workspace, profileDir, maker, turns, nil, nil, nil, nil, nil)
 }
 
 // buildFactoryRunnerWith is [buildFactoryRunner] with the run a job filed
 // with run_on is handed to (factory_agentfield_run.go); nil refuses one.
-func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir string, maker factoryrun.ConversationMaker, turns *shapeTurns, remote func(context.Context, int) error, step factoryrun.Executor, answer func(context.Context, int, factory.AgentFieldDecision) error) *factoryrun.Runner {
+func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir string, maker factoryrun.ConversationMaker, turns *shapeTurns, remote func(context.Context, int) error, step factoryrun.Executor, answer func(context.Context, int, factory.AgentFieldDecision) error, capClear func(context.Context, int, factory.SpendCapStop) (factory.SpendCapStop, error), door *factoryrun.GitDoor) *factoryrun.Runner {
 	dirs := factoryRepoDirs(floor, workspace)
 	// EVERY BOUND ON A JOB IS THE FILE IT WAS DECIDED ON at its first start:
 	// the factory's copy it carries, else main's file here
@@ -200,7 +200,6 @@ func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir str
 	// made from the checkout the first round that needs it. Its `branch:`
 	// line goes on the item's log through the store, and a `pr` pushes that
 	// branch before it opens the pull request.
-	workdirs := factoryWorkdirs(items, floor)
 	// A PUSH GOES AS THE PERSON: git is handed the profile's GitHub token,
 	// the one the source writes with, never in its arguments.
 	pushGit := factoryrun.ExecGit{Token: func() string {
@@ -209,6 +208,19 @@ func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir str
 		t, _ := factorygithub.TokenAt(ctx, profileDir)
 		return t
 	}}
+	publisher := factoryPublisher(profileDir)
+	var postPublisher func(context.Context, factory.Item) (factoryrun.PublishTarget, error)
+	if door != nil {
+		// THE ORGANIZATION'S SERVER RUNNER HOLDS NO GITHUB TOKEN: each job's
+		// git and GitHub calls go through that job's doors, as its starter.
+		pushGit = factoryrun.ExecGit{Door: door}
+		publisher = factoryServerPublisher(door)
+		postPublisher = publisher
+	}
+	// The worktrees fetch the remote's default branch before a new job's
+	// branch is cut, over the same token: a clone the factory made has no
+	// credential of its own.
+	workdirs := factoryWorkdirs(items, floor, pushGit)
 	// EVERY POST CITES ITS CONSENT: the post executor reads the job's
 	// approval from this machine's factory record and writes its trailer.
 	history, _ := record.Open(floor, record.Options{})
@@ -218,10 +230,11 @@ func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir str
 			factory.StageChat:  factoryChatStage(items, profileDir, factoryrun.NewChatExecutor(maker)),
 			factory.StageCheck: factoryrun.NewCheckExecutor(factoryrun.CheckOptions{}),
 			factory.StagePost: factoryrun.NewPostExecutorWith(factoryrun.PostOptions{
-				Record: history,
-				Source: source,
-				Policy: func(it factory.Item) []string { return recipe(it).Policy },
-				Push:   factoryrun.GitPush(pushGit),
+				Record:    history,
+				Source:    source,
+				Policy:    func(it factory.Item) []string { return recipe(it).Policy },
+				Push:      factoryrun.GitPush(pushGit),
+				Publisher: postPublisher,
 			}),
 			// A GATE IS A PERSON, and the loop answers it before it would look
 			// for an executor, so there is none to give.
@@ -237,13 +250,13 @@ func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir str
 		// AND A REPOSITORY WITH NO CHECKOUT HERE IS CLONED FIRST, into this
 		// machine's factory folder, over the token the push uses
 		// (factory_clone.go).
-		Workdir: factoryRunWorkdir(floor, dirs, workdirs, factoryTokenOf(profileDir)),
+		Workdir: factoryRunWorkdirVia(floor, dirs, workdirs, factoryTokenOf(profileDir), door),
 		Recipe:  recipe,
 		RulesAfterClone: func(ctx context.Context, it factory.Item) (pipeline.File, error) {
 			return factoryJobRead(ctx, floor, it, dirs(it.Repo))
 		},
 		Source:    source,
-		Publisher: factoryPublisher(profileDir),
+		Publisher: publisher,
 		// APPROVING PUBLISHES (internal/factory/run's publish.go): the job's
 		// worktree is committed with git, its branch pushed as the person,
 		// and the pull request opened through source.
@@ -272,6 +285,7 @@ func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir str
 	}
 	opts.Remote = remote
 	opts.AgentFieldAnswer = answer
+	opts.SpendCapClear = capClear
 	// AN AGENTFIELD STEP RUNS OVER THE SAME CONNECTION AS A run_on JOB: a
 	// runner with no AgentField connection has no executor for it, and the
 	// step fails with the runner's sentence for a kind it cannot run.
@@ -283,8 +297,8 @@ func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir str
 
 // factoryWorkdirs is the jobs' worktrees under this machine's factory folder's
 // `work`; the `branch:` line goes on the job's log in items.
-func factoryWorkdirs(items, floor *store.Store) *factoryrun.Workdirs {
-	w := factoryrun.NewWorkdirs(filepath.Join(floor.Root(), "work"), factoryrun.ExecGit{})
+func factoryWorkdirs(items, floor *store.Store, git factoryrun.Git) *factoryrun.Workdirs {
+	w := factoryrun.NewWorkdirs(filepath.Join(floor.Root(), "work"), git)
 	w.Log = factoryrun.StoreLog(items, time.Now)
 	w.Prefix = func(it factory.Item) string { return factory.NormalizeHandle(it.Person()) }
 	return w
@@ -301,7 +315,7 @@ type factoryJobFolders struct {
 }
 
 func newFactoryJobFolders(floor *store.Store) factoryJobFolders {
-	return factoryJobFolders{floor: floor, work: factoryWorkdirs(floor, floor)}
+	return factoryJobFolders{floor: floor, work: factoryWorkdirs(floor, floor, factoryrun.ExecGit{})}
 }
 
 func (f factoryJobFolders) Work(it factory.Item) (factoryrun.Work, error) {

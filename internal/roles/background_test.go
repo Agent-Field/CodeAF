@@ -19,7 +19,7 @@ func TestEveryRoleIsCrewWorkBackgroundOrMedia(t *testing.T) {
 		RoleTitle: "background", RoleCaption: "background", RoleTaskName: "background",
 		RoleJobName: "background", RoleReflex: "background", RoleRouter: "background",
 		RoleRouterConfirm: "background", RoleGuardian: "background", RoleSentinel: "background",
-		RoleSpellOut: "background", RoleIntake: "background", RoleBrief: "background",
+		RoleSpellOut: "background", RoleIntake: "background", RoleBrief: "background", RoleDraft: "background", RoleAfi: "background",
 		RoleConsolidate: "background", RoleInsight: "background", RoleInsightNotes: "background",
 		RoleInsightAsk: "background", RoleInsightThemes: "background",
 		RoleInsightPipeline: "background", RoleInsightViews: "background",

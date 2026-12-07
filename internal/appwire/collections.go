@@ -234,6 +234,14 @@ func withCollectionsFeature(hello Hello, e Engine) Hello {
 
 // withFeature is hello carrying feature once, on a list of its own.
 func withFeature(hello Hello, feature string) Hello {
+	if hello.featureSet != nil {
+		if _, exists := hello.featureSet[feature]; !exists {
+			hello.featureSet[feature] = struct{}{}
+			hello.Features = append(hello.Features, feature)
+		}
+		return hello
+	}
+	// Standalone callers may still be sharing the original feature slice.
 	for _, f := range hello.Features {
 		if f == feature {
 			return hello

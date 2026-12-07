@@ -28,7 +28,7 @@ func (h *Handler) sweepGrants(now time.Time) error {
 		return nil
 	}
 	return h.config.Store.SweepGrantLapses(now, func(lapses []store.GrantLapse) error {
-		current := h.accessAt(now)
+		current := h.accessAt(now, nil)
 		events := make([]live.Event, 0, len(lapses))
 		for _, lapse := range lapses {
 			res, found, err := h.lookupAccessResource(lapse.Kind, lapse.ID)

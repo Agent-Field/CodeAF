@@ -279,6 +279,9 @@ func (s *Store) addMany(specs []TaskSpec, bounded bool, workerTask string, joine
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err := s.transact(func(next *state, now time.Time) error {
+		if root := next.Tasks[next.RootID]; root != nil && root.PartRetry != nil {
+			return errors.New("a part retry cannot add other tasks")
+		}
 		if len(next.Tasks)+len(specs) > 1024 {
 			return errors.New("a run may contain at most 1024 tasks")
 		}
@@ -1248,6 +1251,24 @@ func (s *Store) Amend(id, text string) (*Task, error) {
 		task.UpdatedAt = now
 		return nil
 	})
+}
+
+// SetPartRetry binds a new isolated plan to its source and approved cap.
+func (s *Store) SetPartRetry(retry PartRetry) error {
+	_, err := s.changeTask(s.RootID(), func(next *state, root *Task, now time.Time) error {
+		if len(next.Tasks) != 1 || root.PartRetry != nil || terminal(root.Status) ||
+			(retry.Role != RoleCheck && retry.Role != RoleWork) || retry.USD <= 0 ||
+			retry.Run == "" || retry.Part == "" || retry.Model == "" {
+			return errors.New("part retry requires a fresh single-part plan")
+		}
+		if err := validateCheckDeclarations(retry.Checks); err != nil {
+			return err
+		}
+		root.PartRetry = &retry
+		root.Role, root.Checks, root.UpdatedAt = retry.Role, slices.Clone(retry.Checks), now
+		return nil
+	})
+	return err
 }
 
 // Revise patches a task's contract before it runs. After it starts, the
@@ -3358,6 +3379,11 @@ func cloneTask(task *Task) *Task {
 		return nil
 	}
 	copyTask := *task
+	if task.PartRetry != nil {
+		retry := *task.PartRetry
+		retry.Checks = slices.Clone(retry.Checks)
+		copyTask.PartRetry = &retry
+	}
 	copyTask.Dependencies = slices.Clip(slices.Clone(task.Dependencies))
 	copyTask.Capabilities = slices.Clip(slices.Clone(task.Capabilities))
 	copyTask.Resources = slices.Clip(slices.Clone(task.Resources))

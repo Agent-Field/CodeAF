@@ -183,3 +183,47 @@ func (n *TaskNode) treeMerge() string {
 	defer n.graph.mu.Unlock()
 	return n.merge
 }
+
+// beltWorkerShare supplies a publication target only for a worker whose
+// conversation task identity is already known to the owning run.
+func (a *Agent) beltWorkerShare(run *beltRun) func(*Config, string, func() int) {
+	session := a.journalID()
+	index := a.config.ArtifactsIndex
+	if session == "" || index == "" || a.config.Place.Dir == "" {
+		return nil
+	}
+	copies := filepath.Join(canonicalFile(a.config.Place.Artifacts()), shareSharedFolder)
+	return func(config *Config, worker string, nextStep func() int) {
+		var id uint64
+		if worker == run.root {
+			id = run.row
+		} else {
+			a.beltMu.Lock()
+			for _, row := range run.joined {
+				if strconv.FormatUint(row, 10) == worker {
+					id = row
+					break
+				}
+			}
+			a.beltMu.Unlock()
+		}
+		if id == 0 {
+			return
+		}
+		base := canonicalFile(config.Workspace)
+		config.workerShare = func(prov ShareProvenance) (shareTarget, bool) {
+			step := nextStep()
+			if step <= 0 || prov.Call == "" {
+				return shareTarget{}, false
+			}
+			if row, ok := a.appRunRow(id); ok && row.Source != nil && row.Source.Kind == TaskSourceMessage {
+				prov.Turn = row.Source.ID
+			}
+			prov.Task, prov.Step = strconv.FormatUint(id, 10), AppStepTrajectory.prefix()+strconv.Itoa(step)
+			return shareTarget{
+				index: index, session: session, base: base, reach: []string{base},
+				copies: copies, prov: prov, emit: a.emitShared,
+			}, true
+		}
+	}
+}

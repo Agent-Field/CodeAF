@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -112,7 +113,8 @@ CREATE TABLE IF NOT EXISTS spend (
 	job  INTEGER NOT NULL DEFAULT 0,
 	chat TEXT NOT NULL DEFAULT '',
 	key  TEXT NOT NULL DEFAULT '',
-	asker TEXT NOT NULL DEFAULT ''
+	asker TEXT NOT NULL DEFAULT '',
+	crew TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS spend_ws ON spend (ws);
 CREATE UNIQUE INDEX IF NOT EXISTS spend_key ON spend (ws, key) WHERE key <> '';
@@ -166,7 +168,7 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 	// Authorization inside a workstream edit can read the committed grants.
 	// Writes still serialize under the workstreams lock.
 	db.SetMaxOpenConns(2)
-	if _, err := db.Exec(workstreamsSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + accessSchema); err != nil {
+	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + orgTeamLimitSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema + taskAskTimingSchema + taskRunTimingSchema + afiPlanningSchema + canvasesSchema + organizeSuggestSchema + factoryLedgerSchema + factoryGrantsSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -174,11 +176,31 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
+	if err := addTaskFollowRevision(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
+	if err := addFollowStartedAt(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
 	if err := addTaskRunsAnswered(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
-	if err := addSpendAsker(db); err != nil {
+	if err := addSpendAttribution(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
+	if err := addSpendTeam(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
+	if err := addIdentityLinkIndexes(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
+	if err := addWorkstreamJobEffectsAdmitted(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -296,24 +318,68 @@ func (st *Store) Workstreams() (factory.OrgWorkstreams, error) {
 
 // Workstream is one workstream, and false when the server keeps none by id.
 func (st *Store) Workstream(id string) (factory.OrgWorkstream, bool, error) {
+	note("Workstream")
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return factory.OrgWorkstream{}, false, err
 	}
+	return readWorkstream(db, id)
+}
+
+func readWorkstream(q interface{ QueryRow(string, ...any) *sql.Row }, id string) (factory.OrgWorkstream, bool, error) {
 	var doc string
-	err = db.QueryRow(`SELECT doc FROM workstreams WHERE id = ?`, id).Scan(&doc)
+	err := q.QueryRow(`SELECT doc FROM workstreams WHERE id = ?`, id).Scan(&doc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return factory.OrgWorkstream{}, false, nil
 	}
 	if err != nil {
 		return factory.OrgWorkstream{}, false, err
 	}
+	w, err := decodeWorkstream(id, doc)
+	return w, err == nil, err
+}
+
+func decodeWorkstream(id, doc string) (factory.OrgWorkstream, error) {
 	var w factory.OrgWorkstream
 	if err := json.Unmarshal([]byte(doc), &w); err != nil {
-		return factory.OrgWorkstream{}, false, errors.New("the organization's workstreams cannot be read")
+		return factory.OrgWorkstream{}, errors.New("the organization's workstreams cannot be read")
 	}
 	w.ID = id
-	return normalizeWorkstream(w), true, nil
+	return normalizeWorkstream(w), nil
+}
+
+// CanvasWorkstreams reads the backing access records of a set of canvases.
+// A missing or unreadable record leaves its canvas with its own access rules,
+// just as when the canvas is read on its own.
+func (st *Store) CanvasWorkstreams(ctx context.Context, ids []string) (factory.OrgWorkstreams, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	requested, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	note("CanvasWorkstreams")
+	rows, err := db.QueryContext(ctx, `SELECT id, doc FROM workstreams WHERE id IN (SELECT value FROM json_each(?))`, string(requested))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(factory.OrgWorkstreams, len(ids))
+	for rows.Next() {
+		var id, doc string
+		if err := rows.Scan(&id, &doc); err != nil {
+			return nil, err
+		}
+		if ws, err := decodeWorkstream(id, doc); err == nil {
+			out[id] = ws
+		}
+	}
+	return out, rows.Err()
 }
 
 // wsTx runs write in one transaction under the cross-process lock.
@@ -363,11 +429,11 @@ func (st *Store) MirrorWorkstreams(edit func(all factory.OrgWorkstreams) (change
 }
 
 // EditWorkstreamsWithGrant keeps a new workstream and its initial audience together.
-func (st *Store) EditWorkstreamsWithGrant(edit func(factory.OrgWorkstreams) ([]string, error), grant *acl.Grant, rev int) (factory.OrgWorkstreams, error) {
-	return st.editWorkstreams(true, edit, grant, rev)
+func (st *Store) EditWorkstreamsWithGrant(edit func(factory.OrgWorkstreams) ([]string, error), grant *acl.Grant, rev int, receipts ...TurnCreation) (factory.OrgWorkstreams, error) {
+	return st.editWorkstreams(true, edit, grant, rev, receipts...)
 }
 
-func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams) ([]string, error), grant *acl.Grant, policyRev int) (factory.OrgWorkstreams, error) {
+func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams) ([]string, error), grant *acl.Grant, policyRev int, receipts ...TurnCreation) (factory.OrgWorkstreams, error) {
 	var out factory.OrgWorkstreams
 	err := st.wsTx(func(tx *sql.Tx) error {
 		all, err := readWorkstreams(tx)
@@ -406,10 +472,11 @@ func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams
 					return err
 				}
 				for _, q := range []string{
-					`DELETE FROM workstreams WHERE id = ?`, `DELETE FROM page_versions WHERE ws = ?`,
+					`DELETE FROM workstreams WHERE id = ?`, `DELETE FROM project_templates WHERE space = ?`, `DELETE FROM page_versions WHERE ws = ?`,
 					`DELETE FROM parts WHERE ws = ?`, `DELETE FROM spend WHERE ws = ?`,
-					`DELETE FROM task_deletions WHERE ws = ?`, `DELETE FROM tasks WHERE ws = ?`, `DELETE FROM task_events WHERE ws = ?`, `DELETE FROM task_reads WHERE ws = ?`,
-					`DELETE FROM page_comments WHERE ws = ?`, `DELETE FROM page_comment_reads WHERE ws = ?`, `DELETE FROM workstream_orders WHERE ws = ?`,
+					`DELETE FROM object_follows WHERE ws = ?`, `DELETE FROM follow_summaries WHERE ws = ?`, `DELETE FROM afi_settings WHERE ws = ?`, `DELETE FROM afi_permission_audit WHERE ws = ?`, `DELETE FROM afi_turn_documents WHERE ws = ?`, `DELETE FROM afi_turn_files WHERE ws = ?`, `DELETE FROM afi_turn_tasks WHERE ws = ?`, `DELETE FROM task_deletions WHERE ws = ?`, `DELETE FROM tasks WHERE ws = ?`, `DELETE FROM task_events WHERE ws = ?`, `DELETE FROM task_reads WHERE ws = ?`, `DELETE FROM task_follows WHERE ws = ?`,
+					`DELETE FROM afi_planning_quotes WHERE ws = ?`, `DELETE FROM task_ask_timings WHERE ws = ?`, `DELETE FROM task_run_timings WHERE ws = ?`, `DELETE FROM afi_turn_external WHERE ws = ?`,
+					`DELETE FROM page_comments WHERE ws = ?`, `DELETE FROM page_comment_reads WHERE ws = ?`, `DELETE FROM workstream_order_trust_events WHERE ws = ?`, `DELETE FROM workstream_orders WHERE ws = ?`,
 				} {
 					if _, err := tx.Exec(q, id); err != nil {
 						return err
@@ -425,6 +492,11 @@ func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams
 			}
 			all[id] = normalizeWorkstream(w)
 			if err := putWorkstream(tx, all[id]); err != nil {
+				return err
+			}
+		}
+		for _, receipt := range receipts {
+			if err := receipt.record(tx); err != nil {
 				return err
 			}
 		}
@@ -467,6 +539,7 @@ func (st *Store) WorkstreamOfJob(job int) (string, bool, error) {
 
 // JobWorkstreams is every job's workstream by membership, read once.
 func (st *Store) JobWorkstreams() (map[int]string, error) {
+	note("JobWorkstreams")
 	out := map[int]string{}
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
@@ -584,6 +657,7 @@ func (st *Store) AddPageVersion(ws, page string, v PageVersion) (saved PageVersi
 
 // PageVersions are the page's versions, newest first, without words or state.
 func (st *Store) PageVersions(ws, page string) ([]PageVersion, error) {
+	note("PageVersions")
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return []PageVersion{}, err
@@ -601,6 +675,37 @@ func (st *Store) PageVersions(ws, page string) ([]PageVersion, error) {
 			return nil, err
 		}
 		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// PageVersionCounts counts the retained versions without materializing them.
+// Malformed numeric fields require the individual version reads so their
+// scan errors still surface only for the pages the caller actually reads.
+func (st *Store) PageVersionCounts(ctx context.Context, ws string) (map[string]int, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	note("PageVersionCounts")
+	maxInt := int64(^uint(0) >> 1)
+	rows, err := db.QueryContext(ctx, `SELECT page, CASE WHEN MAX(
+		typeof(version) <> 'integer' OR version NOT BETWEEN ?2 AND ?3 OR
+		typeof(restored_from) <> 'integer' OR restored_from NOT BETWEEN ?2 AND ?3 OR
+		typeof(based_on) <> 'integer' OR based_on NOT BETWEEN ?2 AND ?3
+	) THEN NULL ELSE count(*) END FROM page_versions WHERE ws = ?1 GROUP BY page`, ws, -maxInt-1, maxInt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var page string
+		var count int
+		if err := rows.Scan(&page, &count); err != nil {
+			return nil, err
+		}
+		out[page] = count
 	}
 	return out, rows.Err()
 }
@@ -725,21 +830,26 @@ func (st *Store) PutPart(ws, part, id string, rev int, who string, now time.Time
 
 // ── spend ──
 
-// addSpendAsker migrates a P1 ledger in one write transaction so concurrent opens agree on the schema.
-func addSpendAsker(db *sql.DB) error {
+// addSpendAttribution migrates a P1 ledger in one write transaction so concurrent opens agree on the schema.
+func addSpendAttribution(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var exists bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('spend') WHERE name = 'asker')`).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		if _, err := tx.Exec(`ALTER TABLE spend ADD COLUMN asker TEXT NOT NULL DEFAULT ''`); err != nil {
+	for _, column := range []string{"asker", "crew"} {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('spend') WHERE name = ?)`, column).Scan(&exists); err != nil {
 			return err
 		}
+		if !exists {
+			if _, err := tx.Exec(`ALTER TABLE spend ADD COLUMN ` + column + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS spend_crew_at ON spend (crew, at)`); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -753,6 +863,7 @@ type Spend struct {
 	Chat string
 	// Asker records a guest who prompted a hosted charge billed to By.
 	Asker string
+	Crew  string
 	// Key is the poster's idempotency key: the same key posted twice is kept
 	// once.
 	Key string
@@ -763,8 +874,12 @@ type Spend struct {
 func (st *Store) AddSpend(ws string, s Spend) (float64, error) {
 	var total float64
 	err := st.wsTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO spend (ws, at, by, usd, job, chat, key, asker) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT DO NOTHING`, ws, s.At, s.By, s.USD, s.Job, s.Chat, s.Key, s.Asker); err != nil {
+		// Capture the paying project owner at the first successful post.
+		// Shares do not assign cost, and a later owner change does not move receipts.
+		if _, err := tx.Exec(`INSERT INTO spend (ws, at, by, usd, job, chat, key, asker, crew, team)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce((SELECT json_extract(doc,'$.owner.id')
+			FROM workstreams WHERE id=? AND json_extract(doc,'$.owner.kind')='team'), ''))
+			ON CONFLICT DO NOTHING`, ws, s.At, s.By, s.USD, s.Job, s.Chat, s.Key, s.Asker, s.Crew, ws); err != nil {
 			return err
 		}
 		return tx.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ?`, ws).Scan(&total)
@@ -781,6 +896,18 @@ func (st *Store) ChatSpend(ws, chat string) (float64, error) {
 	var total float64
 	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend
 		WHERE ws = ? AND (chat = ? OR chat = ? || ':own')`, ws, chat, chat).Scan(&total)
+	return total, err
+}
+
+// ChatDaySpend is what ws has spent under the spend column chat on day, a
+// UTC date (YYYY-MM-DD): every post is written in UTC.
+func (st *Store) ChatDaySpend(ws, chat, day string) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	var total float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND chat = ? AND substr(at, 1, 10) = ?`, ws, chat, day).Scan(&total)
 	return total, err
 }
 
@@ -808,6 +935,12 @@ func (st *Store) WorkstreamSpend() (map[string]float64, error) {
 	return out, rows.Err()
 }
 
+const (
+	workstreamSpendSinceSQL = `SELECT ws, sum(usd) FROM spend WHERE at >= ? GROUP BY ws`
+	workstreamMonthSpendSQL = `SELECT coalesce(sum(usd), 0) FROM spend WHERE at >= ? AND at < ?`
+	projectMonthSpendSQL    = `SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND at >= ? AND at < ?`
+)
+
 // WorkstreamSpendSince is what every workstream has spent from since on
 // (an RFC 3339 time, compared as kept: every post is written in UTC), by id;
 // one with none posted is absent. A person's space reads its month with it.
@@ -817,7 +950,7 @@ func (st *Store) WorkstreamSpendSince(since string) (map[string]float64, error) 
 	if err != nil || db == nil {
 		return out, err
 	}
-	rows, err := db.Query(`SELECT ws, sum(usd) FROM spend WHERE at >= ? GROUP BY ws`, since)
+	rows, err := db.Query(workstreamSpendSinceSQL, since)
 	if err != nil {
 		return nil, err
 	}
@@ -831,4 +964,96 @@ func (st *Store) WorkstreamSpendSince(since string) (map[string]float64, error) 
 		out[id] = usd
 	}
 	return out, rows.Err()
+}
+
+// WorkstreamMonthSpend sums all workstream receipts in the UTC month.
+// Stored timestamps start with YYYY-MM, including receipts with fractional seconds.
+func (st *Store) WorkstreamMonthSpend(now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(workstreamMonthSpendSQL,
+		start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
+}
+
+// ProjectMonthSpend sums project receipts for a UTC calendar month.
+// Factory jobs are counted from their own ledger.
+func (st *Store) ProjectMonthSpend(id string, now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(projectMonthSpendSQL,
+		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
+}
+
+// AgentReceiptKey is the key a project agent's turn posts its receipt
+// under: AgentReceiptKey + the turn's id.
+const AgentReceiptKey = "agent:"
+
+// ProjectMonthAgentSpend is the part of [Store.ProjectMonthSpend] the
+// project agent's own turns posted (keyed [AgentReceiptKey]).
+func (st *Store) ProjectMonthAgentSpend(id string, now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND key LIKE ? AND at >= ? AND at < ?`,
+		id, AgentReceiptKey+"%", start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
+}
+
+// SpendRow is one kept receipt and the workstream it was kept against.
+type SpendRow struct {
+	WS string
+	Spend
+}
+
+// SpendRows are every receipt kept from from up to to (RFC 3339 prefixes,
+// compared as kept: every post is written in UTC), oldest first.
+func (st *Store) SpendRows(from, to string) ([]SpendRow, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT ws, at, by, usd, job, chat, key, crew FROM spend WHERE at >= ? AND at < ? ORDER BY at`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SpendRow
+	for rows.Next() {
+		var r SpendRow
+		if err := rows.Scan(&r.WS, &r.At, &r.By, &r.USD, &r.Job, &r.Chat, &r.Key, &r.Crew); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// CrewMonthSpend uses the crew fixed on the receipt when the turn ran.
+func (st *Store) CrewMonthSpend(id string, now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE crew = ? AND at >= ? AND at < ?`,
+		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
 }

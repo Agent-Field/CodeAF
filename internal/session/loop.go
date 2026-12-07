@@ -96,6 +96,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/providerhttp"
 	"github.com/Agent-Field/codeaf/internal/redact"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/store"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
@@ -1379,7 +1380,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 			// the turn's (memory.go). Nobody is waiting for it and nothing it
 			// finds reaches this turn; a line it keeps is said on the standing
 			// lane, and a failure once per window.
-			a.learnFromTurn(user, answer)
+			a.learnFromTurnWithContext(ctx, user, answer)
 			return true
 		}
 
@@ -2898,7 +2899,7 @@ func retryNews(model string, spent int, verdict taxonomy.Verdict, cut *provider.
 func (a *Agent) nextFallback(ctx context.Context, origin string, hopped []string) (string, bool) {
 	if pair, ok := requestConversationModels(ctx); ok {
 		fallback := strings.TrimSpace(pair.Fallback)
-		if a.config.OneModel || fallback == "" || fallback == origin || len(hopped) > 0 {
+		if a.fallbackRefused() || fallback == "" || fallback == origin || len(hopped) > 0 {
 			return "", false
 		}
 		return fallback, true
@@ -3811,6 +3812,7 @@ func (a *Agent) runToolsWarm(ctx context.Context, ep *episode, calls []ai.ToolCa
 		// there for a person who asks to see it anyway.
 		a.sendBeltStep(ctx, hub, Event{
 			Kind:         EventToolEnd,
+			References:   replyrefs.Read(call.Function.Name, results[index].text),
 			ToolInvoked:  results[index].invoked,
 			MediaAttempt: results[index].attempt,
 			ToolProcess:  results[index].process,
@@ -3987,7 +3989,7 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		// somehow, and the id on the row is the only handle it has (promote.go).
 		// It is set at this chokepoint rather than per tool, so the early warm
 		// start carries it exactly as the batch does.
-		callCtx := withCallID(ctx, call.ID)
+		callCtx := a.withMediaTask(withCallID(ctx, call.ID))
 		if hub != nil && (a.config.LiveToolOutput || a.liveOutputWanted.Load() > 0) {
 			callCtx = bare.WithBashOutput(callCtx, &shellOutput{hub: hub, id: call.ID, tool: call.Function.Name, bytes: liveToolOutputBytes, lines: liveToolOutputLines})
 		}
@@ -4574,9 +4576,12 @@ type bankedCall struct {
 	remote *remoteUsage
 	used   Usage
 	model  string
-	role   string
-	lane   laneFacts
-	ledger bool
+	// requested is the id the call asked for, when it may differ from model
+	// (a floating alias the provider resolved); empty is nobody said.
+	requested string
+	role      string
+	lane      laneFacts
+	ledger    bool
 	// late says this money reached the books after the turn that spent it had
 	// already ended. It still belongs in the session and the machine ledger, but
 	// the RUNNING turn's share must not move for money spent by an earlier one.
@@ -4721,7 +4726,7 @@ func (a *Agent) reconciled(receipt provider.Reconciled) {
 		price = ""
 	}
 	a.bank(bankedCall{
-		used: used, model: receipt.Model, lane: lane, ledger: true,
+		used: used, model: receipt.Model, requested: receipt.Requested, lane: lane, ledger: true,
 		late: true, unpriced: receipt.PriceMissing, reconciled: !receipt.Interim, role: receipt.Tag, generationID: receipt.Ref,
 		billing: receipt.Billing, price: price,
 	})
@@ -4821,7 +4826,7 @@ func (a *Agent) addUsage(turn *Usage, response *ai.Response, model, served strin
 	if len(runIDs) > 0 {
 		run = runIDs[0]
 	}
-	a.bank(bankedCall{generationID: response.ID, used: call, model: answered, lane: lane, ledger: true, turn: true, context: context, role: string(a.config.crewRole), run: run, billing: billing, price: usagePriceProvider})
+	a.bank(bankedCall{generationID: response.ID, used: call, model: answered, requested: model, lane: lane, ledger: true, turn: true, context: context, role: string(a.config.crewRole), run: run, billing: billing, price: usagePriceProvider})
 
 	// AND THE TURN KEEPS THE SAME SHARE PER ANSWERING MODEL, under the very
 	// name the row above banks, so a turn that hopped seals one usage line per
@@ -5459,6 +5464,10 @@ func (a *Agent) compactWithPolicyResult(ctx context.Context, hub *eventHub, poli
 	belt := a.beltTokens()
 
 	a.mu.Lock()
+	if a.closed || a.journalClosing {
+		a.mu.Unlock()
+		return false, "", errAgentClosed
+	}
 	if a.compacting {
 		a.mu.Unlock()
 		return false, "", ErrCompactionInFlight
@@ -6174,9 +6183,15 @@ func (a *Agent) addUsageAs(response *ai.Response, model string, calls int, role 
 	if noted {
 		price = usagePriceProvider
 	}
-	a.bank(bankedCall{generationID: response.ID, used: aux, model: model, role: role, ledger: ledger, late: len(detached) > 0 && detached[0], billing: billing, price: price})
+	// The row names the model that answered, as [Agent.addUsage]'s does, and
+	// keeps the one asked for beside it.
+	answered := strings.TrimSpace(response.Model)
+	if answered == "" {
+		answered = strings.TrimSpace(model)
+	}
+	a.bank(bankedCall{generationID: response.ID, used: aux, model: answered, requested: model, role: role, ledger: ledger, late: len(detached) > 0 && detached[0], billing: billing, price: price})
 	// The write is outside the lock for the reason [Agent.sealTurn]'s is: the
 	// file has its own, and holding the agent's across a disk write would put
 	// every reader of the session's totals behind it.
-	a.file.appendUsage(aux, model, true, role, !ledger)
+	a.file.appendUsage(aux, answered, true, role, !ledger)
 }

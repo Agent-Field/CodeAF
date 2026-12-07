@@ -85,6 +85,14 @@ type connectStatus struct {
 	// Blank is the label for the one thing a browser service has to ask before
 	// it knows where to open. Empty is the ordinary browser trip.
 	Blank string
+	// Allowances are the named reads a key proved at connect time, each
+	// "read" or "refused" (internal/connect/key_allowance.go).
+	Allowances map[string]string
+}
+
+// allows reports whether this key proved the named read.
+func (c connectStatus) allows(name string) bool {
+	return c.keyed() && c.Allowances[name] == connect.AllowanceRead
 }
 
 // keyed reports whether this account is one the person connects with a key.
@@ -164,7 +172,7 @@ func newConnectHub(config Config) connectHub {
 }
 
 func (h managerHub) Services() []connectStatus {
-	live := h.manager.Services()
+	live := append(h.manager.Services(), h.manager.CustomMCPServices()...)
 	services := make([]connectStatus, 0, len(live))
 	for _, status := range live {
 		services = append(services, asConnectStatus(status))
@@ -184,6 +192,8 @@ func asConnectStatus(status connect.Status) connectStatus {
 		Auth:      status.Auth,
 		Address:   status.Address,
 		Blank:     status.Blank,
+
+		Allowances: status.Allowances,
 	}
 }
 
@@ -221,12 +231,27 @@ func (h managerHub) SetCapabilityState(service, capability string, state connect
 	return h.manager.SetCapabilityState(service, capability, state)
 }
 
+// NoteUse records a connector call this conversation is about to make.
+func (h managerHub) NoteUse(service, chat, folder string, at time.Time) error {
+	return h.manager.NoteUse(service, chat, folder, at)
+}
+
+// useNoter is the optional half of the seam that records connector use; a
+// hub without it (a test's) simply keeps no record.
+type useNoter interface {
+	NoteUse(service, chat, folder string, at time.Time) error
+}
+
 func (h managerHub) ToolCapability(service, tool string) string {
 	return h.manager.ToolCapability(service, tool)
 }
 
 func (h managerHub) MCPTools(ctx context.Context, service string) ([]connect.MCPTool, error) {
 	return h.manager.MCPTools(ctx, service)
+}
+
+func (h managerHub) MCPToolAllowed(service, tool string) bool {
+	return h.manager.MCPToolAllowed(service, tool)
 }
 
 func (h managerHub) MCPCall(ctx context.Context, service, tool string, args json.RawMessage) (string, error) {

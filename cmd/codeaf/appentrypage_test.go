@@ -48,8 +48,10 @@ func appWholePage(id string, record session.Record, at time.Time, marks map[int]
 			calls[item.CallID] = item
 		}
 	}
+	intents := appIntentCarriers(items)
 	for i := range all {
 		appDressTool(&all[i], items[from[i]])
+		appDressIntent(&all[i], intents, from[i])
 		if item, ok := calls[all[i].Call]; ok && all[i].Kind == appwire.EntryTool {
 			// E5 keeps every existing fact's last same-id source. E4 gives
 			// only the new process identity its own result occurrence.

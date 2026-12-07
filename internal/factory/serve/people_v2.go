@@ -3,6 +3,7 @@ package serve
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
+	"github.com/Agent-Field/codeaf/internal/searchtext"
 )
 
 const teamHandleRefusal = "this GitHub handle is not on the factory team"
@@ -92,7 +94,16 @@ func personStatus(last time.Time, now time.Time) string {
 }
 
 func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
+	passive := passiveReadOf(r) != nil
 	out := api.People{Factory: h.factory, Mode: h.mode(), People: []api.Person{}}
+	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
+	if len(query) > 256 {
+		h.fail(w, http.StatusUnprocessableEntity, "person search is limited to 256 bytes")
+		return
+	}
+	matches := func(handle, name string) bool {
+		return strings.Contains(strings.ToLower(handle), query) || strings.Contains(strings.ToLower(name), query)
+	}
 	if out.Mode == api.FactorySolo {
 		h.write(w, http.StatusOK, out)
 		return
@@ -100,28 +111,71 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	caller, _ := h.callerHandle(r)
 	operator := h.operatorLogin(r)
 	members := h.memberList()
-	found := false
-	for _, member := range members {
-		if member.Handle == operator {
-			found = true
-		}
+	known := map[string]bool{}
+	var roles map[string]factory.PersonRole
+	if h.config.Store != nil {
+		roles, _ = h.config.Store.PersonRoles()
 	}
-	if !found && operator != "" {
+	for _, member := range members {
+		known[member.Handle] = true
+	}
+	if !known[operator] && operator != "" {
+		known[operator] = true
 		members = append(members, api.Member{Handle: operator, LastSeen: h.now()})
 	}
 	accounts, _ := h.loadAccounts()
+	var zones map[string]factory.PersonTimeZone
+	if h.config.Store != nil {
+		var err error
+		zones, err = h.config.Store.PersonTimeZones()
+		if h.failed(w, err) {
+			return
+		}
+	}
+	now := h.now()
+	// AN INVITED ADDRESS IS THE OPERATOR'S TO READ. Everyone else's list is
+	// exactly what it was.
+	emails := map[string]string{}
+	if caller != "" && caller == operator {
+		for _, row := range h.tokenRows() {
+			if row.Invite == nil || row.Revoked || row.Invite.Settled.IsZero() || row.Invite.Email == "" {
+				continue
+			}
+			emails[factory.NormalizeHandle(row.Invite.Handle)] = row.Invite.Email
+		}
+	}
+	var recipient, handle string
+	if passive {
+		handle = factory.NormalizeHandle(r.URL.Query().Get("handle"))
+		recipient = factory.NormalizeHandle(r.URL.Query().Get("recipient"))
+	}
 	for _, member := range members {
+		if recipient != "" && factory.NormalizeHandle(member.Handle) != recipient || handle != "" && factory.NormalizeHandle(member.Handle) != handle {
+			continue
+		}
+		if !matches(member.Handle, member.Name) {
+			continue
+		}
 		if _, ok := accounts.Find(member.Handle); ok {
 			member.Kind = signInPassword
 		} else if member.Kind == "" {
 			member.Kind = signInGitHub
 		}
-		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: "member", You: member.Handle == caller,
+		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: memberRole(roles, member.Handle), You: member.Handle == caller,
 			Operator: member.Handle == operator, Status: personStatus(member.LastSeen, h.now()), Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name, p.AvatarURL = member.Name, member.AvatarURL
+		h.addPersonLocalTime(&p, zones[member.Handle].TimeZone, now)
 		last := member.LastSeen
 		if !last.IsZero() {
 			p.LastSeen = &last
+		}
+		if joined := member.JoinedAt; !joined.IsZero() {
+			p.JoinedAt = &joined
+		}
+		p.Email = emails[factory.NormalizeHandle(member.Handle)]
+		if passive {
+			out.People = append(out.People, p)
+			continue
 		}
 		var err error
 		p.Runners, err = h.runnerList(r, member.Handle)
@@ -150,18 +204,29 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		out.People = append(out.People, p)
 	}
 	// Invited links without a bound profile name people before their first sign-in.
-	known := map[string]bool{}
-	for _, p := range out.People {
-		known[p.Login] = true
-	}
 	for _, tok := range h.tokenRows() {
-		if tok.Revoked || tok.Profile != nil || tok.InvitedLogin == "" || (!tok.Expires.IsZero() && !h.now().Before(tok.Expires)) || known[tok.InvitedLogin] {
+		if recipient != "" || handle != "" && factory.NormalizeHandle(tok.InvitedLogin) != handle || tok.Revoked || tok.Profile != nil || tok.InvitedLogin == "" || (!tok.Expires.IsZero() && !h.now().Before(tok.Expires)) || known[tok.InvitedLogin] {
+			continue
+		}
+		if !matches(tok.InvitedLogin, tok.InvitedName) {
 			continue
 		}
 		known[tok.InvitedLogin] = true
 		p := api.Person{Factory: h.factory, Handle: tok.InvitedLogin, Login: tok.InvitedLogin, Status: api.PersonInvited, Runners: []api.Runner{}, Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name = tok.InvitedName
 		out.People = append(out.People, p)
+	}
+	if passive {
+		if query != "" {
+			rank := func(p api.Person) int {
+				if strings.EqualFold(p.Handle, query) {
+					return -1
+				}
+				return min(searchtext.Relevance(p.Handle, query), searchtext.Relevance(p.Name, query))
+			}
+			slices.SortStableFunc(out.People, func(a, b api.Person) int { return rank(a) - rank(b) })
+		}
+		out.People, out.Truncated = searchRefRows(out.People, 100, searchRefBudget)
 	}
 	h.write(w, http.StatusOK, out)
 }
@@ -172,7 +237,7 @@ func (h *Handler) sessionsFor(handle string) []api.Session {
 	out := []api.Session{}
 	for _, s := range h.sessions.ids {
 		if profileHandle(s) == handle && h.sessionUsable(s) {
-			out = append(out, api.Session{ID: s.id, Device: s.device, Created: s.created, LastSeen: s.lastSeen})
+			out = append(out, api.Session{ID: s.id, Device: s.device, OS: deviceOS(s.device), Created: s.created, LastSeen: s.lastSeen})
 		}
 	}
 	return out
@@ -269,6 +334,9 @@ func (h *Handler) revokePerson(handle string, leaving bool) error {
 		return err
 	}
 	if leaving && h.config.Store != nil {
+		if err := h.config.Store.ClearPersonRole(handle); err != nil {
+			return err
+		}
 		if err := h.config.Store.DisableBotsOf(handle, store.ErrBotDisabled.Error(), h.now()); err != nil {
 			return err
 		}

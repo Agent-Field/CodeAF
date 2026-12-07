@@ -922,6 +922,53 @@ func TestV2PlainQuestionFirstAnswerWinsExactCopy(t *testing.T) {
 	}
 }
 
+// A LATER QUESTION IS ANSWERED, NOT TAKEN FOR THE ONE BEFORE IT. Job 3
+// (2026-12-01): its Plan question was answered; Proof asked a new one, and the
+// person's click on its option came back "@me answered this 932s ago. Your
+// answer wasn't sent." Only a click on the question already answered is the
+// second writer.
+func TestV2LaterQuestionAnswersAfterAnEarlierOne(t *testing.T) {
+	f := newV2Jobs(t)
+	f.seam.Answer = func(id int, yes bool, words string) error {
+		return f.st.Update(id, func(it *factory.Item) error {
+			it.State = factory.StateQueued
+			it.Question = ""
+			it.QKind = ""
+			return nil
+		})
+	}
+	f.h.Close()
+	f.h = serve.New(f.seam, f.cfg)
+	answer := func(j api.Job, words string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		if j.NeedsYou == nil || j.NeedsYou.Question == nil {
+			t.Fatalf("no open question %+v", j.NeedsYou)
+		}
+		body := fmt.Sprintf(`{"question_id":%q,"words":%q,"expect":{"state":"needs_you","version":%d}}`, j.NeedsYou.Question.ID, words, j.Version)
+		return f.post(t, factory.Item{ID: j.ID}, "answer", body, status)
+	}
+	it := f.create(t, factory.Item{State: factory.StateNeedsYou, Assignee: "sam", Question: "which API?", QKind: "scope"})
+	first := f.read(t, it)
+	answer(first, "v2", 200)
+	f.clock.Add(int64(932 * time.Second))
+	if err := f.st.Update(it.ID, func(cur *factory.Item) error {
+		cur.State, cur.Question, cur.QKind = factory.StateNeedsYou, "accept the substitute?", "scope"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	second := f.read(t, it)
+	f.person = "jm"
+	w := answer(first, "v1", 409)
+	var got struct{ Error string }
+	_ = json.Unmarshal(w.Body.Bytes(), &got)
+	if got.Error != "@sam answered this 932s ago. Your answer wasn't sent." {
+		t.Fatal(got.Error)
+	}
+	f.person = "sam"
+	answer(second, "yes", 200)
+}
+
 func TestV2ClosedPRRunAgainAndMergedRefusal(t *testing.T) {
 	f := newV2Jobs(t)
 	it := f.create(t, factory.Item{State: factory.StateShipped, Assignee: "sam", PullRequest: &factory.PullRequest{State: factory.PRClosed}})

@@ -317,7 +317,7 @@ func (h *appFactoryHub) relayTaskWork(id string, f *appOrgFollow, data string) b
 
 // orgAgentEntryOf is one server line as the desk reads it, cards and all.
 func orgAgentEntryOf(e api.AgentEntry) *appwire.OrgAgentEntry {
-	out := &appwire.OrgAgentEntry{Seq: e.Seq, At: e.At, Kind: e.Kind, By: e.By, Text: e.Text, Tool: e.Tool, Failed: e.Failed, Turn: e.Turn, Took: e.Took, Tasks: e.Tasks}
+	out := &appwire.OrgAgentEntry{Seq: e.Seq, At: e.At, Kind: e.Kind, By: e.By, Text: e.Text, Tool: e.Tool, Failed: e.Failed, Turn: e.Turn, Took: e.Took, Tasks: e.Tasks, AgentStepMeaning: e.AgentStepMeaning}
 	if e.Cards != nil {
 		out.Cards = &appwire.OrgAgentCards{Group: e.Cards.Group, Tasks: make([]appwire.OrgAgentCard, len(e.Cards.Tasks))}
 		for i, c := range e.Cards.Tasks {

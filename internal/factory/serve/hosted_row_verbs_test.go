@@ -142,7 +142,7 @@ func TestHostedRowVerbsMatchWhatTheWireEnforces(t *testing.T) {
 					t.Errorf("%s: the row names %s but the wire forwarded %q", name, call.verb, got)
 				}
 			} else {
-				guestRefusal(t, client, i+1, refusal[call.verb])
+				wantGuestRefusal(t, client, i+1, refusal[call.verb])
 			}
 		}
 	}

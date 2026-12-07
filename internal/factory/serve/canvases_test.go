@@ -1,9 +1,13 @@
 package serve
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
 	"net/http/httptest"
 	"os/exec"
 	"reflect"
@@ -154,9 +158,13 @@ func TestCanvasOpsAreThePersonsOwn(t *testing.T) {
 	if err != nil || !handsOnly || got[0]["actor"] != "person:abir" || got[0]["until"] != "2026-11-13T12:00:10.000Z" {
 		t.Fatalf("hand: %v %v %v", got, handsOnly, err)
 	}
-	_, handsOnly, _ = cleanCanvasOps([]json.RawMessage{json.RawMessage(`{"t":"meta","key":"title","value":"x"}`)}, v, now)
-	if handsOnly {
-		t.Fatal("a title is not a hand")
+	for _, content := range []string{
+		`{"t":"meta","key":"title","value":"x"}`,
+		`{"t":"cells","frame":"f_budget","set":{"B2":"20"}}`,
+	} {
+		if _, handsOnly, err := cleanCanvasOps([]json.RawMessage{json.RawMessage(content)}, v, now); err != nil || handsOnly {
+			t.Errorf("content op must need edit: %s: handsOnly=%v err=%v", content, handsOnly, err)
+		}
 	}
 }
 
@@ -238,6 +246,18 @@ func TestCanvasEventsReachOnlyItsPeople(t *testing.T) {
 	}
 	if _, ok := sees("mia"); ok {
 		t.Fatal("mia is not in Platform and heard it")
+	}
+}
+
+func TestCanvasImportWithoutBundledAssets(t *testing.T) {
+	o := canvasOrg(t)
+	const snap = `{"id":"cv_laptop000001","meta":{"title":"Mine"},"tokens":[],"nodes":[],"members":[],"leases":[],"items":[],"seq":0}`
+	var made api.CanvasRow
+	o.do(t, "santosh", "POST", "/v1/canvases/import", -1, api.CanvasImport{
+		Snapshot: json.RawMessage(snap), FromLocalID: "cv_laptop000001",
+	}, 201, &made)
+	if made.ID == "" || made.Title != "Mine" {
+		t.Fatalf("imported canvas: %+v", made)
 	}
 }
 
@@ -420,4 +440,89 @@ func TestCanvasTrashPublishesFilesRefresh(t *testing.T) {
 		}
 	}
 	t.Fatal("canvas trash did not tell open Files views to refresh")
+}
+
+func TestPictureTriesAreScopedToAuthenticatedViewer(t *testing.T) {
+	o := canvasOrg(t)
+	var cv map[string]any
+	o.do(t, "santosh", "POST", "/v1/canvases", -1, api.CanvasNew{
+		Title: "Picture", Shares: []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}},
+	}, 201, &cv)
+	path := "/v1/canvases/" + cv["id"].(string)
+	const frame = "f_picture000001"
+	const draft = "v_picture000001"
+	var imageData bytes.Buffer
+	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 256, 256))); err != nil {
+		t.Fatal(err)
+	}
+	sha := fmt.Sprintf("%x", sha256.Sum256(imageData.Bytes()))
+	r := httptest.NewRequest("PUT", path+"/assets/"+sha+"?name=draft.png", bytes.NewReader(imageData.Bytes()))
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.Header.Set("Authorization", "Bearer "+o.tokens["santosh"])
+	r.Header.Set("Content-Type", "image/png")
+	w := httptest.NewRecorder()
+	o.h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(
+		`{"t":"put","id":"`+frame+`","type":"frame","props":{"kind":"picture","name":"Hero","w":256,"h":256}}`,
+		`{"t":"put","id":"`+draft+`","parent":"`+frame+`","type":"version","props":{"asset":"`+sha+`","recipe":{"how":"generate","prompt":"draft recipe","model":"image-model"},"state":"offered","ai":true}}`,
+	), 200, nil)
+
+	check := func(viewer string, visible bool) {
+		t.Helper()
+		for _, endpoint := range []string{"/snapshot", "/ops?since=0"} {
+			w := o.raw(t, viewer, "GET", path+endpoint, nil)
+			if w.Code != 200 || strings.Contains(w.Body.String(), draft) != visible ||
+				strings.Contains(w.Body.String(), "draft recipe") != visible {
+				t.Fatalf("%s %s visibility %v: %d %s", viewer, endpoint, visible, w.Code, w.Body)
+			}
+		}
+		w := o.raw(t, viewer, "GET", path+"/assets/"+sha, nil)
+		if visible && (w.Code != 200 || !bytes.Equal(w.Body.Bytes(), imageData.Bytes())) || !visible && w.Code != 404 {
+			t.Fatalf("%s asset visibility %v: HTTP %d", viewer, visible, w.Code)
+		}
+	}
+	check("santosh", true)
+	check("abir", false)
+	toggle := func(value string) {
+		t.Helper()
+		o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"meta","key":"picture-tries-shared","value":"`+value+`"}`), 200, nil)
+	}
+	toggle("on")
+	check("abir", true)
+	toggle("")
+	check("abir", false)
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"patch","id":"`+draft+`","props":{"state":null}}`), 200, nil)
+	check("abir", true)
+}
+
+func TestOrganizationCanvasDraftKeepsSheetCellsForItsCreator(t *testing.T) {
+	o := canvasOrg(t)
+	var made api.CanvasRow
+	o.do(t, "santosh", "POST", "/v1/canvases", -1, api.CanvasNew{
+		Title:  "Launch budget",
+		Shares: []factory.Share{{Kind: "person", ID: "abir", Role: "comment"}},
+	}, 201, &made)
+	path := "/v1/canvases/" + made.ID
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(
+		`{"t":"put","id":"f_budget","type":"frame","props":{"kind":"sheet","name":"Budget"}}`,
+		`{"t":"cells","frame":"f_budget","set":{"A1":"Item","B1":"Cost","A2":"Invites","B2":"10"}}`,
+	), 200, nil)
+	edit := ops(`{"t":"cells","frame":"f_budget","set":{"B2":"20"}}`)
+	o.do(t, "abir", "POST", path+"/ops", -1, edit, 403, nil)
+	o.do(t, "santosh", "POST", path+"/ops", -1, edit, 200, nil)
+
+	var snapshot struct {
+		Members []struct{ Actor, Role string }
+		Cells   map[string]map[string]struct{ Input string }
+	}
+	o.do(t, "santosh", "GET", path+"/snapshot", -1, nil, 200, &snapshot)
+	if len(snapshot.Members) != 1 || snapshot.Members[0].Actor != "person:santosh" || snapshot.Members[0].Role != "edit" {
+		t.Fatalf("creator is not a member: %+v", snapshot.Members)
+	}
+	if cell := snapshot.Cells["f_budget"]["B2"]; cell.Input != "20" {
+		t.Fatalf("edited cell = %+v", cell)
+	}
 }

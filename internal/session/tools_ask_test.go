@@ -47,8 +47,9 @@ func TestAskToolRoundTripsTheWholeAnswer(t *testing.T) {
 		}
 	}
 	want := Answer{Kind: QuestionAsk, ID: q.ID, Key: "2", Picked: []string{"2"}, Change: "but keep comments", Comments: map[string]string{"2": "portable"}, Reframe: "choose for readers", AskedBack: []Exchange{{Option: "2", Asked: "why?", Replied: "portable"}}}
-	if err := a.ResolveQuestion(want); err != nil {
-		t.Fatal(err)
+	settled, err := a.ResolveQuestionWithOutcome(want)
+	if err != nil || settled.ID != q.ID || settled.Head != "Which format?" || settled.Asked.IsZero() {
+		t.Fatalf("answer outcome = %+v, %v", settled, err)
 	}
 	got := askAnswerRead(t, <-done)
 	if got.Change != want.Change || got.Reframe != want.Reframe || len(got.AskedBack) != 1 || got.Comments["2"] != "portable" {

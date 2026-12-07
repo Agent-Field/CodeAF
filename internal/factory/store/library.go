@@ -28,6 +28,9 @@ type KeptLibrary struct {
 	Text    string `json:"text"`
 	Version int    `json:"version"`
 	factory.RulesChange
+	// Pipelines are each pipeline's own last change, by name; a pipeline
+	// whose last change is not known is absent.
+	Pipelines map[string]factory.RulesChange `json:"pipelines,omitempty"`
 }
 
 // librarySlot is the file as it is written: Writes counts the writes, so the
@@ -36,6 +39,8 @@ type librarySlot struct {
 	Text   string `json:"text"`
 	Writes int    `json:"writes"`
 	factory.RulesChange
+	// Pipelines are each pipeline's last change ([pipelineChanges]).
+	Pipelines map[string]pipelineChange `json:"pipelines,omitempty"`
 }
 
 // PipelineLibrary is the factory's library. A FILE THAT CANNOT BE READ IS AN
@@ -46,7 +51,7 @@ func (st *Store) PipelineLibrary() (KeptLibrary, error) {
 	if err != nil {
 		return KeptLibrary{}, err
 	}
-	return KeptLibrary{Text: slot.Text, Version: slot.Writes + 1, RulesChange: slot.RulesChange}, nil
+	return KeptLibrary{Text: slot.Text, Version: slot.Writes + 1, RulesChange: slot.RulesChange, Pipelines: changesOf(slot)}, nil
 }
 
 // SetPipelineLibrary replaces the library's text under a cross-process lock
@@ -66,10 +71,10 @@ func (st *Store) SetPipelineLibrary(text string, by factory.RulesChange, expect 
 			return ErrLibraryMoved
 		}
 		if slot.Text == text {
-			out = KeptLibrary{Text: slot.Text, Version: slot.Writes + 1, RulesChange: slot.RulesChange}
+			out = KeptLibrary{Text: slot.Text, Version: slot.Writes + 1, RulesChange: slot.RulesChange, Pipelines: changesOf(slot)}
 			return nil
 		}
-		next := librarySlot{Text: text, Writes: slot.Writes + 1, RulesChange: by}
+		next := librarySlot{Text: text, Writes: slot.Writes + 1, RulesChange: by, Pipelines: pipelineChanges(slot, text, by)}
 		raw, err := json.Marshal(next)
 		if err != nil {
 			return err
@@ -77,7 +82,7 @@ func (st *Store) SetPipelineLibrary(text string, by factory.RulesChange, expect 
 		if err := writeAtomic(filepath.Join(st.root, libraryFile), append(raw, '\n')); err != nil {
 			return err
 		}
-		out = KeptLibrary{Text: next.Text, Version: next.Writes + 1, RulesChange: next.RulesChange}
+		out = KeptLibrary{Text: next.Text, Version: next.Writes + 1, RulesChange: next.RulesChange, Pipelines: changesOf(next)}
 		return nil
 	})
 	return out, err

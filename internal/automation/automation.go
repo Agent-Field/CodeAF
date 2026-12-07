@@ -81,6 +81,15 @@ const (
 	StatusStopped Status = "stopped"
 )
 
+// Creator identifies who started an order in this profile.
+type Creator struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// PersonCreator identifies the person using the local profile.
+func PersonCreator() *Creator { return &Creator{ID: "you", Name: "You"} }
+
 // Automation is one thing codeaf does on a clock. The top half is what the
 // person agreed to; [Automation.Next] and [Automation.Seen] are the clock's
 // own present, rewritten as it works.
@@ -103,10 +112,13 @@ type Automation struct {
 	Worktree bool   `json:"worktree,omitempty"`
 	Limits   Limits `json:"limits"`
 	Origin   Origin `json:"origin,omitempty"`
+	// CreatedBy is absent for orders whose creator was never recorded.
+	CreatedBy *Creator `json:"createdBy,omitempty"`
 
-	Status  Status    `json:"status"`
-	Created time.Time `json:"created"`
-	Updated time.Time `json:"updated"`
+	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+	Status     Status     `json:"status"`
+	Created    time.Time  `json:"created"`
+	Updated    time.Time  `json:"updated"`
 	// Revision counts the person's changes. The clock's own writes are guarded
 	// by it, so an edit made while a run was in flight is never written over.
 	Revision int64 `json:"revision"`
@@ -171,10 +183,11 @@ func (a Automation) OrgWorkstream() bool {
 
 // LineOrgWorkstream is what a run of an organization's standing order says
 // when this computer refuses it, and what making one here is refused with.
-const LineOrgWorkstream = "an organization's standing orders run on its server, never on this computer"
+const LineOrgWorkstream = "an organization's automations run on its server, never on this computer"
 
 // Look is what a watch looks at, and the sentence its judgment is held to.
-// Exactly one of Command, Files or Tool is set.
+// Exactly one of Command, Files or Tool is set, OR Afi alone: a plain-words
+// watch, whose look Afi decides at check time ([Automation.AfiLooks]).
 type Look struct {
 	// Command is a shell command run in the workspace.
 	Command string `json:"command,omitempty"`
@@ -193,7 +206,15 @@ type Look struct {
 	Condition string `json:"condition"`
 	// Once finishes the watch after the first time it speaks.
 	Once bool `json:"once,omitempty"`
+	// Afi is a plain-words watch: it names no command, files or tool, and
+	// Afi decides how to look at check time. THAT LOOK IS WORK: an agent
+	// turn under the work rules (trust.go: it asks first until trusted) and
+	// within the run's limits, never a silent look.
+	Afi bool `json:"afi,omitempty"`
 }
+
+// AfiLooks says a is a plain-words watch: its look is an agent turn.
+func (a Automation) AfiLooks() bool { return a.Look != nil && a.Look.Afi }
 
 // Action is what happens when an automation wakes, or when its watch speaks.
 // Exactly one of Say or Do is set.
@@ -202,6 +223,8 @@ type Action struct {
 	Say string `json:"say,omitempty"`
 	// Do is a brief carried out as unattended work.
 	Do string `json:"do,omitempty"`
+	// MorningBriefProject binds unattended work to recorded tasks in its Personal project.
+	MorningBriefProject string `json:"morningBriefProject,omitempty"`
 }
 
 // Limits bound one run.
@@ -281,6 +304,9 @@ func (a Automation) Validate() error {
 	case say != "" && do != "":
 		return errors.New("an automation says a line or does work, not both")
 	}
+	if a.Action.MorningBriefProject != "" && (!a.IsMorningBrief() || do == "") {
+		return errors.New("a Morning brief needs a Personal project and reads its recorded tasks only")
+	}
 	if a.Worktree && do == "" {
 		return errors.New("only work can run in a separate worktree")
 	}
@@ -291,7 +317,10 @@ func (a Automation) Validate() error {
 				set++
 			}
 		}
-		if set != 1 {
+		switch {
+		case look.Afi && set != 0:
+			return errors.New("a watch Afi looks for itself names no command, files or tool")
+		case !look.Afi && set != 1:
 			return errors.New("a watch looks at exactly one of a command, files or a tool")
 		}
 		if strings.TrimSpace(look.Condition) == "" {
@@ -431,7 +460,8 @@ type Run struct {
 	Detail string  `json:"detail,omitempty"`
 	USD    float64 `json:"usd,omitempty"`
 	// Transcript is the folder of the session a piece of work ran in.
-	Transcript string `json:"transcript,omitempty"`
+	Transcript     string `json:"transcript,omitempty"`
+	ConversationID string `json:"conversationId,omitempty"`
 }
 
 // News reports whether this run is something to tell a person: over, with an

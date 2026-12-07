@@ -181,11 +181,19 @@ func shareRowBindsPath(row *Artifact, planned SharePlannedRow) bool {
 // its media fact alike — so a plan can never attribute to a later caller.
 func shareRowAttributedTo(row *Artifact, prov ShareProvenance) bool {
 	fact := row.Deliver
-	if fact.Run != prov.Run || fact.Turn != prov.Turn || fact.Call != prov.Call {
+	if fact.Run != prov.Run || fact.Turn != prov.Turn || fact.Call != prov.Call || (prov.Task != "" && (fact.Task != prov.Task || fact.Step != prov.Step)) {
 		return false
 	}
 	media := row.Media
-	return media == nil || media.Run == prov.Run && media.Message == prov.Turn && media.Tool == prov.Call
+	if media == nil {
+		return true
+	}
+	task := ""
+	if prov.Task != "" && prov.Step != "" {
+		task = row.Session + ":" + prov.Task
+	}
+	return media.Run == prov.Run && media.Message == prov.Turn && media.Tool == prov.Call &&
+		media.TaskID == task && media.StepID == prov.Step
 }
 
 // shareFactOnlyShares says the fact claims sharing and nothing else.
@@ -199,7 +207,7 @@ func shareFactOnlyShares(fact *DeliverableFact) bool {
 		return false
 	}
 	allowed := DeliverableFact{
-		ID: fact.ID, At: fact.At, Turn: fact.Turn, Run: fact.Run, Task: fact.Task, Origin: fact.Origin,
+		ID: fact.ID, At: fact.At, Turn: fact.Turn, Run: fact.Run, Task: fact.Task, Step: fact.Step, Origin: fact.Origin,
 		Call: fact.Call, Version: fact.Version, File: fact.File, Source: fact.Source,
 	}
 	return reflect.DeepEqual(*fact, allowed)
@@ -257,7 +265,7 @@ func shareMediaMatches(media *MediaFact, path string, file *DeliverableFile) boo
 		ID: media.ID, Origin: media.Origin, Canonical: media.Canonical, MIME: media.MIME,
 		Bytes: media.Bytes, ModNS: media.ModNS, CtimeNS: media.CtimeNS, Dev: media.Dev, Ino: media.Ino, SHA256: media.SHA256,
 		Width: media.Width, Height: media.Height, DurationMS: media.DurationMS,
-		Run: media.Run, Message: media.Message, Tool: media.Tool,
+		Run: media.Run, Message: media.Message, Tool: media.Tool, TaskID: media.TaskID, StepID: media.StepID,
 	}
 	if !reflect.DeepEqual(*media, allowed) || media.Origin != MediaShared || !validMediaID(media.ID) {
 		return false

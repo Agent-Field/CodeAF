@@ -32,6 +32,10 @@ type Approval struct {
 	Words     string    `json:"words,omitempty"`
 	Edited    bool      `json:"edited,omitempty"`
 	Error     string    `json:"error,omitempty"`
+	// Local marks an approval made by the person at a Personal factory's own
+	// computer with no forge connected (a Manual folder job's proof): it is
+	// recorded as this computer's and lands the job without publishing.
+	Local bool `json:"local,omitempty"`
 }
 
 // StopUndo retains the run that Stop interrupted; a resumed run gets a new lease.

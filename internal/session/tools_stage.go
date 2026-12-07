@@ -54,7 +54,7 @@ const (
 	planNeedsChange    = "Invalid arguments: plan_edit needs at least one of add, skip or on."
 )
 
-const stageResultDescription = "This IS one stage of a factory item. Follow its brief; independent parts may go to tasks. Report this step's result. Successful done ends the step immediately; use final false for an intermediate report. Findings count unresolved problems; until clean needs zero. Claims need evidence in their stated medium. Nothing is posted anywhere."
+const stageResultDescription = "This IS one stage of a factory item: follow its brief (independent parts may go to tasks). Successful done ends the step immediately; use final false for an intermediate report. findings: unresolved problems; until clean needs zero. Claims need evidence in their medium. Nothing is posted anywhere."
 const planEditDescription = "Propose stage changes: add sentences, skip or on named stages. Nothing changes by calling this: the runner applies it within the recipe's bounds; proof and a person's gate are never skipped. It never posts anywhere."
 
 func stageResultSchemaJSON(plan, repair bool) string {
@@ -71,32 +71,41 @@ func stageResultSchemaJSON(plan, repair bool) string {
 	return `{"type":"object","properties":{` +
 		`"final":{"type":"boolean","description":"Defaults to done; false keeps working."},` +
 		`"done":{"type":"boolean","description":"Ask completed."},` +
-		`"findings":{"type":"integer","minimum":0,"description":"Unresolved problems."},` +
+		`"findings":{"type":"integer","minimum":0},` +
 		`"claims":{"type":"array","items":{"type":"object","properties":{` +
 		`"text":{"type":"string"},"ok":{"type":"boolean"},"evidence":{"type":"string"},` +
-		`"medium":{"type":"string","description":"test, screenshot, transcript, benchmark or policy."}` +
-		`},"required":["text","ok","evidence"],"additionalProperties":false},"description":"What is now true, each with its evidence."},` +
+		`"medium":{"type":"string","description":"test, screenshot, transcript, benchmark or policy."},` +
+		`"check":{"type":"array","items":{"type":"string"},"description":"Exact command this evidence ran."},` +
+		`"cannot_show":{"type":"string","description":"With ok false only: why this environment can never show it (e.g. missing hardware). A visual or frame-rate claim uses the brief's headless browser. Asks the person; no retry."},` +
+		stageClaimFilesField() +
+		`},"required":["text","ok","evidence"],"additionalProperties":false},"description":"What is now true."},` +
 		ownField +
-		`"notes":{"type":"array","items":{"type":"string"},"description":"Sentences for the stages after this one."},` +
+		`"notes":{"type":"array","items":{"type":"string"},"description":"Sentences for later stages."},` +
 		repairField +
-		`"output":{"type":"string","description":"What changed and what was verified; omit guessed test totals."}` +
+		`"output":{"type":"string","description":"What changed and was verified; no guessed test totals."}` +
 		`},"required":` + required + `,"additionalProperties":false}`
 }
 
 const stageRepairField = `"repair":{"type":"object","properties":{"decision":{"type":"string","enum":["fixed","no_change","needs_repair","needs_you"]},"reason":{"type":"string"},"readiness":{"type":"object","properties":{"head":{"type":"string"},"diff_reviewed":{"type":"boolean"},"description_matches":{"type":"boolean"},"feedback_addressed":{"type":"boolean"},"no_unfinished_work":{"type":"boolean"}},"required":["head","diff_reviewed","description_matches","feedback_addressed","no_unfinished_work"],"additionalProperties":false}},"required":["decision","reason"],"additionalProperties":false,"description":"Follow PR outcome; dependencies and new files are allowed."},`
 
-const stagePublishSummaryField = `"publish_summary":{"type":"array","maxItems":3,"items":{"type":"string","maxLength":600},"description":"Final PR-ready change bullets; accurate names and complete sentences."},`
+const stagePublishSummaryField = `"publish_summary":{"type":"array","maxItems":3,"items":{"type":"string","maxLength":600},"description":"Final PR-ready change bullets in full sentences, names exact."},`
+
+// stageClaimFilesField is a claim's own files: what its evidence produced,
+// which the factory keeps with the job for the person to open.
+func stageClaimFilesField() string {
+	return `"files":{"type":"array","maxItems":` + strconv.Itoa(factory.ClaimFilesMost) + `,"items":{"type":"string"},"description":"Files the evidence made (screenshot, log, recording), each up to ` + factory.ClaimFileMostWords + `, checkout-relative or in scratch. List every screenshot."}`
+}
 
 func stageFilesField() string {
-	return `"files":{"type":"array","maxItems":` + strconv.Itoa(factory.PlanFilesMost) + `,"items":{"type":"string","maxLength":` + strconv.Itoa(factory.PlanPathMost) + `},"description":"Every repo-relative file to touch or add; no folders or globs."},`
+	return `"files":{"type":"array","maxItems":` + strconv.Itoa(factory.PlanFilesMost) + `,"items":{"type":"string","maxLength":` + strconv.Itoa(factory.PlanPathMost) + `},"description":"Repo-relative files to touch or add; no folders or globs."},`
 }
 
 func planEditSchemaJSON() string {
 	return `{"type":"object","properties":{` +
-		`"add":{"type":"array","items":{"type":"string"},"description":"Stage sentences to add, each naming its step before a colon, e.g. \"after review, auth: read it for auth holes\"."},` +
+		`"add":{"type":"array","items":{"type":"string"},"description":"Stage sentences to add, step before a colon, e.g. \"after review, auth: read it for auth holes\"."},` +
 		`"skip":{"type":"array","items":{"type":"string"},"description":"Stage names to switch off."},` +
 		`"on":{"type":"array","items":{"type":"string"},"description":"Stage names to switch on."},` +
-		`"why":{"type":"string","description":"One sentence saying why."}` +
+		`"why":{"type":"string","description":"Why, in one sentence."}` +
 		`},"additionalProperties":false}`
 }
 
@@ -126,6 +135,13 @@ type stageClaim struct {
 	OK       bool   `json:"ok"`
 	Evidence string `json:"evidence"`
 	Medium   string `json:"medium"`
+	// Check is the exact command of the check the claim's evidence ran.
+	Check []string `json:"check"`
+	// CannotShow is why this environment cannot show an unshown claim at all.
+	CannotShow string `json:"cannot_show"`
+	// Files are paths to the files the claim's evidence produced, read by the
+	// door ([factory.ReadClaimFile]).
+	Files []string `json:"files"`
 }
 
 // stageResultArgs is `stage_result`'s arguments. Done is a pointer so a call
@@ -186,7 +202,12 @@ func parseStageResult(args json.RawMessage) (factory.StageResult, string) {
 			OK:       c.OK,
 			Evidence: strings.TrimSpace(c.Evidence),
 			Medium:   strings.ToLower(oneLine(c.Medium)),
+			Check:    factory.CheckCommand(cleanCheck(c.Check)),
+			Files:    claimFileSources(c.Files),
 		})
+		if !c.OK {
+			result.Claims[len(result.Claims)-1].CannotShow = oneLine(c.CannotShow)
+		}
 	}
 	return result, ""
 }
@@ -440,4 +461,32 @@ func (a *Agent) rejectStageReport() {
 	if door, ok := a.config.Stage.(interface{ RejectReport() }); ok {
 		door.RejectReport()
 	}
+}
+
+// cleanCheck is a claim's check command as it was run, word for word, or nil
+// when it names none.
+func cleanCheck(args []string) []string {
+	if len(args) == 0 || len(args) > 64 {
+		return nil
+	}
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if a == "" || len(a) > 4096 || strings.ContainsAny(a, "\x00\n") {
+			return nil
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// claimFileSources is the paths a claim named, trimmed, for the door to read;
+// nil for none.
+func claimFileSources(paths []string) []factory.ClaimFile {
+	var out []factory.ClaimFile
+	for _, p := range paths {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, factory.ClaimFile{Source: p})
+		}
+	}
+	return out
 }

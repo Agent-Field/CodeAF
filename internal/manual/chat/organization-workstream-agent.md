@@ -9,6 +9,10 @@ An organization's workstreams live on its server (`codeaf factory serve`). Where
 
 The server offers `server` only once it can run agents AND the operator has added a key. Until then the choice is not shown, and choosing it anyway is refused with "the server runs agents with the organization's model key; add one first".
 
+On the server the agent answers on the host's model: a server started with `--one-model --model` answers on that model; otherwise the factory's spending default, then the chat model saved on the server (`/model`), then the server's `CODEAF_MODEL`, then the built-in default. A message that names its own model, such as an approved quote, keeps it, except on a `--one-model` server: there every quote (a Follow Summary, Afi's planning, a task comment, a task retry) is priced on the server's model, and the quote, the call and its receipt all name that model. Each quote is bound to the one model it priced and says which: a task retry's estimate and a Factory step retry's estimate name it too. If the server's model or that model's price changes after you approve a quote and before it is used, including Afi's planning quote or a Follow Summary, the call is refused with "Get a new quote." Nothing is sent. codeaf never moves an approved quote onto another model and never changes the model, rates or ceiling it was approved under.
+
+The Afi pane names that model, and its reasoning effort when the model is set with one (`:high`), to anyone who can talk to the agent, while the server answers. In `driver` mode it names none: the laptop's model is not known to the server.
+
 Until the operator picks one, the server picks for them: `server` as soon as it has a model key, `driver` before. Adding the key moves every workstream's agent onto the server (and lets go of every driver's hand) unless the operator had chosen `driver`.
 
 ## Driver's laptop — what the agent cannot do on a laptop, and moving it onto the server
@@ -88,3 +92,44 @@ Organization pages have no version-history interface in this release. Page actio
 ## pages Afi reads appear under Uses on its task
 
 When Afi is working on a task, pages it reads through `workstream_pages` appear under Uses on that task, just like files read through `ws_file_read`. Reading the workstream includes the start of every page, so those pages count as inputs too. Reading one whole page adds that page. Afi's general workstream chat does not attach its reads to a task.
+
+## Organization monthly spending cap
+
+The organization's operator can set a shared monthly spending cap. The month
+starts at midnight UTC on the first day. My space, hosted chats, workstream runs
+and new Factory work can pause when the organization reaches the cap. The
+organization's cap applies along with each space's, workstream's and chat's
+own limits.
+
+## Server Afi task receipts and reply settings
+
+Apps connected to a workstream's server Afi can show creation receipts
+for tasks made in your private conversation. You can undo a creation for 30 seconds if the task
+is still Up next at its original revision and no other task is waiting on
+it. You need the same authority as for deleting the task. Undo reports the
+outcome for each task you selected.
+
+You can set the task editing policy for your private server Afi
+conversation in each workstream. **Do it** uses your existing workstream rights. **Ask** leaves
+the edit for you to apply. **Never** blocks Afi's task editing tools. Reply
+preferences let you choose a direct or warm tone and a short, standard or
+detailed brief. Named agents have their own instructions.
+
+## Set Afi's permissions for every project at once
+
+Each Afi permission (task editing, spending, Ask answers, mail) can also be
+set once for every project in the organization. A project where you never
+chose that permission follows this setting and says it is inherited; a project
+where you chose one keeps its own, and changing the setting for every project
+does not change it. The setting is yours alone and only governs your Afi. It
+never gives Afi more than you can do in a project: **Do it** still uses your
+rights in each project and that project's budget.
+
+## Afi spending permission in a workstream
+
+**Do it** allows ordinary private server Afi messages under the
+workstream's existing budget. Task and document summaries still need an
+approved quote. **Ask** requires a quote before spending, so use an action
+that shows you a price. **Never** prevents new spending from private
+server Afi conversations and followed-item summaries. You can still read
+summaries that were already paid for.

@@ -132,7 +132,7 @@ func guestCall(id int, method string) string {
 	return fmt.Sprintf("{\"kind\":\"call\",\"id\":%d,\"method\":%q}\n", id, method)
 }
 
-func guestRefusal(t *testing.T, client *websocket.Conn, id int, words string) {
+func wantGuestRefusal(t *testing.T, client *websocket.Conn, id int, words string) {
 	t.Helper()
 	raw := guestRead(t, client, 5*time.Second)
 	want := fmt.Sprintf("{\"kind\":\"result\",\"id\":%d,\"error\":%q}\n", id, words)
@@ -189,7 +189,7 @@ func TestP2_5_GuestHelloAndWholeLines(t *testing.T) {
 	guestWrite(t, host.conn, first)
 	guestWrite(t, client, `{"kind":"call","id":9,"method":"Sub`)
 	guestWrite(t, client, `mit"}`+"\n")
-	guestRefusal(t, client, 9, guestRunWords)
+	wantGuestRefusal(t, client, 9, guestRunWords)
 	guestWrite(t, host.conn, last+"an opaque engine line\n")
 	if got := guestRead(t, client, 5*time.Second); got != first+last {
 		t.Fatalf("engine line changed: %q", got)
@@ -245,7 +245,7 @@ func TestP2_5_GuestMethodsUseVerbs(t *testing.T) {
 					}
 				}
 				if words != "" {
-					guestRefusal(t, client, id, words)
+					wantGuestRefusal(t, client, id, words)
 				} else if got := guestHostLine(t, host); got != guestCall(id, method) {
 					t.Fatalf("host received %q for %s", got, method)
 				}
@@ -256,7 +256,7 @@ func TestP2_5_GuestMethodsUseVerbs(t *testing.T) {
 				t.Fatalf("the host received unchecked bytes: %q", got)
 			}
 			guestWrite(t, client, `{"method":"Transcript","kind":"call","id":901,"method":"Close"}`+"\n")
-			guestRefusal(t, client, 901, guestOwnerWords)
+			wantGuestRefusal(t, client, 901, guestOwnerWords)
 			_ = client.CloseNow()
 			if raw, ok := guestReceive(t, host.incoming); ok {
 				t.Fatalf("a refused call reached the engine: %q", raw)
@@ -334,9 +334,9 @@ func TestP2_5_GuestHeartbeatRefreshesVerbsAndRevokesAccess(t *testing.T) {
 	// Two ticks allow a check already running when the policy was saved to finish.
 	time.Sleep(2 * guestTestHeartbeat)
 	guestWrite(t, client, guestCall(5, "Submit"))
-	guestRefusal(t, client, 5, guestRunWords)
+	wantGuestRefusal(t, client, 5, guestRunWords)
 	guestWrite(t, client, guestCall(6, "Steer"))
-	guestRefusal(t, client, 6, guestSteerWords)
+	wantGuestRefusal(t, client, 6, guestSteerWords)
 	guestWrite(t, client, guestCall(7, "ResolveQuestion"))
 	if got := guestHostLine(t, host); got != guestCall(7, "ResolveQuestion") {
 		t.Fatalf("host received %q for a verb the guest kept", got)

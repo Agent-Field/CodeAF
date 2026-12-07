@@ -485,6 +485,9 @@ func (b *appBackend) crewView(read appCrewRead, t teamstore.Team) appwire.Crew {
 		ClosedWith: t.ClosedWith, Report: t.Report, Members: []appwire.CrewMember{},
 		Settings: appwire.CrewSettings{QuestionsUp: t.Settings.QuestionsUp, CapUSDDay: t.Settings.CapUSDDay, DepthLimit: t.Settings.DepthLimit, SubShare: t.Settings.SubShare, Wake: t.Settings.Wake},
 	}
+	// A closing report is always a decision on the person (session
+	// closingPacket), so it lands in the person's inbox.
+	view.ReportTo = &appwire.CrewReportTo{Kind: "inbox", ID: t.Report, Name: "you"}
 	if !t.Made.IsZero() {
 		made := t.Made
 		view.MadeAt = &made
@@ -548,7 +551,32 @@ func (b *appBackend) crewView(read appCrewRead, t teamstore.Team) appwire.Crew {
 	if view.State == appwire.CrewIdle || view.State == appwire.CrewNeedsYou {
 		view.IdleSince = b.crewIdleSince(view.Members)
 	}
+	view.LastActivityAt = b.crewLastActivity(t, view.Members)
+	if n, err := teamstore.CountMessages(b.crewProfile(), t.ID); err == nil {
+		view.Messages = &n
+	}
 	return view
+}
+
+// crewLastActivity is when a crew last did anything: the latest of the last
+// line on its log, a current member's conversation changing, and when it was
+// made. Nil when none of these is known.
+func (b *appBackend) crewLastActivity(t teamstore.Team, members []appwire.CrewMember) *time.Time {
+	last := t.Made
+	if tail, err := teamstore.ReadTraffic(b.crewProfile(), t.ID, "", 1); err == nil && len(tail) > 0 && tail[len(tail)-1].At.After(last) {
+		last = tail[len(tail)-1].At
+	}
+	b.locked(func() {
+		for _, m := range members {
+			if a := b.agents[m.Agent]; a != nil && a.view.UpdatedAt.After(last) {
+				last = a.view.UpdatedAt
+			}
+		}
+	})
+	if last.IsZero() {
+		return nil
+	}
+	return &last
 }
 
 // crewIdleSince is the instant since which no member of a crew has run: the
@@ -745,7 +773,7 @@ func appLogLine(t teamstore.Team, e teamstore.Entry) appwire.LogLine {
 		ID: e.ID, Crew: t.ID, At: e.At, Kind: e.Kind, From: e.From, To: e.To, Text: redact.Secrets(e.Text),
 		Handles: e.Handles, Answers: e.Answers, Files: e.Files, Member: e.Member, State: e.State,
 		Packet: e.Packet, Reply: e.Reply, Team: e.Team,
-		Turn: e.Turn, Run: e.Run,
+		Turn: e.Turn, Run: e.Run, AgentTurn: e.AgentTurn,
 	}
 	// THE AGENT THAT RAN THE RUN is named the way every other agent in this
 	// line is, from the conversation key the engine recorded. It is not the
@@ -1416,6 +1444,32 @@ func (b *appBackend) answerCrewAsk(agent, id, option, text, why string) (bool, e
 	return false, nil
 }
 
+// answerCrewDecisionChecked runs the answer guards on the source packet at
+// commit time. The open asks cache can lag a decision or a membership change.
+func (b *appBackend) answerCrewDecisionChecked(agent, packet string, answer appwire.AskAnswer) error {
+	_, err := b.crewDecide(packet, answer.Option, answer.Text, answer.Why, func(p teamstore.Packet) error {
+		f, err := appPacketTeams(b.crewProfile(), p)
+		if err != nil {
+			return appEngineError(err)
+		}
+		ask := appDecisionAsk(f, p)
+		if p.Team != teamstore.Person || ask.Agent != agent {
+			return appwire.Errorf(appwire.CodeNotFound, "the decision is no longer open on this chat")
+		}
+		asks := []appwire.Ask{ask}
+		if answer.BeforeResolve != nil {
+			if err := answer.BeforeResolve(asks); err != nil {
+				return err
+			}
+		}
+		if answer.BeforeCommit != nil {
+			return answer.BeforeCommit(asks)
+		}
+		return nil
+	})
+	return err
+}
+
 // ── the methods ─────────────────────────────────────────────────────────────
 
 // CrewList is every open crew, or every closed one that is not archived.
@@ -2008,7 +2062,7 @@ func (b *appBackend) CrewMessage(ask appwire.CrewMessage) (appwire.Entry, error)
 	if err != nil {
 		return appwire.Entry{}, err
 	}
-	b.tellManager(t, member, ask.Text)
+	b.tellManager(t, member, ask.Text, turn)
 	return appwire.Entry{Agent: target, Turn: turn, Kind: appwire.EntryUser, At: b.now(), Text: ask.Text, ClientID: ask.ClientID}, nil
 }
 
@@ -2047,7 +2101,7 @@ func (b *appBackend) crewMessageWith(t teamstore.Team, member teamstore.Member, 
 		logged = "Attached: " + strings.Join(titles, ", ")
 	}
 	if strings.TrimSpace(logged) != "" {
-		b.tellManager(t, member, logged)
+		b.tellManager(t, member, logged, turn)
 	}
 	return appwire.Entry{Agent: target, Turn: turn, Kind: appwire.EntryUser, At: b.now(), Text: text, ClientID: ask.ClientID, Attachments: views, Reads: reads, From: ask.From}, nil
 }
@@ -2056,12 +2110,16 @@ func (b *appBackend) crewMessageWith(t teamstore.Team, member teamstore.Member, 
 // THE MANAGER IS TOLD AS A MEMBER'S WORDS REACH IT: one line on the crew's
 // log, in its digest at its next step. It does not wake it. Words to the
 // manager itself are not logged; it heard them.
-func (b *appBackend) tellManager(t teamstore.Team, member teamstore.Member, text string) {
+//
+// turn is the turn the words opened in the member's conversation, 0 when they
+// waited in its queue; the line carries it so a reader places it among that
+// conversation's entries.
+func (b *appBackend) tellManager(t teamstore.Team, member teamstore.Member, text string, turn uint64) {
 	if member.Key == t.Manager || t.Manager == "" {
 		return
 	}
 	_ = teamstore.AppendTraffic(b.crewProfile(), t.ID, teamstore.Entry{
-		Kind: teamstore.KindYou, From: teamstore.FromYou, To: member.Handle, ToKey: member.Key, Member: member.Key, Text: text,
+		Kind: teamstore.KindYou, From: teamstore.FromYou, To: member.Handle, ToKey: member.Key, Member: member.Key, Text: text, AgentTurn: turn,
 	})
 }
 
@@ -2248,6 +2306,10 @@ func (b *appBackend) CrewDecisions(id string, all bool) ([]appwire.Decision, err
 // CrewDecide is the person's decision on a packet; a closing report accepted
 // closes the crew it reports on.
 func (b *appBackend) CrewDecide(packet, option, text, reason string) (appwire.Decision, error) {
+	return b.crewDecide(packet, option, text, reason, nil)
+}
+
+func (b *appBackend) crewDecide(packet, option, text, reason string, check func(teamstore.Packet) error) (appwire.Decision, error) {
 	profile := b.crewProfile()
 	decision, err := appValidateCrewDecisionAnswer(option, text)
 	if err != nil {
@@ -2256,10 +2318,21 @@ func (b *appBackend) CrewDecide(packet, option, text, reason string) (appwire.De
 	if strings.TrimSpace(option) != "" && strings.TrimSpace(text) != "" && strings.TrimSpace(reason) == "" {
 		reason = text
 	}
-	p, err := teamstore.Decide(profile, packet, teamstore.Person, decision, strings.TrimSpace(reason))
+	var checkErr error
+	if check != nil {
+		guard := check
+		check = func(p teamstore.Packet) error {
+			checkErr = guard(p)
+			return checkErr
+		}
+	}
+	p, err := teamstore.DecideChecked(profile, packet, teamstore.Person, decision, strings.TrimSpace(reason), check)
+	if checkErr != nil {
+		return appwire.Decision{}, checkErr
+	}
 	if err != nil {
 		switch {
-		case errors.Is(err, teamstore.ErrNoPacket):
+		case errors.Is(err, teamstore.ErrNoPacket), check != nil && (errors.Is(err, teamstore.ErrDecided) || errors.Is(err, teamstore.ErrClosed)):
 			return appwire.Decision{}, appwire.Errorf(appwire.CodeNotFound, "there is no decision %s", packet)
 		case errors.Is(err, teamstore.ErrDecided):
 			return appwire.Decision{}, appwire.Errorf(appwire.CodeBadParams, "that decision was already made")

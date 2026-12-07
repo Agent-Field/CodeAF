@@ -35,14 +35,29 @@ var startupRules = rules{
 	"vault.enc.lock": never, "pair-sharing.pending": never,
 	"config.json": never, "config.json.lock": never, "notices.json": never,
 	// The pairing name prompt writes this before checking whether the home can join.
-	"device-name":           never,
-	"teams.json.lock":       never,
-	"teams.db.lock":         never,
-	"factory-rooms-swept":   never,
-	"crew-credentials.json": credentialDigestHistory,
-	"app.lock":              never,
-	"app":                   within(rules{"state.json": appStartupState}),
-	"services":              within(rules{"lock": emptyFile, "logs": within(rules{}), "services.json": serviceStartup}),
+	"device-name":     never,
+	"device-name.new": atomicTemp,
+	// THE TEMPORARY FILES OF A START'S ATOMIC WRITES ARE NOT WORK. Each is made
+	// beside the file it is about to rename into place, so for a few moments a
+	// start that is still writing leaves a name nobody declared in the home; a
+	// crash between the two leaves it for good. Read off a real start: the
+	// identity and device files (.tmp-*), the settings (.config-*.json), the
+	// services record, the automations salt, the app's saved state, the model
+	// catalog cache and the crew credential digest. The globs only select the
+	// rule: [tempName] holds the exact shapes (a random part that is a uint32), so
+	// a note a person named `.tmp-notes` is still theirs, and a copy of a file
+	// that is judged by what it holds is judged the same way ([contentTemp]).
+	".tmp-*":                   atomicTemp,
+	".config-*.json":           atomicTemp,
+	"model-catalog.json.*":     atomicTemp,
+	".crew-credentials-*.json": contentTemp(credentialDigestHistory),
+	"teams.json.lock":          never,
+	"teams.db.lock":            never,
+	"factory-rooms-swept":      never,
+	"crew-credentials.json":    credentialDigestHistory,
+	"app.lock":                 never,
+	"app":                      within(rules{"state.json": appStartupState, "state.json.new": contentTemp(appStartupState)}),
+	"services":                 within(rules{"lock": emptyFile, "logs": within(rules{}), "services.json": serviceStartup, ".services-*": contentTemp(serviceStartup)}),
 	".codeaf": within(rules{"skills": within(rules{
 		"workaf-canvas": within(rules{"SKILL.md": bundledCanvasSkill}),
 	})}),
@@ -51,12 +66,12 @@ var startupRules = rules{
 		".worker.lock":         never,
 		".discovery-asked":     never, // the Memory page asking the worker for a count
 		"knowledge.sqlite":     knowledgeStartup,
-		"knowledge.sqlite-wal": never, "knowledge.sqlite-shm": never,
+		"knowledge.sqlite-wal": never, "knowledge.sqlite-shm": never, "knowledge.sqlite-journal": atomicTemp,
 	}),
 	"catalog.json": never, "model-catalog.json": never, "model-quirks.json": never,
 	"credits.json": never, "logs": never, "bin": never, "cache": never,
 	"chat.log": never, "cas": empty,
-	"graph.db": bareGraph, "graph.db-wal": never, "graph.db-shm": never,
+	"graph.db": bareGraph, "graph.db-wal": never, "graph.db-shm": never, "graph.db-journal": atomicTemp,
 	"pool": within(rules{
 		"doc.json": never, "doc.sig": never, "install": never,
 		"meta.json": never, "sweep-last.json": never, "outbox.jsonl": empty,
@@ -67,8 +82,8 @@ var startupRules = rules{
 		"factory":                 within(rules{}),
 		"automations": within(rules{
 			"automations.db":     automationStartup,
-			"automations.db-wal": never, "automations.db-shm": never,
-			"clock.lock": never, "clock.log": never, "environment.salt": never, "windows": never,
+			"automations.db-wal": never, "automations.db-shm": never, "automations.db-journal": atomicTemp,
+			"clock.lock": never, "clock.log": never, "environment.salt": never, ".salt-*": atomicTemp, "windows": never,
 		}),
 		"history.jsonl": onlyCommands, "models*.json": pickerCache, "lanes.json": never, "lanes.json.lock": never,
 		"lanes.log": never, "lanes": never, // provider facts fetched from the model catalogue, fetched again on demand
@@ -94,6 +109,11 @@ var startupRules = rules{
 			"*":           within(rules{"budget.json": never, "budget.lock": never}),
 		}),
 		"projects": within(rules{"*": within(rules{"*": withinSession})}),
+		// The app opens personal Afi's brain at every start; until Afi has
+		// noted, asked or decided something, its tables are empty.
+		"afibrain": within(rules{
+			"afi-brain.db": afiBrainStartup, "afi-brain.db-wal": never, "afi-brain.db-shm": never, "afi-brain.db-journal": atomicTemp,
+		}),
 	}),
 }
 

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/readme/hero.jpg" alt="CodeAF, the open-source software factory. Direct the work from your terminal, servers or phone. Built for open models: DeepSeek, Qwen, GLM, Kimi, MiniMax, Ollama and more." width="100%">
+<a href="https://agentfield.ai/codeaf?utm_source=github-readme&utm_medium=readme&utm_campaign=codeaf-readme&utm_content=team-banner&utm_id=codeaf-readme-banner"><img src="assets/readme/team-banner.webp" alt="CodeAF and WorkAF, opening soon as open source. Rethink work: people and agents, one team. Sheets, canvases, pipelines on AgentField, a shared knowledge base, a software factory and much more, with agents working beside your team. Runs on your model and your tokens: Nemotron, Kimi, GLM, DeepSeek, Qwen, MiniMax, Inkling or any model." width="100%"></a>
 
 <br>
 
@@ -37,7 +37,7 @@ Codex, OpenCode, Kilo and DeepSeek's own harness, at the lowest cost per solved
 issue ([benchmarks](#benchmarks)).
 
 Written in Go as one small binary, with nothing else to install or run. Apache
-2.0. By [AgentField AI](https://agentfield.ai?utm_source=github-readme&utm_campaign=codeaf-readme&utm_id=codeaf-readme-byline).
+2.0. By [AgentField AI](https://agentfield.ai/?utm_source=github-readme&utm_medium=readme&utm_campaign=codeaf-readme&utm_content=byline&utm_id=codeaf-readme-byline).
 
 > **Early preview.** CodeAF is young and moving fast. Expect rough edges, and tell
 > us where you hit them on [Discord](https://discord.gg/aBHaXMkpqh) or in an [issue](https://github.com/Agent-Field/codeaf/issues).

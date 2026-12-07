@@ -57,3 +57,12 @@ func (st *Store) ChangeSpending(change func(*factory.Spending) error) (factory.S
 	})
 	return out, err
 }
+
+// WithSpendingPolicy serializes worker admission with spending policy writes.
+// Reading a damaged policy still allows the caller to deliver stop-only work.
+func (st *Store) WithSpendingPolicy(use func(factory.Spending, error) error) error {
+	return st.underLock(filepath.Join(st.root, "factory-spending.lock"), func() error {
+		policy, err := st.Spending()
+		return use(policy, err)
+	})
+}

@@ -1,10 +1,12 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -30,7 +32,7 @@ import (
 // a tick and the tasks it releases, or a move and the waits it cuts, land
 // together or not at all.
 
-const workstreamTasksSchema = `
+const workstreamTasksSchema = afiTurnEffectsSchema + taskPlaceTransferSchema + `
 CREATE TABLE IF NOT EXISTS task_deletions (ws TEXT NOT NULL, id TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY(ws,id));
 CREATE TABLE IF NOT EXISTS tasks (
 	ws  TEXT NOT NULL,
@@ -54,6 +56,13 @@ CREATE TABLE IF NOT EXISTS task_reads (
 	seq    INTEGER NOT NULL,
 	PRIMARY KEY (ws, task, person)
 );
+CREATE TABLE IF NOT EXISTS task_follows (
+	ws TEXT NOT NULL,
+	task TEXT NOT NULL,
+	person TEXT NOT NULL,
+	seq INTEGER NOT NULL,
+	PRIMARY KEY (ws, task, person)
+);
 `
 
 // ErrTaskStale is a task write whose rev is not the one kept.
@@ -70,11 +79,54 @@ type rowQuerier interface {
 // WorkstreamTasks are the tasks kept for ws (Factory overlays among them),
 // oldest first.
 func (st *Store) WorkstreamTasks(ws string) ([]factory.WorkstreamTask, error) {
+	note("WorkstreamTasks")
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return []factory.WorkstreamTask{}, err
 	}
 	return tasksIn(db, ws)
+}
+
+// WorkstreamTasksOf reads the selected projects together. Row id keeps the
+// same insertion order within each project as WorkstreamTasks.
+func (st *Store) WorkstreamTasksOf(ctx context.Context, ids []string) (map[string][]factory.WorkstreamTask, error) {
+	out := make(map[string][]factory.WorkstreamTask, len(ids))
+	for _, id := range ids {
+		out[id] = []factory.WorkstreamTask{}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return out, err
+	}
+	requested, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	note("WorkstreamTasksOf")
+	rows, err := db.QueryContext(ctx, `SELECT ws, rev, doc FROM tasks
+		WHERE ws IN (SELECT value FROM json_each(?))
+		AND NOT EXISTS (SELECT 1 FROM task_deletions d WHERE d.ws=tasks.ws AND d.id=tasks.id)
+		ORDER BY rowid`, string(requested))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ws, doc string
+		var rev int
+		if err := rows.Scan(&ws, &rev, &doc); err != nil {
+			return nil, err
+		}
+		task, err := decodeWorkstreamTask(rev, doc)
+		if err != nil {
+			return nil, err
+		}
+		out[ws] = append(out[ws], task)
+	}
+	return out, rows.Err()
 }
 
 func tasksIn(q rowQuerier, ws string) ([]factory.WorkstreamTask, error) {
@@ -90,14 +142,20 @@ func tasksIn(q rowQuerier, ws string) ([]factory.WorkstreamTask, error) {
 		if err := rows.Scan(&rev, &doc); err != nil {
 			return nil, err
 		}
-		var t factory.WorkstreamTask
-		if err := json.Unmarshal([]byte(doc), &t); err != nil {
+		t, err := decodeWorkstreamTask(rev, doc)
+		if err != nil {
 			return nil, err
 		}
-		t.Rev = rev
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+func decodeWorkstreamTask(rev int, doc string) (factory.WorkstreamTask, error) {
+	var task factory.WorkstreamTask
+	err := json.Unmarshal([]byte(doc), &task)
+	task.Rev = rev
+	return task, err
 }
 
 // WorkstreamTaskEvents is task's thread in ws, oldest first.
@@ -107,6 +165,35 @@ func (st *Store) WorkstreamTaskEvents(ws, task string) ([]factory.WorkstreamTask
 		return []factory.WorkstreamTaskEvent{}, err
 	}
 	return eventsIn(db, ws, task)
+}
+
+// LatestWorkstreamTaskEvents reads at most one journal row per task, without
+// updating the viewer's read markers.
+func (st *Store) LatestWorkstreamTaskEvents(ws string) (map[string]factory.WorkstreamTaskEvent, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT doc FROM task_events WHERE seq IN (
+		SELECT max(seq) FROM task_events WHERE ws = ? GROUP BY task
+	)`, ws)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := map[string]factory.WorkstreamTaskEvent{}
+	for rows.Next() {
+		var doc string
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		var event factory.WorkstreamTaskEvent
+		if err := json.Unmarshal([]byte(doc), &event); err != nil {
+			return nil, err
+		}
+		events[event.Task] = event
+	}
+	return events, rows.Err()
 }
 
 func eventsIn(q rowQuerier, ws, task string) ([]factory.WorkstreamTaskEvent, error) {
@@ -165,7 +252,7 @@ func (w TaskWrite) Put(t factory.WorkstreamTask, rev int) error {
 		return ErrTaskStale
 	}
 	// What a task holds for one reader is filled when it is read, never kept.
-	t.ForYou, t.Run, t.Queue = nil, nil, nil
+	t.ForYou, t.Run, t.Queue, t.Subtasks = nil, nil, nil, nil
 	t.AsksFirst = ""
 	if t.Ask != nil && t.Ask.CoveredBy != nil {
 		a := *t.Ask
@@ -195,7 +282,7 @@ func (w TaskWrite) Put(t factory.WorkstreamTask, rev int) error {
 // Delete forgets task id of ws; its thread stays only when the task moves
 // (Move), never here.
 func (w TaskWrite) Delete(ws, id string) error {
-	for _, q := range []string{`DELETE FROM tasks WHERE ws = ? AND id = ?`, `DELETE FROM task_events WHERE ws = ? AND task = ?`, `DELETE FROM task_reads WHERE ws = ? AND task = ?`, `DELETE FROM task_runs WHERE ws = ? AND task = ?`} {
+	for _, q := range []string{`DELETE FROM tasks WHERE ws = ? AND id = ?`, `DELETE FROM task_events WHERE ws = ? AND task = ?`, `DELETE FROM task_reads WHERE ws = ? AND task = ?`, `DELETE FROM task_follows WHERE ws = ? AND task = ?`, `DELETE FROM task_runs WHERE ws = ? AND task = ?`} {
 		if _, err := w.tx.Exec(q, ws, id); err != nil {
 			return err
 		}
@@ -212,6 +299,9 @@ func (w TaskWrite) Move(from, to, id string) error {
 		return err
 	}
 	if _, err := w.tx.Exec(`UPDATE task_reads SET ws = ? WHERE ws = ? AND task = ?`, to, from, id); err != nil {
+		return err
+	}
+	if _, err := w.tx.Exec(`UPDATE task_follows SET ws = ? WHERE ws = ? AND task = ?`, to, from, id); err != nil {
 		return err
 	}
 	return deleteResource(w.tx, SessionKind, TaskSessionID(from, id))
@@ -267,43 +357,86 @@ func CountWorkstreamTasks(tasks []factory.WorkstreamTask) int {
 // person has read. A comment after it is unread; reading the thread from a
 // screen moves the mark to its end ([Store.MarkTaskRead]).
 
-// TaskComment is one comment with the task it is on.
-type TaskComment struct {
-	Task  string
-	Event factory.WorkstreamTaskEvent
+// UnreadTaskEvent is one comment with the task it is on.
+type UnreadTaskEvent struct {
+	Task     string
+	Event    factory.WorkstreamTaskEvent
+	Followed bool
 }
 
-// UnreadComments are the comments in ws that person has not read, oldest
-// first, except their own and those older than `since` (RFC 3339): a
-// person who never opened a task is not handed its whole history.
-func (st *Store) UnreadComments(ws, person, since string) ([]TaskComment, error) {
+// SetTaskFollowing saves a viewer's subscription, starting after the current thread.
+func (st *Store) SetTaskFollowing(ws, task, person string, on bool) error {
+	return st.wsTx(func(tx *sql.Tx) error {
+		return setTaskFollowing(tx, ws, task, person, on, st.now())
+	})
+}
+
+func setTaskFollowing(tx *sql.Tx, ws, task, person string, on bool, at time.Time) error {
+	if !on {
+		_, err := tx.Exec(`DELETE FROM task_follows WHERE ws=? AND task=? AND person=?`, ws, task, person)
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO task_follows (ws, task, person, seq, rev, followed_at)
+		SELECT ?, ?, ?, COALESCE(MAX(seq), 0), (SELECT rev FROM tasks WHERE ws=? AND id=?), ?
+		FROM task_events WHERE ws=? AND task=?
+		ON CONFLICT DO NOTHING`, ws, task, person, ws, task, at.UTC().Format(time.RFC3339Nano), ws, task)
+	return err
+}
+
+// FollowedTasks returns the viewer's subscriptions for the workstream.
+func (st *Store) FollowedTasks(ws, person string) (map[string]bool, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT task FROM task_follows WHERE ws=? AND person=?`, ws, person)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// UnreadTaskEvents returns unread comments and followed thread events, oldest
+// first. It excludes the viewer's own events and events older than since.
+func (st *Store) UnreadTaskEvents(ws, person, since string) ([]UnreadTaskEvent, error) {
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return nil, err
 	}
 	person = factory.NormalizeHandle(person)
-	rows, err := db.Query(`SELECT e.task, e.doc FROM task_events e
+	rows, err := db.Query(`SELECT e.task, e.doc, COALESCE(e.seq > f.seq, 0) FROM task_events e
+		LEFT JOIN task_follows f ON f.ws = e.ws AND f.task = e.task AND f.person = ?
 		LEFT JOIN task_reads r ON r.ws = e.ws AND r.task = e.task AND r.person = ?
-		WHERE e.ws = ? AND e.seq > COALESCE(r.seq, 0) AND e.doc LIKE '%"kind":"comment"%'
-		ORDER BY e.seq`, person, ws)
+		WHERE e.ws = ? AND e.seq > COALESCE(r.seq, 0) AND (e.seq > f.seq OR e.doc LIKE '%"kind":"comment"%')
+		ORDER BY e.seq`, person, person, ws)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []TaskComment
+	var out []UnreadTaskEvent
 	for rows.Next() {
 		var task, doc string
-		if err := rows.Scan(&task, &doc); err != nil {
+		var followed bool
+		if err := rows.Scan(&task, &doc, &followed); err != nil {
 			return nil, err
 		}
 		var e factory.WorkstreamTaskEvent
 		if err := json.Unmarshal([]byte(doc), &e); err != nil {
 			return nil, err
 		}
-		if e.Kind != factory.TaskEventComment || e.At < since || (e.By.Kind == factory.TaskByPerson && factory.NormalizeHandle(e.By.ID) == person) {
+		if (!followed && e.Kind != factory.TaskEventComment) || e.At < since || (e.By.Kind == factory.TaskByPerson && factory.NormalizeHandle(e.By.ID) == person) {
 			continue
 		}
-		out = append(out, TaskComment{Task: task, Event: e})
+		out = append(out, UnreadTaskEvent{Task: task, Event: e, Followed: followed})
 	}
 	return out, rows.Err()
 }
@@ -367,12 +500,48 @@ type TaskDeletion struct {
 
 // HiddenTaskIDs includes hidden derived jobs without loading historical Undo snapshots on every read.
 func (st *Store) HiddenTaskIDs(ws string) (map[string]bool, error) {
+	note("HiddenTaskIDs")
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return map[string]bool{}, err
 	}
 	return hiddenTaskIDsIn(db, ws)
 }
+
+// HiddenTaskIDsOf reads deletion keys for the selected projects together
+// without reading their historical Undo snapshots.
+func (st *Store) HiddenTaskIDsOf(ctx context.Context, ids []string) (map[string]map[string]bool, error) {
+	out := make(map[string]map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = map[string]bool{}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return out, err
+	}
+	requested, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	note("HiddenTaskIDsOf")
+	rows, err := db.QueryContext(ctx, `SELECT ws, id FROM task_deletions WHERE ws IN (SELECT value FROM json_each(?))`, string(requested))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ws, id string
+		if err := rows.Scan(&ws, &id); err != nil {
+			return nil, err
+		}
+		out[ws][id] = true
+	}
+	return out, rows.Err()
+}
+
 func hiddenTaskIDsIn(q rowQuerier, ws string) (map[string]bool, error) {
 	rows, err := q.Query(`SELECT id FROM task_deletions WHERE ws=?`, ws)
 	if err != nil {
@@ -426,4 +595,40 @@ func (w TaskWrite) Hide(ws, id string, d TaskDeletion) error {
 func (w TaskWrite) Reveal(ws, id string) error {
 	_, err := w.tx.Exec(`DELETE FROM task_deletions WHERE ws=? AND id=?`, ws, id)
 	return err
+}
+
+// TaskActivitySinceRead counts recorded messages and identifies files produced
+// after the person's last task-thread read. Callers still check file access.
+func (st *Store) TaskActivitySinceRead(ws, task, person string) (messages int, files []string, known bool, err error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, nil, false, err
+	}
+	rows, err := db.Query(`SELECT coalesce(json_extract(e.doc, '$.kind'), ''), coalesce(json_extract(e.doc, '$.file'), '')
+		FROM task_reads r LEFT JOIN task_events e ON e.ws = r.ws AND e.task = r.task AND e.seq > r.seq
+		AND json_extract(e.doc, '$.kind') IN (?, ?, ?, ?)
+		WHERE r.ws = ? AND r.task = ? AND r.person = ?
+		GROUP BY json_extract(e.doc, '$.kind'), CASE WHEN json_extract(e.doc, '$.kind') = ? THEN json_extract(e.doc, '$.file') ELSE e.seq END`,
+		factory.TaskEventComment, factory.TaskEventPosted, factory.TaskEventRequestNote, factory.TaskEventMade,
+		ws, task, factory.NormalizeHandle(person), factory.TaskEventMade)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, file string
+		if err := rows.Scan(&kind, &file); err != nil {
+			return 0, nil, false, err
+		}
+		known = true
+		switch kind {
+		case factory.TaskEventComment, factory.TaskEventPosted, factory.TaskEventRequestNote:
+			messages++
+		case factory.TaskEventMade:
+			if file != "" {
+				files = append(files, file)
+			}
+		}
+	}
+	return messages, files, known, rows.Err()
 }

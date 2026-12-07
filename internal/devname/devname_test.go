@@ -95,3 +95,18 @@ func TestNameIsShownThroughTheSameRuleForAChosenName(t *testing.T) {
 		t.Fatalf("Name = %q; a chosen name reads like every other label", got)
 	}
 }
+
+func TestHardwareAddressesAreNeverComputerNames(t *testing.T) {
+	dir := t.TempDir()
+	for _, raw := range []string{"76:b0:31:d6:e0:54", "76-B0-31-D6-E0-54", "76b031d6e054", "12345678-1234-1234-1234-123456789abc"} {
+		if err := os.WriteFile(filepath.Join(dir, fileName), []byte(raw+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := Name(dir); got != Default() {
+			t.Errorf("old saved identifier %q displayed as %q, want the local computer name", raw, got)
+		}
+		if got := Shown(raw); got != "a device" {
+			t.Errorf("old peer name %q displayed as %q", raw, got)
+		}
+	}
+}

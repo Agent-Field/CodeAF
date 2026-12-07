@@ -130,7 +130,7 @@ func (b *appBackend) dayRefused(a *appAgent, live *appLive, text, clientID strin
 		a.view.Retryable = text != ""
 	})
 	live.box.Event(appwire.EventTurnStarted, appwire.TurnStarted{Agent: id, Turn: turn})
-	live.box.Event(appwire.EventTurnDone, appwire.TurnDone{Agent: id, Turn: turn, OK: false, Error: words, ErrorKind: appwire.ErrorBudget})
+	live.box.Event(appwire.EventTurnDone, appwire.TurnDone{Agent: id, Turn: turn, ClientID: clientID, OK: false, Error: words, ErrorKind: appwire.ErrorBudget})
 	b.askDay(a, live, spent, limit, text)
 	return turn
 }

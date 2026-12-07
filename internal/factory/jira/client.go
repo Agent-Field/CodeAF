@@ -267,6 +267,53 @@ func (c *Client) Comment(ctx context.Context, key string, body any) error {
 	}{body}, nil)
 }
 
+// Transition is one move Jira offers the credential on a ticket: its id and
+// the status it moves the ticket to.
+type Transition struct {
+	ID string `json:"id"`
+	To Named  `json:"to"`
+}
+
+// Transitions is GET /rest/api/3/issue/{key}/transitions: the moves Jira
+// offers this credential on the ticket as it stands.
+func (c *Client) Transitions(ctx context.Context, key string) ([]Transition, error) {
+	if !ValidKey(key) {
+		return nil, fmt.Errorf("%q is not a Jira ticket key", key)
+	}
+	var out struct {
+		Transitions []Transition `json:"transitions"`
+	}
+	err := c.do(ctx, "transitions", http.MethodGet, "/rest/api/3/issue/"+url.PathEscape(key)+"/transitions", nil, nil, &out)
+	return out.Transitions, err
+}
+
+// MoveTo moves ticket key to status through the transition Jira offers that
+// leads there (POST /rest/api/3/issue/{key}/transitions). "" moves nothing,
+// and so does a status Jira does not offer this credential now, a ticket
+// already there included: the factory never sets a status Jira would not
+// let the person who connected it set.
+func (c *Client) MoveTo(ctx context.Context, key, status string) error {
+	if status == "" {
+		return nil
+	}
+	offered, err := c.Transitions(ctx, key)
+	if err != nil {
+		return err
+	}
+	for _, t := range offered {
+		if strings.EqualFold(strings.TrimSpace(t.To.Name), status) {
+			return c.do(ctx, "transition", http.MethodPost, "/rest/api/3/issue/"+url.PathEscape(key)+"/transitions", nil, struct {
+				Transition struct {
+					ID string `json:"id"`
+				} `json:"transition"`
+			}{struct {
+				ID string `json:"id"`
+			}{t.ID}}, nil)
+		}
+	}
+	return nil
+}
+
 // do makes one call and decodes a success into out (nil reads nothing).
 func (c *Client) do(ctx context.Context, op, method, path string, q url.Values, in, out any) error {
 	if _, ok := ctx.Deadline(); !ok {

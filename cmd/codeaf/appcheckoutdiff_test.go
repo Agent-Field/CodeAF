@@ -560,3 +560,22 @@ func TestCheckoutDiffHunkFailureAfterCountsCarriesNoContent(t *testing.T) {
 		t.Fatalf("%+v", got.Diff)
 	}
 }
+
+func TestCheckoutReadWholeFileAtDisplayedRevision(t *testing.T) {
+	repo := appCanonical(diffRepo(t))
+	write(t, filepath.Join(repo, "a.txt"), "first\nsecond\nlast")
+	loc, err := clocT(t, repo, "a.txt", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := appwire.CheckoutReadQuery{Repo: loc.Repo, CheckoutPathQuery: appwire.CheckoutPathQuery{Path: "a.txt", Revision: loc.Revision}}
+	got, err := appCheckoutRead(t.Context(), repo, q)
+	if err != nil || got.Text != "first\nsecond\nlast" || got.Revision != loc.Revision {
+		t.Fatalf("file = %+v, %v", got, err)
+	}
+	write(t, filepath.Join(repo, "other.txt"), "new row")
+	_, err = appCheckoutRead(t.Context(), repo, q)
+	if wireCode(err) != appwire.CodeConflict {
+		t.Fatalf("stale revision: %v", err)
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/devname"
 )
 
 // The sentences of a pairing that are not errors, written once so that the
@@ -137,6 +139,7 @@ var platformWords = map[string]string{
 
 // ComputerLabel retains the name and adds a familiar platform when known.
 func ComputerLabel(name, platform string) string {
+	name = devname.Shown(name)
 	if word, ok := platformWords[platform]; ok {
 		return fmt.Sprintf("%s (%s)", name, word)
 	}
@@ -146,6 +149,7 @@ func ComputerLabel(name, platform string) string {
 // WantsToJoinLine tells the approving person which device is asking. A system
 // that has no familiar name is left out rather than shown as a raw word.
 func WantsToJoinLine(name, platform string) string {
+	name = devname.Shown(name)
 	if word, ok := platformWords[platform]; ok {
 		return fmt.Sprintf("%s (%s) wants to pair.", name, word)
 	}
@@ -166,6 +170,22 @@ func PairedControlLine(name string) string {
 
 // ApprovedLine is what the approving device says when it let one in.
 func ApprovedLine(name string) string { return name + " is now paired. " + PairedControlLine(name) }
+
+// PhoneWantsToConnectLine is the heading when a phone asks to connect.
+const PhoneWantsToConnectLine = "A phone wants to connect."
+
+// PhoneAccessLine states what a paired phone can and cannot do across the fleet.
+const PhoneAccessLine = "With Watch it can read chats, outputs, Library pages and saved allows. With Type it can start work, answer and revoke saved allows."
+
+// PhoneCheckQuestion is what the approving person is asked when a phone connects.
+func PhoneCheckQuestion(check string) string {
+	return "Check number " + check + ". Approve only if the phone shows the same number."
+}
+
+// ApprovedPhoneLine is what the approving computer says when it let a phone in.
+func ApprovedPhoneLine(name string) string {
+	return name + " is now paired as a phone. It can start chats and answer on every computer you have paired. Remove it in /devices."
+}
 
 // RecordUnsaidLine is what a device says when its own record did not reach the
 // directory after a pairing that itself worked: the pairing stands, and the

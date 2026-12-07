@@ -46,7 +46,7 @@ Two readers:
 
 | Piece | What it does |
 | --- | --- |
-| organization server | `codeaf factory serve` in team mode. Signs people in, keeps the access rules, mints each chat's model access, meters spend, and adds a person's own GitHub access to a chat's git. |
+| organization server | `codeaf factory serve` in team mode. Signs people in, keeps the access rules, mints each chat's model access, meters spend, holds the only provider key, meters every Factory model call through its Factory model door, and adds a person's own GitHub access to a chat's git. |
 | sessionhost | The machine hosted chats run on. Gives every chat its own Linux user and folder and fences its commands. Optional: only with hosted chats on. |
 | AgentField control plane | Routes factory work to the nodes. |
 | relay | The organization's own relay, `codeaf relay`: where members' computers pair, see each other, Move chats and open each other's chats live, so none of that needs the public one. It keeps each member's list of computers and no chat content. `codeaf pair --org <url>` pairs through it; an explicit `CODEAF_SYNC_URL` or `--via` still wins. |
@@ -149,6 +149,86 @@ The organization's policy (`GET` and `PUT /v1/org/policy`; only the operator cha
   hosted: the way to work on your own computer is the Personal account.
 - `max_session_cost_usd`: what one hosted chat may spend before its model calls are refused. Zero keeps
   `CODEAF_HOSTED_SESSION_CAP_USD` (five dollars). The monthly limit every person's spend is held to is set by the operator in Settings (twenty dollars by default).
+
+## Where Factory jobs run
+
+In an organization, Factory runs on the organization server. The stack's runner joins its server as the
+**organization's server runner**. The operator's `.env` names the server (`CODEAF_ORG_RUNNER_URL`), and the runner
+registers with its own Factory service access, so it has a service identity of its own and no person's sign-in.
+
+- **Which jobs it takes.** Any member's job. A person's own runner keeps its rule: that person's jobs, and unassigned
+  work in repositories they agreed to take. Unassigned work with nobody behind it is never the server runner's.
+- **Who a job runs as.** The member who started it. Model calls go through the Factory model door with the job's own
+  access. Git and GitHub go through the job's two doors on the server, which call GitHub with that member's GitHub
+  access (the access they stored on the server, or else their GitHub sign-in), for the job's own repository only, and
+  only while the server runner holds the job. The git door, `/v1/factory/git/{job}/github.com/{owner}/{repo}.git/...`,
+  carries clone, fetch and push. The GitHub API door, `/v1/factory/github/{job}/...`, carries `user`, reads of the job's
+  own repository's REST API (`repos/{owner}/{repo}/...`), writes to its pull requests and issues, and the four GraphQL
+  operations a job sends (mark ready, resolve a review thread, read review threads, page a thread's comments) for its
+  own repository only; any other GraphQL, every other repository and every other write are refused. A fetch or clone through the git door
+  is given up after 15 minutes, like a direct clone. The runner holds
+  no GitHub token: its clones, fetches, pushes and pull request calls for a job all go through that job's doors with
+  the runner's service access.
+- **Each door call is recorded.** The job, the member who started it, the repository, the door, the method, the kind
+  of call (fetch, push, or the API path's shape such as `pulls/:n`), its status, who called (the runner or the job's
+  own access) and when. `GET /v1/factory/git-audit[?job=N]` returns them: every record for an admin, a member's own
+  jobs' for that member.
+- **SWE-AF and PR-AF nodes.** A node whose reasoner declares a `git_access` input field is handed the job's doors and
+  a job git access (`cfg_...`, minted with the step's model grant and opening no model call) with each step, so its git and GitHub calls go as the member too
+  ([the contract](design/factory-git-access-contract.md)). The pinned SWE-AF and PR-AF do not declare it yet, so they
+  still clone and push with the stack's `GH_TOKEN`.
+- **No GitHub access.** The job is not failed. It waits in Needs you and asks the member who started it. They answer
+  yes once they have added their GitHub access, and the job goes back to the queue, or no to stop it.
+- **Who sees it.** The organization's job page shows these jobs with their live state and Needs you asks, spending caps
+  included, under the usual rule: whoever can read a job's repository sees the job, and only the member who started it
+  answers its asks. Admins and the operator also see the server runner in the runners list.
+
+## Factory spend
+
+The factory runner, SWE-AF and PR-AF hold no provider key. Each one holds a Factory model access of its own, which
+`./setup.sh` creates. They reach their model through the organization server's **Factory model door** at
+`/v1/factory/model`. The server holds the real key, makes each call and records it in the **Factory ledger**.
+
+- **Separate from chat spend.** The Factory ledger is never part of anyone's My space, any chat's total or any chat
+  limit. Chat spend is never part of a job's budget.
+- **Attributed.** Each call records its job, step, repo, role (worker, planner or checker), model and service, plus the
+  @handle of the person who started the job and the job's team.
+  - Before a step goes to its node, the runner opens the job's model access at the door. The node's calls, and the
+    runner's own calls for the job, are then the job's.
+  - If two jobs run on the same node at once, a node call cannot tell which job it belongs to. It is recorded under no
+    job and held to the smallest budget either job has left.
+- **Billed cost.** A call is recorded at what the provider billed: `usage.cost` in the reply, or OpenRouter's generation
+  receipt when a stream was cut. The door's quote is kept beside it, and a call that cost more than its quote is flagged.
+- **Budgets act before the call.** Each call is quoted against the smallest room left among four limits:
+  - the job's budget;
+  - the repo's monthly cap;
+  - the team's monthly cap;
+  - the organization's monthly Factory cap.
+
+  A call that would go past one of them is refused with a sentence that names the limit. Nothing is spent on it. Calls
+  still out hold their quotes, so jobs running at once never pass a shared cap between them.
+  - When the job's budget is the limit, the job pauses and asks the person who started it to raise the budget or stop.
+    A job with no budget of its own takes the policy's `job_budget_usd` as its budget when that stops it.
+  - When a repo, team or organization cap is the limit, the step ends with that cap's sentence.
+
+The caps are set in the policy's `factory` section. All of them are optional, and zero means no limit:
+
+- `job_budget_usd`: the budget for a job that has none of its own;
+- `monthly_cap_usd`: the organization's cap;
+- `repo_monthly_cap_usd`: caps per repo, keyed by `owner/name`;
+- `team_monthly_cap_usd`: caps per team, keyed by name.
+
+To read Factory spend:
+
+- `GET /v1/factory/spend?by=job|repo|person|team&window=month|30d`: spend for each group.
+- `GET /v1/factory/spend/jobs/{job}`: one job's quotes against what the provider billed.
+- `GET /v1/factory/spend/top`: the biggest spenders.
+
+The operator and named administrators read all of it. Everyone else reads only the jobs they started.
+[docs/design/factory-metering-wire.md](design/factory-metering-wire.md) has the fields.
+
+A solo factory, with no organization server, still calls its provider with its own key. That is the only Factory that
+does.
 
 The same policy holds the roles, whether new chats start private (the default for chats and hosted chats), who may share,
 who may move a chat (`chats.move_by`: `owner`, the default, or `manage`), who approves a tool call in a shared chat
@@ -352,10 +432,13 @@ It answers with an `access_token` the same way.
 - A hosted chat's sandbox has `python3`, `git`, `curl` and `openssh-client`, and no `pip`, `pytest`, `go`, `node`, `make` or
   `gcc`; a chat's user is not root and cannot install them. A project that needs more than the standard library cannot run its
   tests in a hosted chat today, and there is no setting that changes it.
-- SWE-AF, PR-AF and the runner call the model provider directly with their own copy of the key, not through the organization's model
-  door. Their spend is not in the spend table, in anyone's My space, or in any chat's or person's limit, and those limits do
-  not stop them. In one production-style run a factory job's own view said it cost `0.00027` while OpenRouter billed about $0.56 for
-  it. Put a credit limit on the key at the provider.
+- Factory spend goes through the Factory model door ("Factory spend" above).
+  - A node call made while two jobs run on the same node at once is recorded under no job. It is still held to the
+    smallest budget either job has left. Exact attribution in that case needs SWE-AF and PR-AF to forward a job's own access.
+  - The server does not save job grants. After a restart, the runner opens them again at its next step. A node call made
+    between the two is recorded under no job.
+  - A job's page shows the nodes' spend in its lifetime total (`lifetime_cost`), not in the current run's `cost`.
+  - Calls in flight together on different jobs can go past a shared repo or team cap by about their quotes.
 - GitHub sign-in and invitation mail are optional and untested in the stack; a username and password is the default way in.
 - One replica of each service; no high availability.
 

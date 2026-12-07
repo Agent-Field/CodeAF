@@ -29,7 +29,7 @@ const askDescription = "Ask only after the decision ladder is exhausted. Give a 
 // used it was the one tool deepseek-v4-flash could not call (2026-09-10: three
 // calls with the answers list rendered as a string). A structural test
 // (schema_test.go) keeps every belt schema free of references.
-const askBlockSchemaJSON = `{"type":"object","properties":{"kind":{"type":"string","enum":["text","diagram","table","diff","image","layout"]},"title":{"type":"string"},"body":{"type":"string","description":"Text or lines"},"rows":{"type":"array","description":"Table rows","items":{"type":"array","items":{"type":"string"}}},"path":{"type":"string","description":"Image path"}},"required":["kind"]}`
+const askBlockSchemaJSON = `{"type":"object","properties":{"kind":{"type":"string","enum":["text","diagram","table","diff","image","layout"]},"title":{"type":"string"},"body":{"type":"string"},"rows":{"type":"array","description":"Table rows","items":{"type":"array","items":{"type":"string"}}},"path":{"type":"string","description":"Image path"}},"required":["kind"]}`
 
 // askSchemaTemplate is the schema with BLOCK where the evidence block goes.
 //
@@ -64,7 +64,13 @@ const askBlockSchemaJSON = `{"type":"object","properties":{"kind":{"type":"strin
 // standing and the answer arrives later as a message. Rather than write the
 // exception twice, the verb says what to ask and `blocking.turn` says what comes
 // back — which is where a model reading one field at a time will find it.
-const askSchemaTemplate = `{"type":"object","properties":{"head":{"type":"string","description":"Decision in one sentence"},"kind":{"type":"string","enum":ASKKINDS,"description":"assumption options stand unless struck; ratify waits on nothing"},"form":{"type":"string","enum":FORMS,"description":"Smallest form evidence needs"},"reason":{"type":"string","description":"Why ask now after cheaper rungs"},"subject":{"type":"object","description":"Existing subject","properties":{"kind":{"type":"string","enum":SUBJECTS},"id":{"type":"integer","description":"Task id"},"callId":{"type":"string"},"ref":{"type":"string","description":"String id"},"name":{"type":"string"}}},"options":{"type":"array","description":"Answers, or assumptions that stand","items":{"type":"object","properties":{"key":{"type":"string","description":"A single digit, 1 upward"},"label":{"type":"string","description":"Short label"},"body":{"type":"string","description":"Meaning"},"consequence":{"type":"string","description":"What happens"},"safe":{"type":"boolean","description":"Changes nothing"},"widening":{"type":"boolean","description":"Grants more"},"blocks":{"type":"array","description":"Evidence","items":BLOCK},"dimensions":{"type":"object","description":"Value per axis","additionalProperties":{"type":"string"}}},"required":["key","label"]}},"input":{"type":"object","description":"checklist and pairs use the options; blanks and dial carry their shape here","properties":{"kind":{"type":"string","enum":INPUTS},"blanks":{"type":"array","description":"Named fields, kind blanks","items":{"type":"object","properties":{"label":{"type":"string"},"kind":{"type":"string","enum":BLANKS},"default":{"type":"string"},"choices":{"type":"array","description":"kind choice","items":{"type":"string"}}},"required":["label"]}},"dial":{"type":"object","description":"Number on a range, kind dial","properties":{"min":{"type":"number"},"max":{"type":"number"},"default":{"type":"number"},"labels":{"type":"array","description":"Words for the ends","items":{"type":"string"}}},"required":["min","max"]},"prompt":{"type":"string","description":"One line over the box"},"secret":{"type":"boolean","description":"A credential, never drawn back"}}},"pick":{"type":"object","properties":{"key":{"type":"string","description":"Option key"},"reason":{"type":"string"},"confidence":{"type":"string","enum":CONFIDENCE},"wouldChange":{"type":"string","description":"What would change it"}},"required":["key"]},"stakes":{"type":"string","enum":STAKES,"description":"Cost if wrong"},"blocking":{"type":"object","properties":{"turn":{"type":"boolean","description":"Default true stops your turn until they answer. false returns at once, keep working, their answer arrives as a message"},"tasks":{"type":"array","description":"Task names","items":{"type":"string"}}}},"scope":{"type":"array","description":"Allowed lifetimes","items":{"type":"string","enum":SCOPES}},"attach":{"type":"array","description":"Evidence before answers","items":BLOCK}},"required":["head","kind","reason","stakes"],"additionalProperties":false}`
+//
+// `questions` WAS BOUGHT THE SAME WAY. Several separate settings asked as one
+// free-text question is the failure it fixes (ask_questions.go), and its bytes
+// came out of descriptions that said a field's name back to the model:
+// `reason`, `stakes`, `label`, `subject`, `blocking.tasks`, `pick.wouldChange`
+// and a block's `body`.
+const askSchemaTemplate = `{"type":"object","properties":{"head":{"type":"string","description":"Decision in one sentence"},"kind":{"type":"string","enum":ASKKINDS,"description":"assumption options stand unless struck; ratify waits on nothing"},"form":{"type":"string","enum":FORMS,"description":"Smallest form evidence needs"},"reason":{"type":"string"},"subject":{"type":"object","properties":{"kind":{"type":"string","enum":SUBJECTS},"id":{"type":"integer","description":"Task id"},"callId":{"type":"string"},"ref":{"type":"string","description":"String id"},"name":{"type":"string"}}},"options":{"type":"array","description":"Answers, or assumptions that stand","items":{"type":"object","properties":{"key":{"type":"string","description":"A single digit, 1 upward"},"label":{"type":"string"},"body":{"type":"string","description":"Meaning"},"consequence":{"type":"string","description":"What happens"},"safe":{"type":"boolean","description":"Changes nothing"},"widening":{"type":"boolean","description":"Grants more"},"blocks":{"type":"array","description":"Evidence","items":BLOCK},"dimensions":{"type":"object","description":"Value per axis","additionalProperties":{"type":"string"}}},"required":["key","label"]}},"questions":{"type":"array","description":"One per separate setting","items":{"type":"object","properties":{"id":{"type":"string"},"question":{"type":"string"},"options":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"recommended":{"type":"boolean"},"detail":{"type":"string"}}}},"allow_other":{"type":"boolean"},"optional":{"type":"boolean"}}}},"input":{"type":"object","description":"checklist and pairs use the options; blanks and dial carry their shape here","properties":{"kind":{"type":"string","enum":INPUTS},"blanks":{"type":"array","description":"Named fields, kind blanks","items":{"type":"object","properties":{"label":{"type":"string"},"kind":{"type":"string","enum":BLANKS},"default":{"type":"string"},"choices":{"type":"array","description":"kind choice","items":{"type":"string"}}},"required":["label"]}},"dial":{"type":"object","description":"Number on a range, kind dial","properties":{"min":{"type":"number"},"max":{"type":"number"},"default":{"type":"number"},"labels":{"type":"array","description":"Words for the ends","items":{"type":"string"}}},"required":["min","max"]},"prompt":{"type":"string","description":"One line over the box"},"secret":{"type":"boolean","description":"A credential, never drawn back"}}},"pick":{"type":"object","properties":{"key":{"type":"string","description":"Option key"},"reason":{"type":"string"},"confidence":{"type":"string","enum":CONFIDENCE},"wouldChange":{"type":"string"}},"required":["key"]},"stakes":{"type":"string","enum":STAKES},"blocking":{"type":"object","properties":{"turn":{"type":"boolean","description":"Default true stops your turn until they answer. false returns at once, keep working, their answer arrives as a message"},"tasks":{"type":"array","items":{"type":"string"}}}},"scope":{"type":"array","description":"Allowed lifetimes","items":{"type":"string","enum":SCOPES}},"attach":{"type":"array","description":"Evidence before answers","items":BLOCK}},"required":["head","kind","reason","stakes"],"additionalProperties":false}`
 
 // askSchemaJSON is the wire schema: the template with the block written out in
 // full at both places it stands, and EVERY ENUM WRITTEN FROM THE CONSTANTS THE
@@ -100,18 +106,19 @@ func jsonEnum[T ~string](values []T) string {
 }
 
 type askArguments struct {
-	Head     string         `json:"head"`
-	Kind     AskKind        `json:"kind"`
-	Form     QuestionForm   `json:"form"`
-	Reason   string         `json:"reason"`
-	Subject  SubjectRef     `json:"subject"`
-	Options  []AnswerOption `json:"options"`
-	Input    InputShape     `json:"input"`
-	Pick     *Pick          `json:"pick"`
-	Stakes   Stakes         `json:"stakes"`
-	Blocking askBlocking    `json:"blocking"`
-	Scope    []AnswerScope  `json:"scope"`
-	Attach   []Block        `json:"attach"`
+	Head      string         `json:"head"`
+	Kind      AskKind        `json:"kind"`
+	Form      QuestionForm   `json:"form"`
+	Reason    string         `json:"reason"`
+	Subject   SubjectRef     `json:"subject"`
+	Options   []AnswerOption `json:"options"`
+	Questions []AskItem      `json:"questions"`
+	Input     InputShape     `json:"input"`
+	Pick      *Pick          `json:"pick"`
+	Stakes    Stakes         `json:"stakes"`
+	Blocking  askBlocking    `json:"blocking"`
+	Scope     []AnswerScope  `json:"scope"`
+	Attach    []Block        `json:"attach"`
 }
 
 // askBlocking is [Blocking] as the ASKER may write it, and the one difference is
@@ -177,7 +184,7 @@ func (a *Agent) raiseAsk(ctx context.Context, in askArguments) (string, bool, er
 	// `blocking.turn`, which is how a model says it has work in hand that does
 	// not depend on the answer. Either of them is enough to let the call carry on.
 	waits := in.Kind.Waits() && in.Blocking.waits()
-	q := Question{ID: id, Kind: QuestionAsk, Ask: in.Kind, Form: in.Form, Asker: Asker{Kind: AskerModel}, Head: in.Head, Reason: in.Reason, Subject: in.Subject, Options: in.Options, Input: in.Input, Pick: in.Pick, Stakes: in.Stakes, Scope: in.Scope, Attach: in.Attach,
+	q := Question{ID: id, Kind: QuestionAsk, Ask: in.Kind, Form: in.Form, Asker: Asker{Kind: AskerModel}, Head: in.Head, Reason: in.Reason, Subject: in.Subject, Options: in.Options, Questions: normalizeAskItems(in.Questions), Input: in.Input, Pick: in.Pick, Stakes: in.Stakes, Scope: in.Scope, Attach: in.Attach,
 		// AND WHICH STEP ASKED IT. A model may call `ask` three times in one
 		// batch, and those three questions are one moment to a person
 		// (question.go's [Question.Batch]).
@@ -660,6 +667,9 @@ func defaultAnswer(q Question, from string) Answer {
 		}
 	} else if q.Pick != nil {
 		answer.Key, answer.Picked = q.Pick.Key, []string{q.Pick.Key}
+	}
+	if len(q.Questions) > 0 {
+		answer.Answers, answer.LeftToAgent = q.RecommendedAnswers()
 	}
 	return answer
 }

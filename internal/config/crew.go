@@ -1319,6 +1319,22 @@ type CrewAsk struct {
 // headless run refuses unless told `-yes-spend`.
 var ErrCrewAtCap = errors.New("today's crew spend has reached the daily cap")
 
+// CrewAtCapError is [ErrCrewAtCap] for profileDir in the person's words: the
+// day's crew spend, the cap, and how to raise it or turn it off. It is still
+// the cap ([errors.Is] answers ErrCrewAtCap).
+func CrewAtCapError(profileDir string) error {
+	return crewAtCap{fmt.Sprintf("today's crew spend (%s) has reached the daily cap of %s · raise it or turn it off with /crew cap, or wait until midnight",
+		crewroute.Money(CrewHistory(profileDir).SpentUSD), crewroute.Money(CrewCapAt(profileDir)))}
+}
+
+type crewAtCap struct{ words string }
+
+func (c crewAtCap) Error() string { return c.words }
+
+// Stated says the cap's sentence is written for a person (internal/stated).
+func (c crewAtCap) Stated() string { return c.words }
+func (crewAtCap) Unwrap() error    { return ErrCrewAtCap }
+
 // CrewHistory is how the router's log reaches crew routing: today's crew
 // spend and the learned offsets, read out of the profile's router-events log
 // (internal/router's crew.go). It is a variable so a test can hand a day of
@@ -1473,7 +1489,8 @@ func OffsetKey(repo string, class crewroute.Class) string {
 // the task's ADMISSION, and the decision it answers is what the task runs for
 // its whole life, whatever changes on the profile after.
 //
-// In one-model mode ([TaskModelsModeAt]) every seat is the one model and
+// In one-model mode ([TaskModelsModeAt], or the default, [TaskModelsDefaultAt])
+// every seat is the one model and
 // nothing is routed. Otherwise a saved pin the allowed models no longer admit is
 // set aside for this task — the seat is routed — and the decision's warnings say
 // so; the pin itself stays saved.
@@ -1484,13 +1501,13 @@ func OffsetKey(repo string, class crewroute.Class) string {
 // [ErrCrewAtCap]; a seat nothing allowed can sit is a [*crewroute.NoEligibleError],
 // and is never seated on a model the allowed models leave out.
 func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
-	oneMode := TaskModelsModeAt(profileDir) == crewroute.ModeOne
+	one, haveOne, oneMode := taskModelsOneAt(profileDir)
 	autoOverride := false
 	for _, seat := range crewroute.Seats {
 		autoOverride = autoOverride || ask.AutoSeats[seat]
 	}
 	if oneMode && !autoOverride {
-		return routeOneModel(profileDir, ask)
+		return routeOneModel(profileDir, ask, one, haveOne)
 	}
 	reading := crewroute.Classify(ask.Task)
 	providers := CrewProvidersAt(profileDir)
@@ -1503,7 +1520,6 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 		pins = map[crewroute.Seat]crewroute.Pin{}
 		warnings = nil
 		refused = map[crewroute.Seat]*crewroute.NoEligibleError{}
-		one, haveOne := TaskOneModelAt(profileDir)
 		for _, seat := range crewroute.Seats {
 			if ask.AutoSeats[seat] {
 				continue

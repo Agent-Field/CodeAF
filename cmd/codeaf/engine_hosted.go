@@ -109,7 +109,7 @@ func hostedFence(workspace, profileDir string) (*executor.Fence, error) {
 	if strings.TrimSpace(workspace) == "" {
 		return nil, fmt.Errorf("codeaf does not know which folder this run works in, so it cannot keep its commands inside it")
 	}
-	words, err := config.JailAllowAt(executor.RepositoryOf(workspace), profileDir)
+	words, err := config.JailAllowFrom(executor.RepositoryOf(workspace), profileDir)
 	if err != nil {
 		return nil, err
 	}
@@ -126,8 +126,10 @@ func hostedFence(workspace, profileDir string) (*executor.Fence, error) {
 		CodeafHome:       home.Dir(),
 		OtherCodeafHomes: otherCodeafHomes(person),
 		StateDir:         state,
-		Allow:            executor.ParseFenceAllow(person, words...),
+		Allow:            executor.ParseFenceAllow(person, words.Owner...),
+		RepoAllow:        executor.ParseFenceAllow(person, words.Repository...),
 		Canvases:         []string{deskCanvasRoot(os.Getenv, person, runtime.GOOS)},
+		Closed:           factoryStoreClosed(),
 	})
 	if err != nil {
 		return nil, err

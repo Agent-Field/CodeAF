@@ -249,3 +249,42 @@ func TestTheWindowIgnoresEndpointsThatCannotTakeTheRequestsTools(t *testing.T) {
 		t.Fatalf("a request without tools measured against %d, want the smallest endpoint's 32768", got)
 	}
 }
+
+func TestDatedModelCanUseItsCatalogWindowWhenASmallerEndpointCannotFit(t *testing.T) {
+	forgetLanes(t)
+	const model = "deepseek/deepseek-v4.1-flash-1017"
+	server := lanestub.New(model,
+		lanestub.Lane{Name: "wide", Profile: lanestub.Profile{Tools: true, Context: 1048576}},
+		lanestub.Lane{Name: "narrow", Profile: lanestub.Profile{Tools: true, Context: 10000}},
+	)
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{APIKey: "test-key", BaseURL: server.URL(), Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lanes.Default().Sheet().Refresh(t.Context(), model); err != nil {
+		t.Fatal(err)
+	}
+	req := &ai.Request{Model: model, Messages: userMessages("Summarize the report.")}
+	knobs := callKnobs{contextBudget: ContextBudget{Window: 1048576, Reserve: 2048, PromptFloor: 13675}}
+	raw, err := client.encodeRequest(req, knobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Provider providerPrefs `json:"provider"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if !namesEndpoint(wire.Provider.Ignore, "narrow") || namesEndpoint(wire.Provider.Ignore, "wide") {
+		t.Fatalf("routing preferences = %+v, want narrow endpoint excluded", wire.Provider)
+	}
+	knobs.hedgeLane = "narrow"
+	_, err = client.encodeRequest(req, knobs)
+	failure, ok := RefusalFrom(err)
+	if !ok || !failure.Local || failure.ContextLimit != 10000 {
+		t.Fatalf("pinned small endpoint should still refuse before dispatch: %v", err)
+	}
+
+}

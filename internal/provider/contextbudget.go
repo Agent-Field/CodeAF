@@ -162,6 +162,42 @@ const minimumContextThinking = 1024
 // It grows with small windows and is bounded on million-token models.
 func ContextSafetyTokens(window int) int { return min(8192, max(512, window/20)) }
 
+// contextPreferences excludes known small endpoints only when an eligible
+// endpoint advertises enough room. A hard demand or a preference-free request
+// keeps its original window and may still be refused before dispatch.
+func (c *Client) contextPreferences(model string, prefs *providerPrefs, claimed, prompt, answer int, tools bool) *providerPrefs {
+	if c.config.Direct || !c.baseServesLanes() || !c.carriesPreferences() ||
+		c.routing() == RoutingOff || c.pinnedLaneFor(model) != "" || (prefs != nil && len(prefs.Only) > 0) {
+		return prefs
+	}
+	fits := func(window int) bool {
+		return window > 0 && window-ContextSafetyTokens(window)-prompt >= answer
+	}
+	var small, wide []string
+	for _, row := range lanes.Default().Sheet().Rows(laneModel(model)) {
+		if tools && !row.Facts.Tools || prefs != nil && namesEndpoint(prefs.Ignore, row.ID.Lane) {
+			continue
+		}
+		if fits(min(claimed, row.Facts.Context)) {
+			wide = append(wide, row.ID.Lane)
+		} else if row.Facts.Context > 0 {
+			small = append(small, row.ID.Lane)
+		}
+	}
+	if len(small) == 0 {
+		return prefs
+	}
+	for _, lane := range wide {
+		if !namesEndpoint(small, lane) {
+			if prefs == nil {
+				prefs = &providerPrefs{}
+			}
+			return prefs.strike(small, "")
+		}
+	}
+	return prefs
+}
+
 // budgetWire checks the encoded input and sizes a TOTAL output allowance,
 // including thinking. It sends a ceiling when the natural answer would not
 // fit behind the prompt, or when a thinking budget needs room above it. It returns the
@@ -174,12 +210,12 @@ func ContextSafetyTokens(window int) int { return min(8192, max(512, window/20))
 // nothing in the conversation to compact (2026-09-28). So the budget shrinks
 // to the room the prompt leaves, and a request is refused only when the prompt
 // does not leave room for a short answer — the one case compaction can fix.
-func (c *Client) budgetWire(request *ai.Request, knobs callKnobs, messages, tools []json.RawMessage, prefs *providerPrefs, ceiling int, hasCeiling bool, thinking int) (int, bool, int, error) {
+func (c *Client) budgetWire(request *ai.Request, knobs callKnobs, messages, tools []json.RawMessage, prefs **providerPrefs, ceiling int, hasCeiling bool, thinking int) (int, bool, int, error) {
 	if knobs.contextBudget.Window <= 0 {
 		return ceiling, hasCeiling, thinking, nil
 	}
 	model := c.modelFor(request)
-	window, stated := c.servingWindowStated(model, prefs, knobs.contextBudget.Window, len(tools) > 0)
+	window, stated := c.servingWindowStated(model, *prefs, knobs.contextBudget.Window, len(tools) > 0)
 	weight := 0
 	for _, message := range messages {
 		weight += len(message)
@@ -197,6 +233,15 @@ func (c *Client) budgetWire(request *ai.Request, knobs callKnobs, messages, tool
 		}
 	}
 	prompt := max((weight+3)/4, knobs.contextBudget.PromptFloor)
+	answer := minimumContextAnswer
+	if hasCeiling {
+		answer = min(answer, ceiling)
+	}
+	if !stated && !knobs.noProvider && !knobs.relaxed.has(relaxEndpointFilter) &&
+		window-ContextSafetyTokens(window)-prompt < min(answer, max(1, window/8)) {
+		*prefs = c.contextPreferences(model, *prefs, knobs.contextBudget.Window, prompt, answer, len(tools) > 0)
+		window, stated = c.servingWindowStated(model, *prefs, knobs.contextBudget.Window, len(tools) > 0)
+	}
 	if !hasCeiling {
 		ceiling = min(knobs.contextBudget.Reserve, window/4)
 		if ceiling <= 0 {

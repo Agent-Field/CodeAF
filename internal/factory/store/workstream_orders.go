@@ -29,14 +29,21 @@ CREATE TABLE IF NOT EXISTS workstream_orders (
 );
 CREATE INDEX IF NOT EXISTS workstream_orders_ws ON workstream_orders (ws, seq);
 CREATE INDEX IF NOT EXISTS workstream_orders_next ON workstream_orders (next_ms);
+CREATE TABLE IF NOT EXISTS workstream_order_trust_events (
+	ws TEXT NOT NULL,
+	id TEXT NOT NULL,
+	rev INTEGER NOT NULL,
+	doc TEXT NOT NULL,
+	PRIMARY KEY (ws, id, rev)
+);
 `
 
 // ErrWorkstreamOrderGone is an order not kept in the workstream named.
-var ErrWorkstreamOrderGone = errors.New("standing order not found")
+var ErrWorkstreamOrderGone = errors.New("automation not found")
 
 // ErrWorkstreamOrderChanged is a write made over an order changed since it
 // was read.
-var ErrWorkstreamOrderChanged = errors.New("the standing order changed since it was read")
+var ErrWorkstreamOrderChanged = errors.New("the automation changed since it was read")
 
 // WorkstreamOrders are ws's orders, oldest first.
 func (st *Store) WorkstreamOrders(ws string) ([]factory.WorkstreamOrder, error) {
@@ -47,6 +54,48 @@ func (st *Store) WorkstreamOrders(ws string) ([]factory.WorkstreamOrder, error) 
 	return ordersIn(db, `ws = ? ORDER BY seq`, ws)
 }
 
+// WorkstreamOrderEvents reads the recorded trust changes of an existing order.
+func (st *Store) WorkstreamOrderEvents(ws, id string) ([]factory.WorkstreamOrderTrustEvent, error) {
+	db, err := st.wsDB(false)
+	if err != nil {
+		return nil, err
+	}
+	if db == nil {
+		return nil, ErrWorkstreamOrderGone
+	}
+	// The left join checks existence and reads the history in one snapshot.
+	rows, err := db.Query(`SELECT e.doc FROM workstream_orders o
+		LEFT JOIN workstream_order_trust_events e ON e.ws = o.ws AND e.id = o.id
+		WHERE o.ws = ? AND o.id = ? ORDER BY e.rev`, ws, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := []factory.WorkstreamOrderTrustEvent{}
+	found := false
+	for rows.Next() {
+		found = true
+		var doc sql.NullString
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		if doc.Valid {
+			var event factory.WorkstreamOrderTrustEvent
+			if err := json.Unmarshal([]byte(doc.String), &event); err != nil {
+				return nil, err
+			}
+			events = append(events, event)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, ErrWorkstreamOrderGone
+	}
+	return events, nil
+}
+
 // DueWorkstreamOrders are the orders switched on whose next run is at or
 // before now, across every workstream, soonest first.
 func (st *Store) DueWorkstreamOrders(now time.Time) ([]factory.WorkstreamOrder, error) {
@@ -55,6 +104,26 @@ func (st *Store) DueWorkstreamOrders(now time.Time) ([]factory.WorkstreamOrder, 
 		return nil, err
 	}
 	return ordersIn(db, `next_ms > 0 AND next_ms <= ? ORDER BY next_ms`, now.UnixMilli())
+}
+
+// SpeakingWorkstreamOrders are every workstream's reminders and watches, the
+// orders that say lines to the person who made them.
+func (st *Store) SpeakingWorkstreamOrders() ([]factory.WorkstreamOrder, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	all, err := ordersIn(db, `1 = 1 ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, o := range all {
+		if o.Speaks() {
+			out = append(out, o)
+		}
+	}
+	return out, nil
 }
 
 // NextWorkstreamOrder is when the soonest order switched on next runs, zero
@@ -139,6 +208,17 @@ func (w OrderWrite) Put(o factory.WorkstreamOrder, rev int) error {
 	return err
 }
 
+// AppendTrustEvent records a trust change in the same write as the new order.
+func (w OrderWrite) AppendTrustEvent(ws string, event factory.WorkstreamOrderTrustEvent) error {
+	doc, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	_, err = w.tx.Exec(`INSERT INTO workstream_order_trust_events (ws, id, rev, doc) VALUES (?, ?, ?, ?)`,
+		ws, event.OrderID, event.Rev, string(doc))
+	return err
+}
+
 // Delete takes order id of ws away.
 func (w OrderWrite) Delete(ws, id string) error {
 	res, err := w.tx.Exec(`DELETE FROM workstream_orders WHERE ws = ? AND id = ?`, ws, id)
@@ -148,11 +228,32 @@ func (w OrderWrite) Delete(ws, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrWorkstreamOrderGone
 	}
-	return nil
+	_, err = w.tx.Exec(`DELETE FROM workstream_order_trust_events WHERE ws = ? AND id = ?`, ws, id)
+	return err
 }
 
 // EditWorkstreamOrders runs edit in one transaction under the workstreams'
 // cross-process lock. An error from edit writes nothing.
 func (st *Store) EditWorkstreamOrders(edit func(w OrderWrite) error) error {
 	return st.wsTx(func(tx *sql.Tx) error { return edit(OrderWrite{tx: tx}) })
+}
+
+// TriggeredWorkstreamOrders are the orders switched on that run on an event
+// rather than a schedule, across every workstream, oldest first.
+func (st *Store) TriggeredWorkstreamOrders() ([]factory.WorkstreamOrder, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	all, err := ordersIn(db, `next_ms = 0 ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, o := range all {
+		if o.On && o.Trigger != nil {
+			out = append(out, o)
+		}
+	}
+	return out, nil
 }

@@ -64,6 +64,16 @@ A shortcut can also point at a Library document: Copy Link on the document in th
 
 A workstream inside another one shows its parent's files as one folder, "From <parent>", read-only there: open and copy their links, but rename, move and delete them in the parent.
 
+## Organize files between organization workstreams
+
+Organize can preview a selection of files and their destination for free.
+Confirm to move the batch. If a file or workstream changed after review, open
+a fresh preview. Files made by a chat stay at their source. Organize places a
+**Chat output** shortcut in the destination. Opening it requires permission
+to read both workstreams. A canvas moves with its file if you can manage it.
+Imported sources move with their files. An imported chat reference gets a
+shortcut.
+
 ## add a file to the Library — keep a workstream file for every workstream
 
 Add to Library, in a file's right-click menu, keeps the file's words in your Library, where every workstream and agent can read them. A note shows for five seconds with Undo; nothing is kept if you press it. This is the only way something in a workstream reaches the Library.

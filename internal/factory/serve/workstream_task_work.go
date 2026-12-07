@@ -80,9 +80,7 @@ func (h *Handler) taskWorkOfLocked(key taskRunKey) *taskWork {
 	if !w.loaded {
 		w.loaded = true
 		w.entries, w.seq = readAgentEntries(h.taskWorkFile(key))
-		if raw, err := os.ReadFile(h.taskWorkSpentFile(key)); err == nil {
-			w.usd, _ = strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
-		}
+		w.usd = h.readTaskSpend(key)
 	}
 	return w
 }
@@ -96,6 +94,20 @@ func (h *Handler) taskWorkFile(key taskRunKey) string {
 // taskWorkSpentFile keeps what key's runs have spent, in dollars.
 func (h *Handler) taskWorkSpentFile(key taskRunKey) string {
 	return filepath.Join(h.taskRunDir(key.ws, key.task), "spent")
+}
+
+// readTaskSpend reads the existing, settled task total. Hold the desk lock
+// while reading so a run's settlement cannot race with this read.
+func (h *Handler) readTaskSpend(key taskRunKey) float64 {
+	if !filepath.IsLocal(key.task) || filepath.Base(key.task) != key.task {
+		return 0
+	}
+	raw, err := os.ReadFile(h.taskWorkSpentFile(key))
+	if err != nil {
+		return 0
+	}
+	usd, _ := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
+	return usd
 }
 
 // addTaskWorkEntry keeps one line of key's conversation and publishes it to

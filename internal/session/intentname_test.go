@@ -557,7 +557,10 @@ func TestTheNameAndTheRequestAreBounded(t *testing.T) {
 		} else if got != OpeningName(strings.Repeat("a long, rambling opening sentence. ", 400), nil) || completer.asks() != 2 {
 			t.Fatalf("unrepairable answer did not preserve placeholder after two calls: %q (%d calls)", got, completer.asks())
 		}
-		if body := completer.ask(0).request(); utf8.RuneCountInString(body) > 1200 {
+		// The bound is the clipped opening, the instruction and a little framing;
+		// it moved with the instruction when 76338246bf gave both namers one
+		// naming convention, and does not move with what was typed.
+		if body := completer.ask(0).request(); utf8.RuneCountInString(body) > intentWordsClip+utf8.RuneCountInString(intentPrompt)+200 {
 			t.Fatalf("the request was %d characters for a message of %d", utf8.RuneCountInString(body), 400*35)
 		}
 	}
@@ -1001,8 +1004,9 @@ func TestVagueGreetingKeepsPlaceholderAfterOneSecondChance(t *testing.T) {
 			if c.asks() != 2 || a.Title() != "hi" {
 				t.Fatalf("calls = %d, Title() = %q, want 2 calls and hi", c.asks(), a.Title())
 			}
+			// The grounding words are 76338246bf's one naming convention.
 			for n := 0; n < 2; n++ {
-				if !strings.Contains(c.ask(n).request(), "KEEP_NAME") || !strings.Contains(c.ask(n).request(), "Do not invent") {
+				if !strings.Contains(c.ask(n).request(), "KEEP_NAME") || !strings.Contains(c.ask(n).request(), "invent none") {
 					t.Fatal("namer lacks grounded-name instruction")
 				}
 			}

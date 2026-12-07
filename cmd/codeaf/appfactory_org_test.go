@@ -552,3 +552,131 @@ func TestOrgMethodsOnAnOlderServer(t *testing.T) {
 		t.Fatalf("an older server's teams = %#v", me.Teams)
 	}
 }
+
+func TestOrgPersonalSessionsUseTheCurrentConnection(t *testing.T) {
+	o, wire, connection := attachOrg(t)
+	o.mu.Lock()
+	o.answer = func(method, uri string) (int, any) {
+		switch method + " " + uri {
+		case "GET /v1/me/sessions":
+			return 200, api.Sessions{Sessions: []api.Session{{ID: "mine", Current: true}, {ID: "other"}}}
+		case "POST /v1/me/sessions/signout-others":
+			return 200, api.SignedOut{SignedOut: 1}
+		default:
+			return 0, nil
+		}
+	}
+	o.mu.Unlock()
+	var sessions api.Sessions
+	wire.must("factory.org_sessions", map[string]any{"connection": connection}, &sessions)
+	if len(sessions.Sessions) != 2 || !sessions.Sessions[0].Current {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	var ended api.SignedOut
+	wire.must("factory.org_sessions_end_others", map[string]any{"connection": connection}, &ended)
+	if ended.SignedOut != 1 {
+		t.Fatalf("ended = %+v", ended)
+	}
+}
+
+func TestOrgSearchScopeNeverSendsAReplacementCredential(t *testing.T) {
+	server, wire, id := attachOrg(t)
+	server.answer = func(method, uri string) (int, any) {
+		switch uri {
+		case "/v1/searchref/work?query=launch":
+			wire.backend.factoryHub().hold(id, "replacement-fixture-token", 0)
+			return 200, api.WorkHome{}
+		case "/v1/searchref/people?query=launch":
+			t.Error("directory request left after the sign-in changed")
+			return 200, api.People{}
+		}
+		return 0, nil
+	}
+	wire.mustFail("search.all", map[string]any{"connection": id, "query": "launch"}, appwire.CodeConflict)
+}
+
+func TestOrgSearchReadLeavesConnectionAndSubscriptionUntouched(t *testing.T) {
+	server, wire, id := attachOrg(t)
+	server.answer = func(_ string, uri string) (int, any) {
+		if uri == "/v1/searchref/people?query=mia" {
+			return 200, api.People{}
+		}
+		return 0, nil
+	}
+	hub := wire.backend.factoryHub()
+	hub.mu.Lock()
+	delete(hub.seen, id)
+	hub.stopOrgFollowLocked(id)
+	hub.mu.Unlock()
+	wire.must("org.people.mention_candidates", map[string]any{"connection": id, "query": "mia"}, nil)
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if _, ok := hub.seen[id]; ok || hub.orgFollow[id] != nil {
+		t.Fatal("passive picker touched the connection or opened an event subscription")
+	}
+}
+
+func TestOrganizationPeopleRPCsUseOldFactoryHTTPRoutes(t *testing.T) {
+	server, wire, id := attachOrg(t)
+	var probes int
+	server.answer = func(_ string, uri string) (int, any) {
+		switch uri {
+		case "/v1/searchref/people?query=mia", "/v1/searchref/me":
+			probes++
+			return http.StatusNotFound, map[string]string{"error": api.EndpointNotFound}
+		case "/v1/people?query=mia":
+			return http.StatusOK, json.RawMessage(`{"people":[{"handle":"mia","name":"Mia"}]}`)
+		case "/v1/me":
+			return http.StatusOK, json.RawMessage(`{"handle":"santosh"}`)
+		case "/v1/work":
+			return http.StatusOK, json.RawMessage(`{"tasks":[{"id":"t1","ws":"launch","state":"needs","owner":{"kind":"person","id":"santosh"},"ask":{"id":"a1","title":"Confirm?","by":{"kind":"person","id":"mia"}}}]}`)
+		default:
+			t.Errorf("unexpected legacy Factory read %s", uri)
+			return http.StatusNotFound, map[string]string{"error": api.EndpointNotFound}
+		}
+	}
+	var search struct {
+		People []struct {
+			Handle  string
+			Related []json.RawMessage
+		}
+	}
+	wire.must("org.people.search", map[string]any{"connection": id, "query": "mia"}, &search)
+	if len(search.People) != 1 || search.People[0].Handle != "mia" || len(search.People[0].Related) != 1 {
+		t.Fatalf("legacy search result: %+v", search)
+	}
+	var summary struct{ Asks []json.RawMessage }
+	wire.must("org.people.ask_summary", map[string]any{"connection": id, "person": "mia"}, &summary)
+	if len(summary.Asks) != 1 || probes != 2 {
+		t.Fatalf("legacy Ask reply: %+v, probes=%d", summary, probes)
+	}
+}
+
+func TestOrganizationPeopleSearchAllowsOnlyConfirmedTokenlessSoloFactory(t *testing.T) {
+	for _, mode := range []string{api.FactorySolo, api.FactoryTeam} {
+		t.Run(mode, func(t *testing.T) {
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/me" && r.URL.Path != "/v1/about" {
+					t.Errorf("unexpected anonymous Factory read: %s", r.URL.Path)
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				orgJSON(w, 200, api.Me{Contract: api.Contract, Mode: mode, Factory: api.Factory{Name: "Fixture"}})
+			}))
+			defer host.Close()
+			wire := newFactoryWire(t, testFactoryHub(t))
+			var conn appwire.FactoryConnection
+			wire.must("factory.attach", map[string]any{"url": host.URL}, &conn)
+			params := map[string]any{"connection": conn.ID, "query": "mia"}
+			if mode == api.FactoryTeam {
+				wire.mustFail("org.people.search", params, appwire.CodeSignedOut)
+				return
+			}
+			var reply struct{ People []json.RawMessage }
+			wire.must("org.people.search", params, &reply)
+			if reply.People == nil || len(reply.People) != 0 {
+				t.Fatalf("solo directory = %+v", reply)
+			}
+		})
+	}
+}

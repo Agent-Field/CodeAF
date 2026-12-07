@@ -105,7 +105,7 @@ func runFixture(t *testing.T, agent *Agent, ground string, models []string, exit
 func TestASettledRunWritesItsCheckExitsOnItsWorkModel(t *testing.T) {
 	agent, dir := journalledAgent(t)
 	run := runFixture(t, agent, dir, []string{"m/flash"}, map[string]int{"go test ./...": 0, "go vet ./...": 1})
-	agent.recordRunProven(run)
+	agent.recordRunAssessment(run, false)
 	rows := ledgerRowsFor(t, agent.config.SessionFile)
 	if len(rows) != 1 {
 		t.Fatalf("rows %+v", rows)
@@ -122,7 +122,7 @@ func TestASettledRunWritesItsCheckExitsOnItsWorkModel(t *testing.T) {
 func TestARunWithACheckThatCouldNotRunWritesNothing(t *testing.T) {
 	for _, code := range []int{126, 127, -1} {
 		agent, dir := journalledAgent(t)
-		agent.recordRunProven(runFixture(t, agent, dir, []string{"m/flash"}, map[string]int{"go test ./...": 0, "golint ./...": code}))
+		agent.recordRunAssessment(runFixture(t, agent, dir, []string{"m/flash"}, map[string]int{"go test ./...": 0, "golint ./...": code}), false)
 		if rows := ledgerRowsFor(t, agent.config.SessionFile); len(rows) != 0 {
 			t.Errorf("a pass beside exit %d wrote %+v", code, rows)
 		}
@@ -133,12 +133,12 @@ func TestARunWithACheckThatCouldNotRunWritesNothing(t *testing.T) {
 // run's model, and a free model beside a paid one is a second model.
 func TestAFreeAnswerCountsAsAModel(t *testing.T) {
 	agent, dir := journalledAgent(t)
-	agent.recordRunProven(runFixture(t, agent, dir, []string{"free:m/free"}, map[string]int{"go test ./...": 0}))
+	agent.recordRunAssessment(runFixture(t, agent, dir, []string{"free:m/free"}, map[string]int{"go test ./...": 0}), false)
 	if rows := ledgerRowsFor(t, agent.config.SessionFile); len(rows) != 1 || rows[0].Model != "m/free" || rows[0].Outcome != competence.Passed {
 		t.Fatalf("a free model's run wrote %+v", rows)
 	}
 	other, otherDir := journalledAgent(t)
-	other.recordRunProven(runFixture(t, other, otherDir, []string{"m/a", "free:m/b"}, map[string]int{"go test ./...": 0}))
+	other.recordRunAssessment(runFixture(t, other, otherDir, []string{"m/a", "free:m/b"}, map[string]int{"go test ./...": 0}), false)
 	if rows := ledgerRowsFor(t, other.config.SessionFile); len(rows) != 0 {
 		t.Fatalf("a paid and a free model wrote %+v", rows)
 	}
@@ -181,7 +181,7 @@ func TestARunWithNoSingleWorkModelOrNoRunCheckWritesNothing(t *testing.T) {
 		"built beside answered": {[]string{"m/flash", "built:m/flash"}, map[string]int{"go test ./...": 0}},
 	} {
 		agent, dir := journalledAgent(t)
-		agent.recordRunProven(runFixture(t, agent, dir, fixture.models, fixture.exits))
+		agent.recordRunAssessment(runFixture(t, agent, dir, fixture.models, fixture.exits), false)
 		if rows := ledgerRowsFor(t, agent.config.SessionFile); len(rows) != 0 {
 			t.Errorf("%s wrote %+v", name, rows)
 		}
@@ -229,12 +229,12 @@ func TestAJoinedRunIsNoEvidenceAndAPlannerIsNotTheWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	run.joined = []uint64{8}
-	agent.recordRunProven(run)
+	agent.recordRunAssessment(run, false)
 	if rows := ledgerRowsFor(t, agent.config.SessionFile); len(rows) != 0 {
 		t.Fatalf("a joined run wrote %+v", rows)
 	}
 	run.joined = nil
-	agent.recordRunProven(run)
+	agent.recordRunAssessment(run, false)
 	rows := ledgerRowsFor(t, agent.config.SessionFile)
 	if len(rows) != 1 || rows[0].Model != "m/flash" {
 		t.Fatalf("the planner's spend moved the work's model: %+v", rows)

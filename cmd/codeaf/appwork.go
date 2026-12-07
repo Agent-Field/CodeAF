@@ -15,6 +15,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -22,6 +23,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/Agent-Field/codeaf/internal/devname"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"sync/atomic"
 	"time"
 
@@ -252,7 +256,11 @@ func appTaskOf(agent string, notice *session.TaskNotice, proposal bool, phase st
 		ID:        appTaskID(agent, notice.ID), Agent: agent, Title: notice.Title, State: state, Group: notice.Run, UpdatedAt: now,
 		Irreversible: notice.Irreversible, YourCall: state == appwire.TaskUnverified,
 		Result: redact.Secrets(strings.TrimSpace(notice.Result)), Files: appFiles(notice.Changed), SpentUSD: appFigure(notice.CostUSD),
-		Worker: strings.TrimSpace(notice.Worker),
+		Worker: strings.TrimSpace(notice.Worker), Waiting: redact.Secrets(notice.WaitingWords()),
+		RunsOn: appTaskRunsOn(notice),
+	}
+	if notice.RetriedAs != 0 {
+		task.RetriedAs = appTaskID(agent, notice.RetriedAs)
 	}
 	// A FAILED TASK SAYS WHAT STOPPED IT. A run row that ended without working
 	// carries its reason as the report and no result — a hand-off whose run never
@@ -330,12 +338,15 @@ func appTaskOfView(agent string, view session.AppTaskView) appwire.Task {
 	if n != 0 {
 		id = appTaskID(agent, n)
 	}
-	task := appwire.Task{Retryable: view.Retryable, ID: id, Agent: agent, Group: view.Group, Parent: view.Parent, Title: view.Title, Result: redact.Secrets(view.Result), Files: appFiles(view.Files), BudgetUSD: appFigure(view.Cap), SpentUSD: appFigure(view.Spent)}
+	task := appwire.Task{Retryable: view.Retryable, ID: id, Agent: agent, Group: view.Group, Parent: view.Parent, Title: view.Title, Result: redact.Secrets(view.Result), Files: appFiles(view.Files), BudgetUSD: appFigure(view.Cap), SpentUSD: appFigure(view.Spent), Waiting: redact.Secrets(view.Waiting)}
 	if p, err := strconv.ParseUint(view.Parent, 10, 64); err == nil {
 		task.Parent = ""
 		if p != 0 {
 			task.Parent = appTaskID(agent, p)
 		}
+	}
+	if next, err := strconv.ParseUint(view.RetriedAs, 10, 64); err == nil && next != 0 {
+		task.RetriedAs = appTaskID(agent, next)
 	}
 	switch view.State {
 	case "waiting", "paused":
@@ -360,6 +371,18 @@ func appTaskOfView(agent string, view session.AppTaskView) appwire.Task {
 	task.Model, task.StartedBy = view.Model, view.Origin
 	task.Source, task.Dismissed = appSourceOf(view.Source), view.Dismissed
 	task.Program, task.Ending, task.Branch = view.RunProgram, view.Ending, view.Branch
+	task.BaseBranch, task.BaseCommit = strings.TrimSpace(view.Home), strings.TrimSpace(view.HomeSha)
+	if task.BaseBranch == "" {
+		task.BaseBranch = view.BaseBranch
+	}
+	task.Commits = view.Commits
+	for _, c := range view.Checks {
+		check := appwire.TaskCheck{Label: redact.Secrets(c.Label), Basis: c.Basis, Outcome: c.Outcome, Seconds: c.Seconds, Notes: redact.Secrets(c.Notes)}
+		for _, r := range c.Runs {
+			check.Runs = append(check.Runs, appwire.TaskCheckRun{Command: redact.Secrets(r.Command), Exit: r.Exit})
+		}
+		task.Checks = append(task.Checks, check)
+	}
 	if !view.FinishedAt.IsZero() && (task.State == appwire.TaskDone || task.State == appwire.TaskFailed) {
 		ended := view.FinishedAt
 		task.FinishedAt = &ended
@@ -718,6 +741,18 @@ func (b *appBackend) GetTask(id string) (appwire.TaskPage, error) {
 		}
 	})
 	page := appwire.TaskPage{Task: task, Result: task.Result, Files: task.Files, Brief: view.Brief, Program: appTaskProgram(view.Program)}
+	// The branch's own account, when git can read it: each file with its kind
+	// of change and line counts (W06 Files changed).
+	if len(view.FileChanges) > 0 {
+		page.Files = make([]appwire.FileChange, 0, len(view.FileChanges))
+		for _, f := range view.FileChanges {
+			page.Files = append(page.Files, appwire.FileChange{Path: f.Path, Add: f.Added, Del: f.Removed, Change: f.Change, OldPath: f.From})
+		}
+	}
+	for _, e := range view.Timeline {
+		page.Timeline = append(page.Timeline, appwire.TaskTimelineEntry{Phase: e.Phase, At: e.At, Round: e.Round, Rounds: e.Rounds, Text: redact.Secrets(e.Text)})
+	}
+	page.ThinkingTokens = view.ThinkingTokens
 	at := b.now()
 	page.Log = appTaskLog(agent, task.ID, view, at)
 	for i, note := range view.Notes {
@@ -815,18 +850,99 @@ func appTaskStepEntry(agent, task string, step session.AppTaskStep, at int, now 
 	}
 	entry.ToolFacts = appStepFacts(step)
 	entry.ToolFacts.Task = task
+	entry.Label = appSavedStepLabel(step.Tool, "", step.Args, step.OK, entry.ToolFacts.Refused || entry.ToolFacts.RejectedBeforeRun)
+	entry.StepMeaning = appRedactedMeaning(session.ToolStepMeaning(session.StepCall{Tool: step.Tool, Service: step.Service, Connector: step.ServiceName,
+		Args: step.Args, Output: step.Detail, Ended: !step.Running, OK: step.OK == nil || *step.OK, Refused: step.Refused}))
+	if step.Tool == appShareTool {
+		entry.OK, entry.Detail = appShareOutcome(step.Detail, step.OK)
+		entry.ToolFacts.Input = nil
+		entry.ToolFacts.Tail = nil
+	}
 	return entry
 }
 
 // appStepTitle is the one line the row shows for a step: what it was asked to
 // do where the record kept that, and the call's own gloss otherwise.
 func appStepTitle(step session.AppTaskStep) string {
+	if step.Tool == appShareTool || step.Source == session.AppStepTrajectory && step.Tool != "" && step.Tool != "bash" {
+		return appStepActionTitle(step)
+	}
 	for _, said := range []string{step.Command, step.Target, step.Text} {
 		if said = strings.TrimSpace(said); said != "" {
 			return said
 		}
 	}
 	return step.Tool
+}
+
+const (
+	appShareTool  = "share_deliverable"
+	appShareTitle = "Share deliverable"
+)
+
+func appShareOutcome(output string, ok *bool) (*bool, string) {
+	if ok != nil && *ok {
+		return ok, ""
+	}
+	status, reason := appShareReceiptOutcome(output)
+	if ok == nil && status != "" {
+		accepted := status == session.ShareOpAccepted
+		ok = &accepted
+	}
+	if ok == nil || *ok {
+		return ok, ""
+	}
+	reason = appDetail(redact.Secrets(reason))
+	if reason == "" {
+		reason = "The files were not shared."
+	}
+	return ok, reason
+}
+
+// The status appears ahead of file metadata, which may be clipped in a
+// trajectory. Read complete fields only and never display their raw JSON.
+func appShareReceiptOutcome(output string) (status, reason string) {
+	decoder := json.NewDecoder(strings.NewReader(output))
+	if first, err := decoder.Token(); err != nil || first != json.Delim('{') {
+		return "", ""
+	}
+	for decoder.More() {
+		field, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			break
+		}
+		switch field {
+		case "status":
+			_ = json.Unmarshal(value, &status)
+		case "reason":
+			_ = json.Unmarshal(value, &reason)
+		}
+	}
+	return status, reason
+}
+
+// Compact labels come from the registered action, without its arguments,
+// command, result, or tool identifier.
+func appStepActionTitle(step session.AppTaskStep) string {
+	if step.Tool == appShareTool {
+		return appShareTitle
+	}
+	if title := appActionTitles[session.ActionCategoryForTool(step.Tool)]; title != "" {
+		return title
+	}
+	return "Task step"
+}
+
+var appActionTitles = map[session.ActionCategory]string{
+	session.ActionSearch: "Search", session.ActionRead: "Read", session.ActionEdit: "Edit",
+	session.ActionCreate: "Create", session.ActionRun: "Run command", session.ActionTest: "Test",
+	session.ActionBrowse: "Browse", session.ActionTransfer: "Transfer",
+	session.ActionCommunicate: "Communicate", session.ActionCoordinate: "Coordinate",
+	session.ActionPlan: "Plan", session.ActionWait: "Wait",
 }
 
 // appStepFacts is a step's facts in the work log's own shape. The KIND comes
@@ -1081,7 +1197,7 @@ func appQuickOf(agent string, view session.AppQuickTaskView, conflict []string) 
 	n, _ := strconv.ParseUint(view.ID, 10, 64)
 	quick := appwire.Quick{ID: appTaskID(agent, n), Agent: agent, Title: view.Title, Files: []appwire.FileChange{}}
 	for _, file := range view.Files {
-		quick.Files = append(quick.Files, appwire.FileChange{Path: file.Path, Add: file.Added, Del: file.Removed})
+		quick.Files = append(quick.Files, appwire.FileChange{Path: file.Path, Add: file.Added, Del: file.Removed, Change: file.Change})
 	}
 	switch view.State {
 	case "running":
@@ -1838,4 +1954,22 @@ func appLiveJobNotices(conv interface {
 	case <-timer.C:
 		return nil, false, nil
 	}
+}
+
+// thisComputerName is what this codeaf home calls this computer, read once.
+var thisComputerName = sync.OnceValue(func() string { return devname.Name(home.Dir()) })
+
+// appTaskRunsOn names the computer a task runs on: the computer that took it
+// elsewhere, the paired computer it was placed on, or this one.
+func appTaskRunsOn(notice *session.TaskNotice) *appwire.TaskRunsOn {
+	switch {
+	case notice.Remote != nil && strings.TrimSpace(notice.Remote.Executor.Name) != "":
+		return &appwire.TaskRunsOn{Name: devname.Shown(strings.TrimSpace(notice.Remote.Executor.Name))}
+	case strings.TrimSpace(notice.Computer) != "":
+		return &appwire.TaskRunsOn{Name: devname.Shown(strings.TrimSpace(notice.Computer))}
+	}
+	if name := strings.TrimSpace(thisComputerName()); name != "" {
+		return &appwire.TaskRunsOn{Name: name, Here: true}
+	}
+	return nil
 }

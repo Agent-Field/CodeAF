@@ -26,10 +26,10 @@ func TestAHandedOverTaskSaysWhoHandedItOver(t *testing.T) {
 	if len(got) != 1 || got[0].HandedBy == nil || got[0].HandedBy.ID != "santosh" {
 		t.Fatalf("abir reads %+v", got)
 	}
-	// Taking it back by your own hand is not a hand-over.
+	// The new owner can hand it back, and the thread credits them.
 	var back api.WorkstreamTask
-	o.do(t, "santosh", "PATCH", path+"/tasks/"+made.ID, cur.Rev, map[string]any{"owner": factory.TaskOwner{Kind: "person", ID: "santosh", Name: "santosh"}}, 200, &back)
-	if back.HandedBy != nil {
+	o.do(t, "abir", "PATCH", path+"/tasks/"+made.ID, cur.Rev, map[string]any{"owner": factory.TaskOwner{Kind: "person", ID: "santosh", Name: "santosh"}}, 200, &back)
+	if back.HandedBy == nil || back.HandedBy.ID != "abir" {
 		t.Fatalf("taken back, still handed by %+v", back.HandedBy)
 	}
 }

@@ -102,6 +102,9 @@ type UsageReportCell struct {
 	Session         string
 	Agent           string
 	LibraryActivity string
+	// Provider is which account road answered, empty where the lines did
+	// not say (every line before UsageLine.Provider existed).
+	Provider string
 	// Records is ledger lines; Calls is provider requests, counted apart from
 	// the lines because an older line may cover many.
 	Records, Calls int
@@ -131,7 +134,7 @@ type UsageReport struct {
 	Stats UsageScanStats
 }
 
-type usageReportKey struct{ day, model, kind, subject, root, session, agent, library string }
+type usageReportKey struct{ day, model, kind, subject, root, session, agent, library, provider string }
 
 // checkReportRange refuses a query that is not a bounded range.
 func (q UsageQuery) checkReportRange() error {
@@ -238,7 +241,7 @@ func (b *usageReportBuilder) add(line UsageLine) error {
 			session = strings.TrimSpace(line.Session)
 		}
 	}
-	key := usageReportKey{day: day, model: strings.TrimSpace(line.Model), kind: kind, subject: subject, root: root, session: session, agent: UsageOwner(line), library: libraryActivityOf(line)}
+	key := usageReportKey{day: day, model: strings.TrimSpace(line.Model), kind: kind, subject: subject, root: root, session: session, agent: UsageOwner(line), library: libraryActivityOf(line), provider: strings.TrimSpace(line.Provider)}
 	cell := b.cells[key]
 	if cell == nil {
 		cost := reportCellWeight(key)
@@ -247,8 +250,8 @@ func (b *usageReportBuilder) add(line UsageLine) error {
 		}
 		// Only now are the strings copied, so a line's large id is never
 		// retained by a map it was refused from.
-		key = usageReportKey{strings.Clone(key.day), strings.Clone(key.model), key.kind, strings.Clone(key.subject), strings.Clone(key.root), strings.Clone(key.session), strings.Clone(key.agent), key.library}
-		cell = &usageReportCell{UsageReportCell: UsageReportCell{Day: key.day, Model: key.model, Kind: key.kind, Subject: key.subject, Root: key.root, Session: key.session, Agent: key.agent, LibraryActivity: key.library}}
+		key = usageReportKey{strings.Clone(key.day), strings.Clone(key.model), key.kind, strings.Clone(key.subject), strings.Clone(key.root), strings.Clone(key.session), strings.Clone(key.agent), key.library, strings.Clone(key.provider)}
+		cell = &usageReportCell{UsageReportCell: UsageReportCell{Day: key.day, Model: key.model, Kind: key.kind, Subject: key.subject, Root: key.root, Session: key.session, Agent: key.agent, LibraryActivity: key.library, Provider: key.provider}}
 		b.cells[key] = cell
 		b.weight += cost
 	}
@@ -286,14 +289,14 @@ func (b *usageReportBuilder) finish() (UsageReport, error) {
 	}
 	slices.SortFunc(b.report.Cells, func(a, b UsageReportCell) int {
 		return cmp.Or(strings.Compare(a.Day, b.Day), strings.Compare(a.Model, b.Model), strings.Compare(a.Kind, b.Kind),
-			strings.Compare(a.Subject, b.Subject), strings.Compare(a.Root, b.Root), strings.Compare(a.Session, b.Session), strings.Compare(a.Agent, b.Agent), strings.Compare(a.LibraryActivity, b.LibraryActivity))
+			strings.Compare(a.Subject, b.Subject), strings.Compare(a.Root, b.Root), strings.Compare(a.Session, b.Session), strings.Compare(a.Agent, b.Agent), strings.Compare(a.LibraryActivity, b.LibraryActivity), strings.Compare(a.Provider, b.Provider))
 	})
 	// Each cell sums its lines in ledger order. Both scan and rollup sum
 	// money in this fixed report order, so decimal costs agree exactly.
 	t := &b.report.Totals
 	t.USD, t.RunUSD, t.UnknownRunUSD = 0, 0, 0
 	for _, cell := range b.report.Cells {
-		key := usageReportKey{cell.Day, cell.Model, cell.Kind, cell.Subject, cell.Root, cell.Session, cell.Agent, cell.LibraryActivity}
+		key := usageReportKey{cell.Day, cell.Model, cell.Kind, cell.Subject, cell.Root, cell.Session, cell.Agent, cell.LibraryActivity, cell.Provider}
 		t.USD += cell.USD
 		t.RunUSD += b.cells[key].runUSD
 		t.UnknownRunUSD += b.cells[key].unknownRunUSD

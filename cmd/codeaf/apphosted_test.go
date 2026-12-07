@@ -200,7 +200,7 @@ func hostedTestBackend(t *testing.T, base, token string) (*actionWire, *appRecor
 			}
 		}
 	})
-	b.mint = func(string) (string, error) {
+	b.mint = func(string, ...func(string) error) (string, error) {
 		t.Error("hosted chat reached the local mint")
 		return "", errors.New("unexpected local mint")
 	}
@@ -307,7 +307,7 @@ func TestAppHostedV2ListOnlyOwnAndShared(t *testing.T) {
 		{"id":"` + orgID('b') + `","state":"stopped","created":6},
 		{"id":"bad","state":"running"}
 	],"shared":[
-		{"id":"` + orgID('c') + `","state":"running","last_active":8,"access":"shared","role":"edit","owner":"noor","verbs":["view","run"]},
+		{"id":"` + orgID('c') + `","state":"running","last_active":8,"access":"shared","role":"edit","owner":"noor","verbs":["view","run"],"title":"Fix the login redirect"},
 		{"id":"` + orgID('d') + `","state":"running","last_active":9,"access":"operator"}
 	],"hosting":{"local_sessions":true}}`
 	w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
@@ -317,7 +317,12 @@ func TestAppHostedV2ListOnlyOwnAndShared(t *testing.T) {
 		t.Fatalf("listed %d chats, want three", len(got))
 	}
 	for i, session := range []string{orgID('c'), orgID('a'), orgID('b')} {
-		if got[i].Hosted == nil || got[i].Hosted.Session != session || got[i].Title != "" {
+		// A chat shared with me arrives with the title its server sent, so a list names it before it is opened.
+		want := ""
+		if i == 0 {
+			want = "Fix the login redirect"
+		}
+		if got[i].Hosted == nil || got[i].Hosted.Session != session || got[i].Title != want {
 			t.Fatalf("row %d = %+v", i, got[i])
 		}
 	}

@@ -276,3 +276,36 @@ func TestCompetenceUnavailableHistoryIsAnHonestEngineError(t *testing.T) {
 		}
 	}
 }
+
+func TestCompetenceEvidenceCountsUncheckedInTheRequestedModelAndScope(t *testing.T) {
+	worked, gone := competenceHome(t)
+	b := &appBackend{}
+	view, err := b.CompetenceMap(appwire.CompetenceMapParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scope string
+	for _, row := range view.Groups[1].Scopes {
+		if row.Place.Path == worked {
+			scope = row.ID
+		}
+	}
+	for i, seed := range []struct{ model, place string }{{"m/flash", worked}, {"m/flash", gone}, {"m/other", worked}} {
+		id := string(rune('3' + i))
+		err := competence.AppendUnchecked(competence.LedgerPath(), competence.Record{
+			ID: competence.TaskID("agent", id), At: time.Now(), Model: seed.model, Place: seed.place,
+			Work: "parser changes", Title: "Parser changes", Source: competence.Source{Kind: competence.SourceTask, Agent: "agent", Task: id},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := b.CompetenceEvidence(appwire.CompetenceEvidenceParams{Model: "m/flash", Scope: scope, Outcome: "failed"})
+	if err != nil || page.Counts.All != 1 || page.Counts.Passed != 1 || page.Counts.Unchecked != 1 || len(page.Items) != 0 {
+		t.Fatalf("evidence = %+v, %v", page, err)
+	}
+	page, err = b.CompetenceEvidence(appwire.CompetenceEvidenceParams{Model: "m/other", Scope: scope})
+	if err != nil || page.Counts.All != 0 || page.Counts.Unchecked != 1 || len(page.Items) != 0 {
+		t.Fatalf("unchecked-only evidence = %+v, %v", page, err)
+	}
+}

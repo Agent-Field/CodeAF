@@ -82,6 +82,11 @@ func proofWorker(t *testing.T, exec run.Executor, wrap func(http.Handler) http.H
 	return st, mirror, runner, it.ID, cancel, done, seam
 }
 
+// startBound is how long a step may take to start before the proof calls it
+// stuck. It bounds a hang, not a speed: the wait ends the moment the step
+// starts, and a loaded machine may take seconds to lease and launch one.
+const startBound = 30 * time.Second
+
 func awaitProof(t *testing.T, ch <-chan struct{}, bound time.Duration, why string) {
 	t.Helper()
 	select {
@@ -197,7 +202,7 @@ func TestAdmissionWaitHasATotalBound(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	}, 100*time.Millisecond, func() time.Time { return time.Unix(0, clock.Add(int64(3*time.Second))) })
-	awaitProof(t, entered, time.Second, "first step did not start")
+	awaitProof(t, entered, startBound, "first step did not start")
 	if err := mirror.Update(id, func(it *factory.Item) error { it.Stream.Spent = .0625; return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +320,7 @@ func TestReportGoroutineEndsWithoutLosingSpend(t *testing.T) {
 					next.ServeHTTP(w, r)
 				})
 			}, 100*time.Millisecond)
-			awaitProof(t, entered, time.Second, "executor did not start")
+			awaitProof(t, entered, startBound, "executor did not start")
 			armed.Store(true)
 			awaitProof(t, stalled, 5*time.Second, "paid report did not stall")
 			reporterCount := func() int {

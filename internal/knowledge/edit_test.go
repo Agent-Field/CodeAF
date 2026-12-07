@@ -21,7 +21,7 @@ func editableVault(t *testing.T) *knowledge.Vault {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	fixture := `{"relations":[],"sources":{"s":{"id":"s","session":"chat","text":"Original generated knowledge","role":"user","ts":"2026-10-25T12:00:00Z"}},"claims":[{"id":"c","scope":"Project","text":"Original generated knowledge","kind":"fact","status":"active","evidence":[{"source":"s","quote":"Original"}]}],"notes":[{"id":"page","title":"Architecture","scope":"Project","folder":["Project"],"claims":["c"],"links":[{"id":"other","kind":"related","reason":"Related reading"}]},{"id":"other","title":"Other","scope":"Project","folder":["Project"],"claims":[],"sections":[{"heading":"Related","paragraphs":[{"text":"Architecture","claims":[],"evidence":[],"inline_links":[{"start":0,"end":12,"id":"page"}]}]}],"links":[{"id":"page","kind":"mention","reason":"Mentioned"}]}]}`
+	fixture := `{"relations":[],"sources":{"s":{"id":"s","session":"chat","text":"Original generated knowledge","role":"user","ts":"2026-10-25T12:00:00Z"}},"claims":[{"id":"c","scope":"Project","text":"Original generated knowledge","kind":"fact","status":"active","evidence":[{"source":"s","quote":"Original"}]}],"notes":[{"id":"page","kind":"subject","title":"Architecture","scope":"Project","folder":["Project"],"claims":["c"],"sections":[{"heading":"Recorded knowledge","paragraphs":[{"text":"[fact] Original generated knowledge","claims":["c"]}]}],"links":[{"id":"other","kind":"related","reason":"Related reading"}]},{"id":"other","kind":"subject","title":"Other","scope":"Project","folder":["Project"],"claims":[],"sections":[{"heading":"Related","paragraphs":[{"text":"Architecture","claims":[],"evidence":[],"inline_links":[{"start":0,"end":12,"id":"page"}]}]}],"links":[{"id":"page","kind":"mention","reason":"Mentioned"}]}]}`
 	if err := knowledgefixture.Write(filepath.Join(filepath.Dir(dir), "knowledge.sqlite"), []byte(fixture), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestLibraryCitationPreservesOnlyQuotedMarkdown(t *testing.T) {
 	if err := v.StartBuild(); err != nil {
 		t.Fatal(err)
 	}
-	fixture := `{"relations":[],"sources":{"s":{"id":"message","session":"chat","role":"user","text":"PRIVATE PREFIX\n\n## Pairing\n\nKeep **sharing** explicit.\n\nPRIVATE TAIL"}},"claims":[{"id":"c","scope":"Project","text":"Keep sharing explicit.","kind":"fact","status":"active","evidence":[{"source":"s","quote":"## Pairing Keep **sharing** explicit."}]}],"notes":[{"id":"page","title":"Pairing","scope":"Project","claims":["c"]}]}`
+	fixture := `{"relations":[],"sources":{"s":{"id":"message","session":"chat","role":"user","text":"PRIVATE PREFIX\n\n## Pairing\n\nKeep **sharing** explicit.\n\nPRIVATE TAIL"}},"claims":[{"id":"c","scope":"Project","text":"Keep sharing explicit.","kind":"fact","status":"active","evidence":[{"source":"s","quote":"## Pairing Keep **sharing** explicit."}]}],"notes":[{"id":"page","kind":"subject","title":"Pairing","scope":"Project","claims":["c"]}]}`
 	if err := knowledgefixture.Write(filepath.Join(v.Directory(), "knowledge.sqlite"), []byte(fixture), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -388,5 +388,24 @@ func TestLibraryTitleValidationDoesNotChangeThePage(t *testing.T) {
 	}
 	if err := v.RenamePage(page.ID, page.Revision, strings.Repeat("界", 200)); err != nil {
 		t.Fatal("valid Unicode title was refused", err)
+	}
+}
+
+func TestAPageNamesTheOtherPagesLearnedFromTheSameChat(t *testing.T) {
+	v := knowledge.Open(t.TempDir())
+	fixture := `{"relations":[],"sources":{"a":{"id":"a","session":"chat-a","role":"user","text":"Use 7443","ts":"2026-10-25T12:00:00Z"},"a2":{"id":"a2","session":"chat-a","role":"user","text":"Deploy Friday","ts":"2026-10-25T12:01:00Z"},"b":{"id":"b","session":"chat-b","role":"user","text":"Lunch at noon","ts":"2026-10-26T12:00:00Z"}},"claims":[{"id":"port","text":"Use 7443","kind":"fact","status":"active","evidence":[{"source":"a","quote":"Use 7443"}]},{"id":"deploy","text":"Deploy Friday","kind":"fact","status":"active","evidence":[{"source":"a2","quote":"Deploy Friday"}]},{"id":"lunch","text":"Lunch at noon","kind":"fact","status":"active","evidence":[{"source":"b","quote":"Lunch at noon"}]}],"notes":[{"id":"relay","title":"Relay","kind":"subject","claims":["port"],"sections":[{"heading":"Port","paragraphs":[{"text":"Use 7443","claims":["port"]}]}]},{"id":"release","title":"Release","kind":"subject","claims":["deploy"],"sections":[{"heading":"When","paragraphs":[{"text":"Deploy Friday","claims":["deploy"]}]}]},{"id":"food","title":"Food","kind":"subject","claims":["lunch"],"sections":[{"heading":"Lunch","paragraphs":[{"text":"Lunch at noon","claims":["lunch"]}]}]}]}`
+	if err := knowledgefixture.Write(filepath.Join(v.Directory(), "knowledge.sqlite"), []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	page, err := v.ReadDetail("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.AlsoFromChats) != 1 || page.AlsoFromChats[0].ID != "release" {
+		t.Fatalf("also from chats: %+v", page.AlsoFromChats)
+	}
+	lessons := page.AlsoFromChats[0].Lessons
+	if len(lessons) != 1 || lessons[0].ID != "deploy" || lessons[0].Text != "Deploy Friday" {
+		t.Fatalf("the sibling page should name the lesson the same chat taught it: %+v", lessons)
 	}
 }

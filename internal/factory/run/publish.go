@@ -31,12 +31,31 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/exec"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/publish"
 )
 
 // trailerShape carries the record's approval id, its actor and the exact
 // approved head. An older receipt remains valid only for an unreported head.
 var trailerShape = regexp.MustCompile(`^Factory-Approval: evt_[0-9a-f]{8} (?:@[a-z0-9-]+|factory)(?: (?:[0-9a-f]{40}|[0-9a-f]{64}))?$`)
+
+// ErrLocalApproval is a publish citing an approval made on this computer
+// without GitHub ([factory.LocalRunnerHandle]): that approval only lands a
+// folder job on its local branch, and never publishes anything.
+var ErrLocalApproval = errors.New("an approval made on this computer without GitHub lands a folder job locally and publishes nothing")
+
+// localTrailerShape is the trailer of an approval the record marks as made
+// at this computer ([record.ActorComputer]): its actor is the word computer,
+// never a forge login, so no login can be spelled into it.
+var localTrailerShape = regexp.MustCompile(`^Factory-Approval: evt_[0-9a-f]{8} computer(?: (?:[0-9a-f]{40}|[0-9a-f]{64}))?$`)
+
+// LocalApproval says trailer cites an approval made on this computer without
+// GitHub, which lands a folder job and may never publish ([ErrLocalApproval]).
+// It reads the record's mark, not a name. [ValidTrailer] refuses it, so every
+// publish that checks its consent refuses it too.
+func LocalApproval(trailer string) bool {
+	return localTrailerShape.MatchString(strings.TrimSpace(trailer))
+}
 
 // ErrNoApproval is a publish asked for without a recorded approval.
 var ErrNoApproval = errors.New("job requires a recorded approval before publishing")
@@ -124,6 +143,9 @@ func (r *Runner) Publish(id int, trailer string) error {
 		return err
 	}
 	trailer = strings.TrimSpace(trailer)
+	if LocalApproval(trailer) {
+		return ErrLocalApproval
+	}
 	if !ValidTrailer(trailer) {
 		return ErrNoApproval
 	}
@@ -133,7 +155,7 @@ func (r *Runner) Publish(id int, trailer string) error {
 		lp.mu.Unlock()
 		return r.notLanded(id)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: cancel, steer: make(chan string, 1), answers: make(chan loopAnswer, 1), phase: -1, reverify: true}
 	lp.ctls[id] = c
 	lp.mu.Unlock()
@@ -363,10 +385,7 @@ func (r *Runner) publish(ctx context.Context, it factory.Item, trailer string) (
 	if err != nil {
 		return published{}, publish.Wrap(err, "worktree")
 	}
-	git := r.opts.Git
-	if git == nil {
-		git = ExecGit{}
-	}
+	git := r.gitFor(it)
 	// COMMIT-BOUND CONSENT NEVER COMMITS NEW WORK. The proof gate already
 	// committed the reviewed work; a dirty or moved worktree needs approval again.
 	if it.HeadCommit != "" {
@@ -439,6 +458,17 @@ func (r *Runner) publish(ctx context.Context, it factory.Item, trailer string) (
 			return err
 		}
 		return pushBranch(dir, ref, func() error { return r.publishBoundary(ctx, it.ID) })
+	}
+	// A NEW PULL REQUEST NEVER CONFLICTS WITH THE DEFAULT BRANCH AS IT IS NOW
+	// (rebase.go): a conflict publishes nothing, for the person to decide.
+	if existingPR == nil {
+		head := it.HeadCommit
+		if head == "" {
+			head = "HEAD"
+		}
+		if err := checkMergesWithDefault(remote, dir, head); err != nil {
+			return published{}, err
+		}
 	}
 	if err := r.publishBoundary(ctx, it.ID); err != nil {
 		return published{}, err
@@ -656,10 +686,7 @@ func (r *Runner) publishPreview(it factory.Item) string {
 	if err != nil {
 		return ""
 	}
-	git := r.opts.Git
-	if git == nil {
-		git = ExecGit{}
-	}
+	git := r.gitFor(it)
 	mode, _ := publishMode(git, dir)
 	return mode
 }
@@ -691,6 +718,9 @@ func (r *Runner) publishBoundary(ctx context.Context, id int) error {
 		}
 		if ctx.Err() != nil || it.State == factory.StateNew || it.State == factory.StateDismissed {
 			return errLoopStopped
+		}
+		if err := r.opts.Store.CheckJobTeamExecution(*it, ""); err != nil {
+			return err
 		}
 		err := r.allowWrite(ctx, *it, factory.Stage{Name: "publish", Kind: factory.StagePost})
 		var refused WriteAccessRefusal

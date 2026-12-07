@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/cell/celltest"
 	"github.com/Agent-Field/codeaf/internal/syncsetup"
 )
@@ -116,6 +118,18 @@ func TestQAMoveWaitsForBackgroundJobAndItsReply(t *testing.T) {
 	}
 	if process.EndedAt == nil || process.EndedAt.Sub(process.StartedAt) < time.Second {
 		t.Fatal("the moved job lost its real elapsed time")
+	}
+	// A MOVED CHAT OPENS AHEAD OF ITS FILES. A read of its saved process records
+	// waits for them for appwire.ProcessReadTimeout at most and then answers a
+	// deadline error (appprocesspage.go, #2843), and what is read here is the
+	// carried output, so the test waits for the arrival itself, as the take
+	// tests beside it do. The arrival ends only after the look at this
+	// computer's tools (preflight.Arrive runs a version probe for every tool),
+	// which outlasts the 2 s read bound on a computer with many tools installed.
+	arrived, stop := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer stop()
+	if err := cell.WaitWorkspace(arrived, takeRootForAt(dirB, taken.ID)); err != nil {
+		t.Fatalf("the moved chat's files did not arrive: %v", err)
 	}
 	log := machineCall[appwire.LinesNextLineResult](t, b.w, "processes.output", map[string]any{"id": process.ID, "from_line": 0})
 	if !strings.Contains(strings.Join(log.Lines, "\n"), output) {

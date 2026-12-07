@@ -255,10 +255,16 @@ func TestScenarioProofTakenAsItStandsCanBePublished(t *testing.T) {
 						t.Fatalf("proof did not stop with an accept on offer: %s %v\n%s", waitKey(it), it.Offers, s.Story())
 					}
 					it = s.Do("the person takes proof as it stands", func() { s.MustPress(factory.DoAcceptStep) })
-				} else if _, said := turns.all(); len(said) != 1 || !said[0].OK() || !logged(it, "Main agent: accepted the step as it stands · "+why) {
-					t.Fatalf("the main agent's accept: %v\n%s", said, s.Story())
+				} else {
+					if _, said := turns.all(); len(said) != 1 || !said[0].OK() || !logged(it, "Main agent: accepted the step as it stands · "+why) {
+						t.Fatalf("the main agent's accept: %v\n%s", said, s.Story())
+					}
 				}
-				if accepted := factory.AcceptedSteps(it); len(accepted) != 1 || accepted[0].Step != "proof" || len(factory.FailingFindings(it)) != 0 {
+				want := factory.AcceptedByOwner
+				if by == "the main agent" {
+					want = factory.AcceptedByManager
+				}
+				if accepted := it.Stream.Phases[1].Accepted; accepted == nil || accepted.By != want || len(factory.FailingFindings(it)) != 0 {
 					t.Fatalf("the acceptance on the job: %+v, findings that still stand: %+v\n%s", accepted, factory.FailingFindings(it), s.Story())
 				}
 				if mode == factory.AutonomyManual {
@@ -275,7 +281,10 @@ func TestScenarioProofTakenAsItStandsCanBePublished(t *testing.T) {
 				if len(it.Proof) != 2 || it.Proof[1].OK {
 					t.Fatalf("the sheet lost the claim that was not shown: %+v\n%s", it.Proof, s.Story())
 				}
-				if got := s.Delegate.ran(); !slices.Equal(got, []string{"write#1", "proof#1", "proof#2", "proof#3"}) {
+				// The second round showed no more than the first on an
+				// unchanged checkout, so the person was asked then, not after a
+				// third (factory.ProofStall).
+				if got := s.Delegate.ran(); !slices.Equal(got, []string{"write#1", "proof#1", "proof#2"}) {
 					t.Fatalf("rounds ran as %v: an accepted finding was worked on again\n%s", got, s.Story())
 				}
 			})

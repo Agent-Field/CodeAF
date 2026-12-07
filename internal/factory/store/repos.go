@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,10 @@ type reposDoc struct {
 	// was turned on before this was kept, and holds nothing back
 	// ([Store.OnSince]).
 	OnSince map[string]time.Time `json:"on_since,omitempty"`
+	// Removed is each repository a person removed from the factory
+	// ([Store.RemoveRepo]) and has not connected since: off like any other,
+	// with its finished jobs kept on the queue as history.
+	Removed []string `json:"removed,omitempty"`
 }
 
 // ReposPath is <root>/repos.json.
@@ -62,11 +67,11 @@ func (st *Store) OnSince(repo string) (time.Time, bool) {
 // switch exists once the file does, so a floor that never kept a list has
 // nothing off, and a list saved empty has everything off.
 func (st *Store) RepoSwitch() (factory.RepoSwitch, error) {
-	repos, kept, err := st.readRepos()
-	if err != nil {
-		return factory.RepoSwitch{}, err
+	d, kept, err := st.readReposDoc()
+	if err != nil || !kept {
+		return factory.NewRepoSwitch(nil, false), err
 	}
-	return factory.NewRepoSwitch(repos, kept), nil
+	return factory.NewRepoSwitch(CleanRepos(d.Repos), true).WithRemoved(CleanRepos(d.Removed)), nil
 }
 
 // readRepos is the one read of repos.json: the cleaned list, and whether the
@@ -134,6 +139,8 @@ func (st *Store) SetRepos(repos []string) error {
 			on[strings.ToLower(r)] = true
 		}
 		next := reposDoc{Schema: Schema, Repos: CleanRepos(repos)}
+		// A repository connected again is no longer removed.
+		next.Removed = leaveOut(CleanRepos(was.Removed), next.Repos)
 		now := time.Now().UTC()
 		for _, r := range next.Repos {
 			key := strings.ToLower(r)
@@ -155,6 +162,77 @@ func (st *Store) SetRepos(repos []string) error {
 		}
 		return writeAtomic(st.ReposPath(), append(data, '\n'))
 	})
+}
+
+// RemoveRepo removes repo from the factory: it leaves the watched list and is
+// kept as removed ([factory.RepoSwitch.Removed]), and the settings the factory
+// kept for it (who keeps it, its job branch prefix) are forgotten, so
+// connecting it again starts it fresh. NOTHING ELSE IS TOUCHED: no job, run,
+// checkout or record is deleted, and nothing of GitHub's (the link, its
+// tokens, the discovered list) is read or written. The caller makes sure no
+// job of repo is under way.
+func (st *Store) RemoveRepo(repo string) error {
+	if st == nil {
+		return errors.New("factory store: no store")
+	}
+	repo = strings.TrimSpace(repo)
+	if !RepoName(repo) {
+		return fmt.Errorf("factory store: %q is not owner/name", repo)
+	}
+	key := strings.ToLower(repo)
+	if err := os.MkdirAll(st.root, 0o700); err != nil {
+		return err
+	}
+	err := st.underLock(filepath.Join(st.root, "repos.lock"), func() error {
+		was, _, err := st.readReposDoc()
+		if err != nil {
+			return err
+		}
+		next := reposDoc{Schema: Schema, Repos: leaveOut(CleanRepos(was.Repos), []string{repo}), Removed: CleanRepos(append(leaveOut(was.Removed, []string{repo}), repo))}
+		for k, at := range was.OnSince {
+			if k != key {
+				if next.OnSince == nil {
+					next.OnSince = map[string]time.Time{}
+				}
+				next.OnSince[k] = at
+			}
+		}
+		data, err := json.MarshalIndent(next, "", "  ")
+		if err != nil {
+			return err
+		}
+		return writeAtomic(st.ReposPath(), append(data, '\n'))
+	})
+	if err != nil {
+		return err
+	}
+	return st.wsTx(func(tx *sql.Tx) error {
+		for _, schema := range []string{repoKeepersSchema, repoBranchPrefixesSchema} {
+			if _, err := tx.Exec(schema); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM repo_keepers WHERE repo=?`, key); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM repo_branch_prefixes WHERE repo=?`, key)
+		return err
+	})
+}
+
+// leaveOut is list without any of names, without regard to case.
+func leaveOut(list, names []string) []string {
+	drop := make(map[string]bool, len(names))
+	for _, n := range names {
+		drop[strings.ToLower(strings.TrimSpace(n))] = true
+	}
+	var out []string
+	for _, n := range list {
+		if !drop[strings.ToLower(strings.TrimSpace(n))] {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // RepoName says whether s is `owner/name` ([factory.RepoName], which the

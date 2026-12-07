@@ -20,8 +20,8 @@ const (
 	TextLarge  = "large"
 )
 
-// PinnedModelsMax is how many models can be pinned (⌥⌘1–3).
-const PinnedModelsMax = 3
+// PinnedModelsMax is how many models can be pinned (⌥⌘1–5; Design 2 CP2/CP3).
+const PinnedModelsMax = 5
 
 // Rule is one always-allow rule: a tool's standing answer, or a command
 // pattern's.
@@ -31,6 +31,8 @@ type Rule struct {
 	Tool   string `json:"tool,omitempty"`
 	Match  string `json:"match,omitempty"`
 	Action string `json:"action"`
+	// AnsweredAt is recorded only when the saved answer has a known time.
+	AnsweredAt *time.Time `json:"answered_at,omitempty"`
 }
 
 // The kinds of a rule.
@@ -48,6 +50,12 @@ type Memory struct {
 	Owner   string `json:"owner"`
 	Project string `json:"project,omitempty"`
 	Origin  string `json:"origin,omitempty"`
+	Rev     int64  `json:"rev,omitempty"`
+}
+
+// MemoryNoteParams is the profile owner's explicit note from Settings.
+type MemoryNoteParams struct {
+	Text string `json:"text"`
 }
 
 // Settler is an engine that serves the Settings window's lists. It is
@@ -108,6 +116,20 @@ var settingsMethods = map[string]method{
 			return nil, err
 		}
 		return done(s.RemoveRule(p.ID))
+	}),
+	"memory.remember": typed(func(e Engine, p MemoryNoteParams) (*Memory, error) {
+		s, ok := e.(interface{ RememberMemory(string) (Memory, error) })
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not serve memory.remember")
+		}
+		if err := checkManualNoteText(p.Text); err != nil {
+			return nil, err
+		}
+		kept, err := s.RememberMemory(p.Text)
+		if err != nil {
+			return nil, err
+		}
+		return &kept, nil
 	}),
 	"memory.list": settleCall("memory.list", func(s Settler, p struct {
 		Limit int `json:"limit"`

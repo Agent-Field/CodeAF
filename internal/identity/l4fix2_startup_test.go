@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/afibrain"
+	afistore "github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/identity"
@@ -35,6 +37,23 @@ func TestQARealStartupCredentialDigestsCanJoin(t *testing.T) {
 	}
 	if ok, err := identity.Joinable(home); err != nil || !ok {
 		t.Fatalf("the real digest writer prevented pairing: %v", err)
+	}
+}
+
+func TestOpeningPersonalCollectionsPreservesPairingUntilOneIsCreated(t *testing.T) {
+	home := t.TempDir()
+	vault := knowledge.Open(home)
+	if _, err := vault.Status(); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := identity.Joinable(home); err != nil || !ok {
+		t.Fatalf("an empty Personal Library prevented pairing: %v, %v", ok, err)
+	}
+	if _, err := vault.CreateCollection("My research"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := identity.Joinable(home); err != nil || ok {
+		t.Fatalf("a saved personal collection must prevent pairing: %v, %v", ok, err)
 	}
 }
 
@@ -75,6 +94,14 @@ func firstStart(t *testing.T) string {
 		t.Fatal(err)
 	}
 	if err := autos.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The app opens personal Afi's brain at start (57338bbc6d).
+	brain, err := afistore.Open(filepath.Join(home, "v3/afibrain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := brain.Close(); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"app.lock", "teams.json.lock", "v3/automations/clock.lock", "v3/automations/clock.log", "v3/automations/environment.salt", "v3/automations/windows/window", "v3/projects/project/chat/meta.lock", startupChat + "/.furrowpolicy"} {
@@ -169,11 +196,30 @@ func TestL4Fix2FirstStartCanJoin(t *testing.T) {
 		{"titled session", func(t *testing.T, h string) {
 			startupSQL(t, h, "graph.db", `INSERT INTO sessions(id,title,created_at,last_active_at) VALUES('sent','My work','now','now')`)
 		}},
+		{"posted message fingerprint", func(t *testing.T, h string) {
+			startupSQL(t, h, "graph.db", `INSERT INTO message_refs(seq,session_id,ref_key) VALUES(1,'sent','fingerprint')`)
+		}},
 		{"unknown file", func(t *testing.T, h string) { startupFile(t, h, "my-work", "keep") }},
 		{"unknown catalog filename", func(t *testing.T, h string) { startupFile(t, h, "model-catalog-my-notes.json", "keep my work") }},
 		{"unknown graph table", func(t *testing.T, h string) { startupSQL(t, h, "graph.db", `CREATE TABLE future_work (data TEXT)`) }},
 		{"unknown knowledge state", func(t *testing.T, h string) {
 			startupSQL(t, h, "knowledge/knowledge.sqlite", `INSERT INTO state VALUES('future-work','{}')`)
+		}},
+		{"automation run conversation", func(t *testing.T, h string) {
+			startupSQL(t, h, "v3/automations/automations.db", `INSERT INTO run_conversations VALUES (1,'order-run-1')`)
+		}},
+		{"afi commitment", func(t *testing.T, h string) {
+			brain, err := afistore.Open(filepath.Join(h, "v3/afibrain"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer brain.Close()
+			if _, err := brain.AddCommitment(context.Background(), afibrain.ScopePersonal, afistore.CommitmentInput{By: "me", To: "team", What: "send the deck"}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"unknown afi brain table", func(t *testing.T, h string) {
+			startupSQL(t, h, "v3/afibrain/afi-brain.db", `CREATE TABLE future_work (data TEXT)`)
 		}},
 		{"unknown automation table", func(t *testing.T, h string) {
 			startupSQL(t, h, "v3/automations/automations.db", `CREATE TABLE future_work (data TEXT)`)

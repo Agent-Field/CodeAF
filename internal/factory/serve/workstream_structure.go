@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
 )
@@ -422,34 +423,40 @@ func (h *Handler) syncStartWithoutAsking(ids ...string) {
 		return
 	}
 	for _, id := range ids {
-		ws, ok, err := h.config.Store.Workstream(id)
-		if err != nil || !ok {
-			continue
-		}
-		rules := ws.RulesOrDefault()
-		_, kept, err := h.config.Store.Policy(id)
-		if err != nil || (!kept && rules.StartWithoutAskingUSD <= 0) {
-			continue
-		}
-		owner := ""
-		if rules.DefaultOwner.Kind == factory.RulesOwnerPerson {
-			owner = rules.DefaultOwner.ID
-		}
-		usd := rules.StartWithoutAskingUSD
-		if ws.ArchivedAt != nil {
-			usd = 0
-		}
-		now := h.clock()
-		changed := false
-		_, _ = h.config.Store.ChangePolicy(id, func(p *factory.GroupPolicy) error {
-			changed = factory.ApplyStartWithoutAsking(p, ws.Jobs, usd, owner, now)
-			if !changed {
-				return errNoPolicyChange
-			}
-			p.UpdatedAt = now.UTC()
-			return nil
-		})
+		_ = h.syncWorkstreamStartPolicy(id)
 	}
+}
+
+func (h *Handler) syncWorkstreamStartPolicy(id string) error {
+	ws, ok, err := h.config.Store.Workstream(id)
+	if err != nil || !ok {
+		return err
+	}
+	rules := ws.RulesOrDefault()
+	_, kept, err := h.config.Store.Policy(id)
+	if err != nil || (!kept && rules.StartWithoutAskingUSD <= 0) {
+		return err
+	}
+	owner := ""
+	if rules.DefaultOwner.Kind == factory.RulesOwnerPerson {
+		owner = rules.DefaultOwner.ID
+	}
+	usd := rules.StartWithoutAskingUSD
+	if ws.ArchivedAt != nil {
+		usd = 0
+	}
+	now := h.clock()
+	_, err = h.config.Store.ChangePolicy(id, func(p *factory.GroupPolicy) error {
+		if !factory.ApplyStartWithoutAsking(p, ws.Jobs, usd, owner, now) {
+			return errNoPolicyChange
+		}
+		p.UpdatedAt = now.UTC()
+		return nil
+	})
+	if errors.Is(err, errNoPolicyChange) {
+		return nil
+	}
+	return err
 }
 
 // errNoPolicyChange ends a policy change that would write what is kept.
@@ -460,11 +467,30 @@ var errNoPolicyChange = errors.New("no change")
 // workstreamArchiveKeep answers what a child could leave in its parent when
 // it is archived, for whoever can read it.
 func (h *Handler) workstreamArchiveKeep(w http.ResponseWriter, r *http.Request) {
-	ws, _, ok := h.findWorkstream(w, r)
+	ws, viewer, ok := h.findWorkstream(w, r)
 	if !ok {
 		return
 	}
-	h.write(w, http.StatusOK, api.WorkstreamArchiveKeep{Parent: ws.Parent, Keep: factory.ArchiveKeep(ws)})
+	out := api.WorkstreamArchiveKeep{Parent: ws.Parent, Keep: factory.ArchiveKeep(ws)}
+	if !ws.Space && ws.ArchivedAt == nil && can(viewer, workstreamItem(ws), acl.VerbManage) {
+		orders, err := h.config.Store.WorkstreamOrders(ws.ID)
+		if h.failed(w, err) {
+			return
+		}
+		stops := &api.WorkstreamArchiveStops{Orders: []api.WorkstreamArchiveOrder{}}
+		for _, order := range orders {
+			if order.On {
+				stops.Orders = append(stops.Orders, api.WorkstreamArchiveOrder{ID: order.ID, Title: order.Title})
+			}
+		}
+		runner := h.agentRunner()
+		if runner == factory.AgentRunnerServer && h.serverAgentServed() ||
+			runner == factory.AgentRunnerDriver && h.workstreamDriver(ws.ID) != nil {
+			stops.Agent = &api.WorkstreamArchiveAgent{ID: ws.ID, Name: "Afi", Runner: runner}
+		}
+		out.Stops = stops
+	}
+	h.write(w, http.StatusOK, out)
 }
 
 // foldWorkstream retains the older parent-only door, using the same complete

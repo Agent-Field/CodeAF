@@ -30,6 +30,9 @@ func TestAStandingOrderIsProposedBeforeTheCardAndRatifiedByTheYes(t *testing.T) 
 			if err != nil || held.Status != automation.StatusProposed || held.Trust != automation.TrustAsksFirst {
 				t.Errorf("while the card is up the order is %+v, %v", held, err)
 			}
+			if held.CreatedBy == nil || held.CreatedBy.ID != "you" {
+				t.Errorf("creator of an order requested in chat: %+v", held.CreatedBy)
+			}
 			if q := AutomationQuestion(*event.Automation); q.Subject.Ref != held.ID {
 				t.Errorf("the card names %q, not the order %q", q.Subject.Ref, held.ID)
 			}

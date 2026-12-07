@@ -1,7 +1,9 @@
 package factory
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -20,10 +22,23 @@ import (
 // counts every save, so a writer that read an older one is refused rather
 // than silently overwriting what someone else wrote.
 type OrgWorkstream struct {
-	ID    string          `json:"id"`
-	Name  string          `json:"name"`
-	Stage string          `json:"stage"`
-	Owner WorkstreamOwner `json:"owner"`
+	FactoryProofRecipients []string        `json:"factory_proof_recipients,omitempty"`
+	AgentReadScope         *AgentReadScope `json:"agent_read_scope,omitempty"`
+	// AgentPause, when set, holds the project agent's future work: no task
+	// run, agent turn or order run starts until it is resumed. Work already
+	// running goes on (Stop ends it).
+	AgentPause   *AgentPause `json:"agent_pause,omitempty"`
+	TaskHeadings []string    `json:"task_headings,omitempty"`
+	// Glyph and Color are the project's saved mark choices, when set.
+	Glyph string `json:"glyph,omitempty"`
+	Color string `json:"color,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Stage string `json:"stage"`
+	// ReviewOn is the date (YYYY-MM-DD) the project is next to be reviewed,
+	// as a person in it set it; empty when none is set.
+	ReviewOn string          `json:"review_on,omitempty"`
+	Owner    WorkstreamOwner `json:"owner"`
 	// Shares are who else may reach it, and with which role ([Share]).
 	Shares []Share `json:"shares"`
 	// SharedWith is the teams-only share list kept before roles. The store
@@ -55,8 +70,19 @@ type OrgWorkstream struct {
 	// budget. What it has spent is never kept here: spend is posted by whoever
 	// ran the work, and summing the posts keeps a spend from moving the rev a
 	// writer read.
-	BudgetUSD *float64 `json:"budget_usd,omitempty"`
-	CreatedBy string   `json:"created_by"`
+	BudgetUSD              *float64 `json:"budget_usd,omitempty"`
+	ManualMergeOnly        bool     `json:"manual_merge_only,omitempty"`
+	MonthlyLimitUSD        *float64 `json:"monthly_limit_usd,omitempty"`
+	MonthlyAlertThresholds []int    `json:"monthly_alert_thresholds,omitempty"`
+	// AtCapBehavior is what happens when MonthlyLimitUSD is reached: one of
+	// AtCapPause (stop new paid work, also what "" reads as), AtCapAsk or
+	// AtCapContinue.
+	AtCapBehavior string `json:"at_cap_behavior,omitempty"`
+	// PastLimitApprovedMonth is the UTC month ("2006-01") in which someone
+	// who can change the project said Keep going at its monthly limit, under
+	// AtCapAsk: paid work goes on for the rest of that month only.
+	PastLimitApprovedMonth string `json:"past_limit_approved_month,omitempty"`
+	CreatedBy              string `json:"created_by"`
 	// FromLocalID is the Personal workstream an import came from, and
 	// ImportedBy who moved it in: together they make a repeated import answer
 	// the copy already made instead of making a second one.
@@ -84,6 +110,27 @@ type OrgWorkstream struct {
 	// kept, and for the people a workstream started with.
 	PeopleAddedBy map[string]string `json:"people_added_by,omitempty"`
 }
+
+// What a project does when its monthly limit is reached (D2-P11 "At 100%").
+const (
+	AtCapPause    = "pause"
+	AtCapAsk      = "ask"
+	AtCapContinue = "continue"
+)
+
+// AtCapChoice is ws's choice at its monthly limit, AtCapPause when unset.
+func (ws OrgWorkstream) AtCapChoice() string {
+	if ws.AtCapBehavior == "" {
+		return AtCapPause
+	}
+	return ws.AtCapBehavior
+}
+
+// AtCapChoices are the three, in the order they are offered.
+var AtCapChoices = []string{AtCapPause, AtCapAsk, AtCapContinue}
+
+// ValidAtCap is whether choice is one of AtCapChoices.
+func ValidAtCap(choice string) bool { return slices.Contains(AtCapChoices, choice) }
 
 // OrgWorkstreams are every organization workstream, by id.
 type OrgWorkstreams map[string]OrgWorkstream
@@ -157,4 +204,23 @@ func (w *OrgWorkstream) FoldShares() {
 	if w.Shares == nil {
 		w.Shares = []Share{}
 	}
+}
+
+// AgentPause is who paused a project's agent and when.
+type AgentPause struct {
+	By PersonRef `json:"by"`
+	At string    `json:"at"`
+}
+
+// ReviewDay is a review date as kept: a calendar day written YYYY-MM-DD, or
+// "" to clear it.
+func ReviewDay(day string) (string, error) {
+	day = strings.TrimSpace(day)
+	if day == "" {
+		return "", nil
+	}
+	if _, err := time.Parse(time.DateOnly, day); err != nil {
+		return "", errors.New("review_on is a day written YYYY-MM-DD, or empty to clear it")
+	}
+	return day, nil
 }

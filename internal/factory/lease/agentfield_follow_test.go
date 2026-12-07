@@ -186,3 +186,32 @@ func TestARejectedRunsStepKeepsNoFailureFromAnOlderRunner(t *testing.T) {
 		t.Fatalf("rejection %+v, job failure %+v, step failure %+v", got.Rejection, got.Failure, got.Stream.Phases[0].Failure)
 	}
 }
+
+func TestDeniedSpendStillLeasesUncarriedExternalStop(t *testing.T) {
+	f := setup(t)
+	d := recoveryDesk(t, f)
+	job := liveRemoteJob(false)
+	job.State = factory.StateNeedsYou
+	job.Talk = "manager"
+	job.Thread = []factory.Message{{ID: "m", State: "pending", Text: "billable reply"}}
+	it := f.add(t, job)
+	if err := lease.NewDoors(d).StopAs(it.ID, "sam"); err != nil {
+		t.Fatal(err)
+	}
+	held, err := d.PullAllowed(worker("stop", "sam"), func(factory.Item) bool { return false })
+	if err != nil || held.Job != it.ID || !held.ThreadOnly || !held.StopOnly {
+		t.Fatalf("stop hold = %+v, %v", held, err)
+	}
+	if signals, err := d.DrainLive(held.ID, held.Worker); err != nil || len(signals) != 0 {
+		t.Fatalf("stop delivered billable signals: %+v, %v", signals, err)
+	}
+	if err := d.Apply(held.ID, held.Worker, true, false, func(it *factory.Item) error {
+		it.AgentFieldSteps["build"].Ended = f.now
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.PullAllowed(worker("reply", "sam"), func(factory.Item) bool { return false }); !errors.Is(err, lease.ErrNoJob) {
+		t.Fatalf("pending reply bypassed the spend denial: %v", err)
+	}
+}

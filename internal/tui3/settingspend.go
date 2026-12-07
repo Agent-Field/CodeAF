@@ -442,8 +442,17 @@ func unwrittenReading() *railReading {
 // without a usage block and no provider receipt could put a figure on it. It
 // says nothing at zero by the same emptiness law [unwrittenReading] keeps.
 func unbilledReading() *railReading {
-	return unbilledReadingFor(session.UnbilledCalls())
+	return unbilledReadingFor(unbilledCount())
 }
+
+// unbilledCount is the process-wide count of calls the machine could not put a
+// price on ([session.UnbilledCalls]), read through a variable so that a test can
+// SAY how many calls this process has failed to price. The count is deliberately
+// process-wide and only ever grows, so a test binary that ran any turn whose
+// stream ended without a usage block earlier in the same process would otherwise
+// hand every later test an "unbilled" row it never asked for (the nightly saw
+// exactly that on the Spending tab for days). Nothing but a test assigns it.
+var unbilledCount = session.UnbilledCalls
 
 // unbilledReadingFor is the pure spelling half, separated so the two surfaces
 // can be tested against the same count without changing a process-wide fact.

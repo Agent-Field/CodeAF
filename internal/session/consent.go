@@ -44,6 +44,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/connect"
+	procexec "github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 )
 
 // ConsentScope says how long one answer lasts.
@@ -262,6 +264,14 @@ func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (t
 	if decision.Never || decision.Credential {
 		return refusal(decision.Rule), false
 	}
+	// AN AGENT STOPS ONLY WHAT IT STARTED (processgroup's signalguard.go). A
+	// kill, pkill or killall that reaches a process this agent's commands did
+	// not start is refused outright, whatever the policy: a person asked about
+	// a pid they cannot see is not a check. Their own `!` command never comes
+	// here ([Agent.approveUserBash]).
+	if why := a.foreignSignal(ctx, call); why != "" {
+		return refusal(why), false
+	}
 	// WHAT THE PERSON HAS TURNED OFF NEVER RUNS, and it is answered here rather
 	// than by the policy: it is not a judgement about this call, it is a hand
 	// this build does not have. It takes precedence over ordinary policy answers,
@@ -294,7 +304,11 @@ func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (t
 	//     `git status` into silent permission for `rm -rf /var/tmp/x`. The same
 	//     holds for calls that act in the person's name, where the memo was
 	//     recorded before the message was written.
-	if decision.ProfileReadError == "" && !approval.AlwaysAsks(call.Function.Name, json.RawMessage(call.Function.Arguments)) {
+	//   - A CHANGE OF WHO MAY REACH SOMETHING (internal/approval's access.go).
+	//     A yes to `bash` or to `team_add` once is not a yes to every grant
+	//     after it; the person sees each one.
+	_, changesAccess := approval.ChangesAccess(call.Function.Name, json.RawMessage(call.Function.Arguments))
+	if decision.ProfileReadError == "" && !changesAccess && !approval.AlwaysAsks(call.Function.Name, json.RawMessage(call.Function.Arguments)) {
 		if remembered, known := a.rememberedConsent(call.Function.Name); known {
 			if remembered {
 				return toolResult{}, true
@@ -313,7 +327,7 @@ func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (t
 	// refusal, which is the whole point of having said so in advance; with it off
 	// — the default — this line does nothing and a headless run refuses exactly as
 	// it always did.
-	if decision.ProfileReadError == "" && a.guardianAllows(ctx, hub, call, decision) {
+	if decision.ProfileReadError == "" && !changesAccess && a.guardianAllows(ctx, hub, call, decision) {
 		return toolResult{}, true
 	}
 
@@ -344,6 +358,22 @@ func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (t
 		return refusal(notApprovedWording(err)), false
 	}
 	return a.consentVerdict(answer, decision)
+}
+
+// foreignSignal is why a bash call may not run because it signals a process
+// this agent did not start, or "".
+func (a *Agent) foreignSignal(ctx context.Context, call ai.ToolCall) string {
+	if call.Function.Name != approval.ToolBash {
+		return ""
+	}
+	var args struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil || strings.TrimSpace(args.Command) == "" {
+		return ""
+	}
+	owned := processgroup.OwnershipMarkers(procexec.SeatEnvironment(a.config.seatFor(ctx)))
+	return processgroup.SignalRefusal(args.Command, owned)
 }
 
 // consentVerdict is what a call reads about the answer its permission question

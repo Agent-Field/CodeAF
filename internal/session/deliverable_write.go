@@ -146,6 +146,9 @@ func (a *Agent) generatedDeliverable(path string, fact MediaFact) *DeliverableFa
 		Turn: fact.Message, Run: fact.Run, From: boundedFrom(fact.References),
 		Origin: DeliverOriginAgent, Authored: true,
 	}
+	if owner, task, ok := strings.Cut(fact.TaskID, ":"); ok && owner == a.journalID() && fact.StepID != "" {
+		out.Task, out.Step, out.Call = task, fact.StepID, fact.Tool
+	}
 	out.State, out.Kept = a.deliverableStateAt(canonical)
 	if fact.ModNS != 0 {
 		out.File = &DeliverableFile{Canonical: canonical, Bytes: fact.Bytes, ModNS: fact.ModNS, CtimeNS: fact.CtimeNS, Dev: fact.Dev, Ino: fact.Ino, SHA256: fact.SHA256, MIME: fact.MIME}

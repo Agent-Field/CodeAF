@@ -1,10 +1,15 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
 )
@@ -166,5 +171,135 @@ func TestRemovingAPersonTakesThemOutOfEveryTeamAndSaysSo(t *testing.T) {
 	}
 	if out, ok := f.h.liveForViewer(nil, lastEvent); !ok || out.Kind != api.TeamChangedKind {
 		t.Fatalf("team.changed is for every member: %+v %v", out, ok)
+	}
+}
+
+func TestTheOperatorNamesATeamLeadFromItsMembers(t *testing.T) {
+	f, priya, _ := teamsFixture(t)
+	const op = "operator-secret"
+	var team api.Team
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Platform"}, 200, &team)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, nil)
+
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, map[string]string{"lead": "raj"}, 422, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", priya, map[string]string{"lead": "priya"}, 403, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, map[string]string{"lead": "@Priya"}, 200, &team)
+	if team.Lead != "priya" {
+		t.Fatalf("lead: %+v", team)
+	}
+	var left api.Team // fresh: an empty lead is left out of the reply
+	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &left)
+	if left.Lead != "" {
+		t.Fatalf("removing the lead must clear it: %+v", left)
+	}
+}
+
+func TestATeamTakesRequestsIntoAWorkstreamItOwns(t *testing.T) {
+	f, priya, raj := teamsFixture(t)
+	const op = "operator-secret"
+	var team api.Team
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Support"}, 200, &team)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, nil)
+	var ws api.Workstream
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": team.ID}}, 201, &ws)
+
+	f.request(t, "POST", "/v1/teams/"+team.ID+"/requests", raj, map[string]string{"title": "Refund"}, 409, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", priya, api.TeamIntake{Workstream: ws.ID}, 403, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, api.TeamIntake{Workstream: "ws_nope"}, 422, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, api.TeamIntake{Workstream: ws.ID, Receiver: "raj"}, 422, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, api.TeamIntake{Workstream: ws.ID, Receiver: "priya"}, 200, &team)
+	if team.Intake == nil || team.Intake.Receiver != "priya" {
+		t.Fatalf("intake: %+v", team.Intake)
+	}
+	var sent api.RequestSent
+	f.request(t, "POST", "/v1/teams/"+team.ID+"/requests", raj, map[string]string{"title": "Refund"}, 201, &sent)
+	if sent.WS != ws.ID || sent.Owner.ID != "priya" {
+		t.Fatalf("sent: %+v", sent)
+	}
+	var left api.Team // fresh: an empty receiver is left out of the reply
+	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &left)
+	if left.Intake == nil || left.Intake.Receiver != "" {
+		t.Fatalf("receiver must leave with the member: %+v", left.Intake)
+	}
+}
+
+// A team's lead sets their own team's intake, and only that: the operator
+// keeps full control, and naming no lead takes the grant back.
+func TestATeamLeadSetsTheirOwnTeamsIntakeOnly(t *testing.T) {
+	f, priya, raj := teamsFixture(t)
+	const op = "operator-secret"
+	var support, sales api.Team
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Support"}, 200, &support)
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Sales"}, 200, &sales)
+	for _, id := range []string{support.ID, sales.ID} {
+		f.request(t, "PUT", "/v1/teams/"+id+"/members/priya", op, nil, 200, nil)
+		f.request(t, "PUT", "/v1/teams/"+id+"/members/raj", op, nil, 200, nil)
+	}
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/lead", op, map[string]string{"lead": "priya"}, 200, nil)
+	var ws, salesWS api.Workstream
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": support.ID}}, 201, &ws)
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Sales queue", "owner": map[string]string{"kind": "team", "id": sales.ID}}, 201, &salesWS)
+
+	// The lead sets their own team's intake, with its rules.
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", priya, api.TeamIntake{Workstream: salesWS.ID}, 422, nil)
+	var got api.Team
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", priya, api.TeamIntake{Workstream: ws.ID, Receiver: "raj"}, 200, &got)
+	if got.Intake == nil || got.Intake.Receiver != "raj" {
+		t.Fatalf("intake: %+v", got.Intake)
+	}
+	// Not another team's, nor anything else about their own team.
+	f.request(t, "PUT", "/v1/teams/"+sales.ID+"/intake", priya, api.TeamIntake{Workstream: salesWS.ID}, 403, nil)
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", raj, api.TeamIntake{}, 403, nil)
+	f.request(t, "PATCH", "/v1/teams/"+support.ID, priya, api.TeamName{Name: "Help"}, 403, nil)
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/lead", priya, map[string]string{"lead": "raj"}, 403, nil)
+
+	// Every change records who made it, and a lead does not act as operator.
+	events, err := f.h.config.Record.Since(context.Background(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var intakeBy []string
+	for _, e := range events {
+		if e.Verb == "set team intake" {
+			intakeBy = append(intakeBy, fmt.Sprintf("%s/%v", e.Handle, e.Actor.Operator))
+		}
+	}
+	if strings.Join(intakeBy, ",") != "priya/false" {
+		t.Fatalf("intake changes recorded as %v", intakeBy)
+	}
+
+	// The operator still sets it, and naming no lead takes the grant back.
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", op, api.TeamIntake{Workstream: ws.ID}, 200, nil)
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/lead", op, map[string]string{"lead": ""}, 200, nil)
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", priya, api.TeamIntake{}, 403, nil)
+}
+
+// A TEAM WHOSE INTAKE REVIEWS HOLDS EACH REQUEST on an Ask to its lead.
+func TestATeamThatReviewsHoldsEachRequestForItsLead(t *testing.T) {
+	f, _, raj := teamsFixture(t)
+	const op = "operator-secret"
+	var team api.Team
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Support"}, 200, &team)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, map[string]string{"lead": "priya"}, 200, nil)
+	var ws api.Workstream
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": team.ID}}, 201, &ws)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, map[string]any{"workstream": ws.ID, "review": true}, 200, &team)
+	if team.Intake == nil || !team.Intake.Review {
+		t.Fatalf("intake: %+v", team.Intake)
+	}
+	var sent api.RequestSent
+	f.request(t, "POST", "/v1/teams/"+team.ID+"/requests", raj, map[string]string{"title": "Refund"}, 201, &sent)
+	tasks, err := f.h.config.Store.WorkstreamTasks(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(tasks, func(x factory.WorkstreamTask) bool { return x.ID == sent.ID })
+	if i < 0 {
+		t.Fatalf("no task %s", sent.ID)
+	}
+	asks := factory.OpenAsks(tasks[i])
+	if tasks[i].State != factory.TaskNeeds || len(asks) != 1 || !factory.IsTeamReviewAsk(asks[0]) || asks[0].Decider.ID != "priya" {
+		t.Fatalf("held request = %+v", tasks[i])
 	}
 }

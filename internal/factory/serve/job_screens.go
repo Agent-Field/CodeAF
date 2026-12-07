@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
@@ -58,23 +60,30 @@ func (h *Handler) stepControl(rerun bool) jobAction {
 			// Model is the model a rerun's step runs on from now: run again
 			// from here with another model. "" keeps the step's own.
 			Model string `json:"model,omitempty"`
+			// From is a rerun's scope: "round" (this round, the default) or
+			// "start" (from round 1). factory.RerunFromScopes.
+			From string `json:"from,omitempty"`
 		}
 		if !h.decode(w, r, &body, true) || !h.fresh(w, r, it, verb, body.Expect) {
 			return
 		}
-		if !rerun && (strings.TrimSpace(body.Words) != "" || strings.TrimSpace(body.Model) != "") {
-			h.fail(w, http.StatusUnprocessableEntity, "only a rerun takes words or a model")
+		if !rerun && (strings.TrimSpace(body.Words) != "" || strings.TrimSpace(body.Model) != "" || body.From != "") {
+			h.fail(w, http.StatusUnprocessableEntity, "only a rerun takes words, a model or a scope")
+			return
+		}
+		if !factory.RerunFromKnown(body.From) {
+			h.fail(w, http.StatusUnprocessableEntity, factory.ErrRerunFrom.Error())
 			return
 		}
 		var revision *int
 		if body.Expect != nil {
 			revision = body.Expect.Version
 		}
-		h.onlyOwner(h.stepAct(rerun, body.Words, body.Model, revision))(w, r, it)
+		h.onlyOwner(h.stepAct(rerun, body.Words, body.Model, body.From, revision))(w, r, it)
 	}
 }
 
-func (h *Handler) stepAct(rerun bool, words, model string, revision *int) jobAction {
+func (h *Handler) stepAct(rerun bool, words, model, from string, revision *int) jobAction {
 	return func(w http.ResponseWriter, r *http.Request, it factory.Item) {
 		if !h.workerReady(w) {
 			return
@@ -100,7 +109,7 @@ func (h *Handler) stepAct(rerun bool, words, model string, revision *int) jobAct
 		h.finish(w, h.recordAction(r, it, verb, name, func() error {
 			doors := lease.NewDoors(h.workers.desk)
 			if rerun {
-				return doors.StepRerunExpected(it.ID, name, words, model, revision)
+				return doors.StepRerunExpected(it.ID, name, words, model, from, revision)
 			}
 			return doors.StepControl(it.ID, name, false, "")
 		}))
@@ -139,6 +148,7 @@ func (h *Handler) readStepEdits(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) stepEditsReply(w http.ResponseWriter, r *http.Request, it factory.Item, lines []string) {
 	jobs := []api.Job{h.withVersion(api.FromItem(it))}
 	h.modelsIn(jobs, []factory.Item{it})
+	h.authorHandlesIn(jobs, []factory.Item{it})
 	if _, _, err := h.applyPresence(jobs); h.failed(w, err) {
 		return
 	}
@@ -230,6 +240,12 @@ func (h *Handler) editSteps(w http.ResponseWriter, r *http.Request) {
 // ([Config.JobPipeline], pipeline.JobFile), so nothing bounds a job by a copy
 // saved or stopped since. dir is its checkout, "" when not known.
 func (h *Handler) jobPipeline(ctx context.Context, it factory.Item, dir string) (pipeline.File, error) {
+	// The organization's server runner has no GitHub access of its own: a
+	// read for the job it holds is made as the job's starter, as its doors
+	// are ([Handler.jobDoorOpen]).
+	if _, member, err := factorygithub.Member(ctx); member && errors.Is(err, factorygithub.ErrNoMember) {
+		ctx = factorygithub.WithMember(ctx, func() (string, error) { return h.memberGitHub(it.Person()) })
+	}
 	if h.config.JobPipeline != nil {
 		return h.config.JobPipeline(ctx, it, dir)
 	}

@@ -56,3 +56,28 @@ func TestARequestIntoAnotherWorkstreamBecomesATaskForItsOwnerOfIncomingWork(t *t
 	o.do(t, "santosh", "POST", "/v1/workstreams/"+eng.ID+"/requests", -1, factory.TaskRequest{Title: "  "}, 422, nil)
 	o.do(t, "santosh", "POST", "/v1/workstreams/ws_nope/requests", -1, factory.TaskRequest{Title: "x"}, 404, nil)
 }
+
+// EP5: the requestable read and delivery name the same recipient. A saved
+// owner of incoming work who is no longer a member reaches no one: the read
+// says "none" and the request lands with Everyone.
+func TestARequestNamesOnlyARecipientItWouldReach(t *testing.T) {
+	o := newWSOrg(t)
+	eng := o.create(t, "abir", api.WorkstreamNew{Name: "Engineering"})
+	ws, _, err := o.h.config.Store.Workstream(eng.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner, how := o.h.requestRecipient(ws); how != api.RecipientPerson || owner.ID != "abir" {
+		t.Fatalf("abir's workstream sends requests to %+v (%s)", owner, how)
+	}
+	rules := ws.RulesOrDefault()
+	rules.DefaultOwner = factory.RulesOwner{Kind: factory.RulesOwnerPerson, ID: "ghost"}
+	ws.Rules = &rules
+	if owner, how := o.h.requestRecipient(ws); how != api.RecipientNone || owner.Kind != factory.TaskOwnerEveryone {
+		t.Fatalf("a departed owner still receives: %+v (%s)", owner, how)
+	}
+	rules.DefaultOwner = factory.RulesOwner{Kind: factory.RulesOwnerEveryone}
+	if _, how := o.h.requestRecipient(ws); how != api.RecipientEveryone {
+		t.Fatalf("Everyone reads as %s", how)
+	}
+}

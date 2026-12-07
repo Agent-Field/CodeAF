@@ -736,6 +736,9 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(threadSchema); err != nil {
 		return closeOnError(fmt.Errorf("initialize thread schema: %w", err))
 	}
+	if _, err := db.Exec(messageRefSchema); err != nil {
+		return closeOnError(fmt.Errorf("initialize message refs: %w", err))
+	}
 	if err := migrateThreadSchema(db); err != nil {
 		return closeOnError(fmt.Errorf("migrate thread schema: %w", err))
 	}
@@ -743,6 +746,9 @@ func Open(path string) (*Store, error) {
 	// message view, and the view's shape is what that migration settles.
 	if err := migrateMessagesFTS(db); err != nil {
 		return closeOnError(fmt.Errorf("migrate conversation index: %w", err))
+	}
+	if err := migrateConversationFTS(db); err != nil {
+		return closeOnError(fmt.Errorf("migrate readable conversation index: %w", err))
 	}
 	// Sessions come after messages for the same reason, twice over: the table
 	// indexes the message view, and its backfill reads it.

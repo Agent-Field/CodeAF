@@ -1,6 +1,10 @@
 package api
 
-import "github.com/Agent-Field/codeaf/internal/factory"
+import (
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
 
 // ── A WORKSTREAM'S TASKS ON THE WIRE (Workstreams v5, SPEC §2.2) ──────────
 //
@@ -31,9 +35,23 @@ type (
 	TaskCreate          = factory.TaskCreate
 )
 
+// TaskCrewDoerHeader is sent by app clients that can read the crew doer kind.
+const TaskCrewDoerHeader = "X-Codeaf-Task-Crew-Doer"
+
+// FeatureWorkstreamTaskActivity advertises the optional task-list journal summary.
+const FeatureWorkstreamTaskActivity = "org_workstream_task_activity"
+
+// TaskActivity is the last recorded entry's actor, kind and time.
+type TaskActivity struct {
+	At   string              `json:"at"`
+	By   factory.TaskEventBy `json:"by"`
+	Kind string              `json:"kind"`
+}
+
 // WorkstreamTasks is a list of tasks.
 type WorkstreamTasks struct {
-	Tasks []WorkstreamTask `json:"tasks"`
+	Tasks    []WorkstreamTask        `json:"tasks"`
+	Activity map[string]TaskActivity `json:"activity,omitempty"`
 }
 
 // WorkstreamTaskEvents is a task's thread.
@@ -72,6 +90,17 @@ type DecisionReplace struct {
 type TaskComment struct {
 	factory.TaskNote
 	Offer *TaskOfferSet `json:"offer,omitempty"`
+	// AgentChat names the commenter's private chat with the mentioned named agent.
+	AgentChat string `json:"agent_chat,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Approval  string `json:"approval,omitempty"`
+}
+
+// TaskCommentEstimate quotes the named agent's turn and authorizes one matching comment.
+type TaskCommentEstimate struct {
+	USD       float64   `json:"usd"`
+	Approval  string    `json:"approval"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // TaskOfferSet names an offer event and the state it moves to: "taken",
@@ -96,7 +125,22 @@ type RequestableWorkstream struct {
 	Parent   string             `json:"parent,omitempty"`
 	In       bool               `json:"in"`
 	Receiver *factory.PersonRef `json:"receiver,omitempty"`
+	// Disposition is who a request sent there lands with, by the same rule
+	// the send uses: "person" (Receiver, its owner of incoming work) or
+	// "everyone" (it goes up for anyone in the workstream to take). Hello
+	// feature requestable_disposition.
+	Disposition string `json:"disposition,omitempty" enum:"person,everyone"`
+	// Recipient is how a request lands: "person" (Receiver takes it),
+	// "everyone" (the workstream's rule), or "none" (the saved owner can no
+	// longer take it, so it lands with Everyone and no one in particular).
+	Recipient string `json:"recipient" enum:"person,everyone,none"`
 }
+
+const (
+	RecipientPerson   = "person"
+	RecipientEveryone = "everyone"
+	RecipientNone     = "none"
+)
 
 // RequestableWorkstreams is GET /v1/workstreams/requestable.
 type RequestableWorkstreams struct {
@@ -112,4 +156,68 @@ type RequestSent struct {
 	Title  string                  `json:"title"`
 	Owner  factory.TaskOwner       `json:"owner"`
 	Task   *factory.WorkstreamTask `json:"task,omitempty"`
+}
+
+// TaskTransfer names the person taking ownership of an existing task.
+type TaskTransfer struct {
+	OwnerID string `json:"owner_id"`
+}
+
+// TaskTransition closes a task with an optional reason.
+type TaskTransition struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// TaskFollow is a viewer's preference on a readable task.
+type TaskFollow struct {
+	On *bool `json:"on"`
+}
+
+// TaskFollowState reports the viewer's saved preference.
+type TaskFollowState struct {
+	Following bool `json:"following"`
+}
+
+// TaskRetry specifies the inputs approved for a new attempt on a failed task.
+type TaskRetry struct {
+	FileRequirements []string `json:"file_requirements,omitempty"`
+	Model            string   `json:"model"`
+	CapUSD           float64  `json:"cap_usd"`
+	FileIDs          []string `json:"file_ids,omitempty"`
+	Scope            string   `json:"scope"`
+	QuoteID          string   `json:"quote_id,omitempty"`
+}
+
+type TaskRetryEstimate struct {
+	QuoteID string `json:"quote_id"`
+	// Model is the model the estimate priced and the retry is bound to.
+	Model     string    `json:"model"`
+	USD       float64   `json:"usd"`
+	CapUSD    float64   `json:"cap_usd"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type TaskRetryResult struct {
+	Task    WorkstreamTask           `json:"task"`
+	Attempt factory.TaskRetryAttempt `json:"attempt"`
+}
+
+// JobRetry quotes a rerun of the job's recorded failed step.
+type JobRetry struct {
+	Rev     *int    `json:"rev"`
+	Model   string  `json:"model"`
+	CapUSD  float64 `json:"cap_usd"`
+	QuoteID string  `json:"quote_id,omitempty"`
+}
+
+type TaskRetryOnFiles struct {
+	Action string `json:"action"`
+	TaskRetry
+}
+
+type TaskRetryTriggerState struct {
+	ID    string `json:"id"`
+	Rev   int    `json:"rev"`
+	State string `json:"state"`
 }

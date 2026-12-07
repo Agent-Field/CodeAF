@@ -528,12 +528,13 @@ func sameStamp(info os.FileInfo, stamp recordStamp) bool {
 
 // recordReserve is what a journal of size bytes is expected to cost once read.
 // The record keeps the display text of each line, capped, plus a fixed shape
-// of 328 bytes per entry on 64-bit hosts. Short journal lines can expand
-// beyond four times the file, before their strings and nested metadata are
-// counted. Reserve five times the file plus room for small records. This is
-// still an estimate: a record that comes out larger is read but not kept.
+// of 312 bytes per entry on 64-bit hosts, and every told message also carries
+// its RefKey behind a 48-byte DisplayExtras. A chat of short messages expands
+// to about seven times the file once those are counted. Reserve six times the
+// file plus room for small records. This is still an estimate: a record that
+// comes out larger is read but not kept.
 func recordReserve(size int64) int64 {
-	return 5*size + 64<<10
+	return 6*size + 64<<10
 }
 
 // recordVectors is what a copy of a record costs: its own slices, with the
@@ -544,12 +545,13 @@ func recordVectors(record Record) int64 {
 	cost += int64(len(record.Requests.Recent)) * int64(unsafe.Sizeof(RequestLine{}))
 	cost += int64(len(record.Passes)) * int64(unsafe.Sizeof(CompactionFact{}))
 	cost += progressCost(record.Progress)
+	cost += replyReferencesCost(record, false)
 	for _, entries := range [][]DisplayEntry{record.Entries, record.Earlier} {
 		for i := range entries {
 			entry := &entries[i]
 			cost += int64(len(entry.ImageRefs))*int64(unsafe.Sizeof("")) +
 				int64(len(entry.ReplyTags))*int64(unsafe.Sizeof(TaskReplyTag{})) +
-				int64(len(entry.CompletionTasks))*int64(unsafe.Sizeof(TaskReplyTag{})) +
+				int64(len(entry.CompletionTasks()))*int64(unsafe.Sizeof(TaskReplyTag{})) +
 				int64(len(entry.Team))*int64(unsafe.Sizeof(TeamLine{}))
 			if entry.Person != nil {
 				cost += composedSizes(entry.Person.Composed)
@@ -597,6 +599,7 @@ func recordCost(record Record) int64 {
 		cost += int64(len(record.Passes[i].Summary) + len(record.Passes[i].Model) + len(record.Passes[i].Failed))
 	}
 	cost += progressCost(record.Progress)
+	cost += replyReferencesCost(record, true)
 	for _, step := range record.Progress {
 		cost += int64(len(step.Step) + len(step.Event))
 	}
@@ -607,6 +610,19 @@ func recordCost(record Record) int64 {
 // and a mark each, the strings still shared.
 func progressCost(progress map[int]factory.StepProgress) int64 {
 	return int64(len(progress)) * int64(unsafe.Sizeof(int(0))+unsafe.Sizeof(factory.StepProgress{}))
+}
+
+func replyReferencesCost(record Record, stringsKept bool) int64 {
+	var cost int64
+	for _, refs := range record.ReplyReferences {
+		cost += int64(unsafe.Sizeof(int(0))+unsafe.Sizeof(refs)) + int64(cap(refs))*int64(unsafe.Sizeof(refs[0]))
+		if stringsKept {
+			for _, ref := range refs {
+				cost += int64(len(ref.Kind) + len(ref.ID) + len(ref.Title))
+			}
+		}
+	}
+	return cost
 }
 
 func entriesCost(entries []DisplayEntry) int64 {
@@ -623,9 +639,12 @@ func entriesCost(entries []DisplayEntry) int64 {
 		for _, tag := range entry.ReplyTags {
 			cost += int64(len(tag.Title) + len(tag.Request) + len(tag.Obligation) + len(tag.State))
 		}
-		cost += int64(cap(entry.CompletionTasks)) * int64(unsafe.Sizeof(TaskReplyTag{}))
-		for _, tag := range entry.CompletionTasks {
-			cost += int64(len(tag.Title) + len(tag.Request) + len(tag.Obligation) + len(tag.State))
+		if extras := entry.DisplayExtras; extras != nil {
+			cost += int64(unsafe.Sizeof(DisplayExtras{})) + int64(len(extras.RefKey))
+			cost += int64(cap(extras.CompletionTasks)) * int64(unsafe.Sizeof(TaskReplyTag{}))
+			for _, tag := range extras.CompletionTasks {
+				cost += int64(len(tag.Title) + len(tag.Request) + len(tag.Obligation) + len(tag.State))
+			}
 		}
 		if entry.Steer != nil {
 			cost += int64(unsafe.Sizeof(SteerMark{})) + int64(len(entry.Steer.Landing))
@@ -691,6 +710,10 @@ func cloneRecord(record Record) Record {
 	record.Requests.Recent = slices.Clone(record.Requests.Recent)
 	record.Passes = slices.Clone(record.Passes)
 	record.Progress = maps.Clone(record.Progress)
+	record.ReplyReferences = maps.Clone(record.ReplyReferences)
+	for at, refs := range record.ReplyReferences {
+		record.ReplyReferences[at] = slices.Clone(refs)
+	}
 	return record
 }
 
@@ -703,7 +726,11 @@ func cloneEntries(entries []DisplayEntry) []DisplayEntry {
 		entry := &out[i]
 		entry.ImageRefs = slices.Clone(entry.ImageRefs)
 		entry.ReplyTags = slices.Clone(entry.ReplyTags)
-		entry.CompletionTasks = slices.Clone(entry.CompletionTasks)
+		if entry.DisplayExtras != nil {
+			extras := *entry.DisplayExtras
+			extras.CompletionTasks = slices.Clone(extras.CompletionTasks)
+			entry.DisplayExtras = &extras
+		}
 		entry.Team = slices.Clone(entry.Team)
 		if entry.Person != nil {
 			person := PersonMark{Authored: entry.Person.Authored, Attachments: cloneAttachments(entry.Person.Attachments), Reads: cloneReads(entry.Person.Reads), Composed: cloneComposed(entry.Person.Composed), Queued: entry.Person.Queued, ClientID: entry.Person.ClientID, From: entry.Person.From}

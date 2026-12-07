@@ -17,12 +17,14 @@ package session
 // rather than share the original's identity.
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/agentdid"
 	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/identity"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 )
 
 // AgentIdentity is a conversation's versioned public document and encrypted
@@ -68,6 +70,14 @@ func configureAgentIdentity(config *Config) {
 	}
 	if config.InTask && config.taskID != 0 && config.agentDID != "" {
 		config.actorDID = agentdid.Worker(config.agentDID, config.taskID)
+	}
+	// EVERY COMMAND THIS AGENT RUNS CARRIES A MARKER OF ITS OWN, so a signal it
+	// sends can be checked against what it started (processgroup's
+	// signalguard.go). An agent built inside another keeps its parent's.
+	if !slices.ContainsFunc(executor.SeatEnvironment(config.seat()), func(entry string) bool {
+		return strings.HasPrefix(entry, processgroup.AgentRunEnv+"=")
+	}) {
+		config.Seat = executor.WithEnvironment(config.seat(), []string{processgroup.AgentRunEnv + "=" + processgroup.NewMarker()})
 	}
 	if config.actorDID == "" {
 		return

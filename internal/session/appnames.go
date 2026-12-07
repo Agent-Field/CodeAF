@@ -55,7 +55,7 @@ func (a *Agent) RenameByPerson(title string) error {
 		return err
 	}
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return errors.New("this conversation has closed")
 	}

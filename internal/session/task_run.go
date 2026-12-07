@@ -95,6 +95,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -587,6 +588,9 @@ type TaskNode struct {
 	// not drawn anywhere — it is evidence for one question, refreshed by whichever
 	// worker spoke last, and a resumed node simply has none.
 	receipts []toolReceipt
+	// tests is what the node's last worker's own test runs said, per command
+	// ([testReceiptsOf]); it is in the checkpoint ([taskRecord.Tests]).
+	tests    []factory.TestCounts
 	branch   string
 	worktree string
 	// deliverSink is where this node's worker records the deliverables it
@@ -3310,8 +3314,10 @@ func (n *TaskNode) armBeat() *taskBeat {
 	n.graph.mu.Lock()
 	beat := newTaskBeat(n.graph.store.beatPath(n.id), n.id, n.spec.title, n.started)
 	n.beat = beat
+	timeline := n.graph.store.timelinePath(n.id)
 	n.graph.mu.Unlock()
 	beat.arm()
+	appendTaskTimeline(timeline, TaskTimelineEvent{Phase: TaskPhaseWorking})
 	return beat
 }
 
@@ -3358,10 +3364,12 @@ func (a *Agent) enterPhase(node *TaskNode, phase string, round, rounds int, text
 	restore := node.beatPhase(phase)
 	node.living(phase)
 	teller.emitTaskPhase(TaskPhaseNotice{ID: node.id, Phase: phase, Round: round, Rounds: rounds, Text: text})
+	node.recordTimeline(TaskTimelineEvent{Phase: phase, Round: round, Rounds: rounds, Text: text})
 	return func() {
 		restore()
 		node.living(TaskPhaseWorking)
 		teller.emitTaskPhase(TaskPhaseNotice{ID: node.id, Phase: TaskPhaseWorking})
+		node.recordTimeline(TaskTimelineEvent{Phase: TaskPhaseWorking})
 	}
 }
 
@@ -6074,6 +6082,7 @@ func (a *Agent) workTaskNode(ctx context.Context, node *TaskNode, listed *job) T
 		// knew (task_audit.go's [lastToolReceipts]). It is read here, while the
 		// worker's transcript still exists — `retire` closes it.
 		node.keepReceipts(lastToolReceipts(child, auditReceiptCount))
+		node.keepTestReceipts(lastTestReceipts(child))
 		// AND THE FILES THE NODE MADE WITH A COMMAND AND THEN NAMED. They are
 		// folded into the same list on the way past, so everything downstream —
 		// the card, the auditor's packet, the index it stages — reads ONE account
@@ -8069,6 +8078,7 @@ func (a *Agent) newTaskAgentOn(ctx context.Context, dir string, node *TaskNode, 
 		// copies this beside it, for this reason: fork.go, orchestrate.go and
 		// task_audit.go.
 		OneModel:       parent.OneModel,
+		DefaultPinned:  parent.DefaultPinned,
 		SearchProvider: parent.SearchProvider,
 		SearchFetcher:  parent.SearchFetcher,
 		// The person's connected accounts travel too, for the reason the search
@@ -8085,7 +8095,11 @@ func (a *Agent) newTaskAgentOn(ctx context.Context, dir string, node *TaskNode, 
 		Media:          parent.Media,
 		MediaModel:     parent.MediaModel,
 		MediaAdmission: parent.MediaAdmission,
-		MediaPick:      parent.MediaPick,
+		// The picture maker follows the conversation's folder, not the
+		// worktree's: a canvas's choice belongs to the canvas, and a node
+		// working in a copy of it is still working for that canvas.
+		PictureRoute: pictureRouteFrom(parent.PictureRoute, parent.Workspace),
+		MediaPick:    parent.MediaPick,
 		// A node reads documents on the rung the person chose, like the
 		// conversation does (tools_doc.go): the same worker, working somewhere
 		// quieter, must not silently drop to a different engine — or to a paid
@@ -8115,9 +8129,11 @@ func (a *Agent) newTaskAgentOn(ctx context.Context, dir string, node *TaskNode, 
 		// the person's work, and a setting that stopped at the conversation
 		// would mean something different as soon as work was handed out.
 		BashBackgroundAfterSeconds: parent.BashBackgroundAfterSeconds,
-		tasker:                     tasker,
-		taskID:                     nodeID,
-		taskDepth:                  depth,
+		// A Factory step's command limit holds in the work it hands out.
+		CommandLimitSeconds: parent.CommandLimitSeconds,
+		tasker:              tasker,
+		taskID:              nodeID,
+		taskDepth:           depth,
 		// AND THE ROAD ITSELF, WITHOUT WHICH IT IS OPEN ON PAPER ONLY. Divide is
 		// the person's own setting for whether wide work may hand its parts out
 		// (cmd/codeaf's chatv3.go, config's Swarm), and it is set on the
@@ -8340,6 +8356,10 @@ func findTaskJournal(dir string, id uint64) string {
 	if err != nil {
 		return ""
 	}
+	return latestTaskJournal(dir, id, entries)
+}
+
+func latestTaskJournal(dir string, id uint64, entries []os.DirEntry) string {
 	want := fmt.Sprintf("_%d", id)
 	var newest string
 	for _, entry := range entries {

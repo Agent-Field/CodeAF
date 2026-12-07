@@ -55,6 +55,19 @@ type Entry struct {
 	// RunOn is an AgentField reasoner, "<node>.<reasoner>", that runs this job
 	// instead of the factory's own steps (factory.Item.RunOn).
 	RunOn string `json:"run_on,omitempty"`
+	// JQLMatched are the routing rules' JQL queries the Jira read found this
+	// ticket with ([factory.Item.JiraJQLMatched]). Only the Jira feed sets
+	// it; nothing sent over the wire can.
+	JQLMatched []string `json:"-"`
+	// AuthorAccount is the author's outside account as the source itself
+	// verified the sender, "<provider>:<account>" ([factory.Item.AuthorAccount]).
+	// Only a translator whose source signs for its sender sets it; nothing
+	// sent over the wire can.
+	AuthorAccount string `json:"-"`
+	// SourceThread is the source's conversation the words were said in
+	// ([factory.Item.SourceThread]), set only by a translator; nothing sent
+	// over the wire can.
+	SourceThread string `json:"-"`
 }
 
 // tier is the [factory.Item.Tier] a first delivery of e files its job with.
@@ -195,22 +208,26 @@ func Add(ctx context.Context, st *store.Store, e Entry, now time.Time, opts ...O
 // newItem is the job a first delivery of e makes.
 func newItem(e Entry, now time.Time, o options) factory.Item {
 	it := factory.Item{
-		Kind:      factory.KindIssue,
-		Origin:    factory.Origin(e.Source),
-		SourceRef: Ref(e.Source, e.ExternalID),
-		Title:     e.Title,
-		Body:      e.Body,
-		Author:    e.Author,
-		URL:       e.URL,
-		Labels:    slices.Clone(e.Labels),
-		Tier:      e.tier(),
-		Autonomy:  factory.AutonomyAuto,
-		Priority:  priorityOf(e),
-		Created:   now,
-		Changed:   now,
-		Ask:       &factory.JobAsk{Text: askText(e), At: now, Source: e.Source},
-		Triage:    factory.Triage{Type: factory.GuessType(e.Title)},
-		Stages:    o.stagesFor(e.Repo),
+		Kind:             factory.KindIssue,
+		Origin:           factory.Origin(e.Source),
+		SourceRef:        Ref(e.Source, e.ExternalID),
+		Title:            e.Title,
+		Body:             e.Body,
+		Author:           e.Author,
+		AuthorAccount:    e.AuthorAccount,
+		SourceThread:     e.SourceThread,
+		URL:              e.URL,
+		Labels:           slices.Clone(e.Labels),
+		JiraJQLMatched:   slices.Clone(e.JQLMatched),
+		Tier:             e.tier(),
+		Autonomy:         factory.AutonomyAuto,
+		Priority:         priorityOf(e),
+		Created:          now,
+		Changed:          now,
+		Ask:              &factory.JobAsk{Text: askText(e), At: now, Source: e.Source},
+		Triage:           factory.Triage{Type: factory.GuessType(e.Title)},
+		Stages:           o.stagesFor(e.Repo),
+		SelectedPipeline: "default",
 	}
 	if e.Repo != "" {
 		it.Repo, it.Places = e.Repo, []string{e.Repo}
@@ -270,7 +287,7 @@ func update(st *store.Store, old factory.Item, e Entry, now time.Time, o options
 	}
 	return st.Update(old.ID, func(it *factory.Item) error {
 		words := it.Title != e.Title || it.Body != e.Body
-		labels := !sameLabels(it.Labels, e.Labels)
+		labels := !sameLabels(it.Labels, e.Labels) || !sameLabels(it.JiraJQLMatched, e.JQLMatched)
 		if words {
 			factory.ClearRead(&it.Triage)
 			it.Triage.Type = factory.GuessType(e.Title)
@@ -283,11 +300,18 @@ func update(st *store.Store, old factory.Item, e Entry, now time.Time, o options
 		}
 		it.Title, it.Body = e.Title, e.Body
 		it.Labels = slices.Clone(e.Labels)
+		it.JiraJQLMatched = slices.Clone(e.JQLMatched)
 		if e.URL != "" {
 			it.URL = e.URL
 		}
 		if e.Author != "" {
 			it.Author = e.Author
+		}
+		if e.AuthorAccount != "" {
+			it.AuthorAccount = e.AuthorAccount
+		}
+		if e.SourceThread != "" {
+			it.SourceThread = e.SourceThread
 		}
 		if lowers(it.Tier, e.tier()) {
 			it.Tier = e.tier()
@@ -304,6 +328,7 @@ func update(st *store.Store, old factory.Item, e Entry, now time.Time, o options
 			// that ran keeps the steps it ran.
 			if it.Stream == nil && len(it.Adapted) == 0 && !it.PipelineIsDecided() {
 				it.Stages = o.stagesFor(e.Repo)
+				it.SelectedPipeline = "default"
 			}
 		}
 		it.DismissedBy = nil
@@ -316,10 +341,10 @@ func update(st *store.Store, old factory.Item, e Entry, now time.Time, o options
 
 // changed says whether e says anything the job does not already hold.
 func changed(it factory.Item, e Entry) bool {
-	if it.Title != e.Title || it.Body != e.Body || !sameLabels(it.Labels, e.Labels) || lowers(it.Tier, e.tier()) {
+	if it.Title != e.Title || it.Body != e.Body || !sameLabels(it.Labels, e.Labels) || lowers(it.Tier, e.tier()) || !sameLabels(it.JiraJQLMatched, e.JQLMatched) {
 		return true
 	}
-	if (e.URL != "" && it.URL != e.URL) || (e.Author != "" && it.Author != e.Author) {
+	if (e.URL != "" && it.URL != e.URL) || (e.Author != "" && it.Author != e.Author) || (e.AuthorAccount != "" && it.AuthorAccount != e.AuthorAccount) || (e.SourceThread != "" && it.SourceThread != e.SourceThread) {
 		return true
 	}
 	if factory.NamesNoRepo(it) && e.Repo != "" {

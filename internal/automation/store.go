@@ -215,6 +215,9 @@ func finishAutomationSchema(ctx context.Context, tx *sql.Tx) error {
 	if err := ensureRunAsked(ctx, tx); err != nil {
 		return err
 	}
+	if err := ensureRunConversations(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -235,6 +238,7 @@ func (s *Store) Create(a Automation) (Automation, error) {
 	}
 	a.Created, a.Updated = now, now
 	a.Revision = 1
+	a.ArchivedAt = nil
 	a.Seen, a.Memo = "", ""
 	if a.Schedule.Repeats() && a.Schedule.Anchor.IsZero() && a.Schedule.Interval() > 0 {
 		a.Schedule.Anchor = now
@@ -333,7 +337,19 @@ func (s *Store) List() ([]Automation, error) {
 // alone too, which moves a one-time moment's instant as much as a new one. A watch
 // whose look or condition changed forgets what it had seen, so its first new
 // "yes" speaks.
-func (s *Store) Update(a Automation) (Automation, error) {
+func (s *Store) Update(a Automation) (Automation, error) { return s.update(a, -1) }
+
+// UpdateIf is [Store.Update] over the revision the caller read: a change
+// made since is refused with [ErrOrderRevision] rather than written over.
+func (s *Store) UpdateIf(a Automation, revision int64) (Automation, error) {
+	if revision < 0 {
+		return Automation{}, ErrOrderRevision
+	}
+	return s.update(a, revision)
+}
+
+// update is Update; a revision of -1 saves over whatever is stored.
+func (s *Store) update(a Automation, revision int64) (Automation, error) {
 	now := s.now()
 	var saved Automation
 	err := s.write(func(tx *sql.Tx, seq int64) error {
@@ -344,6 +360,13 @@ func (s *Store) Update(a Automation) (Automation, error) {
 		if err != nil {
 			return err
 		}
+		if current.ArchivedAt != nil {
+			return ErrOrderArchived
+		}
+		if revision >= 0 && current.Revision != revision {
+			return ErrOrderRevision
+		}
+		a.ArchivedAt = nil
 		a.Created, a.Updated = current.Created, now
 		a.Revision = current.Revision + 1
 		workspace, err := ExpandHome(a.Workspace)
@@ -360,6 +383,8 @@ func (s *Store) Update(a Automation) (Automation, error) {
 		// the creation team recorded at create is kept whatever the caller
 		// passes, so no change can retarget, upgrade or erase it.
 		a.Origin.Team = current.Origin.Team
+		a.CreatedBy = current.CreatedBy
+		a.Action.MorningBriefProject = morningBriefBinding(current)
 		if lookChanged(current.Look, a.Look) {
 			a.Seen, a.Memo = "", ""
 		}
@@ -694,12 +719,19 @@ func (s *Store) QueueNow(id string) (Run, error) { return s.queueNow(id, PhaseQu
 func (s *Store) QueueAsking(id string) (Run, error) { return s.queueNow(id, PhaseAsking) }
 
 func (s *Store) queueNow(id string, phase Phase) (Run, error) {
-	if _, err := s.Get(id); err != nil {
-		return Run{}, err
-	}
 	now := s.now()
 	run := Run{AutomationID: id, Due: now, Why: WhyNow, Phase: phase}
 	err := s.write(func(tx *sql.Tx, seq int64) error {
+		a, err := scanAutomation(tx.QueryRow(`SELECT doc, status, next_ms, seen, memo, revision FROM automations WHERE id = ?`, id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if a.ArchivedAt != nil {
+			return ErrOrderArchived
+		}
 		var waiting int
 		if err := tx.QueryRow(`SELECT count(*) FROM runs WHERE automation_id = ? AND phase != ?`, id, string(PhaseOver)).Scan(&waiting); err != nil {
 			return err
@@ -732,6 +764,35 @@ func (s *Store) Active() ([]Run, error) {
 	return s.queryRuns(`WHERE phase != ? ORDER BY id`, string(PhaseOver))
 }
 
+// ActiveForOrder lists an order's outstanding runs without a history limit.
+func (s *Store) ActiveForOrder(id string) ([]Run, error) {
+	return s.queryRuns(`WHERE automation_id = ? AND phase != ? ORDER BY id`, id, string(PhaseOver))
+}
+
+// startQueued claims a still-queued run against the order settings the clock read.
+func (s *Store) startQueued(id int64, a Automation) error {
+	return s.write(func(tx *sql.Tx, seq int64) error {
+		result, err := tx.Exec(`UPDATE runs SET phase = ?, started_ms = ?, seq = ? WHERE id = ? AND phase = ? AND stop = 0 AND EXISTS (SELECT 1 FROM automations WHERE id = ? AND status != ? AND revision = ?)`,
+			string(PhaseRunning), ms(s.now()), seq, id, string(PhaseQueued), a.ID, string(StatusStopped), a.Revision)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err == nil && n != 1 {
+			return ErrOrderRevision
+		}
+		return err
+	})
+}
+
+func (s *Store) finishQueued(id int64, line string) error {
+	return s.write(func(tx *sql.Tx, seq int64) error {
+		_, err := tx.Exec(`UPDATE runs SET phase = ?, finished_ms = ?, outcome = ?, line = ?, seq = ? WHERE id = ? AND phase = ?`,
+			string(PhaseOver), ms(s.now()), string(OutcomeStopped), line, seq, id, string(PhaseQueued))
+		return err
+	})
+}
+
 // Start marks a run as in hand.
 func (s *Store) Start(id int64) error {
 	return s.write(func(tx *sql.Tx, seq int64) error {
@@ -755,8 +816,18 @@ func (s *Store) Finish(run Run) error {
 	err := s.write(func(tx *sql.Tx, seq int64) error {
 		_, err := tx.Exec(`UPDATE runs SET phase = ?, finished_ms = ?, outcome = ?, line = ?, detail = ?, usd = ?, transcript = ?, seq = ? WHERE id = ?`,
 			string(PhaseOver), ms(s.now()), string(run.Outcome), run.Line, run.Detail, run.USD, run.Transcript, seq, run.ID)
-		if err != nil || !run.Closed() {
+		if err != nil {
 			return err
+		}
+		if run.ConversationID != "" {
+			if _, err := tx.Exec(`INSERT INTO run_conversations (run_id, conversation_id)
+				SELECT id, ? FROM runs WHERE id = ?
+				ON CONFLICT(run_id) DO UPDATE SET conversation_id = excluded.conversation_id`, run.ConversationID, run.ID); err != nil {
+				return err
+			}
+		}
+		if !run.Closed() {
+			return nil
 		}
 		return dueAgain(tx, seq, run.AutomationID, s.now())
 	})
@@ -943,7 +1014,7 @@ func (s *Store) Cursor() (int64, error) {
 
 func (s *Store) queryRuns(where string, args ...any) ([]Run, error) {
 	// When a run asked rides along in the same read (store_asked.go).
-	rows, err := s.db.Query(`SELECT runs.id, runs.automation_id, runs.due_ms, runs.why, runs.phase, runs.started_ms, runs.finished_ms, runs.outcome, runs.line, runs.detail, runs.usd, runs.transcript, COALESCE(run_asked.asked_ms, 0) FROM runs LEFT JOIN run_asked ON run_asked.run_id = runs.id `+where, args...)
+	rows, err := s.db.Query(`SELECT runs.id, runs.automation_id, runs.due_ms, runs.why, runs.phase, runs.started_ms, runs.finished_ms, runs.outcome, runs.line, runs.detail, runs.usd, runs.transcript, COALESCE(run_asked.asked_ms, 0), COALESCE(run_conversations.conversation_id, '') FROM runs LEFT JOIN run_asked ON run_asked.run_id = runs.id LEFT JOIN run_conversations ON run_conversations.run_id = runs.id `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -953,7 +1024,7 @@ func (s *Store) queryRuns(where string, args ...any) ([]Run, error) {
 		var r Run
 		var due, started, finished, asked int64
 		var why, phase, outcome string
-		if err := rows.Scan(&r.ID, &r.AutomationID, &due, &why, &phase, &started, &finished, &outcome, &r.Line, &r.Detail, &r.USD, &r.Transcript, &asked); err != nil {
+		if err := rows.Scan(&r.ID, &r.AutomationID, &due, &why, &phase, &started, &finished, &outcome, &r.Line, &r.Detail, &r.USD, &r.Transcript, &asked, &r.ConversationID); err != nil {
 			return nil, err
 		}
 		r.Due, r.Started, r.Finished, r.Asked = fromMS(due), fromMS(started), fromMS(finished), fromMS(asked)

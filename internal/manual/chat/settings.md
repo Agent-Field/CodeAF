@@ -260,3 +260,23 @@ A paired account whose service reports storage permission has a **relay storage*
 A row controlled at launch says `held by <variable> — unset it to change this here`.
 The name is the spelling that supplied the value. Unset that variable and start again
 to change the row in Settings. See Starting codeaf, “The old name”, for older spellings.
+
+## Save an MCP server's address and access
+
+In Connections, a desktop client can save an MCP server by name and address.
+Access is saved for that server as Yes, Ask first or Off. Saving the settings
+does not contact the server or start its tools.
+
+## Connect a custom MCP server on desktop
+
+Save a server with an HTTP endpoint or choose stdio for a local command. The
+connection takes headers for HTTP or a command, arguments and environment
+variables for stdio. The desktop keeps the connection values in the profile's
+private credential store. Open the server to fetch its current tool list, then
+enable the individual tools you want to use. The server's access setting governs
+those tools. Off prevents tool discovery and use. Removing the server also
+clears its stored connection.
+
+## Add, edit or forget a personal Memory note in Settings
+
+In Settings → Memory, Add a note saves your words as a personal note. Edit and Forget apply to the revision you read. If another change has moved that revision, reopen the note before saving. Adding and editing use your profile's remember permission. These actions do not call a model.

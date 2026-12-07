@@ -22,6 +22,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -29,6 +30,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/guard"
@@ -43,7 +45,8 @@ var _ appwire.FactoryJobBriefWriter = (*appBackend)(nil)
 // briefPurpose labels the writer's errand on the spend ledger.
 const briefPurpose = "factory_brief"
 
-// briefMaxTokens bounds the writer's answer: four blocks of short claims.
+// briefMaxTokens is the live e2e test's own bound for its direct call; the
+// writer's errand is never sized (N3).
 // MEASURED, NOT GUESSED: ten live briefs on deepseek/deepseek-v4.1-flash with
 // the bound at 4096 wrote 1189 to 2860 tokens (median 2036, p95 about 2830),
 // and at the old 2000 about half were cut, which read as invalid JSON or as
@@ -76,7 +79,7 @@ func (b *appBackend) writeBrief(ctx context.Context, factoryID string, job int, 
 		return appwire.FactoryJobBriefWritten{Skip: begin.Skip, Drops: []factory.BriefDrop{}, Current: current}, err
 	}
 	answer := b.briefErrand(ctx, factoryID, job, begin)
-	keep := api.BriefKeepRequest{Hash: begin.Hash, Model: answer.Model, CostUSD: answer.Usage.CostUSD, Draft: answer.Text, Failure: answer.Reason}
+	keep := api.BriefKeepRequest{Hash: begin.Hash, Model: answer.Model, CostUSD: answer.Usage.CostUSD, Draft: answer.Text, Failure: answer.Reason, FailureDetail: answer.Detail}
 	raw, err = h.post(ctx, factoryID, jobPath(job, "brief/keep"), keep)
 	if err != nil {
 		return appwire.FactoryJobBriefWritten{}, err
@@ -89,7 +92,7 @@ func (b *appBackend) writeBrief(ctx context.Context, factoryID string, job int, 
 	return appwire.FactoryJobBriefWritten{
 		Kept: kept.Kept, Drops: orDrops(kept.Drops), Model: answer.Model, CostUSD: answer.Usage.CostUSD,
 		Current: appwire.FactoryJobBrief{
-			Factory: factoryID, Job: job, Status: kept.Status, Failure: kept.Failure, FailureKind: kept.FailureKind, FailedAfter: kept.FailedAfter,
+			Factory: factoryID, Job: job, Status: kept.Status, Failure: kept.Failure, FailureKind: kept.FailureKind, FailureDetail: kept.FailureDetail, FailedAfter: kept.FailedAfter,
 			Brief: kept.Brief, VerdictBehind: kept.VerdictBehind, ChangedSinceSeen: orKeys(kept.ChangedSinceSeen),
 		},
 	}, nil
@@ -107,17 +110,21 @@ func (b *appBackend) briefErrand(ctx context.Context, factoryID string, job int,
 		return session.ErrandAnswer{Reason: factory.PersonStopReason}
 	}
 	// Writing a brief needs a manager; reading its chats no longer creates one.
+	// A MANAGER THAT CANNOT OPEN SAYS WHY: the day's crew cap refuses it before
+	// any call, and the brief keeps those words, not only not_open.
 	if _, err := host.seam.Talk(ctx, job); err != nil {
-		return session.ErrandAnswer{Reason: appwire.ErrandNotOpen}
+		fmt.Fprintf(errandLog, "codeaf app: job %d brief: the manager did not open: %v\n", job, err)
+		return session.ErrandAnswer{Reason: notOpenReason(err), Detail: session.ErrandDetail(err)}
 	}
 	chats, err := b.FactoryJobChats(ctx, appwire.FactoryJobChatsParams{Factory: factoryID, Job: job})
 	if err != nil {
-		return session.ErrandAnswer{Reason: appwire.ErrandNotOpen}
+		fmt.Fprintf(errandLog, "codeaf app: job %d brief: its chats did not open: %v\n", job, err)
+		return session.ErrandAnswer{Reason: notOpenReason(err), Detail: session.ErrandDetail(err)}
 	}
 	ask, err := session.ErrandAsk{
 		Purpose: briefPurpose, Role: string(roles.RoleBrief), System: begin.System,
 		Messages: []session.ErrandMessage{{Role: "user", Text: begin.Input}},
-		JSON:     true, MaxTokens: briefMaxTokens, Deadline: appwire.BriefWriterDeadline,
+		JSON:     true, Deadline: appwire.BriefWriterDeadline,
 	}.Normalize()
 	if err != nil {
 		return session.ErrandAnswer{Reason: session.ErrandModelFailed}
@@ -407,4 +414,14 @@ func (b *appBackend) briefJobChanged(before, after factory.Item) {
 	if factory.BriefProofApprovalWaiting(after) && !factory.BriefProofApprovalWaiting(before) {
 		b.briefs.note(after.ID, factory.BriefTriggerAsk)
 	}
+}
+
+// notOpenReason is the code of a manager that did not open: the day's crew
+// cap is over_budget, so the app still offers to raise the limit; anything
+// else is not_open.
+func notOpenReason(err error) string {
+	if errors.Is(err, config.ErrCrewAtCap) {
+		return session.ErrandOverBudget
+	}
+	return appwire.ErrandNotOpen
 }

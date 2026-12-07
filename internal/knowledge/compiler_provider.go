@@ -55,6 +55,7 @@ type compilerRepeats struct {
 }
 
 type compilerRepeat struct {
+	repair bool
 	after  time.Time
 	reason string
 }
@@ -67,8 +68,12 @@ func (m compilerModel) call(role string, payload document) (result document, err
 	if !ok {
 		return nil, fmt.Errorf("unknown knowledge role %q", role)
 	}
-	if result, found, err := m.cached(role, payload); found || err != nil {
-		return result, err
+	cached, found, repair, err := m.cached(role, payload)
+	if found || err != nil {
+		return cached, err
+	}
+	if repair {
+		prompt = compilerRetryPrompt(role)
 	}
 	requestID := compilerRequestID(m.model, role, payload)
 	reasoning := document{"enabled": false}
@@ -115,6 +120,7 @@ func (m compilerModel) call(role string, payload document) (result document, err
 	var receiptsMu sync.Mutex
 	var receiptIDs []string
 	var receiptErr error
+	var malformed bool
 	record := provider.BillingSinkFrom(ctx)
 	ctx = provider.WithBilling(ctx, func(b provider.Billed) {
 		if reported := strings.TrimSpace(b.ReportedModel); reported != "" {
@@ -140,7 +146,7 @@ func (m compilerModel) call(role string, payload document) (result document, err
 		}
 		if err != nil && len(receiptIDs) > 0 && m.repeats != nil {
 			m.repeats.Lock()
-			m.repeats.failed[requestID] = compilerRepeat{after: time.Now().Add(compilerRepeatGuard), reason: err.Error()}
+			m.repeats.failed[requestID] = compilerRepeat{after: time.Now().Add(compilerRepeatGuard), reason: err.Error(), repair: malformed}
 			m.repeats.Unlock()
 		}
 	}()
@@ -178,9 +184,11 @@ func (m compilerModel) call(role string, payload document) (result document, err
 		return nil, fmt.Errorf("knowledge %s response incomplete (%s); cached progress retained", role, reason)
 	}
 	if err = json.Unmarshal([]byte(textValue(object(choices[0]["message"])["content"])), &result); err != nil || result == nil {
+		malformed = true
 		return nil, errors.New("knowledge provider returned invalid result JSON")
 	}
 	if err = validateCompilerResponse(role, result); err != nil {
+		malformed = true
 		return nil, err
 	}
 	if err = wire.decode(result); err != nil {
@@ -203,6 +211,27 @@ func (m compilerModel) call(role string, payload document) (result document, err
 	}
 	return result, nil
 }
+
+// compilerRetryPrompt is the system prompt for the call that follows a
+// malformed answer from role: its own prompt, then what its answer must look
+// like, named from [compilerAnswers] so every role is told its own shape.
+func compilerRetryPrompt(role string) string {
+	prompt := compilerPrompts[role]
+	answer, ok := compilerAnswers[role]
+	if !ok {
+		return prompt
+	}
+	note := "\nYour previous answer did not match the response format. Answer again with one JSON object in exactly the shape given above, every field its stated type, with \"" + answer.key + "\" holding " + answer.holds
+	if answer.holds == "an array" {
+		note += " (empty when nothing qualifies)"
+	}
+	note += "."
+	if len(answer.also) > 0 {
+		note += " When included, \"" + strings.Join(answer.also, "\" and \"") + "\" are arrays too."
+	}
+	return prompt + note + " Use only references supplied in the input. Do not wrap the object in Markdown."
+}
+
 func mustJSON(value any) string { b, _ := json.Marshal(value); return string(b) }
 
 func compilerRequestID(model, role string, payload document) string {
@@ -220,41 +249,43 @@ func compilerRequestID(model, role string, payload document) string {
 	return requestID
 }
 
-func (m compilerModel) cached(role string, payload document) (document, bool, error) {
+func (m compilerModel) cached(role string, payload document) (result document, found, repair bool, err error) {
 	var cached string
 	cacheErr := m.db.QueryRow("SELECT payload FROM receipts WHERE id=?", compilerRequestID(m.model, role, payload)).Scan(&cached)
 	if cacheErr == nil {
 		var prior document
 		if err := json.Unmarshal([]byte(cached), &prior); err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		if textValue(prior["model"]) != m.model {
-			return nil, false, errors.New("knowledge cached model does not match selected model")
+			return nil, false, false, errors.New("knowledge cached model does not match selected model")
 		}
-		result := object(prior["result"])
+		result = object(prior["result"])
 		if err := validateCompilerResponse(role, result); err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		if err := validateCompilerReferences(role, payload, result); err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
-		return result, true, nil
+		return result, true, false, nil
 	} else if cacheErr != sql.ErrNoRows {
-		return nil, false, cacheErr
+		return nil, false, false, cacheErr
 	}
 	if m.repeats != nil {
 		requestID := compilerRequestID(m.model, role, payload)
 		m.repeats.Lock()
 		retry := m.repeats.failed[requestID]
-		if !time.Now().Before(retry.after) {
+		waiting := time.Now().Before(retry.after)
+		if !waiting {
 			delete(m.repeats.failed, requestID)
 		}
 		m.repeats.Unlock()
-		if time.Now().Before(retry.after) {
-			return nil, false, fmt.Errorf("knowledge retry paused: %s", retry.reason)
+		if waiting {
+			return nil, false, false, fmt.Errorf("knowledge retry paused: %s", retry.reason)
 		}
+		return nil, false, retry.repair, nil
 	}
-	return nil, false, nil
+	return nil, false, false, nil
 }
 
 // callContext gates every memory model step, including recall and provider retries.
@@ -265,6 +296,11 @@ func (m compilerModel) callContext(ctx context.Context) (context.Context, error)
 	ctx = provider.WithoutStream(ctx)
 	if !m.explicitRead && !deliberate(ctx) && !config.MemoryEnabledAt(filepath.Dir(m.root)) {
 		return nil, ErrDisabled
+	}
+	if !m.explicitRead {
+		if err := checkBuildCap(m.db); err != nil {
+			return nil, err
+		}
 	}
 	if m.calls != nil {
 		var err error

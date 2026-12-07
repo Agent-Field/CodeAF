@@ -295,7 +295,8 @@ func (a *Agent) callRoleChecked(ctx context.Context, role roles.Role, sessionDef
 			called = rung.Model
 		}
 		releaseRung()
-		if errors.Is(callErr, ErrSpendRail) {
+		if errors.Is(callErr, ErrSpendRail) || errors.Is(callErr, provider.ErrQuoteOverrun) ||
+			errors.Is(callErr, provider.ErrQuotePrompt) || errors.Is(callErr, provider.ErrQuoteUnconfirmed) {
 			return nil, called, callErr
 		}
 		if callErr == nil && response != nil {

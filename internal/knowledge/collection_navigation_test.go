@@ -35,16 +35,19 @@ func TestKnowledgeTopicMapUsesItsPagesCollection(t *testing.T) {
 		return map[string]any{"sections": []any{}, "questions": []any{}, "conflicts": []any{}}
 	})
 	for i, text := range []string{"Cedar queues durable work.", "Cedar reports usage spending."} {
-		if err := v.Capture(knowledge.Source{ID: fmt.Sprintf("concept-%d", i), Session: "chat", Role: "user", TS: "2026-10-25T12:00:00Z", Text: text}); err != nil {
+		if err := v.Admit(knowledge.Source{ID: fmt.Sprintf("workstream-file:ws_cedar/f-%d@abc", i), Session: "workstream:ws_cedar", Kind: knowledge.KindWorkstreamFile, Role: "user", TS: "2026-10-25T12:00:00Z", Text: text}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := v.Flush(context.Background(), "fixture", true); err != nil {
+	if err := v.Write(context.Background(), "fixture", "workstream:ws_cedar"); err != nil {
 		t.Fatal(err)
 	}
 	state, err := v.Snapshot()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(state.Collections) != 1 || state.Collections[0].ProjectID != "ws_cedar" || state.Collections[0].ProjectSpace != "personal" {
+		t.Fatalf("new guide collection lost its project: %+v", state.Collections)
 	}
 	maps := 0
 	for _, p := range state.Pages {

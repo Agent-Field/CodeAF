@@ -689,14 +689,18 @@ func TestAppFactoryAdminOneInFlightAndNewerSignInSurvives(t *testing.T) {
 	if b.factoryHub().tokenFor(conn.ID) != "newer-bearer-fixture" {
 		t.Fatal("the old sign-out's answer forgot a newer sign-in")
 	}
+	// The count is read and the lock let go before the next sign-out: its
+	// DELETE takes the same lock in the stub, and holding it here would stall
+	// that request until the hub's timeout.
 	mu.Lock()
-	defer mu.Unlock()
-	if deletes != 1 || strings.Count(stub.seen(), "DELETE") != 1 {
-		t.Fatalf("DELETE sent %d times: %s", deletes, stub.seen())
+	sent := deletes
+	mu.Unlock()
+	if sent != 1 || strings.Count(stub.seen(), "DELETE") != 1 {
+		t.Fatalf("DELETE sent %d times: %s", sent, stub.seen())
 	}
 	// Free again once done.
-	if _, err := admin(b, "sign_out", conn.ID); wireCodeOf(t, err) == appwire.CodeBusy {
-		t.Fatal("the connection stayed busy")
+	if _, err := admin(b, "sign_out", conn.ID); err != nil {
+		t.Fatalf("the connection did not take a sign-out once free: %v", err)
 	}
 }
 

@@ -130,7 +130,7 @@ func (c *client) ResolveReviewThread(ctx context.Context, owner, repo, thread st
 		return err
 	}
 	payload := map[string]any{
-		"query":     "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}",
+		"query":     GraphQLResolveThread,
 		"variables": map[string]any{"id": thread},
 	}
 	raw, err := c.request(ctx, http.MethodPost, c.baseURL+"/graphql", headers, payload, 60*time.Second)

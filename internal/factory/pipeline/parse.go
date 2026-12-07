@@ -2,8 +2,10 @@ package pipeline
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -99,6 +101,7 @@ type draft struct {
 	adapt    factory.AdaptMode
 	adaptBy  map[factory.Kind]factory.AdaptMode
 	merge    factory.MergePolicy
+	about    map[factory.Kind]string
 }
 
 func readDoc(root *yaml.Node) draft {
@@ -158,6 +161,8 @@ func readDoc(root *yaml.Node) draft {
 				d.rules = dedupeFold(rules)
 				d.set.rules = true
 			}
+		case "about":
+			d.readAbout(p.val)
 		default:
 			d.problems = append(d.problems, Problem{Line: p.line, Where: p.name, Why: "not a key factory.yaml reads"})
 		}
@@ -244,6 +249,32 @@ func (d *draft) readAdaptKinds(n *yaml.Node) {
 	}
 }
 
+// AboutMax is the longest one-line about a pipeline may carry, in bytes.
+const AboutMax = 160
+
+// readAbout reads `about:`, a map of pipeline name to one line. A line that
+// is not one, or longer than [AboutMax], is a problem and the key is unread.
+func (d *draft) readAbout(n *yaml.Node) {
+	pairs, probs := mapping(n)
+	d.problems = append(d.problems, tag("about", probs)...)
+	if n.Kind != yaml.MappingNode {
+		return
+	}
+	by := map[factory.Kind]string{}
+	for _, p := range pairs {
+		s, ok := scalar(p.val)
+		s = strings.TrimSpace(s)
+		if !ok || !stepNamed(p.name) || s == "" || len(s) > AboutMax || strings.ContainsAny(s, "\r\n") {
+			d.problems = append(d.problems, Problem{Line: p.line, Where: "about." + p.name, Why: fmt.Sprintf("about names a pipeline and says what it is for in one line of at most %d bytes", AboutMax)})
+			return
+		}
+		by[factory.Kind(p.name)] = s
+	}
+	if len(probs) == 0 {
+		d.about, d.set.about = by, true
+	}
+}
+
 func (d *draft) readMerge(n *yaml.Node) {
 	pairs, probs := mapping(n)
 	d.problems = append(d.problems, tag("merge", probs)...)
@@ -270,6 +301,14 @@ func (d *draft) readMerge(n *yaml.Node) {
 			}
 			d.merge.Method = method
 			d.set.mergeMethod = true
+		case "rules":
+			rules, bad := mergeRulesOf(p.val)
+			if bad != "" {
+				d.problems = append(d.problems, Problem{Line: p.line, Where: "merge.rules", Why: bad})
+				continue
+			}
+			d.merge.Rules = rules
+			d.set.mergeRules = true
 		default:
 			d.problems = append(d.problems, Problem{Line: p.line, Where: "merge." + p.name, Why: "not a merge key"})
 		}
@@ -449,6 +488,14 @@ func readStep(n *yaml.Node) (stepRead, []Problem) {
 			}
 		case "effort":
 			step.Effort = enumWord(p, factory.EffortWords, "effort is cheap or strong; leave it out for the default", &probs)
+		case "model":
+			// A model id is the engine's to know; the file only spells one.
+			s, ok := scalar(p.val)
+			if s = strings.TrimSpace(s); !ok || s == "" || !factory.ModelID(s) {
+				probs = append(probs, Problem{Line: p.line, Where: p.name, Why: "model is one model id with no spaces; leave it out for the job's model"})
+				continue
+			}
+			step.Model = s
 		case "fanout":
 			step.Fanout = enumWord(p, StepFanouts, "fanout is one, per-file, per-finding or per-claim", &probs)
 		case "who":
@@ -461,6 +508,15 @@ func readStep(n *yaml.Node) (stepRead, []Problem) {
 				continue
 			}
 			step.Who = w
+		case "who_paths":
+			// AN UNREADABLE PER-PATH APPROVER IS NEVER "ANYONE": none of the
+			// list is kept, the step waits on its default, and the file says why.
+			paths, bad := whoPathsOf(p.val)
+			if bad != "" {
+				probs = append(probs, Problem{Line: p.line, Where: p.name, Why: bad})
+				continue
+			}
+			step.WhoPaths = paths
 		case "pass":
 			// AN UNREADABLE PASS WORD IS NEVER "THE MANAGER": the step is read
 			// as a person's alone, and the file says why.
@@ -473,7 +529,7 @@ func readStep(n *yaml.Node) (stepRead, []Problem) {
 			}
 			step.Pass = w
 		default:
-			probs = append(probs, Problem{Line: p.line, Where: p.name, Why: "a step is a prompt, a kind, when, effort, fanout, an until, a max, for a person who and pass, and for an agentfield step its target and input"})
+			probs = append(probs, Problem{Line: p.line, Where: p.name, Why: "a step is a prompt, a kind, when, effort, a model, fanout, an until, a max, for a person who and pass, and for an agentfield step its target and input"})
 		}
 	}
 	// An unreadable condition costs a chat or a check money when it falls back
@@ -483,6 +539,10 @@ func readStep(n *yaml.Node) (stepRead, []Problem) {
 		why := "a post with a condition the runner cannot read holds here for a person"
 		probs = append(probs, Problem{Line: badWhen, Where: "when", Why: why})
 		step.hold = why
+	}
+	if step.Model != "" && step.Kind != "" {
+		probs = append(probs, Problem{Where: "model", Why: "only a chat step runs on a model; this one is ignored"})
+		step.Model = ""
 	}
 	if len(step.Input) > 0 && step.Kind != string(factory.StageAgentField) {
 		probs = append(probs, Problem{Where: "input", Why: "only an agentfield step takes an input; this one is ignored"})
@@ -511,6 +571,77 @@ func inputMap(n *yaml.Node) (map[string]string, string) {
 		out[strings.TrimSpace(key)] = val
 	}
 	return out, ""
+}
+
+// WhoPathsMost is how many per-path approvers one step may name.
+const WhoPathsMost = 32
+
+// whoPathsOf reads who_paths: a list of {path, who}, each path a relative
+// path rule and each who an approver word, no path twice.
+func whoPathsOf(n *yaml.Node) ([]factory.PathApprover, string) {
+	const shape = "who_paths is a list of {path, who}: a path such as auth/** and who as @handle, operator, or \"\" for the job's person"
+	if n == nil || n.Kind != yaml.SequenceNode {
+		return nil, shape
+	}
+	if len(n.Content) > WhoPathsMost {
+		return nil, fmt.Sprintf("who_paths names at most %d paths", WhoPathsMost)
+	}
+	var out []factory.PathApprover
+	for _, item := range n.Content {
+		if item.Kind != yaml.MappingNode {
+			return nil, shape
+		}
+		var rule factory.PathApprover
+		seenPath, seenWho := false, false
+		for i := 0; i+1 < len(item.Content); i += 2 {
+			key, _ := scalar(item.Content[i])
+			val, ok := scalar(item.Content[i+1])
+			switch key {
+			case "path":
+				rule.Path, seenPath = strings.TrimSpace(val), ok
+			case "who":
+				w, good := factory.ApproverWord(val)
+				if item.Content[i+1].Tag == "!!null" {
+					w, good = "", true
+				}
+				if !good {
+					return nil, "who_paths: who is @handle, operator, or \"\" for the job's person"
+				}
+				rule.Who, seenWho = w, true
+			default:
+				return nil, shape
+			}
+		}
+		if bad := WhoPathProblem(rule.Path); !seenPath || !seenWho || bad != "" {
+			if bad == "" {
+				bad = shape
+			}
+			return nil, bad
+		}
+		for _, have := range out {
+			if have.Path == rule.Path {
+				return nil, "who_paths names " + rule.Path + " twice"
+			}
+		}
+		out = append(out, rule)
+	}
+	return out, ""
+}
+
+// WhoPathProblem is why path cannot be a per-path approver's path, or "": a
+// relative path rule of at most 200 bytes, with no .. segment.
+func WhoPathProblem(path string) string {
+	switch p := strings.TrimSpace(path); {
+	case p == "":
+		return "who_paths: a path is required, such as auth/**"
+	case len(p) > 200:
+		return "who_paths: a path is at most 200 bytes"
+	case strings.ContainsAny(p, "\x00\n\r"):
+		return "who_paths: a path is one line"
+	case slices.Contains(strings.Split(strings.ReplaceAll(p, "\\", "/"), "/"), ".."):
+		return "who_paths: a path has no .. segment"
+	}
+	return ""
 }
 
 // enumWord reads one runtime word. A word outside the vocabulary is a problem
@@ -593,6 +724,8 @@ func (d draft) file(defaults bool) File {
 				base.wroteMax = true
 			}
 			base.Kind, base.When, base.Effort, base.Fanout, base.Who, base.Pass, base.hold, base.Input = step.Kind, step.When, step.Effort, step.Fanout, step.Who, step.Pass, step.hold, step.Input
+			base.WhoPaths = step.WhoPaths
+			base.Model = step.Model
 			if base.Kind != "" {
 				// A shipped prompt and stop sentence are words for a model. A
 				// check would run the prompt in a shell and a post would read it
@@ -632,6 +765,17 @@ func (d draft) file(defaults bool) File {
 	}
 	if d.set.mergeMethod {
 		f.Merge.Method = d.merge.Method
+	}
+	if d.set.mergeRules {
+		f.Merge.Rules = d.merge.Rules
+	}
+	if d.set.about {
+		f.About = d.about
+		for kind := range f.About {
+			if _, named := f.Pipeline[kind]; !named {
+				f.Problems = append(f.Problems, Problem{Where: "about." + string(kind), Why: string(kind) + " is not a pipeline in this file"})
+			}
+		}
 	}
 	if defaults {
 		f.resolve()
@@ -687,6 +831,11 @@ func (f *File) clean(requireStep bool) {
 		if step.Who != "" && !factory.ApproveWord(name) && step.Kind != string(factory.StageGate) {
 			f.Problems = append(f.Problems, Problem{Where: "steps." + name + ".who", Why: "only approve or a gate waits on someone"})
 			step.Who = ""
+			f.Steps[name] = step
+		}
+		if len(step.WhoPaths) > 0 && !factory.ApproveWord(name) && step.Kind != string(factory.StageGate) {
+			f.Problems = append(f.Problems, Problem{Where: "steps." + name + ".who_paths", Why: "only approve or a gate waits on someone"})
+			step.WhoPaths = nil
 			f.Steps[name] = step
 		}
 		if step.Pass != "" && !factory.ApproveWord(name) && step.Kind != string(factory.StageGate) {

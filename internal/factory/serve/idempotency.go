@@ -41,7 +41,10 @@ func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request) {
 	// Bot minting returns a secret once, so it cannot use the reply cache.
 	botMint := r.URL.Path == botsPath || strings.HasPrefix(r.URL.Path, botsPath+"/")
 	// A bot must reach the item evaluator again even after it has made the same request.
-	if r.Method != http.MethodPost || key == "" || grantPreview || botMint || isBotCall(r) || r.URL.Path == "/v1/factory-access" || r.URL.Path == "/v1/auth/password" || r.URL.Path == "/v1/me/password" {
+	// Team membership and its allowlist can change while the credential
+	// remains valid. The collection handler replays inside those checks.
+	teamCollection := strings.HasPrefix(r.URL.Path, "/v1/teams/") && strings.HasSuffix(r.URL.Path, "/collections")
+	if r.Method != http.MethodPost || key == "" || teamCollection || grantPreview || botMint || isBotCall(r) || r.URL.Path == "/v1/factory-access" || r.URL.Path == "/v1/auth/password" || r.URL.Path == "/v1/me/password" {
 		h.mux.ServeHTTP(w, r)
 		return
 	}

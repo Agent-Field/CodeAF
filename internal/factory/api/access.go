@@ -70,7 +70,40 @@ type ResourceChanged = ResourceRef
 // ResourceMove asks to move an item into another space: To is the id of a
 // workstream, or of the caller's own space.
 type ResourceMove struct {
-	To string `json:"to"`
+	To           string `json:"to"`
+	Include      string `json:"include,omitempty"`
+	ExpectedFrom string `json:"expected_from,omitempty"`
+	Rev          string `json:"rev,omitempty"`
+}
+
+const (
+	FeatureChatMoveOutputs = "org_chat_move_outputs"
+	MoveChatOnly           = "chat"
+	MoveChatWithOutputs    = "chat_tasks_files"
+)
+
+type ChatMovePreview struct {
+	TaskCount      int    `json:"task_count"`
+	FileCount      int    `json:"file_count"`
+	CanMoveOutputs bool   `json:"can_move_outputs"`
+	Rev            string `json:"rev"`
+}
+
+type ChatMoveLocations struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+type ChatMoveResult struct {
+	From       string `json:"from"`
+	To         string `json:"to"`
+	MovedTasks int    `json:"moved_tasks"`
+	MovedFiles int    `json:"moved_files"`
+	UndoToken  string `json:"undo_token"`
+}
+
+type ChatMoveUndo struct {
+	Token string `json:"token"`
 }
 
 // ResourceMoved answers a move with the item as it now stands and the item's
@@ -88,4 +121,48 @@ type SessionTranscript struct {
 	State   string       `json:"state"`
 	Seq     int          `json:"seq"`
 	Entries []AgentEntry `json:"entries"`
+}
+
+// ConversationShareNew names the member who may view a read-only copy.
+type ConversationShareNew struct {
+	Recipient string `json:"recipient"`
+}
+
+// ConversationShare is a fixed copy of its owner's conversation for one member.
+type ConversationShare struct {
+	ID        string     `json:"id"`
+	Owner     string     `json:"owner"`
+	Recipient string     `json:"recipient"`
+	Title     string     `json:"title,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+}
+
+const FeatureConversationShareList = "org_conversation_share_list"
+const ConversationShareListMax = 100
+
+type ConversationShareList struct {
+	Shares     []ConversationShare `json:"shares"`
+	NextCursor string              `json:"next_cursor,omitempty"`
+}
+
+// SharedConversationLine is a visible person or agent message in the copy.
+type SharedConversationLine struct {
+	At   string `json:"at"`
+	Kind string `json:"kind" enum:"person,agent"`
+	Text string `json:"text"`
+}
+
+// ConversationShareView is what the owner and recipient can read.
+type ConversationShareView struct {
+	Share   ConversationShare        `json:"share"`
+	Entries []SharedConversationLine `json:"entries"`
+}
+
+// LocalConversationShareNew is a client-held snapshot uploaded by the member
+// who owns the resulting copy. It cannot name an existing server resource.
+type LocalConversationShareNew struct {
+	Recipient string                   `json:"recipient"`
+	Title     string                   `json:"title,omitempty"`
+	Entries   []SharedConversationLine `json:"entries"`
 }

@@ -110,6 +110,16 @@ func (c *Client) reasoningUnstoppable(model string) bool {
 	return ReasoningUnavoidable(model)
 }
 
+// reasoningRefusesDisable reports a model that answers the disable with a
+// 400, by its catalog row or by what this process learned: the half of
+// [Client.reasoningUnstoppable] that a required off cannot get past.
+func (c *Client) reasoningRefusesDisable(model string) bool {
+	if profile, known := c.profileFor(model); known && profile.Mandatory {
+		return true
+	}
+	return reasoningMandatory(model)
+}
+
 // lowestEffort is the word sent in place of a disable to a model that cannot
 // stop thinking: the lowest the row lists, and "low" when the row is silent —
 // the router defines it for every reasoning model, and a model that takes
@@ -244,6 +254,12 @@ func reasoningCeiling(answer int, running Effort) int {
 // and by the transport, which is the point: the wait is sized for the reply
 // the request permits, never for the figure the caller started from.
 func (c *Client) ceilingFor(request *ai.Request, knobs callKnobs) (int, bool) {
+	if knobs.quotedPrice != nil {
+		return *request.MaxTokens, true
+	}
+	if c.config.quotedTokens > 0 {
+		return c.config.quotedTokens, true
+	}
 	if knobs.affordable > 0 {
 		if request.MaxTokens == nil || knobs.relaxed.has(relaxMaxTokens) {
 			return knobs.affordable, true

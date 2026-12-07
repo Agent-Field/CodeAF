@@ -78,9 +78,10 @@ const workstreamPageCut = 1500
 const workstreamPagesDescription = "Read and write the organization workstream you are this conversation's agent for. " +
 	"ask: read (its name, purpose, budget, every page with the start of its words, decisions, sources and links), " +
 	"page (one page whole; set page to its id), write (replace one page's words with body, in Markdown; set page), " +
-	"or new (a new page with title and body). Decisions are written down by themselves when an Ask is answered: there is nothing to propose and no Keep. " +
-	"You write as the person whose message you are answering. A page someone has open for editing is not written over: " +
-	"your text waits as a suggestion for someone to take, and the answer says so; tell the person."
+	"or new (a new page with title and body). Where ws_files and ws_file_read are offered, read and change documents with them, and use this for the workstream's overview. " +
+	"Decisions are written down by themselves when an Ask is answered: there is nothing to propose and no Keep. " +
+	"You write as the person whose message you are answering. You rewrite only a page an agent made that no person has edited and nobody has open for editing; " +
+	"any other page gets your text as a suggestion for someone to take, and the answer says so: tell the person."
 
 func workstreamPagesSchemaJSON() string {
 	return `{"type":"object","properties":{` +
@@ -102,6 +103,13 @@ type AllWorkDoor interface {
 	AllWork(context.Context) (string, error)
 }
 
+// TeamWorkDoor reads, read-only, the projects a team owns or is shared on
+// that the order's maker may see: a standing order's run in a team project.
+type TeamWorkDoor interface {
+	TeamWorkAvailable() bool
+	TeamWork(context.Context) (string, error)
+}
+
 // workstreamTool reads and writes the workstream through [Config.Workstream].
 func (a *Agent) workstreamTool() bare.Tool {
 	scope, scoped := a.config.Workstream.(AllWorkDoor)
@@ -110,6 +118,12 @@ func (a *Agent) workstreamTool() bare.Tool {
 	if scoped {
 		description += " In My space, ask all_work reads all workstreams you can access and their tasks. It is read-only; writes still go to My space."
 		schema = strings.Replace(schema, `"enum":["read"`, `"enum":["all_work","read"`, 1)
+	}
+	team, teamed := a.config.Workstream.(TeamWorkDoor)
+	teamed = teamed && team.TeamWorkAvailable()
+	if teamed {
+		description += " In an automation's run for a team, ask team_work reads the projects the team owns or is shared on that the automation's maker may see, and their tasks. It is read-only."
+		schema = strings.Replace(schema, `"enum":[`, `"enum":["team_work",`, 1)
 	}
 	return bare.Tool{
 		Name:        WorkstreamPagesTool,
@@ -136,6 +150,15 @@ func (a *Agent) workstreamTool() bare.Tool {
 				text, err := scope.AllWork(ctx)
 				if err != nil {
 					return "Could not read all work: " + oneLine(err.Error()), true, nil
+				}
+				return text, false, nil
+			case "team_work":
+				if !teamed {
+					return "Team work is available only to an automation's run in a team's project.", true, nil
+				}
+				text, err := team.TeamWork(ctx)
+				if err != nil {
+					return "Could not read the team's work: " + oneLine(err.Error()), true, nil
 				}
 				return text, false, nil
 			case wsAskRead:

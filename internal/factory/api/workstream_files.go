@@ -74,6 +74,9 @@ type FileNew struct {
 	Data     []byte              `json:"data,omitempty"`
 	Mime     string              `json:"mime,omitempty"`
 	Target   *factory.FileTarget `json:"target,omitempty"`
+	// AfiTurnRef is the desk's Afi turn that made the file, sent only with
+	// made_by kind "afi".
+	factory.AfiTurnRef
 }
 
 // FilePatch is any subset of a file's name, task links, and whether its
@@ -84,6 +87,38 @@ type FilePatch struct {
 	FromTask *string   `json:"from_task,omitempty"`
 	UsedBy   *[]string `json:"used_by,omitempty"`
 	Edited   string    `json:"edited,omitempty"`
+}
+
+// OrganizeFiles reviews or applies moves to a different workstream.
+type OrganizeFiles struct {
+	FilesMove
+	SourceRev      int            `json:"source_rev"`
+	DestinationRev int            `json:"destination_rev"`
+	Revisions      map[string]int `json:"revisions"`
+	Confirmed      bool           `json:"confirmed"`
+}
+
+type OrganizeFilesPreview struct {
+	Source         string                   `json:"source"`
+	To             string                   `json:"to"`
+	SourceRev      int                      `json:"source_rev"`
+	DestinationRev int                      `json:"destination_rev"`
+	Folder         string                   `json:"folder"`
+	USD            float64                  `json:"usd"`
+	Files          []factory.WorkstreamFile `json:"files"`
+}
+
+// OrganizedFileReceipt maps a reviewed source file to its destination row.
+type OrganizedFileReceipt struct {
+	SourceFile string `json:"source_file"`
+	File       string `json:"file"`
+	Rev        int    `json:"rev"`
+	Action     string `json:"action"`
+}
+
+type OrganizeFilesResult struct {
+	WorkstreamFiles
+	Receipts []OrganizedFileReceipt `json:"receipts"`
 }
 
 // FilesMove moves files into Folder ("" is the top), all or none.

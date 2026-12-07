@@ -1,0 +1,106 @@
+package serve
+
+import (
+	"math"
+	"net/http"
+	"regexp"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
+)
+
+var taskTransferToken = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
+
+func transferableTask(t factory.WorkstreamTask) error {
+	switch t.State {
+	case factory.TaskUpNext, factory.TaskNeeds, factory.TaskDone, factory.TaskFailed, factory.TaskInterrupted, factory.TaskStopped, factory.TaskNoReport:
+	default:
+		return factory.TaskRefused("Stop this task before moving it")
+	}
+	if _, job := factory.IsJobTask(t.ID); job || t.DoneBy.Kind == "factory" || t.DoneBy.Kind == "chat" || t.Parent != "" || t.RetryActive {
+		return factory.TaskRefused("This task stays in its current project")
+	}
+	if len(t.WaitingOn) != 0 {
+		return factory.TaskRefused("Unlink the tasks this task waits on before moving it")
+	}
+	return nil
+}
+
+func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
+	ws, v, ok := h.writablePart(w, r)
+	if !ok {
+		return
+	}
+	if _, agent := agentCallOf(r); agent || v.Handle == "" {
+		h.fail(w, http.StatusForbidden, "Moving a task is a person's action")
+		return
+	}
+	var req store.TaskPlaceTransfer
+	if !h.readFileJSON(w, r, &req) {
+		return
+	}
+	id := r.PathValue("tid")
+	if !taskTransferToken.MatchString(req.Token) || req.Rev < 1 || req.Rev == math.MaxInt || (req.Action == "prepare" || req.Action == "accept") != (req.Payload != nil) {
+		h.fail(w, http.StatusUnprocessableEntity, "This task move needs its original approval and revision")
+		return
+	}
+	if req.Person != v.Handle {
+		h.fail(w, http.StatusForbidden, "This task move was approved by another account")
+		return
+	}
+	if req.Payload != nil {
+		t := &req.Payload.Task
+		if t.ID != id || t.Rev != req.Rev {
+			h.fail(w, http.StatusUnprocessableEntity, "The transferred task has a different identity or revision")
+			return
+		}
+		if h.taskRefused(w, transferableTask(*t)) {
+			return
+		}
+		t.WS, t.Rev = ws.ID, req.Rev+1
+		if t.Owner.Kind == "person" && t.Owner.ID == "you" {
+			t.Owner.ID, t.Owner.Name = v.Handle, h.personNames()(v.Handle)
+		}
+		if t.DoneBy.Kind == "person" && t.DoneBy.ID == "you" {
+			t.DoneBy.ID, t.DoneBy.Name = v.Handle, h.personNames()(v.Handle)
+		}
+		if h.taskRefused(w, factory.CheckTask(*t, nil)) {
+			return
+		}
+		for _, event := range req.Payload.Events {
+			if event.Task != id || event.ID == "" {
+				h.fail(w, http.StatusUnprocessableEntity, "The transferred thread contains a line from another task")
+				return
+			}
+		}
+	}
+	out, err := h.config.Store.TransferTask(ws.ID, id, v.Handle, req, func(current factory.OrgWorkstream, task *factory.WorkstreamTask) error {
+		if !v.canSee(current) {
+			return errWorkstreamGone
+		}
+		if current.ArchivedAt != nil {
+			return errWorkstreamArchived
+		}
+		if !v.canWrite(current) || ((req.Action == "prepare" || req.Action == "accept") && (!v.canGovern(current) || current.Space)) {
+			return errWorkstreamNoWrite
+		}
+		if task == nil {
+			return nil
+		}
+		if !factory.MayStop(*task, taskActor(v, current)) {
+			return factory.TaskRefused("Only the owner or whoever looks after this project can move the task")
+		}
+		if h.taskTurnRunning(current.ID, task.ID) {
+			return factory.TaskRefused("Stop this task before moving it")
+		}
+		return transferableTask(*task)
+	})
+	if h.taskRefused(w, err) {
+		return
+	}
+	if req.Action == "accept" || req.Action == "release" {
+		h.publishWorkstreamPart(ws, api.PartTasks, id, h.orgActor(r), req.Rev+1, req.Action == "release")
+	}
+	h.write(w, http.StatusOK, map[string]any{"payload": out})
+}

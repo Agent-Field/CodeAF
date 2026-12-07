@@ -17,6 +17,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
 // stopFloor is a service over a store in a temporary folder with the real
@@ -245,7 +246,13 @@ func TestAStopNobodyCanBeAskedAboutGoesToThePerson(t *testing.T) {
 		line  string
 		why   string
 	}{
-		"the turn fails":             {true, errors.New("the conversation could not be opened"), "The main agent could not settle this. It could not be asked.", factory.HandoffFailed},
+		// A TURN THAT FAILS SAYS WHY only in words written for a person: an
+		// upstream error's own text (a provider body, a path) stays in the
+		// service's log, and the person reads the typed reason (integrator
+		// review of live round 6).
+		"the turn fails": {true, errors.New(`provider 502: {"error":"upstream /srv/keys"}`), "The main agent could not settle this. It could not be asked.", factory.HandoffFailed},
+		"the turn is refused with a stated reason": {true, stated.New("today's crew spend ($0.42) has reached the daily cap of $0.20"),
+			"The main agent could not settle this. It could not be asked: today's crew spend ($0.42) has reached the daily cap of $0.20.", "It could not be asked: today's crew spend ($0.42) has reached the daily cap of $0.20."},
 		"the runner is off":          {true, ErrNotAsked, "", factory.HandoffNotAsked},
 		"the factory has no manager": {false, nil, "", factory.HandoffNotAsked},
 	} {

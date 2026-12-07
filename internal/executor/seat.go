@@ -98,6 +98,23 @@ func Drain(ctx context.Context, s Seat) error {
 	return nil
 }
 
+// Captures reports whether s waits for a transcript capture when drained.
+//
+// A wrapper forwards Drain whatever lies beneath it, so its method set says
+// nothing; each forwarding wrapper answers for the seat it wraps instead
+// (7ca166b797 put an environment wrapper on every agent's seat, and a close
+// that asked the wrapper waited on every conversation's workers).
+func Captures(s Seat) bool {
+	if w, ok := s.(captureForwarder); ok {
+		return w.capturesBeneath()
+	}
+	_, ok := s.(Drainer)
+	return ok
+}
+
+// captureForwarder is a wrapper whose Drain only forwards to the seat beneath.
+type captureForwarder interface{ capturesBeneath() bool }
+
 type deferKey struct{}
 
 // Deferring returns a context whose tool calls ask their seat to defer the
@@ -157,6 +174,7 @@ func (s fenceSeat) NoteModelCall(call ModelCall)    { NoteModelCall(s.Seat, call
 func (s fenceSeat) Interrupted() Interrupted        { return InterruptedOn(s.Seat) }
 func (s fenceSeat) Settle(ctx context.Context)      { Settle(ctx, s.Seat) }
 func (s fenceSeat) Drain(ctx context.Context) error { return Drain(ctx, s.Seat) }
+func (s fenceSeat) capturesBeneath() bool           { return Captures(s.Seat) }
 func (s fenceSeat) CheckWork() error                { return CheckWork(s.Seat) }
 
 type fenceRunner struct {

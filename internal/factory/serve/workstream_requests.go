@@ -51,9 +51,12 @@ func (h *Handler) requestableWorkstreams(w http.ResponseWriter, r *http.Request)
 		if !requestableBy(v, ws) {
 			continue
 		}
-		one := api.RequestableWorkstream{ID: ws.ID, Name: ws.Name, Parent: ws.Parent, In: v.canSee(ws)}
-		if o := taskDefaultOwner(ws); o.Kind == factory.TaskOwnerPerson {
+		one := api.RequestableWorkstream{ID: ws.ID, Name: ws.Name, Parent: ws.Parent, In: v.canSee(ws), Disposition: "everyone"}
+		o, disposition := h.requestRecipient(ws)
+		one.Recipient = disposition
+		if o.Kind == factory.TaskOwnerPerson {
 			one.Receiver = &factory.PersonRef{ID: o.ID, Name: nameOf(o.ID)}
+			one.Disposition = "person"
 		}
 		out.Workstreams = append(out.Workstreams, one)
 	}
@@ -61,6 +64,25 @@ func (h *Handler) requestableWorkstreams(w http.ResponseWriter, r *http.Request)
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
 	h.write(w, http.StatusOK, out)
+}
+
+// requestRecipient is who a request into ws goes to, and how the read names
+// that (EP5): the saved owner of incoming work while they are still a member
+// who can see ws ("person"); Everyone when that is the rule ("everyone"); and
+// Everyone, said plainly as "none", when the saved owner can no longer take
+// it. Delivery and the requestable read both ask this, so the read never
+// names someone a request would not reach. Tasks already made keep their
+// owners.
+func (h *Handler) requestRecipient(ws factory.OrgWorkstream) (factory.TaskOwner, string) {
+	o := taskDefaultOwner(ws)
+	if o.Kind != factory.TaskOwnerPerson {
+		return o, api.RecipientEveryone
+	}
+	handle := factory.NormalizeHandle(o.ID)
+	if !h.isMember(handle) || !h.viewerOf(handle).canSee(ws) {
+		return factory.TaskOwner{Kind: factory.TaskOwnerEveryone}, api.RecipientNone
+	}
+	return o, api.RecipientPerson
 }
 
 func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +101,13 @@ func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) 
 		h.fail(w, http.StatusNotFound, errWorkstreamGone.Error())
 		return
 	}
+	h.sendRequest(w, r, v, ws, nil, nil)
+}
+
+// sendRequest makes the request task in ws, owned by receiver when one is
+// given (a team's intake receiver), else by ws's owner of incoming work. A
+// team's review holds it on an Ask to its reviewer.
+func (h *Handler) sendRequest(w http.ResponseWriter, r *http.Request, v Viewer, ws factory.OrgWorkstream, receiver *factory.TaskOwner, hold *teamHold) {
 	var body factory.TaskRequest
 	if !h.decode(w, r, &body, false) {
 		return
@@ -94,12 +123,16 @@ func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) 
 			source, from.WS, from.WSName = src, src.ID, src.Name
 		}
 	}
-	incoming := taskDefaultOwner(ws)
+	incoming, _ := h.requestRecipient(ws)
+	if receiver != nil {
+		incoming = *receiver
+	}
 	if incoming.Kind == factory.TaskOwnerPerson {
 		incoming.Name = nameOf(incoming.ID)
 	}
 	now := h.clock().UTC()
 	var made factory.WorkstreamTask
+	var held factory.WorkstreamTaskEvent
 	jobs, err := h.workstreamJobs(r, ws)
 	if h.failed(w, err) {
 		return
@@ -120,6 +153,9 @@ func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) 
 		// A person's request carries their words; an agent's or a bot's does
 		// not, nor one whose client says Afi wrote it.
 		factory.StampWords(&made, factory.WordsAuthor(wordsKind(r), body.WordsBy))
+		if hold != nil {
+			made, held = factory.HoldTeamRequest(made, hold.team, hold.reviewer, h.newTaskID("te_"), now)
+		}
 		if err := tw.Put(made, 0); err != nil {
 			return err
 		}
@@ -130,6 +166,11 @@ func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) 
 		stamp := now.Format("2006-01-02T15:04:05.999999999Z07:00")
 		if err := tw.Append(ws.ID, factory.WorkstreamTaskEvent{ID: h.newTaskID("te_")(), Task: made.ID, At: stamp, By: by, Kind: factory.TaskEventRequestNote, Text: said}); err != nil {
 			return err
+		}
+		if hold != nil {
+			if err := tw.Append(ws.ID, held); err != nil {
+				return err
+			}
 		}
 		// The task it came from says where the request went: one line, never
 		// the receiving workstream's work.

@@ -60,6 +60,12 @@ func AutoRepairDue(it Item) (AutoRepair, bool) {
 	if a := it.Approval; a != nil && a.State == "approving" {
 		return AutoRepair{}, false
 	}
+	// A finding its owner accepted before who accepted was recorded waits
+	// for them to approve it again ([NeedsReapproval]); Auto does not
+	// repair what they took as it stands.
+	if len(NeedsReapproval(it)) > 0 {
+		return AutoRepair{}, false
+	}
 	if it.Cap <= 0 || JobLifetimeSpent(it) >= it.Cap {
 		return AutoRepair{}, false
 	}

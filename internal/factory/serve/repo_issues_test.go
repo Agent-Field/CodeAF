@@ -14,7 +14,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/route"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
@@ -376,4 +379,147 @@ func (s *repoIssuesSpaces) Read(p []byte) (int, error) {
 	}
 	s.read += len(p)
 	return len(p), nil
+}
+
+func TestRepoIssuesRecommendOnlyDecidableNamedRoutesForUnimportedIssues(t *testing.T) {
+	h, token := repoIssuesFloor(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	rules := []route.Rule{
+		{Name: "needs-judgment", When: route.Match{Labels: []string{"judge"}, Ask: "Is it small?"}, Then: route.Action{Start: route.StartBacklog, Pipeline: "quick"}},
+		{Name: "docs", When: route.Match{Labels: []string{"docs"}}, Then: route.Action{Start: route.StartBacklog, Pipeline: "documentation"}},
+	}
+	if _, err := h.config.Store.SetRoutes(rules, factory.RulesChange{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.config.Store.Create(factory.Item{Kind: factory.KindIssue, Repo: "acme/api", Num: 81, Origin: factory.OriginForge}); err != nil {
+		t.Fatal(err)
+	}
+	repoIssuesGitHub(h, func(*http.Request) (int, http.Header, string) {
+		return 200, http.Header{}, `[
+			{"id":81,"number":81,"state":"open","labels":[{"name":"docs"}]},
+			{"id":82,"number":82,"state":"open","labels":[{"name":"docs"}]},
+			{"id":83,"number":83,"state":"open","labels":[{"name":"docs"},{"name":"judge"}]}
+		]`
+	})
+	_, w := readRepoIssuesAnswer(t, h, token, "")
+	var got struct {
+		Issues []struct {
+			Pipeline string `json:"recommended_pipeline"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Issues) != 3 || got.Issues[0].Pipeline != "" || got.Issues[1].Pipeline != "documentation" || got.Issues[2].Pipeline != "" {
+		t.Fatalf("recommendations: %+v", got)
+	}
+}
+
+func TestRepoIssuesReadDoesNotRewriteLegacyJob(t *testing.T) {
+	h, token := repoIssuesFloor(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	writeLegacyRoutingJob(t, st)
+	repoIssuesGitHub(h, func(*http.Request) (int, http.Header, string) {
+		return 200, http.Header{}, `[{"id":81,"number":81,"state":"open"}]`
+	})
+	_, w := readRepoIssuesAnswer(t, h, token, "")
+	if strings.Contains(w.Body.String(), "recommended_pipeline") {
+		t.Fatalf("an existing issue was recommended: %s", w.Body)
+	}
+	assertLegacyRoutingJobUnchanged(t, st)
+}
+
+func TestRepoIssuesRecommendationsUseTheImportedBody(t *testing.T) {
+	h, token := repoIssuesFloor(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	rules := []route.Rule{
+		{Name: "needle", When: route.Match{Text: []string{"needle"}}, Then: route.Action{Start: route.StartBacklog, Pipeline: "special"}},
+		{Name: "fallback", Then: route.Action{Start: route.StartBacklog, Pipeline: "regular"}},
+	}
+	if _, err := st.SetRoutes(rules, factory.RulesChange{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	repoIssuesGitHub(h, func(*http.Request) (int, http.Header, string) {
+		// The importer counts Unicode characters, so include both boundary cases.
+		raw, _ := json.Marshal([]map[string]any{
+			{"id": 1, "number": 1, "state": "open", "body": strings.Repeat("x", 6000) + "needle"},
+			{"id": 2, "number": 2, "state": "open", "body": strings.Repeat("é", 5994) + "needle"},
+		})
+		return 200, http.Header{}, string(raw)
+	})
+	_, w := readRepoIssuesAnswer(t, h, token, "")
+	var got struct {
+		Issues []struct {
+			Pipeline string `json:"recommended_pipeline"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Issues) != 2 || got.Issues[0].Pipeline != "regular" || got.Issues[1].Pipeline != "special" {
+		t.Fatalf("route recommendations: %+v", got)
+	}
+}
+
+// t-0b8a: an issue row carries who reported it and why a rule recommended a
+// pipeline, so the desk can say "reported by Lena" and "Afi suggests · docs"
+// from served facts alone. A row without them stays silent.
+func TestRepoIssuesServeReporterAndRecommendationReason(t *testing.T) {
+	h, token := repoIssuesFloor(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	rules := []route.Rule{
+		{Name: "docs", When: route.Match{Labels: []string{"docs"}}, Then: route.Action{Start: route.StartBacklog, Pipeline: "documentation"}},
+	}
+	if _, err := st.SetRoutes(rules, factory.RulesChange{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	repoIssuesGitHub(h, func(*http.Request) (int, http.Header, string) {
+		return 200, http.Header{}, `[
+			{"id":1,"number":1,"state":"open","user":{"login":"lena"},"labels":[{"name":"docs"}]},
+			{"id":2,"number":2,"state":"open","labels":[]},
+			{"id":3,"number":3,"state":"open"}
+		]`
+	})
+	_, w := readRepoIssuesAnswer(t, h, token, "")
+	var got struct {
+		Issues []struct {
+			Author   string `json:"author"`
+			Pipeline string `json:"recommended_pipeline"`
+			Reason   string `json:"recommended_reason"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Issues) != 3 {
+		t.Fatalf("issues: %+v", got)
+	}
+	first := got.Issues[0]
+	if first.Author != "lena" || first.Pipeline != "documentation" || first.Reason != "docs" {
+		t.Fatalf("reporter and reason: %+v", first)
+	}
+	second := got.Issues[1]
+	if second.Author != "" || second.Pipeline != "" || second.Reason != "" {
+		t.Fatalf("an unmatched issue serves no recommendation: %+v", second)
+	}
+	third := got.Issues[2]
+	if third.Author != "" || third.Pipeline != "" || third.Reason != "" {
+		t.Fatalf("a row without a reporter or match stays silent: %+v", third)
+	}
 }

@@ -4,6 +4,7 @@ import "github.com/Agent-Field/codeaf/internal/factory"
 
 // WorkHome is the viewer's Work page. Operator access alone never adds a row.
 type WorkHome struct {
+	Truncated    bool                     `json:"truncated,omitempty"`
 	PersonStatus map[string]string        `json:"person_status"`
 	Workstreams  []WorkHomeRow            `json:"workstreams"`
 	Tasks        []factory.WorkstreamTask `json:"tasks"`

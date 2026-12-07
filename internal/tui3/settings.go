@@ -196,6 +196,10 @@ var settingUI = map[string]settingMeta{
 		tab: tabSafety, label: "background after", widget: widgetText,
 		about: config.BashBackgroundAfterHint,
 	},
+	config.KeyFactoryCommandTimeout: {
+		tab: tabSafety, label: "factory command limit", widget: widgetText,
+		about: config.FactoryCommandTimeoutHint,
+	},
 	// THE FOUR ssh ROWS ARE THE MACHINE'S AND NOT THE CONVERSATION'S, and that
 	// is a correction. They sat under Session for four waves on the argument
 	// that a link is a property of the session running over it — but every one
@@ -2426,11 +2430,15 @@ func (a *app) sheetKey(msg tea.KeyPressMsg) (cmd tea.Cmd, took bool) {
 
 	case "enter":
 		return a.activate(), true
-	case "r", "n", "w", "t":
+	case "r", "n", "w", "t", "a":
 		key := msg.String()
 		if s.onDevices() && !s.searching() && s.devicesUnavailable() == "" {
 			if s.dev != nil && s.dev.loaded {
 				s.syncDeviceCursor()
+				if key == "a" {
+					cmd, _ := s.dev.key(a, key)
+					return cmd, true
+				}
 				if item, ok := s.current(); ok && item.dev != nil && !item.dev.add && !item.dev.storage && !item.dev.unavailable {
 					cmd, _ := s.dev.key(a, key)
 					return cmd, true

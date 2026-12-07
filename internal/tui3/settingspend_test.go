@@ -3,10 +3,12 @@ package tui3
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // ── THE SPENDING TAB, AND EVERY DOOR ONTO IT ────────────────────────────────
@@ -48,12 +50,25 @@ func spendingRows(a *app) []string {
 // and the rows are in the order a person worries about them — not alphabetical,
 // not registry order, not by key.
 func TestTheSpendingTabIsTheSevenRowsAndNothingElse(t *testing.T) {
+	// A MACHINE THAT PRICED EVERY CALL. The shortfall rows are facts about this
+	// process's past, and a process that ran other tests first has a past; this
+	// test is about the tab a person sees when nothing is short.
+	nothingWentUnpriced(t)
 	a, _ := spendingSheet(t)
 	// A day with something on it, so the receipt row is drawn at all.
 	a.dayCost, a.dayCosted = 3.42, true
 	a.sheet.today = a.todayReading()
 	a.sheet.build()
-	want := []string{spendTodayWord, "daily spending limit", "per-chat spending limit", "ask before a plan costs more than", "per task", "per automation"}
+	want := []string{spendTodayWord}
+	// The shortfall rows read process-wide counters another test in this binary
+	// may already have moved; when they are nonzero the tab draws them under the
+	// day, and they are tested on their own in onefigure_test.go.
+	if session.UsageDrops() > 0 {
+		want = append(want, spendUnwrittenWord)
+	}
+	// The unpriced count is pinned to zero above, so that row is never drawn
+	// here, whatever the real counter says.
+	want = append(want, "daily spending limit", "per-chat spending limit", "ask before a plan costs more than", "per task", "per automation")
 	if got := spendingRows(a); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("the Spending tab reads\n  %v\nwant\n  %v", got, want)
 	}
@@ -64,6 +79,44 @@ func TestTheSpendingTabIsTheSevenRowsAndNothingElse(t *testing.T) {
 			if !strings.Contains(frame, row) {
 				t.Fatalf("row %q is missing from the %d-column frame:\n%s", row, width, frame)
 			}
+		}
+	}
+}
+
+// nothingWentUnpriced says, for one test, that this process has not failed to
+// price a call. See [unbilledCount] for why the real count cannot be trusted to
+// be zero in a binary that has run other tests.
+func nothingWentUnpriced(t *testing.T) { t.Helper(); callsLeftUnpriced(t, 0) }
+
+// callsLeftUnpriced says, for one test, how many calls this process has failed
+// to price.
+func callsLeftUnpriced(t *testing.T, count int64) {
+	t.Helper()
+	was := unbilledCount
+	unbilledCount = func() int64 { return count }
+	t.Cleanup(func() { unbilledCount = was })
+}
+
+// TestTheSpendingTabNamesUnpricedCallsDirectlyUnderTheDayAndOnlyWhenThereAreSome
+// is the other half of the seven-rows law: the one extra row the tab may draw is
+// the shortfall row, directly under the day it makes short, and it appears if
+// and only if calls went unpriced.
+func TestTheSpendingTabNamesUnpricedCallsDirectlyUnderTheDayAndOnlyWhenThereAreSome(t *testing.T) {
+	callsLeftUnpriced(t, 2)
+	a, _ := spendingSheet(t)
+	a.dayCost, a.dayCosted = 3.42, true
+	a.sheet.today = a.todayReading()
+	a.sheet.build()
+	rows := spendingRows(a)
+	today, unbilled, limit := slices.Index(rows, spendTodayWord), slices.Index(rows, spendUnbilledWord), slices.Index(rows, "daily spending limit")
+	if today != 0 || unbilled <= today || unbilled >= limit {
+		t.Fatalf("with two unpriced calls the Spending tab reads %v, want %q first and %q before the first limit", rows, spendTodayWord, spendUnbilledWord)
+	}
+	callsLeftUnpriced(t, 0)
+	a.sheet.build()
+	for _, row := range spendingRows(a) {
+		if row == spendUnbilledWord {
+			t.Fatalf("the Spending tab still draws %q with nothing unpriced", spendUnbilledWord)
 		}
 	}
 }

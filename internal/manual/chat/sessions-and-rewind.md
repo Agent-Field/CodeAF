@@ -504,7 +504,9 @@ model's (`gpt-4.1-mini:high`), and the name came off it on 2026-09-17 because a 
 takes the room the numbers need.
 
 **It starts with your first message.** The small model on the `title` role is shown the
-opening question and asked for one descriptive **5–8 word phrase**. A `!` shell command
+opening question and asked for the same name the desktop asks for: **2–4 plain words, at
+most 24 characters**, in sentence case and in the language you wrote in, saying what the
+conversation is about in your own words. A `!` shell command
 is not that message: a conversation that opens with `!` commands keeps the command as its
 name until an ordinary message has an answer, and is then named from that question and
 answer. Unanswered questions are skipped after a shell opening. For an ordinary opening,

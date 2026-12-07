@@ -3,7 +3,7 @@ package appwire
 import (
 	"context"
 	"encoding/json"
-	"time"
+	"github.com/Agent-Field/codeaf/internal/session"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -30,8 +30,10 @@ import (
 // the factory's begin and keep around it.
 const BriefWriteBudget = BriefWriterDeadline + 2*factoryCallBudget
 
-// BriefWriterDeadline is the writer's model call's own wall.
-const BriefWriterDeadline = 45 * time.Second
+// BriefWriterDeadline is the writer's model call's own wall: the errand's,
+// because its wait follows progress (N3) and a brief still being written is
+// never cut.
+const BriefWriterDeadline = session.ErrandWall
 
 // FeatureFactoryJobBriefWriter is announced in hello when the engine writes
 // its factory's briefs and serves factory.job_brief_write.

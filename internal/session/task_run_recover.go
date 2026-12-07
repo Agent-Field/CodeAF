@@ -194,7 +194,7 @@ func (a *Agent) resumePendingRun(g *TaskGraph, kept TaskNotice) {
 		return
 	}
 	a.installBeltRun(g, run)
-	kept.State, kept.Waiting = TaskQueued, waitingMachineBusy
+	kept.State, kept.Waiting, kept.WaitingWhy = TaskQueued, waitingMachineBusy, ""
 	a.publishRunRow(g, kept)
 	go a.driveBeltRun(ctx, engine, run, RunSpec{})
 }

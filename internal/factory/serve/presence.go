@@ -2,6 +2,7 @@ package serve
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -161,18 +162,27 @@ func (h *Handler) roster(now time.Time, leases []lease.Lease) []machineRow {
 
 // viewerMachines is the caller's own roster. A different handle's machines
 // are left out; those appear only as held_by on a job this caller can see.
-func (h *Handler) viewerMachines(handle string) ([]api.Machine, error) {
+func (h *Handler) viewerMachines(owners []string) ([]api.Machine, error) {
 	leases, err := h.leases()
 	if err != nil {
 		return nil, err
 	}
-	handle = factory.NormalizeHandle(handle)
 	out := []api.Machine{}
+	at := map[string]int{}
 	roster := h.roster(h.clock(), leases)
 	for _, row := range roster {
-		if row.Handle != handle {
+		if !slices.Contains(owners, factory.NormalizeHandle(row.Handle)) {
 			continue
 		}
+		// One computer registered under two of the caller's names is one
+		// machine, as busy as either registration says.
+		if i, seen := at[row.Machine.Name]; seen {
+			if row.Machine.Status == api.MachineBusy && out[i].Status != api.MachineBusy {
+				out[i] = row.Machine
+			}
+			continue
+		}
+		at[row.Machine.Name] = len(out)
 		out = append(out, row.Machine)
 	}
 	return out, nil
@@ -246,7 +256,7 @@ func (h *Handler) applyPresence(jobs []api.Job) (online, busy int, err error) {
 		// lease here: that runner only watches the run. Its runner words
 		// (the node and its machine) stay.
 		if strings.TrimSpace(jobs[i].RunOn) == "" {
-			jobs[i].Runner = machine
+			jobs[i].Runner, jobs[i].RunnerSlot = machine, held.Slot
 		}
 		jobs[i].HeldBy = &api.HeldBy{Machine: machine, Handle: held.Handle, HeartbeatAt: at, Since: since}
 	}
@@ -333,4 +343,33 @@ func (h *Handler) machineViewer(r *http.Request) string {
 		handle = factory.LocalRunnerHandle
 	}
 	return factory.NormalizeHandle(handle)
+}
+
+// machineOwners is every handle whose machines are this caller's own, handle
+// first: handle, and for the person at a Personal factory's computer
+// ([Handler.onThisComputer], never a session or a token from elsewhere) the
+// local runner name too. A RUNNER ATTACHED BEFORE GITHUB WAS CONNECTED KEEPS
+// THAT NAME, while the person becomes their login, so without it the Runners
+// page was empty while the runner ran their jobs.
+func (h *Handler) machineOwners(r *http.Request, handle string) []string {
+	owners := []string{}
+	if handle = factory.NormalizeHandle(handle); handle != "" {
+		owners = append(owners, handle)
+	}
+	if handle != factory.LocalRunnerHandle && h.mode() == api.FactorySolo && h.onThisComputer(r) {
+		owners = append(owners, factory.LocalRunnerHandle)
+	}
+	return owners
+}
+
+// ownerShown is whose a machine registered under handle reads as: the first
+// of owners when it is any of them, so one computer registered before and
+// after GitHub is one runner under one owner.
+func ownerShown(owners []string, handle string) string {
+	handle = factory.NormalizeHandle(handle)
+	// The organization's server runner is its own owner, never the viewer's.
+	if handle != factory.ServerRunnerHandle && len(owners) > 0 && slices.Contains(owners, handle) {
+		return owners[0]
+	}
+	return handle
 }

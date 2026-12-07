@@ -49,6 +49,7 @@ require (
 
 require (
 	github.com/fxamacker/cbor/v2 v2.9.4
+	rsc.io/qr v0.2.0
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/go-webauthn/x v0.3.1 // indirect

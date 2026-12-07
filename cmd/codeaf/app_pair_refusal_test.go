@@ -125,7 +125,9 @@ func wantCannotJoin(t *testing.T, failed appwire.Pairing, message string) {
 // with were removed); the directory says nothing else holds its chats. The
 // computer that showed the code shared nothing, so it is still solo.
 func TestAppPairOwnChatsRefusedBeforeApproval(t *testing.T) {
-	celltest.Available(t)
+	// The reopened home is a new process, and an availability granted to this
+	// one does not reach it: it asks the real engine, so the test needs one.
+	celltest.RequireEngine(t)
 	relay := e2Relay(t)
 	t.Setenv(syncsetup.URLVar, relay.URL)
 	dirs, _ := pairedHomes(t, "B")
@@ -170,7 +172,9 @@ func TestAppPairOwnChatsRefusedBeforeApproval(t *testing.T) {
 		t.Fatalf("the reopened profile should start unpaired: %+v", fresh)
 	}
 	offer, join = offerAndUse(t, wa, wb)
-	q := e2PairWait(t, wa, offer, "question").Question
+	// The wait watches the joining computer too: a refusal from it (codeaf #3007)
+	// names its own words, instead of timing out on A, which was never asked.
+	q := e2PairQuestionOrRefusal(t, wa, offer, wb, join).Question
 	machineCall[appwire.PairResult](t, wa, "pair.answer", appwire.PairAnswerParams{ID: offer, Question: q.ID, Option: "y"})
 	if done := e2PairWait(t, wb, join, "done"); !done.Restart {
 		t.Fatal("pairing the newly opened home did not request a restart")

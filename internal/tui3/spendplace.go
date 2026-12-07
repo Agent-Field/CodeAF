@@ -217,8 +217,17 @@ func (r spendReading) modelName(id string) string {
 // bound to nothing — which draws NO ROLE WORD at all rather than a blank column
 // or a guess. A model can be on the bill for a hundred reasons and be nobody's
 // crew today; saying so is the emptiness law.
-func (r spendReading) modelRole(id string) string {
-	return r.crew.role[spendModelKey(id)]
+//
+// A row the provider served under a resolved id is joined by that id first and
+// then by the alias it asked for, which is what the settings carry.
+func (r spendReading) modelRole(model session.ModelSpend) string {
+	if role := r.crew.role[spendModelKey(model.Model)]; role != "" {
+		return role
+	}
+	if model.Requested == "" {
+		return ""
+	}
+	return r.crew.role[spendModelKey(model.Requested)]
 }
 
 // spendModelKey is the ONE SPELLING OF A MODEL'S IDENTITY on this page, so the
@@ -1498,7 +1507,7 @@ func (r spendReading) modelTable(width, rule int) ([][]string, spendTable) {
 	for _, model := range r.models {
 		rows = append(rows, []string{
 			r.modelNameField(model),
-			strings.TrimSpace(r.modelRole(model.Model)),
+			strings.TrimSpace(r.modelRole(model)),
 			spendFigureWord(spendCountFigure(model.Calls), plural("call", model.Calls), calls),
 			spendTokenFigure(model.Tokens),
 			spendMoneyWord(model.USD),

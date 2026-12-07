@@ -47,7 +47,13 @@ type pendingRun struct {
 	seq      int
 	// retried says the run already had its one more try after a model
 	// error (workstream_task_limits.go).
-	retried bool
+	retried       bool
+	retry         *factory.TaskRetryAttempt
+	retryPacket   string
+	retryScopeKey string
+	retryFileIDs  []string
+	retryFileRevs []int
+	retryCommit   <-chan bool
 }
 
 // runningInLocked is how many runs ws has going; "" counts the organization's.

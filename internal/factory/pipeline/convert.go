@@ -20,11 +20,14 @@ func Encode(f File) ([]byte, error) {
 		Kind   string  `yaml:"kind,omitempty"`
 		When   string  `yaml:"when,omitempty"`
 		Effort string  `yaml:"effort,omitempty"`
+		Model  string  `yaml:"model,omitempty"`
 		Fanout string  `yaml:"fanout,omitempty"`
 		Until  string  `yaml:"until,omitempty"`
 		Max    int     `yaml:"max,omitempty"`
 		Who    string  `yaml:"who,omitempty"`
-		Pass   string  `yaml:"pass,omitempty"`
+		// WhoPaths are the step's per-path approvers.
+		WhoPaths []whoPathYAML `yaml:"who_paths,omitempty"`
+		Pass     string        `yaml:"pass,omitempty"`
 		// Input is an agentfield step's input mapping.
 		Input map[string]string `yaml:"input,omitempty"`
 	}
@@ -45,8 +48,8 @@ func Encode(f File) ([]byte, error) {
 		}
 		// An approval carries its label and who it waits on, but no prompt.
 		if factory.ApproveWord(name) {
-			if s.Who != "" || s.Pass != "" || strings.TrimSpace(s.Label) != "" {
-				steps[name] = step{Label: strings.TrimSpace(s.Label), Who: s.Who, Pass: s.Pass}
+			if s.Who != "" || s.Pass != "" || strings.TrimSpace(s.Label) != "" || len(s.WhoPaths) > 0 {
+				steps[name] = step{Label: strings.TrimSpace(s.Label), Who: s.Who, WhoPaths: whoPathsYAML(s.WhoPaths), Pass: s.Pass}
 			}
 			continue
 		}
@@ -76,7 +79,7 @@ func Encode(f File) ([]byte, error) {
 				rounds = 0
 			}
 		}
-		steps[name] = step{strings.TrimSpace(s.Label), prompt, s.Kind, s.When, s.Effort, s.Fanout, until, rounds, s.Who, s.Pass, s.Input}
+		steps[name] = step{strings.TrimSpace(s.Label), prompt, s.Kind, s.When, s.Effort, s.Model, s.Fanout, until, rounds, s.Who, whoPathsYAML(s.WhoPaths), s.Pass, s.Input}
 	}
 	// A KEY THE FILE NEVER SAID IS NEVER WRITTEN, the same law as merge
 	// below. Writing a default spells it out, and a spelled-out key READS
@@ -154,12 +157,13 @@ func Encode(f File) ([]byte, error) {
 	// A FILE THAT SAYS NOTHING ABOUT MERGING IS WRITTEN WITHOUT THE KEY, so
 	// saving a pipeline never adds a line its author did not write.
 	type mergeKey struct {
-		Auto   string `yaml:"auto,omitempty"`
-		Method string `yaml:"method,omitempty"`
+		Auto   string         `yaml:"auto,omitempty"`
+		Method string         `yaml:"method,omitempty"`
+		Rules  []mergeRuleKey `yaml:"rules,omitempty"`
 	}
 	var merge *mergeKey
-	if f.Merge.Auto || f.Merge.Method != "" || f.set.mergeAuto {
-		merge = &mergeKey{Method: f.Merge.Method}
+	if f.Merge.Auto || f.Merge.Method != "" || f.set.mergeAuto || len(f.Merge.Rules) > 0 {
+		merge = &mergeKey{Method: f.Merge.Method, Rules: mergeRuleKeys(f.Merge.Rules)}
 		if f.Merge.Auto {
 			merge.Auto = "on"
 		} else if f.set.mergeAuto {
@@ -186,13 +190,32 @@ func Encode(f File) ([]byte, error) {
 		Rules         *[]string `yaml:"rules,omitempty"`
 		Adapt         any       `yaml:"adapt,omitempty"`
 		Merge         *mergeKey `yaml:"merge,omitempty"`
-	}{budget, start, size, pipelinesKey, stepsKey, fixed, rules, adaptKey(f), merge})
+		About         any       `yaml:"about,omitempty"`
+	}{budget, start, size, pipelinesKey, stepsKey, fixed, rules, adaptKey(f), merge, aboutKey(f)})
 }
 
 // sameStep says a and b say the same thing in a file, reading only what a
 // file can say.
+// whoPathYAML is one per-path approver as a file writes it. Who is always
+// written, "" included, so a path that waits on the job's person says so.
+type whoPathYAML struct {
+	Path string `yaml:"path"`
+	Who  string `yaml:"who"`
+}
+
+func whoPathsYAML(in []factory.PathApprover) []whoPathYAML {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]whoPathYAML, len(in))
+	for i, r := range in {
+		out[i] = whoPathYAML{Path: r.Path, Who: r.Who}
+	}
+	return out
+}
+
 func sameStep(a, b Step) bool {
-	return a.Label == b.Label && a.Prompt == b.Prompt && a.Kind == b.Kind && a.When == b.When && a.Effort == b.Effort &&
+	return slices.Equal(a.WhoPaths, b.WhoPaths) && a.Label == b.Label && a.Prompt == b.Prompt && a.Kind == b.Kind && a.When == b.When && a.Effort == b.Effort && a.Model == b.Model &&
 		a.Fanout == b.Fanout && a.Until == b.Until && a.Max == b.Max && a.Who == b.Who && a.Pass == b.Pass && maps.Equal(a.Input, b.Input)
 }
 
@@ -203,6 +226,19 @@ func listKey(s []string) *[]string {
 		s = []string{}
 	}
 	return &s
+}
+
+// aboutKey is `about:` as the file writes it, nothing when no pipeline
+// carries one.
+func aboutKey(f File) any {
+	if len(f.About) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(f.About))
+	for kind, line := range f.About {
+		out[string(kind)] = line
+	}
+	return out
 }
 
 // adaptKey is `adapt:` as the file writes it: one word, a map of one word per

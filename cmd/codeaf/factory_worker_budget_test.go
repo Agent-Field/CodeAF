@@ -22,6 +22,7 @@ import (
 // over), not from the runner's own empty factory folder, and book what the
 // step spent there so the worker's report carries it back.
 func TestARunnerOnItsOwnHomeReadsTheLeasedJobsBudget(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, filepath.Join(root, "state"))

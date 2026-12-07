@@ -125,6 +125,9 @@ type Review struct {
 	// Association is GitHub's own word for the reviewer's standing on the
 	// repository ([Untrusted] reads it).
 	Association string
+	// ID is GitHub's id for the review, which its inline comments name
+	// ([FeedbackItem.ReviewID]); zero when GitHub gave none.
+	ID int64
 }
 
 // RepoInfo is one repository a token can see, for the picker.
@@ -140,6 +143,8 @@ type RepoInfo struct {
 	// OpenIssues is how many issues are open, WITHOUT pull requests, and nil
 	// when GitHub did not say: never 0 in place of an answer.
 	OpenIssues *int
+	// Language is GitHub's primary language for it, "" when GitHub names none.
+	Language string
 }
 
 // CheckState is what the checks on one commit add up to.
@@ -505,6 +510,7 @@ func (c *client) Reviews(ctx context.Context, owner, repo string, number int) ([
 			return nil, err
 		}
 		var rows []struct {
+			ID          int64     `json:"id"`
 			User        userJSON  `json:"user"`
 			State       string    `json:"state"`
 			SubmittedAt time.Time `json:"submitted_at"`
@@ -517,7 +523,7 @@ func (c *client) Reviews(ctx context.Context, owner, repo string, number int) ([
 		}
 		for _, r := range rows {
 			if r.User.Login != "" || r.State != "" {
-				out = append(out, Review{User: r.User.Login, State: r.State, At: r.SubmittedAt, Body: r.Body, URL: r.URL, Association: strings.ToUpper(strings.TrimSpace(r.Association))})
+				out = append(out, Review{ID: r.ID, User: r.User.Login, State: r.State, At: r.SubmittedAt, Body: r.Body, URL: r.URL, Association: strings.ToUpper(strings.TrimSpace(r.Association))})
 			}
 		}
 		if len(rows) < 100 {
@@ -648,6 +654,7 @@ func (c *client) Repos(ctx context.Context) ([]RepoInfo, error) {
 			Private  bool      `json:"private"`
 			PushedAt time.Time `json:"pushed_at"`
 			Open     *int      `json:"open_issues_count"`
+			Language *string   `json:"language"`
 		}
 		if err := json.Unmarshal(body, &rows); err != nil {
 			return nil, err
@@ -657,7 +664,11 @@ func (c *client) Repos(ctx context.Context) ([]RepoInfo, error) {
 			if r.Open != nil {
 				open = *r.Open
 			}
-			out = append(out, RepoInfo{Full: r.FullName, Name: r.Name, Owner: r.Owner.Login, Private: r.Private, Pushed: r.PushedAt, Open: open})
+			lang := ""
+			if r.Language != nil {
+				lang = *r.Language
+			}
+			out = append(out, RepoInfo{Full: r.FullName, Name: r.Name, Owner: r.Owner.Login, Private: r.Private, Pushed: r.PushedAt, Open: open, Language: lang})
 		}
 		if len(rows) < 100 {
 			break

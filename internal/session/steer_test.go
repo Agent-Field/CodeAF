@@ -262,11 +262,21 @@ func TestASteerDropsAnIncompleteToolCallAndKeepsItsText(t *testing.T) {
 // (steer.go): every steer lands at the FIRST boundary after it was sent.
 func TestSteersLandInTheOrderTheyWereSent(t *testing.T) {
 	first := make(chan struct{})
+	// THE FIRST STEP STAYS OPEN UNTIL BOTH CORRECTIONS ARE IN. The first
+	// correction cuts the generation, so the step comes back to its boundary the
+	// moment the cut reaches it; if it returned straight away, the boundary
+	// could drain "one" before the test had typed "two", and "two" would then
+	// honestly land at the NEXT boundary, which this turn does not have. That
+	// is the rule the test is not about, and which of the two won was decided
+	// by the scheduler. Holding the step is what "sent inside one step" means.
+	bothSteered := make(chan struct{})
+	releaseStep := sync.OnceFunc(func() { close(bothSteered) })
 	completer := &scriptedCompleter{steps: []step{
 		func(ctx context.Context, _ []ai.Message) (*ai.Response, error) {
 			provider.Emit(ctx, provider.StreamDelta, "looking")
 			close(first)
 			<-ctx.Done()
+			<-bothSteered
 			return nil, ctx.Err()
 		},
 		func(context.Context, []ai.Message) (*ai.Response, error) {
@@ -274,11 +284,15 @@ func TestSteersLandInTheOrderTheyWereSent(t *testing.T) {
 		},
 	}}
 	agent, _ := newTestAgent(t, completer, nil)
+	// Registered after the agent's own cleanup so it runs before it: a failed
+	// steer must not leave the held step blocking the agent's close.
+	t.Cleanup(releaseStep)
 
 	turn := mustSubmit(t, agent, "look around")
 	<-first
 	mustSteer(t, agent, "one")
 	mustSteer(t, agent, "two")
+	releaseStep()
 	collect(t, turn)
 
 	if completer.requests() != 2 {

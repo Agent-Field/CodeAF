@@ -29,6 +29,7 @@ const liveLaunchDefault = "codeaf-test/launch-default-never-sent"
 // through [liveRecorder], which refuses any model but the pinned one, so the
 // step reaching its approve gate proves it opened on the factory's default.
 func TestLiveFactoryStepRunsOnTheFactorysDefaultModel(t *testing.T) {
+	needWholeFence(t)
 	if os.Getenv(liveFactoryOptIn) != "1" {
 		t.Skipf("opt-in live lane: set %s=1 (spends a few cents on OpenRouter)", liveFactoryOptIn)
 	}
