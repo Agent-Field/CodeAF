@@ -1395,9 +1395,16 @@ type CreateAsk struct {
 	// before its first message failed ([HostedChatMade]). This create makes
 	// none: it attaches to that chat and sends the first message there,
 	// unless the chat already holds or waits on a message with ClientID,
-	// which it then requires. Workstream and Model are the made chat's and
-	// are not sent again.
-	Chat            string                      `json:"chat,omitempty"`
+	// which it then requires. Workstream is the project the first create
+	// asked for ("" for none): the chat must be filed there now, by the
+	// server's own list, or nothing is attached or sent (a Misplaced
+	// [HostedChatMade]). Model is the made chat's and is not sent again.
+	Chat string `json:"chat,omitempty"`
+	// Resend sends the first message to Chat again although the chat's host
+	// keeps no message ids and cannot say whether the earlier send arrived
+	// ([HostedChatMade.Unconfirmed]). Only a person's deliberate choice sets
+	// it, after the chat was opened to look.
+	Resend          bool                        `json:"resend,omitempty"`
 	Models          *session.ConversationModels `json:"models,omitempty"`
 	AutomaticModels *bool                       `json:"automatic_models,omitempty"`
 	Workspace       string                      `json:"workspace"`

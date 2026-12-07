@@ -756,6 +756,11 @@ type appBackend struct {
 	clientNamesMu    sync.Mutex
 	clientNames      map[string]string
 
+	// hostedUnsure is the hosted first messages (chat and client id) whose
+	// send may have arrived on a session host that keeps no message ids
+	// (hostedFirstFailed): never sent to that chat again without a look.
+	hostedUnsure map[string]bool
+
 	// Hosted views go straight to the wire and stay out of local inventory.
 	hostedAgents    map[string]*appAgent
 	hostedEmit      appwire.Emitter
@@ -3229,7 +3234,7 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 			}
 		})
 		if live.conn.hosted != nil {
-			return 0, live.conn.hosted.wireError(err)
+			return 0, live.conn.hosted.sendError(err)
 		}
 		if start != nil || refusedWork {
 			return 0, appEngineError(err)
