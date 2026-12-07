@@ -68,6 +68,11 @@ const (
 	// id the workstream's agent list knows it under.
 	TaskByAgent = "agent"
 	TaskByCrew  = "crew"
+	// TaskBySystem is the server acting on nobody's word, as a grant made by
+	// the organization's policy is GrantedBy {"kind":"system"}: a project grant
+	// that lapsed hands its holder's open work on. It only ever writes events
+	// and hand-offs, never a task's doer.
+	TaskBySystem = "system"
 )
 
 // The kinds of event in a task's thread.

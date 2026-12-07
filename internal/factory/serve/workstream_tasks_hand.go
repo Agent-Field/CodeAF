@@ -1,9 +1,14 @@
 package serve
 
 import (
+	"errors"
+	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -29,21 +34,43 @@ func init() { WorkstreamPeopleRemoved = handTasksOn }
 // is not anyone leaving. Each workstream is asked on its own, as it now
 // stands.
 func handTasksOn(h *Handler, r *http.Request, wsIDs []string, removed []string, to string) {
-	if h.config.Store == nil || to == "" {
-		return
-	}
 	names := h.personNames()
 	by := factory.TaskEventBy{Kind: factory.TaskByPerson, ID: h.orgActor(r), Name: names(h.orgActor(r))}
-	name := names(to)
-	now := h.clock()
+	if err := h.handTasksAway(h.access(), wsIDs, removed, to, by); err != nil {
+		slog.Error("could not hand on the open tasks of people who left", "error", err)
+	}
+}
+
+// handTasksAway is the one reconciliation every loss of a workstream goes
+// through: each of removed who can no longer edit a workstream in wsIDs, as
+// acc decides, hands their open tasks in it to `to`, the hand-off said by by.
+// Someone who still edits it any other way keeps their work. It is safe to
+// run again: a task already handed on belongs to `to`, so a second run
+// changes nothing and writes no second hand-off or notice. Every workstream
+// is tried; the error joins the ones that failed.
+func (h *Handler) handTasksAway(acc *Access, wsIDs []string, removed []string, to string, by factory.TaskEventBy) error {
+	if h.config.Store == nil || to == "" || len(removed) == 0 {
+		return nil
+	}
+	name := h.personNames()(to)
+	now := acc.time()
+	author := ""
+	if by.Kind == factory.TaskByPerson {
+		author = by.ID
+	}
+	var failed []error
 	for _, id := range wsIDs {
 		ws, ok, err := h.config.Store.Workstream(id)
-		if err != nil || !ok {
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		if !ok {
 			continue
 		}
 		gone := map[string]bool{}
 		for _, p := range removed {
-			if handle := factory.NormalizeHandle(p); !h.viewerOf(handle).canWrite(ws) {
+			if handle := factory.NormalizeHandle(p); !h.viewerWith(handle, acc).canWrite(ws) {
 				gone[handle] = true
 			}
 		}
@@ -73,10 +100,113 @@ func handTasksOn(h *Handler, r *http.Request, wsIDs []string, removed []string, 
 			}
 			return nil
 		})
-		if err == nil {
-			h.publishTasks(ws, by.ID, handed...)
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		h.publishTasks(ws, author, handed...)
+	}
+	return errors.Join(failed...)
+}
+
+// accessExpiryBy says a hand-off was the server's, when a grant ran out: the
+// organization's system principal, as on a grant its policy made.
+var accessExpiryBy = factory.TaskEventBy{Kind: factory.TaskBySystem, ID: "organization", Name: "Access expiry"}
+
+// fallbackOf is who takes the open work of someone who can no longer edit ws:
+// the rules' fallback, else the steward.
+func fallbackOf(ws factory.OrgWorkstream) string {
+	if rules := ws.RulesOrDefault(); rules.Fallback != nil && rules.Fallback.ID != "" {
+		return rules.Fallback.ID
+	}
+	return ws.StewardHandle()
+}
+
+// LOSING A GRANT IS LOSING THE WORK, AS LOSING A SHARE IS. A grant on a
+// project gives edit there and in every project inside it. When one goes,
+// removed by someone or past its end, the people it reached are asked again,
+// project by project, as a share's people are when they leave it: whoever can
+// no longer edit hands their open tasks on; whoever still can, through a
+// share, another grant to them, their team or the whole organization, or one
+// on the project around it, keeps them.
+
+// handTasksOnGrantsGone reconciles the open tasks under each project grant in
+// gone, as acc decides now. remover is who removed them; their tasks go to
+// the remover when the remover can still edit the project, else to its
+// fallback. A lapse has no remover: the system hands them to the fallback.
+func (h *Handler) handTasksOnGrantsGone(acc *Access, gone []acl.Grant, remover string) error {
+	if h.config.Store == nil || len(gone) == 0 {
+		return nil
+	}
+	policy := acc.rules()
+	reached := map[string]map[string]bool{}
+	var order []string
+	for _, g := range gone {
+		if canonicalGrantRef(g.Resource).Kind != ItemWorkstream {
+			continue
+		}
+		// A grant below edit never let anyone keep a task, so its going takes
+		// nothing from anyone.
+		if role, ok := policy.Role(g.Role); !ok || !slices.Contains(role.Verbs, acl.VerbEdit) {
+			continue
+		}
+		if reached[g.Resource.ID] == nil {
+			reached[g.Resource.ID] = map[string]bool{}
+			order = append(order, g.Resource.ID)
+		}
+		for _, handle := range h.peopleReachedBy(g.Subject) {
+			reached[g.Resource.ID][handle] = true
 		}
 	}
+	if len(order) == 0 {
+		return nil
+	}
+	all, err := h.config.Store.Workstreams()
+	if err != nil {
+		return err
+	}
+	by := accessExpiryBy
+	if remover = factory.NormalizeHandle(remover); remover != "" {
+		by = factory.TaskEventBy{Kind: factory.TaskByPerson, ID: remover, Name: h.personNames()(remover)}
+	}
+	var failed []error
+	for _, id := range order {
+		ws, ok := all[id]
+		if !ok || len(reached[id]) == 0 {
+			continue
+		}
+		people := slices.Sorted(maps.Keys(reached[id]))
+		to := fallbackOf(ws)
+		if remover != "" && h.viewerWith(remover, acc).canWrite(ws) {
+			to = remover
+		}
+		ids := append([]string{id}, factory.ChildrenOf(all, id)...)
+		if err := h.handTasksAway(acc, ids, people, to, by); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// peopleReachedBy is the members a grant's subject names now: the person, the
+// team's members, or every member for the whole organization (a guest is not
+// one of those).
+func (h *Handler) peopleReachedBy(s acl.Subject) []string {
+	switch s.Kind {
+	case factory.ShareToPerson:
+		return []string{factory.NormalizeHandle(s.ID)}
+	case factory.ShareToTeam:
+		return h.Membership().Members(s.ID)
+	case "org":
+		var out []string
+		for _, m := range h.memberList() {
+			if handle := factory.NormalizeHandle(m.Handle); handle != "" && !h.isGuest(handle) {
+				out = append(out, handle)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // flagTasksOfFile flags the running tasks that read f (its used_by) after
