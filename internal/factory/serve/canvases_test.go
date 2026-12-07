@@ -245,6 +245,18 @@ func TestCanvasEventsReachOnlyItsPeople(t *testing.T) {
 	}
 }
 
+func TestCanvasImportWithoutBundledAssets(t *testing.T) {
+	o := canvasOrg(t)
+	const snap = `{"id":"cv_laptop000001","meta":{"title":"Mine"},"tokens":[],"nodes":[],"members":[],"leases":[],"items":[],"seq":0}`
+	var made api.CanvasRow
+	o.do(t, "santosh", "POST", "/v1/canvases/import", -1, api.CanvasImport{
+		Snapshot: json.RawMessage(snap), FromLocalID: "cv_laptop000001",
+	}, 201, &made)
+	if made.ID == "" || made.Title != "Mine" {
+		t.Fatalf("imported canvas: %+v", made)
+	}
+}
+
 // A LAPTOP CANVAS MOVES IN ONCE: its nodes, tokens and assets arrive, it is
 // the importer's, and moving it again answers the same canvas.
 func TestCanvasImportMovesALaptopCanvasInOnce(t *testing.T) {

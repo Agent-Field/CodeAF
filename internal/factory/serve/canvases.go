@@ -1069,7 +1069,7 @@ func (h *Handler) importCanvas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.FromLocal = from
-	var assets []map[string]any
+	assets := make([]map[string]any, 0, len(body.Assets))
 	for _, a := range body.Assets {
 		if !canvasSha.MatchString(a.Sha) || len(a.Data) > canvasAssetMost {
 			h.fail(w, http.StatusBadRequest, "each asset is its sha256 and at most 25 MB of bytes")
