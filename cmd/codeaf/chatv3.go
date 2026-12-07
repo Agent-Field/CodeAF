@@ -25,6 +25,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/gitidentity"
+	"github.com/Agent-Field/codeaf/internal/googleroute"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/handoff"
 	"github.com/Agent-Field/codeaf/internal/home"
@@ -1329,6 +1330,11 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 	// which is the same absence at a finer grain.
 	if activeListsModels {
 		cfg.Media = v3MediaClient(mediaSettings)
+		if cfg.Media != nil {
+			model, _ := roles.SplitEffort(mediaSettings.Model)
+			route, _ := mediaSettings.Sources.OrDefault(mediaSettings.APIKey, mediaSettings.BaseURL).For(model)
+			cfg.MediaGoogleSafe = googleroute.Safe(route)
+		}
 		cfg.MediaModel = v3MediaModel(activeModels, settings.ProfileDir, cfg.RolesSource, cfg.OneModel)
 		cfg.MediaPick = v3MediaPick(activeModels)
 		cfg.MediaAdmission = v3MediaAdmission(activeModels, settings.ProfileDir, cfg.RolesSource)

@@ -2024,6 +2024,9 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 	asked := false
 	var stopped StopDoor
 	skipped := false
+	googleData := false
+	googleDataMarked := false
+	var googleCalls map[string]bool
 	scanner := bufio.NewScanner(reader)
 	// A tool result can be tens of kilobytes; the default 64KiB token limit
 	// would end the replay at the first big one.
@@ -2050,6 +2053,9 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			continue
 		}
 		switch entry.Type {
+		case googleDataRecord:
+			googleData = true
+			googleDataMarked = true
 		case "session":
 			// The header names the format. A file written by a newer codeaf can
 			// hold entry types and fields this build does not know, and every
@@ -2081,6 +2087,9 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			if entry.Role == "" {
 				skipped = true
 				continue
+			}
+			if !googleData {
+				googleData = replayGoogleResult(entry, &googleCalls)
 			}
 			// EVERY MESSAGE CLOSES THE SHAPE AND ONLY ONE OPENS IT. A line of
 			// the model's — its words, its tool calls, the results that came
@@ -2455,36 +2464,38 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 		stopped = ""
 	}
 	return replayedSession{
-		remoteSeen:     remoteSeen,
-		stopped:        stopped,
-		messages:       messages,
-		skipped:        skipped,
-		unread:         unread,
-		reasoning:      reasoning,
-		earlier:        earlier,
-		overlap:        overlap,
-		passes:         passes,
-		title:          title,
-		intentName:     intentName,
-		modelSwitches:  modelSwitches,
-		shortTitle:     shortTitle,
-		id:             id,
-		images:         images,
-		notes:          notes,
-		presentation:   presentation,
-		stamps:         stamps,
-		userLines:      userLines,
-		replyTags:      replyTags,
-		delivered:      delivered,
-		noteDeliveries: noteDeliveries,
-		steers:         steers,
-		captions:       captions,
-		tooks:          tooks,
-		nesteds:        nesteds,
-		usage:          spent,
-		created:        created,
-		requests:       requests,
-		existed:        lines > 0,
+		googleData:       googleData,
+		googleDataMarked: googleDataMarked,
+		remoteSeen:       remoteSeen,
+		stopped:          stopped,
+		messages:         messages,
+		skipped:          skipped,
+		unread:           unread,
+		reasoning:        reasoning,
+		earlier:          earlier,
+		overlap:          overlap,
+		passes:           passes,
+		title:            title,
+		intentName:       intentName,
+		modelSwitches:    modelSwitches,
+		shortTitle:       shortTitle,
+		id:               id,
+		images:           images,
+		notes:            notes,
+		presentation:     presentation,
+		stamps:           stamps,
+		userLines:        userLines,
+		replyTags:        replyTags,
+		delivered:        delivered,
+		noteDeliveries:   noteDeliveries,
+		steers:           steers,
+		captions:         captions,
+		tooks:            tooks,
+		nesteds:          nesteds,
+		usage:            spent,
+		created:          created,
+		requests:         requests,
+		existed:          lines > 0,
 	}, nil
 }
 
@@ -2620,7 +2631,9 @@ func legacyCompactionNote(summary string) string {
 // the name arrived here after the other two — and a reader of a call site
 // should not have to count positions to know which bool is which.
 type replayedSession struct {
-	skipped bool
+	googleData       bool
+	googleDataMarked bool
+	skipped          bool
 	// readBytes lets the resume caller release a large replay's working memory
 	// after shaping, without looking up the journal's path a second time.
 	readBytes     int64

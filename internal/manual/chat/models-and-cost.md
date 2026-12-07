@@ -90,6 +90,9 @@ work owns that execution limit even when the two catalog caches differ.
 
 ## Desktop chat model picker: main and fallback models
 
+A chat that has used Gmail or Calendar can continue on OpenRouter or a local
+model. See [why Gmail or Calendar will not work with another model](accounts.md#why-gmail-or-calendar-will-not-work-with-deepseek-or-another-model).
+
 Each desktop conversation has its own Main and Fallback model. Both use the
 searchable model list in the same dropdown; Fallback can be None. The default
 pair comes from Settings → Models. Factory managers and steps start with the

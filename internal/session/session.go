@@ -1421,6 +1421,9 @@ type TaskLanding struct {
 }
 
 type Config struct {
+	// The journal and its clients share the conversation's Google data flag.
+	googleData *atomic.Bool
+
 	// BriefTimeZone reads the run's authenticated profile preference on demand.
 	BriefTimeZone func(context.Context) (string, error)
 
@@ -2146,6 +2149,8 @@ type Config struct {
 	// speak for reasons nobody can find.
 	Media      MediaGenerator
 	MediaModel func(modality string) string
+	// MediaGoogleSafe records the route of the fixed media client at construction.
+	MediaGoogleSafe bool
 	// MediaAdmission optionally keeps connected generation capabilities explainable
 	// when no safe default exists. It is evaluated for the actual invocation.
 	MediaAdmission func(modality, word string) MediaAdmission
@@ -2928,6 +2933,8 @@ type Config struct {
 // events — every Submit streams, whether it started the turn or steered it.
 // The methods live in agent.go; the loop they drive lives in loop.go.
 type Agent struct {
+	googleToolsArmed atomic.Bool
+
 	// heldWork is the recovery [Config.HoldInterruptedWork] kept back (resume_quit.go).
 	heldWork           heldRecovery
 	settingError       atomic.Pointer[settingResult]

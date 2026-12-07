@@ -295,6 +295,9 @@ func (a *Agent) callRoleChecked(ctx context.Context, role roles.Role, sessionDef
 			called = rung.Model
 		}
 		releaseRung()
+		if isGoogleRouteRefusal(callErr) {
+			return nil, called, callErr
+		}
 		if errors.Is(callErr, ErrSpendRail) || errors.Is(callErr, provider.ErrQuoteOverrun) ||
 			errors.Is(callErr, provider.ErrQuotePrompt) || errors.Is(callErr, provider.ErrQuoteUnconfirmed) {
 			return nil, called, callErr

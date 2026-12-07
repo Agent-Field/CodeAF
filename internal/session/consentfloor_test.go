@@ -105,6 +105,7 @@ func TestTheMemoDoesNotAnswerForACallThatActsInThePersonsName(t *testing.T) {
 	completer := &scriptedCompleter{steps: toolCallTurn("gmail_send")}
 	policy := &approval.Policy{Default: approval.ActionAllow}
 	agent, runs := consentAgent(t, completer, policy, true)
+	agent.config.BaseURL = "http://localhost/v1"
 	agent.tools = append(agent.tools, countingTool("gmail_send", runs, nil))
 	agent.rememberConsent("gmail_send", true)
 

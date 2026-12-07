@@ -1628,6 +1628,7 @@ func (a *Agent) repairNode(ctx context.Context, node *TaskNode, tree taskTree, v
 	defer room.speaking(spoke)
 
 	wrote, stopped, runErr := runTaskChild(ctx, child, node, repairInstruction(node, tree, verdict, changed), tree.dir, a.taskLimits(node), room, log)
+	a.inheritGoogleData(child)
 	// AND THE ROUND'S OWN CHECK REPLACES THE LAST ONE'S. The auditor that judges
 	// after this round is judging the tree this worker left, so the evidence it is
 	// shown has to be this worker's ([lastToolReceipts]). It is taken before the

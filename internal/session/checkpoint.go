@@ -2033,6 +2033,9 @@ func (a *Agent) readMark(ctx context.Context) checkpointRead {
 	a.tellPhase(provider.PhaseTakingStock, "", began)
 	defer a.endPhase()
 	response, reader, err := a.callRole(ctx, roles.RoleMarkReader, "", messages)
+	if isGoogleRouteRefusal(err) {
+		return checkpointRead{}
+	}
 	read := checkpointRead{asked: true, model: reader, took: time.Since(began)}
 	if err != nil || response == nil {
 		read.failed = true
@@ -3937,6 +3940,9 @@ func (a *Agent) readRemains(ctx context.Context) readerLine {
 	defer done()
 	messages := []ai.Message{textMessage("user", page+"\n\n"+checkpointRemainsAsk)}
 	response, reader, err := a.callRole(ctx, roles.RoleMarkReader, "", messages)
+	if isGoogleRouteRefusal(err) {
+		return readerLine{}
+	}
 	if err != nil || response == nil {
 		return readerLine{unreachable: true}
 	}
@@ -5247,6 +5253,10 @@ func (a *Agent) checkpointBrief(ctx context.Context, turn *Usage, model string) 
 		provider.WithRole(provider.WithoutStream(ctx), lane.RoleAuxiliary),
 		purposeHandoffDraft, messages,
 		model)
+	if isGoogleRouteRefusal(err) {
+		return "", true, carryStep{rung: carryRungDraft, outcome: carrySkipped},
+			awaitDecision{refused: awaitNotClaimed}
+	}
 	if err != nil || response == nil {
 		// AND THE FAULT IS CARRIED OUT OF HERE RATHER THAN SPELLED AS SILENCE. This
 		// rung answering "" used to be indistinguishable from a rung that answered
@@ -5393,6 +5403,9 @@ func (a *Agent) writeHandoff(ctx context.Context, asked, digest, draft string) (
 		// NO BELT, for [Agent.checkpointBrief]'s reason: a writer with no hand to
 		// reach for can only answer with the document.
 		response, writer, err := a.callRole(ctx, roles.RoleHandoff, "", messages)
+		if isGoogleRouteRefusal(err) {
+			return "", carryStep{rung: carryRungHandoff, outcome: carrySkipped}
+		}
 		if err != nil || response == nil {
 			// THE PROVIDER'S OWN WORDS COME OUT WITH THE FAILURE. On the measured run
 			// this rung died on [checkpointHandoffWindow] — ninety seconds, to the

@@ -69,12 +69,14 @@ func (j *Jobs) LookSignals(ctx context.Context, a automation.Automation) (automa
 	}
 	keys := clean(args.Keywords)
 	var shown []ab.Signal
+	googleData := false
 	for _, s := range sigs {
 		if matches(s, keys) {
 			shown = append(shown, s)
+			googleData = googleData || s.Source == ab.SourceGmail || s.Source == ab.SourceCalendar
 		}
 	}
-	return automation.Sight{Text: sightText(shown, sources, since), Memo: lookMemoPrefix + strconv.FormatInt(cursor.UnixMilli(), 10)}, nil
+	return automation.Sight{Text: sightText(shown, sources, since), Memo: lookMemoPrefix + strconv.FormatInt(cursor.UnixMilli(), 10), GoogleData: googleData}, nil
 }
 
 // lookSince is where a look starts: its own cursor, else the last run,

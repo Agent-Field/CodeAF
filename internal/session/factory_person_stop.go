@@ -47,7 +47,7 @@ func (a *Agent) finishFactoryStop(hub *eventHub, why string, usage Usage, starte
 // refuseFactoryTools records the paired results while executing none of a late batch.
 func (a *Agent) refuseFactoryTools(hub *eventHub, calls []ai.ToolCall, why string) {
 	for _, call := range calls {
-		a.recordToolResult(ai.Message{Role: "tool", ToolCallID: call.ID, Content: []ai.ContentPart{{Type: "text", Text: why}}}, toolResult{text: why, isError: true, harness: true})
+		a.recordToolResult(call.Function.Name, ai.Message{Role: "tool", ToolCallID: call.ID, Content: []ai.ContentPart{{Type: "text", Text: why}}}, toolResult{text: why, isError: true, harness: true})
 		hub.send(Event{Kind: EventToolFailed, Tool: call.Function.Name, CallID: call.ID, Output: why, HarnessMade: true})
 	}
 }
