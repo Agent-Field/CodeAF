@@ -1076,6 +1076,7 @@ func (e *orchestrateExec) Exec(ctx context.Context, node orchestrate.Node, deps 
 	// waiting half never runs (task_run.go).
 	changed, stopped, runErr := runTaskChild(ctx, child, nil, orchestrateBrief(e.root(), node, deps, shared),
 		dir, taskLimits{maxSteps: orchestrateMaxSteps, noProgress: orchestrateNoProgress}, nil, io.Discard)
+	e.agent.inheritGoogleData(child)
 
 	if errors.Is(runErr, ErrSpendRail) {
 		e.agent.mu.Lock()
@@ -1263,6 +1264,7 @@ func (e *orchestrateExec) newChild(dir string, node orchestrate.Node) (*Agent, e
 		Connect:             parent.Connect,
 		connectHub:          parent.connectHub,
 		Media:               parent.Media,
+		MediaGoogleSafe:     parent.MediaGoogleSafe,
 		MediaModel:          parent.MediaModel,
 		MediaPick:           parent.MediaPick,
 		DocumentEngine:      parent.DocumentEngine,

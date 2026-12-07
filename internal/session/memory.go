@@ -619,7 +619,7 @@ func (a *Agent) keepLine(text, scope, origin string, replaced *store.Memory, unb
 }
 
 func (a *Agent) keepDurable(text, scope, origin string, replaced *store.Memory, unbounded bool, durability string) (store.Memory, string, bool, error) {
-	if !a.memoryWritable() {
+	if !a.memoryWritable() || a.hasGoogleData() {
 		return store.Memory{}, "", false, errors.New("this conversation keeps no memory")
 	}
 	if durability == "ephemeral" {
@@ -936,6 +936,10 @@ func (a *Agent) learnFromTurnWithContext(ctx context.Context, user userMessage, 
 // numbered so the reading can say one is corrected, the one call, and the
 // state card it always answers.
 func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Memory, usedContext store.MemoryContext, personAuthored bool) {
+	stateOnly := a.hasGoogleData()
+	if stateOnly {
+		askMemory, kept = false, nil
+	}
 	client := a.reflexClient()
 	if client == nil {
 		return
@@ -951,6 +955,9 @@ func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Me
 	}
 	if found.State != nil {
 		a.mergeStateCard(*found.State)
+	}
+	if stateOnly || a.hasGoogleData() {
+		return
 	}
 	for _, index := range found.Used {
 		if index > 0 && index <= len(kept) && !memoryFeedbackContradicts(found, index) {
@@ -975,7 +982,7 @@ func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Me
 
 // reportNoticeFailure records provider failures while memory work is admitted.
 func (a *Agent) reportNoticeFailure(err error) {
-	if a.memoryCtx.Err() == nil && !provider.IsQuoteRefusal(err) {
+	if a.memoryCtx.Err() == nil && !provider.IsQuoteRefusal(err) && !isGoogleRouteRefusal(err) {
 		a.journalMemoryFailure("notice", err)
 	}
 }
@@ -1046,6 +1053,9 @@ func (a *Agent) reflexClient() reflex.Completer {
 	model := reader.model
 	named, err := reflex.Model(reader.Source(), model)
 	if err != nil {
+		return nil
+	}
+	if a.hasGoogleData() && !a.googleModelSafe(named) {
 		return nil
 	}
 	fallback := reflex.FallbackModel(reader.Source(), model)

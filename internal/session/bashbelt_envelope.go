@@ -124,7 +124,7 @@ func (a *Agent) beltCarries(name string) bool {
 func (a *Agent) rejectBashEnvelope(hub *eventHub, calls []ai.ToolCall, diagnostic string) {
 	if bashCallsAddressable(calls) {
 		for _, call := range calls {
-			a.recordToolResult(ai.Message{
+			a.recordToolResult(call.Function.Name, ai.Message{
 				Role:       "tool",
 				ToolCallID: call.ID,
 				Content:    []ai.ContentPart{{Type: "text", Text: diagnostic}},

@@ -893,6 +893,10 @@ func isCrewSeatCall(ctx context.Context) bool {
 // MODEL AND A CREW SEAT'S CALL ARE NEVER REROUTED: the first two are the
 // person's choice, and a seat walks its own ladder and says so on its line.
 func (a *Agent) healthyModel(ctx context.Context, purpose callPurpose, model string) string {
+	return a.healthyModelFor(ctx, purpose, model, a.Model)
+}
+
+func (a *Agent) healthyModelFor(ctx context.Context, purpose callPurpose, model string, chatModel func() string) string {
 	// AN EMPTY ProfileDir IS THE DEFAULT PROFILE, not no profile: every
 	// ordinary launch leaves it empty (config.ProfileDir is the override
 	// variable) and every read below resolves it to the home directory.
@@ -903,7 +907,7 @@ func (a *Agent) healthyModel(ctx context.Context, purpose callPurpose, model str
 	// they chose. An errand that falls back to the conversation's model —
 	// a run summary, a title — is still an errand, and is not sent to a route
 	// that refused that model a minute ago.
-	chat := a.Model()
+	chat := chatModel()
 	if purpose == purposeTurn && model == chat {
 		return model
 	}
@@ -920,6 +924,9 @@ func (a *Agent) healthyModel(ctx context.Context, purpose callPurpose, model str
 func (c Config) routeGate(send, wire string) func(context.Context, string, string) error {
 	dir := c.ProfileDir
 	return func(ctx context.Context, model, tag string) error {
+		if googleDataOnRequest(ctx, c.googleData) && !googleClientSafe(c.serviceFor(send)) {
+			return googleRouteRefusal{}
+		}
 		asked := strings.TrimSpace(model)
 		if asked == "" || asked == wire {
 			asked = send

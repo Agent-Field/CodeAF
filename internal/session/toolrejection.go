@@ -7,6 +7,7 @@ import (
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 
+	"github.com/Agent-Field/codeaf/internal/connect"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 )
 
@@ -51,13 +52,18 @@ const (
 // recording it. Provider IDs may repeat even within a turn. Existing message
 // presentation append/replay/compaction keeps this mark with the actual bytes;
 // no additional history index or call-ID keyed state is introduced.
-func (a *Agent) recordToolResult(message ai.Message, result toolResult) {
-	if !result.rejected && !result.harness && !result.invoked && !result.attempt && result.process == nil {
+func (a *Agent) recordToolResult(name string, message ai.Message, result toolResult) {
+	google := connect.IsGoogleTool(name)
+	if !google && !result.rejected && !result.harness && !result.invoked && !result.attempt && result.process == nil {
 		a.record(message)
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	firstGoogleResult := false
+	if google && result.successfulInvocation() {
+		firstGoogleResult = a.setGoogleDataLocked()
+	}
 	if a.presentation == nil {
 		a.presentation = &presentationIndex{}
 	}
@@ -68,6 +74,11 @@ func (a *Agent) recordToolResult(message ai.Message, result toolResult) {
 	}
 	a.presentation.remember(message, &messagePresentation{Audience: "tool", ToolOutcome: outcome, ToolInvoked: result.invoked, RejectedBeforeRun: result.rejected, HarnessMade: result.harness, Refused: result.harness && result.refusedBy != "", MediaAttempt: result.attempt, ToolProcess: result.process})
 	a.recordLocked(message)
+	if firstGoogleResult {
+		// A fork ending before the result stays clean. Replay can also recover
+		// the result itself if the process stopped between the two writes.
+		a.journalGoogleDataLocked()
+	}
 }
 
 type toolResultFacts struct {

@@ -84,6 +84,7 @@ import (
 // write the window's length, where the region cannot be placed and is dropped
 // rather than drawn twice ([replayedSession.earlier]).
 type Record struct {
+	GoogleData    bool
 	skipped       bool
 	ModelSwitches []ModelSwitch
 	// userLines is immutable, sparse provenance shared by record copies. Entry
@@ -265,6 +266,7 @@ func transcriptFrom(replayed replayedSession, err error) Record {
 	return Record{
 		userLines:       recordUserLines(replayed),
 		ModelSwitches:   replayed.modelSwitches,
+		GoogleData:      replayed.googleData,
 		Entries:         entries,
 		Earlier:         earlier,
 		Floor:           floor,

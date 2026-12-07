@@ -42,6 +42,7 @@ import (
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/connect"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 	procexec "github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/lane"
@@ -423,7 +424,10 @@ func (r *automationRunner) lookTool(ctx context.Context, item automation.Automat
 	if result.isError && automationNeedsPerson(result.text) {
 		return automation.Sight{}, errors.New("needed your ok to use " + item.Look.Tool)
 	}
-	return automation.Sight{Text: automationTail(result.text, automationSightClip)}, nil
+	return automation.Sight{
+		Text:       automationTail(result.text, automationSightClip),
+		GoogleData: connect.IsGoogleTool(strings.TrimSpace(item.Look.Tool)) && result.successfulInvocation(),
+	}, nil
 }
 
 // ── the judgment ────────────────────────────────────────────────────────────
@@ -445,6 +449,9 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 	if err != nil {
 		return automation.Judgment{}, err
 	}
+	if sight.GoogleData {
+		ctx = context.WithValue(ctx, googleDataKey{}, true)
+	}
 	callCtx := provider.WithRole(
 		provider.WithRoutingIntent(
 			provider.WithoutStream(withPurpose(ctx, purposeAutomationCheck)),
@@ -453,6 +460,9 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 	var response *ai.Response
 	var model string
 	for _, candidate := range models {
+		if sight.GoogleData && !googleClientSafe(cfg.serviceFor(candidate)) {
+			return automation.Judgment{}, googleRouteRefusal{}
+		}
 		if err := DailyLimitReached(cfg); err != nil {
 			return automation.Judgment{}, err
 		}
@@ -527,7 +537,7 @@ func (r *automationRunner) judgeClient(cfg Config, model string) (Completer, str
 	// is assembled again before every run with the keys as they are on disk
 	// now, and a client kept by the model's name alone went on sending the key
 	// it was built with after the person had replaced it.
-	key := settings.Model + "\x00" + settings.BaseURL + "\x00" + settings.APIKey
+	key := settings.Model + "\x00" + settings.BaseURL + "\x00" + settings.APIKey + "\x00" + settings.SourceID
 	if client, ok := r.clients[key]; ok {
 		return client, settings.Model, nil
 	}
@@ -660,6 +670,11 @@ func (r *automationRunner) Work(ctx context.Context, item automation.Automation,
 		return automation.Report{Transcript: setup.dir}, err
 	}
 	defer func() { _ = agent.Close() }()
+	if automation.GoogleEvidence(ctx) {
+		agent.mu.Lock()
+		agent.markGoogleDataLocked()
+		agent.mu.Unlock()
+	}
 	limit := item.Limits.Effective().USD
 	brief := automationBrief(item, evidence)
 	var snapshot *morningBriefSnapshot
@@ -679,6 +694,7 @@ func (r *automationRunner) Work(ctx context.Context, item automation.Automation,
 		return automation.Report{Transcript: setup.dir}, err
 	}
 	report, err := workReport(agent, setup, watchWork(agent, events, limit), limit)
+	report.GoogleData = agent.hasGoogleData()
 	// THE SNAPSHOT IS KEPT FOR THE NEXT BRIEF ONLY WHEN THIS ONE FINISHED.
 	// A run the person must answer, or one that reached its cap, leaves the
 	// previous snapshot in place, so the next brief still compares with the

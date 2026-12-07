@@ -363,6 +363,7 @@ func (a *Agent) runResolver(ctx context.Context, node *TaskNode, tree taskTree, 
 	defer room.speaking(spoke)
 
 	wrote, stopped, runErr := runTaskChild(ctx, child, node, resolveInstruction(node, tree, home, files, changed), tree.dir, a.taskLimits(node), room, log)
+	a.inheritGoogleData(child)
 	// The recheck reads this resolver's conclusion and evidence, not the report
 	// written before the files were merged and changed again.
 	node.keepWorkerConclusion(lastSaid(child), log)
