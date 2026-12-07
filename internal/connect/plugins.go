@@ -174,8 +174,10 @@ func (m *Manager) DescribePlugin(ctx context.Context, id string) (PluginDescript
 	d := PluginDescription{Capabilities: []PluginCapability{}, ScopesWords: []string{}}
 	for _, scope := range s.Scopes {
 		switch scope {
-		case "https://www.googleapis.com/auth/gmail.modify":
-			d.ScopesWords = append(d.ScopesWords, "Read, change and send your Gmail")
+		case "https://www.googleapis.com/auth/gmail.readonly":
+			d.ScopesWords = append(d.ScopesWords, "Read your Gmail")
+		case "https://www.googleapis.com/auth/gmail.send":
+			d.ScopesWords = append(d.ScopesWords, "Send email as you")
 		case "https://www.googleapis.com/auth/calendar.events":
 			d.ScopesWords = append(d.ScopesWords, "See and edit your calendar events")
 		default:

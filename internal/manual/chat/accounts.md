@@ -87,13 +87,18 @@ reading **"Connected."** and **"You can close this tab."**
 
 ## Google browser permissions
 
-Google asks for exactly two permissions:
-`https://www.googleapis.com/auth/gmail.modify` and
-`https://www.googleapis.com/auth/calendar.events` — read and write mail, but not
-permanent deletion, and read and write calendar events, not the calendars themselves.
-Google's consent screen is forced every time, because Google only issues a refresh
+Google asks for exactly three permissions:
+`https://www.googleapis.com/auth/gmail.readonly`,
+`https://www.googleapis.com/auth/gmail.send` and
+`https://www.googleapis.com/auth/calendar.events` — read your Gmail, send email as
+you, and read and write calendar events, not the calendars themselves. It does not
+ask to change a mailbox: no drafts, labels, trash or deletion. The account's details
+list them as "Read your Gmail", "Send email as you" and "See and edit your calendar
+events". Google's consent screen is forced every time, because Google only issues a refresh
 key on a fresh grant. A connection short of a permission is not a connection: you are
-put back through the sign-in rather than left to fail at the far end.
+put back through the sign-in rather than left to fail at the far end. A connection made
+earlier under `gmail.modify` already includes reading and sending, so it stays connected
+and is not asked to sign in again.
 
 ## Slack browser permissions and its five-minute wait
 
