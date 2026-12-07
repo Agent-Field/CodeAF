@@ -212,6 +212,11 @@ func (h *Handler) fileHostedChat(r *http.Request, v Viewer, chat Item, id, proje
 			return ws, err
 		}
 	}
+	// A first message checked against where the chat is filed holds this
+	// lock until it is on its way (hosted_first_turn.go), so it lands before
+	// this move or is refused after it, never in between.
+	unlock := h.hostedPlacementLock(id)
+	defer unlock()
 	before, err := h.config.Store.SetHostedProject(id, project)
 	if err != nil {
 		return ws, err

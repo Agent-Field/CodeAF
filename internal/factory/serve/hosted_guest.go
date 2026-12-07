@@ -180,7 +180,14 @@ func (h *Handler) hostedFramedWire(w http.ResponseWriter, r *http.Request, item 
 	})
 	if ownerWire {
 		hs.noteAsker(item.ID, owner)
-		_, _ = io.Copy(p.host, p.client)
+		reader := bufio.NewReader(p.client)
+		if expect, gated := hostedExpectedProject(r); gated && h.config.Store != nil {
+			if !p.gateFirstTurn(reader, func(send func() error) (string, error) { return h.admitFirstTurn(item.ID, expect, send) }) {
+				cancel()
+				return
+			}
+		}
+		_, _ = io.Copy(p.host, reader)
 	} else {
 		p.fromClient(hostedGuestLabel(v), func(method, class string) {
 			h.noteHostedGuestCall(item.ID, owner, v.Handle, method, class)
