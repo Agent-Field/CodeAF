@@ -86,7 +86,7 @@ func TestTheRemoteControlPageSaysItIsOffUntilTurnedOnAndHowToTurnItOn(t *testing
 		"CODEAF_REMOTE_CONTROL=1",
 		"`remote control`",
 		"codeaf devices permit",
-		"never starts a chat",
+		"can start a new chat on another online computer",
 		"codeaf identity rotate",
 	} {
 		if !strings.Contains(page, needle) {

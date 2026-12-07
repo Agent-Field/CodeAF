@@ -129,6 +129,7 @@ const (
 	KeyAttributionModel   = "attribution.model"
 	KeyIdleHandoff        = "idle_handoff"
 	KeyRemoteControl      = "remote_control"
+	KeyAfiMailTriage      = "afi.mail_triage"
 	KeySplitPct           = "split_pct"
 
 	// The two rows the v3 chat surface keeps on disk BESIDE the conversation:
@@ -1024,7 +1025,7 @@ const SearchProviderAuto = "auto"
 // new plug needs a line here to be pinnable — which is the right cost, because
 // a plug nobody can name in the sheet is still reachable through auto.
 // jina-search is named here too so every registered search plug is pinnable.
-var SearchProviders = []string{SearchProviderAuto, "firecrawl", "duckduckgo", "exa", "jina-search"}
+var SearchProviders = []string{SearchProviderAuto, "firecrawl", "duckduckgo", "exa", "jina-search", "keenable"}
 
 // ModelPoolChoices are the answers the pool row accepts, and the same words
 // the pool's resolver reads from its environment pin.
@@ -1062,6 +1063,21 @@ var OperatorEnvPins = []string{
 	"CODEAF_FENCE_CONNECT_PORTS",
 	"CODEAF_HOSTED_GIT_URL",
 	"CODEAF_HOSTED_GIT_HOSTS",
+	// The folder sessionhost hands a hosted chat's engine for its private phone
+	// projection (internal/sessionhost wire_linux.go, read in cmd/codeaf
+	// engine.go). The launcher sets it per chat; nobody chooses it.
+	"CODEAF_HOSTED_PHONE_DIR",
+	// Phone push (internal/phonepush apns.go): the Apple push key file, its key
+	// id, the team and the app's bundle id an operator deploys on the executor or
+	// the org server, CODEAF_APNS_SANDBOX=1 for a development token, and
+	// CODEAF_PHONE_PUSH_DEV=1 to log payloads instead of sending them. Credentials
+	// and run switches, never a profile row.
+	"CODEAF_APNS_KEY_FILE",
+	"CODEAF_APNS_KEY_ID",
+	"CODEAF_APNS_SANDBOX",
+	"CODEAF_APNS_TEAM",
+	"CODEAF_APNS_TOPIC",
+	"CODEAF_PHONE_PUSH_DEV",
 	// The org server's side of hosted chats (cmd/codeaf's factory_command.go and
 	// factory_hosted_model.go): where its sessionhost answers and the secret they
 	// share, the org's model door and the provider behind it with the org's key,
@@ -1074,6 +1090,19 @@ var OperatorEnvPins = []string{
 	"CODEAF_HOSTED_MODEL_URL",
 	"CODEAF_HOSTED_MODEL_UPSTREAM",
 	"CODEAF_HOSTED_MODEL_KEY",
+	// The Factory meter (cmd/codeaf/factory_meter_settings.go): its upstream, address and the key only the server holds.
+	"CODEAF_FACTORY_MODEL_KEY",
+	"CODEAF_FACTORY_MODEL_UPSTREAM",
+	"CODEAF_FACTORY_MODEL_URL",
+	"CODEAF_FACTORY_METER_URL",
+	// Each Factory service's scoped access to the meter: credentials, so plumbing.
+	"CODEAF_FACTORY_RUNNER_MODEL_TOKEN",
+	"CODEAF_FACTORY_SWEAF_MODEL_TOKEN",
+	"CODEAF_FACTORY_PRAF_MODEL_TOKEN",
+	// The organization server the stack's runner joins as its server runner
+	// (cmd/codeaf/factory_server_runner.go), reached with the runner's service
+	// access above: deployment wiring the operator's .env sets, so plumbing.
+	"CODEAF_ORG_RUNNER_URL",
 	"CODEAF_SERVER_KEY",
 	"CODEAF_HOSTED_SESSION_CAP_USD",
 	"CODEAF_HOSTED_HEARTBEAT",
@@ -1089,6 +1118,10 @@ var OperatorEnvPins = []string{
 	// CODEAF_APP_LOCAL_GUI; the engine consumes it at start. It is launch
 	// plumbing a person never sets, not a preference.
 	"CODEAF_APP_LOCAL_GUI",
+	// CODEAF_COMMAND marks every process a bash call starts (internal/processgroup)
+	// so a timed-out command can end them all. The engine sets it on its own
+	// children; a person never sets it, so plumbing.
+	"CODEAF_COMMAND",
 	// Factory worker routing and stage posture are launch plumbing, not
 	// editable profile preferences.
 	"CODEAF_FACTORY_BENCHES",
@@ -1158,6 +1191,39 @@ var OperatorEnvPins = []string{
 	// CODEAF_FURROW names a furrow to use instead of the one codeaf carries
 	// (internal/furrow). A path to a program is plumbing.
 	"CODEAF_FURROW",
+	// Afi's evaluation switches: CODEAF_AFI_REPLAY and CODEAF_AFI_CASSETTE name a
+	// synthetic fixture and its recorded answers for an eval replay, played at
+	// CODEAF_AFI_REPLAY_SPEED, through the real model with
+	// CODEAF_AFI_REPLAY_LIVE. CODEAF_AFI_SHADOW keeps pings off while opted-in
+	// mail triage reads the real sources. Paths and run switches for evaluation, never
+	// a person's preference.
+	"CODEAF_AFI_CASSETTE",
+	"CODEAF_AFI_REPLAY",
+	"CODEAF_AFI_REPLAY_LIVE",
+	"CODEAF_AFI_REPLAY_SPEED",
+	"CODEAF_AFI_SHADOW",
+	// An organization's Afi sources (cmd/codeaf factory_command.go): the OAuth
+	// app credentials the org server signs Google and Slack in with, the
+	// origin their redirects return to, and the key that seals stored source
+	// tokens. Credentials and addresses an operator deploys, never a setting.
+	"CODEAF_AFI_GOOGLE_CLIENT_ID",
+	"CODEAF_AFI_GOOGLE_CLIENT_SECRET",
+	"CODEAF_AFI_SLACK_CLIENT_ID",
+	"CODEAF_AFI_SLACK_CLIENT_SECRET",
+	"CODEAF_AFI_REDIRECT_ORIGIN",
+	"CODEAF_AFI_SOURCE_KEY",
+	// CODEAF_BROWSER names a browser program in place of the ones the headless
+	// finder looks for (internal/headless); a program path is plumbing.
+	"CODEAF_BROWSER",
+	// The engine sets these on the processes it starts, never a person:
+	// CODEAF_CLI names the codeaf running a Factory step; CODEAF_FACTORY_STEP
+	// and CODEAF_FACTORY_JOB mark a step's and a drive's processes so they can
+	// be reaped; CODEAF_AGENT_RUN tags an agent's commands so a signal it sends
+	// is checked against what it started (internal/processgroup).
+	"CODEAF_CLI",
+	"CODEAF_FACTORY_STEP",
+	"CODEAF_FACTORY_JOB",
+	"CODEAF_AGENT_RUN",
 	// CODEAF_ENGINE_DAEMON=0 makes every engine verb spawn the engine instead
 	// of asking its long-lived daemon (internal/cellstore). It is an escape
 	// hatch that changes speed and never results, so it is plumbing.
@@ -1582,6 +1648,9 @@ const (
 	// DefaultRemoteControl keeps remote control off until the person turns it on.
 	DefaultRemoteControl = false
 
+	// DefaultAfiMailTriage keeps live polling off until the person opts in.
+	DefaultAfiMailTriage = false
+
 	// The divider clamps so neither pane can be set into uselessness. The TUI
 	// reads these so the drag, the [ ] nudge, and the sheet agree.
 	DefaultSplitPct = 80
@@ -1911,6 +1980,12 @@ func (s Setting) Accepts() string {
 func (s Setting) PinnedBy() (string, bool) {
 	if s.Env == "" {
 		return "", false
+	}
+	if s.Key == KeyAfiMailTriage {
+		if _, err := parseBool(afiMailTriageEnvValue()); err != nil {
+			return "", false
+		}
+		return AfiMailTriageEnv, true
 	}
 	if strings.TrimSpace(env.Value(s.Env)) == "" {
 		return "", false
@@ -2361,6 +2436,12 @@ func (s *Settings) build() []Setting {
 			write: func(raw string) error { return writeProfileCount(dir, KeyBashBackgroundAfter, raw) },
 		},
 		Setting{
+			Key: KeyFactoryCommandTimeout, Category: CategorySafety, Kind: SettingCount,
+			Label: "factory command limit", Unit: "s", Hint: FactoryCommandTimeoutHint,
+			read:  func() string { return strconv.Itoa(FactoryCommandTimeoutAt(dir)) },
+			write: func(raw string) error { return writeProfileCount(dir, KeyFactoryCommandTimeout, raw) },
+		},
+		Setting{
 			Key: KeyRouting, Category: CategoryModels, Kind: SettingChoice,
 			Label: "routing", Choices: RoutingModes,
 			Hint: "one model id is served by many hosts, and they answer at very " +
@@ -2685,7 +2766,7 @@ func (s *Settings) build() []Setting {
 		Setting{
 			Key: KeyKnowledgeModel, Category: CategoryModels, Kind: SettingText,
 			Label: "knowledge", EmptyLabel: "follows your model",
-			Hint: "the model that builds your Library in the background. Blank makes it follow the model you chose; changes apply to the next compilation.",
+			Hint: "the model that builds your Library in the background. Blank makes it follow the model you chose; changes apply to the next compilation. Add `:low`, `:medium` or `:high` to set how hard a Library question thinks.",
 			read: func() string { return KnowledgeModelRowAt(dir) },
 			write: func(raw string) error {
 				return writeText(dir, KeyKnowledgeModel, strings.TrimSpace(raw))
@@ -2929,6 +3010,13 @@ func (s *Settings) build() []Setting {
 			Hint:  RemoteControlHint,
 			read:  func() string { return formatBool(RemoteControlAt(dir)) },
 			write: func(raw string) error { return writeBool(dir, KeyRemoteControl, raw) },
+		},
+		Setting{
+			Key: KeyAfiMailTriage, Category: CategoryInterface, Kind: SettingBool,
+			Label: "Afi mail triage", Env: AfiMailTriageEnv,
+			Hint:  AfiMailTriageHint,
+			read:  func() string { return formatBool(AfiMailTriageAt(dir)) },
+			write: func(raw string) error { return writeBool(dir, KeyAfiMailTriage, raw) },
 		},
 		// The ssh carrier is local surface policy, so its overrides live beside
 		// the other interface choices. Keeping them in the registry matters more
@@ -3478,6 +3566,35 @@ func RemoteControlAt(profileDir string) bool {
 		return value
 	}
 	return DefaultRemoteControl
+}
+
+// AfiMailTriageEnv pins live mail triage on or off for this engine run.
+const AfiMailTriageEnv = "CODEAF_AFI_BRAIN"
+
+// AfiMailTriageHint describes what the background reader sends and where.
+const AfiMailTriageHint = "Reads the sender, recipients, subject and text of new mail in the background and sends them to the model Afi uses (the afi role), through OpenRouter or your local model, to sort and summarize it. Off until you turn it on."
+
+// AfiMailTriageOn reports whether live mail triage is on for this profile.
+func AfiMailTriageOn() bool { return AfiMailTriageAt(ProfileDir()) }
+
+// AfiMailTriageAt uses a valid environment pin first, then the saved choice.
+func AfiMailTriageAt(profileDir string) bool {
+	if value, err := parseBool(afiMailTriageEnvValue()); err == nil {
+		return value
+	}
+	if value, ok := persistedBool(profileDir, KeyAfiMailTriage); ok {
+		return value
+	}
+	return DefaultAfiMailTriage
+}
+
+func afiMailTriageEnvValue() string {
+	// The host has always used the exact launch switch. An opt-in must come
+	// from that switch or a saved choice in the profile.
+	if name, ok := env.Spelling(AfiMailTriageEnv); ok && name == AfiMailTriageEnv {
+		return env.Get(AfiMailTriageEnv)
+	}
+	return ""
 }
 
 // The two STUN servers a direct connection asks for this computer's public

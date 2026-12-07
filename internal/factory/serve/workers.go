@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -89,12 +90,23 @@ type registeredWorker struct {
 	Asleep    bool
 	// Needs is what the worker said at attach it lacks before a step can run
 	// ([api.WorkerAttach.Needs]); a new attach replaces it.
-	Needs   string
-	Name    string
-	OS      string
+	Needs string
+	Name  string
+	OS    string
+	// Cores is the machine's CPU cores as the worker said at attach; zero
+	// when it did not say.
+	Cores int
+	// Model is the one model the worker said its steps run on; "" when it
+	// routes each role itself.
+	Model   string
 	Version string
 	Last    time.Time
 	Worker  lease.Worker
+	// Org is a runner its operator made the organization's (runnerOrg); a
+	// new attach of the same person's same computer keeps it.
+	Org bool
+	// ParentSession is a hash. Legacy and CLI registrations can omit it.
+	ParentSession string `json:"parent_session,omitempty"`
 	// persistedLast is the heartbeat last saved to disk.
 	persistedLast time.Time
 }
@@ -122,12 +134,15 @@ func (h *Handler) workerRoutes() {
 		svc.err = svc.loadRegistry()
 	}
 	h.workers = svc
+	h.markPassiveReadWithCredential(http.MethodGet, api.RunnerSessionPath, h.runnerSessionCredential)
+	h.read(api.RunnerSessionPath, h.runnerSession)
 	h.route("/v1/workers/attach", map[string]http.HandlerFunc{http.MethodPost: h.attachWorker})
 	h.read("/v1/workers/pull", h.pullWorker)
 	h.route("/v1/workers/leases/{lease}/stop-after-step", map[string]http.HandlerFunc{http.MethodGet: h.workerStopAfterStep})
 	h.route("/v1/workers/leases/{lease}/publish-check", map[string]http.HandlerFunc{http.MethodGet: h.workerPublishCheck})
 	h.route("/v1/workers/leases/{lease}/heartbeat", map[string]http.HandlerFunc{http.MethodPost: h.heartbeatWorker})
 	h.route("/v1/workers/leases/{lease}/report", map[string]http.HandlerFunc{http.MethodPost: h.reportWorker})
+	h.route("/v1/workers/leases/{lease}/claim-files/{file}", map[string]http.HandlerFunc{http.MethodPut: h.putWorkerClaimFile})
 	h.route("/v1/workers/leases/{lease}/done", map[string]http.HandlerFunc{http.MethodPost: h.doneWorker})
 	h.route("/v1/workers/leases/{lease}/handback", map[string]http.HandlerFunc{http.MethodPost: h.handBackWorker})
 	h.route("/v1/workers/recover/{id}", map[string]http.HandlerFunc{http.MethodPost: h.recoverWorkerReport, http.MethodGet: h.workerRecoveryStatus})
@@ -169,6 +184,9 @@ func (h *Handler) authorizeWorker(w http.ResponseWriter, r *http.Request) (*http
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="factory worker"`)
 		h.fail(w, http.StatusUnauthorized, "a bearer worker credential is required")
+		return r, false
+	}
+	if h.workerSessionRefused(w, h.withWorkerSession(worker, nil)) {
 		return r, false
 	}
 	// Heard after the lock is released: heard takes the write lock, and
@@ -254,6 +272,12 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get(api.LiveCapacityHeader) == api.LiveCapacityHeaderValue {
 		body.LiveCapacity = true
 	}
+	if cores, err := strconv.Atoi(r.Header.Get(api.WorkerCoresHeader)); err == nil && cores > 0 && cores <= 4096 {
+		body.Cores = cores
+	}
+	if slot, err := strconv.Atoi(r.Header.Get(api.WorkerSlotHeader)); err == nil && body.Slot == 0 {
+		body.Slot = slot
+	}
 	if body.Runner != "" {
 		body.Machine = body.Runner
 	}
@@ -277,15 +301,36 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.Name, body.Handle = strings.TrimSpace(body.Name), factory.NormalizeHandle(body.Handle)
+	// THE ORGANIZATION'S SERVER RUNNER attaches with the runner's service
+	// access under its own service identity, whatever handle it sends, and
+	// never with a person's sign-in (server_runner.go).
+	server := h.serverRunnerAttach(r)
+	if server {
+		body.Handle, body.TakesUnassigned = factory.ServerRunnerHandle, nil
+		r.Header.Del(api.WorkerBindSessionHeader)
+	} else if body.Handle == factory.ServerRunnerHandle {
+		h.fail(w, http.StatusForbidden, "only the organization's server runner attaches under that name")
+		return
+	}
 	local := h.attachLocal(r)
-	if h.mode() == api.FactoryTeam && !local && !h.floorToken(bearer(r)) {
-		session, ok := h.credential(r)
-		if !ok || session.profile == nil {
-			h.fail(w, http.StatusForbidden, "Sign in with GitHub through an access link")
+	session, signedIn := h.credential(r)
+	parent := ""
+	if r.Header.Get(api.WorkerBindSessionHeader) == "1" {
+		parent = sessionHash(bearer(r))
+		identity := registeredWorker{ParentSession: parent, Worker: lease.Worker{Handle: profileHandle(session)}}
+		if bearer(r) == "" || !signedIn {
+			h.fail(w, http.StatusUnauthorized, "a live person session is required to attach this runner")
+			return
+		}
+		if h.workerSessionRefused(w, h.withWorkerSession(identity, nil)) {
 			return
 		}
 	}
-	if session, ok := h.credential(r); ok && session.profile != nil {
+	if h.mode() == api.FactoryTeam && !server && !local && !h.floorToken(bearer(r)) && (!signedIn || session.profile == nil) {
+		h.fail(w, http.StatusForbidden, "Sign in with GitHub through an access link")
+		return
+	}
+	if !server && signedIn && session.profile != nil {
 		if body.Handle != "" && body.Handle != session.profile.Handle {
 			h.fail(w, http.StatusForbidden, "worker handle must match the signed-in caller")
 			return
@@ -330,7 +375,19 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		// Older workers introduced their machine by name before a separate id existed.
 		body.Machine = body.Name
 	}
-	worker := lease.Worker{Machine: body.Machine, ID: "worker_" + id, Handle: body.Handle, TakesUnassigned: body.TakesUnassigned, Slots: body.Slots}
+	if body.Cores < 0 || body.Cores > api.MaxRunnerCores {
+		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("cores is the machine's CPU cores, at most %d", api.MaxRunnerCores))
+		return
+	}
+	if body.Model = strings.TrimSpace(body.Model); len(body.Model) > api.MaxRunnerModel || strings.ContainsAny(body.Model, "\r\n") {
+		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("model is one line of at most %d bytes", api.MaxRunnerModel))
+		return
+	}
+	if body.Slot < 0 || body.Slot > api.MaxRunnerSlots {
+		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("slot is one of the runner's slots, 1 to %d", api.MaxRunnerSlots))
+		return
+	}
+	worker := lease.Worker{Machine: body.Machine, ID: "worker_" + id, Handle: body.Handle, TakesUnassigned: body.TakesUnassigned, Slots: body.Slots, Slot: body.Slot, Server: server}
 	// Live reaps expired leases as a side effect (an asleep one past
 	// AsleepCeiling included), sending their jobs back to the queue before
 	// this attach reads what is held.
@@ -345,14 +402,17 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	// job after a restart with nothing running.
 	asleep := h.workers.machineAsleepLocked(worker)
 	h.workers.wakeMachineLocked(worker)
-	newRunner := true
+	// The saved number wins, read through the ceiling, under whichever name
+	// of this computer it was saved: a later name asking for more would
+	// otherwise run past it, since a pull counts the leases of every name.
+	if saved := h.workers.machineSlotsLocked(h.mode(), worker); saved > 0 {
+		body.Slots, worker.Slots = saved, saved
+	}
+	// The server runner is the organization's from the start.
+	newRunner, org := true, server
 	for _, row := range h.workers.credentials {
 		if row.Worker.Handle == worker.Handle && row.Worker.Machine == worker.Machine {
-			newRunner = false
-			// The saved number wins, read through the ceiling: a legacy row
-			// above it is granted the ceiling, never more.
-			body.Slots = grantedRunnerSlots(row.Slots)
-			worker.Slots = body.Slots
+			newRunner, org = false, row.Org || server
 			if body.Checkouts == nil {
 				body.Checkouts = row.Checkouts
 			}
@@ -360,8 +420,8 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.workers.credentials[sha256.Sum256([]byte(credential))] = registeredWorker{
-		Name: body.Name, OS: strings.TrimSpace(body.OS), Version: strings.TrimSpace(body.CodeafVersion),
-		Last: h.workers.now(), Attached: h.workers.now(), Worker: worker, Kind: body.Kind, Slots: body.Slots, LiveCapacity: body.LiveCapacity, Checkouts: body.Checkouts, Needs: strings.TrimSpace(body.Needs),
+		Name: body.Name, OS: strings.TrimSpace(body.OS), Cores: attachedCores(body.Cores), Model: body.Model, Version: strings.TrimSpace(body.CodeafVersion),
+		Last: h.workers.now(), Attached: h.workers.now(), Worker: worker, ParentSession: parent, Kind: body.Kind, Slots: body.Slots, LiveCapacity: body.LiveCapacity, Checkouts: body.Checkouts, Needs: strings.TrimSpace(body.Needs), Org: org,
 	}
 	h.workers.forgetQuietLocked(worker, held, h.runnerOfflineAfter())
 	err = h.workers.saveRegistry()
@@ -547,7 +607,14 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusUnauthorized, "a bearer worker credential is required")
 			return
 		}
-		worker.Slots = current.Worker.Slots
+		if err := h.withWorkerSession(current, nil); err != nil {
+			h.workers.mu.RUnlock()
+			h.workerSessionRefused(w, err)
+			return
+		}
+		worker.Slots = h.workers.machineSlotsLocked(h.mode(), worker)
+		worker.Owners = h.workers.machinePoolLocked(h.mode(), worker)
+		worker.QuotedRetry = r.Header.Get(api.QuotedRetryHeader) == "1"
 		// A worker that cannot run a step yet is answered as an asleep one is:
 		// nothing to do, so the job stays queued for a runner that can.
 		if h.workers.machineAsleepLocked(worker) || current.Needs != "" {
@@ -556,7 +623,8 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		floor, idle := h.idleFloor()
-		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned)}
+		worker.ModelQuote = r.Header.Get(api.WorkerModelQuoteHeader) == "1"
+		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry}
 		if idle && h.workers.lookedIdle(worker.ID, look) {
 			h.workers.mu.RUnlock()
 			wait.Reset(time.Until(deadline))
@@ -574,10 +642,44 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
+		orgCapErr := h.checkOrgMonthlyCap(0)
+		githubAsks := map[int]bool{}
 		pullLooks.Add(1)
-		held, err := h.workers.desk.Pull(worker)
+		spendBlocked := false
+		var held lease.Lease
+		err = h.withWorkerSession(current, func() error {
+			return h.workers.st.WithSpendingPolicy(func(current factory.Spending, policyErr error) error {
+				// Pull asks only for a billable candidate, with the same lease
+				// lock held that settles runner reports. Read the ledger here
+				// so a charge recorded after the poll began still counts.
+				periodGate := sync.OnceValues(func() (func(string) error, error) {
+					return h.factoryPeriodGate(current)
+				})
+				var err error
+				held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
+					allowed := false
+					if policyErr == nil {
+						gate, err := periodGate()
+						allowed = err == nil && gate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
+					}
+					spendBlocked = spendBlocked || !allowed
+					// The server runner's own rule comes after the spend gates,
+					// so a job held at a cap is never asked about GitHub.
+					return allowed && h.serverRunnerAdmits(worker, it, githubAsks)
+				})
+				return err
+			})
+		})
 		h.workers.mu.RUnlock()
-		if idle && errors.Is(err, lease.ErrNoJob) {
+		// A member's job the server runner left for want of its starter's
+		// GitHub access asks the starter, now the pull's locks are let go.
+		h.askGitHubAccess(githubAsks)
+		if h.workerSessionRefused(w, err) {
+			return
+		}
+		// A spend denial can clear while the files stay unchanged, including
+		// when UTC rolls into the next month.
+		if idle && orgCapErr == nil && !spendBlocked && errors.Is(err, lease.ErrNoJob) {
 			h.workers.keepIdle(worker.ID, look)
 		}
 		if err == nil {
@@ -590,6 +692,15 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		}
 		if !errors.Is(err, lease.ErrNoJob) {
 			h.workerError(w, err)
+			return
+		}
+		if orgCapErr != nil {
+			if errors.Is(orgCapErr, errOrgMonthlyCap) {
+				w.WriteHeader(http.StatusNoContent)
+			} else {
+				status, words := orgMonthlyCapRefused(orgCapErr)
+				h.fail(w, status, words)
+			}
 			return
 		}
 		wait.Reset(time.Until(deadline))
@@ -609,10 +720,11 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 var pullLooks atomic.Int64
 
 // idleLook is what a look that found nothing read: the floor's files, the
-// worker's slots and its consent to unassigned work.
+// worker's slots, consent to unassigned work and quote enforcement capabilities.
 type idleLook struct {
-	floor, takes string
-	slots        int
+	floor, takes            string
+	slots                   int
+	modelQuote, quotedRetry bool
 }
 
 // idleFloor is the floor a look reads, as one directory read and one stat of
@@ -689,7 +801,7 @@ func (h *Handler) blindLooks() (<-chan time.Time, func()) {
 }
 
 func workerLease(held lease.Lease) api.WorkerLease {
-	return api.WorkerLease{Runner: held.Machine, Owner: held.Handle, ThreadOnly: held.ThreadOnly, ID: held.ID, Job: held.Job, Worker: held.Worker, Machine: held.Machine, Handle: held.Handle, ExpiresAt: held.ExpiresAt}
+	return api.WorkerLease{Runner: held.Machine, Owner: held.Handle, ThreadOnly: held.ThreadOnly, StopOnly: held.StopOnly, ID: held.ID, Job: held.Job, Worker: held.Worker, Machine: held.Machine, Handle: held.Handle, ExpiresAt: held.ExpiresAt}
 }
 
 func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Lease) {
@@ -697,9 +809,15 @@ func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Leas
 	if h.failed(w, err) {
 		return
 	}
-	signals, err := h.workers.desk.Drain(held.ID, held.Worker)
-	if h.workerError(w, err) {
-		return
+	var signals []lease.Signal
+	if held.StopOnly {
+		// Even an older worker must only carry the external cancellation.
+		it.Thread, it.Talk = nil, ""
+	} else {
+		signals, err = h.workers.desk.Drain(held.ID, held.Worker)
+		if h.workerError(w, err) {
+			return
+		}
 	}
 	job := h.withVersion(api.WorkerJob(it))
 	job.Can = api.CanFor(it, requestWorker(r).Handle)
@@ -713,7 +831,7 @@ func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Leas
 func wireSignals(in []lease.Signal) []api.WorkerSignal {
 	out := make([]api.WorkerSignal, len(in))
 	for i, s := range in {
-		out[i] = api.WorkerSignal{Delivery: s.Delivery, PublishAnyway: s.PublishAnyway, Automatic: s.Automatic, Budget: s.Budget, ID: s.ID, Verb: s.Verb, Yes: s.Yes, Words: s.Words, Execution: s.Execution, Decision: s.Decision, By: s.By}
+		out[i] = api.WorkerSignal{Delivery: s.Delivery, PublishAnyway: s.PublishAnyway, Automatic: s.Automatic, Budget: s.Budget, ID: s.ID, Verb: s.Verb, Yes: s.Yes, Words: s.Words, Execution: s.Execution, Decision: s.Decision, By: s.By, Step: s.Step}
 	}
 	return out
 }
@@ -775,18 +893,32 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report := api.ToWorkerReport(body)
-	only, err := h.workers.desk.ThreadOnly(r.PathValue("lease"), requestWorker(r).ID)
+	if err := checkStepConversations(report.Conversations); err != nil {
+		h.fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	held, err := h.workers.desk.ReportLease(r.PathValue("lease"), requestWorker(r).ID)
 	if h.workerError(w, err) {
 		return
 	}
-	if only {
+	h.keepHeldClaimFiles(held.Job, &report)
+	if held.StopOnly {
+		h.fail(w, http.StatusBadRequest, "a stop-only lease accepts only a stop acknowledgment")
+		return
+	}
+	if held.ThreadOnly {
 		rest := report
-		rest.Thread, rest.Delivered = nil, nil
+		rest.Thread, rest.Delivered, rest.ModelQuote = nil, nil, nil
 		if !reflect.DeepEqual(rest, factory.RunReport{}) {
 			h.fail(w, http.StatusBadRequest, "manager reply cannot change job steps")
 			return
 		}
-		h.applyWorker(w, r, false, false, func(it *factory.Item) error { return factory.MergeThread(it, report.Thread, report.Delivered) })
+		h.applyWorker(w, r, false, false, func(it *factory.Item) error {
+			if err := run.ApplyThreadModelQuote(it, report.ModelQuote); err != nil {
+				return err
+			}
+			return factory.MergeThread(it, report.Thread, report.Delivered)
+		})
 		return
 	}
 	headers := http.Header{}
@@ -802,10 +934,34 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 			capWait = false
 		}
 	}
-	h.applyWorker(w, r, false, capWait, func(it *factory.Item) error {
+	var refused error
+	var conversations []factory.StepConversation
+	var job int
+	committed := h.commitWorker(w, r, false, capWait, func(it *factory.Item) error {
+		conversations, job = nil, it.ID
 		before := failureKey(it.Failure)
 		spentBefore := factory.JobSpent(*it)
-		if err := run.ApplyReport(it, report, h.workers.now()); err != nil {
+		if advancesWorkerRound(*it, report) {
+			if err := h.config.Store.CheckJobTeamExecution(*it, ""); err != nil {
+				if !errors.Is(err, store.ErrOrgTeamResourceDenied) {
+					return err
+				}
+				refused = err
+			}
+		}
+		if refused != nil {
+			if err := run.ApplyReportAccounting(it, report); err != nil {
+				return err
+			}
+		} else if err := run.ApplyReport(it, report, h.workers.now()); err != nil {
+			return err
+		}
+		if refused == nil {
+			// A refused round's results are not kept, nor is its talk.
+			conversations = ranStepRounds(*it, report.Conversations)
+		}
+		// Whether the step heard a person's message is a fact either way.
+		if err := factory.SettleStepMessages(it, report.StepMessages); err != nil {
 			return err
 		}
 		if digest != "" {
@@ -838,6 +994,46 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 		})
 		return nil
 	})
+	if committed {
+		h.keepStepConversations(job, conversations)
+	}
+	if committed && !h.teamResourceRefused(w, refused) {
+		h.finish(w, nil)
+	}
+}
+
+func advancesWorkerRound(it factory.Item, report factory.RunReport) bool {
+	for _, step := range report.Stages {
+		if step.Round > 0 || step.State == factory.PhaseRunning {
+			if advancesWorkerStep(it.Stream, step) {
+				return true
+			}
+		}
+	}
+	return isRoundAdmission(report)
+}
+
+func advancesWorkerStep(stream *factory.Stream, step factory.StageReport) bool {
+	if stream != nil {
+		for _, phase := range stream.Phases {
+			if phase.Name == step.Name {
+				return step.Round > phase.Round || step.State == factory.PhaseRunning && phase.State != factory.PhaseRunning
+			}
+		}
+	}
+	return true
+}
+
+// A worker admits a fresh round with a proofless running-stage report before
+// its executor starts. Settlement can include running stages too, but carries
+// the results, costs, or other deltas separately.
+func isRoundAdmission(report factory.RunReport) bool {
+	if len(report.Stages) != 1 {
+		return false
+	}
+	step := report.Stages[0]
+	return step.State == factory.PhaseRunning && step.Result == nil && step.RoundCosts == nil &&
+		reflect.DeepEqual(report, factory.RunReport{Stages: report.Stages})
 }
 
 func failureKey(f *factory.Failure) string {
@@ -855,11 +1051,15 @@ func (h *Handler) doneWorker(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, true) {
 		return
 	}
-	only, err := h.workers.desk.ThreadOnly(r.PathValue("lease"), requestWorker(r).ID)
+	held, err := h.workers.desk.ReportLease(r.PathValue("lease"), requestWorker(r).ID)
 	if h.workerError(w, err) {
 		return
 	}
-	if only {
+	if held.StopOnly && body != (api.WorkerDone{}) {
+		h.fail(w, http.StatusBadRequest, "a stop acknowledgment must be empty")
+		return
+	}
+	if held.ThreadOnly {
 		h.applyWorker(w, r, true, false, func(*factory.Item) error { return nil })
 		return
 	}
@@ -979,6 +1179,12 @@ func (h *Handler) approval(ctx context.Context, id int) string {
 }
 
 func (h *Handler) applyWorker(w http.ResponseWriter, r *http.Request, complete, capWait bool, apply func(*factory.Item) error) {
+	if h.commitWorker(w, r, complete, capWait, apply) {
+		h.finish(w, nil)
+	}
+}
+
+func (h *Handler) commitWorker(w http.ResponseWriter, r *http.Request, complete, capWait bool, apply func(*factory.Item) error) bool {
 	// Validation failures are distinct from storage failures, so a caller can
 	// correct its report without mistaking disk failure for bad input.
 	var invalid error
@@ -986,13 +1192,15 @@ func (h *Handler) applyWorker(w http.ResponseWriter, r *http.Request, complete, 
 		invalid = apply(it)
 		return invalid
 	})
+	if errors.Is(invalid, store.ErrOrgTeamResourceDenied) {
+		h.teamResourceRefused(w, invalid)
+		return false
+	}
 	if invalid != nil {
 		h.fail(w, http.StatusUnprocessableEntity, invalid.Error())
-		return
+		return false
 	}
-	if !h.workerError(w, err) {
-		h.finish(w, nil)
-	}
+	return !h.workerError(w, err)
 }
 
 func (h *Handler) workerError(w http.ResponseWriter, err error) bool {
@@ -1027,4 +1235,15 @@ func (h *Handler) workerPublishCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.write(w, http.StatusOK, struct{}{})
+}
+
+// attachedCoresMost bounds a reported core count; a larger or negative one is
+// not a machine's and reads as unsaid.
+const attachedCoresMost = 4096
+
+func attachedCores(n int) int {
+	if n <= 0 || n > attachedCoresMost {
+		return 0
+	}
+	return n
 }

@@ -135,7 +135,7 @@ const PhoneAccessWord = "starts chats, answers"
 
 // PhonePermitSetLine is the sentence shown when watch or type permits are
 // asked to be changed on a phone row.
-const PhonePermitSetLine = "this is set on the phone"
+const PhonePermitSetLine = "set this with codeaf devices permit"
 
 // PhoneRevokedLine is what a person reads when a paired phone has been removed.
 func PhoneRevokedLine(name string) string {

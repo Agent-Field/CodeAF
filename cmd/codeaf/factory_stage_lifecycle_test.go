@@ -21,6 +21,7 @@ import (
 )
 
 func TestFactoryStageOwnsAnExplicitBackgroundCheckAfterCheckpoint(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, filepath.Join(root, "state"))

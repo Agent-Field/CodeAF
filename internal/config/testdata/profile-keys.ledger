@@ -9,6 +9,7 @@
 #   (b) every listed key is either consumed at head or in retiredProfileKeys.
 # Adding a settings row forces a line here; removing one leaves its line
 # behind and turns the law red until the key is retired on purpose.
+afi.mail_triage
 api_key
 approval.guardian
 approval.timeout_seconds
@@ -24,6 +25,7 @@ daily_budget_usd
 document_engine
 draft.persist
 effort
+factory.command_timeout_seconds
 google_oauth_client
 google_oauth_secret
 history.enabled
@@ -117,6 +119,8 @@ telemetry
 tenure_after
 tools.approval
 tools.approvalMode
+tools.approval_answer_times
+tools.mcp_servers
 tools.bashPatterns
 ui.hints
 ui.icons

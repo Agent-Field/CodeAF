@@ -28,6 +28,11 @@ func SeedConversation(path, cwd, title, note string) error {
 	if path == "" || note == "" {
 		return errors.New("a seeded conversation needs a file and an opening note")
 	}
+	release, err := beginJournalAssembly(path, nil)
+	if err != nil {
+		return err
+	}
+	defer release()
 	journal, replayed, err := openSessionFile(path, cwd, "", sessionIDOfFolder(path))
 	if err != nil {
 		return err
@@ -76,6 +81,11 @@ func RetitleConversationWhen(path, title string, still func(current string) bool
 	if _, err := os.Stat(path); err != nil {
 		return false, errors.New("there is no conversation there to rename")
 	}
+	release, err := beginJournalAssembly(path, nil)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	journal, replayed, err := openSessionFile(path, "", "", sessionIDOfFolder(path))
 	if err != nil {
 		return false, err

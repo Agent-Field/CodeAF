@@ -70,18 +70,59 @@ type AgentChat struct {
 	UpdatedAt string `json:"updated_at"`
 	// Agent is the named agent this chat talks to (org_agents.go); absent is
 	// Afi. Its name is read fresh, so a renamed agent reads renamed.
-	Agent *AgentRef `json:"agent,omitempty"`
+	Agent       *AgentRef            `json:"agent,omitempty"`
+	AlwaysOn    bool                 `json:"always_on,omitempty"`
+	AlwaysOnRev int                  `json:"always_on_rev,omitempty"`
+	Actions     *AgentChatRowActions `json:"actions,omitempty"`
+	Crew        bool                 `json:"crew,omitempty"`
+	// LiveTool is the latest reported tool in the caller's active turn.
+	LiveTool string `json:"live_tool,omitempty"`
+	// MessageCount is the chat's messages: what the person asked and what the
+	// agent answered, not its steps or notes. Hello org_chat_message_count.
+	MessageCount int `json:"message_count"`
+	// DayCapUSD is the chat's own daily cap, set when it was made; absent
+	// when it has none. Hello org_chat_day_cap.
+	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
+	// Model is the model chosen when the chat was made, absent for the
+	// server's. Hello org_chat_model.
+	Model string `json:"model,omitempty"`
+	// RunOn is "runner:<id>" when the chat's person chose to run it on one
+	// of their own computers, absent when it runs on the server. Hello
+	// org_chat_run_on.
+	RunOn string `json:"run_on,omitempty"`
+	// Parts are the models the chat's parts use, as the server would run
+	// them now: ChatPartAnswer for its turns, ChatPartPlanning for a planning
+	// quote and its turn. A part with no model is left out. Hello
+	// org_chat_parts.
+	Parts []AgentChatPart `json:"parts,omitempty"`
 }
+
+// AgentChatPart is one part of a chat and the model it uses.
+type AgentChatPart struct {
+	Part  string `json:"part"`
+	Model string `json:"model"`
+}
+
+// The parts a chat names.
+const (
+	ChatPartAnswer   = "answer"
+	ChatPartPlanning = "planning"
+)
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
 // chats there, newest change first.
 type AgentChatList struct {
-	Chats []AgentChat `json:"chats"`
+	Actions *AgentChatActions `json:"actions,omitempty"`
+	Chats   []AgentChat       `json:"chats"`
 	// Others are the chats of other people in this workstream that the
 	// caller may see, metadata only. A chat is private to its owner and the
 	// people it is shared with unless the organization's policy says new chats
 	// start otherwise, so a private chat is not here. Always empty in a space.
 	Others []OtherChat `json:"others"`
+	// Hidden counts the other people's chats in this workstream the caller
+	// may not see (P07): a number only, never a title, owner or time. Zero in
+	// a space, and for an agent or bot caller.
+	Hidden int `json:"hidden"`
 }
 
 // OtherChat is another person's chat as someone it is shared with sees it
@@ -107,10 +148,112 @@ type AgentChatNew struct {
 	// Agent is the id of a named agent to talk to instead of Afi: one of the
 	// caller's own in their space, or one the workstream lists.
 	Agent string `json:"agent,omitempty"`
+	// DayCapUSD is the most this chat may spend in one UTC day, beside every
+	// other limit it already runs under: more than 0 and at most
+	// AgentChatDayCapMostUSD. Absent, the chat has no cap of its own.
+	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
+	// Skills, when sent, are the organization skills the chat keeps instead
+	// of the organization's new-chat defaults; [] keeps none. Each must be a
+	// skill the organization provisioned and the workstream's team allows.
+	Skills *[]string `json:"skills,omitempty"`
+	// Model is the model this chat answers on, "" for the server's. The
+	// server's model route rules still decide whether a turn may use it.
+	// Hello org_chat_model.
+	Model string `json:"model,omitempty"`
+	// RunOn is where the chat runs: "server" (or "") for the organization's
+	// server, or "runner:<id>" for one of the caller's own registered
+	// runners. Hello org_chat_run_on.
+	RunOn string `json:"run_on,omitempty"`
 }
+
+// AgentChatDayCapMostUSD is the largest daily cap a chat may be made with.
+const AgentChatDayCapMostUSD = 1000
+
+// AgentChatSkillsMost is how many skills a chat may be started with.
+const AgentChatSkillsMost = 64
+
+// ChatRunOnServer and ChatRunOnRunnerPrefix spell AgentChatNew.RunOn.
+const (
+	ChatRunOnServer       = "server"
+	ChatRunOnRunnerPrefix = "runner:"
+)
+
+// ChatRunsElsewhereWords is the pane's cannot for a chat run on its person's
+// computer. That computer runs the chat's turns only while cannot is exactly
+// this sentence.
+const ChatRunsElsewhereWords = "This chat runs on your computer. Open it there to talk to it."
 
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500
 
 // AgentChatTitleMost is the longest title a chat may have, in bytes.
 const AgentChatTitleMost = 120
+
+// AgentChatProject makes a project and moves the caller's chat into it.
+type AgentChatProject struct {
+	Name string `json:"name"`
+}
+
+// AgentChatActions advertises mutations supported by this server.
+type AgentChatActions struct {
+	Move     bool `json:"move"`
+	Project  bool `json:"project"`
+	AlwaysOn bool `json:"always_on"`
+	Crew     bool `json:"crew"`
+}
+
+type AgentChatRowActions struct {
+	AlwaysOff bool `json:"always_off"`
+}
+
+type AgentChatAlwaysOff struct {
+	Chat     string `json:"chat"`
+	AlwaysOn bool   `json:"always_on"`
+}
+
+const FeatureChatAlwaysOff = "org_workstream_chat_always_off"
+
+// AgentChatCrew is the crew's name, manager instructions and helper brief.
+type AgentChatCrew struct {
+	Name         string `json:"name"`
+	Instructions string `json:"instructions"`
+	Helper       string `json:"helper"`
+}
+
+// FeatureWorkChatCounts advertises the organization's own-chat count read.
+const FeatureWorkChatCounts = "org_work_chat_counts"
+
+// FeatureChatLiveTool advertises the optional own-chat active tool field.
+const FeatureChatLiveTool = "org_chat_live_tool"
+
+// WorkChatCounts is the caller's own server chats in active, visible projects
+// and their own space. Running includes chats still stopping.
+type WorkChatCounts struct {
+	Total   int `json:"total"`
+	Running int `json:"running"`
+}
+
+// OrgMonthlyCapMaxUSD is the largest organization cap the operator may save.
+const OrgMonthlyCapMaxUSD = 1_000_000
+
+// OrgMonthlyCapPut sets the UTC calendar-month limit. Zero stops new spend.
+type OrgMonthlyCapPut struct {
+	LimitUSD *float64 `json:"limit_usd"`
+}
+
+// OrgMonthlyCap is visible only to operators. The cap is absent until set.
+type OrgMonthlyCap struct {
+	Month    string   `json:"month"`
+	LimitUSD *float64 `json:"limit_usd,omitempty"`
+	SpentUSD float64  `json:"spent_usd"`
+	AtLimit  bool     `json:"at_limit"`
+}
+
+// ChatRunOnState is what a runner chat's computer says of it: POST
+// /v1/workstreams/{id}/chats/{chat}/state takes State (AgentWorking or
+// AgentIdle) and answers it with TTL, the seconds a working lasts unless said
+// again. Hello org_chat_run_on_state.
+type ChatRunOnState struct {
+	State string `json:"state"`
+	TTL   int    `json:"ttl_s,omitempty"`
+}

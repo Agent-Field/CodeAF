@@ -28,6 +28,7 @@ import (
 // provider that honours the required-tool setting does. The round's result is
 // that report, made on the third reminder's turn and not by the factory.
 func TestAStageThatAnswersInProseReportsOnTheTurnThatMust(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, filepath.Join(root, "state"))

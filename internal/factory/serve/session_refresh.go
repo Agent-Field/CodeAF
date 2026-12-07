@@ -100,21 +100,35 @@ func (s *accessSession) setGitHub(exchange githubExchange, now time.Time) {
 	}
 }
 
+func (s accessSession) gitHubRefreshDue(now time.Time) bool {
+	return !s.githubExpires.IsZero() && !now.Before(s.githubExpires.Add(-githubRefreshBefore))
+}
+
+// terminalGitHubExpiry decides whether renewal is already known to be
+// impossible from the saved expiry and refresh information.
+func (s accessSession) terminalGitHubExpiry(now time.Time) bool {
+	if s.githubExpired {
+		return true
+	}
+	if !s.gitHubRefreshDue(now) {
+		return false
+	}
+	if s.githubRefresh == "" {
+		return !now.Before(s.githubExpires)
+	}
+	return !s.refreshExpires.IsZero() && !now.Before(s.refreshExpires)
+}
+
 // refreshSession runs under the session lock, so a rotating refresh token is
 // consumed once even when two reads arrive together. Save the replacement
 // before either read can reuse it. GitHub device grants need no client secret.
 func (h *Handler) refreshSession(r *http.Request, hash string, session *accessSession) error {
-	if session.githubExpires.IsZero() || h.now().Before(session.githubExpires.Add(-githubRefreshBefore)) {
+	now := h.now()
+	if session.terminalGitHubExpiry(now) {
+		return h.endGitHubLocked(hash)
+	}
+	if !session.gitHubRefreshDue(now) || session.githubRefresh == "" {
 		return nil
-	}
-	if session.githubRefresh == "" {
-		if h.now().Before(session.githubExpires) {
-			return nil
-		}
-		return h.endGitHubLocked(hash)
-	}
-	if !session.refreshExpires.IsZero() && !h.now().Before(session.refreshExpires) {
-		return h.endGitHubLocked(hash)
 	}
 	var exchange githubExchange
 	err := h.githubJSON(r, http.MethodPost, "https://github.com/login/oauth/access_token",

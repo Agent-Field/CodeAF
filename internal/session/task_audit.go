@@ -1633,6 +1633,7 @@ func (a *Agent) repairNode(ctx context.Context, node *TaskNode, tree taskTree, v
 	// shown has to be this worker's ([lastToolReceipts]). It is taken before the
 	// deferred Close above runs, which is the only moment the transcript exists.
 	node.keepReceipts(lastToolReceipts(child, auditReceiptCount))
+	node.keepTestReceipts(lastTestReceipts(child))
 	switch {
 	case stopped != "":
 		fmt.Fprintf(log, "repair %d: %s\n", round, stopped)
@@ -3239,7 +3240,8 @@ func (a *Agent) newAuditAgent(dir string, node *TaskNode, door auditDoor, on str
 		pacing:      node.pacing,
 		RolesSource: parent.RolesSource,
 		// Beside the ladder it overrides, for task_run.go's reason.
-		OneModel: parent.OneModel,
+		OneModel:      parent.OneModel,
+		DefaultPinned: parent.DefaultPinned,
 	})
 	if err != nil {
 		return nil, err

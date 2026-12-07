@@ -148,6 +148,10 @@ func (a *Agent) belt() []bare.Tool {
 
 // composeBelt is [Agent.belt] before the script tool is told what it can reach.
 func (a *Agent) composeBelt() []bare.Tool {
+	if a.config.automationReadOnlyBrief {
+		a.clearShelf()
+		return nil
+	}
 	// THE EXPERIMENT'S SECOND BELT, AND THE ONE DELEGATION THIS FUNCTION MAKES.
 	// A task worker built with CODEAF_TASK_BELT=bash reads a belt of one shell
 	// and the hands that cannot be a shell command, under a strict one-action
@@ -168,6 +172,9 @@ func (a *Agent) composeBelt() []bare.Tool {
 		if door := a.config.workstreamWorkDoor(); door != nil {
 			belt = append(belt, workstreamWorkBelt(door, a.guardDecisions)...)
 		}
+		// ws_remind drafts a reminder or a watch on the server, paused, in a
+		// private Afi conversation (workstream_remind.go).
+		belt = append(belt, a.wsRemindTools()...)
 		// The organization's Library rides beside them on a server that keeps
 		// one (tools_org_library.go); it only reads.
 		if door := a.config.orgLibraryDoor(); door != nil {
@@ -209,7 +216,7 @@ func (a *Agent) composeBelt() []bare.Tool {
 	for index, tool := range tools {
 		switch tool.Name {
 		case "bash":
-			tools[index] = a.backgroundBash(a.publishingBash(a.scriptWideBash(tool)))
+			tools[index] = a.skillScriptsGuardedBash(a.backgroundBash(a.publishingBash(a.scriptWideBash(tool))))
 		case "read":
 			tools[index] = a.pdfRead(tool)
 		case "edit":

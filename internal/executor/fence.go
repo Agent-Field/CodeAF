@@ -8,10 +8,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
 // ── THE FENCE: WHAT AN UNATTENDED AGENT'S COMMANDS MAY TOUCH ────────────────
@@ -65,8 +68,14 @@ type FenceOptions struct {
 	// StateDir is where the job's own temp and cache folders are made, one
 	// pair per checkout. It must not be inside a hidden folder.
 	StateDir string
-	// Allow is the person's widening, as [ParseFenceAllow] reads it.
+	// Allow is the owner's widening, as [ParseFenceAllow] reads it: the
+	// profile's and the environment's words.
 	Allow FenceAllow
+	// RepoAllow is the repository's widening. Whoever writes the repository
+	// wrote it, so it never takes the fence down: its off is not honoured,
+	// nor a folder that reaches a hidden path or a closed folder, nor docker
+	// where the fence closes a folder (a factory step's).
+	RepoAllow FenceAllow
 	// Receipts are codeaf's own record folders the step writes from inside
 	// the fence: a factory step's check receipts, beside its transcript in
 	// codeaf's home (verification.ReceiptRoot). Each is made if missing and
@@ -77,6 +86,21 @@ type FenceOptions struct {
 	// `canvas` command a run types writes its canvases there, and the app
 	// shows only what is there. A machine without the app has none.
 	Canvases []string
+	// Closed are folders hidden by their path, with only the entries each
+	// leaves open reachable beneath: a factory's store, which holds its jobs'
+	// worktrees beside its own records (job files, ledgers, the service's
+	// token). The Root, a receipt folder and a path the person allowed inside
+	// one stay open too. NOTHING IS LISTED: a record made after the fence is
+	// built is as hidden as one made before. A fence that closes a folder is
+	// refused where this computer can apply no fence ([ErrStoreUnfenced]).
+	Closed []ClosedFolder
+}
+
+// ClosedFolder is one folder of [FenceOptions.Closed]: Dir, and the names of
+// its entries that stay open.
+type ClosedFolder struct {
+	Dir  string
+	Open []string
 }
 
 // FenceAllow is how far a person widened the fence. Paths are absolute and
@@ -105,6 +129,13 @@ type Fence struct {
 	// fence is built, because it lists the folders on the way to each hidden
 	// path, and a command should not pay for that walk.
 	ReadGrants []string
+	// Closed are the hidden folders a fence closes by path
+	// ([FenceOptions.Closed]), and Reopened the paths beneath them that stay
+	// as they are: each closed folder's open entries, and the Root, receipts
+	// and allowed paths inside one. Both are left out of the helper's spec
+	// when empty.
+	Closed   []string `json:"Closed,omitempty"`
+	Reopened []string `json:"Reopened,omitempty"`
 	// Require makes the fence a promise and not a courtesy: where this
 	// computer can apply none of it, a command is REFUSED with
 	// [ErrFenceRequired] instead of running as the person's own process. Only
@@ -278,6 +309,9 @@ func itoa(n int) string {
 // NewFence builds the fence for one job, making its temp and cache folders. It
 // answers nil when the person turned the fence off.
 func NewFence(opts FenceOptions) (*Fence, error) {
+	if err := weakensClosure(opts); err != nil {
+		return nil, err
+	}
 	if opts.Allow.Off {
 		return nil, nil
 	}
@@ -401,14 +435,53 @@ func NewFence(opts FenceOptions) (*Fence, error) {
 			}
 		}
 	}
+	for _, closed := range opts.Closed {
+		if strings.TrimSpace(closed.Dir) == "" {
+			continue
+		}
+		// THE FOLDER ITSELF IS HIDDEN, made first if missing, since only a
+		// folder that exists can be covered: a record made in it later is
+		// then out of reach like every other.
+		if err := os.MkdirAll(closed.Dir, 0o700); err != nil {
+			return nil, err
+		}
+		dir, err := canonicalPath(closed.Dir)
+		if err != nil {
+			return nil, err
+		}
+		if pathInAny(dir, canonicalAll(nonBlank(opts.Allow.Paths))) {
+			continue
+		}
+		f.Closed = append(f.Closed, dir)
+		f.Hidden = append(f.Hidden, dir)
+		var open []string
+		for _, name := range closed.Open {
+			open = append(open, filepath.Join(dir, name))
+		}
+		open = append(open, root)
+		open = append(open, canonicalAll(nonBlank(opts.Receipts))...)
+		open = append(open, canonicalAll(nonBlank(opts.Allow.Paths))...)
+		for _, p := range open {
+			if within(p, dir) && p != dir {
+				f.Reopened = append(f.Reopened, p)
+			}
+		}
+	}
 	for _, p := range hidden {
 		c, err := canonicalPath(p)
-		if err != nil || allowedBy(c, opts.Allow.Paths) || within(root, c) {
+		if err != nil || allowedBy(c, opts.Allow.Paths) || within(root, c) || holdsAny(c, opts.Receipts) {
 			continue
 		}
 		f.Hidden = append(f.Hidden, c)
 	}
-	if !opts.Allow.Docker {
+	for _, p := range opts.RepoAllow.Paths {
+		c, err := canonicalPath(p)
+		if err != nil || pathInAny(c, f.Hidden) || holdsAny(c, f.Hidden) || pathInAny(c, f.Sockets) {
+			continue
+		}
+		f.Writable = append(f.Writable, c)
+	}
+	if !opts.Allow.Docker && (!opts.RepoAllow.Docker || len(f.Closed) > 0) {
 		for _, s := range containerSockets(home) {
 			if c, err := canonicalPath(s); err == nil {
 				f.Sockets = append(f.Sockets, uniqueAppend(nil, s, c)...)
@@ -416,6 +489,7 @@ func NewFence(opts FenceOptions) (*Fence, error) {
 		}
 	}
 	f.Writable, f.ReadOnly, f.Hidden, f.Sockets = dedupe(f.Writable), dedupe(f.ReadOnly), dedupe(f.Hidden), dedupe(f.Sockets)
+	f.Closed, f.Reopened = dedupe(f.Closed), dedupe(f.Reopened)
 	f.Env = fenceEnv(f, home)
 	if runtime.GOOS == "linux" {
 		var present []string
@@ -426,6 +500,12 @@ func NewFence(opts FenceOptions) (*Fence, error) {
 		}
 		for p := range avoiding("/", present) {
 			f.ReadGrants = append(f.ReadGrants, p)
+		}
+		// A closed folder's open entries are granted by their own path.
+		for _, p := range f.Reopened {
+			if _, err := os.Lstat(p); err == nil {
+				f.ReadGrants = append(f.ReadGrants, p)
+			}
 		}
 		sort.Strings(f.ReadGrants)
 	}
@@ -477,6 +557,16 @@ func canonicalPath(p string) (string, error) {
 }
 
 // within reports p is dir or beneath it.
+// holdsAny reports whether dir is, or holds, one of paths.
+func holdsAny(dir string, paths []string) bool {
+	for _, p := range paths {
+		if c, err := canonicalPath(p); err == nil && within(c, dir) {
+			return true
+		}
+	}
+	return false
+}
+
 func within(p, dir string) bool {
 	rel, err := filepath.Rel(dir, p)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -721,7 +811,7 @@ func (f *Fence) Allows(path string, write bool) bool {
 		return false
 	}
 	for _, h := range append(append([]string(nil), f.Hidden...), f.Sockets...) {
-		if within(p, h) {
+		if within(p, h) && !f.reopened(p, h) {
 			return false
 		}
 	}
@@ -739,6 +829,142 @@ func (f *Fence) Allows(path string, write bool) bool {
 		}
 	}
 	return runtime.GOOS == "darwin" && (within(p, "/private/tmp") || within(p, "/private/var/folders"))
+}
+
+// reopened says p is beneath an open entry of the closed folder h.
+func (f *Fence) reopened(p, h string) bool {
+	if !slices.Contains(f.Closed, h) {
+		return false
+	}
+	for _, r := range f.Reopened {
+		if within(r, h) && within(p, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// outsideClosure is what a recursive grant on grant may reach with every
+// closed folder kept closed: grant itself when no closed folder is beneath or
+// above it; nothing when it is inside one and not inside an entry left open;
+// and, when one is beneath it, everything beneath it but that folder
+// ([avoiding]). THE CLOSURE WINS over any grant, so a folder granted above
+// the store (the shared /tmp a Landlock-only fence writes) does not reach it.
+func (f *Fence) outsideClosure(grant string) []string {
+	var beneath []string
+	for _, c := range f.Closed {
+		if within(grant, c) {
+			if grant != c && f.reopened(grant, c) {
+				continue
+			}
+			return nil
+		}
+		if within(c, grant) {
+			beneath = append(beneath, c)
+		}
+	}
+	if len(beneath) == 0 {
+		return []string{grant}
+	}
+	var out []string
+	for p := range avoiding(grant, beneath) {
+		out = append(out, p)
+	}
+	for _, r := range f.Reopened {
+		if within(r, grant) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// nonBlank is paths without the blank ones, which would read as this folder.
+func nonBlank(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ── A FENCE THAT CLOSES A STORE IS FAIL-CLOSED ─────────────────────────────
+//
+// A factory step's fence closes the factory's store. Nothing may make that
+// fence weaker: not the person's own widening (off, docker, a folder at,
+// above or inside the store), and not a host that can apply only part of it.
+// Each is refused with a stated reason, and the step does not run.
+
+// ErrStoreFenceWeakened refuses a store fence the person's own settings
+// would weaken.
+var ErrStoreFenceWeakened = stated.Wrap("This computer's codeaf settings (jail.allow) would weaken the fence that keeps a factory step out of the factory's own records, so the step was not run. Take off, docker and any folder at, above or inside the factory's folder out of jail.allow to run factory steps here.", ErrFenceRequired)
+
+// ErrStoreNeedsFullFence refuses a store fence on a host that can apply only
+// part of it: Landlock alone cannot keep a command from a container service,
+// and a container can mount the store.
+var ErrStoreNeedsFullFence = stated.Wrap("This computer can fence a factory step's commands only in part: without user namespaces it cannot keep them from a container service, which could reach the factory's own records, so the step was not run. Allow unprivileged user namespaces for codeaf to run factory steps here.", ErrFenceRequired)
+
+// StoreFenceEnforceable says whether this computer can apply the whole of f
+// when f closes a folder: nil when it can, or when f closes nothing; the
+// stated reason a factory step is refused otherwise. A step asks before it
+// starts, and every command it runs is held to the same rule.
+func StoreFenceEnforceable(f *Fence) error {
+	if f == nil || len(f.Closed) == 0 {
+		return nil
+	}
+	return storeFenceHere()
+}
+
+// weakensClosure says the person's widening would weaken a fence that closes
+// a folder.
+func weakensClosure(opts FenceOptions) error {
+	var closed []string
+	for _, c := range opts.Closed {
+		if strings.TrimSpace(c.Dir) == "" {
+			continue
+		}
+		dir := filepath.Clean(c.Dir)
+		if real, err := canonicalPath(c.Dir); err == nil {
+			dir = real
+		}
+		closed = append(closed, dir)
+	}
+	if len(closed) == 0 {
+		return nil
+	}
+	if opts.Allow.Off || opts.Allow.Docker {
+		return ErrStoreFenceWeakened
+	}
+	for _, p := range nonBlank(opts.Allow.Paths) {
+		c := filepath.Clean(p)
+		if real, err := canonicalPath(p); err == nil {
+			c = real
+		}
+		for _, dir := range closed {
+			if within(c, dir) || within(dir, c) {
+				return ErrStoreFenceWeakened
+			}
+		}
+	}
+	return nil
+}
+
+// ErrStoreUnfenced refuses a command whose fence closes a folder (a factory's
+// store) on a computer that can apply no fence: running it would leave the
+// folder open. It is a stated reason and an [ErrFenceRequired].
+var ErrStoreUnfenced = stated.Wrap("This computer cannot keep this run's commands out of the factory's own records, so the command was not run.", ErrFenceRequired)
+
+// mustConfine says this fence's command must be refused where no fence can be
+// applied, and why.
+func (f *Fence) mustConfine() error {
+	switch {
+	case len(f.Closed) > 0:
+		return ErrStoreUnfenced
+	case f.Require:
+		return ErrFenceRequired
+	}
+	return nil
 }
 
 // avoiding is the set of paths that, granted together, cover everything

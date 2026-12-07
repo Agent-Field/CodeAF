@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/chatlist"
 	"github.com/Agent-Field/codeaf/internal/config"
@@ -187,6 +188,7 @@ func (d *appDevices) snapshotState() (appwire.Devices, bool, error) {
 		selfAt = len(view.Devices) - 1
 	}
 	view.Devices[selfAt].Name, view.Devices[selfAt].Platform = devname.Name(d.home), runtime.GOOS
+	view.Devices[selfAt].OSVersion, view.Devices[selfAt].Engine = osVersion(), buildinfo.String()
 	slices.SortFunc(view.Devices, func(a, b appwire.Device) int {
 		return cmp.Or(-cmp.Compare(rank(a.Self), rank(b.Self)), cmp.Compare(rank(a.Removed), rank(b.Removed)), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 	})
@@ -223,7 +225,13 @@ func (b *appBackend) ListDevices() (appwire.Devices, error) {
 			return appwire.Devices{}, deviceError(err)
 		}
 	}
-	return d.snapshot()
+	view, err = d.snapshot()
+	if err == nil && config.RemoteControlOn() {
+		probe, stop := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stop()
+		readOutgoingType(probe, s, view.Devices)
+	}
+	return view, err
 }
 
 func (b *appBackend) RenameDevice(typed string) (appwire.DeviceRenameResult, error) {
@@ -373,4 +381,74 @@ func deviceError(err error) error {
 		return appwire.Errorf(appwire.CodeEngine, "%s", chatlist.ClockOff)
 	}
 	return err
+}
+
+// ShareChatToDevice shares one chat this computer holds to a paired computer
+// by name, in this computer's own permit book. The live door reads it on
+// every channel, so a share taken away ends that chat's view there.
+func (b *appBackend) ShareChatToDevice(p appwire.DeviceChatShareParams) (appwire.DeviceChatSharesResult, error) {
+	if _, err := b.find(p.Chat); err != nil {
+		return appwire.DeviceChatSharesResult{}, err
+	}
+	d := b.devices
+	d.op.Lock()
+	defer d.op.Unlock()
+	view, err := d.snapshot()
+	if err != nil {
+		return appwire.DeviceChatSharesResult{}, err
+	}
+	at := slices.IndexFunc(view.Devices, func(row appwire.Device) bool { return row.ID == p.Device })
+	switch {
+	case at < 0 || view.Mode != appwire.DevicesOn || view.Devices[at].Removed:
+		return appwire.DeviceChatSharesResult{}, appwire.Errorf(appwire.CodeNotFound, "%s", chatlist.DeviceMissing)
+	case view.Devices[at].Self:
+		return appwire.DeviceChatSharesResult{}, appwire.Errorf(appwire.CodeBadParams, "this computer is always allowed in its own chats")
+	}
+	id, err := identity.Load(d.home)
+	if err != nil || id.ID() == "" {
+		return appwire.DeviceChatSharesResult{}, appwire.Errorf(appwire.CodeEngine, "this computer has no identity yet")
+	}
+	if err := pair.Permits().SetChat(id.ID(), p.Device, p.Chat, p.Watch, p.Drive); err != nil {
+		return appwire.DeviceChatSharesResult{}, appEngineError(err)
+	}
+	d.publish(b.emit)
+	got := chatDeviceShares(id.ID(), p.Chat, view.Devices)
+	line := fmt.Sprintf("%s: this chat is no longer shared", view.Devices[at].Name)
+	for _, share := range got.Shares {
+		if share.Device == p.Device {
+			line = fmt.Sprintf("%s: watch %s, type %s in this chat", share.Name, permitWord(share.Watch), permitWord(share.Drive))
+		}
+	}
+	got.Line = line
+	return got, nil
+}
+
+// ChatDeviceShares is every paired computer one chat is shared to.
+func (b *appBackend) ChatDeviceShares(chat string) (appwire.DeviceChatSharesResult, error) {
+	if _, err := b.find(chat); err != nil {
+		return appwire.DeviceChatSharesResult{}, err
+	}
+	d := b.devices
+	view, err := d.snapshot()
+	if err != nil {
+		return appwire.DeviceChatSharesResult{}, err
+	}
+	id, err := identity.Load(d.home)
+	if err != nil || id.ID() == "" {
+		return appwire.DeviceChatSharesResult{Chat: chat}, nil
+	}
+	return chatDeviceShares(id.ID(), chat, view.Devices), nil
+}
+
+// chatDeviceShares lists chat's shares by the paired computers still on the
+// roster, named as the roster names them, in roster order.
+func chatDeviceShares(identityID, chat string, roster []appwire.Device) appwire.DeviceChatSharesResult {
+	shares := pair.Permits().ChatShares(identityID, chat)
+	out := appwire.DeviceChatSharesResult{Chat: chat}
+	for _, row := range roster {
+		if p, ok := shares[row.ID]; ok && !row.Removed && !row.Self {
+			out.Shares = append(out.Shares, appwire.DeviceChatShare{Device: row.ID, Name: row.Name, Watch: p.Watch, Drive: p.Drive})
+		}
+	}
+	return out
 }

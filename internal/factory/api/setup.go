@@ -102,13 +102,33 @@ type AccessFactory struct {
 	// "password", "github". A server older than password accounts omits it,
 	// which a client reads as GitHub only.
 	SignIn []string `json:"sign_in,omitempty"`
+	// ModelAccess says whose model access agents in this organization's
+	// projects use: "organization" when its server runs them with the model
+	// keys the operator set there, "member" when each runs on the driving
+	// member's own engine and key. Only a link that matched carries it, and
+	// never a character of a key. A server older than this field omits it.
+	ModelAccess string `json:"model_access,omitempty" enum:"organization,member"`
+	// ModelProviders names the providers this organization holds a model key
+	// for (never a key or its last characters), so the invitee knows agents in
+	// its projects run on the organization's model access. Only a link that
+	// matched carries it; absent when the organization holds none.
+	ModelProviders []string `json:"model_providers,omitempty"`
 }
+
+// The values AccessFactory.ModelAccess may hold.
+const (
+	ModelAccessOrganization = "organization"
+	ModelAccessMember       = "member"
+)
+
 type FactoryAccessRequest struct {
 	Link string `json:"link"`
 	// check only reads or polls; it never starts a sign-in. A factory advertises
 	// support with access_check_post:true in GET /v1/about; older ones take only
 	// sign_in and cancel and answer a check as GET with the link in the query.
-	Verb string `json:"verb" jsonschema:"enum=sign_in,enum=cancel,enum=check,enum=sign_up,enum=reset"`
+	// decline ends a link made for one person, unused, for good; a factory
+	// advertises it with access_decline:true in GET /v1/about.
+	Verb string `json:"verb" jsonschema:"enum=sign_in,enum=cancel,enum=check,enum=sign_up,enum=reset,enum=decline"`
 	// Username, Password and Name are sign_up's; Password alone is reset's.
 	// The password is never logged, kept or answered.
 	Username string `json:"username,omitempty"`
@@ -142,7 +162,9 @@ type JobDisplay struct {
 // spend by day, so a run that crosses midnight or a month counts entirely on
 // its start day. A job that runs again starts its spend from nothing, so an
 // earlier run's spend is not counted. Only jobs that spent something are
-// counted, and only jobs with an owner/name repository. Repos is sorted by
+// counted, and only jobs with an owner/name repository or, in Personal, a
+// folder on this computer, which is named by its last part and never by its
+// path. Repos is sorted by
 // name and is [] when nothing was spent; total_usd is their sum.
 type SpendByRepo struct {
 	From string `json:"from"`

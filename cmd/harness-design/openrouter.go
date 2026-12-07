@@ -72,7 +72,8 @@ type chatRequest struct {
 	// Usage asks the endpoint to price the call it just served. It is not
 	// optional here: the adaptive run meters a fuel tank in DOLLARS, and a tank
 	// fed zeroes is a tank that never empties.
-	Usage *usageAsk `json:"usage,omitempty"`
+	Usage    *usageAsk         `json:"usage,omitempty"`
+	Provider map[string]string `json:"provider,omitempty"`
 }
 
 type usageAsk struct {
@@ -150,6 +151,9 @@ type reply struct {
 func (c *chatClient) complete(ctx context.Context, req chatRequest) (reply, error) {
 	req.Model = c.model
 	req.Usage = &usageAsk{Include: true}
+	if c.url == openrouterURL {
+		req.Provider = map[string]string{"data_collection": "deny"}
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return reply{}, err

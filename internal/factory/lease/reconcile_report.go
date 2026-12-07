@@ -19,6 +19,9 @@ func (d *Desk) ReconcileReport(id int, worker Worker, originalLease, digest stri
 	known := errors.New("retained result already acknowledged")
 	err := d.change(func(doc *document, _ time.Time) (bool, error) {
 		held := find(doc, id)
+		if held != nil && held.StopOnly && held.ID == originalLease {
+			return false, ErrLeased
+		}
 		if err := d.store.Update(id, func(it *factory.Item) error {
 			var receipt *factory.WorkerReportReceipt
 			for i := range it.ReportReceipts {

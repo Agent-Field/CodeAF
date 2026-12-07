@@ -61,6 +61,7 @@ func (v *Vault) recallSaved(ctx context.Context, key, question, scope string, ex
 	if err != nil {
 		return answer, err
 	}
+	vault = withoutHeld(vault, pages)
 	model := compilerModel{ctx: ctx, root: v.root, key: key, model: v.model(), db: db, explicitRead: explicitRead, calls: v.calls, repeats: v.repeats}
 	result, err := recallCompilation(vault, question, scope, 16, "lexical", model)
 	if err != nil {

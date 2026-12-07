@@ -39,6 +39,8 @@ import (
 // they stopped at a live provider instead (testenv_test.go carries the whole
 // case).
 func TestMain(m *testing.M) {
+	// A child this suite started leaves with its parent ([startOwnedChild]).
+	leaveWithTestParent()
 	// Loopback fixtures stand in for hosted providers, including their retry policy.
 	if _, pinned := os.LookupEnv(config.EnvResponsePatience); !pinned {
 		os.Setenv(config.EnvResponsePatience, "1")
@@ -80,6 +82,17 @@ func TestMain(m *testing.M) {
 	if code, child := runAsCarriedChild(); child {
 		removeRunnerRuntime()
 		os.Exit(code)
+	}
+	// AND IT IS NOT CODEAF. Started with a subcommand (`suite clock`, as the
+	// clock starter once started it under a name not ending in .test), a test
+	// binary ignores it and runs its whole suite with no deadline, which opens
+	// windows that start more of it. Every helper this suite starts names a
+	// test first (-test.run=...), so a first argument that is not a flag is
+	// never this suite's own, and the binary leaves.
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		fmt.Fprintf(os.Stderr, "this is cmd/codeaf's test binary, not codeaf: it does not run %q\n", os.Args[1])
+		removeRunnerRuntime()
+		os.Exit(2)
 	}
 	if err := testutil.CanonicalizeTempRoots(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

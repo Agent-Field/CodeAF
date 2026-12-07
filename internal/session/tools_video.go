@@ -137,6 +137,10 @@ func (a *Agent) generateVideoTool(client MediaGenerator, defaultModel string) ba
 			if len(parsed.FramePaths) > videoFrameLimit {
 				return rejectToolArguments(callCtx, fmt.Sprintf("Invalid arguments: frame_paths takes at most %d — the opening frame and the closing one; pictures that set the look go in reference_paths", videoFrameLimit)), true, nil
 			}
+			if err := a.checkUnquotedSideCall(callCtx); err != nil {
+				return err.Error(), true, nil
+			}
+
 			// EVERY picture is read here, in the call, and not in the job. A
 			// path with a typo in it must cost nothing: discovering it inside
 			// the render would mean a note minutes later saying the render

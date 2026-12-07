@@ -41,6 +41,9 @@ func setupGranted(ctx context.Context, call ai.ToolCall, decision approval.Decis
 	if approval.AlwaysAsks(call.Function.Name, args) {
 		return false
 	}
+	if _, changesAccess := approval.ChangesAccess(call.Function.Name, args); changesAccess {
+		return false
+	}
 	var parsed struct {
 		Command string `json:"command"`
 	}

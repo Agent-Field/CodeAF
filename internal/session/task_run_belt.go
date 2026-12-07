@@ -121,6 +121,8 @@ func (a *Agent) holdProgramCeilings(run *beltRun, spec RunSpec) {
 // the working copy its workers share, the run's own words, the conversation's
 // two limits, and the provider its workers are seated on.
 type RunSpec struct {
+	ConfigureWorkerShare func(*Config, string, func() int)
+	SinglePart           bool
 	// AgentDID is the conversation's agent DID, which each run worker hangs its
 	// task's fragment from (internal/run's workerDID). Empty names nobody.
 	AgentDID string
@@ -734,7 +736,13 @@ func (a *Agent) startOrJoinTaskRunVia(ctx context.Context, id uint64, title, bri
 // the crew, ready the folder, seed the store, prepare the copy, then publish
 // the running row and hand the run to its engine.
 func (a *Agent) startAdmittedBeltRun(ctx context.Context, engine RunEngine, g *TaskGraph, path, storeID string, id uint64, title, brief string, stand taskStand, question string, via *delegate.Delegate, asked []string, admission RunAdmission) (bool, error) {
-	crew, folder, err := a.prepareBeltRunStart(ctx, id, title, brief, filepath.Dir(path), stand, via)
+	part, _ := ctx.Value(taskPartRetryContext{}).(*plandb.PartRetry)
+	var crew *taskCrew
+	var folder *ProgramFolder
+	var err error
+	if part == nil {
+		crew, folder, err = a.prepareBeltRunStart(ctx, id, title, brief, filepath.Dir(path), stand, via)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -750,6 +758,12 @@ func (a *Agent) startAdmittedBeltRun(ctx context.Context, engine RunEngine, g *T
 	if err != nil {
 		folder.abandon()
 		return false, err
+	}
+	if part != nil {
+		if err := store.SetPartRetry(*part); err != nil {
+			discardUnstartedRunStore(store)
+			return false, err
+		}
 	}
 	if question = strings.TrimSpace(question); question != "" {
 		if _, err := store.Revise(store.RootID(), plandb.TaskPatch{Question: &question}); err != nil {
@@ -814,6 +828,17 @@ func (a *Agent) startAdmittedBeltRun(ctx context.Context, engine RunEngine, g *T
 		Model: run.crewWorker(),
 	})
 	spec := a.beltRunSpec(run, given)
+	if part != nil {
+		spec.SinglePart, spec.OneModel, spec.Slots = true, part.Model, 1
+		spec.CostUSD, spec.CostCeiling = part.USD, nil
+		if prior := a.taskRunCost(run, runCostLeft(a.railCap(0), a.Usage().CostUSD)); prior > 0 {
+			spec.CostUSD = min(spec.CostUSD, prior)
+		}
+		prompt, completion, _ := a.partRetryPrice(part.Model)
+		guard := &SpendGuard{TaskCap: spec.CostUSD, TaskAction: "the approved part retry allowance is exhausted",
+			Price: func(string) (float64, float64, float64, bool) { return prompt, completion, 0, true }}
+		spec.CompleterFor = func(string) Completer { return guard.Wrap(part.Model, partRetryCompleter{agent: a, model: part.Model}) }
+	}
 	a.holdProgramCeilings(run, spec)
 	go a.driveBeltRun(runCtx, engine, run, spec)
 	return false, nil
@@ -850,10 +875,10 @@ func (a *Agent) startDeferredBeltRun(ctx context.Context, engine RunEngine, g *T
 	// saying stop, and until this cancel was kept nothing could say it (stoprun.go).
 	runCtx, cut := context.WithCancel(ctx)
 	born := a.taskClockNow()
-	waiting := ""
+	waiting, why := "", ""
 	var machineHeld map[string]bool
 	if held {
-		waiting = waitingMachineBusy
+		waiting, why = waitingMachineBusy, admissionHeldWhy(admission)
 		machineHeld = map[string]bool{planStoreID(storeID): true}
 	}
 	run := &beltRun{
@@ -872,7 +897,7 @@ func (a *Agent) startDeferredBeltRun(ctx context.Context, engine RunEngine, g *T
 	a.publishRunRow(g, TaskNotice{
 		ID: id, Title: title, State: TaskQueued, Program: programName(via), Remote: cloneTaskRemote(run.remote), Computer: run.taskComputerName(),
 		PlanTask: planStoreID(storeID), Crew: run.crewDecision(), CrewState: a.initialCrewRecord(run),
-		Model: run.crewWorker(), Waiting: waiting,
+		Model: run.crewWorker(), Waiting: waiting, WaitingWhy: why,
 		PendingRun: &PendingRunRecord{WorkspaceSet: stand.workspaceSet, Brief: given, Ground: stand.dir, Mode: stand.mode, Asked: asked},
 	})
 	go a.driveBeltRun(runCtx, engine, run, RunSpec{})
@@ -1183,17 +1208,18 @@ func (a *Agent) beltRunSpec(run *beltRun, brief string) RunSpec {
 		admission = newRunAdmission(a.config.TaskMaxLoad, a.config.TaskMinFreeMB, a.config.ProfileDir, a.graph().lanes)
 	}
 	return RunSpec{
-		Store:        run.store,
-		AgentDID:     a.config.agentDID,
-		Workspace:    run.workspace,
-		WorkspaceURI: run.tree.workerWorkspaceURI(),
-		Title:        run.title,
-		Brief:        brief,
-		WorkspaceSet: cloneWorkspaceSet(run.tree.workspaceSet),
-		Slots:        a.config.TaskParallel,
-		CostUSD:      cost,
-		CostCeiling:  run.liveCostCeiling(),
-		Elapsed:      wallLeft,
+		Store:                run.store,
+		ConfigureWorkerShare: a.beltWorkerShare(run),
+		AgentDID:             a.config.agentDID,
+		Workspace:            run.workspace,
+		WorkspaceURI:         run.tree.workerWorkspaceURI(),
+		Title:                run.title,
+		Brief:                brief,
+		WorkspaceSet:         cloneWorkspaceSet(run.tree.workspaceSet),
+		Slots:                a.config.TaskParallel,
+		CostUSD:              cost,
+		CostCeiling:          run.liveCostCeiling(),
+		Elapsed:              wallLeft,
 		// The step cap a node of this session's own tree carries, so a run
 		// worker and a node worker stop at the same figure.
 		StepsPerTask: taskMaxSteps,
@@ -1600,9 +1626,9 @@ func (a *Agent) setBeltRunMachineHold(run *beltRun, ids []string) {
 	run.machineHeld = held
 	a.beltMu.Unlock()
 	if g := a.graph(); g != nil {
-		waiting := ""
+		waiting, why := "", ""
 		if len(held) != 0 {
-			waiting = waitingMachineBusy
+			waiting, why = waitingMachineBusy, admissionHeldWhy(run.admission)
 		}
 		a.beltMu.Lock()
 		pending := run.pending
@@ -1613,7 +1639,7 @@ func (a *Agent) setBeltRunMachineHold(run *beltRun, ids []string) {
 			state, started = TaskQueued, time.Time{}
 		}
 		a.publishRunRow(g, TaskNotice{ID: run.row, Title: run.title, State: state,
-			StartedAt: started, PlanTask: planStoreID(run.root), Waiting: waiting})
+			StartedAt: started, PlanTask: planStoreID(run.root), Waiting: waiting, WaitingWhy: why})
 	}
 }
 
@@ -1669,7 +1695,7 @@ func (a *Agent) openBeltRunStore(g *TaskGraph, path, rootID, title, brief string
 			return nil, nil, err
 		}
 		root := adopted.Task(adopted.RootID())
-		if adopted.RootID() != rootID || root == nil || terminalStoreStatus(root.Status) {
+		if adopted.RootID() != rootID || root == nil || root.PartRetry != nil || terminalStoreStatus(root.Status) {
 			_ = adopted.Close()
 			return nil, nil, errRunStoreGone
 		}
@@ -1783,7 +1809,9 @@ func (a *Agent) installBeltRun(g *TaskGraph, run *beltRun) {
 // halfway through would send the place back to guessing by title exactly when
 // the work ended, which is the moment a person goes looking for its page.
 func (a *Agent) publishRunRow(g *TaskGraph, notice TaskNotice) {
-	notice.Retryable = false // This row uses appRunAction, which has no retry road.
+	// Retry on a run row is appRunAction's own road, offered exactly as the
+	// app's saved read offers it ([runRowOffersRetry]); the flag a run family
+	// sets for its empty opening is not a run row's.
 	notice = carryRunRow(g, notice)
 	notice = a.sourcedRunRow(g, notice)
 	notice.Dismissed = notice.State == TaskFailed && !notice.Stopped && notice.Ending != TaskEndingStopped && g.isDismissed(strconv.FormatUint(notice.ID, 10))
@@ -1804,12 +1832,15 @@ func (a *Agent) publishRunRow(g *TaskGraph, notice TaskNotice) {
 			notice.RanElsewhere = kept.RanElsewhere
 		}
 	}
+	notice.Program = keptRunProgram(g, notice)
+	// Check the carried program and plan identity before deciding whether
+	// Retry is available.
+	notice.Retryable = a.runRowOffersRetry(notice)
 	if crew := a.crews.get(notice.ID); crew != nil {
 		crew.persistMu.Lock()
 		defer crew.persistMu.Unlock()
 		notice.CrewState = crew.record()
 	}
-	notice.Program = keptRunProgram(g, notice)
 	if notice.Elapsed == 0 {
 		notice.Elapsed = runSpan(notice.StartedAt, notice.EndedAt)
 	}
@@ -1833,7 +1864,7 @@ func (a *Agent) publishRunRow(g *TaskGraph, notice TaskNotice) {
 // carryRunRow preserves the durable identity fields across partial updates.
 // Pending admission survives queued updates only; a started run sheds it.
 func carryRunRow(g *TaskGraph, notice TaskNotice) TaskNotice {
-	if notice.Copy == nil || notice.PlanTask == "" || notice.Crew == nil || notice.CrewState == nil {
+	if notice.Copy == nil || notice.PlanTask == "" || notice.Crew == nil || notice.CrewState == nil || notice.Brief == "" || notice.State.settled() && notice.RetriedAs == 0 {
 		for _, kept := range g.runRows(notice.ID) {
 			if kept.ID != notice.ID {
 				continue
@@ -2178,7 +2209,9 @@ func (a *Agent) completeBeltRun(ctx context.Context, engine RunEngine, run *belt
 	// owns the short beltRunSummaryDeadline: refusal, malformed output, or a
 	// slow provider leaves the stored reading alone and cannot hold the run
 	// beyond that bound. RefreshRunSummary itself declines without a store.
-	if !a.beltRunQuiet(run) {
+	root := run.store.Task(run.root)
+	partOnly := root != nil && root.PartRetry != nil
+	if !partOnly && !a.beltRunQuiet(run) {
 		refreshCtx, cancelRefresh := context.WithTimeout(withCrewTask(ctx, run.crew), beltRunSummaryDeadline)
 		if run.remoteEngine == nil {
 			a.RefreshRunSummary(refreshCtx, run.root, time.Time{})
@@ -2194,11 +2227,13 @@ func (a *Agent) completeBeltRun(ctx context.Context, engine RunEngine, run *belt
 			g.planNote("the run's outcome note failed: " + err.Error())
 		}
 	}
-	a.deliverBeltRunLanding(run, summary, landing)
+	if !partOnly {
+		a.deliverBeltRunLanding(run, summary, landing)
+	}
 	a.settleBeltRun(run, summary, landing)
 	// AND WHAT ITS CHECKS PROVED is written while the store is still open
 	// (competence.go).
-	a.recordRunProven(run)
+	a.recordRunAssessment(run, summary.Outcome == beltRunOutcomeDone)
 	// THE CREW'S OUTCOME is the TASK's — was the result kept — and never the
 	// route's, which the seats' first calls wrote already (taskcrew.go). A run
 	// that finished and whose landing nobody refused is accepted: merged, in
@@ -2365,6 +2400,9 @@ func (a *Agent) landBeltRun(ctx context.Context, engine RunEngine, run *beltRun)
 			g.planNote("the run's landing failed: " + err.Error())
 		}
 		return RunLanding{}
+	}
+	if root := run.store.Task(run.root); root != nil && root.PartRetry != nil {
+		return landing
 	}
 	return a.bringBeltRunHome(run, landing)
 }
@@ -2652,11 +2690,11 @@ func (a *Agent) publishJoinedRunRows(g *TaskGraph, run *beltRun) {
 		if task == nil {
 			continue
 		}
-		notice.State, notice.Waiting = TaskRunning, ""
+		notice.State, notice.Waiting, notice.WaitingWhy = TaskRunning, "", ""
 		if terminalStoreStatus(task.Status) {
 			notice = settledJoinedNotice(notice, task)
 		} else if pending {
-			notice.State, notice.Waiting = TaskQueued, waitingMachineBusy
+			notice.State, notice.Waiting, notice.WaitingWhy = TaskQueued, waitingMachineBusy, admissionHeldWhy(run.admission)
 		}
 		a.publishRunRow(g, notice)
 	}
@@ -3024,6 +3062,18 @@ func carryRunIdentity(notice, kept TaskNotice) TaskNotice {
 	}
 	if notice.Crew == nil && kept.Crew != nil {
 		notice.Crew = kept.Crew
+	}
+	// THE INSTRUCTIONS AND THE RETRY ARE THE RUN'S FOR LIFE too: a stop that
+	// publishes a bare notice must not leave a row that cannot say it can be
+	// retried, nor one that forgets which run took its work on.
+	if notice.Brief == "" {
+		notice.Brief = kept.Brief
+		if notice.Brief == "" && kept.PendingRun != nil {
+			notice.Brief = kept.PendingRun.Brief
+		}
+	}
+	if notice.RetriedAs == 0 {
+		notice.RetriedAs = kept.RetriedAs
 	}
 	return notice
 }

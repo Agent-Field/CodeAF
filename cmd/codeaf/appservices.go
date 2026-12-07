@@ -585,10 +585,12 @@ func appValidateServiceAnswer(option string) error {
 	return appwire.Errorf(appwire.CodeBadParams, "a kept-running process is answered restart or stop")
 }
 
-// laterServiceItem puts a service's line aside, or back. It answers false
-// for an item that is not a service's.
+// laterServiceItem puts an Inbox-owned line aside, or back: a service's, or an
+// order's said line. It answers false for any other item.
 func (b *appBackend) laterServiceItem(id, ask string, later bool) (bool, error) {
-	if !strings.HasPrefix(ask, "service:") {
+	// AN ORDER'S SAID LINE IS PUT ASIDE THE SAME WAY: it is the Inbox's own
+	// item, owned by no conversation (apporders_said.go).
+	if !strings.HasPrefix(ask, "service:") && !strings.HasPrefix(ask, appOrderSaidPrefix) {
 		return false, nil
 	}
 	in := b.inbox

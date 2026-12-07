@@ -81,6 +81,9 @@ func withFactoryPipelinePRsFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryPipelinePRLister); ok {
 		hello = withFeature(hello, FeatureFactoryPipelinePRs)
 	}
+	if _, ok := e.(FactoryPipelineLastChangeReader); ok {
+		hello = withFeature(hello, FeatureFactoryPipelineLastChange)
+	}
 	return hello
 }
 

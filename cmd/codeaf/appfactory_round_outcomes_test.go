@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -136,7 +137,7 @@ func TestFactoryRoundOutcomesAfterCarryOn(t *testing.T) {
 			}
 			// Reading again must retain the saved outcome, not reclassify old lines.
 			again := read()
-			if len(again.Steps[1].Rounds) != 1 || again.Steps[1].Rounds[0] != line {
+			if len(again.Steps[1].Rounds) != 1 || !reflect.DeepEqual(again.Steps[1].Rounds[0], line) {
 				t.Errorf("history changed on reread: %+v", again.Steps[1].Rounds)
 			}
 		})

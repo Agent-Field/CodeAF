@@ -371,6 +371,10 @@ type wireRequest struct {
 	// measured as slow (velocity.go). Nil on every non-router endpoint and
 	// whenever the routing row is off.
 	Provider *providerPrefs `json:"provider,omitempty"`
+
+	// Seed is the sampling seed the caller asked for ([WithSeed]), omitted
+	// when it asked for none.
+	Seed *int64 `json:"seed,omitempty"`
 }
 
 type streamOptions struct {
@@ -462,6 +466,7 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 		Messages:       messages,
 		Tools:          tools,
 		PromptCacheKey: knobs.cacheKey,
+		Seed:           knobs.seed,
 	}
 	if scrubbed.Stream && c.streamUsageSupported(knobs) {
 		wire.StreamOptions = &streamOptions{IncludeUsage: true}
@@ -489,6 +494,10 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	// of it for a while, could not see the demand a rescue adds, and offered a
 	// pinned request no first rung at all (issue #266).
 	wire.Provider = c.wirePreferences(model, knobs)
+	ceiling, hasCeiling, thinking, err = c.budgetWire(&scrubbed, knobs, messages, tools, &wire.Provider, ceiling, hasCeiling, thinking)
+	if err != nil {
+		return nil, err
+	}
 	// AND THE DEMANDED SET THAT TRAVELLED IS KEPT FOR THE ROW. `provider.only`
 	// as it was just composed is this attempt's real demand - narrowed by a
 	// rescue to one arm, by a refusal to the machines that have not refused - and
@@ -509,9 +518,9 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	// refusal carries none — so this is set at the one line that puts the
 	// object on the bytes, true or false, and nowhere earlier (prefcarry.go).
 	c.prefWentOut(wire.Provider != nil)
-	ceiling, hasCeiling, thinking, err = c.budgetWire(&scrubbed, knobs, messages, tools, wire.Provider, ceiling, hasCeiling, thinking)
-	if err != nil {
-		return nil, err
+	// A privacy restriction tells us nothing about whether the router honors lane preferences.
+	if c.config.deniesDataCollection(c.config.BaseURL) {
+		wire.Provider = withDeniedDataCollection(wire.Provider)
 	}
 	if !knobs.relaxed.has(relaxReasoning) {
 		if c.config.ReasoningDialect == modelsource.ReasoningEffortLowHighMax {
@@ -576,7 +585,13 @@ func (c *Client) resolveEffort(model string, requested effortRequest) Effort {
 	// nothing leaves the model at its published default, which can be the top
 	// of its ladder, and a caller who asked for off is then paying for the
 	// longest pass the model has.
-	if effort == EffortOff && c.reasoningUnstoppable(model) {
+	//
+	// A REQUIRED off is the exception where the only evidence is a remembered
+	// ignored disable: that memo is the model's, learned from whichever endpoint
+	// served one call, and a caller whose small answer cap is its correctness
+	// gains nothing from "low" but a pass that eats the answer. Only a model
+	// that refuses the disable outright still gets its lowest effort.
+	if effort == EffortOff && c.reasoningUnstoppable(model) && !(requested.required && !c.reasoningRefusesDisable(model)) {
 		return c.lowestEffort(model)
 	}
 	// A WALL THAT SPEAKS NEEDS A LEVEL TO RIDE ON, and the level is the one the

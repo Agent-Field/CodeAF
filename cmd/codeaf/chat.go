@@ -2710,6 +2710,7 @@ func (b *leafBanker) bank(billed provider.Billed) {
 		CachedTokens:     billed.CachedTokens,
 		Cost:             billed.Cost,
 		Model:            billed.Model,
+		ModelRequested:   billed.ResolvedFrom(),
 	})
 	b.mutex.Lock()
 	defer b.mutex.Unlock()

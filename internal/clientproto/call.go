@@ -39,6 +39,12 @@ const (
 	MethodAnswer      = "asks.answer"
 	MethodInboxAnswer = "inbox.answer"
 	MethodTaskStart   = "tasks.start"
+	MethodDecision    = "phone.decide"
+	MethodStart       = "phone.start"
+	MethodSteer       = "agents.steer"
+	MethodQueue       = "agents.queue"
+	MethodWork        = "phone.work"
+	MethodAside       = "phone.aside"
 )
 
 // PhoneReads is every read a phone is enrolled for: the snapshot slots a computer
@@ -48,10 +54,32 @@ func PhoneReads() []string {
 	return []string{"agents.entries", "asks.list", "agents.list", "inbox.list", "tasks.list", "spend.today"}
 }
 
+// ReadLibrary grants live reads of the Personal Library. It has no relay slot.
+const ReadLibrary = "phone.library"
+
+// ReadArtifacts grants live reads of the recorded outputs of held chats.
+const ReadArtifacts = "phone.artifacts"
+
+// ReadStanding grants live reads of the profile's saved permission answers.
+const ReadStanding = "phone.standing"
+
+func IsLiveOnlyRead(method string) bool {
+	switch method {
+	case ReadLibrary, ReadArtifacts, ReadStanding:
+		return true
+	}
+	return false
+}
+
+// PhoneReadGrants includes the signed live-only grants alongside snapshot reads.
+func PhoneReadGrants() []string {
+	return append(PhoneReads(), ReadLibrary, ReadArtifacts, ReadStanding)
+}
+
 // PhoneMethods is every method a phone may be enrolled for, in one place so the
 // enrollment, the runner's routing and the phone's own list cannot drift apart.
 func PhoneMethods() []string {
-	return []string{MethodCreate, MethodSend, MethodStop, MethodAnswer, MethodInboxAnswer, MethodTaskStart}
+	return []string{MethodCreate, MethodSend, MethodStop, MethodAnswer, MethodInboxAnswer, MethodTaskStart, MethodDecision, MethodStart, MethodSteer, MethodQueue, MethodWork, MethodAside}
 }
 
 // ErrCall says a call did not open, is malformed, or disagrees with its outer body.

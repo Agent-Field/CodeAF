@@ -124,10 +124,10 @@ func TestQuietLandingKeepsOperationalTaskAndProgramProvenanceWithoutWake(t *test
 			run := &beltRun{store: store, root: store.RootID(), row: 97, title: "Parser", brief: "repair parser", quiet: true, delegate: program}
 			agent.deliverBeltRunLanding(run, RunSummary{Outcome: beltRunOutcomeDone, Result: "Root output preserved."}, RunLanding{})
 			entries := agent.Transcript()
-			if len(entries) != 1 || !entries[0].RoutineCompletion || len(entries[0].CompletionTasks) != 1 {
+			if len(entries) != 1 || !entries[0].RoutineCompletion || len(entries[0].CompletionTasks()) != 1 {
 				t.Fatalf("quiet receipt lost operational attribution: %+v", entries)
 			}
-			tag := entries[0].CompletionTasks[0]
+			tag := entries[0].CompletionTasks()[0]
 			if tag.ID != 97 || tag.Title != "Parser" || tag.Request != question || tag.State != TaskDone || !strings.Contains(entries[0].Text, "Root output preserved.") {
 				t.Fatalf("quiet receipt lost actual result or task: %+v", entries[0])
 			}
@@ -190,7 +190,7 @@ func TestPageStopWinningFinalReceiptAdmissionDoesNotWake(t *testing.T) {
 		t.Fatal("receipt admitted a model wake after page Stop won")
 	}
 	entries := agent.Transcript()
-	if len(entries) != 1 || !entries[0].RoutineCompletion || len(entries[0].CompletionTasks) != 1 || entries[0].CompletionTasks[0].ID != run.row {
+	if len(entries) != 1 || !entries[0].RoutineCompletion || len(entries[0].CompletionTasks()) != 1 || entries[0].CompletionTasks()[0].ID != run.row {
 		t.Fatalf("quiet receipt lost provenance: %+v", entries)
 	}
 }

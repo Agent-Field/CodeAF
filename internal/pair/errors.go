@@ -220,6 +220,12 @@ var (
 	ErrLinkKeyless = errors.New("that link has no key; copy the whole link from the phone")
 	// ErrBindMismatch is a client-class request whose class, code length, device id or MAC does not match its token.
 	ErrBindMismatch = errors.New("that request does not match its link. Nothing was approved.")
+	// ErrInviteShape is text that is not a `codeaf phone` invite link.
+	ErrInviteShape = errors.New("that is not a WorkAF invite link")
+	// ErrInviteMisused is a phone request under an invite's code without its key.
+	ErrInviteMisused = errors.New("a device used this invite's code without the link. Nothing was paired. Run codeaf phone again.")
+	// ErrInviteExpired is an invite nobody opened in time.
+	ErrInviteExpired = errors.New("this invite expired. Run codeaf phone again.")
 	// ErrSetupLinkShape is text that does not satisfy the workaf://setup?v=1&sync=... grammar.
 	ErrSetupLinkShape = errors.New("that is not a codeaf setup link")
 	// ErrNoExecutorCard is a client approval called before the computer has supplied its signed card provider.

@@ -125,7 +125,6 @@ func (h *Handler) workstreamsMatter() bool {
 // It reads each workstream once per request, so filtering a whole floor costs
 // one read per workstream, not one per job. A failed read hides the job.
 func (h *Handler) jobSight(r *http.Request) func(factory.Item) bool {
-	seen := map[string]bool{}
 	var member map[int]string
 	if h.config.Store != nil {
 		// Read once for every job this sight is asked about; a read that
@@ -133,6 +132,13 @@ func (h *Handler) jobSight(r *http.Request) func(factory.Item) bool {
 		// that fails too).
 		member, _ = h.config.Store.JobWorkstreams()
 	}
+	return h.jobSightWith(r, member)
+}
+
+// jobSightWith reuses the membership a caller has already read so its sight
+// and its job grouping use the same snapshot.
+func (h *Handler) jobSightWith(r *http.Request, member map[int]string) func(factory.Item) bool {
+	seen := map[string]bool{}
 	return func(it factory.Item) bool {
 		id := h.jobWorkstreamOf(it, member)
 		if id == "" {
@@ -211,12 +217,12 @@ func (h *Handler) agentMay(agent, verb string) bool {
 // NOT GENERIC YET: job-door verbs.
 func jobVerbNeed(verb string) string {
 	switch verb {
-	case "run", "start", "start_now", "stop", "pause", "retry", "rerun", "resume", ResumeAutoVerb,
+	case "run", "start", "start_now", "stop", "pause", "retry", "retry/estimate", "rerun", "resume", ResumeAutoVerb,
 		"publish", "publish_anyway", "retry_publish", "open_pr", "pr-ready", "steps/{sid}/stop", "steps/{sid}/rerun":
 		return acl.VerbRun
-	case "steer", "reply", "priority", "reassign", "assignee", "change_assignee", "unassign":
+	case "steer", "reply", StepMessageVerb, "priority", "reassign", "assignee", "change_assignee", "unassign":
 		return acl.VerbSteer
-	case "answer", "spend_answer", "reject_plan", "approve":
+	case "answer", "spend_answer", "reject_plan", "approve", ReapproveVerb:
 		return acl.VerbAnswer
 	default:
 		return acl.VerbEdit

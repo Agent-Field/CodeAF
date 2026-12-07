@@ -154,10 +154,12 @@ type CompetenceEvidence struct {
 // CompetenceCounts is how the scope's results came out, over the same window
 // the scope row counts.
 type CompetenceCounts struct {
-	All    int `json:"all"`
-	Passed int `json:"passed"`
-	Failed int `json:"failed"`
-	Undone int `json:"undone"`
+	// Unchecked counts recorded results without a conclusive check, apart from All.
+	Unchecked int `json:"unchecked,omitempty"`
+	All       int `json:"all"`
+	Passed    int `json:"passed"`
+	Failed    int `json:"failed"`
+	Undone    int `json:"undone"`
 }
 
 // CompetenceItem is one result. SourceMissing names what was deleted — the

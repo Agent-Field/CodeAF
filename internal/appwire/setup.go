@@ -2,9 +2,10 @@ package appwire
 
 import (
 	"encoding/json"
-	"github.com/Agent-Field/codeaf/internal/config"
 	"math"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/config"
 )
 
 // The methods of setup, keys, settings and money (PROTOCOL.md, Wave 2). They
@@ -167,6 +168,11 @@ var setupMethods = map[string]method{
 				return nil, Errorf(CodeBadParams, "settings has no field remote_control")
 			}
 		}
+		if patch.AfiMailTriage != nil {
+			if _, ok := e.(AfiMailTriageSettingsServer); !ok {
+				return nil, Errorf(CodeBadParams, "settings has no field afi_mail_triage")
+			}
+		}
 		settings, err := e.SetSettings(patch)
 		if err != nil {
 			return nil, err
@@ -231,6 +237,7 @@ type SettingsPatchWire struct {
 	WhenPlanPaused     map[string]string `json:"when_plan_paused,omitempty"`
 	MemoryEnabled      *bool             `json:"memory_enabled,omitempty"`
 	RemoteControl      *bool             `json:"remote_control,omitempty"`
+	AfiMailTriage      *bool             `json:"afi_mail_triage,omitempty"`
 	DefaultModel       *string           `json:"default_model,omitempty"`
 	AsksBefore         *string           `json:"asks_before,omitempty"`
 	WorkFolder         *string           `json:"work_folder,omitempty"`
@@ -244,6 +251,7 @@ type SettingsPatchWire struct {
 	TextSize           *string           `json:"text_size,omitempty" enum:"small,medium,large"`
 	OpenAtLogin        *bool             `json:"open_at_login,omitempty"`
 	DockBadge          *bool             `json:"dock_badge,omitempty"`
+	FollowFocus        *bool             `json:"follow_focus,omitempty"`
 	ChecksModel        *string           `json:"checks_model,omitempty"`
 	PlannerModel       *string           `json:"planner_model,omitempty"`
 	FallbackModel      *string           `json:"fallback_model,omitempty"`
@@ -314,6 +322,12 @@ func decodeSettingsPatch(raw json.RawMessage) (SettingsPatch, error) {
 		*into = &b
 		return nil
 	}
+	strictFlag := func(name string, into **bool) error {
+		if strings.TrimSpace(string(fields[name])) == "null" {
+			return Errorf(CodeBadParams, "%s must be true or false", name)
+		}
+		return flag(name, into)
+	}
 	oneOf := func(name string, into **string, allowed ...string) error {
 		if err := text(name, into); err != nil {
 			return err
@@ -376,20 +390,15 @@ func decodeSettingsPatch(raw json.RawMessage) (SettingsPatch, error) {
 		case "open_at_login":
 			err = flag(name, &patch.OpenAtLogin)
 		case "memory_enabled":
-			if strings.TrimSpace(string(fields[name])) == "null" {
-				err = Errorf(CodeBadParams, "memory_enabled must be true or false")
-			} else {
-				err = flag(name, &patch.MemoryEnabled)
-			}
+			err = strictFlag(name, &patch.MemoryEnabled)
 		case "remote_control":
-			// A switch has no "none": null would otherwise read as "leave it".
-			if strings.TrimSpace(string(fields[name])) == "null" {
-				err = Errorf(CodeBadParams, "remote_control must be true or false")
-			} else {
-				err = flag(name, &patch.RemoteControl)
-			}
+			err = strictFlag(name, &patch.RemoteControl)
+		case "afi_mail_triage":
+			err = strictFlag(name, &patch.AfiMailTriage)
 		case "dock_badge":
 			err = flag(name, &patch.DockBadge)
+		case "follow_focus":
+			err = flag(name, &patch.FollowFocus)
 		case "checks_model":
 			err = text(name, &patch.ChecksModel)
 		case "planner_model":

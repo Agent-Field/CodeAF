@@ -30,6 +30,9 @@ import (
 	"github.com/Agent-Field/codeaf/internal/dirwatch"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/identity"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
+	"github.com/Agent-Field/codeaf/internal/phonefeed"
+	"github.com/Agent-Field/codeaf/internal/phonepush"
 	"github.com/Agent-Field/codeaf/internal/reqsign"
 )
 
@@ -115,6 +118,11 @@ func (e *DirectoryRollbackError) Is(target error) bool {
 // computer's phone runner. Home holds safety state and durable receipts under
 // <home>/clients/ and belongs to one running process at a time.
 type Config struct {
+	// Live enables the scoped request/reply door on the relay carrier.
+	Live bool
+	Push phonepush.Sender
+	// Permit applies the executor's local Watch and Type switches.
+	Permit    func(client string) (watch, drive bool)
 	Home      string
 	Relay     string
 	Name      string
@@ -125,6 +133,9 @@ type Config struct {
 	Engine    appwire.Engine
 	HTTP      *http.Client
 	Now       func() time.Time
+	// PersonName and ClientLabel supply display names for decision receipts.
+	PersonName  string
+	ClientLabel func(string) string
 	// After supplies the refresh clock; nil uses time.After.
 	After func(time.Duration) <-chan time.Time
 	// AfterFunc schedules a callback on the runner's clock; nil uses
@@ -165,9 +176,13 @@ type Runner struct {
 	tombs   map[string]Tombstone
 	changed chan struct{}
 	// wake ends a backoff wait early; see [Runner.Wake].
-	wake   chan struct{}
-	hashes map[string]publication
-	stream *Stream
+	wake        chan struct{}
+	hashes      map[string]publication
+	stream      *Stream
+	phoneLog    phoneEventLog
+	phoneFeed   phonefeed.Feed
+	asideQuotes phoneaside.Quotes
+	phonePush   *phonepush.Store
 
 	enrolled       map[string]clientproto.Enrollment
 	watching       map[string]watchState
@@ -235,6 +250,9 @@ func Open(cfg Config) (*Runner, error) {
 		watching:     map[string]watchState{},
 		coalesce:     map[string]func(){},
 		slotBackoffs: map[string]slotBackoff{},
+	}
+	if cfg.Push != nil {
+		r.phonePush = &phonepush.Store{Root: filepath.Join(filepath.Dir(StatePath(cfg.Home)), "push"), Sender: cfg.Push}
 	}
 	r.stream = NewStream(cfg.Now, r.afterFunc(), r.Changed)
 	if err := os.MkdirAll(filepath.Dir(StatePath(cfg.Home)), 0700); err != nil {
@@ -440,6 +458,13 @@ func (r *Runner) Run(ctx context.Context) {
 // reacts to directory version bumps, watching transitions, and revocations, and
 // falls back to the refresh timer when the socket is down (contract L4, L7, L8, P8).
 func (r *Runner) Serve(ctx context.Context) {
+	if r.cfg.Live {
+		liveCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); r.serveLive(liveCtx) }()
+		defer func() { cancel(); <-done }()
+	}
+
 	var follower dirwatch.Follower
 	if sw, ok := r.cfg.Directory.(directory.ServingWatcher); ok {
 		follower = dirwatch.OpenClock(sw.WatchServing, r.cfg.WatchClock)
@@ -625,6 +650,7 @@ func (r *Runner) stepRound(ctx context.Context) (roundErr error, slotErr error) 
 		if !r.clientStillServed(listing, c.ID) {
 			continue
 		}
+		r.pushPhoneRound(ctx, c, listing)
 		if err := r.publish(ctx, c, listing); err != nil {
 			slotErrs = append(slotErrs, err)
 		}

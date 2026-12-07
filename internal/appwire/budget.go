@@ -53,7 +53,7 @@ const (
 // AgentBudget is one agent's own budget. USD is present only when Limit is
 // limited, BaseUSD only when Source is set, and RaisedUntil only while a raise
 // for today lifts USD above BaseUSD. Engine is the open conversation's own
-// reading, and only agents.budget.get and agents.budget.set carry it.
+// reading, carried by agents.budget.get, .set and .reset.
 type AgentBudget struct {
 	Scope       string             `json:"scope" enum:"agent"`
 	Source      string             `json:"source" enum:"set,unlimited,inherited"`
@@ -88,7 +88,7 @@ type AgentBudgetSetWire struct {
 	USD *float64 `json:"usd" nullable:"true"`
 }
 
-// AgentBudgetResult is both methods' answer.
+// AgentBudgetResult is the budget methods' answer.
 type AgentBudgetResult struct {
 	Budget AgentBudget `json:"budget"`
 }
@@ -152,6 +152,23 @@ func decodeBudgetSet(raw json.RawMessage) (AgentBudgetSet, error) {
 }
 
 var budgetMethods = map[string]method{
+	"agents.budget.reset": typed(func(e Engine, p IDParams) (*AgentBudgetResult, error) {
+		b, ok := e.(interface {
+			ResetAgentBudget(string) (AgentBudget, error)
+		})
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not serve agents.budget.reset")
+		}
+		id, err := required("id", p.ID)
+		if err != nil {
+			return nil, err
+		}
+		budget, err := b.ResetAgentBudget(id)
+		if err != nil {
+			return nil, err
+		}
+		return &AgentBudgetResult{budget}, nil
+	}),
 	"agents.budget.get": typed(func(e Engine, p IDParams) (*AgentBudgetResult, error) {
 		b, err := budgeter(e, "agents.budget.get")
 		if err != nil {

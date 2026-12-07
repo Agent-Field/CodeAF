@@ -35,15 +35,18 @@ const (
 )
 
 func (b *appBackend) FactoryRoutes(ctx context.Context, id string) (appwire.FactoryRoutes, error) {
-	var kept store.KeptRoutes
-	if err := b.factoryHub().read(ctx, id, appFactoryRoutesRoute, appFactorySmall, &kept); err != nil {
+	var kept struct {
+		store.KeptRoutes
+		route.MatchCounts
+	}
+	if err := b.factoryHub().read(ctx, id, appFactoryRoutesRoute, route.ReadResponseMaxBytes, &kept); err != nil {
 		return appwire.FactoryRoutes{}, err
 	}
 	rules, err := route.Clean(kept.Rules)
 	if err != nil {
 		return appwire.FactoryRoutes{}, appwire.Errorf(appwire.CodeEngine, "the factory sent routing rules this app cannot read")
 	}
-	return appwire.FactoryRoutes{Factory: id, Rules: rules, RulesChange: kept.RulesChange}, nil
+	return appwire.FactoryRoutes{Factory: id, Rules: rules, RulesChange: kept.RulesChange, MatchCounts: kept.MatchCounts}, nil
 }
 
 func (b *appBackend) FactoryRoutesSet(ctx context.Context, p appwire.FactoryRoutesSetParams) (appwire.FactoryRoutes, error) {
@@ -194,14 +197,13 @@ func (b *appBackend) FactoryRoutesTest(ctx context.Context, p appwire.FactoryRou
 	case err != nil:
 		return appwire.FactoryRoutesTried{}, err
 	}
-	var out struct {
-		Jobs []route.Tried `json:"jobs"`
-	}
+	var out appwire.FactoryRoutesTried
 	if json.Unmarshal(raw, &out) != nil {
 		return appwire.FactoryRoutesTried{}, appwire.Errorf(appwire.CodeEngine, "the factory sent a rules test this app cannot read")
 	}
 	if out.Jobs == nil {
 		out.Jobs = []route.Tried{}
 	}
-	return appwire.FactoryRoutesTried{Factory: p.Factory, Jobs: out.Jobs}, nil
+	out.Factory = p.Factory
+	return out, nil
 }

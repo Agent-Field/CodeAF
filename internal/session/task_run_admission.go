@@ -7,7 +7,7 @@ import "github.com/Agent-Field/codeaf/internal/router"
 func (a *Agent) beltAdmissionEpoch() (uint64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return 0, errAgentClosed
 	}
 	if a.workStopped {
@@ -18,7 +18,7 @@ func (a *Agent) beltAdmissionEpoch() (uint64, error) {
 func (a *Agent) checkBeltAdmission(epoch uint64) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return errAgentClosed
 	}
 	if a.workStopped || a.workEpoch != epoch {

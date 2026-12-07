@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/Agent-Field/codeaf/internal/searchtext"
 )
 
 // messages_fts is the index the conversation never had.
@@ -33,6 +36,28 @@ CREATE VIRTUAL TABLE messages_fts USING fts5(
     body
 );
 `
+
+// Conversation search uses its own readable projection and leaves recall's
+// richer index on the original journal. Both are rebuilt from the same events.
+func migrateConversationFTS(db *sql.DB) error {
+	var exists bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'conversation_fts')`).Scan(&exists); err != nil || exists {
+		return err
+	}
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`CREATE VIRTUAL TABLE IF NOT EXISTS conversation_fts USING fts5(body)`); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT OR REPLACE INTO conversation_fts (rowid, body)
+		SELECT seq, prose FROM (SELECT seq, conversation_prose(role, body) AS prose FROM messages) WHERE prose <> ''`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 // migrateMessagesFTS creates the index and backfills it from the message view.
 //
@@ -77,6 +102,14 @@ func refreshMessageFTS(tx *sql.Tx, seq int64) error {
 	_, err := tx.Exec(`
 		INSERT INTO messages_fts (rowid, session_id, role, body)
 		SELECT seq, session_id, role, body FROM messages WHERE seq = ?`, seq)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM conversation_fts WHERE rowid = ?`, seq); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO conversation_fts (rowid, body)
+		SELECT seq, prose FROM (SELECT seq, conversation_prose(role, body) AS prose FROM messages WHERE seq = ?) WHERE prose <> ''`, seq)
 	return err
 }
 
@@ -113,6 +146,7 @@ type MessageHit struct {
 	Seq       int64
 	SessionID string
 	Role      Role
+	ToolName  string // Recorded tool identity, when supplied by the source.
 	Body      string
 	Time      time.Time
 	Age       string
@@ -199,9 +233,12 @@ type ConversationHit struct {
 	// not "untitled": a page draws the project or the first line instead, and
 	// never a word this store made up.
 	Title string
+	// ExcerptMatches carry the FTS matches in Body. Nil means an older source
+	// did not supply ranges, or the source text already used the delimiters.
+	ExcerptMatches []searchtext.Match
 }
 
-// SearchConversations finds conversation by its words ACROSS EVERY THREAD, with
+// SearchConversations finds the words people read across every thread, with
 // each hit carrying the name of the thread it came from.
 //
 // IT IS ONE FTS QUERY AND IT STAYS ONE. The title comes from a LEFT JOIN in the
@@ -226,13 +263,14 @@ func (s *Store) SearchConversations(terms string, limit int) ([]ConversationHit,
 		return nil, nil
 	}
 	rows, err := s.db.Query(`
-		SELECT m.seq, m.ts, m.session_id, m.role, m.body, COALESCE(c.title, '')
-		FROM messages_fts
-		JOIN messages AS m ON m.seq = messages_fts.rowid
+		SELECT m.seq, m.ts, m.session_id, m.role, conversation_fts.body,
+		       highlight(conversation_fts, 0, ?, ?), COALESCE(c.title, '')
+		FROM conversation_fts
+		JOIN messages AS m ON m.seq = conversation_fts.rowid
 		LEFT JOIN sessions AS c ON c.id = m.session_id
-		WHERE messages_fts MATCH ? AND m.body <> ''
-		ORDER BY bm25(messages_fts, 0.0, 0.0, 1.0), m.seq DESC
-		LIMIT ?`, query, limit)
+		WHERE conversation_fts MATCH ?
+		ORDER BY bm25(conversation_fts), m.seq DESC
+		LIMIT ?`, conversationMatchStart, conversationMatchEnd, query, limit)
 	if err != nil {
 		// Hostile FTS syntax is a miss, exactly as it is above.
 		return nil, nil
@@ -242,8 +280,8 @@ func (s *Store) SearchConversations(terms string, limit int) ([]ConversationHit,
 	hits := make([]ConversationHit, 0, limit)
 	for rows.Next() {
 		var hit ConversationHit
-		var timestamp, role string
-		if err := rows.Scan(&hit.Seq, &timestamp, &hit.SessionID, &role, &hit.Body, &hit.Title); err != nil {
+		var timestamp, role, marked string
+		if err := rows.Scan(&hit.Seq, &timestamp, &hit.SessionID, &role, &hit.Body, &marked, &hit.Title); err != nil {
 			return nil, fmt.Errorf("search conversations: %w", err)
 		}
 		parsed, err := parseTime(timestamp)
@@ -253,7 +291,9 @@ func (s *Store) SearchConversations(terms string, limit int) ([]ConversationHit,
 		hit.Role = Role(role)
 		hit.Time = parsed
 		hit.Age = AgeLabel(parsed, now)
-		hit.Body = bounded(strings.TrimSpace(hit.Body), messageSearchBytes)
+		source := hit.Body
+		hit.Body = bounded(source, messageSearchBytes)
+		hit.ExcerptMatches = conversationExcerptMatches(source, hit.Body, marked)
 		hit.Title = strings.TrimSpace(hit.Title)
 		hits = append(hits, hit)
 	}
@@ -261,4 +301,47 @@ func (s *Store) SearchConversations(terms string, limit int) ([]ConversationHit,
 		return nil, fmt.Errorf("search conversations: %w", err)
 	}
 	return hits, nil
+}
+
+const (
+	conversationMatchStart = "\x01"
+	conversationMatchEnd   = "\x02"
+)
+
+func conversationExcerptMatches(source, excerpt, marked string) []searchtext.Match {
+	if strings.ContainsAny(source, conversationMatchStart+conversationMatchEnd) {
+		return nil
+	}
+	// The clip is a prefix of the trimmed projection followed by three dots.
+	leading := len(source) - len(strings.TrimLeftFunc(source, unicode.IsSpace))
+	end := len(excerpt)
+	if len(strings.TrimSpace(source)) > messageSearchBytes {
+		end -= 3
+	}
+	var ranges [][]int
+	offset := -leading
+	for len(ranges) < 50 {
+		before, after, ok := strings.Cut(marked, conversationMatchStart)
+		if !ok {
+			break
+		}
+		phrase, rest, ok := strings.Cut(after, conversationMatchEnd)
+		if !ok {
+			return nil
+		}
+		start := offset + len(before)
+		offset = start + len(phrase)
+		if offset > end {
+			break
+		}
+		if start >= 0 {
+			ranges = append(ranges, []int{start, offset})
+		}
+		marked = rest
+	}
+	matches := searchtext.Ranges("excerpt", excerpt, ranges, true)
+	if matches == nil {
+		return []searchtext.Match{}
+	}
+	return matches
 }

@@ -336,7 +336,7 @@ func (a *Agent) publishShellOutputs(ctx context.Context, befores []shellBefore, 
 	// The call's identity is captured HERE, on the call's own context, and not
 	// the call's inputs: a shell has no reference pictures or input messages.
 	call := madeBy(ctx, nil)
-	made := mediaMade{Run: call.Run, Tool: call.Tool, Asked: call.Asked}
+	made := mediaMade{Run: call.Run, Tool: call.Tool, Asked: call.Asked, TaskID: call.TaskID}
 	for _, result := range results {
 		if result.note != "" {
 			lines = append(lines, fmt.Sprintf("Output %s not registered: %s.", result.declared, result.note))

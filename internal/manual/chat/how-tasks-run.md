@@ -3757,3 +3757,13 @@ configuration stays unchanged, and your own git commands still run automatic
 maintenance as usual. codeaf does not schedule or explicitly run garbage
 collection or maintenance. Its private copies can therefore retain loose objects
 until the copies are removed.
+
+## Rerun one worker or checker part and keep sibling results
+
+For a finished local run with a retained repository and plan, you can quote
+one finished worker or checker part and approve a cap for a separate attempt.
+The estimate lasts two minutes. It includes a revision for the saved source
+and the sibling results that remain on the original run.
+
+The new attempt works in its own copy and keeps any changes on its branch.
+It runs only the selected part and requires a new approval after interruption.

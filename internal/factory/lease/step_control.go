@@ -31,10 +31,10 @@ func (d *Doors) StepControlExpected(id int, name string, rerun bool, words strin
 // StepRerunExpected is [Doors.StepControlExpected]'s rerun that may also name
 // the model the step runs on ([run.StepRerun]): run again from here, with
 // another model.
-func (d *Doors) StepRerunExpected(id int, name, words, model string, revision *int) error {
+func (d *Doors) StepRerunExpected(id int, name, words, model, from string, revision *int) error {
 	return d.rewind(id, revision, true, func(it *factory.Item, now time.Time) error {
 		factory.ClearPersonStop(it)
-		return run.StepRerun(it, name, words, model, now)
+		return run.StepRerunFrom(it, name, words, model, from, now)
 	})
 }
 
@@ -42,6 +42,11 @@ func (d *Doors) StepRerunExpected(id int, name, words, model string, revision *i
 // lease with it.
 func (d *Doors) rewind(id int, revision *int, rerun bool, control func(it *factory.Item, now time.Time) error) error {
 	return d.updateAt(id, revision, true, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+		if rerun {
+			if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+				return false, err
+			}
+		}
 		if err := control(it, now); err != nil {
 			return false, err
 		}
@@ -184,4 +189,49 @@ func stopRelease(doc *document, held Lease) {
 	doc.Stopped[held.Worker] = held.ID
 	delete(doc.Withdrawn, held.Worker)
 	release(doc, held.Job)
+}
+
+// RetryFailedStep admits a quoted retry under the exact job revision and
+// worker lease lock. An uncommitted or stale approval cannot queue work.
+func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, quoteID string, approve func(time.Time) error) error {
+	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+		if held != nil {
+			return false, run.StepControlRefusal("retry needs a settled failed step")
+		}
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
+		}
+		if err := approve(now); err != nil {
+			return false, err
+		}
+		before := factory.JobLifetimeSpent(*it)
+		if err := run.RetryFailedStep(it, model, capUSD, now); err != nil {
+			return false, err
+		}
+		it.ModelQuote = &factory.JobModelQuote{ID: quoteID, Model: model, USD: capUSD, BeforeUSD: before}
+		delete(doc.Signals, id)
+		return true, nil
+	})
+}
+
+// SendBackProof commits the quoted prove round under the same lease and
+// document locks used for a quoted retry.
+func (d *Doors) SendBackProof(id, revision int, model, words string, capUSD float64, quoteID string, approve func(time.Time) error) error {
+	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+		if held != nil {
+			return false, run.StepControlRefusal("wait for the proof worker to release the job")
+		}
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
+		}
+		if err := approve(now); err != nil {
+			return false, err
+		}
+		if err := run.QuotedProofSendBack(it, model, words, capUSD, now); err != nil {
+			return false, err
+		}
+		it.ModelQuote = &factory.JobModelQuote{ID: quoteID, Model: model, USD: capUSD, BeforeUSD: factory.JobLifetimeSpent(*it)}
+		delete(doc.Signals, id)
+		return true, nil
+	})
 }

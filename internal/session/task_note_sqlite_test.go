@@ -20,6 +20,7 @@ func TestARunRowNoteKeepsItsClientIDInTheStoreAndTheReadStepJoinsOnTheNoteID(t *
 	registerBeltRunEngine(t, newBatchRunDouble())
 	dir := t.TempDir()
 	agent := batchAgent(t, dir)
+	joinCutBeltRun(t, agent)
 	stand := taskStand{dir: agent.config.Workspace, mode: TaskModeWorktree}
 	if err := agent.startKnownTaskRun(context.Background(), 61, "the run", "brief", nil, stand, ""); err != nil {
 		t.Fatalf("start the run: %v", err)
@@ -85,6 +86,7 @@ func TestARefusedRunRowNoteStoresNoKey(t *testing.T) {
 	registerBeltRunEngine(t, newBatchRunDouble())
 	dir := t.TempDir()
 	agent := batchAgent(t, dir)
+	joinCutBeltRun(t, agent)
 	stand := taskStand{dir: agent.config.Workspace, mode: TaskModeWorktree}
 	if err := agent.startKnownTaskRun(context.Background(), 61, "the run", "brief", nil, stand, ""); err != nil {
 		t.Fatalf("start the run: %v", err)
@@ -154,6 +156,7 @@ func TestAPersonNoteKeepsOnlyValidClientIDsAcrossBothStores(t *testing.T) {
 		registerBeltRunEngine(t, newBatchRunDouble())
 		dir := t.TempDir()
 		agent := batchAgent(t, dir)
+		joinCutBeltRun(t, agent)
 		stand := taskStand{dir: agent.config.Workspace, mode: TaskModeWorktree}
 		if err := agent.startKnownTaskRun(context.Background(), 61, "the run", "brief", nil, stand, ""); err != nil {
 			t.Fatal(err)

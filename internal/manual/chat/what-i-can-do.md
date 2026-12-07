@@ -1103,8 +1103,11 @@ Which back end answers is decided top-down: a pin in the `search.provider`
 setting wins; otherwise the first keyed service you have a key for (`exa` needs
 an Exa key, `jina-search` needs a Jina key); otherwise the zero-key default,
 which is Firecrawl: keyless, with a free monthly allowance and no key needed.
-DuckDuckGo remains available as an explicit pin. So keys change *which* engine
-answers or raise its ceiling, never *whether* the web is reachable.
+DuckDuckGo remains available as an explicit pin, and so does Keenable
+(`keenable`), which answers keyless through its public endpoint. Keenable logs
+the queries it receives, with or without a key, so pin it only for searches you
+are content to send it. So keys change *which* engine answers or raise its
+ceiling, never *whether* the web is reachable.
 
 This matters more generally: codeaf leaves a tool **off the list entirely** when
 there is nothing behind it, rather than offering it and then refusing. If a
@@ -1422,6 +1425,9 @@ sharing records the new version; content hashes decide, not timestamps.
 - **The file must be inside this conversation's folders** — the project, or the
   conversation's own work and artifacts folders. A file outside them, a folder, or a file
   reached through a link is refused and nothing is recorded.
+- **A local task worker can share its result directly.** The deliverable records
+  the task and the publication step. A previewable file carries those same
+  details in its media source.
 - **A task's file is copied** into the conversation's own artifacts folder when it lives
   only in the task's tree, so it can still be opened after that tree is gone. The original
   is never changed or moved, and the record names it as the original.

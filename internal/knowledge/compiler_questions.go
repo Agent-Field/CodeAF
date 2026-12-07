@@ -132,7 +132,7 @@ func resolveLearningQuestions(learning, previous document, subjects []document, 
 			batches = append(batches, group)
 			continue
 		}
-		response, found, err := model.cached("resolve_questions", request(ids))
+		response, found, _, err := model.cached("resolve_questions", request(ids))
 		if err != nil {
 			return err
 		}

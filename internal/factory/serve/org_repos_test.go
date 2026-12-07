@@ -5,12 +5,19 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
+	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
@@ -24,12 +31,15 @@ type orgRepoScene struct {
 	ws                 api.Workstream
 }
 
-func newOrgRepoScene(t *testing.T) *orgRepoScene {
+func newOrgRepoScene(t *testing.T, extra ...func(*factory.Seam, *store.Store)) *orgRepoScene {
 	t.Helper()
 	o := newPWOrgWith(t, func(s *factory.Seam, st *store.Store) {
 		s.NewJob = func(repo, title, _ string) (int, error) {
 			it, err := st.Create(factory.Item{Repo: repo, Title: title, State: factory.StateNew})
 			return it.ID, err
+		}
+		for _, configure := range extra {
+			configure(s, st)
 		}
 		s.Repos = func(context.Context) ([]string, []factory.RepoInfo, error) {
 			watched, err := st.Repos()
@@ -278,5 +288,238 @@ func TestTheQueueMarksARepositoryReadOnlyThroughTheOrganization(t *testing.T) {
 		if needs {
 			t.Fatalf("the operator's queue marks %s as needing a workstream", name)
 		}
+	}
+}
+
+func TestTeamPolicyConstrainsRepositoryAndPipelineAtJobCreation(t *testing.T) {
+	sc := newOrgRepoScene(t, func(s *factory.Seam, _ *store.Store) {
+		s.Launch = func(int) error { t.Error("the team policy must refuse Start"); return nil }
+	})
+	sc.turnOn(t, "acme/api")
+	var team api.Team
+	if w := sc.do("POST", "/v1/teams", sc.santosh, map[string]string{"name": "Platform"}, ""); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &team) != nil {
+		t.Fatalf("team: %d %s", w.Code, w.Body)
+	}
+	if w := sc.do("PUT", "/v1/teams/"+team.ID+"/members/abir", sc.santosh, nil, ""); w.Code != 200 {
+		t.Fatalf("member: %d %s", w.Code, w.Body)
+	}
+	var ws api.Workstream
+	if w := sc.do("POST", "/v1/workstreams", sc.abir, api.WorkstreamNew{Name: "Platform project", Owner: &api.WorkstreamOwner{Kind: "team", ID: team.ID}}, ""); w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &ws) != nil {
+		t.Fatalf("project: %d %s", w.Code, w.Body)
+	}
+	run := func(status int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := sc.do("POST", "/v1/jobs", sc.abir, api.NewJob{Repo: "acme/api", Title: "Build", Source: factory.AskApp, Workstream: ws.ID}, "")
+		if w.Code != status {
+			t.Fatalf("job: got %d, want %d: %s", w.Code, status, w.Body)
+		}
+		return w
+	}
+	set := func(revision int, body string) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPut, "/v1/teams/"+team.ID+"/resources", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+sc.santosh)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("If-Match", strconv.Itoa(revision))
+		w := httptest.NewRecorder()
+		sc.h.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("policy: %d %s", w.Code, w.Body)
+		}
+	}
+	set(0, `{"repos":[]}`)
+	run(403)
+	set(1, `{"repos":["acme/api"],"pipelines":[]}`)
+	run(403)
+	r := httptest.NewRequest(http.MethodPut, "/v1/teams/"+team.ID+"/resources", strings.NewReader(`{"pipelines":["acme/api:default"]}`))
+	r.Header.Set("Authorization", "Bearer "+sc.santosh)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("If-Match", "2")
+	w := httptest.NewRecorder()
+	sc.h.ServeHTTP(w, r)
+	if w.Code != 422 {
+		t.Fatalf("ambiguous default policy: %d %s", w.Code, w.Body)
+	}
+	set(2, `{"pipelines":null}`)
+	var made api.JobCreated
+	if err := json.Unmarshal(run(201).Body.Bytes(), &made); err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.st.Update(made.ID, func(it *factory.Item) error {
+		it.State, it.DoneHow, it.DoneAt = factory.StateDismissed, "dropped", sc.clock()
+		it.SelectedPipeline = "checks"
+		it.Stages = []factory.Stage{{Name: "named-check", On: true}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.st.PatchOrgTeamResourcePolicy(team.ID, 3, map[string][]string{"pipelines": {"acme/api:checks"}}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/jobs/" + strconv.Itoa(made.ID)
+	if w := sc.do("POST", path+"/restore", sc.abir, nil, ""); w.Code != 200 {
+		t.Fatalf("Bring back: %d %s", w.Code, w.Body)
+	}
+	if w := sc.do("POST", path+"/run", sc.abir, nil, ""); w.Code != 403 {
+		t.Errorf("Start after Bring back: %d %s, want the default pipeline refused", w.Code, w.Body)
+	}
+	if it, err := sc.st.Get(made.ID); err != nil || it.SelectedPipeline != "default" {
+		t.Fatalf("restored job pipeline = %q, err = %v", it.SelectedPipeline, err)
+	}
+	if err := sc.st.Update(made.ID, func(it *factory.Item) error {
+		it.State, it.DoneHow, it.DoneAt = factory.StateDismissed, "dropped", sc.clock()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if w := sc.do("POST", path+"/run-as-new", sc.abir, nil, ""); w.Code != 403 {
+		t.Fatalf("Run as new: %d %s, want the source team's restriction", w.Code, w.Body)
+	}
+}
+
+func TestNamedWorkstreamChatHandoffBindsRevisionAndReplaysOneQueuedJob(t *testing.T) {
+	var beforeQueue func()
+	var desk *lease.Desk
+	sc := newOrgRepoScene(t, func(s *factory.Seam, st *store.Store) {
+		var err error
+		desk, err = lease.Open(st, lease.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		real := factory.LocalSeam(st, time.Now(), factory.WithRunner(lease.NewDoors(desk)))
+		s.Launch = real.Launch
+		s.NewJobQueued = func(ctx context.Context, repo, title, words string, stamp func(*factory.Item) error, at time.Time) (factory.Item, error) {
+			if beforeQueue != nil {
+				beforeQueue()
+			}
+			return real.NewJobQueued(ctx, repo, title, words, stamp, at)
+		}
+	})
+	sc.turnOn(t, "acme/api")
+	assignee := "abir"
+	body := api.NewJob{Repo: "acme/api", Title: "Retry deliveries", Text: "Saved conversation",
+		Source: "hand-off", FromRef: &factory.SourceRef{Kind: "agent", ID: "chat", Title: "Prior chat"},
+		Start: "now", Workstream: sc.ws.ID, Assignee: &assignee}
+	post := func(path, token, client string, want int, out any) {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(raw)))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set(api.JobCreateClientIDHeader, client)
+		w := httptest.NewRecorder()
+		sc.h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s = %d, want %d: %s", path, w.Code, want, w.Body)
+		}
+		if want == http.StatusConflict && !strings.Contains(w.Body.String(), "fresh client_id") {
+			t.Fatalf("stale quote did not explain recovery: %s", w.Body)
+		}
+		if out != nil {
+			if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const stale = "100c9875-444f-4ac5-acf5-d3b6d665988c"
+	const client = "6713e10a-fb0b-443e-b9b1-2b3f15cb4c53"
+	var q api.ChatHandoffQuote
+	post(api.ChatHandoffQuotePath, sc.kim, stale, http.StatusForbidden, nil)
+	post(api.ChatHandoffQuotePath, sc.abir, stale, http.StatusOK, &q)
+	// Change the workstream after the handler has read it but before the
+	// admission takes the writer lock.
+	beforeQueue = func() {
+		if _, err := sc.st.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
+			return []string{sc.ws.ID}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body.HandoffQuote = q.ID
+	post("/v1/jobs", sc.abir, stale, http.StatusConflict, nil)
+	beforeQueue = nil
+	post("/v1/jobs", sc.abir, stale, http.StatusConflict, nil)
+	body.HandoffQuote = ""
+	post(api.ChatHandoffQuotePath, sc.abir, stale, http.StatusOK, &q)
+	body.HandoffQuote = q.ID
+	post("/v1/jobs", sc.abir, stale, http.StatusConflict, nil)
+	if items, err := sc.st.List(); err != nil || len(items) != 0 {
+		t.Fatalf("refusal left jobs: %v, %v", items, err)
+	}
+	body.HandoffQuote = ""
+	post(api.ChatHandoffQuotePath, sc.abir, client, http.StatusOK, &q)
+	body.HandoffQuote = q.ID
+	var made, replay api.JobCreated
+	// Fail the first publication after SQLite has committed the admission.
+	lock := filepath.Join(sc.st.Root(), "1.lock")
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	post("/v1/jobs", sc.abir, client, http.StatusInternalServerError, nil)
+	if _, err := os.Stat(sc.st.ItemPath(1)); !os.IsNotExist(err) {
+		t.Fatalf("blocked publication exposed a queue file: %v", err)
+	}
+	other, err := sc.st.Create(factory.Item{Repo: "acme/api", Title: "Unrelated", State: factory.StateQueued, Assignee: "abir", Cap: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items, err := sc.st.List(); err != nil || len(items) != 1 || items[0].ID != other.ID {
+		t.Fatalf("unrelated listing = %v, %v", items, err)
+	}
+	if held, err := desk.Pull(lease.Worker{ID: "worker", Handle: "abir"}); err != nil || held.Job != other.ID {
+		t.Fatalf("unrelated pull = %+v, %v", held, err)
+	}
+	project := sc.do("POST", "/v1/workstreams", sc.santosh, api.WorkstreamNew{Name: "Unrelated"}, "")
+	if project.Code != http.StatusCreated {
+		t.Fatalf("unrelated workstream write = %d %s", project.Code, project.Body)
+	}
+	var pending api.JobCreateStatus
+	w := sc.do(http.MethodGet, "/v1/jobs/create-status?client_id="+client, sc.abir, nil, "")
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &pending) != nil || pending.State != "pending" {
+		t.Fatalf("blocked status = %d %s", w.Code, w.Body)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	var status api.JobCreateStatus
+	w = sc.do(http.MethodGet, "/v1/jobs/create-status?client_id="+client, sc.abir, nil, "")
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.State != "created" || status.Job != 1 {
+		t.Fatalf("recovery status = %d %s", w.Code, w.Body)
+	}
+	post("/v1/jobs", sc.abir, client, http.StatusCreated, &made)
+	sc.advance(3 * time.Minute)
+	post("/v1/jobs", sc.abir, client, http.StatusCreated, &replay)
+	items, err := sc.st.List()
+	if err != nil || len(items) != 2 || made.ID != status.Job || replay.ID != made.ID || replay.ClientID != client {
+		t.Fatalf("jobs %v, receipts %+v and %+v, error %v", items, made, replay, err)
+	}
+	job, err := sc.st.Get(made.ID)
+	if err != nil || job.State != factory.StateQueued || job.Ask.Text != body.Text {
+		t.Fatalf("recovered job = %+v, %v", job, err)
+	}
+	if job.SelectedPipeline != "default" {
+		t.Fatalf("recovered job selected pipeline = %q, want default", job.SelectedPipeline)
+	}
+	ws, found, err := sc.st.Workstream(sc.ws.ID)
+	if err != nil || !found || !slices.Equal(ws.Jobs, []int{made.ID}) {
+		t.Fatalf("membership %v, found %v, error %v", ws.Jobs, found, err)
+	}
+	events, err := sc.cfg.Record.Since(context.Background(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var added, started int
+	for _, e := range events {
+		if e.Kind == record.WorkstreamChanged && e.Verb == "added job" && e.Object == "workstream:"+sc.ws.ID {
+			added++
+		}
+		if e.Kind == record.AutoStarted && e.Job == made.ID {
+			started++
+		}
+	}
+	if added != 1 || started != 1 {
+		t.Fatalf("recovered audit counts = added %d, started %d", added, started)
 	}
 }

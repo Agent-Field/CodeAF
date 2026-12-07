@@ -723,7 +723,7 @@ func TestTheFactoryRunnerHandsARunOnJobToItsRun(t *testing.T) {
 		afNode("e-t", "triage", "succeeded", "2026-11-07T12:00:01Z", "2026-11-07T12:00:02Z"),
 		afNode("e-i", "investigate", "running", "2026-11-07T12:00:03Z", ""))}
 	remote := &afRemote{items: g.st, floor: g.st, conn: func() (afClient, string, bool) { return cp, "workaf", true }}
-	r := buildFactoryRunnerWith(g.st, g.st, g.workspace, t.TempDir(), nil, nil, remote.Run, factoryrun.ExecutorFunc(remote.Step), remote.Answer)
+	r := buildFactoryRunnerWith(g.st, g.st, g.workspace, t.TempDir(), nil, nil, remote.Run, factoryrun.ExecutorFunc(remote.Step), remote.Answer, remote.SpendCapClear, nil)
 	stopAll(t, g.st, r)
 	id, err := g.st.Add(context.Background(), factory.Item{Title: "refund never arrived", Body: "order 1182", Tier: factory.TierOwner, RunOn: "support.handle_ticket"})
 	if err != nil {

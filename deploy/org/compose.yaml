@@ -79,8 +79,16 @@ services:
       CODEAF_FACTORY_TOKEN: ${CODEAF_FACTORY_TOKEN:-}
       CODEAF_SMTP_URL: ${CODEAF_SMTP_URL:-}
       CODEAF_SMTP_FROM: ${CODEAF_SMTP_FROM:-}
+      # THE ONLY SERVICE THAT HOLDS THE PROVIDER KEY. The Factory's services reach their model through this server's
+      # Factory model door with an access of their own (below), so their spend is metered into the Factory ledger and held
+      # to the job's budget and the organization's caps (README.md "Factory spend").
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       CODEAF_BASE_URL: ${CODEAF_BASE_URL:-}
+      CODEAF_FACTORY_RUNNER_MODEL_TOKEN: ${CODEAF_FACTORY_RUNNER_MODEL_TOKEN:?run ./setup.sh to add the Factory's model accesses to .env}
+      CODEAF_FACTORY_SWEAF_MODEL_TOKEN: ${CODEAF_FACTORY_SWEAF_MODEL_TOKEN:?run ./setup.sh to add the Factory's model accesses to .env}
+      CODEAF_FACTORY_PRAF_MODEL_TOKEN: ${CODEAF_FACTORY_PRAF_MODEL_TOKEN:?run ./setup.sh to add the Factory's model accesses to .env}
+      CODEAF_FACTORY_MODEL_UPSTREAM: ${CODEAF_FACTORY_MODEL_UPSTREAM:-}
+      CODEAF_FACTORY_MODEL_KEY: ${CODEAF_FACTORY_MODEL_KEY:-}
       # Hosted chats (opt-in: all empty means the server is exactly what it was). See the sessionhost
       # service below and README.md "Hosted chats". The secret is shared with the sessionhost and with nobody else.
       CODEAF_HOSTED_URL: ${CODEAF_HOSTED_URL:-}
@@ -88,7 +96,7 @@ services:
       CODEAF_HOSTED_MODEL_URL: ${CODEAF_HOSTED_MODEL_URL:-http://codeaf:8787/v1/model}
       # The model door (README.md "Hosted chats"): the upstream is OpenRouter's unless set, and the key it is called with is
       # CODEAF_HOSTED_MODEL_KEY, else the organization key saved in Settings, Organizations (never OPENROUTER_API_KEY, which
-      # is for the runner and the nodes). Every call is metered into the
+      # is the Factory door's). Every call is metered into the
       # person's spend; a chat stops at CODEAF_HOSTED_SESSION_CAP_USD (default 5).
       CODEAF_HOSTED_MODEL_UPSTREAM: ${CODEAF_HOSTED_MODEL_UPSTREAM:-}
       CODEAF_HOSTED_MODEL_KEY: ${CODEAF_HOSTED_MODEL_KEY:-}
@@ -125,13 +133,21 @@ services:
     command: ["runner"]
     depends_on:
       agentfield: { condition: service_healthy }
+      codeaf: { condition: service_healthy }
     environment:
       AGENTFIELD_URL: http://agentfield:8080
       AGENTFIELD_API_KEY: ${AGENTFIELD_API_KEY:?run ./setup.sh to create .env}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      GH_TOKEN: ${GH_TOKEN:-}
+      # NO PROVIDER KEY. The runner's model is the organization server's Factory model door, and the "key" it holds is
+      # the runner's access to that door. It also opens each job's model access there before a step goes to a node.
+      OPENROUTER_API_KEY: ${CODEAF_FACTORY_RUNNER_MODEL_TOKEN:?run ./setup.sh to add the Factory's model accesses to .env}
+      CODEAF_BASE_URL: http://codeaf:8787/v1/factory/model
+      CODEAF_FACTORY_METER_URL: http://codeaf:8787
+      CODEAF_FACTORY_RUNNER_MODEL_TOKEN: ${CODEAF_FACTORY_RUNNER_MODEL_TOKEN:?run ./setup.sh to add the Factory's model accesses to .env}
+      # THE ORGANIZATION'S SERVER RUNNER. The runner joins this server with its service access above (no person's
+      # sign-in), leases any member's job, and runs each as the member who started it: git goes through the server with
+      # that member's own GitHub access, so this service holds NO GitHub token. Empty keeps it on its own local queue.
+      CODEAF_ORG_RUNNER_URL: ${CODEAF_ORG_RUNNER_URL-http://codeaf:8787}
       ORG_MODEL: ${ORG_MODEL:-deepseek/deepseek-v4-flash-0731}
-      CODEAF_BASE_URL: ${CODEAF_BASE_URL:-}
       CODEAF_FACTORY_NODE_ID: ${CODEAF_FACTORY_NODE_ID:-codeaf-factory}
     volumes:
       - runner-data:/data
@@ -183,7 +199,9 @@ services:
       NODE_ID: swe-planner
       AGENTFIELD_SERVER: http://agentfield:8080
       AGENTFIELD_API_KEY: ${AGENTFIELD_API_KEY:?run ./setup.sh to create .env}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      # NO PROVIDER KEY: SWE-AF's access to the organization server's Factory model door (see the runner).
+      OPENROUTER_API_KEY: ${CODEAF_FACTORY_SWEAF_MODEL_TOKEN:?run ./setup.sh to add the Factory's model accesses to .env}
+      CODEAF_BASE_URL: http://codeaf:8787/v1/factory/model
       GH_TOKEN: ${GH_TOKEN:-}
       SWE_DEFAULT_MODEL: ${SWE_DEFAULT_MODEL:-openrouter/deepseek/deepseek-v4-flash-0731}
       # Pause a build at its plan for a person (the human-in-the-loop question the factory shows).
@@ -192,7 +210,6 @@ services:
       SWE_PRO_ENGINE: "0"
       # Keyless smoke test only (.env.stub): a throwaway repository on this container's disk.
       SMOKE_FIXTURE_REPO: ${SWE_SMOKE_FIXTURE_REPO:-}
-      CODEAF_BASE_URL: ${CODEAF_BASE_URL:-}
       AGENTFIELD_NODE_HOST: swe-af
     volumes:
       - swe-af-workspaces:/workspaces
@@ -217,10 +234,11 @@ services:
       AGENTFIELD_API_KEY: ${AGENTFIELD_API_KEY:?run ./setup.sh to create .env}
       # The address the control plane calls this node on, from inside this network.
       AGENT_CALLBACK_URL: http://pr-af:8007
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      # NO PROVIDER KEY: PR-AF's access to the organization server's Factory model door (see the runner).
+      OPENROUTER_API_KEY: ${CODEAF_FACTORY_PRAF_MODEL_TOKEN:?run ./setup.sh to add the Factory's model accesses to .env}
+      CODEAF_BASE_URL: http://codeaf:8787/v1/factory/model
       GH_TOKEN: ${GH_TOKEN:-}
       PR_AF_MODEL: ${PR_AF_MODEL:-deepseek/deepseek-v4-flash-0731}
-      CODEAF_BASE_URL: ${CODEAF_BASE_URL:-}
     volumes: [pr-af-workspaces:/workspaces]
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8007/health >/dev/null"]

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -427,6 +428,13 @@ var GuestWriteDeadline = 2 * time.Second
 // ([provider.AnswerOffer] says so). A person on an old engine presses `y` and
 // nothing happens, which is exactly what happened before the door existed.
 
+// AnsweredAsk identifies the question settled by this ResolveQuestion call.
+type AnsweredAsk struct {
+	ID      uint64    `json:"id"`
+	Subject string    `json:"subject"`
+	Asked   time.Time `json:"asked,omitzero"`
+}
+
 // Frame is one line on the wire, either direction.
 type Frame struct {
 	// Kind says what this frame is: "hello", "welcome", "call", "result",
@@ -453,7 +461,7 @@ type Frame struct {
 	// opened its stream. The client mints call ids; the server mints stream ids
 	// and names the stream in the call's result.
 	ID uint64 `json:"id,omitempty"`
-	// Method is the call's name, on "call" frames only — a [Method] constant.
+	// Method names a call, or identifies a ResolveQuestion result carrying an AnsweredAsk.
 	Method string `json:"method,omitempty"`
 	// Payload is the frame's body, shaped by Kind and Method.
 	Payload json.RawMessage `json:"payload,omitempty"`
@@ -549,6 +557,7 @@ const (
 	MethodSetAutomaticModels    = "SetAutomaticModels"
 	MethodSetConversationModels = "SetConversationModels"
 	MethodSetModel              = "SetModel"               // string → nothing
+	MethodResetSpendRail        = "ResetSpendRail"         // nothing → nothing; inherit the session default
 	MethodSetSpendRail          = "SetSpendRail"           // dollars → nothing
 	MethodSpendRail             = "SpendRail"              // nothing → dollars, zero for none; an older engine answers "no such method"
 	MethodSetContext            = "SetContextWindow"       // legacy version-5 hint; current remote surfaces do not send it
@@ -569,7 +578,7 @@ const (
 	// this one is what a window that has the whole object sends.
 	// MethodClaimChatStart grants one terminal an issued chat launch.
 	MethodClaimChatStart  = "ClaimChatStart"  // string request ID → bool
-	MethodQuestionResolve = "ResolveQuestion" // QuestionArgs → nothing (or a refusal)
+	MethodQuestionResolve = "ResolveQuestion" // QuestionArgs → optional AnsweredAsk (or a refusal)
 	// MethodQuestionHold is the OTHER thing a key on a question can mean: stop
 	// the clock, do not answer. A question with a deadline takes the asker's own
 	// pick when it runs out ([session.PolicyRecommendThenAuto]), and a person
@@ -1525,8 +1534,9 @@ type Welcome struct {
 	// false, and false is refused at this end before anything is written, which
 	// the wall reads as it reads any failed ask: the word it already holds, and
 	// Organize's folder pass alone.
-	TeamAsk         bool `json:"teamAsk,omitempty"`
-	ReplySuggestion bool `json:"replySuggestion,omitempty"`
+	TeamAsk          bool `json:"teamAsk,omitempty"`
+	TeamQuoteCeiling bool `json:"teamQuoteCeiling,omitempty"`
+	ReplySuggestion  bool `json:"replySuggestion,omitempty"`
 	// Errand says this engine runs [methodErrand] for the agent it has open.
 	Errand bool `json:"errand,omitempty"`
 
@@ -2253,7 +2263,8 @@ type PlanSpendArgs struct {
 // wire; [EventWire.Event] restores the one field that needs restoring.
 type EventWire struct {
 	session.Event
-	Err string `json:"Err,omitempty"`
+	Err          string                 `json:"Err,omitempty"`
+	QuoteOverrun *provider.QuoteOverrun `json:"quote_overrun,omitempty"`
 }
 
 // WireEvent wraps an event for sending.
@@ -2261,6 +2272,9 @@ func WireEvent(ev session.Event) EventWire {
 	w := EventWire{Event: ev}
 	if ev.Err != nil {
 		w.Err = ev.Err.Error()
+		if ev.Kind == session.EventError {
+			_ = errors.As(ev.Err, &w.QuoteOverrun)
+		}
 		// The typed cause does not survive JSON, so its sorting rides beside
 		// the sentence for a surface that has to tell a refusal from a stop.
 		if ev.Kind == session.EventError && w.Event.ErrKind == "" {
@@ -2274,7 +2288,9 @@ func WireEvent(ev session.Event) EventWire {
 // Unwire unwraps a received event.
 func (w EventWire) Unwire() session.Event {
 	ev := w.Event
-	if w.Err != "" {
+	if w.QuoteOverrun != nil {
+		ev.Err = w.QuoteOverrun
+	} else if w.Err != "" {
 		ev.Err = errors.New(w.Err)
 	}
 	return ev

@@ -62,6 +62,7 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 )
 
 // Record is one session file read for display: the conversation the model still
@@ -83,6 +84,7 @@ import (
 // write the window's length, where the region cannot be placed and is dropped
 // rather than drawn twice ([replayedSession.earlier]).
 type Record struct {
+	skipped       bool
 	ModelSwitches []ModelSwitch
 	// userLines is immutable, sparse provenance shared by record copies. Entry
 	// vectors and live folds carry no physical addresses or graph-only bytes.
@@ -101,6 +103,9 @@ type Record struct {
 	// is journaled on the line itself (its presentation's `step`), so every
 	// reading of the file, after a restart or a compaction, finds it again.
 	Progress map[int]factory.StepProgress
+	// ReplyReferences names rows observed by each reply, at the same record
+	// positions as Progress. Keeping this sparse preserves DisplayEntry size.
+	ReplyReferences map[int][]replyrefs.Reference
 	// Unreadable is what a page must SAY about this reading, and "" for a record
 	// read whole — which is nearly all of them.
 	//
@@ -255,30 +260,32 @@ func transcriptFrom(replayed replayedSession, err error) Record {
 	if overlap > len(replayed.messages) {
 		overlap = len(replayed.messages)
 	}
-	entries, entrySteps := shapeWithSteps(replayed.messages, journal)
-	earlier, earlierSteps := shapeWithSteps(replayed.earlier, journal)
+	entries, entryFacts := shapeWithRecordFacts(replayed.messages, journal)
+	earlier, earlierFacts := shapeWithRecordFacts(replayed.earlier, journal)
 	floor := len(shapeEntries(replayed.messages[:overlap], journal))
 	return Record{
-		userLines:     recordUserLines(replayed),
-		ModelSwitches: replayed.modelSwitches,
-		Entries:       entries,
-		Earlier:       earlier,
-		Floor:         floor,
-		Passes:        replayed.passes,
-		Progress:      placedSteps(earlierSteps, len(earlier), entrySteps, floor),
-		Unreadable:    unreadPastLine(replayed.unread),
-		Requests:      replayed.requests,
+		userLines:       recordUserLines(replayed),
+		ModelSwitches:   replayed.modelSwitches,
+		Entries:         entries,
+		Earlier:         earlier,
+		Floor:           floor,
+		Passes:          replayed.passes,
+		Progress:        placedEntryFacts(earlierFacts.steps, len(earlier), entryFacts.steps, floor),
+		ReplyReferences: placedEntryFacts(earlierFacts.refs, len(earlier), entryFacts.refs, floor),
+		Unreadable:      unreadPastLine(replayed.unread),
+		skipped:         replayed.skipped,
+		Requests:        replayed.requests,
 	}
 }
 
-// placedSteps is the step marks of `Earlier` and of `Entries` at their places
+// placedEntryFacts is the sparse metadata of `Earlier` and of `Entries` at their places
 // in `Earlier` followed by `Entries[floor:]`: the entries under the floor are
 // the earlier region's own lines again, and are counted there.
-func placedSteps(earlier map[int]factory.StepProgress, told int, entries map[int]factory.StepProgress, floor int) map[int]factory.StepProgress {
+func placedEntryFacts[T any](earlier map[int]T, told int, entries map[int]T, floor int) map[int]T {
 	if len(earlier) == 0 && len(entries) == 0 {
 		return nil
 	}
-	out := make(map[int]factory.StepProgress, len(earlier)+len(entries))
+	out := make(map[int]T, len(earlier)+len(entries))
 	for at, step := range earlier {
 		out[at] = step
 	}

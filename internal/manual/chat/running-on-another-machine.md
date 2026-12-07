@@ -962,3 +962,13 @@ Pings are five seconds apart. After six seconds without an answered ping, the
 latency disappears, including while the next ping is still waiting. The next
 answer restores the reading. This is a link measurement, not proof that sync
 or chat ownership is available.
+
+## Start a chat on another computer with a folder or attachments
+
+In the desktop composer, choose a paired computer that grants Type. A folder
+names a directory on that computer. Pick files from this computer or add a link
+or paste. A remote start carries up to 32 KiB of files in total.
+
+Review the destination's estimate, which includes that context, before sending.
+Keep the picked files unchanged until the start is confirmed. The destination
+saves its own copies and applies its usual approval and spending settings.

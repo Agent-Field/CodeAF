@@ -550,8 +550,16 @@ func newBashTool(cwd string, caps Caps) Tool {
 			// gone for anything that survived. The defence is internal/exec's,
 			// verbatim (tools.go, jobs.go), for a fault that was observed there
 			// first.
+			// A CALL UNDER A HARD LIMIT MARKS EVERY PROCESS IT STARTS, so the
+			// limit can end a child that left the group (command_limit.go).
+			env := StreamingEnv()
+			limit, marker := commandLimitFrom(ctx), ""
+			if limit > 0 {
+				marker = processgroup.NewMarker()
+				env = append(env, processgroup.CommandMarkerEnv+"="+marker)
+			}
 			cmd, err := executor.For(ctx).In(cwd).Command(context.WithoutCancel(ctx), executor.ExecRequest{
-				Argv: append([]string{shell}, shellArgs...), Env: StreamingEnv(),
+				Argv: append([]string{shell}, shellArgs...), Env: env,
 				Group: executor.GroupSession, WaitDelay: 3 * time.Second,
 			})
 			if err != nil {
@@ -614,6 +622,10 @@ func newBashTool(cwd string, caps Caps) Tool {
 						return
 					}
 					if !call.closeTimedOut() {
+						return
+					}
+					if limit > 0 {
+						endLimited(cmd, marker)
 						return
 					}
 					killProcessGroup(cmd)
@@ -715,7 +727,13 @@ func newBashTool(cwd string, caps Caps) Tool {
 				// The bound that was APPLIED, which is the model's own figure
 				// or the ceiling it was given in place of one.
 				timeoutSecs := timeoutMs / 1000
-				return appendStatus(text, fmt.Sprintf("Command timed out after %d seconds", timeoutSecs)), true, nil
+				text = appendStatus(text, fmt.Sprintf("Command timed out after %d seconds", timeoutSecs))
+				// The hard limit, and not a model's shorter timeout, is what
+				// fired: its line leads, for the step's transcript.
+				if limit > 0 && timeoutMs >= limit*1000 {
+					text = TimedOutLine(limit) + "\n" + text
+				}
+				return text, true, nil
 			}
 
 			// A CUT COMMAND SAYS SO, AND SAYS WHAT IT HAD. The test used to be

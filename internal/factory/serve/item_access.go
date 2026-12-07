@@ -112,7 +112,7 @@ func (h *Handler) itemViewer(r *http.Request) (Viewer, error) {
 // naming a person) asks what someone may do.
 func (h *Handler) viewerOf(handle string) Viewer {
 	v := Viewer{Handle: factory.NormalizeHandle(handle), Teams: map[string]bool{}, acc: h.access()}
-	v.Member = v.Handle != ""
+	v.Member = v.Handle != "" && !h.isGuest(v.Handle)
 	if v.Member {
 		for _, team := range h.Membership().TeamsOf(v.Handle) {
 			v.Teams[team] = true
@@ -135,11 +135,19 @@ type Access struct {
 
 // access reads the policy and opens a grant reader for one request.
 func (h *Handler) access() *Access {
-	return h.accessAt(h.clock())
+	return h.accessAt(h.clock(), nil)
+}
+
+type accessSnapshot struct {
+	policy acl.Policy
+	grants func(kind, id string) []acl.Grant
 }
 
 // accessAt fixes the check time so the same rules can read an expiry audience.
-func (h *Handler) accessAt(now time.Time) *Access {
+func (h *Handler) accessAt(now time.Time, snapshot *accessSnapshot) *Access {
+	if snapshot != nil {
+		return &Access{policy: snapshot.policy, grants: snapshot.grants, now: func() time.Time { return now }}
+	}
 	policy := acl.DefaultPolicy()
 	if h.config.Store != nil {
 		var err error

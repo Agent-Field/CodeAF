@@ -112,11 +112,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"what happens to someone's tasks when I remove them from a workstream", "workstream-people-and-rules"},
 		{"what does the orange dot with a number next to a workstream mean", "workstream-people-and-rules"},
 		{"how many things are waiting on me in each workstream", "workstream-people-and-rules"},
-		{"add a standing order to my workstream every Monday", "workstream-people-and-rules"},
-		{"why does this workstream task say it came from a standing order", "workstream-people-and-rules"},
-		{"can a workstream standing order run when a release ships", "workstream-people-and-rules"},
-		{"does my organization standing order run on my laptop with a shell", "workstream-people-and-rules"},
-		{"can my teammates see the standing orders in our organization workstream", "workstream-people-and-rules"},
+		{"add an automation to my workstream every Monday", "workstream-people-and-rules"},
+		{"why does this workstream task say it came from an automation", "workstream-people-and-rules"},
+		{"can a workstream automation run when a release ships", "workstream-people-and-rules"},
+		{"does my organization automation run on my laptop with a shell", "workstream-people-and-rules"},
+		{"can my teammates see the automations in our organization workstream", "workstream-people-and-rules"},
 		{"what happens to running tasks when I archive a workstream", "workstream-people-and-rules"},
 		{"keep files in the parent when I archive a workstream inside it", "workstream-people-and-rules"},
 		{"my mac went to sleep, is my workstream work lost", "workstream-people-and-rules"},
@@ -324,6 +324,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"does pairing a phone make my computer start syncing", "your-phone"},
 		{"can I still start a chat from my phone when relay storage is off", "your-phone"},
 		{"my phone cannot start a chat because relay storage is off", "your-phone"},
+		{"why won't the app open while phone serve is running", "your-phone#Why won't the app open while phone serve is running"},
 		{"what is cluster lead", "coordination-and-workers"},
 		{"what does codeaf cluster lead do", "coordination-and-workers"},
 		{"make this computer the leader", "coordination-and-workers"},
@@ -4108,8 +4109,13 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"where do I get the sign-in token for codeaf chat --org", "organization-hosted-sessions"},
 		{"how do I sign in again to my organization from the command line", "organization-hosted-sessions"},
 		{"can I try an organization on one machine without a domain name", "organization-start"},
+
+		// codeaf exec's scratch folders and a person's git status (#1758).
+		{"codeaf exec left .codeaf/trace and .obs as untracked files in my git repository", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
+		{"why does git status show .codeaf after codeaf exec", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
 	}
 	for _, ask := range asked {
+		page, title, _ := strings.Cut(ask.page, "#")
 		found := Chat().Search(ask.question, DefaultResults)
 		if len(found) == 0 {
 			t.Errorf("%q reaches nothing in the chat manual", ask.question)
@@ -4117,7 +4123,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		}
 		var reached bool
 		for _, section := range found {
-			if section.Page == ask.page {
+			if section.Page == page && (title == "" || section.Title == title) {
 				reached = true
 				break
 			}
@@ -4125,7 +4131,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		if !reached {
 			pages := make([]string, 0, len(found))
 			for _, section := range found {
-				pages = append(pages, section.Page)
+				name := section.Page
+				if title != "" {
+					name += "#" + section.Title
+				}
+				pages = append(pages, name)
 			}
 			t.Errorf("%q should reach %s; it reached %v", ask.question, ask.page, pages)
 		}
@@ -4858,12 +4868,14 @@ func TestNoChatPageSaysAPlaceCanRefuseToOpen(t *testing.T) {
 
 // THE FRESH-INSTALL QUESTIONS REACH THE SECTION THAT ANSWERS THEM, not only
 // the right page: the worker question has to meet `/crew pin worker`, the
-// privacy question the crew's fall onto free routes that may log prompts, and
+// privacy question the OpenRouter data collection policy, and
 // the model-and-cost question the crew picked per task and its estimate.
 func TestTheFreshInstallQuestionsReachTheirAnswers(t *testing.T) {
 	for _, probe := range []struct{ asked, says string }{
 		{"how do I change the model the task worker uses?", "/crew pin worker"},
 		{"is my code sent anywhere that logs it?", "free routes in use (may log prompts)"},
+		{"is my code sent anywhere that logs it?", "sets `data_collection` to `deny`"},
+		{"does OpenRouter train on my prompts", "pick another model with /model"},
 		{"which model are you using and what does a task cost?", "picked for each task"},
 	} {
 		found := false

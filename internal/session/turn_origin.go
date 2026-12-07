@@ -25,6 +25,8 @@ type turnOrigin struct {
 	// answers is the durable id of the message this turn answers. Resuming an
 	// answer can name it without changing who opened the run for crew traffic.
 	answers string
+	// person records a human opener even for a plain Submit with no message ID.
+	person bool
 }
 
 type turnOriginKey struct{}
@@ -32,9 +34,11 @@ type turnOriginKey struct{}
 // turnOriginLocked captures the message being answered before the turn runs.
 // A resumed stopped answer reuses its recorded id independently of crew provenance.
 func turnOriginLocked(user userMessage, run string) turnOrigin {
-	origin := turnOrigin{run: run, turn: openingMessage(user), answers: openingMessage(user)}
+	opening := openingMessage(user)
+	origin := turnOrigin{run: run, turn: opening, answers: opening, person: user.fromPerson || opening != ""}
 	if user.resumed {
 		origin.answers = user.sourceMessage
+		origin.person = origin.answers != ""
 	}
 	return origin
 }

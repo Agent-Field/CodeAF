@@ -12,7 +12,7 @@ permissions, starting, stopping and sending work back.
 
 A workstream's Tasks tab is the shared list of its work; everyone in the workstream sees the same list. A task is one piece of work with ONE owner and one doer. The owner is always a person: the one who answers for it, decides its questions and can send it back. The doer is who does the work: a person, Afi, a named agent or crew, or a Factory job. A task a chat does reads "Your chat" (or "Lena's chat" when it is hers), and its facts say "In the chat <name>". Afi refuses `owner: everyone` when making a task: choose the person talking to Afi ("me") or one person in the workstream, named by their id from `ws_tasks`. There is no shared owner: Everyone is no longer offered as an owner, and a task that already has it keeps it.
 
-A task has a title, a few lines saying what is wanted (the request), a brief when an agent does it (see "a task's brief"), its owner, who does it, where it came from (a chat, a person, the Factory, a standing order), its state, what it waits on, an optional due date, an optional heading that groups it, the files or links it made, the files it uses, and an optional checklist of its steps. There are no sub-tasks, priorities, estimates or custom fields: steps of one piece of work go on its checklist.
+A task has a title, a few lines saying what is wanted (the request), a brief when an agent does it (see "a task's brief"), its owner, who does it, where it came from (a chat, a person, the Factory, an automation), its state, what it waits on, an optional due date, an optional heading that groups it, the files or links it made, the files it uses, and an optional checklist of its steps. There are no sub-tasks, priorities, estimates or custom fields: steps of one piece of work go on its checklist.
 
 The list's sections are always in this order: Waiting on you, Waiting on others, Running, Up next, Done. Empty sections are absent. Under the Open chip, Up next and Done are folded rows at the foot with their counts ("› Up next 18", "› Done 221"); press one to open it. The first section the list draws is never folded: when every task is Up next, Up next starts open, and only the sections after it fold. Waiting on you shows three tasks, then "3 more". The first group in the list starts open and every later group starts folded, until you open it. Everyone shows all the work; Mine shows what you own, do, or need to answer. Work that ended without finishing sits in the appropriate waiting section, in the app's words: Failed (with its reason), Interrupted, Stopped by you (to whoever pressed Stop; everyone else reads "Stopped by Marco"), Didn't report back. A heading such as "Release 2.4" or "Factory" sits in the most urgent section any of its other tasks is in, with them under it. A task waiting on you is the exception: it is drawn under Waiting on you, with its heading's name in the Group column, and not again under its heading, whose "0 of 7 done" still counts it. So Waiting on you always holds the rows it counts.
 
@@ -66,13 +66,15 @@ Below 1100 pixels of content width, or while Afi's pane is open, selecting a tas
 
 Shift-click selects the visible range from the first selected task. Command-click, or Control-click on Linux, adds or removes a task. Shift with Up or Down extends a selection. Folded tasks are not included. A selection of several tasks stays marked in the list, and the pane says "3 tasks selected" with the controls they share: Done by, Owner, Due and Group, then "Only what all three allow". A row's checkbox selects or unselects it; it never marks it done. Clear returns to reading one task. One task is never a selection, so changing one task's Done by asks no question first. Below 1100 pixels of content width, or with Afi's pane open, the list stays when you select: the selection's pane sits above the rows, so you can keep adding to it.
 
-Done by offers only choices every selected task allows: the owner or workstream steward can change a doer, but completed tasks and Factory tasks cannot be handed over here. The choices are Afi, your chats in this workstream, You, and its people. Named agents and the Factory are not offered as replacements. When every selected task allows Afi and they are not all Afi's already, the pane opens with Afi chosen: “Give these N to Afi”, the consequences, Give and Cancel. Choosing another doer shows the same with its name. The owner is unchanged. Ready agent tasks start through the normal Start door; unfinished waits stay Up next. If one task is refused, the others are still handed over. The selection names each refused task and its reason; the list refreshes before you retry. The What happens section names a task’s predicted ask-first step when the workstream supplies one, from its ask rule. Past five tasks those lines are counted instead ("6 will ask you first, before anything is published or sent").
+Done by offers only choices every selected task allows: the owner or workstream steward can change a doer, but completed tasks and Factory tasks cannot be handed over here. The choices include Afi, your chats, you, and the project's people. A project's named agents and crews are offered when its server can run them. A Factory task is created by adding its job instead. When every selected task allows Afi and they are not all Afi's already, the pane opens with Afi chosen: “Give these N to Afi”, the consequences, Give and Cancel. Choosing another doer shows the same with its name. The owner is unchanged. Ready agent tasks start through the normal Start door; unfinished waits stay Up next. If one task is refused, the others are still handed over. The selection names each refused task and its reason; the list refreshes before you retry. The What happens section names a task’s predicted ask-first step when the workstream supplies one, from its ask rule. Past five tasks those lines are counted instead ("6 will ask you first, before anything is published or sent").
 
 A Personal workstream keeps its tasks on this computer; an organization workstream keeps them on the organization's server. They behave the same.
 
 ## who can answer a task's question — only the owner, Everyone means the first answer, the fallback after a day
 
 When a task needs a choice or an approval, it asks its owner and shows as "Needs Priya". Only the owner sees buttons on the question; anyone else sees who answers and may comment. Someone else pressing answer is refused with "only the task's owner answers its question".
+
+An Ask can name up to five files in the workstream that the question is about, and an agent can show an uploaded picture beside each answer so you can compare them before choosing. Only files in the task's own workstream can be named.
 
 A task can carry more than one Ask — approval by several people is several Asks, each with its one decider, and the task waits on all of them; an Ask with its own decider is answered by that person alone ("only Priya answers this Ask"). Others attach a view instead.
 
@@ -84,7 +86,7 @@ Every Ask you decide reaches you, not only the task's own: a task's second and t
 
 The amber dot and number on Inbox in the app's left rail count only what waits on you: a chat's question to you, every Ask you decide (a task's own, the decision check's, and the ones that reach you as a workstream's fallback person), and your work that was cut off before it finished (stopped by a restart, or ended without its report). Nothing else turns it amber. A task that failed is red in Tasks and is not counted; due dates, work sent back to someone else, and comments for you have their own Inbox rows without the dot. A workstream's number in the Work list counts the same things for that workstream.
 
-Who owns a new task: whoever asked for it. Work nobody asked for directly (from the Factory or a standing order) goes to the workstream's default owner.
+Who owns a new task: whoever asked for it. Work nobody asked for directly (from the Factory or an automation) goes to the workstream's default owner.
 
 ## who is doing this task — what Your chat means, Factory for Marco, and what the row says
 
@@ -109,15 +111,15 @@ When Afi makes a task it names who does it: Afi, a person in the workstream by n
 ## tick a person task, change the owner, move it to another workstream
 
 - Tick: a person's task is ticked by its owner or by the person doing it ("only the task's owner or the person doing it ticks it" otherwise). A task made for Marco, by you or by Add on Afi's cards, stays yours to answer for, and Marco ticks its checklist and marks it done, with no hand-over first. Ticking it unblocks the tasks that were waiting only on it: a person's task loses its "waiting on", and an Afi or chat task starts by itself (see *a workstream task starts automatically*) or, where it waits for a person's Start, stays in Up next with the line "Ready to start: <the ticked task> is done".
-- Change the owner: the **Owner** control under the title, or More › **Hand to someone**, which lists the workstream's other people. Anyone who can edit the workstream changes a task's owner to another person: anyone named on the workstream, or in one of the teams it is shared with. A task always has one owner, so Add task and the Owner control never offer Everyone (a task made with owner Everyone before keeps it until handed on). The thread says "Handed to Marco", and Marco's Inbox row says "handed to you by Priya". Taking a task yourself is not a hand-over and says nothing. Who does the work is a separate choice; see *change who does a task*.
+- Change the owner: the **Owner** control under the title, or More › **Hand to someone**, which lists the workstream's other people. The current owner or an organization operator with edit and governance access can transfer ownership to a workstream member who can edit. The task keeps its current owner until the transfer succeeds. Refresh the task if its revision changed. A task always has one owner, so Add task and the Owner control never offer Everyone (a task made with owner Everyone before keeps it until handed on). The thread says "Handed to Marco", and Marco's Inbox row says "handed to you by Priya". Taking a task yourself is not a hand-over and says nothing. Who does the work is a separate choice; see *change who does a task*.
 - Move: More › **Move to another workstream** moves a task, with its whole conversation, to another workstream you can edit. Tasks that waited on it here stop waiting. Only the task's owner or whoever looks after the workstream moves it.
 - Send back: see *send a done task back* below.
 
 Reading tasks needs view on the workstream; adding, commenting, handing on and sending back need edit.
 
-## who can stop or move a task — the owner or whoever looks after the workstream
+## why can't I stop someone else's task — who can stop or move a task
 
-Stopping a task or moving it to another workstream is for the task's owner and for whoever looks after the workstream (its steward, or anyone with full access to it). Anyone else who can edit is refused with "only the task's owner or whoever looks after this workstream can stop or move it", and the desk leaves Stop and Move to another workstream out of their More. They can still comment, hand it to someone or send it back. Answering a task's question stays the owner's alone, whoever looks after the workstream, and ticking a person's task is the owner's or the person's doing it.
+Stopping a task or moving it to another workstream is for the task's owner and for whoever looks after the workstream (its steward, or anyone with full access to it). Anyone else who can edit is refused with "only the task's owner or whoever looks after this workstream can stop or move it", and the desk leaves Stop and Move to another workstream out of their More. They can still comment or send it back. Answering a task's question stays the owner's alone, whoever looks after the workstream, and ticking a person's task is the owner's or the person's doing it.
 
 ## I answered Afi's question and nothing happened — an answer puts Afi back to work, unless the task still waits on other work
 
@@ -139,7 +141,7 @@ A task can wait on other tasks of the same workstream. That is the only ordering
 
 ## a plan — five or more tasks from one request wait for Start (Start all) and Change the plan
 
-When one request makes five or more tasks, they arrive as a plan: one heading in Up next with two buttons under it, **Start** and **Change the plan**. Nothing starts until someone presses Start (it was called Start all before). Start wakes the doer of every task of that heading an agent does (Afi, a named agent or crew, or a chat's agent) that waits on nothing unfinished, then shows those tasks Running. Pressing Start is consent for the whole plan: each of the rest starts by itself once what it waits on is done, with no other click, unless its own view says "Waits for you to start". Person tasks are not started (the person does them) and Factory tasks start at the Factory. Change the plan opens Afi's pane with "Change the plan for <name>: " typed, to say what should be different. On an organization's workstream the plan's Start starts every one of those tasks on the organization's server, each in a run of its own that begins from the task's request, never from a private chat. There are no chats on an organization's server, so when you ask Afi there for big work it makes the plan itself, every task done by Afi unless a person is to do it, and waits for Start; asked to coordinate, it reports how the plan is going in its pane.
+When one request makes five or more tasks, they arrive as a plan: one heading in Up next with two buttons under it, **Start** and **Change the plan**. Nothing starts until someone presses Start (it was called Start all before). Start wakes the doer of every task of that heading an agent does (Afi, a named agent or crew, or a chat's agent) that waits on nothing unfinished, then shows those tasks Running. Pressing Start is consent for the whole plan: each of the rest starts by itself once what it waits on is done, with no other click, unless its own view says "Waits for you to start". Person tasks are not started (the person does them) and Factory tasks start at the Factory. Change the plan opens Afi's pane with "Change the plan for <name> in <project>: " typed, to say what should be different. On a Personal workstream Afi then reshapes it as you: it renames tasks, changes what each waits on, moves a task within the heading, and changes who does a task that has not started (you, Afi, a crew in the project, or one of your chats there). Nothing starts until you press Start, and a task for the Factory becomes a Factory job only through its own card. On an organization's workstream the plan's Start starts every one of those tasks on the organization's server, each in a run of its own that begins from the task's request, never from a private chat. There are no chats on an organization's server, so when you ask Afi there for big work it makes the plan itself, every task done by Afi unless a person is to do it, and waits for Start; asked to coordinate, it reports how the plan is going in its pane.
 
 ## a Factory job is a task — its state, its question, never copied
 
@@ -183,7 +185,7 @@ This works in an organization workstream. A Personal workstream has only you in 
 
 ## someone left the workstream — who gets their tasks, handed to me, the remover, or the fallback
 
-When a person is removed from an organization workstream, each of their unfinished tasks there (and in every workstream inside it) is handed to whoever removed them, so it is theirs to hand on. Someone who takes themselves out leaves their tasks to the workstream's fallback person, or to the person who looks after the workstream when there is none. The thread says "Handed to Mia", by name. Done tasks keep who did them, and a person's own checkbox task moves with the hand-off. Anyone who can edit can hand a task on again by hand.
+When a person is removed from an organization workstream, each of their unfinished tasks there (and in every workstream inside it) is handed to whoever removed them, so it is theirs to hand on. Someone who takes themselves out leaves their tasks to the workstream's fallback person, or to the person who looks after the workstream when there is none. The thread says "Handed to Mia", by name. Done tasks keep who did them, and a person's own checkbox task moves with the hand-off. The new owner can hand the task on again.
 
 Someone removed from the whole organization is different: the tasks they owned go to the admin who removed them, into that admin's **Handed to you**, to hand on. A task given to someone invited who has not joined yet waits until they join.
 
@@ -324,10 +326,11 @@ These limits are fixed for now; nobody can change them in Settings yet. On a Per
 
 ## Afi paused a task to ask whether to continue — spending cap, budget, 60 steps, 15 minutes
 
-On an organization's server, a task Afi runs is **paused with a question to the task's owner, never failed**, when it reaches a limit:
+On an organization’s server, a standard Afi task run is **paused with a question to the task's owner, never failed**, when it reaches a limit:
 
 - **Spending:** past the task's cap, the question reads "Afi has spent $0.61 on this · keep going?". The cap is the workstream's **Start without asking** amount when one is set, and **$0.50** otherwise.
 - **The workstream's budget**, once it is spent. This is checked before the run spends anything and every few seconds while it runs; raise the budget first, or Afi pauses again.
+- **The project's monthly limit**, as its **At 100%** choice says. **Stop new paid work** (the default) pauses the run; Keep going checks the limit again, so raise it first. **Ask the owner first** pauses it too ("This project asks its owner at its monthly limit…"), and Keep going from someone who can change the project lets paid work go on until the month ends; they can also say Keep going from the project's monthly budget in People and rules, which covers chats and Factory jobs. **Keep going and tell me** never pauses; the project's spending shows it past the limit.
 - **Steps:** at 60 tool calls.
 - **Time:** at 15 minutes.
 
@@ -374,3 +377,79 @@ of dependent tasks that have not changed since deletion. It preserves newer edit
 and does not restore waits on prerequisites that have since been deleted. Both
 stores allow thirty seconds for the Undo request to arrive; after that it is
 refused. Afi has no task delete or restore tool: these are a person's actions.
+
+## Follow a task, close it as Won’t do, and read task spend
+
+On a compatible organization server, following a readable task is a private
+preference. New comments appear in Comments for you, and task reads include
+unread thread updates. Opening the task thread marks its updates as read.
+
+The owner or someone allowed to stop a task can close it as Won’t do with an
+optional reason. The task stays in the list with its owner and closes its open
+Asks. Tasks that depend on it still wait for completed work.
+
+Task detail and list reads include recorded USD when a task has settled agent
+spend or its Factory job has recorded lifetime spend.
+
+## Estimate and retry a failed Afi task
+
+On a compatible organization server, the task owner or someone who can stop
+the task can estimate a retry on a failed Afi task. Choose a model, a USD cap
+and any additional files from the project. Approve the estimate within two
+minutes. Changes to the task, project or those files require a fresh estimate.
+
+Retry keeps the owner, starts a separate attempt and retains the earlier
+failure, results, check and handoff. It needs a free run slot. A quoted retry
+stops at its limits and requires another estimate to continue after a failure.
+It does not restart itself on a provider error or server restart.
+
+## Retry when named project files arrive
+
+Estimate a retry with exact file names, then approve the quote to arm it.
+The server waits until each name matches one live project file. It checks
+today's access, task revision and pricing, then starts one attempt within the
+approved cap. A restart preserves the armed trigger. Cancel it from the task
+using the current revision. If the task changes before the files arrive,
+cancel the earlier trigger and estimate it again. The trigger runs on the model
+its estimate priced. If the server's model changes before the files arrive, the
+trigger does not run: it stops as **needs a new estimate** (state
+`needs_quote`), keeps the model it was quoted on, and the task's history says
+the server's model changed. Estimate it again and arm the new quote.
+
+## Save and apply a project template
+
+A space's steward can save task headings, project rules and standing-order
+definitions as a template. Someone who can read the space can preview the
+template for a new project they may create. Approve the current preview
+within five minutes. A change to the template or destination needs a new
+preview.
+
+Orders are off by default. Preview activation and explicitly approve it to
+switch on the chosen orders. Each templated order asks before its first
+run. The new project takes the template's written rules and approval
+scope. Its normal settings govern permission to spend, publish or send.
+
+## Follow task changes and see what needs attention
+
+Your task follows and thread read positions are private to you. Followed
+tasks show new thread activity. Opening a task's thread marks it read.
+A follow shows when you started it. Only you can start your own follow;
+Afi and agents cannot follow on your behalf. New saved versions of a
+followed page or document name who saved each one.
+
+Work can point to an open Ask you can answer or the next approval in a
+Factory job. The engine estimates when an approval may be ready only
+when it has at least three matching observations from jobs you can see
+in the same workstream.
+
+## Approve a summary of a followed item
+
+A connected app can request a price for summarizing a followed task,
+project, page or document in a workstream you can edit. Approve the quote
+within two minutes before Afi uses the selected model. The quote covers
+the item's current revision. For a page or document it also names the
+latest saved version, which supplies the text.
+
+An updated revision or saved version needs a new quote. A saved summary
+for the current revision can be retrieved without another charge.
+The server limits summary spending to $0.25 per viewer per UTC day.

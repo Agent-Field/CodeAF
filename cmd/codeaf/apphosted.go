@@ -11,6 +11,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -38,6 +39,9 @@ type appHostedRow struct {
 	// Verbs is what the server's policy lets this person do in the chat, as it stood when the
 	// list was read. The server is the only party that decides it.
 	Verbs []string `json:"verbs"`
+	// Title is the chat's own title. The server sends it only on a row that opens the chat
+	// (its own, or one shared with this person), so a list names the chat before it is opened.
+	Title string `json:"title"`
 }
 
 func (o appHostedOpen) dial(ask appOpenAsk) (*appConn, error) {
@@ -190,7 +194,7 @@ func appHostedRowView(org string, row appHostedRow, own bool, door *orgDoor) app
 		at = row.Created.Time
 	}
 	return appwire.Agent{
-		ID: appwire.HostedAgentID(row.ID, org), State: state, UpdatedAt: at, LastActiveAt: row.LastActive.Time,
+		ID: appwire.HostedAgentID(row.ID, org), Title: door.clean(row.Title), State: state, UpdatedAt: at, LastActiveAt: row.LastActive.Time,
 		Hosted: appHostedFacts(appHostedRef{org: org, session: row.ID}, row, own, door),
 	}
 }
@@ -205,7 +209,7 @@ func (b *appBackend) readHostedList(ctx context.Context, org string, door *orgDo
 	if callErr != nil {
 		// With hosted chats off, the server has no list route.
 		var refusal *orgDoorError
-		if !errors.As(callErr, &refusal) || refusal.status != http.StatusNotFound || refusal.serverSaid {
+		if !errors.As(callErr, &refusal) || refusal.status != http.StatusNotFound || (refusal.serverSaid && refusal.words != api.EndpointNotFound) {
 			return appwire.HostedListResult{}, appHostedDoorError(door, callErr)
 		}
 	}
@@ -246,8 +250,11 @@ func (b *appBackend) HostedList(org string) (appwire.HostedListResult, error) {
 			if a == nil {
 				continue
 			}
-			// The server has confirmed that this caller can read the chat.
-			row.Title = a.view.Title
+			// The server has confirmed that this caller can read the chat. The open chat's own title is
+			// the newer word; until it has one, the list's stands.
+			if a.view.Title != "" {
+				row.Title = a.view.Title
+			}
 			if a.live != nil && a.live.conn.hosted.door.token == door.token && sameOrigin(a.live.conn.hosted.door.base, door.base) {
 				a.view.Hosted = row.Hosted
 				row.State = a.view.State
@@ -289,6 +296,10 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	defer door.http.CloseIdleConnections()
 	if len(ask.Attachments) > 0 {
 		return appwire.Agent{}, appHostedAttachments(door.host)
+	}
+	// A hosted conversation keeps no reads, as its agents.send refuses them.
+	if len(ask.Reads) != 0 {
+		return appwire.Agent{}, b.RefuseHostedAction(ask.Org)
 	}
 	if err := (session.Submission{ClientID: ask.ClientID}).Check(); err != nil {
 		return appwire.Agent{}, appEngineError(err)

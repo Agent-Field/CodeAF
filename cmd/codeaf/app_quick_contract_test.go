@@ -73,7 +73,7 @@ func TestAppTaskListAndPagesExcludeQuickWorkAcrossAReopen(t *testing.T) {
 		if err != nil || len(list) != 1 || list[0].ID != id+":1" {
 			t.Fatalf("live overlay resurrected quick work: %+v (%v)", list, err)
 		}
-		hits := backend.searchTasks("CONTRACT", 1)
+		hits, _ := backend.searchTasks("CONTRACT", 1)
 		if len(hits) != 1 || hits[0].ID != id+":1" {
 			t.Fatalf("quick work consumed the search limit: %+v", hits)
 		}

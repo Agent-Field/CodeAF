@@ -82,6 +82,7 @@ func (st *Store) UnreadPageComments(ws, person string) ([]factory.PageCommentThr
 // OpenPageComments is how many open threads each page of ws holds; a page
 // with none is absent.
 func (st *Store) OpenPageComments(ws string) (map[string]int, error) {
+	note("OpenPageComments")
 	out := map[string]int{}
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {

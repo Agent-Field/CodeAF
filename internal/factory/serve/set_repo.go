@@ -94,6 +94,8 @@ func (h *Handler) setRepo(w http.ResponseWriter, r *http.Request, it factory.Ite
 		}
 		cur.Repo, cur.Places = repo, []string{repo}
 		cur.Stages = factory.CopyStages(stages)
+		cur.SelectedPipeline = "default"
+		cur.ForgetPipeline()
 		cur.Route, cur.RouteRefused = "", ""
 		cur.RepoSetBy = who
 		if cur.RepoSetBy == "" {

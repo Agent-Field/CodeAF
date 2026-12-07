@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/cell"
 	preferences "github.com/Agent-Field/codeaf/internal/config"
@@ -21,6 +22,7 @@ import (
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/trace"
 )
@@ -103,12 +105,13 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 	config.System = clientToolsWithoutSections(config.System)
 	if pair, ok := a.ConversationModelPair(); ok && config.ConversationModels == nil {
 		pair.Main = config.Model
-		if config.OneModel || pair.Fallback == pair.Main {
+		if (config.OneModel && !config.DefaultPinned) || pair.Fallback == pair.Main {
 			pair.Fallback = ""
 		}
 		config.ConversationModels = &pair
 	}
 	config.JobBudget = a.jobBudgetOf()
+	config.ModelSpendGuard = a.config.ModelSpendGuard
 	// THE CHILD ACTS FOR THE SAME AGENT. A task worker hangs its own fragment
 	// off the agent's DID (agent_identity.go); any other child acts as its
 	// builder does.
@@ -349,6 +352,11 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 		// the header repeats that name rather than minting a second one. A
 		// legacy flat session hands "" and the file names itself, exactly as it
 		// always did.
+		leaveAssembly, err := beginJournalAssembly(config.SessionFile, config.JournalHandoff)
+		if err != nil {
+			return nil, err
+		}
+		defer leaveAssembly()
 		file, replayed, err := openSessionFile(config.SessionFile, config.Workspace, config.Model, config.Place.ID())
 		if err != nil {
 			return nil, err
@@ -1213,22 +1221,26 @@ func (a *Agent) submitTextAnswer(ctx context.Context, text string, person *messa
 	// A @ team or chat in the words is a reference, and the model needs a
 	// bounded digest of it (mention.go). The journal keeps the words as typed.
 	said := text
-	if note := a.mentionNote(text); note != "" {
-		text = text + "\n\n" + note
-	}
-	// A PERSON'S TURN OPENS ON WHAT IS RUNNING, while anything is (plandigest.go
-	// states why it is pushed rather than asked for). The digest is read here,
-	// on the person's own door, and nowhere else: a wake note, a job's ending
-	// and a steer are not sentences that can change what a task should do, and
-	// the block is the empty string whenever no run is live, which is every turn
-	// of most conversations.
-	if digest := a.planDigest(); digest != "" {
-		user := planDigested(digest, text)
-		user.said = said
-		user.person = person
-		user.answer = answer
-		user.fromPerson = !answer
-		return a.submitUser(ctx, user)
+	// A read-only brief carries a fixed set of recorded facts. Treat mentions
+	// and skill names in those facts as data instead of expanding them.
+	if !a.config.automationReadOnlyBrief {
+		if note := a.mentionNote(text); note != "" {
+			text = text + "\n\n" + note
+		}
+		// A PERSON'S TURN OPENS ON WHAT IS RUNNING, while anything is (plandigest.go
+		// states why it is pushed rather than asked for). The digest is read here,
+		// on the person's own door, and nowhere else: a wake note, a job's ending
+		// and a steer are not sentences that can change what a task should do, and
+		// the block is the empty string whenever no run is live, which is every turn
+		// of most conversations.
+		if digest := a.planDigest(); digest != "" {
+			user := planDigested(digest, text)
+			user.said = said
+			user.person = person
+			user.answer = answer
+			user.fromPerson = !answer
+			return a.submitUser(ctx, user)
+		}
 	}
 	user := userText(text)
 	if text != said {
@@ -1257,7 +1269,7 @@ func (a *Agent) submitUser(ctx context.Context, user userMessage) (<-chan Event,
 	}
 	a.owedResumeNews(user)
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return nil, errors.New("session: agent is closed")
 	}
@@ -1271,7 +1283,7 @@ func (a *Agent) submitUser(ctx context.Context, user userMessage) (<-chan Event,
 	// message that arrives mid-turn is journaled like any other, and what the
 	// journal keeps is what the person said — the block rides the message the
 	// model reads and nothing else.
-	if user.bash == "" {
+	if user.bash == "" && !a.config.automationReadOnlyBrief {
 		a.attachTurnSkillsLocked(&user)
 	}
 	if a.running {
@@ -1358,7 +1370,7 @@ func (a *Agent) Attach() (events <-chan Event, running bool, stop func()) {
 	// it closes the hub, so a hub read here with running set cannot already be
 	// closed. Closed or nil is handled anyway, because Close does not run
 	// through the turn seam.
-	if a.closed || !a.running || a.hub == nil {
+	if a.closed || a.journalClosing || !a.running || a.hub == nil {
 		a.mu.Unlock()
 		return nil, false, func() {}
 	}
@@ -1410,7 +1422,7 @@ func (a *Agent) AttachReplay() (entries []DisplayEntry, events <-chan Event, sto
 }
 
 func (a *Agent) attachReplayLocked() (entries []DisplayEntry, events <-chan Event, stop func()) {
-	if a.closed || !a.running || a.hub == nil {
+	if a.closed || a.journalClosing || !a.running || a.hub == nil {
 		return shapeEntries(a.messages, a.file, a.presentation), nil, func() {}
 	}
 	// The hub cannot already be closed here: the turn's goroutine clears
@@ -2515,7 +2527,7 @@ func (a *Agent) followUpMarked(text string, person *messagePresentation, mustCal
 	var retired []Question
 	defer func() { a.sayTheQuestionsCameDown(retired) }()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return nil, errors.New("session: agent is closed")
 	}
 	if a.workStopped {
@@ -2564,7 +2576,7 @@ func (a *Agent) nextFollowUpLocked(completed bool) (followUp, bool) {
 	if len(a.followups) == 0 {
 		return followUp{}, false
 	}
-	if !completed || a.closed {
+	if !completed || a.closed || a.journalClosing {
 		a.dropFollowUpsLocked()
 		return followUp{}, false
 	}
@@ -2729,16 +2741,7 @@ func (a *Agent) Compact(ctx context.Context) error {
 // (internal/tui3), and a person who types the old form gets the pass they asked
 // for rather than an error about a machine that used to exist.
 func (a *Agent) CompactWithFocus(ctx context.Context, _ string) error {
-	a.settingsWrites.Add(1)
-	defer a.settingsWrites.Add(-1)
-	if err := a.CheckSettingsWork(); err != nil {
-		return err
-	}
-	_, skipped, err := a.compactWithPolicyResult(ctx, nil, a.requestedCompactPolicy())
-	if err == nil && skipped != "" {
-		return &SummarySkipped{Why: skipped}
-	}
-	return err
+	return a.CompactObserved(ctx, nil)
 }
 
 // sessionCompleter is the Completer every request goes through, and it does two
@@ -2895,11 +2898,12 @@ func (f sessionCompleter) FallbackModels(model string) []string {
 func (a *Agent) Close() (saveErr error) {
 	defer a.releaseSealsAfterClose()
 	defer func() { saveErr = SavingError(a.config.SessionFile, saveErr) }()
-	forgetLiveJournal(a)
 	// A pass a surface asked for outside any turn ends with the conversation.
 	a.mu.Lock()
+	a.journalClosing = true
 	cutPass := a.cutManualPassLocked()
 	a.mu.Unlock()
+	turnRunDoors.Delete(a)
 	cutPass()
 	// WHAT THE RECORD ALREADY HOLDS IS SETTLED BEFORE THE DOOR SHUTS, so an idle
 	// session that read a landing in its last turn does not re-tell it tomorrow.
@@ -3185,7 +3189,7 @@ func (a *Agent) Close() (saveErr error) {
 		default:
 			// A capture seat must see the stopped worker's final transcript.
 			// Other seats keep their existing deferred journal close.
-			if _, saves := a.config.seat().(procexec.Drainer); !saves {
+			if !procexec.Captures(a.config.seat()) {
 				a.finishCloseWhenStopped()
 				return nil
 			}
@@ -4395,7 +4399,7 @@ func (a *Agent) enqueueNextTurnNote(text string) bool {
 	note.authored = true
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return false
 	}
 	if a.running {
@@ -4429,7 +4433,7 @@ func (a *Agent) enqueueAmbient(note userMessage) bool {
 	note.authored = true
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return false
 	}
 	a.ambient = append(a.ambient, note)
@@ -4494,7 +4498,7 @@ func (a *Agent) enqueueNote(note userMessage) bool {
 func (a *Agent) enqueueNoteLocked(note userMessage, text string) (taken bool, receipt func(string), why string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || (note.closeKey != "" && a.running) {
+	if a.closed || a.journalClosing || (note.closeKey != "" && a.running) {
 		return false, nil, ""
 	}
 	if held := a.standingHoldLocked(note.cause); held.verdict == wakeHolds {
@@ -4712,7 +4716,7 @@ func (a *Agent) handOverTaskNews(settled func()) {
 func (a *Agent) resumeTurn(ctx context.Context) <-chan Event {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || a.running || !a.opened {
+	if a.closed || a.journalClosing || a.running || !a.opened {
 		return nil
 	}
 	return a.startTurnLocked(ctx, userMessage{}, nil)
@@ -5000,7 +5004,7 @@ func (a *Agent) wakeRefusalLocked(answersPerson, answer bool) (wakeGate, string)
 		}
 	}
 	switch {
-	case a.closed:
+	case a.closed || a.journalClosing:
 		return wakeGateClosed, "its conversation has closed"
 	case a.running:
 		return wakeGateRunning, ""
@@ -5614,6 +5618,12 @@ func (s *eventStream) pump() {
 // from this display shape even though the journal keeps it for model continuity;
 // nothing about the wire itself is shown to the person.
 type DisplayEntry struct {
+	// DisplayExtras holds the facts most entries never carry, behind one
+	// pointer so an entry without them costs eight bytes for all of them
+	// (TestMediaAttemptCostsDisplayEntryNoBytes). It is EMBEDDED so the JSON
+	// a remote surface reads keeps every field at the top level; nil is none,
+	// and the accessors below read it nil-safely.
+	*DisplayExtras
 	// RunID is the immutable producing turn, absent on legacy records.
 	RunID string
 	// Role is "user" | "assistant" | "tool" | "note" | "aside".
@@ -5634,8 +5644,6 @@ type DisplayEntry struct {
 	// Pass is a compaction pass a READER placed in a listing it built from a
 	// [Record] ([Record.Passes]); this package's own shaping never sets it.
 	Pass *CompactionFact
-	// CompletionTasks keeps the receipt's original task identities independently of the later answer's attribution.
-	CompletionTasks []TaskReplyTag
 	// RoutineCompletion is a delivery receipt whose full result belongs to
 	// its task or process. It is retained as data rather than another chat row.
 	RoutineCompletion bool
@@ -5813,6 +5821,86 @@ type DisplayEntry struct {
 	At time.Time
 }
 
+// DisplayExtras is what an entry carries only now and then. Read it through
+// [DisplayEntry]'s accessors; write it through the setters, which allocate it
+// only for a value that is set.
+type DisplayExtras struct {
+	// RefKey is the fingerprint of the transcript message this entry was told
+	// from, on that message's first entry only: the key its store row was
+	// posted under ([MessageRefKey]).
+	RefKey string
+	// ThinkingMS is how long the model thought before an assistant message,
+	// in milliseconds, as its journal line keeps it; zero where it did not
+	// think or the line predates the reading.
+	ThinkingMS int64
+	// CompletionTasks keeps the receipt's original task identities independently of the later answer's attribution.
+	CompletionTasks []TaskReplyTag
+}
+
+// newDisplayExtras is the extras a told entry starts with, nil when it has none.
+func newDisplayExtras(thinkingMS int64, completionTasks []TaskReplyTag) *DisplayExtras {
+	if thinkingMS == 0 && completionTasks == nil {
+		return nil
+	}
+	return &DisplayExtras{ThinkingMS: thinkingMS, CompletionTasks: completionTasks}
+}
+
+// RefKey is [DisplayExtras.RefKey], "" when the entry carries none.
+func (e DisplayEntry) RefKey() string {
+	if e.DisplayExtras == nil {
+		return ""
+	}
+	return e.DisplayExtras.RefKey
+}
+
+// ThinkingMS is [DisplayExtras.ThinkingMS], zero when the entry carries none.
+func (e DisplayEntry) ThinkingMS() int64 {
+	if e.DisplayExtras == nil {
+		return 0
+	}
+	return e.DisplayExtras.ThinkingMS
+}
+
+// CompletionTasks is [DisplayExtras.CompletionTasks], nil when the entry carries none.
+func (e DisplayEntry) CompletionTasks() []TaskReplyTag {
+	if e.DisplayExtras == nil {
+		return nil
+	}
+	return e.DisplayExtras.CompletionTasks
+}
+
+// extras is the entry's extras, allocated on first write.
+func (e *DisplayEntry) extras() *DisplayExtras {
+	if e.DisplayExtras == nil {
+		e.DisplayExtras = &DisplayExtras{}
+	}
+	return e.DisplayExtras
+}
+
+// SetRefKey sets [DisplayExtras.RefKey]; "" on an entry with none leaves it none.
+func (e *DisplayEntry) SetRefKey(key string) {
+	if key == "" && e.DisplayExtras == nil {
+		return
+	}
+	e.extras().RefKey = key
+}
+
+// SetThinkingMS sets [DisplayExtras.ThinkingMS]; zero on an entry with none leaves it none.
+func (e *DisplayEntry) SetThinkingMS(ms int64) {
+	if ms == 0 && e.DisplayExtras == nil {
+		return
+	}
+	e.extras().ThinkingMS = ms
+}
+
+// SetCompletionTasks sets [DisplayExtras.CompletionTasks]; nil on an entry with none leaves it none.
+func (e *DisplayEntry) SetCompletionTasks(tasks []TaskReplyTag) {
+	if tasks == nil && e.DisplayExtras == nil {
+		return
+	}
+	e.extras().CompletionTasks = tasks
+}
+
 // PersonMark is what a person's message carried beyond the words a reading
 // shows, as the door that sent it recorded it on the message's own line.
 type PersonMark struct {
@@ -5964,18 +6052,20 @@ func shapeEntries(messages []ai.Message, journal *sessionFile, indexes ...*prese
 	return shapeInto(messages, journal, nil, indexes...)
 }
 
-// shapeWithSteps is [shapeEntries] with each factory step line's mark
-// (its presentation's FactoryStep) by the index of its entry; nil when no line
-// has one. A record keeps the marks there ([Record.Progress]).
-func shapeWithSteps(messages []ai.Message, journal *sessionFile) ([]DisplayEntry, map[int]factory.StepProgress) {
-	var steps map[int]factory.StepProgress
-	entries := shapeInto(messages, journal, &steps)
-	return entries, steps
+// recordEntryFacts are sparse display facts, indexed by the shaped entry.
+type recordEntryFacts struct {
+	steps map[int]factory.StepProgress
+	refs  map[int][]replyrefs.Reference
 }
 
-// shapeInto is the shaping, putting each step line's mark into steps when it
-// is given.
-func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]factory.StepProgress, indexes ...*presentationIndex) []DisplayEntry {
+func shapeWithRecordFacts(messages []ai.Message, journal *sessionFile) ([]DisplayEntry, recordEntryFacts) {
+	var facts recordEntryFacts
+	entries := shapeInto(messages, journal, &facts)
+	return entries, facts
+}
+
+// shapeInto puts optional record facts beside the entries.
+func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFacts, indexes ...*presentationIndex) []DisplayEntry {
 	var presentation *presentationIndex
 	if journal != nil {
 		presentation = journal.presentation
@@ -5988,7 +6078,20 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 	// transcript full of tool batches is not grown a power of two at a time.
 	entries := make([]DisplayEntry, 0, countEntries(messages))
 	var replyTags []TaskReplyTag
+	var refs replyrefs.List
+	var refsRun string
+	// Each message's first entry carries the fingerprint its store row was
+	// posted under ([MessageRefKey]); the rest of a batch carry none.
+	refFrom, refKey := 0, ""
+	stampRef := func() {
+		if refKey != "" && len(entries) > refFrom {
+			entries[refFrom].SetRefKey(refKey)
+		}
+		refKey = ""
+	}
 	for _, msg := range messages {
+		stampRef()
+		refFrom, refKey = len(entries), MessageRefKey(msg)
 		// THE MODEL'S PRIVATE CONTEXT IS NOT CONVERSATION. Use the same rule
 		// as compaction's count so hidden guidance cannot move the history seam.
 		if entryRows(msg) == 0 {
@@ -6062,7 +6165,7 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 			Role:              role,
 			RunID:             run,
 			RoutineCompletion: routineCompletion,
-			CompletionTasks:   completionTaskTags(journal, msg, routineCompletion, presentation),
+			DisplayExtras:     newDisplayExtras(journal.thought(msg), completionTaskTags(journal, msg, routineCompletion, presentation)),
 			Answer:            role == "assistant" && !interrupted && (len(msg.ToolCalls) == 0 || update),
 			Addressed:         role == "aside" && attention || role == "assistant" && (update || interrupted && explicitlyHuman),
 			Interrupted:       interrupted,
@@ -6082,11 +6185,25 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 		})
 		// A STEP LINE'S MARK GOES BESIDE THE ENTRY, never on it: nearly no
 		// entry has one, and an entry is paid for on every line of every record.
-		if step != nil && steps != nil {
-			if *steps == nil {
-				*steps = map[int]factory.StepProgress{}
+		if facts != nil {
+			if step != nil {
+				if facts.steps == nil {
+					facts.steps = map[int]factory.StepProgress{}
+				}
+				facts.steps[len(entries)-1] = *step
 			}
-			(*steps)[len(entries)-1] = *step
+			if role == "user" || run != "" && refsRun != run {
+				refs, refsRun = nil, run
+			}
+			if role == "assistant" || interrupted && role == "aside" {
+				clean, _ := afiresult.ParseAnchors(displayText)
+				if named := refs.Match(clean); len(named) > 0 {
+					if facts.refs == nil {
+						facts.refs = map[int][]replyrefs.Reference{}
+					}
+					facts.refs[len(entries)-1] = named
+				}
+			}
 		}
 		var rejectionCounts map[string]int
 		for callIndex := range msg.ToolCalls {
@@ -6117,6 +6234,9 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 			// the anchor the narration was recorded against. Every call that is
 			// not a batch anchor answers empty and carries nothing.
 			told, family := journal.caption(call.ID)
+			if facts != nil && answered && !result.rejected && !result.refused {
+				refs.Add(replyrefs.Read(call.Function.Name, result.text))
+			}
 			entries = append(entries, DisplayEntry{
 				Role:   "tool",
 				RunID:  run,
@@ -6160,6 +6280,7 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 			}
 		}
 	}
+	stampRef()
 	return entries
 }
 

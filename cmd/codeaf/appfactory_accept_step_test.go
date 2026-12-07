@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -95,5 +96,52 @@ func TestAcceptStepRefusesOtherPersonAndAStepThatMakesTheWork(t *testing.T) {
 	after, err := f.st.Get(write.ID)
 	if err != nil || after.State != factory.StateNeedsYou || after.Stream.Phases[0].State != factory.PhaseWaiting {
 		t.Fatalf("a refused accept moved the job: %s %v", after.State, err)
+	}
+}
+
+func TestAcceptStepAnswersCurrentProofAfterAnEarlierAnswer(t *testing.T) {
+	f := startActionFactory(t)
+	alice := signedIn(t, f, 1, "alice")
+	job := stuckTestJob("alice")
+	job.NeedsAt = time.Now().UTC()
+	job.Question = "proof could not show GPU rendering; accept it as it stands?"
+	job.Stages[1] = factory.Stage{Name: "proof", Until: factory.UntilProven, On: true}
+	job.Stages = job.Stages[:2]
+	job.Stream.Phases[1] = factory.Phase{Name: "proof", State: factory.PhaseWaiting, Round: 2, Result: &factory.StageResult{
+		Claims: []factory.Claim{{Text: "GPU rendering works", CannotShow: "no GPU here"}},
+	}}
+	job.Stream.Phases = job.Stream.Phases[:2]
+	job.AnsweredQuestions = []factory.Question{{
+		ID: "earlier", Text: "Which approach?", Kind: "scope",
+		Answer: &factory.Answer{By: "alice", Text: "Use the simple one"},
+	}}
+	it := f.create(t, job)
+	// Normalize a directly seeded item the same way the runner's first write does.
+	if err := f.st.Annotate(it.ID, func(*factory.Item) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	read := alice.job(t, it.ID)
+	params := alice.params(t, it.ID, map[string]any{"question_id": read.NeedsYou.Question.ID})
+	if err := f.st.Annotate(it.ID, func(cur *factory.Item) error {
+		cur.BriefWriting = &factory.BriefWriting{}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after := alice.job(t, it.ID)
+	if after.NeedsYou.Question.ID != read.NeedsYou.Question.ID || after.Version == read.Version {
+		t.Fatalf("want a bookkeeping revision of the same question: before %d %s, after %d %s", read.Version, read.NeedsYou.Question.ID, after.Version, after.NeedsYou.Question.ID)
+	}
+	legacy := alice.params(t, it.ID, map[string]any{"expect": map[string]any{"version": read.Version}})
+	alice.refused(t, "factory.job_accept_step", legacy, appwire.CodeStale)
+	if out := alice.act2(t, "factory.job_accept_step", params); out.Current == nil || out.Current.Can.AcceptStep {
+		t.Fatalf("accept did not settle the current question: %+v", out)
+	}
+	stored, err := f.st.Get(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record := stored.Stream.Phases[1].Accepted; record == nil || record.By != factory.AcceptedByOwner {
+		t.Fatalf("proof acceptance not recorded: %+v", record)
 	}
 }

@@ -125,6 +125,19 @@ func TestAppCrewDecisionIsAnAskAndAnsweringItDecides(t *testing.T) {
 	if len(asks) == 0 || asks[len(asks)-1].ID != opened.ID {
 		t.Fatalf("the agent's asks = %+v", asks)
 	}
+	changed := errors.New("revision changed")
+	err = backend.AnswerAskWith(agent.ID, opened.ID, appwire.AskAnswer{
+		Option: "fri", BatchItem: opened.ID,
+		BeforeCommit: func(asks []appwire.Ask) error {
+			if len(asks) != 1 || !reflect.DeepEqual(asks[0], opened) {
+				t.Fatalf("commit targets: %+v", asks)
+			}
+			return changed
+		},
+	})
+	if !errors.Is(err, changed) {
+		t.Fatalf("checked answer: got %v, want %v", err, changed)
+	}
 	if err := backend.AnswerAsk(agent.ID, opened.ID, "mon", ""); err != nil {
 		t.Fatal(err)
 	}

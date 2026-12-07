@@ -172,6 +172,10 @@ type UsageLine struct {
 	// reads as money it may have to stop and a page reads as unknown. It is
 	// never inferred from a zero price, a direct key, a label or a sign-in.
 	Billing string `json:"billing,omitempty"`
+	// Provider is which account road answered — its source id, else its
+	// address's host — stamped by the transport per attempt. Absent is
+	// nobody said, which is every row before this field.
+	Provider string `json:"provider,omitempty"`
 	// BillingBasis is the statement Billing came from — `door:<source>/<door>`
 	// or `overflow:<door>` — and is present exactly when Billing is.
 	BillingBasis string `json:"billing_basis,omitempty"`
@@ -202,6 +206,13 @@ type UsageLine struct {
 	// provider knows, not a pretty name: a page that wants "opus 4.1" makes that
 	// word itself, from one place, the way every other surface does.
 	Model string `json:"model,omitempty"`
+	// ModelRequested is the id the call went out asking for, written only when
+	// it differs from Model. A floating alias such as
+	// `~deepseek/deepseek-v4-flash-latest` resolves on the router's side per
+	// request, so Model is the concrete id the answer named and this keeps the
+	// alias the configuration carried. Absent means the two were the same, or
+	// the row predates the field.
+	ModelRequested string `json:"model_requested,omitempty"`
 	// Role is WHAT the call was for — "title", "guardian", "planner" — on
 	// every call that went through the role registry and named itself at the
 	// billing door, and empty on the rest, including every call a turn makes
@@ -1440,6 +1451,7 @@ func (a *Agent) recordUsageLine(call bankedCall) error {
 		At:              now,
 		Day:             now.Local().Format(usageDayLayout),
 		Model:           strings.TrimSpace(call.model),
+		ModelRequested:  requestedModel(call.requested, call.model),
 		Calls:           used.Calls,
 		Input:           used.Input,
 		Output:          used.Output,
@@ -1809,4 +1821,14 @@ func TranscriptCacheReads(path string) map[string]int {
 		}
 	}
 	return reads
+}
+
+// requestedModel is what a row records as asked for: the asked id when it is
+// not the one that answered, and nothing when they agree.
+func requestedModel(requested, answered string) string {
+	requested = strings.TrimSpace(requested)
+	if requested == strings.TrimSpace(answered) {
+		return ""
+	}
+	return requested
 }

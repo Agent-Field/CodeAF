@@ -53,6 +53,8 @@ type Job struct {
 	BeforeWrite func(context.Context) error
 	// Lifetime ends with the job, rather than with one stage round.
 	Lifetime context.Context
+	// ProcessMarker identifies this drive’s local processes at cleanup.
+	ProcessMarker string
 	// PendingSpend retains the existing worker report path while owned work
 	// can still bank a receipt. Calling the returned function settles one unit.
 	PendingSpend func() func()
@@ -83,6 +85,10 @@ type Job struct {
 	Last *factory.StageResult
 	// Dir is the repository's checkout on this machine, "" when unknown.
 	Dir string
+	// KeepClaimFile keeps the bytes of a file a claim names with the job,
+	// under its content id ([factory.ClaimFile.ID]). Nil keeps none, and a
+	// report whose claims name files is refused.
+	KeepClaimFile func(id string, data []byte) error
 	// Rules are the sentences every step must follow: the repository's own
 	// `rules` and the factory's (the job's [factory.Item.House]), in that
 	// order, each once. A chat step's brief quotes them; nil says nothing.
@@ -90,6 +96,10 @@ type Job struct {
 	// Steer delivers the person's words while the round runs; a chat stage
 	// hands them to its conversation, a check ignores them.
 	Steer <-chan string
+	// StepMessages delivers a person's message for one step while the round
+	// runs ([StepMessageRequest]); a chat stage hands one for its own step to
+	// its conversation and answers on Done, a check never reads it.
+	StepMessages <-chan StepMessageRequest
 	// ModelSelections delivers the latest complete model/policy choice while a
 	// round runs. Later rounds open on the same choice recorded on Item.
 	ModelSelections <-chan ModelSelection
@@ -102,6 +112,13 @@ type Job struct {
 	SyncPRBase func(context.Context) (string, error)
 	// Verification publishes engine-owned running check facts, not chat prose.
 	Verification func(*factory.StepVerification)
+	// Copies records how far a fanned-out step's copies have got, as the
+	// conversation hands them out and they end. Nil for a step that does not
+	// fan out.
+	Copies func(factory.StepCopies)
+	// Checks records the verification checks the step's conversation ran and
+	// saw end this round, as they end.
+	Checks func(factory.StepChecks)
 	// Spend reports model cost the round incurred, in dollars, as it happens.
 	Spend func(usd float64)
 	// Resume names the conversation a pause cut short (a chat stage's
@@ -173,6 +190,12 @@ type Options struct {
 	// person stops the job, and it cancels the run then. Nil refuses a RunOn
 	// job with the words below.
 	Remote func(ctx context.Context, job int) error
+	// SpendCapClear says whether a repo, team or organization monthly cap
+	// that paused a job now leaves room for the refused call's quote: the zero
+	// stop when it does, else the cap still in the way. A yes runs the step
+	// again only when it is clear. Nil, or an error, runs the step again and
+	// leaves the model door to judge it.
+	SpendCapClear func(ctx context.Context, job int, stop factory.SpendCapStop) (factory.SpendCapStop, error)
 	// AgentFieldAnswer carries a person's decision on an AgentField run's
 	// pause to the control plane, as the runner that started the run (the
 	// one that holds its key and owns it there): nil when it was taken or the

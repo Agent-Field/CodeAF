@@ -8,6 +8,10 @@ import "github.com/Agent-Field/codeaf/internal/factory"
 // line (Afi reads it), and whether anyone has set it up yet. SetUp false is
 // an organization whose operator lands on Afi's set-up conversation.
 type OrgProfile struct {
+	// FactoryURL names the separate Factory attached to this organization.
+	FactoryURL      string `json:"factory_url,omitempty"`
+	FactoryRevision int    `json:"factory_revision,omitempty"`
+
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	SetUp       bool   `json:"set_up"`

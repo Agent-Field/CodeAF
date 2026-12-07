@@ -164,7 +164,7 @@ func wireCompetenceMap(read competence.Map) appwire.CompetenceMap {
 func wireCompetenceEvidence(page competence.EvidencePage) appwire.CompetenceEvidence {
 	out := appwire.CompetenceEvidence{
 		Model: page.Model, Scope: page.Scope, NextCursor: page.NextCursor,
-		Counts: appwire.CompetenceCounts{All: page.Counts.All, Passed: page.Counts.Passed, Failed: page.Counts.Failed, Undone: page.Counts.Undone},
+		Counts: appwire.CompetenceCounts{All: page.Counts.All, Passed: page.Counts.Passed, Failed: page.Counts.Failed, Undone: page.Counts.Undone, Unchecked: page.Counts.Unchecked},
 		Items:  make([]appwire.CompetenceItem, 0, len(page.Items)),
 	}
 	for _, item := range page.Items {

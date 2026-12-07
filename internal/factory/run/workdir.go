@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/gitpolicy"
 )
@@ -53,12 +54,63 @@ type Git interface {
 // person, whatever credential helper the machine has.
 type ExecGit struct {
 	Token func() string
+	// Door, when set, is the organization's server runner's: a git bound to
+	// a job ([JobGit]) reaches github.com only through that job's git door
+	// on the organization server, which calls GitHub with the GitHub access
+	// of the member who started the job. Token is then never used, and a git
+	// bound to no job carries no credential at all.
+	Door *GitDoor
+	job  int
+}
+
+// GitDoor is where the server runner's jobs' git goes: the organization
+// server's address and the runner's service access, sent as the Basic
+// password to {Base}/v1/factory/git/{job}/….
+type GitDoor struct {
+	Base   string
+	Access string
+}
+
+// JobDoorURL is the address that stands in for https://github.com/ for job's
+// git: {base}/v1/factory/git/{job}/github.com/.
+func JobDoorURL(base string, job int) string {
+	return strings.TrimRight(base, "/") + api.FactoryGitPath + strconv.Itoa(job) + "/github.com/"
+}
+
+// ForJob is g bound to the job it works for.
+func (g ExecGit) ForJob(it factory.Item) Git {
+	g.job = it.ID
+	return g
+}
+
+// gitFor is the runner's git bound to the job it works for.
+func (r *Runner) gitFor(it factory.Item) Git {
+	if r.opts.Git == nil {
+		return ExecGit{}
+	}
+	return JobGit(r.opts.Git, it)
+}
+
+// JobGit is git bound to the job it works for, when it is a git that goes
+// through a job's door; any other git is answered as it is.
+func JobGit(git Git, it factory.Item) Git {
+	if bound, ok := git.(interface{ ForJob(factory.Item) Git }); ok {
+		return bound.ForJob(it)
+	}
+	return git
 }
 
 // Run runs `git -C dir args...`. A failure's error is gits last line.
 func (g ExecGit) Run(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", gitpolicy.WithoutAutoMaintenance(append([]string{"-C", dir}, args...)...)...)
-	cmd.Env = append(gitEnv(g.Token), "GIT_TERMINAL_PROMPT=0")
+	return g.RunContext(context.Background(), dir, args...)
+}
+
+// RunContext is [ExecGit.Run] ended when ctx is: a clone through a job's
+// door keeps the clone's time limit, as a direct clone does.
+func (g ExecGit) RunContext(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", gitpolicy.WithoutAutoMaintenance(append([]string{"-C", dir}, args...)...)...)
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Env = append(g.env(), "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if err != nil {
@@ -68,6 +120,40 @@ func (g ExecGit) Run(dir string, args ...string) (string, error) {
 		return text, err
 	}
 	return text, nil
+}
+
+// env is the environment g's git runs in: the job's door route on the
+// server runner, else the token's github.com header.
+func (g ExecGit) env() []string {
+	if g.Door == nil {
+		return gitEnv(g.Token)
+	}
+	out := withoutGitConfig(os.Environ())
+	if g.job <= 0 || strings.TrimSpace(g.Door.Base) == "" {
+		return out
+	}
+	door := JobDoorURL(g.Door.Base, g.job)
+	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + g.Door.Access))
+	return append(out,
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=url."+door+".insteadOf",
+		"GIT_CONFIG_VALUE_0=https://github.com/",
+		"GIT_CONFIG_KEY_1=http."+strings.TrimSuffix(door, "github.com/")+".extraheader",
+		"GIT_CONFIG_VALUE_1=AUTHORIZATION: basic "+basic)
+}
+
+// withoutGitConfig is env without any GIT_CONFIG_COUNT/KEY_n/VALUE_n, which
+// the door's or the token's settings would otherwise be counted among.
+func withoutGitConfig(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == "GIT_CONFIG_COUNT" || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // gitEnv is the process environment, with token's github.com header when
@@ -81,14 +167,7 @@ func gitEnv(token func() string) []string {
 	if tok == "" {
 		return os.Environ()
 	}
-	var out []string
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		if name == "GIT_CONFIG_COUNT" || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
-			continue
-		}
-		out = append(out, kv)
-	}
+	out := withoutGitConfig(os.Environ())
 	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
 	return append(out,
 		"GIT_CONFIG_COUNT=1",
@@ -144,13 +223,17 @@ func (w *Workdirs) Dir(it factory.Item) string {
 	return filepath.Join(w.root, repo+"-"+itemDigits(it))
 }
 
-// Branch keeps the recorded branch, or chooses Prefix/<number>-<slug> for
-// new work (factory when no prefix is supplied).
+// Branch keeps the recorded branch, or chooses <prefix>/<number>-<slug> for
+// new work: the job's stamped repository prefix ([factory.Item.BranchPrefix])
+// when it has one, else Prefix's (the person's handle), else factory.
 func (w *Workdirs) Branch(it factory.Item) string {
 	if branch := recordedWorkBranch(it); branch != "" {
 		return branch
 	}
 	branch := itemBranch(it)
+	if prefix := strings.Trim(it.BranchPrefix, "/ "); prefix != "" {
+		return prefix + "/" + strings.TrimPrefix(branch, "factory/")
+	}
 	if w.Prefix != nil {
 		prefix := strings.Trim(w.Prefix(it), "/ ")
 		if prefix != "" {
@@ -186,7 +269,8 @@ func recordedWorkBranch(it factory.Item) string {
 // For answers its worktree, making it from checkout the first time. A
 // worktree git already lists at that folder is used as it is, on whatever
 // branch it has; a branch that exists without a worktree is checked out into
-// a new one; otherwise the branch is made from the default branch's head.
+// a new one; otherwise the branch is made from the remote's default branch,
+// fetched first ([FetchDefault]), and a fetch that fails refuses the folder.
 func (w *Workdirs) For(it factory.Item, checkout string) (string, error) {
 	checkout = strings.TrimSpace(checkout)
 	if checkout == "" {
@@ -221,6 +305,8 @@ func (w *Workdirs) For(it factory.Item, checkout string) (string, error) {
 	// gits books until it is pruned, and the add below would be refused.
 	_, _ = w.git.Run(checkout, "worktree", "prune")
 	branch := w.Branch(it)
+	_, verr := w.git.Run(checkout, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	existing := verr == nil
 	start := w.base(checkout)
 	if isPull(it) {
 		head, ok, err := w.fetchPull(it, checkout)
@@ -230,11 +316,20 @@ func (w *Workdirs) For(it factory.Item, checkout string) (string, error) {
 		if ok {
 			start = head
 		}
+	} else if !existing {
+		// A NEW BRANCH STARTS AT THE REMOTE'S CURRENT DEFAULT HEAD, fetched
+		// now: a checkout's own origin refs are only as new as its last
+		// fetch, and a job cut from them misses what merged since (t-aa0u).
+		ref, _, ok, err := FetchDefault(JobGit(w.git, it), checkout)
+		if err != nil {
+			return "", fmt.Errorf("could not fetch the default branch of %s, so %s was not started from an old copy of it: %s", strings.TrimSpace(it.Repo), it.Ref(), lastLine(err.Error()))
+		}
+		if ok {
+			start = ref
+		}
 	}
 	var err error
-	existing := false
-	if _, verr := w.git.Run(checkout, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); verr == nil {
-		existing = true
+	if existing {
 		_, err = w.git.Run(checkout, "worktree", "add", dir, branch)
 	} else {
 		_, err = w.git.Run(checkout, "worktree", "add", "--no-track", "-b", branch, dir, start)
@@ -294,7 +389,7 @@ func (w *Workdirs) fetchPull(it factory.Item, checkout string) (string, bool, er
 	if b := strings.TrimSpace(it.Base); b != "" && !strings.ContainsAny(b, " :~^?*[\\") {
 		specs = append(specs, "+refs/heads/"+b+":refs/remotes/origin/"+b)
 	}
-	if _, err := w.git.Run(checkout, append([]string{"fetch", "--no-tags", "--quiet", "origin"}, specs...)...); err != nil {
+	if _, err := JobGit(w.git, it).Run(checkout, append([]string{"fetch", "--no-tags", "--quiet", "origin"}, specs...)...); err != nil {
 		return "", false, err
 	}
 	return ref, true, nil
@@ -381,6 +476,50 @@ func samePath(p string) string {
 		return r
 	}
 	return p
+}
+
+// FetchDefault fetches the remote's default branch into dir's
+// `refs/remotes/origin/<name>` and answers that ref and the name. The name is
+// the remote's own (`git ls-remote --symref origin HEAD`), never assumed:
+// only a remote that does not say falls back to the checkout's recorded
+// origin/HEAD. ok is false with no error when dir has no `origin` (a
+// repository made on this machine) or the remote names no default branch
+// (an empty one), whose work starts from what it has. An
+// error is a remote that could not be read or fetched, which the caller says
+// rather than starting from a stale copy.
+func FetchDefault(git Git, dir string) (ref, name string, ok bool, err error) {
+	if _, err := git.Run(dir, "remote", "get-url", "origin"); err != nil {
+		return "", "", false, nil
+	}
+	out, err := git.Run(dir, "ls-remote", "--symref", "origin", "HEAD")
+	if err != nil {
+		return "", "", true, err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if rest, found := strings.CutPrefix(strings.TrimSpace(line), "ref: refs/heads/"); found {
+			name, _, _ = strings.Cut(rest, "\t")
+			name = strings.TrimSpace(name)
+			break
+		}
+	}
+	if name == "" {
+		if local, lerr := git.Run(dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); lerr == nil {
+			name = strings.TrimPrefix(strings.TrimSpace(local), "origin/")
+		}
+	}
+	if name == "" {
+		// A remote with no default branch (a new, empty repository) has no
+		// newer copy to miss: the work starts from what the checkout has.
+		return "", "", false, nil
+	}
+	if strings.HasPrefix(name, "-") || strings.Contains(name, "..") || strings.ContainsAny(name, " :~^?*[\\") {
+		return "", "", true, fmt.Errorf("the remote named %q as its default branch, which is not a branch name git can fetch", name)
+	}
+	ref = "refs/remotes/origin/" + name
+	if _, err := git.Run(dir, "fetch", "--no-tags", "--quiet", "origin", "+refs/heads/"+name+":"+ref); err != nil {
+		return "", "", true, err
+	}
+	return ref, name, true, nil
 }
 
 // base is the commit a new item branch starts from: the checkout's

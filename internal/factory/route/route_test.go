@@ -149,9 +149,9 @@ func TestPreviewTriesTheNewestJobsWithKeptAnswers(t *testing.T) {
 	}
 	got := route.Preview(rules, items, 3)
 	want := []route.Tried{
-		{Job: 4, Ref: items[3].Ref(), Title: "Unjudged", Outcome: "pending", Rule: "small"},
-		{Job: 3, Ref: judged.Ref(), Title: "Typo", Outcome: "matched", Rule: "small", Why: "a typo"},
-		{Job: 2, Ref: items[1].Ref(), Title: "Ticket", Outcome: "matched", Rule: "jira"},
+		{Trace: []string{"pending", "not_reached"}, Job: 4, Ref: items[3].Ref(), Title: "Unjudged", Outcome: "pending", Rule: "small"},
+		{Trace: []string{"matched", "not_reached"}, Job: 3, Ref: judged.Ref(), Title: "Typo", Outcome: "matched", Rule: "small", Why: "a typo"},
+		{Trace: []string{"no_match", "matched"}, Job: 2, Ref: items[1].Ref(), Title: "Ticket", Outcome: "matched", Rule: "jira"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("preview\n%+v\nwant\n%+v", got, want)

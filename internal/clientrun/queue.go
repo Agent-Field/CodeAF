@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
+	"github.com/Agent-Field/codeaf/internal/phoneops"
 	"io"
 	"maps"
 	"os"
@@ -178,6 +180,10 @@ func (r *Runner) execute(ctx context.Context, c Client, e Queued, listing *direc
 		return r.refuseCall(ctx, c, e, *listing, "", clientproto.OutcomeRefused, clientproto.ReasonMethodDenied)
 	}
 
+	if _, drive := r.permits(c.ID); !drive {
+		return r.refuseCall(ctx, c, e, *listing, "", clientproto.OutcomeRefused, clientproto.ReasonTypeDenied)
+	}
+
 	// 5. The params: decode strictly per method (unknown keys refused).
 	agent, createClientID, err := validateCallParams(call)
 	if err != nil {
@@ -186,7 +192,7 @@ func (r *Runner) execute(ctx context.Context, c Client, e Queued, listing *direc
 
 	// 6. The holder: for every method except agents.create, the chat must be
 	// leased by this computer in the round's directory listing (V2, S6).
-	if call.Method != clientproto.MethodCreate {
+	if phoneCallNeedsHolder(call.Method) {
 		if !r.holdsChat(*listing, agent) {
 			return r.refuseCall(ctx, c, e, *listing, agent, clientproto.OutcomeRefused, clientproto.ReasonNotHolder)
 		}
@@ -282,7 +288,27 @@ func (r *Runner) execute(ctx context.Context, c Client, e Queued, listing *direc
 	if !r.clientStillServed(freshListing, c.ID) {
 		return errClientStopped
 	}
-	if call.Method != clientproto.MethodCreate && !r.holdsChat(freshListing, agent) {
+	rows, err := r.fetchEnrollments(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := r.admitEnrollments(freshListing, rows); err != nil {
+		return err
+	}
+	if !r.clientStillServed(freshListing, c.ID) {
+		return errClientStopped
+	}
+	r.mu.Lock()
+	freshClient := r.clientOfLocked(c.ID, r.enrolled[c.ID])
+	r.mu.Unlock()
+	if !slices.Contains(freshClient.Methods, call.Method) {
+		return r.refuseCall(ctx, freshClient, e, freshListing, "", clientproto.OutcomeRefused, clientproto.ReasonMethodDenied)
+	}
+	if _, drive := r.permits(c.ID); !drive {
+		return r.refuseCall(ctx, freshClient, e, freshListing, "", clientproto.OutcomeRefused, clientproto.ReasonTypeDenied)
+	}
+	c = freshClient
+	if phoneCallNeedsHolder(call.Method) && !r.holdsChat(freshListing, agent) {
 		return r.refuseCall(ctx, c, e, freshListing, agent, clientproto.OutcomeRefused, clientproto.ReasonNotHolder)
 	}
 	if err := r.checkAsk(call, agent); err != nil {
@@ -337,7 +363,7 @@ func (r *Runner) execute(ctx context.Context, c Client, e Queued, listing *direc
 	// nobody took it first (internal/clientrun contract: a computer never acts on a
 	// chat another computer holds). Losing the take is the same refusal as a chat
 	// that moved.
-	if call.Method != clientproto.MethodCreate {
+	if phoneCallNeedsHolder(call.Method) {
 		if err := r.takeReleased(ctx, freshListing, agent); err != nil {
 			if !errors.Is(err, errNotTaken) {
 				return err
@@ -415,6 +441,9 @@ func (r *Runner) recoverStarted(ctx context.Context, c Client, e Queued, receipt
 			Agent:  r.outcomeAgent(*listing, receipt.Agent, clientproto.OutcomeRefused, chatExists),
 			Reason: clientproto.ReasonFailed,
 		}
+	}
+	if receipt.Method == clientproto.MethodDecision || receipt.Method == clientproto.MethodStart || receipt.Method == clientproto.MethodWork || receipt.Method == clientproto.MethodAside {
+		outcome.Reason = clientproto.ReasonDeliveryUnknown
 	}
 	if err := r.finishCall(receipt, outcome, createClientID); err != nil {
 		return err
@@ -507,6 +536,20 @@ func (r *Runner) dispatch(ctx context.Context, c Client, e Queued, call clientpr
 	if err := r.log(receipt); err != nil {
 		return receipt, clientproto.Outcome{}, err
 	}
+	if call.Method == clientproto.MethodDecision {
+		out, err := r.dispatchPhoneDecisions(ctx, c, *listing, call)
+		receipt.Status = clientproto.OutcomeDone
+		outcome := clientproto.Outcome{Number: e.Number, Status: receipt.Status}
+		if err != nil || out.State != "accepted" {
+			receipt.Status = clientproto.OutcomeRefused
+			receipt.Reason = out.Reason
+			if receipt.Reason == "" {
+				receipt.Reason = clientproto.ReasonDeliveryUnknown
+			}
+			outcome.Status, outcome.Reason = receipt.Status, receipt.Reason
+		}
+		return receipt, outcome, nil
+	}
 	engine := r.cfg.Engine
 	if talker, ok := engine.(appwire.Talker); ok && call.Method == clientproto.MethodAnswer {
 		engine = answerGuard{Engine: engine, Talker: talker, faceID: call.FaceID}
@@ -528,6 +571,33 @@ func (r *Runner) dispatch(ctx context.Context, c Client, e Queued, call clientpr
 			*listing = fresh
 		}
 		return nil
+	}
+	if call.Method == clientproto.MethodStart || call.Method == clientproto.MethodWork || call.Method == clientproto.MethodAside {
+		var result phoneops.Result
+		var err error
+		if call.Method == clientproto.MethodStart {
+			result, err = r.dispatchPhoneStart(ctx, c, *listing, call, &receipt, lease)
+		} else if call.Method == clientproto.MethodAside {
+			var p phoneaside.Commit
+			_ = strictJSON(call.Params, &p)
+			result, err = r.dispatchPhoneAside(ctx, c, *listing, p)
+		} else {
+			result, err = r.dispatchPhoneWork(ctx, c, *listing, call)
+		}
+		outcome := clientproto.Outcome{Number: e.Number, Status: clientproto.OutcomeDone}
+		if call.Method == clientproto.MethodStart && result.Kind == "agent" {
+			outcome.Agent = result.ID
+		}
+		switch {
+		case err != nil:
+			outcome.Status, outcome.Reason = clientproto.OutcomeRefused, clientproto.ReasonDeliveryUnknown
+		case result.State == "expired":
+			outcome.Status, outcome.Reason = clientproto.OutcomeExpired, clientproto.ReasonExpired
+		case result.State != "accepted":
+			outcome.Status, outcome.Reason = clientproto.OutcomeRefused, result.Reason
+		}
+		receipt.Agent, receipt.Status, receipt.Reason = outcome.Agent, outcome.Status, outcome.Reason
+		return receipt, outcome, nil
 	}
 	callParams := call.Params
 	if call.Method == clientproto.MethodCreate {
@@ -625,8 +695,27 @@ func (e creationRecorder) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, err
 
 // validateCallParams decodes call.Params strictly per method, refusing unknown
 // keys or malformed routing targets with ErrCall (Step 2 item 5).
+func phoneCallNeedsHolder(method string) bool {
+	return method != clientproto.MethodCreate && method != clientproto.MethodDecision && method != clientproto.MethodStart && method != clientproto.MethodWork && method != clientproto.MethodAside
+}
+
 func validateCallParams(call clientproto.CallPlain) (agent string, createClientID string, err error) {
 	switch call.Method {
+	case clientproto.MethodAside:
+		var p phoneaside.Commit
+		if strictJSON(call.Params, &p) != nil || !phoneops.ValidKey(p.Key) || !phoneops.ValidKey(p.Token) {
+			return "", "", clientproto.ErrCall
+		}
+		return "", "", nil
+	case clientproto.MethodWork:
+		_, err := decodePhoneWork(call.Params)
+		return "", "", err
+	case clientproto.MethodStart:
+		_, err := decodePhoneStart(call.Params)
+		return "", "", err
+	case clientproto.MethodDecision:
+		_, err := decodeDecisionBatch(call.Params)
+		return "", "", err
 	case clientproto.MethodCreate:
 		var p struct {
 			ClientID string `json:"client_id"`
@@ -635,6 +724,17 @@ func validateCallParams(call clientproto.CallPlain) (agent string, createClientI
 			return "", "", clientproto.ErrCall
 		}
 		return "", p.ClientID, nil
+	case clientproto.MethodSteer, clientproto.MethodQueue:
+		var p struct {
+			ID       string `json:"id"`
+			Text     string `json:"text"`
+			ClientID string `json:"client_id"`
+		}
+		if strictJSON(call.Params, &p) != nil || strings.TrimSpace(p.ID) == "" ||
+			strings.TrimSpace(p.Text) == "" || !phoneops.ValidKey(p.ClientID) {
+			return "", "", clientproto.ErrCall
+		}
+		return p.ID, "", nil
 	case clientproto.MethodSend:
 		var p struct {
 			ID       string `json:"id"`
@@ -1044,7 +1144,7 @@ func (r *Runner) keepCreate(receipt Receipt, createClientID string) error {
 	previous, had := r.state.Receipts[key]
 	prevCreates := slices.Clone(r.state.Creates[receipt.Client])
 	r.state.Receipts[key] = receipt
-	if receipt.Method == clientproto.MethodCreate && receipt.Agent != "" && createClientID != "" {
+	if (receipt.Method == clientproto.MethodCreate || receipt.Method == clientproto.MethodStart) && receipt.Agent != "" && createClientID != "" {
 		r.recordCreatedChatLocked(receipt.Client, createClientID, receipt.Agent, receipt.Transcript)
 	}
 	if err := r.save(); err != nil {

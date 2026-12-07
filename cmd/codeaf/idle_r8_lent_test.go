@@ -3,6 +3,7 @@ package main
 import "testing"
 
 func TestIdleRelease_R8_LentModelRPCPreservesFactoryChoice(t *testing.T) {
+	needWholeFence(t)
 	r := newLendRig(t, "")
 	r.askTitled(t, "read the ledger")
 	before := r.live.Model()

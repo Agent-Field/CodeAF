@@ -79,11 +79,64 @@ func Shortfall(r StageResult) string {
 
 // claimsShown counts the claims marked ok with evidence against all of them.
 func claimsShown(claims []Claim) string {
+	return fmt.Sprintf("%d of %d claims shown", ClaimsShownCount(claims), len(claims))
+}
+
+// ClaimShown says one claim was shown: marked ok, with evidence.
+func ClaimShown(cl Claim) bool {
+	return cl.OK && strings.TrimSpace(cl.Evidence) != ""
+}
+
+// ClaimsShownCount is how many of claims were shown ([ClaimShown]).
+func ClaimsShownCount(claims []Claim) int {
 	shown := 0
 	for _, cl := range claims {
-		if cl.OK && strings.TrimSpace(cl.Evidence) != "" {
+		if ClaimShown(cl) {
 			shown++
 		}
 	}
-	return fmt.Sprintf("%d of %d claims shown", shown, len(claims))
+	return shown
+}
+
+// UnshownClaims is the text of each claim not shown ([ClaimShown]), in the
+// report's order; nil when every claim was shown.
+func UnshownClaims(claims []Claim) []string {
+	var out []string
+	for _, cl := range claims {
+		if !ClaimShown(cl) {
+			out = append(out, strings.TrimSpace(cl.Text))
+		}
+	}
+	return out
+}
+
+// Bounds on [NotShownWords]: how many claims it quotes, and how long each
+// quote may be before it is cut.
+const (
+	notShownQuoted = 2
+	notShownRunes  = 60
+)
+
+// NotShownWords names the claims a report did not show, for the question a
+// person reads: `Not shown: “a”, “b” and 3 more`. A LONG LIST IS COUNTED,
+// NEVER PRINTED WHOLE: the first [notShownQuoted] are quoted, each cut to
+// [notShownRunes], and the rest counted; the whole list is on the job's
+// needs_you. "" when every claim was shown.
+func NotShownWords(claims []Claim) string {
+	unshown := UnshownClaims(claims)
+	if len(unshown) == 0 {
+		return ""
+	}
+	quoted := make([]string, 0, notShownQuoted)
+	for _, text := range unshown[:min(len(unshown), notShownQuoted)] {
+		if r := []rune(text); len(r) > notShownRunes {
+			text = strings.TrimSpace(string(r[:notShownRunes-1])) + "…"
+		}
+		quoted = append(quoted, "“"+text+"”")
+	}
+	words := "Not shown: " + strings.Join(quoted, ", ")
+	if rest := len(unshown) - len(quoted); rest > 0 {
+		words += " and " + strconv.Itoa(rest) + " more"
+	}
+	return words
 }

@@ -342,6 +342,8 @@ var nonSettingProfileFields = []string{
 	dailyAuthorityKey,
 	dailyTodayKey,
 	preferenceTimesKey,
+	approvalTimesKey,
+	mcpServersKey,
 	KeySetupSeen,
 	// The talk lane's borrow row sits beside its lane row and is read by
 	// [LaneBorrowAt], but it is set from the lane page and not from a settings
@@ -1096,6 +1098,11 @@ func (c Config) ClientConfig(model string) provider.Config {
 	// "nobody published one" sends no ceiling at all.
 	if configured.ModelPrice == nil {
 		configured.ModelPrice = c.Models.PriceNow
+	}
+	// And the id whose endpoint listing carries those prices, which for a
+	// floating alias is its target. Same contract: never blocks.
+	if configured.PricedID == nil {
+		configured.PricedID = c.Models.PricedID
 	}
 	return configured
 }

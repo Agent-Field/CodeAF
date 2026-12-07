@@ -176,10 +176,11 @@ type Map struct {
 
 // Counts is how a list of evidence came out.
 type Counts struct {
-	All    int `json:"all"`
-	Passed int `json:"passed"`
-	Failed int `json:"failed"`
-	Undone int `json:"undone"`
+	All       int `json:"all"`
+	Passed    int `json:"passed"`
+	Failed    int `json:"failed"`
+	Undone    int `json:"undone"`
+	Unchecked int `json:"unchecked,omitempty"`
 }
 
 // Evidence is one result as the drawer shows it.
@@ -221,6 +222,8 @@ type item struct {
 	result   Outcome
 	checks   []CheckRun
 	undoneAt time.Time
+	// planner and checker are the record's other roles ([Record.Planner]).
+	planner, checker string
 }
 
 func (i *item) outcome() Outcome {
@@ -276,6 +279,7 @@ func (r Reader) read(ctx context.Context) (*folded, error) {
 				id: record.ID, model: record.Model, place: record.Place, placeKind: record.PlaceKind,
 				work: record.Work, title: record.Title, source: record.Source, at: record.At,
 				result: record.Outcome, checks: record.Checks,
+				planner: record.Planner, checker: record.Checker,
 			}
 			if it.result != Passed && it.result != Failed {
 				it.result = Passed
@@ -401,7 +405,7 @@ func validRow(r Record) bool {
 		return false
 	}
 	switch r.Kind {
-	case KindUndo:
+	case KindUndo, kindUnchecked:
 		return r.Outcome == "" && len(r.Checks) == 0
 	case KindResult:
 	default:
@@ -712,10 +716,22 @@ func (r Reader) Evidence(ctx context.Context, model, scope string, outcome Outco
 			break
 		}
 	}
-	if found == nil {
-		return EvidencePage{}, ErrUnknownScope
+	var since time.Time
+	if found != nil {
+		since = found.scope.Since
 	}
 	page := EvidencePage{Model: model, Scope: scope, Items: []Evidence{}}
+	unchecked, err := r.countUnchecked(ctx, model, scope, since, f.byModel[model])
+	if err != nil {
+		return EvidencePage{}, err
+	}
+	page.Counts.Unchecked = unchecked
+	if found == nil {
+		if unchecked == 0 {
+			return EvidencePage{}, ErrUnknownScope
+		}
+		return page, nil
+	}
 	// gone remembers what was asked about each source on this page, so a page
 	// of results from one conversation stats it once.
 	gone := map[string]string{}
@@ -749,6 +765,39 @@ func (r Reader) Evidence(ctx context.Context, model, scope string, outcome Outco
 		page.Items = append(page.Items, r.evidence(it, got, gone))
 	}
 	return page, nil
+}
+
+// countUnchecked uses the checked evidence's scope and time window, independent
+// of the requested page or outcome filter.
+func (r Reader) countUnchecked(ctx context.Context, model, scope string, since time.Time, checked []*item) (int, error) {
+	path, limit := r.Path, r.MaxBytes
+	if path == "" {
+		path = LedgerPath()
+	}
+	if limit <= 0 {
+		limit = DefaultMaxBytes
+	}
+	latest := map[string]Record{}
+	err := eachRow(ctx, path+".unchecked", limit, func(record Record) {
+		if record.Kind == kindUnchecked && record.Model == model && !record.At.Before(latest[record.ID].At) {
+			latest[record.ID] = record
+		}
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, it := range checked {
+		if record, ok := latest[it.id]; ok && !it.at.Before(record.At) {
+			delete(latest, it.id)
+		}
+	}
+	count := 0
+	for _, record := range latest {
+		if !record.At.Before(since) && shortID("scope", record.Place, record.Work) == scope {
+			count++
+		}
+	}
+	return count, ctx.Err()
 }
 
 func (r Reader) evidence(it *item, got Outcome, gone map[string]string) Evidence {
@@ -824,4 +873,77 @@ func decodeCursor(cursor, model, scope string) (cursorAt, error) {
 		return cursorAt{}, ErrBadCursor
 	}
 	return cursorAt{at: time.Unix(0, nanos).UTC(), id: parts[4]}, nil
+}
+
+// CheckedRoleResults counts checked task outcomes per task role: "worker"
+// over every checked task, "planner" and "checker" over the tasks whose row
+// recorded a model in that role (rows written before roles were recorded
+// count for the worker only).
+func (r Reader) CheckedRoleResults(ctx context.Context) (map[string]Counts, error) {
+	fold, err := r.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Counts{}
+	add := func(role string, o Outcome) {
+		c := out[role]
+		switch o {
+		case Passed:
+			c.Passed++
+		case Failed:
+			c.Failed++
+		default:
+			return
+		}
+		c.All = c.Passed + c.Failed
+		out[role] = c
+	}
+	for _, items := range fold.byModel {
+		for _, it := range items {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if it.source.Kind != SourceTask {
+				continue
+			}
+			o := it.outcome()
+			add("worker", o)
+			if it.planner != "" {
+				add("planner", o)
+			}
+			if it.checker != "" {
+				add("checker", o)
+			}
+		}
+	}
+	return out, nil
+}
+
+// CheckedWorkerResults counts the ledger's checked task outcomes. The writer
+// attributes these outcomes to the model that did the work. Planner and
+// checker calls helped form the result but did not earn outcome evidence.
+func (r Reader) CheckedWorkerResults(ctx context.Context) (Counts, error) {
+	fold, err := r.read(ctx)
+	if err != nil {
+		return Counts{}, err
+	}
+	var counts Counts
+	for _, items := range fold.byModel {
+		for _, it := range items {
+			if ctx.Err() != nil {
+				return Counts{}, ctx.Err()
+			}
+			if it.source.Kind != SourceTask {
+				continue
+			}
+			switch it.outcome() {
+			case Passed:
+				counts.Passed++
+			case Failed:
+				counts.Failed++
+			}
+		}
+	}
+	counts.All = counts.Passed + counts.Failed
+	return counts, nil
 }

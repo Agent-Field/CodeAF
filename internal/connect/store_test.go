@@ -241,6 +241,40 @@ func TestStoredCovers(t *testing.T) {
 	}
 }
 
+// A WIDER MAIL PERMISSION COVERS THE NARROWER ONES. Gmail's modify authorizes
+// every call that readonly or send authorizes, and Google reports a grant as the
+// permission given, so an entry holding modify must read as holding both, while
+// the narrow ones must not read as holding modify.
+func TestStoredCoversReadsGmailModifyAsReadAndSend(t *testing.T) {
+	const (
+		modify   = "https://www.googleapis.com/auth/gmail.modify"
+		readonly = "https://www.googleapis.com/auth/gmail.readonly"
+		send     = "https://www.googleapis.com/auth/gmail.send"
+		events   = "https://www.googleapis.com/auth/calendar.events"
+	)
+	cases := []struct {
+		name   string
+		held   []string
+		wanted []string
+		want   bool
+	}{
+		{"modify covers reading", []string{modify}, []string{readonly}, true},
+		{"modify covers sending", []string{modify}, []string{send}, true},
+		{"modify covers both", []string{modify}, []string{readonly, send}, true},
+		{"modify and the calendar cover the narrowed ask", []string{modify, events}, []string{readonly, send, events}, true},
+		{"modify does not cover the calendar", []string{modify}, []string{readonly, send, events}, false},
+		{"reading alone does not cover sending", []string{readonly}, []string{readonly, send}, false},
+		{"reading and sending do not cover modify", []string{readonly, send}, []string{modify}, false},
+		{"sending does not cover reading", []string{send, events}, []string{readonly}, false},
+		{"modify spelled with spacing still counts", []string{" " + modify + " "}, []string{readonly}, true},
+	}
+	for _, c := range cases {
+		if got := (stored{Scopes: c.held}).covers(c.wanted); got != c.want {
+			t.Errorf("%s: covers = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // TestStoreWritesNoSecretsInPlainKeys guards the shape of the file so that a
 // later change cannot quietly start writing the client secret alongside the
 // account's keys.

@@ -83,8 +83,8 @@ func Join(ctx context.Context, route Mailbox, j Joining, typed string, ui JoinUI
 	// still holds is refused the same way: nobody else could be offering it.
 	if !j.Replace {
 		if _, err := identity.Load(j.Home); err == nil && (identity.Solo(j.Home) || j.Alone) {
-			if can, err := identity.Joinable(j.Home); err != nil || !can {
-				return Joined{}, differentChats(j.Home)
+			if can, err := identity.JoinableContext(ctx, j.Home); err != nil || !can {
+				return Joined{}, refusedOrStopped(ctx, err, j.Home)
 			}
 		}
 	}
@@ -108,6 +108,16 @@ func Join(ctx context.Context, route Mailbox, j Joining, typed string, ui JoinUI
 		}
 	}
 	return joined, err
+}
+
+// refusedOrStopped is the answer to a home that [identity.JoinableContext] would
+// not call joinable: the refusal, unless the pairing was stopped while the home
+// was being waited for, which ends as the cancel it is and not as a home with work.
+func refusedOrStopped(ctx context.Context, err error, home string) error {
+	if stopped := ctx.Err(); stopped != nil && errors.Is(err, stopped) {
+		return stopped
+	}
+	return differentChats(home)
 }
 
 // joinRun is the exchange: it answers the grant and the introduction it came
@@ -202,8 +212,8 @@ func adoptWithDevice(ctx context.Context, j Joining, grant Grant, dev *identity.
 		return Joined{Already: true}, nil
 	}
 	if err == nil && !j.Replace && held.ID() != grant.Identity.ID() && !slices.Contains(grant.Replaces, held.ID()) {
-		if ok, err := identity.Joinable(j.Home); err != nil || !ok {
-			return Joined{}, differentChats(j.Home)
+		if ok, err := identity.JoinableContext(ctx, j.Home); err != nil || !ok {
+			return Joined{}, refusedOrStopped(ctx, err, j.Home)
 		}
 	}
 	if err != nil && !j.Replace {
@@ -249,8 +259,8 @@ func adoptWithDevice(ctx context.Context, j Joining, grant Grant, dev *identity.
 		return j.merge(grant, dev, nil)
 	}
 	if err == nil {
-		if merge, checkErr := identity.Joinable(j.Home); checkErr != nil || !merge {
-			return Joined{}, differentChats(j.Home)
+		if merge, checkErr := identity.JoinableContext(ctx, j.Home); checkErr != nil || !merge {
+			return Joined{}, refusedOrStopped(ctx, checkErr, j.Home)
 		}
 		if err := ctx.Err(); err != nil {
 			return Joined{}, err

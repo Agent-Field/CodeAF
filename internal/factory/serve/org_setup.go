@@ -61,6 +61,7 @@ const orgSetupSeat = "org-setup"
 const orgNameMost = 40
 
 func (h *Handler) orgSetupRoutes() {
+	h.route("/v1/org/factory", map[string]http.HandlerFunc{http.MethodPut: h.putOrgFactory})
 	h.route("/v1/org", map[string]http.HandlerFunc{http.MethodGet: h.getOrgProfile, http.MethodPut: h.putOrgProfile})
 	h.route("/v1/org/setup", map[string]http.HandlerFunc{http.MethodGet: h.getOrgSetup})
 	h.route("/v1/org/setup/messages", map[string]http.HandlerFunc{http.MethodPost: h.postOrgSetupMessage})
@@ -101,6 +102,7 @@ func (h *Handler) orgProfile() (api.OrgProfile, error) {
 	if err != nil {
 		return out, err
 	}
+	out.FactoryURL, out.FactoryRevision = p.FactoryURL, p.FactoryRevision
 	out.Description, out.SetUp, out.ByHand = p.Description, p.SetUpAt != nil, p.ByHand
 	// AN ORGANIZATION THAT ALREADY HAS WORK IS SET UP, whoever set it up
 	// and however: a server from before this page never lands its operator
@@ -201,7 +203,11 @@ func (h *Handler) orgSetupCannot() (bool, string) {
 	case h.config.WorkstreamAgent == nil:
 		return false, "This organization's server does not run Afi. Set it up by hand."
 	case h.orgModelKey() == "":
-		return false, "Afi needs the organization's model key first. Add one in Settings › Organizations, or set it up by hand."
+		return false, "Afi needs the organization's model key first. Open the organization’s Settings and choose Agents and keys, or set it up by hand."
+	}
+	if err := h.checkOrgMonthlyCap(0); err != nil {
+		_, words := orgMonthlyCapRefused(err)
+		return false, words
 	}
 	return true, ""
 }
@@ -341,15 +347,17 @@ func (h *Handler) startOrgSetupTurn(who, text, tz string) error {
 	profile, _ := h.orgProfile()
 	run := AgentTurn{Workstream: orgSetupSeat, Name: profile.Name, Turn: turn, Asker: who, Text: text, Now: now, TZ: tz,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), About: h.orgAbout(),
-		Org: &AgentOrg{Name: profile.Name, Description: profile.Description, Setup: &orgSetupDoor{h: h, asker: who}},
-		Step: func(kind, text, tool string, failed bool) {
+		CheckSpend: h.checkOrgMonthlyCap,
+		Org:        &AgentOrg{Name: profile.Name, Description: profile.Description, Setup: &orgSetupDoor{h: h, asker: who}},
+		StepMeant: func(kind, text, tool string, failed bool, meaning api.AgentStepMeaning) {
 			switch kind {
 			case api.AgentEntryStep, api.AgentEntryAgent, api.AgentEntryNote:
 			default:
 				return
 			}
-			h.addAgentEntry(seat, api.AgentEntry{Kind: kind, By: who, Text: text, Tool: tool, Failed: failed, Turn: turn})
+			h.addAgentEntry(seat, api.AgentEntry{Kind: kind, By: who, Text: text, Tool: tool, Failed: failed, Turn: turn, AgentStepMeaning: meaning})
 		}}
+	run.Step = run.unmeant()
 	guard.Go("organization set-up agent", func() {
 		defer d.wg.Done()
 		defer cancel()

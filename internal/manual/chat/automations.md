@@ -685,11 +685,11 @@ version removes them, whoever installed them, on every start.
 
 ## Where did my standing orders go — the earlier version's upgrade notice and list
 
-Standing orders and rules from an earlier version of codeaf were not carried over.
+Automations and rules from an earlier version of codeaf were not carried over.
 On the first interactive launch for a home containing those items, Home and the
 conversation show a notice once, for example:
 
-`Found 1 standing order and 1 rule from an earlier version of codeaf. They were not carried over. Recreate schedules in /automations and rules with /remember. Your list is in ~/.codeaf/v3/standing-upgrade-report.txt.`
+`Found 1 automation and 1 rule from an earlier version of codeaf. They were not carried over. Use /automations to recreate automations and /remember to recreate rules. Your list is in ~/.codeaf/v3/standing-upgrade-report.txt.`
 
 The report lists each item's words, instruction, workspace, schedule, status and
 source file. Paused and retired items are counted separately; unreadable or unknown
@@ -724,3 +724,10 @@ scope and limits before saving. Nothing from the report runs automatically.
 On Automations, press `→`, then `e`, change the moment in the command and press
 `enter`. The `save this change?` card has exactly `1 Save` and `0 Don't save`.
 It does not offer `something else…`. Nothing changes until you save.
+
+## Preview and archive a standing order on desktop
+
+Open the standing order's archive preview to see the run in progress, any runs
+waiting for a slot, and any run waiting for your approval. Confirming Archive
+asks the current run to stop and skips unstarted runs. The archived order
+retains its history, and tasks created by its runs keep their existing owners.

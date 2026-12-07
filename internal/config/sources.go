@@ -990,3 +990,65 @@ func persistSourceUnlessCancelled(ctx context.Context, dir string, row Persisted
 	}
 	return persistConnectedSource(dir, row)
 }
+
+// Where a connected provider's key came from, never the key itself.
+const (
+	KeyFromApp     = "app"     // handed over by the desktop app (its keychain)
+	KeyFromProfile = "profile" // written in this profile
+	KeyFromEnv     = "env"     // an environment variable, named in the label
+	KeyFromSignIn  = "sign_in" // a plan sign-in, not a key
+)
+
+// SourceKeyOriginAt says where id's key resolves from, and a label for it:
+// the environment variable's name, or the plan signed in. Empty when the
+// provider has no key. Every local key is the person's own.
+func SourceKeyOriginAt(profileDir, id string) (origin, label string) {
+	id = strings.TrimSpace(id)
+	if key, ok := appKey(id); ok {
+		if key == "" {
+			return "", ""
+		}
+		return KeyFromApp, ""
+	}
+	switch {
+	case strings.EqualFold(id, modelsource.DefaultID):
+		switch APIKeySourceAt(profileDir) {
+		case "":
+			return "", ""
+		case "the app's key":
+			return KeyFromApp, ""
+		case APIKeySourceProfile:
+			return KeyFromProfile, ""
+		case APIKeySourceOpenRouter:
+			return KeyFromEnv, APIKeyEnv
+		default:
+			return KeyFromEnv, "OPENAI_API_KEY"
+		}
+	case strings.EqualFold(id, "codex"):
+		if codexauth.Connected(profileDir) {
+			return KeyFromSignIn, "ChatGPT plan"
+		}
+		return "", ""
+	case strings.EqualFold(id, claudemodel.ID):
+		return KeyFromSignIn, "Claude Code"
+	}
+	for _, row := range PersistedSources(profileDir) {
+		if !strings.EqualFold(strings.TrimSpace(row.ID), id) {
+			continue
+		}
+		for _, src := range modelsource.Vendored() {
+			if strings.EqualFold(src.ID, id) {
+				if name := strings.TrimSpace(src.KeyEnv); name != "" && env.Value(name) != "" {
+					return KeyFromEnv, name
+				}
+			}
+		}
+		if strings.TrimSpace(row.Key) != "" {
+			return KeyFromProfile, ""
+		}
+		if name := strings.TrimSpace(row.KeyEnv); name != "" && env.Value(name) != "" {
+			return KeyFromEnv, name
+		}
+	}
+	return "", ""
+}

@@ -110,6 +110,10 @@ func (a *Agent) foldTurnOutputs(seenThrough int, consumedReads map[*ai.ToolCall]
 	defer a.endPhase()
 
 	a.mu.Lock()
+	if a.closed || a.journalClosing {
+		a.mu.Unlock()
+		return
+	}
 	before := a.estimateTokensLocked()
 	total = turnToolBytes(a.messages, a.turnFloor)
 	if total <= line*bytesPerToken {

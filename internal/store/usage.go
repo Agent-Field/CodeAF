@@ -40,6 +40,10 @@ type NodeUsage struct {
 	CachedTokens     int     `json:"cached_tokens,omitempty"`
 	Cost             float64 `json:"cost"`
 	Model            string  `json:"model,omitempty"`
+	// ModelRequested is the id the call asked for when it differs from Model —
+	// a floating alias the provider resolved — and empty otherwise. It rides
+	// the journal event only; the usage view's model column stays the served id.
+	ModelRequested string `json:"model_requested,omitempty"`
 }
 
 // NodeSurprise is the prediction attached to one leaf when its profile record

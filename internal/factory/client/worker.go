@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -87,10 +88,24 @@ func (w *WorkerClient) Credential() string { return w.credential }
 // to the body, but ignores a header. It is one POST either way, never retried.
 func (w *WorkerClient) Attach(ctx context.Context, body api.WorkerAttach) (api.WorkerAttached, error) {
 	var out api.WorkerAttached
-	var extra http.Header
+	extra := http.Header{}
+	if body.BindSession {
+		extra.Set(api.WorkerBindSessionHeader, "1")
+	}
 	if body.LiveCapacity {
-		extra = http.Header{api.LiveCapacityHeader: {api.LiveCapacityHeaderValue}}
+		extra.Set(api.LiveCapacityHeader, api.LiveCapacityHeaderValue)
 		body.LiveCapacity = false
+	}
+	// Cores goes in a header for the same reason: an older factory would
+	// refuse it in the body.
+	if body.Cores > 0 {
+		extra.Set(api.WorkerCoresHeader, strconv.Itoa(body.Cores))
+		body.Cores = 0
+	}
+	// The slot too: an older factory would refuse it in the body.
+	if body.Slot > 0 {
+		extra.Set(api.WorkerSlotHeader, strconv.Itoa(body.Slot))
+		body.Slot = 0
 	}
 	_, err := w.sendWith(ctx, http.MethodPost, "/v1/workers/attach", w.token, extra, body, &out)
 	if err == nil {
@@ -124,8 +139,17 @@ func (w *WorkerClient) Presence(ctx context.Context, asleep bool) error {
 // Pull waits up to the factory's long-poll bound for a job. ok is false when
 // none was offered.
 func (w *WorkerClient) Pull(ctx context.Context) (api.WorkerPull, bool, error) {
+	return w.pull(ctx, nil)
+}
+
+// PullQuotedRetry advertises support for the modern worker's model and budget guards.
+func (w *WorkerClient) PullQuotedRetry(ctx context.Context) (api.WorkerPull, bool, error) {
+	return w.pull(ctx, http.Header{api.QuotedRetryHeader: {"1"}, api.WorkerModelQuoteHeader: {"1"}})
+}
+
+func (w *WorkerClient) pull(ctx context.Context, extra http.Header) (api.WorkerPull, bool, error) {
 	var out api.WorkerPull
-	status, err := w.send(ctx, http.MethodGet, "/v1/workers/pull", w.credential, nil, &out)
+	status, err := w.sendWith(ctx, http.MethodGet, "/v1/workers/pull", w.credential, extra, nil, &out)
 	return out, err == nil && status == http.StatusOK, err
 }
 
@@ -345,6 +369,42 @@ func (w *WorkerClient) sendWith(ctx context.Context, method, path, bearer string
 		return resp.StatusCode, nil
 	}
 	return resp.StatusCode, json.Unmarshal(raw, out)
+}
+
+// PutClaimFile hands the factory one claim file's bytes for the lease's job,
+// named by their sha256 ([factory.ClaimFile.ID]). It is sent before the report
+// that names the file, which a factory keeps only with bytes it holds.
+func (w *WorkerClient) PutClaimFile(ctx context.Context, lease, id string, data []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, w.base+leasePath(lease, "claim-files/"+url.PathEscape(id)), bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Accept", "application/json")
+	if w.credential != "" {
+		req.Header.Set("Authorization", "Bearer "+w.credential)
+	}
+	resp, err := w.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		return ErrNotAttached
+	case resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound:
+		if resp.Header.Get(api.LeaseWithdrawnHeader) == "1" {
+			return ErrLeaseWithdrawn
+		}
+		if resp.Header.Get(api.LeaseStoppedHeader) == "1" {
+			return ErrLeaseStopped
+		}
+		return ErrLeaseGone
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+		return refusal(sentence(raw), resp.StatusCode)
+	}
+	return nil
 }
 
 // Recover reconciles one retained report under the server's durable receipt.

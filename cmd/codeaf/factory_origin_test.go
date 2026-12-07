@@ -194,6 +194,7 @@ func TestStoredRoomsStampOnlyTheTeamsAnItemRecords(t *testing.T) {
 // A resumed stage goes through the real maker: it is not joined a second time,
 // and the brief on record stays the opening one, not the carry-on note.
 func TestResumedStageKeepsItsOpeningBriefThroughTheRealMaker(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, filepath.Join(root, "state"))

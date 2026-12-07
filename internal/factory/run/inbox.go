@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/guard"
 )
 
@@ -172,7 +173,7 @@ func (lp *floorLoop) managerAnswers(ctx context.Context, c *loopCtl, q factory.A
 	if err != nil {
 		return InboxReply{}
 	}
-	tctx, cancel := context.WithTimeout(ctx, lp.shapeWait())
+	tctx, cancel := context.WithTimeout(jobctx.With(ctx, c.id), lp.shapeWait())
 	defer cancel()
 	type answer struct {
 		reply InboxReply

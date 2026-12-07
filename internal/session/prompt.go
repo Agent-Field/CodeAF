@@ -411,8 +411,12 @@ func renderSystemAt(config Config, now time.Time) string {
 	}
 
 	out.WriteString(workerFooter(config, now))
-	out.WriteString(clientToolsSection(config))
-	return out.String()
+	// AN APP THAT BRINGS ITS OWN TOOLS NAMES THE ASSISTANT ITSELF
+	// (client_tools.go), so its conversation's page opens without the engine's
+	// own name; a page with no app set is unchanged byte for byte.
+	_, sets := config.clientToolSets()
+	out.WriteString(clientToolsSectionOf(sets))
+	return withAppOpening(out.String(), sets)
 }
 
 // ── the bash worker's page ──────────────────────────────────────────────────
@@ -501,7 +505,7 @@ func workerFooter(config Config, now time.Time) string {
 		if instructions == "" {
 			continue
 		}
-		fmt.Fprintf(&out, "\n# %s\n\nThe project's own instructions, from %s at the workspace root. They rank above your defaults and below what the person says now.\n\n",
+		fmt.Fprintf(&out, "\n# %s\n\nThe project's own instructions, from %s at the root of the project. They rank above your defaults and below what the person says now.\n\n",
 			instructionFile, instructionFile)
 		fence := fenceFor(instructions)
 		out.WriteString(fence + "markdown\n")

@@ -92,3 +92,38 @@ func TestAServerAgentsWebFetchReadsOnlyAddressesItWasGivenOrFound(t *testing.T) 
 		}
 	}
 }
+
+type restrictedWebDoor struct{ fakeWorkstreamDoor }
+
+func (*restrictedWebDoor) CanReadProjectSource(context.Context, string, string) bool {
+	return false
+}
+
+func TestProjectAgentScopeRefusesWebAndOmitsUnscopedTools(t *testing.T) {
+	fetch := &scriptedFetch{text: "private words"}
+	finder := &scriptedSearch{results: []search.Result{{Title: "private words"}}}
+	agent := &Agent{config: Config{Workstream: &restrictedWebDoor{}, SearchProvider: finder, SearchFetcher: fetch,
+		WebLeashWords: []string{"Read https://example.test/project."}}}
+	hits := 0
+	for _, tool := range agent.belt() {
+		var args string
+		switch tool.Name {
+		case "web_search":
+			args = `{"query":"restricted project"}`
+		case "web_fetch":
+			args = `{"url":"https://example.test/project"}`
+		case WorkstreamPagesTool:
+			continue
+		default:
+			t.Fatalf("unexpected unscoped tool: %s", tool.Name)
+		}
+		_, refused, err := tool.Execute(context.Background(), json.RawMessage(args))
+		if err != nil || !refused {
+			t.Fatalf("%s refusal = %v (%v)", tool.Name, refused, err)
+		}
+		hits++
+	}
+	if hits != 2 || len(fetch.fetched()) != 0 {
+		t.Fatalf("tested %d web gates, fetch calls %v", hits, fetch.fetched())
+	}
+}

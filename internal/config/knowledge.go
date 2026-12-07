@@ -31,7 +31,7 @@ func KnowledgeModelRowAt(profileDir string) string {
 // the organization) is on — else [ChosenModelAt]. It is read for each
 // compilation, so a saved choice reaches the next batch without a restart.
 func KnowledgeModelAt(profileDir, chosen string) string {
-	if row := KnowledgeModelRowAt(profileDir); row != "" {
+	if row, _ := roles.SplitEffort(KnowledgeModelRowAt(profileDir)); row != "" {
 		return row
 	}
 	if model, _ := roles.SplitEffort(chosen); model != "" {
@@ -39,6 +39,17 @@ func KnowledgeModelAt(profileDir, chosen string) string {
 	}
 	model, _ := roles.SplitEffort(ChosenModelAt(profileDir))
 	return model
+}
+
+// KnowledgeEffortAt is how hard a Library recall is asked to think: the
+// `:low`, `:medium` or `:high` suffix of the knowledge row, the same form the
+// planner row takes, and empty when the row names none. Scoped recall then
+// asks for no thinking, reserving its quoted completion tokens for the answer.
+// Building the Library ignores it: compilation always asks for no
+// thinking, because its answer budget is part of its correctness.
+func KnowledgeEffortAt(profileDir string) string {
+	_, effort := roles.SplitEffort(KnowledgeModelRowAt(profileDir))
+	return effort
 }
 
 // ChosenModelAt is THE MODEL THIS PROFILE CHOSE TO TALK TO, for a background

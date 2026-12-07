@@ -72,6 +72,7 @@ func (a *app) automationsCommand(rest string) tea.Cmd {
 			Workspace: a.automationWorkspace(),
 			Schedule:  automation.Schedule{Zone: a.autos.Zone},
 			Origin:    automation.Origin{Transcript: a.file},
+			CreatedBy: automation.PersonCreator(),
 		}
 		now := a.now()
 		item, err := cmd.Apply(base, now)

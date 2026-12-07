@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
@@ -26,14 +29,16 @@ import (
 )
 
 const (
-	phoneUsageLine             = "usage: codeaf phone serve [--home dir] [--accept-older-list]"
+	phoneUsageLine             = "usage: codeaf phone [--confirm] [--via <address>] [--home dir] | codeaf phone serve [--home dir] [--accept-older-list]"
 	phoneServeStartLine        = "serving your phone on this computer. ctrl+c stops it."
 	phoneAlreadyServingLine    = "codeaf app is open on this computer and is already serving your phone."
 	phoneQuietLine             = "no phone is paired with this computer yet. Approve one first, then run this again."
 	phoneAcceptedOlderListLine = "accepted the older device list. Phones paired before the reset must pair again."
 )
 
-const phoneUsage = `  codeaf phone serve [--home dir] [--accept-older-list]
+const phoneUsage = `  codeaf phone [--confirm] [--via <address>] [--home dir]
+      show a QR code; the phone that scans it is paired (--confirm also compares four digits)
+  codeaf phone serve [--home dir] [--accept-older-list]
       keep this computer ready to start chats and answer from your phone`
 
 // phoneDirectoryOverride replaces the directory client in tests so V3 and V5
@@ -63,8 +68,8 @@ func runPhoneContext(parent context.Context, args []string, out io.Writer) error
 	if out == nil {
 		out = os.Stderr
 	}
-	if len(args) == 0 {
-		return wrongCall(phoneUsageLine)
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") && !askedForHelp(args) {
+		return runPhoneInvite(parent, args, out)
 	}
 	if args[0] != "serve" {
 		if askedForHelp(args) {
@@ -106,6 +111,14 @@ func runPhoneContext(parent context.Context, args []string, out io.Writer) error
 	if !syncsetup.PhoneMayTalk(s.Home) {
 		return reportPhoneError(out, errors.New(phoneQuietLine))
 	}
+	release, err := holdPhoneHome()
+	if errors.Is(err, errAppHomeHeld) {
+		return reportPhoneError(out, errors.New(phoneAlreadyServingLine))
+	}
+	if err != nil {
+		return reportPhoneError(out, err)
+	}
+	defer release()
 
 	inheritLoginPath()
 	ctx, leaving := context.WithCancel(parent)
@@ -256,4 +269,28 @@ func lockFileBusy(path string) bool {
 	}
 	_ = filelock.Unlock(f)
 	return false
+}
+
+func runPhoneInvite(parent context.Context, args []string, out io.Writer) error {
+	set := commandFlags("phone")
+	homeDir := set.String("home", "", "codeaf's state folder for this computer, instead of CODEAF_HOME or ~/.codeaf")
+	via := set.String("via", "", "the sync address the phone reaches this computer through")
+	confirm := set.Bool("confirm", false, "also compare the four digits the phone shows")
+	if err := parseCommandFlags(set, reorder(set, args)); err != nil {
+		return err
+	}
+	if set.NArg() > 0 {
+		return wrongCall(phoneUsageLine)
+	}
+	restoreHome, err := useAppHome(*homeDir)
+	if err != nil {
+		return err
+	}
+	defer restoreHome()
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if out == os.Stderr {
+		out = os.Stdout
+	}
+	return newPairDoor(os.Stdin, out).invitePhone(ctx, phoneInviteOptions{via: *via, confirm: *confirm})
 }

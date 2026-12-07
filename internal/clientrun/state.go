@@ -18,6 +18,7 @@ import (
 )
 
 type state struct {
+	Decisions  map[string]decisionMemo          `json:"decisions,omitempty"`
 	Secret     []byte                           `json:"secret,omitempty"`
 	LastAt     map[string]int64                 `json:"last_at,omitempty"`
 	Paused     map[string]bool                  `json:"paused,omitempty"`
@@ -201,6 +202,11 @@ func (r *Runner) tombstoneClientLocked(id string, dirVersion uint64) error {
 				delete(r.tombs, id)
 			}
 			return err
+		}
+	}
+	if r.phonePush != nil {
+		if err := r.phonePush.Revoke(id); err != nil {
+			r.logf("could not remove phone push registration: %v", err)
 		}
 	}
 	delete(r.enrolled, id)

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 )
 
@@ -143,6 +144,7 @@ func (st *Store) TaskRuns() ([]TaskRun, error) {
 
 // TaskRunOf is task's lease, and false when it has none.
 func (st *Store) TaskRunOf(ws, task string) (TaskRun, bool, error) {
+	note("TaskRunOf")
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return TaskRun{}, false, err
@@ -154,6 +156,45 @@ func (st *Store) TaskRunOf(ws, task string) (TaskRun, bool, error) {
 		return TaskRun{}, false, nil
 	}
 	return r, err == nil, err
+}
+
+// TaskRunsOf reads the requested leases by workstream and task. One JSON
+// argument lets the indexed join use both keys without a bind limit on the
+// number of tasks.
+func (st *Store) TaskRunsOf(keys map[string][]string) (map[string]map[string]TaskRun, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	requested, err := json.Marshal(keys)
+	if err != nil {
+		return nil, err
+	}
+	note("TaskRunsOf")
+	rows, err := db.Query(`SELECT r.ws, r.task, r.owner, r.starter, r.started, r.beat, r.resumes,
+		r.words, r.queued, r.usd, r.answered, r.typed
+		FROM json_each(?) w CROSS JOIN json_each(w.value) t
+		CROSS JOIN task_runs r WHERE r.ws=w.key AND r.task=t.value`, string(requested))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]map[string]TaskRun, len(keys))
+	for rows.Next() {
+		var r TaskRun
+		if err := rows.Scan(&r.WS, &r.Task, &r.Owner, &r.Starter, &r.Started, &r.Beat, &r.Resumes,
+			&r.Words, &r.Queued, &r.USD, &r.Answered, &r.Typed); err != nil {
+			return nil, err
+		}
+		if out[r.WS] == nil {
+			out[r.WS] = make(map[string]TaskRun)
+		}
+		out[r.WS][r.Task] = r
+	}
+	return out, rows.Err()
 }
 
 // addTaskRunsAnswered gives a task_runs table made before answered (and

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -276,5 +277,195 @@ func TestAWrittenProgressLineIsToldOnceItLands(t *testing.T) {
 	progressDesk.settled()
 	if len(heard) != 1 || heard[0].Path != path || heard[0].Text != "plan started" || heard[0].Step != started || !onDisk[0] {
 		t.Fatalf("the reader heard %+v (on disk %v)", heard, onDisk)
+	}
+}
+
+func TestClosingJournalRemainsDiscoverableWhileItsLeaseIsHeld(t *testing.T) {
+	path := seededTalk(t)
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) { c.SessionFile = path })
+	started, unblock := make(chan struct{}), make(chan struct{})
+	agent.metaStamp().Owe(func() {
+		close(started)
+		<-unblock
+	})
+	turnRunDoors.Store(agent, turnRunDoor{})
+	closed := make(chan error, 1)
+	go func() { closed <- agent.Close() }()
+	t.Cleanup(func() {
+		close(unblock)
+		if err := <-closed; err != nil {
+			t.Error(err)
+		}
+		if journalHolder(path) != nil || InUse(path) {
+			t.Error("a closed journal still has a registered owner or file lease")
+		}
+	})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("close did not reach the pending write")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, present := turnRunDoors.Load(agent); !present {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("close did not tear down its turn door")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !InUse(path) {
+		t.Fatal("fixture lost its lease before the pending write finished")
+	}
+	if owner := journalHolder(path); owner != agent {
+		t.Fatal("close hid the lease owner before it released its journal")
+	}
+	if _, open := LiveAgentFor(path); open {
+		t.Fatal("a closing conversation was still offered to a view")
+	}
+}
+
+func TestReservedJournalRefusesCompetitorUntilResumedAgentOpens(t *testing.T) {
+	path := seededTalk(t)
+	view, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) { c.SessionFile = path })
+	claim, err := ReserveJournal(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer claim.Release()
+	if err := ReleaseIdleJournal(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	for name, write := range map[string]func() error{
+		"progress": func() error { return AppendProgress(path, "pending progress", nil) },
+		"retitle":  func() error { return RetitleConversation(path, "new title") },
+		"seed":     func() error { return SeedConversation(path, view.config.Workspace, "seed", "first note") },
+	} {
+		if err := write(); !errors.Is(err, ErrSessionLocked) {
+			t.Errorf("%s writer crossed the reservation: %v", name, err)
+		}
+	}
+	config := Config{SessionFile: path, Workspace: view.config.Workspace, Model: "test/model", System: "SYSTEM"}
+	competitor, err := newAgent(config, &scriptedCompleter{})
+	if competitor != nil {
+		_ = competitor.Close()
+	}
+	if !errors.Is(err, ErrSessionLocked) {
+		t.Fatalf("competing assembly was admitted: %v", err)
+	}
+	config.JournalHandoff = claim
+	stage, err := newAgent(config, &scriptedCompleter{})
+	if err != nil {
+		t.Fatalf("reserved stage could not open: %v", err)
+	}
+	t.Cleanup(func() { _ = stage.Close() })
+}
+
+// waitHandoffClosing waits until the handoff has stopped the view's admission.
+// The owed write is deferred and may start on its own before the handoff runs,
+// so reaching it says nothing about whether the handoff has begun; asserting
+// a refusal before then raced the handoff and admitted the turn under load.
+func waitHandoffClosing(t *testing.T, view *Agent) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		view.mu.Lock()
+		closing := view.journalClosing
+		view.mu.Unlock()
+		if closing {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the handoff never stopped the view's admission")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestJournalHandoffRefusesExistingViewTurnWhileClosing(t *testing.T) {
+	path := seededTalk(t)
+	view, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) { c.SessionFile = path })
+	writing, unblock := make(chan struct{}), make(chan struct{})
+	view.metaStamp().Owe(func() {
+		close(writing)
+		<-unblock
+	})
+	claim, err := ReserveJournal(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer claim.Release()
+	released := make(chan error, 1)
+	go func() { released <- ReleaseIdleJournal(t.Context(), path) }()
+	defer func() {
+		close(unblock)
+		if err := <-released; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-writing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handoff did not reach the pending journal write")
+	}
+	waitHandoffClosing(t, view)
+	if _, err := view.Submit(t.Context(), "a turn from the existing window"); err == nil {
+		t.Error("existing window admitted a turn during the handoff")
+	}
+	if err := view.RetryTask(1); !errors.Is(err, errAgentClosed) {
+		t.Errorf("task retry returned %v during handoff", err)
+	}
+	if _, err := view.Rewind(); !errors.Is(err, errAgentClosed) {
+		t.Errorf("rewind returned %v during handoff", err)
+	}
+
+}
+
+func TestJournalHandoffRefusesManualCompactionWhileClosing(t *testing.T) {
+	model := &summarizer{}
+	view, path := summaryAgent(t, model)
+	journaledPersonHeavy(view, 1, 12, 20_000)
+	writing, unblock := make(chan struct{}), make(chan struct{})
+	view.metaStamp().Owe(func() {
+		close(writing)
+		<-unblock
+	})
+	claim, err := ReserveJournal(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer claim.Release()
+	released := make(chan error, 1)
+	go func() { released <- ReleaseIdleJournal(t.Context(), path) }()
+	defer func() {
+		close(unblock)
+		if err := <-released; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-writing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handoff did not reach the pending journal write")
+	}
+	waitHandoffClosing(t, view)
+	for _, test := range []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"desktop", func(ctx context.Context) error { return view.CompactWithFocus(ctx, "keep decisions") }},
+		{"relay", func(ctx context.Context) error {
+			return view.CompactObserved(ctx, func(Event) { t.Error("compaction published an event during handoff") })
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := test.run(t.Context()); !errors.Is(err, errAgentClosed) {
+				t.Errorf("manual compaction returned %v, want a closed agent", err)
+			}
+		})
+	}
+	if got := model.calls(); got != 0 {
+		t.Errorf("compaction reached the model %d times during handoff", got)
 	}
 }

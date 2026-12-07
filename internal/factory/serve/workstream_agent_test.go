@@ -522,3 +522,21 @@ func TestServerAgentEventsFollowView(t *testing.T) {
 		}
 	}
 }
+
+func TestServerChatWithoutKeyPointsToAgentsAndKeys(t *testing.T) {
+	o := newWSOrg(t)
+	o.h.config.WorkstreamAgent = func(context.Context, AgentTurn) (AgentTurnEnd, error) {
+		t.Fatal("a chat without a key must not run")
+		return AgentTurnEnd{}, nil
+	}
+	var space api.MySpace
+	o.do(t, "santosh", "GET", "/v1/myspace", -1, nil, 200, &space)
+	path := "/v1/workstreams/" + space.Workstream.ID
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", path+"/chats", -1, api.AgentChatNew{}, 201, &chat)
+	var pane api.WorkstreamAgent
+	o.do(t, "santosh", "GET", path+"/agent?chat="+chat.ID, -1, nil, 200, &pane)
+	if pane.CanTalk || !strings.Contains(pane.Cannot, "Agents and keys") {
+		t.Fatalf("missing key guidance: %q", pane.Cannot)
+	}
+}

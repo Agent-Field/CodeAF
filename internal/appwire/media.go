@@ -110,11 +110,20 @@ const (
 
 // MediaSource is one media file and what the engine recorded about it.
 //
-// Everything but State, LiveVersion and LiveBytes is the RECORD and is returned
-// unchanged whatever the file is now: a missing file keeps the size it had.
+// A missing file keeps its recorded facts. Task display details are read from
+// the same conversation's task history when available.
 type MediaSource struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind" enum:"image,audio,video,document"`
+	// TaskID is the recorded task reference used by tasks reads. StepID is the corresponding
+	// tools page's step ID. Both are absent when either is unknown.
+	TaskID    string `json:"task_id,omitempty"`
+	StepID    string `json:"step_id,omitempty"`
+	TaskTitle string `json:"task_title,omitempty"`
+	// StepTitle is a compact human action label. StepID carries the join.
+	StepTitle   string `json:"step_title,omitempty"`
+	StepOrdinal int    `json:"step_ordinal,omitempty"`
+	StepCount   int    `json:"step_count,omitempty"`
+	ID          string `json:"id"`
+	Kind        string `json:"kind" enum:"image,audio,video,document"`
 	// Origin shared is a file the agent DELIBERATELY handed over with
 	// share_deliverable: never generated, never a declared shell output, never
 	// evidence, and never Made. It carries only what the file's own header said

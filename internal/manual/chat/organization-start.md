@@ -2,7 +2,9 @@
 
 ## start a new organization — create an organization, name it, and say what it does
 
-There is no hosted account and no plan to pick. An organization is a server someone runs with `codeaf factory serve`; you sign in to it in the desktop app (**Sign in to WorkAF**: a passkey first, then a password, then GitHub, as the server takes them).
+Open **Spaces**, choose **Create an organization**, enter its name, and choose **Create organization**. The desktop app starts the organization on this computer and signs you in as its first owner. The app brings the same organization back when you reopen it. To add a computer for running work, open **Factory › Computers** and choose **Add this computer**.
+
+For an organization that already runs on a server, use **Join an organization** with an invitation or its address. Its sign-in page offers a passkey, password, or GitHub according to what that server supports.
 
 The first time the operator signs in to an organization nobody has set up, the app opens **Start your organization**:
 
@@ -67,3 +69,12 @@ After that the organization has its own window: switch to it with the switcher, 
 An organization is a server someone runs, and the public repository has everything to run one yourself. `deploy/org/` holds one Docker Compose file that starts the organization server, the AgentField control plane and the two agents that build an issue into a pull request and review one, plus an optional machine for hosted chats. `docs/organizations.md` says what an organization is, what runs where and who can see what, with a ten-minute path from nothing to a first hosted chat, and `deploy/org/README.md` is the operator's walkthrough: HTTPS, backups, upgrades, the published images and Railway.
 
 In short: clone the repository and go to `deploy/org`; `./setup.sh` writes `.env` with fresh secrets, `docker compose up -d --build` starts everything, and `./operator-link.sh` prints the operator link. That link is a secret, works once and lasts 24 hours; whoever opens it first becomes the operator, who then invites people from People. Everyone needs HTTPS in front of the server, the person on the same machine included: the server takes a password only over HTTPS, and a request through Docker's published port does not count as coming from the server's own machine. Set `CODEAF_PUBLIC_DOMAIN` to the HTTPS name before asking for the link, or the link names an address that does not connect. With no desktop app, joining and sharing are requests to the server: see *join or sign in to an organization from a terminal*. The same Dockerfiles run on Railway as separate services in one project, hosted chats' machine included, when set up by hand; on Railway the operator link is read from the `codeaf` service's log, and `deploy/org/railway/operator-link.sh` prints it. A draft Railway template can be made from the published images, which are not published yet.
+
+## Expired invitation links and your sign-ins
+
+An expired invite stays expired when you try to copy it. An operator can make
+a new link with the same choices and a fresh expiry. Copying an open link
+requires a copy still held by the client that made it.
+
+Under your organization's connection, Sessions lists your own sign-ins and
+marks the current one. Ending the other sign-ins preserves your current one.

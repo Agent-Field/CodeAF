@@ -120,6 +120,10 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 	view.Group = row.Run
 	view.Source, view.FinishedAt = cloneSource(row.Source), row.EndedAt
 	view.RunProgram, view.Ending, view.Branch = appRunFacts(row)
+	view.Computer, view.copyRecord = strings.TrimSpace(row.Computer), row.Copy
+	if row.Copy != nil {
+		view.BaseBranch = strings.TrimSpace(row.Copy.Home)
+	}
 	view.Dismissed = view.State == "failed" && row.Ending != TaskEndingStopped && a.tasker().isDismissed(view.ID)
 	if row.Parent != 0 {
 		view.Parent = strconv.FormatUint(row.Parent, 10)
@@ -128,6 +132,28 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 		view.Waits = append(view.Waits, strconv.FormatUint(id, 10))
 	}
 	a.appRunDetail(&view, appRunRowKey(row), read)
+	// WHY IT WAITS IS SAID ONLY OF A RUN STILL MOVING, once the store has
+	// settled its ending above: a run that ended never waits.
+	if appRunViewMoving(view.State) {
+		view.Waiting = row.WaitingWords()
+	}
+	// A RUN ROW OFFERS RETRY WHEN RETRY HAS INSTRUCTIONS TO START, found where
+	// the action finds them ([Agent.runRowBrief]): the row's own, else its
+	// store's, which the detail above read into the view, else its pending
+	// start's. It names the run that took its work on once it was retried.
+	// An empty orchestration has its own retry road and carries its offer
+	// directly on the notice.
+	view.Retryable = view.Retryable || runRowOffersRetryWith(row, view.Brief)
+	if row.RetriedAs != 0 {
+		view.RetriedAs = strconv.FormatUint(row.RetriedAs, 10)
+	}
+	a.appRunRouting(&view, row)
+	return view
+}
+
+// appRunRouting says how the run was routed: parked, handed to a crew (with
+// the crew's task pins), or run by one doer.
+func (a *Agent) appRunRouting(view *AppTaskView, row TaskNotice) {
 	switch {
 	case row.park != nil || a.taskRouting.isParked(row.ID):
 		view.RoutingState = TaskRoutingBlocked
@@ -139,7 +165,6 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 	default:
 		view.RoutingState = TaskRoutingSingle
 	}
-	return view
 }
 
 // appRunDetail fills what the row does not carry from the run's store: the
@@ -155,6 +180,7 @@ func (a *Agent) appRunDetail(view *AppTaskView, key string, read *planTaskRead) 
 			continue
 		}
 		appRunStoreEnding(view, store, task)
+		view.Checks = appTaskChecksIn(read.treeOf(store), key)
 		if view.State == "running" && task.Status == plandb.StatusReady {
 			row := PlanTaskRow{Status: string(task.Status)}
 			a.markPlanMachineHold(&row, store.Path(), task.ID == store.RootID())
@@ -192,10 +218,16 @@ func (a *Agent) appRunDetail(view *AppTaskView, key string, read *planTaskRead) 
 	}
 }
 
+// appRunViewMoving says an app run state has not ended: running, waiting to
+// start, or paused.
+func appRunViewMoving(state string) bool {
+	return state == "running" || state == "waiting" || state == "paused"
+}
+
 // appRunStoreEnding lets the stop's store write take effect before the last
 // worker return publishes the run row. A stale notice cannot reopen ended work.
 func appRunStoreEnding(view *AppTaskView, store *plandb.Store, task *plandb.Task) {
-	if view.State != "running" && view.State != "waiting" && view.State != "paused" {
+	if !appRunViewMoving(view.State) {
 		return
 	}
 	switch task.Status {

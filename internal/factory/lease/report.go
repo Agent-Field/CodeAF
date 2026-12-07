@@ -35,7 +35,8 @@ func (d *Desk) Renew(id, worker string) (Lease, error) {
 // capWait acknowledges a worker already parked on its reported budget question;
 // it never admits a running step and retains the existing continue signal path.
 func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*factory.Item) error) error {
-	blocked := false
+	blocked, stoppedAtBudget := false, false
+	stopRule := d.atBudgetStop()
 	// THE TWO MOMENTS A JOB'S SOURCE IS TOLD OF — its pull request opened, it
 	// merged — and a stop that needs a person, all arrive here, in a worker's
 	// report. They are told after the write is kept, never inside it
@@ -131,7 +132,13 @@ func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*fac
 					return err
 				}
 			}
-			if !complete && holdAtJobBudget(it, now) {
+			// UNDER THE FACTORY'S RULE at_budget stop the job stops where it
+			// would have asked, and its lease ends as a stop so its runner
+			// lets go even if it was parked on the question: there is no
+			// question any more.
+			if !complete && stopRule && stopAtJobBudget(it, now) {
+				stoppedAtBudget = true
+			} else if !complete && holdAtJobBudget(it, now) {
 				blocked = !capWait
 			}
 			if complete && !held.ThreadOnly {
@@ -153,6 +160,11 @@ func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*fac
 		if rejected {
 			return true, nil
 		}
+		if stoppedAtBudget {
+			delete(doc.Signals, held.Job)
+			stopRelease(doc, *held)
+			return true, nil
+		}
 		if blocked {
 			withdraw(doc, *held)
 			return true, nil
@@ -165,25 +177,28 @@ func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*fac
 	if err == nil {
 		inbox.Tell(context.Background(), d.store, job, moments)
 	}
+	if err == nil && stoppedAtBudget {
+		return ErrStopped
+	}
 	if err == nil && blocked {
 		return ErrWithdrawn
 	}
 	return err
 }
 
-// ThreadOnly checks the same lease identity as Apply before selecting the
-// conversation report path. A replaced or expired hold cannot pass Apply.
-func (d *Desk) ThreadOnly(id, worker string) (bool, error) {
-	var only bool
+// ReportLease checks the same lease identity as Apply before selecting a
+// report path. A replaced or expired hold cannot pass Apply.
+func (d *Desk) ReportLease(id, worker string) (Lease, error) {
+	var lease Lease
 	err := d.change(func(doc *document, _ time.Time) (bool, error) {
 		held, err := receiptIdentity(doc, id, worker, d.now())
 		if err != nil {
 			return false, err
 		}
-		only = held.ThreadOnly
+		lease = *held
 		return false, nil
 	})
-	return only, err
+	return lease, err
 }
 
 func identified(doc *document, id, worker string) (*Lease, error) {
@@ -217,6 +232,9 @@ func (d *Desk) CheckPublish(id, worker string) error {
 		}
 		return false, d.store.Update(held.Job, func(it *factory.Item) error {
 			if err := factory.CheckPersonStop(*it); err != nil {
+				return err
+			}
+			if err := d.store.CheckJobTeamExecution(*it, ""); err != nil {
 				return err
 			}
 			refusal = run.RefuseWrite(it, "write", now)

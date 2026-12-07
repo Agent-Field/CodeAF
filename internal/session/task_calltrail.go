@@ -150,6 +150,16 @@ func (t *callTrail) watching(ctx context.Context) context.Context {
 	return provider.WithCallProgress(ctx, t.heard)
 }
 
+// watchErrandProgress is ctx with alive called on every sign of progress a
+// request under it reports. An errand (errand.go) runs on no node, so it has no
+// trail, journal or row to keep; its stall watch only needs to know the call is
+// still moving. It lives here because this file is the package's one door onto
+// the provider's progress (TestOnlyTheCallTrailWatchesARequestRun), and a node's
+// request is never watched this way.
+func watchErrandProgress(ctx context.Context, alive func()) context.Context {
+	return provider.WithCallProgress(ctx, func(provider.CallProgress) { alive() })
+}
+
 // heard is the provider's watcher. It queues and it nudges, and that is all it
 // is allowed to do (see the type's own doc).
 //

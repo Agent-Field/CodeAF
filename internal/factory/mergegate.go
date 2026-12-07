@@ -46,6 +46,9 @@ var MergeMethods = []string{MergeMethodMerge, MergeMethodSquash, MergeMethodReba
 type MergePolicy struct {
 	Auto   bool   `json:",omitempty"`
 	Method string `json:",omitempty"`
+	// Rules, when any, are the named conditions auto-merge also needs one of
+	// ([MergeRule]); the first that holds names the merge. They only narrow.
+	Rules []MergeRule `json:",omitempty"`
 }
 
 // Merge states while a merge is under way. A merge that worked leaves no
@@ -76,6 +79,10 @@ type MergeRun struct {
 	At        time.Time `json:"at"`
 	UndoUntil time.Time `json:"undo_until,omitempty"`
 	Why       string    `json:"why,omitempty"`
+	// RuleName is the pipeline's named merge rule that let an automatic
+	// merge through ([MergeRule]); empty for a person's merge, and for an
+	// auto-merge in a pipeline that names no rules.
+	RuleName string `json:"rule_name,omitempty"`
 }
 
 // MergeAsk is who is asking. By is a forge handle when a person pressed
@@ -83,6 +90,9 @@ type MergeRun struct {
 type MergeAsk struct {
 	By   string
 	Auto bool
+	// House is the factory's merge conditions ([HouseRules.Merge]); they
+	// bind only an automatic merge.
+	House *MergeConditions
 }
 
 // MergeVerdict is the gate's answer. Rule names what allowed the merge, and Why
@@ -92,6 +102,8 @@ type MergeVerdict struct {
 	Rule   string
 	Why    string
 	Commit string
+	// RuleName is the named merge rule that let an automatic merge through.
+	RuleName string
 }
 
 func refuseMerge(why string) MergeVerdict { return MergeVerdict{Why: why} }
@@ -222,9 +234,61 @@ func MergeGate(it Item, ask MergeAsk) MergeVerdict {
 		if total == 0 || shown < total {
 			return refuseMerge(fmt.Sprintf("auto-merge needs every claim proven; %d of %d are", shown, total))
 		}
+		if why := ask.House.holds(pr); why != "" {
+			return refuseMerge(why)
+		}
+		if rules := it.MergePolicy.Rules; len(rules) > 0 {
+			rule, ok := matchingMergeRule(it, rules)
+			if !ok {
+				return refuseMerge("no merge rule matches this pull request")
+			}
+			return MergeVerdict{OK: true, Commit: head, Rule: "rule: " + rule.Name, RuleName: rule.Name}
+		}
 		return MergeVerdict{OK: true, Commit: head, Rule: "auto-merge is on in this job's pipeline"}
 	}
 	return MergeVerdict{OK: true, Commit: head, Rule: "merged by @" + NormalizeHandle(ask.By)}
+}
+
+// holds says why the factory's merge conditions hold an automatic merge of
+// pr, or "" when they let it through (or say nothing).
+func (c *MergeConditions) holds(pr *PullRequest) string {
+	if c == nil {
+		return ""
+	}
+	const rules = "the factory's rules: auto-merge "
+	if c.Off {
+		return "the factory's rules keep auto-merge off"
+	}
+	if c.Approvals > 0 {
+		latest := map[string]PRReview{}
+		for _, r := range pr.Reviews {
+			who := NormalizeHandle(r.By)
+			if was, ok := latest[who]; who != "" && (!ok || !r.At.Before(was.At)) {
+				latest[who] = r
+			}
+		}
+		n := 0
+		for _, r := range latest {
+			if strings.EqualFold(r.State, "approved") && !r.Untrusted {
+				n++
+			}
+		}
+		if n < c.Approvals {
+			return fmt.Sprintf("%swaits for %s; %d so far", rules, plural(c.Approvals, "approving review", "approving reviews"), n)
+		}
+	}
+	if c.Checks > 0 && pr.Checks.Passed < c.Checks {
+		return fmt.Sprintf("%swaits for %s; %d so far", rules, plural(c.Checks, "passing check", "passing checks"), pr.Checks.Passed)
+	}
+	if c.MaxFiles > 0 {
+		if pr.FilesHead == "" || !strings.EqualFold(pr.FilesHead, pr.HeadSHA) {
+			return rules + "waits for the changed files to be read"
+		}
+		if n := max(pr.FilesTotal, len(pr.Files)); n > c.MaxFiles {
+			return fmt.Sprintf("%stakes at most %s; this changes %d", rules, plural(c.MaxFiles, "changed file", "changed files"), n)
+		}
+	}
+	return ""
 }
 
 // MergeMerged is a runner's report that the forge merged the pull request.

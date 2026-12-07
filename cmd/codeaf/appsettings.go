@@ -14,12 +14,14 @@ import (
 	"encoding/csv"
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/executor"
@@ -72,12 +74,17 @@ func settingsExtra(settings *appwire.Settings, file appStateFile, profile string
 	settings.KnowledgeModel = config.KnowledgeModelRowAt(profile)
 	on := config.RemoteControlAt(profile)
 	settings.RemoteControl = &on
-	if row, ok := config.NewSettings(config.SettingsOptions{ProfileDir: profile}).Row(config.KeyRemoteControl); ok {
-		if name, pinned := row.PinnedBy(); pinned {
-			settings.RemoteControlPinnedBy = name
-		}
-	}
+	triage := config.AfiMailTriageAt(profile)
+	settings.AfiMailTriage = &triage
+	rows := config.NewSettings(config.SettingsOptions{ProfileDir: profile})
+	remoteRow, _ := rows.Row(config.KeyRemoteControl)
+	triageRow, _ := rows.Row(config.KeyAfiMailTriage)
+	settings.RemoteControlPinnedBy, _ = remoteRow.PinnedBy()
+	settings.AfiMailTriagePinnedBy, _ = triageRow.PinnedBy()
 	settings.Memory = appwire.MemorySettings{Enabled: enabled, Source: source, CostNote: config.MemoryCostNote}
+	if account, err := user.Current(); err == nil {
+		settings.You = settingsYou(account)
+	}
 	settings.Appearance, settings.TextSize = appwire.AppearanceSystem, appwire.TextMedium
 	if file.Appearance != "" {
 		settings.Appearance = file.Appearance
@@ -87,6 +94,7 @@ func settingsExtra(settings *appwire.Settings, file appStateFile, profile string
 	}
 	settings.OpenAtLogin = file.OpenAtLogin != nil && *file.OpenAtLogin
 	settings.DockBadge = file.DockBadge == nil || *file.DockBadge
+	settings.FollowFocus = file.FollowFocus == nil || *file.FollowFocus
 	settings.PinnedModels = append([]string{}, file.PinnedModels...)
 	settings.ChecksModel = tierShown(settingsRow(profile, config.KeyTierHighModel))
 	settings.PlannerModel = tierShown(settingsRow(profile, config.KeyTierMastermindModel))
@@ -129,6 +137,12 @@ func (b *appBackend) applyExtra(patch appwire.SettingsPatch, profile string) err
 			deskHost.endAllViewers()
 		}
 	}
+	if patch.AfiMailTriage != nil {
+		if err := applyRow(profile, config.KeyAfiMailTriage, strconv.FormatBool(*patch.AfiMailTriage)); err != nil {
+			return err
+		}
+		b.afi.Load().Refresh()
+	}
 	for _, row := range []struct {
 		key   string
 		value *string
@@ -148,7 +162,7 @@ func (b *appBackend) applyExtra(patch appwire.SettingsPatch, profile string) err
 			return err
 		}
 	}
-	if patch.Appearance == nil && patch.TextSize == nil && patch.OpenAtLogin == nil && patch.DockBadge == nil {
+	if patch.Appearance == nil && patch.TextSize == nil && patch.OpenAtLogin == nil && patch.DockBadge == nil && patch.FollowFocus == nil {
 		return nil
 	}
 	err := b.state.write(func(f *appStateFile) error {
@@ -166,6 +180,10 @@ func (b *appBackend) applyExtra(patch appwire.SettingsPatch, profile string) err
 			v := *patch.DockBadge
 			f.DockBadge = &v
 		}
+		if patch.FollowFocus != nil {
+			v := *patch.FollowFocus
+			f.FollowFocus = &v
+		}
 		return nil
 	})
 	if err != nil {
@@ -174,7 +192,7 @@ func (b *appBackend) applyExtra(patch appwire.SettingsPatch, profile string) err
 	return nil
 }
 
-// PinModels keeps the models pinned to ⌥⌘1–3, in order.
+// PinModels keeps the models pinned to ⌥⌘1–5, in order.
 func (b *appBackend) PinModels(ids []string) (appwire.Settings, error) {
 	err := b.state.write(func(f *appStateFile) error {
 		f.PinnedModels = append([]string(nil), ids...)
@@ -195,9 +213,15 @@ func (b *appBackend) PinModels(ids []string) (appwire.Settings, error) {
 // command patterns in the order they are matched.
 func (b *appBackend) Rules() ([]appwire.Rule, error) {
 	profile := config.ProfileDir()
-	tools, err := config.ParseToolApprovals(config.ToolApprovalsAt(profile))
+	tools, bash, answered, err := config.SavedApprovalAnswers(profile)
 	if err != nil {
 		return nil, appEngineError(err)
+	}
+	at := func(key, name, action string) *time.Time {
+		if when := answered(key, name, action); !when.IsZero() {
+			return &when
+		}
+		return nil
 	}
 	var rules []appwire.Rule
 	names := make([]string, 0, len(tools))
@@ -206,14 +230,10 @@ func (b *appBackend) Rules() ([]appwire.Rule, error) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		rules = append(rules, appwire.Rule{ID: appwire.RuleTool + ":" + name, Kind: appwire.RuleTool, Tool: name, Action: tools[name]})
-	}
-	bash, err := config.ParseBashApprovals(config.BashApprovalsAt(profile))
-	if err != nil {
-		return nil, appEngineError(err)
+		rules = append(rules, appwire.Rule{ID: appwire.RuleTool + ":" + name, Kind: appwire.RuleTool, Tool: name, Action: tools[name], AnsweredAt: at(config.KeyToolApprovals, name, tools[name])})
 	}
 	for _, rule := range bash {
-		rules = append(rules, appwire.Rule{ID: appwire.RuleBash + ":" + rule.Match, Kind: appwire.RuleBash, Tool: "bash", Match: rule.Match, Action: rule.Action})
+		rules = append(rules, appwire.Rule{ID: appwire.RuleBash + ":" + rule.Match, Kind: appwire.RuleBash, Tool: "bash", Match: rule.Match, Action: rule.Action, AnsweredAt: at(config.KeyBashApprovals, rule.Match, rule.Action)})
 	}
 	return rules, nil
 }
@@ -279,9 +299,88 @@ func (b *appBackend) Memories(limit int) ([]appwire.Memory, error) {
 	}
 	out := make([]appwire.Memory, 0, len(rows))
 	for _, m := range rows {
-		out = append(out, appwire.Memory{ID: m.ID, Title: m.Title, Text: m.Text, Owner: m.Owner, Project: m.ProjectName, Origin: m.Origin})
+		out = append(out, appMemory(m))
 	}
 	return out, nil
+}
+
+func appMemory(m store.Memory) appwire.Memory {
+	out := appwire.Memory{ID: m.ID, Title: m.Title, Text: m.Text, Owner: m.Owner, Project: m.ProjectName, Origin: m.Origin}
+	if m.IsManualNote() {
+		out.Rev = m.UpdatedSeq
+	}
+	return out
+}
+
+func allowManualMemoryWrite() error {
+	policy, err := v3Policy("", config.ProfileDir(), false)
+	if err != nil {
+		return appEngineError(err)
+	}
+	if policy.Check("remember", nil).Action != approval.ActionAllow {
+		return appwire.Errorf(appwire.CodeForbidden, "the profile's remember permission does not allow saving directly from Settings")
+	}
+	return nil
+}
+
+// RememberMemory keeps a Settings note in the local profile's memory.
+func (b *appBackend) RememberMemory(text string) (appwire.Memory, error) {
+	if err := allowManualMemoryWrite(); err != nil {
+		return appwire.Memory{}, err
+	}
+	brain, err := b.memoryOf()
+	if err != nil {
+		return appwire.Memory{}, err
+	}
+	note, err := session.RememberPersonalNote(brain, text)
+	if err != nil {
+		return appwire.Memory{}, appManualNoteError(err)
+	}
+	b.chats.wakePublication()
+	return appMemory(note), nil
+}
+
+// EditMemoryNote changes a personal Settings note at its last read revision.
+func (b *appBackend) EditMemoryNote(id, text string, rev int64) (int64, error) {
+	if err := allowManualMemoryWrite(); err != nil {
+		return 0, err
+	}
+	brain, err := b.memoryOf()
+	if err != nil {
+		return 0, err
+	}
+	saved, err := brain.UpdateManualMemoryNote(id, text, rev)
+	if err != nil {
+		return 0, appManualNoteError(err)
+	}
+	b.chats.wakePublication()
+	return saved, nil
+}
+
+// ForgetMemoryNote forgets a personal Settings note at its last read revision.
+func (b *appBackend) ForgetMemoryNote(id string, rev int64) error {
+	brain, err := b.memoryOf()
+	if err != nil {
+		return err
+	}
+	if err := brain.ForgetManualMemoryNote(id, rev); err != nil {
+		return appManualNoteError(err)
+	}
+	b.chats.wakePublication()
+	return nil
+}
+
+func appManualNoteError(err error) error {
+	switch {
+	case errors.Is(err, store.ErrManualNoteStale):
+		return appwire.Errorf(appwire.CodeStale, "%s", err.Error())
+	case errors.Is(err, store.ErrManualNoteMissing):
+		return appwire.Errorf(appwire.CodeNotFound, "%s", err.Error())
+	case errors.Is(err, store.ErrInvalid):
+		return appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
+	default:
+		return appEngineError(err)
+	}
 }
 
 // ForgetMemory forgets one memory.
@@ -357,17 +456,65 @@ func (b *appBackend) MemorySettings() {}
 // switch before anything is turned on.
 func (b *appBackend) RemoteControlSettings() {}
 
-// remoteControlFree is nil when a write to the Remote control row would take
-// effect, and the engine's own refusal when the environment pins it. It is
+// AfiMailTriageSettings advertises the switch even when the host is disabled.
+func (b *appBackend) AfiMailTriageSettings() {}
+
+// YouSettings marks settings.get's `you` (appwire.FeatureSettingsYou).
+func (b *appBackend) YouSettings() {}
+
+// settingsYou is the computer account's full name, else its login.
+func settingsYou(account *user.User) *appwire.SettingsYou {
+	if account == nil {
+		return nil
+	}
+	name, _, _ := strings.Cut(account.Name, ",") // GECOS keeps extra fields after a comma
+	if name = strings.TrimSpace(name); name != "" {
+		return &appwire.SettingsYou{Name: name, Source: "account_name"}
+	}
+	if login := strings.TrimSpace(account.Username); login != "" {
+		if _, after, ok := strings.Cut(login, `\`); ok {
+			login = after
+		}
+		return &appwire.SettingsYou{Name: login, Source: "login"}
+	}
+	return nil
+}
+
+// settingsRowFree is nil when a write to the row would take effect, and the
+// engine's own refusal when the environment pins it. It is
 // asked before any other field of a patch lands, so a pinned row refuses the
 // patch whole instead of half applying it (the day limit does the same).
-func remoteControlFree(profile string) error {
-	row, ok := config.NewSettings(config.SettingsOptions{ProfileDir: profile}).Row(config.KeyRemoteControl)
+func settingsRowFree(profile, key string) error {
+	row, ok := config.NewSettings(config.SettingsOptions{ProfileDir: profile}).Row(key)
 	if !ok {
-		return appwire.Errorf(appwire.CodeEngine, "this build has no %s setting", config.KeyRemoteControl)
+		return appwire.Errorf(appwire.CodeEngine, "this build has no %s setting", key)
 	}
 	if name, pinned := row.PinnedBy(); pinned {
 		return appwire.Errorf(appwire.CodeBadParams, "%s is set by %s", row.Label, name)
+	}
+	return nil
+}
+
+func (b *appBackend) RevokePhoneStanding(id string, at time.Time) error {
+	kind, name, ok := strings.Cut(id, ":")
+	if !ok || name == "" {
+		return appwire.Errorf(appwire.CodeBadParams, "invalid rule ID")
+	}
+	var key string
+	switch kind {
+	case appwire.RuleTool:
+		key = config.KeyToolApprovals
+	case appwire.RuleBash:
+		key = config.KeyBashApprovals
+	default:
+		return appwire.Errorf(appwire.CodeBadParams, "invalid rule kind")
+	}
+	removed, err := config.RevokeSavedApproval(config.ProfileDir(), key, name, at)
+	if err != nil {
+		return appEngineError(err)
+	}
+	if !removed {
+		return appwire.Errorf(appwire.CodeConflict, "that saved allow changed")
 	}
 	return nil
 }
