@@ -147,13 +147,14 @@ var (
 // The law in steplabel_test.go holds it whole against every belt.
 var stepPhrases = map[string]stepPhrase{
 	// The hands every belt starts from (internal/exec/bare).
-	"bash":  {verbRun, "a command"},
-	"read":  {verbRead, "a file"},
-	"write": {verbWrite, "a file"},
-	"edit":  {verbEdit, "a file"},
-	"grep":  {verbSearch, "the files"},
-	"find":  {verbLookFor, "files"},
-	"ls":    {verbList, "a folder"},
+	"bash":         {verbRun, "a command"},
+	ScriptToolName: {verbRun, "a script"},
+	"read":         {verbRead, "a file"},
+	"write":        {verbWrite, "a file"},
+	"edit":         {verbEdit, "a file"},
+	"grep":         {verbSearch, "the files"},
+	"find":         {verbLookFor, "files"},
+	"ls":           {verbList, "a folder"},
 
 	// Asking the person.
 	"ask":                 {verbAsk, "you a question"},
