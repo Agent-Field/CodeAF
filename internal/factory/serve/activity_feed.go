@@ -74,9 +74,14 @@ func (h *Handler) activityFeed(w http.ResponseWriter, r *http.Request) {
 	sources := h.hostedCanvasSources()
 	for i := range feed.Notices {
 		n := &feed.Notices[i]
+		// A notice whose source v may no longer open says nothing of it: not
+		// its words, its target, nor its id, which names the source; it goes
+		// under the row's own id, which a cursor and a read mark accept. One
+		// v may open keeps its id, which says what kind of notice it is.
 		if !h.activityVisible(r, v, all, sources, n.Target) {
 			n.Title, n.Source, n.Preview = "Source unavailable", "", ""
 			n.Target = factory.ActivityTarget{}
+			n.ID = n.Pub
 		}
 	}
 	h.write(w, http.StatusOK, feed)

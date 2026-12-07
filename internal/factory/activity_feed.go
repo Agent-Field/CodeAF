@@ -9,6 +9,12 @@ type ActivityNotice struct {
 	Preview string         `json:"preview,omitempty"`
 	Target  ActivityTarget `json:"target"`
 	Read    bool           `json:"read"`
+	// Pub is the row's own id in its reader's history: random, meaningless
+	// and never what the notice is about. It is never sent as itself: a
+	// notice whose source its reader may no longer open is sent under it in
+	// place of ID, which names that source. A cursor or a read mark may name
+	// a row by either.
+	Pub string `json:"-"`
 }
 
 type ActivityTarget struct {

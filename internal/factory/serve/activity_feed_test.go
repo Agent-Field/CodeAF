@@ -133,12 +133,18 @@ func TestActivityPastItsKeepIsForgottenAndNotFoundAgain(t *testing.T) {
 		o.do(t, who, http.MethodGet, "/v1/profile/activity", -1, nil, 200, &feed)
 		var out []string
 		for _, n := range feed.Notices {
+			// A seeded notice's source is gone, so it is sent under the row's
+			// own id, which says nothing: it is known by being blanked.
+			if n.Target.Kind == "" {
+				out = append(out, n.Title)
+				continue
+			}
 			out = append(out, n.ID)
 		}
 		slices.Sort(out)
 		return out
 	}
-	want := []string{"recent", commented}
+	want := []string{"Source unavailable", commented}
 	slices.Sort(want)
 	if got := ids("santosh"); !slices.Equal(got, want) {
 		t.Fatalf("santosh's history is %v, want %v", got, want)
