@@ -118,7 +118,7 @@ func roleDraftRates(settings config.Config, cc provider.Config) (catalog.TextRat
 	if !cc.Direct {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		endpoints, err := catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: cc.BaseURL, APIKey: cc.APIKey, HTTPClient: cc.HTTPClient}, cc.Model)
+		endpoints, err := catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: cc.BaseURL, APIKey: cc.APIKey, HTTPClient: cc.HTTPClient}, cc.PricedModel(cc.Model))
 		if err != nil {
 			return catalog.TextRates{}, false
 		}

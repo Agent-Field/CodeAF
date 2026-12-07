@@ -223,7 +223,7 @@ func (c *Client) quotedEndpointRates(ctx context.Context, request *ai.Request, m
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: c.config.BaseURL, APIKey: key, HTTPClient: c.http}, model)
+	return catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: c.config.BaseURL, APIKey: key, HTTPClient: c.http}, c.config.PricedModel(model))
 }
 
 func confirmedQuotedUsage(usage *ai.Usage) bool {
