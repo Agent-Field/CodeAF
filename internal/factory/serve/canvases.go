@@ -748,7 +748,7 @@ func cleanCanvasOps(raw []json.RawMessage, v Viewer, now time.Time) (ops []map[s
 		}
 		t, _ := op["t"].(string)
 		switch t {
-		case "put", "patch", "move", "del", "token", "version", "mark", "item":
+		case "put", "patch", "move", "del", "token", "version", "mark", "item", "cells":
 			handsOnly = false
 			if props, ok := op["props"].(map[string]any); ok && t == "put" && op["type"] == "version" {
 				props["by"] = me
