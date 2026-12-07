@@ -45,7 +45,8 @@ func inboxKeepers(t *testing.T) map[string]inboxKeeper {
 // A MARK IS ONE STATE PER ITEM, LAST WRITE WINS: an omitted part is kept, an
 // empty one is cleared and the cleared mark is still heard by a reader asking
 // since, every write is stamped with the keeper's clock, and a mark nobody
-// wrote for the activity keep is forgotten. A read before any write makes no
+// wrote for the activity keep is forgotten, unless it is Done (kept until the
+// person takes Done off). A read before any write makes no
 // database.
 func TestInboxMarksRoundTripPartialClearSinceAndPrune(t *testing.T) {
 	for name, k := range inboxKeepers(t) {
@@ -74,11 +75,11 @@ func TestInboxMarksRoundTripPartialClearSinceAndPrune(t *testing.T) {
 
 			later := now.Add(time.Minute)
 			wrote, err = k.write([]factory.InboxMarkWrite{
-				{Key: "task/a", Done: markText("r2")},                           // read kept
+				{Key: "task/a", Done: markText("r2"), Cleared: markText("r2")},  // read kept
 				{Key: "task/b", Done: markText(""), SnoozeUntil: markMoment(0)}, // both cleared, read kept
 			}, later)
 			want = []factory.InboxMark{
-				{Key: "task/a", Read: "r1", Done: "r2", At: later.UnixMilli()},
+				{Key: "task/a", Read: "r1", Done: "r2", Cleared: "r2", At: later.UnixMilli()},
 				{Key: "task/b", Read: "r1", At: later.UnixMilli()},
 			}
 			if err != nil || !reflect.DeepEqual(wrote, want) {
@@ -105,17 +106,24 @@ func TestInboxMarksRoundTripPartialClearSinceAndPrune(t *testing.T) {
 			}
 
 			floor := last.Add(time.Second)
-			if n, err := k.prune(later.Add(time.Second)); err != nil || n != 2 {
-				t.Fatalf("forgot %d marks, want the two written before the floor: %v", n, err)
+			if n, err := k.prune(later.Add(time.Second)); err != nil || n != 1 {
+				t.Fatalf("forgot %d marks, want the one not Done written before the floor: %v", n, err)
 			}
 			if n, err := k.prune(later.Add(time.Second)); err != nil || n != 0 {
 				t.Fatalf("a second pass forgot %d: %v", n, err)
 			}
-			if all, err := k.read(0); err != nil || len(all) != 1 || all[0].Key != "task/c" {
-				t.Fatalf("after the prune: %+v %v", all, err)
+			if all, err := k.read(0); err != nil || len(all) != 2 || all[0].Key != "task/a" || all[1].Key != "task/c" {
+				t.Fatalf("after the prune, the Done mark and the new one stay: %+v %v", all, err)
 			}
 			if n, err := k.prune(floor); err != nil || n != 1 {
 				t.Fatalf("forgot %d: %v", n, err)
+			}
+			// Done taken off: the mark is an ordinary one again, forgotten with its age.
+			if _, err := k.write([]factory.InboxMarkWrite{{Key: "task/a", Done: markText("")}}, floor); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := k.prune(floor.Add(time.Second)); err != nil || n != 1 {
+				t.Fatalf("a mark no longer Done was kept: forgot %d: %v", n, err)
 			}
 		})
 	}
@@ -156,5 +164,29 @@ func TestInboxMarksFileSurvivesReopen(t *testing.T) {
 	defer again.Close()
 	if marks, err := again.Marks(0); err != nil || len(marks) != 1 || marks[0].Read != "1" {
 		t.Fatalf("reopened: %+v %v", marks, err)
+	}
+}
+
+// A TABLE MADE BEFORE CLEARED gets the column when it is opened again.
+func TestInboxMarksFileAddsClearedToAnOlderTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v3", "inbox_marks.db")
+	old := OpenInboxMarksFile(path)
+	db, err := old.open(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP TABLE inbox_marks; CREATE TABLE inbox_marks (person TEXT NOT NULL, key TEXT NOT NULL,
+		read TEXT NOT NULL DEFAULT '', done TEXT NOT NULL DEFAULT '', snooze_until INTEGER NOT NULL DEFAULT 0,
+		at INTEGER NOT NULL, PRIMARY KEY (person, key));
+		INSERT INTO inbox_marks (person, key, done, at) VALUES ('personal', 'task/a', 'r1', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = old.Close()
+	f := OpenInboxMarksFile(path)
+	t.Cleanup(func() { _ = f.Close() })
+	at := time.UnixMilli(5)
+	wrote, err := f.Write([]factory.InboxMarkWrite{{Key: "task/a", Cleared: markText("r1")}}, at)
+	if err != nil || len(wrote) != 1 || wrote[0].Done != "r1" || wrote[0].Cleared != "r1" {
+		t.Fatalf("cleared on an older table: %+v %v", wrote, err)
 	}
 }

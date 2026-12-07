@@ -18,7 +18,7 @@ import (
 // clock stamps every write, and at is that clock when it answered, which the
 // next read passes as since. A full read (no since) first forgets the marks
 // nobody wrote for store.ActivityKeepFor, as the activity history's first page
-// forgets its old notices.
+// forgets its old notices. Done marks are kept until the person clears them.
 
 func (h *Handler) inboxMarks(w http.ResponseWriter, r *http.Request) {
 	v, ok := h.activityViewer(w, r)

@@ -54,7 +54,7 @@ func (b *appBackend) closeInboxMarks() {
 
 // InboxMarks is Personal's marks written at or after since (ms; 0 is every
 // one). A full read first forgets the marks nobody wrote for the activity
-// keep, as an organization's server does.
+// keep, as an organization's server does; Done marks are kept.
 func (b *appBackend) InboxMarks(since int64) (factory.InboxMarks, error) {
 	f, err := b.inboxMarksFile()
 	if err != nil {

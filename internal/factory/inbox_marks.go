@@ -11,26 +11,29 @@ import (
 // they read, the revision they cleared (Done), and until when they asked to
 // be reminded later. It is kept where the work lives (an organization's
 // server for an organization, this computer's engine for Personal), so every
-// window and every computer agrees. The revisions are the desk's and opaque
+// window and every computer agrees. CLEARED is the revision the person took
+// off their Done list (still done, no longer listed). The revisions are the desk's and opaque
 // here. LAST WRITE WINS, and At is the keeper's clock at the last write, so a
 // reader asks for what changed since the At it last heard.
 
-// InboxMark is one person's mark on one item, as kept. An empty Read or Done
+// InboxMark is one person's mark on one item, as kept. An empty Read, Done or Cleared
 // and a zero SnoozeUntil are absent: that part was never set or was cleared.
 type InboxMark struct {
 	Key         string `json:"key"`
 	Read        string `json:"read,omitempty"`
 	Done        string `json:"done,omitempty"`
+	Cleared     string `json:"cleared,omitempty"`
 	SnoozeUntil int64  `json:"snooze_until,omitempty"`
 	At          int64  `json:"at"`
 }
 
 // InboxMarkWrite is one change to one mark. An omitted field leaves that part
-// as it is; an empty Read or Done, or a SnoozeUntil of 0, clears it.
+// as it is; an empty Read, Done or Cleared, or a SnoozeUntil of 0, clears it.
 type InboxMarkWrite struct {
 	Key         string  `json:"key"`
 	Read        *string `json:"read,omitempty"`
 	Done        *string `json:"done,omitempty"`
+	Cleared     *string `json:"cleared,omitempty"`
 	SnoozeUntil *int64  `json:"snooze_until,omitempty"`
 }
 
@@ -66,8 +69,9 @@ func CheckInboxMarks(marks []InboxMarkWrite) error {
 		switch {
 		case m.Key == "" || len(m.Key) > InboxMarkKeyMax:
 			return fmt.Errorf("%w: a key is 1 to %d bytes", ErrInboxMarks, InboxMarkKeyMax)
-		case m.Read != nil && len(*m.Read) > InboxMarkRevMax, m.Done != nil && len(*m.Done) > InboxMarkRevMax:
-			return fmt.Errorf("%w: read and done are at most %d bytes", ErrInboxMarks, InboxMarkRevMax)
+		case m.Read != nil && len(*m.Read) > InboxMarkRevMax, m.Done != nil && len(*m.Done) > InboxMarkRevMax,
+			m.Cleared != nil && len(*m.Cleared) > InboxMarkRevMax:
+			return fmt.Errorf("%w: read, done and cleared are at most %d bytes", ErrInboxMarks, InboxMarkRevMax)
 		case m.SnoozeUntil != nil && *m.SnoozeUntil < 0:
 			return fmt.Errorf("%w: snooze_until is milliseconds since 1970, or 0 to clear it", ErrInboxMarks)
 		}
