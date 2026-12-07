@@ -42,9 +42,10 @@ decides which combinations are accepted.
 
 ## afi brain methods
 
-Hello `afi.topics` advertises these, and only when the engine hosts a running
-brain: its store opened, it was wired, and the person has not turned it off
-(`CODEAF_AFI_BRAIN=0`). An engine without the feature answers each with
+Hello `afi.topics` advertises these when the engine hosts the brain. The brain
+can serve these methods while Afi mail triage is off, its default. An explicit
+off value for `CODEAF_AFI_BRAIN` (`0`, `off`, `false`, `no`) disables the whole
+host and omits `afi.topics`. An engine without the feature answers each with
 `unknown_method`. Every method runs in the person's own (`personal`) scope.
 The UI says channel and thread; the brain says collection and case Topic.
 
@@ -5632,6 +5633,22 @@ switch and `devices.permit` disagreeing says so and offers the restart. OFF
 applies at once: the door stops handing chats out and every view another
 computer has of a chat this desktop holds is ended (that computer reads it as the
 chat closing); the desktop's own chats go on and keep what was said.
+
+An engine whose hello carries `settings.afi_mail_triage` always includes
+`afi_mail_triage: bool` in Settings (`settings.get`, `settings.set`, and
+`settings.changed`). `afi_mail_triage_pinned_by: string` identifies the
+environment pin when set. A valid `CODEAF_AFI_BRAIN` value (`1`, `on`, `true`,
+`yes` or `0`, `off`, `false`, `no`) wins over the profile's saved choice, which
+defaults to `false`. `settings.set` accepts optional `afi_mail_triage: bool`.
+A non-boolean, including null, is `bad_params`. An engine without the feature
+refuses the field with `settings has no field afi_mail_triage`. A pinned write
+refuses the whole patch with `bad_params` and
+`Afi mail triage is set by CODEAF_AFI_BRAIN`.
+
+Enabling the switch starts live polling in the running engine. If Google is
+disconnected, polling checks again on subsequent ticks. Disabling cancels
+live polling immediately and keeps saved threads and memory. Shadow mode uses
+the same switch. Replay uses its fixture independently of the saved switch.
 
 With hello `settings.you`, `settings.get` carries `you: {name, source}`, the
 person this engine runs for: the computer account's full name
