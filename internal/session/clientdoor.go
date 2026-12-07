@@ -1009,6 +1009,9 @@ func (c Config) clientConfig(model string, timeout time.Duration) provider.Confi
 	if configured.ModelPrice == nil {
 		configured.ModelPrice = c.ModelPrice
 	}
+	if configured.PricedID == nil {
+		configured.PricedID = c.PricedID
+	}
 	configured.RouteGate = c.routeGate(model, configured.Model)
 	if strings.EqualFold(strings.TrimSpace(c.serviceFor(model).Source.ID), claudemodel.ID) {
 		// A TURN ON CLAUDE CODE IS CLAUDE CODE WORKING IN THIS FOLDER, so the

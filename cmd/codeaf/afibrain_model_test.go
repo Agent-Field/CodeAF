@@ -19,21 +19,39 @@ import (
 
 // afiModelBackend is a backend whose settings name vendor/talker as the
 // conversation's model, on a catalog that prices vendor/talker and
-// vendor/brain and has never heard of vendor/unpriced.
+// vendor/brain and has never heard of vendor/unpriced. It also lists two
+// floating aliases the way the router publishes them: ~vendor/brain-latest,
+// whose own endpoint listing is empty and whose alias target vendor/brain-0731
+// carries the real (dearer) endpoint rates, and ~vendor/orphan-latest, which
+// names no target at all.
 func afiModelBackend(t *testing.T) (*appBackend, string) {
 	t.Helper()
 	profile := appDayProfile(t)
 	priced := map[string]bool{"vendor/talker": true, "vendor/brain": true}
+	floating := map[string]bool{"~vendor/brain-latest": true, "~vendor/orphan-latest": true}
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/models" {
 			_, _ = io.WriteString(w, `{"data":[`+
 				`{"id":"vendor/talker","name":"Talker","context_length":131072,"pricing":{"prompt":"0.000004","completion":"0.000008"}},`+
-				`{"id":"vendor/brain","name":"Brain","context_length":131072,"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
+				`{"id":"vendor/brain","name":"Brain","context_length":131072,"pricing":{"prompt":"0.000001","completion":"0.000002"}},`+
+				`{"id":"~vendor/brain-latest","canonical_slug":"~vendor/brain-latest","name":"Brain Latest","context_length":131072,"pricing":{"prompt":"0.000001","completion":"0.000002"},"alias_target":{"slug":"vendor/brain-0731","name":"Brain 0731"}},`+
+				`{"id":"vendor/brain-0731","name":"Brain 0731","context_length":131072,"pricing":{"prompt":"0.000001","completion":"0.000002"}},`+
+				`{"id":"~vendor/orphan-latest","name":"Orphan Latest","context_length":131072,"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
 			return
 		}
 		if id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/models/"), "/endpoints"); ok && priced[id] {
 			_, _ = io.WriteString(w, `{"data":{"endpoints":[{"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}}`)
+			return
+		}
+		if id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/models/"), "/endpoints"); ok && id == "vendor/brain-0731" {
+			_, _ = io.WriteString(w, `{"data":{"endpoints":[`+
+				`{"pricing":{"prompt":"0.000001","completion":"0.000002"}},`+
+				`{"pricing":{"prompt":"0.000003","completion":"0.000009"}}]}}`)
+			return
+		}
+		if id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/models/"), "/endpoints"); ok && floating[id] {
+			_, _ = io.WriteString(w, `{"data":{"endpoints":[]}}`)
 			return
 		}
 		http.NotFound(w, r)
@@ -117,6 +135,36 @@ func TestAfiBrainRouteRefusesAnUnpricedPin(t *testing.T) {
 	_, err := b.afiCompleterFor().route(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "no available price") {
 		t.Fatalf("an unpriced pinned model was routed: %v", err)
+	}
+}
+
+// A FLOATING ALIAS IS PRICED AS THE MODEL IT POINTS AT. The router lists no
+// endpoints under an alias, so its quote is read from the alias target's
+// endpoint listing, at the dearest rate there; the call itself still names the
+// alias, which the router floats.
+func TestAfiBrainRoutePricesAFloatingAliasByItsTarget(t *testing.T) {
+	b, profile := afiModelBackend(t)
+	afiPin(t, profile, "afi:~vendor/brain-latest")
+	r, err := b.afiCompleterFor().route(context.Background())
+	if err != nil {
+		t.Fatalf("a floating alias with a priced target was refused: %v", err)
+	}
+	if r.Client.Model != "~vendor/brain-latest" {
+		t.Fatalf("the brain sends to %q, want the alias as chosen", r.Client.Model)
+	}
+	if r.Rates.Input != 0.000003 || r.Rates.Output != 0.000009 {
+		t.Fatalf("alias quoted at %+v, want the target's dearest endpoint rates", r.Rates)
+	}
+}
+
+// AN ALIAS NOBODY CAN RESOLVE IS STILL REFUSED: with no alias target there is
+// no endpoint listing to price it from, and nothing is spent unpriced.
+func TestAfiBrainRouteRefusesAnAliasWithNoTarget(t *testing.T) {
+	b, profile := afiModelBackend(t)
+	afiPin(t, profile, "afi:~vendor/orphan-latest")
+	_, err := b.afiCompleterFor().route(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "no available price") {
+		t.Fatalf("an alias with no target was routed: %v", err)
 	}
 }
 

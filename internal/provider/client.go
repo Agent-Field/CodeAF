@@ -124,6 +124,13 @@ type Config struct {
 	// unknown.
 	ModelPrice func(model string) (prompt, completion float64, known bool)
 
+	// PricedID is the id whose endpoint listing publishes model's rates: a
+	// floating alias lists no endpoints of its own and is priced as its alias
+	// target ([catalog.Catalog.PricedID]). Nil, or an id it cannot resolve,
+	// prices the model as written. It must not block or perform I/O. Only the
+	// quote reads it; the request still names the model as configured.
+	PricedID func(model string) string
+
 	// Fallbacks are the models to try, in order, when no endpoint serving the
 	// configured one will accept the request's shape (endpoints.go). It is the
 	// operator's own list and it wins outright over any inference; empty is the

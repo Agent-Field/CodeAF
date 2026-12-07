@@ -223,7 +223,7 @@ func (c *Client) quotedEndpointRates(ctx context.Context, request *ai.Request, m
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: c.config.BaseURL, APIKey: key, HTTPClient: c.http}, model)
+	return catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: c.config.BaseURL, APIKey: key, HTTPClient: c.http}, c.config.PricedModel(model))
 }
 
 func confirmedQuotedUsage(usage *ai.Usage) bool {
@@ -288,4 +288,13 @@ func WithQuoteBudget(ctx context.Context, q *QuoteBudget) context.Context {
 func QuoteBudgetFrom(ctx context.Context) *QuoteBudget {
 	q, _ := ctx.Value(quoteBudgetContextKey{}).(*QuoteBudget)
 	return q
+}
+
+// PricedModel is the id whose endpoint listing prices model, through
+// [Config.PricedID] when one is set and as written otherwise.
+func (c Config) PricedModel(model string) string {
+	if c.PricedID == nil {
+		return model
+	}
+	return c.PricedID(model)
 }

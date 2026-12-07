@@ -7,6 +7,8 @@ import (
 	"math"
 	"net/url"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
 // TextRates are published US dollar rates per input token, output token, and
@@ -91,4 +93,36 @@ func (r *TextRates) add(fields map[string]json.RawMessage) {
 func textRate(raw json.RawMessage) (float64, bool) {
 	rate, ok := rawNumber(raw)
 	return rate, ok && rate >= 0 && !math.IsNaN(rate) && !math.IsInf(rate, 0)
+}
+
+// PricedID is the id whose endpoint listing publishes modelID's rates.
+//
+// A floating alias has no endpoints of its own: the router answers its
+// endpoint listing with an empty list, so [TextEndpointRates] on the alias can
+// never price it. Its rates are its alias target's, the same one hop
+// [Catalog.Servable] takes, and a variant suffix the alias carries (":tee")
+// stays on the target, because a variant is priced on its own lane.
+//
+// Every other id comes back as written, and so does an alias this catalog
+// cannot resolve (no row, no target, rows not landed yet): its listing is
+// still empty and it is still refused, never priced as some other model. It
+// never waits.
+func (c *Catalog) PricedID(modelID string) string {
+	resolved := c.rowsNow()
+	if resolved == nil {
+		return modelID
+	}
+	model, ok := resolved.byID[normalizeID(modelID)]
+	if !ok {
+		return modelID
+	}
+	target := strings.TrimSpace(model.AliasTarget)
+	if target == "" {
+		return modelID
+	}
+	base, _ := roles.SplitEffort(modelID)
+	if at := strings.LastIndex(base, ":"); at > 0 && !strings.Contains(target, ":") {
+		target += base[at:]
+	}
+	return target
 }

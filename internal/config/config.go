@@ -1099,6 +1099,11 @@ func (c Config) ClientConfig(model string) provider.Config {
 	if configured.ModelPrice == nil {
 		configured.ModelPrice = c.Models.PriceNow
 	}
+	// And the id whose endpoint listing carries those prices, which for a
+	// floating alias is its target. Same contract: never blocks.
+	if configured.PricedID == nil {
+		configured.PricedID = c.Models.PricedID
+	}
 	return configured
 }
 
