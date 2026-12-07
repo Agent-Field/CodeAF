@@ -89,9 +89,7 @@ func afiClientSafe(client provider.Config) bool {
 	if client.SourceID == modelsource.DefaultID && client.Direct {
 		return false
 	}
-	return googleroute.Safe(modelsource.Connected{
-		Source: modelsource.Source{ID: client.SourceID}, Address: client.BaseURL,
-	})
+	return googleroute.SafeAddress(client.SourceID, client.BaseURL)
 }
 
 // afiCompleter is the host's wire.Completer.

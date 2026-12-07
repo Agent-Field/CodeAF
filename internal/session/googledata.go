@@ -104,8 +104,7 @@ func googleClientSafe(route modelsource.Connected) bool {
 	if route.Overflow == nil || route.PlanPaused != config.PlanPausedUseMeter {
 		return true
 	}
-	route.Address = route.Overflow.Address
-	return googleroute.Safe(route)
+	return googleroute.SafeAddress(route.Source.ID, route.Overflow.Address)
 }
 
 func (a *Agent) googleToolRefusal(tool string) string {

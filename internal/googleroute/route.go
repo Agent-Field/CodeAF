@@ -17,12 +17,19 @@ const (
 
 // Safe judges the resolved service and its address without looking up hostnames.
 func Safe(route modelsource.Connected) bool {
-	address, err := url.Parse(strings.TrimSpace(route.Address))
+	return SafeAddress(route.Source.ID, route.Address)
+}
+
+// SafeAddress is Safe for a caller that holds a source id and an address
+// separately, such as a built client or a plan's overflow road, and so has no
+// resolved service to hand over.
+func SafeAddress(sourceID, rawAddress string) bool {
+	address, err := url.Parse(strings.TrimSpace(rawAddress))
 	if err != nil || address.Hostname() == "" || (address.Scheme != "https" && address.Scheme != "http") {
 		return false
 	}
 	host := strings.ToLower(address.Hostname())
-	id := strings.ToLower(strings.TrimSpace(route.Source.ID))
+	id := strings.ToLower(strings.TrimSpace(sourceID))
 	switch {
 	case id == modelsource.DefaultID:
 		// OpenRouter's request policy checks the host without stripping a trailing dot.
