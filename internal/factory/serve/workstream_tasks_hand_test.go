@@ -13,6 +13,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // A PERSON WHO LEAVES HANDS THEIR OPEN WORK ON: abir's unfinished tasks go to
@@ -444,4 +445,257 @@ func TestASweepRunAgainAfterAFailureHandsATaskOnOnce(t *testing.T) {
 	if got := handed("after the sweep ran again"); got.Rev != first.Rev {
 		t.Fatalf("running the sweep again rewrote the task: rev %d, was %d", got.Rev, first.Rev)
 	}
+}
+
+// EACH PROJECT HANDS LOST WORK TO SOMEONE WHO CAN STILL OPEN IT, ITS OWN WAY.
+// abir has an open task in Pantry and in Meal planner inside it, and loses
+// edit on both when a grant goes: owner (the operator, who edits neither
+// project through it) removes it, or it runs out and the sweep finds it.
+// Each project picks its own recipient among those who can still edit it:
+// the remover, else that project's fallback, else its steward, else its
+// owner.
+//
+//   - The fallback lost the same grant: one organization-wide grant reached
+//     both abir and mia, Pantry's fallback. mia still edits Meal planner
+//     through a grant of her own. Pantry's task goes past mia to its steward,
+//     santosh; Meal planner's goes to mia.
+//   - The inner project has its own fallback: Pantry's fallback mia keeps
+//     edit through her team; Meal planner's fallback is owner, who edits
+//     only Meal planner. Pantry's task goes to mia, Meal planner's to owner,
+//     not to Pantry's fallback.
+//
+// Sweeping again, now and later, hands nothing and tells nobody twice.
+func TestLostWorkGoesToEachProjectsOwnEligibleRecipient(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// setup gives the people their lasting access and the inner project its
+		// rules, and returns the grant that will go.
+		setup func(t *testing.T, o *wsOrg, ws, meal api.Workstream, end time.Time) api.GrantNew
+		// parent and child are who should hold abir's task in each project.
+		parent, child string
+	}{
+		{name: "the fallback lost the same grant", parent: "santosh", child: "mia",
+			setup: func(t *testing.T, o *wsOrg, ws, meal api.Workstream, end time.Time) api.GrantNew {
+				o.do(t, "santosh", "POST", accessWorkstreamPath(meal.ID)+"/grants", -1, personGrant("mia", "edit"), 201, nil)
+				return api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "edit", ExpiresAt: &end}
+			}},
+		{name: "the inner project has its own fallback", parent: "mia", child: "owner",
+			setup: func(t *testing.T, o *wsOrg, ws, meal api.Workstream, end time.Time) api.GrantNew {
+				o.do(t, "santosh", "POST", accessWorkstreamPath(ws.ID)+"/grants", -1,
+					api.GrantNew{Subject: acl.Subject{Kind: "team", ID: "tm_design"}, Role: "edit"}, 201, nil)
+				o.do(t, "santosh", "POST", accessWorkstreamPath(meal.ID)+"/grants", -1, personGrant("owner", "edit"), 201, nil)
+				var now api.Workstream
+				o.do(t, "santosh", "GET", "/v1/workstreams/"+meal.ID, -1, nil, 200, &now)
+				rules := now.Rules
+				rules.Fallback = &factory.RulesPerson{ID: "owner"}
+				o.do(t, "santosh", "PATCH", "/v1/workstreams/"+meal.ID, now.Rev, api.WorkstreamPatch{Rules: &rules}, 200, nil)
+				g := personGrant("abir", "edit")
+				g.ExpiresAt = &end
+				return g
+			}},
+	} {
+		for _, lapse := range []bool{false, true} {
+			how := "removed"
+			if lapse {
+				how = "lapsed"
+			}
+			t.Run(c.name+", grant "+how, func(t *testing.T) {
+				o := newWSOrg(t)
+				ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+				path := "/v1/workstreams/" + ws.ID
+				in := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}, {Kind: "person", ID: "mia", Role: "edit"}}
+				var shared api.WorkstreamShared
+				o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &in}, 200, &shared)
+				rules := shared.Workstream.Rules
+				rules.Fallback = &factory.RulesPerson{ID: "mia"}
+				o.do(t, "santosh", "PATCH", path, shared.Workstream.Rev, api.WorkstreamPatch{Rules: &rules}, 200, nil)
+				meal := o.create(t, "santosh", api.WorkstreamNew{Name: "Meal planner", Parent: ws.ID})
+				inner := "/v1/workstreams/" + meal.ID
+				abir := func(at, title string) string {
+					return o.task(t, "abir", at, api.TaskCreate{Title: title, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir", Name: "abir"}}).ID
+				}
+				parentTask, childTask := abir(path, "Stock list"), abir(inner, "Week one")
+				where := map[string]string{parentTask: path, childTask: inner}
+
+				end := o.now.Add(7 * 24 * time.Hour)
+				body := c.setup(t, o, ws, meal, end)
+				var gone acl.Grant
+				o.do(t, "santosh", "POST", accessWorkstreamPath(ws.ID)+"/grants", -1, body, 201, &gone)
+				none := []factory.Share{}
+				o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &none}, 200, nil)
+
+				read := func() map[string]api.WorkstreamTask {
+					out := map[string]api.WorkstreamTask{}
+					for _, at := range []string{path, inner} {
+						for _, x := range o.tasks(t, "santosh", at) {
+							out[x.ID] = x
+						}
+					}
+					return out
+				}
+				events := func(id string) []factory.WorkstreamTaskEvent {
+					var got api.WorkstreamTaskEvents
+					o.do(t, "santosh", "GET", where[id]+"/tasks/"+id+"/events", -1, nil, 200, &got)
+					return got.Events
+				}
+				if got := read(); got[parentTask].Owner.ID != "abir" || got[childTask].Owner.ID != "abir" {
+					t.Fatalf("abir lost his work while the grant held: %+v, %+v", got[parentTask].Owner, got[childTask].Owner)
+				}
+
+				by := accessExpiryBy
+				if lapse {
+					o.now = end.Add(time.Minute)
+					if err := o.h.sweepGrants(o.now); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					o.do(t, "owner", "DELETE", accessWorkstreamPath(ws.ID)+"/grants/"+gone.ID, -1, nil, 204, nil)
+					by = factory.TaskEventBy{Kind: factory.TaskByPerson, ID: "owner", Name: o.h.personNames()("owner")}
+				}
+				after := read()
+				for id, want := range map[string]string{parentTask: c.parent, childTask: c.child} {
+					x := after[id]
+					if x.Owner.ID != want || x.DoneBy.ID != want {
+						t.Fatalf("after the grant %s %q is owned by %+v and done by %+v, want %s", how, x.Title, x.Owner, x.DoneBy, want)
+					}
+					if !o.h.viewerOf(want).canWrite(o.workstream(t, where[id])) {
+						t.Fatalf("%q went to %s, who cannot edit its project", x.Title, want)
+					}
+					e := events(id)
+					if last := e[len(e)-1]; last.Kind != factory.TaskEventHanded || last.By != by {
+						t.Fatalf("%q's thread says %+v, want a hand-off by %+v", x.Title, last, by)
+					}
+				}
+
+				count := map[string]int{}
+				for id := range after {
+					count[id] = len(events(id))
+				}
+				told := map[string]int{}
+				for _, who := range []string{c.parent, c.child} {
+					n, _ := noticesTitled(o.activityOf(t, who), "Task assigned to you")
+					told[who] = len(n)
+				}
+				for _, at := range []time.Time{o.now, end.Add(time.Minute), end.Add(time.Hour)} {
+					o.now = at
+					if err := o.h.sweepGrants(o.now); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for id, x := range read() {
+					if x.Rev != after[id].Rev || x.Owner.ID != after[id].Owner.ID || len(events(id)) != count[id] {
+						t.Fatalf("sweeping again changed %q: %+v, rev %d, was rev %d", x.Title, x.Owner, x.Rev, after[id].Rev)
+					}
+				}
+				for who, n := range told {
+					if now, _ := noticesTitled(o.activityOf(t, who), "Task assigned to you"); len(now) != n {
+						t.Fatalf("sweeping again told %s %d times, was %d", who, len(now), n)
+					}
+				}
+			})
+		}
+	}
+}
+
+// NOBODY LEFT TO TAKE IT OPENS THE WORK TO EVERYONE. Pantry belongs to a team
+// with nobody in it; its steward abir, its fallback mia and santosh all edit
+// it only through one organization-wide grant. When that grant goes, removed
+// by owner or past its end, nobody who could take abir's task can open
+// Pantry: the task goes to Everyone, "Handed to everyone", rather than
+// staying with abir or going to someone who cannot open it. Sweeping again
+// changes nothing.
+func TestLostWorkNobodyCanTakeGoesToEveryone(t *testing.T) {
+	for _, lapse := range []bool{false, true} {
+		how := "removed"
+		if lapse {
+			how = "lapsed"
+		}
+		t.Run("grant "+how, func(t *testing.T) {
+			o := newWSOrg(t)
+			if err := o.st.ChangeTeams(func(all *[]store.Team) error {
+				*all = append(*all, store.Team{ID: "tm_empty", Name: "Empty", Members: []string{}})
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+			path := "/v1/workstreams/" + ws.ID
+			in := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}, {Kind: "person", ID: "mia", Role: "edit"}}
+			var shared api.WorkstreamShared
+			o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &in}, 200, &shared)
+			rules := shared.Workstream.Rules
+			rules.Fallback = &factory.RulesPerson{ID: "mia"}
+			o.do(t, "santosh", "PATCH", path, shared.Workstream.Rev, api.WorkstreamPatch{Rules: &rules}, 200, nil)
+			open := o.task(t, "abir", path, api.TaskCreate{Title: "Stock list", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir", Name: "abir"}})
+			end := o.now.Add(24 * time.Hour)
+			var gone acl.Grant
+			o.do(t, "santosh", "POST", accessWorkstreamPath(ws.ID)+"/grants", -1,
+				api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "edit", ExpiresAt: &end}, 201, &gone)
+			// owner reads the task list throughout, and can take nothing.
+			o.do(t, "santosh", "POST", accessWorkstreamPath(ws.ID)+"/grants", -1, personGrant("owner", "comment"), 201, nil)
+			none := []factory.Share{}
+			o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &none}, 200, nil)
+			if _, err := o.st.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
+				w := all[ws.ID]
+				w.Owner, w.Steward = factory.WorkstreamOwner{Kind: factory.ShareToTeam, ID: "tm_empty"}, "abir"
+				all[ws.ID] = w
+				return []string{ws.ID}, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			read := func() (api.WorkstreamTask, []factory.WorkstreamTaskEvent) {
+				t.Helper()
+				var got api.WorkstreamTask
+				for _, x := range o.tasks(t, "owner", path) {
+					if x.ID == open.ID {
+						got = x
+					}
+				}
+				var events api.WorkstreamTaskEvents
+				o.do(t, "owner", "GET", path+"/tasks/"+open.ID+"/events", -1, nil, 200, &events)
+				return got, events.Events
+			}
+			if got, _ := read(); got.Owner.ID != "abir" {
+				t.Fatalf("abir lost his work while the grant held: %+v", got.Owner)
+			}
+
+			by := accessExpiryBy
+			if lapse {
+				o.now = end.Add(time.Minute)
+				if err := o.h.sweepGrants(o.now); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				o.do(t, "owner", "DELETE", accessWorkstreamPath(ws.ID)+"/grants/"+gone.ID, -1, nil, 204, nil)
+				by = factory.TaskEventBy{Kind: factory.TaskByPerson, ID: "owner", Name: o.h.personNames()("owner")}
+			}
+			after, events := read()
+			if after.Owner.Kind != factory.TaskOwnerEveryone || after.Owner.ID != "" || after.HandedBy != nil {
+				t.Fatalf("after the grant %s the task is owned by %+v, handed by %+v; want Everyone", how, after.Owner, after.HandedBy)
+			}
+			last := events[len(events)-1]
+			if last.Kind != factory.TaskEventHanded || last.By != by || last.Text != "Handed to everyone" {
+				t.Fatalf("the thread says %+v, want \"Handed to everyone\" by %+v", last, by)
+			}
+			for _, at := range []time.Time{o.now, end.Add(time.Minute), end.Add(time.Hour)} {
+				o.now = at
+				if err := o.h.sweepGrants(o.now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if again, more := read(); again.Rev != after.Rev || again.Owner != after.Owner || len(more) != len(events) {
+				t.Fatalf("sweeping again changed the task: %+v rev %d, %d events; was rev %d, %d events", again.Owner, again.Rev, len(more), after.Rev, len(events))
+			}
+		})
+	}
+}
+
+// workstream is the project at path as the store holds it now.
+func (o *wsOrg) workstream(t *testing.T, path string) factory.OrgWorkstream {
+	t.Helper()
+	ws, ok, err := o.st.Workstream(strings.TrimPrefix(path, "/v1/workstreams/"))
+	if err != nil || !ok {
+		t.Fatalf("no workstream at %s: %v", path, err)
+	}
+	return ws
 }
