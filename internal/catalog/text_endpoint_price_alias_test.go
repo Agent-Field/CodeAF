@@ -39,6 +39,20 @@ func TestPricedIDNamesTheListingThatCarriesAModelsRates(t *testing.T) {
 			t.Errorf("PricedID(%q) = %q, want %q", written, got, want)
 		}
 	}
+	// The row answers for itself, so a caller holding only the row it priced
+	// (and not the catalog) prices it the same way.
+	for id, want := range map[string]string{
+		"~deepseek/deepseek-flash-latest:tee": "deepseek/deepseek-v4.1-flash-1017:tee",
+		"~vendor/untargeted-latest":           "~vendor/untargeted-latest",
+	} {
+		row, ok := c.Model(id)
+		if !ok {
+			t.Fatalf("no row %q", id)
+		}
+		if got := row.PricedID(); got != want {
+			t.Errorf("row %q PricedID() = %q, want %q", id, got, want)
+		}
+	}
 	var none *Catalog
 	if got := none.PricedID("~deepseek/deepseek-flash-latest"); got != "~deepseek/deepseek-flash-latest" {
 		t.Errorf("a missing catalog priced the alias as %q, want it as written", got)

@@ -289,12 +289,3 @@ func QuoteBudgetFrom(ctx context.Context) *QuoteBudget {
 	q, _ := ctx.Value(quoteBudgetContextKey{}).(*QuoteBudget)
 	return q
 }
-
-// PricedModel is the id whose endpoint listing prices model, through
-// [Config.PricedID] when one is set and as written otherwise.
-func (c Config) PricedModel(model string) string {
-	if c.PricedID == nil {
-		return model
-	}
-	return c.PricedID(model)
-}

@@ -30,11 +30,12 @@ func factoryAfiPrice(profile string) func(context.Context, string, string) (fact
 			crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
 			return factory.AfiPrice{}, errors.New("the configured Afi model is unavailable, disallowed or unpriced")
 		}
-		rates, err := catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: config.DefaultBaseURL, APIKey: key}, model)
+		priced := row.PricedID()
+		rates, err := catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: config.DefaultBaseURL, APIKey: key}, priced)
 		if err != nil {
 			return factory.AfiPrice{}, err
 		}
-		return factory.AfiPrice{Prompt: row.PromptPrice * 1e6, Input: rates.Input * 1e6, Completion: row.CompletionPrice * 1e6}, nil
+		return factory.AfiPrice{Prompt: row.PromptPrice * 1e6, Input: rates.Input * 1e6, Completion: row.CompletionPrice * 1e6, PricedID: priced}, nil
 	}
 }
 
@@ -150,11 +151,25 @@ func factoryQuotedComplete(ctx context.Context, key, model, tag, system, input s
 	return text, cost, err
 }
 
+// pricedAs is a [provider.Config.PricedID] seam for a call that holds only the
+// one model it priced: model is priced at priced (its alias target, for a
+// floating alias), and every other id, or an empty priced, as written.
+func pricedAs(model, priced string) func(string) string {
+	return func(id string) string {
+		if id == model && priced != "" {
+			return priced
+		}
+		return id
+	}
+}
+
 // factoryQuotedReply is one completion held to price's quote: its text, the
 // model the provider served and the dollar receipt (-1 when unknown).
 func factoryQuotedReply(ctx context.Context, key, model, tag, system, input string, maxTokens int, price factory.AfiPrice, options ...ai.Option) (string, string, float64, error) {
 	settings := config.Config{APIKey: key, BaseURL: config.DefaultBaseURL}
-	client, err := provider.NewClient(settings.ClientConfig(model))
+	cc := settings.ClientConfig(model)
+	cc.PricedID = pricedAs(model, price.PricedID)
+	client, err := provider.NewClient(cc)
 	if err != nil {
 		return "", "", 0, err
 	}

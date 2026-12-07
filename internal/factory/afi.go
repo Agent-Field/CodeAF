@@ -14,6 +14,9 @@ type AfiPrice struct {
 	Completion float64
 	QuoteID    string
 	RunUSD     float64
+	// PricedID is the id whose endpoint listing these rates came from: the
+	// alias target for a floating alias. Empty prices the model as written.
+	PricedID string
 }
 
 type AfiBriefSettings struct {

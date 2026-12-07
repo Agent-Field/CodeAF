@@ -159,6 +159,15 @@ type Config struct {
 	quotedTokens int
 }
 
+// PricedModel is the id whose endpoint listing prices model, through
+// [Config.PricedID] when one is set and as written otherwise.
+func (c Config) PricedModel(model string) string {
+	if c.PricedID == nil {
+		return model
+	}
+	return c.PricedID(model)
+}
+
 // Client is codeaf's model adapter. It satisfies the harness's LoopClient and
 // TextStreamer interfaces structurally, so nothing above it knows a wire
 // format, and it owns the only outbound provider path in the process.

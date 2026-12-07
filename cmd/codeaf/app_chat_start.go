@@ -307,7 +307,13 @@ func (b *appBackend) chatStartPrice(ctx context.Context, p appwire.ChatStartPara
 	if service.Source.ID != modelsource.DefaultID || service.Address != config.DefaultBaseURL || wire != p.Model || !service.HasCredentials() {
 		return 0, catalog.TextRates{}, appwire.Errorf(appwire.CodeConflict, "choose an OpenRouter model with an enforceable quote ceiling on the destination")
 	}
-	rates, err := catalog.TextEndpointRates(ctx, config.CatalogOptionsFor(service, service.Home), wire)
+	proc, err := b.process()
+	if err != nil {
+		return 0, catalog.TextRates{}, appEngineError(err)
+	}
+	// A floating alias lists no endpoints of its own; its target's carry the
+	// rates, and the session that sends the turn prices it the same way.
+	rates, err := catalog.TextEndpointRates(ctx, config.CatalogOptionsFor(service, service.Home), proc.Models.PricedID(wire))
 	if err != nil {
 		return 0, catalog.TextRates{}, appwire.Errorf(appwire.CodeConflict, "the destination cannot verify the model's endpoint prices")
 	}

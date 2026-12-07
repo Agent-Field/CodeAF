@@ -40,21 +40,19 @@ func afiModelBackend(t *testing.T) (*appBackend, string) {
 				`{"id":"~vendor/orphan-latest","name":"Orphan Latest","context_length":131072,"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
 			return
 		}
-		if id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/models/"), "/endpoints"); ok && priced[id] {
+		id, listing := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/models/"), "/endpoints")
+		switch {
+		case listing && priced[id]:
 			_, _ = io.WriteString(w, `{"data":{"endpoints":[{"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}}`)
-			return
-		}
-		if id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/models/"), "/endpoints"); ok && id == "vendor/brain-0731" {
+		case listing && id == "vendor/brain-0731":
 			_, _ = io.WriteString(w, `{"data":{"endpoints":[`+
 				`{"pricing":{"prompt":"0.000001","completion":"0.000002"}},`+
 				`{"pricing":{"prompt":"0.000003","completion":"0.000009"}}]}}`)
-			return
-		}
-		if id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/models/"), "/endpoints"); ok && floating[id] {
+		case listing && floating[id]:
 			_, _ = io.WriteString(w, `{"data":{"endpoints":[]}}`)
-			return
+		default:
+			http.NotFound(w, r)
 		}
-		http.NotFound(w, r)
 	}))
 	t.Cleanup(endpoint.Close)
 	models := catalog.Load(t.Context(), catalog.Options{BaseURL: endpoint.URL, Dir: t.TempDir()})
