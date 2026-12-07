@@ -336,7 +336,7 @@ func (a *Agent) askForName(ctx context.Context, question, answer, model string) 
 		// A CANCELLED ERRAND IS NOT A FAILED ONE and is never asked again: the
 		// session is closing, or the whole window is spent, and both of those
 		// are answers rather than accidents.
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || isGoogleRouteRefusal(err) {
 			return conversationTitle{}, false
 		}
 		// A RUNG THAT RAN OUT OF PATIENCE IS THE WIRE, and the reader below

@@ -17,6 +17,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/googleroute"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
 )
@@ -145,6 +146,8 @@ type afiHostOptions struct {
 	// ModelNow is the model the brain's calls resolve to right now; when set,
 	// it names the model at start and afi.brain.status reads it live.
 	ModelNow func() string
+	// RouteNow supplies the live status and decides whether the clock may poll Google.
+	RouteNow func() (model string, safe bool)
 	// Setup is what the shadow week still needs (afibrain_setup.go); read by
 	// afi.brain.status in shadow mode only, never in a replay.
 	Setup  func(context.Context) []wire.SetupStep
@@ -172,6 +175,7 @@ type afiHost struct {
 	closers []func()
 	// modelNow is afiHostOptions.ModelNow.
 	modelNow func() string
+	routeNow func() (string, bool)
 	// setup is afiHostOptions.Setup in shadow mode, else nil.
 	setup func(context.Context) []wire.SetupStep
 }
@@ -241,7 +245,7 @@ func startAfiHost(o afiHostOptions) (*afiHost, error) {
 	// One clock for the whole brain: a replay's virtual time reaches the
 	// store's own writes (asks, posts, the home chat) as well as the steps.
 	st.SetClock(o.Now)
-	h := &afiHost{store: st, done: make(chan struct{}), modelNow: o.ModelNow}
+	h := &afiHost{store: st, done: make(chan struct{}), modelNow: o.ModelNow, routeNow: o.RouteNow}
 	if replay == "" {
 		h.watching = o.Watching
 		h.refresh = make(chan struct{}, 1)
@@ -417,7 +421,8 @@ func newAfiClock(o afiHostOptions) afiClock {
 	if jitter == nil {
 		jitter = func() time.Duration { return rand.N(afiStepJitter) }
 	}
-	return afiClock{Every: every, Jitter: jitter, Now: o.Now, Logf: o.Logf}
+	return afiClock{Every: every, Jitter: jitter, Now: o.Now, Logf: o.Logf,
+		RouteNow: o.RouteNow}
 }
 
 // afiGoogleSources is Gmail and Calendar on the connected Google account,
@@ -443,8 +448,8 @@ func (h *afiHost) Brain() (wire.Brain, bool) {
 	if h == nil || h.closed.Load() || h.brain == nil {
 		return nil, false
 	}
-	if h.modelNow != nil || h.setup != nil {
-		live := afiLiveStatusBrain{Brain: h.brain, now: h.modelNow, setup: h.setup}
+	if h.modelNow != nil || h.routeNow != nil || h.setup != nil {
+		live := afiLiveStatusBrain{Brain: h.brain, now: h.modelNow, route: h.statusRoute(), setup: h.setup}
 		if m, ok := h.brain.(wire.Messages); ok {
 			return afiLiveMessagesBrain{afiLiveStatusBrain: live, Messages: m}, true
 		}
@@ -453,12 +458,26 @@ func (h *afiHost) Brain() (wire.Brain, bool) {
 	return h.brain, true
 }
 
+// statusRoute is the route check afi.brain.status reports. While Afi mail
+// triage is off nothing polls Google, so an unsafe route is not why the brain
+// is quiet and no idle reason is shown: the opt-in stays the first gate.
+func (h *afiHost) statusRoute() func() (string, bool) {
+	if h.routeNow == nil || h.watching == nil {
+		return h.routeNow
+	}
+	return func() (string, bool) {
+		model, safe := h.routeNow()
+		return model, safe || !h.watching()
+	}
+}
+
 // afiLiveStatusBrain is the brain with afi.brain.status naming the model its calls
 // resolve to when asked, so a binding changed since start shows at once, and,
 // in shadow mode, the setup steps still missing.
 type afiLiveStatusBrain struct {
 	wire.Brain
 	now   func() string
+	route func() (string, bool)
 	setup func(context.Context) []wire.SetupStep
 }
 
@@ -467,7 +486,15 @@ func (l afiLiveStatusBrain) Status(ctx context.Context, scope ab.Scope) (wire.St
 	if err != nil {
 		return s, err
 	}
-	if l.now != nil {
+	if l.route != nil {
+		model, safe := l.route()
+		if model != "" {
+			s.Model = model
+		}
+		if !safe {
+			s.Idle = googleroute.AfiIdle
+		}
+	} else if l.now != nil {
 		if model := l.now(); model != "" {
 			s.Model = model
 		}
@@ -546,6 +573,7 @@ func (b *appBackend) startAfiBrain() (stop func()) {
 		Now:       b.now,
 		Loc:       time.Local,
 		ModelNow:  afiModelNow,
+		RouteNow:  afiRouteNow,
 		Setup: func(ctx context.Context) []wire.SetupStep {
 			return afiSetupSteps(ctx, b.afiGoogleConnected())
 		},
@@ -584,11 +612,12 @@ func (b *appBackend) afiGoogle(ctx context.Context) (*http.Client, string, error
 // after the last step ended, so a slow step delays the next and never
 // overlaps it.
 type afiClock struct {
-	Step   func(ctx context.Context, now time.Time) (wire.StepResult, error)
-	Every  time.Duration
-	Jitter func() time.Duration
-	Now    func() time.Time
-	Logf   func(format string, args ...any)
+	Step     func(ctx context.Context, now time.Time) (wire.StepResult, error)
+	Every    time.Duration
+	Jitter   func() time.Duration
+	Now      func() time.Time
+	Logf     func(format string, args ...any)
+	RouteNow func() (string, bool)
 }
 
 // startAfiClock runs the clock until the answer is called, which waits for
@@ -625,6 +654,11 @@ func (c afiClock) run(ctx context.Context) {
 func (c afiClock) step(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
+	}
+	if c.RouteNow != nil {
+		if _, safe := c.RouteNow(); !safe {
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, afiStepWithin)
 	defer cancel()

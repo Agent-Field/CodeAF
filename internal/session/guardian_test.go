@@ -299,6 +299,7 @@ func TestGuardianNeverAnswersForASend(t *testing.T) {
 	completer := &guardianCompleter{inner: &scriptedCompleter{steps: sendTurn()}, verdict: "ALLOW"}
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.ApprovalPolicy = promptAll()
 		config.AskConsent = true
 		config.Guardian = true

@@ -368,6 +368,12 @@ func (h knowledgeHistory) Read(ctx context.Context, journal knowledge.Journal, c
 	if info.Size() < cursor.Offset {
 		return result, errors.New("knowledge source journal was truncated")
 	}
+	// The cursor's skip count is normally the remaining compaction window.
+	// A negative count permanently excludes the rest of this journal.
+	if cursor.Skip < 0 {
+		result.Cursor.Offset = info.Size()
+		return result, nil
+	}
 	prefixHash := func(length int64) (string, error) {
 		bytes := make([]byte, min(length, 4096))
 		_, err := file.ReadAt(bytes, 0)
@@ -422,7 +428,8 @@ func (h knowledgeHistory) Read(ctx context.Context, journal knowledge.Journal, c
 	reader := bufio.NewReaderSize(file, 64*1024)
 	sessionID := journal.Session
 	task := strings.HasPrefix(sessionID, "task:")
-	for lines := 0; lines < 256 && len(result.Sources) < 64; lines++ {
+	var googleCalls map[string]bool
+	for lines := 0; (lines < 256 && len(result.Sources) < 64) || (len(googleCalls) != 0 && lines < 512); lines++ {
 		if err = ctx.Err(); err != nil {
 			return result, err
 		}
@@ -438,6 +445,12 @@ func (h knowledgeHistory) Read(ctx context.Context, journal knowledge.Journal, c
 		var entry sessionEntry
 		if err = json.Unmarshal(line, &entry); err != nil {
 			return result, fmt.Errorf("knowledge journal offset %d: invalid record", offset)
+		}
+		if entry.Type == googleDataRecord || entry.Type == "message" && replayGoogleResult(entry, &googleCalls) {
+			result.Sources = nil
+			result.Cursor.Offset = max(result.Cursor.Offset, info.Size())
+			result.Cursor.Skip = -1
+			return result, nil
 		}
 		switch entry.Type {
 		case "session":

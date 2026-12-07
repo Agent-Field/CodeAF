@@ -78,6 +78,7 @@ type Runner interface {
 
 // Sight is what one look saw.
 type Sight struct {
+	GoogleData bool
 	// Text is the output, clipped to what a judgment can read.
 	Text string
 	// Memo is what the look wants back next time ([Automation.Memo]). It is
@@ -109,6 +110,14 @@ type Report struct {
 	USD            float64
 	Transcript     string
 	ConversationID string
+	GoogleData     bool
+}
+
+type googleEvidenceKey struct{}
+
+// GoogleEvidence reports whether a follow-up receives data from a Google look.
+func GoogleEvidence(ctx context.Context) bool {
+	return ctx.Value(googleEvidenceKey{}) == true
 }
 
 // Clock runs automations while windows are open.
@@ -593,6 +602,9 @@ func (c *Clock) watch(ctx context.Context, a Automation, run Run) Run {
 		}
 		return run
 	}
+	if sight.GoogleData {
+		ctx = context.WithValue(ctx, googleEvidenceKey{}, true)
+	}
 	report, err := c.Runner.Work(ctx, a, run, sight.Text)
 	return c.reported(ctx, run, report, err, a.Limits.Effective())
 }
@@ -607,7 +619,7 @@ func (c *Clock) look(ctx context.Context, a Automation, run Run) (Sight, error) 
 	brief := a
 	brief.Look, brief.Action = nil, Action{Do: AfiLookBrief(a.Look.Condition)}
 	report, err := c.Runner.Work(ctx, brief, run, "")
-	sight := Sight{Text: firstNonEmpty(strings.TrimSpace(report.Detail), strings.TrimSpace(report.Line)), USD: report.USD}
+	sight := Sight{Text: firstNonEmpty(strings.TrimSpace(report.Detail), strings.TrimSpace(report.Line)), USD: report.USD, GoogleData: report.GoogleData}
 	switch {
 	case err != nil:
 		return sight, err

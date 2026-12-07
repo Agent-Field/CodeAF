@@ -100,6 +100,25 @@ put back through the sign-in rather than left to fail at the far end. A connecti
 earlier under `gmail.modify` already includes reading and sending, so it stays connected
 and is not asked to sign in again.
 
+## Why Gmail or Calendar will not work with DeepSeek or another model
+
+Gmail and Calendar tools work on OpenRouter, which is asked to use only providers
+that do not train on the data, or on a local or self-hosted model. This includes
+self-hosted Ollama and custom endpoints at localhost or a private-network IP address.
+Ollama's hosted service and direct routes such as DeepSeek do not offer the Google
+tools. If you ask to use them there, codeaf says:
+
+> Gmail and Calendar only work with OpenRouter or a model on your own computer, so your Google data never reaches a provider that may train on it. Switch models to use them.
+
+After a chat gets a result from Gmail or Calendar, it can continue with OpenRouter
+or a local model. If you switch to another route, the chat stays saved and codeaf
+refuses to send it:
+
+> This chat contains Gmail or Calendar content, so it can only continue with OpenRouter or a local model.
+
+Switch back to an eligible model to continue. codeaf does not save memories from
+these chats. Afi pauses its Google checks when its own model route is ineligible.
+
 ## Slack browser permissions and its five-minute wait
 
 Slack asks for twelve user permissions: `search:read`; `channels:read`, `groups:read`,

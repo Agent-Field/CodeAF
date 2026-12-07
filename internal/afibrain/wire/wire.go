@@ -198,6 +198,7 @@ type Backfill struct {
 // Status is afi.brain.status.
 type Status struct {
 	Model         string    `json:"model"`
+	Idle          string    `json:"idle,omitempty"`
 	SpendTodayUSD float64   `json:"spendTodayUSD"`
 	CapUSD        float64   `json:"capUSD"`
 	PingsToday    int       `json:"pingsToday"`

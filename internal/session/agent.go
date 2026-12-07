@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
@@ -55,6 +56,7 @@ const jobShutdownGrace = 2 * time.Second
 // network request: the client is constructed, the prompt rendered, and the
 // session file — if configured and present — replayed into the transcript.
 func New(config Config) (*Agent, error) {
+	config.googleData = &atomic.Bool{}
 	// The session keeps the service-qualified identity a person chose, with only
 	// the thinking level removed. The client keeps the bare wire slug. Folding
 	// both into settings.Model would make a later disconnect unable to tell
@@ -93,6 +95,7 @@ func New(config Config) (*Agent, error) {
 // parent's account-keyed pool and resolve their own model before their first
 // request, rather than inheriting whichever adapter the parent last used.
 func (a *Agent) newChildAgent(config Config) (*Agent, error) {
+	config.googleData = &atomic.Bool{}
 	config.ClientTools = nil
 	config.System = clientToolsWithoutSections(config.System)
 	if pair, ok := a.ConversationModelPair(); ok && config.ConversationModels == nil {
@@ -128,12 +131,16 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 	child.managedClient = managed
 	child.clientAccount = account
 	child.clientPool = pool
+	child.inheritGoogleData(a)
 	return child, nil
 }
 
 // newAgent is the seam New and the tests share: everything except which
 // Completer the turns run against.
 func newAgent(config Config, client Completer) (*Agent, error) {
+	if config.googleData == nil {
+		config.googleData = &atomic.Bool{}
+	}
 	// Accounting can outlive quit. Bind its destination before any producer
 	// starts, so a late receipt cannot follow a later change of home.
 	config.bindUsageLedger()
@@ -355,6 +362,13 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 		}
 		restored := replayed.messages
 		agent.file = file
+		if replayed.googleData {
+			if replayed.googleDataMarked {
+				config.googleData.Store(true)
+			} else {
+				agent.markGoogleDataLocked()
+			}
+		}
 		file.onWrite = func() { agent.tellWrote(); agent.wakeKnowledge() }
 		agent.presentation = file.presentation
 		agent.restoreProgramHold()
@@ -505,7 +519,7 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 	// store for every pre-split caller and its own store where a door opened
 	// one — so a memory store that would not open still leaves the
 	// conversation searchable (tools_conversations.go states the order).
-	agent.chatlog = newChatJournal(config.conversationIndexStore(), agent.threadID(), config.Workspace, config.droppingsPlace())
+	agent.chatlog = newChatJournal(config.conversationIndexStore(), agent.threadID(), config.Workspace, config.droppingsPlace(), config.googleData)
 	// And the state card is held before any turn has run, so that the note the
 	// first request carries already has it: a resumed conversation's card is what
 	// it knew yesterday, and a model that had to wait for the first post-turn
@@ -1458,6 +1472,7 @@ func (a *Agent) attachReplayLocked() (entries []DisplayEntry, events <-chan Even
 // Everything the person types is one of these. A text-only message has no
 // references and journals exactly as it always did.
 type userMessage struct {
+	googleData bool
 	// cause is what kind of news a session's note carries, for the notes whose
 	// wake a standing hold may keep as a record instead (team_wakedecide.go's
 	// [wakeStanding]). Zero is a note no such hold binds.
@@ -3243,6 +3258,9 @@ func (a *Agent) recordLocked(message ai.Message) {
 // must not write. Everything the model and the tools produce is text and goes
 // through recordLocked exactly as before.
 func (a *Agent) recordUserLocked(user userMessage) {
+	if user.googleData {
+		a.markGoogleDataLocked()
+	}
 	user = ensureUserIdentity(user)
 	if prior := a.presentation.of(user.message); user.person != nil && prior != nil {
 		// A new person's occurrence cannot reuse a runtime note's allocation:

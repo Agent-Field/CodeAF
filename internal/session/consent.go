@@ -258,6 +258,9 @@ func (a *Agent) capabilitySays(tool string, args json.RawMessage, decision appro
 // approve is the gate. It returns the refusal to hand the model and false when
 // the call must not run.
 func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (toolResult, bool) {
+	if line := a.googleToolRefusal(call.Function.Name); line != "" {
+		return refusal(line), false
+	}
 	decision, governed := a.decide(call)
 	// The hard floors supply the entire message because their wording is what
 	// ends the attempt. No other source of consent is consulted.

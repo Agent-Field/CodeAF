@@ -4343,6 +4343,7 @@ func (n *TaskNode) settlesNote(claim noteClaim) durableDelivery {
 // written by the caller, after the seam.
 func (a *Agent) postTaskMessage(node *TaskNode, tag TaskReplyTag, note, record string, durable []durableDelivery, settle settleMark, mark func()) deliveryReceipt {
 	message := wakeNote(note)
+	message.googleData = a.hasGoogleData()
 	message.completionOnly = true
 	// A RESULT IS A LANDING, and a conversation the person paused, or one in a
 	// team whose turn was stopped, keeps it as a record that starts no turn
@@ -6056,6 +6057,7 @@ func (a *Agent) workTaskNode(ctx context.Context, node *TaskNode, listed *job) T
 
 		var wrote []string
 		wrote, stopped, runErr = runTaskChild(work, child, node, opening, tree.dir, a.taskLimits(node), room, log)
+		a.inheritGoogleData(child)
 		stopWork()
 		// THE READINGS END WITH THE FIRST WORKER'S READING. An answer that has not
 		// come back by now is about work this worker has finished with, and
@@ -8092,9 +8094,10 @@ func (a *Agent) newTaskAgentOn(ctx context.Context, dir string, node *TaskNode, 
 		// The media belt travels for the search pair's reason: a node briefed to
 		// draw a diagram needs the hand that draws it, and the resolver is what
 		// says which model does (media_contract.go).
-		Media:          parent.Media,
-		MediaModel:     parent.MediaModel,
-		MediaAdmission: parent.MediaAdmission,
+		Media:           parent.Media,
+		MediaGoogleSafe: parent.MediaGoogleSafe,
+		MediaModel:      parent.MediaModel,
+		MediaAdmission:  parent.MediaAdmission,
 		// The picture maker follows the conversation's folder, not the
 		// worktree's: a canvas's choice belongs to the canvas, and a node
 		// working in a copy of it is still working for that canvas.
