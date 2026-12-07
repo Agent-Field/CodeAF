@@ -7,4 +7,5 @@ invalidates: []
 ---
 
 Set `search.provider` to `keenable`. Auto resolution is unchanged: an unpinned
-session still searches through Firecrawl, and fetch stays on Jina.
+session still searches through Firecrawl, and fetch stays on Jina. Keenable
+logs the queries it receives, keyless or not, which is why it is pin-only.

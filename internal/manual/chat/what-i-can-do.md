@@ -1104,8 +1104,10 @@ setting wins; otherwise the first keyed service you have a key for (`exa` needs
 an Exa key, `jina-search` needs a Jina key); otherwise the zero-key default,
 which is Firecrawl: keyless, with a free monthly allowance and no key needed.
 DuckDuckGo remains available as an explicit pin, and so does Keenable
-(`keenable`), which answers keyless through its public endpoint. So keys change *which* engine
-answers or raise its ceiling, never *whether* the web is reachable.
+(`keenable`), which answers keyless through its public endpoint. Keenable logs
+the queries it receives, with or without a key, so pin it only for searches you
+are content to send it. So keys change *which* engine answers or raise its
+ceiling, never *whether* the web is reachable.
 
 This matters more generally: codeaf leaves a tool **off the list entirely** when
 there is nothing behind it, rather than offering it and then refusing. If a
