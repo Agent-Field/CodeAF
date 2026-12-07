@@ -73,6 +73,14 @@ type GrantPreview struct {
 	AudienceAfter  AccessAudience `json:"audience_after"`
 }
 
+// The live events a change of access sends: who may see a resource of a kind
+// without its own events (a chat, a file, an agent) changed, or the
+// organization's access policy did.
+const (
+	EventResourceChanged  = "resource.changed"
+	EventOrgPolicyChanged = "org.policy_changed"
+)
+
 type OrgPolicyChanged struct {
 	Rev int    `json:"rev"`
 	By  string `json:"by,omitempty"`

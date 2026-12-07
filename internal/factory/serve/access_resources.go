@@ -19,8 +19,8 @@ import (
 // reveals anything a client could not already fetch; org.policy_changed asks
 // every member to refetch because the policy itself moved.
 const (
-	eventResourceChanged  = "resource.changed"
-	eventOrgPolicyChanged = "org.policy_changed"
+	eventResourceChanged  = api.EventResourceChanged
+	eventOrgPolicyChanged = api.EventOrgPolicyChanged
 )
 
 // accessResource is one thing the access API can name: its Item (what the

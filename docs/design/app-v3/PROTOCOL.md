@@ -3081,8 +3081,11 @@ read `factory.org_workstream {id}`, which answers `not_found` once it is no long
 visible), `workstream.removed` (archived or purged; drop it), `canvas.changed` (a canvas
 was made, written, renamed or shared; it also carries `seq`, the seq it reached, and `by`,
 the handle that wrote it, so a window already at `seq` reads nothing and any other reads
-`factory.org_canvas_ops {since}`) or `canvas.removed` (deleted or no longer shared with
-you; drop it). A `workstream.changed` from a
+`factory.org_canvas_ops {since}`), `canvas.removed` (deleted or no longer shared with
+you; drop it), `resource.changed` (who may see a chat, a file or an agent changed: `id`
+is its id and `part` its kind; drop what you kept of it and read it again) or
+`org.policy_changed` (the organization's access policy changed: `id` is `"policy"`, `rev`
+the policy's rev; anything may now be seen differently). A `workstream.changed` from a
 server with `org_workstream_parts` also carries `part` (`page`, `versions`, `plan`,
 `wakes`, `suggestions`, `jobs`, `spend`, `files` or `workstream`), `part_id`, `by`, `rev`,
 `deleted` and, for `files`, `flagged`, so a window can read just that part. `connection` is the
