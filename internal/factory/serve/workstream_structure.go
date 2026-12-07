@@ -279,10 +279,7 @@ func (h *Handler) peopleChanged(r *http.Request, before, after factory.OrgWorkst
 	// goes next, and it arrives in their Inbox to hand on. A remover no longer
 	// in it (they took themselves out) leaves it to the fallback, else the
 	// steward, as before.
-	to := after.StewardHandle()
-	if rules := after.RulesOrDefault(); rules.Fallback != nil && rules.Fallback.ID != "" {
-		to = rules.Fallback.ID
-	}
+	to := fallbackOf(after)
 	if who := factory.NormalizeHandle(h.orgActor(r)); who != "" && has[who] {
 		to = who
 	}

@@ -23,9 +23,23 @@ type grantSweeper struct {
 
 // sweepGrants tells every past or current viewer of a lapse as the decider
 // sees it. Authorization does not wait for the event or the watermark.
+//
+// A LAPSED PROJECT GRANT HANDS ITS HOLDERS' WORK ON FIRST. The people a lapsed
+// grant reached who can no longer edit the project, or a project inside it,
+// hand their open tasks to its fallback, by the system. That runs before the
+// sweep takes its lock (the task write takes the same one) and before the
+// watermark moves: a sweep that fails after it runs it again, and a task
+// already handed on is not handed, or announced, twice.
 func (h *Handler) sweepGrants(now time.Time) error {
 	if h.config.Store == nil {
 		return nil
+	}
+	lapsed, err := h.config.Store.UnsweptGrantLapses(now)
+	if err != nil {
+		return err
+	}
+	if err := h.handTasksOnGrantsGone(h.accessAt(now, nil), lapsed, ""); err != nil {
+		return err
 	}
 	return h.config.Store.SweepGrantLapses(now, func(lapses []store.GrantLapse) error {
 		current := h.accessAt(now, nil)

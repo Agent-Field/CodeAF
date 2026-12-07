@@ -62,6 +62,24 @@ func (st *Store) SweepGrantLapses(now time.Time, emit func([]GrantLapse) error) 
 	})
 }
 
+// UnsweptGrantLapses lists the grants that lapsed after the watermark and by
+// now: the ones SweepGrantLapses at now would announce. It takes no lock, so
+// its caller may write under the workstreams lock for each one before the
+// sweep moves the watermark past them; a sweep that then fails lists them
+// again.
+func (st *Store) UnsweptGrantLapses(now time.Time) ([]acl.Grant, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	last, err := grantSweepWatermark(db)
+	next := now.UnixMilli()
+	if err != nil || next <= last {
+		return nil, err
+	}
+	return st.readGrants(`expires_at > ? AND expires_at <= ?`, accessTime(time.UnixMilli(last)), accessTime(time.UnixMilli(next)))
+}
+
 func grantLapses(db *sql.DB, after, through int64) ([]GrantLapse, error) {
 	rows, err := db.Query(`SELECT resource_kind, resource_id, MIN(expires_at) AS earliest
 		FROM grants WHERE expires_at > ? AND expires_at <= ?

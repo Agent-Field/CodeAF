@@ -121,6 +121,14 @@ func (h *Handler) viewerOf(handle string) Viewer {
 	return v
 }
 
+// viewerWith is [Handler.viewerOf] deciding by acc: one policy, one grant
+// reader and one moment shared by every person a caller asks about.
+func (h *Handler) viewerWith(handle string, acc *Access) Viewer {
+	v := h.viewerOf(handle)
+	v.acc = acc
+	return v
+}
+
 // Access is what one request needs to decide anything: the organization's
 // policy as it stands now and a reader for stored grants that remembers what it
 // read, so one request sees one answer. A nil *Access is the default policy and

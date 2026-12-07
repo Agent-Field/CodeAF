@@ -2,12 +2,17 @@ package serve
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/live"
 )
 
 // A PERSON WHO LEAVES HANDS THEIR OPEN WORK ON: abir's unfinished tasks go to
@@ -179,5 +184,264 @@ func TestAShareReplacedByAGrantKeepsTheAssignment(t *testing.T) {
 				t.Fatalf("after the share went the task is owned by %+v and done by %+v, want %s", got.Owner, got.DoneBy, want)
 			}
 		})
+	}
+}
+
+// A GRANT THAT GOES TAKES THE WORK ONLY FROM WHO LOST THE PROJECT. abir and
+// mia's Edit shares on Pantry become grants that end in a month; each has an
+// open task in Pantry and in Meal planner inside it, and both keep them while
+// the grants hold. Then the grants go: santosh removes them, or they run out
+// and the sweep finds them. abir can no longer edit either project, so his
+// tasks go on: to santosh, who removed the grant, or by the system to the
+// fallback (the steward, santosh) when it lapsed. mia keeps edit somewhere
+// another way, and keeps her task wherever she still can edit. Sweeping
+// again hands nothing and tells nobody twice.
+func TestAGrantThatGoesHandsOnOnlyTheWorkOfWhoLostTheProject(t *testing.T) {
+	type tasks struct{ abirP, abirC, miaP, miaC string }
+	for _, keep := range []struct {
+		name string
+		// grant gives mia (and maybe others) edit another way, for good.
+		grant func(o *wsOrg, ws, meal string)
+		// stays is which of the four tasks keep their holder.
+		stays tasks
+	}{
+		{name: "mia's team holds edit on the project", stays: tasks{miaP: "mia", miaC: "mia"},
+			grant: func(o *wsOrg, ws, meal string) {
+				o.do(t, "santosh", "POST", accessWorkstreamPath(ws)+"/grants", -1,
+					api.GrantNew{Subject: acl.Subject{Kind: "team", ID: "tm_design"}, Role: "edit"}, 201, nil)
+			}},
+		{name: "mia holds edit on the inner project only", stays: tasks{miaC: "mia"},
+			grant: func(o *wsOrg, ws, meal string) {
+				o.do(t, "santosh", "POST", accessWorkstreamPath(meal)+"/grants", -1, personGrant("mia", "edit"), 201, nil)
+			}},
+		{name: "the organization holds edit on the inner project", stays: tasks{abirC: "abir", miaC: "mia"},
+			grant: func(o *wsOrg, ws, meal string) {
+				o.do(t, "santosh", "POST", accessWorkstreamPath(meal)+"/grants", -1,
+					api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "edit"}, 201, nil)
+			}},
+	} {
+		for _, lapse := range []bool{false, true} {
+			how := "removed"
+			if lapse {
+				how = "lapsed"
+			}
+			t.Run(keep.name+", grant "+how, func(t *testing.T) {
+				o := newWSOrg(t)
+				ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+				path := "/v1/workstreams/" + ws.ID
+				in := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}, {Kind: "person", ID: "mia", Role: "edit"}}
+				o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &in}, 200, nil)
+				meal := o.create(t, "santosh", api.WorkstreamNew{Name: "Meal planner", Parent: ws.ID})
+				inner := "/v1/workstreams/" + meal.ID
+				where := map[string]string{}
+				mine := func(who, at, title string) string {
+					x := o.task(t, who, at, api.TaskCreate{Title: title, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: who, Name: who}})
+					where[x.ID] = at
+					return x.ID
+				}
+				ids := tasks{abirP: mine("abir", path, "Stock list"), abirC: mine("abir", inner, "Week one"),
+					miaP: mine("mia", path, "Labels"), miaC: mine("mia", inner, "Week two")}
+				own := mine("santosh", path, "Santosh's own")
+				read := func() map[string]api.WorkstreamTask {
+					out := map[string]api.WorkstreamTask{}
+					for _, at := range []string{path, inner} {
+						for _, x := range o.tasks(t, "santosh", at) {
+							out[x.ID] = x
+						}
+					}
+					return out
+				}
+				events := func(id string) []factory.WorkstreamTaskEvent {
+					var got api.WorkstreamTaskEvents
+					o.do(t, "santosh", "GET", where[id]+"/tasks/"+id+"/events", -1, nil, 200, &got)
+					return got.Events
+				}
+				holders := func(when string, want tasks) {
+					t.Helper()
+					got := read()
+					for id, who := range map[string]string{ids.abirP: want.abirP, ids.abirC: want.abirC, ids.miaP: want.miaP, ids.miaC: want.miaC} {
+						if x := got[id]; x.Owner.ID != who || x.DoneBy.ID != who {
+							t.Fatalf("%s %q is owned by %+v and done by %+v, want %s", when, x.Title, x.Owner, x.DoneBy, who)
+						}
+					}
+				}
+
+				// The Share sheet's conversion: the timed grants first, then the
+				// shares go. Everyone keeps their work while the grants hold.
+				end := o.now.Add(30 * 24 * time.Hour)
+				var timed []acl.Grant
+				for _, who := range []string{"abir", "mia"} {
+					body := personGrant(who, "edit")
+					body.ExpiresAt = &end
+					var g acl.Grant
+					o.do(t, "santosh", "POST", accessWorkstreamPath(ws.ID)+"/grants", -1, body, 201, &g)
+					timed = append(timed, g)
+				}
+				keep.grant(o, ws.ID, meal.ID)
+				none := []factory.Share{}
+				o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &none}, 200, nil)
+				everyone := tasks{abirP: "abir", abirC: "abir", miaP: "mia", miaC: "mia"}
+				holders("while the grants hold", everyone)
+				o.now = end.Add(-time.Hour)
+				if err := o.h.sweepGrants(o.now); err != nil {
+					t.Fatal(err)
+				}
+				holders("an hour before the grants end", everyone)
+				before := read()
+
+				if lapse {
+					o.now = end.Add(time.Minute)
+					if err := o.h.sweepGrants(o.now); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					for _, g := range timed {
+						o.do(t, "santosh", "DELETE", accessWorkstreamPath(ws.ID)+"/grants/"+g.ID, -1, nil, 204, nil)
+					}
+				}
+				want := tasks{abirP: "santosh", abirC: "santosh", miaP: "santosh", miaC: "santosh"}
+				for _, s := range []struct{ id, kept, who *string }{
+					{&ids.abirP, &keep.stays.abirP, &want.abirP}, {&ids.abirC, &keep.stays.abirC, &want.abirC},
+					{&ids.miaP, &keep.stays.miaP, &want.miaP}, {&ids.miaC, &keep.stays.miaC, &want.miaC},
+				} {
+					if *s.kept != "" {
+						*s.who = *s.kept
+					}
+				}
+				holders("after the grants "+how, want)
+				after := read()
+				if x := after[own]; x.Owner.ID != "santosh" || x.Rev != before[own].Rev {
+					t.Fatalf("santosh's own task changed: %+v", x)
+				}
+				for id, x := range after {
+					if x.Owner.ID == before[id].Owner.ID && x.Rev != before[id].Rev {
+						t.Fatalf("%q stayed with %s and still changed", x.Title, x.Owner.ID)
+					}
+				}
+
+				// Who handed it on: santosh by hand, the system when it lapsed.
+				e := events(ids.abirP)
+				last := e[len(e)-1]
+				by := factory.TaskEventBy{Kind: factory.TaskByPerson, ID: "santosh", Name: "Priya Nair"}
+				if lapse {
+					by = factory.TaskEventBy{Kind: factory.TaskBySystem, ID: "organization", Name: "Access expiry"}
+					if h := after[ids.abirP].HandedBy; h == nil || h.ID != "organization" {
+						t.Fatalf("a lapse handed it on as %+v", h)
+					}
+				}
+				if last.Kind != factory.TaskEventHanded || last.By != by || last.Text != "Handed to Priya Nair" {
+					t.Fatalf("the thread says %+v, want a hand-off by %+v", last, by)
+				}
+
+				// Sweeping again, now and later, hands nothing and tells nobody.
+				count := map[string]int{}
+				for id := range after {
+					count[id] = len(events(id))
+				}
+				told, _ := noticesTitled(o.activityOf(t, "santosh"), "Task assigned to you")
+				if lapse && !slices.ContainsFunc(told, func(n factory.ActivityNotice) bool {
+					return n.Target.Object == ids.abirP && strings.HasPrefix(n.Source, "Access expiry · ") && strings.Contains(n.ID, "/assigned/organization/santosh/")
+				}) {
+					t.Fatalf("santosh was not told the system handed him abir's task: %+v", told)
+				}
+				for _, at := range []time.Time{o.now, o.now.Add(time.Minute), o.now.Add(time.Hour)} {
+					o.now = at
+					if err := o.h.sweepGrants(o.now); err != nil {
+						t.Fatal(err)
+					}
+				}
+				again := read()
+				for id, x := range again {
+					if x.Rev != after[id].Rev || x.Owner.ID != after[id].Owner.ID || len(events(id)) != count[id] {
+						t.Fatalf("sweeping again changed %q: %+v, rev %d, was rev %d", x.Title, x.Owner, x.Rev, after[id].Rev)
+					}
+				}
+				if now, _ := noticesTitled(o.activityOf(t, "santosh"), "Task assigned to you"); len(now) != len(told) {
+					t.Fatalf("sweeping again told santosh %d times, was %d", len(now), len(told))
+				}
+			})
+		}
+	}
+}
+
+// A SWEEP THAT FAILS AFTER THE HAND-OFF HANDS NOTHING TWICE. abir's Edit share
+// on Pantry became a grant that ends; it lapses, and the sweep hands his task
+// on before it can write the lapse's event, which fails. The watermark stays,
+// so the next sweep finds the same lapse and runs the reconciliation again:
+// the task is already santosh's, so there is still one hand-off and one
+// notice.
+func TestASweepRunAgainAfterAFailureHandsATaskOnOnce(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+	path := "/v1/workstreams/" + ws.ID
+	in := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}}
+	o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &in}, 200, nil)
+	open := o.task(t, "abir", path, api.TaskCreate{Title: "Stock list", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir", Name: "abir"}})
+	end := o.now.Add(24 * time.Hour)
+	body := personGrant("abir", "edit")
+	body.ExpiresAt = &end
+	o.do(t, "santosh", "POST", accessWorkstreamPath(ws.ID)+"/grants", -1, body, 201, nil)
+	none := []factory.Share{}
+	o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &none}, 200, nil)
+
+	handed := func(when string) api.WorkstreamTask {
+		t.Helper()
+		var events api.WorkstreamTaskEvents
+		o.do(t, "santosh", "GET", path+"/tasks/"+open.ID+"/events", -1, nil, 200, &events)
+		n := 0
+		for _, e := range events.Events {
+			if e.Kind == factory.TaskEventHanded {
+				n++
+			}
+		}
+		var got api.WorkstreamTask
+		for _, x := range o.tasks(t, "santosh", path) {
+			if x.ID == open.ID {
+				got = x
+			}
+		}
+		if n != 1 || got.Owner.ID != "santosh" {
+			t.Fatalf("%s the task is %+v after %d hand-offs, want santosh's after one", when, got.Owner, n)
+		}
+		if told, _ := noticesTitled(o.activityOf(t, "santosh"), "Task assigned to you"); len(told) != 1 {
+			t.Fatalf("%s santosh was told %d times: %+v", when, len(told), told)
+		}
+		return got
+	}
+
+	o.now = end.Add(time.Minute)
+	mark, err := o.st.GrantSweepWatermark()
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventPath := filepath.Join(o.st.Root(), live.File)
+	if err := os.Rename(eventPath, eventPath+".kept"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(eventPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.h.sweepGrants(o.now); err == nil {
+		t.Fatal("the sweep reported success though its event could not be written")
+	}
+	if again, err := o.st.GrantSweepWatermark(); err != nil || again != mark {
+		t.Fatalf("the watermark moved after a failed sweep: %d, %v", again, err)
+	}
+	if err := os.Remove(eventPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(eventPath+".kept", eventPath); err != nil {
+		t.Fatal(err)
+	}
+	first := handed("after the failed sweep")
+
+	if err := o.h.sweepGrants(o.now); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := o.st.GrantSweepWatermark(); err != nil || again != o.now.UnixMilli() {
+		t.Fatalf("the watermark after the sweep that worked = %d, %v", again, err)
+	}
+	if got := handed("after the sweep ran again"); got.Rev != first.Rev {
+		t.Fatalf("running the sweep again rewrote the task: rev %d, was %d", got.Rev, first.Rev)
 	}
 }

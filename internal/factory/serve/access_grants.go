@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -256,9 +257,14 @@ func (h *Handler) removeAccessGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clearPhase(w)
-	rearm := raw.Grants[index].ExpiresAt != nil
+	gone := raw.Grants[index]
+	rearm := gone.ExpiresAt != nil
 	raw.Grants = slices.Delete(slices.Clone(raw.Grants), index, index+1)
 	h.grantChanged(r, res, v, before, v.acc.policyItem(res.item, raw), "removed access")
+	// Read afresh: v.acc remembers the grant it read before the removal.
+	if err := h.handTasksOnGrantsGone(h.access(), []acl.Grant{gone}, h.orgActor(r)); err != nil {
+		slog.Error("could not hand on the open tasks of people a removed grant reached", "error", err)
+	}
 	if rearm {
 		h.scheduleGrantSweep()
 	}
