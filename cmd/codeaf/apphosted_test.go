@@ -62,6 +62,11 @@ type hostedTestServer struct {
 	queued  *[]string
 	history []session.DisplayEntry
 	conn    net.Conn
+	// features is what GET /v1/features lists; nil is a server older than
+	// the route. dropOnSend takes a message, records it in the transcript and
+	// closes the wire before answering: a lost acknowledgement.
+	features   []string
+	dropOnSend bool
 }
 
 // dropWire closes the open conversation wire from the server's side, as a
@@ -113,6 +118,15 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 			return
 		}
 		switch r.URL.Path {
+		case "/v1/features":
+			f.mu.Lock()
+			features := f.features
+			f.mu.Unlock()
+			if features == nil {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"features": features})
 		case "/v1/hosted/sessions":
 			if r.Method == http.MethodPost {
 				_ = json.NewEncoder(w).Encode(map[string]any{"id": f.session, "state": "running", "verbs": made})
@@ -186,6 +200,17 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 			send("result", frame.ID, nil, guest)
 		case remote.MethodSubmit, remote.MethodFollowUp:
 			f.calls <- frame
+			f.mu.Lock()
+			drop := f.dropOnSend
+			if drop {
+				var args remote.SubmitArgs
+				_ = json.Unmarshal(frame.Payload, &args)
+				f.history = []session.DisplayEntry{{Role: "user", Text: args.Text, Person: &session.PersonMark{ClientID: args.ClientID}}}
+			}
+			f.mu.Unlock()
+			if drop {
+				return
+			}
 			if guest != "" {
 				send("result", frame.ID, nil, guest)
 				continue
@@ -843,4 +868,157 @@ func TestAppHostedWaitingMessagesAreReconciledOnReattach(t *testing.T) {
 			}
 		}
 	})
+}
+
+// hostedTestSends is how many messages the chat's computer was given, and
+// the requests to make a chat, as the server saw them.
+func hostedTestMade(f *hostedTestServer) int {
+	made := 0
+	for _, request := range f.requests() {
+		if strings.HasPrefix(request, "POST /v1/hosted/sessions") {
+			made++
+		}
+	}
+	return made
+}
+
+// hostedTestSent drains the frames the server saw and counts the messages.
+func hostedTestSent(f *hostedTestServer) int {
+	sent := 0
+	for {
+		select {
+		case frame := <-f.calls:
+			if frame.Method == remote.MethodSubmit || frame.Method == remote.MethodFollowUp {
+				sent++
+			}
+		case <-time.After(200 * time.Millisecond):
+			return sent
+		}
+	}
+}
+
+// hostedTestMadeChat is the chat a refused create names in its detail.
+func hostedTestMadeChat(t *testing.T, err *appwire.Error) string {
+	t.Helper()
+	raw, _ := json.Marshal(err.Detail)
+	var made appwire.HostedChatMade
+	if json.Unmarshal(raw, &made) != nil || made.Reason != appwire.ReasonHostedChatMade || made.Agent == "" {
+		t.Fatalf("the refusal does not name the chat it made: %+v", err)
+	}
+	return made.Agent
+}
+
+// A CHAT STARTED IN A PROJECT IS MADE ONLY WHERE THE SERVER FILES IT AS IT
+// MAKES IT. An older server makes the chat, drops ?workstream= and runs the
+// first message outside the project; it lists no org_coding_chat_project, so
+// nothing is made there and nothing runs.
+func TestAppHostedProjectChatNeedsTheServersFilingOnCreate(t *testing.T) {
+	hostedTestHome(t)
+	f := newHostedTestServer(t)
+	w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+	ask := map[string]string{"org": hostedTestOrg, "text": "Start in the project.", "workstream": "ws_checkout", "client_id": "draft-project"}
+	for _, server := range []struct {
+		name     string
+		features []string
+	}{{"older than the route", nil}, {"hosting without filing", []string{api.FeatureOrgChatPayer}}} {
+		f.mu.Lock()
+		f.features, f.seen = server.features, nil
+		f.mu.Unlock()
+		_, err := w.call("agents.create", ask)
+		if err == nil || err.Code != appwire.CodeUnknownMethod || !strings.Contains(err.Message, "can't start a chat in a project") {
+			t.Fatalf("%s: create in a project = %v, want a plain unavailable refusal", server.name, err)
+		}
+		if err.Detail != nil {
+			t.Fatalf("%s: a refusal before anything was made names a chat: %+v", server.name, err.Detail)
+		}
+		if want := []string{"GET /v1/features"}; !slices.Equal(f.requests(), want) {
+			t.Fatalf("%s: requests = %v, want %v (no chat made)", server.name, f.requests(), want)
+		}
+		if sent := hostedTestSent(f); sent != 0 {
+			t.Fatalf("%s: %d first turns ran", server.name, sent)
+		}
+	}
+	f.mu.Lock()
+	f.features, f.seen = []string{api.FeatureOrgCodingChatProject}, nil
+	f.mu.Unlock()
+	got := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask).Agent
+	if got.ID != f.session+"_"+hostedTestOrg {
+		t.Fatalf("create in a project = %+v", got.Agent)
+	}
+	want := []string{"GET /v1/features", "POST /v1/hosted/sessions?workstream=ws_checkout", "GET /v1/hosted/sessions/" + f.session + "/wire"}
+	if !slices.Equal(f.requests(), want) {
+		t.Fatalf("requests = %v, want %v", f.requests(), want)
+	}
+	if sent := hostedTestSent(f); sent != 1 {
+		t.Fatalf("%d first turns ran, want 1", sent)
+	}
+}
+
+// A FIRST MESSAGE THE CHAT'S COMPUTER REFUSES LEAVES THE CHAT NAMED. A session
+// host older than message files is known only once the chat is made, so the
+// refusal names that chat; the window sends again to it without the file, and
+// the server ends with one chat and one first turn.
+func TestAppHostedRefusedFirstMessageIsSentAgainToTheSameChat(t *testing.T) {
+	hostedTestHome(t)
+	f := newHostedTestServer(t)
+	w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(path, []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := w.call("agents.create", map[string]any{
+		"org": hostedTestOrg, "text": "Read the notes.", "client_id": "draft-files",
+		"attachments": []map[string]string{{"kind": "file", "path": path}},
+	})
+	if err == nil || err.Code != appwire.CodeUnknownMethod {
+		t.Fatalf("create with a file on an older session host = %v", err)
+	}
+	id := hostedTestMadeChat(t, err)
+	if id != f.session+"_"+hostedTestOrg {
+		t.Fatalf("the refusal named %s, the server made %s", id, f.session)
+	}
+	got := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", map[string]any{
+		"org": hostedTestOrg, "text": "Read the notes.", "client_id": "draft-files", "chat": id,
+	}).Agent
+	if got.ID != id {
+		t.Fatalf("sent again = %+v, want chat %s", got.Agent, id)
+	}
+	if made, sent := hostedTestMade(f), hostedTestSent(f); made != 1 || sent != 1 {
+		t.Fatalf("chats made = %d, first turns = %d; want one of each", made, sent)
+	}
+	if _, err := w.call("agents.create", map[string]any{"org": hostedTestOrg, "text": "x", "chat": id}); err == nil || err.Code != appwire.CodeBadParams {
+		t.Fatalf("sent again without its client id = %v", err)
+	}
+	if _, err := w.call("agents.create", map[string]any{"org": hostedTestOrg, "text": "x", "client_id": "c", "chat": orgID('b') + "_factory_1111111111111111"}); err == nil || err.Code != appwire.CodeBadParams {
+		t.Fatalf("sent to another organization's chat = %v", err)
+	}
+}
+
+// A FIRST MESSAGE WHOSE ACKNOWLEDGEMENT IS LOST IS NOT RUN TWICE. The chat's
+// computer took it and the wire closed before it answered: the create names
+// the chat, and sending again finds the message in its transcript and sends
+// nothing.
+func TestAppHostedLostFirstAcknowledgementRunsOnce(t *testing.T) {
+	hostedTestHome(t)
+	f := newHostedTestServer(t)
+	f.messageFiles = true
+	f.dropOnSend = true
+	w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+	ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-lost"}
+	_, err := w.call("agents.create", ask)
+	if err == nil {
+		t.Fatal("a create whose first message was never answered succeeded")
+	}
+	id := hostedTestMadeChat(t, err)
+	f.mu.Lock()
+	f.dropOnSend = false
+	f.mu.Unlock()
+	ask["chat"] = id
+	got := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask).Agent
+	if got.ID != id {
+		t.Fatalf("sent again = %+v, want chat %s", got.Agent, id)
+	}
+	if made, sent := hostedTestMade(f), hostedTestSent(f); made != 1 || sent != 1 {
+		t.Fatalf("chats made = %d, first turns = %d; want one of each", made, sent)
+	}
 }

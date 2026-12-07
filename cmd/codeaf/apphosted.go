@@ -344,6 +344,14 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	if b.isClosing() {
 		return appwire.Agent{}, appwire.Errorf(appwire.CodeClosed, "codeaf is shutting down")
 	}
+	if ask.Chat != "" {
+		return b.resumeHostedAgent(ask, files)
+	}
+	if ask.Workstream != "" {
+		if err := appHostedFilesOnCreate(ctx, door); err != nil {
+			return appwire.Agent{}, err
+		}
+	}
 	var row appHostedRow
 	path := orgSessionsPath
 	query := url.Values{}
@@ -362,27 +370,122 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	if !appwire.ValidHostedSessionID(row.ID) {
 		return appwire.Agent{}, appwire.Errorf(appwire.CodeConflict, "%s sent back something this program cannot use.", door.host)
 	}
-	if err := b.hostedCredentialStillHeld(ask.Org, door); err != nil {
-		return appwire.Agent{}, err
-	}
+	// THE CHAT IS MADE FROM HERE ON. Every later failure names it
+	// (appHostedChatMade), so the window keeps the draft and sends it to this
+	// chat rather than making another one each time it tries again.
 	view := appHostedRowView(ask.Org, row, true, door)
+	if err := b.hostedCredentialStillHeld(ask.Org, door); err != nil {
+		return appwire.Agent{}, appHostedChatMade(view.ID, err)
+	}
 	a, err := b.find(view.ID)
 	if err != nil {
-		return appwire.Agent{}, err
+		return appwire.Agent{}, appHostedChatMade(view.ID, err)
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
 	live, err := b.attachHosted(a, door, &view)
 	if err != nil {
-		return appwire.Agent{}, err
+		return appwire.Agent{}, appHostedChatMade(view.ID, err)
 	}
 	if words := strings.TrimSpace(ask.Text); words != "" || len(files) > 0 {
 		if _, err := b.sendHostedLocked(a, live, view.ID, appwire.AgentMessage{Text: words, Said: ask.Said, ClientID: ask.ClientID}, files); err != nil {
-			return appwire.Agent{}, err
+			return appwire.Agent{}, appHostedChatMade(view.ID, err)
 		}
 	}
 	b.locked(func() { view = a.view })
 	return view, nil
+}
+
+// resumeHostedAgent is agents.create with chat: the first message of a chat an
+// earlier create made and could not give it. Nothing is made. A message the
+// chat already holds or waits on under the same client id is not sent again:
+// that earlier send was taken and only its answer was lost.
+func (b *appBackend) resumeHostedAgent(ask appwire.CreateAsk, files []remote.WireFile) (appwire.Agent, error) {
+	if _, org, ok := appwire.ParseHostedAgentID(ask.Chat); !ok || org != ask.Org {
+		return appwire.Agent{}, appwire.Errorf(appwire.CodeBadParams, "chat is not a chat on this organization's server")
+	}
+	if ask.ClientID == "" {
+		return appwire.Agent{}, appwire.Errorf(appwire.CodeBadParams, "a first message sent again needs the client_id it was first sent with")
+	}
+	a, err := b.find(ask.Chat)
+	if err != nil {
+		return appwire.Agent{}, appHostedChatMade(ask.Chat, err)
+	}
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	live, err := b.ensureHosted(a)
+	if err != nil {
+		return appwire.Agent{}, appHostedChatMade(ask.Chat, err)
+	}
+	if words := strings.TrimSpace(ask.Text); (words != "" || len(files) > 0) && !b.hostedHolds(a, live, ask.ClientID) {
+		if _, err := b.sendHostedLocked(a, live, ask.Chat, appwire.AgentMessage{Text: words, Said: ask.Said, ClientID: ask.ClientID}, files); err != nil {
+			return appwire.Agent{}, appHostedChatMade(ask.Chat, err)
+		}
+	}
+	var view appwire.Agent
+	b.locked(func() { view = a.view })
+	return view, nil
+}
+
+// hostedHolds is whether a hosted chat already has the message sent under
+// clientID: waiting in this window or on the chat's computer, or in its
+// transcript. A transcript that cannot be read says no; the session host
+// still answers a repeated client id with the first send's answer.
+func (b *appBackend) hostedHolds(a *appAgent, live *appLive, clientID string) bool {
+	waiting := false
+	b.locked(func() {
+		waiting = slices.ContainsFunc(a.queue, func(q appQueued) bool { return q.clientID == clientID })
+	})
+	link := live.conn.hosted
+	if list := link.client.Welcome().OrgQueued; waiting || (list != nil && slices.Contains(*list, clientID)) {
+		return true
+	}
+	record, err := link.client.Agent().ReadHistory()
+	return err == nil && hostedRecordHas(record, clientID)
+}
+
+// hostedRecordHas is whether a chat's record holds a message sent under clientID.
+func hostedRecordHas(record session.Record, clientID string) bool {
+	for _, entries := range [][]session.DisplayEntry{record.Entries, record.Earlier} {
+		for _, entry := range entries {
+			if entry.Person != nil && entry.Person.ClientID == clientID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// appHostedChatMade is a failure that came after the organization's server
+// made a chat: its code and words are the failure's own, and its detail names
+// the chat (appwire.HostedChatMade).
+func appHostedChatMade(id string, err error) error {
+	out := &appwire.Error{Code: appwire.CodeEngine, Message: err.Error()}
+	var said *appwire.Error
+	if errors.As(err, &said) {
+		out.Code, out.Message, out.Changed = said.Code, said.Message, said.Changed
+	}
+	out.Detail = appwire.HostedChatMade{Reason: appwire.ReasonHostedChatMade, Agent: id}
+	return out
+}
+
+// appHostedFilesOnCreate refuses a chat started in a project on a server that
+// does not file it there as it makes it. Only a server whose GET /v1/features
+// lists org_coding_chat_project reads ?workstream= on create; an older one
+// makes the chat, drops the project and runs the first message outside it. A
+// server older than the route lists nothing.
+func appHostedFilesOnCreate(ctx context.Context, door *orgDoor) error {
+	var features api.Features
+	if err := door.call(ctx, http.MethodGet, appFactoryFeaturesRoute, &features); err != nil {
+		var call *orgDoorError
+		if !errors.As(err, &call) || call.status != http.StatusNotFound {
+			return appHostedDoorError(door, err)
+		}
+	}
+	if !slices.Contains(features.Features, api.FeatureOrgCodingChatProject) {
+		return appwire.Errorf(appwire.CodeUnknownMethod, "%s can't start a chat in a project yet. Start it outside the project, or ask your admin to update the server.", door.host)
+	}
+	return nil
 }
 
 func (b *appBackend) openHostedAgent(id string, warm bool) (appwire.Agent, error) {
@@ -682,16 +785,7 @@ func (b *appBackend) reconcileHostedQueue(a *appAgent, live *appLive) {
 		}
 	}
 	record, err := link.client.Agent().ReadHistory()
-	ran := func(clientID string) bool {
-		for _, entries := range [][]session.DisplayEntry{record.Entries, record.Earlier} {
-			for _, entry := range entries {
-				if entry.Person != nil && entry.Person.ClientID == clientID {
-					return true
-				}
-			}
-		}
-		return false
-	}
+	ran := func(clientID string) bool { return hostedRecordHas(record, clientID) }
 	gone, stopped := map[string]bool{}, []appQueued{}
 	for _, q := range queued {
 		switch {

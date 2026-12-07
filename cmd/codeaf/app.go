@@ -1705,6 +1705,9 @@ func (b *appBackend) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, error) {
 	if ask.Org != "" {
 		return b.createHostedAgent(ask)
 	}
+	if ask.Chat != "" {
+		return appwire.Agent{}, appwire.Errorf(appwire.CodeBadParams, "chat names a chat on an organization's server; send org with it")
+	}
 	prep, err := b.prepareCreate(ask)
 	if err != nil {
 		return appwire.Agent{}, err
