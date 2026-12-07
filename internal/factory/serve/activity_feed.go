@@ -193,12 +193,8 @@ func (h *Handler) taskActivity(r *http.Request, v Viewer, all factory.OrgWorkstr
 				rows = append(rows, factory.ActivityNotice{ID: "task/" + t.ID + "/" + id, At: when.UnixMilli(), Title: activityText(title, 256), Source: activityText(source, 256), Preview: activityText(detail, 2048),
 					Target: factory.ActivityTarget{Kind: "task", WS: ws.ID, Object: t.ID, Sub: sub}})
 			}
-			if t.Owner.ID == v.Handle {
-				if t.HandedBy != nil && t.HandedBy.ID != v.Handle {
-					notice("assigned/"+t.HandedBy.ID+"/"+v.Handle, "Task assigned to you", t.HandedBy.Name, t.Title, t.UpdatedAt, "")
-				} else if t.CreatedBy.ID != "" && t.CreatedBy.ID != v.Handle {
-					notice("assigned/"+t.CreatedBy.ID+"/"+v.Handle, "Task assigned to you", t.CreatedBy.Name, t.Title, t.CreatedAt, "")
-				}
+			if key, by, at, ok := factory.TaskAssignedNotice(t); ok && t.Owner.ID == v.Handle {
+				notice(key, "Task assigned to you", by.Name, t.Title, at, "")
 			}
 			if v.canAnswer(ws) {
 				asks := slices.Clone(t.Asks)
@@ -353,7 +349,14 @@ func activityText(s string, limit int) string {
 }
 
 // A grant is a notification for its recipient even if none of their devices are open.
-func (h *Handler) keepShareActivity(res accessResource, v Viewer, g acl.Grant) {
+//
+// EACH GRANT IS ITS OWN NEWS. The notice is keyed by the grant, so a share
+// taken away and given again is a new unread notice beside the one already
+// read, and the same grant told twice is still one. before and after are the
+// item without and with g: a recipient g gives nothing they did not already
+// hold is not told, so the Share sheet lowering a role or turning a share
+// into a grant (the new grant first, then the old one goes) is not news.
+func (h *Handler) keepShareActivity(res accessResource, v Viewer, g acl.Grant, before, after acl.Item) {
 	target := factory.ActivityTarget{Object: res.item.ID}
 	topic := res.label
 	switch res.item.Kind {
@@ -389,6 +392,17 @@ func (h *Handler) keepShareActivity(res accessResource, v Viewer, g acl.Grant) {
 		return
 	}
 	recipients = slices.DeleteFunc(recipients, func(id string) bool { return id == "" || id == v.Handle })
+	policy, now := v.acc.rules(), v.acc.time()
+	recipients = slices.DeleteFunc(recipients, func(id string) bool {
+		c := h.viewerOf(id).caller()
+		had := policy.Verbs(c, before, now)
+		for verb := range policy.Verbs(c, after, now) {
+			if !had.Has(verb) {
+				return false
+			}
+		}
+		return true
+	})
 	if target.Kind == "chat" {
 		// Nobody is told of a chat they cannot open: one that read a canvas
 		// the recipient may not view answers them as no chat at all. The
@@ -404,7 +418,7 @@ func (h *Handler) keepShareActivity(res accessResource, v Viewer, g acl.Grant) {
 	if len(recipients) == 0 {
 		return
 	}
-	notice := factory.ActivityNotice{ID: "share/" + target.Kind + "/" + res.item.ID, At: g.CreatedAt.UnixMilli(),
+	notice := factory.ActivityNotice{ID: "share/" + target.Kind + "/" + res.item.ID + "/" + g.ID, At: g.CreatedAt.UnixMilli(),
 		Title: topic + " shared with you", Source: h.hostedAuthor(v), Target: target}
 	if err := h.config.Store.KeepActivityFor(recipients, notice); err != nil {
 		slog.Warn("could not record share activity", "resource", res.item.ID, "error", err)

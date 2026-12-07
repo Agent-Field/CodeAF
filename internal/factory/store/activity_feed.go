@@ -187,12 +187,8 @@ func (w TaskWrite) keepTaskNotices(t factory.WorkstreamTask) error {
 	if err != nil {
 		return err
 	}
-	if t.Owner.Kind == factory.TaskOwnerPerson && t.HandedBy != nil && t.HandedBy.ID != t.Owner.ID {
-		if err := n.notice(t.Owner.ID, "assigned/"+t.HandedBy.ID+"/"+t.Owner.ID, "Task assigned to you", t.HandedBy.Name, t.Title, t.UpdatedAt, ""); err != nil {
-			return err
-		}
-	} else if t.Owner.Kind == factory.TaskOwnerPerson && t.CreatedBy.ID != t.Owner.ID && t.CreatedBy.ID != "" {
-		if err := n.notice(t.Owner.ID, "assigned/"+t.CreatedBy.ID+"/"+t.Owner.ID, "Task assigned to you", t.CreatedBy.Name, t.Title, t.CreatedAt, ""); err != nil {
+	if key, by, at, ok := factory.TaskAssignedNotice(t); ok {
+		if err := n.notice(t.Owner.ID, key, "Task assigned to you", by.Name, t.Title, at, ""); err != nil {
 			return err
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
@@ -172,4 +173,96 @@ func TestActivityPastItsKeepIsForgottenAndNotFoundAgain(t *testing.T) {
 	if got := ids("santosh"); !slices.Equal(got, []string{commented}) {
 		t.Fatalf("a comment inside the keep was not found by the walk: %v", got)
 	}
+}
+
+// activityOf is who's history, first page.
+func (o *wsOrg) activityOf(t *testing.T, who string) []factory.ActivityNotice {
+	t.Helper()
+	var feed factory.ActivityFeed
+	o.do(t, who, http.MethodGet, "/v1/profile/activity", -1, nil, 200, &feed)
+	return feed.Notices
+}
+
+// noticesTitled is the notices among all with this title, and how many of
+// them are unread.
+func noticesTitled(all []factory.ActivityNotice, title string) (out []factory.ActivityNotice, unread int) {
+	for _, n := range all {
+		if n.Title == title {
+			out = append(out, n)
+			if !n.Read {
+				unread++
+			}
+		}
+	}
+	return out, unread
+}
+
+// A SHARE GIVEN AGAIN IS NEWS AGAIN. mia reads that Pantry was shared with
+// her; it is taken away and shared again, and her history holds a new unread
+// notice beside the read one. Reading the history again adds nothing, and a
+// grant that gives her nothing she does not already hold (the Share sheet
+// lowering a role adds the lower grant first) is not news.
+func TestAShareGivenAgainIsANewNotice(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+	grants := accessWorkstreamPath(ws.ID) + "/grants"
+	const title = "Pantry shared with you"
+	var first acl.Grant
+	o.do(t, "santosh", "POST", grants, -1, personGrant("mia", "edit"), 201, &first)
+	told, unread := noticesTitled(o.activityOf(t, "mia"), title)
+	if len(told) != 1 || unread != 1 {
+		t.Fatalf("after the first share mia holds %+v", told)
+	}
+	o.do(t, "mia", http.MethodPost, "/v1/profile/activity", -1, factory.ActivityUpdate{Read: told[0].ID}, 204, nil)
+
+	// Lowering her to view adds the lower grant first: she gains nothing.
+	var lower acl.Grant
+	o.do(t, "santosh", "POST", grants, -1, personGrant("mia", "view"), 201, &lower)
+	o.do(t, "santosh", "DELETE", grants+"/"+first.ID, -1, nil, 204, nil)
+	if told, unread = noticesTitled(o.activityOf(t, "mia"), title); len(told) != 1 || unread != 0 {
+		t.Fatalf("a grant that gave mia nothing new was news: %+v", told)
+	}
+
+	o.do(t, "santosh", "DELETE", grants+"/"+lower.ID, -1, nil, 204, nil)
+	o.do(t, "santosh", "POST", grants, -1, personGrant("mia", "view"), 201, nil)
+	for range 2 {
+		told, unread = noticesTitled(o.activityOf(t, "mia"), title)
+		if len(told) != 2 || unread != 1 || told[0].ID == told[1].ID {
+			t.Fatalf("after the share was given again mia holds %+v", told)
+		}
+	}
+}
+
+// A TASK HANDED BACK IS NEWS AGAIN. santosh hands abir a task and abir reads
+// it; abir hands it back and santosh hands it to abir once more. abir's
+// history holds one new unread notice. Reading the history again and an
+// edit to the task that hands nothing add none.
+func TestATaskHandedBackIsANewNotice(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Draft notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	const title = "Task assigned to you"
+	o.do(t, "santosh", "POST", url+"/transfer", task.Rev, map[string]string{"owner_id": "abir"}, 200, &task)
+	told, unread := noticesTitled(o.activityOf(t, "abir"), title)
+	if len(told) != 1 || unread != 1 {
+		t.Fatalf("after the first hand abir holds %+v", told)
+	}
+	o.do(t, "abir", http.MethodPost, "/v1/profile/activity", -1, factory.ActivityUpdate{Read: told[0].ID}, 204, nil)
+
+	o.do(t, "abir", "POST", url+"/transfer", task.Rev, map[string]string{"owner_id": "santosh"}, 200, &task)
+	o.now = o.now.Add(time.Minute)
+	o.do(t, "santosh", "POST", url+"/transfer", task.Rev, map[string]string{"owner_id": "abir"}, 200, &task)
+	check := func(when string) {
+		t.Helper()
+		told, unread = noticesTitled(o.activityOf(t, "abir"), title)
+		if len(told) != 2 || unread != 1 || told[0].ID == told[1].ID {
+			t.Fatalf("%s abir holds %+v", when, told)
+		}
+	}
+	check("after the task was handed back")
+	check("after a second read")
+	o.now = o.now.Add(time.Minute)
+	retitled := "Draft the notes"
+	o.do(t, "abir", "PATCH", url, task.Rev, map[string]any{"title": retitled}, 200, &task)
+	check("after an edit that hands nothing")
 }
