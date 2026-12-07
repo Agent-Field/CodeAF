@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
@@ -144,13 +145,14 @@ func useAfiFactories(t *testing.T, brain func(AfiDeps) (wire.Brain, wire.HomeWri
 
 func afiTestOptions(t *testing.T, env map[string]string, google func(context.Context) (*http.Client, string, error)) afiHostOptions {
 	return afiHostOptions{
-		Root:   filepath.Join(t.TempDir(), "afibrain"),
-		Getenv: func(k string) string { return env[k] },
-		Google: google,
-		Now:    func() time.Time { return time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC) },
-		Loc:    time.UTC,
-		Model:  "deepseek/deepseek-v4.1-flash",
-		Every:  time.Hour,
+		Root:     filepath.Join(t.TempDir(), "afibrain"),
+		Getenv:   func(k string) string { return env[k] },
+		Watching: func() bool { return false },
+		Google:   google,
+		Now:      func() time.Time { return time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC) },
+		Loc:      time.UTC,
+		Model:    "deepseek/deepseek-v4.1-flash",
+		Every:    time.Hour,
 	}
 }
 
@@ -172,10 +174,12 @@ func TestAfiHostIsOffWithoutAFactoryOrWhenTurnedOff(t *testing.T) {
 	}
 	called := false
 	useAfiFactories(t, func(AfiDeps) (wire.Brain, wire.HomeWriter) { called = true; return hostBrain{}, nil }, nil)
-	for _, off := range []string{"0", "off", "false"} {
-		h, err := startAfiHost(afiTestOptions(t, map[string]string{afiBrainEnv: off}, afiNoGoogle))
+	for _, off := range []string{"0", "off", "false", "no"} {
+		o := afiTestOptions(t, map[string]string{config.AfiMailTriageEnv: off}, afiNoGoogle)
+		o.Watching = func() bool { return true }
+		h, err := startAfiHost(o)
 		if err != nil || h != nil || called {
-			t.Fatalf("%s=%s: host %v err %v called %v", afiBrainEnv, off, h, err, called)
+			t.Fatalf("%s=%s: host %v err %v called %v", config.AfiMailTriageEnv, off, h, err, called)
 		}
 	}
 	var b appBackend
@@ -185,18 +189,33 @@ func TestAfiHostIsOffWithoutAFactoryOrWhenTurnedOff(t *testing.T) {
 }
 
 // WITH A FACTORY THE HOST OPENS A PRIVATE STORE, BUILDS THE BRAIN ON IT, AND
-// REPORTS IT; without Google it builds no source and runs no clock.
+// REPORTS IT. By default, the host stays idle even with Google available.
 func TestAfiHostOpensAPrivateStoreAndHostsTheBrain(t *testing.T) {
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	t.Setenv("CODEAF_AFI_BRAIN", "")
 	var got AfiDeps
+	var googleCalls, clocks atomic.Int32
+	var sourceCount atomic.Int32
+	var builds atomic.Int32
 	runner := &hostRunner{}
 	useAfiFactories(t,
 		func(d AfiDeps) (wire.Brain, wire.HomeWriter) { got = d; return hostBrain{}, nil },
-		func(AfiDeps, wire.HomeWriter) (wire.Runner, wire.Meter) { return runner, hostMeter{} })
-	o := afiTestOptions(t, nil, afiNoGoogle)
+		func(d AfiDeps, _ wire.HomeWriter) (wire.Runner, wire.Meter) {
+			sourceCount.Add(int32(len(d.Sources)))
+			builds.Add(1)
+			return runner, hostMeter{}
+		})
+	o := afiTestOptions(t, nil, func(context.Context) (*http.Client, string, error) {
+		googleCalls.Add(1)
+		return &http.Client{}, "", nil
+	})
+	o.Watching = nil
+	o.Jitter = func() time.Duration { clocks.Add(1); return 0 }
 	h, err := startAfiHost(o)
 	if err != nil || h == nil {
 		t.Fatalf("host %v err %v", h, err)
 	}
+	t.Cleanup(h.Close)
 	if got.Store == nil || got.CapUSD != afiCapUSD || got.Model != o.Model || got.Now == nil || got.Loc == nil || len(got.Sources) != 0 {
 		t.Fatalf("deps %+v", got)
 	}
@@ -214,6 +233,9 @@ func TestAfiHostOpensAPrivateStoreAndHostsTheBrain(t *testing.T) {
 	if n := runner.steps.Load(); n != 0 {
 		t.Fatalf("a clock ran %d steps with no source", n)
 	}
+	if builds.Load() != 1 || sourceCount.Load() != 0 || googleCalls.Load() != 0 || clocks.Load() != 0 {
+		t.Fatalf("off built %d runners, %d sources, called Google %d times, and advanced the clock %d times", builds.Load(), sourceCount.Load(), googleCalls.Load(), clocks.Load())
+	}
 	if _, on := b.AfiBrain(); on {
 		t.Fatal("a closed host still reports its brain")
 	}
@@ -227,9 +249,11 @@ func TestAfiHostBuildsGoogleSourcesAndStartsTheClock(t *testing.T) {
 	useAfiFactories(t,
 		func(AfiDeps) (wire.Brain, wire.HomeWriter) { return hostBrain{}, nil },
 		func(d AfiDeps, _ wire.HomeWriter) (wire.Runner, wire.Meter) { got = d; return runner, hostMeter{} })
-	h, err := startAfiHost(afiTestOptions(t, nil, func(context.Context) (*http.Client, string, error) {
-		return &http.Client{}, "dot@example.com", nil
-	}))
+	o := afiTestOptions(t, nil, func(context.Context) (*http.Client, string, error) {
+		return &http.Client{}, "", nil
+	})
+	o.Watching = func() bool { return true }
+	h, err := startAfiHost(o)
 	if err != nil || h == nil {
 		t.Fatalf("host %v err %v", h, err)
 	}
@@ -239,6 +263,31 @@ func TestAfiHostBuildsGoogleSourcesAndStartsTheClock(t *testing.T) {
 		t.Fatalf("sources %v", got.Sources)
 	}
 	afiWaitFor(t, func() bool { return runner.steps.Load() == 1 })
+}
+
+func TestAfiHostEnvironmentOnOverridesTheWatchingSetting(t *testing.T) {
+	for _, on := range []string{"1", "on", "true", "yes"} {
+		t.Run(on, func(t *testing.T) {
+			runner := &hostRunner{}
+			useAfiFactories(t,
+				func(AfiDeps) (wire.Brain, wire.HomeWriter) { return hostBrain{}, nil },
+				func(d AfiDeps, _ wire.HomeWriter) (wire.Runner, wire.Meter) {
+					if len(d.Sources) == 0 {
+						return &hostRunner{}, hostMeter{}
+					}
+					return runner, hostMeter{}
+				})
+			o := afiTestOptions(t, map[string]string{config.AfiMailTriageEnv: on}, func(context.Context) (*http.Client, string, error) {
+				return &http.Client{}, "", nil
+			})
+			h, err := startAfiHost(o)
+			if err != nil || h == nil {
+				t.Fatalf("host %v err %v", h, err)
+			}
+			t.Cleanup(h.Close)
+			afiWaitFor(t, func() bool { return runner.steps.Load() == 1 })
+		})
+	}
 }
 
 // REPLAY HANDS THE RUNNER ITS FILES INSTEAD OF LIVE SOURCES, AND RUNS THE

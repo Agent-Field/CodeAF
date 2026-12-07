@@ -496,7 +496,12 @@ func (b *appBackend) SetSettings(patch appwire.SettingsPatch) (appwire.Settings,
 		}
 	}
 	if patch.RemoteControl != nil {
-		if err := remoteControlFree(profile); err != nil {
+		if err := settingsRowFree(profile, config.KeyRemoteControl); err != nil {
+			return appwire.Settings{}, err
+		}
+	}
+	if patch.AfiMailTriage != nil {
+		if err := settingsRowFree(profile, config.KeyAfiMailTriage); err != nil {
 			return appwire.Settings{}, err
 		}
 	}

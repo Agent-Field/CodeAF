@@ -15,6 +15,17 @@ empty your mailbox, and it cannot make or delete a calendar.
 Connecting Slack lets codeaf search messages, read one thread, list the channels
 you can see, and — after asking you — post a message as you.
 
+## Google and Afi mail triage — background Gmail and Calendar access
+
+**Afi mail triage** in the desktop app's Settings is off until you turn it on.
+When enabled, Afi checks your connected Google Calendar and reads the sender,
+recipients, subject and text of new Gmail messages in the background. It sends
+the mail details to the model Afi uses (the `afi` role), through OpenRouter or
+your local model, to sort and summarize it. Afi redacts secrets from the subject
+and body and sends up to 6 KiB of body text per message. The switch takes effect
+without a restart. If Google is disconnected, Afi waits for you to connect it. Turning
+the switch off stops new reading and keeps the threads and memory Afi saved.
+
 ## Two kinds, and you can tell them apart by what they ask you for
 
 - **Google opens a browser.** You sign in on Google's own page, Google shows you

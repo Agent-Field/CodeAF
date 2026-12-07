@@ -212,6 +212,17 @@ receipts replace estimates only for the token components they actually report.
 There is no practice limit any more: codeaf no longer practises on its own, and
 `/budget practice` answers with exactly that.
 
+## Afi mail triage in desktop Settings — turn background Gmail reading on or off
+
+**Afi mail triage** (`afi.mail_triage`) is off by default. Turning it on lets Afi
+check your connected Google Calendar and read new Gmail in the background. Afi
+sends the sender, recipients, subject and text to its `afi` model through
+OpenRouter or your local model to sort and summarize the mail. The switch takes
+effect without a restart. Turning it off stops new reading and keeps saved
+threads and memory. Change this switch yourself in the desktop app's Settings.
+`CODEAF_AFI_BRAIN=1` pins triage on for the run.
+`CODEAF_AFI_BRAIN=0` pins it off and disables the whole Afi brain for the run.
+
 ## Knowledge model for background learning
 
 Settings → Models has a **knowledge** model choice (`knowledge.model`).

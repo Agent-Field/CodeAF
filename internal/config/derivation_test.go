@@ -122,6 +122,7 @@ var settingReaders = map[string]string{
 	KeyIcons:             "iconMode",
 	KeyTeamsShare:        "TeamsShareAt",
 	KeyRemoteControl:     "RemoteControlOn",
+	KeyAfiMailTriage:     "AfiMailTriageOn",
 	KeyDailyBudget:       "DailyBudgetUSD",
 	KeyPlanConsent:       "PlanConsentUSD",
 	KeyDocumentEngine:    "DocumentEngine",

@@ -9,6 +9,7 @@
 #   (b) every listed key is either consumed at head or in retiredProfileKeys.
 # Adding a settings row forces a line here; removing one leaves its line
 # behind and turns the law red until the key is retired on purpose.
+afi.mail_triage
 api_key
 approval.guardian
 approval.timeout_seconds

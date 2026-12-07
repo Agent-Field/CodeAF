@@ -129,6 +129,7 @@ const (
 	KeyAttributionModel   = "attribution.model"
 	KeyIdleHandoff        = "idle_handoff"
 	KeyRemoteControl      = "remote_control"
+	KeyAfiMailTriage      = "afi.mail_triage"
 	KeySplitPct           = "split_pct"
 
 	// The two rows the v3 chat surface keeps on disk BESIDE the conversation:
@@ -1190,14 +1191,12 @@ var OperatorEnvPins = []string{
 	// CODEAF_FURROW names a furrow to use instead of the one codeaf carries
 	// (internal/furrow). A path to a program is plumbing.
 	"CODEAF_FURROW",
-	// Afi's brain (cmd/codeaf afibrain_host.go): CODEAF_AFI_BRAIN=0 turns the
-	// brain off for a run; CODEAF_AFI_REPLAY and CODEAF_AFI_CASSETTE name a
+	// Afi's evaluation switches: CODEAF_AFI_REPLAY and CODEAF_AFI_CASSETTE name a
 	// synthetic fixture and its recorded answers for an eval replay, played at
 	// CODEAF_AFI_REPLAY_SPEED, through the real model with
-	// CODEAF_AFI_REPLAY_LIVE; CODEAF_AFI_SHADOW runs the brain read-only on the
-	// real sources with pings off. Paths and run switches for evaluation, never
+	// CODEAF_AFI_REPLAY_LIVE. CODEAF_AFI_SHADOW keeps pings off while opted-in
+	// mail triage reads the real sources. Paths and run switches for evaluation, never
 	// a person's preference.
-	"CODEAF_AFI_BRAIN",
 	"CODEAF_AFI_CASSETTE",
 	"CODEAF_AFI_REPLAY",
 	"CODEAF_AFI_REPLAY_LIVE",
@@ -1639,6 +1638,9 @@ const (
 	// DefaultRemoteControl keeps remote control off until the person turns it on.
 	DefaultRemoteControl = false
 
+	// DefaultAfiMailTriage keeps live polling off until the person opts in.
+	DefaultAfiMailTriage = false
+
 	// The divider clamps so neither pane can be set into uselessness. The TUI
 	// reads these so the drag, the [ ] nudge, and the sheet agree.
 	DefaultSplitPct = 80
@@ -1968,6 +1970,12 @@ func (s Setting) Accepts() string {
 func (s Setting) PinnedBy() (string, bool) {
 	if s.Env == "" {
 		return "", false
+	}
+	if s.Key == KeyAfiMailTriage {
+		if _, err := parseBool(afiMailTriageEnvValue()); err != nil {
+			return "", false
+		}
+		return AfiMailTriageEnv, true
 	}
 	if strings.TrimSpace(env.Value(s.Env)) == "" {
 		return "", false
@@ -2993,6 +3001,13 @@ func (s *Settings) build() []Setting {
 			read:  func() string { return formatBool(RemoteControlAt(dir)) },
 			write: func(raw string) error { return writeBool(dir, KeyRemoteControl, raw) },
 		},
+		Setting{
+			Key: KeyAfiMailTriage, Category: CategoryInterface, Kind: SettingBool,
+			Label: "Afi mail triage", Env: AfiMailTriageEnv,
+			Hint:  AfiMailTriageHint,
+			read:  func() string { return formatBool(AfiMailTriageAt(dir)) },
+			write: func(raw string) error { return writeBool(dir, KeyAfiMailTriage, raw) },
+		},
 		// The ssh carrier is local surface policy, so its overrides live beside
 		// the other interface choices. Keeping them in the registry matters more
 		// than their rarity: a network that drops idle TCP or rewrites DSCP is a
@@ -3541,6 +3556,35 @@ func RemoteControlAt(profileDir string) bool {
 		return value
 	}
 	return DefaultRemoteControl
+}
+
+// AfiMailTriageEnv pins live mail triage on or off for this engine run.
+const AfiMailTriageEnv = "CODEAF_AFI_BRAIN"
+
+// AfiMailTriageHint describes what the background reader sends and where.
+const AfiMailTriageHint = "Reads the sender, recipients, subject and text of new mail in the background and sends them to the model Afi uses (the afi role), through OpenRouter or your local model, to sort and summarize it. Off until you turn it on."
+
+// AfiMailTriageOn reports whether live mail triage is on for this profile.
+func AfiMailTriageOn() bool { return AfiMailTriageAt(ProfileDir()) }
+
+// AfiMailTriageAt uses a valid environment pin first, then the saved choice.
+func AfiMailTriageAt(profileDir string) bool {
+	if value, err := parseBool(afiMailTriageEnvValue()); err == nil {
+		return value
+	}
+	if value, ok := persistedBool(profileDir, KeyAfiMailTriage); ok {
+		return value
+	}
+	return DefaultAfiMailTriage
+}
+
+func afiMailTriageEnvValue() string {
+	// The host has always used the exact launch switch. An opt-in must come
+	// from that switch or a saved choice in the profile.
+	if name, ok := env.Spelling(AfiMailTriageEnv); ok && name == AfiMailTriageEnv {
+		return env.Get(AfiMailTriageEnv)
+	}
+	return ""
 }
 
 // The two STUN servers a direct connection asks for this computer's public

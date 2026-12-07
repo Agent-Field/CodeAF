@@ -944,6 +944,10 @@ type Settings struct {
 	// fixes the value, which makes the switch read only; absent is not pinned.
 	RemoteControl         *bool  `json:"remote_control,omitempty"`
 	RemoteControlPinnedBy string `json:"remote_control_pinned_by,omitempty"`
+	// AfiMailTriage is present whenever settings.afi_mail_triage is served.
+	// The pin names the environment variable when it fixes the value.
+	AfiMailTriage         *bool  `json:"afi_mail_triage,omitempty"`
+	AfiMailTriagePinnedBy string `json:"afi_mail_triage_pinned_by,omitempty"`
 	// You is the person this engine runs for (hello settings.you); absent
 	// when the computer account names nobody.
 	You *SettingsYou `json:"you,omitempty"`
@@ -957,6 +961,7 @@ type SettingsPatch struct {
 	WhenPlanPaused     map[string]string
 	MemoryEnabled      *bool
 	RemoteControl      *bool
+	AfiMailTriage      *bool
 	DefaultModel       *string
 	BudgetUSD          *Figure
 	AsksBefore         *string

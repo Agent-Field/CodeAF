@@ -74,11 +74,13 @@ func settingsExtra(settings *appwire.Settings, file appStateFile, profile string
 	settings.KnowledgeModel = config.KnowledgeModelRowAt(profile)
 	on := config.RemoteControlAt(profile)
 	settings.RemoteControl = &on
-	if row, ok := config.NewSettings(config.SettingsOptions{ProfileDir: profile}).Row(config.KeyRemoteControl); ok {
-		if name, pinned := row.PinnedBy(); pinned {
-			settings.RemoteControlPinnedBy = name
-		}
-	}
+	triage := config.AfiMailTriageAt(profile)
+	settings.AfiMailTriage = &triage
+	rows := config.NewSettings(config.SettingsOptions{ProfileDir: profile})
+	remoteRow, _ := rows.Row(config.KeyRemoteControl)
+	triageRow, _ := rows.Row(config.KeyAfiMailTriage)
+	settings.RemoteControlPinnedBy, _ = remoteRow.PinnedBy()
+	settings.AfiMailTriagePinnedBy, _ = triageRow.PinnedBy()
 	settings.Memory = appwire.MemorySettings{Enabled: enabled, Source: source, CostNote: config.MemoryCostNote}
 	if account, err := user.Current(); err == nil {
 		settings.You = settingsYou(account)
@@ -134,6 +136,12 @@ func (b *appBackend) applyExtra(patch appwire.SettingsPatch, profile string) err
 			// were.
 			deskHost.endAllViewers()
 		}
+	}
+	if patch.AfiMailTriage != nil {
+		if err := applyRow(profile, config.KeyAfiMailTriage, strconv.FormatBool(*patch.AfiMailTriage)); err != nil {
+			return err
+		}
+		b.afi.Load().Refresh()
 	}
 	for _, row := range []struct {
 		key   string
@@ -448,6 +456,9 @@ func (b *appBackend) MemorySettings() {}
 // switch before anything is turned on.
 func (b *appBackend) RemoteControlSettings() {}
 
+// AfiMailTriageSettings advertises the switch even when the host is disabled.
+func (b *appBackend) AfiMailTriageSettings() {}
+
 // YouSettings marks settings.get's `you` (appwire.FeatureSettingsYou).
 func (b *appBackend) YouSettings() {}
 
@@ -469,14 +480,14 @@ func settingsYou(account *user.User) *appwire.SettingsYou {
 	return nil
 }
 
-// remoteControlFree is nil when a write to the Remote control row would take
-// effect, and the engine's own refusal when the environment pins it. It is
+// settingsRowFree is nil when a write to the row would take effect, and the
+// engine's own refusal when the environment pins it. It is
 // asked before any other field of a patch lands, so a pinned row refuses the
 // patch whole instead of half applying it (the day limit does the same).
-func remoteControlFree(profile string) error {
-	row, ok := config.NewSettings(config.SettingsOptions{ProfileDir: profile}).Row(config.KeyRemoteControl)
+func settingsRowFree(profile, key string) error {
+	row, ok := config.NewSettings(config.SettingsOptions{ProfileDir: profile}).Row(key)
 	if !ok {
-		return appwire.Errorf(appwire.CodeEngine, "this build has no %s setting", config.KeyRemoteControl)
+		return appwire.Errorf(appwire.CodeEngine, "this build has no %s setting", key)
 	}
 	if name, pinned := row.PinnedBy(); pinned {
 		return appwire.Errorf(appwire.CodeBadParams, "%s is set by %s", row.Label, name)

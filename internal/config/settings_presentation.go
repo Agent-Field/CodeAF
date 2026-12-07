@@ -84,6 +84,9 @@ func (s Setting) ChatPresentation() SettingPresentation {
 		p.Category, p.Label = "Devices", "remote control"
 		p.Scope = "This computer"
 		p.Activation = "Applies immediately"
+	case KeyAfiMailTriage:
+		p.Category, p.Label = "Privacy", s.Label
+		p.Activation = "Applies immediately"
 	case KeyTaskColumn:
 		p.Label = "task sidebar"
 	case KeyQuickSwitch:
