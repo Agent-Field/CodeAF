@@ -839,6 +839,118 @@ func TestASearchResultFromAProjectsOrgGrantIsProtectedWhenTheGrantIsRemoved(t *t
 	}
 }
 
+// orgGrantPausedSearch is the scene of a canvas open to every member through a
+// grant to the organization on the canvas itself, found by a search that is
+// paused just before its last access check. During the pause change runs, as
+// the canvas's owner, with the organization's grant's id; the search then goes
+// on and its status and body are answered.
+func orgGrantPausedSearch(t *testing.T, title string, change func(sc *orgOpenSearchScene, grant string)) (*orgOpenSearchScene, string, int, string) {
+	t.Helper()
+	var grant acl.Grant
+	sc := newOrgOpenSearchScene(t, title, func(rig *hostedRig, c factory.OrgCanvas) factory.OrgCanvas {
+		keepCanvasRecord(t, rig, c)
+		rig.do(t, "owner", http.MethodPost, "/v1/resources/canvas/"+c.ID+"/grants", -1,
+			api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "view"}, http.StatusCreated, &grant)
+		return c
+	})
+	rig := sc.rig
+	if !sc.viewsCanvas(t, "mia") || !sc.reads(t, "mia", sc.chat, title, "before the search") {
+		t.Fatal("the scene needs the canvas and the chat open to mia before the search")
+	}
+	paused, resume := make(chan struct{}), make(chan struct{})
+	var once atomic.Bool
+	rig.h.config.Hosted.state.beforeCanvasSources = func() {
+		if once.CompareAndSwap(false, true) {
+			close(paused)
+			<-resume
+		}
+	}
+	token, err := rig.h.config.Hosted.state.bearers.mint(sc.chat, "santosh", rig.h.clock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- rig.send("", http.MethodGet, hostedCanvasPath+"?query=who+goes", nil, map[string]string{"Authorization": "Bearer " + token})
+	}()
+	select {
+	case <-paused:
+	case w := <-done:
+		t.Fatalf("the search ended before its last access check: %d %s", w.Code, w.Body)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the search never reached its last access check")
+	}
+	change(sc, grant.ID)
+	close(resume)
+	select {
+	case w := <-done:
+		return sc, grant.ID, w.Code, w.Body.String()
+	case <-time.After(30 * time.Second):
+		t.Fatal("the search did not finish after it was let go")
+	}
+	return nil, "", 0, ""
+}
+
+// A REFUSED SEARCH LEAVES THE CHAT'S READERS AS THEY WERE. The canvas was open
+// to every member through the organization's grant when the search began, and
+// the grant was removed while canvas-core was being asked about it. The
+// search is refused and answers nothing. It used to record the canvas as the
+// chat's source before its last check all the same, so a chat the canvas
+// never reached closed to mia, who had read it until then. Nothing is
+// recorded now, and mia still reads the chat.
+func TestARefusedSearchLeavesTheChatsReadersAsTheyWere(t *testing.T) {
+	const title = "Payroll cuts"
+	sc, _, code, body := orgGrantPausedSearch(t, title, func(sc *orgOpenSearchScene, grant string) {
+		sc.rig.do(t, "owner", http.MethodDelete, "/v1/resources/canvas/"+sc.source+"/grants/"+grant, -1, nil, http.StatusNoContent, nil)
+		if sc.viewsCanvas(t, "mia") {
+			t.Fatal("the scene needs the canvas closed to mia once the grant is removed")
+		}
+	})
+	if code != http.StatusNotFound || strings.Contains(body, title) || strings.Contains(body, sc.source) {
+		t.Fatalf("a search whose canvas closed to a reader during it = %d %s, want a refusal that names nothing", code, body)
+	}
+	if got := sc.sources(t); len(got) != 0 {
+		t.Fatalf("a refused search recorded %v as the chat's sources, want none", got)
+	}
+	if !sc.reads(t, "mia", sc.chat, title, "the search was refused") {
+		t.Fatal("a refused search closed the chat to mia, who read it before and was given nothing new")
+	}
+	if !sc.reads(t, "santosh", sc.chat, title, "the owner") {
+		t.Fatal("the chat's owner lost the chat after a refused search")
+	}
+}
+
+// A SEARCH ANSWERED AFTER A SHARE CHANGED DURING IT IS STILL PROTECTED. The
+// canvas's sharing changed while canvas-core was being asked about it, in a
+// way that left every reader of the chat able to view it, so the search is
+// answered. Its canvas is a source from before the answer, and when the
+// organization's grant is removed afterwards the chat closes to mia with it.
+func TestASearchAnsweredAfterAShareChangedDuringItIsStillProtected(t *testing.T) {
+	const title = "Payroll cuts"
+	sc, grant, code, body := orgGrantPausedSearch(t, title, func(sc *orgOpenSearchScene, _ string) {
+		sc.rig.do(t, "owner", http.MethodPost, "/v1/resources/canvas/"+sc.source+"/grants", -1, personGrant("abir", "view"), http.StatusCreated, nil)
+	})
+	if code != http.StatusOK || !strings.Contains(body, sc.source) || !strings.Contains(body, title) {
+		t.Fatalf("a search whose canvas stayed open to every reader = %d %s, want the canvas", code, body)
+	}
+	if got := sc.sources(t); len(got) != 1 || got[0] != sc.source {
+		t.Fatalf("an answered search recorded %v, want %s", got, sc.source)
+	}
+	sc.rig.do(t, "owner", http.MethodDelete, "/v1/resources/canvas/"+sc.source+"/grants/"+grant, -1, nil, http.StatusNoContent, nil)
+	if sc.viewsCanvas(t, "mia") {
+		t.Fatal("the scene needs the canvas closed to mia once the grant is removed")
+	}
+	if sc.reads(t, "mia", sc.chat, title, "the grant was removed after the answer") {
+		t.Fatal("the chat that was answered the canvas still opens to mia after she lost it")
+	}
+	if !sc.reads(t, "mia", sc.plain, title, "control") {
+		t.Fatal("mia lost the chat that read no canvas")
+	}
+	if !sc.reads(t, "santosh", sc.chat, title, "the owner keeps the canvas") {
+		t.Fatal("the chat's owner, who keeps the canvas, lost the chat")
+	}
+}
+
 // A PRIVATE TITLE A SEARCH FOUND REACHES NO READER WITHOUT ITS CANVAS. The
 // search matches on a frame's name, the canvas is never opened, and its title
 // goes into the model's conversation, where the tool's output and any reply

@@ -6,6 +6,7 @@ surface: [engine, app]
 invalidates:
   - "Was true: a hosted chat's canvas search recorded no source, so a reader who joined later, or lost the canvas, still read the found titles in the transcript. Is true now: every canvas a search names becomes a source of the chat before the title is answered."
   - "Was true: a canvas every member could view when a search found it was not recorded, so after the organization's grant on it or its project ended or was removed, the chat still showed its title to readers without the canvas. Is true now: it is recorded like any other, and the chat closes to them when the grant goes."
+  - "Was true: a canvas read or search whose canvas closed to a reader while it ran was refused, yet still recorded the canvas as a source, so the chat closed to readers it had never given the canvas to. Is true now: the last check and the record are one step under the lock sharing changes take, and a refusal records nothing."
 ---
 
 A hosted chat's `org_canvas` search answers canvas titles into the model's
@@ -16,3 +17,9 @@ chat to anyone who cannot open it, as it does for a canvas the chat read.
 No canvas is exempt: one every member can view reaches them through a grant
 to the organization on the canvas or its project, and that grant can end or
 be removed. While it stands, the source asks nothing any member lacks.
+
+The last access check and the recording of the sources happen together,
+under the same lock as grant, share and canvas changes, against the chat's
+current audience. A read or search refused at that check records nothing and
+leaves the chat open to whoever could read it before; one that is answered
+has its sources recorded first.
