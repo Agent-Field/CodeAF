@@ -449,9 +449,7 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 	if err != nil {
 		return automation.Judgment{}, err
 	}
-	if sight.GoogleData {
-		ctx = context.WithValue(ctx, googleDataKey{}, true)
-	}
+	ctx = withGoogleEvidence(ctx, sight.GoogleData)
 	callCtx := provider.WithRole(
 		provider.WithRoutingIntent(
 			provider.WithoutStream(withPurpose(ctx, purposeAutomationCheck)),
@@ -460,10 +458,7 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 	var response *ai.Response
 	var model string
 	for _, candidate := range models {
-		if sight.GoogleData && !googleClientSafe(cfg.serviceFor(candidate)) {
-			return automation.Judgment{}, googleRouteRefusal{}
-		}
-		if err := DailyLimitReached(cfg); err != nil {
+		if err := judgeAdmission(cfg, sight, candidate); err != nil {
 			return automation.Judgment{}, err
 		}
 		var client Completer
@@ -537,7 +532,7 @@ func (r *automationRunner) judgeClient(cfg Config, model string) (Completer, str
 	// is assembled again before every run with the keys as they are on disk
 	// now, and a client kept by the model's name alone went on sending the key
 	// it was built with after the person had replaced it.
-	key := settings.Model + "\x00" + settings.BaseURL + "\x00" + settings.APIKey + "\x00" + settings.SourceID
+	key := settings.Model + "\x00" + settings.BaseURL + "\x00" + settings.APIKey
 	if client, ok := r.clients[key]; ok {
 		return client, settings.Model, nil
 	}

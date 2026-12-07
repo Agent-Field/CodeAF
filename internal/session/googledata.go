@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/connect"
 	"github.com/Agent-Field/codeaf/internal/googleroute"
@@ -51,6 +52,24 @@ func (a *Agent) journalGoogleDataLocked() {
 	if a.file != nil {
 		a.file.writeLine(sessionEntry{Type: googleDataRecord, Timestamp: stamp()})
 	}
+}
+
+// withGoogleEvidence carries a look's Google evidence to the model calls made
+// from it, so the provider gate sees the restriction on a shared client.
+func withGoogleEvidence(ctx context.Context, held bool) context.Context {
+	if held {
+		return context.WithValue(ctx, googleDataKey{}, true)
+	}
+	return ctx
+}
+
+// judgeAdmission is what a standing judgment must clear before each candidate
+// model: evidence from Google stays on an eligible route, and the day's limit.
+func judgeAdmission(cfg Config, sight automation.Sight, model string) error {
+	if sight.GoogleData && !googleClientSafe(cfg.serviceFor(model)) {
+		return googleRouteRefusal{}
+	}
+	return DailyLimitReached(cfg)
 }
 
 func googleDataOnRequest(ctx context.Context, own *atomic.Bool) bool {

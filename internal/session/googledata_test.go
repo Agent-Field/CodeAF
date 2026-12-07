@@ -216,7 +216,7 @@ func TestGoogleDataGatesBackgroundReaders(t *testing.T) {
 	var sent []string
 	reply := &replyCompleter{answer: func(_ context.Context, _ []ai.Message, request ai.Request) (*ai.Response, error) {
 		sent = append(sent, request.Model)
-		return textResponse(strings.Repeat("A useful detail. ", 10)), nil
+		return textResponse("The person asked what was in their inbox, and the assistant read the newest messages and flagged the three that need an answer today."), nil
 	}}
 	agent, _ := newTestAgent(t, reply, func(c *Config) {
 		c.Model, c.OneModel = googleTestOther, true

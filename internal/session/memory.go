@@ -936,10 +936,7 @@ func (a *Agent) learnFromTurnWithContext(ctx context.Context, user userMessage, 
 // numbered so the reading can say one is corrected, the one call, and the
 // state card it always answers.
 func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Memory, usedContext store.MemoryContext, personAuthored bool) {
-	stateOnly := a.hasGoogleData()
-	if stateOnly {
-		askMemory, kept = false, nil
-	}
+	askMemory, kept, stateOnly := a.noticeScope(askMemory, kept)
 	client := a.reflexClient()
 	if client == nil {
 		return
@@ -956,7 +953,25 @@ func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Me
 	if found.State != nil {
 		a.mergeStateCard(*found.State)
 	}
-	if stateOnly || a.hasGoogleData() {
+	if !stateOnly {
+		a.keepNoticed(found, kept, usedContext, personAuthored)
+	}
+}
+
+// noticeScope narrows a reading of a chat that holds Google data to its state
+// card: what the noticer keeps outlives the chat and joins other chats whose
+// routes are unknown, so nothing is asked about memory and none is kept.
+func (a *Agent) noticeScope(askMemory bool, kept []store.Memory) (bool, []store.Memory, bool) {
+	if a.hasGoogleData() {
+		return false, nil, true
+	}
+	return askMemory, kept, false
+}
+
+// keepNoticed acts on what a reading found worth remembering. Google data can
+// arrive while the reading is in flight, so the mark is read again here.
+func (a *Agent) keepNoticed(found reflex.NoticeResult, kept []store.Memory, usedContext store.MemoryContext, personAuthored bool) {
+	if a.hasGoogleData() {
 		return
 	}
 	for _, index := range found.Used {
