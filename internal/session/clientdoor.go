@@ -16,6 +16,7 @@ import (
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
 type modelAccount struct {
@@ -793,11 +794,34 @@ func summaryPatience(address, source string) float64 {
 	return lanes.PatienceFor(address, source)
 }
 
+func (a *Agent) modelAfterHealth(ctx context.Context, purpose callPurpose, model string, googleData bool) string {
+	if _, paired := requestConversationModels(ctx); paired || a.foregroundModelCall(purpose) && !a.automaticModelsAllowed() {
+		return model
+	}
+	healthy := a.healthyModel(ctx, purpose, model)
+	if !googleData || purpose != purposeSummary || a.googleModelSafe(healthy) {
+		return healthy
+	}
+	return a.Model()
+}
+
 // completeWithNamedModel keeps the model that answered attached to the same
 // resolution that chose its account. Errand receipts need that identity when a
 // missing default-service key moved the call onto the live seat; asking the pool
 // a second time afterwards could observe a different model or source set.
 func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose, messages []ai.Message, model string, options ...ai.Option) (*ai.Response, string, error) {
+	googleData := googleDataOnRequest(ctx, a.config.googleData)
+	if googleData && ctx.Value(googleDataKey{}) != true {
+		// A shared adapter can belong to the parent, while the data belongs to this child.
+		ctx = context.WithValue(ctx, googleDataKey{}, true)
+	}
+	if googleData {
+		// Resolve substitutions before deciding which route can see the conversation.
+		model = a.modelAfterHealth(ctx, purpose, model, true)
+		if !a.googleModelSafe(model) {
+			return nil, model, googleRouteRefusal{}
+		}
+	}
 	ctx, quoteErr := a.withJobModelQuote(ctx)
 	if quoteErr != nil {
 		return nil, model, quoteErr
@@ -811,10 +835,8 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	if purpose == purposeTurn {
 		messages = a.jobAutonomyMessages(messages)
 	}
-	// AN AUXILIARY CALL NEVER ASKS A ROUTE HEALTH SAYS WILL NOT ANSWER
-	// (taskcrew.go's [Agent.healthyModel]).
-	if _, paired := requestConversationModels(ctx); !paired && (!a.foregroundModelCall(purpose) || a.automaticModelsAllowed()) {
-		model = a.healthyModel(ctx, purpose, model)
+	if !googleData {
+		model = a.modelAfterHealth(ctx, purpose, model, false)
 	}
 	var required string
 	if job, ok := a.jobBudgetOf().(interface{ QuotedRetryModel() string }); ok {
@@ -863,6 +885,23 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	client, wire, called, service, err := a.completerWithService(model)
 	if err != nil {
 		return nil, called, err
+	}
+	if googleData || a.googleToolsArmed.Load() {
+		safe := false
+		if service.Source.ID == "" {
+			safe = a.googleModelSafe(called)
+		} else {
+			safe = googleClientSafe(service)
+		}
+		if !safe {
+			if googleData {
+				if helper != nil {
+					helper.after(ctx, model, nil, held, &reservation)
+				}
+				return nil, called, googleRouteRefusal{}
+			}
+			options = append(options, withoutGoogleTools)
+		}
 	}
 	if required != "" {
 		if called != required {
@@ -937,6 +976,9 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 		client = guard.Wrap(wire, client)
 	}
 	response, err := client.CompleteWithMessages(toldItsWindow(ctx), materializeImageRefs(messages), append(options, ai.WithModel(wire))...)
+	if isGoogleRouteRefusal(err) {
+		err = googleRouteRefusal{}
+	}
 	if response == nil {
 		// A call the daily stop cancelled carries the limit as its cause.
 		if why := context.Cause(ctx); IsDailyLimit(why) {
@@ -1030,6 +1072,7 @@ func (c Config) clientConfig(model string, timeout time.Duration) provider.Confi
 // serviceFor resolves the service facts needed by refusal paths that do not
 // otherwise construct a client.
 func (c Config) serviceFor(model string) modelsource.Connected {
+	model, _ = roles.SplitEffort(model)
 	service, _ := c.Sources.OrDefault(c.APIKey, c.BaseURL).For(model)
 	return service
 }

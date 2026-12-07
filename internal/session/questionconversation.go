@@ -214,6 +214,9 @@ func (a *Agent) clarifyQuestion(answer Answer) error {
 			a.emitDiscussion(QuestionDiscussion{ID: id, Event: &Event{Kind: EventTextDelta, Text: reply.String()}})
 		}
 		a.mu.Lock()
+		if child.hasGoogleData() {
+			a.markGoogleDataLocked()
+		}
 		if a.discussionRecorded == nil {
 			a.discussionRecorded = make(map[string]bool)
 		}

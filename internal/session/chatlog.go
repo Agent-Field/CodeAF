@@ -59,6 +59,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
@@ -84,9 +85,10 @@ const chatRefPrefix = "store:"
 // chatJournal posts this session's transcript into the store's thread and
 // remembers where each message landed.
 type chatJournal struct {
-	store     *store.Store
-	thread    string
-	workspace string
+	googleData *atomic.Bool
+	store      *store.Store
+	thread     string
+	workspace  string
 	// place is the DROPPINGS home ([Config.droppingsPlace]) and not necessarily
 	// this agent's own folder, because the only thing done with it is spilling an
 	// over-long message's bytes through [writeStub] — a dropping, which belongs
@@ -117,17 +119,18 @@ type chatJournal struct {
 // newChatJournal opens the floor, or answers nil when there is no store to
 // write into — the absent-rather-than-broken law, so every caller below is one
 // nil check and nothing else.
-func newChatJournal(brain *store.Store, thread, workspace string, place Place) *chatJournal {
+func newChatJournal(brain *store.Store, thread, workspace string, place Place, googleData *atomic.Bool) *chatJournal {
 	if brain == nil || strings.TrimSpace(thread) == "" {
 		return nil
 	}
 	journal := &chatJournal{
-		store:     brain,
-		thread:    strings.TrimSpace(thread),
-		workspace: strings.TrimSpace(workspace),
-		place:     place,
-		refs:      make(map[string]string, 64),
-		idle:      make(chan struct{}, 1),
+		googleData: googleData,
+		store:      brain,
+		thread:     strings.TrimSpace(thread),
+		workspace:  strings.TrimSpace(workspace),
+		place:      place,
+		refs:       make(map[string]string, 64),
+		idle:       make(chan struct{}, 1),
 	}
 	journal.cond = sync.NewCond(&journal.mu)
 	go journal.run()
@@ -137,7 +140,8 @@ func newChatJournal(brain *store.Store, thread, workspace string, place Place) *
 // post queues one message. It is called from under a.mu and does exactly one
 // append and one signal.
 func (j *chatJournal) post(message ai.Message) {
-	if j == nil {
+	// The profile index can be read from a different conversation.
+	if j == nil || j.googleData != nil && j.googleData.Load() {
 		return
 	}
 	j.mu.Lock()

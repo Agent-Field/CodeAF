@@ -1511,7 +1511,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 		// order they finished: the pairing with tool_call_id is by id, but the
 		// transcript a later step reads is a narrative.
 		for index, call := range calls {
-			a.recordToolResult(ai.Message{
+			a.recordToolResult(call.Function.Name, ai.Message{
 				Role:       "tool",
 				ToolCallID: call.ID,
 				Content:    []ai.ContentPart{{Type: "text", Text: results[index].text}},
@@ -2245,6 +2245,9 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		belt, must := a.turnBelt()
 		response, err := a.completeWithModel(attemptCtx, purpose, messages, model, belt...)
 		cause := a.endGeneration(generation)
+		if isGoogleRouteRefusal(err) {
+			return nil, model, googleRouteRefusal{}
+		}
 		if errors.Is(cause, errSteerCut) {
 			return response, model, errSteerCut
 		}
@@ -3950,6 +3953,16 @@ func (a *Agent) executeRecorded(ctx context.Context, tool bare.Tool, args json.R
 
 // dispatchTool is the dispatch itself: find the hand, ask the doors, run it.
 func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, call ai.ToolCall, rendered string) toolResult {
+	// A stale or invented tool name still reaches the same route refusal.
+	if line := a.googleToolRefusal(call.Function.Name); line != "" {
+		return toolResult{text: line, isError: true, harness: true}
+	}
+	switch call.Function.Name {
+	case "generate_image", "generate_video", "generate_music", "speak":
+		if err := a.googleMediaRefusal(); err != nil {
+			return toolResult{text: err.Error(), isError: true, harness: true}
+		}
+	}
 	if err := a.jobBudgetBlock(); err != nil {
 		return a.finishToolResult(ep, call, toolResult{text: err.Error(), isError: true, harness: true})
 	}
@@ -3983,6 +3996,9 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		// citizen's rewrite is what runs — and the TOOL is the one dispatch already
 		// found, because the name is what got us here.
 		args := json.RawMessage(running.Function.Arguments)
+		if line := a.googleToolRefusal(call.Function.Name); line != "" {
+			return toolResult{text: line, isError: true, harness: true}
+		}
 		// A read for bytes this conversation already has is answered from above,
 		// not from the disk (heldreads.go) — the gate above already judged it.
 		if pointer, held := a.heldClaim(call.Function.Name, args); held {
@@ -5526,6 +5542,15 @@ func (a *Agent) compactWithPolicyResult(ctx context.Context, hub *eventHub, poli
 	seq := a.passSeq + 1
 	if summaryWanted(policy, pass, a.transcriptTokensLocked()) {
 		plan, short, ok := a.planSummaryLocked(policy)
+		if ok && a.hasGoogleData() {
+			healthy := a.healthyModelFor(ctx, purposeSummary, plan.model, func() string { return a.model })
+			if googleClientSafe(a.googleServiceLocked(healthy)) {
+				plan.model = healthy
+				plan.address, plan.source = a.summaryEndpointLocked(healthy)
+			} else if !googleClientSafe(a.googleServiceLocked(plan.model)) {
+				ok = false
+			}
+		}
 		why = short
 		if ok {
 			attempted = true

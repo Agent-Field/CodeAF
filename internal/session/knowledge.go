@@ -283,6 +283,9 @@ func (a *Agent) stopKnowledge() {
 // compaction windows are skipped, so stubs and summaries never become new
 // claims. IDs survive reopen/retry and do not conflate equal human messages.
 func (a *Agent) scanKnowledge(ctx context.Context, j *knowledgeJournal, path, sessionID string, wrote bool) (err error) {
+	if a.hasGoogleData() {
+		return nil
+	}
 	if hook := knowledgeScanHook.Load(); hook != nil && *hook != nil {
 		(*hook)(path)
 	}
@@ -351,7 +354,7 @@ func (a *Agent) scanKnowledge(ctx context.Context, j *knowledgeJournal, path, se
 		// moves and nothing it said is filed on the app's shelf.
 		member := len(batch.Sources) > 0 && a.config.belongsToWorkstream()
 		for _, source := range batch.Sources {
-			if member {
+			if member || a.hasGoogleData() {
 				break
 			}
 			if e = ctx.Err(); e != nil {

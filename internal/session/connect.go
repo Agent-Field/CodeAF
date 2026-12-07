@@ -599,6 +599,9 @@ func (a *Agent) armFamily(tools []bare.Tool) ([]string, error) {
 	var arriving []bare.Tool
 	var names []string
 	for _, tool := range tools {
+		if connect.IsGoogleTool(tool.Name) {
+			a.googleToolsArmed.Store(true)
+		}
 		if held[tool.Name] {
 			continue
 		}

@@ -42,6 +42,7 @@ import (
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/connect"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 	procexec "github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/lane"
@@ -423,7 +424,10 @@ func (r *automationRunner) lookTool(ctx context.Context, item automation.Automat
 	if result.isError && automationNeedsPerson(result.text) {
 		return automation.Sight{}, errors.New("needed your ok to use " + item.Look.Tool)
 	}
-	return automation.Sight{Text: automationTail(result.text, automationSightClip)}, nil
+	return automation.Sight{
+		Text:       automationTail(result.text, automationSightClip),
+		GoogleData: connect.IsGoogleTool(strings.TrimSpace(item.Look.Tool)) && result.successfulInvocation(),
+	}, nil
 }
 
 // ── the judgment ────────────────────────────────────────────────────────────
@@ -445,6 +449,7 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 	if err != nil {
 		return automation.Judgment{}, err
 	}
+	ctx = withGoogleEvidence(ctx, sight.GoogleData)
 	callCtx := provider.WithRole(
 		provider.WithRoutingIntent(
 			provider.WithoutStream(withPurpose(ctx, purposeAutomationCheck)),
@@ -453,7 +458,7 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 	var response *ai.Response
 	var model string
 	for _, candidate := range models {
-		if err := DailyLimitReached(cfg); err != nil {
+		if err := judgeAdmission(cfg, sight, candidate); err != nil {
 			return automation.Judgment{}, err
 		}
 		var client Completer
@@ -660,6 +665,11 @@ func (r *automationRunner) Work(ctx context.Context, item automation.Automation,
 		return automation.Report{Transcript: setup.dir}, err
 	}
 	defer func() { _ = agent.Close() }()
+	if automation.GoogleEvidence(ctx) {
+		agent.mu.Lock()
+		agent.markGoogleDataLocked()
+		agent.mu.Unlock()
+	}
 	limit := item.Limits.Effective().USD
 	brief := automationBrief(item, evidence)
 	var snapshot *morningBriefSnapshot
@@ -679,6 +689,7 @@ func (r *automationRunner) Work(ctx context.Context, item automation.Automation,
 		return automation.Report{Transcript: setup.dir}, err
 	}
 	report, err := workReport(agent, setup, watchWork(agent, events, limit), limit)
+	report.GoogleData = agent.hasGoogleData()
 	// THE SNAPSHOT IS KEPT FOR THE NEXT BRIEF ONLY WHEN THIS ONE FINISHED.
 	// A run the person must answer, or one that reached its cap, leaves the
 	// previous snapshot in place, so the next brief still compares with the
