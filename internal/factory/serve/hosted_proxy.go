@@ -121,6 +121,11 @@ type hostedState struct {
 	guests       map[*hostedGuest]struct{}
 	guestsClosed bool
 	guestWG      sync.WaitGroup
+	// beforeCanvasSources, when a test sets it, runs as a session's canvas
+	// read is about to be checked a last time and recorded
+	// (keepHostedCanvasInputs), so a test can change who may view a canvas
+	// at that moment. Nil in every running server.
+	beforeCanvasSources func()
 }
 
 func (hs *hostedState) noteAsker(id, person string) {

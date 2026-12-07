@@ -397,6 +397,18 @@ func (h *Handler) readHostedCanvas(w http.ResponseWriter, r *http.Request, row s
 // the content of, or a canvas's name (searchHostedCanvases), as its
 // sources, before any of it is returned. A later share does not open the
 // transcript or workspace to a reader missing a source.
+//
+// THE LAST CHECK AND THE RECORD ARE ONE STEP. The canvases were checked when
+// the read began, but canvas-core was asked many times since, and a share,
+// a grant or the canvas's own record may have changed meanwhile. So the chat
+// is read again, and its audience now and each canvas's access now are asked
+// of what is committed, while the store holds the lock every grant, share and
+// canvas record change takes; the sources are written in that same step and
+// only when the answer is yes. A refusal writes nothing, so a chat the
+// session was refused from leaves its readers as they were. An answer that is
+// given has its sources kept first, so whoever loses a source later loses the
+// chat with it. Sources are only ever added, so one a concurrent read kept is
+// never taken away.
 func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resource, canvases []factory.OrgCanvas) bool {
 	if len(canvases) == 0 {
 		return true
@@ -405,35 +417,53 @@ func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resour
 	for i, c := range canvases {
 		ids[i] = c.ID
 	}
+	hs := h.config.Hosted.state
+	if hs.beforeCanvasSources != nil {
+		hs.beforeCanvasSources()
+	}
 	// The registry lock was let go for the read (hostedCanvasSession). It is
 	// taken again here so a chat deleted meanwhile is not given a source row
 	// after its own were removed.
-	hs := h.config.Hosted.state
 	hs.registry.RLock()
 	defer hs.registry.RUnlock()
-	if current, found, err := h.config.Store.Resource(store.SessionKind, row.ID); h.failed(w, err) {
-		return false
-	} else if !found || !hostedRegistration(current) || current.Owner.ID != row.Owner.ID {
+	err := h.config.Store.KeepSessionCanvasesIf(row.ID, ids, func() error {
+		current, found, err := h.config.Store.Resource(store.SessionKind, row.ID)
+		if err != nil {
+			return err
+		}
+		if !found || !hostedRegistration(current) || current.Owner.ID != row.Owner.ID {
+			return errHostedChatGone
+		}
+		readers := h.hostedCanvasReaders(current)
+		index := h.hostedCanvasSources()
+		for _, id := range ids {
+			c, found, err := index.canvas(id)
+			if err != nil {
+				return err
+			}
+			if !found || !h.hostedCanvasReadable(readers, c) {
+				return errHostedCanvasRefused
+			}
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, errHostedChatGone):
 		hostedNoSuchChatWrite(w)
 		return false
-	}
-	if h.failed(w, h.config.Store.KeepSessionCanvases(row.ID, ids)) {
+	case errors.Is(err, errHostedCanvasRefused):
+		h.hostedCanvasMissing(w)
 		return false
 	}
-	readers := h.hostedCanvasReaders(row)
-	index := h.hostedCanvasSources()
-	for _, id := range ids {
-		c, found, err := index.canvas(id)
-		if h.failed(w, err) {
-			return false
-		}
-		if !found || !h.hostedCanvasReadable(readers, c) {
-			h.hostedCanvasMissing(w)
-			return false
-		}
-	}
-	return true
+	return !h.failed(w, err)
 }
+
+// errHostedChatGone and errHostedCanvasRefused are keepHostedCanvasInputs'
+// refusals, told apart from a store that failed.
+var (
+	errHostedChatGone      = errors.New("the chat is gone")
+	errHostedCanvasRefused = errors.New("a canvas is not readable by everyone in the chat")
+)
 
 // mayReadHostedCanvasInputs is whether v may view every canvas the session
 // read from, for a door that asks about one chat and one reader; owner is the
