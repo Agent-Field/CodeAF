@@ -213,6 +213,13 @@ func (a *Agent) scriptCall(ctx context.Context, ep *episode, hub *eventHub, pare
 	if callable, _ := a.scriptNames(); !slices.Contains(callable, name) {
 		return nil, errors.New(jsrun.NotCallableFromScript(name, callable))
 	}
+	// A SAVED PROGRAM'S SCRIPT KEEPS ITS PROGRAM'S DECLARATION. The program
+	// said which tools it uses, and a call it makes directly outside that list
+	// is refused ([subharnessEnv.Tool]); the same call made through its script
+	// is the same call.
+	if declared := scriptCeilingFrom(ctx); declared != nil && !declared(name) {
+		return nil, fmt.Errorf("%s is not one of the tools this program declared it uses", name)
+	}
 	body, err := json.Marshal(args)
 	if err != nil {
 		return nil, fmt.Errorf("the arguments for %s cannot be written down: %w", name, err)
@@ -355,6 +362,20 @@ func (a *Agent) scriptWideBash(capped bare.Tool) bare.Tool {
 }
 
 type scriptParentKey struct{}
+
+type scriptCeilingKey struct{}
+
+// withScriptCeiling carries a saved program's declared tools to the calls its
+// script makes, as the answer to "may this program use that tool".
+func withScriptCeiling(ctx context.Context, declared func(string) bool) context.Context {
+	return context.WithValue(ctx, scriptCeilingKey{}, declared)
+}
+
+// scriptCeilingFrom is that answer, or nil for a script no program called.
+func scriptCeilingFrom(ctx context.Context) func(string) bool {
+	declared, _ := ctx.Value(scriptCeilingKey{}).(func(string) bool)
+	return declared
+}
 
 // scriptSerial numbers the scripts whose call came with no id ([newScriptID]).
 var scriptSerial atomic.Int64
