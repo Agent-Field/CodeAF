@@ -3167,6 +3167,9 @@ func transportWordsFor(verdict taxonomy.Verdict, keySource string) string {
 	return said
 }
 
+// dataPolicyEnding explains the routing restriction and names the next action.
+const dataPolicyEnding = "no provider serving this model promises not to keep or train on your data, and codeaf only uses providers that do. pick another model with /model"
+
 // terminalFailureWords preserves endings whose typed error carries
 // a more useful action than the generic transport taxonomy can. The service is
 // resolved by [Agent.failureServiceWord], from the same source set that built
@@ -3180,6 +3183,9 @@ func terminalFailureWords(err error, service string) (string, bool) {
 	}
 	if paused, ok := provider.PlanPauseFrom(err); ok {
 		return provider.PlanPauseSentence(paused.Reset, paused.OverflowDoor), true
+	}
+	if provider.DataPolicyRefusal(err) {
+		return dataPolicyEnding, true
 	}
 	refusal, ok := provider.RefusalFrom(err)
 	// THE ORGANIZATION'S OWN LIMIT IS NOT A SERVICE'S REFUSAL. A hosted chat that
