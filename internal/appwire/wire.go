@@ -1384,8 +1384,15 @@ type CreateAsk struct {
 	// does not release the first turn. Wire callers cannot supply executable hooks.
 	BeforeStart func(Agent) error `json:"-"`
 
-	Workstream      string                      `json:"workstream,omitempty"`
-	Org             string                      `json:"org,omitempty"`
+	Workstream string `json:"workstream,omitempty"`
+	Org        string `json:"org,omitempty"`
+	// Chat is a chat on Org's server that an earlier agents.create made
+	// before its first message failed ([HostedChatMade]). This create makes
+	// none: it attaches to that chat and sends the first message there,
+	// unless the chat already holds or waits on a message with ClientID,
+	// which it then requires. Workstream and Model are the made chat's and
+	// are not sent again.
+	Chat            string                      `json:"chat,omitempty"`
 	Models          *session.ConversationModels `json:"models,omitempty"`
 	AutomaticModels *bool                       `json:"automatic_models,omitempty"`
 	Workspace       string                      `json:"workspace"`

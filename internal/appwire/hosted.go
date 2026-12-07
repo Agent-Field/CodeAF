@@ -43,6 +43,22 @@ const (
 	FeatureHostedProject = "agents.hosted.project"
 )
 
+// ReasonHostedChatMade is [HostedChatMade]'s reason.
+const ReasonHostedChatMade = "chat_made"
+
+// HostedChatMade is the Detail of an agents.create with org that failed
+// after the organization's server made the chat: attaching to it or sending
+// its first message did not finish. The error's code and message are that
+// step's own. The chat exists and keeps whatever its first message did, so a
+// caller keeps the draft and sends again with chat set to Agent and the same
+// client_id ([CreateAsk.Chat]), which makes no second chat and runs the
+// message at most once.
+type HostedChatMade struct {
+	Reason string `json:"reason"`
+	// Agent is the chat's id (hs_…_<org>), as agents.create would answer it.
+	Agent string `json:"agent"`
+}
+
 // hostedDoorWords are the words a [HostedChatDoors] engine may say.
 var hostedDoorWords = []string{FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete, FeatureHostedProject}
 
@@ -158,6 +174,15 @@ func hostedActionRefusal(e Engine, name string, raw json.RawMessage) error {
 	case "agents.open", "agents.entries", "agents.send", "agents.set_model", "agents.stop", "agents.close", "agents.delete", "agents.hosted_files",
 		"attachments.add", "attachments.remove", "asks.list", "asks.answer", MethodAnswerSecret:
 		return nil
+	case "agents.create":
+		// A create with org is the organization's own: its chat is a hosted id
+		// by design (CreateAsk.Chat), and the backend checks it is org's.
+		var ask struct {
+			Org string `json:"org"`
+		}
+		if json.Unmarshal(raw, &ask) == nil && ask.Org != "" {
+			return nil
+		}
 	}
 	door, ok := e.(hostedActionRefuser)
 	if !ok || (!bytes.Contains(raw, []byte(hostedSessionPrefix)) && !bytes.Contains(raw, []byte(`\u`))) {
