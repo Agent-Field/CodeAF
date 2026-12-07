@@ -81,6 +81,7 @@ type documentWireRequest struct {
 	Messages []documentWireMessage `json:"messages"`
 	Plugins  []documentPlugin      `json:"plugins"`
 	Usage    ai.RequestUsage       `json:"usage"`
+	Provider *providerPrefs        `json:"provider,omitempty"`
 }
 
 type documentAnnotation struct {
@@ -165,6 +166,10 @@ func (c *Client) ParseDocument(ctx context.Context, request DocumentRequest) (*D
 		}}},
 		Plugins: []documentPlugin{plugin},
 		Usage:   ai.RequestUsage{Include: true},
+	}
+	// Set the policy before marshaling so dispatch can reuse the encoded file.
+	if c.config.deniesDataCollection(c.config.BaseURL) {
+		wire.Provider = withDeniedDataCollection(nil)
 	}
 	body, err := json.Marshal(wire)
 	if err != nil {
