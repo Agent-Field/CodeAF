@@ -637,6 +637,11 @@ type WorkstreamTask struct {
 	// say "handed to you by Marco" (SPEC "Handing work on"). Cleared when the
 	// owner takes it back by their own hand.
 	HandedBy *PersonRef `json:"handed_by,omitempty"`
+	// HandedAt is when HandedBy handed it (RFC 3339), set with HandedBy and
+	// cleared with it. It marks the one hand-off, so a later hand by the same
+	// person to the same owner is news of its own; an edit that hands nothing
+	// leaves it as it was. Empty on a hand kept before it was recorded.
+	HandedAt string `json:"handed_at,omitempty"`
 	// ForYou is the reader's own: the comments on it that are for them and
 	// not yet read. It is FILLED AT READ TIME for one viewer and never kept.
 	ForYou *TaskForYou `json:"for_you,omitempty"`
@@ -1462,7 +1467,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			return TaskChange{}, err
 		}
 		t.Owner = *p.Owner
-		t.HandedBy = handedBy(t.Owner, by)
+		t.HandedBy, t.HandedAt = handedBy(t.Owner, by), handedAt(t.Owner, by, stamp)
 		event(TaskEventHanded, "Handed to "+ownerWords(t.Owner))
 	}
 	if p.Archived != nil {
@@ -2658,9 +2663,10 @@ func HandOn(t WorkstreamTask, removed map[string]bool, to, name string, by TaskE
 		return t, nil, false
 	}
 	changed := false
+	stamp := now.UTC().Format(time.RFC3339Nano)
 	if t.Owner.Kind == TaskOwnerPerson && removed[NormalizeHandle(t.Owner.ID)] {
 		t.Owner, changed = TaskOwner{Kind: TaskOwnerPerson, ID: to, Name: name}, true
-		t.HandedBy = handedBy(t.Owner, by)
+		t.HandedBy, t.HandedAt = handedBy(t.Owner, by), handedAt(t.Owner, by, stamp)
 	}
 	if t.DoneBy.Kind == TaskByPerson && removed[NormalizeHandle(t.DoneBy.ID)] {
 		t.DoneBy, changed = TaskDoneBy{Kind: TaskByPerson, ID: to, Name: name}, true
@@ -2668,7 +2674,6 @@ func HandOn(t WorkstreamTask, removed map[string]bool, to, name string, by TaskE
 	if !changed {
 		return t, nil, false
 	}
-	stamp := now.UTC().Format(time.RFC3339Nano)
 	t.Rev, t.UpdatedAt = t.Rev+1, stamp
 	return t, []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventHanded, Text: "Handed to " + name}}, true
 }
@@ -2707,6 +2712,15 @@ func handedBy(owner TaskOwner, by TaskEventBy) *PersonRef {
 		return nil
 	}
 	return &PersonRef{ID: by.ID, Name: by.Name}
+}
+
+// handedAt is the HandedAt that goes with handedBy(owner, by): at when the
+// task was handed to its owner by someone else, empty when it was not.
+func handedAt(owner TaskOwner, by TaskEventBy, at string) string {
+	if handedBy(owner, by) == nil {
+		return ""
+	}
+	return at
 }
 
 // Mentions are the people a comment names with @, as handles, each once and

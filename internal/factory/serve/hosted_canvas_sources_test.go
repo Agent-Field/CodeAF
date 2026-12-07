@@ -430,7 +430,7 @@ func TestACanvasSourceIsAskedOnEveryDoorThatNamesAHostedChat(t *testing.T) {
 	}
 	// The source is taken away again: the notice she holds names nothing.
 	keep()
-	if told := history("mia"); strings.Contains(told, "shared with you") || strings.Contains(told, `"kind":"chat"`) || !strings.Contains(told, "Source unavailable") {
+	if told := history("mia"); strings.Contains(told, "shared with you") || strings.Contains(told, `"kind":"chat"`) || strings.Contains(told, other) || !strings.Contains(told, "Source unavailable") {
 		t.Fatalf("a notice kept naming a chat mia can no longer open: %s", told)
 	}
 }

@@ -10,6 +10,13 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
+// A ROW HAS TWO IDS. id is what the notice is ("canvas/<canvas>/<mark>",
+// "share/chat/<chat>/<grant>"): it keeps one notice per event, and a window
+// reads what kind of notice it is from it. pub is the row's own id, random
+// and meaningless ([factory.ActivityNotice] Pub): a notice whose source its
+// reader may no longer open is blanked on the way out and sent under pub, so
+// its id does not say what the source was. A cursor and a read mark name a
+// row by either.
 const activityFeedSchema = `
 CREATE TABLE IF NOT EXISTS activity_feed (
 	person TEXT NOT NULL,
@@ -17,10 +24,33 @@ CREATE TABLE IF NOT EXISTS activity_feed (
 	at INTEGER NOT NULL,
 	body BLOB NOT NULL,
 	seen INTEGER NOT NULL DEFAULT 0,
+	pub TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (person, id)
 );
 CREATE INDEX IF NOT EXISTS activity_feed_order ON activity_feed (person, at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS activity_feed_age ON activity_feed (at);`
+
+// activityPubID is the SQL that makes a row's own id.
+const activityPubID = `'n_' || lower(hex(randomblob(12)))`
+
+// addActivityPublicID gives every notice its own id: a history kept before
+// rows had one keeps every row and read mark, and each row is given an id.
+func addActivityPublicID(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('activity_feed') WHERE name='pub'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := db.Exec(`ALTER TABLE activity_feed ADD COLUMN pub TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	if _, err := db.Exec(`UPDATE activity_feed SET pub = ` + activityPubID + ` WHERE pub = ''`); err != nil {
+		return err
+	}
+	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS activity_feed_pub ON activity_feed (person, pub)`)
+	return err
+}
 
 const ActivityPageSize = 200
 
@@ -93,7 +123,8 @@ func (st *Store) ActivityUpdate(person string, update factory.ActivityUpdate) er
 		if update.Read == "" {
 			return nil
 		}
-		_, err := tx.Exec(`UPDATE activity_feed SET seen = 1 WHERE person = ? AND id = ?`, person, update.Read)
+		// A row is named by its own id when it was sent blanked, else by the notice's.
+		_, err := tx.Exec(`UPDATE activity_feed SET seen = 1 WHERE person = ? AND (pub = ? OR id = ?)`, person, update.Read, update.Read)
 		return err
 	})
 }
@@ -104,11 +135,13 @@ func (st *Store) ActivityFeed(person string, before int64, beforeID string) (fac
 	if err != nil {
 		return feed, err
 	}
-	query := `SELECT body, seen FROM activity_feed WHERE person = ?`
+	query := `SELECT body, seen, pub FROM activity_feed WHERE person = ?`
 	args := []any{person}
 	if beforeID != "" {
-		query += ` AND (at, id) < (?, ?)`
-		args = append(args, before, beforeID)
+		// beforeID is the last row's id as it was sent: its own id when it
+		// was blanked, else the notice's. The order is by the notice's.
+		query += ` AND (at, id) < (?, COALESCE((SELECT id FROM activity_feed WHERE person = ? AND pub = ?), ?))`
+		args = append(args, before, person, beforeID, beforeID)
 	}
 	rows, err := db.Query(query+` ORDER BY at DESC, id DESC LIMIT ?`, append(args, ActivityPageSize+1)...)
 	if err != nil {
@@ -122,14 +155,15 @@ func (st *Store) ActivityFeed(person string, before int64, beforeID string) (fac
 		}
 		var body []byte
 		var read bool
-		if err := rows.Scan(&body, &read); err != nil {
+		var pub string
+		if err := rows.Scan(&body, &read, &pub); err != nil {
 			return feed, err
 		}
 		var notice factory.ActivityNotice
 		if err := json.Unmarshal(body, &notice); err != nil {
 			return feed, err
 		}
-		notice.Read = read
+		notice.Pub, notice.Read = pub, read
 		feed.Notices = append(feed.Notices, notice)
 	}
 	return feed, rows.Err()
@@ -144,7 +178,7 @@ func keepActivity(tx *sql.Tx, person string, notice factory.ActivityNotice) erro
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT OR IGNORE INTO activity_feed (person, id, at, body) VALUES (?, ?, ?, ?)`, person, notice.ID, notice.At, body)
+	_, err = tx.Exec(`INSERT OR IGNORE INTO activity_feed (person, id, at, body, pub) VALUES (?, ?, ?, ?, `+activityPubID+`)`, person, notice.ID, notice.At, body)
 	return err
 }
 
@@ -187,12 +221,8 @@ func (w TaskWrite) keepTaskNotices(t factory.WorkstreamTask) error {
 	if err != nil {
 		return err
 	}
-	if t.Owner.Kind == factory.TaskOwnerPerson && t.HandedBy != nil && t.HandedBy.ID != t.Owner.ID {
-		if err := n.notice(t.Owner.ID, "assigned/"+t.HandedBy.ID+"/"+t.Owner.ID, "Task assigned to you", t.HandedBy.Name, t.Title, t.UpdatedAt, ""); err != nil {
-			return err
-		}
-	} else if t.Owner.Kind == factory.TaskOwnerPerson && t.CreatedBy.ID != t.Owner.ID && t.CreatedBy.ID != "" {
-		if err := n.notice(t.Owner.ID, "assigned/"+t.CreatedBy.ID+"/"+t.Owner.ID, "Task assigned to you", t.CreatedBy.Name, t.Title, t.CreatedAt, ""); err != nil {
+	if key, by, at, ok := factory.TaskAssignedNotice(t); ok {
+		if err := n.notice(t.Owner.ID, key, "Task assigned to you", by.Name, t.Title, at, ""); err != nil {
 			return err
 		}
 	}

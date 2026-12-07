@@ -613,9 +613,9 @@ func (h *Handler) rebindTasks(r *http.Request, from, to, by string, handedBy *fa
 				if next.Owner.Kind == factory.TaskOwnerPerson && next.Owner.ID == to {
 					switch {
 					case handedBy != nil:
-						next.HandedBy = handedBy
+						next.HandedBy, next.HandedAt = handedBy, next.UpdatedAt
 					case next.HandedBy == nil && by != to:
-						next.HandedBy = &factory.PersonRef{ID: by, Name: who.Name}
+						next.HandedBy, next.HandedAt = &factory.PersonRef{ID: by, Name: who.Name}, next.UpdatedAt
 					}
 				}
 				if err := tw.Put(next, t.Rev); err != nil {

@@ -1,9 +1,12 @@
 package store
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,5 +127,113 @@ func TestWorkstreamTaskEventsOfKindReadsOnlyWhatIsRecent(t *testing.T) {
 	}
 	if want := []string{"the-day-before", "just-before", "after"}; !reflect.DeepEqual(ids, want) {
 		t.Fatalf("a read since %s answered %v, want %v", since.Format(time.RFC3339), ids, want)
+	}
+}
+
+// EVERY ROW HAS AN ID OF ITS OWN THAT SAYS NOTHING. The history is keyed by
+// what each notice is (a canvas comment's canvas and mark), which names its
+// source; a row whose source its reader lost is sent under its own id
+// instead. A page that ends on such a row leads to the next one from that
+// id, as from a notice's, and a read mark by it lands on that row and no
+// other person's.
+func TestActivityRowsHaveIDsOfTheirOwnThatSayNothing(t *testing.T) {
+	st := open(t)
+	now := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	const secret = "cv_0123456789abcdef01234567"
+	var notices []factory.ActivityNotice
+	for i := range ActivityPageSize + 3 {
+		notices = append(notices, factory.ActivityNotice{ID: "canvas/" + secret + "/mk_" + strconv.Itoa(i), At: now.Add(-time.Duration(i/2) * time.Minute).UnixMilli(), Title: "n" + strconv.Itoa(i)})
+	}
+	if err := st.ActivityUpdate("kai", factory.ActivityUpdate{Notices: notices}); err != nil {
+		t.Fatal(err)
+	}
+	for _, by := range []string{"own id", "notice id"} {
+		seen := map[string]bool{}
+		var before int64
+		var beforeID string
+		var pages [][]factory.ActivityNotice
+		for {
+			feed, err := st.ActivityFeed("kai", before, beforeID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range feed.Notices {
+				if !strings.HasPrefix(n.ID, "canvas/"+secret+"/mk_") || !strings.HasPrefix(n.Pub, "n_") || strings.Contains(n.Pub, secret) || seen[n.Pub] {
+					t.Fatalf("row %q has its own id %q", n.ID, n.Pub)
+				}
+				seen[n.Pub] = true
+			}
+			pages = append(pages, feed.Notices)
+			if !feed.More {
+				break
+			}
+			last := feed.Notices[len(feed.Notices)-1]
+			before, beforeID = last.At, last.Pub
+			if by == "notice id" {
+				beforeID = last.ID
+			}
+		}
+		if len(pages) != 2 || len(pages[0]) != ActivityPageSize || len(pages[1]) != 3 || len(seen) != ActivityPageSize+3 {
+			t.Fatalf("paged by %s: %d rows over %d pages", by, len(seen), len(pages))
+		}
+	}
+	feed, err := st.ActivityFeed("kai", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := feed.Notices[1]
+	if err := st.ActivityUpdate("kai", factory.ActivityUpdate{Read: read.Pub}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := st.ActivityFeed("kai", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, n := range again.Notices {
+		if n.Read != (n.ID == read.ID) || n.Pub != feed.Notices[i].Pub {
+			t.Fatalf("the read mark by a row's own id landed on %+v", n)
+		}
+	}
+	// Another person's history is not reached by kai's row id.
+	if err := st.ActivityUpdate("mia", factory.ActivityUpdate{Notices: notices[1:2]}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ActivityUpdate("mia", factory.ActivityUpdate{Read: read.Pub}); err != nil {
+		t.Fatal(err)
+	}
+	if mine, err := st.ActivityFeed("mia", 0, ""); err != nil || len(mine.Notices) != 1 || mine.Notices[0].Read || mine.Notices[0].Pub == read.Pub {
+		t.Fatalf("mia's history after a read by kai's row id: %+v %v", mine, err)
+	}
+}
+
+// A HISTORY KEPT BEFORE ROWS HAD THEIR OWN IDS keeps every notice, its id and
+// its read mark: each row is given its own id when the database is opened.
+func TestActivityKeptBeforeRowIDsKeepsItsReadMarks(t *testing.T) {
+	st := open(t)
+	old, err := sql.Open("sqlite", filepath.Join(st.Root(), WorkstreamsDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if _, err := old.Exec(`CREATE TABLE activity_feed (person TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, body BLOB NOT NULL, seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (person, id));
+		INSERT INTO activity_feed VALUES ('kai', 'share/canvas/cv_1', 2, '{"id":"share/canvas/cv_1","at":2,"title":"read"}', 1);
+		INSERT INTO activity_feed VALUES ('kai', 'share/canvas/cv_2', 1, '{"id":"share/canvas/cv_2","at":1,"title":"unread"}', 0);`); err != nil {
+		t.Fatal(err)
+	}
+	feed, err := st.ActivityFeed("kai", 0, "")
+	if err != nil || len(feed.Notices) != 2 {
+		t.Fatalf("the old history reads %+v: %v", feed, err)
+	}
+	if n := feed.Notices[0]; n.ID != "share/canvas/cv_1" || !n.Read || !strings.HasPrefix(n.Pub, "n_") {
+		t.Fatalf("the read notice became %+v", n)
+	}
+	if n := feed.Notices[1]; n.ID != "share/canvas/cv_2" || n.Read || !strings.HasPrefix(n.Pub, "n_") || n.Pub == feed.Notices[0].Pub {
+		t.Fatalf("the unread notice became %+v", n)
+	}
+	if err := st.ActivityUpdate("kai", factory.ActivityUpdate{Read: feed.Notices[1].Pub}); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := st.ActivityFeed("kai", 0, ""); err != nil || !again.Notices[1].Read || again.Notices[1].Pub != feed.Notices[1].Pub {
+		t.Fatalf("a read mark by the row's own id: %+v %v", again, err)
 	}
 }

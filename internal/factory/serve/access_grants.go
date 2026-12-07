@@ -168,7 +168,7 @@ func (h *Handler) addAccessGrant(w http.ResponseWriter, r *http.Request) {
 	raw.Grants = append(slices.Clone(raw.Grants), g)
 	after := v.acc.policyItem(res.item, raw)
 	h.grantChanged(r, res, v, before, after, "shared")
-	h.keepShareActivity(res, v, g)
+	h.keepShareActivity(res, v, g, before, after)
 	if g.ExpiresAt != nil {
 		h.scheduleGrantSweep()
 	}
