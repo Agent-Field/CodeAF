@@ -423,8 +423,8 @@ type callKnobs struct {
 	// values because ai.Message has no reasoning fields of its own.
 	reasoning     []MessageReasoning
 	contextBudget ContextBudget
-	// noProvider takes the `provider` object OFF this one encode entirely, and
-	// it is set by exactly one caller: the single widened retry that asks
+	// noProvider removes the routing preferences from this encode. It is set
+	// by one caller: the single widened retry that asks
 	// whether a base's 400 was about the field at all (endpoints.go's
 	// [Client.widenPastTheUncarriedPreference], issue #433).
 	//
@@ -2657,6 +2657,17 @@ func (c *Client) newHTTPRequest(ctx context.Context, request *ai.Request, body [
 }
 
 func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body []byte, stream bool, baseURL string) (*http.Request, error) {
+	if c.config.deniesDataCollection(baseURL) {
+		if baseURL == c.config.BaseURL {
+			body = ensureDataCollectionDeny(body)
+		} else {
+			// The original body can have a tool schema with the same field name.
+			body = rewriteDataCollection(body, true)
+		}
+	} else if baseURL != c.config.BaseURL && c.config.deniesDataCollection(c.config.BaseURL) {
+		// A plan overflow can reuse a body built for the original door.
+		body = rewriteDataCollection(body, false)
+	}
 	endpoint := strings.TrimSuffix(strings.TrimSpace(baseURL), "/") + "/chat/completions"
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {

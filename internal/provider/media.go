@@ -568,6 +568,9 @@ func (c *MediaClient) getJSON(ctx context.Context, endpoint string, target any, 
 }
 
 func (c *MediaClient) do(ctx context.Context, path string, body []byte, model string) (*http.Response, error) {
+	if c.config.deniesDataCollection(c.config.BaseURL) {
+		body = ensureDataCollectionDeny(body)
+	}
 	return c.doEndpoint(ctx, http.MethodPost, c.mediaEndpoint(path), body, true, model)
 }
 

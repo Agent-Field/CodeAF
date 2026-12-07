@@ -658,7 +658,12 @@ func cleanConversationTitle(raw string) conversationTitle {
 // words, which meta.json has carried since their first message (placemeta.go's
 // [Agent.stampUserLocked]).
 func titleHasControlTokens(raw string) bool {
-	return strings.Contains(raw, "<｜") || strings.Contains(raw, "<|") || strings.Contains(raw, "[im_start]") || strings.Contains(raw, "[im_end]")
+	if strings.Contains(raw, "<｜") || strings.Contains(raw, "<|") || strings.Contains(raw, "[im_start]") || strings.Contains(raw, "[im_end]") {
+		return true
+	}
+	// Leaked reasoning tags are control tokens too, in either case.
+	lower := strings.ToLower(raw)
+	return strings.Contains(lower, "<think>") || strings.Contains(lower, "</think>")
 }
 
 func cleanTitle(raw string) string {

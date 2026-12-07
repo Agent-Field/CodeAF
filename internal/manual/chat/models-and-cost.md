@@ -1194,29 +1194,28 @@ To choose the worker yourself:
 A model named in the ask wins over the `task model` row, and the row wins over a `/crew`
 pin. The task's crew line says which worker it got.
 
-## Is my code sent anywhere that logs it — where my prompts and code go, free routes
+## Is my code sent anywhere that logs it — OpenRouter data collection, training and free routes
 
-What you type, and the files and command output the chat or a task reads, go to the model
-provider serving each call: the model you talk to, and each task's worker, planner and
-checker on the providers you connected. Whether a provider keeps or trains on it is that
-provider's policy and your account's settings there. codeaf's own usage counts carry no
-content (`docs/TELEMETRY.md` in the repository lists every field they carry).
+Your prompts, files and command output go to the model provider serving the call.
+For every OpenRouter request, codeaf sets `data_collection` to `deny` and asks only
+for providers that do not collect or train on user data. This covers chat, tasks,
+memory, images, speech, transcription, video, music and document reading. The rule
+applies only to OpenRouter and is always on. A service you connected directly
+follows its own policy and your account settings there. codeaf's usage counts
+carry no content.
 
-**Free routes may log prompts.** A provider's free pool of a model (an OpenRouter `…:free`
-id) may log or train on what it is sent. The crew uses free routes only when you enable
-them — the `free routes` switch at the end of `/crew`'s providers list. A low balance,
-remembered payment refusal, or live payment refusal never enables that switch or
-sends a task to a free pool behind your back. Existing paid, subscription and local
-connections remain eligible. If none can serve the task, its work stays saved and
-its line explains how to continue: add credit or reconnect the provider. You can
-also explicitly enable free routes in `/crew` if their privacy tradeoff is acceptable.
+If no provider serving the model meets the rule, codeaf shows this message.
+`no provider serving this model promises not to keep or train on your data, and codeaf only uses providers that do. pick another model with /model`
 
-An explicit choice of a named `:free` model — in `/model`, a helper row, or a crew pin —
-permits that named route even with the automatic switch off. It does not permit
-other free fallback models. Disabling automatic free routes also excludes them from
-saved automatic fallback ladders. When free routes are enabled, a seat tries at
-most three pools per task, within your allowed models and spend limits, and the
-crew line says `free routes in use (may log prompts)`.
+Most OpenRouter `:free` routes are refused for the same reason. The `free routes`
+switch in `/crew` lets the crew try them when enabled, within your allowed models
+and spend limits, up to three pools per seat per task. A low balance or payment
+refusal leaves that switch off if it was off. Picking a named `:free` model in
+`/model`, a helper row or a crew pin permits just that route even with the switch
+off. Turning the switch off also takes free models out of automatic fallbacks.
+The OpenRouter rule still applies when the crew line says
+`free routes in use (may log prompts)`. If no configured connection can serve a
+task, its work stays saved and its line explains how to continue.
 
 ## Why does my OpenRouter activity say AgentField AI or codeaf dev — which app a request names
 
@@ -3645,27 +3644,24 @@ With `routing: off` there is nothing measured, so there is no provider to choose
 
 ## "0 endpoints … guardrail restrictions and data policy" — paid model training violation, what it means and what codeaf does
 
-On the default service, this sentence means the providers your request was down to were all excluded by your
-OpenRouter account's privacy setting, because their providers may train on prompts. It
-does not mean the model disappeared or that your prompt was rejected. The request can be
-down to one provider because codeaf's price cap left only one, because it asked for one
-provider by name, or because its list of slow providers covered the rest.
+OpenRouter uses this sentence when its restrictions leave no eligible provider
+for the request. A price cap, a provider pin or the list of slow providers may
+have narrowed the choice first. OpenRouter may also name a separate restriction
+from your account, such as `Paid model training violation (account settings)`.
 
-codeaf answers it without ending your turn. A provider asked for by name is remembered as
-out of reach for your account — for every model, for a day, across restarts — and the
-answer moves to another provider. So is the one provider the price cap left, when the
-router's count and codeaf's list of providers agree on which it was. A price cap that only
-out-of-reach providers fit under is not sent at all, so the next turn is not refused. When there is nowhere left to move, codeaf relaxes the
-endpoint filter and lets the router choose, then drops the cap and asks again. The attempt
-lines say `relaxed the endpoint filter` and then `dropped the price ceiling`. A rescue
-request or a request pinned to one provider never carries the cap, because that provider has
-already passed codeaf's price choice. Once the price rung is reached, the cap stays off
-that model for the rest of this session.
+codeaf can move to another provider. It remembers a named provider that your
+account excludes for every model, for a day, across restarts. It can also remember
+the one provider left by the price cap when the router's count and codeaf's list
+agree on which one it was. A cap that only out-of-reach providers fit under is
+left off. When there is nowhere left to move, the attempt lines can say
+`relaxed the endpoint filter` and then `dropped the price ceiling`. Once it
+drops the cap, the cap stays off that model for the rest of the session. A rescue
+request or a request pinned to one provider already went through price selection
+and carries no cap.
 
-You can change the account policy at `https://openrouter.ai/settings/privacy`, choose
-another model, or pin a provider that serves this model. Pinning chooses the provider for this
-home — including terminal runs and background work; it does not change your OpenRouter
-privacy setting.
+If the request still has no eligible provider, use `/model` to pick another
+model. Account settings and provider pins leave codeaf's OpenRouter rule of
+`data_collection: deny` in effect, so changing them does not bring such a provider back.
 
 A direct service does not use OpenRouter's endpoint list, price cap, or data-policy
 negotiation. Its single provider sends directly to the service you connected.

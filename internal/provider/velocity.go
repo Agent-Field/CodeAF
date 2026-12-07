@@ -346,6 +346,9 @@ type providerPrefs struct {
 	AllowFallbacks    *bool     `json:"allow_fallbacks,omitempty"`
 	RequireParameters *bool     `json:"require_parameters,omitempty"`
 	MaxPrice          *maxPrice `json:"max_price,omitempty"`
+	// An empty string omits the policy on other hosts. The encoder sets it on
+	// a copy after routing, since hedges and retries can replace or drop prefs.
+	DataCollection string `json:"data_collection,omitempty"`
 }
 
 // maxPrice is the ceiling an endpoint's own tariff must sit under to serve this
@@ -461,7 +464,7 @@ func (c *Client) providerPreferences(model string, knobs callKnobs) *providerPre
 	strategy := c.routing()
 	// SIMPLE ROUTING SENDS THE PERSON'S OWN INSTRUCTION AND NOTHING ELSE.
 	// With no pin in force there is nothing to ask for: the request goes out
-	// with no provider object at all and the router's own default routing
+	// with no routing preferences and the router's own default routing
 	// answers, which is the whole of what the row promises. With a pin the
 	// one demand the choice carries is the whole object — `only` plus
 	// fallbacks off, applied by [Client.applyLaneChoice] — and the sort word,

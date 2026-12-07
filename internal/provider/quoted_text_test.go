@@ -23,7 +23,7 @@ func TestQuotedCompletionNeverSendsAnUncappedRetry(t *testing.T) {
 	}
 	body := recorded.body(0)
 	prefs, ok := body["provider"].(map[string]any)
-	if !ok || body["max_tokens"] != float64(128) || prefs["allow_fallbacks"] != false || prefs["require_parameters"] != true {
+	if !ok || body["max_tokens"] != float64(128) || prefs["data_collection"] != "deny" || prefs["allow_fallbacks"] != false || prefs["require_parameters"] != true {
 		t.Fatalf("uncapped request: %+v", body)
 	}
 	cap, ok := prefs["max_price"].(map[string]any)
