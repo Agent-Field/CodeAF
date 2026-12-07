@@ -70,6 +70,17 @@ func testManager(t *testing.T) (*Manager, string) {
 // this build's permissions grew.
 func wholeGrant() []string { return (google{}).Service().Scopes }
 
+// legacyGrant is what a Google sign-in recorded before the ask was narrowed to
+// reading and sending: the one wide mail permission and the calendar. It is
+// written out in full, not derived from the plug, because it is a fact about
+// files already on people's machines and no change to the plug can alter it.
+func legacyGrant() []string {
+	return []string{
+		"https://www.googleapis.com/auth/gmail.modify",
+		"https://www.googleapis.com/auth/calendar.events",
+	}
+}
+
 // withPlugs replaces the registry for one test, so that ordering and filtering
 // can be proved against a cast the test controls.
 func withPlugs(t *testing.T, plugs ...Plug) {
