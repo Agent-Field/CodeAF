@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/approval"
+	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/ctxbudget"
 	"github.com/Agent-Field/codeaf/internal/effort"
 	executor "github.com/Agent-Field/codeaf/internal/exec"
-	"github.com/Agent-Field/codeaf/internal/standing"
 )
 
 // THE PAGES QUOTE FIGURES THE CODE OWNS, AND MARKDOWN CANNOT INTERPOLATE.
@@ -30,7 +30,7 @@ import (
 // is written here ONCE as a sentence with a hole in it, the hole is filled from
 // the code that owns the figure at test time, and the page must contain the
 // result. Move the constant and every page still carrying the old figure goes
-// red, named, with the owner beside it — which is the whole of what a person
+// red, named, with the source beside it — which is the whole of what a person
 // fixing it needs to know.
 //
 // IT IS A TABLE AND NOT A TEST PER FACT. One bespoke test per number is how the
@@ -63,7 +63,7 @@ type quotedIn struct {
 }
 
 // staleIn finds every page still carrying one of this fact's sentences around a
-// figure the owner has moved past.
+// figure the implementation has moved past.
 //
 // It scans the WHOLE corpus rather than the pages listed above, because a
 // sentence that wandered to a page nobody remembered to list is exactly the case
@@ -108,12 +108,38 @@ func TestEveryFigureAChatPageQuotesComesFromTheCodeThatOwnsIt(t *testing.T) {
 // crew's own three by five — is appended by [crewFacts].
 func quotedFacts(t *testing.T) []quotedFact {
 	t.Helper()
+	stopSeconds := sourceDurationNumber(t, "../session/abandon.go", "StopGrace", "Second")
+	stopWords, notStopWords := counted(stopSeconds)
+	floorReadSeconds := strconv.Itoa(sourceDurationNumber(t, "../session/tools_floor.go", "floorReadWait", "Second"))
+	floorActSeconds := strconv.Itoa(sourceDurationNumber(t, "../session/tools_floor.go", "floorActWait", "Second"))
+	floorShippedDays := strconv.Itoa(sourceNumber(t, "../session/tools_floor.go", "floorShippedDaysMost"))
+	floorTellMinutes := strconv.Itoa(sourceDurationNumber(t, "../session/tools_floor.go", "FloorTellWait", "Minute"))
 	seats, notSeats := counted(len(crewroute.Seats))
 	decay, notDecay := counted(sourceNumber(t, "../router/crew.go", "redoDecayAfter"))
 	steps, notSteps := counted(sourceNumber(t, "../router/crew.go", "redoOffsetCeiling"))
 	shortlist, notShortlist := counted(sourceNumber(t, "../session/taskmodel.go", "taskModelShortlist"))
-	minutesWord, notMinutesWord := counted(int(standing.Interval / time.Minute))
 	ceilingTimes, otherCeilingTimes := counted(int(config.CrewCheckCeilingTimes))
+	// AN AUTOMATION'S TWO LIMITS are the figures a card quotes when nobody named
+	// any, and the pages that explain a run stopping quote them back in the
+	// card's own spellings — `30m` and `$5.00` — as well as in prose.
+	runMinutes := strconv.Itoa(int(automation.DefaultTime / time.Minute))
+	var otherRunMinutes []string
+	for _, minutes := range []int{5, 10, 15, 20, 45, 60, 90, 120} {
+		if word := strconv.Itoa(minutes); word != runMinutes {
+			otherRunMinutes = append(otherRunMinutes, word)
+		}
+	}
+	runDollars := dollarsOwed(automation.DefaultUSD)
+	runCard := fmt.Sprintf("$%.2f", automation.DefaultUSD)
+	var otherRunDollars, otherRunCards []string
+	for amount := 1; amount <= 10; amount++ {
+		if word := strconv.Itoa(amount); word != runDollars {
+			otherRunDollars = append(otherRunDollars, word)
+		}
+		if card := fmt.Sprintf("$%.2f", float64(amount)); card != runCard {
+			otherRunCards = append(otherRunCards, card)
+		}
+	}
 	taskDollars := config.CrewTaskMoney(config.CrewTaskCapDefault)
 	var otherTaskDollars []string
 	for amount := 1; amount <= 10; amount++ {
@@ -162,11 +188,50 @@ func quotedFacts(t *testing.T) []quotedFact {
 		// THE STOP'S BOUND IS A NAMED CONSTANT AND THE PAGES QUOTE IT, so a
 		// ruling that moves the bound moves the manual in the same change
 		// rather than leaving two pages promising a window that is gone.
-		fact: "how long a stop waits before it detaches", owner: "tui3.stopGrace",
-		value: strconv.Itoa(sourceNumber(t, "../tui3/app.go", "stopGrace")),
+		fact: "how long a stop waits before it detaches", owner: "session.StopGrace",
+		value: strconv.Itoa(stopSeconds),
 		quotes: []quotedIn{
 			{"keys", "bounded at %s seconds"},
 			{"screen", "bounded at %s seconds"},
+		},
+	}, {
+		fact: "how long the app's stop waits before the engine lets the turn go", owner: "session.StopGrace",
+		value: stopWords, others: notStopWords,
+		quotes: []quotedIn{
+			{"factory", "a turn that has still not let go %s seconds later is let go of by the engine"},
+		},
+	}, {
+		fact: "how long a factory_floor read waits on the factory", owner: "session.floorReadWait",
+		value: floorReadSeconds,
+		quotes: []quotedIn{
+			{"factory", "One `factory_floor` read waits at most %s seconds on the factory"},
+			{"factory", `"the factory did not answer within %s seconds"`},
+		},
+	}, {
+		fact: "how long a factory_floor start, priority or selection waits on the factory", owner: "session.floorActWait",
+		value: floorActSeconds,
+		quotes: []quotedIn{
+			{"factory", "and a start, a priority or a selection %s seconds"},
+			{"factory", `seconds" (or %s) and the turn goes on`},
+		},
+	}, {
+		fact: "how long a factory_floor press waits on the factory", owner: "session.floorActWait",
+		value: floorActSeconds,
+		quotes: []quotedIn{
+			{"factory", "or a selection %s seconds (a press too)"},
+		},
+	}, {
+		fact: "how long words the Factory manager passes to a job's main agent wait for its turn", owner: "session.FloorTellWait",
+		value: floorTellMinutes,
+		quotes: []quotedIn{
+			{"factory", "The turn is charged to the job's budget and is stopped after %s minutes"},
+			{"factory", "wait for its whole turn, which is stopped after %s minutes"},
+		},
+	}, {
+		fact: "how many days back factory_floor shipped reads at most", owner: "session.floorShippedDaysMost",
+		value: floorShippedDays,
+		quotes: []quotedIn{
+			{"factory", "(1 is today and the default, at most %s)"},
 		},
 	}, {
 		fact: "the run supervisor's re-ask cadence", owner: "run.passInterval",
@@ -343,19 +408,33 @@ func quotedFacts(t *testing.T) []quotedFact {
 			{"worker-harness", "**$%s** out of the box"},
 		},
 	}, {
-		fact: "what one firing may spend", owner: "standing.DefaultPerRunUSD",
-		value:  dollarsOwed(standing.DefaultPerRunUSD),
-		quotes: []quotedIn{{"models-and-cost", "| **per standing run** | `$%s a firing` |"}},
+		// THE TIME ONE RUN OF AN AUTOMATION MAY TAKE when nobody named one. The
+		// card quotes it as `30m`, a run that ran out of it says so in the same
+		// spelling, and the page about cost says it in words.
+		fact: "how long one automation run may take", owner: "automation.DefaultTime",
+		value: runMinutes, others: otherRunMinutes,
+		quotes: []quotedIn{
+			{"automations", "the card shows both: **%s minutes**"},
+			{"automations", "`up to %sm and"},
+			{"automations", "`incomplete · ran out of its %sm`"},
+		},
 	}, {
-		fact: "what practice may take of the day", owner: "config.DefaultPracticeBudgetUSD",
-		value:  dollarsOwed(config.DefaultPracticeBudgetUSD),
-		quotes: []quotedIn{{"models-and-cost", "| **practice** | `$%s of the day` |"}},
+		// AND WHAT ONE RUN MAY SPEND, which the Spending tab reads out as a rail it
+		// has no settings row for.
+		fact: "what one automation run may spend", owner: "automation.DefaultUSD",
+		value: runDollars, others: otherRunDollars,
+		quotes: []quotedIn{
+			{"automations", "minutes** and **$%s a run** unless you named others"},
+			{"models-and-cost", "| **per automation** | `$%s a run` |"},
+		},
 	}, {
-		// The pass, which the page states in words because a person asking how
-		// often their watch checks is not asking for a duration.
-		fact: "how often everything standing is checked", owner: "standing.Interval",
-		value: minutesWord, others: notMinutesWord,
-		quotes: []quotedIn{{"keeping-an-eye", "Everything standing is checked every %s minutes."}},
+		// The same figure in the card's own spelling, which keeps its cents.
+		fact: "what one automation run may spend, as its card says it", owner: "automation.DefaultUSD",
+		value: runCard, others: otherRunCards,
+		quotes: []quotedIn{
+			{"automations", "m and %s a run`"},
+			{"automations", "`incomplete · reached its %s cap`"},
+		},
 	}, {
 		// THE ↻ LINE'S WHY IS THE CODE'S WORD FOR THE BOUND, NOT THE PAGE'S.
 		// That line said only how many turns it picked up, and the page showed
@@ -454,7 +533,7 @@ func TestEveryPageQuotingAShippedSentenceQuotesItWhole(t *testing.T) {
 func TestTheCrewCommandRowsNameTheSeatsTheRouterOwns(t *testing.T) {
 	rows := strings.Join(crewCommandRows(t), "\n")
 	if rows == "" {
-		t.Fatal("internal/tui3/commands.go offers no /crew row")
+		t.Fatal("internal/slashcat/catalog.go offers no /crew row")
 	}
 	for _, seat := range crewroute.Seats {
 		if !strings.Contains(rows, string(seat)) {
@@ -469,12 +548,13 @@ func TestTheCrewCommandRowsNameTheSeatsTheRouterOwns(t *testing.T) {
 	}
 }
 
-// crewCommandRows is every /crew row in the command list, read as text.
-var crewRowLine = regexp.MustCompile(`(?m)^.*\{name: "crew".*$`)
+// crewCommandRows is every /crew row in the command list, read as text. The
+// list is internal/slashcat's one table, which the terminal and the wire both read.
+var crewRowLine = regexp.MustCompile(`(?m)^.*\{Name: "crew".*$`)
 
 func crewCommandRows(t *testing.T) []string {
 	t.Helper()
-	return crewRowLine.FindAllString(sourceText(t, "../tui3/commands.go"), -1)
+	return crewRowLine.FindAllString(sourceText(t, "../slashcat/catalog.go"), -1)
 }
 
 // THE FLOOR AND THE PAGE ABOUT IT AGREE, INCLUDING ABOUT ITS SIZE.

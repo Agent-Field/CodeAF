@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/plan"
@@ -266,11 +267,6 @@ func TestAnOldSpellingReachesTheSamePlaceAndSaysWhatItIsCalledNow(t *testing.T) 
 		old:  "--ensemble", now: "--passes",
 		wasTyped: typed("plan", "new", "a goal", "--ensemble", "3"),
 		nowTyped: typed("plan", "new", "a goal", "--passes", "3"),
-	}, {
-		name: "wake --max-seconds is --timeout",
-		old:  "--max-seconds", now: "--timeout",
-		wasTyped: typed("wake", "--max-seconds", "30"),
-		nowTyped: typed("wake", "--timeout", "30"),
 	}} {
 		t.Run(spelling.name, func(t *testing.T) {
 			wasParsed, said, wasEnding := watchParses(t, spelling.wasTyped)
@@ -342,7 +338,6 @@ func TestNoOldSpellingIsPrintedByHelp(t *testing.T) {
 		{"plan new", func(args []string) error { return runPlanNew("plan new", args) }},
 		{"plan run", func(args []string) error { return runGraph("plan run", args) }},
 		{"plan revise", func(args []string) error { return runRevise("plan revise", args) }},
-		{"wake", runWake},
 	} {
 		out, _ := captureUsage(t)
 		if code := exitCodeOf(door.run([]string{"--help"})); code != 0 {
@@ -410,8 +405,14 @@ func TestARenameNoticeNeverReachesTheJSONOnStdout(t *testing.T) {
 	t.Setenv("CODEAF_HOME", t.TempDir())
 	// The writer itself, first: nothing else in this test can be right if the
 	// notice is aimed at the wrong stream to begin with.
-	if renameNotice != os.Stderr {
-		t.Fatalf("the rename notice is written to %T, want os.Stderr", renameNotice)
+	//
+	// THE DESCRIPTOR IS THE FACT, NOT THE VARIABLE. Under `go test -json` the
+	// testing package swaps os.Stderr for a pipe of its own after this package's
+	// variables are initialized, so comparing with os.Stderr failed there although
+	// the notice still went to the process's standard error. The touched-packages
+	// job and `make test-report` both run that way.
+	if file, ok := renameNotice.(*os.File); !ok || file.Fd() != uintptr(syscall.Stderr) {
+		t.Fatalf("the rename notice is written to %T, want the process's standard error", renameNotice)
 	}
 
 	out, said := captureUsage(t)
@@ -533,7 +534,7 @@ func TestOneConceptIsSpelledOneWayOnEveryDoor(t *testing.T) {
 		{"model", "modelFlagHelp", []string{"runDo", "runExec", "runGraph", "runPlanNew", "runRevise", "runSubharnessCommand"}},
 		{"json", "jsonFlagHelp", []string{"runDo", "runExec", "runSubharnessCommand"}},
 		{"yes-spend", "yesSpendFlagHelp", []string{"runDo", "runGraph"}},
-		{"db", "storeFlagHelp", []string{"runDoctorWith", "runWhyTo", "runNotebookTo", "runServices", "runCompetenceTo", "runRebuildWith", "runWakeWith"}},
+		{"db", "storeFlagHelp", []string{"runDoctorWith", "runWhyTo", "runNotebookTo", "runServices", "runCompetenceTo", "runRebuildWith"}},
 	} {
 		for _, door := range concept.doors {
 			said, declared := sentenceFor[concept.flag][door]

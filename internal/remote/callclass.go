@@ -27,7 +27,17 @@ package remote
 // the classes says why the longer window it was given first had to come back
 // out.
 //
-// AND LETTING EITHER OF THEM OVERTAKE AN ORDERED CALL COSTS NOTHING, which is
+// WORK is a long piece of the engine's own labour that a surface asked for and
+// nothing else waits on: [MethodCompact], which may ask the model for a summary
+// and take a minute doing it. It ran on the ordered lane until 2026-09-28, and
+// everything the person sent while it ran queued behind it and waited out its
+// own deadline there. It owes no order for the reason below: the surface asks
+// for it from a command goroutine of its own, so nothing it sends was ever
+// ordered after it, and the conversation guards itself — a summary is spliced
+// in only if the region it read is unchanged (internal/session's
+// compact_summary.go), which is what an in-process surface already relied on.
+//
+// AND LETTING ANY OF THEM OVERTAKE AN ORDERED CALL COSTS NOTHING, which is
 // the whole licence for this split and is worth stating plainly: EVERY CALL ON
 // THIS WIRE IS A SYNCHRONOUS ROUND TRIP ([Client.callAnswered] waits for the
 // result frame). A caller that makes two calls therefore has the first one's
@@ -46,7 +56,7 @@ package remote
 // keystroke could sit behind a send. Running the ordered bodies on the
 // goroutine that reads the socket gave the order for free and took the READING
 // away with it: [MethodSubmit] alone rebinds the client, re-reads the person's
-// standing orders, reassembles the system prompt, journals the message and
+// rules, reassembles the system prompt, journals the message and
 // starts the naming errand before it returns, and for all of that the engine
 // was not reading its own pipe. A person who pressed Enter and then Esc was
 // queued behind their own send. [MethodCompact] was the extreme case — it does
@@ -72,6 +82,7 @@ const (
 	classOrdered callClass = iota
 	classGetter
 	classAct
+	classWork
 )
 
 // road is WHERE a class of call runs, and this is the one place a class is
@@ -87,8 +98,8 @@ const (
 	// inOrder is the connection's one ordered lane: off the reader, and in the
 	// order the frames arrived (orderedlane.go).
 	inOrder road = iota
-	// onItsOwn is a goroutine per call. A getter and a small act owe nothing to
-	// each other, so neither owes a queue.
+	// onItsOwn is a goroutine per call. A getter, a small act and a piece of
+	// work owe nothing to each other, so none of them owes a queue.
 	onItsOwn
 )
 
@@ -113,7 +124,7 @@ func (c callClass) road() road {
 // loop exactly as a getter is: internal/tui3's [app.answerQuestion] calls its
 // door straight from Update rather than from a command, so the window is also
 // the longest that terminal can sit without repainting after a key is pressed.
-// Measured on the Spark, eighteen copies of the ordinary road's own e2e run six
+// Measured in a test run, eighteen copies of the ordinary road's own e2e run six
 // at a time: with thirty seconds, two copies took 53 seconds where every other
 // copy took 22, and both lost the receipt — the surface was not drawing. Twelve
 // copies of the same commit's parent produced no copy over 33 seconds.
@@ -135,31 +146,61 @@ const lateCallTail = " did not answer in time"
 
 func classify(method string) callClass {
 	switch method {
-	case MethodPing,
-		MethodModel, MethodTitle, MethodUsage, MethodContextTokens,
+	case MethodClientToolsSet, MethodClientToolAnswer:
+		return classAct
+	case methodFactoryStatus, MethodAppTasks, MethodAppTask, MethodAppProgramActions, MethodAppTaskRouting, MethodAppTaskRoutingOptions, MethodAppQuickTasks, MethodPing, MethodCheckWork,
+		MethodModel, MethodTitle, MethodUsage, MethodContextTokens, MethodSpendRail,
 		MethodTranscript, MethodEarlier, MethodRewindPoints, MethodPlanSpend,
 		MethodPlanTasks, MethodPlanTaskPage, MethodPlanTaskWork, MethodPlanRunSummary, MethodRefreshRunSummary,
 		MethodReasoningFor, MethodEffort, MethodResolvedEffort, MethodResolvedApproval,
-		MethodAttachedSkills, MethodSkillShelf,
+		MethodAttachedSkills, MethodSkillShelf, MethodSkillFolders, MethodSetupPlan,
 		MethodSessionsRecent, MethodHeldQuestions,
-		MethodStandingItems, MethodStandingWatch,
 		MethodPlacesWorld, MethodPlacesTask, MethodPlacesLedger, MethodPlacesSearch,
-		MethodMemorySnapshot, MethodMemoryChanged, MethodMemoryList, MethodMemoryProvenance,
+		MethodMemorySelection, MethodMemorySnapshot, MethodMemoryChanged, MethodMemoryProvenance, MethodMemoryProject, MethodMemoryApplies,
 		MethodTaskRoom, MethodTaskPending, MethodTaskEffort,
 		MethodListDir, MethodStatPaths, MethodFetchFile,
 		// The wall's two model asks are reads of the naming role, asked off the
 		// update loop and bounded by the wall; queued behind a turn they would
 		// wait out the wall's patience and answer nobody.
-		MethodTeamsName, MethodTeamsPropose:
+		MethodTeamsName, MethodTeamsPropose, MethodTeamsProposePriced,
+		// The desktop app's task and process readings are drawn while a reply
+		// streams, so they are never queued behind it.
+		MethodProcessList, MethodProcessPage, MethodProcessRecord, MethodProcessActions, MethodRenderList, MethodRenderGet,
+		// The automations readings are the watcher's beat (wire_automations.go):
+		// a store read every two seconds that a turn in flight must never hold
+		// up, or a run's line would arrive when the reply did.
+		MethodAutomationsList, MethodAutomationsRuns, MethodAutomationsChanges,
+		MethodAutomationsCursor, MethodAutomationsActive, MethodAutomationsWindows:
 		return classGetter
-	case MethodQuestionResolve, MethodQuestionHold,
+	case MethodTaskWorkspaceCancel, MethodClaimChatStart, MethodAppTaskRoutingAct, MethodAppTaskAction, MethodAppQuickTaskAction, MethodAppMoveToTask, MethodAppResumeAfterQuit, MethodAppResumeAfterClose, MethodAppRename, MethodProcessRerun, MethodProcessRerunAt, MethodProcessStopAt, MethodProcessStopAll, MethodRenderCancel, MethodQuestionResolve, MethodQuestionHold, MethodQuestionClock, MethodQuestionDismiss,
 		MethodConsent, MethodConsentRemember,
-		MethodStandingResolve, MethodHarness, MethodConnect, MethodConnectKey,
+		MethodHarness, MethodConnect, MethodConnectKey,
 		MethodNoteConnected,
-		MethodTake, MethodAnswerLaneOffer, MethodInterrupt,
+		MethodMemoryRemember, MethodMemoryMemories,
+		MethodMemoryRememberAlways, MethodMemoryAlways, MethodMemoryMove,
+		MethodTake, MethodAnswerLaneOffer, MethodInterrupt, MethodUnqueueFollowUp,
 		MethodPlanNote, MethodPlanPause, MethodPlanResume, MethodPlanCancel, MethodPlanAmend, MethodPlanPriority,
-		MethodTyping:
+		MethodTyping,
+		// A person's change to an automation is a keystroke on a list, and it
+		// is about the machine's store rather than the conversation's order: a
+		// pause pressed while a reply streams owes that reply nothing. The claim
+		// is the one store write a window makes on its own behalf, and it is as
+		// small as a key.
+		MethodAutomationsCreate, MethodAutomationsUpdate, MethodAutomationsSetStatus,
+		MethodAutomationsDelete, MethodAutomationsRunNow, MethodAutomationsStopRun,
+		MethodAutomationsClaim:
 		return classAct
+	case MethodTaskWorkspaceReview, MethodTaskWorkspaceApply, MethodOpenPlanTaskWork, MethodCompact, MethodTaskRunHere,
+		// A side ask is a model call of up to two minutes that writes nothing
+		// into the conversation, so it owes a turn no order and a turn owes it
+		// none (sideask.go).
+		MethodSideAsk, MethodSideAskStream,
+		// Reply suggestions are also independent model work. A draft writes
+		// no turn, so a person's send must not queue behind its response.
+		methodReplySuggestion,
+		// An errand is the same: detached model work that writes no turn.
+		methodErrand:
+		return classWork
 	default:
 		return classOrdered
 	}

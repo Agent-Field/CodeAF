@@ -10,8 +10,7 @@ import (
 
 // ── ONE SPELLING OF THE CHORDS, AND WHAT THIS TERMINAL CAN ACTUALLY SEND ─────
 //
-// The owner's ask was "ensure you properly have alt or ctrl etc according to
-// windows or mac", and the honest half of the answer has to be said first: A
+// Chord labels match the platform, with one terminal limit: A
 // TUI CANNOT SEE WHETHER OPTION IS META. It sees what the emulator sent. On a
 // Mac, `opt+1` reaches this program as escape-then-`1` when the profile says
 // "option as meta" and as the single character `¡` when it does not, and there
@@ -225,12 +224,12 @@ func (a *app) placeHint() string { return a.chords.say(a.placeHintSaid()) }
 
 // chordCtrlJumpWords is the alias clause the map grows where the terminal can
 // send it, and [chordSpelling.mapLine] is the only thing that adds it.
-const chordCtrlJumpWords = " or " + chordCtrlWord + "1…9"
+const chordCtrlJumpWords = " or " + chordCtrlWord + "1…8"
 
 // chordJumpWords is the map's own name for the jump class, and it is spelled
 // here so [chordSpelling.mapLine] and [placeMapWords] cannot drift apart about
 // where the alias clause goes.
-const chordJumpWords = chordAltWord + "1…9"
+const chordJumpWords = chordAltWord + "1…8"
 
 // chordMapAlias is `alt+.`'s second encoding, on the same terms as the digits:
 // live only where the terminal answered the keyboard query.
@@ -291,7 +290,7 @@ func chordCtrlDigit(key string) (page, bool) { return placeDigitAt(chordCtrlWord
 // a place's composer draws one dim line, once, that the next real chord retires.
 var chordDeadKeys = map[rune]string{
 	'¡': "alt+1", '™': "alt+2", '£': "alt+3", '¢': "alt+4",
-	'∞': "alt+5", '§': "alt+6", '¶': "alt+7", '•': "alt+8", 'ª': "alt+9",
+	'∞': "alt+5", '§': "alt+6", '¶': "alt+7", '•': "alt+8",
 	'≥': "alt+.",
 	'©': "alt+g", 'œ': "alt+q", 'ß': "alt+s",
 	'π': "alt+p", '¥': "alt+y",
@@ -448,5 +447,5 @@ func (c chordSpelling) chordSetupWords() string {
 		return ""
 	}
 	return "the places answer " + chordMetaWord + "1…" + chordMetaWord +
-		"9 · if " + chordMetaBare + " types a character instead, " + c.chordFixWords()
+		itoa(len(placeOrder)) + " · if " + chordMetaBare + " types a character instead, " + c.chordFixWords()
 }

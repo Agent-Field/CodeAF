@@ -23,6 +23,7 @@ package session
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -56,8 +57,8 @@ type Summary struct {
 	At time.Time
 	// Asked is how many of the person's messages the FILE holds. It counts
 	// lines rather than turns — a compaction re-journals the messages it kept,
-	// so a long session counts some of them twice — because the only question
-	// asked of it is whether anything was ever said here at all.
+	// so a long session counts some of them twice. A task-only conversation can
+	// have a saved brief and still have no chat messages.
 	Asked int
 }
 
@@ -68,7 +69,8 @@ const summaryClip = 200
 
 // Peek reads one transcript and reports what a picker can show of it. The
 // boolean is false for a file that is not a conversation — missing, unreadable,
-// a header with nothing under it, or a session nobody ever spoke in. A picker
+// a header with nothing under it, or a session with neither messages nor saved
+// task work. Command-only conversations fall back to the saved run brief. A picker
 // row for one of those is a row with no words on it and nothing behind it.
 func Peek(path string) (Summary, bool) {
 	file, err := os.Open(path)
@@ -102,7 +104,7 @@ func Peek(path string) (Summary, bool) {
 			// is a name that was changed — and a name that is the namer's own
 			// instruction is read as no name at all ([healedTitle], title.go),
 			// so the row falls back to Opening like any unnamed session's.
-			if named := healedTitle(entry.Title); named != "" {
+			if named := entry.savedTitle(); named != "" {
 				summary.Title = named
 			}
 		case "message":
@@ -113,7 +115,7 @@ func Peek(path string) (Summary, bool) {
 				// picture and nothing else is the ordinary case (the surface's
 				// attach.go writes exactly that), and a file whose only turn was
 				// one is a conversation — so it counts toward [Summary.Asked],
-				// which is the whole test for whether this file is one at all.
+				// which identifies an ordinary chat independently of saved task work.
 				// What it cannot be is the OPENING or the LAST line: those are
 				// sentences, and this message has none. The answer below is what
 				// the last line falls back to, for precisely this case.
@@ -147,7 +149,12 @@ func Peek(path string) (Summary, bool) {
 	// and a picker row built from the first half of a file says more than a row
 	// that is missing because the second half was unreadable.
 	if summary.Asked == 0 {
-		return Summary{}, false
+		saved, ok := savedTaskSummary(path)
+		if !ok {
+			return Summary{}, false
+		}
+		saved.Title = summary.Title
+		return saved, true
 	}
 	if summary.Last == "" {
 		summary.Last = answered
@@ -179,6 +186,19 @@ func Peek(path string) (Summary, bool) {
 // a schema this build has never seen — leaves sure false, and a caller that
 // destroys on silence must read that as "do not".
 func SpokeIn(path string) (spoken bool, sure bool) {
+	return spokeIn(path, false, -1)
+}
+
+// ConversationIn reports whether a journal contains a conversation message.
+// Startup headers and the session's own notes do not start a conversation.
+// Only bytes through end belong to the saved turn; later messages cannot
+// publish an earlier startup snapshot. The second result distinguishes an
+// empty journal from an unreadable one.
+func ConversationIn(path string, end int64) (spoken bool, sure bool) {
+	return spokeIn(path, true, end)
+}
+
+func spokeIn(path string, includeAnswers bool, end int64) (spoken bool, sure bool) {
 	file, err := os.Open(path)
 	if err != nil {
 		return false, os.IsNotExist(err)
@@ -186,7 +206,11 @@ func SpokeIn(path string) (spoken bool, sure bool) {
 	defer file.Close()
 
 	clean := true
-	scanner := bufio.NewScanner(file)
+	var reader io.Reader = file
+	if end >= 0 {
+		reader = io.LimitReader(file, end)
+	}
+	scanner := bufio.NewScanner(reader)
 	// The same buffer [Peek] takes, for the same reason: one enormous tool
 	// result would otherwise end the scan early — and here an early end is the
 	// difference between "nobody spoke" and "we stopped listening".
@@ -207,7 +231,8 @@ func SpokeIn(path string) (spoken bool, sure bool) {
 		}
 		// A MESSAGE WITH NO WORDS IN IT IS STILL A PERSON SPEAKING, exactly as
 		// [Peek] counts it: a picture and nothing else is an ordinary turn.
-		if entry.Type == "message" && entry.Role == "user" {
+		conversation := entry.Role == "user" || includeAnswers && entry.Role == "assistant"
+		if entry.Type == "message" && conversation && (!includeAnswers || !entry.Note) {
 			return true, true
 		}
 	}

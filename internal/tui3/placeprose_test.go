@@ -22,7 +22,7 @@ func TestPlaceProseKeepsOneFoldGrammarAndOneSectionBreath(t *testing.T) {
 }
 
 func TestTheSixPlacesDoNotRegrowRetiredProseHelpers(t *testing.T) {
-	files := []string{"switcher.go", "tasksplace.go", "standingplace.go", "memoryplace.go", "spendplace.go", "searchplace.go"}
+	files := []string{"switcher.go", "tasksplace.go", "automationsplace.go", "memoryplace.go", "spendplace.go"}
 	retired := []string{"tasksMoneyInk", "standingMoneyInk", "spendMoneyInk", "formatMemoryNumber", "commaInt"}
 	for _, name := range files {
 		body, err := os.ReadFile(name)
@@ -63,19 +63,16 @@ func TestSettledTasksStayNeutralWhileMoneyKeepsItsMeaning(t *testing.T) {
 // EVERY PLACE WITH A TIME WINDOW DRAWS THE SAME CONTROL, on its own head row:
 // the label between the arrows, which is the control and the reading at once.
 //
-// The three used to answer this three ways. Standing drew the arrows; spend drew
-// a legend that named the keys and never the span; THE TASKS PLACE DREW NOTHING
-// AT ALL while binding all four keys, which is the exact defect verbstrip.go's
-// law is written against — four keys bound and nothing on screen naming them.
+// They used to answer this three ways: one place drew the arrows, spend drew a
+// legend that named the keys and never the span, and THE TASKS PLACE DREW
+// NOTHING AT ALL while binding all four keys, which is the exact defect
+// verbstrip.go's law is written against — four keys bound and nothing on screen
+// naming them.
 func TestEveryPlaceWithATimeWindowDrawsTheSameControl(t *testing.T) {
 	pal := newPalette(tokens.NoColor, false)
 	win := session.LastDays(time.Date(2026, time.August, 25, 12, 0, 0, 0, time.Local), 14)
 	label := "shift+← " + win.Label() + " →"
 
-	standing := plain(standingHeaderRow(120, win, pal))
-	if !strings.Contains(standing, label) {
-		t.Fatalf("the standing head row draws no control: %q", standing)
-	}
 	// Row zero is the spend place's pointer line; the window control is under it.
 	spend := plain(spendTestReading().rows(120, pal)[1])
 	if !strings.Contains(spend, label) {
@@ -142,7 +139,7 @@ func TestEveryEmptyPlaceDrawsItsHeadingAndOneWhisper(t *testing.T) {
 			a.width, a.height = size[0], size[1]
 			lines, _, _, _ := a.placeDraw(placeFor(lab.id), a.width, a.height)
 			body := make([]string, 0, len(lines))
-			for _, line := range lines[placeHeadRows : len(lines)-placeFootRowsFor(lab.id, size[1])+1] {
+			for _, line := range lines[emptyPlaceHeadingRow(t, a.chords, lab.id, lines) : len(lines)-placeFootRowsFor(lab.id, size[1])+1] {
 				body = append(body, strings.TrimRight(plain(line), " "))
 			}
 			want := placeWhisperLines(lab.id, a.width, newPalette(tokens.NoColor, false))
@@ -158,4 +155,18 @@ func TestEveryEmptyPlaceDrawsItsHeadingAndOneWhisper(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Memory has a saved-memory/knowledge switch above its empty-state guidance.
+// Assert that navigation explicitly before applying the common heading rules.
+func emptyPlaceHeadingRow(t *testing.T, chords chordSpelling, id page, rows []string) int {
+	t.Helper()
+	top := placeHeadRows
+	if id == pageMemory {
+		if len(rows) <= top+2 || strings.TrimSpace(plain(rows[top])) != chords.say("Saved memory  Knowledge · alt+u") || strings.TrimSpace(plain(rows[top+1])) != "" {
+			t.Fatalf("Memory must show its switch and spacing before empty-state guidance: %q", rows)
+		}
+		top += 2
+	}
+	return top
 }

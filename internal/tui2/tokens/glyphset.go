@@ -8,11 +8,8 @@ import (
 
 // The glyph repertoire tier (12.7).
 //
-// One axis, [GlyphSet], swaps the CHARACTERS used for meanings 5.17 already
-// fixed — 1:1, inside our own language. It is not a skin: 8.3's refusal of
-// oh-my-pi's nerd-font PRESET (its colours, its brackets, its powerline chrome,
-// its status-bar layout) is untouched, and nothing here changes a hue, a
-// separator, a bracket, a breakpoint or a line grammar.
+// One axis, [GlyphSet], swaps the characters used for a meaning without
+// changing the palette, spacing or layout.
 //
 // The governing invariant, stated once: the tier changes which glyph is drawn
 // in a cell; it never changes how many cells a line occupies, which token tints
@@ -135,6 +132,7 @@ const (
 	GShell
 	GSearch
 	GWrite
+	GCompacted
 	GActionRead
 	GActionCreate
 	GActionTest
@@ -189,9 +187,29 @@ const (
 	// was sent: the ring of them behind /drafts and the ↑ walk's dim end
 	// (internal/tui3's draftring.go, draftpage.go).
 	GDraftUnsent
+	// GRemove is an action on an attachment, not a work state.
+	GRemove
 	// GPinned marks a crew seat a person pinned, which the router does not move
 	// (internal/tui3's crew.go).
 	GPinned
+	// GPromptShell is shell punctuation in the composer, unchanged by font tier.
+	GPromptShell
+	// GFollowUp is one message queued for after the current turn
+	// (internal/tui3's followup.go), and deliberately not [GQueued], which is a
+	// waiting task.
+	GFollowUp
+	// GTeamDot marks a team identity in the navigation tree.
+	GTeamDot
+	// Map arrowheads keep diagram direction available in every repertoire.
+	GMapLeft
+	GMapUp
+	GMapDown
+	// Platform marks accompany a system word on device approval cards.
+	GPlatformMac
+	GPlatformLinux
+	GPlatformWindows
+	GPlatformMobile
+	GPlatformOther
 	glyphIDCount
 )
 

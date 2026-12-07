@@ -1,5 +1,92 @@
 # Keys, typing, and the mouse — what all the keys do
 
+## Typing while a new chat opens — /new, paste, Enter and Escape
+
+Words typed or pasted while `/new` opens belong to the new chat. Backspace
+edits those words. Enter during the opening leaves them unsent in the new
+chat's composer; press Enter after it opens to send them.
+
+Escape cancels the opening. If you typed words meanwhile, they return to the
+chat you were leaving, unsent, with
+`opening cancelled; your words are back in this chat, unsent`.
+Typing when no chat is opening works as usual.
+
+Closing the terminal or quitting during opening also keeps those words,
+including an unfinished paste. They return unsent on the next start.
+
+## Closing a chat when the engine is unreachable — window frozen, queued keys
+
+`/quit` closes the current chat when another chat is open. The next chat
+appears immediately while closing finishes in the background. The keyboard
+waits for that close for at most one second; keys and pastes during that wait
+are discarded, so they cannot send the next chat's draft. The window keeps
+drawing and resizing throughout.
+
+If closing fails, it says
+`this chat could not be saved; its unsaved turns stay on this computer for the next start`.
+
+A close still running after that second says
+`this chat is still finishing in the background`.
+A slow close alone does not mean saving failed. An unanswered final saving
+reply also keeps the finishing notice.
+If that background close later fails, the active chat shows the closed chat's
+name followed by the same saving-failure sentence, once.
+
+## Could not save on quit — where are the unsaved turns kept
+
+If writing on this computer fails and the transcript location is known, the restored terminal says
+`codeaf could not save this chat; unsaved turns are kept in <transcript path> and return on the next start if this computer still holds the chat.`
+The path names the transcript on the computer running the chat, including over
+`--host`. When the location is unknown, it says
+`codeaf could not save this chat; unsaved turns stay on this computer and return on the next start if this computer still holds the chat.`
+The command exits with a failure status. One sentence stays visible after
+the full-screen chat closes, including when error output goes to a log.
+The cause is written to `chat.log` as `quit: final save failure (transcript <path>): <error>`, once, so a
+sentence that surprises you can be traced.
+A window that only shows a chat another computer holds has no turns of its own to
+save, so quitting it says nothing of the kind, even if an earlier save attempt on this window failed. On the
+next start, retained turns are published if this computer still holds the chat.
+If another computer has moved it, choose move here from Home (or, with `idle handoff` on, open it from Home once no computer holds it) to see its newest history;
+local accounting alone does not create a separate chat.
+
+A computer removed from your paired devices keeps saving this chat locally.
+Quitting stays quiet and does not try a final relay save; the removal notice
+already explains that the chat stays on this computer until you pair it again.
+
+## The line the terminal prints after you quit, when another device took the chat over
+
+If codeaf learns while closing that another device took the chat, the restored
+terminal says `<device> moved this chat. This copy is read-only and may be behind`
+once. It keeps this notice even when the full-screen chat has already closed.
+
+## Quitting while the relay is slow — waiting for a final save
+
+A removed computer quits quietly; it no longer says it is saving to your other devices.
+
+The screen closes after at most one second while a slow close finishes. The
+launcher keeps its connection open for the final publish and release before it exits.
+A successful quit with nothing waiting stays quiet. While a sync save waits, the restored terminal says `saving this chat to your other devices…`. After about three seconds, a confirmed local save adds `still saving — ctrl+c leaves it saved here`; without that confirmation, it says `still saving on this computer — ctrl+c leaves the written turns here`.
+
+The launcher waits up to 30 seconds for the final saving reply. If only upload is outstanding, the successful receipt is `saved here; it reaches your other devices when the relay at 127.0.0.1:8901 answers`, using your service's host. If that pending upload was refused because storage is off, the successful receipt is `saved here; relay storage is off for this account, so it stays on this computer`. Ctrl+c during this restored-terminal wait exits promptly with the same receipt when local saving is confirmed. Without confirmation, it says `saving on this computer has not finished; its written turns stay here` and exits unsuccessfully. Only a failed local write says `codeaf could not save this chat`.
+
+## One Enter sends — checking which computer holds this chat
+
+A chat held here, or one never shared, sends with one Enter using its local
+hold. Sending does not wait for the relay to answer. An established
+outage does not add another network wait to every send.
+
+A copy with no current hold gets one fresh check, bounded to five seconds.
+It sends, offers `Move this chat here?`, or explains why the words remain
+unsent. If you change chats meanwhile, it says
+`chat changed before sending; your words are still unsent`.
+If you edit the draft meanwhile, it says
+`draft changed before sending; press enter to send your current words`.
+
+## How do I make this one chat think harder — set the effort to max, or click the thinking level — effort keys
+
+`alt+e` walks this conversation's thinking rung; `/effort` opens the ladder and
+`/effort <rung>` sets it. The models-and-cost page explains the rungs.
+
 ## Which key sends, and which key opens a new line
 
 `enter` sends the message you have typed.
@@ -27,8 +114,20 @@ after this one. It is the secondary choice for when you do not want to change th
 work already under way. At rest it does nothing at all. **On Linux and Windows that key
 is called `super+enter`** — see "What cmd+enter is called on your keyboard" below.
 
-`ctrl+enter` sends it as **something to keep true** — a standing order — instead of
-work to do once. The standing orders page has the whole of it.
+`ctrl+enter` queues non-empty words **only while this conversation's turn is
+running**, from its own composer, and only when the draft is not a `/command`
+and has no live send-door tag. With no turn running, on the new-chat start page,
+over a `/command`, or with a live `/task` tag, it is
+plain `enter`: send, start the chat, or run the command at once. An empty box
+also takes enter's ordinary action. It works wherever the terminal sends the
+chord, including modifyOtherKeys terminals; the hint and tip advertise it only
+after the terminal says it can distinguish keys. Terminals that cannot send it
+send plain `enter` on many keyboards or `ctrl+j` (a newline) on some.
+
+The queue carries words alone: mid-turn with a picture or a picked harness on
+the tray it refuses in one line and changes nothing. Queued messages sit above
+the box behind a dim reply arrow `↳`. Only messages queued from this window can
+be taken back before their turns start — see "The queued messages" below.
 
 What `enter` does depends on what is in the box:
 
@@ -41,9 +140,11 @@ What `enter` does depends on what is in the box:
 
 While a turn is running, plain `enter` **steers**: it stops the model's current
 reply where it is, keeps what has arrived, and sends your words into the same turn.
-See "Typing while an answer is still coming" below. `ctrl+q` instead queues a fresh
-turn to run after the current one; an empty box does nothing. Until its turn starts,
-a dim row above the box reads `  after yield · N`. If queueing fails, codeaf notes
+See "Typing while an answer is still coming" below. `ctrl+enter` instead queues a
+fresh turn to run after the current one; commands and an empty box take plain
+enter's action. Until its turn
+starts, the queued message sits above the box behind a reply arrow `↳`, dim, one row
+each, and nothing is written under them. If queueing fails, codeaf notes
 `follow-up failed: <error>`.
 
 ## Typing while an answer is still coming — interrupting and steering
@@ -83,12 +184,13 @@ one.
 | What you do | What happens |
 |---|---|
 | `enter` | stops the current generation and sends the words into this turn |
+| `ctrl+enter` | queues the message to run after this turn — see "The queued messages" below |
 | `cmd+enter` | holds the message for an ordinary turn after this answer |
 | `esc` | stops the answer and clears both waiting-message queues |
 | `→` over an empty box | steers the oldest waiting words into the running answer |
 | click `→ steers it in` | the same, with the pointer |
 | `ctrl+shift+enter` instead of `enter` | stops the answer and sends the sentence in one key — see below |
-| `↑` over an empty box | takes the newest waiting message back into the box to edit |
+| `↑` over an empty box | takes the newest parked message back into the box to edit; with none parked, walk your history. A queued message is not reached this way — click its row |
 | click the block | takes **that** message back into the box to edit |
 | `cmd+enter` again | holds the edited sentence again |
 
@@ -97,7 +199,7 @@ it back. `/`-commands are **not** held: a slash command is something you said to
 surface rather than to the model, and it runs at once.
 
 **Limits.** `esc` with nothing waiting is exactly the plain interrupt it always was.
-With messages waiting, it clears both the editable parked queue and the `ctrl+q`
+With messages waiting, it clears both the editable parked queue and the session's
 follow-up queue. Each nonempty queue says what was dropped — `1 waiting message dropped`
 or `N waiting messages dropped` for parked messages, and the corresponding `queued`
 word for follow-ups. Replacing the conversation with `/new` or from the welcome box also
@@ -111,6 +213,41 @@ The current generation is itself made into a legal boundary: codeaf keeps its pa
 assistant message without incomplete tool calls, writes your user message after it,
 and asks the model again. A steer that races with a turn already sealing still lifts
 to the follow-up queue, so the words are never dropped.
+
+## The queued messages — what ctrl+enter holds, and how to take one back
+
+`ctrl+enter` queues non-empty words from this conversation's own box while its
+turn is running and has no live send-door tag. With no turn running, on the
+new-chat start page, over a `/command`, with a live `/task` tag, or with an
+empty box, it takes plain enter's action. It works whenever
+the terminal sends it; hints and tips require the terminal's key-support reply.
+Terminals that cannot send it deliver plain enter or, on some, a newline.
+
+Each queued message is drawn above the box behind a dim reply arrow `↳`, wrapping
+within the frame. Nothing is written under the block. Its words reach the
+transcript as an ordinary sent line only when its turn begins. Slash words made
+plain with Backspace stay plain there.
+
+**Taking one back before it runs.** Only messages you queued from this window
+light under the pointer and take a click. Rows admitted from another window or
+a steer that fell through are drawn the same but cannot be taken back here.
+A click asks the session to remove that message; another click while the answer
+is pending asks nothing. `↑` belongs to parked messages and history.
+
+A successful take-back returns the words, pasted documents and plain slash words
+to **this conversation's composer**, even if a task room has the keyboard. An
+empty box receives the original draft. In a non-empty box the returned message
+is appended on a new line; the existing draft and tray stay, and paste chips
+are renumbered to avoid collisions. Multiple take-backs keep click order. If you
+replaced the conversation before the answer, its words stay reachable in ↑ history.
+
+**The queue carries words alone.** With a picture or a picked harness on the tray,
+it refuses: `ctrl+enter queues words alone — take the pictures or the shape of work off first`.
+The draft and tray stay; the queue hint is absent. Send pictures with `enter`.
+
+**Limits.** A message whose turn already started cannot be restored: a false
+answer leaves it to run. `esc` drops the queue and says `N queued messages dropped`;
+a drain never restarts work you stopped.
 
 ## Correct it without stopping the turn — `enter` stops only the current reply and steers
 
@@ -133,7 +270,7 @@ the conversation is reopened from disk.
 `stopped the reply here` when the reply in flight was cut for it, `stopped the running
 command` when your words plainly told a long command to stop, `kept bash running as job 3`
 (or `…as jobs 3, 4`) when a long command was moved to the background so your correction
-could land, `took this instead of the question` when a question was standing and your
+could land, `took this instead of the question` when a question was open and your
 sentence answered it instead, and `waiting for the running step` when a short tool is
 being allowed to finish first. The clause goes when the model is actually given the words; the position of
 the line is what says where they went from then on.
@@ -157,22 +294,23 @@ under the block says so: `→ steers it in`. You can click those words instead. 
 anything typed in the box, `→` is the caret key it always is — the shortcut only exists
 where `→` had nothing else to mean.
 
-**A message with pictures, or one marked with `ctrl+enter`, is left waiting.** Only
-words steer; pictures take their own durable attachment path, and a marked sentence
-is bound for the standing-order door. When either is at the front of the queue, the
-line does not offer `→ steers it in`.
+**A message with pictures is left waiting.** Only words steer; pictures take their
+own durable attachment path. When one is at the front of the queue, the line does
+not offer `→ steers it in`.
 
 **The line that teaches it.** While a turn is running and you have words in the box, the
 right end of the row under the message box reads exactly:
 
 ```
-enter steers it in · ctrl+shift+enter stops and sends · esc interrupt
+enter steers it in · ctrl+enter queue · esc interrupt
 ```
 
-That is the terminal-capable form when no command can be kept. A running foreground
-command adds `ctrl+g backgrounds` immediately before `esc interrupt`; a terminal that
-cannot deliver `ctrl+shift+enter` leaves that clause out. `cmd+enter` still waits, but the
-one-line slot no longer advertises it.
+That is the form when no command can be kept. A running foreground command that can be
+kept adds `ctrl+g backgrounds` immediately before `esc interrupt`; a `!` command cannot
+be kept. The `ctrl+enter queue` clause appears only on a terminal that can send that
+chord and has replied that it can distinguish keys. `cmd+enter` still waits and
+`ctrl+shift+enter` still stops and sends, but the
+one-line slot advertises neither — they are on the keys sheet (`?`).
 
 ## My message went in too late — the answer finished first, so it became the next message
 
@@ -195,13 +333,16 @@ temporary steer clause and draws the normal user line when that next turn begins
 kitty, WezTerm and recent iTerm2 profiles all do; a plain Terminal.app does not.
 
 Where it cannot be spelled, the key arrives as ordinary `enter` and therefore
-**steers**. Use `ctrl+q` if you need a guaranteed fresh turn on such a terminal.
+**steers**. Queueing needs the same terminal support (`ctrl+enter` has it on exactly
+the same terminals) — on a plain terminal the follow-up queue is not available at all.
 
 On those terminals codeaf never advertises the chord. The line under the box still
 begins `enter steers it in`, because plain enter works everywhere, and ends with the
 stop clause that works in the current state.
 
-**What works everywhere instead.** `ctrl+q` queues a new turn after the current one.
+**What works everywhere instead.** `enter` steers, `esc` stops, and a message that
+missed its moment can simply be typed again; the queued block, where a follow-up
+waits, is clickable on every terminal.
 
 ## What cmd+enter is called on your keyboard — super+enter off a Mac
 
@@ -243,7 +384,7 @@ transcript where you can scroll it. A row that is wider than the window wraps un
 column its sentence already starts in, so the next line does not sit at the left edge as
 if it were another key.
 
-**On a place** — home, tasks, standing, memory, spend, search, settings — `?` draws **the
+**On a place** — home, activity, memory, spend, settings, automations — `?` draws **the
 map** instead, which is what `alt+.` draws: that place's own keys, in the cells the foot
 was already using. One meaning, two screens: show me the keys for where I am standing.
 
@@ -283,15 +424,15 @@ with — from your side you have said the thing. Attachments in the tray go with
 
 **What it does not do.** A `/`-command is run at once and the turn is **left running** —
 a slash command is something you said to codeaf rather than to the model, so there is
-nothing to interrupt for. The same is true of a live `/task` or `/stand` tag, of a picked
+nothing to interrupt for. The same is true of a live `/task` tag, of a picked
 harness, and of a refusal. The rule is simple: the turn is stopped only if the key
 actually queued a message.
 
 **With an empty box it does nothing at all** — not even a plain interrupt. Use `esc` for
 that. With nothing running it also does nothing: `enter` already sends.
 
-**It marks nothing.** `ctrl+enter` is the chord that means "keep this true"; this one
-means "instead of that". One key does not do both.
+**It is not the queue key.** `ctrl+enter` is the chord that queues a message for after
+the running turn; this one means "instead of that". One key does not do both.
 
 **Where it does not exist.** Inside a **task room** there is nothing for it to mean —
 `enter` in a room steers the node there and then, with no queue to jump, and a room's way
@@ -300,8 +441,8 @@ of ending work is `x` and a card that asks first. The chord is ignored there.
 **Terminals that cannot send it.** `ctrl+shift+enter` reaches a program only where the terminal
 can tell it apart from a plain `enter` — the kitty keyboard protocol, xterm's
 modifyOtherKeys, or win32-input. Where it cannot, the key arrives as an ordinary `enter`
-and your message **steers** instead. On those terminals codeaf never advertises the
-chord. Use `esc` to stop the whole turn, then send the next message normally.
+and your message **steers** instead. Use `esc` to stop the whole turn, then send the next
+message normally.
 
 **The line that teaches it.** While a turn is running and you have typed something, the
 right end of the row under the message box reads exactly:
@@ -310,14 +451,14 @@ right end of the row under the message box reads exactly:
 enter steers it in · esc interrupt
 ```
 
-On a terminal that can spell the secondary chords, the line reads
-`enter steers it in · ctrl+shift+enter stops and sends · esc interrupt`. A foreground
-command that can be kept inserts `ctrl+g backgrounds` before the final stop clause.
+On a terminal that can send `ctrl+enter` it reads
+`enter steers it in · ctrl+enter queue · esc interrupt`. The row does not name
+`ctrl+shift+enter`, even where the chord works (it did until 2026-09-30, in the slot the
+queue key now has); the keys sheet (`?`) lists it. A foreground command that can be kept
+inserts `ctrl+g backgrounds` before the final stop clause.
 
 **A picture on the tray is a message even when the box has no words.** It cannot steer, so
-that form reads `enter waits · esc interrupt`, or
-`enter waits · ctrl+shift+enter stops and sends · esc interrupt` on a terminal that can
-spell the secondary chord. With neither words nor a picture, the line is simply
+that form reads `enter waits · esc interrupt`. With neither words nor a picture, the line is simply
 `esc interrupt`, unless a command can be kept, when it is
 `ctrl+g backgrounds · esc interrupt`.
 
@@ -341,15 +482,15 @@ type it again.
 The same is true of a task or a background job that finishes in that window: its
 note lands and codeaf speaks about it rather than leaving it sitting there.
 
-The one thing that is not answered is a message you queued with `ctrl+q` for a
+The one thing that is not answered is a message you queued with `ctrl+enter` for a
 turn you then **interrupted**. A drain never restarts a turn you stopped, so those
 are dropped — press `enter` again to send it.
 
 ## Leaving for Home with a waiting message
 
 A message waiting above the box stays with its conversation when you open Home with
-`space` `space`, `/home`, or `alt+1`, and still sends when that answer ends. Its pictures,
-pasted documents and standing mark stay with it. A connection that holds one conversation
+`space` `space`, `/home`, or `alt+1`, and still sends when that answer ends. Its pictures
+and pasted documents stay with it. A connection that holds one conversation
 at a time returns the waiting words and pictures to the box and tray when switching ends
 the old conversation. `esc` stops the answer and drops waiting messages.
 From Home, `alt+3` (`chats` on the bar) goes straight back to the conversation you
@@ -385,9 +526,8 @@ is — the status line, and only after the turn has truly ended.
 
 **What the screen says.** While a turn runs, the right end of the row under the
 message box ends with `esc interrupt` — for example
-`enter steers it in · ctrl+shift+enter stops and sends · esc interrupt` while you have
-typed something and this terminal can deliver `ctrl+shift+enter`. A foreground command that
-can be kept inserts `ctrl+g backgrounds` immediately before the stop clause. When a
+`enter steers it in · ctrl+enter queue · esc interrupt` while you have typed something
+on a terminal that can send `ctrl+enter`. A foreground command that can be kept inserts `ctrl+g backgrounds` immediately before the stop clause. When a
 message of yours is already waiting for the answer to finish, the last clause becomes
 `esc stops and drops`. On the very first frame of a session the conversation carries the note
 `esc interrupts · ctrl+c quits · ? for help`.
@@ -408,6 +548,14 @@ two-tap people make mid-turn, press it again harder because the first did not se
 land, stops the answer and then quits. Nothing you typed is lost when it does: the box
 and anything waiting for an answer are written to disk on the way out. See "Quitting
 codeaf — how do I exit, close it, or why did ctrl+c not quit" below.
+
+## Reopen a conversation after stopping an answer — where did the answer I stopped go
+
+When you stop an answer with `esc` or `ctrl+c`, its unfinished words fold behind
+`▸ stopped by you`. Reopening the conversation keeps that chip. Press `ctrl+e`
+to open it and read the words that arrived before you stopped. They stay
+unfinished work, not a completed answer. After reopening, the chip may leave out
+how long the answer ran, because that time is not saved.
 
 ## Esc is not stopping it — how long does a stop take, why the turn is still finishing, how long stopping takes, and what happens if it will not stop or will not let go
 
@@ -442,7 +590,9 @@ second `esc` inside half a second is the rewind's door and `ctrl+c` at rest is t
 out, so neither is free — and you do not need one. The `esc` you already pressed started the
 10-second window, and when it runs out codeaf stops waiting on its own.
 
-**What happens at 10 seconds.** codeaf detaches from the turn: the waits codeaf holds are
+## What happens if it will not stop
+
+**At 10 seconds** codeaf detaches from the turn: the waits codeaf holds are
 ended and whatever request was still open to the model is aborted. A wait that ignores
 being cancelled — a command whose output a grandchild is still holding, say — may run on
 behind the detached turn; what detaching guarantees is that NOTHING IS WAITING FOR IT any
@@ -458,15 +608,15 @@ by then, so a turn nobody waited for is never a turn nobody can account for. Wha
 is already on your spending page either way: codeaf counts money as each request is
 answered rather than when a turn ends.
 
-**You should almost never see this.** Ten seconds is well above the longest ordinary
+**You should almost never see this happen.** Ten seconds is well above the longest ordinary
 letting-go, so the deadline only fires on a turn that was genuinely not going to end. If
 something is wedged even further down, `ctrl+c` at rest still quits and takes the whole
 process with it — but you no longer have to reach for that just to get your prompt back.
 
-## Quitting codeaf — how do I exit codeaf, how do I close codeaf, or why did ctrl+c not quit
+## How do I quit — quitting codeaf, exit, close, or why ctrl+c did not quit
 
-To exit codeaf, press `ctrl+c` once. That is the whole gesture: there is no second
-press to make, no window to beat, and nothing asking you to confirm it.
+To exit or close codeaf, press `ctrl+c` once. That is the whole gesture: no second press,
+no window to beat, nothing to confirm — with one exception, a running automation, below.
 
 **`ctrl+c`, once.** With nothing running, the press that lands is the way out: codeaf
 writes your draft to disk and exits.
@@ -475,23 +625,24 @@ writes your draft to disk and exits.
 the same thing `esc` does — and the press is spent on the model. Press it again once the
 answer has stopped and codeaf leaves.
 
-**Nothing you typed is lost when you exit.** The unsent sentence in the box goes to disk,
-with any message that was still waiting for an answer folded in underneath it, and the
-next launch puts them back in the box. See "What quitting saves and closes" below.
+**An automation running does not hold it up.** Closing codeaf pauses automations, and a run
+it cut off runs again when a window is next open (*Quitting while an automation is
+running*).
 
-**What is running is NOT named first.** codeaf used to arm the door on a first press and
-spend a second and a half telling you how many conversations were open and what leaving
-would stop. That warning went with the second press. Two things still hold without it: a
-conversation this machine's codeaf service is running **keeps working** after the window
-closes — its tasks, its questions and its journal are all there when you open the same
-workspace again — and a conversation running inside this terminal (`--no-host`, or a host
-that could not be reached) stops with it. To see what is running before you go, the task
-column (`alt+l`) and `/status` both say.
+**Nothing you typed is lost when you exit or close it.** The unsent sentence in the box
+goes to disk, with any message that was still waiting for an answer folded in underneath
+it, and the next launch puts them back in the box. See "What quitting saves and closes"
+below.
+
+**Conversations and tasks are NOT named first** (a first press used to name them; that
+warning is gone). A conversation this machine's codeaf service is running **keeps
+working** after the window closes — its tasks, its questions and its journal are there
+when you open the same workspace again — and one running inside this terminal
+(`--no-host`, or a host that could not be reached) stops with it. The task column
+(`alt+l`) and `/status` say what is running before you go.
 
 **Closing one tab still asks.** `ctrl+w` on a conversation with work running raises a card
-that names that work — `a task and a job running` — and waits for an answer. Leaving the
-program is the gesture that does not ask; closing one conversation out of several is the
-one that does.
+that names that work — `a task and a job running` — and waits for an answer.
 
 ## Quitting from a running answer, picker, or panel — why ctrl+c stopped the turn instead
 
@@ -525,17 +676,21 @@ running.
 - **`/quit` closes one conversation, not the program.** It is typed out on purpose, so it
   is not asked twice — but what it closes is the conversation in front, and codeaf stays up
   with the previous one forward when this terminal is holding another. It leaves only when
-  that was the last one. `ctrl+c` is the key that closes everything. `/exit` and `/q`
-  are the same command.
+  that was the last one, an automation running or not. `ctrl+c` closes everything. `/exit`
+  and `/q` are the same.
 - A real signal — `kill -INT`, `kill -TERM`, `kill -HUP`, a closed terminal window,
   or `^C` on a terminal that is not in raw mode — also leaves through the same clean
   exit: draft written, session closed, status 0. A second signal ends the process at once
   with status `128 + the signal's number`. The screen is handed back on a bounded best
   effort first; if that could not finish, the terminal may need `reset` afterwards.
-- Nothing asks you to confirm leaving. A `ctrl+c` struck by accident at rest ends the
-  session, and what you had typed comes back at the next launch.
+- Nothing else asks you to confirm leaving, and a signal never asks. A `ctrl+c` struck by
+  accident at rest ends the session; what you had typed comes back at the next launch.
 
 ## Quitting while a task is running — what happens to tasks and background work when the session closes
+
+A task running on another paired computer keeps running there when you close
+this chat. Reopening follows its saved attempt and brings its result home once;
+it never starts that attempt again automatically. See *Tasks on another computer*.
 
 **A hosted conversation keeps working.** Closing the window, `ctrl+c`, `kill -HUP`
 and a terminal that went away all detach: the task goes on running in this machine's codeaf
@@ -565,6 +720,9 @@ If you came here looking for a different kind of key, it is somewhere else:
   *Reaching a machine with a pairing code*
 - an **ssh key** — that is your own ssh setup, and codeaf runs your `ssh` unchanged; see
   *Running on another machine*
+- the **architecture map** — `/atlas`, or `codeaf atlas` from the shell. It takes the
+  whole frame while it is up; `?` inside shows its keys, and `esc` or `q` closes the map
+  or its map picker and gives the frame back
 
 ## Keys in the message box: sending, stopping, and queueing
 
@@ -573,28 +731,30 @@ These apply with no overlay up, no room open, and no mode on.
 | Chord | What it does |
 |---|---|
 | `enter` | Send the message. Empty box with attachments still sends; empty box with a tool row selected opens that row |
-| `ctrl+enter` | Send it as something to **keep true** — codeaf shapes it into a standing order's card instead of doing it once. See the standing orders page |
+| `ctrl+enter` | Queue non-empty words from this conversation's composer while its turn runs. Commands, idle sends, the start page and an empty box take plain enter's action. Any decoded chord works; hints need the terminal's reply |
 | `shift+enter` | Open a new line without sending, on home and in conversations |
 | `alt+enter` | Open a new line in a conversation |
 | `ctrl+j` | Same as `alt+enter` |
 | `esc` | In order: cancel a history recall, then arm rewind, then interrupt the running turn — and send any message that was waiting for it |
 | `esc` `esc` | Two presses inside a short window open the quick inline rewind mode. `/rewind` opens the full timeline instead |
-| `ctrl+c` | Turn running: interrupt, and nothing else. Nothing running: quit codeaf, on that press |
-| `ctrl+q` | Queue this message to run after the current turn. Empty box does nothing |
+| `ctrl+c` | Turn running: interrupt, and nothing else. Nothing running: quit codeaf, on that press — unless an automation's run is in hand and this is the last codeaf window, when the first press says so and a second within ten seconds quits |
 | `ctrl+g` | A foreground command that can be kept: send that command to the background. Otherwise: close the task column, or bring it back. On a frame under 100 columns with no roster raised and no command to keep, it does nothing |
 | `enter` while a turn runs | Stop the current generation, keep its partial reply, and steer the words into the same turn |
 | `cmd+enter` while a turn runs | Hold the message above the box until the answer finishes. Empty box: nothing. Nothing running: nothing |
 | `ctrl+shift+enter` while a turn runs | Stop the answer and send what you have typed, as one gesture. Empty box: nothing. Nothing running: nothing |
 | `→` over an empty box, a message waiting | Send that waiting message into the running answer. With text in the box it is the caret key |
-| `↑` over an empty box | Take the newest waiting message back into the box to edit; with none waiting, walk your history |
+| `↑` over an empty box | takes the newest parked message back into the box to edit; with none parked, walk your history. A queued message is not reached this way — click its row |
 
 The enter family, shortest first: `enter` sends or steers, `cmd+enter` holds it for the
-next answer, `ctrl+enter` marks it as something to keep true, `ctrl+shift+enter` stops the
-whole turn and sends, and `shift+enter`, `alt+enter` or `ctrl+j` opens a line.
+next answer, `ctrl+enter` queues it for after the current turn, `ctrl+shift+enter` stops
+the whole turn and sends, and `shift+enter`, `alt+enter` or `ctrl+j` opens a line.
 
 Neither `ctrl+shift+enter` nor `cmd+enter` opens a line — use `shift+enter` for that.
 Both need a terminal that can tell them apart from plain `enter`; where it cannot, the
-key arrives as ordinary `enter` and the message steers instead.
+key arrives as ordinary `enter` and the message steers instead. A decoded `ctrl+enter`
+is accepted wherever the terminal sends it, including modifyOtherKeys without a kitty
+reply. Its hint and tip still require the terminal's key-support reply. A terminal that
+cannot send it delivers plain enter on many keyboards, or a newline on some.
 
 ## Keys in the message box: opening things and moving the view
 
@@ -604,17 +764,17 @@ key arrives as ordinary `enter` and the message steers instead.
 | `ctrl+b` | Enter copy mode — freeze the view so you can read and copy. Not on home, where it moves the caret |
 | `ctrl+s` | Hand the pointer to your terminal so you can drag-select. Toggles; any other key takes it back |
 | `ctrl+,` | Open the settings panel |
-| `alt+e` | Walk this conversation's thinking rung one step: auto → low → medium → high → xhigh → max, and back to auto. Works with a sentence half typed. On home and every other place it walks the rung of the **next** conversation instead — the effort word after the model’s colon on home’s seam |
-| `alt+a` | Walk what this conversation runs without asking one stop: asks → guardian → YOLO → asks. Never lands on `refuses`. Works with a sentence half typed; over `--host` it says the far machine's rules decide. On home and every other place it walks the gate of the **next** conversation — the `◇` cell on the rule above that box — and that pin is spent by the conversation that uses it |
-| `ctrl+.` | Open the sessions place (`/history`) — every task this machine has run, across every project and every session; type to filter it. It opens on a machine that has run nothing too, and the page says what tasks are |
+| `alt+e` | Walk this conversation's thinking rung one step: auto → low → medium → high → xhigh → max, and back to auto. Works with a sentence half typed. On home it walks the rung of the **next** conversation instead — the effort word after the model’s colon on home’s seam; on the other places it does nothing |
+| `alt+a` | Walk what this conversation runs without asking one stop: asks → guardian → YOLO → asks. Never lands on `blocks`. Works with a sentence half typed; over `--host` it says the far machine's rules decide. On home it walks the gate of the **next** conversation — the `◇` cell on the rule above home's box — and that pin is spent by the conversation that uses it; on the other places it does nothing |
+| `ctrl+.` | Open the activity page (`/history`) — every task this machine has run, across every project and every session; type to filter it. It opens on a machine that has run nothing too, and the page says what tasks are |
 | `space` `space` | On an **empty** box: open home (`/home`) — every project and conversation on the machine the session runs on, and an empty home on a fresh one. Does nothing when the box has words in it |
 | `ctrl+l` | Jump back to the live edge of the conversation |
-| `alt+v` (`opt+v`) | Open the **conversations view** (`/wall`): every open conversation as a live tile, and the teams you group them into. Press again or `esc` to close it. Its own keys are on the *Conversations and teams* page |
+| `alt+v` (`opt+v`) | Open the **conversations view** (`/wall`) on Chats: all saved, non-deleted conversations, with live or saved previews. Select cards to create a team. Press again or `esc` to close it. Its own keys are on the *Conversations and teams* page |
 | `ctrl+t` | Start a **new chat** — the same start page the `+` at the end of the tab strip opens. Nothing is created until you send the first message, `esc` comes back, and the conversation you were in keeps its draft, its attachments and its work. On a home row it starts the fresh chat in that row's own folder, while clicking a `projects` row selects the folder for the next message |
 | `ctrl+w` | **Close this tab** — the same thing the `✕` on it does. Selects the last-used remaining tab, or Home if none remain. Drafts are kept, and the conversation keeps running; a tab with work in it asks `keep running` / `stop work` / `cancel` first |
 | `alt+t` (`opt+t`) | Give the keyboard to the task roster. Press again or `esc` to take it back |
 | `alt+l` (`opt+l`) | Close the column on the right, or bring it back, in every chat: the same column holds the Tasks and, in a chat in a team, the Traffic. The key is named at the right of the column's header. Under 100 columns it lays the column over the body, and a second press takes it off. Remembered for the next session |
-| `alt+m` | In a team that has a manager: go to the manager. Over `--host` against an older codeaf on the far machine it says managers are not available there |
+| `alt+m` | In a team that has a manager: go to the manager. Over `--host` against an older codeaf on the far machine it says managers are not available there. In a chat opened live from another of your computers (the page *Remote control*): move that chat here; it asks `Move this chat here?` first |
 | `ctrl+g` | A foreground command that can be kept takes the key first. Otherwise it does what `alt+l` does: close the column, or bring it back; the column stands even with no tasks in it. Remembered for the next session |
 | `ctrl+e` | Empty box: open or close the running conversation’s compact steps first; otherwise the newest `▸ worked` chip onto its outline of captions — the latest completed turn's out here, the newest completed work inside a task's page — or the most recent thinking block when there is no chip. A caption is a short status line per step; its tool rows are one expand further. Otherwise: go to end of line |
 | `pgup` / `pgdown` | Scroll one page — the height of the view minus one, never less than one row |
@@ -624,7 +784,7 @@ key arrives as ordinary `enter` and the message steers instead.
 
 | Chord | What it does |
 |---|---|
-| `up` | Four meanings, tried in this order: move the caret up inside a multi-line message; walk back through history; over an empty box, select the previous tool row; scroll up one row |
+| `up` | While browsing history, recall the previous whole entry. Otherwise move the caret up inside a multi-line message; at the first line, walk back through history; over an empty box with no history, select the previous tool row; otherwise scroll up one row |
 | `down` | The mirror of `up` |
 | `left` | Empty box: step back a level — close the room, else clear the selection. Two `left` presses inside about 600ms go home to the live edge. Non-empty box: move the caret left |
 | `right` | Empty box: go into the next running task's room. Non-empty box: move the caret right |
@@ -646,8 +806,12 @@ key arrives as ordinary `enter` and the message steers instead.
 | any printing key | Types the character — over a selection it replaces it |
 
 `home`, `end`, `up` and `down` work on the logical line — the run between newlines —
-not on the row your terminal wrapped it onto. `up` only reaches history when the
-caret is on the first logical line, and `down` only when it is on the last.
+not on the row your terminal wrapped it onto. `up` enters history when the
+caret is on the first logical line. Once browsing, `up` and `down` move whole
+entries, including multiline prompts, in both the conversation and task rooms.
+`down` past the newest entry restores your draft and caret; `esc` restores them
+immediately. The conversation hint says `↑ older · ↓ newer · esc restore draft · enter send`.
+Narrow terminals shorten this to `↑↓ history · esc draft` or `↑↓ history`.
 
 A word jump crosses the same boundary the word kill deletes: spaces first, then
 the run of non-spaces, so `alt+left` then `alt+backspace` always deletes exactly
@@ -670,16 +834,15 @@ selection down again.
 person means by one — a path, a hash, a flag, `go.mod`, a URL are each one word — the
 same boundary a double-click uses in the conversation above.
 
-**It works in every box you type into**: the message box in a conversation, the box at
-the foot of home, and the composer on tasks, standing, memory, spend, search and
-settings. Sweeping out of the box carries the selection to the end of what is in it,
-rather than stopping at the edge.
+**It works in the boxes you type a message into**: the message box in a conversation and
+the box at the foot of home. Sweeping out of the box carries the selection to the end of
+what is in it, rather than stopping at the edge.
 
 **With the keyboard**, `shift` with any motion key selects: `shift+←`/`shift+→` by a
 character, `shift+↑`/`shift+↓` by a line, `alt+shift+←`/`alt+shift+→` by a word,
 `shift+home`/`shift+end` to a line's ends, and `cmd+a` takes the whole message. Those
-`shift` chords are the message box's; on the eight places `shift+←→↑↓` are already the
-time window that place is showing, so there they move the window and the pointer is how
+`shift` chords are the message box's; on the places `shift+←→↑↓` belong to the place —
+the time window on activity and spend, nothing elsewhere — so there the pointer is how
 you select.
 
 ## Undo what I typed — ctrl+z, redo, ctrl+shift+z, take back what I just wrote, I deleted too much
@@ -724,7 +887,7 @@ it too** — the one place with a box (the Places page, *Typing on a place*). Ho
 down and sweeping selects instead, and releasing copies what is lit (see "how do I
 select text in the message box" above). While a picker's
 filter box is standing in the box's place — the model picker, `/resume`,
-`/files`, the memory panel — or while the composer layer is up, a click does not
+`/files` — or while the composer layer is up, a click does not
 move that box's caret; those are typed at and filtered, not edited by pointer.
 
 ## Why option+left or cmd+left does nothing — word jump and line jump on a Mac
@@ -768,8 +931,8 @@ The caret keys are one vocabulary and every box on the surface answers it: the
 message box, **home's box at the foot of the screen**, the errand pane on home,
 the `something else…` box on a question's own answer row, the settings filter and
 its value editor, the task page's filter, the rewind search, and every filterable
-overlay — the model picker, `/resume`, `/files`, the memory panel, the connect key
-box, the connections panel.
+overlay — the model picker, `/resume`, `/files`, the connect key box, the
+connections panel — and the Memory tab's filter and line editor.
 
 | Chord | Everywhere |
 |---|---|
@@ -786,19 +949,23 @@ home's box — which is the first box most people type into. `home` and `end` ar
 the exception and stay with the box that owns them: on the settings panel, the
 task page and the rewind sheet they move the **list**, not the caret.
 
-## cmd+right on home no longer puts a conversation away
+## cmd+right on home no longer acts on the row — ctrl+e asks to delete, from the end of the line
 
-`ctrl+e` sets the row under the cursor aside on home — a conversation goes to the
-archive, a standing item is paused, and the card's legend says `ctrl+e close`.
-`cmd+→` arrives as `ctrl+e` on a Mac, so reaching for the end of a sentence used
-to archive whatever the cursor was resting on.
+`ctrl+e` acts on the row under the cursor on home: on a conversation it **asks to delete
+it** — the confirmation *Permanently deleting a conversation from Home* describes, and
+nothing is deleted until you confirm. The card's legend says `ctrl+e delete`. A row of the
+`automations` panel takes no `ctrl+e`: nothing is paused or deleted from home itself.
+`cmd+→` arrives as `ctrl+e` on a Mac, so reaching for the end of a sentence used to act on
+whatever the cursor was resting on.
 
 **It reads the caret now.** With the caret somewhere before the end of what you
 typed, `ctrl+e` moves it to the end of the line and leaves the row alone; from the
-end of the line — and over an empty box — it is the put-away key the legend names.
-So one press is never destructive, and the way back out of the archive still
-works: type the name of a row you put away, the list finds it, and `ctrl+e` from
-there brings it back.
+end of the line — and over an empty box — it is the row's key the legend names.
+So one press never reaches the row.
+
+It used to put a conversation away in an archive, and `ctrl+e` on that dimmed row brought
+it back. Since 2026-10-07 it asks to delete instead, and **`enter` on a dimmed row** is what
+reopens a closed conversation.
 
 ## Click the box to put the caret there — in the conversation and on home
 
@@ -808,13 +975,13 @@ text when you click on the prompt's side of it. It works on a wrapped, multi-lin
 draft.
 
 It answers **on home as well as in the conversation** — home is the one place with
-a box at its foot (the Places page, *Typing on a place*); the filters on tasks,
-memory and search are rows of their own bodies.
+a box at its foot (the Places page, *Typing on a place*); the filters on tasks and
+memory are rows of their own bodies.
 
 Two things it does not do. With **nothing typed** there is no caret to place, so
 the click falls through to the place underneath — the row is carrying a dim
 sentence rather than a draft. And while a picker's filter box is standing in the
-box's place — the model picker, `/resume`, `/files`, the memory panel — or while
+box's place — the model picker, `/resume`, `/files` — or while
 the composer layer is up, a click does not move that box's caret; those are typed
 at and filtered, not edited by pointer.
 
@@ -835,7 +1002,7 @@ at and filtered, not edited by pointer.
 The kills above work the same way in **every** box codeaf has, not only the
 message box: **home's own box**, the errand pane beside it, the model picker, the
 sessions roster, the deliverables list, the connect key box and panel, the memory
-panel, the settings filter and its value editor, the rewind search, and the task
+place's line editor, the settings filter and its value editor, the rewind search, and the task
 page's filter. In those boxes `ctrl+w` is a word kill too —
 they are the whole screen while they are up, and no tab could be closed from
 inside one.
@@ -848,6 +1015,11 @@ a browser.
 
 Your unsent sentence, caret and attachments stay with the conversation. The
 conversation remains in `alt+k` and Home, and reopening restores its tab and draft.
+After a restart, opening from Home or the switcher also restores the saved composer.
+An untouched composer cannot passively replace a saved draft it has not restored.
+Editing, sending or deliberately clearing your own words saves that action;
+sent words do not return as a draft. A blocked passive save includes
+`saved draft has not been restored` in its explanation.
 
 Closing the active tab selects the most recently used remaining open tab. With
 none left, the window goes **Home** with the current session behind it.
@@ -1018,10 +1190,9 @@ The word list is a courtesy for teaching you the chord, not a rule about what ca
 spelled out — the chord works wherever the hint is drawn, and nowhere else. Pressed where
 the hint is absent, `ctrl+r` does nothing at all.
 
-It **shares the slot** with the standing-order hint, and `ctrl+enter keeps this true`
-wins whenever both would show. A sentence read as one-off work when you meant a rule is a
-rule that silently never existed; a request sent without its details is still a good
-answer to a slightly vague question.
+It **shares the slot** with a live `/task` tag's line, `enter sizes this task`, which
+wins whenever both would show: a tag changes what `enter` does, and the slot names that
+first.
 
 The hint **never moves the message box**. It rides a line that is on the frame either way,
 so a draft that starts looking like something to build changes one word at the end of a
@@ -1078,20 +1249,25 @@ that has moved on. There is nothing to press; it is automatic.
   **not** clear it.
 - **A box holding only blank lines or spaces is not a draft**, and nothing is written
   for it — the file is removed instead. Blank lines are what `ctrl+j` and `alt+enter`
-  leave behind, and what `ctrl+enter` and `shift+enter` leave behind on a terminal that
-  cannot send those chords, and nothing on the frame draws them. One kept on disk used
+  leave behind. Unsupported modified-enter chords can arrive as plain enter, or
+  as `ctrl+j` on some terminals; only the latter opens a blank line, and nothing on the frame draws them. One kept on disk used
   to be adopted by the next window in the directory, which then opened with a box that
   looked empty, was not, and refused `space space` for home.
-- The file is keyed by the directory plus this process's id, and is written with mode
-  0600.
-- At startup, if this window's own draft file is missing, codeaf takes the newest
-  draft in the same directory whose process is no longer running, moves it into this
-  window's name, and loads it. Files belonging to a process that is still alive are
-  never touched, and older orphans are left where they are. An empty orphan is
-  deleted. A process id that cannot be checked is treated as still alive — codeaf
-  errs toward leaving your sentence on disk.
+- The file is keyed by the chat and this window, and is written with mode 0600.
+  Copied chats have separate keys across projects, and the same chat keeps its
+  identity when its copy moves to another folder.
+- At startup, codeaf restores that chat's newest saved draft from a window whose
+  process is no longer running. Another chat's saved words are never adopted.
+  Older plain drafts without a recorded chat can still be recovered for older
+  conversations in the same project. Files belonging to a process that is still
+  alive are never touched, and older drafts are left where they are. A process id
+  that cannot be checked is treated as still alive.
 - CR and CRLF in a restored draft are normalised to LF.
 - No draft is kept at all if codeaf was started without a draft file.
+
+## Move here keeps my typed message, pasted text and attachments
+
+If sending from an older window opens `Move this chat here?`, choosing `move here` puts your exact draft in the arrived chat's message box, including spaces, newlines, pasted text and attachments. This also works when the chat reopens in a different folder. It stays unsent until you press enter again. Choosing `leave it there`, or a move that fails, keeps the draft too.
 
 ## What a crash does to your draft — what is saved, what comes back, what it will not send
 
@@ -1136,7 +1312,8 @@ file you can read sits beside it.
 - **If it cannot be written, you are told**: `this draft could not be saved`, with the
   reason. A record codeaf cannot read — a later build's, or a half-finished write — is
   never overwritten either; it is moved aside as `<name>.json.unreadable-<number>` and
-  the new one written in its place.
+  the new one written in its place. Editing a new composer preserves that unreadable
+  record beside your new words too.
 - **A task page's line follows its conversation, not the window.** Open that
   conversation tomorrow in a different window and its lines come with it; open a
   different conversation and they are neither shown to you nor deleted.
@@ -1168,7 +1345,7 @@ remembered as well.
 With history not wired up (`--no-history`), `up` takes nothing and keeps its other
 meanings.
 
-## The thinking chip above the message box — `alt+e`, `/effort`, and making this chat think harder
+## What is the chip above the message box — the thinking chip, `alt+e`, `/effort`, and how to make this one chat think harder
 
 The line above the message box — the legend — names how hard the model will think about
 your next turn, immediately after the model that will be doing the thinking:
@@ -1276,10 +1453,10 @@ control. The word is what is in force, whichever setting decided it:
 | `asks` | every call the rules say to ask about is asked about |
 | `guardian` | a small model answers the plainly safe ones first; you get the rest |
 | `YOLO` | every tool runs without asking — the posture `--yolo` opens. Painted in the warning hue for as long as it is true |
-| `refuses` | every call the rules do not name is refused. Also painted as a warning |
+| `blocks` | every call the rules do not name is blocked. Also painted as a warning |
 
 **`alt+a` walks it**: asks → guardian → YOLO → asks. Three stops, each more autonomy than
-the last, and **the wheel never lands on `refuses`** — a press past YOLO that refused every
+the last, and **the wheel never lands on `blocks`** — a press past YOLO that refused every
 call would break the session you are in. It works with a sentence half typed and leaves
 your draft and caret where they were. **Pressing the cell walks it too**, one stop per
 press; it brightens under the pointer over exactly its own cells first.
@@ -1290,14 +1467,14 @@ every question card, and on some terminals arrives as a plain `tab`.
 
 **Inside a task's page the cell reads `◇ on its own`** — a task runs every tool without
 asking and has no wheel — and `alt+a` there says so instead of moving anything (the task
-page's "The line above the box on a task's page"). **On home and every other place, the same
-`◇` cell sits on the rule above that box** and
+page's "The line above the box on a task's page"). **On home, the same
+`◇` cell sits on the rule above home's box** and
 says what the conversation you are about to start will run without asking — the settings
 rows' answer, or `YOLO` if this process was started with `--yolo`. `alt+a` or a press walks
 it there on the same wheel, the pin is carried onto the conversation `enter` opens, and it
 is **spent** by that conversation: back on home the cell says the rows' word again, so an
-open gate is never quietly the default for the one after. *The rule above the box on every
-place* on the Places page has the whole rule.
+open gate is never quietly the default for the one after. *The rule above home's box* on
+the Places page has the whole rule.
 
 What it changes and what it does not:
 
@@ -1305,8 +1482,8 @@ What it changes and what it does not:
   it. It is sticky, kept in this session's own `meta.json`, so it is still there after you
   close codeaf and `/resume`. `codeaf resume --yolo` outranks the saved word for that
   launch.
-- It does **not** change other conversations. Their answer is the **"ask before running"**
-  row and the **guardian** row on `/settings`' Safety tab, unless they have a saved
+- It does **not** change other conversations. Their answer is the **tool approvals**
+  row and the **AI approval screening** row on `/settings`' Permissions category, unless they have a saved
   posture of their own.
 - **Neither floor moves.** Dangerous shell commands and anything sent in your name are
   asked about at every stop, `YOLO` included, exactly as under `--yolo`.
@@ -1400,12 +1577,15 @@ answers every picture question here, whether you attached the file or not.
 Attaching is for a picture you are handing over as part of what you are saying.
 
 **The tray.** Attached pictures sit in a one-row tray directly above the message box,
-one dim chip each, drawn as `▣ #1 name.png` — `*` in place of the square on an ASCII
-terminal. The number is the picture's place in the message and the number `[image #1]`
+one dim chip each, drawn as `▣ #1 name.png ×` — `*` in place of the square and
+`x` for removal on an ASCII terminal. The number is the picture's place in the message and the number `[image #1]`
 in your sentence refers to. The message box stays the sentence. `backspace` over an
 empty box drops the last chip, and clicking a chip removes that one — and takes its
 `[image #n]` out of your sentence, counting the ones behind it down so the numbers
-stay true.
+stay true. Returning to Home preserves your unsent prompt, cursor and attachments in
+that conversation. Reopening it restores them. Home starts with an empty box and tray;
+a new conversation receives only what you type or attach there. Queued messages keep
+their own attachments.
 
 ## Dragging or pasting a screenshot in
 
@@ -1512,50 +1692,95 @@ the original**. Replaying a conversation starts its attachments collapsed again.
 
 Type `@` and codeaf offers one list under the message box. The first row is the
 words **team**, **chat** and **file**. Under them: **teams**, then **conversations**,
-then **tasks**, then **files and folders**. It opens on the bare `@`. You do not have
-to type a letter first. It closes on `esc`, on committing, or when the token stops
-being one.
+then **tasks**, then **files and folders**. It opens on the bare `@`; no letter is
+needed first. It closes on `esc`, on committing, or when the token stops being one.
 
 **team**, **chat** and **file** are presses. The word under the pointer takes a
 background, and the hint says `only teams · click`, `only conversations · click` or
-`only files · click`. A press types that prefix, `@team:`, `@chat:` or `@file:`, and
-the list keeps only that section. Press the same word again and the prefix comes off.
-Typing still filters every section that is showing. A command's path argument
-(`/image `, `/export `, `/attach `) stays a file list and has no prefix row.
+`only files · click`. A press types `@team:`, `@chat:` or `@file:` and keeps only
+that section. Press the same word again and the prefix comes off. Home's list has
+the same prefixes; its first-row words are not buttons, so type the prefix there.
+A command's path argument (`/image `, `/export `, `/attach `) stays a file list
+and has no prefix row.
 
-**Folders are on the list too**, spelled with a trailing slash — `internal/tui3/` — and
-marked `folder` on the right the way a picture row is marked `img`. Choosing one puts
-its path into your sentence exactly as choosing a file does. It does not choose that
-folder as a place; `/folder` is what does that.
+Folders have a trailing slash (`internal/tui3/`) and a `folder` note, like a
+picture's `img` note. Choosing one puts its path into the sentence. Use `/folder`
+to choose a folder as a place.
 
-The token is found by walking back from the caret to a space, a newline, or the start
-of the message; that run must **begin** with `@`. So an `@` in the middle of a word —
-an email address, a Go doc link — never opens the list.
+The prefix words, teams and tabs arrive from memory; recent conversations and
+files arrive as they are read. Recents are read once per opening when no read is
+pending: a new `@` token or the next letter after `esc`. Openings during a read
+share one follow-up; the older answer cannot settle their search. Letters, caret
+moves and automatic closes start no read. Removing the token ends it. After `esc`,
+a space or punctuation keeps even a bare `@` closed. A prefixed multi-word chat
+search waits with `looking…` for its fresh answer.
+An unread catalog says `looking…`; a read with no match says `no matches`, or
+`no team matches`, `no conversation matches` or `no file matches` for a prefix.
+Arrivals select the best match unless you chose a row with arrows since the query
+changed; that choice survives while offered. A changed query returns to the best
+match. On home, clicking inserts the row.
 
-**What it walks:** the conversation's workspace, or **your own machine's** working
-directory over `--host`. **On home** the same list opens over home's box (since
-2026-09-22) and walks the folder the next conversation opens in — the `project:` at the right of the keys row —
-so moving the target with `alt+p` or `/project` walks again; it offers files and folders
-there and never tasks, because a task pointer is minted when a conversation sends and
-home has none yet. Skipped: `.git`, `vendor`, `node_modules`, every
-dot-directory, every dot-file, and every symlink. Unreadable directories are skipped
-rather than fatal. The walk is capped at **10,000 files**, and paths are stored
-relative to the root with forward slashes.
+## Searching the @ list with spaces — which words are a search
 
-**The walk runs once per session.** A file created part-way through the conversation
-will not appear in the list.
+A bare `@` ends at its first space: `ask @ben to fix` stays a sentence and Enter
+sends it whole. `@ ` is no token. An `@` in the middle of a word, such as an email
+address or a Go doc link, never opens the list.
 
-Ranking puts a prefix match above a substring above a subsequence; the whole path and
-the base name are both tried at each tier, the base name a hair below the path.
-Inside a tier the earlier match wins, then the shorter path. File hits are capped at
-32. The list shows 8 rows, or **14** when a team, a conversation or a task is on it.
-Team rows, conversation rows and task rows are each capped at 8. Tasks are searched
-to a pool of 40.
+Only `@team:`, `@chat:` and `@file:` searches may hold spaces. The token walks back
+from the caret over at most three spaces, never past a newline. `@chat:who is`
+finds `who is kim jong il`; `@file:internal tui3` finds `internal/tui3/`;
+`@team:har bor` finds `harbor`. These searches work in a conversation, on home
+and on the new-chat page.
 
-The prefix words are there at once. Teams and the conversations already open in this
-window are there at once, from memory. Recent conversations and the file walk arrive
-as they are read. With no match the line is `no matches`. A prefix that finds nothing
-says `no team matches`, `no conversation matches` or `no file matches`.
+Teams, conversations and files match every word in any order. A word may match
+a prefix, substring or subsequence; only the last word, still being typed, may match
+by its letters in order. Finished words match whole. Tasks keep their own scorer
+for the whole query rather than matching each word separately.
+
+A prefixed search of several words that matches nothing closes only after its
+catalog has been read; before then the list stays up and starts the read. One word
+that matches nothing still says so. A space or punctuation after a chosen mention
+keeps the list closed: `@side-chat,` and `@side-chat is a chat` are writing on.
+
+## Which conversations and how many rows the @ list shows
+
+The conversations are every tab open in this window, including other projects'
+tabs, except the one you are typing in. Only the window's own front conversation
+is absent for being unnamed with nothing sent, even if its draft names its tab.
+Held, restored and side tabs are offered without that check. Then come the twenty
+most recent in this project, read once per opening when no read is pending;
+openings during a read share one follow-up. Older conversations and other
+projects' saved conversations require `/resume` unless they are already open here.
+Home and the new-chat page leave no eligible conversation off: their sentences start a
+new conversation, so the one behind them can be a reference too.
+
+The bare `@` keeps eight teams and eight conversations. `@chat:` and `@team:`
+keep up to thirty-two rows and scroll. File hits are capped at 32. The list draws
+8 rows, or 14 when a team, conversation or task is present. Task rows are capped
+at 8 and searched to a pool of 40.
+
+## Which folders the @ file list walks and why a new file is missing
+
+The `@` file list walks the conversation's workspace, or your own machine's
+working directory over `--host`. Home's list walks the pinned target, otherwise
+this window's file root. On a local window that is the workspace, where the next
+conversation opens and what `project:` names while the list is up. Over `--host`,
+the unpinned list offers this machine's files, as a conversation's list does;
+the foot and sent sentence use the far machine's workspace. The row selected
+before opening the list does not choose the file root.
+Moving that target with `alt+p` or `/project` replaces the catalog and walks again. Home offers files and folders, never tasks:
+a task pointer is minted when a conversation sends and home has none yet.
+
+Skipped: `.git`, `vendor`, `node_modules`, every dot-directory, every dot-file and
+every symlink. Unreadable directories are skipped rather than fatal. The walk is
+capped at 10,000 files, with paths relative to its root and forward slashes.
+It runs once per conversation; a file created part-way through will not appear.
+With its list closed, home keeps its completed walk across arrows over other
+projects and reuses it when the list next opens in the same folder.
+
+File ranking puts a prefix above a substring above a subsequence. The whole path
+and base name are both tried at each tier, with the base name a hair below the path.
+Inside a tier the earlier match wins, then the shorter path.
 
 ## What `@` puts into your message
 
@@ -1575,7 +1800,9 @@ says `no team matches`, `no conversation matches` or `no file matches`.
 - **Under a command's path argument:** the path replaces the argument whole, with no
   `@` in front, and an image is written into the line like any other file.
 
-**When you send,** every `@<slug>` that names a task codeaf already knows about grows
+## What happens when I send a task, team or chat mention
+
+Every `@<slug>` that names a task codeaf already knows about grows
 a pointer-block footnote after the message, one block per task, in token order,
 deduplicated. A team mark and a chat mark do something else, on the engine: the
 model is handed a short digest of that team or that conversation, and your
@@ -1611,22 +1838,39 @@ follows what you type. Only these keys are taken from you:
 
 **Model picker** — opened by `/model` with no argument, by clicking the model name
 in the status row, or by `enter` on the **your model** row of the settings panel's
-Providers tab (the same list and the same keys, drawn in the panel's place):
+Models category (the same list and the same keys, drawn in the panel's place):
 
-`esc` close · `enter` switch to the highlighted model · `ctrl+t` cycle the reasoning
+`esc` close · `enter` switch to the highlighted model and close the list · `ctrl+t` cycle the reasoning
 effort · `ctrl+r` fetch the newest model list (`/model` only — not the settings panel's
 rows) · `tab` and `→` open the providers under the model the cursor is on and move the
 cursor into them, `tab` and `←` close them and put it back on the model ·
-`up`/`ctrl+p`, `down`/`ctrl+n`, `pgup`, `pgdown` walk the list ·
+`up`/`ctrl+p`, `down`/`ctrl+n`, `pgup`, `pgdown` walk the list · the **mouse wheel**
+walks the list too, three rows a notch, clamped at both ends, in `/model`, settings
+slots and roles, home's draft list and the task composer's list. The page beneath
+stays put until the list closes ·
 `backspace`, `delete`, `ctrl+u`, `ctrl+w`, `left`/`ctrl+b`, `right`/`ctrl+f`,
 `home`/`ctrl+a`, `end`/`ctrl+e` edit the filter · **`alt+s`** orders the list by the next
 column and **`alt+shift+s`** turns that column round · anything else types into it.
 
-Every column is two rungs — its own direction, then reversed — so `alt+s` walks `model ↓`,
+## Where the model list cursor opens — Enter, refresh and ctrl+u
+
+Every model list opens on the model it holds, highlighted and on screen. `/model`
+opens on the model in use, so enter with nothing typed confirms; settings slots and
+roles, a task's model word, home's draft, `alt+o` and lane lists and chips follow the
+same rule. A refresh puts the cursor back on the held model with the filter kept,
+and `ctrl+u` emptying the box returns there too. If that model is absent, the cursor
+uses the first selectable row past unavailable notices. `/model <query>` and typing
+a filter start the narrowed list at its first row. The model in use is bold in the
+accent with no band of its own; the cursor supplies the band, and a pointer hovering
+another row lifts it too.
+
+## Sorting and folding the model picker — alt+s, tab and arrows
+
+Every model picker column is two rungs — its own direction, then reversed — so `alt+s` walks `model ↓`,
 `model ↑`, `via ↓`, `via ↑`, and so on back round to the name, skipping any column this list
 published nothing in; `alt+shift+s` retraces it. The list is always sorted and the sorted
 column always wears `↓` or `↑` in the heading. Inside an open provider fold the same key
-sorts the PROVIDERS, and the two tables keep their own orders. It is a chord and not a bare `s` for the reason the tasks place gives:
+sorts the PROVIDERS, and the two tables keep their own orders. It is a chord and not a bare `s` for the reason the activity page gives:
 `s` is one of the commonest letters a filter starts with, and the list a person was
 narrowing would re-sort instead.
 
@@ -1689,6 +1933,10 @@ correction and does NOT decline, because the answers are on the row with their
 keys. Any key the question reads also stops the countdown, and deleting the draft
 does not restart it.
 
+**An automation card** is answered on that same block: `1` Save · `2` Save and run it now,
+where it is offered · `0` Don't save · `o` Change… · `esc` **later** — see *Keys on
+/automations and on an automation's card* below.
+
 **A slow provider's offer**, raised on the status line when a provider you pinned has gone
 quiet: the row reads `coreweave is slow · switch to auto? (y)` and `y`, **over an empty
 box only**, fetches this answer from somewhere else. There is no key to decline — the
@@ -1721,16 +1969,17 @@ reads `[m] send to main · [esc] cancel`, because reviving live work would dupli
 
 ## Keys in the settings panel and the other panels
 
-**Conversations view** (`alt+v`, `/wall`, or `▦ All` on the strip or under the box): the
+**Conversations view** (`alt+v` and `/wall` open the saved library, `▦ All` on the strip or
+under the box opens the tabs in the view you are in; the keys below are the same either way): the
 arrows move the focus · `enter` opens · `space` picks · `x` closes a view (the work keeps
 running) · `m` its teams · `s` a new team · `e` the shown team's settings · `tab` or `1` to
 `9` show a team · `/` filters · `?` lists every key, and each of its rows is a button. The
 **team switcher** under the strip's team chip takes `↑` `↓` `enter` `esc`. The whole map is on
 the *Conversations and teams* page.
 
-**Teams page** (`alt+2`, `/teams`): while the manager's conversation has the box, keys type
-into it; `alt+↑` `alt+↓` put the keyboard on the page's buttons and `esc` gives it back. On
-the buttons: `↑` `↓` walk, `←` `→` cross between the rail and the pane, `enter` presses,
+**Teams page** (`alt+2`, `/teams`): the overview owns its keyboard. Member cards and
+interaction links lead into Chats. `pgup` / `pgdown` scroll the interaction table.
+On its controls: `↑` `↓` walk, `←` `→` cross between the rail and the pane, `enter` presses,
 `s` the team's card · `c` close · `w` open on the conversations view · `n` new team (inside
 the chosen team) · `o` Organize · `m` Move into… another team · `space` pick a team for a
 move of several · `p` the members card · `M` a manager · `r` reopen · `d` delete a closed
@@ -1739,16 +1988,16 @@ into… picker, typing filters, `↑` `↓` walk, `enter` moves, `esc` cancels. 
 the *teams page* page.
 
 **Settings panel** (`ctrl+,`): `esc` backs out one layer at a time — search, then an
-open account, then the panel · `left`/`shift+tab` and `right`/`tab` change tab ·
+open account or device rename, then the panel · `left`/`shift+tab` and `right`/`tab` change tab ·
 `up`/`ctrl+p`, `down`/`ctrl+n`, `pgup`, `pgdown`, `home`, `end` walk · `enter` activates,
 and `space` activates too — except while a search is on, when it goes into the box, so
-a phrase like `shell command` can be written · `backspace`, `ctrl+u`, `ctrl+w` edit the
+a phrase like `shell command` can be written · on the **Devices** tab without a search, `n` renames this device and `r` removes the selected computer · `backspace`, `ctrl+u`, `ctrl+w` edit the
 search · anything else types into it.
 
-**Task page** (`ctrl+.`, or `/history`, or the one dim door line at the bottom of the task
+**Sessions place** (`ctrl+.`, or `/history`, or the one dim door line at the bottom of the task
 column, `ctrl+. earlier`): `esc` closes it (or clears the filter first, if one is being typed),
 and `ctrl+.` closes it either way · `up`/`ctrl+p`, `down`/`ctrl+n` move, stepping
-over the `running` and `earlier` section words · `pgup`/`pgdown` move twelve · `home`/`end`
+over the `running` and `completed` section words · `pgup`/`pgdown` move twelve · `home`/`end`
 first and last · `enter` opens the row · `backspace`, `ctrl+w` and `ctrl+u` edit the filter
 · **`1` and `2` answer the row under the cursor, but only while the pane beside the list is
 drawing those two answers for it** — a frame at least 110 columns wide, over a task of this
@@ -1777,7 +2026,7 @@ the pane there is nothing for a first click to show, so one click opens as it al
 click on one of the pane's own answers presses that answer and opens nothing. The wheel
 walks the cursor. The tasks pages describe what is on it.
 
-**Inside an old task's card** (`enter` on an `earlier` row): `esc` or `←` backs out to the
+**Inside an old task's card** (`enter` on a completed task's row): `esc` or `←` backs out to the
 list · `ctrl+.` closes the whole page · `↑`/`↓` (also `k`/`j`) scroll · `pgup`/`pgdown` and
 `space` move a screenful · `home`/`end` the ends · **`m` puts that task's name in your
 message box** and closes the page. Its foot reads
@@ -1861,8 +2110,8 @@ see *Switch between open conversations*.
 It works while either conversation is running, over every door: the one you leave keeps
 streaming into its own transcript and is all there when you come back.
 
-**On a place, `tab` is the next place instead.** Home, tasks, standing, memory, spend,
-search and settings are one circle and `tab` walks it; `shift+tab` walks it back. That is
+**On a place, `tab` is the next place instead.** Home, AI teams, activity, memory,
+automations, spend and settings form the circle it walks; `shift+tab` walks it back. That is
 the same key doing the same kind of thing — going to the next thing of the kind you are
 looking at — and it is the only meaning `tab` has while a place is up. See **Places**.
 
@@ -1876,7 +2125,9 @@ Only in a conversation, with none of those claiming it and the box empty, is it 
 
 Two claims on `tab` were withdrawn when the places arrived, and both moved to a key that
 points the way they go: **the settings panel** changed its own section with `tab`, and now
-uses `←` and `→` alone; **the memory panel** changed shelf with `tab`, and now uses `alt+s`.
+uses `←` and `→` alone; **the memory panel** changed shelf with `tab`, and the Memory tab
+that replaced it has no shelf key at all — `→` opens a group and `←` folds it, as on the
+Activity tab.
 
 The welcome box is the one exception worth naming: **`tab` does not dismiss it**. Every
 other key does — that is the box's contract — but switching away is the opposite of
@@ -1959,9 +2210,9 @@ the tab you are in. See *Conversation tabs* and
 
 ## Where the switcher works — on every place, and what it never refuses
 
-It works **in a conversation and on every place** — home, tasks, standing, memory, spend,
-search, settings — because it is drawn over the screen rather than being a screen of its
-own. Nothing under it moves by a cell while the card is up.
+It works **in a conversation and on every place** — home, activity, memory, spend,
+settings, automations — because it is drawn over the screen rather than being a screen of
+its own. Nothing under it moves by a cell while the card is up.
 
 **Taking a row from a place leaves that place.** The place comes down and you are looking
 at the conversation you chose — the same arrival home's own `enter` on a conversation row
@@ -2133,9 +2384,9 @@ rather than the same one, and several go in a row. Its conversation, its work an
 draft are untouched; `→` reaches it and `enter` brings it back.
 
 **Tab closing does not archive the saved conversation.** Home shows up to three
-recently closed tabs as dimmed rows. `ctrl+e` or `→`, then `x close`, on Home also
-archives the conversation and closes its tab, removing it from the default chats
-list. Both routes keep work and drafts. Enter on a dimmed Home row reopens it.
+recently closed tabs as dimmed rows, and `enter` on one reopens it. Home has no archive key
+any more: `ctrl+e`, or `→` then `x delete`, on a conversation's row asks to delete it
+permanently, and nothing goes until you confirm.
 
 On the row marked `you are here`, the card closes and the window selects the most
 recently used remaining tab, or Home when none remain. This is the same action as
@@ -2200,24 +2451,26 @@ to filter, `↑↓` to walk, `enter` to use it, `esc` to go back to the layer.
 **Press the space bar twice with an empty message box.** That is the way back to home from
 inside a conversation, and `/home` opens it too.
 
-**There is also a number: `alt+1` (`opt+1` on a Mac).** Home is the first of the six places on
-the top line, `home  teams  chats  sessions  spend  settings`, and each answers to its position there,
-`alt+1` through `alt+6`. **`alt+7`, `alt+8` and `alt+9` are kept**, on the three places that
-are off the bar — standing, memory and search — so those keys still open a room rather than
-doing nothing; `alt+.` draws them all with their numbers. `alt+2` is the teams page, and
-`alt+3` is `chats`, the way back to the conversation in front (a new chat when none is open);
-it is not a room, so `tab` steps over it. Hold
+**There is also a number: `alt+1` (`opt+1` on a Mac).** Home is the first of the eight words on
+the top line, `home  chats  AI teams  activity  memory  automations  spend  settings`, and
+`alt+1` opens it. **The other numbers do not follow the bar's order** — they kept the
+destinations they had before the bar was regrouped: `alt+2` AI teams, `alt+3` chats,
+`alt+4` activity, `alt+5` spend, `alt+6` settings, `alt+7` automations, `alt+8` Memory. So
+Memory is the fifth word on the bar and `alt+8`, and automations, the sixth, is `alt+7`.
+`alt+.` draws every place with its number, and `/help` lists them the same way, digit by
+digit. `alt+3` is `chats`, the way back to the conversation in front (a new chat when none
+is open); it is not a room, so `tab` steps over it. Hold
 `alt` and press the digit. On macOS codeaf draws the modifier as `opt+`, after the name on
 that keycap; it is the same key and the same chord, and on Linux and on Windows it is drawn
 `alt+`. It arrives in every terminal codeaf runs in, which is why the numbers are on `alt`
 rather than on `ctrl`.
 
-**`ctrl+1` … `ctrl+9` are a second spelling, on the terminals that can send them.** `ctrl`
+**`ctrl+1` … `ctrl+8` are a second spelling, on the terminals that can send them.** `ctrl`
 and a digit has no encoding in the forty-year-old scheme most terminals speak, so it is not
 the first spelling and never will be — but a terminal running the kitty keyboard protocol
 sends exactly the keys that scheme cannot spell, and it tells codeaf it does. Where that
-report arrives, `ctrl+1` … `ctrl+9` jump to the same eight places and `ctrl+.` draws the same
-map, and the map's own line says `alt+1…9 or ctrl+1…9 go to a place` so you can see it is
+report arrives, `ctrl+1` … `ctrl+8` jump to the same eight destinations; `ctrl+.` draws the same
+map, and the map's own line says `alt+1…8 or ctrl+1…8 go to a place` so you can see it is
 live. Where it does not, those chords do nothing and are never advertised. kitty, ghostty,
 WezTerm, foot and Windows Terminal are the usual ones that report it. **On a Mac this is the
 way in that needs no setting at all** — see "Why my option key types ¡ ™ £ instead of
@@ -2230,12 +2483,12 @@ is shown, `shift+←→↑↓` for its time window — is about the room you are
 number opens its room whatever is in it: a place with nothing of its own to draw spends the
 frame saying what it is for, and none of the eight is ever a key that does nothing. **On
 such a page the line under the box names only the way out** — `tab next place · esc` — on
-tasks, on standing orders and on memory alike: a foot that offered `enter` or `type to
+activity, on automations and on memory alike: a foot that offered `enter` or `type to
 filter` over a body with no rows would be naming a key with nothing to act on.
 
 There is no `ctrl+<letter>` chord for home: every one this surface could use is already
-taken, and `ctrl+.` is the tasks place (`/history`) from a conversation — while a place is
-standing that same `ctrl+.` draws the map, on the terminals that can send it, because a place
+taken, and `ctrl+.` is the activity page (`/history`) from a conversation — while a place is
+up that same `ctrl+.` draws the map, on the terminals that can send it, because a place
 takes the whole frame and never reaches the conversation's keys. `esc` was not available either: on an idle conversation it
 already arms rewind and already clears messages waiting from the turn, and a third
 meaning on one key in that state is how a surface stops being predictable.
@@ -2248,20 +2501,17 @@ spaces. A machine with one conversation, or none, opens an empty home; so does a
 over `--host`, where what opens is the **far machine's** home.
 
 **It answers from every place as well as from a conversation.** Wherever a place is
-standing, the two spaces are read against that place's own filter — tasks, memory, search —
-and open home just as they do from a draft; on spend and standing, which have nothing to
+up, the two spaces are read against that place's own filter — activity and memory —
+and open home just as they do from a draft; on spend and automations, which have nothing to
 type into, two bare spaces open it and any key between them disarms it. On home itself the
 door is a no-op: the page is already open, and two spaces type into home's own filter. It also does not answer from under a layer that owns the
 keyboard: on the settings panel space is the drawn verb on a row (`activate`),
-memory's card editor keeps every key while it is open, and inside a task's
+memory's line editor keeps every key while it is open, and inside a task's
 record — the room the roster opens on `enter` — `space` pages the card the way
-`pgdown` and `ctrl+f` do, so the door yields there and the key scrolls. Standing
-cannot arm the door — its own keys never type into its box — but the box is the
-shared composer, so a space left in it on another place still opens home from
-standing.
+`pgdown` and `ctrl+f` do, so the door yields there and the key scrolls.
 
 **A box that looks empty and is not still answers it.** Blank lines left by `ctrl+j`,
-`alt+enter`, or by `ctrl+enter`/`shift+enter` on a terminal that cannot send those chords,
+`alt+enter`, or a modified-enter chord delivered as `ctrl+j` by some terminals,
 draw nothing on the frame — and the gesture reads the box the same way the frame does, so
 two spaces open home and the blank lines go with the draft. The rule in one sentence:
 wherever the foot advertises `space space home`, two spaces open it.
@@ -2286,11 +2536,13 @@ what each holds), and its keys are a small grammar:
 | Key | On home |
 | --- | --- |
 | `↑` / `↓` (`ctrl+p` / `ctrl+n`) | walk the field, from one panel into the next, and stop at both ends: `↑` off the top row stays there and does not climb onto the tab bar (reach the bar with a click, `tab`, or a place's chord) |
-| `←` / `→` | cross to the next column, onto the row nearest the one you left — only into a column with a row to stand on |
+| `←` / `→` | never cross to another column: `→` opens the row's verbs on a strip under it and `←` closes them, and on an `ask here` row `→` hands its pane the keyboard. With something typed they move the caret |
 | a digit, or a question's own key | answers **the one row of `needs you` that is drawing its answers**, from anywhere on home, with no cursor move — the row under the cursor when it can take one, the top answerable row otherwise. A question's chips are `1 allow once  2 always  3 deny`; a landing in `unread` offers `1 accept   2 not right`, its own `[a]`/`[n]` being letters and letters always type on home |
-| `enter` | acts on the row under the cursor: a conversation opens, a `since you left` line opens its record, file or place, a `standing` row opens standing, a fold line opens or shuts its panel. `projects` and `spend` rows are not stops, so the cursor never reaches them; a click on a project picks the folder for the next message |
+| `enter` | acts on the row under the cursor: a conversation opens, a `since you left` line opens its record, file or place, an `automations` row opens `/automations`, a fold line opens or shuts its panel. `projects` and `spend` rows are not stops, so the cursor never reaches them; a click on a project picks the folder for the next message |
 | `pgup` / `pgdown` | jump a screenful |
 | `tab` | **the next place** on the bar |
+| `alt+enter` | with something typed: opens the **composer layer**, and a second press sends it off as a task (*Keys in the composer layer*). It is not a spelling of `ask here` |
+| `ctrl+enter` | with something typed: asks it here at once, without walking to the `ask here` row — only on a terminal that can tell it from a plain `enter`, so the foot names `↑ ask here` instead |
 | `esc` | clears the box if anything is in it, and closes home otherwise |
 | `alt+.` | the map |
 | `backspace`, `ctrl+u`, `ctrl+w`, `ctrl+b`, `ctrl+f` | edit the box |
@@ -2299,35 +2551,41 @@ what each holds), and its keys are a small grammar:
 **Opening home puts the cursor on the chat you were in before this one**, so `space` `space`
 then `enter` is a switch back; a window with only one conversation opens on its own row,
 which says `here`. The panel holding the cursor marks its heading with the cursor's ground,
-which is how you tell which column your arrows are in. **`alt+g` and `alt+q` are unbound on
+which is how you tell which panel your arrows are in. **`alt+g` and `alt+q` are unbound on
 home** — there is no list left to group or thin — and so is the answer strip above the box:
 the answers are on the `needs you` row itself.
 
-**`←` `→` cross home's columns first**; where no column with rows lies to the right, **`→`
-opens the row's verbs** on a strip drawn **directly under that row**, pushing the rest
-of the list down by its own height, and while that strip is drawn its letters are the verbs
-and the box is asleep — a question's own answer keys and words, `x close`, `n new in project`,
-`o open folder`, `p copy project`, `p pause it` or `r resume it` on a standing item. `esc` or
-`←` closes it, `enter` still opens the row, and walking off the row closes it too. The arrows
-never leave home's field, and on a panel's fold line (`N more`) `enter`
-opens the panel and shows the rest; on `N fewer` it folds them again.
-While something is typed the two arrows move the caret in the box instead.
+**`←` and `→` never cross home's columns.** Every row the cursor can stand on is in the
+field at the left; the rail at the right — `projects`, `spend` and the quiet panels — is
+read and clicked, never walked, so there is no column to cross to. (The arrows used to
+cross into the neighbouring column; that ended on 2026-09-17.) **`→` opens the row's
+verbs** on a strip drawn **directly under that row**, pushing the rest of the list down by
+its own height, and while that strip is drawn its letters are the verbs and the box is
+asleep — a question's own answer keys and words; `x delete`, `c copy name`,
+`n new in project` and `o open folder` on a conversation, and `k kept turns` on one with
+kept copies; `s stop it` on work this window is running. An `automations` row has no verbs on home; its verbs are on `/automations`.
+`esc` or `←` closes it, `enter` still opens the row, and walking off the row closes it too.
+A row with no verbs draws no strip: on an `ask here` row `→` hands the errand's pane the
+keyboard instead, and on a panel's fold line (`N more`) `enter` opens the panel and shows
+the rest; on `N fewer` it folds them again. While something is typed the two arrows move
+the caret in the box instead.
 
 **A letter always types**, unless the verb strip that names it is on screen — that visible
 strip is the one state where a printable key is a verb, and it is why it has to be drawn.
 Everywhere else "make me a site" comes out whole wherever the cursor is resting. The row's
 actions otherwise ride chords, which can never begin a word, and they work from any column:
-**`ctrl+e` closes the conversation tab** — it leaves the open Home list and the
-default chats menu. Up to three closed rows stay dimmed on Home; typing finds older
-ones. Enter or `ctrl+e` on a closed row reopens it. **`ctrl+o`** opens
+**`ctrl+e` asks to delete the conversation** — the same confirmation `→` then `x delete`
+opens, and nothing is deleted until you confirm. Up to three closed tabs stay dimmed on
+Home; typing finds older ones, and `enter` on a dimmed row reopens it. **`ctrl+o`** opens
 its folder and **`ctrl+y`** copies its path. **`ctrl+t`** on a conversation's row
 starts a new one in that row's folder; a click on a row of the `projects` panel instead
-picks the folder for the next message sent from home. On a standing item's row — in `needs you` while it asks, in
-`standing` otherwise, firing or not — **`ctrl+e` pauses** it, **`ctrl+x` stops it for good**, and
-**`alt+e` raises how hard that item thinks** one rung. Each chord acts on the row under
-your pointer when there is one, the cursor's row otherwise. The machine's own default is
-not on this chord — it is the `thinking` row of `/settings`, and *alt+e — how hard the
-thing you are looking at thinks* says why.
+picks the folder for the next message sent from home. **`ctrl+x`** on a `tasks` row this
+window holds asks to stop that task. An `automations` row takes `enter`, which opens
+`/automations` — where `→` then `p` pauses one and `d` deletes it — and `ctrl+o`, which
+opens the folder it runs in; nothing else. Each chord acts on the row under
+your pointer when there is one, the cursor's row otherwise. **`alt+e`** on home walks the
+thinking rung of the next conversation, never a row's; the machine's own default is the
+`thinking` row of `/settings` (*alt+e — how hard the thing you are looking at thinks*).
 
 With the mouse: a click puts the cursor on a row and a second click on that row opens it.
 The wheel walks the list three rows a turn, and the **places on the top line are
@@ -2384,20 +2642,24 @@ one `↑` reaches `ask here` and a second lands on the strongest match. Clearing
 the panels back. On a frame 136 columns or wider a card about the match under the cursor
 stands to the right of the list while you type; at rest there is no card.
 
-**On an `ask here` row** — the `?` rows an errand leaves at the end of the conversation list —
-the line under the box reads
-`↑↓ move · enter or tab answer this ask here · esc close`. `enter` or `tab` hands the
-keyboard to the exchange's pane, where it reads `enter sends a follow-up · tab or esc back to the list`;
-`esc` or `tab` hands it back (*Asking from home*).
-
 Home is modal like the panels above: while it is up, every chord except `ctrl+c` belongs
 to it. `ctrl+c` does not close home — it quits codeaf, with home still up.
+
+## Keys on an ask here row — enter or → go in, and tab is the next place
+
+**On an `ask here` row** — the `?` row an errand leaves on home — the line under the box
+reads `↑↓ move · enter or → answer this ask here · esc close`, or
+`↑↓ move · enter answer this ask here · esc clear` while something is typed, when `→` moves
+the caret instead. `enter` or `→` hands the keyboard to the exchange's pane; **`tab` on the
+row is the next place**, not a way in. The pane reads
+`enter sends a follow-up · tab or esc back to the list`, and `tab` or `esc` there hands the
+keyboard back. The way back is that line's last clause and the one it keeps at sixty
+columns (*Asking from home*).
 
 ## The tab bar is a row the cursor can stand on — ↑ off the top row, and ←/→ along the words
 
 **On every place, `↑` from the first row of the page lands the cursor on the tab bar**,
-the six place words on the top line after the `codeaf` wordmark (seven while you stand in
-standing, memory or search, whose word is drawn after the six). The chat tab strip is
+the eight place words on the top line after the `codeaf` wordmark. The chat tab strip is
 not on a place. It is the row under that top line only while a conversation is in front.
 The word you are standing in wears the cursor's
 band there instead of its usual mark, and five keys mean something on that row:
@@ -2411,7 +2673,7 @@ band there instead of its usual mark, and five keys mean something on that row:
 | `↑` | nothing. The bar is on the top line, and there is nothing above it |
 
 Everything else means exactly what it means everywhere else: `tab` and `shift+tab` are the
-next and previous place, `alt+1` … `alt+9` jump, `alt+.` draws the map, and **any printable
+next and previous place, `alt+1` … `alt+8` jump, `alt+.` draws the map, and **any printable
 key goes into the composer** — taking the cursor back down into the page with it, because
 somebody who has started typing has stopped looking at the bar.
 
@@ -2453,7 +2715,48 @@ The third door on the same subject is the **money segment of the status line**: 
 `$0.14` and the Spending tab opens. It also brightens under the pointer, and takes the warm
 ink once this conversation has spent four fifths of its own `per conversation` limit.
 
+## Keys on /automations and on an automation's card — the → letters, and 1, 2, 0 and o
+
+**On `/automations`** (`alt+7`, or the `automations` heading on home): `↑`/`↓`
+(`ctrl+p`/`ctrl+n`) walk the list and `pgup`/`pgdown` page it · `enter` opens a row's
+history, where `enter` on a run opens that run's own transcript and `esc` goes back to the
+list · `esc` on the list leaves the place · `tab` is the next place. `→` draws the row's
+verbs, and their letters work only while that strip is drawn:
+
+| Key | Verb |
+| --- | --- |
+| `r` | `run now` — `check now` on a watch, `say it now` on a reminder |
+| `s` | `stop the run` |
+| `p` | `pause`, or `resume` on a paused one |
+| `e` | `edit` — leaves the place with its `/automations edit …` line in the message box |
+| `d` | `delete` — `d again deletes it and its history · esc keeps it` |
+| `o` | `open where it was asked` — the conversation that made it |
+
+A verb that cannot work on the row is not drawn: `s` only while a run is in hand and `r`
+only while none is, no `pause` on a finished one, no `o` with no conversation behind it. A
+click on a row opens it; the wheel walks. Home's `automations` panel has none of these
+keys — its rows open this place — and `ctrl+e`, `ctrl+x` and `alt+e` do nothing to one.
+
+**On an automation's card** — `wants to remind you`, `wants to schedule work`,
+`wants to watch for something` — `1` Save · `2` Save and run it now (`2` Save and check it
+now on a watch; no `2` on a reminder or on work kept in a separate worktree) · `0` Don't
+save · `o` Change…, which asks for your correction in words · `esc` later, which puts the
+card off until `alt+y` raises it. A card raised by a typed `/automations add` or `edit` —
+`save this automation?`, `save this change?` — has only `1` and `0`; a change I raise
+has `1`, `0` and `o`. In home's `ask here` pane the same keys answer it while the pane has
+the keyboard, and `esc` there hands it back to the list.
+
+*Automations* says what each verb and each answer does.
+
 ## Keys in the task roster and inside a room
+
+When **Run tasks on** names a computer or a proposal already names one,
+`ctrl+d computer` on that proposal over an empty draft cycles `this computer` and eligible paired computers. Accepting sends the
+choice shown by `runs on <name>`. When a remote task cannot reach its computer
+or was interrupted, its card and page offer `h run it here`; click the card
+action or press `h` over an empty draft to start fresh local work. The old
+attempt is abandoned and its late result never lands. See *Tasks on another
+computer* for limits and the exact recovery sentences.
 
 Opening a task's room gives the keyboard to that room. For a task that accepts
 notes, type one and press `enter` to send it; you do not need to press `alt+t` again first.
@@ -2492,19 +2795,20 @@ column's two words, and elsewhere they do nothing.
 **The walk stops at this conversation's last job, after its last task.** The roster holds
 this conversation's work, then the jobs section under it, so `↓` walks both and clamps at
 the bottom rather than carrying on into the project's record. Old tasks from earlier
-sessions are on the sessions place, reached from the column's own `ctrl+. earlier` line, from
+sessions are on the activity page, reached from the column's own `ctrl+. earlier` line, from
 `ctrl+.` or from `/history`; `enter` on an `earlier` row there goes inside that task's
 card. In a directory whose earlier sessions ran tasks but where **this** conversation has
 run none and started no jobs, `alt+t` falls through: there is nothing on the column to
 put a cursor on. A session that has only started a server still has the jobs section, so
 `alt+t` takes it.
 
-**The column's other lines take no cursor.** Its `standing` section, and the two `+` rows
-(`+ /task`, `+ /standing`), are the pointer's; the walk skips them. The `jobs` section does
-take the cursor: the label, then every job row the column actually drew. Their keyboard
-equivalents for standing are the commands themselves: `/standing` opens the standing orders
-page, and typing `/task ` is exactly what pressing `+ /task` puts in the box. `enter` on the
-`jobs` label toggles the section; `enter` on a job row opens that job's page.
+**The column's other lines take no cursor.** Its `automations` section, and the two `+`
+rows (`+ /task`, `+ /automations`), are the pointer's; the walk skips them. The `jobs`
+section does take the cursor: the label, then every job row the column actually drew. The
+keyboard equivalents of the pointer's lines are the commands themselves: `/automations` (or
+`alt+7`) opens the automations place, and typing `/task ` or `/automations ` is exactly what
+pressing its `+` row puts in the box. `enter` on the `jobs` label toggles the section;
+`enter` on a job row opens that job's page.
 
 **Under 60 columns the TASKS PAGE this column reaches is a thumb's, not a keyboard's**: the
 column itself is unchanged, and its own keys are the ones above. The page's rows become
@@ -2526,8 +2830,9 @@ while one can, `ctrl+g` backgrounds the command instead.
 drawn in ink, and clicking anywhere on that edge opens the column again. Clicking the
 `alt+l` at the right of the column's header while it stands closes it**, so the pointer can
 go both ways. `alt+l` works with no tasks at all: the column stands with only its header,
-its `+ /task` and `+ /standing` doors, and the `ctrl+. earlier` door under them if earlier
-sessions ran anything, and either way an empty column is still a column to close. Under 100
+its `+ /task` door — and `+ /automations` under it where this window can keep
+automations — and the `ctrl+. earlier` door under them if earlier sessions ran anything,
+and either way an empty column is still a column to close. Under 100
 columns there is no column beside the conversation, and `alt+l` lays it over the body
 instead. On the untouched empty screen there is no column yet; there the key is a first
 keystroke like any other: the greeting goes and the key then closes the column it would
@@ -2542,10 +2847,12 @@ deliberately **not** taken here — it falls through to the message box's
 back-navigation.
 
 **Inside a program's room** — a task handed to senior-dev — `ctrl+y` turns the page
-between the actions it took and its raw calls to its model, `ctrl+o` folds its brief, and
-the box sends nothing. While it works the keys row under the box reads
+between the actions it took and its raw calls to its model, `ctrl+o` opens its whole brief
+as the page (scroll it like the page) and closes it again, and the box sends nothing.
+While it works the keys row under the box reads
 `/stop · x with empty input · esc main · ctrl+y calls`, ending `ctrl+y actions` while the
-calls are showing; once it has ended the row is the `ctrl+y` clause alone.
+calls are showing and `ctrl+o close brief` while the brief is; once it has ended the row
+is that last clause alone.
 
 **`up` and `down` in a room mean what they mean in the message box**, in the same order:
 inside a multi-line message they move the caret; on the first line — or over an empty box
@@ -2618,7 +2925,7 @@ A program's task page — senior-dev's — opens on the actions it took, each un
 of its process. **`ctrl+y` turns it to the raw calls** it made to its model: what it sent,
 what the model answered, which model it was, and the call in flight. `ctrl+y` again turns
 it back. It works in the program's room, whichever door opened it — its row, its card, or
-the tasks place — and the key row names it: `ctrl+y calls` over the actions, `ctrl+y actions`
+the activity page — and the key row names it: `ctrl+y calls` over the actions, `ctrl+y actions`
 over the calls. Every page opens on the actions.
 
 It is a chord, so it never costs a character: the room's box keeps what you typed. It is
@@ -2686,8 +2993,8 @@ or a part of one it handed out itself:
 **`d` you decide is not on a landing's row.** The three answers and the way out are the
 whole of it, and no key on this surface ever does something that is not drawn on the screen
 in front of you. Where a landing draws each answer on a line of its own — the one road that
-does, because its `[a]` moves files of yours — `d you decide` is on it. The standing
-choice is `task.settle` in `/settings` under Session, and it is the right place for it: a
+does, because its `[a]` moves files of yours — `d you decide` is on it. The lasting
+choice is `task.settle` in `/settings` under Tasks, and it is the right place for it: a
 letter that hands one landing over changes nothing about the next one.
 
 While `task.settle` is `auto` the reason row also reads `codeaf is deciding`; the answers
@@ -2745,9 +3052,9 @@ Only the left button acts. A press is resolved in this order:
    follows it, and a second press on the same row opens it — on a frame too narrow for that
    pane one press opens, as it always did; a press on a section word or on
    empty padding does nothing. Inside an old task's record card, the head row and the foot
-   go back to the list and its body is read. On standing, spend and search a press on a
-   row opens it on the first press too; on memory it opens a line's card, or folds a
-   shelf. On home a click puts the cursor on a row and a second click opens it. On the rewind timeline a click places the pick and a click on the
+   go back to the list and its body is read. On automations and spend a press on a
+   row opens it on the first press too — an automation's row opens its history; on memory
+   it opens a line's card, or opens or folds a group. On home a click puts the cursor on a row and a second click opens it. On the rewind timeline a click places the pick and a click on the
    point already placed does the rewind.
 2. An approval question block, then a connect offer, then a harness offer.
 3. The harness panel, the permissions panel, the connections panel — a press on a row
@@ -2772,17 +3079,16 @@ Only the left button acts. A press is resolved in this order:
    Within the column, its own lines are asked before its task rows: the header's words
    (the other word brings its view to the front, and the `alt+l` at the right closes the
    column), a needs-you band row (it opens its thing), a group heading (it opens or folds
-   the group), a Traffic row, a `+ /task` or `+ /standing` row (it types that command into
-   your message box), and a row in the `standing` section (it opens `/standing` with the
-   cursor already on that order). Whatever lights under the pointer is exactly what a press
-   there does.
+   the group), a Traffic row, a `+ /task` or `+ /automations` row (it types that command
+   into your message box), and a row in the `automations` section (it opens `/automations`
+   with the cursor already on that automation). Whatever lights under the pointer is
+   exactly what a press there does.
 9. The figures on the status row: the **money figure** (`$0.14`) and the cache beside it,
    which open the **Spending** tab of `/settings`; and the **context meter**
    (`66.8k/1.3M · 5%`) and the compaction forecast, which print `/status`. Each brightens
    under the pointer over its own cells to say it is a door. The model's name is on the
    line **above** the message box and opens the model picker, and the **thinking rung**
-   beside it walks one rung up the ladder; the `◦ N standing orders`
-   count is at the foot of the task column and opens the standing orders page. A press
+   beside it walks one rung up the ladder. A press
    elsewhere on the status row falls through — the rest of it is readings, not controls.
    On a narrow terminal the whole two-row deck answers.
 10. A message of yours **waiting** for the answer to finish, in the block above the
@@ -2829,11 +3135,19 @@ under the pointer".
 
 ## Scrolling
 
-The wheel moves three rows per notch, on whichever surface owns the frame. It is
-routed to copy mode, then the settings panel, then the task page, then home, then the
-rewind timeline, then the status deck, then the phone tool sheet, then the fullscreen
-roster, then **the task column** when the pointer is over it, then an open room, and
-otherwise the conversation.
+The wheel usually moves three rows per notch on the surface that owns the frame.
+The context chooser answers first, then the conversation switcher (one row a notch),
+copy mode, questions, the crew panel, and `/model`. Next come the task composer's
+model list, a settings slot or role's model list, and home's draft model list: each
+walks its own cursor, clamped at both ends, with the page beneath unchanged.
+
+With those lists closed, the page navigation row answers before settings, the task
+page, home and the other places. Next come the rewind timeline, the status deck,
+the phone tool sheet, conversation tabs, an open command menu, the fullscreen roster,
+**the task column** under the pointer, an open question room or task room, and
+otherwise the conversation. Each list whose window follows its cursor stops at its
+own ends. A task's decision sheet or move menu absorbs the wheel, and an open design
+wall handles it before the context chooser.
 
 On the settings panel, the task page, home, the rewind timeline and the fullscreen roster
 the wheel walks the **cursor** rather than a scroll offset of its own, because on those the
@@ -2848,6 +3162,8 @@ Reaching the bottom **re-arms sticking**, so new replies follow along again. Scr
 up drops out of it.
 
 `pgup` and `pgdown` move the height of the view minus one row, never fewer than one.
+
+## Jump to the latest replies — the latest chip and ctrl+l
 
 **The jump-to-latest chip** is one dim chip at the left edge reading `↓ latest · ctrl+l`
 — `v latest · ctrl+l` on the linear tier — and it appears only when you are parked
@@ -2961,8 +3277,7 @@ press a key or press `ctrl+s` again. While the pointer is out, the row under the
 box reads exactly `drag to select · any key ends it`. That line is how you tell this apart
 from everything else here.
 
-**The `ui.mouse` setting is off.** It is **on** by default — `/settings`, the Display
-section, the row labelled `mouse`. With it off, codeaf never asks your terminal to report
+**The `ui.mouse` setting is off.** It is **on** by default — `/settings`, the General category, the row labelled `mouse interaction`. With it off, codeaf never asks your terminal to report
 the pointer at all: no hover, no click, no wheel, and your terminal keeps drag-select
 permanently. `/select` then says `your terminal already has the pointer — drag to select.`
 
@@ -2978,7 +3293,7 @@ snapshot.
 
 **The terminal is too narrow for the word you are aiming at.** The top line folds its
 trailing places into `more ▾` as the frame narrows; click `more ▾` and pick the place from
-its menu. `tab`, `shift+tab` and `alt+1`…`alt+9` still go everywhere.
+its menu. `tab`, `shift+tab` and `alt+1`…`alt+8` still go everywhere.
 
 **A file path is your terminal's click, not codeaf's** — usually **cmd+click**
 (ctrl+click on Linux). If a plain click on a path does nothing, that is why.
@@ -2998,7 +3313,7 @@ own screen; it was taken out the same day.)
 
 Freezing looks like nothing when nothing is moving — the rows stay where they are on
 purpose. What tells you the freeze is on is the keys row, which reads exactly
-`v select · a block · y yank · esc`, the highlighted cursor row, and the status word
+`↑↓ move · v select · a block · enter copy · esc`, the highlighted cursor row, and the status word
 `COPY`. `esc` always leaves.
 
 | Chord | What it does |
@@ -3008,7 +3323,7 @@ purpose. What tells you the freeze is on is the keys row, which reads exactly
 | `home`, `end` | Jump to top or bottom |
 | `v` | Drop or lift the mark |
 | `a` | Take the block under the cursor |
-| `y` | Yank the selection |
+| `enter`, `y` | Copy the selection, or the cursor's line when no range is marked |
 | `esc`, `ctrl+b`, `q` | Leave |
 
 Copy mode takes **every other key too**, and does nothing with them.
@@ -3017,11 +3332,15 @@ Copy mode takes **every other key too**, and does nothing with them.
 to widen to the whole answer around it. A blank row belongs to nothing, and `a` there
 does nothing.
 
-`y` **stays** in copy mode and lifts the mark, so a second `y` cannot copy the same
+Copying **stays** in copy mode and lifts the mark, so a second copy cannot copy the same
 span by accident.
 
 The status line reads exactly `COPY`, or `COPY · N lines` when more than one line is
-selected. The row under the box reads `v select · a block · y yank · esc`.
+selected. After copying it reads `COPY · clipboard sent` until you move or change
+the selection. This confirms that codeaf sent the clipboard write; your terminal
+must permit clipboard access. The row under the box reads
+`↑↓ move · v select · a block · enter copy · esc`.
+Narrow terminals keep `enter copy` visible while dropping the other clauses.
 
 ## What copy mode copies, and what it refuses
 
@@ -3061,7 +3380,7 @@ stripped off it.
 
 Three chords carry unrelated meanings. Which one you get depends on where you are.
 A fourth, `alt+e`, carries **one** meaning on several surfaces — move the thinking rung of
-the thing you are standing on — and its own section below has the table.
+the thing you are looking at — and its own section below has the table.
 
 **`ctrl+.` — two meanings, and the two screens can never both be up:**
 
@@ -3070,7 +3389,7 @@ the thing you are standing on — and its own section below has the table.
 | in a conversation | every task this project has run — the same list `/history` opens |
 | on a place | draws the key map, exactly as `alt+.` (`opt+.`) does — **only** on terminals that report they can send `ctrl+<digit>` |
 
-A place takes the whole frame, so while one is standing the conversation's keys are not
+A place takes the whole frame, so while one is up the conversation's keys are not
 under it at all. Where your terminal has not reported that it can send `ctrl+.`, the place
 reading simply does not exist and the chord does nothing there.
 
@@ -3119,8 +3438,8 @@ Two more chords surprise people:
   when there is text, open the most recent thinking block when there is not.
 - **`ctrl+w` closes a tab wherever you press it**: in a conversation the tab in front,
   and while the **switcher** is up the tab of the conversation under the cursor — the card
-  has taken the whole keyboard by then. Neither one puts the conversation away; that is
-  `ctrl+e` on home. In the message box the word kill it used to be is `alt+backspace`.
+  has taken the whole keyboard by then. Neither one deletes the conversation; `ctrl+e` on
+  its row on home asks to. In the message box the word kill it used to be is `alt+backspace`.
 - **`ctrl+k` means one thing now**, and it is an edit: delete to the end of the line, in
   the message box and in every filter box. It opened the conversation switcher until that
   card moved to `alt+k`, and it saved a harness design from inside that design's room until
@@ -3132,51 +3451,52 @@ movement. `ctrl+f` never is — it always moves the caret right.
 ## alt+e — how hard the thing you are looking at thinks, and making this one task think harder
 
 `alt+e` moves one step up the thinking ladder — `low`, `medium`, `high`, `xhigh`, `max` —
-and it moves the rung of **the thing you are standing on**. One chord, three scopes:
+and it moves the rung of **the thing you are looking at**. One chord, three scopes:
 
 | Where you are | What moves |
 |---|---|
-| The message box, typing or empty | **This conversation's** rung — the one on the legend above the box, beside the model, see *The thinking chip above the message box* |
+| The message box, typing or empty | **This conversation's** rung — the one on the legend above the box, beside the model, see *What is the chip above the message box — the thinking chip, `alt+e`, `/effort`, and how to make this one chat think harder* |
 | The task roster holds the keyboard (`alt+t`) and the cursor is on a task | That task's rung |
 | You are inside a task's page | That task's rung |
-| Home, with the cursor on a standing item's row — in `needs you` or `standing` | That item's rung |
+| Home, whatever row the cursor is on | **The next conversation's** rung — the effort word after the model's colon on the rule above home's box, carried onto the conversation `enter` opens |
 
-Everywhere else it does nothing at all. A conversation row on home is deliberately not on
-the list: a conversation's rung belongs to the window that conversation is open in, where
-the rung on the legend above its message box moves it — by this chord, by a press on it, or
-by `/effort`.
+Everywhere else it does nothing at all: the other places, a program's page, and the
+automations — an automation has no thinking rung. No conversation row on home is a scope:
+a conversation's rung belongs to the window that conversation is open in, where the rung
+on the legend above its message box moves it — by this chord, by a press on it, or by
+`/effort`.
 
-**The machine's own default is not one of the scopes.** It used to be — home had a state
-where the cursor stood on no row at all and the right-hand side became a card about the
-machine, and this chord moved the install's rung from there. That state is gone: `↑` off the
-top of the column on home stays on the top row, and there is no machine card. To change how hard this machine thinks by
-default, open `/settings` and walk to the **`thinking`** row, which is the setting both
-roads always wrote.
+**The machine's own default is not one of the scopes.** Home once had a card about the
+machine, and this chord moved the install's rung from it; there is no machine card now. To
+change how hard this machine thinks by default, open `/settings` and walk to the
+**`thinking`** row, which is the setting both roads always wrote.
 
-**It climbs, and what happens off the top is the scope's own answer.** Each press goes one
-rung up. This conversation's rung, a task's rung, and the level `ctrl+t` dials onto one
-model in `/model` come back to `auto` off the top — the surface is the only door that sets
-any of them, so it has to be the door that clears them, and clearing hands the work back
-to whatever stands over it. `/effort auto` and the top row of `/effort` clear the
-conversation in one move instead of walking to it. (This conversation's rung wrapped from
-`max` back to `low` until 2026-09-15, which left `auto` — the state a fresh install is in
-— reachable only by name.) **A standing item's rung is the one that never returns to
-"nobody said"**: it wraps from `max` back to `low`, and it is cleared where its rung is
-written down.
+**It climbs, and off the top it comes back to `auto`.** Each press goes one rung up. This
+conversation's rung, a task's rung, home's next-conversation rung, and the level `ctrl+t`
+dials onto one model in `/model` all come back to `auto` off the top — the surface is the
+only door that sets any of them, so it has to be the door that clears them, and clearing
+hands the work back to whatever stands over it. `/effort auto` and the top row of
+`/effort` clear the conversation in one move instead of walking to it. (This
+conversation's rung wrapped from `max` back to `low` until 2026-09-15, which left `auto` —
+the state a fresh install is in — reachable only by name.)
 
-**The rung reads as a quiet clause where the thing already states its facts.** A task's is
-under `Task setup` (or `Next run setup` after it settles) in the expanded
-task page, and in the compact header and roster figures when there is room. An item's is on that item's card. The machine's own is the `thinking` row of
-`/settings`. A thing nobody has dialled says nothing, which is not the same as `low`.
+**The rung reads as a quiet clause where the thing already states its facts** — that is
+what `thinking high` says. A task's is under `Task setup` (or `Next run setup` after it
+settles) in the expanded task page, as `Thinking · high`, and in the compact header and
+roster figures when there is room; there a rung nobody has dialled says nothing, which is
+not the same as `low`. The next conversation's is on the rule above home's box. The
+machine's own is the `thinking` row of `/settings`. No card on home says it: home's cards
+carry no thinking clause.
 
 **On a task it lands on the next call, not this one.** A worker already running keeps the
 rung it started with, so the line codeaf writes says so: `task 7 · thinking · high · its
 next call takes it`. On an ordinary task that has finished, it instead saves
 the choice for the next continuation. The completed attempt stays unchanged.
 
-**Every card that takes it says so.** The card's dim legend reads `alt+e think harder`,
-and it is drawn only where the key would work. A window with nowhere to write
-the setting does not offer it.
+**Where it is named.** The roster's hint line ends `alt+e think harder · esc` on a task
+whose rung can move, and drops the clause where the key would not work; the keys row under
+the message box, and home's, read `alt+e effort`. A window with nowhere to write the
+setting does not offer it.
 
 ## Chords that are not bound
 
@@ -3193,14 +3513,14 @@ answer:
 | `ctrl+k` | **Bound, in every box**: delete from the caret to the end of the line, the pair to `ctrl+u`. It does not eat the newline. It was the conversation switcher until that moved to `alt+k` (`opt+k` on a Mac) to give this letter back to the message box |
 | `alt+k` | **The switcher**: the card of every conversation this terminal has open. On a Mac it is `opt+k`, and it needs "use option as meta" turned on in your terminal — see "Why alt+k and not ctrl+k or ctrl+tab" |
 | `ctrl+r` | Bound. In the message box it is **spell it out** — see "Make my prompt better" above — in the `/files` list it opens the folder a file is in, and in the `/model` picker it fetches the newest model list. Nowhere else |
-| `alt+e` | **Bound**, on three surfaces: it moves how hard the thing you are standing on thinks — this conversation from the message box, a task, or a standing item on home. The machine's own default is the `thinking` row of `/settings` and is not on this chord. See "The thinking chip above the message box" and "alt+e — how hard the thing you are looking at thinks". Anywhere else it does nothing. On macOS it is shown as `opt+e`; the terminal must send Option as Alt/Meta, as for the other Option shortcuts |
-| `ctrl+x` | Bound in three places: it drops a harness design from inside its room; on home it stops a standing item for good; and on a `tasks` row of home that this window holds it asks to stop that task (`ctrl+x stop it` on the `alt+.` map; the foot under a field row is the resting sentence and does not name it). Not bound anywhere else |
+| `alt+e` | **Bound**, on three surfaces: it moves how hard the thing you are looking at thinks — this conversation from the message box, a task, or on home the next conversation. An automation has no rung to move. The machine's own default is the `thinking` row of `/settings` and is not on this chord. See "What is the chip above the message box — the thinking chip, `alt+e`, `/effort`, and how to make this one chat think harder" and "alt+e — how hard the thing you are looking at thinks". Anywhere else it does nothing. On macOS it is shown as `opt+e`; the terminal must send Option as Alt/Meta, as for the other Option shortcuts |
+| `ctrl+x` | Bound in two places: inside the paste editor it discards that paste (`ctrl+x discards this paste`); and on a `tasks` row of home that this window holds it asks to stop that task (`ctrl+x stop it` on the `alt+.` map; the foot under a field row is the resting sentence and does not name it). It stops no automation — that is `→` then `s` on `/automations` — and it no longer drops a harness design. Not bound anywhere else |
 | `ctrl+y` | **Bound** on a program's task page: it turns the page between the actions the program took and its raw model calls; on a Home project row and in the `/files` list it copies the path under the cursor. Nowhere else |
 | `ctrl+z` | **Bound**: undo in every box, with `ctrl+shift+z` to redo — see "Undo what I typed" |
-| `ctrl+<digit>` | **Bound as a second spelling of the place keys, on the terminals that report they can send it.** `ctrl` and a digit has no encoding in the scheme most terminals speak, which is why `alt+1` … `alt+9` (`opt+1` … `opt+9` on a Mac) are the first spelling and always will be, but a terminal running the kitty keyboard protocol sends it and says so, and where that report arrives `ctrl+1` … `ctrl+9` reach the same eight places. The map's line says `alt+1…9 or ctrl+1…9 go to a place` exactly when the alias is live. Where the terminal has said nothing, the chord does nothing and is never drawn |
-| `ctrl+.` | Two meanings, on two screens that cannot both be up. In a conversation it is every task this project has run (`/history`); while a place is standing it draws the key map, on the terminals that can send `ctrl+<digit>` |
-| `alt+<letter>` | Bound **only where a place says so, and only on that place**. `alt+s` changes the shelf on the memory place; `alt+b` and `alt+f` are the word jumps inside every box and are never taken by a place. Every other `alt+<letter>` does nothing |
-| `shift+←` `shift+→` `shift+↑` `shift+↓` | The **time window** of a place that has one: `shift+←→` moves it by its own length, `shift+↑↓` changes how coarse it is. Three places have one — tasks (when it ran), standing (when it fired) and spend (which days) — and each draws the same control on its head row, `shift+← aug 12 – aug 25 →` with `shift+↑ coarser` beside it. Anywhere else, on a terminal too narrow to draw the control, and (for the zoom alone) on a line with no room for its clause, they do nothing |
+| `ctrl+<digit>` | **Bound as a second spelling of the place keys, on the terminals that report they can send it.** `ctrl` and a digit has no encoding in the scheme most terminals speak, which is why `alt+1` … `alt+8` (`opt+1` … `opt+8` on a Mac) are the first spelling and always will be, but a terminal running the kitty keyboard protocol sends it and says so, and where that report arrives `ctrl+1` … `ctrl+8` reach the same seven places and the chats destination. The map's line says `alt+1…8 or ctrl+1…8 go to a place` exactly when the alias is live. Where the terminal has said nothing, the chord does nothing and is never drawn |
+| `ctrl+.` | Two meanings, on two screens that cannot both be up. In a conversation it is every task this project has run (`/history`); while a place is up it draws the key map, on the terminals that can send `ctrl+<digit>` |
+| `alt+<letter>` | Bound **only where a place says so, and only on that place** — and no place binds one today (the old memory place's `alt+s` shelf walk is gone). `alt+b` and `alt+f` are the word jumps inside every box and are never taken by a place. Every other `alt+<letter>` does nothing |
+| `shift+←` `shift+→` `shift+↑` `shift+↓` | The **time window** of a place that has one: `shift+←→` moves it by its own length, `shift+↑↓` changes how coarse it is. Two places have one — activity (when it ran) and spend (which days) — and each draws the same control on its head row, `shift+← aug 12 – aug 25 →` with `shift+↑ coarser` beside it. Anywhere else, on a terminal too narrow to draw the control, and (for the zoom alone) on a line with no room for its clause, they do nothing |
 | `ctrl+h` | Deliberately not bound, because some terminals send plain `backspace` as `ctrl+h` |
 
 A key that is not bound falls through to "does this key carry text". If it carries
@@ -3254,11 +3574,11 @@ This holds however the row was changed — in the panel, or by asking codeaf to 
 `change_setting`. The row is written straight away and the transcript says so; the screen
 picks it up when the turn ends.
 
-The **background after** row is different. Its key is
+The **background shell commands after** row is different. Its key is
 `bash.background_after_seconds`, and the session engine and the visible countdown arm
 from it together at launch. A change lands on the **next session**, not at the end of the
 current turn. Because this row controls how hard the machine may be worked,
-`change_setting` refuses it; open `/settings`, choose the Safety tab, and change the row
+`change_setting` refuses it; open `/settings`, choose the Tasks category, and change the row
 yourself.
 
 With `ui.mouse` off, every drag belongs to your terminal permanently, and `ctrl+s` has
@@ -3282,7 +3602,9 @@ Opening **latches** your choice during streaming. An opened live block shows the
 whole buffer, not the 3-line window. Completion still folds the whole turn’s work.
 
 An expanded block is capped at **200 rows**, and says how much is held back. The token
-count is an estimate at 4 bytes per token.
+count is an estimate at 4 bytes per token. Before enough text arrives to estimate one
+token, the count is absent: `thinking · ctrl+e`, or `thought for Ns · ctrl+e` after
+the block collapses. The label and disclosure stay available.
 
 **Reasoning is never written to the session file.** A resumed conversation shows the
 answers, not the thinking.
@@ -3440,6 +3762,9 @@ live-applies on the next render; work stays indented in either mode.
 - **Tasks, rooms, proposals and the roster**: the tasks pages.
 - **Rewind**, which `esc` `esc` opens quick and `/rewind` opens whole: the sessions and
   rewind page.
+- **Automations** — reminders, scheduled work and watches, their schedules and what their
+  runs came to: the automations page. Their keys are above, in *Keys on /automations and
+  on an automation's card*.
 
 ## Starting a new chat with plus
 
@@ -3505,3 +3830,66 @@ Press `alt+k` (`opt+k` on macOS) to open the chats menu from a conversation.
 It lists the same open tabs as Home, in the tab strip's order. Select one and press
 Enter. Closed conversations are behind the menu's fold; Home also keeps up to
 three recently closed conversations dimmed below the open list.
+
+## How do I make this one chat think harder — can I click the thinking level
+
+Press `alt+e` (`opt+e` on a Mac) or click the effort word beside the model above
+the message box. It cycles `auto`, `low`, `medium`, `high`, `xhigh`, `max`, then
+back to `auto`, without changing your draft. `/effort high` sets a rung directly.
+This changes the current conversation's effort; it does not move other chats or
+a task that has already started.
+
+## How do I stop a task from the chat without opening it
+
+With an empty message box, press `x` when exactly one stoppable task row is
+visible. With more than one, press `alt+t` (`opt+t` on a Mac), select the task
+in the roster, and press `x`. Neither route opens the task room. The stop card
+opens on `keep going`: choose `stop it` and press Enter to confirm, or click
+that answer. Escape cancels the card. A half-typed message is preserved; with
+text in the box, an ordinary `x` types the letter instead.
+
+## suggested replies in the desktop message box — Tab inserts, Escape dismisses
+
+In the desktop app, an idle, empty message box can show a suggested next message
+in your voice instead of its ordinary placeholder. This works in individual,
+crew manager/member, factory manager/step and task-note conversations. It uses
+recent settled messages and the current task or job state. Sometimes no reply
+is needed: the usual placeholder stays, especially while work is running.
+
+Press Tab to insert the suggestion as an editable draft. It does not send,
+approve, resume or change Auto/Manual. Edit it and send normally when ready.
+Escape dismisses it for that context; Shift-Tab keeps normal focus navigation.
+Typing your own words, adding files or opening a command/mention menu takes
+precedence. A late suggestion cannot replace your words or cross conversations.
+
+Generation is one small, cached naming-model request, not a full agent turn.
+Its usage counts toward the conversation and any owning factory job budget.
+It stops at the budget limit or when the conversation closes, and falls back
+quietly if generation fails or the connected engine lacks this capability.
+This is a desktop composer feature; terminal Tab behavior is unchanged.
+
+## Quitting before local saving finishes — no upload receipt yet
+
+The successful `saved here` receipt requires the chat engine to acknowledge that its local transcript and captured work finished saving. A network error alone, or an unanswered closing call, does not prove that. If local closing still has no receipt after about three seconds, it says `still saving on this computer — ctrl+c leaves the written turns here`. If you leave before local saving is confirmed, codeaf says `saving on this computer has not finished; its written turns stay here` and exits unsuccessfully. A confirmed local save that is still uploading uses the successful sync-service receipt instead. A failed local write keeps the `codeaf could not save this chat` sentence.
+
+
+## Saving between different builds — older engine or older window
+
+The new saved-here receipt is enabled only when both the window and engine
+support it. An older engine's successful close stays successful without a
+receipt. An older window receives the ordinary successful reply when the new
+engine saved locally but upload is pending. A local write error remains a
+failure.
+
+When an older engine has not answered before the closing wait ends, the window
+keeps the earlier `codeaf is still saving this chat in the background; unsaved turns stay on this computer.`
+message. A forced interrupt keeps the earlier exit status 130. New progress and
+saved-here words require both builds to support the receipt.
+
+## Quitting several chats — running work and an upload that is pending
+
+A running hosted chat detaches and keeps working. Its successful departure does
+not require a local-close receipt. If another idle chat closed locally and its
+upload failed, quitting still reports that chat as saved here and succeeds.
+A failure writing this computer's saved chat or its kept copies remains a
+failure, including when an upload failed too.

@@ -16,7 +16,7 @@ import (
 // anything else: do I need to do anything? There are three answers
 // ([session.TaskTier]), each has one glyph and one word, and a person who has
 // learned the glyphs has learned the whole system
-// (docs/design/task-states/DESIGN.md).
+//.
 //
 // BEFORE THIS FILE THE SURFACE HAD FOUR TABLES. The rail worked a cell out of
 // the state and the merge word, the roster worked one out of the presence, home
@@ -41,7 +41,7 @@ import (
 // floor forever — a literal cannot know which repertoire the terminal is on —
 // which is how a person with a patched font came to see a proper icon beside
 // every tool call and a bare geometric shape beside every task
-// (docs/design/icons/DESIGN.md). internal/iconlaw fails the build on a state mark
+//. internal/iconlaw fails the build on a state mark
 // spelled anywhere in this package, or in any other surface package.
 
 // glyphRunASCII is the screen reader's own working mark, for the rows that draw
@@ -181,7 +181,7 @@ const tierTitleFloor = 8
 // that survives: the files a conflict names give way first, then the title down
 // to [tierTitleFloor], and only a row with no room for either is cut through the
 // word itself. A sentence that trails off before the one instruction a person
-// needs has spent its cells saying nothing (docs/design/task-states/DESIGN.md).
+// needs has spent its cells saying nothing.
 func tierRow(pal palette, status session.TaskStatus, title string, width int) string {
 	lead := tierGlyph(pal, status) + " "
 	room := width - ansi.StringWidth(lead)
@@ -267,9 +267,10 @@ func tierWordShed(word string) string {
 }
 
 // tierYourCallWord is the word a your-call row wears, for the few rows on this
-// surface that are NOT reading a [session.TaskStatus] — home's standing items
-// and the news lines under them, which are the same fact about a different
-// object: the machine has done what it can and somebody has to say something.
+// surface that are NOT reading a [session.TaskStatus] — the tasks page's heading
+// over that tier, and the line home's needs panel opens with
+// ([needsYourCallLead]) — which carry the same fact: the machine has done what
+// it can and somebody has to say something.
 //
 // IT IS THE ENGINE'S SPELLING AND NOT A SECOND ONE. internal/session keeps the
 // word unexported because no engine caller needs it, so it is written here once
@@ -277,9 +278,3 @@ func tierWordShed(word string) string {
 // the two have not drifted. The words it replaced — `needs your look`, `awaiting
 // review`, `unverified` — were three surfaces' private names for one reading.
 const tierYourCallWord = "your call"
-
-// tierReasonSep hangs a reason off that word, for the same rows: `your call ·
-// the fix touches migrations`. It is [tierSep] under another name because a row
-// composed by hand and a row composed by [session.TaskStatus.RowWord] must be
-// punctuated identically or the eye reads two kinds of row.
-const tierReasonSep = tierSep

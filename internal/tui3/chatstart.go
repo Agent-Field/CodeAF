@@ -62,7 +62,7 @@ import (
 // creation before detaching it when doing so would strand its unsent words.
 const startDraftUnownedWord = "finish or clear the draft in the current chat before starting another"
 
-// startKeepsLeaving is `+`'s one amendment to what a create may CLOSE.
+// startKeepsLeaving keeps the draft behind either new-conversation surface.
 //
 // A FRESH CONVERSATION HOLDING AN UNSENT SENTENCE IS KEPT. /new's exception ends
 // a fresh and empty conversation because nothing is in it and the draft goes with
@@ -74,11 +74,11 @@ const startDraftUnownedWord = "finish or clear the draft in the current chat bef
 // exists to prevent. Kept, the words stay in their own conversation and come back
 // by pressing its tab.
 //
-// IT IS ASKED OF THE START PAGE ONLY. Every other caller of the door is standing
-// in the conversation it is about to leave, where carrying the box forward is the
-// promise rather than the leak.
+// HOME MAKES THE SAME PROMISE. Its new conversation starts with its own box and
+// tray, while the conversation behind it keeps the draft somebody left there.
+// /new inside a conversation still carries the draft forward.
 func (a *app) startKeepsLeaving() bool {
-	if !a.startingChat() || a.mainComposer().empty() {
+	if (!a.startingChat() && !a.at(pageHome)) || a.mainComposer().empty() {
 		return false
 	}
 	return a.agent != nil && a.convKey(a.file) != ""
@@ -415,9 +415,14 @@ func (a *app) startChatOpen(slot int) tea.Cmd {
 // A conversation holding an unsent sentence is not one the create may close
 // ([app.startKeepsLeaving]) — because the words a `+` promised to leave where
 // they were cannot be left anywhere if their owner is ended.
-func (a *app) startChatEnter(marked bool) tea.Cmd {
+func (a *app) startChatEnter() tea.Cmd {
 	if !a.startingChat() {
 		return nil
+	}
+	// A PAIR LINK IS NOT A FIRST MESSAGE: it opens no conversation, and it is
+	// answered before one is made (approve.go's [app.takePairLink]).
+	if cmd, took := a.takePairLink(); took {
+		return cmd
 	}
 	// A FULL TRAY IS A MESSAGE, which is input.go's law about enter: a picture
 	// with no words is not an empty message. Anything else is a person pressing
@@ -435,22 +440,16 @@ func (a *app) startChatEnter(marked bool) tea.Cmd {
 		return nil
 	}
 	page := a.liveComposer()
-	cmd, started := a.renewRefusing(a.startSay)
-	if !started {
-		// The door refused and said so on the page. Nothing was put down —
-		// [app.renew] asks before it detaches — so the words are still in the box,
-		// the conversation behind is still running, and the person can press enter
-		// again or escape back to it.
-		return nil
-	}
-	a.startBack = startBack{}
-	a.startKept = composerState{}
-	// The surface has had its greeting: this page WAS one, and a conversation
-	// opening under it must not raise a second.
-	a.welcome = welcome{spent: true}
-	a.putComposer(page)
-	send := a.enterLine(marked)
-	return tea.Batch(cmd, send)
+	cmd := a.renewLater(a.startSay, func() tea.Cmd {
+		a.startBack = startBack{}
+		a.startKept = composerState{}
+		// The start page was the greeting; opening its conversation must not
+		// raise another one over the first message.
+		a.welcome = welcome{spent: true}
+		a.putComposer(page)
+		return a.enterLine()
+	})
+	return tea.Batch(cmd, a.previewConversation(page.box.String()))
 }
 
 // startChatKey is the page's claim on the keyboard, and it is four keys wide.
@@ -478,14 +477,14 @@ func (a *app) startChatKey(name string) (tea.Cmd, bool) {
 		// The greeting's own walk, on the greeting's own terms: only over an empty
 		// box, because a person editing a sentence is moving a caret.
 		return a.welcomeKey(name)
-	case "enter":
+	case "enter", "ctrl+enter":
 		if a.typedListOpen() {
 			return nil, false
 		}
 		if a.welcome.sel >= 0 && a.welcome.sel < len(a.welcome.recent) && a.input.empty() {
 			return a.startChatOpen(a.welcome.sel), true
 		}
-		return a.startChatEnter(false), true
+		return a.startChatEnter(), true
 	}
 	return nil, false
 }
@@ -517,7 +516,7 @@ func (a *app) startMenuEnter() tea.Cmd {
 	// dispatch that is not made here; the line has to be in the composer for the
 	// page to send it, because what the page sends is what is in the composer.
 	a.input.setText(word)
-	return a.startChatEnter(false)
+	return a.startChatEnter()
 }
 
 // typedListOpen reports whether one of the lists that hang under the draft has

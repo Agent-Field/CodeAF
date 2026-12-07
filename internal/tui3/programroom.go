@@ -23,10 +23,9 @@ package tui3
 // is the line the stored page pins under its title, and `x` stops the run
 // through the store's own door, as the stored page's `x` does.
 //
-// THE BOX SENDS NOTHING. A program reads no message — nothing a person types
-// reaches senior-dev once it is running — so the placeholder says so, and
-// enter over a sentence says it again on the page and keeps the sentence in the
-// box, where the refusal's door (the conversation) can still take it.
+// THE BOX SENDS ONLY WHILE THE PROGRAM LISTENS. Otherwise the placeholder
+// says why, and enter repeats that fact while keeping the sentence in the box,
+// where the refusal's door (the conversation) can still take it.
 
 import (
 	"strconv"
@@ -48,9 +47,16 @@ type programRoom struct {
 	readAt  time.Time
 	reading bool
 	// briefFull says the head's dropdown is open: the whole brief the program
-	// was handed, drawn between the head's rules ([app.programHeadBriefRows]).
-	// It opens shut, and `ctrl+o` or a press on the dropdown turns it.
+	// was handed is the room's body, as a document (programbrief.go). It opens
+	// shut, and `ctrl+o` or a press on the dropdown turns it
+	// ([app.turnProgramBrief]).
 	briefFull bool
+	// steps is where the room's scroll stood on the steps when the brief was
+	// opened over them, for the brief to hand back when it shuts.
+	steps struct {
+		offset int
+		stick  bool
+	}
 	// briefSpan is where the dropdown was drawn on the title row, for the
 	// press that turns it ([app.programBriefPress]).
 	briefSpan hudSpan
@@ -75,6 +81,76 @@ var programRoomRefusal = refusal{
 
 // programRoomNoMessages is the fact's tail after the program's own name.
 const programRoomNoMessages = " reads no messages"
+
+// programRoomNoMore is the fact's tail for a program that listened and has
+// stopped, before its own reason.
+const programRoomNoMore = " reads no more messages"
+
+// listens reports whether the program on this page reads messages now: its
+// record says it listens and it has not stopped (delegate's inbox.go).
+func (p *programRoom) listens() bool {
+	program := p.page.Program
+	return program != nil && program.Listening && program.InboxClosed == ""
+}
+
+// programSteerLane is the box's placeholder over a program that listens.
+func programSteerLane(name string) string {
+	if name == "" || name == convProgramFallback {
+		name = "the program"
+	}
+	return "Tell " + name + " something"
+}
+
+// programSteerSentWord is said under a line a listening program was sent:
+// when it reads it, and where the page shows that it has.
+func programSteerSentWord(name string) string {
+	if name == "" || name == convProgramFallback {
+		name = "the program"
+	}
+	return "sent · " + name + " reads it before its next model call"
+}
+
+// programRoomSteer sends a line to a program that listens: through the plan's
+// note door, which the program's worker copies into its inbox, off the loop.
+// The line leaves the box once it is sent; a refusal — the program handed in a
+// moment ago — puts the reason on the page.
+func (a *app) programRoomSteer(line string) tea.Cmd {
+	room := a.room
+	agent, ok := a.planReader()
+	if room == nil || room.program == nil || !ok {
+		a.roomNote(roomUnavailableRefusal.line())
+		return nil
+	}
+	words := a.pastesUnfolded(line)
+	keep := a.steerComposerNow()
+	id, gen := room.program.page.Row.ID, room.gen
+	name := convProgramName(room.program.page)
+	a.pastes = nil
+	a.input.reset()
+	a.endRecall()
+	a.closeLists()
+	return a.offLoop(func() func(bool) tea.Cmd {
+		err := agent.PlanNote(id, words)
+		return func(bool) tea.Cmd {
+			if a.room == nil || a.room.gen != gen || a.room.program == nil {
+				return nil
+			}
+			if err != nil {
+				// A REFUSAL KEEPS THE PERSON'S WORDS AND THEIR PASTES. A newer
+				// draft stays theirs too, so only an untouched box is restored.
+				if len(a.input.value) == 0 {
+					state := a.liveComposer()
+					state.box, state.pastes = keep.box, keep.pastes
+					a.putComposer(state)
+				}
+				a.roomNote(err.Error())
+				return nil
+			}
+			a.roomNote(programSteerSentWord(name))
+			return a.programRoomRead()
+		}
+	})
+}
 
 // programOf is the open room's program, and nil on every other page.
 func (a *app) programOf() *programRoom {
@@ -305,9 +381,18 @@ func (a *app) programRoomRows(width int) []row {
 	p.inner = inner
 	pal := a.pal
 	var out []row
-	// THE BRIEF IS THE HEAD'S (its dropdown), so the actions open the body; and
-	// every action with more to show is a press that opens its whole step.
-	lines, keys := a.programBodyRows(p.page, inner, p.briefFull, p.calls, !a.programHeadsRoom(), p.open)
+	// THE BRIEF IS THE HEAD'S DROPDOWN, and while it is open the brief IS the
+	// body, whole, as a document the room's scroll reads (programbrief.go). Shut,
+	// the actions open the body, and every action with more to show is a press
+	// that opens its whole step.
+	var lines []string
+	var keys []int64
+	if a.programBriefShown() {
+		lines = a.programBriefDocument(p.page.Description, inner)
+		keys = make([]int64, len(lines))
+	} else {
+		lines, keys = a.programBodyRows(p.page, inner, p.briefFull, p.calls, !a.programHeadsRoom(), p.open)
+	}
 	for i, line := range lines {
 		r := row{text: line, entry: -1}
 		if keys[i] != 0 {
@@ -365,8 +450,28 @@ func (p *programRoom) programSay(text string) {
 func (a *app) programRoomRefusal() refusal {
 	out := programRoomRefusal
 	if p := a.programOf(); p != nil {
-		if name := convProgramName(p.page); name != "" && name != convProgramFallback {
+		name := convProgramName(p.page)
+		named := name != "" && name != convProgramFallback
+		if named {
 			out.what = name + programRoomNoMessages
+		}
+		// A DECLARED LISTENER STILL STARTING HAS NOT REFUSED THE CAPABILITY.
+		// The page names the same wait as the conversation's note door.
+		if program := p.page.Program; program != nil && program.Listens && !program.Started && !program.Listening && program.InboxClosed == "" && !a.room.done && !planEnded(p.page.Row) {
+			if !named {
+				name = "this task's program"
+			}
+			out.what = name + " " + session.ProgramNotListeningYet
+			out.shortWhat = session.ProgramNotListeningYet
+		}
+		// A PROGRAM THAT HAS STOPPED LISTENING SAYS WHY — senior-dev once it
+		// has handed in — rather than that it never listened.
+		if program := p.page.Program; program != nil && program.InboxClosed != "" {
+			if !named {
+				name = "this task's program"
+			}
+			out.what = name + programRoomNoMore + " (" + program.InboxClosed + ")"
+			out.shortWhat = strings.TrimSpace(programRoomNoMore)
 		}
 	}
 	return out
@@ -388,6 +493,59 @@ func (a *app) programFactsWord(width int) (string, int) {
 		return line, 0
 	}
 	return line, ansi.StringWidth(lead)
+}
+
+// programModelsWord is the seam's left on a program's room: the program and
+// the models it said it works on, with the effort it asks of them —
+//
+//	senior-dev on deepseek-v4-pro, kimi-k2.6 +2 · high
+//
+// — and "" until the program has said (session.PlanProgram.Models), which
+// leaves the seam its ordinary label.
+//
+// THE MODELS A RUN WAS LAUNCHED ON ARE WHAT A PERSON LOOKS FOR HERE. The seam
+// used to say only whose numbers ride its right, and the one setting that
+// decides what a program's run costs and how it codes was on no line of the
+// page: a person who launched it on the wrong model found out from the bill.
+//
+// THE LIST GIVES WAY FROM ITS TAIL, one model at a time into a `+N`, then the
+// program's name goes, and only then is the rest cut — the first model and the
+// effort are the reading a narrow frame keeps.
+func (a *app) programModelsWord(width int) string {
+	p := a.programOf()
+	if p == nil || p.page.Program == nil || len(p.page.Program.Models) == 0 || width < 1 {
+		return ""
+	}
+	models := make([]string, len(p.page.Program.Models))
+	for i, model := range p.page.Program.Models {
+		models[i] = modelBase(model)
+	}
+	effort := ""
+	if rung := strings.TrimSpace(p.page.Program.Effort); rung != "" {
+		effort = legendJoin + rung
+	}
+	lead := ""
+	if name := pageProgram(p.page); name != "" {
+		lead = name + " on "
+	}
+	for _, head := range []string{lead, ""} {
+		for shown := len(models); shown >= 1; shown-- {
+			word := head + strings.Join(models[:shown], ", ")
+			if rest := len(models) - shown; rest > 0 {
+				word += " +" + strconv.Itoa(rest)
+			}
+			if word += effort; ansi.StringWidth(word) <= width {
+				return word
+			}
+		}
+	}
+	if effort != "" {
+		if room := width - ansi.StringWidth(effort); room > 0 {
+			return fit(models[0], room) + effort
+		}
+		return fit(strings.TrimSpace(p.page.Program.Effort), width)
+	}
+	return fit(models[0], width)
 }
 
 // programRoomClock is the age the program room's facts row draws: the span
@@ -469,13 +627,16 @@ func (a *app) programRoomKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch msg.String() {
 	case "ctrl+o":
 		// THE KEY TURNS THE HEAD'S DROPDOWN, whatever the brief's length: the
-		// brief is drawn whole up there or not at all ([app.programHeadBriefRows]).
-		// On the raw calls it still unfolds the brief those draw in their body.
-		p.briefFull = !p.briefFull
-		a.room.dirty = true
-		a.touch()
+		// brief is the body, whole, or not drawn at all ([app.turnProgramBrief]).
+		// On a frame too short for the head it unfolds the brief the body draws.
+		a.turnProgramBrief()
 		return nil, true
 	case programCallsKey:
+		// THE CALLS ARE A VIEW OF THE STEPS, so asking for them over the open
+		// brief shuts the brief first: the key always shows what it names.
+		if a.programBriefShown() {
+			a.turnProgramBrief()
+		}
 		p.calls = !p.calls
 		a.room.dirty = true
 		a.touch()
@@ -488,14 +649,14 @@ func (a *app) programRoomKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 
 // ── THE HEAD: ONE TITLE, AND THE BRIEF BEHIND A DROPDOWN ─────────────────────
 //
-// A program's room used to open under two titles: the trail's crumb — the
-// conversation's name, which a conversation named after its work spells the
-// same as the task — and the task's own bold title under it, and a third in the
-// box's `Reading:` label. The owner asked on 2026-09-25 for one: the head is
-// the title row alone (the task's name, its badge, the dropdown, the pinned
-// facts), and the brief the program was handed is behind the dropdown, drawn
-// whole in the dim ink between the head's rules. The way back is `esc`, named
-// on the key line, and the side list's `‹ Back to main`.
+// A program's room used to open under two titles: the trail's crumb — the conversation's
+// name, which a conversation named after its work spells the same as the task — and the
+// task's own bold title under it, and a third in the box's `Reading:` label. The way back
+// is `esc`, named on the key line, and the side list's `‹ Back to main`.
+//
+// THE OPEN BRIEF IS THE BODY, NOT THE HEAD. It was drawn between the head's rules, pinned
+// and cut to half the frame, and a brief of a few thousand words — which is what codeaf
+// hands a program — was mostly a count of lines not shown.
 
 // programBriefChevron is the dropdown on the title row: shut, or open.
 func programBriefChevron(open bool) string {
@@ -513,30 +674,33 @@ func (a *app) programHeadsRoom() bool {
 	return a.programOf() != nil && a.roomOrganized()
 }
 
-// programHeadBriefRows is the brief, whole, between the head's rules while the
-// dropdown is open, and nothing while it is shut. It is pinned with the head,
-// so a brief longer than half the frame gives up its tail to a count rather
-// than the body its rows.
-func (a *app) programHeadBriefRows(width int) []string {
+// programBriefShown says the open brief is the room's body: its dropdown is
+// open on a frame that draws the head. A shorter frame has no dropdown, and
+// `ctrl+o` there unfolds the brief its body draws above the steps.
+func (a *app) programBriefShown() bool {
 	p := a.programOf()
-	if p == nil || !p.briefFull || !a.roomOrganized() {
-		return nil
+	return p != nil && p.briefFull && a.programHeadsRoom()
+}
+
+// turnProgramBrief opens or shuts the brief. Opening it keeps where the steps
+// were scrolled and reads the brief from its top; shutting it puts the steps
+// back exactly there, following the run again if they were.
+func (a *app) turnProgramBrief() {
+	p := a.programOf()
+	if p == nil {
+		return
 	}
-	text := max(width-headLabelAt-2, 1)
-	lines := planBriefRows(p.page.Description, text)
-	if len(lines) == 0 {
-		return nil
+	if a.programHeadsRoom() {
+		if !p.briefFull {
+			p.steps.offset, p.steps.stick = a.room.offset, a.room.stick
+			a.room.offset, a.room.stick = 0, false
+		} else {
+			a.room.offset, a.room.stick = p.steps.offset, p.steps.stick
+		}
 	}
-	_, height := a.size()
-	if most := max(height/2, 3); len(lines) > most {
-		cut := len(lines) - (most - 1)
-		lines = append(append([]string(nil), lines[:most-1]...), bandFoldWord(cut, briefFoldWhat, true))
-	}
-	rows := make([]string, len(lines))
-	for i, line := range lines {
-		rows[i] = strings.Repeat(" ", headLabelAt) + a.pal.dim(fit(line, text))
-	}
-	return rows
+	p.briefFull = !p.briefFull
+	a.room.dirty = true
+	a.touch()
 }
 
 // programBriefPress turns the dropdown when the press landed on it.
@@ -545,9 +709,7 @@ func (a *app) programBriefPress(x, y int) bool {
 	if p == nil || !a.programHeadsRoom() || a.headHeight() == 0 || y != a.roomHeadRow() || !p.briefSpan.holds(x) {
 		return false
 	}
-	p.briefFull = !p.briefFull
-	a.room.dirty = true
-	a.touch()
+	a.turnProgramBrief()
 	return true
 }
 

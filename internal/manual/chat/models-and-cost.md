@@ -1,5 +1,13 @@
 # Models, context, and what it costs
 
+## A fallback list naming only the current model — keep the answer on that model
+
+The `fallback models` row is your list of other models a failed request may try.
+If it names only the current model, there is no other model to try: codeaf does
+not replace it with a suggestion from the catalog.
+Repeating the same model or adding blank rows does not change that choice.
+A list containing only blanks leaves the catalog free to suggest another model.
+
 ## Lost internet, Wi-Fi disconnected, DNS errors, and waiting for connection
 
 When DNS or a connection attempt fails before the request is accepted, codeaf
@@ -72,18 +80,112 @@ were reading.
 
 Choosing a model does four things: the model is set on the session, the machine running
 the session learns that model's context window for compaction, a note appears reading
-`model · <model>`, and the choice is written into your profile.
+`model · <model>`, and the choice is written into your profile and the conversation's
+saved configuration immediately. Other windows can see that saved model without waiting
+for another message.
 
 Over `--host`, the picker and its prices are this laptop's catalog, while the context
 window used for compaction comes from the far machine's catalog. The machine doing the
 work owns that execution limit even when the two catalog caches differ.
+
+## Desktop chat model picker: main and fallback models
+
+A chat that has used Gmail or Calendar can continue on OpenRouter or a local
+model. See [why Gmail or Calendar will not work with another model](accounts.md#why-gmail-or-calendar-will-not-work-with-deepseek-or-another-model).
+
+Each desktop conversation has its own Main and Fallback model. Both use the
+searchable model list in the same dropdown; Fallback can be None. The default
+pair comes from Settings → Models. Factory managers and steps start with the
+same defaults, then keep their own choices: changing one chat does not change
+the job, another chat or a later step. A saved pair survives reopening.
+
+Every new request starts with Main. If it fails through the existing bounded
+recovery path, the engine can try only the selected Fallback. Successful or
+failed fallback use does not replace Main: the next request starts there again.
+Same-model retries and budget guards still apply. A one-model launch cannot use
+a fallback, and the picker explains that restriction.
+
+The dropdown button names this chat's active model, including provider-confirmed
+concrete names. Between requests it shows Main. It never borrows a step's identity
+for its manager or prints a list of previous and future models. Missing catalogue
+rows keep known ids; an unknown identity is reported as unavailable.
+
+Changing either slot never interrupts a request, including one waiting for its
+first token. The new pair applies to subsequent requests. Main/Fallback edits,
+using Fallback, and returning to Main produce chronological, dismissible info
+notices in that conversation. Notices are durable journal facts outside the
+provider transcript. Background titles and memory do not replace chat identity.
+Factory Auto/Manual approval automation is separate from model selection.
+
+## Which model is the default — Ollama only, a removed model, or no available models
+
+On a local launch, the opening model comes from the same available chat list as
+`/model`. A saved choice, environment value, command-line choice or shipped preference
+is kept only if that model is listed. Otherwise codeaf selects the first available
+chat model in provider order. With only Ollama connected, that is an installed Ollama
+model. With several providers, the default still belongs to their combined list.
+Availability replacements apply only to this run. They do not overwrite the
+conversation's saved model, main/fallback pair or profile model settings. When
+the configured model is listed again, codeaf returns to it automatically.
+Until then the replacement stays while it is listed; a refreshed list that puts
+another model first does not move the conversation. A hidden chat reconciles availability when it next comes to the front.
+Choosing a model yourself, including the replacement already running, saves that
+choice as usual.
+
+While every catalog is cold or empty, no default model is displayed and a message
+stays in the draft. The picker opens with:
+`no available model · connect a provider or refresh /model`.
+When a provider's list arrives, codeaf selects an available model. Press Enter again
+to send the draft. The replacement is displayed immediately, and each send waits
+for that chat's model switch to finish. A failed selection reports
+`could not change model · <reason>`; the message still sends once on the engine's
+current model, and the next availability check retries the selection.
+Refreshing a list or removing a connection also replaces a model
+that is no longer listed; existing requests finish on the model they started with.
+
+Remote sessions keep the engine's opening model; this laptop's catalog does not
+choose a default for another machine.
+
+## Default models without OpenRouter — ChatGPT only, Claude Code only, Ollama only
+
+codeaf's built-in defaults are OpenRouter models: the conversation model and
+the `fallback models` row. Each one is used only while a connected provider can
+send it, and lists it when that provider publishes a model list. Without an
+OpenRouter key, every default you have not chosen comes from the providers you
+did connect instead:
+
+- the conversation opens on the provider's preferred model; when the account does not
+  list it, on the first model the account lists, and on a provider that names none
+  (Ollama, a custom endpoint), on its strongest;
+- the fallback is a different strong model, on the same provider when it offers
+  one, else on another connected provider; with only one model, the fallback is
+  that model, so a failed reply stays on it rather than moving to a provider you
+  did not connect. A provider that publishes no model list offers its preferred
+  model and the model its connection check uses (Qwen's `qwen3.8-flash`), so the
+  fallback still has a second model.
+
+The **reflex**, **small work** and **knowledge** rows ship empty and follow the
+conversation model, so titles, routing, the memory pass and the Library run on
+whatever model the conversation opened on.
+
+Strength is read from the provider's published intelligence score or price,
+then from the model's name (mini, flash or haiku against pro, opus or max), its
+size (8b, 70b) and how many thinking levels it takes, each counted only when every
+model in the list has it. With several providers, every default follows the
+conversation model's provider: the one you chose, else a hosted provider before a
+local server. A model you chose yourself is never replaced.
+With an OpenRouter key, or with nothing connected at all, the built-in OpenRouter
+models stay exactly as they are.
 
 ## Sign in with ChatGPT and use my Codex plan — models, context window, price, limits and expiry
 
 Open `/connect`, choose **Codex**, and finish the browser sign-in. This signs in the way
 the Codex CLI does; OpenAI's terms for a ChatGPT plan apply to what runs on it. The
 service reads the model list belonging to that account, and a new connection moves this
-conversation to `codex/gpt-5.5`. Every model from it is qualified as `codex/<slug>`.
+conversation to `codex/gpt-5.5` when the account lists it, otherwise to the first model the
+account lists. Every model from it is qualified as `codex/<slug>`. Without an OpenRouter
+key a crew seat on the plan may use any model the account lists; with one, crew seats on
+the plan use `codex/gpt-5.5`.
 
 A Codex model's context window is the one that account's model list gives it — `272k` on
 every model it lists today — so the status line reads `…/272k` on `codex/gpt-5.5` and
@@ -98,7 +200,17 @@ conversation file's `call` lines name `Codex` as the endpoint that served each r
 A Codex call has no dollar price codeaf can know. The spend page therefore shows no
 invented `$0.00` or unknown-price label; when the backend reports usage, it still counts
 the prompt, completion, cached-prompt and reasoning tokens. The plan is paid for outside
-codeaf. When its allowance is exhausted, the turn says exactly:
+codeaf.
+
+## Codex sign-in — cancel while waiting, plan usage limit reached, sign-in expired
+
+While the browser sign-in is waiting, `esc` cancels it and closes the waiting listener;
+the conversation stays on its previous model and `enter` on Codex tries again.
+The Codex row in `/settings` uses the same cancellation: the first `esc` cancels
+the pending sign-in while keeping Settings open; later `esc` presses use the
+page's ordinary back-out behavior.
+
+When the ChatGPT plan's allowance is exhausted, the turn says exactly:
 
 ```
 codex reached your chatgpt plan's usage limit · it resets on its own
@@ -110,8 +222,8 @@ An expired sign-in says:
 codex sign-in has expired · /connect or codeaf connect codex signs in again
 ```
 
-This sign-in does not add an OpenAI API key, cannot connect a custom endpoint, does not
-put Codex on first-run setup, and does not replace codeaf's own instructions with the
+Codex is available on the first-run provider chooser and later through `/connect`.
+This sign-in does not add an OpenAI API key, cannot connect a custom endpoint, and does not replace codeaf's own instructions with the
 Codex CLI's base instructions. Use the custom-service row for an OpenAI-compatible API.
 
 ## Can I switch models while it is replying — I changed the model in the middle of an answer, does it change now or wait?
@@ -169,10 +281,9 @@ written anywhere: the model a remote session opens on is resolved on that machin
 that machine's profile. And reasoning effort is kept per model for the session, not
 written to the profile.
 
-esc closes the picker and **undoes nothing**. It gives your half-typed draft and the frame
-back as they were — the picker holds its own filter text, and the filter is forgotten when
-it closes — but the model in use does not come back: enter already switched it, then and
-there, and esc is only the way out. To go back to the model you were on, choose it.
+Enter on a model switches to it and closes the picker. Your half-typed draft and the
+frame return as they were; the filter text is forgotten. Esc closes the picker without
+choosing another model. To go back to the model you were on, open the picker and choose it.
 
 ## Moving and filtering in the model picker
 
@@ -186,8 +297,8 @@ Type to filter. The keys:
 | ctrl+t | walk the reasoning effort of the model under the cursor |
 | tab, → | open the providers — the providers serving the model under the cursor — and move the cursor into them |
 | tab, ← | close them again, back on the model |
-| enter | switch to the row under the cursor — or, on an open provider, pin it — and **leave the list up** |
-| esc | close it; what enter already did stays done |
+| enter | choose the highlighted model and close the list; on an open provider, pin it and keep its controls open |
+| esc | close the list without choosing another model; provider changes already made stay done |
 | alt+s, alt+shift+s | order the list by the next column, and turn that column round |
 
 ## Why left and right arrows do the wrong thing in the model picker — the caret and the providers share one pair of keys
@@ -207,21 +318,64 @@ Now you pause and press it once.
 your query. `↑`/`↓` do not count as editing. `tab` always opens and closes.
 
 **This is one list with two doors.** `/model` opens it, and so does the **your model**
-row at the top of the Providers tab in `/settings` — the same rows, the same name
+row at the top of the Models category in `/settings` — the same rows, the same name
 search, the same providers under `→`, and `enter` on a provider pins it either way. The media
-slots on that tab (**drawing**, **speaking**, **looking** and the rest) open the same
+choices on that tab (**drawing**, **speaking**, **looking** and the rest) open the same
 component over their own models, but they have no provider row behind them, so nothing
 unfolds under them and the foot does not offer the key.
 
-The cursor opens **on the model in use**, which is also the marked row, so enter with
-nothing typed confirms rather than changes.
+When a connected provider has an empty cached list, codeaf fetches its model list once
+at launch. `ctrl+r` in `/model` asks for a fresh list; the settings rows use the list
+already known.
 
-**Enter does not close the list.** It switches, the mark moves to the row you chose, and
-the list stays where it is — so two models can be compared on their prices, chosen between,
-and changed back without reopening anything. `esc` is the way out, and it undoes nothing:
-what enter did is already done.
+## How do I get back to editing the filter after the arrows started navigating
 
-**The box searches the model's name and nothing else.** Filtering splits what you type on
+Type a letter, use `backspace` or `ctrl+w`, or paste: any edit returns the caret to the filter. `ctrl+b` and `ctrl+f` move the caret without changing your query. The model picker's left/right arrows control providers after you stop typing; up/down navigate rows.
+
+## Where the model picker cursor opens — Enter confirms, refresh and ctrl+u return
+
+Every model list opens on the model it holds. `/model` opens on the model in use,
+highlighted and on screen on the first frame, so enter with nothing typed confirms.
+The settings choices and roles, a task's model word, home's draft, the task composer's
+`alt+o` and a lane list or chip follow the same rule. A refresh returns the cursor to
+the held model with the typed filter kept; `ctrl+u` emptying the box returns there too.
+If that model is absent, the first selectable row is used, skipping unavailable
+notices. `/model <query>` and typing a filter start the narrowed list at its first row.
+
+The model in use is bold in the accent with no band of its own. The band belongs to
+the cursor, and a pointer hovering another row lifts that row too. Every model list
+owns the mouse wheel while it is up: `/model`, settings choices and roles, home's draft
+and the task composer walk three rows a notch, clamped at both ends, while the page
+beneath stays put. The cursor's row stays on screen with headings and extra lines
+included in the window's size.
+
+**Enter on a model chooses it and closes the list immediately.** This applies to the
+conversation, a task's model, settings choices and roles, home's draft and the task composer.
+The keyboard returns to the draft or page you opened the list from. To compare another
+model, reopen the list. With no matching model, Enter leaves the list open and changes
+nothing. Enter inside a provider fold keeps those controls open, including when it opens
+the machines under OpenRouter.
+
+## Which models appear — only connected providers, Ollama without OpenRouter, multiple providers
+
+Model lists offer only models from connections with a key, a signed-in account, or an
+explicitly anonymous endpoint such as connected Ollama. A public catalog or a leftover
+cache does not connect a provider. With only Ollama connected, only its installed models
+appear; with only OpenRouter connected, only its models appear. With several providers
+connected, their lists appear together in provider groups. Removing a connection or its
+key removes its models from subsequent lists. A cold catalog never adds built-in guesses.
+
+This applies to `/model`, task rooms, settings choices and roles, Home drafts and the task
+composer. Each field still keeps only models with the capabilities it needs. A provider
+that cannot list models has a non-selectable notice; `+ add a provider` opens connection
+setup and is not a model. That menu includes every built-in provider from initial setup, including
+OpenRouter, and labels each `connected` or `not connected`. You can add OpenRouter after
+Ollama without repeating onboarding; both catalogs then appear together. `ctrl+r`
+refreshes the known lists.
+
+## Searching the model picker by name
+
+**The model picker's box searches the model's name and nothing else.** Filtering splits what you type on
 whitespace; every word must match, each scored by the fuzzy alignment every picker on this
 surface shares — a word that starts an id, or lands right after a `/` or a hyphen, outranks
 the same letters sitting loose inside it. So `ds v4` finds `deepseek/deepseek-v4-flash` and
@@ -234,10 +388,9 @@ At launch, codeaf fetches a connected provider's model list once if it has an em
 Pressing `ctrl+r` in the picker asks for a fresh list (the *commands* page,
 "Refreshing the model list"). Otherwise
 the list comes from what is already known, in this order: the
-catalog the door passed in, then `~/.codeaf/v3/models.json`, then five names this build
-remembers (`deepseek/deepseek-v4-flash`, `openai/gpt-4.1-mini`,
-`anthropic/claude-sonnet-4.5`, `google/gemini-2.5-flash`, `moonshotai/kimi-k3`). Each rung is
-tried only when the one above it came back empty after filtering.
+catalog the door passed in, or that provider's cached list while discovery is warming.
+A known catalog is authoritative. A cold list offers no
+built-in guesses; connect a provider or refresh to discover its models.
 
 **The `/model` you typed stays in the box**, drawn as the chip it was, with the filter after
 it: `› /model filter by name`. The list is a different box from the one you typed the command
@@ -315,11 +468,13 @@ stay still too. Close the list and open it again to see the latest.
 The `via` beside the model above the message box is a different fact: that one is who is
 answering the turn that is in flight, and it is allowed to move. It carries no rate: how
 fast the stream is producing stands at the right of the status line beside the state word
-while the turn writes, as `38 tok/s`.
+while the turn writes, as `38 tok/s`. An unknown rate or one below 1 token per second
+draws nothing; the line never says `0 tok/s`. The work pulse and model rows keep
+their rounded `t/s` rates, with a rate that rounds to zero absent there too.
 
 ## Why does the model picker keep jumping
 
-The `/model` list you are reading is a snapshot. Typing in the filter still narrows it;
+The `/model` list you are reading is a saved copy. Typing in the filter still narrows it;
 the `via` and the speeds do not rewrite themselves while you look. A turn running
 underneath can still update the status line. Close the list and open it again if you
 want the latest machines.
@@ -368,7 +523,7 @@ Where that happens the column is dropped, head and all:
 | **filming** | `video`, on every row | no |
 
 `inputs` survives the same test on most lists because it genuinely varies: on `/model` it
-has eleven different values across three hundred-odd models, and in the **filming** slot
+has eleven different values across three hundred-odd models, and in the **filming** field
 some models take a picture to animate and some take a clip.
 
 **This is only asked of `inputs` and `outputs`,** because they are the only columns a list
@@ -378,9 +533,9 @@ list is a coincidence, not a definition, and those columns are always drawn.
 **The cells report only what was published — they never read the id.** A model whose name
 says `vl` or `vision` but whose catalog row lists no modalities draws two blank cells,
 because a cell is a fact about the catalog and not a guess about a name. The **looking**
-slot does fall back to those two words in a name when a row published nothing, so a silent
+field does fall back to those two words in a name when a row published nothing, so a silent
 `…-vl` row can be offered there while showing nothing under `inputs` here. The two are
-asking different questions: the cell says what is known, the slot has to decide whether to
+asking different questions: the cell says what is known, the field has to decide whether to
 offer the row at all.
 
 **On a line with no heading over it the side is spelled out.** `codeaf models`, a frame too
@@ -469,8 +624,14 @@ and only when nothing answers, the conversation model.
 
 ## The crew — which models a task runs on, and /crew
 
+When a conversation opens with a saved default model or `CODEAF_MODEL`,
+that choice pins its text calls, including the task worker, planner, checker
+and auxiliary calls. A saved default takes precedence over `CODEAF_MODEL`.
+Task and daily spending limits still apply.
+
 The crew is three seats: the **worker** that does the work, the **planner** that
-structures it, and the **checker** that reads the result. **By default all three are auto.**
+structures it, and the **checker** that reads the result. With no default model
+pin, all three start in Auto.
 codeaf picks each seat for each task: it reads what kind of work the task is — a
 **bugfix**, a **complex fix**, **open-ended** work, or **other** — and picks the model for
 each seat from what its catalog row says about it, weighed against what the model costs.
@@ -507,8 +668,9 @@ whenever one serves the model.
 
 The crew is three seats because those are the calls a task spends most of its money on.
 codeaf also makes smaller calls on your behalf — naming a session, the safety gate, memory
-— and those ride two rows of their own in `/settings` → Providers, **reflex** and
-**small work**, which ship pointed at near-free models and are not part of the crew.
+— and those follow **the model you chose**. Two rows in `/settings` → Models, **reflex**
+and **small work**, let you point them at a cheaper model; both ship empty, and neither is
+part of the crew.
 
 **`/model` is untouched.** It is the model you talk to, and nothing about the crew moves
 it.
@@ -649,7 +811,7 @@ that seat through OpenRouter even when a direct connection also serves the model
 the rule would have to break is not a pin. And a pinned model none of your connections can
 reach is not quietly swapped: the task does not start, and says why.
 
-In `/settings` → Providers the three seats are one row, **seats**, which says how many are
+In `/settings` → Models the three seats are one row, **seats**, which says how many are
 pinned, the allowed rule, how many providers are on, the per-task limit and the daily cap; `enter` on it opens the crew panel, and `esc` there
 brings you back to the row.
 
@@ -668,10 +830,16 @@ open model but DeepSeek's, and `≤1/5 +moonshotai/kimi-k3` is the price rule wi
 exception let in. `/crew models +kimi-k3` or `/crew models -deepseek` changes the rule in
 force by one word. A `-x` naming a **provider** — `-openrouter` — takes that provider's
 routes away rather than any model; to switch a provider off for the crew, use the panel's
-**providers** row, which keeps the choice when the rule changes.
+**providers** row, which keeps the choice when the rule changes. A word with `@provider` —
+`-glm-5.3-flash@openrouter` — speaks about **one model on one provider**: GLM 5.3 Flash stays
+allowed through every other provider that serves it. That is how a tick in the app's
+per-provider list of allowed models is kept, so `/crew` reads exactly what the app wrote.
 
-A rule that would leave a pinned seat outside it is refused until you unpin the seat, and
-a rule that does not parse is refused with the reason — a typo that silently allowed
+A rule that leaves a pinned seat outside it is **written, and the pin is kept**: until you
+allow the model again or unpin the seat, tasks pick that seat as if it were not pinned, and
+the panel's `gap` line says `checker pinned to kimi-k3, which the models you allow leave out
+· routed until you allow it or unpin it`. Pinning a seat to a model outside the rule is still
+refused. A rule that does not parse is refused with the reason — a typo that silently allowed
 everything would be a setting somebody thinks is protecting them. When the allowed models
 leave a kind of work without a strong enough checker, the panel says so on a `gap` line.
 
@@ -707,6 +875,9 @@ unchecked rather than on a bill ten times its estimate.
 Only the checker's own calls count toward that ceiling, whatever model the worker or
 planner runs, including a crew whose three seats use one model. The ceiling follows
 the checker when it moves to another model.
+Each check in a run starts with its own checker ceiling. An earlier check's actual
+cost does not raise the estimate held against a later check's ceiling. Every check's
+spend still counts toward the whole run's per-task limit and the day's limits.
 
 This cap is the crew's own. The day's limit under `/settings` → Spending counts everything
 codeaf spends, and still applies.
@@ -722,11 +893,37 @@ Every priced call of one task — each seat's, on every model, and the helpers m
 counts against one figure: what the task has spent, plus every call of it still on its
 way, plus what this call is expected to cost. A call that would pass the limit is not made,
 and the task stops on `this task reached its $5 limit · raise it in /crew`, with what it had
-done so far. The checker's own ceiling still applies inside it.
+done so far. The checker's own ceiling still applies inside it. A raise you give one task
+in the app, when its models need more than the limit, is that task's limit, even while it
+runs, and the sentence names the raised amount.
 
 `-yes-spend` does not lift it. `codeaf do` holds every run to the same limit, with or
 without a routed crew; the flag answers the day's questions and the plan-price question,
 not this one.
+
+### Saved routing choices — when the crew is picked by the pareto engine
+
+The crew is normally routed by the learned router, and **nothing else seats a crew unless
+you configured it**. In Settings, you can choose a file of fitted routing choices.
+Configured, it points the pareto selection engine at the same models your providers reach,
+and it picks one model per unpinned seat — the worker seat from its worker class, the
+checker from its checker class, the planner from its planner class.
+
+What stays yours, whatever the file says: **a pin always wins** — a seat you pinned never
+reads the engine; **a redo routes as before** — `redo stronger` and a redo of a task that
+never started are the learned router's to seat; **a learned offset still applies** — a
+repository whose class was redone starts above the engine's pick; and **the engine can
+only seat what you allow** — its pool is exactly the candidate list the router already
+priced and health-checked, so a demoted route, a turned-off provider and an out-of-credit
+account all hold for it too.
+
+What happens when the file is missing or bad: the crew is routed **exactly as if no
+saved copy were configured** — no half-crew, no refusal, no note. A path that does not load
+is refused when you choose it; one that stops loading
+later silently falls back. A seat the engine cannot seat (no allowed model passes its
+capability gate for that seat) keeps the router's own pick for that seat alone. With no
+saved copy row the engine never runs at all, and every crew is byte for byte the crew the
+router picked before it existed.
 
 ### How hard to try one task — --best and --cheap
 
@@ -766,7 +963,7 @@ pick is the best crew under it, and the line says `held under the $5.00 task lim
 changed it.
 
 A pin sends exactly the id you wrote when the catalog lists it. An id the catalog lists
-only as a variant — a dated snapshot — is sent as that variant, and the line says which:
+only as a variant — a dated saved copy — is sent as that variant, and the line says which:
 `checker ⌖ deepseek-v4-flash → -0731`.
 
 The first word is the kind of work the task was read as. The worker's provider is named
@@ -784,16 +981,20 @@ crew.
 **A seat whose model cannot start moves, inside the task.** When a seat's first call is
 refused, the seat goes down its ladder: the same model on its next route, then the next
 model for the seat at a similar cost, then the model the last good crew here used, then the
-model you are talking to — never a rung on an account that has just said it is out of
-credit or refused its key. The line says so first — `running on fallback crew · worker
+model you are talking to — each of those last two only when your allowed models admit it on
+that route, and never a rung on an account that has just said it is out of credit or refused
+its key. The line says so first — `running on fallback crew · worker
 glm-5.3-flash → deepseek-v4-flash (credit unavailable on openrouter)` — and with nothing left
 the task stops on the one thing to do, which leads its line in place of `/redo stronger`
 (a stronger crew would meet the same wall): `failed — add credit on openrouter to
 continue`, `reconnect openrouter with /connect`, or when the limit resets. What each route did is kept: a route
 that refused a model is left out for a week, one at its limit rests until its reset, an
 account out of credit is skipped until a paid call on it answers again. Free routes are
-off unless you turn them on; when every paid route is out of reach they are used anyway,
-and the line says `free routes in use (may log prompts)`. A rescue never takes a model
+off unless you enable them, including after a payment refusal or a low-balance reading.
+With free routes off, the task tries eligible connected alternatives or stops with
+`add credit on openrouter to continue`; your work stays saved. You can add credit,
+connect another provider, or explicitly enable free routes in `/crew`. When enabled,
+the line says `free routes in use (may log prompts)`. A rescue never takes a model
 whose name says it was tuned for one domain (finance, medicine, law) or is too small for
 a seat's work, and a seat tries at most three free pools in a task; a pool at its limit
 is not waited on — the seat moves on at once, and with nothing left the task stops on
@@ -810,6 +1011,27 @@ not on `/redo stronger`. A free pool can be pinned by name —
 `/crew pin worker vendor/model:free` — and picking a model's `free` route in a seat's
 list pins that pool, not the paid route beside it.
 
+### When no allowed model can take a seat, or a pinned seat cannot be reached
+
+**The task does not start, and nothing is swapped in.** When no model you allow can do a
+seat — every one is left out, unpriced, on a provider that is off, signed out or out of
+credit, or resting — the task is refused naming the seat and the one fix, such as `no allowed
+model can do the checker role · widen /crew models or pin one with /crew`. It is never started
+on the model you are talking to, nor on a model you did not allow. The same is true of a seat
+**pinned** to a model you allow whose provider is not connected, is turned off, refused its
+key or is out of credit: the task asks you to reconnect, add credit or unpin the seat, and
+never moves the seat to another model or provider. (A pin you no longer allow is the one
+exception: that seat is picked as if unpinned, and says so.) Closing the conversation
+does not start the task and does not drop it. Opened again, it is still waiting on
+that same role, with the same reasons and the same pin, and it starts only when you
+retry it; stop ends it as not started. Nothing is sent to a model while it waits, and
+a pin whose provider is still out of reach stays that pin.
+
+**A direct provider's route is weighed at that provider's own price.** A model a direct
+connection serves is a route the crew may pick only when that provider's own model list
+published a price for it; a price OpenRouter publishes says nothing about another provider's
+bill. Without one the route is not picked by the crew — a pin still runs it.
+
 ### Route health
 
 **What each route did is kept, and the next pick reads it.** Every seat's first call is
@@ -822,9 +1044,10 @@ logged with how it ended, and routes are weighed by it:
   that rarely answers can lose to a dearer one that does;
 - an **account out of credit** or a **key refused** is skipped by helpers, and the next
   task's first seat call asks it again, once: an answer puts it back at once;
-- an **OpenRouter balance read as low** (*OpenRouter credits and free models*) counts as out
-  of credit before any call is made and is not asked again by a task: with no other paid
-  provider connected, the crew goes to free routes and the line says
+- an **OpenRouter balance read as low** (*OpenRouter credits and free models*) steers
+  automatic seats toward free routes only if you enabled them. With free routes off,
+  a small positive balance remains usable until a payment refusal or a known-zero
+  account says otherwise. With free routes enabled, the crew may use them and its line says
   `free routes in use (may log prompts) · credit unavailable on openrouter`. The balance is
   read again at every launch while it is low, so a top-up puts routing back to ordinary.
 
@@ -873,19 +1096,26 @@ is not touched. A family of
 
 ### The roles under each row
 
-Directly under the **pinned roles** row, `/settings` → Providers lists **every registered
+Directly under the **pinned roles** row, `/settings` → Models lists **every registered
 role**, grouped under the row answering it, saying which model comes out:
 
 | role | row | what it is |
 | --- | --- | --- |
-| `reflex` | reflex | reads every turn for memory — routing and keeping |
+| `reflex` | reflex | reads each finished turn — what to remember, and where the work stands |
 | `title` | small work | the name a session gives itself |
 | `worker` | worker | one node of an adaptive run, and the worker of every task |
 | `guardian` | small work | is this one tool call plainly safe |
 | `router` | small work | whether a turn should have been work |
-| `consolidate` | small work | tidies what is remembered while nobody is here |
 | `taskname` | small work | the two or three words a task is called |
-| `auditor` | checker | whether finished-looking work is actually finished |
+| `insight` | small work | the model every page AI writes with (the desktop app's repository notes, answers and themes) |
+| `insight_notes` | small work | a repository's notes since you last looked; unpinned, it follows `insight` |
+| `insight_ask` | small work | an answer to a question about a repository; unpinned, it follows `insight` |
+| `insight_themes` | small work | the themes in a repository's backlog; unpinned, it follows `insight` |
+| `insight_pipeline` | small work | a pipeline's steps written with AI; unpinned, it follows `insight` |
+| `insight_views` | small work | a factory's topic views; unpinned, it follows `insight` |
+| `insight_factory_read` | small work | the read of what arrived in a factory; unpinned, it follows `insight` |
+| `insight_factory_scout` | small work | a closer look at what arrived in a factory; unpinned, it follows `insight` |
+| `checker` | checker | whether finished-looking work is actually finished (older pins may keep their former spelling) |
 | `vision` | checker | reads images for a model that cannot see them |
 | `shaper` | checker | the brief a task you started yourself is given |
 | `careful` | checker | a part of a task that needs judgement |
@@ -967,24 +1197,48 @@ To choose the worker yourself:
 A model named in the ask wins over the `task model` row, and the row wins over a `/crew`
 pin. The task's crew line says which worker it got.
 
-## Is my code sent anywhere that logs it — where my prompts and code go, free routes
+## Is my code sent anywhere that logs it — OpenRouter data collection, training and free routes
 
-What you type, and the files and command output the chat or a task reads, go to the model
-provider serving each call: the model you talk to, and each task's worker, planner and
-checker on the providers you connected. Whether a provider keeps or trains on it is that
-provider's policy and your account's settings there. codeaf's own usage counts carry no
-content (`codeaf telemetry info` says what they carry).
+Your prompts, files and command output go to the model provider serving the call.
+For every OpenRouter request, codeaf sets `data_collection` to `deny` and asks only
+for providers that do not collect or train on user data. This covers chat, tasks,
+memory, images, speech, transcription, video, music and document reading. The rule
+applies only to OpenRouter and is always on. A service you connected directly
+follows its own policy and your account settings there. codeaf's usage counts
+carry no content.
 
-**Free routes may log prompts.** A provider's free pool of a model (an OpenRouter `…:free`
-id) may log or train on what it is sent. The crew uses free routes only when you turn
-them on — the `free routes` switch at the end of `/crew`'s providers list — with one
-exception: when every paid route a seat could use is out of reach, a seat moves onto a
-free pool rather than leave the task unable to run. "Out of reach" is one of: your
-OpenRouter balance is known to be low, a paid call on that provider was refused for
-payment, or the provider reports its credit at zero. A seat tries at most three free pools
-in one task; your allowed models (`/crew models`) still limit which ones; and the task's
-crew line then says `free routes in use (may log prompts)`. A paid call answering again
-puts the next task back on paid routes.
+If no provider serving the model meets the rule, codeaf shows this message.
+`no provider serving this model promises not to keep or train on your data, and codeaf only uses providers that do. pick another model with /model`
+
+Most OpenRouter `:free` routes are refused for the same reason. The `free routes`
+switch in `/crew` lets the crew try them when enabled, within your allowed models
+and spend limits, up to three pools per seat per task. A low balance or payment
+refusal leaves that switch off if it was off. Picking a named `:free` model in
+`/model`, a helper row or a crew pin permits just that route even with the switch
+off. Turning the switch off also takes free models out of automatic fallbacks.
+The OpenRouter rule still applies when the crew line says
+`free routes in use (may log prompts)`. If no configured connection can serve a
+task, its work stays saved and its line explains how to continue.
+
+## Why does my OpenRouter activity say AgentField AI or codeaf dev — which app a request names
+
+Every model call codeaf sends through OpenRouter — the chat, tasks, transcription and
+images — names the app it comes from, and OpenRouter's activity page, app pages and
+rankings group usage by that app. Which app it is depends only on the version the codeaf
+running the conversation was built as (with `--host`, the other machine's codeaf). No
+setting and no environment variable moves it:
+
+- a **stable release** or a **release candidate** (`codeaf version` prints a `v…` tag)
+  is **AgentField AI**, `https://agentfield.ai`;
+- a **staging build** (`staging-…`) is **codeaf staging**,
+  `https://staging.codeaf.agentfield.ai`;
+- a **dev build** (`dev-…`), and what `make build` makes from a checkout, is
+  **codeaf dev**, `https://dev.codeaf.agentfield.ai`.
+
+All three are filed under OpenRouter's `cli-agent` and `programming-app` categories. The
+app is the only thing these headers say: no prompt, no file and nothing about your account
+travels in them. A service you connected directly rather than through OpenRouter is not
+sent the app, only codeaf's name as its user agent.
 
 ## Which model are you using, and what does a task cost — the chat model and the crew
 
@@ -995,10 +1249,9 @@ A task you hand off does not run on it. Each task gets a **crew** — a worker, 
 a checker — picked for each task from what kind of work it is; `/crew` shows the seats and
 `/crew pin` fixes one.
 
-What a task costs is on its crew line. When it starts, the line gives the estimate —
-`task 2 crew · bugfix · worker glm-5.3-flash (openrouter) · checker glm-5.3-flash · est $0.013`
-— and when it lands the line moves to the end of the conversation with what it actually
-cost beside the estimate. Every task is held to the per-task limit, and all crews together
+What a task costs is on its result page in Tasks, together with the routed crew,
+its estimate and actual spending. Starting or finishing does not append a separate
+crew receipt to chat. Every task is held to the per-task limit, and all crews together
 to the crew daily cap when one is set (both on `/crew`'s cap row). `/cost` says what this
 conversation has spent, and `/spend` the whole machine.
 
@@ -1011,8 +1264,8 @@ conversation has spent, and `/spend` the whole machine.
 3. the crew's **worker** — your pin, or the model the crew picked for this task;
 4. the model you are talking to, only when nothing above answers.
 
-The task's crew line, its row on the roster, its room's status line and its finished card
-all name the model it actually ran on. The seats are settled when the task starts, so
+The task's result details, its row on the roster and its room's status line
+name the model it actually ran on. The seats are settled when the task starts, so
 changing the crew — or `/model` — half way through does not move work already going. A
 second task handed off while one is still running joins it and rides its crew.
 
@@ -1041,6 +1294,10 @@ asks for high thinking separately.
   the one-shot role calls only, never the work inside a task. At a headless door —
   `codeaf do`, `exec`, `plan` or `run` — the pin fills a seat instead, and every request
   the seat sends carries its level.
+- **An Ollama tag is part of the model's name**, not a level: `ollama/flint:latest` and
+  `ollama/qwen3:0.6b` are taken as written, and a level goes after the tag
+  (`ollama/qwen3:0.6b:high`). A word that only means a level, such as `:off` or
+  `:max`, is still refused on an Ollama model.
 - **Any other suffix is refused**, in words: *"off" is not a thinking level. Add `low`, `medium`,
   `high` to a model id, or leave the level off*. It is a different request shape — it asks the
   provider to suppress thinking outright — and some endpoints refuse it. `:max`, `:none`,
@@ -1051,7 +1308,7 @@ asks for high thinking separately.
 - Where a level is set, the role rows print it after the id, `kimi-k3:low`, which is the
   same notation the model picker and `/status` use.
 
-The **planner** row in `/settings` → Providers is a text box because a picker hands back a
+The **planner** row in `/settings` → Models is a text box because a picker hands back a
 bare id, while this row may hold an id with a thinking instruction on it.
 
 ## Why is my crew thinking at low — the pin is being ignored, effort=low in the log
@@ -1067,33 +1324,96 @@ travelled**, and where something overrode the pin it prints `pinned <word>` besi
 level that did not go out. A row with no `pinned` word is a row where the pin travelled, and
 that is almost all of them.
 
-Two things can displace a pin, and both name themselves that way. A **reflex** call disables
-thinking because its answer cap is tiny and a thinking pass would leave no room for the
-answer. And a model whose published row says it takes no reasoning knob at all is sent none,
-pin or no pin — a knob that breaks the call is worse than a knob that did not travel.
+One thing can displace a pin, and it names itself that way: a model whose published row
+says it takes no reasoning knob at all is sent none, pin or no pin — a knob that breaks the
+call is worse than a knob that did not travel. (A **reflex** call no longer switches
+thinking off or caps its answer; it asks for a few words of JSON in its prompt and leaves
+how the model thinks to the model.)
 
 One reading that is *not* an override: a model that cannot have its thinking switched off is
 sent the lowest level it offers instead of a switch-off it would refuse, so `off` becomes
 `low` on the wire and the row says `low` with no pin word beside it. That is the section
 *A model that cannot stop thinking*.
 
+## Which model names my chats, summarizes, and builds the Library — background work uses your model, so spending never shows one you did not pick
+
+Calls you did not type and no task asked for run in the background: the title a
+conversation gives itself, the reflex pass after every turn (the running summary and what to
+remember), task and job names, the step captions, the router that asks whether a message
+should have been a task and its second look (`routerconfirm`), suggested replies, the safety
+gate, the page AI, Afi mail triage (`afi`) when enabled, and the compiler that
+builds your Library. **Every one of them runs on the
+model you chose** — the one `/model` and the desktop's model setting name — and, on an
+organization's server, on the model the organization chose. codeaf ships no model of its own
+for any of them, so picking one model means paying for one model.
+Builds before 2026-11-16 ran some of them on models of their own (a gemini row for the
+reflex, an older deepseek for titles and the router); if Spending still shows those, the
+rows are from before, or from a small work, reflex or pin you wrote.
+
+You can still make them cheaper on purpose:
+
+- **small work** and **reflex** in `/settings` → Models (or Small jobs in the desktop's Task
+  Models) point those calls at a model you name. Both ship empty.
+- A role's own pin (`models.roles`, e.g. `title:vendor/model`) moves that one call;
+  `afi:vendor/model` moves every call Afi's brain makes, and the brain's status names it.
+- **knowledge** (`knowledge.model`) moves the Library compiler.
+
+What does **not** move them: the crew's worker, checker and planner. Those rows belong to
+tasks; a background call never reads them, even when the crew's router has picked a model
+there. With one model turned on, every background call uses that one model.
+
+Spending lists each background call by its role (`title`, `reflex`, `router`,
+`routerconfirm`, `reply_suggestion`, `knowledge`), so you can see what each one cost.
+
+## Which model sorts and summarizes Gmail — Afi mail triage and the afi role
+
+**Afi mail triage** is off until you turn it on in the desktop app's Settings.
+When it is on and Google is connected, Afi sends new mail's sender, recipients,
+subject and text to the `afi` role's model through OpenRouter or your local
+model to sort and summarize it. The brain's status names the model in use.
+
+## When does the Library build? Memory calls that keep running after I stop chatting — they wait until a chat goes quiet, and whose spending they are
+
+The Library is built in the background from your saved chats. A chat that is still
+being written in is **not compiled yet**: its new lines are read, but the compiler waits
+until that chat has had **no new writes for two minutes**. While another chat is still
+being written in, a chat that has gone quiet waits for it too, for **up to ten minutes**,
+so the chats of one sitting are compiled together in one pass and the Library's learning
+steps are paid for once. When the last of them is compiled, the Library makes no more
+calls until a chat changes again: an engine left running with nothing new costs nothing.
+Pressing **Build** on the Library compiles everything at once, busy chats included,
+because that is you asking rather than background work deciding.
+
+Before this, the compiler ran about every two seconds while any chat was growing, so a
+conversation was compiled in many small slices while you were still in it, and each
+slice paid again for the Library's learning steps. One measured session of twelve chats
+made 175 Library calls in 42 passes and was still compiling minutes after the last
+request. Then it was one compile per chat, after each chat went quiet; now it is one
+compile per sitting. A scripted replay of that session's shape went from 46 Library calls
+to 12, and then to 2, with none in the idle hour after.
+
+Each Library call is charged to a conversation: a pass that compiles one chat's lines
+puts every one of its calls, the learning steps included, on that chat's line in the
+spending ledger. A pass that compiles several chats at once (a Build) belongs to none of
+them, and the ledger files it under the Library alone.
+
 ## Why reflex has its own model class
 
-`reflex` is the only role called **twice on every message** — once
-beside your own model's first request, to pick which remembered lines belong in this one, and
-once after, to decide whether the exchange held anything worth keeping (what-i-remember).
-**Neither of them is ever waited for**: the first used to be, and the answer to every message
-was held behind it for a measured mean of 4.3 seconds. Both now run alongside your answer,
-and what they find is applied to whichever step of the answer is still ahead of them. That is
-why it has a
-class of its own rather than sharing "small work", and why it is the one row where a large
-model is an expensive mistake rather than a preference. Both calls are folded into the
-session's total, not into the message that triggered them, so `/cost` includes them
-without any one message reading as three times the price of its neighbours.
+`reflex` is the role called **after every finished turn**: one call that updates the
+conversation's state card and, on a turn you typed, decides whether you said anything that
+should hold in every conversation (what-i-remember, *Noticing*). **It is never waited for**
+— it runs after the answer is already on your screen. There used to be a second reflex call
+in front of every answer, picking which remembered lines belonged in it, and the answer was
+held behind it for a measured mean of 4.3 seconds; it is gone, because every remembered line
+now rides every conversation. Because it runs on every turn, it has a class of its own
+rather than sharing "small work", and it is the one row where a large model is an expensive
+mistake rather than a preference. The call is folded into the session's total, not into the
+message that triggered it, so `/cost` includes it without any one message reading as twice
+the price of its neighbours.
 
 ## Which model the vision role uses
 
-For `vision`, the **looking** row further down the Providers tab is the front door
+For `vision`, the **looking** row further down the Models category is the front door
 for which model sees, and it wins over this role's class. The `vision` pin is the second rung
 of that ladder — set the looking row for the ordinary case, and pin the role only when
 you want a pin that also binds the older surfaces.
@@ -1122,11 +1442,11 @@ on the first row of the page instead, above the chips. It is moved, not dropped 
 header sheds first is the goal, which you can still read in the conversation.
 
 The nodes under the planner run on the `worker` role, which sits on the crew's **worker** —
-a different model, and not on this line. `/settings` → Providers lists both.
+a different model, and not on this line. `/settings` → Models lists both.
 
 ## Pinning one role to its own model, and unpinning it
 
-In `/settings` → Providers, move onto any row of the roles list and press **enter**. That
+In `/settings` → Models, move onto any row of the roles list and press **enter**. That
 opens the model picker — the same one `/model` opens, same filter box, same ranking — and
 what you choose is **pinned** to that role alone. The row then reads
 `<model>  pinned`, and the legend at the foot offers **del unpin**. Press
@@ -1143,13 +1463,19 @@ and pinning from the list rewrites the row without disturbing the other pins in 
 **A third door: just ask.** "Use `deepseek/deepseek-v4-pro` for planning and for designing
 harnesses" is a sentence codeaf acts on — it looks the row up with `settings` and writes it
 with `change_setting`, into the same `models.roles` row, after asking you. The reflex and
-small work rows of the Providers tab, and the crew's worker, checker and planner pins behind
+small work rows of the Models category, and the crew's worker, checker and planner pins behind
 its one **seats** row, are writable that way too — a pin outside your allowed models is
-refused there as it is on `/crew`; only the role **slots** further down the Providers tab are not,
+refused there as it is on `/crew`; only the role **choices** further down the Models category are not,
 because those are bindings the running session holds rather than values in your profile.
 
 So the ladder for any role, most specific first: **its pin**, then **its row's model**,
 then **the model you are talking to**.
+
+The page AI's roles add two rungs after their own pin. Every `insight_` override
+(`insight_notes`, `insight_ask`, `insight_themes`, `insight_pipeline`, `insight_views`,
+`insight_factory_read`, `insight_factory_scout`) reads **the `insight` pin** next, so one pin on `insight` moves every page.
+Then the page AI follows the small work row, and, when that is empty, the model you chose.
+codeaf has no model of its own for it.
 
 Two things worth knowing:
 
@@ -1214,11 +1540,38 @@ for, and there is no state for "a small thing did not work".
 **Each of these calls also has its own patience**, taken from its row rather than from a
 per-call setting: a reflex call has **45s**, a small-work call **2m**, a checker call
 **5m**, and a planner call **10m**. Some calls set something tighter still and keep it —
-the guardian answers in ten seconds or not at all, the memory lookup moves to another machine
-after **two seconds** and stops after **eighteen**, and the two readers at the end of an
+the guardian answers in ten seconds or not at all, and the two readers at the end of an
 answer get **20s** and **30s**. What this replaced was the ordinary
 five-to-fifteen-minute bound a completion carries, which is right for your own turn and
 absurd for eight words of title.
+
+## I reconnected or added credit and my pinned model still will not start — when a refused key or an empty account is tried again
+
+A pinned role, or the one model for every task, is never sent to a provider whose key was
+refused or whose account ran out of credit: the task is refused at the start with the one
+fix — `reconnect openrouter with /connect, or unpin the worker from glm-5.3-flash`, or
+`add credit on openrouter, or …`. What lifts that refusal is a fact, never a timer:
+
+- **A different key or sign-in.** A refusal is remembered against a short one-way print of
+  the key the refused call was sent with — never the key itself. Connecting a new key with
+  `/connect`, a new key from the desktop app, or signing in again, is a different key, and
+  the next task is admitted on it. Pasting the **same** key again changes nothing: it is
+  the key that was refused, and the refusal stands.
+- **A key changed while the call was in flight** is not blamed: the refusal belongs to the
+  key the call carried when it was sent.
+- **Credit read after the refusal.** For a payment refusal, a balance read that finds
+  credit, begun after the refusal, lifts it. A read begun before it does not, even if it
+  answered after, and a fresh reading of none keeps it.
+- **A task already running, or carried on,** recovers the same way: its next call on the
+  pinned model is sent on the new key or the topped-up account, on the same model. Nothing
+  is sent just because the key changed, and other failures on the task still stand.
+
+A refusal written by an older build named no key. It is lifted when the key is seen to
+change after it. The first key this build sees is where it starts counting, so a key you
+changed **before** updating is not known to be new and the refusal still holds it: unpin
+the role, or switch Task models back to Auto, and the next call that answers on it clears
+it. Every refusal also leaves the record after fourteen days. Closing and reopening codeaf
+keeps all of this.
 
 ## Use one model for everything for one run — `--one-model`, and why a run spent money on a model I did not pick
 
@@ -1239,8 +1592,9 @@ planner, checker and probe — whatever your crew rows say, and `CODEAF_CHECK_MO
 down too. Under this flag **nothing hops** — not on a refusal,
 not on a reply that keeps stalling, not on rate limiting that will not clear — because a
 run whose cost is being attributed to one model cannot have finished a single reply on
-another. That includes the catalog's own guess: with no `fallback models` row written, an
-ordinary run falls back to the nearest same-class model, and this flag withholds that too.
+another. That includes codeaf's default: with no `fallback models` row written, an
+ordinary run defaults to DeepSeek V4.1 Flash (with OpenRouter or nothing connected;
+otherwise a model your providers offer), and this flag withholds that too.
 
 **The two calls that ordinarily refuse the conversation's model ride it too.** The reader that
 decides whether a long answer is moved to a task, and the writer of the brief that task opens
@@ -1267,16 +1621,18 @@ Two things it deliberately does not do:
   ignored: `--one-model settles this machine's model rows; over --host the far machine
   answers them, so the two cannot be combined`.
 
-Standing items never take this posture, whatever the session that set them up was started
-with. They fire on their own clock long after your run ended, and the crew answers for them.
+Automations never take this posture, whatever the window that set them up was started
+with. They run on their own clock, in the `codeaf clock` process, long after your run ended,
+and your own model rows answer for them (*Automations*).
 
 ## What the screen says under `--one-model` — why does the status line say one model, where did my crew word go, no crew line when a task starts
 
 **The crew line names the flag, because the flag is what seats the call.** Under
 `--one-model` the crew line of `/status` and the phone sheet reads `one model` rather than
 `auto`, and `/status` answers its crew line with `one model · every call rides the model
-you are talking to`. The model picker's hint slot and the welcome line under the wordmark say
-the same word. All of them read one answer, so none of them can disagree with another.
+you are talking to`. The model picker's hint field and the welcome line under the wordmark say
+the same word. All of them read one answer, including windows attached to an engine or
+opened with `--host` or `--at`, so none of them can disagree with another.
 
 **Your crew is not gone, it is overridden.** Your pins are untouched on disk — this flag
 writes nothing — and the next session started without it draws `crew auto` again exactly as
@@ -1317,6 +1673,14 @@ conversation's own rung, a task's rung and the **thinking** default — see *Mak
 think harder, deeper, or less*. This is the same walk the task control and the settings row
 use, and all five rungs are reachable here.
 
+## Desktop effort rungs and clearing the conversation choice
+
+The desktop's `agents.set_effort` uses the same conversation dial as `/effort`. Engines advertising
+`agents.set_effort.rungs` accept `auto`, `low`, `medium`, `high`, `xhigh` and `max`;
+`auto` clears the saved conversation choice. Older engines accept only low, medium
+and high. The reported `effort` is omitted when the conversation choice is unset;
+another scope can still supply the effort actually used.
+
 ## Making the model think harder, deeper, or less — the effort ladder from low to max
 
 How hard the model thinks is one dial with five rungs, cheapest first: `low`, `medium`,
@@ -1338,28 +1702,25 @@ Several things can name a rung, and the most specific one wins:
    `--reasoning` on the command line. It beats everything under it.
 2. **This conversation's own rung.** It is sticky: it is kept in the session's own
    `meta.json`, so it is still there after you close codeaf and come back.
-3. **The piece of work's own rung** — a task carries one in `tasks.json`, and a standing
-   item carries one as its `does.effort`.
-4. **What the call is for.** A standing item's firing and the sentinel check in front of it
-   take the item's own rung, and ask for nothing at all when the item has none — nothing
-   else on this machine reaches them. The errands codeaf runs beside your turn — naming a
+3. **The piece of work's own rung** — a task carries one in `tasks.json`.
+4. **What the call is for.** The errands codeaf runs beside your turn — naming a
    conversation, summarising it, judging where a request belongs — ask for nothing whatever
-   anybody set. Your own turn, and the task workers you hand work out to, take the default.
+   anybody set, and so does a watch's yes-or-no on what it saw. Your own turn, the task
+   workers you hand work out to, and an automation's scheduled work take the default.
 5. **The default** — the **thinking** row, which is `auto` until somebody chooses otherwise.
 
 **`alt+e` moves the rung of whatever you are standing on.** In the message box it moves
 **this conversation's** rung, which is named on the line above the box, beside the model:
 `glm-5.3-flash:high`. On a task — the roster row under the cursor, or the page you are
-inside — it moves that task's rung. On a standing item's card it moves that item's. A
-conversation's rung, a task's rung, and the level `ctrl+t` dials onto one model in
+inside — it moves that task's rung. A conversation's rung, a task's rung, and the level
+`ctrl+t` dials onto one model in
 `/model` all climb one step each press and come back to `auto` off the top — that is how
 you hand this chat, this piece of work, or this model back to whatever stands above it.
 (This conversation's rung joined them on 2026-09-15; its wheel had five stops until then
 and wrapped from `max` to `low`.) `/effort auto` and the top row of `/effort` still clear
-this conversation in one move from any rung. A standing item's rung is the one that never
-walks back to "nobody said": it is cleared in the item's own document. The **thinking**
-row in `/settings` stays what it is: the answer for every conversation that has not been
-dialled by hand. The keys page has the whole of it — see *The thinking chip above the message box* and *alt+e — how hard the
+this conversation in one move from any rung. An automation has no rung for it to move.
+The **thinking** row in `/settings` stays what it is: the answer for every conversation
+that has not been dialled by hand. The keys page has the whole of it — see *What is the chip above the message box — the thinking chip, `alt+e`, `/effort`, and how to make this one chat think harder* and *alt+e — how hard the
 thing you are looking at thinks*.
 
 **Three doors, one rung.** `alt+e`, a press on the rung itself, and `/effort`:
@@ -1397,13 +1758,12 @@ the provider to disable reasoning.
 setting; choose auto in `/settings` to change the install default. Scoped overrides
 still take precedence.
 
-**Standing work and its checks no longer carry a level of their own.** A standing item's
-firing and the yes-or-no check in front of it used to be sent at `low` whatever anybody
-had chosen, because they run unattended and forever. That level is gone: the only rung
-that reaches a firing is the one written on the item's own card, and an item that was
-never dialled sends no reasoning field at all. The conversation you set the item up in
-still does not reach it — that is what keeps an install dialled to `max` from turning
-every check on the machine into a deep pass.
+**An automation carries no level of its own.** Nothing on its card sets a rung, and
+`alt+e` has nothing to move on one. Its scheduled work runs as a fresh conversation of
+yours, so it thinks at the **thinking** row; no rung dialled in the conversation you set
+it up in reaches it. A watch's yes-or-no on what it saw is one call on the **small work**
+model (the `sentinel` role) and sends no reasoning field at all, so an install dialled to
+`max` does not turn every look into a deep pass (*Automations*).
 
 ## Thinking between tool calls
 
@@ -1430,15 +1790,15 @@ Neither happens now.
 
 What still travels is what somebody asked for: a level you dialled, an explicit
 `--reasoning` level, `CODEAF_REASONING` and `CODEAF_EXEC_REASONING` at a headless
-door, a pinned value like `moonshotai/kimi-k3:high`, and a rung on a task or
-a standing card. `off` on the headless environment settings really does send the
+door, a pinned value like `moonshotai/kimi-k3:high`, and a rung on a task.
+`off` on the headless environment settings really does send the
 disable; `off` on the chat dial is the legacy spelling of `auto`. Errands the
 session runs for itself — naming a conversation, judging a route — still ask for
 nothing, because your dial is not spent on a title.
 
 codeaf also leaves generation defaults alone on its own auxiliary calls: task and
-conversation names, reflex sorting, memory upkeep, task planning and checks, standing
-work, document parsing, saved harness execution, and resident work all omit output and
+conversation names, the reflex reading, task planning and checks,
+automations, document parsing, saved harness execution, and resident work all omit output and
 sampling controls unless an operator-facing option supplied one. Context reserves,
 response byte limits, task budgets and deadlines still bound the local process; they are
 not sent as instructions for how the provider should generate.
@@ -1457,15 +1817,50 @@ provider translates whichever one it was given for a model that reads the other.
 endpoint that cannot be given a number at all falls back to `high`, which is the honest
 answer: it cannot think harder than its own ceiling.
 
-**None of this can fail a turn.**
+**Budget repairs are automatic; unsupported thinking can still fail an ordinary turn.**
 
 - A model whose endpoint refuses the thinking budget has the budget dropped and the refusal
   remembered, so it costs one rejected request for that model and never a failed reply.
 - A model whose catalog row says it takes no reasoning knob at all is sent nothing about
   thinking.
+- If an unlisted endpoint says its model does not support thinking or reasoning,
+  only opted-in task clients retry once without the knob and remember the refusal
+  in that client. Ordinary clients return the refusal and keep the requested
+  effort; they do not inherit a task client's memo.
+- On a small context window the budget shrinks to the room the conversation leaves beside
+  an answer. When less than 1,024 tokens of thinking would fit, the budget is dropped and
+  the rung travels as `high`, so `xhigh` on a 32,000-token window is never refused for the
+  size of its own thinking.
 
 These rungs are not the same notation as a thinking level written onto a pin
 (`moonshotai/kimi-k3:high`), which still takes only `low`, `medium` and `high`.
+
+DeepSeek's own API is the one exception to this shape: see *Thinking levels on DeepSeek's
+own API*.
+
+## Thinking levels on DeepSeek's own API — `codeaf connect deepseek` and its `reasoning_effort` field
+
+When DeepSeek is connected directly (`codeaf connect deepseek`, the service at
+`https://api.deepseek.com/v1`), a thinking level travels as DeepSeek's own top-level
+`reasoning_effort` field, not as OpenRouter's `reasoning` object. DeepSeek's API ignores
+that object, and its model list names the three words it does read: `low`, `high` and
+`max`, with `high` its default.
+
+| Rung | What DeepSeek's own API is sent |
+|---|---|
+| `auto` | nothing — DeepSeek thinks at its default |
+| `low` | `"reasoning_effort":"low"` |
+| `medium` | `"reasoning_effort":"high"` — there is no word between low and high |
+| `high` | `"reasoning_effort":"high"` |
+| `xhigh` | `"reasoning_effort":"max"` |
+| `max` | `"reasoning_effort":"max"` |
+
+No thinking budget is sent there and the `reasoning` object never rides beside the word.
+Asking a model that cannot stop thinking to stop sends `"reasoning_effort":"low"`, the
+lowest word it takes. A `deepseek/...` model reached through OpenRouter is unchanged: it
+gets the `reasoning` object, word or budget, and OpenRouter translates it. Before
+2026-11-22 the direct service was sent that object too, so every level ran at DeepSeek's
+default and `max` was unreachable.
 
 ## The model went quiet, or stopped answering halfway through — the request is cut when nothing comes back, and how long it waits first
 
@@ -1473,10 +1868,16 @@ A request that has been accepted and then produces nothing is cut and sent again
 clocks decide, and only the **model writing** moves either of them — a token of answer, a
 token of thinking, a piece of a tool call.
 
-| The clock | How long | What it catches |
+| The clock | Hosted wait with default settings | What it catches |
 | --- | --- | --- |
-| first word | **1m30s** | accepted the request and never started |
+| first word with keepalives | **1m30s** | accepted the request and never started |
 | a gap mid-reply | **45s** on an endpoint codeaf has not timed, less on one it has | started writing and stopped |
+
+On a conversation turn, the no-answer-byte limit after headers without
+keepalives is 10 seconds for a hosted endpoint. A local endpoint gets ten
+times the hosted waits with `response.patience: auto` (the default). A number
+in `response.patience` uses the same multiplier and rescue policy for every
+endpoint. Set `1` to get the old behaviour exactly.
 
 There is a third clock for the opposite problem — a reply that keeps writing and never
 finishes. It is not a fixed number, so it has its own section below: *A reply that never
@@ -1494,14 +1895,15 @@ endpoint would take to write about three and a half thousand tokens: roughly **1
 on one sustaining 250 tokens a second, **42** on one sustaining 83. A minute of silence from
 an endpoint that has been writing two hundred and fifty words a second is not patience, it
 is a dead stream, and waiting it out costs the same minute on every retry. It never goes
-the other way: a slow endpoint gets the full 45 seconds and no more is ever granted.
+the other way: a slow endpoint gets the full 45 seconds with hosted `auto` before
+any extension for keepalives.
 
 **Keepalives buy patience, never progress.** Some endpoints assemble a whole answer — most
 often one large tool call — on their own side and deliver it in one piece, sending
 keepalive comments the entire time. That quiet is not a dead connection, so while
 keepalives are still arriving the wait is extended, up to a hard cap of **2m30s** of total
-quiet. Past the cap the request is cut whatever the endpoint is saying, because an
-endpoint that speaks forever and answers never has failed too — the error then honestly
+quiet with hosted `auto`. Past the cap the request is cut whatever the endpoint is
+saying, because an endpoint that speaks forever and answers never has failed too — the error then honestly
 names the longer wait, `went quiet for 2m30s`. An endpoint that delivers its answers this
 way is also remembered as a slow one and sorted behind the endpoints that stream, so it
 stops being the first pick for the next request.
@@ -1514,8 +1916,7 @@ the model · asking again · 2 of 3`, or `the model went quiet mid-reply · aski
 2 of 3`.
 
 **If all three attempts come back with nothing, codeaf finishes the reply on another
-model** — the next one in your `fallback models` row, or the nearest same-class model in
-the catalog when you have written no row. It is said out loud before it happens, naming
+model** — the next one in your `fallback models` row, or codeaf's default when you have written no row: DeepSeek V4.1 Flash with OpenRouter or nothing connected, otherwise a model your providers offer. It is said out loud before it happens, naming
 where the rest of the answer is coming from:
 
 ```
@@ -1551,7 +1952,7 @@ number of tries (see *How long codeaf keeps trying*).
 
 **Sometimes it moves after two attempts instead of three.** Three attempts are worth
 making only when they can reach *different* endpoints. If the stream died before naming
-which endpoint served it, or you have set `routing` to `off` or `simple` on the **Providers** tab, then
+which endpoint served it, or you have set `routing` to `off` or `simple` on the **Models** category, then
 nothing is being routed around and the next attempt lands in exactly the same place — so
 codeaf stops asking and moves to the next model a try earlier. Setting `routing` to `off`
 or `simple` switches off **endpoint** steering; it does not switch off moving to another model.
@@ -1563,10 +1964,15 @@ That means your own base url or a local server with no router in front of it, a 
 connected service, or a model pinned by hand to one lane. Another endpoint and a pause
 cannot help there, and giving up would only hand you the retry to do by hand.
 
+With `response.patience: auto`, a local endpoint gets ten times the hosted
+wait before a request is cut. codeaf waits for a request to a single-host
+local endpoint to end before asking the same server again. A numeric setting
+uses the same rescue policy for hosted and local endpoints.
+
 So in a conversation you are watching, with no fallback model left to move to, **codeaf
 keeps asking that machine until it answers or you stop it**. It waits before every ask:
 1 second, then 2, 4 and 8, then every **10 seconds** from then on. The wait never grows
-past ten seconds, because what you are waiting for (weights loading, one busy slot)
+past ten seconds, because what you are waiting for (weights loading, one busy field)
 finishes at a moment nobody can predict. The give-up deadline does not end it either. The
 status line says how long it has been:
 
@@ -1581,12 +1987,18 @@ machine at most **four** times, with the same waits between them, and then moves
 fallback or ends. So does a watched conversation that still has a fallback model to go to. A router's pool is **never** treated as one machine, whatever your `routing` row
 says: it keeps the short allowance above, because the next ask can land on another machine.
 
+## Pending receipts at exit
+
+Shutdown waits for admitted receipts across chats together, including closed chats, retired children and successful Factory answers. This wait lasts at most 70 seconds, followed by the bounded ledger drain. On timeout, quit proceeds with `codeaf: receipt settlement timed out; spending may be incomplete`. Unavailable provider or disk responses can leave spending incomplete.
+
 ## Was I charged for a reply that got cut off — money on a stream that was cut, stopped, or lost the race
 
 Yes, a provider may still charge for the prompt and the tokens it produced before a stream
 was cut. The last usage block never arrives in that case, so codeaf does not guess from the
 text it happened to receive. When the stream named the provider's generation id, codeaf asks
 for that generation's own receipt in the background. Your reply does not wait for this.
+A stop before the first word keeps the stream open at most a tenth of a second, until the
+provider names the generation, so its receipt can still be asked for.
 
 When the receipt arrives, its own cost and token counts move the conversation's meter and add
 one late line to the machine's usage ledger. That line is marked `reconciled`, meaning its
@@ -1606,6 +2018,17 @@ say, for example, `2 calls the provider charged for and could not be priced`. At
 say nothing. Settings→Spending also shows missing receipts learned during this process.
 Receipt workers exit when their queue is empty and start again when another receipt arrives.
 
+Factory jobs and their page helpers also request receipts for successful answers
+without usage. After a failed stream, the final receipt replaces interim usage
+for billing: a $0.10 interim figure followed by a $0.12 receipt charges $0.12 once.
+A receipt without a price keeps measured interim spend; an explicitly priced zero
+replaces it. Each call is booked once.
+Missing receipts keep their job attribution. Job usage and Spending expose the
+missing price as unbilled, never as a measured $0. A saturated ledger queue writes
+through instead of discarding charges; a caller never waits on the disk.
+Filesystem write failures still appear as missing records.
+
+
 ## A reply that never finished — the turn ran for half an hour, codeaf looked frozen, nothing happened for ages, the model kept writing and never stopped
 
 The two clocks above are both about **silence**. A reply that keeps producing a token every
@@ -1615,7 +2038,9 @@ arriving, and the session log recorded nothing at all while it did.
 
 So every request also carries a **wall**. **A long reply that is still writing at its
 endpoint's normal speed is not cut at the wall** — only a reply that has stopped keeping
-up, or one that reaches 20 minutes.
+up, or one that reaches the upper limit. The figures below are for a hosted endpoint with
+default settings. With `response.patience: auto`, a local endpoint gets ten times as long.
+A number in `response.patience` sets the multiplier for every endpoint.
 
 **The wall is not a fixed number.** It is worked out from what that endpoint has actually
 done for you: **five times the longest reply it has finished** in this session, never less
@@ -1685,7 +2110,9 @@ Once that endpoint has finished a reply for you, the measured wall applies to th
 too, and whichever of the two is shorter is the one that cuts. A model codeaf has not heard
 back from yet keeps the room-sized deadline, because a first reply from a model that thinks
 at length may need all of it. **That wall is never extended**: a reply that arrives in one
-piece has no speed to check until it is over.
+piece has no speed to check until it is over. For a server that ignores streaming, the
+hosted wait once it has answered once is 2 minutes 30 seconds. A local endpoint gets ten
+times as long by default.
 
 **A cut reply is thrown away whole**, like every other cut: none of the text reaches the
 conversation, and the retry starts the reply from the beginning.
@@ -1700,8 +2127,8 @@ the limit is some provider's shared pool rather than your account, and it arrive
 `(via Wafer: … is temporarily rate-limited upstream.)`. That endpoint is taken off the next
 request and another machine serving the same model is asked **at once, with no wait at
 all**, for as long as the turn's own patience lasts — **90 seconds** for a turn you are
-sitting in front of, four and a half minutes for a task's own call, nine for a standing
-pass. There is no count of attempts anywhere in this; see *How long codeaf keeps trying*.
+sitting in front of, four and a half minutes for a task's own call, nine for a watch's
+yes-or-no on what it saw. There is no count of attempts anywhere in this; see *How long codeaf keeps trying*.
 
 **A rate limit that names nobody is your whole account**, and there is no machine to step
 around: every machine behind the model is behind the same ceiling. codeaf waits **once**,
@@ -1759,7 +2186,8 @@ while it is replying* above, and *I changed the model but my task is still on th
 
 Yes. **A model that will not take your request at all is given up on the same way a model
 that goes quiet is: codeaf finishes the reply on the next model in your `fallback models`
-row**, or on the nearest same-class model in the catalog when you have written no row.
+row**, or on codeaf's default when you have written no row: DeepSeek V4.1 Flash with
+OpenRouter or nothing connected, otherwise a model your providers offer.
 
 This is what happens. A request that fails outright — a refusal from the machine serving
 your model, a `502`, a torn connection, a deadline — is asked again, with a dim line each
@@ -1772,8 +2200,9 @@ the model would not take the request · asking again · 2 of 4
 **There is no count of tries.** The `2 of 4` is which machine behind your model is being
 asked, out of how many codeaf knows of — so it counts down real places left to go, and it
 draws no number at all when nobody has named a set. What bounds the whole thing is the
-give-up above, one deadline in your own time: 90 seconds on a turn you are sitting in front
-of, four and a half minutes for a task's own call. A machine that named a comeback is
+give-up above, one deadline in your own time. With hosted defaults, it is 90 seconds on a
+turn you are sitting in front of and four and a half minutes for a task's own call. A local
+endpoint gets ten times as long by default. A machine that named a comeback is
 waited for exactly that long; a fault nobody named a wait for is asked again behind a wait
 that doubles.
 
@@ -1825,8 +2254,8 @@ These are the sentences and what each one means.
 | what you read | what happened | what codeaf does |
 | --- | --- | --- |
 | `that model is not being served any more` | the router has no machines behind that model id at all | moves to your next fallback model at once, with no tries wasted |
-| `your key was not accepted for this model` | a key that is missing, not permitted for this model, or out of balance | stops and tells you — no machine, shape or model changes this |
-| `this conversation got too long for the model` | the transcript is past the model's window | shortens the conversation once and asks the same question again |
+| `your key was not accepted for this model` | a key that is missing, not permitted for this model, or out of balance | stops without retrying; for the default provider, names the key source, never the key itself |
+| `this conversation got too long for the model` | the transcript is past the model's window | reduces the request and retries within a bounded recovery episode |
 | `this conversation is too long for the model even after shortening it` | it still did not fit | stops; start a new conversation, or `/model` to one with a bigger window |
 | `the request could not be sent as it was` | the router read the request itself and refused it | the request was already retried with its optional parts taken off; nothing else will help |
 | `nothing came back from the model — asking again` | a reply arrived with no words and no tool call | asks again on the same budget as any other failure |
@@ -1864,12 +2293,17 @@ different machine serving the same model. Before this, three attempts in a row c
 three deliveries of the same request to the same endpoint — a measured run lost an evening
 to exactly that.
 
-**And a refusal that names no endpoint is not retried at all.** If the router refused on
-its own account, it read the request codeaf built and said no to it — every endpoint alive
-would say the same thing, so asking again at 2s, 4s and 8s only spends the time to be told
-three times. The turn ends immediately with the refusal instead. That is the whole rule:
-**named an endpoint → try another one; named nobody → stop**. It is not a list of status
-codes, so it works the same on a `400`, a `403` or anything else a router invents.
+**And an authentication refusal is not retried at all.** A `401` or `403` means the key or
+its permission was refused, so it stops. For a model served by the default provider,
+it names whether the key came from the shell's
+`OPENROUTER_API_KEY`, the key saved in your profile, or a usable shell
+`OPENAI_API_KEY`. On OpenRouter that last key must start with `sk-or-` and comes
+after the saved key; a custom `CODEAF_BASE_URL` accepts any shape and puts it before
+the saved key. `codeaf doctor` names the source and explains an ignored variable.
+It is never treated as a provider `5xx`. A refusal that names no endpoint is also not retried:
+if the router refused on its own account, it read the request codeaf built and said no to it —
+every endpoint alive would say the same thing about the same bytes. The turn ends immediately.
+Other routed refusals are not decided by status alone.
 
 **Where to read it afterwards.** Every failed request now writes a line into the session
 file — the model, the endpoint, the status, the endpoint's name, its own words, which
@@ -1966,7 +2400,7 @@ for it, and each door has its own sentence:
 | the conversation was closed or left under the turn | `the reply stopped when this conversation was left — ask again to pick it up` |
 | your stop took too long and was let go of | `the reply was let go of after the stop took too long` |
 | you stopped all the work in the conversation | `everything running here was stopped, the reply with it` |
-| nobody was left watching a conversation on another machine | `nobody was left watching this conversation, so the reply stopped — ask again to pick it up`. Only the unattended door says this. If the engine knew which window it thought had gone, the sentence names it: `nobody was left watching this conversation from studio, so the reply stopped — ask again to pick it up` |
+| nobody was left watching a conversation on another machine | `nobody was left watching this conversation, so the reply stopped — ask again to pick it up`. Only the unattended door says this. If the engine knew which window it thought had gone, the sentence names it: `nobody was left watching this conversation from tower, so the reply stopped — ask again to pick it up` |
 | the engine holding this conversation was stopped | `the engine holding this conversation was stopped, so the reply stopped — ask again to pick it up` |
 
 **You do not have to type your question again when a conversation moved.** If the
@@ -2019,7 +2453,7 @@ second window taking the conversation over.
 
 A window that just did something — pressed a key, answered a card — is still watching, even if its link dropped for a few seconds. That gap is a stalled call and the redial after it, not an empty room, and the reply is not stopped for want of a watcher.
 
-When the unattended door does take a stop, it names the window it believed had gone: `nobody was left watching this conversation from studio, so the reply stopped — ask again to pick it up`. Without a name the sentence is the one above, unchanged.
+When the unattended door does take a stop, it names the window it believed had gone: `nobody was left watching this conversation from tower, so the reply stopped — ask again to pick it up`. Without a name the sentence is the one above, unchanged.
 
 ## Why did my task not move to a stronger model — trouble with the connection never buys a dearer model
 
@@ -2115,7 +2549,7 @@ came back with nothing in it at all. Its row in the provider fold then reads `ba
 an hour, and every usable answer it serves afterwards walks it back up. Recovery is by
 serving properly, which is the only evidence there could be.
 
-**Turning it off.** The row is `reply guard` on the **Providers** tab of `/settings`, `on`
+**Turning it off.** The row is `reply guard` on the **Models** category of `/settings`, `on`
 or `off`, and the default is **on**. Off means you see whatever arrives, and keep whatever
 you stop. You can also just
 ask codeaf to turn it off; it is not one of the rows it refuses. The two clocks in the
@@ -2146,7 +2580,7 @@ reply arrives (*The model was printing garbage* above), so only the text that ha
 stopped being language is dropped — and the line above is the only time you are told, which
 is how you can tell the two apart.
 
-**It does not happen at all with the guard off.** `reply guard` on the **Providers** tab of
+**It does not happen at all with the guard off.** `reply guard` on the **Models** category of
 `/settings` is `on` by default; set it to `off` and you see, and keep, whatever arrives —
 including whatever you stop.
 
@@ -2185,7 +2619,7 @@ what a tool call looks like gets you an honest answer full of exactly this synta
 that merely names a tool is safe: the markup has to be the substance of the reply, not a
 word in a sentence. And a conversation with no tools available cannot trigger it at all.
 
-**The switch is the same one.** `reply guard` on the **Providers** tab of `/settings`
+**The switch is the same one.** `reply guard` on the **Models** category of `/settings`
 turns this off together with the repetition guard above; off means you see whatever
 arrives.
 
@@ -2202,14 +2636,46 @@ which is the whole machine's ledger rather than this conversation's — it was a
 | `conversation` | what the conversation's own calls cost |
 | `tasks` | what the work it started has cost, running or finished — tasks, the nodes of an adaptive run, and a task handed to a program such as senior-dev |
 | `tokens` | `48.1k in · 3.2k out`, or one half alone, or the combined figure |
-| `cache` | `31.2k read · saved $0.0180` — the money half only when a price pair was published |
+| `cache` | `31.2k read · saved $0.0180` — the money half only when a price pair was published, priced at the model that served each call and unchanged when `/model` switches models |
 | `model calls` | **requests to the provider**, deliberately not "turns" |
-| `empty reflex answers` | paid memory-routing or extraction requests that returned no answer |
+| `empty reflex answers` | paid reflex readings after a turn that returned no answer |
 | `time` | how long |
 
 `conversation` and `tasks` are dropped together unless the work has spent something, so a
 conversation that has started no tasks prints `spend` alone. When they are there they add
-up to the line above them, always — that is the whole point of printing them.
+up to the line above them, always — that is the whole point of printing them. The
+same split is shown in a new conversation and after resuming it.
+
+Paid workers from `/task solo` and other local tasks count under `tasks` as
+they spend. Their calls contribute once to `spend`; attributing them to this
+conversation adds no second charge. Both split lines appear when both halves
+have spent money and their sum matches `spend`.
+
+## Reopening a task-only conversation — each model call is counted once
+
+Reopening a conversation whose first paid work was a task does not add those
+worker charges again to the machine's spending ledger. The conversation's total
+includes its tasks, but restoring that total is not another model call. This also
+holds when a task finished before a restart left its saved run marked running,
+and when the conversation already had paid turns of its own.
+
+## Desktop saved agent spend after stopping a reply
+
+An agent's saved spend is the conversation's cumulative total in `meta.json`.
+The desktop engine's `agents.list` reads saved `spent_usd` from its disk row.
+`agents.open` reads the saved figure from disk, including for a conversation
+the engine already holds or is opening. Every `agent.changed` reads it when
+the event is sent, and `agents.take` carries it because it answers through
+`agents.open`. Other method answers omit `spent_usd`, so the desktop keeps
+its last figure. A zero figure is omitted.
+
+The total is saved when a turn ends. If a cancelled call's receipt is recovered
+later, the engine saves the updated total and sends one `agent.changed` if the
+figure differs from the one last said, without waiting for another message.
+Duplicate or delayed save news sends nothing if that figure has already been
+said. The charge is counted once.
+`agents.budget.get` reads the live meter in `engine.spent_usd`, which may include
+calls not yet saved to metadata.
 
 ## Why do the tokens on the status line jump instead of counting up
 
@@ -2288,8 +2754,9 @@ session, a judge deciding where something should be routed, looking at a picture
 request a task's own agent made on its own lane, every request a harness run made
 while it walked its program, and every request a program such as senior-dev made for a
 task this conversation handed it. That is deliberate, because the `spend` line above it is the
-sum over exactly those requests — a smaller count beside it would be a bill divided by the
-wrong number.
+sum over exactly those requests — `spend`, `tokens`, `cache` and `model calls` read the same
+ledger and conversation totals, so a post-turn call or late receipt moves the counts with the
+dollars.
 
 **One request is not written down and so is not in either figure**: the one-token
 measurement sent while you are typing. Your provider bills it and codeaf does not count
@@ -2297,7 +2764,7 @@ it — there is a section on that below, `Spend that /cost does not show`.
 
 `empty reflex answers` appears only when that failure happened. Those requests remain in
 the token, call and spend totals because the provider billed them; the separate count says
-that the money bought no memory decision. codeaf retries one such answer with more room,
+that the money bought no reading. codeaf retries one such answer with more room,
 then uses the configured low-tier model for the rest of this session if it is still empty.
 
 **Every line is dropped when its figure is absent.** A provider that publishes no cache
@@ -2343,7 +2810,9 @@ Every cost line written into a conversation's transcript is also appended to one
 whole machine, `~/.codeaf/v3/usage.jsonl`, moved by `CODEAF_HOME` like everything else codeaf
 keeps. **One line per model call, written the moment that call's bill comes back** — the
 requests of a turn, and the calls made beside a turn such as naming a session or judging a
-route. Each line carries `calls: 1`, so a turn that used three tools is four lines rather than
+route, and background knowledge compilation. Knowledge calls appear in Spend
+under the model that served them, even if an answer was empty or unusable.
+Each line carries `calls: 1`, so a turn that used three tools is four lines rather than
 one.
 
 **That is why the figure moves while a reply is still being written.** The line is written as
@@ -2356,7 +2825,7 @@ larger `calls` figure; they add up the same.
 
 Every line records: when it happened and which local calendar day that was, which model answered,
 how many requests and how many tokens in and out, what it cost, the conversation it was made
-in, the piece of work or the standing promise it was made for, and the project directory it
+in, the piece of work or the automation it was made for, and the project directory it
 ran against.
 
 Five things are worth knowing about it:
@@ -2389,6 +2858,27 @@ Five things are worth knowing about it:
 The status line shows **this conversation and its task family**, combining the current
 ledger reading with the conversation meter. `/cost` prints that same scope with its
 breakdown; `/spend` opens the ledger for the whole machine.
+
+## Does the usage file say whether a call was paid for or included in my plan
+
+Only where the road that answered said so. Each line in `~/.codeaf/v3/usage.jsonl` written by
+this build also carries:
+
+- `id` — the line's own name, given once when the line is written and never changed, so the
+  same call read twice is still one call. Older lines have none.
+- `billing` — `metered` or `included`, written **only** when the billing door you connected
+  through states it: a provider's plan door says `included`, its pay-as-you-go door says
+  `metered`, and a paused plan that you allowed to overflow onto pay-as-you-go writes
+  `metered` for the calls that went that way. `billing_basis` names the door it came from.
+  A service with one road, the default router, a custom endpoint and a ChatGPT sign-in state
+  nothing, so their lines carry no `billing` at all. A zero cost, a direct key or a `:free`
+  model name is never read as included.
+- `price` — where the cost came from: `provider` for the charge on the answer itself,
+  `receipt` for a cut stream's later receipt, `list` for counted tokens times the model's
+  published price. A line with no cost has no `price`.
+
+A late receipt keeps the billing of the request it belongs to, even if the connection was
+changed before the receipt arrived. Nothing here stops or limits a call; it is a record.
 
 ## The spend place — what days and models cost, and what the money was for
 
@@ -2439,33 +2929,35 @@ same three-second beat every place runs on, and it draws three things:
   `planning` — read from the settings as they stand right now, and never the auxiliary word
   one call gave itself. That is the point of the column: seeing that execution is most of
   the bill sends you to the one row that changes it. A model that is on the bill and is
-  bound to nothing today draws **no role word at all**, and a model bound to two slots says
+  bound to nothing today draws **no role word at all**, and a model bound to two choices says
   both. The rows **open nothing** — a model is not a thing money was spent *on* — so the
   foot over one keeps `→ the limits` and never promises `enter`; they are stops so that a
   long table scrolls under the cursor. A model is drawn by the word you say out loud — `claude-opus-4-1`, not
   `anthropic/claude-opus-4-1` — which is the spelling `/model`, the crew chips and the
   status line all use;
-- **a role slot with nothing bound to it** gets a row of its own under the models —
+- **a role field with nothing bound to it** gets a row of its own under the models —
   `planning · unbound · follows execution` — because "planning costs nothing" and "nothing
   is bound to planning" are opposite facts about the same blank. There is no figure on that
-  row: no line in the ledger names a slot, so there is nothing measured to put there.
-  **Today only the conversation slot is drawn at all.** A window holds a client for the
-  model you are talking to and for no other; the other slots are answered where their
+  row: no line in the ledger names a field, so there is nothing measured to put there.
+  **Today only the conversation field is drawn at all.** A window holds a client for the
+  model you are talking to and for no other; the other choices are answered where their
   own session is opened, so this window cannot tell "nothing is bound" from "I cannot ask" —
   and the emptiness law says an unknown is drawn as nothing rather than guessed at;
-- **by topic** — the three things money is ever spent on, because the ledger holds
-  three ids: a piece of work, a standing promise, or a conversation. **The dearest twenty
-  are shown** and the rest fold into one line — the body scrolls and the cursor carries the
-  window with it, so a long table costs a short terminal nothing. It showed three, which is
-  a headline rather than an answer to the question this page is for. Work with **no id of its own** — the hands a reply
-  forks, the check that reads what a piece of work left — is on the row of the conversation
-  it belongs to, because that is the only name it has;
-- **by standing order** — the standing promises, under a heading and columns of their own,
-  **drawn with `by topic`**. A promise is one of the things money was *for*, so it is a
-  third heading rather than a third cut, and the control above it stays on `by topic`.
-  A promise's facts are not a task's: what you want of one is how often it went off and what
-  a single firing costs, so its row reads `repo-watch · 88 firings · $0.04 a run · $3.31`
-  rather than carrying a project and a kind word it has no use for.
+- **by topic** — the four things money is ever spent on: a piece of work, an automation,
+  a conversation, or background knowledge compilation (`learning from your conversations`).
+  **The dearest twenty are shown** and the rest fold into one line — the body scrolls and
+  the cursor carries the window with it, so a long table costs a short terminal nothing. Work
+  with **no id of its own** — the hands a reply forks, the check that reads what a piece of
+  work left — is on the row of the conversation it belongs to, and id-less knowledge calls
+  appear under `learning from your conversations`;
+- **by automation** — the automations, under a heading and columns of their own,
+  **drawn with `by topic`**. An automation is one of the things money was *for*, so it is
+  a third heading rather than a third cut, and the control above it stays on `by topic`.
+  Its facts are not a task's: what you want of one is how often it called the model and
+  what one call cost, so its row is its title, `88 calls`, `$0.04 a call` and its total,
+  rather than a project and a kind word it has no use for. Spending recorded by the
+  standing orders that automations replaced is counted here too, under the id it was
+  written with, because nothing names it any more.
 
 **A row gives up its words before its figure.** A long name or project pushes the fields
 behind it, but only as far as the cells the money needs: what gives way is the words, never
@@ -2482,10 +2974,10 @@ the `today` pointer line and the Spending tab all keep the exact arithmetic. A c
 cost nothing has no row at all, which is the emptiness law and not a rounding.
 
 **The three headings are one set, and the tab already said `spend`.** They read `by model`,
-`by topic` and `by standing order` — four to eight cells each — and each says only which way
-that table cuts the money. They were sentences (`what ran it · by the model, and the role it
-was bound to`, `what it was for`, `what kept running · standing orders, and what a firing
-cost`), each naming the page's subject again before getting to the point. A heading in
+`by topic` and `by automation` — eight to thirteen cells each — and each says only which way
+that table cuts the money. The first two were sentences (`what ran it · by the model, and
+the role it was bound to`, `what it was for`), each naming the page's subject again before
+getting to the point. A heading in
 this set says how its table cuts the money and leaves the columns to say what they hold —
 the role, the calls and the tokens are all unnamed up there.
 
@@ -2496,7 +2988,7 @@ of the same money:
 | --- | --- | --- | --- | --- |
 | *by model* | the model | the role it is bound to | its calls · its tokens | what it cost |
 | *by topic* | the task or the conversation | `task` or `chat` | its project | what it cost |
-| *by standing order* | the standing order | its firings | what a firing cost | what it cost |
+| *by automation* | the automation | its calls | what one call cost | what it cost |
 
 **What a row *is* stands first, right after its name**; the figures stand together behind
 it. The kind word is `task` and `chat` — column words, not sentences. It read `a task` and
@@ -2530,20 +3022,20 @@ the project — never a figure with its tail cut off, and never the money. Where
 and is still the first thing given up.
 
 **Figures are written the same way wherever they appear.** Money over a thousand carries the
-mark — `$4,210.55`, and a limit `$50,000` — and so do call and firing counts: `128,400 calls`. Token
+mark — `$4,210.55`, and a limit `$50,000` — and so do call counts: `128,400 calls`. Token
 volumes climb `842`, `12.4k`, `1.2M`, `3.2B`, one decimal and no more, so a number never
 keeps a unit it has outgrown.
 
 The ledger holds **ids and no titles**, so the place joins each id against the records it is
-already reading — the project's own index of what it ran, and the standing store — to put a
-name on the row. A thing neither of them knows keeps its id.
+already reading — the project's own index of what it ran, and the list of automations — to
+put a name on the row. A thing neither of them knows keeps its id.
 
-**`enter` on any row under "by topic" or "by standing order" opens the thing itself**, and
+**`enter` on any row under "by topic" or "by automation" opens the thing itself**, and
 the foot says so on every row that is a door — `enter opens what spent it`. The headings
 said it too for a while; the heading over the cut is the control that swaps cuts now, and
-a control with an unrelated instruction after it is two objects on one line. A task opens **its own record card** in the sessions place, with the list
-behind it parked on that row; a standing promise opens the standing place **on that
-order**; and a conversation **opens** — brought forward if this terminal already has it,
+a control with an unrelated instruction after it is two objects on one line. A task opens **its own record card** in the activity page, with the list
+behind it parked on that row; an automation opens `/automations` with the cursor **on
+that automation**; and a conversation **opens** — brought forward if this terminal already has it,
 otherwise opened beside the one you are in, with all of that door's refusals (a folder that
 has since gone says so). A task is found by the pair that identifies one, **its id and the
 conversation that ran it**, because ids restart with every conversation — two conversations
@@ -2588,8 +3080,8 @@ Time is two questions, so it gets two arrow axes and no letters:
 The cut of the ledger is its own control and has nothing to do with time: walk onto the
 heading and `←`/`→` swap `by topic` for `by model`. The window opens on **the last 14 days,
 by the day**. The label between the arrows is the
-reading and the control at once, and the same head row is drawn on the sessions place and the
-standing place. A terminal too narrow to draw the control has no window there at all — the
+reading and the control at once, and the same head row is drawn on the activity page. A
+terminal too narrow to draw the control has no window there at all — the
 keys do nothing rather than moving something nothing on screen reports — and the zoom keys
 are bound only where `shift+↑ coarser` fits beside the arrows. A week buckets from Monday; there is no year rung, because a
 window of years is a question about a machine older than this program.
@@ -2600,15 +3092,15 @@ is the same reading answering a different question.
 ## Everything at once — /status
 
 `/status` (also `/info`, `/context`) prints **every fact the status line can carry**, one per
-line, into the conversation. It is not a panel. Usage totals are refreshed first, so a
-command typed between turns answers from what the session holds now.
+line, into the conversation. Usage totals are refreshed first, so a command typed between
+turns answers from what the session holds now.
 
 The labels come in this order, each dropped when its value is empty: `session`, `task` (only
 inside a task room), `model` (the full routing address, with `:level` when a reasoning level
 is set), `crew`, `task model` (only in a room), `served`, then the telemetry segments under
 their own words — `background`, `changes`, `spend`, `context`, `cache`, `rate`,
-`compaction`, `approvals`, `connection`, `state` — then `tasks`, `place`, `keys`, and
-finally `file`.
+`compaction`, `approvals`, `connection`, `state` — then `tasks`, `automations` (while
+one is on the clock or running), `place`, `keys`, and finally `file`.
 Labels are padded into two aligned columns.
 
 The `crew` line sits directly under `model` and says the crew is auto, with any seat you
@@ -2621,8 +3113,7 @@ crew     auto · pinned checker moonshotai/kimi-k3
 On the live status line the crew is one short segment — `crew auto`, or `crew auto · 1 pinned` — at
 the head of the telemetry beside the model, and among the first a narrow row gives up; the
 `crew` line here and on the phone's status sheet is the full reading. A **remote** session
-opened with `--host` has no crew of its own to read — it is the other machine's — and gets
-no `crew` line or segment at all.
+opened with `--host` gets no `crew` line or segment at all: its crew is the other machine's.
 
 Two things differ deliberately from the status line on screen:
 
@@ -2656,42 +3147,55 @@ An unknown window has no threshold at all.
 
 ## The most tokens one request can carry — the model's own window, and the ceiling an endpoint puts on it
 
-**The threshold follows the model's own window.** On a model claiming 1,310,720 tokens,
-compaction fires at **1,114,112** — not at some smaller figure of codeaf's choosing. On the
-default 128,000-token window it fires at 108,800. The line is always
-`window − max(15% of window, 16384)`, and `window` is what the model card says.
+The model catalog is the starting window. Before sending a conversation request, codeaf
+checks the encoded messages, tool schemas and replayed reasoning, the output allowance
+including thinking, and a safety margin. It uses the smallest known context window among
+endpoints the request can reach. A strict provider pin excludes other endpoints; an
+advisory order does not. A request that carries tools is measured against endpoints
+known to take tools; after a pinned endpoint refuses it, that endpoint's learned
+limit also sizes later tool requests. A limit learned from a refusal counts for
+30 minutes even when the endpoint is absent from the sheet. With default routing
+the router can still send a tool request to an endpoint that takes no tools. If
+that endpoint refuses it as too long, codeaf sends
+the same request once more before shortening anything; its window does not size later
+tool requests unless that endpoint is pinned.
 
-There used to be a flat ceiling of 256,000 over every model alike, and it made a
-million-token model fold exactly like a small one — nineteen passes in one two-and-a-half
-hour run, each at around a hundred thousand tokens, each one throwing the provider's prompt
-cache away. That ceiling is gone.
+An endpoint's explicit total limit is remembered by base URL, model and provider in
+`model-quirks.json` for 30 minutes, then learned again if it still holds. A rejected
+prompt's length is **not** a total context limit. Old model-wide `served_window` guesses
+are no longer used to size requests.
 
-**What can still lower it is an endpoint refusing.** If a provider answers that a request
-would not fit, codeaf writes down how big that request was and never trusts that model past
-that size again — in this conversation from the next check onward, and on this machine for
-good, because the note is kept in `model-quirks.json` beside your other settings. That is
-the one thing allowed to contradict a model card, and it is the only thing: a published
-window is a claim, and a refusal is a measurement.
+## Learned model request facts after restarting
 
-It exists because a claim can be very wrong. A session on
-`~deepseek/deepseek-v4-flash-latest` — a row claiming 1.3M tokens — grew to 386,309 tokens
-without compaction firing once, and what came back at that size was the model's own template
-turned inside out rather than an answer. That now costs one turn on that model on this
-machine, instead of costing every model with real room every turn for ever.
+codeaf remembers request shapes an endpoint refused, such as a disabled reasoning
+pass or a cache breakpoint, in `model-quirks.json`. Saves made by one running
+process preserve its latest learned facts when the writes finish, even when
+several requests learn at once. Saving stays in the background; the next request
+uses the fact already held in memory.
 
-What the status line reports is still the model's own window, because that line is
-describing the model.
+A missing, unreadable or unwritable memo is a cache miss: codeaf may learn the
+endpoint's refusal again. Concurrent separate processes sharing the same profile
+still replace the same cache file; their learned sets are not merged. Endpoint
+context limits retain their existing 30-minute lifetime.
 
-**A request that would not fit is never sent.** Immediately before each request goes out,
-a transcript already past the trusted window is compacted first — and unlike the ordinary
-pass, this one runs **even when automatic compaction is switched off**. Fitting is not a
-preference. Nothing is truncated and nothing of yours is dropped; it is the same pass
-`/compact` runs, and every message you typed survives it.
+## How much room is left for the answer — the output cap, max_tokens and the safety margin
 
-**Accuracy note.** codeaf also carries a shared context-budget package with a 60%-fill rule,
-a 160k working set and a 250% reuse law. **That package is not used by this chat.** Its
-consumer is the sub-harness leaf sizing elsewhere in codeaf. The chat's own law is the one
-above — do not describe this conversation as filling to 60%.
+When no output cap was requested, the total output allowance is the smaller of the answer
+room setting and a quarter of the effective window. It is sent as the request's
+`max_tokens` only when it does work — a thinking budget, a window too small for an ordinary
+answer, or an endpoint that stated its window when it refused — and an ordinary request
+leaves the output cap to the endpoint, since an unasked cap can rule out an endpoint whose
+own cap is lower. It may shrink to fit, while normally
+keeping at least 512 output tokens (an eighth of a very small window). A thinking budget
+shrinks to fit beside room for an answer, and is dropped below 1,024 tokens, so thinking
+alone never makes a request too long. The safety margin is 5% of the window, bounded between
+512 and 8,192 tokens. These are estimates, not a provider tokenizer.
+
+If the request still cannot fit, it is shortened before sending. If protected content
+cannot fit either, codeaf stops locally with `context needs shortening before sending`,
+naming the input, the short answer it kept room for and the safety margin, and suggests
+compaction or a larger-context model. This guard stays on with `--no-compact`.
+The status line still shows the catalog window; an endpoint may have a smaller limit.
 
 ## A task or a worker on another model gets that model's window
 
@@ -2711,10 +3215,11 @@ smallest window this surface routes to and the safe direction for a guess to be 
 
 ## What happens before the conversation is compacted
 
-codeaf does not jump straight to summarizing. There are rungs before it.
+codeaf uses mechanical reductions first; a summary is written only when they are not
+enough (see *What a compaction pass keeps*).
 
-**During one long turn, tool output has its own working-set bound.** Once the live request
-estimate crosses **64,000 tokens** — or half the trusted context window when that is smaller
+**During one long turn, tool output has its own working-set bound.** Once tool observations from the turn
+cross **64,000 tokens** — or half the trusted context window when that is smaller
 — codeaf replaces already-seen tool results from that turn with the same readable pointer
 lines described below. It works in whole tool batches, oldest first, while leaving the
 latest **20,000 tokens** verbatim (capped at a quarter of a smaller window). The result from
@@ -2795,15 +3300,7 @@ are appended at the *end* of the conversation and never written into the system 
 because a system message that changed would make every message behind it new again, while a
 note at the end costs only the note.
 
-**Rung 2 — page images.** Instead of summarizing the part being dropped, it can be
-photographed: rendered verbatim to monospaced page images that the model reads back. No model
-call, nothing paraphrased. This rung is chosen only when you gave `/compact` no focus, there
-is a workspace, there is page budget, and the model in use can read images. Pages are 120
-columns by 64 lines, greyscale, deterministic, and footed
-`<title> | context page 1 of 4`. The ceiling is **8 pages**; anything past it is folded to a
-marker after the pages.
-
-**Rung 3 — the fold.** If the transcript is still too big after stubbing, the oldest
+**The fold.** If the transcript is still too big after stubbing, the oldest
 **assistant** work is replaced by one marker line. It is not a summary: nothing is described
 and nothing is decided.
 
@@ -2816,66 +3313,80 @@ nothing else can reconstruct, so the fold walks past them and takes only the ass
 
 ## What a compaction pass keeps
 
-**A compaction asks no model, costs nothing, and takes no time you can feel.** There is no
-summarizer behind it — there was one, and it was deleted. It paid a model to write prose
-about the text it was about to throw away, at the worst possible moment, and the loss was
-unrecoverable because the transcript the prose came from went with it.
+Compaction first asks no model: tool results can become pointers to their full bytes, and
+older assistant work can become a marker naming the saved journal. Only when that cannot
+reach the line the pass needs does the conversation's own model write a summary of the
+oldest part, your older messages included, marked `[context compacted]`. The system prompt
+and your three most recent messages, with everything after them, stay word for word
+when no cut can reach the line. If a cut can reach it, codeaf chooses the one that
+keeps the most. Recovery from a refused request can keep fewer to reclaim the
+missing room; your latest message always stays word for word.
 
-What replaces it is two mechanical passes over messages this session already has: tool
-results become pointers to their own bytes, and then the oldest assistant work becomes one
-marker line naming where the whole of it can still be read.
+Routine cleanup keeps the latest 20,000 tokens, capped at a quarter of the window, and
+protects the running turn. `/compact` and necessary request-size recovery can also fold
+older completed batches within the running turn. They keep a 4,096-token tail, capped at
+an eighth of the window, and always keep the newest assistant/tool batch whole. A batch
+that alone exceeds the allowance stays whole; pending tool calls are not discarded.
 
-What the model is handed instead of a summary is the **state card** — what `track` and
-`commit` recorded — which rides in the system prompt on every turn and is kept up to date
-after each one. So what the conversation is about is never paraphrased, because it was never
-written as prose in the first place.
+Manual compaction does not wait for the automatic threshold. It folds eligible history
+outside that smaller tail. Necessary recovery takes enough older work to buy headroom,
+then checks the newly assembled request again. Those two free steps paraphrase nothing;
+a summary paraphrases the older part, while the originals stay in the session journal.
+Removed reasoning leaves together with the assistant message it belongs to.
 
-A pass can decline: `session: nothing to compact` (everything already fits in the tail), or
-`session: a compaction pass is already running`.
+`nothing to compact — your messages and recent work are kept` means no eligible material
+could be reduced. It does not mean the whole request fits. A genuinely concurrent pass
+may return `session: a compaction pass is already running`.
 
 ## What happens when the conversation gets too long — when compaction happens by itself
 
-When the conversation gets too long to fit, nothing is lost and nothing stops: the oldest
-part of it is stubbed and folded down to a marker and the recent tail is kept, which is what
-compaction is.
+Routine compaction starts after a step crosses the automatic threshold. Necessary
+compaction also runs when the assembled provider request cannot fit, regardless of
+`--no-compact`. It considers the input, tool definitions, replayed reasoning, output
+allowance and safety margin together.
 
-**Nothing is lost is meant literally, and you can go and look.** The session file keeps
-every original line, and scrolling up above the boundary is given those rather than the
-shortened copy — with one dim line, `· above here the model keeps a shortened record — you
-can still read it all`, where the two meet. What shrank is the model's copy, not yours (the
-screen page has the whole of that line's meaning, and the limit: a session compacted by an
-older codeaf is still drawn from the shortened copy). The fold marker the model sees names
-that journal as a real path — `[folded 31 messages · grep or read /home/x/.codeaf/v3/sessions/abc.jsonl, lines 12..40]`
-— so codeaf can open the lines that left the window itself. *Where did the folded messages
-go* on the compacting page is the whole of that.
+A provider can still reveal an unknown or changed limit. codeaf recognizes that overflow,
+reads a reported total limit when available, and retries only after reducing the request,
+learning a changed limit or correcting its input estimate. There are at most **two recovery
+attempts per failed generation**. A successful response resets the allowance, so a later
+overflow in the same long turn can recover too. Completed tool actions are not rerun.
 
-Four ways a pass starts:
+A pass that reduces history shows `compacting ~84k tokens`, then a `compacted` line
+reporting the work folded and the size reduction. Automatic attempts that find nothing
+to reduce leave no seam; `/compact` still reports its no-op. Your scrollback and the journal keep the original record. The
+model's fold marker names the journal so `read` or `grep` can recover the omitted work.
 
-- **Automatically**, after any step where the estimate is over the threshold. A failed pass is
-  not a failed turn.
-- **Just before a request that would not fit**, when the transcript is already past the
-  256,000-token ceiling. This one runs **even when automatic compaction is switched off** —
-  the switch governs headroom, and fitting is not headroom.
-- **On a context-overflow error from the provider**, once per turn. This one runs **even when
-  automatic compaction is switched off** — the switch governs the automatic pass, not the
-  recovery from a request the provider has already refused. Overflow errors are never retried.
-- **On demand**, when you ask for it.
-
-While a pass runs you see `compacting ~84k tokens` (`~842` under a thousand). On success:
-`compacted from ~84k tokens, kept last ~20k`, or with page images
-`compacted from ~84k tokens to 4 page images, kept last ~20k`. On failure:
-`compaction failed · context unchanged`. A failed pass always settles its row.
+Recovery from a refused request can also end with a summary of the oldest part of the
+conversation, written by the conversation's own model. If your most recent message and the
+newest working batch still cannot fit, shortening stops and the request is refused locally. A new conversation or a larger-context model is needed.
+An unfamiliar endpoint can still reject a first request: estimates and published limits
+cannot guarantee that every provider's initial response succeeds.
 
 ## /compact — compacting now
 
-`/compact` compacts the conversation on demand. It notes `compacting…` immediately and runs
-the pass off the loop, so the surface stays alive.
+`/compact` runs a reduction immediately, even below the automatic threshold. It notes
+`compacting…` and works off the input loop. Older completed work becomes pointers to the
+full journal first, which makes no model call. If enough older conversation remains,
+the conversation's own model summarizes it, your older messages included — in the same
+pass, so one `/compact` goes as far as it can.
 
-**Success is silent.** There is no "done" message — a compaction that worked simply leaves the
-conversation shorter. A failure comes back as `compact failed: ` followed by the error.
+Your three most recent messages and everything after them stay word for word when
+no cut can reach the line. If a cut can reach it, codeaf chooses the one that keeps
+the most. Recovery from a refused request can keep fewer to reclaim the missing
+room; your latest message and system prompt always stay.
+Success reports `⚭ compacted · about N to M tokens` when the measured count fell, or
+`⚭ compacted` without a size when it did not; those figures are estimates. A no-op says
+`nothing to compact — ` and why. A pass still running after five minutes says
+`still compacting — it is taking longer than usual and finishes on its own; the token count in the status line drops when it lands`. Other
+failures say `compact failed: ` followed by the reason.
 
-**It costs nothing and asks no model**, so there is no reason not to run it, and no `compaction`
-role in settings to point at a model for it.
+There is no separate compaction model or summarization setting. The smaller retained tail and the
+explicit reduction distinguish this command from routine automatic cleanup.
+
+`/compact` ends with a summary written by the conversation's own model whenever at least
+about 1,000 tokens of older conversation are left to summarize. Its cost counts toward the
+session's spending like any other call. Each summary request gets two minutes multiplied by
+the conversation endpoint's `response.patience`, so a local model gets 20 minutes under `auto`.
 
 ## Turning automatic compaction off
 
@@ -2885,7 +3396,7 @@ text reads `never compact automatically`.
 What it turns off is exactly the automatic threshold check. Still working:
 
 - `/compact`, when you ask for it, and
-- the recovery pass when the provider itself refuses a request as too long.
+- the request-size guard and recovery when the provider refuses a request as too long.
 
 With a `--host` remote launch the flag is **refused rather than ignored**, because it cannot
 travel to the other machine.
@@ -2904,10 +3415,9 @@ They live on **one tab**: `/settings` → **Spending**, which `/budget` opens di
 | **per conversation** | `no limit` | this conversation stops starting new turns; the turn in flight always finishes |
 | **per plan** | `asks first above $100` | a planned job estimated above it quotes its step count and its price and waits for your go-ahead — it asks, it does not stop |
 | **per task** | `$5 a task` | an ordinary task's next priced call is not made; set in `/crew`. senior-dev has its own run ceiling |
-| **per standing run** | `$5 a firing` | that one firing stops there; each order may name its own |
-| **practice** | `$50 of the day` | codeaf's practice on itself stops until tomorrow, and your own work is untouched |
+| **per automation** | `$5 a run` | that run's work stops there, as `incomplete · reached its $5.00 cap`; each automation may name its own |
 
-Above those six the tab leads with **`today`**, which is a reading and not a setting:
+Above those limits the category leads with **`today`**, which is a reading and not a setting:
 `$3.42 of $500 · resets at midnight`, or `$3.42 · no limit` on a machine with no daily
 limit. Before the first model call of the day it is **not on the tab at all** — a machine
 that has not spent anything has not spent zero.
@@ -2924,25 +3434,22 @@ the conversation itself had spent, so the tab and the row a person pressed to ge
 disagreed while a task was running. It also counts a call whose receipt arrived after its
 turn ended, the same moment `today` does.
 
-**Four of the six are rows you can edit** — `per day`, `per conversation`, `per plan`,
-`practice`. `per task` and `per standing run` are **readings**: they are real rails, and
+**Three are rows you can edit** — daily spending, per-chat spending and the plan approval threshold. `per task` and `per automation` are **readings**: they are real rails, and
 neither is a number a settings row could hold. The sections below say why.
 
-The rows used to be spread across two other tabs — the money on **Workspace**, the
-conversation's own ceiling on **Session**. They are all on **Spending** now, and
-**Workspace holds no money row at all**.
+Open **Spending** for monetary limits. There is no practice limit: codeaf no longer practises on its own, so nothing is set aside for it.
 
 ## Where are the spending limits — the Spending tab, and every door onto it
 
 The settings panel's tab bar reads, in order:
 
 ```
-Session · Context · Workspace · Display · Spending · Safety · Tasks · Providers · Connections
+General · Models · Memory · Tasks · AI teams · Permissions · Spending · Connections · Devices · Privacy
 ```
 
 Money is on **Spending** and nowhere else. The rows that used to share it are on the two
-tabs beside it: **Safety** is what codeaf may do without asking you first (ask before
-running, tool exceptions, shell command rules, guardian, approval countdown, task
+tabs beside it: **Permissions** is what codeaf may do without asking you first (tool
+approvals, tool exceptions, shell command rules, guardian, approval countdown, task
 countdown, who settles work that needs a look), and **Tasks** is how work you can walk
 away from is run (starting a task, check task work, task repair rounds, tasks at once,
 busy machine, memory floor, task model).
@@ -2956,8 +3463,8 @@ the same registry row, so what you set through one is what the others show:
 | the money segment on the status line | press `$0.14` — it opens the tab. It brightens under the pointer to say it is a door |
 | the spend place (`alt+5`) | `enter` on its first line, the dim `today $3.42 of $500 · /budget sets the limits`, the same figure the top line of every place draws |
 | the spend place, from a row | `→` opens the verb strip, where `b` is `the limits` |
-| a refused turn | the message names `/budget` |
-| the first-run setup | its `Models and spending` screen, whose **Daily limit** row writes this same row. It asks about the day's limit only — `per plan` and `per conversation` keep their defaults there and are changed here |
+| a refused turn | the message names the limit that stopped it — `/budget conversation` or `/budget day` |
+| the first-run setup | its `Basic settings` screen, whose **Daily limit** row writes this same row. It asks about the day's limit only — `per plan` and `per conversation` keep their defaults there and are changed here |
 
 `ctrl+,` opens the panel itself, and `←`/`→` walk to **Spending** from wherever it opened.
 
@@ -2977,15 +3484,9 @@ each row has a different word because each rail means something different at zer
 | `per day` | `no limit` |
 | `per conversation` | `no limit` |
 | `per plan` | `never asks` |
-| `practice` | `practice off` |
 
 That is the emptiness law applied to money: `$0` would read as *zero dollars allowed*,
-which is the exact opposite of what it means on three of these four rows.
-
-**`practice` is the one row where `0` is not "no limit".** Zero turns codeaf's
-self-practice **off** rather than uncapping it. Practice is work codeaf does while nobody
-is watching, so it is the one pocket that always has a bottom — there is no way to ask for
-unbounded practice, on purpose.
+which is the exact opposite of what it means on these rows.
 
 What a money row will accept, in its own words: `an amount in dollars, like 5 or 2.50 — or
 none for no limit`. Anything else comes back as `that's not a dollar amount — a number, or
@@ -3002,7 +3503,7 @@ one it was:
   it first` as the two answers. Answered once, the decision stands for that job. Set the
   row to `none` and it never asks.
 - **`per conversation` — it stops.** `conversation limit reached · $2.05 spent of $2 ·
-  /budget changes it`. The section on that below has the whole of it.
+  /budget conversation changes it`. The section on that below has the whole of it.
 - **`per day` — the day's work waits.** When the day's calls reach the daily limit, new
   work waits for midnight or for you to raise it. `/budget 800` raises it where you stand.
 - **A task's own cap.** A task started from the composer layer (`alt+enter`) carries the
@@ -3060,15 +3561,17 @@ tab.
 The `$` on the status line counts what the tasks are spending while they spend it, and
 `/cost` splits that figure into `conversation` and `tasks`.
 
-senior-dev's run ceiling is separate from this per-task figure. Its own page names
-the defaults and flags; its run still spends against the conversation and day.
+senior-dev's, sec's and review's run ceilings are separate from this per-task figure.
+Each program's own page names the defaults and flags; its run still spends against the
+conversation and day.
 
 `/budget task 20` is not a shape this command takes; the per-task figure lives in `/crew`.
 The **composer layer** can put a further figure on one errand; see the tasks page.
 
-`per standing run` beside it is the same kind of reading for a different reason: it reads
-`$5 a firing · each order may name its own`, because that rail is written **per standing
-order** where the order is made, not in one settings row.
+`per automation` beside it is the same kind of reading for a different reason: it reads
+`$5 a run · each automation may name its own`, because that limit is written **on each
+automation** and shown on its card — `up to 30m and $5.00 a run` unless it names others —
+not in one settings row. *Automations* has the rest.
 
 ## This conversation stopped starting turns — conversation limit reached
 
@@ -3076,7 +3579,7 @@ When `per conversation` is set and this conversation has spent it, the next turn
 refused before it starts, with exactly this line:
 
 ```
-conversation limit reached · $2.05 spent of $2 · /budget changes it
+conversation limit reached · $2.05 spent of $2 · /budget conversation changes it
 ```
 
 The figures are yours; whole dollars are written without cents.
@@ -3086,8 +3589,8 @@ Four things are true of that refusal, and each is deliberate:
 - **The turn in flight always finishes.** The limit stops the *next* turn. A turn with
   tool calls out is never cut in half.
 - **The refused message is still yours.** Nothing was journaled, no request was sent, no
-  tool ran — your text stays in the box, and sending it again once you raise the limit
-  runs it for the first time.
+  tool ran. The box is cleared when you press enter, but `↑` brings the text back, and
+  sending it again once you raise the limit runs it for the first time.
 - **It reads the recorded bill, not an estimate.** The figure is the provider's own cost
   numbers, folded in per answer.
 - **It counts what this conversation spent before you resumed it.** The total is rebuilt
@@ -3110,7 +3613,7 @@ colour.
 
 **A task started after this conversation's dollar limit is already spent still gets
 one paid call before it ends.** `/task` is not a turn, so the refusal that stops the
-next turn — `conversation limit reached · … · /budget changes it` — is not asked in
+next turn — `conversation limit reached · … · /budget conversation changes it` — is not asked in
 front of it. The run is handed the smallest figure above nothing rather than zero,
 because zero would mean no limit at all. Its first worker makes one model call, that
 call puts the run over the figure, and the run ends there: its row says
@@ -3130,7 +3633,7 @@ nothing and says, for a $5 limit,
 
 One model id is served by many providers, and they differ in two ways at once: how fast they answer, and what they charge. The published list price beside a model is the model's own figure — no provider is obliged to match it, and the fastest one often does not.
 
-**Left alone, codeaf asks for nothing.** The **routing** row on the Providers tab ships as `simple`, and `simple` means the request carries no preference of codeaf's own: with no provider pinned there is no `provider` object on it at all, and OpenRouter's own default routing picks the provider. Pin a provider and that pin is the whole request — that provider, `only`, no fallbacks, and nothing else added to it. Nothing is ranked, nothing is capped, nothing is retired behind your back, and what the picker shows, what is chosen and what the record says are the same thing.
+**Left alone, codeaf asks for nothing.** The **routing** row on the Models category ships as `simple`, and `simple` means the request carries no preference of codeaf's own: with no provider pinned there is no `provider` object on it at all, and OpenRouter's own default routing picks the provider. Pin a provider and that pin is the whole request — that provider, `only`, no fallbacks, and nothing else added to it. Nothing is ranked, nothing is capped, nothing is retired behind your back, and what the picker shows, what is chosen and what the record says are the same thing.
 
 It has not always been this way: until this build the shipped row was `latency`, and codeaf asked for the fastest provider on your own turns and the cheapest on work you were not waiting on. That choosing was invisible — the one decision in a turn you could not see being made — so it is now something you turn on rather than something you turn off.
 
@@ -3155,27 +3658,24 @@ With `routing: off` there is nothing measured, so there is no provider to choose
 
 ## "0 endpoints … guardrail restrictions and data policy" — paid model training violation, what it means and what codeaf does
 
-On the default service, this sentence means the providers your request was down to were all excluded by your
-OpenRouter account's privacy setting, because their providers may train on prompts. It
-does not mean the model disappeared or that your prompt was rejected. The request can be
-down to one provider because codeaf's price cap left only one, because it asked for one
-provider by name, or because its list of slow providers covered the rest.
+OpenRouter uses this sentence when its restrictions leave no eligible provider
+for the request. A price cap, a provider pin or the list of slow providers may
+have narrowed the choice first. OpenRouter may also name a separate restriction
+from your account, such as `Paid model training violation (account settings)`.
 
-codeaf answers it without ending your turn. A provider asked for by name is remembered as
-out of reach for your account — for every model, for a day, across restarts — and the
-answer moves to another provider. So is the one provider the price cap left, when the
-router's count and codeaf's list of providers agree on which it was. A price cap that only
-out-of-reach providers fit under is not sent at all, so the next turn is not refused. When there is nowhere left to move, codeaf relaxes the
-endpoint filter and lets the router choose, then drops the cap and asks again. The attempt
-lines say `relaxed the endpoint filter` and then `dropped the price ceiling`. A rescue
-request or a request pinned to one provider never carries the cap, because that provider has
-already passed codeaf's price choice. Once the price rung is reached, the cap stays off
-that model for the rest of this session.
+codeaf can move to another provider. It remembers a named provider that your
+account excludes for every model, for a day, across restarts. It can also remember
+the one provider left by the price cap when the router's count and codeaf's list
+agree on which one it was. A cap that only out-of-reach providers fit under is
+left off. When there is nowhere left to move, the attempt lines can say
+`relaxed the endpoint filter` and then `dropped the price ceiling`. Once it
+drops the cap, the cap stays off that model for the rest of the session. A rescue
+request or a request pinned to one provider already went through price selection
+and carries no cap.
 
-You can change the account policy at `https://openrouter.ai/settings/privacy`, choose
-another model, or pin a provider that serves this model. Pinning chooses the provider for this
-home — including terminal runs and background work; it does not change your OpenRouter
-privacy setting.
+If the request still has no eligible provider, use `/model` to pick another
+model. Account settings and provider pins leave codeaf's OpenRouter rule of
+`data_collection: deny` in effect, so changing them does not bring such a provider back.
 
 A direct service does not use OpenRouter's endpoint list, price cap, or data-policy
 negotiation. Its single provider sends directly to the service you connected.
@@ -3192,7 +3692,7 @@ model you picked.
 codeaf calls one of those a **provider** — older builds called it a *lane*, and the
 setting on disk still does — and you can see them and choose one.
 
-**Three rows on the Providers tab of `/settings` sit directly under **your model**, in
+**Three rows on the Models category of `/settings` sit directly under **your model**, in
 that order** — **provider**, **speed guard**, **routing** — because the provider that serves
 your model is part of the same decision as the model:
 
@@ -3410,7 +3910,8 @@ Four things worth knowing:
   With one service, which is most doors, there are no headings and the arrow means the
   whole list.
 - **Pressing the key puts the cursor on the top row**, because the top row is the answer to
-  the question you just asked. Opening the list still lands on the model in use. It sorts
+  the question you just asked. Opening `/model` and every other model door lands visibly on the model it holds,
+  so enter with nothing typed confirms. A refresh returns there too. The sort key sorts
   whatever the filter kept, so `deep` then `alt+s` is the deepseek rows in that column's
   order.
 
@@ -3525,7 +4026,7 @@ is kept, so a rescue is also a free measurement.
 
 ## Speed guard — what it costs and when to turn it off
 
-**speed guard** is a row on the Providers tab of the settings panel, directly under
+**speed guard** is a row on the Models category of the settings panel, directly under
 **provider** and two rows under your model, and it is **on**.
 
 It hedges **at most one extra call** per answer and stays under **a tenth** of what the
@@ -3598,14 +4099,14 @@ probes. That file is the record of what was sent.
 
 **How to make it zero.** It is already zero on a home where nobody has touched
 **routing**: the shipped row is `simple` and it buys none of these. If you have set
-`latency` or `price` and want it back to zero: Settings → Providers → **speed guard**,
+`latency` or `price` and want it back to zero: Settings → Models → **speed guard**,
 off. The same row governs asking a second provider when an answer is slow to start, so
 turning it off stops both. `routing simple`, `routing off`, and a provider row set to
 `openrouter`, also stop it.
 
 ## The provider row in settings — auto, pinned, pinned but borrowable, openrouter
 
-Settings → Providers has two rows under **routing**:
+Settings → Models has two rows under **routing**:
 
 ```
  your model     deepseek-v4-flash
@@ -3643,7 +4144,7 @@ row drops its `auto (cloudflare now)` tail rather than name a provider nobody ch
 
 Every request in a conversation re-sends the whole conversation. What keeps that from costing a fortune is the **prompt cache**: the provider that answered you a moment ago still has those tokens, and re-reading them costs a fraction of sending them fresh. The catch is that the cache sits on **one provider**. An provider that has never seen your conversation charges full price for all of it — measured on a real run, the same 94,000-token context cost **4.7 times more** on a cold provider than on the warm one, and that alone is where a quarter of the requests in that run ate half its money.
 
-**This is something codeaf does under `routing: latency` and `routing: price`, and not under the shipped `simple` row.** Under `simple` the request carries no preference of codeaf's own at all, and asking for last time's provider is a preference — so keeping the cache warm is the router's business there, as the rest of the choosing is. The row is one word away if you want it: `/settings` → Providers → **routing**.
+**This is something codeaf does under `routing: latency` and `routing: price`, and not under the shipped `simple` row.** Under `simple` the request carries no preference of codeaf's own at all, and asking for last time's provider is a preference — so keeping the cache warm is the router's business there, as the rest of the choosing is. The row is one word away if you want it: `/settings` → Models → **routing**.
 
 Under those two rows, codeaf remembers which provider answered your last request and **asks for that same provider first on the next one**. It is a preference, not a demand: if that provider is busy or gone, the request still goes through somewhere else rather than failing. Nothing extra is sent and nothing is probed to work this out — it is the name that came back on the last answer.
 
@@ -3656,7 +4157,7 @@ A successful answer with no reported cache hit keeps its place. The prefix may h
 
 The same stable identity also travels in OpenRouter's session header so a successful cold request can establish continuity before the first reported cache hit. A changed opening after compaction keeps that identity.
 
-**Answering a question does not cost the cache.** What sits in front of every message — the instructions, the folders you attached, your standing orders, the newest few decisions — is re-sent unchanged on every request, and one changed byte in it re-prices the whole conversation at full price. Answering a question used to change it, so every `allow once` on a tool bought that re-send on the very next message. It does not any more: the decision is written to the record on disk, the model reads the answer in the result that comes back to it, and the copy in front of the conversation is brought up to date only when something else there moves anyway — a folder attached, a standing order agreed.
+**Answering a question does not cost the cache.** What sits in front of every message — the instructions, the folders you attached, the rules you keep with `/always`, the newest few decisions — is re-sent unchanged on every request, and one changed byte in it re-prices the whole conversation at full price. Answering a question used to change it, so every `allow once` on a tool bought that re-send on the very next message. It does not any more: the decision is written to the record on disk, the model reads the answer in the result that comes back to it, and the copy in front of the conversation is brought up to date only when something else there moves anyway — a folder attached, a rule kept.
 
 Each of your conversations keeps its own provider, and so does each worker on a task, because each of them is sending a different transcript. Background work is kept warm the same way: its first request asks by whatever the row asks for, and after that it comes back to whichever one answered. `routing` at `simple` — the shipped row — or at `off` sends none of it.
 
@@ -3678,6 +4179,16 @@ low, half at medium, four fifths at high), and the wait for the reply is sized f
 same ceiling. If a model's list does not say how much it thinks, the first time an answer
 comes back empty with the whole ceiling spent, codeaf remembers that model thinks
 regardless and leaves room from then on; it never remembers it on a guess.
+
+## Do generated images and videos keep their costs in the call log?
+
+Yes. Each media request writes a start and an end record. Image costs supplied
+only in the response headers still appear on the end record, alongside any
+reported token counts. A price explicitly supplied in JSON keeps its value.
+A completed video
+poll records the job's reported cost; downloading its finished file writes its
+own pair without counting that same job cost twice. Unreported costs remain
+absent.
 
 ## Where are the logs of what codeaf sent the model — the model-call log, and reading it with `codeaf logs`
 
@@ -3804,6 +4315,8 @@ unchanged, and **without the path header in front of them**, because the reason 
 it is that another program — `jq`, a script, a spreadsheet — is reading what comes out. The
 filters apply first, so `--json --tag leaf` is exactly the leaf rows and nothing else.
 
+## Open one logged call’s body — the raw request and reply
+
 `--body` takes a call id and prints the request and reply that were recorded for it,
 looking first in the run trace (`~/.codeaf/logs/trace/<run>/calls/<id>.json`) and then in
 the kept-failure folder (`~/.codeaf/logs/failures/<id>.json`). **Neither is written yet.**
@@ -3817,6 +4330,8 @@ no body recorded for 4f2a91c7
 That is the truthful answer and not a fault. Until those land, the way to get the exact
 bytes is `CODEAF_CALL_LOG_BODIES=1`, described below, which puts them on the log line
 itself.
+
+## Read call log lines — in flight, missing numbers, and file rotation
 
 **A call still running shows as `⋯ in flight`.** That is the reason a line is written when
 a call goes *out* as well as when it comes back: a planning call four minutes into a
@@ -3885,10 +4400,16 @@ what it cost. `--json` carries the same money in `spend`, with the two halves be
 `spend_work` is what this run's own nodes cost, `spend_overhead` what it cost to decide
 what those nodes should be. They always add up to `spend`.
 
-**The amount is every model call the run made**, not the workers' calls alone: compiling
-the request, the plan model's reading of what the request states, the planning passes, each
-worker's own calls, and the delivery gate at the end. It is summed out of the run's own
-usage ledger once the work has stopped moving, rather than guessed at from a day's total.
+On the default run road, the door makes no separate planning calls: structuring and
+checks belong to the run's nodes. Its whole bill is `spend_work`, with zero
+`spend_overhead`. `tokens.in` and `tokens.out` are the input and output totals from all
+those calls, including calls in a run that stopped short.
+
+**The amount is every model call the run made.** The default run road settles the
+workers' reports after they stop, including structuring and checks. With
+`CODEAF_TASK_BELT=off`, the other road also includes request compilation, planning
+and the delivery gate, read from the run's own usage ledger. Neither guesses at the
+bill from a day's total.
 
 **So it equals the call log's end rows to the cent.** Add up the `$` on the rows in `codeaf
 logs` that came back — the end rows, never the `⋯ in flight` starts, which have no cost
@@ -3987,10 +4508,12 @@ Lean changes four things:
   and the schemas arrive on the next request, in the same turn.
 - `ask` is put straight in the tool list rather than waiting to be fetched, so
   a model that makes one call per message can still put a question to you.
-- Saved memories are off. There is no `remember` verb and no `<memory>` block,
-  and the reply says so plainly if you ask. Nothing is deleted, and a larger
-  model brings them back. The record of what was said is untouched, and still
-  searchable.
+- Your memories still ride: the `<memory>` block is in front of every
+  request, bounded the same as on any window. What is missing is the
+  `remember` and `forget` verbs, so the model cannot keep or forget a line
+  itself — it tells you to use `/remember` or the Memory tab, which work as
+  always, and noticing still runs after a turn you typed. The record of what
+  was said is untouched, and still searchable.
 
 The project's own instructions still ride, cut at 2KiB instead of 8KiB, and
 only the first file found of `AGENTS.md` and `CLAUDE.md`. The reply says the
@@ -4009,7 +4532,7 @@ lean.
 
 So an open-weight model with a large window is NOT lean. `glm-5.3-flash` and
 `glm-5.3` are served with 128,000 tokens of room, so they get the full
-page, the full tool list and saved memories, exactly like any other
+page, the full tool list and the memory verbs, exactly like any other
 128,000-token model — including when they are the model the crew picked
 for the `worker` seat, and including when you then choose that same model in
 chat. Open weights are a licence, not a size.
@@ -4032,9 +4555,19 @@ words:
   reports.
 - **`full`** sends everything whatever the model reports.
 
-**A change lands the next time codeaf starts.** The profile is settled once when
-a conversation opens, because it decides the page and the tool list every
-request in that conversation is sent with.
+**Changes to this setting land the next time codeaf starts.** The launch preference
+stays fixed. With `auto`, selecting a model below 32,000 tokens changes the prompt
+and default tool list together before the next request; selecting a larger model
+restores the full profile. An answer already in flight keeps its original shape.
+Explicit `lean` and `full` choices override that automatic switching.
+
+Capabilities you explicitly loaded and connected service tools remain available
+across a switch. Consequently, a conversation with many loaded tools can still be
+too large for the smaller model. A profile change does not summarize history.
+
+The lean profile is still too large for some 4k–8k models. Automatic selection is
+not a promise that every model can fit the prefix or use tools; the final request
+guard still checks the assembled request.
 
 **`CODEAF_PROMPT_PROFILE` still pins it for one launch, over the row.** Put
 `CODEAF_PROMPT_PROFILE=lean` or `CODEAF_PROMPT_PROFILE=full` in front of the
@@ -4053,9 +4586,367 @@ list than on the conversation.
 ## Does the daily budget apply to chat and team tasks?
 
 The daily budget blocks a new chat call when today's recorded spending reaches
-the limit. Task crews and their helpers use it when checking the next call's
-estimated cost. Other conversations' completed usage receipts are read on each
-check, and completed spending resets at the local date boundary. Calls already
-in flight may finish; this is not an atomic reservation across processes.
+the limit. Task crews and their helpers use the same recorded-spend check
+before their next call. Knowledge compilation, task summaries, names, captions,
+memory updates and automation checks use this gate too. Task crews also check
+the next call's estimated cost. Other conversations' completed usage receipts are read on each
+check, and completed spending resets at the local date boundary. When a recorded
+charge reaches the daily limit, new calls are refused. Calls waiting for their
+first reply token are cancelled; calls already replying finish and record their
+full usage. Reasoning and tool-call fragments count as reply tokens. Remaining
+owned work stops after those replies settle. While capped work is moving,
+recorded charges and changes to the saved daily limit are checked at 100 ms
+intervals. Lowering the daily limit below today's recorded spending closes
+admission and applies the same first-token rule within one interval, without
+waiting for another charge. Idle conversations do no
+background budget checking. Starting a model call, tool, background command,
+task, crew or program run checks again, so a charge recorded while idle still
+stops new work without waiting for another charge.
+The chat and work report the limit; raise it with `/budget day 30`, then submit
+again. Only recorded spending closes the cap; usage on an open stream and
+pending receipts do not count until recorded. A stream can continue spending
+past the limit unnoticed while no ledger write crosses it. Spending is assigned
+to the date recorded, including receipts arriving after midnight.
+Detached summaries follow the same first-token rule. Running adaptive workers follow their owner's raised
+daily limit. A sampled job refusal is checked again against the current cap.
+Known-free auxiliary calls can continue despite another conversation's daily spend.
+Partial usage is kept; a cancelled call without usage has unknown cost.
 Use `/budget` to change the limit. Per-conversation and per-task limits still
-apply separately.
+apply separately. The default profile and home errands follow the saved
+or environment daily limit too; `/budget day` changes apply on the next check.
+The refusal says `daily limit reached · $1 spent of $1 · /budget day changes it`
+with your actual figures. A task stopped by this limit keeps that same refusal in its
+report and ending card, ahead of any `nothing to land` explanation.
+Knowledge builds retain progress and resume
+automatically after a limit increase or the local day changes; a skipped task
+summary keeps its last reading. `--yes-spend` (or
+`CODEAF_PREAUTHORIZE_SPEND=1`) lifts the daily gate for work started with that
+spending permission.
+Task checks use the same selected daily limit and spending permission as the work
+they check.
+
+
+## Why does a crew with no worker show the daily limit?
+
+An adaptive crew checks recorded daily spending when its run finishes. Its chat
+records the daily-limit notice once even if its planner finishes without starting
+a worker. Raise the limit with `/budget day 30`, then send a new message after the
+old work finishes stopping.
+
+## How far can spending exceed the daily cap while replies finish?
+
+At a recorded daily-cap crossing, calls waiting for their first reply token are
+cancelled. Calls already replying finish, including reasoning and tool-call
+fragments, and record their real usage. No further paid call is admitted.
+
+Spending can exceed the cap by the remaining cost of calls already replying
+at the crossing. There is no fixed dollar bound without per-call provider limits;
+cutting a reply cannot undo its bill. The chat keeps completed replies and tool
+results, then shows the daily-limit notice. Raise the cap and send another message
+after the old work finishes stopping.
+This is not an atomic reservation across processes.
+
+
+## Can I resume while a spending receipt is pending?
+
+Yes, if recorded spending is still below the cap. A stopped call whose price is
+available only through a pending receipt has not added that price to `/cost`
+or today's spending. With no earlier charges the live status row keeps `$0.00`.
+The partial answer stays visible; Stop work says
+`everything running here was stopped, the reply with it`. There is no special
+pending-receipt warning or daily-limit notice during that window. A new explicit
+submission can start without raising the cap.
+
+When the receipt is recorded, a crossing cancels waiting calls, lets replies finish,
+and names the limit.
+For $0.25 recorded against $0.24 it says
+`daily limit reached · $0.25 spent of $0.24 · /budget day changes it`.
+Raise the limit, then submit again. Receipt recovery has a 70-second ceiling
+from queueing, including retries and request time. A receipt that cannot be
+recovered leaves an unknown price; this ceiling does not guarantee a known bill.
+
+## Is the desktop day cap the same limit as /budget?
+
+Yes. Settings → Spending, Welcome, `/budget day` and task helpers share the
+profile's saved daily limit. An older desktop cap is adopted once, retaining
+the tighter positive saved limit. After that, an old desktop value cannot undo
+an explicit change. A temporary raise changes the effective limit until the
+next local midnight; Settings keeps showing the base limit. A configured
+`CODEAF_DAILY_BUDGET` override still wins and the desktop refuses an ineffective
+write rather than claiming it changed the limit.
+
+A changed daily limit reaches the next guarded task or helper call, including
+restored task crews. A limit or spending ledger that cannot be opened or read stops
+potentially paid admission instead of being read as zero. Legacy malformed rows
+are still skipped and reported as coverage gaps; their dates are not guessed.
+These totals do not prove a complete bill. Repair the named
+record or explicitly set a valid limit, then retry. Per-task and per-role limits
+remain separate. Native media has no shared dispatch reservation. A monthly cap is not available yet. Provider charges already in
+flight can exceed a limit. If startup could not establish the limit, repair it
+and reopen the app before automations can start.
+
+## Why is my conversation blocked
+
+A conversation cannot start another turn after it reaches its conversation budget or this computer's daily spending limit. Both limits apply. Raise the limit named in the refusal with `/budget day 30` or `/budget conversation 30`, then send your message again. Changing one does not reset recorded spending or lift the other. The conversation limit lets a running turn finish; a recorded daily-limit crossing cancels calls waiting for their first token and lets replies finish before stopping owned work. A turn with no call, tool or owned work in flight checks its own limit before work starts. An earlier spending record does not stop that conversation. A refused message shows the daily-limit explanation without starting a provider call.
+
+## Which budget takes precedence — daily or per conversation, and why my budget command doesn't work while the conversation is still blocked
+
+**Both limits apply; neither overrides the other.** New chat turns stop when
+either limit is reached. The daily limit counts all of today's spending on this
+machine — every conversation, task, helper and knowledge compilation. The
+conversation limit counts that conversation's recorded spending, including
+earlier days.
+
+- With `/budget 10` and `/budget conversation 2`, a conversation that reaches
+  $2 cannot start another turn, even if today's total is still below $10.
+- With `/budget 10` and `/budget conversation 20`, the conversation cannot start
+  another turn once today's total reaches $10, even if this conversation is
+  below $20.
+
+Raise the limit named in the error above the recorded spend, then send your
+message again: `/budget day 30` for the daily limit, or `/budget conversation 30`
+for the conversation limit. Bare `/budget 30` is the daily form and never changes
+the conversation limit. The refused text is not left in the box — `↑` walks back
+through what you sent, `/budget` lines included, to bring it back. When both
+limits are reached the error names the daily one first; raising it shows the
+conversation one, so raise both. Changing or removing one does not bypass the
+other. These amounts set total limits, not additional credit, and do not reset
+recorded spending.
+
+A chat turn already in flight may finish above either limit; the limit blocks
+the next turn rather than interrupting the current one.
+
+## A model that can't use tools — what retry "removed tools" meant, "can't use tools, so it answers without them", "sent without tools"
+
+Some models take no tool calls at all. When the model catalog says so (the model's
+published parameters do not include tools), codeaf leaves every tool off the request from
+the start and says so once per model, the first time:
+
+```
+microsoft/phi-4 can't use tools, so it answers without them — it cannot read, search or change files
+```
+
+The conversation still works as a chat: the model answers from what it knows and from what
+you paste in. It cannot open files, run commands or look anything up, and it will say so
+if you ask it to. It is also given a **short chat page** as its instructions instead of
+codeaf's working page — about 2,000 characters rather than 20,000 or more, because the
+working page is almost all about tools — with your memories in front of it as on any
+other page, and no verbs to keep or forget one (`/remember` and the Memory tab still work). Your
+project's instruction files (AGENTS.md, CLAUDE.md) are not sent to it. The request-size
+check counts only what is really sent. Pick a model that takes tools (`/model`) when you
+need it to work in your files: the next message goes out with the working page and every
+tool back, including any group you had loaded. A lean or full setting you chose still
+applies to every model that can use tools.
+
+A model the catalog does not know is still sent its tools and its working page. If no
+provider serving it accepts them, the retry line says so — it used to read
+`Retry 1/1: removed tools`, which did not say why. If that retry is answered, codeaf sends
+the model no tools for the next 30 minutes, so the refusal is not paid on every message,
+and the one-time line above follows; a retry that also failed teaches nothing:
+
+```
+Retry 1/1: sent without tools, which no provider serving this model accepts — it cannot read, search or change files on this answer
+```
+
+## Switching back to a model without tools after a file read — earlier calls and results
+
+When you switch to a model that cannot use tools after another model used one,
+the earlier call and its result are carried as readable conversation text. The
+model can discuss that result, but it cannot make a new tool call itself.
+Switching back to a tool-capable model restores the original tool-call history
+on its request.
+
+## Task models in the app — Auto or one model for every task, pinned roles, allowed models by provider
+
+The app's **Settings → Models → Task models** page is the same crew `/crew` shows, in other
+words: the **worker**, **planner** and **checker** are the three seats, a role set to a model
+is a pin, and the allowed models are the same rule.
+
+- **The default** runs the worker, planner and checker all on your workspace default model,
+  the one new chats start on (Settings → Models → New chats and crews), and follows it when
+  you change it. The page shows it as **One model for every task** with that model. A profile
+  that already pinned a role, ticked allowed models or chose a one model before stays on Auto.
+- **Auto per role** is your choice, never the default: it picks each role per task from the
+  models you allow, inside the per-task and daily caps, and the option shows the price range
+  of the models it may pick. A pinned role always runs its pin.
+- **One model for every task** runs the worker, planner and checker all on the one model
+  you choose, on the provider you choose, and picks nothing. Your pins and allowed models
+  are kept, unchanged, for when you switch back. A one model that cannot be reached when a
+  task starts stops the task with the fix; it is never replaced by another model. This is a
+  saved setting read when each task starts — not the `--one-model` launch flag, which makes
+  every call ride the model you are talking to for that one session.
+- **Changes reach tasks that start afterwards.** A running task keeps the models it started
+  with.
+- **Allowed models are listed by provider**, each with that provider's own price per million
+  tokens in and out, or no price when it published none — such a model can still be ticked
+  and pinned, and Auto does not pick it. A provider without a key is listed with no models;
+  one whose key was refused or whose credit ran out keeps its models and their ticks.
+- **The caps** on that page are the same per-task and per-day caps as Settings → Spending.
+- Unticking a pinned model keeps the pin; the role says it is pinned to a model that is not
+  allowed, and is picked by Auto until you allow it again or unpin it.
+
+
+## One conversation's budget
+
+An individual conversation limit measures its lifetime spend, including earlier turns restored
+from its journal; it is separate from the daily budget and a task's cap. In the desktop app,
+Agent → Set Budget changes that agent's limit, or explicitly sets no limit. The saved choice
+survives closing and reopening the agent. Work already running is not cut short; the next turn
+checks the updated limit. A raise for today lasts until the next local midnight.
+
+The Agent panel shows a recorded or observed individual cap, never the current global default
+as a guess. If an older conversation has no saved individual limit and is not open, its cap
+can remain unknown until its engine answers. Changing the default is a separate Settings action.
+
+In desktop chat options, resetting a chat's budget clears its amount, any
+explicit Unlimited choice, and temporary raises. The open chat returns to the
+limit it inherited when it opened. When opened again it inherits the default
+then in effect.
+
+## Desktop engine methods for crew model rules and the crew daily cap
+
+Crew pins and unpins use `settings.models.set`; task caps use `settings.set`.
+`settings.crew.get/set` reads or changes the persistent allowed-model rule and
+crew daily cap, including open models, price rules and incremental +model/-model
+forms. The crew daily cap is separate from the machine spending limit and member
+conversation budgets. Crew settings are machine-local; a client using `--host`
+must change those on that machine.
+## Where are the logs
+
+The model-call log is `~/.codeaf/logs/calls.jsonl`, under `CODEAF_PROFILE_DIR` if
+you moved the profile. Run `codeaf logs` to read recent calls, `codeaf logs --follow`
+to follow them, or `codeaf logs --path` to print the exact path. Each call records
+its model, timing, token use and cost. Background process output is separate: open
+`/processes` in the conversation and choose a process to read its log.
+
+
+## Automatic model selection is unavailable under one-model — explicit choice versus launch policy
+
+A conversation launched with `--one-model`, including a factory worker using that
+launch constraint, always uses Fixed policy. Its model menu disables Automatic
+model selection and explains the lock. A request to enable Automatic during a
+factory stage records a notice and leaves the stage running; it does not turn a
+settings refusal into a failed step. Selecting another permitted model still works.
+
+The execution snapshot reports effective `mode` separately from the explicit
+`chosen` preference and `locked_reason`. An inherited choice has no `chosen` value.
+The temporary launch constraint is not saved as a new personal Fixed preference.
+An explicit Fixed preference remains saved; an explicit Automatic preference can
+apply again when the conversation is reopened without the launch constraint.
+## A provider redirects a request to another address
+
+codeaf follows a provider redirect only within the original scheme, hostname and
+effective port. A subdomain, a different port or a change between HTTP and HTTPS
+is another origin. That request is stopped, rather than sent with or without your
+key, and says `provider redirect to <host> refused; check the configured service address`.
+Check `/settings` → Providers for the intended API address. The notice names only
+the host and port; it does not print URL credentials or query values.
+
+This applies to chat, streamed replies, custom OpenAI-compatible tool loops,
+media, model lists, connection probes, credits and provider lane reads. A custom
+HTTP transport retains its own timeouts and can impose stricter redirects, but
+cannot allow a request outside the original origin. Same-origin redirects work;
+a chain ends after ten requests rather than waiting forever.
+
+## Do my crew settings follow me to my other computer?
+
+Shared settings wait for hosted relay storage approval (Settings → Devices → relay storage). A self-hosted relay with `--store` needs no request.
+
+After pairing, crew seat model pins, allowed-model choices, the crew daily cap,
+per-task cap and free-route choice follow synced preferences within a few seconds,
+even with no chat open. Both computers need to be running codeaf and able to reach
+the relay. An unpaired computer keeps these choices to itself.
+
+Each pin's provider route and providers you turned off stay on each computer.
+Choose those separately there. A seat model pin still needs an available provider
+and its credentials on the receiving computer; pairing does not install a provider.
+The **share teams** switch does not change which crew choices follow preferences.
+Desktop app crews are separate.
+
+## Windows spending history updates while the file is open
+
+On Windows 10 version 1709 or newer with NTFS, saved spending history can be
+replaced while a reader or the spending writer holds it open. Readers finish
+with their earlier view; later charges go to the current history without losing
+earlier charges. Older Windows versions and filesystems that do not support
+this keep Windows' native replacement limits. A persistent file error is still
+reported.
+
+## Are queued spending records saved when I close a conversation?
+
+Closing a conversation waits for spending records already queued to its ledger,
+including the last call. Other conversations can keep writing to that ledger.
+The first write may need to scan older records, so a large spending history can
+make closing slower.
+
+Closing waits at most two seconds for the spending ledger, so a stalled ledger can
+add up to two seconds to each close. Pending rows can still be written if the process stays open and
+the mount recovers. Rows already saved to the pending journal recover on the next start. If both journal and ledger writes fail before exit, those rows can be lost. Reaching
+the limit writes one line to the log with the ledger path and the number of rows
+pending, and those rows count as records not written down until they are written.
+No warning appears on screen.
+
+## Why a tiny crew cost has four decimal places
+
+A known positive crew cost below one cent keeps four decimal places, such as
+`$0.0003`. An amount below the shared display floor reads `<$0.0001`. Unknown
+or zero costs add no figure to the crew line.
+
+## Spending reports, daily rollups and changes to the usage ledger
+
+`spend.report` reports spending by stored local day, model and subject. Both
+range ends are required, covering at most 366 days. Reports refuse more than
+8,192 groups or an estimated 4 MiB of cells rather than dropping groups.
+Unpriced calls and missing receipts remain visible as gaps.
+
+Each cell sums its lines in ledger order. Money totals, including subtotals for
+lines with and without a run, sum cells in report order: day, model, kind,
+subject, root, session, agent and Library activity. The scan and rollup use this same order,
+including for ordinary decimal costs.
+
+A date-only report can reuse daily totals in memory. The first read builds them;
+later reads add complete appended lines, including receipts for earlier days.
+A last line without a newline waits until it is complete. No rollup file is
+written. Restarting codeaf rebuilds the totals on the next report.
+
+Replacing, rotating or shortening the ledger rebuilds the totals. Changes to
+the already-read prefix's first or last 4,096 bytes also trigger a rebuild;
+rewrites confined to the middle of that prefix are not detected.
+
+Reports with additional filters, partial days, a changed time zone, disagreement
+between a stored day and its instant use a full scan.
+Exceeding the rollup's total storage budget or encountering invalid
+figures also uses the scan, preserving each range's existing limits and refusals.
+The retained rollup is limited to one ledger, 8,192 groups and an estimated
+4 MiB of cells; it grows with distinct daily groups, not call count.
+
+## Usage totals after a crash or forced exit
+
+codeaf saves each complete priced usage row in a pending journal before handing
+it to the background ledger writer. On the next start, missing charges are
+replayed once with their original amount, day and ownership. Already booked
+charges are not added again. A successful journal write survives a process
+crash, including forced termination immediately after recording usage. Journal
+sync runs in background batches every 100 ms or 64 rows, whichever comes first.
+On power loss, up to the last 100 ms batch can be lost, as before. Clean close
+drains and syncs before compacting. These guarantees require successful disk
+operations; they cannot recover facts that an older build never saved.
+
+The sidecar is `usage.jsonl.pending-v1.jsonl`, beside `usage.jsonl` in your
+profile's `v3` directory. Startup and clean close compact booked rows out of it.
+Keep this file with the ledger when recovering a profile. If disk writes fail,
+chat continues with its in-memory counters while accounting retries; an unsaved
+row cannot survive process exit.
+
+Model-only calls also keep a local receipt record until sealing succeeds. An
+older build can lose that receipt detail when it rewrites the call log. The
+pending usage journal remains the source for exact money recovery; downgrading
+can lose model-call receipt detail, never money already saved by this journal.
+
+## When the selected model is unavailable
+
+When a provider reports that the selected model is unavailable on its route,
+the desktop can show that result for the model and provider it observed.
+A send during that brief hold keeps your draft. Wait for the suggested retry
+time or deliberately pick a model you can use. A general connection error
+does not identify which model is unavailable.

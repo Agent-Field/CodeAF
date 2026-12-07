@@ -96,6 +96,20 @@ func (s *v3ModelShelf) setSources(sources modelsource.Set) {
 	}
 }
 
+// pickerModels excludes capability fallbacks from selectable rows. Those facts
+// help the engine describe a known model, but only a provider's listing proves
+// that a model belongs in this account's menu.
+func (s *v3ModelShelf) pickerModels() []tui3.Model {
+	if s == nil {
+		return nil
+	}
+	models := s.current.Load()
+	if models == nil || models.FetchedAtNow().IsZero() {
+		return nil
+	}
+	return v3Models(models)
+}
+
 // modelsForService is the never-waiting half of the connected-service shelf
 // seam. The default keeps reading the atomic launch catalog; another service
 // reads only its own compartment.
@@ -173,6 +187,22 @@ func (s *v3ModelShelf) contextWindow(model string) int {
 	return v3ContextWindow(s.modelsForService(service), bare)
 }
 
+// wireModel is the id a model is sent to its service under: the service's
+// written prefix and any thinking level taken off. A shelf that knows no
+// services answers the model as named.
+func (s *v3ModelShelf) wireModel(model string) string {
+	model, _ = roles.SplitEffort(strings.TrimSpace(model))
+	if s == nil {
+		return model
+	}
+	sources := s.sourcesNow()
+	if sources.Empty() {
+		return model
+	}
+	_, bare := sources.For(model)
+	return bare
+}
+
 // sourcesNow is the service set the shelf was last aligned with.
 func (s *v3ModelShelf) sourcesNow() modelsource.Set {
 	s.mu.RLock()
@@ -183,8 +213,8 @@ func (s *v3ModelShelf) sourcesNow() modelsource.Set {
 // v3WindowFor is the session's answer to "how big is this model": its own
 // service's rows first ([v3ModelShelf.contextWindow]), and the catalog the
 // conversation started on when those cannot say — which is the answer this door
-// gave before, kept so a model the shelf has no row for yet answers exactly as
-// it always did.
+// gave before. Agent construction asks this too, so its fallback uses known
+// capabilities without waiting for discovery. A cold unknown stays unknown.
 func v3WindowFor(shelf *v3ModelShelf, launch *catalog.Catalog) func(string) int {
 	return func(model string) int {
 		if window := shelf.contextWindow(model); window > 0 {
@@ -193,7 +223,7 @@ func v3WindowFor(shelf *v3ModelShelf, launch *catalog.Catalog) func(string) int 
 		if launch == nil {
 			return 0
 		}
-		return launch.ContextLength(model)
+		return launch.SnapshotNow().ContextLength(model)
 	}
 }
 
@@ -257,6 +287,9 @@ func (s *v3ModelShelf) refreshService(ctx context.Context, service modelsource.C
 	s.stock(id, address, door, append([]tui3.Model(nil), rows...))
 	s.fetchError(id, nil)
 	_ = tui3.WriteModelCacheFor(service.Source.ID, service.Address, rows)
+	// The defaults read this list, so the crew snapshot built from them is
+	// built again now that it has landed.
+	config.NoteModelListChanged()
 	return rows, nil
 }
 

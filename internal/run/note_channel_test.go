@@ -45,7 +45,7 @@ func TestANoteLeftWhileATaskWorksReachesItsWorkerBetweenSteps(t *testing.T) {
 	// has actually arrived [worksUntilItIsToldThen].
 	seat := &seat{ever: worksUntilItIsToldThen("root", said, "read the note and finished",
 		"while [ ! -f "+release+" ]; do sleep 0.02; done; echo looked")}
-	worker := run.NewBashWorker(store, workspace, "test/model", "", seat)
+	worker := run.NewBashWorker(store, workspace, "test/model", seat)
 	ctx := run.WithStepsPerTask(runContext(t), 9)
 
 	done := make(chan error, 1)
@@ -109,7 +109,7 @@ func TestANoteIsHandedToAWorkerOnceAndTheScreenStillReadsIt(t *testing.T) {
 	// boundaries that must stay silent are boundaries that certainly happened
 	// AFTER the delivery rather than boundaries that happened instead of it.
 	seat := &seat{ever: worksOnAfterItIsToldThen("root", said, "counted to three", 3)}
-	worker := run.NewBashWorker(store, filepath.Dir(store.Path()), "test/model", "", seat)
+	worker := run.NewBashWorker(store, filepath.Dir(store.Path()), "test/model", seat)
 	if _, err := worker.Run(run.WithStepsPerTask(runContext(t), 9), *store.Task(store.RootID())); err != nil {
 		t.Fatalf("the worker's run failed: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestANoteDoesNotChangeWhatATaskWasAskedFor(t *testing.T) {
 	}
 
 	seat := &seat{ever: worksUntilItIsToldThen("root", "task t-2", "did what was asked", "echo working")}
-	worker := run.NewBashWorker(store, filepath.Dir(store.Path()), "test/model", "", seat)
+	worker := run.NewBashWorker(store, filepath.Dir(store.Path()), "test/model", seat)
 	if _, err := worker.Run(run.WithStepsPerTask(runContext(t), 9), *store.Task(store.RootID())); err != nil {
 		t.Fatalf("the worker's run failed: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestNotesBeyondTheBoundWaitForTheNextBoundary(t *testing.T) {
 		}
 	}
 	seat := &seat{ever: worksUntilItIsToldThen("root", "the sixth thing nobody must lose", "read them all", "echo working")}
-	worker := run.NewBashWorker(store, filepath.Dir(store.Path()), "test/model", "", seat)
+	worker := run.NewBashWorker(store, filepath.Dir(store.Path()), "test/model", seat)
 	if _, err := worker.Run(run.WithStepsPerTask(runContext(t), 9), *store.Task(store.RootID())); err != nil {
 		t.Fatalf("the worker's run failed: %v", err)
 	}
@@ -244,7 +244,7 @@ func seatTranscript(s *seat) string {
 // cannot see either of the two failures that matters:
 //
 //   - A NOTE REACHING A WORKER IT WAS NOT ADDRESSED TO. The reader is scoped to
-//     the worker's own task ([unreadNotes] takes the task's id), and with one
+//     the worker's own task (its note reader takes the task's id), and with one
 //     worker at a time a reader that ignored the scope would look correct,
 //     because there is nothing else in the store to deliver.
 //   - A NOTE LOST TO A MARK TWO LOOPS SHARE. The mark is a map local to one
@@ -257,6 +257,9 @@ func seatTranscript(s *seat) string {
 // to each while both are in flight, and each seat is asserted to have been
 // handed its own note and NEVER the other's.
 func TestTwoWorkersLiveAtOnceEachGetOnlyItsOwnNote(t *testing.T) {
+	// This fixture measures note delivery; optional workspace-engine discovery
+	// must not consume the bounded wait for the first worker command.
+	t.Setenv("CODEAF_FURROW", filepath.Join(t.TempDir(), "not-installed"))
 	t.Setenv("CODEAF_TASK_BELT", "bash")
 	t.Setenv("CODEAF_PLANDB_BIN", realPlandbDoor(t))
 	store := runOpenStore(t)
@@ -286,7 +289,7 @@ func TestTwoWorkersLiveAtOnceEachGetOnlyItsOwnNote(t *testing.T) {
 		release := filepath.Join(workspace, "release-"+id)
 		s := &seat{ever: worksUntilItIsToldThen(id, want, "read what was addressed to me",
 			"while [ ! -f "+release+" ]; do sleep 0.02; done; echo "+id)}
-		worker := run.NewBashWorker(store, workspace, "test/model", "", s)
+		worker := run.NewBashWorker(store, workspace, "test/model", s)
 		done := make(chan error, 1)
 		task := *store.Task(id)
 		go func() {

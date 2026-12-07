@@ -6,9 +6,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/Agent-Field/codeaf/internal/atlas"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -77,6 +79,10 @@ var skipDirs = map[string]bool{
 // keeps its walk across closes: the second @ of a session opens instantly.
 type completion struct {
 	open bool
+	// tokenAt is the current @ token's start plus one, or zero without a token.
+	// A negative start means Escape dismissed its opening; automatic display
+	// closes keep it positive, so edits within it share one recent read.
+	tokenAt int
 	// at is the rune index of the '@' in the draft, and query what follows it.
 	at    int
 	query string
@@ -86,15 +92,17 @@ type completion struct {
 	// and an image is written into the line like any other file, because in
 	// "/image shot.png" the path is what the command takes.
 	arg bool
-	// done is the query this completion just INSERTED at at. It is what keeps
-	// the list from reopening on top of its own answer: the caret ends up
-	// inside a perfectly good @token, and a list that reappeared over it would
-	// make enter a key that never finishes.
+	// done is the query this completion inserted or the person dismissed at at.
+	// It keeps the list from reopening over its own answer or over a separator
+	// typed after Escape, so the person can finish a mention and write on.
 	done string
 
 	all     []string
 	loaded  bool
 	loading bool
+	// walked is the workspace root the last loadFiles walk was started for, or
+	// empty before loadFiles has walked a directory.
+	walked string
 
 	hits  []int
 	score []int
@@ -120,8 +128,9 @@ type completion struct {
 	older int
 
 	// teams and chats are the catalogs this list ranks, copied from memory on
-	// the update loop (mention.go). recents is the recent-conversation snapshot
-	// loaded once, off the loop, because that list can touch the disk.
+	// the update loop (mention.go). recents is the recent-conversation snapshot,
+	// read off the loop because that list can touch the disk. Each opening asks
+	// for fresh rows so a conversation started since is on it.
 	teams   []mentionTeam
 	chats   []mentionChat
 	recents []mentionChat
@@ -131,8 +140,21 @@ type completion struct {
 	// scope is which section a prefix narrowed to: "team", "chat", "file", or
 	// "" for every section at once.
 	scope string
-	// recentsHeld says a read of the recent list is already in flight.
+	// recentsHeld says a read of the recent list is in flight. It is set when
+	// the read is started and cleared when its rows land, and a test that
+	// hands the list its own recents sets it to keep the door shut.
 	recentsHeld bool
+	// recentsLoaded distinguishes an unread catalog from a read that found nothing.
+	recentsLoaded bool
+	// recentsPending marks a scheduled read, so a supplied catalog whose door
+	// is held shut remains ready without being mistaken for an unanswered read.
+	recentsPending bool
+	// recentsAgain records openings since the in-flight read began. They share
+	// one follow-up, because an older read cannot settle their search as fresh.
+	recentsAgain bool
+	// recentsRead identifies the in-flight read, so a duplicate older answer
+	// cannot settle its follow-up. Only the app's shared catalog uses it.
+	recentsRead uint64
 
 	// lines is what the overlay DRAWS, section rules included, and sel is the
 	// line each selectable row sits on, in cursor order. The split is what lets
@@ -143,6 +165,14 @@ type completion struct {
 
 	cursor int
 	top    int
+	// words is the candidate list of a WORD argument — the atlas map names,
+	// when the prefix is /atlas — ranked into hits in place of the file walk.
+	// It is nil for every other kind of opening, and nil says the file list is
+	// the one source.
+	words []string
+	// chosen is the identity the person selected with arrows, or empty before
+	// a choice. Query changes clear it; ranking follows it while still offered.
+	chosen string
 }
 
 // compLine is one drawn row: a section rule, the prefix words, a team, a
@@ -169,6 +199,38 @@ func deadLine() compLine {
 // draft is still what it is about — but it answers to [argToken] instead, and
 // it stays open while the person types a path with spaces in it.
 func (c *completion) sync(e *editor) {
+	if strings.HasPrefix(strings.TrimSpace(e.String()), "!") {
+		c.close()
+		return
+	}
+	if at, query, ok := wordArgToken(e.value, e.cursor); ok {
+		// A WORD ARGUMENT ANSWERS TO THE SAME RULES AS A PATH ONE: tab opens
+		// it over an empty argument, an inserted word is not re-completed, and
+		// every edit while it stands re-ranks the same named list.
+		//
+		// Do not mark [completion.loaded]: that flag belongs to the workspace
+		// file walk ([completion.all]), and setting it here stopped @file: and
+		// /export from ever walking the workspace later in the conversation.
+		if c.words == nil {
+			c.words = wordArgCandidates()
+		}
+		switch {
+		case query == "" && !(c.open && c.arg):
+			// Nothing typed after the command yet, and nobody asked: tab is what
+			// opens a list over an empty argument.
+			c.open = false
+		case c.arg && query == c.done:
+			// This list just INSERTED that word, and enter must run the
+			// command rather than complete what enter completed.
+			c.open = false
+		default:
+			c.narrow(at, query, true)
+		}
+		return
+	}
+	// Any opening outside a word-argument command ranks the workspace file walk,
+	// including path-argument commands (/export, /attach).
+	c.words = nil
 	if at, query, ok := argToken(e.value, e.cursor); ok {
 		switch {
 		case query == "" && !(c.open && c.arg):
@@ -192,6 +254,12 @@ func (c *completion) sync(e *editor) {
 	}
 	at, query, ok := atToken(e.value, e.cursor)
 	if !ok || len([]rune(query)) < completeMin {
+		c.open, c.tokenAt, c.done = false, 0, ""
+		return
+	}
+	if c.tokenAt == -(at + 1) {
+		// Home builds before asking beginToken about the edit. A dismissed list
+		// must wait for that question before adopting the next letter's query.
 		c.open = false
 		return
 	}
@@ -199,29 +267,110 @@ func (c *completion) sync(e *editor) {
 	// takes the "@" out. Matching it here closed a list on the first "@" of
 	// a draft, because that token sits at rune 0 with an empty query and the
 	// zero at is 0 too.
-	if c.done != "" && at == c.at && query == c.done {
-		c.open = false
-		return
+	// THE SENTENCE AFTER A CHOSEN MENTION IS NOT A SEARCH. A separator
+	// means the person is writing on, including punctuation typed before a space.
+	if c.done != "" && at == c.at && strings.HasPrefix(query, c.done) {
+		tail := []rune(strings.TrimPrefix(query, c.done))
+		if len(tail) == 0 || !mentionContinuation(tail[0]) {
+			c.open = false
+			return
+		}
 	}
 	c.narrow(at, query, false)
+	// A MULTI-WORD SEARCH THAT MATCHES NOTHING AFTER ITS CATALOGS ARRIVE
+	// closes rather than saying `no matches` under it: the words after a
+	// chosen `@side-chat` are the message, not a search for it, and a list
+	// that stayed up over them would be a list over every sentence that
+	// mentions somebody. One word that matches nothing still says so, exactly
+	// as it did before spaces were allowed.
+	if strings.Contains(strings.TrimSpace(query), " ") && !c.anyHits() && c.catalogsReady() {
+		c.open = false
+	}
+}
+
+// beginToken reports a new @ token or an opening returning after Escape.
+// Every box calls it after edits, including the edit that removes the token.
+func (c *completion) beginToken(e *editor) bool {
+	at, query, ok := atToken(e.value, e.cursor)
+	if strings.HasPrefix(strings.TrimSpace(e.String()), "!") {
+		ok = false
+	}
+	if _, _, arg := argToken(e.value, e.cursor); arg {
+		ok = false
+	}
+	if _, _, arg := wordArgToken(e.value, e.cursor); arg {
+		ok = false
+	}
+	token := 0
+	if ok {
+		token = at + 1
+	}
+	previous := c.tokenAt
+	if token == 0 {
+		c.tokenAt = 0
+		// The @ token's end must not erase a command argument's insertion stamp.
+		if !c.arg {
+			c.done = ""
+		}
+		return false
+	}
+	if token == previous || previous == -token && query == c.query {
+		return false
+	}
+	// A completed mention or a separator after Escape keeps the list closed.
+	if (previous == 0 || previous == -token) && (c.done != "" || previous == -token) && at == c.at && strings.HasPrefix(query, c.done) {
+		tail := []rune(strings.TrimPrefix(query, c.done))
+		if len(tail) == 0 || !mentionContinuation(tail[0]) {
+			return false
+		}
+	}
+	c.tokenAt = token
+	c.done = ""
+	return true
+}
+
+// refresh reconsiders a search after its catalogs arrive. An argument opened
+// by tab must stay open even when its empty query equals the zero insertion stamp.
+func (c *completion) refresh(e *editor) {
+	if c.open && !c.arg {
+		c.sync(e)
+	} else {
+		c.rank()
+	}
 }
 
 // narrow is the half sync and [completion.openArg] share: point the list at a
 // token, re-rank it, and keep the cursor only if it is still walking the same
 // list.
 func (c *completion) narrow(at int, query string, arg bool) {
-	was := c.open && c.at == at && c.arg == arg
+	was := c.open && c.at == at && c.arg == arg && c.query == query
 	c.open, c.arg, c.at, c.query = true, arg, at, query
-	c.rank()
-	if !was {
-		c.cursor, c.top = 0, 0
+	if !arg {
+		// An opening that is not an argument never has word candidates: the
+		// field is the argument lists' alone, and a stale one would leak the
+		// last argument's words into an @ list.
+		c.words = nil
 	}
+	if !was {
+		c.cursor, c.top, c.chosen = 0, 0, ""
+	}
+	c.rank()
 }
 
 // openArg is tab: open the list over a command's path argument even when
 // nothing has been typed after the command yet. It reports whether there was an
 // argument to open it over.
 func (c *completion) openArg(e *editor) bool {
+	if at, query, ok := wordArgToken(e.value, e.cursor); ok {
+		// A WORD ARGUMENT IS ITS OWN CATALOG, named at the door and ranked
+		// like any other: the registry is short and already in memory, so
+		// there is no walk to wait for and [completion.filesReady] answers true
+		// without marking the workspace walk loaded.
+		c.words = wordArgCandidates()
+		c.narrow(at, query, true)
+		return true
+	}
+	c.words = nil
 	at, query, ok := argToken(e.value, e.cursor)
 	if !ok {
 		return false
@@ -230,7 +379,28 @@ func (c *completion) openArg(e *editor) bool {
 	return true
 }
 
+// wordArgCandidates is the candidate list a word argument completes from. One
+// source today — the atlas registry — gathered here so the next command that
+// takes a word from a named list joins the same door.
+func wordArgCandidates() []string {
+	out := make([]string, 0, len(atlas.Maps))
+	for _, mp := range atlas.Maps {
+		out = append(out, mp.Name)
+	}
+	return out
+}
+
 func (c *completion) close() { c.open = false }
+
+// dismiss ends the person's opening while leaving its token in the box. The
+// next query edit can open it anew; ordinary display closes keep the opening.
+func (c *completion) dismiss() {
+	c.close()
+	if !c.arg {
+		c.done = c.query
+		c.tokenAt = -(c.at + 1)
+	}
+}
 
 // argPrefixes are the commands that take a PATH, spelled as they are typed.
 //
@@ -247,7 +417,24 @@ var argPrefixes = []string{"/export ", "/attach "}
 // the command's prefix up to the caret. A path may hold spaces, so the token
 // runs to the caret rather than back to the last one.
 func argToken(value []rune, cursor int) (int, string, bool) {
-	for _, prefix := range argPrefixes {
+	return tokenAfter(value, cursor, argPrefixes)
+}
+
+// wordArgPrefixes are the commands whose argument is a WORD from a named list
+// rather than a path — "/atlas " completes the registry's map names
+// (atlas.Maps), and every command written here shares the shape: a fixed list
+// of candidates, ranked by [pathScore] the way the paths are.
+var wordArgPrefixes = []string{"/atlas "}
+
+// wordArgToken is [argToken] over the word-argument commands.
+func wordArgToken(value []rune, cursor int) (int, string, bool) {
+	return tokenAfter(value, cursor, wordArgPrefixes)
+}
+
+// tokenAfter is the one walk both argument finders share: the prefix the caret
+// sits behind, and the words between it and the caret.
+func tokenAfter(value []rune, cursor int, prefixes []string) (int, string, bool) {
+	for _, prefix := range prefixes {
 		at := len([]rune(prefix))
 		if cursor < at || len(value) < at {
 			continue
@@ -263,19 +450,107 @@ func argToken(value []rune, cursor int) (int, string, bool) {
 	return 0, "", false
 }
 
-// atToken finds the @-word the caret is standing in: the run back to a space,
-// a newline or the start of the draft, which must begin with '@'. An @ in the
-// middle of a word (an email address, a Go doc link) is not one — the run has
-// to start with it.
+// atToken finds the @-word the caret is standing in. A bare token ends at
+// its first space; only a section prefix admits spaces, and a newline ends both.
+// An @ in the middle of a word, such as an email address or a Go doc link,
+// never opens the list.
 func atToken(value []rune, cursor int) (int, string, bool) {
-	start := cursor
-	for start > 0 && value[start-1] != ' ' && value[start-1] != '\n' {
-		start--
+	spaces := 0
+	for start := cursor - 1; start >= 0; start-- {
+		switch r := value[start]; {
+		case r == '\n':
+			return 0, "", false
+		case r == ' ':
+			// A PREFIXED SEARCH MAY HAVE SPACES IN IT, up to
+			// [atTokenSpaces]: `@chat:who is` finds `who is kim jong il`, and
+			// `@file:internal tui3` finds internal/tui3. Past that many it is a
+			// sentence, not a search.
+			spaces++
+			if spaces > atTokenSpaces {
+				return 0, "", false
+			}
+		case r == '@' && (start == 0 || value[start-1] == ' ' || value[start-1] == '\n'):
+			// The nearest `@` that BEGINS a word: one in the middle of an email
+			// address or a Go doc link never opens the list.
+			query := string(value[start+1 : cursor])
+			if scope, _ := mentionScope(query); spaces > 0 && scope == "" {
+				return 0, "", false
+			}
+			return start, query, true
+		}
 	}
-	if start >= cursor || value[start] != '@' {
-		return 0, "", false
+	return 0, "", false
+}
+
+// atTokenSpaces is how many spaces a prefixed `@` search may hold before its words
+// stop being a search. Three is a title's worth — `who is kim jong` — and it
+// is also what bounds the walk back from the caret through a long message.
+const atTokenSpaces = 3
+
+// anyHits reports whether the last ranking kept a single row of any section.
+func (c *completion) anyHits() bool {
+	return len(c.hits) > 0 || len(c.teamHits) > 0 || len(c.chatHits) > 0 || len(c.taskHits) > 0
+}
+
+// mentionContinuation is the spelling a handle or path may extend with. A dot
+// after a complete choice is punctuation; existing dots inside the choice stay text.
+func mentionContinuation(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("_-/\\", r)
+}
+
+// filesReady reports whether the candidate list this opening ranks is in memory:
+// the named word list for a word argument, or the workspace walk for everything else.
+func (c *completion) filesReady() bool {
+	return c.loaded || (c.arg && c.words != nil)
+}
+
+// catalogsReady keeps a first pasted search open until the catalog it needs
+// has answered. An empty read is an answer; an unread catalog is not.
+func (c *completion) catalogsReady() bool {
+	switch c.scope {
+	case scopeTeam:
+		return true
+	case scopeChat:
+		return c.recentsLoaded
+	case scopeFile:
+		return c.filesReady()
+	default:
+		return c.filesReady()
 	}
-	return start, string(value[start+1 : cursor]), true
+}
+
+// selectionKey names a row independently of its position, so data arriving
+// cannot change what enter chooses while that row is still offered.
+func (c *completion) selectionKey(at int) string {
+	if at < 0 || at >= len(c.lines) {
+		return ""
+	}
+	line := c.lines[at]
+	switch {
+	case line.team >= 0 && line.team < len(c.teamHits):
+		return "team:" + c.teamHits[line.team].id
+	case line.chat >= 0 && line.chat < len(c.chatHits):
+		return "chat:" + c.chatHits[line.chat].key
+	case line.file >= 0 && line.file < len(c.all):
+		return "file:" + c.all[line.file]
+	case line.task >= 0 && line.task < len(c.taskHits):
+		row := c.taskHits[line.task]
+		return "task:" + row.SessionID + ":" + row.ID
+	}
+	return ""
+}
+
+// restoreSelection follows the chosen row through a fresh ranking. A row
+// removed by the new data, or never chosen, gives the best match the cursor.
+func (c *completion) restoreSelection(chosen string) {
+	c.cursor, c.top, c.chosen = 0, 0, ""
+	for cursor, at := range c.sel {
+		if chosen != "" && c.selectionKey(at) == chosen {
+			c.cursor, c.chosen = cursor, chosen
+			break
+		}
+	}
+	c.follow(c.rowsWanted())
 }
 
 // rank scores every path, team, conversation and task against the query, keeps
@@ -289,9 +564,20 @@ func (c *completion) rank() {
 	needle = strings.ToLower(needle)
 	c.hits = c.hits[:0]
 	// A prefix that is not "file" hides the paths. The argument list is only
-	// ever paths, so it never takes a prefix.
+	// ever paths or WORDS — a word argument ranks its own named list in place
+	// of the walk, by the same score.
 	if c.arg || c.scope == "" || c.scope == scopeFile {
-		for i, path := range c.all {
+		source := c.all
+		if c.arg && c.words != nil {
+			source = c.words
+		}
+		// The score row is indexed by candidate, and a word list is shorter
+		// or longer than the walk by its own count — sized here, where the
+		// source is known.
+		if cap(c.score) < len(source) {
+			c.score = make([]int, len(source))
+		}
+		for i, path := range source {
 			score, ok := pathScore(path, needle)
 			if !ok {
 				continue
@@ -311,8 +597,7 @@ func (c *completion) rank() {
 		c.rankTasks()
 	}
 	c.layout()
-	c.cursor = moveCursor(c.cursor, 0, len(c.sel))
-	c.follow(c.rowsWanted())
+	c.restoreSelection(c.chosen)
 }
 
 // layout turns the two ranked lists into the rows the overlay draws: the task
@@ -344,9 +629,12 @@ func (c *completion) layout() {
 		c.lines = append(c.lines, line)
 	}
 	selectable := len(c.teamHits) > 0 || len(c.chatHits) > 0 || len(c.taskHits) > 0 || len(c.hits) > 0
-	if !c.arg && !selectable && c.loaded {
+	if !c.arg && !selectable {
 		line := deadLine()
-		line.header = c.emptyWord()
+		line.header = homeLookingWord
+		if c.catalogsReady() {
+			line.header = c.emptyWord()
+		}
 		c.lines = append(c.lines, line)
 	}
 	for at, line := range c.lines {
@@ -384,9 +672,37 @@ const (
 // ranks a hair below the path so that a query which is genuinely a path prefix
 // leads.
 func pathScore(path, needle string) (int, bool) {
-	if needle == "" {
+	words := strings.Fields(needle)
+	switch len(words) {
+	case 0:
 		return len(path), true
+	case 1:
+		return wordScore(path, words[0], true)
 	}
+	// EVERY WORD MUST MATCH, each on its own terms and in any order, and the
+	// scores add: `who is` finds `who is kim jong il` by substring twice, and
+	// `tui3 app` finds internal/tui3/app.go with the words the other way round
+	// from the path. One word that matches nothing fails the whole needle.
+	//
+	// ONLY THE LAST WORD MAY MATCH BY ITS LETTERS IN ORDER — it is the one still
+	// being typed. Every word before it is finished, and a finished word
+	// matches whole, as a prefix or a substring: a needle whose every word may
+	// scatter its letters through a title matches nearly any title, which is
+	// how `is a chat` matched `side chat` and kept the list up over a sentence.
+	total := 0
+	for i, word := range words {
+		score, ok := wordScore(path, word, i == len(words)-1)
+		if !ok {
+			return 0, false
+		}
+		total += score
+	}
+	return total, true
+}
+
+// wordScore is [pathScore] for one word: prefix, then substring, then — when
+// loose — the letters in order.
+func wordScore(path, needle string, loose bool) (int, bool) {
 	lower := strings.ToLower(path)
 	base := lower
 	if cut := strings.LastIndexByte(lower, '/'); cut >= 0 {
@@ -400,6 +716,9 @@ func pathScore(path, needle string) (int, bool) {
 	}
 	if at := strings.Index(lower, needle); at >= 0 {
 		return tierSubstring + at<<8 + len(path), true
+	}
+	if !loose {
+		return 0, false
 	}
 	if span, ok := subsequence(lower, needle); ok {
 		return tierSubsequence + span<<8 + len(path), true
@@ -433,6 +752,7 @@ func subsequence(text, needle string) (int, bool) {
 
 func (c *completion) move(delta int) {
 	c.cursor = moveCursor(c.cursor, delta, len(c.sel))
+	c.chosen = c.selectionKey(c.selLine())
 	c.follow(c.rowsWanted())
 }
 
@@ -480,6 +800,10 @@ func (c *completion) choice() (string, bool) {
 	if at < 0 || c.lines[at].file < 0 {
 		return "", false
 	}
+	if c.arg && c.words != nil && c.lines[at].file < len(c.words) {
+		// A word argument's rows index the named list, not the file walk.
+		return c.words[c.lines[at].file], true
+	}
 	return c.all[c.lines[at].file], true
 }
 
@@ -504,7 +828,7 @@ func (c *completion) height(width int) int {
 	switch {
 	case !c.open:
 		return 0
-	case !c.loaded && len(c.lines) == 0:
+	case !c.filesReady() && len(c.lines) == 0:
 		return 1
 	case len(c.lines) == 0:
 		return 1
@@ -540,22 +864,30 @@ func isFolderPath(path string) bool { return strings.HasSuffix(path, "/") }
 // the line's height at [tierPhone], so [completion.height] and
 // [completion.rows] ask it rather than each deciding for themselves.
 func (c *completion) lineNote(at int) string {
+	if at < 0 || at >= len(c.lines) {
+		return ""
+	}
 	line := c.lines[at]
+	if c.arg && c.words != nil && line.file >= 0 {
+		// A word row has no tag: a map name is not a folder and not a picture,
+		// and the file walk's notes would be read off the wrong list.
+		return ""
+	}
 	switch {
 	case line.header != "" || line.filters:
 		return ""
-	case line.team >= 0:
+	case line.team >= 0 && line.team < len(c.teamHits):
 		return mentionCount(c.teamHits[line.team])
-	case line.chat >= 0:
+	case line.chat >= 0 && line.chat < len(c.chatHits):
 		return c.chatHits[line.chat].note
-	case line.task >= 0:
+	case line.task >= 0 && line.task < len(c.taskHits):
 		return taskNoteWord(c.taskHits[line.task])
-	case isFolderPath(c.all[line.file]):
+	case line.file >= 0 && line.file < len(c.all) && isFolderPath(c.all[line.file]):
 		// A FOLDER IS A FOLDER ON BOTH LISTS, `@` and a command's argument
 		// alike — the tag says what the row IS, and that does not change with
 		// the door it was opened from the way the picture's tag does.
 		return folderTag
-	case !c.arg && isImagePath(c.all[line.file]):
+	case !c.arg && line.file >= 0 && line.file < len(c.all) && isImagePath(c.all[line.file]):
 		return imageTag
 	default:
 		return ""
@@ -567,7 +899,7 @@ func (c *completion) rows(width, n int, pal palette, hover int, headKey string) 
 		return nil
 	}
 	if len(c.lines) == 0 {
-		if !c.loaded {
+		if !c.filesReady() {
 			return []string{pal.dim("  looking…")}
 		}
 		return []string{pal.dim("  " + c.emptyWord())}
@@ -590,7 +922,15 @@ func (c *completion) rows(width, n int, pal palette, hover int, headKey string) 
 			note := c.lineNote(at)
 			ok = fill.add(at, taskRowLabel(c.taskHits[line.task], note, width, pal), note, at == c.selLine(), false)
 		default:
-			ok = fill.add(at, c.all[line.file], c.lineNote(at), at == c.selLine(), false)
+			word := ""
+			if c.arg && c.words != nil && line.file >= 0 && line.file < len(c.words) {
+				// A word argument's rows index the named list, and the walk has
+				// nothing to say about them.
+				word = c.words[line.file]
+			} else if line.file >= 0 && line.file < len(c.all) {
+				word = c.all[line.file]
+			}
+			ok = fill.add(at, word, c.lineNote(at), at == c.selLine(), false)
 		}
 		if !ok {
 			break
@@ -605,6 +945,8 @@ type filesLoadedMsg struct {
 	paths []string
 	// home says the walk was home's list's (homeat.go) and not the box's.
 	home bool
+	// root identifies a home walk, so an older target cannot replace a newer catalog.
+	root string
 }
 
 // loadFiles walks the workspace off the loop. It runs ONCE per surface: the
@@ -627,13 +969,27 @@ type filesLoadedMsg struct {
 // against its own workspace. So a name picked here is a name the far side looks
 // up, which is right when the two machines hold the same project and visibly
 // wrong when they do not.
+// alignFiles drops a previous workspace's file catalog when the conversation's
+// pathRoot moves to another directory, while leaving a preloaded test catalog
+// (whose walked root is empty) untouched.
+func (a *app) alignFiles(root string) {
+	if a.comp.walked == "" || a.comp.walked == root {
+		return
+	}
+	a.comp.all, a.comp.loaded, a.comp.loading = nil, false, false
+	a.comp.walked = root
+	a.comp.rank()
+}
+
 func (a *app) loadFiles() tea.Cmd {
 	root := a.pathRoot()
+	a.alignFiles(root)
 	if a.comp.loaded || a.comp.loading || root == "" {
 		return nil
 	}
+	a.comp.walked = root
 	a.comp.loading = true
-	return func() tea.Msg { return filesLoadedMsg{paths: walkFiles(root, walkCap)} }
+	return func() tea.Msg { return filesLoadedMsg{paths: walkFiles(root, walkCap), root: root} }
 }
 
 // completeFile is enter on the list: the path replaces what was typed after the

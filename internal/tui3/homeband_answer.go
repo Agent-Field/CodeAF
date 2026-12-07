@@ -207,14 +207,13 @@ func answerChips(question session.PresenceQuestion) []answerChip {
 // in ordinary ink. Whole chips move to following rows when needed; a card never
 // hides an answer merely because the answers cannot share a row.
 //
-// IT IS THE PANEL'S GRAMMAR ON A CARD (owner ruling 2026-09-11, colour pick C).
-// The whole chip used to be amber, on the argument that home's one meaning of
-// "waiting on you" is the warn hue — and the result was a card where the words a
-// person has to READ were the same colour as the mark that says to read them.
-// The amber stays on the marks: home's `?` on the row, the pointer, the pick.
-// consent.go's [app.paintOffer] draws the same shape and cannot be borrowed — it
-// asks whether the pointer is over the block it belongs to, and there is no
-// block here, only a card in a column.
+// IT IS THE PANEL'S GRAMMAR ON A CARD. The whole chip used to be amber, on the argument
+// that home's one meaning of "waiting on you" is the warn hue — and the result was a card
+// where the words a person has to READ were the same colour as the mark that says to read
+// them. The amber stays on the marks: home's `?` on the row, the pointer, the pick.
+// consent.go's [app.paintOffer] draws the same shape and cannot be borrowed — it asks
+// whether the pointer is over the block it belongs to, and there is no block here, only a
+// card in a column.
 func (a *app) answerChipLines(question session.PresenceQuestion, width int, pal palette) []string {
 	chips := answerChips(question)
 	if len(chips) == 0 {
@@ -423,31 +422,6 @@ func (a *app) answerHere(question session.PresenceQuestion, key string) (tea.Cmd
 		if agent, ok := a.tasker(); ok {
 			return a.offLoop(func() func(bool) tea.Cmd {
 				agent.ResolveTask(question.ID, action.Task)
-				return nil
-			}), true
-		}
-	case session.QuestionStanding:
-		if card := a.stand; card != nil && card.id == question.ID && !card.settled() {
-			// AND IT IS THE BLOCK'S OWN ANSWER, not a second one beside it: the
-			// same receipt, the same record and the same settled row as the same
-			// answer pressed in front of the card (standing.go). The words the
-			// row keeps are read off the answer that settled it, so they cannot
-			// drift from what the engine was told.
-			if open := a.questionOpenOn(session.QuestionStanding, question.ID); open != nil {
-				return a.answerQuestion(*open, session.Answer{Key: key}), true
-			}
-			switch {
-			case action.Standing.Once:
-				return a.answerStanding(action.Standing, standOnceApproved, standOnceWord), true
-			case action.Standing.Approved:
-				return a.answerStanding(action.Standing, standSetWord, standYesWord), true
-			default:
-				return a.answerStanding(action.Standing, standNoWord, ""), true
-			}
-		}
-		if agent, ok := a.stander(); ok {
-			return a.offLoop(func() func(bool) tea.Cmd {
-				agent.ResolveStanding(question.ID, action.Standing)
 				return nil
 			}), true
 		}

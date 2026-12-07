@@ -55,10 +55,12 @@ package bare
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 
 	codeafexec "github.com/Agent-Field/codeaf/internal/exec"
+	"github.com/Agent-Field/codeaf/internal/shell"
 )
 
 // MaxResultLines and MaxResultBytes are the caps a belt that cannot say how
@@ -83,7 +85,9 @@ func TailForResult(text string) string { return TailForResultAt(text, DefaultCap
 // TailForResultAt is [TailForResult] under the belt's own caps, for a caller
 // whose bash was built with them: the answer a promoted call hands back must be
 // cut where the call itself would have been cut, not somewhere else.
-func TailForResultAt(text string, caps Caps) string { return truncateTail(text, caps).content }
+func TailForResultAt(text string, caps Caps) string {
+	return truncateTail(shell.OutputText(text), caps).content
+}
 
 // StreamingShell is the shell one command runs under, wrapped so its output
 // arrives line by line where the machine allows it.
@@ -92,25 +96,29 @@ func TailForResultAt(text string, caps Caps) string { return truncateTail(text, 
 // reads while it runs — the foreground bash tool here, and the background job
 // registry in internal/session, which used to keep a hand-copied three-line
 // version of the choice and now asks this instead.
-func StreamingShell(command string) (string, []string) {
-	shell, shellArgs := getShellConfig()
-	full := append(append([]string{}, shellArgs...), command)
-	if prefix := stdbufPrefix(); len(prefix) > 0 {
-		return prefix[0], append(append(append([]string{}, prefix[1:]...), shell), full...)
+func StreamingShell(command string) (string, []string, error) {
+	shell, full, err := getShellConfig(command)
+	if err != nil {
+		return "", nil, err
 	}
-	return shell, full
+	if prefix := stdbufPrefix(); len(prefix) > 0 {
+		return prefix[0], append(append(append([]string{}, prefix[1:]...), shell), full...), nil
+	}
+	return shell, full, nil
 }
 
 // StreamingEnv is the environment such a command runs in: the person's own,
 // plus the one variable that stops Python holding its output back.
 //
-// IT ALSO CARRIES THE TMUX FLOOR. A command the model runs must not reach the
-// tmux server hosting codeaf, so the environment is passed through
-// internal/exec's [exec.JobShellEnv], which strips TMUX and TMUX_PANE and points
-// TMUX_TMPDIR at a directory codeaf owns (see tools.go there for why both halves
-// are the floor). This is the bare path's one seam for a model's shell — the
-// foreground bash tool and the session's job registry both reach it through
-// here — so the strip lives here rather than at each caller.
+// IT ALSO CARRIES THE TMUX FLOOR AND STRIPS PROVIDER KEYS. A command the model
+// runs must not reach the tmux server hosting codeaf, and must not read back a
+// provider credential codeaf itself holds, so the environment is passed
+// through internal/exec's [exec.JobShellEnv], which strips TMUX, TMUX_PANE and
+// every provider key codeaf knows about, and points TMUX_TMPDIR at a directory
+// codeaf owns (see tools.go for why both tmux halves are the floor, and for the
+// opt-in a task can use to keep a key). This is the bare path's one seam for a
+// model's shell — the foreground bash tool and the session's job registry both
+// reach it through here — so the strip lives here rather than at each caller.
 //
 // THE PERSON'S OWN SETTING WINS. Somebody who exported PYTHONUNBUFFERED
 // themselves — to any value, including an empty one — meant it, and a harness
@@ -137,10 +145,15 @@ func StreamingEnv() []string {
 // run once against `true`, and it is taken only if it exits clean and says
 // nothing at all.
 var stdbufPrefix = sync.OnceValue(func() []string {
+	// A native Windows child must be launched directly, without an MSYS wrapper.
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	path, err := exec.LookPath("stdbuf")
 	if err != nil {
 		return nil
 	}
+	//codeaf:plumbing capability probe of a helper binary
 	probe := exec.Command(path, "-oL", "-eL", "true")
 	probe.Env = os.Environ()
 	output, err := probe.CombinedOutput()

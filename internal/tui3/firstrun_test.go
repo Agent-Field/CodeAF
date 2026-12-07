@@ -2,6 +2,7 @@ package tui3
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -35,12 +36,14 @@ func (f *setupOpenRouterFlow) Cancel() { f.cancelled = true }
 // profile `seed` has prepared first. It is [sheetApp] with the setup allowed
 // and the seed run BEFORE the app, because the setup is decided inside newApp
 // and a file written afterwards would be a file it never saw.
-func setupApp(t *testing.T, seed func(dir string)) (*app, string, *[]string) {
+func setupProviderApp(t *testing.T, seed func(dir string)) (*app, string, *[]string) {
 	t.Helper()
 	for _, pin := range []string{config.APIKeyEnv, "OPENAI_API_KEY", "CODEAF_DAILY_BUDGET", "CODEAF_PROFILE_DIR"} {
 		t.Setenv(pin, "")
 	}
 	t.Setenv("CODEAF_HOME", t.TempDir())
+	// The machine's own Claude Code must not decide what setup lists.
+	t.Setenv("CODEAF_CLAUDE_BIN", filepath.Join(t.TempDir(), "no-claude-here"))
 	dir := t.TempDir()
 	if seed != nil {
 		seed(dir)
@@ -65,6 +68,16 @@ func setupApp(t *testing.T, seed func(dir string)) (*app, string, *[]string) {
 	a.width, a.height = 90, 30
 	a.pal = newPalette(tokens.ANSI256, false)
 	a.touch()
+	return a, dir, handed
+}
+
+// Key-entry tests start after the person chooses OpenRouter. Provider tests use
+// setupProviderApp to exercise the actual first frame.
+func setupApp(t *testing.T, seed func(dir string)) (*app, string, *[]string) {
+	a, dir, handed := setupProviderApp(t, seed)
+	if a.setup.open && a.setup.step() == setupKey {
+		a.selectSetupProvider("openrouter")
+	}
 	return a, dir, handed
 }
 
@@ -117,16 +130,26 @@ func TestTheSetupOpensOverAnEmptyProfileAndNotOverAConfiguredOne(t *testing.T) {
 	}
 }
 
-func TestC19FirstrunRendersOpenRouterAndNoCodexOffer(t *testing.T) {
-	// C19: this is the frame a person sees on a fresh profile, not merely a
-	// constructor seam. Codex belongs behind /connect and is absent here.
-	a, _, _ := setupApp(t, nil)
+func TestFirstRunOffersSupportedProvidersBeforeAskingForAKey(t *testing.T) {
+	a, _, _ := setupProviderApp(t, nil)
 	screen := setupScreen(a)
-	if !strings.Contains(screen, "openrouter") {
-		t.Fatalf("first-run setup lost its OpenRouter offer:\n%s", screen)
+	for _, want := range []string{setupProviderHeading, "OpenRouter", "Ollama", "Codex", "DeepSeek", "Z.ai", "Moonshot", "MiniMax", "Alibaba Qwen", "Custom OpenAI-compatible API"} {
+		if !strings.Contains(screen, want) {
+			t.Fatalf("missing %q: %s", want, screen)
+		}
 	}
-	if strings.Contains(strings.ToLower(screen), "codex") {
-		t.Fatalf("first-run setup exposed Codex:\n%s", screen)
+	if strings.Contains(screen, "1 of 2") || strings.Contains(screen, "your openrouter key") {
+		t.Fatal("provider choice must precede key entry")
+	}
+	rows := a.setupProviderRows()
+	seen := map[string]bool{}
+	for _, row := range rows {
+		seen[row.id] = true
+	}
+	for _, id := range []string{"z-ai", "moonshot", "minimax", "qwen", "custom"} {
+		if !seen[id] {
+			t.Fatalf("supported provider %q missing from the provider list", id)
+		}
 	}
 }
 
@@ -157,25 +180,26 @@ func TestEnterConnectsOpenRouterInTheBrowserAndHandsTheKeyToThisProcess(t *testi
 	if wait == nil || opened != flow.url {
 		t.Fatalf("the ready flow opened %q and returned wait %v", opened, wait != nil)
 	}
-	if screen := setupScreen(a); !strings.Contains(screen, "finish connecting openrouter") || !strings.Contains(screen, flow.url) {
+	if screen := setupScreen(a); !strings.Contains(screen, "finish connecting openrouter") || !strings.Contains(screen, signInLinkWord) {
 		t.Fatalf("the wait must carry the browser address; got:\n%s", screen)
 	}
-	// A key landing here goes on to the controls screen, and the ONE command that
-	// comes back is the example panel's first beat: the arrival is one of the two
-	// deliberate acts its demonstration plays for (onboarding.go). Nothing else is
-	// started — no fetch, no second listener, no clock that keeps running.
+	// A key landing here goes on to the controls screen, and what comes back is
+	// the example panel's two clocks and nothing else — its first beat and its
+	// first turn (onboarding.go): no fetch, no second listener. They are read
+	// as the armed flags and the batch's size rather than waited out, because
+	// the turn is three seconds long.
 	_, next := a.Update(wait())
 	if a.setup.step() != setupControls {
 		t.Fatalf("the key must go on to the controls; step = %v", a.setup.step())
 	}
 	if next == nil {
-		t.Fatal("arriving on the controls armed no beat for the example panel")
+		t.Fatal("arriving on the controls armed no clock for the example panel")
 	}
-	// The beat is longer than the harness clock's budget, so it is waited out
-	// deliberately rather than asked of a clock that answers polls with nothing.
-	beat := waitOut(next)
-	if _, ok := beat.(setupDemoMsg); !ok {
-		t.Fatalf("the key started something other than the panel's beat: %T", beat)
+	if !a.setup.demoTicking || !a.setup.turnTicking {
+		t.Fatalf("arriving on the controls armed beat=%v turn=%v, want both", a.setup.demoTicking, a.setup.turnTicking)
+	}
+	if batch, ok := next().(tea.BatchMsg); !ok || len(batch) != 2 {
+		t.Fatalf("the key started %T with %d commands, want the panel's two clocks", next(), len(batch))
 	}
 	if got := config.PersistedAPIKey(dir); got != flow.key {
 		t.Fatalf("profile key = %q, want browser key", got)
@@ -223,7 +247,7 @@ func TestAMissingDefaultProviderReturnsOverAResumedProfileAndKeepsTheDraft(t *te
 	if !a.setup.open || a.input.String() != "keep these exact words" {
 		t.Fatalf("enter must reopen the provider without clearing the draft; open=%v draft=%q", a.setup.open, a.input.String())
 	}
-	if got := noteSaying(t, a, "connects in a browser"); !strings.Contains(got, config.APIKeyEnv) {
+	if got := noteSaying(t, a, "chooses a provider"); !strings.Contains(got, "/connect") {
 		t.Fatalf("the not-now note must name both direct roads, got %q", got)
 	}
 }
@@ -264,7 +288,7 @@ func TestTakingTheControlsAsTheyStandLandsTheDefaultsInTheProfile(t *testing.T) 
 	}
 	screen := setupScreen(a)
 	for _, want := range []string{
-		"Models and spending", "Keep these choices or change them.",
+		controlsTitle, "enter sets the limit",
 		"Daily limit", "Chat model", "Start a conversation",
 	} {
 		if !strings.Contains(screen, want) {

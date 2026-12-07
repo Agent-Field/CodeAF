@@ -107,7 +107,7 @@ package session
 // ── AND A PAUSE THAT BOUGHT NOTHING IS PAID ONCE, NOT ON EVERY TASK ──
 //
 // That bargain was written for a pause that happens once. Measured on the
-// owner's laptop, 2026-09-11: ninety-three nodes admitted over three days, every
+// regression scenario: ninety-three nodes admitted over three days, every
 // one of them grounded on the snapshot rung, and every one of them had first
 // attached, sealed and forked its whole workspace and thrown the fork away —
 // about fifteen seconds in front of each task's first request, for a rung that
@@ -132,6 +132,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -342,8 +343,26 @@ var groundLadder = []groundRung{universeRung{}, snapshotRung{}, copyRung{}}
 // admitted and its first request, which were fifteen on a laptop for weeks with
 // nothing anywhere saying where they went.
 func carveGround(ctx context.Context, order groundOrder) (taskTree, error) {
+	return carveGroundDown(ctx, groundLadder, order)
+}
+
+// carveGroundDown is [carveGround] over the rungs it is handed, which is how a
+// copy that must be a particular kind of world comes back by the same walk.
+func carveGroundDown(ctx context.Context, ladder []groundRung, order groundOrder) (taskTree, error) {
+	if err := ensureTaskStorage(ctx, order.place, order.ground); err != nil {
+		return taskTree{}, fmt.Errorf("restore task ground: %w", err)
+	}
+	if manager, enabled := taskStorage(order.place); enabled && taskStorageOwns(order.place, order.dir) {
+		state, err := manager.Inspect(ctx, order.dir)
+		if err != nil {
+			return taskTree{}, err
+		}
+		if state.Snapshot != "" {
+			return taskTree{}, errors.New("this task already has saved work; continue its existing copy")
+		}
+	}
 	var climb groundClimb
-	for _, rung := range groundLadder {
+	for _, rung := range ladder {
 		reaches, stood := rung.reach(order)
 		climb.stood(stood)
 		if !reaches {
@@ -502,6 +521,7 @@ func forkGround(ctx context.Context, order groundOrder) (taskTree, error) {
 	}
 	if err != nil {
 		_ = os.RemoveAll(order.dir)
+		removeForkStaging(order.dir)
 		return taskTree{}, err
 	}
 	if order.promise == TaskModeWorktree {
@@ -951,7 +971,31 @@ func sealGroundWork(dir, title string) (string, error) {
 	// produce, and it reads the index and the tree rather than the working
 	// directory, so an ignore rule has nothing to say about it. [stageTaskWork]
 	// has always staged this way, for the same reason.
-	if out, err := withIndex("add", "-A", "--", "."); err != nil {
+	// AND THE HARNESS'S OWN MACHINERY IS KEPT OUT OF THE WALK, not merely reset
+	// out of the index after it. A legacy-layout part's worktree appears under
+	// the ground's own `.codeaf/tasks/` the instant it is cut, and while
+	// `git worktree add` is still checking it out that directory is a nested
+	// repository with no commit checked out — which makes a bare
+	// `git add -A -- .` FAIL OUTRIGHT ("error: '.../2/' does not have a commit
+	// checked out", "fatal: adding files failed"), taking this seal down with it
+	// and the node's whole world with it. That is the race two parts of one
+	// division lose alternately: whichever member seals while its sibling is
+	// mid-cut cannot make its copy, and the work that never started is reported
+	// as a failure to prepare a working copy.
+	//
+	// THE PATHSPEC IS ADDED ONLY WHEN THE PATH IS NOT ALREADY IGNORED, because
+	// git REFUSES an exclude pathspec that names an ignored path ("The following
+	// paths are ignored...", exit one) — and an ignored path is one a bare add
+	// already walks past, so no exclusion is needed for it. [hideFurrowMarker]
+	// puts `.furrow/` in `.git/info/exclude` for exactly this reason, and a
+	// person's repository that ignores `.codeaf/` gets the same treatment.
+	addArgs := []string{"add", "-A", "--", "."}
+	for _, dropping := range taskDroppingNames() {
+		if _, err := git(dir, "check-ignore", "-q", "--", dropping); err != nil {
+			addArgs = append(addArgs, ":(exclude)"+dropping)
+		}
+	}
+	if out, err := withIndex(addArgs...); err != nil {
 		return "", sealProblem(out, err)
 	}
 	private := append(taskDroppingNames(), furrowMarkerDir)
@@ -1069,7 +1113,7 @@ func (t taskTree) replayOwnWork() bool {
 	if strings.TrimSpace(t.base) == "" || strings.TrimSpace(t.dir) == "" {
 		return false
 	}
-	if _, err := git(t.dir, append(codeafGitIdentity(),
+	if _, err := privateGit(t.dir, append(codeafGitIdentity(),
 		"rebase", "--onto", t.base+"^", t.base)...); err == nil {
 		return false
 	}
@@ -1139,6 +1183,9 @@ func (t taskTree) carryBranchHomeLocked() (string, error) {
 // releaseLanded retires a completed copy before giving back its directory.
 // A failed retirement preserves the files Furrow needs to remove its timeline.
 func (t taskTree) releaseLanded() error {
+	if retainTaskStorage(t) {
+		return nil
+	}
 	// THE SAME DOOR [taskTree.releaseKept] closes: a tree whose ground was never
 	// made has nowhere a worktree could be registered and no repository to ask,
 	// and a command with no directory runs in the process's own directory — so

@@ -178,6 +178,8 @@ func TestATaskModelNeverWearsTheConversationsReasoningSuffix(t *testing.T) {
 // else, and the conversation's own model is untouched by it.
 func TestPressingARunningTasksModelRetargetsThatTaskAlone(t *testing.T) {
 	a, fake := roomModelApp(t, "z-ai/glm-5.2")
+	// A room can choose only rows a provider actually listed.
+	a.models = func() []Model { return []Model{{ID: "z-ai/glm-5.2"}, {ID: "openai/gpt-4.1-mini"}} }
 	a.width, a.height = 120, 24
 	a.touch()
 
@@ -216,6 +218,9 @@ func TestPressingARunningTasksModelRetargetsThatTaskAlone(t *testing.T) {
 	}
 	if a.model != before {
 		t.Fatalf("retargeting a task moved the conversation's model to %q", a.model)
+	}
+	if a.pick.open || a.room == nil || a.room.id != 9 {
+		t.Fatal("choosing a task model must close the picker and keep its room open")
 	}
 	// And it is written down where every other model change is.
 	want, found := "task 9 · model · "+chosen.ID, false
@@ -455,9 +460,8 @@ func TestARoomsFootIsTheWayOutTheNumbersAndTheKeys(t *testing.T) {
 
 // THE ROOM SAYS WHEN, AND IT SAYS THE TRUE ONE OF THE TWO.
 //
-// The sentence it used to say was `its next turn takes it`, and on 2026-09-11 it
-// was read by the owner over a task step thirteen minutes into a wait, where the
-// next turn was a promise about nothing. What the engine answers now is WHEN the
+// The sentence `its next turn takes it` promises nothing during a long task
+// step. What the engine answers now is WHEN the
 // pick landed (internal/session's [session.ModelLanding]) and the room spells
 // exactly that — never the word "turn", because a step is one turn and can run
 // for twenty minutes.

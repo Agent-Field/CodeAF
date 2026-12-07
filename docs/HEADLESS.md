@@ -16,7 +16,7 @@ schema, and a person needs to know which command actually thinks.
 
 ```
 codeaf do "<task>" [--dir dir] [--db path] [--keep] [--timeout D]
-                   [--json] [--yes-spend] [--model slug] [--plan-model slug]
+                   [--continue id] [--json] [--yes-spend] [--model slug] [--plan-model slug]
                    [--check-model slug] [--best|--cheap] [--pin seat=model[@provider]]
                    [--context-fill N] [--completion-reserve N]
 ```
@@ -39,6 +39,7 @@ work done.
 | `--dir dir` | the current directory | The directory it works in, **edited in place**. Not an output folder — it opens what is there and leaves nothing behind that you did not ask for. `-w` is the shorthand and keeps working forever. |
 | `--db path` | a private temp store, deleted on exit | Work in this durable store instead. This is how state survives across runs. |
 | `--keep` | off | Keep the private store instead of deleting it; the path is printed to stderr. |
+| `--continue id` | none | Carry on a kept run (one that did not finish, or was kept with `--keep`): `id` is the part of the `record kept at` folder name after `codeaf-do-`, an unambiguous start of it, or the folder path. Words after it are this round's finding; the assignment is unchanged. Works in `--dir`. Run engine only. |
 | `--timeout D` | `15m` | Hard wall, as a duration with a unit: `5m`, `2h`, `90s`. A bare number is still read as seconds for one release, so `--timeout 900` keeps working. A wall, not a schedule — the length of rope at which a wedged run is more useful dead. |
 | `--json` | off | Print one machine-readable object instead of the prose deliverable. |
 | `--yes-spend` | off | Spend past today's limit and past the plan-price question, without stopping to ask. The same flag with the same one sentence on `codeaf plan run`. Equivalent to `CODEAF_PREAUTHORIZE_SPEND=1`. It does not lift the per-task limit (`/crew cap task`, $5 unless set). |
@@ -200,8 +201,7 @@ launched from. `do --json` carries the same facts as fields.
 from "nothing was attempted" to "it asked a question" to "the price was refused",
 and `2` meant both "the delivery did not land whole" and "the wall came first".
 Those are five different situations and a script could branch on none of them.
-The whole before-and-after, per command, is
-`docs/design/polish/envelope-and-exits.md`.
+The exit codes are described below.
 
 `2`'s causes are one fact: **the deliverable did not land whole.** The delivery
 gate — the judge that asks whether the person who asked would accept this —
@@ -428,7 +428,7 @@ harness passes anything with newlines in it.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--dir dir` | `.` | The directory the worker works in, created if missing. Also where its scratch lands — see below. `-w` is the shorthand and keeps working forever. |
+| `--dir dir` | `.` | The worker uses this directory and creates it if it is missing (`-w` is the shorthand and keeps working forever). Scratch is written here under `.codeaf/` and `.obs/`, and `exec` adds exclude rules when it can write the Git repository's `info/exclude`. |
 | `--system text` | empty | The working method, passed as the task's contract. |
 | `--max-turns N` | `200` | Runaway backstop on agent iterations. Hitting it exits `3`. |
 | `--token-budget N` | `220000` | Token budget for the whole run. Crossing it buys a bounded landing rather than a kill, so the effective ceiling is the budget, plus a fifth of it for the landing, plus the overshoot of the turn crossing the budget and of the final landing turn. Hitting it exits `3`. |
@@ -523,8 +523,7 @@ wrote two readers and the second one was written wrong.
 
 **Every old name is still printed beside the new one for one release** — `text`,
 `turns`, `elapsed_ms`, `artifacts`, and the whole `usage` object — so nothing
-that reads them breaks today. The full before-and-after is
-`docs/design/polish/envelope-and-exits.md`.
+that reads them breaks today.
 
 **One value moved and was not preserved.** `exec` used to report
 `"stop": "done"` for a run that finished having produced no text at all. It says
@@ -586,10 +585,10 @@ again.
   to one.
 - **No delivery gate and no replan.** Nothing judges the answer, and nothing
   notices the work was bigger than one worker.
-- **Scratch lands in `--dir`.** `exec` gives the worker no separate scratch
-  directory, so the harness's own machinery — `.codeaf/`, `.obs/` — is written
-  into the workspace beside the work product. Point `--dir` at a directory you
-  are willing to have written into, not at a repository you want left clean.
+- **Scratch lands in `--dir`.** `exec` adds rules for `.codeaf/trace/`,
+  `.codeaf/jobs/`, and `.obs/` when it can write the repository's
+  `info/exclude`, which linked worktrees share. A `.gitignore` rule such as
+  `!/.codeaf/trace/` still wins, and Git keeps tracking files already in its index.
 
 `exec` still reads the state root for two things: the model catalog cache and,
 if you have one there, a persisted API key. `CODEAF_HOME` moves both.
@@ -750,10 +749,13 @@ resolution path, the flag cannot drift from the behaviour it is settling.
 
 Two deliberate limits:
 
-- **Media slots are untouched.** Vision, image, speech and video are
-  capability-qualified — a text model cannot answer `view_image` — so settling
-  them on the session model would not make a run single-model, it would make it
-  broken.
+- **Media slots stay separate and capability-qualified.** To measure one model
+  across text and images, also pin `vision_model` (or `CODEAF_VISION_MODEL`) to
+  that model. Under `--one-model`, an explicit media pin that cannot perform
+  its operation makes that tool unavailable; it never falls back to another
+  model. Unpinned media retains normal discovery. Other explicit media slots
+  are `model.image`, `model.speech`, `model.music`, `model.video`, and
+  `model.voice`; pin these too when every model call must stay on one model.
 - **It is refused with `--host`.** Over ssh the far machine owns those rows, and
   a flag that looked like it applied and did not would be worse than no flag.
 
@@ -780,6 +782,7 @@ The full list is `codeaf help env`. What matters headless:
 | `CODEAF_PROFILE_DIR` | `CODEAF_HOME` | Where measured behaviour is kept. |
 | `CODEAF_CONTEXT_FILL_PCT` | `60` | How full any agent's context window may get before it compacts, in percent; clamped 10–90. One law for head turns, planner passes, leaf workers and judges alike. `--context-fill` sets it per run. **Setting it also moves the chat conversation's own fold line**, which otherwise follows the model's window (`/status` says which rule governs); leaving it unset is not the same as setting it to 60. |
 | `CODEAF_COMPLETION_RESERVE` | `65536` | Tokens every call keeps free for its answer plus its reasoning. `--completion-reserve` sets it per run. **Pin both when measuring** — they change how much material a call sees and therefore what it costs. |
+| `CODEAF_RESPONSE_PATIENCE` | `auto` | How long a quiet model call is waited on before it is called dead, as a multiple of the hosted wait (headers 2 minutes, silence 10 seconds to 2 minutes 30, give-up 90 seconds). `auto` is `1` for a hosted endpoint and `10` for a local one (`localhost`, a private or tailnet address, `.local`/`.lan`/`.internal`, a single-word host, the Ollama row), which can spend minutes reading a long prompt and is never sent a duplicate request; a number from `1` to `100` (`3` or `3x`) applies to every endpoint. Anything else stops the run naming the variable. **Pin it when measuring** — a slow local model is cut at `1` where `auto` waits. |
 | `CODEAF_MAX_DEPTH` | `2` | Levels of decomposition. |
 | `CODEAF_NODE_BUDGET` | `60` | Hard ceiling on total nodes. |
 | `CODEAF_REASONING` | `off` | Planning-call reasoning effort. |
@@ -788,6 +791,7 @@ The full list is `codeaf help env`. What matters headless:
 | `CODEAF_EXEC_BUDGET` | unset | `codeaf exec` only: the token budget when `--token-budget` was not passed. |
 | `CODEAF_EXEC_TIMEOUT` | unset | `codeaf exec` only: the wall when `--timeout` was not passed, as a duration or a bare number of seconds. A typed flag always wins over all three; see section 2. |
 | `CODEAF_EXIT_CODES` | unset | `legacy` restores `codeaf exec`'s old 2/3/4/5/6 exit codes for one release and changes nothing else. |
+| `CODEAF_ATTRIBUTION` | `on` | `off` (`0`, `false`) stops codeaf from adding `Assisted-by` and `Co-Authored-By` trailers to commits and tells the worker not to add AI attribution lines to commits, pull requests, issues or comments. `CODEAF_ATTRIBUTION_MODEL=off` hides only the model name while keeping attribution on. |
 
 A variable set in the environment always wins over the `/settings` sheet, and
 that row reads read-only in the sheet rather than fighting your shell.

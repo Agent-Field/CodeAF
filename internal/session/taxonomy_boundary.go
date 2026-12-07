@@ -224,7 +224,7 @@ type transportLadder struct {
 	fallback bool
 	// outOfTime says the caller's own deadline is gone — the plan's give-up, in
 	// the person's time — which is the whole of what bounds a failing request
-	// (docs/design/recovery/DESIGN.md §4). It is the caller's fact for the same
+	//. It is the caller's fact for the same
 	// reason `fallback` is: this package knows the clock it started, and the
 	// boundary decides what running out of it MEANS.
 	outOfTime bool
@@ -314,6 +314,11 @@ func (a *Agent) readWireEvidence(evidence taxonomy.Evidence, model, role string)
 	return verdict
 }
 
+// UnauthorizedKeySentence is the ending shared with surfaces that receive only
+// words over the engine wire. Keeping it here lets those surfaces ask for a
+// fresh account read without inventing a second spelling of the refusal.
+const UnauthorizedKeySentence = "your key was not accepted for this model"
+
 // transportWords is the person's spelling of a wire failure — the same shape the
 // journal names, said the way somebody watching a reply would say it.
 //
@@ -347,7 +352,7 @@ func transportWords(verdict taxonomy.Verdict) string {
 	case taxonomy.ReasonWithdrawn:
 		return "that model is not being served any more"
 	case taxonomy.ReasonUnauthorized:
-		return "your key was not accepted for this model"
+		return UnauthorizedKeySentence
 	case taxonomy.ReasonOverflow:
 		return "this conversation got too long for the model"
 	case taxonomy.ReasonTooBig:
@@ -391,7 +396,7 @@ func transportKeptWords(verdict taxonomy.Verdict) string {
 	case taxonomy.ReasonWithdrawn:
 		return "that model is not being served any more"
 	case taxonomy.ReasonUnauthorized:
-		return "your key was not accepted for this model"
+		return UnauthorizedKeySentence
 	case taxonomy.ReasonOverflow, taxonomy.ReasonTooBig:
 		return "this conversation kept being too long for the model"
 	case taxonomy.ReasonOurBytes:
@@ -412,7 +417,7 @@ func transportKeptWords(verdict taxonomy.Verdict) string {
 // `outOfTime` is the turn's own give-up, spent on going nowhere; the count that
 // used to bound this was the person's `response.attempts` walked a second time,
 // under a transport already bounded by the same deadline
-// (docs/design/recovery/DESIGN.md §4).
+// .
 func (a *Agent) readEmptyReply(model string, attempt int, outOfTime bool) taxonomy.Verdict {
 	verdict := a.classify(taxonomy.Evidence{Empty: true, Attempt: attempt, OutOfTime: outOfTime}, model, "")
 	if verdict.Class == taxonomy.Transport {
@@ -429,11 +434,8 @@ func (a *Agent) readEmptyReply(model string, attempt int, outOfTime bool) taxono
 // wire, the model or the job — it is the REQUEST, and the answer is the same
 // question in fewer words ([taxonomy.Shape], [taxonomy.ActionCompact]).
 //
-// `compacted` is whether this turn has already paid for that once, and it is the
-// caller's fact because only the turn knows. The policy is what decides what to
-// do with it: a second overflow after a compaction is a request that is not
-// going to fit, and it comes back as work rather than as another round of the
-// same move.
+// `compacted` says the pending generation exhausted its recovery allowance.
+// Only the caller can know that; successful work resets the allowance.
 func (a *Agent) readOverflow(err error, model string, compacted bool) taxonomy.Verdict {
 	evidence := wireEvidence(err, 1)
 	if !evidence.Overflow {
@@ -536,7 +538,7 @@ func (a *Agent) movesForFailure(node *TaskNode, ranOn string, runErr error, log 
 // SO IT IS THE VERDICT THAT ANSWERS, AND NOT A LIST OF STATUSES. It used to be
 // `api.Status >= 500 || 404 || 429 || 401 || 403` written out here — the third
 // of the three rules that each decided for themselves what a 404 meant
-// (docs/design/recovery/DESIGN.md §2.6), and the one whose list drifted furthest
+// , and the one whose list drifted furthest
 // from the other two. [taxonomy.Classify] already answers "was this the wire or
 // was it an answer", from evidence the transport stamped once, so this asks it:
 // the class the boundary gives a failure IS the distinction this function was

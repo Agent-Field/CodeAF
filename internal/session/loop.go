@@ -50,7 +50,7 @@ package session
 // tool RUNS, so there is nothing to run beside it and nothing it can be applied
 // to afterwards. It keeps its full ten-second window, and what it owes the person
 // instead is a phase word for the whole of it, because a wait that is real is
-// reported (docs/design/waiting/DESIGN.md).
+// reported.
 //
 // THE LAW IS ALSO TRUE READ FROM THE OTHER END: NOTHING THE TURN *TELLS* MAY
 // HOLD IT UP EITHER. A reading is something a turn asks for; a phase is
@@ -77,20 +77,26 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/agentdid"
 	"github.com/Agent-Field/codeaf/internal/approval"
+	"github.com/Agent-Field/codeaf/internal/claudemodel"
 	"github.com/Agent-Field/codeaf/internal/codexauth"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/ctxbudget"
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	procexec "github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/providerhttp"
 	"github.com/Agent-Field/codeaf/internal/redact"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/store"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
@@ -236,7 +242,7 @@ const hintLimit = 80
 //
 // It is 32k rather than a paragraph's worth because of what a surface derives
 // from this field. An edit call's "+3 −1" and its unified diff are computed
-// from the old/new strings the call carried (docs/CHAT-V3.md D11, rendered in
+// from the old/new strings the call carried (the implementation D11, rendered in
 // internal/tui3) — the tool's own result is one sentence saying it worked, so
 // the arguments are the ONLY record of the change that reaches a screen. A cap
 // that cut them at 400 bytes did not shorten the diff; it produced the wrong
@@ -254,6 +260,13 @@ const argsLimit = 32768
 // model still reads the full text off the transcript. 4000 bytes is a screen
 // or two of a file or a build log, which is what an expanded row is for.
 const outputLimit = 4000
+
+// liveToolOutputBytes and liveToolOutputLines bound what one call sends as it
+// runs ([Config.LiveToolOutput]); its result is bounded by the runner as ever.
+const (
+	liveToolOutputBytes = 8 << 20
+	liveToolOutputLines = 200000
+)
 
 // ── the turn ────────────────────────────────────────────────────────────────
 
@@ -286,6 +299,33 @@ func (a *Agent) settleBoundTripped(ctx context.Context, turn *Usage, calls int) 
 	return "", false
 }
 
+// turnCue is the goal a turn's before-request reads are scoped to, and it is
+// the same goal the model is about to be given. A turn the person (or a caller)
+// started carries its own words. A WOKEN TURN OPENS EMPTY ([Agent.wakeLocked]):
+// nobody typed it, so its goal exists only as the note the loop's first drain is
+// about to put in front of the model, and the before-request reads run BEFORE
+// that drain (loop.go). Reading the cue off that pending note is what keeps a
+// fresh native team member — and any delegated directive that opens a turn with
+// no words — from composing its grounding from no goal at all. With neither an
+// opening message nor a queued note the cue is "" and the reads are unchanged:
+// truthfully nothing here is worth a call ([memoryTrivialCue]).
+//
+// It is ONE reading rather than two, so the conversation's own binding and a
+// task worker's lent approved bindings are scoped to the same words.
+func (a *Agent) turnCue(user userMessage) string {
+	if cue := strings.TrimSpace(user.text()); cue != "" {
+		return cue
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, note := range a.steering {
+		if text := strings.TrimSpace(note.text()); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
 // runTurn executes one Submit: provider requests interleaved with tool
 // execution until the assistant answers without a tool call, the person
 // interrupts, or the provider fails permanently.
@@ -299,7 +339,47 @@ func (a *Agent) settleBoundTripped(ctx context.Context, turn *Usage, calls int) 
 // call, and nobody interrupted and nothing failed. Only that outcome may drain
 // a follow-up (agent.go) — an interrupted or faulted turn must not be the thing
 // that starts the next one.
-func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bool {
+func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (finished bool) {
+	if user.factoryWork || user.wake && !user.answersPerson && !user.answer {
+		ctx = context.WithValue(ctx, factoryAutomaticTurnKey{}, a.automaticFactoryRefusal)
+	} else if why := a.automaticFactoryRefusal(); why != "" {
+		// The current execution refusal is a receipt, independent of the
+		// model's explanation. A person's conversation still gets its answer.
+		a.record(ai.Message{Role: "assistant", Content: []ai.ContentPart{{Type: "text", Text: why}}})
+		hub.send(Event{Kind: EventTextDelta, Text: why + "\n\n"})
+	}
+	defer func() {
+		if finished {
+			a.finishJobKnowledge(ctx)
+		}
+	}()
+	if user.bash == "" {
+		resolved, ready := a.prepareModel(hub)
+		if !ready {
+			return false
+		}
+		if resolved && !user.empty() && !user.resumed {
+			a.mu.Lock()
+			a.startTitleLocked()
+			a.startIntentNameLocked(user)
+			a.mu.Unlock()
+		}
+	}
+	// A newly admitted stage turn may do more work after an earlier report.
+	// Withdraw that candidate before this turn can submit a newer one; runTurn
+	// is serialized, so a later valid final report cannot be invalidated here.
+	if a.config.mayStage() {
+		a.rejectStageReport()
+	}
+	// WHAT THE LAST TURN'S MEMORY PASS HAD NOWHERE TO SAY is said first: it ran
+	// after that turn's stream had closed, so this stream is the first it gets
+	// (memory.go's [Agent.sayMemory]).
+	a.flushMemoryNotices()
+	a.armMemoryVerbs(user)
+	a.tellTurnStarted()
+	if user.bash != "" {
+		return a.runUserBash(ctx, hub, user.bash)
+	}
 	// AND A SETTLE TURN OPENS ITS OWN WINDOW HERE, where no lock is held: the length
 	// is read off the [Steward] ([Agent.settleWindow]), and that reading runs the
 	// run's spend closure, which takes the agent's lock — so it cannot be made
@@ -346,6 +426,13 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 	// each exit: a way out added later cannot forget it, and neither can a
 	// panic.
 	defer a.endPhase()
+
+	if model := a.Model(); model != "" {
+		if err := a.preparePromptProfile(model); err != nil {
+			hub.send(Event{Kind: EventError, Err: err, Usage: a.sealTurn(turn, started, model)})
+			return false
+		}
+	}
 
 	// BEFORE ANY OF IT: WHAT IS THIS SESSION WORKING TOWARDS? On an unattended
 	// session with a budget the goal owner is a [Steward] (principal.go), and a
@@ -428,26 +515,6 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 	// enters that package by any road. The pieces of orchestrate.go that no chat
 	// door reaches any more say so where they stand.
 
-	// AND THE READING THAT USED TO BE THE LAST THING BEFORE THE FIRST REQUEST:
-	// which of the things this person has had codeaf remember bear on what they
-	// just said (memory.go).
-	//
-	// IT IS NOT A LINE OF THIS FUNCTION ANY MORE. It is already in flight — it was
-	// started beside the title, at the one place a turn begins
-	// ([Agent.startRecallLocked]) — and what happens here is that the turn picks
-	// up the handle and carries it. This is the file's own law in the one place it
-	// was most expensively broken: the call census of 2026-09-11 measured the main
-	// model not being asked until a mistral-nemo call returned, on every single
-	// message.
-	//
-	// Everything about it still fails open — an empty block is a turn exactly as
-	// it would have been — and everything it finds is still applied: to this
-	// request if it is back before the first token, to the next step if it is not.
-	recall := a.takeRecall()
-	// AND THE RECALL DIES WITH THE TURN, for the route race's reason below: a
-	// block nobody can land any more must not go on paying for a reflex call.
-	defer recall.end()
-
 	// AND WHAT THE OTHER WINDOWS ON THIS PROJECT HAVE BEEN DOING (taskdelta.go),
 	// beside the work for the same law. It makes no model call — it opens the
 	// project index and one small JSON per live window — but a shared directory on
@@ -493,6 +560,10 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 	// task node start no reading at all.
 	var team *sidecar[struct{}]
 	if a.config.teamProfile() != "" {
+		sharing := a.teamsSharing()
+		a.mu.Lock()
+		a.adoptTeamDigestSharingLocked(sharing)
+		a.mu.Unlock()
 		team = readBeside(ctx, func(read context.Context) struct{} {
 			a.refreshTeamDigest(read)
 			return struct{}{}
@@ -506,11 +577,10 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 	partial := &partialBuffer{}
 	// reached is THE reading of what this attempt has put in front of the person,
 	// written by the stream observer below and asked by every door that may
-	// re-ask the request — the recall's block, and the person's own word
-	// (steer.go's [reachedThePerson]). It lives here beside the buffers it is a
+	// re-ask the request — the person's own word (steer.go's
+	// [reachedThePerson]). It lives here beside the buffers it is a
 	// fact about, and is emptied with them at the top of every attempt.
 	reached := &reachedThePerson{}
-	recall.watch(reached)
 	// Reasoning is accumulated beside, never inside, the partial answer. A
 	// completed step keeps it for continuation; an interrupted attempt drops it.
 	reasoning := &reasoningBuffer{}
@@ -559,7 +629,11 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 	// its answer, which is a tool result and not the room's reply, was typed
 	// into the transcript in the chat model's voice — the very thing
 	// [provider.WithoutStream] exists to prevent.
-	toolCtx := ctx
+	//
+	// It also asks the seat to defer each call's seal ([procexec.Deferring]): the
+	// batch's results are written below, and a seal taken inside the call would
+	// carry the call without its result.
+	toolCtx := procexec.Deferring(ctx)
 
 	turnObserver := func(event provider.StreamEvent) {
 		switch event.Kind {
@@ -571,11 +645,9 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 			a.turnLane.token(time.Now())
 			// AND EVERY DOOR THAT MAY RE-ASK THIS REQUEST IS TOLD THE PERSON HAS
 			// STARTED READING. Past this instant a silent re-ask would take words
-			// off a screen somebody is looking at, so the recall lands on the next
-			// step instead (memory.go's [recallAside]) and the person's own word
-			// waits for the boundary rather than cutting (steer.go's
-			// [reachedThePerson], which is the ONE reading both of them ask). One
-			// atomic store per delta.
+			// off a screen somebody is looking at, so the person's own word waits
+			// for the boundary rather than cutting (steer.go's [reachedThePerson]).
+			// One atomic store per delta.
 			reached.drew()
 			pace.word(time.Now())
 			partial.write(event.Delta)
@@ -650,6 +722,13 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 				reached.drew()
 				hub.send(formed)
 			}
+		case provider.StreamStepsRan:
+			// STEPS THE MODEL'S OWN PROGRAM ALREADY RAN (its own shell and
+			// edits) are written down as calls and results, in order with the
+			// words around them, and drawn as rows. They are on the page, so
+			// they count as read exactly as a word of the answer does.
+			reached.drew()
+			a.recordStepsRan(ctx, hub, event.Delta)
 		case provider.StreamToolCallReady:
 			// ANNOUNCE FIRST, then decide whether it may start. The order is the
 			// meaning: the person sees every call the moment the model finishes
@@ -659,6 +738,11 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 		}
 	}
 	ctx = provider.WithStreamObserver(ctx, turnObserver)
+	// A MODEL WHOSE OWN PROGRAM RUNS COMMANDS (internal/claudemodel) is handed the
+	// conversation's identity for them, as the commands codeaf runs are.
+	if a.config.actorDID != "" {
+		ctx = claudemodel.WithEnv(ctx, []string{agentdid.AgentDIDEnv + "=" + a.config.actorDID})
+	}
 	// ONE MECHANISM ANSWERS ONE SILENCE, AND IT IS NOT THIS ONE. This loop used
 	// to keep a hedge of its own here: an eight-second timer that, on a request
 	// which had said nothing, sent the whole prompt a second time. The transport
@@ -690,7 +774,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 	// A TASK NODE'S λ IS NOT ZERO WHEN SOMEBODY IS SITTING IN FRONT OF THE RUN.
 	// It was, on every task turn this build ever ran, and the simulator priced
 	// what that bought: a fifth off the money for nearly four times the wait
-	// (bench/lanelab/REPORT.md, "the λ = 0 row"). λ = 0 is the statement that a
+	//. λ = 0 is the statement that a
 	// second is worth NOTHING, and it is only true of work whose owner is not
 	// there — a run started from a window somebody is watching has an owner
 	// reading its cards as they land, and the seconds are theirs.
@@ -799,11 +883,9 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 	// have been work is a question with no useful answer.
 	usedTools := false
 
-	// overflowCompacted bounds the compact-and-retry answer to a context
-	// overflow at one pass per turn. A second overflow after a successful
-	// compaction is not a context problem this loop can fix by shrinking
-	// further, and retrying it forever would burn a summary call per attempt.
-	overflowCompacted := false
+	// Recovery is bounded per failed generation. A successful response resets
+	// the allowance: later work in the same turn may fill the window again.
+	overflowAttempts := 0
 
 	// A text-only answer normally closes the turn. A length stop is not an
 	// answer, though: it is the provider saying that the answer did not fit, so
@@ -823,7 +905,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 	emptyReplies := 0
 	// AND THE RE-ASKING IS BOUNDED BY TIME AND NOT BY A COUNT. It used to walk
 	// the person's `response.attempts` through the boundary, which is one of the
-	// six session-side ladders docs/design/recovery/DESIGN.md §7 names: a count
+	// six session-side ladders the implementation §7 names: a count
 	// under a transport that was already bounded by the plan's deadline, so the
 	// two multiplied and neither could be stated. This is the same give-up the
 	// call under it runs on, started at the FIRST empty answer — a turn doing
@@ -901,7 +983,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 	// out of the loop below, a turn handed over or stopped is exactly the turn an
 	// audit wants the decomposition of, and a row written at each exit is one law
 	// copied at every one of them.
-	defer func() { a.journalTurnPace(pace, recall, marked) }()
+	defer func() { a.journalTurnPace(pace, marked) }()
 
 	// TOOL COMPACTION MAY ONLY TOUCH HISTORY THAT WAS FROZEN BEFORE THIS TURN'S
 	// FIRST REQUEST. Every result appended below will have appeared verbatim in
@@ -910,6 +992,10 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 	frozenToolHistory := len(a.snapshot())
 
 	for {
+		if why := a.factoryTurnRefusal(user); why != "" {
+			a.finishFactoryStop(hub, why, turn, started, model)
+			return true
+		}
 		// The cancel check comes BEFORE the drain: steering typed in the
 		// instant before an interrupt must not be spliced into a transcript
 		// this turn is abandoning unanswered. Nothing is lost — the turn's end
@@ -932,6 +1018,9 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 		// asked here only for the sentence it carries ([Agent.markSettleBound]).
 		if count, tripped := a.settleBoundTripped(ctx, &turn, settleCalls); tripped {
 			a.markSettleBound(count)
+			// Keep the step spend without duration or ordinary turn-ending acts;
+			// abandonment can displace this turn while the bound is marked.
+			a.sealSteps(turn, model)
 			return false
 		}
 
@@ -990,7 +1079,8 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 		// the person's wait to be sent anywhere ends and where a tool-result gap
 		// closes.
 		pace.sending(sentAt)
-		response, answered, err := a.completeWithRetryReasoning(ctx, hub, model, rung, partial, reached, reasoning, warm, forming, frozenToolHistory)
+		inputCapture := &mediaInputCapture{}
+		response, answered, err := a.completeWithRetryReasoning(withMediaInputCapture(ctx, inputCapture), hub, model, rung, partial, reached, reasoning, warm, forming, frozenToolHistory)
 		a.config.beat.ended()
 		// THE MODEL THIS TURN IS ON CAN CHANGE UNDER IT. A step whose budget of
 		// cut streams ran out moves to the next model in the chain and says so,
@@ -1002,6 +1092,10 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 			rung = a.effortFor(model)
 		}
 		if err != nil {
+			if why := a.factoryTurnRefusal(user); why != "" {
+				a.finishFactoryStop(hub, why, turn, started, model)
+				return true
+			}
 			// A STEER CUTS THIS GENERATION AND OPENS THE NEXT BOUNDARY. It is not
 			// an interrupt: the turn context is alive, the partial assistant text
 			// stays immediately before the person's words, and the loop continues
@@ -1017,7 +1111,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 				// THE LANE IS READ BEFORE THE MONEY IS BANKED, because the row the
 				// money writes is this call's and the witness is what measured it.
 				facts := a.turnLane.answered(readHedge(hedge, served.Name()), responseOutput(response))
-				a.addUsage(&turn, response, model, served.Name(), facts)
+				a.addUsage(&turn, response, model, served.Name(), facts, served.TakeBilling(), runIdentity(ctx))
 				a.tellLaneNews(model, facts, hedge)
 				droppedCall := forming.any() || warm.anyAnnounced()
 				a.keepSteeredPartial(partial, reasoning, droppedCall, hub, cutDroppedCallNote(err))
@@ -1039,41 +1133,33 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 			// CompactEnabled — that flag gates the automatic pass, not the
 			// recovery from a request the provider has already refused.
 			//
-			// AND IT IS THE VERDICT THAT SAYS SO, not a regex over the sentence.
-			// [taxonomy.ActionCompact] is the [taxonomy.Shape] policy's answer to
-			// a request that did not fit, and `overflowCompacted` is what it is
-			// told through [taxonomy.Evidence.Compacted] — so the once-per-turn
-			// rule is stated in the policy and read here rather than kept in two
-			// places that could come to disagree (taxonomy_boundary.go's
-			// [Agent.readOverflow]).
-			if a.readOverflow(err, model, overflowCompacted).Compacts() {
-				overflowCompacted = true
-				// AND THE REFUSAL IS THE ONE THING THAT TEACHES THE WINDOW. Every
-				// other figure in this law is a claim: the catalog's row, the
-				// surface's hint, this package's own default. A provider saying
-				// "that did not fit" is a measurement, and it is the only one
-				// available — so what was in front of it becomes the ceiling on
-				// this model's claim, here and in every later process
-				// ([Agent.learnServedWindow]). Until this line the loop compacted
-				// and re-sent and learned nothing, so the same over-long request
-				// was built again on the next long turn.
-				a.mu.Lock()
-				refused := a.estimateTokensLocked()
-				a.mu.Unlock()
-				a.learnServedWindow(model, refused)
-				if compacted, compactErr := a.compact(ctx, hub); compacted && compactErr == nil {
+			// The policy reads whether this generation exhausted its recovery
+			// allowance. Successful work below resets that allowance.
+			if a.readOverflow(err, model, overflowAttempts >= contextRecoveryAttempts).Compacts() {
+				overflowAttempts++
+				if a.recoverContext(ctx, hub, err) {
 					continue
 				}
 			}
-			// A permanent failure mid-stream is still a step the person
-			// watched: the streamed text is kept and the turn is sealed, so an
-			// error leaves the same record an interrupt does and the surface
-			// gets the turn's duration with the reason.
-			a.keepPartial(partial, hub)
-			hub.send(Event{Kind: EventError, Err: err, Usage: a.sealTurn(turn, started, model)})
+			if ctx.Err() != nil {
+				a.endStoppedTurn(ctx, hub, partial, turn, started, model)
+				return false
+			}
+			// A truncated stream has no completed answer even when its last retry
+			// fails. Withdraw its visible text and leave it out of the journal;
+			// other permanent mid-stream failures still keep what the person saw.
+			cut, isCut := provider.CutFrom(err)
+			discard := isCut && cut.Reason == provider.CutTruncated
+			if discard {
+				partial.reset()
+			} else {
+				a.keepPartial(partial, hub)
+			}
+			hub.send(Event{Kind: EventError, Err: err, Discard: discard, Usage: a.sealTurn(turn, started, model)})
 			return false
 		}
 
+		overflowAttempts = 0
 		turn.Turns++
 		// WHO ANSWERED, AND WHAT THE RESCUE COST, folded onto what was timed
 		// above. It is read here, before the money is banked, because it is the
@@ -1081,7 +1167,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 		// ledger line carries ([Agent.addUsage]) rather than something held back
 		// for the turn's seal to collect.
 		facts := a.turnLane.answered(readHedge(hedge, served.Name()), responseOutput(response))
-		a.addUsage(&turn, response, model, served.Name(), facts)
+		a.addUsage(&turn, response, model, served.Name(), facts, served.TakeBilling(), runIdentity(ctx))
 		// AND THE SURFACE IS TOLD WHO ANSWERED, on the same line and at the same
 		// grain (lanenews.go). It is the push half of a seam whose pull half
 		// cannot exist: a status line cannot see a stream, and the arrow between
@@ -1093,6 +1179,10 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 		// Stop condition: the loop ends when the assistant response has NO tool
 		// call.
 		if len(calls) == 0 {
+			if why := a.factoryTurnRefusal(user); why != "" {
+				a.finishFactoryStop(hub, why, turn, started, model)
+				return true
+			}
 			// A CALL THAT ANSWERED NOTHING IS A FAILED CALL, AND IT IS WRITTEN
 			// DOWN AS ONE. No words, no tool call, nothing the provider counted:
 			// that is not a short answer, it is an endpoint that did not answer,
@@ -1114,14 +1204,14 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 				a.journalFailedCall(ctx, model, "", errEmptyAnswer, emptyReplies+1, a.requestEstimate())
 				emptyReplies++
 				if emptyUntil.IsZero() {
-					emptyUntil = turnNow().Add(a.giveUp())
+					emptyUntil = turnNow().Add(a.giveUpOn(model))
 				}
 				// AND IT GOES THROUGH THE SAME VERDICT ROAD AS EVERY OTHER FAILED
 				// CALL, SAYING SO. This was the second retry road in the turn: the
 				// boundary decided it, the wait was taken, and the surface was told
 				// NOTHING — no [EventRetrying], no [RetryNews], no phase — so a
 				// person watched a clock counting a request that had already come
-				// back empty (docs/design/recovery/DESIGN.md §2.8, one of the four
+				// back empty (the implementation §2.8, one of the four
 				// silent waits). The verdict is the same one a refusal earns, the
 				// allowance is the same allowance, and now the line is the same
 				// line.
@@ -1157,7 +1247,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 					}
 				}
 			} else {
-				a.recordAssistant(ai.Message{Role: "assistant", Content: assistantContent(response)}, reasoning.snapshot())
+				a.recordAssistant(ai.Message{Role: "assistant", Content: assistantContent(response)}, reasoning.snapshot(), runIdentity(ctx))
 				assistantDone = true
 			}
 			// The step's text is in the transcript now. Resetting here rather
@@ -1241,7 +1331,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 			// answered that note; elsewhere it is an ordinary reply, even though every
 			// surface still leaves a reply containing only the token undrawn.
 			answer := response.Text()
-			withdrawn := IsNoChangeReply(answer) && answeredNoteUnchanged(a.snapshot())
+			withdrawn := IsNoChangeReply(answer) && (answeredNoteUnchanged(a.snapshot()) || answeredWakeUnchanged(user, a.snapshot()))
 			if withdrawn {
 				answer = checkpointLastSaid(a.snapshot())
 			}
@@ -1287,9 +1377,10 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 			a.maybeTitle(ctx, hub)
 			// AND THE EXCHANGE IS READ FOR ANYTHING WORTH KEEPING, off this
 			// goroutine entirely and on the session's own lifetime rather than
-			// the turn's (memory.go). Nobody is waiting for it, nothing it finds
-			// reaches this turn, and it says nothing whatever happens to it.
-			a.learnFromTurn(user.text(), answer)
+			// the turn's (memory.go). Nobody is waiting for it and nothing it
+			// finds reaches this turn; a line it keeps is said on the standing
+			// lane, and a failure once per window.
+			a.learnFromTurnWithContext(ctx, user, answer)
 			return true
 		}
 
@@ -1302,7 +1393,13 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 		severed := a.considerSeverance(calls, store.ClassifyEnd(provider.FinishReason(response), true), &salvages)
 
 		assistant := ai.Message{Role: "assistant", Content: assistantContent(response), ToolCalls: calls}
-		a.recordAssistant(assistant, reasoning.snapshot())
+		a.recordAssistant(assistant, reasoning.snapshot(), runIdentity(ctx))
+		if why := a.factoryTurnRefusal(user); why != "" {
+			warm.reset()
+			a.refuseFactoryTools(hub, calls, why)
+			a.finishFactoryStop(hub, why, turn, started, model)
+			return true
+		}
 		visibleText := strings.TrimSpace(messageContentText(assistant)) != ""
 		partial.reset()
 		usedTools = true
@@ -1345,6 +1442,13 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 		// belt carries none of them), so nothing can have reached the world before
 		// this check, and a rejected batch is answered with nothing run at all.
 		// See bashbelt_envelope.go for the envelope and its reject roads.
+		if fault := a.stageReportBatchFault(calls); fault != "" {
+			a.rejectStageReport()
+			a.rejectBashEnvelope(hub, calls, fault)
+			warm.reset()
+			continue
+		}
+
 		if skip, ended := a.enforceBashEnvelope(ctx, hub, calls, &turn, started, model); ended {
 			return true
 		} else if skip {
@@ -1360,17 +1464,20 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 		// A SWEEP THE MODEL WILL NOT HAND OFF IS HANDED OFF HERE (readhandoff.go).
 		// The prompt taught the judgement and the models recited it without acting,
 		// so the loop — the one place the reading's cost is a fact rather than an
-		// instruction — spends the hand-off itself. Conversations only: a task
-		// worker's own reads are its work, not a sweep.
+		// instruction — spends the hand-off itself, where [Config.maySweepReads]
+		// says the reading is not the agent's own work.
+		// Post-response tools receive the successful request snapshot. Early warm
+		// reads already started on their own context and deliberately stay unknown.
+		batchCtx := withMediaInputs(toolCtx, inputCapture.messages)
 		var results []toolResult
-		if !a.config.InTask && chatRunEngine != nil && sweep.due(calls) {
-			if handed := a.handoffReadSweep(toolCtx, episode, hub, user, calls, sweep, warm); handed != nil {
+		if a.config.maySweepReads() && chatRunEngine != nil && sweep.due(calls) {
+			if handed := a.handoffReadSweep(batchCtx, episode, hub, user, calls, sweep, warm); handed != nil {
 				results = handed
 			} else {
-				results = a.runToolsWarm(toolCtx, episode, calls, hub, warm)
+				results = a.runToolsWarm(batchCtx, episode, calls, hub, warm)
 			}
 		} else {
-			results = a.runToolsWarm(toolCtx, episode, calls, hub, warm)
+			results = a.runToolsWarm(batchCtx, episode, calls, hub, warm)
 			sweep.count(calls)
 		}
 		// THE GAP THE LAW IS ABOUT STARTS HERE. Everything between this line and
@@ -1378,20 +1485,22 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 		// the fold, the readings that ride beside it — and the law says it is
 		// milliseconds.
 		pace.resultsIn(time.Now())
-		// AND A TURN THIS SESSION HAS ALREADY LET GO OF STOPS HERE, WRITING
-		// NOTHING. [waitBatch] is the one wait in this loop that can return with
-		// its work still running, and everything below this line writes: the tool
-		// messages go into a.messages, which by now belongs to whatever turn the
-		// person started after they stopped this one. A left-behind turn appending
+		// AND A TURN THIS SESSION HAS ALREADY LET GO OF STOPS HERE, KEEPING ONLY
+		// ITS STEP SPEND. [waitBatch] can return with its work still running,
+		// and everything below this line writes: the tool messages go into
+		// a.messages, which belongs to the turn the person started next.
+		// A left-behind turn appending
 		// its results there would be another conversation's transcript growing
 		// tool rows nobody asked for.
 		//
-		// It is read here and nowhere else because this is the only boundary an
-		// abandoned turn can reach — the batch above is what it was parked in, and
-		// its own cleanup already knows to do nothing (agent.go's turnSeq). The
-		// read is non-blocking and costs an ordinary turn one closed-channel test
-		// per tool round.
+		// The local tally holds conversation steps only; on-clock errands already
+		// wrote their own auxiliary usage lines. Bank moved the live meter and
+		// machine ledger, so this writes only the journal seal, with no duration
+		// or ordinary turn-ending acts. Each exit keeps its own seal;
+		// this return cannot reach another ending. Cleanup already knows to leave
+		// the displaced turn alone (agent.go's turnSeq).
 		if abandoned(ctx) {
+			a.sealSteps(turn, model)
 			return false
 		}
 		if severed != nil {
@@ -1402,12 +1511,25 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) bo
 		// order they finished: the pairing with tool_call_id is by id, but the
 		// transcript a later step reads is a narrative.
 		for index, call := range calls {
-			a.record(ai.Message{
+			a.recordToolResult(call.Function.Name, ai.Message{
 				Role:       "tool",
 				ToolCallID: call.ID,
 				Content:    []ai.ContentPart{{Type: "text", Text: results[index].text}},
-			})
+			}, results[index])
 		}
+
+		if a.stageBatchFinal(calls, results) {
+			// Keep the step spend without duration or ordinary turn-ending acts;
+			// abandonment can displace this turn after the batch check above.
+			a.sealSteps(turn, model)
+			return true
+		}
+		// The batch can settle after its result lines and each call's `took`
+		// line are written, so a capture carries the results beside the work.
+		// A pipeline seat may keep a young batch in the WAL until a later step
+		// or the forced turn-end settle; a death still leaves its calls there
+		// for the next start to carry without running them again.
+		procexec.SettleStep(ctx, procexec.For(ctx))
 
 		// `post-feedback` (hooks.go): the step boundary, where the turn's ledger
 		// reads what the batch changed and the detector says whether the turn is
@@ -1558,23 +1680,8 @@ func (p *turnPace) row(aside []string) journalPace {
 // sent in four milliseconds because its recall had been deleted and a turn that
 // sent in four milliseconds with the recall, the work-or-words race and a mark's
 // drawing all running beside it are the same row without them.
-func (a *Agent) journalTurnPace(pace *turnPace, recall *recallAside, marked *markAside) {
+func (a *Agent) journalTurnPace(pace *turnPace, marked *markAside) {
 	var aside []string
-	if recall.everAsked() {
-		aside = append(aside, "recall")
-		if recall.reasked() {
-			// THE RE-ASK IS NAMED because it is the one move this law buys with a
-			// second request, and an audit that could not see it could not price it.
-			aside = append(aside, "recall:reasked")
-		}
-		if recall.wasLate() {
-			// AND SO IS THE LATENESS, which is the quality half: the block was
-			// routed, it could not be spent on the request it was routed for, and it
-			// rode the next step instead. Silence here is how a dropped reading
-			// looks exactly like a turn that had nothing to recall.
-			aside = append(aside, "recall:late")
-		}
-	}
 	if marked.everAsked() {
 		aside = append(aside, "mark")
 	}
@@ -1637,7 +1744,7 @@ func (a *Agent) keepPartial(partial *partialBuffer, hub *eventHub) {
 	if a.stoppedSoup(text, hub) {
 		return
 	}
-	a.recordPresentedAssistant(textMessage("assistant", text), provider.MessageReasoning{}, interruptedPresentation(text))
+	a.recordPresentedAssistant(textMessage("assistant", text), provider.MessageReasoning{}, interruptedPresentation(text), hubRunID(hub))
 }
 
 // stoppedSoup is the keep path's one question, and its one word to the person
@@ -1678,10 +1785,19 @@ func (a *Agent) endStoppedTurn(ctx context.Context, hub *eventHub, partial *part
 		}
 		a.journalFailedCall(ctx, model, "", cause, 1, a.requestEstimate())
 		if said := stopSentence(door, stopName(cause)); said != "" {
+			if door == StopByWorkStopped && stopName(cause) != "" && !errors.Is(cause, ErrSpendRail) {
+				a.record(textMessage("assistant", said))
+			}
 			hub.send(Event{Kind: EventNotice, Text: said})
 		}
 	}
-	hub.send(Event{Kind: EventTurnDone, Usage: a.sealTurn(turn, started, model)})
+	usage := a.sealTurn(turn, started, model)
+	var reached spendRailReached
+	if errors.As(context.Cause(ctx), &reached) {
+		hub.send(Event{Kind: EventError, Err: reached, Usage: usage})
+		return
+	}
+	hub.send(Event{Kind: EventTurnDone, Usage: usage})
 }
 
 // cutDroppedCallNote is WHY a half-arrived tool call is not in the record, in
@@ -1725,17 +1841,17 @@ func (a *Agent) keepSteeredPartial(partial *partialBuffer, reasoning *reasoningB
 		return
 	}
 	mark := interruptedPresentation(visible)
-	a.recordPresentedAssistant(textMessage("assistant", text), reasoning.snapshot(), mark)
+	a.recordPresentedAssistant(textMessage("assistant", text), reasoning.snapshot(), mark, hubRunID(hub))
 }
 
 // sealTurn stamps the turn's wall duration, folds it into the session total,
 // and writes the turn down.
 //
-// THIS IS THE ONE PLACE A TURN'S COST REACHES THE JOURNAL, and it is here
-// because every turn shape in the package ends through it: the loop above, the
-// harness turn, the orchestrated turn and the image turn, on the answering path
-// and on both failing ones. A write anywhere else would be a turn shape that
-// silently kept no record.
+// Ordinary endings write their cost here: the loop above, the harness turn,
+// the orchestrated turn and the image turn. The abandoned tool-batch, settle-bound
+// and final stage-report exits write only their step seals ([Agent.sealSteps]),
+// without duration or ordinary turn-ending acts that could affect a replacement
+// turn after abandonment.
 //
 // AND IT IS NOT WHERE THE MACHINE'S LEDGER IS WRITTEN, which is the whole of
 // issue #269. A seal is the shape of a TURN — its duration, its place in the
@@ -1758,13 +1874,62 @@ func (a *Agent) sealTurn(turn Usage, started time.Time, model string) Usage {
 	a.mu.Unlock()
 	a.file.appendUsage(turn, model, false, "")
 	// AND THE SESSION'S RUNNING TOTAL IS STAMPED BESIDE IT, for the reason this
-	// function is the one place the journal is written: what a conversation has
+	// function owns ordinary turn endings: what a conversation has
 	// cost is a fact every reader of the machine wants and only the transcript
 	// holds, and a surface listing every session on disk cannot open every
-	// transcript to find it (placemeta.go's [Agent.stampSpend]).
-	a.stampSpend()
+	// transcript to find it (placemeta.go's [Agent.stampSpend]). A turn that
+	// ended on an answer says so in the same write ([Agent.stampSealed]).
+	a.stampSealed()
 	a.noticeNewerBuild()
+	// THE TURN'S LAST LINES ARE SEALED BEFORE THE SYNC SIDE IS TOLD: the closing
+	// answer and the usage line were written above, and an upload asked for
+	// first would send a seal that ends before them.
+	procexec.Settle(context.Background(), a.config.seat())
+	a.tellTurnEnded()
+	a.noticeSealed()
 	return turn
+}
+
+// sealSteps writes the paid conversation steps of a turn that ends without
+// [Agent.sealTurn]: an abandoned tool batch, a settle bound, or a final stage
+// report. The seal carries no duration, and none of the turn-ending acts run,
+// because after abandonment the session already belongs to the next turn.
+//
+// IT SAVES THE RUNNING TOTAL BESIDE THE SEAL, as an ordinary seal does. The
+// steps banked as turn calls, which [Agent.bank] leaves for the seal to stamp.
+// Without this stamp meta.json kept the figure from before these steps. A
+// restart then restored the larger journal total on the meter while Home and
+// agents.list read the older figure ([Agent.stampRestoredSpend] fills only a
+// missing figure). The stamp is the deferred, coalesced spend write.
+// It reads the live books and writes only the spend fields, so it changes
+// nothing a replacement turn owns.
+func (a *Agent) sealSteps(turn Usage, model string) {
+	turn.Duration = 0
+	a.file.appendUsage(turn, model, false, "")
+	a.stampSpend()
+}
+
+// tellWrote tells the seal watch that the chat's record changed, when it wants
+// to know: a write behind the last seal is sealed by the watch once it stops.
+func (a *Agent) tellWrote() {
+	if t, ok := a.config.Seals.(Tail); ok {
+		t.Wrote()
+	}
+}
+
+// tellTurnStarted lets the seal watch know the agent is writing the record itself.
+func (a *Agent) tellTurnStarted() {
+	if t, ok := a.config.Seals.(Tail); ok {
+		t.TurnStarted()
+	}
+}
+
+// tellTurnEnded lets the seat's seal watch know the agent has stopped to wait
+// for the person, when it wants to know.
+func (a *Agent) tellTurnEnded() {
+	if e, ok := a.config.Seals.(TurnEnder); ok {
+		e.TurnEnded()
+	}
 }
 
 // completeWithRetry sends one provider request and asks again while the
@@ -1800,6 +1965,31 @@ func (a *Agent) completeWithRetry(ctx context.Context, hub *eventHub, model stri
 }
 
 func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, model string, rung effort.Rung, partial *partialBuffer, reached *reachedThePerson, reasoning *reasoningBuffer, warm *warmBatch, forming *formingBatch, frozenToolHistory int) (*ai.Response, string, error) {
+	// The current provider call is never cancelled by a selection. Every later
+	// outbound attempt observes the newly acknowledged pair.
+	if pair, ok := a.requestModelPair(); ok {
+		a.mu.Lock()
+		a.fallbackNoticeOwed = true
+		a.mu.Unlock()
+		model = pair.Main
+		rung = a.effortFor(model)
+		ctx = context.WithValue(ctx, conversationModelsKey{}, pair)
+	}
+	if err := a.admitJobCall(ctx); err != nil {
+		return nil, model, err
+	}
+	if node := a.config.taskControl; node != nil {
+		if err := node.appBoundary(ctx); err != nil {
+			return nil, model, err
+		}
+		if action := node.treeSpendLimit(); action != "" {
+			node.end(TaskEndingCostLimit)
+			return nil, model, ErrSpendStopped{Action: action}
+		}
+		if a.config.taskCapUSD > 0 && node.spend() >= a.config.taskCapUSD {
+			return nil, model, ErrSpendStopped{Action: config.CrewTaskCapAction(a.config.taskCapUSD)}
+		}
+	}
 	// THIS CALL'S WORDS ARE A REPLY SOMEBODY READS, and it is the one place in
 	// this package that can say so: every request that goes out through here is
 	// the turn's own, and every gate, judge, title and memo is made from some
@@ -1846,7 +2036,7 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 	var hopped []string
 	// ── THE LADDER HAS NO LENGTH, AND THE DEADLINE IS THE WHOLE OF THE BOUND ──
 	//
-	// THE MEASURED FAILURE (docs/design/recovery/DESIGN.md §2 problem 1). This
+	// THE MEASURED FAILURE. This
 	// count and the transport's own MULTIPLIED. Each of these attempts is a whole
 	// call under the dispatcher's plan — up to `lane.Role.GiveUp` of walking
 	// machines and climbing rungs — so three of them was three times the bound
@@ -1867,7 +2057,7 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 	// published where the limits are resolved) — so somebody who asks for more
 	// patience gets more time rather than more identical requests, and this loop
 	// has exactly one bound again.
-	deadline := turnNow().Add(a.giveUp())
+	deadline := turnNow().Add(a.giveUpOn(model))
 	// moveOn is THE BUDGET IS SPENT, SO THE MODEL MOVES, and it is a closure
 	// because two roads reach it: a verdict that says hop, and a wait that would
 	// outlast the deadline (below). Asking the same weights again is the one
@@ -1895,7 +2085,7 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		a.rideModel(next)
 		rung = a.effortFor(model)
 		cuts, rerouted, oneMachine, waitingSince = 0, false, true, time.Time{}
-		deadline, owed, unpaid = turnNow().Add(a.giveUp()), 0, 0
+		deadline, owed, unpaid = turnNow().Add(a.giveUpOn(next)), 0, 0
 	}
 	// takeTheModel is THE ONE PLACE THIS STEP CHANGES MODEL, and `root` is the
 	// only thing that differs between the two roads into it — which is a fact
@@ -1917,6 +2107,9 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 	}
 	attempt := 0
 	for ; ; attempt++ {
+		if err := a.admitJobCall(ctx); err != nil {
+			return nil, model, err
+		}
 		// AND IT IS ASKED AT THE TOP, because it is the only thing that ends this
 		// ladder. A failure below has its own reading — the boundary is told the
 		// deadline is gone and answers hop-or-end through the one classifier —
@@ -1936,6 +2129,18 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		if next, said := a.takeModelWord(); said && next != model {
 			takeTheModel(next, true)
 			attempt = 0
+		}
+		// A saved pair can change during a call or backoff. Read it only at
+		// a request boundary: no cancellation and no stale retry chain.
+		{
+			before, paired := requestConversationModels(ctx)
+			if latest, ok := a.requestModelPair(); ok && (!paired || latest != before) {
+				ctx = context.WithValue(ctx, conversationModelsKey{}, latest)
+				if latest.Main != before.Main || model == before.Fallback {
+					takeTheModel(latest.Main, true)
+					attempt = 0
+				}
+			}
 		}
 		// Each attempt streams the reply from the beginning, so the buffer
 		// starts empty: an attempt that dies half-way through its text and an
@@ -1995,6 +2200,12 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 			purpose = purposeTask
 			attemptCtx = provider.WithCallNode(attemptCtx, strconv.FormatUint(a.config.taskID, 10))
 		}
+		// THE FILES OF A MOVED CHAT MAY HAVE LANDED SINCE THE LAST REQUEST, and
+		// with them the project's own instructions (workspace_gate.go).
+		a.followArrivedFiles()
+		if err := a.preparePromptProfile(model); err != nil {
+			return nil, model, err
+		}
 		messages, carried := a.snapshotWithReasoning()
 		if wake, settle := settleWakeFrom(ctx); settle && wake.prompt != "" && len(messages) > 0 {
 			rolePage := textMessage("system", strings.TrimSpace(wake.prompt))
@@ -2009,13 +2220,34 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		// The place a pointer may name is read ONCE for the whole request, under
 		// the lock an anchor takes to move it (toolcompact.go).
 		place := a.resultPlaceNow()
-		messages = a.compactToolHistory(messages, frozenToolHistory,
+		// The old boundary is an index into a transcript compaction may have
+		// rebuilt. The current floor moves with that rebuild and protects work
+		// from this turn from being mistaken for frozen history.
+		a.mu.Lock()
+		frozenThrough := min(frozenToolHistory, a.turnFloor)
+		a.mu.Unlock()
+		messages = a.compactToolHistory(messages, frozenThrough,
 			func(message ai.Message) string { return a.fullResultPointer(message, place) })
 		attemptCtx = provider.WithMessageReasoning(attemptCtx, carried)
+		a.mu.Lock()
+		promptFloor := a.contextTokens
+		a.mu.Unlock()
+		attemptCtx = provider.WithContextBudget(attemptCtx, provider.ContextBudget{
+			Window: a.window(), Reserve: ctxbudget.CompletionReserve(), PromptFloor: promptFloor,
+		})
+		// THE FIRST REQUEST LOOKS ONCE AT FURROW'S QUESTION, and only here: the
+		// session was built without waiting for it (tools_workspace.go).
+		a.settleFurrow()
 		attemptCtx, generation := a.beginGeneration(attemptCtx, reached)
-		response, err := a.completeWithModel(attemptCtx, purpose, messages, model,
-			ai.WithTools(a.beltDefinitions()))
+		inputMessages := a.preparedMediaInputs(messages)
+		// THE BELT, AND THE ONE TOOL THIS ANSWER MUST CALL WHEN THE TURN OWES ONE
+		// (tools_stage.go): it is spent by an answer, never by an attempt.
+		belt, must := a.turnBelt()
+		response, err := a.completeWithModel(attemptCtx, purpose, messages, model, belt...)
 		cause := a.endGeneration(generation)
+		if isGoogleRouteRefusal(err) {
+			return nil, model, googleRouteRefusal{}
+		}
 		if errors.Is(cause, errSteerCut) {
 			return response, model, errSteerCut
 		}
@@ -2026,6 +2258,8 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		// it is deliberate: a person typing into a turn has said they want the
 		// boundary whatever else happened.
 		if err == nil {
+			a.spendMustCall(must)
+			publishMediaInputs(ctx, inputMessages)
 			return response, model, nil
 		}
 		// AND THE MARK'S READING TRAVELS OUT, because what it wants is the
@@ -2034,16 +2268,6 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		// where the turn can actually be handed over (checkpoint.go).
 		if errors.Is(cause, errMarkCut) {
 			return response, model, errMarkCut
-		}
-		// AND THE RECALL'S RE-ASK IS TAKEN HERE, silently, because nothing failed.
-		// The block of remembered lines landed in the transcript while this request
-		// was in flight and before the person had read a word of it, so the request
-		// is simply assembled again with it in — one move, no backoff, no row and
-		// no sentence, since there is nothing a person could act on and nothing
-		// they saw. It happens at most once a turn ([recallAside]), and the
-		// provider's own prefix cache makes the second send the cheap one.
-		if errors.Is(cause, errRecallCut) {
-			continue
 		}
 		// AND SO IS THE PERSON'S OWN WORD, for the same reason and one more: they
 		// have read nothing of this request ([activeGeneration.productive] is what
@@ -2154,6 +2378,17 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		// invisible from the other. One 502 and three 429s inside seventy-five
 		// seconds ended a turn on 2026-09-10 with two other models sitting
 		// unasked in the same session, and that is the road this is.
+		{
+			before, paired := requestConversationModels(ctx)
+			if latest, ok := a.requestModelPair(); ok && (!paired || latest != before) {
+				ctx = context.WithValue(ctx, conversationModelsKey{}, latest)
+				if latest.Main != before.Main {
+					takeTheModel(latest.Main, true)
+					attempt = -1
+					continue
+				}
+			}
+		}
 		next, haveFallback := a.nextFallback(ctx, origin, hopped)
 		// AND A PERSON WHO HAS NAMED A MODEL IS SOMEWHERE LEFT TO GO. This reading
 		// is what the boundary is told about whether the step can move at all, and
@@ -2304,7 +2539,7 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		// THAT DISTINCTION USED TO BE DRAWN HERE TOO, one line below the
 		// classification that had just drawn it: `refusal.OurRequest()` with a bare
 		// return under it, the second of the three rules a 404 was classified by
-		// (docs/design/recovery/DESIGN.md §2.6). It is gone. The shape reaches the
+		//. It is gone. The shape reaches the
 		// switch below as [taxonomy.Shape] carrying [taxonomy.ActionReshape], which
 		// ends the request through the same door every other ending uses — and,
 		// unlike the bare return, names the SHAPE in the row a person reads instead
@@ -2336,7 +2571,7 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 			// (taxonomy_boundary.go's [providerCouldNotServe]) — and with the
 			// person's own words in front of it, because the router's sentence is
 			// not one anybody outside this process can act on ([endingWords]).
-			return nil, model, endingWords(err, verdict, a.failureServiceWord(model))
+			return nil, model, endingWords(err, verdict, a.failureServiceWord(model), a.failureKeySource(model))
 		case verdict.Retries():
 			// A CUT IS SAID AT ONCE AND THEN PAYS THE VERDICT'S WAIT LIKE ANY
 			// OTHER FAILURE. Its junk is already gone from the page, so the
@@ -2387,7 +2622,10 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 			if verdict.Unbounded && cuts > 0 {
 				detail = waitingOnOneMachine(cuts, turnNow().Sub(waitingSince))
 			}
-			a.tellPhase(provider.PhaseRetrying, detail, time.Now())
+			// AND IT SAYS WHEN, so a surface can count down to the moment the
+			// step is asked again rather than draw a wait with no end.
+			began := time.Now()
+			a.tellPhaseUntil(provider.PhaseRetrying, detail, "", began, began.Add(wait))
 			waitBegan := turnNow()
 			waitErr := turnBackoff(ctx, wait)
 			if took := turnNow().Sub(waitBegan); took < wait {
@@ -2419,7 +2657,7 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		if isCut {
 			return nil, model, cutFailure(cut, cuts, hopped)
 		}
-		return nil, model, transportFailure(lastErr, verdict, origin, attempt+1, hopped, a.failureServiceWord(model))
+		return nil, model, transportFailure(lastErr, verdict, origin, attempt+1, hopped, a.failureServiceWord(model), a.failureKeySource(model))
 	}
 	// AND THE LOOP FALLS OUT HERE ONLY WHEN THE DEADLINE WENT WITHOUT A FAILURE
 	// TO READ — every attempt cut short and re-asked until the give-up was gone.
@@ -2521,6 +2759,24 @@ func roundWait(d time.Duration) string {
 func (a *Agent) giveUp() time.Duration {
 	a.failureLimits()
 	return a.laneRole().GiveUp()
+}
+
+// giveUpOn is [Agent.giveUp] for the model the turn is about to ask, with the
+// patience of the machine that model is served from on it.
+//
+// THE TURN'S BUDGET HAS TO AGREE WITH THE TRANSPORT'S. The provider multiplies
+// every silence bound on a call by [lanes.PatienceFor] for that call's endpoint
+// (internal/provider's localpatience.go), so a local model is allowed minutes of
+// quiet before one request is called dead; if this deadline stayed at ninety
+// seconds the conversation would hop to another model while the first was still,
+// by the transport's own reckoning, working. It is asked per model and not once
+// per turn because a hop changes the endpoint: the hosted model the chain falls
+// back to gets its hosted budget, exactly as it always had. A hosted endpoint
+// under `auto` multiplies by one, which is [lanes.Stretch]'s identity, so nothing
+// about a hosted turn moves.
+func (a *Agent) giveUpOn(model string) time.Duration {
+	a.refreshResponsePatience()
+	return lanes.Stretch(a.giveUp(), a.endpointPatience(model))
 }
 
 // emptyReplyNotice is the dim line for a 200 that carried nothing. It says what
@@ -2635,7 +2891,7 @@ func retryNews(model string, spent int, verdict taxonomy.Verdict, cut *provider.
 // thing that changes a model, and until 2026-09-10 it was not — the adapter's
 // endpoint ladder walked the same `FallbackModels` at its foot and neither knew
 // the other had been there, so a turn could pay for one fallback twice and skip
-// another entirely (docs/design/recovery/DESIGN.md §2.2). The adapter's walk is
+// another entirely. The adapter's walk is
 // deleted and this is the one model hop in the build; what it reads is the FACT
 // of which models the dispatcher has actually put on the wire for this turn
 // ([provider.ModelsTried]), folded with this loop's own record, and it answers
@@ -2644,6 +2900,13 @@ func retryNews(model string, spent int, verdict taxonomy.Verdict, cut *provider.
 // A context with no record answers nothing, and the fold is what makes that
 // safe: `hopped` alone still bounds the walk exactly as it always did.
 func (a *Agent) nextFallback(ctx context.Context, origin string, hopped []string) (string, bool) {
+	if pair, ok := requestConversationModels(ctx); ok {
+		fallback := strings.TrimSpace(pair.Fallback)
+		if a.fallbackRefused() || fallback == "" || fallback == origin || len(hopped) > 0 {
+			return "", false
+		}
+		return fallback, true
+	}
 	// AND `--one-model` IS A PERSON SAYING NO TO THIS, in the one file that has
 	// to honour it rather than only in the door that empties the chain. The flag
 	// already leaves the adapter with no fallbacks to offer, so this is belt and
@@ -2653,7 +2916,7 @@ func (a *Agent) nextFallback(ctx context.Context, origin string, hopped []string
 	// law is stated in this file's own comment above [cutBudget]'s old home while
 	// being enforced nowhere in it. It is the same guard the checker's failover
 	// keeps for the same reason (taxonomy_boundary.go's failoverCheckerModel).
-	if a.config.OneModel {
+	if !a.automaticModelsAllowed() {
 		return "", false
 	}
 	options, ok := a.modelFallbackChain(origin)
@@ -2724,6 +2987,8 @@ func cutNotice(cut *provider.StreamCut) string {
 		return "the reply kept going and never finished — asking again"
 	case provider.CutMachinery:
 		return "the model answered in its own internal markup instead of words — that text was dropped, asking again"
+	case provider.CutTruncated:
+		return "the connection ended before the reply was finished — that text was dropped, asking again"
 	default:
 		return "nothing came back from the model — asking again"
 	}
@@ -2744,6 +3009,8 @@ func cutWords(cut *provider.StreamCut) string {
 		return "the reply kept going and never finished"
 	case provider.CutMachinery:
 		return "the model answered in its own internal markup instead of words"
+	case provider.CutTruncated:
+		return "the connection ended before the reply was finished"
 	default:
 		return "nothing came back from the model"
 	}
@@ -2773,6 +3040,8 @@ func hopNotice(cut *provider.StreamCut, verdict taxonomy.Verdict, next string) s
 		return "the reply kept running on without finishing — finishing this one on " + next
 	case provider.CutMachinery:
 		return "the model kept answering in its own internal markup — finishing this one on " + next
+	case provider.CutTruncated:
+		return "the connection kept ending before the reply was finished — finishing this one on " + next
 	default:
 		return "nothing kept coming back from the model — finishing this one on " + next
 	}
@@ -2801,6 +3070,12 @@ func cutFailure(cut *provider.StreamCut, attempts int, hopped []string) error {
 		said = "the reply lost its thread " + timesWord(attempts) +
 			" — it came back as repetition and jumbled text, so none of it was kept. " +
 			"a different model may hold it (/model), or /compact to lighten the conversation"
+	case cut.Reason == provider.CutTruncated && len(hopped) > 0:
+		said = fmt.Sprintf("%s, %s — the partial reply was dropped. %s",
+			cut.Error(), timesWord(attempts), alsoTried(hopped))
+	case cut.Reason == provider.CutTruncated:
+		said = fmt.Sprintf("%s, %s — the partial reply was dropped. A different model may answer (/model)",
+			cut.Error(), timesWord(attempts))
 	case len(hopped) > 0:
 		said = fmt.Sprintf("%s, %s. %s — /model to pick another one yourself",
 			cut.Error(), timesWord(attempts), alsoTried(hopped))
@@ -2841,9 +3116,12 @@ func (e *cutGaveUp) Unwrap() error { return e.cut }
 // the one this build has always ended on — `after 3 retries: …` — which is not
 // prose anybody loves and IS what several layers out and a good deal of the
 // record already read, so it is left exactly as it was.
-func transportFailure(err error, verdict taxonomy.Verdict, origin string, attempts int, hopped []string, service string) error {
+func transportFailure(err error, verdict taxonomy.Verdict, origin string, attempts int, hopped []string, service, keySource string) error {
 	if said, ok := terminalFailureWords(err, service); ok {
 		return &transportGaveUp{err: err, said: said}
+	}
+	if verdict.Reason == taxonomy.ReasonUnauthorized && strings.TrimSpace(keySource) != "" {
+		return &transportGaveUp{err: err, said: transportWordsFor(verdict, keySource)}
 	}
 	if len(hopped) == 0 {
 		return fmt.Errorf("after %d retries: %w", attempts-1, err)
@@ -2851,7 +3129,7 @@ func transportFailure(err error, verdict taxonomy.Verdict, origin string, attemp
 	return &transportGaveUp{
 		err: err,
 		said: fmt.Sprintf("%s: %s was asked %s, and %s. /model to pick another one yourself",
-			transportWords(verdict), origin, timesWord(attempts), alsoTried(hopped)),
+			transportWordsFor(verdict, keySource), origin, timesWord(attempts), alsoTried(hopped)),
 	}
 }
 
@@ -2870,32 +3148,60 @@ func transportFailure(err error, verdict taxonomy.Verdict, origin string, attemp
 // layer that decides anything about a provider failure decides it from the
 // error's TYPE, so the typed refusal stays reachable through Unwrap and only the
 // words on the front change.
-func endingWords(err error, verdict taxonomy.Verdict, service string) error {
+func endingWords(err error, verdict taxonomy.Verdict, service, keySource string) error {
 	if err == nil {
 		return nil
 	}
 	if said, ok := terminalFailureWords(err, service); ok {
 		return &transportGaveUp{err: err, said: said}
 	}
-	said := strings.TrimSpace(transportWords(verdict))
+	said := strings.TrimSpace(transportWordsFor(verdict, keySource))
 	if said == "" {
 		return err
 	}
 	return &transportGaveUp{err: err, said: said}
 }
 
-// terminalFailureWords preserves the three endings whose typed error carries
+func transportWordsFor(verdict taxonomy.Verdict, keySource string) string {
+	said := transportWords(verdict)
+	if verdict.Reason == taxonomy.ReasonUnauthorized && strings.TrimSpace(keySource) != "" {
+		said += " — " + strings.TrimSpace(keySource)
+	}
+	return said
+}
+
+// dataPolicyEnding explains the routing restriction and names the next action.
+const dataPolicyEnding = "no provider serving this model promises not to keep or train on your data, and codeaf only uses providers that do. pick another model with /model"
+
+// terminalFailureWords preserves endings whose typed error carries
 // a more useful action than the generic transport taxonomy can. The service is
 // resolved by [Agent.failureServiceWord], from the same source set that built
 // the client, so a payment refusal names the connection the person chose.
 func terminalFailureWords(err error, service string) (string, bool) {
+	if said, ok := providerhttp.BoundaryMessage(err); ok {
+		return said, true
+	}
 	if errors.Is(err, codexauth.ErrSignInExpired) {
 		return codexauth.ErrSignInExpired.Error(), true
 	}
 	if paused, ok := provider.PlanPauseFrom(err); ok {
 		return provider.PlanPauseSentence(paused.Reset, paused.OverflowDoor), true
 	}
+	if provider.DataPolicyRefusal(err) {
+		return dataPolicyEnding, true
+	}
 	refusal, ok := provider.RefusalFrom(err)
+	// THE ORGANIZATION'S OWN LIMIT IS NOT A SERVICE'S REFUSAL. A hosted chat that
+	// reached the limit the organization set is told so by the organization's
+	// model door in a finished sentence, and that sentence is the whole answer: put
+	// behind "<service> accepted the key but the account cannot pay" it blamed the
+	// vendor and the person's own account, and it needs no service at all
+	// (provider/orgdoor.go). It is read before the service check for that reason.
+	if ok {
+		if said, own := refusal.OrgLimitWords(); own {
+			return said, true
+		}
+	}
 	if !ok || !refusal.AccountCannotPay() || strings.TrimSpace(service) == "" {
 		return "", false
 	}
@@ -2915,6 +3221,17 @@ func (a *Agent) failureServiceWord(model string) string {
 	sources := a.config.Sources.OrDefault(a.config.APIKey, a.config.BaseURL)
 	service, _ := sources.For(model)
 	return strings.TrimSpace(service.Source.Written)
+}
+
+// failureKeySource names where the default service's key came from, and only
+// for a model the default service serves: a model on a connected service
+// talks with that service's own key, which this ladder does not describe.
+func (a *Agent) failureKeySource(model string) string {
+	if a.config.AuthKeySource != nil {
+		return a.config.AuthKeySource(model)
+	}
+	sources := a.config.Sources.OrDefault(a.config.APIKey, a.config.BaseURL)
+	return config.APIKeySourceForModel(a.config.ProfileDir, sources, model)
 }
 
 // transportGaveUp is that sentence WITH the failure still reachable under it, on
@@ -3010,8 +3327,10 @@ func backoffWait(ctx context.Context, delay time.Duration) error {
 // ── tools ───────────────────────────────────────────────────────────────────
 
 type toolResult struct {
-	text    string
-	isError bool
+	err          error
+	text         string
+	isError      bool
+	interruption string
 	// harness says the HARNESS wrote this failure, rather than the world the
 	// model reached for: a withdrawn hand (withdrawn.go), or a door that refused
 	// the call before it ran (the pre-action chain). It rides out to the runner
@@ -3024,6 +3343,21 @@ type toolResult struct {
 	// failure sends somebody debugging the tool instead of the gate
 	// (internal/trace's ToolEvent).
 	refusedBy string
+	// rejected says the tool refused this call's ARGUMENTS before it did any of
+	// its work, by the typed marker a handler's known validation return sets
+	// (toolrejection.go) or by dispatch's own bash precheck. It is never read
+	// back from text, so an executed command or request whose output says
+	// "Invalid arguments" is not one. It rides out on [Event.RejectedBeforeRun]
+	// and into the call's journal record.
+	rejected bool
+	invoked  bool
+	// attempt says THIS call made a render record (media_attempt.go): set by
+	// the handler only after the record exists, never read from text or from
+	// the tool's name. It rides out on [Event.MediaAttempt].
+	attempt bool
+	// process is the registry's identity for the command this call became.
+	// It is absent on failures and interruptions, whatever their output says.
+	process *ToolProcess
 }
 
 // ── the early-start law ─────────────────────────────────────────────────────
@@ -3327,15 +3661,28 @@ func (a *Agent) runToolsWarm(ctx context.Context, ep *episode, calls []ai.ToolCa
 	// pairs a finished row with the row it has been drawing — so one rendering is
 	// not an optimization of three, it is the honest spelling of them.
 	rendered := make([]string, len(calls))
+	// Calls started together carry one name for their batch: the first call's
+	// id, and nothing on a call that runs alone.
+	batch := ""
+	if len(calls) > 1 {
+		batch = calls[0].ID
+	}
 	for index, call := range calls {
 		rendered[index] = argsText(call)
-		hub.send(Event{
-			Kind:   EventToolBegin,
-			Tool:   call.Function.Name,
-			Hint:   a.gloss(call),
-			Args:   rendered[index],
-			CallID: call.ID,
-		})
+		service, serviceName := a.serviceOf(call.Function.Name), ""
+		if service != "" {
+			serviceName = a.serviceName(service)
+		}
+		hub.send(a.clientToolEvent(Event{
+			Kind:        EventToolBegin,
+			Tool:        call.Function.Name,
+			Hint:        a.gloss(call),
+			Args:        rendered[index],
+			CallID:      call.ID,
+			Batch:       batch,
+			Service:     service,
+			ServiceName: serviceName,
+		}))
 	}
 
 	// THE NARRATOR ARMS BESIDE THE WORK, not after a long silence. A half-second
@@ -3445,11 +3792,13 @@ func (a *Agent) runToolsWarm(ctx context.Context, ep *episode, calls []ai.ToolCa
 		if results[index].isError {
 			a.sendBeltStep(ctx, hub, Event{
 				Kind:   EventToolFailed,
+				Err:    results[index].err,
 				Tool:   call.Function.Name,
 				Hint:   clip(firstLine(results[index].text), hintLimit),
 				Args:   rendered[index],
 				Output: capOutput(results[index].text),
 				CallID: call.ID,
+				Exit:   resultExit(results[index].text),
 				// WHOSE FAILURE THIS WAS travels with it. Everything counting
 				// steps out of band — the runner's no-progress ledger above all —
 				// reads events and not results, so a fact kept only on the result
@@ -3459,6 +3808,11 @@ func (a *Agent) runToolsWarm(ctx context.Context, ep *episode, calls []ai.ToolCa
 				// answer with a veto's author on it ([episode.preAction]); a
 				// correction about the reply's form has none.
 				Refused: results[index].harness && results[index].refusedBy != "",
+				// AND WHETHER THE TOOL TURNED THE ARGUMENTS AWAY BEFORE IT RAN, as a
+				// typed fact from the handler's own validation return.
+				RejectedBeforeRun: results[index].rejected,
+				ToolInvoked:       results[index].invoked,
+				MediaAttempt:      results[index].attempt,
 			})
 			continue
 		}
@@ -3466,14 +3820,37 @@ func (a *Agent) runToolsWarm(ctx context.Context, ep *episode, calls []ai.ToolCa
 		// and the person already read what the call was going to do. Output is
 		// there for a person who asks to see it anyway.
 		a.sendBeltStep(ctx, hub, Event{
-			Kind:   EventToolEnd,
-			Tool:   call.Function.Name,
-			Args:   rendered[index],
-			Output: capOutput(results[index].text),
-			CallID: call.ID,
+			Kind:         EventToolEnd,
+			References:   replyrefs.Read(call.Function.Name, results[index].text),
+			ToolInvoked:  results[index].invoked,
+			MediaAttempt: results[index].attempt,
+			ToolProcess:  results[index].process,
+			Tool:         call.Function.Name,
+			Args:         rendered[index],
+			Output:       capOutput(results[index].text),
+			CallID:       call.ID,
+			Exit:         resultExit(results[index].text),
 		})
 	}
 	return results
+}
+
+// resultExitRe is the status line a shell call's result ends with when its
+// command exited with a code other than zero.
+var resultExitRe = regexp.MustCompile(`Command exited with code (-?\d+)`)
+
+// resultExit is the exit code a call's result reports, or nil for a result
+// that reports none: a command that exited zero says nothing about it.
+func resultExit(text string) *int {
+	all := resultExitRe.FindAllStringSubmatch(text, -1)
+	if len(all) == 0 {
+		return nil
+	}
+	code, err := strconv.Atoi(all[len(all)-1][1])
+	if err != nil {
+		return nil
+	}
+	return &code
 }
 
 // executeTool dispatches one call to the matching belt tool.
@@ -3511,6 +3888,10 @@ func (a *Agent) runToolsWarm(ctx context.Context, ep *episode, calls []ai.ToolCa
 // written around it rather than inside the four exits below (debugrecord.go).
 func (a *Agent) executeTool(ctx context.Context, ep *episode, hub *eventHub, call ai.ToolCall, rendered string) toolResult {
 	started := time.Now()
+	a.toolsStarted.Add(1)
+	a.toolsInFlight.Add(1)
+	defer a.toolsInFlight.Add(-1)
+	a.wakeBudgetForWork()
 	result := a.dispatchTool(ctx, ep, hub, call, rendered)
 	// Only a call that RAN counts: a door that refused it before it ran, or a
 	// hand withdrawn off the belt, is the harness's own answer and rides on
@@ -3523,14 +3904,82 @@ func (a *Agent) executeTool(ctx context.Context, ep *episode, hub *eventHub, cal
 	return result
 }
 
+// executeRecorded runs one tool call on the session's seat, which records it
+// and seals the workspace when it returns (docs/ARCHITECTURE.md 4.3). It is the
+// one place a call crosses that boundary, so a tool that spawns nothing, or
+// owns its process, is recorded like every other. A seat that could not log the
+// call did not run it, and says so as the tool's own error.
+func (a *Agent) executeRecorded(ctx context.Context, tool bare.Tool, args json.RawMessage) (text string, isError bool, err error) {
+	if err := a.waitWorkspaceReady(ctx, tool.Name); err != nil {
+		return err.Error(), true, err
+	}
+	// File-only builtins have no arbitrary process/custom-tool execution road.
+	// Everything else must conservatively retain the workspace after restart.
+	switch tool.Name {
+	case "read", "write", "edit":
+	default:
+		if err := markTaskStorageUncertain(a.config.Workspace); err != nil {
+			return "", true, err
+		}
+	}
+	args, moved, mapErr := a.movedToolArguments(tool.Name, args)
+	if mapErr != nil {
+		return "", true, mapErr
+	}
+	// A FENCED RUN'S OWN FILE TOOLS KEEP TO THE FENCE its commands are held
+	// to: they run inside codeaf, where no jail reaches (fencedFileTool).
+	if refusal := fencedFileTool(a.config.fence(), a.config.Workspace, tool.Name, args); refusal != "" {
+		return refusal, true, nil
+	}
+	ctx, spawns := procexec.WithSpawns(ctx)
+	call := procexec.Call{Tool: tool.Name, Args: args, Changed: a.changedBy(tool.Name, args), Spawns: spawns, Deferred: procexec.Deferred(ctx)}
+	logErr := procexec.For(ctx).Around(ctx, call, func() ([]byte, bool) {
+		text, isError, err = tool.Execute(ctx, args)
+		// A COMMAND THE FENCE STOPPED SAYS SO, in the one sentence the model and
+		// the person both read, under the command's own error.
+		if isError && err == nil && a.config.fence() != nil {
+			text = a.config.fence().WithNote(text)
+		}
+		return []byte(text), isError || err != nil
+	})
+	if logErr != nil {
+		return "", true, logErr
+	}
+	if moved != "" {
+		text = moved + "\n" + text
+	}
+	return text, isError, err
+}
+
 // dispatchTool is the dispatch itself: find the hand, ask the doors, run it.
 func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, call ai.ToolCall, rendered string) toolResult {
+	// A stale or invented tool name still reaches the same route refusal.
+	if line := a.googleToolRefusal(call.Function.Name); line != "" {
+		return toolResult{text: line, isError: true, harness: true}
+	}
+	switch call.Function.Name {
+	case "generate_image", "generate_video", "generate_music", "speak":
+		if err := a.googleMediaRefusal(); err != nil {
+			return toolResult{text: err.Error(), isError: true, harness: true}
+		}
+	}
+	if err := a.jobBudgetBlock(); err != nil {
+		return a.finishToolResult(ep, call, toolResult{text: err.Error(), isError: true, harness: true})
+	}
+	// A reading cannot ask, including through consent or an off-belt call.
+	// Refuse before pre-action can open a question or capture a file.
+	if refusal := a.readingToolRefusal(call.Function.Name); refusal != "" {
+		return a.finishToolResult(ep, call, toolResult{text: refusal, isError: true, harness: true})
+	}
 	for _, tool := range a.beltTools() {
 		if tool.Name != call.Function.Name {
 			continue
 		}
 		if invalid := invalidBashArguments(call.Function.Name, json.RawMessage(call.Function.Arguments)); invalid != "" {
-			return a.finishToolResult(ep, call, toolResult{text: invalid, isError: true})
+			return a.finishToolResult(ep, call, toolResult{text: invalid, isError: true, rejected: true})
+		}
+		if err := a.waitWorkspaceReady(ctx, call.Function.Name); err != nil {
+			return a.finishToolResult(ep, call, toolResult{text: err.Error(), isError: true, harness: true})
 		}
 		running, refused, allowed := ep.preAction(ctx, hub, call)
 		if !allowed {
@@ -3547,6 +3996,9 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		// citizen's rewrite is what runs — and the TOOL is the one dispatch already
 		// found, because the name is what got us here.
 		args := json.RawMessage(running.Function.Arguments)
+		if line := a.googleToolRefusal(call.Function.Name); line != "" {
+			return toolResult{text: line, isError: true, harness: true}
+		}
 		// A read for bytes this conversation already has is answered from above,
 		// not from the disk (heldreads.go) — the gate above already judged it.
 		if pointer, held := a.heldClaim(call.Function.Name, args); held {
@@ -3559,7 +4011,30 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		// somehow, and the id on the row is the only handle it has (promote.go).
 		// It is set at this chokepoint rather than per tool, so the early warm
 		// start carries it exactly as the batch does.
-		text, isError, err := tool.Execute(withCallID(ctx, call.ID), args)
+		callCtx := a.withMediaTask(withCallID(ctx, call.ID))
+		if hub != nil && (a.config.LiveToolOutput || a.liveOutputWanted.Load() > 0) {
+			callCtx = bare.WithBashOutput(callCtx, &shellOutput{hub: hub, id: call.ID, tool: call.Function.Name, bytes: liveToolOutputBytes, lines: liveToolOutputLines})
+		}
+		// THE CALL-LOCAL MARK a handler's argument refusal sets (toolrejection.go):
+		// planted here so it lives and dies with this one call.
+		callCtx, rejection := withToolRejection(callCtx)
+		callCtx, attempt := withMediaAttempt(callCtx)
+		// Only bash can become a registry command or kept service, so other
+		// tools pay no allocation for a fact they cannot produce.
+		var process *atomic.Pointer[ToolProcess]
+		var interruption string
+		if call.Function.Name == "bash" {
+			callCtx, process = withToolProcess(callCtx)
+			callCtx = bare.WithBashInterruption(callCtx, func(outcome string) { interruption = outcome })
+		}
+		observedTool, invocation := observeToolInvocation(tool)
+		// The session's seat records the call and seals the workspace around the
+		// task-aware execution (executeRecorded).
+		recorded := observedTool
+		recorded.Execute = func(runCtx context.Context, runArgs json.RawMessage) (string, bool, error) {
+			return a.executeTaskTool(runCtx, observedTool, running, runArgs)
+		}
+		text, isError, err := a.executeRecorded(callCtx, recorded, args)
 		// THE ROW'S CLOCK IS THIS CALL'S OWN CLOCK. The result cannot be sent
 		// yet — it goes out with the batch, in call order, because that is the
 		// order the transcript is written in — but the fact that this call is
@@ -3585,7 +4060,7 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		if err != nil {
 			// Harness-level failure: the model sees the Go error as the tool
 			// result, the same shape a thrown error takes on the wire.
-			return a.finishToolResult(ep, call, toolResult{text: err.Error(), isError: true})
+			return a.finishToolResult(ep, call, toolResult{text: err.Error(), isError: true, invoked: invocation.Load(), attempt: attempt.Load()})
 		}
 		// AND THE LAST THING THAT HAPPENS TO A RESULT IS THE ERROR→FIX SIDECAR
 		// (fixrecall.go). A failure this machine has seen before leaves with one
@@ -3599,7 +4074,11 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		// observer of results would otherwise belong: runTurn writes each result
 		// into the transcript BEFORE that seam runs, so a line added there would
 		// be a line no model was ever sent.
-		result := a.finishToolResult(ep, call, toolResult{text: text, isError: isError})
+		var became *ToolProcess
+		if process != nil && !isError && ctx.Err() == nil {
+			became = process.Load()
+		}
+		result := a.finishToolResult(ep, call, toolResult{text: text, isError: isError, invoked: invocation.Load(), rejected: isError && rejection.RejectedBeforeRun(), attempt: attempt.Load(), process: became, interruption: interruption})
 		// The held-range ledger records on the FINISHED text — exactly the bytes
 		// the transcript will carry — and only on a result that ran (heldreads.go).
 		a.heldNote(call.Function.Name, args, result.text, isError)
@@ -3625,6 +4104,9 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		return toolResult{text: notice, isError: true, harness: true}
 	}
 	if notice, retired := a.teamRetiredNotice(call.Function.Name); retired {
+		return toolResult{text: notice, isError: true, harness: true}
+	}
+	if notice, retired := a.clientToolRetiredNotice(call.Function.Name); retired {
 		return toolResult{text: notice, isError: true, harness: true}
 	}
 	// A name nobody ever had keeps the old answer, and keeps it word for word:
@@ -3664,8 +4146,11 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 func (a *Agent) finishToolResult(ep *episode, call ai.ToolCall, result toolResult) toolResult {
 	result.text = redact.Secrets(result.text)
 	body := result.text
+	rejected, invoked, attempt := result.rejected, result.invoked, result.attempt
 	result = a.withJobState(ep, ep.noteToolOutcome(call, result))
 	result.text = footersInsideTheCap(body, result.text)
+	result.rejected, result.invoked, result.attempt = rejected, invoked, attempt
+
 	return result
 }
 
@@ -3744,6 +4229,8 @@ var glossField = map[string]string{
 	// A manager's look at one member, and the member a stop is aimed at.
 	"team_read": "handle",
 	"team_stop": "handle",
+	// A link is what was linked.
+	"team_link": "ref",
 }
 
 // glossFields is [glossField] for the calls where ONE argument is not enough to
@@ -4103,11 +4590,20 @@ func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
 // is not a call), whether this was a step of the conversation, and whether its
 // money arrived too late to belong to the turn now running.
 type bankedCall struct {
+	libraryActivity string
+	generationID    string
+	unpriced        bool
+	// run is captured from the call's immutable execution context, never the current turn.
+	run    string
+	remote *remoteUsage
 	used   Usage
 	model  string
-	role   string
-	lane   laneFacts
-	ledger bool
+	// requested is the id the call asked for, when it may differ from model
+	// (a floating alias the provider resolved); empty is nobody said.
+	requested string
+	role      string
+	lane      laneFacts
+	ledger    bool
 	// late says this money reached the books after the turn that spent it had
 	// already ended. It still belongs in the session and the machine ledger, but
 	// the RUNNING turn's share must not move for money spent by an earlier one.
@@ -4122,6 +4618,13 @@ type bankedCall struct {
 	// honest number the compaction threshold prefers over an estimate — and
 	// zero where nobody said.
 	context int
+	// billing is the road the answered attempt went out under, captured by the
+	// transport at that attempt and handed here with the answer — never read
+	// back from the client or the turn at bank time (usage_billing.go).
+	billing provider.BillingFact
+	// price is where the money figure came from, when the caller knows it
+	// ([UsageLine.Price]); empty is nobody said.
+	price string
 }
 
 // bank is THE ONE DOOR MONEY GOES THROUGH, and it is the fix for issue #269.
@@ -4154,11 +4657,15 @@ func (a *Agent) bank(call bankedCall) {
 	a.usage.CostUSD += call.used.CostUSD
 	a.usage.Calls += call.used.Calls
 	a.usage.EmptyReflex += call.used.EmptyReflex
-	// AND THE RUNNING TURN'S OWN SHARE MOVES ON THE SAME CALL, for this door's
-	// own reason: an abandoned turn never writes the seal that would carry its
-	// cost, so the only honest figure to journal it with is the one accumulated
-	// here (abandon.go's [Agent.Abandon]). It is reset when a turn opens and is
-	// meaningless outside one, which is why it is not exported.
+	// AND UNDER THE MODEL THAT ANSWERED, which is the name this call carries
+	// rather than the one the seat was built on: a fallback mid-run is a
+	// different model doing the work (competence.go).
+	a.answered.add(call.model, call.used)
+	// The running turn's last-known spend includes on-clock errands as well as
+	// conversation steps. Abandon records it as evidence only; the loop's local
+	// step tally supplies the seal, and errands write their own auxiliary seals.
+	// It is reset when a turn opens and is meaningless outside one, which is why
+	// it is not exported.
 	if !call.late {
 		a.turnSpend.Input += call.used.Input
 		a.turnSpend.Output += call.used.Output
@@ -4172,10 +4679,40 @@ func (a *Agent) bank(call bankedCall) {
 	}
 	if call.context > 0 {
 		a.contextTokens = call.context
+		a.contextBeltTokens = 0
 	}
 	a.mu.Unlock()
 	if call.ledger {
 		a.recordUsageLine(call)
+	}
+	// AND THE FACTORY JOB'S SPEND, when this conversation is a job's own chat:
+	// each direct call charges the shared family meter immediately. Children
+	// charge at their own call boundary; their later folded totals do not.
+	if call.used.CostUSD > 0 {
+		if budget := a.jobBudgetOf(); budget != nil && call.ledger {
+			calls := max(call.used.Calls, 1)
+			model := strings.TrimSpace(call.model)
+			memory, isMemory := budget.(JobMemorySpend)
+			split, hasSplit := budget.(JobModelSpend)
+			switch {
+			case isMemory && call.role == string(lanes.RoleMemory):
+				memory.SpendMemoryModel(call.used.CostUSD, call.model, calls, call.used.Input, call.used.Output)
+			case hasSplit && model != "":
+				split.SpendModel(call.used.CostUSD, call.model, calls, call.used.Input, call.used.Output)
+			default:
+				budget.Spend(call.used.CostUSD)
+			}
+		}
+	}
+	// EVERY BILL OUTSIDE A LIVE TURN STAMPS THE FIGURE HOME READS, HERE AND
+	// NOWHERE ELSE. A late receipt, an errand's call, memory work or a remote
+	// task's money can arrive after the turn sealed, and Home must not read less
+	// than /cost (dev #2577). A step of the conversation is stamped once, when
+	// its turn seals or its step seal is written ([Agent.sealSteps]), so a turn
+	// saves its spend once however many calls it made
+	// (app/v3's TestLateRecoveredCancellationSavesCumulativeSpendOnce).
+	if !call.turn {
+		a.stampSpend()
 	}
 }
 
@@ -4185,14 +4722,15 @@ func (a *Agent) bank(call bankedCall) {
 // so the session meter and the machine ledger cannot diverge.
 func (a *Agent) reconciled(receipt provider.Reconciled) {
 	if !receipt.Found || receipt.Billed.Empty() {
-		a.recordUnbilledReceipt(receipt.Model)
+		a.recordUnbilledReceipt(receipt, "")
 		return
 	}
 	used := Usage{
-		Input:   receipt.PromptTokens,
-		Output:  receipt.CompletionTokens,
-		CostUSD: receipt.Cost,
-		Calls:   1,
+		Input:     receipt.PromptTokens,
+		CacheRead: receipt.CachedTokens,
+		Output:    receipt.CompletionTokens,
+		CostUSD:   receipt.Cost,
+		Calls:     1,
 	}
 	lane := laneFacts{Hedged: receipt.Hedged}
 	if receipt.Hedged {
@@ -4202,17 +4740,28 @@ func (a *Agent) reconciled(receipt provider.Reconciled) {
 		// that loses has none and reconciles as an ordinary cut.
 		lane.Waste = receipt.Cost
 	}
+	price := usagePriceReceipt
+	if receipt.Interim {
+		price = usagePriceProvider
+	}
+	if receipt.PriceMissing {
+		price = ""
+	}
 	a.bank(bankedCall{
-		used: used, model: receipt.Model, lane: lane, ledger: true,
-		late: true, reconciled: true,
+		used: used, model: receipt.Model, requested: receipt.Requested, lane: lane, ledger: true,
+		late: true, unpriced: receipt.PriceMissing, reconciled: !receipt.Interim, role: receipt.Tag, generationID: receipt.Ref,
+		billing: receipt.Billing, price: price,
 	})
 	// AND THE REQUEST LEAVES ITS OWN LINE, for [journalCall]'s law said another
 	// way: EVERY request this session makes writes one, and a request whose
 	// usage block never arrived wrote none — so the journal's call lines summed
 	// to barely half the measured session's bill, and exactly the expensive
-	// half was missing. The row is evidence and never spend; the money moved
-	// through the door above and nowhere else.
+	// half was missing. The live money moved through the door above and nowhere
+	// else; this row is the only record a replay can restore it from, because
+	// late money belongs to no turn seal.
 	a.file.appendCall(armCall(receipt))
+	// A cancelled turn has already sealed, so its late charge is saved by
+	// [Agent.bank]'s stamp above rather than waiting for another turn.
 }
 
 // addUsage folds one response's accounting into the turn and the session, and
@@ -4237,12 +4786,15 @@ func (a *Agent) reconciled(receipt provider.Reconciled) {
 // standing (runTurn re-latches on an answer from further down the chain), and
 // `served` is the endpoint the router says answered, "" when nothing said.
 // `lane` is what the witness measured about THIS request and nothing else.
-func (a *Agent) addUsage(turn *Usage, response *ai.Response, model, served string, lane laneFacts) {
+func (a *Agent) addUsage(turn *Usage, response *ai.Response, model, served string, lane laneFacts, billing provider.BillingFact, runIDs ...string) {
 	// The row's endpoint is the answer's own naming or, for a service that
 	// declared the one machine it is, that declared name ([Agent.attributedEndpoint]).
 	// `lane` was read from the answer alone, so what the lane layer learns and
 	// draws is untouched by the declaration.
 	served = a.attributedEndpoint(model, served)
+	// THE ANSWER IS A FACT BEFORE IT IS A BILL: a response that carried no usage
+	// still came from a model (competence.go).
+	a.noteAnswer(response, model, 1)
 	if response == nil || response.Usage == nil {
 		return
 	}
@@ -4292,7 +4844,11 @@ func (a *Agent) addUsage(turn *Usage, response *ai.Response, model, served strin
 	// It is the same fact the model-call log's tag carries (loop.go), read from
 	// the one config row that states it; an ordinary conversation or worker
 	// leaves it empty and the row names no role, which is what it always did.
-	a.bank(bankedCall{used: call, model: answered, lane: lane, ledger: true, turn: true, context: context, role: string(a.config.crewRole)})
+	run := ""
+	if len(runIDs) > 0 {
+		run = runIDs[0]
+	}
+	a.bank(bankedCall{generationID: response.ID, used: call, model: answered, requested: model, lane: lane, ledger: true, turn: true, context: context, role: string(a.config.crewRole), run: run, billing: billing, price: usagePriceProvider})
 
 	// AND THE TURN KEEPS THE SAME SHARE PER ANSWERING MODEL, under the very
 	// name the row above banks, so a turn that hopped seals one usage line per
@@ -4407,7 +4963,7 @@ func assistantContent(response *ai.Response) []ai.ContentPart {
 	return response.Choices[0].Message.Content
 }
 
-// ── compaction (docs/CHAT-V3.md Decision 9, omp's architecture) ─────────────
+// ── compaction ─────────────
 
 const (
 	// compactReservePercent / compactReserveFloorTokens are omp's threshold:
@@ -4417,48 +4973,19 @@ const (
 	compactReservePercent     = 15
 	compactReserveFloorTokens = 16384
 
-	// compactKeepRecentTokens is how much of the tail survives verbatim. The
-	// summary is lossy by construction, so the recent work — the files just
-	// read, the error just seen — is kept as itself.
+	// compactKeepRecentTokens is the tail protected by routine cleanup.
+	// Manual and necessary reductions use compactRecentTokens instead.
 	compactKeepRecentTokens = 20000
 
 	// bytesPerToken is the estimator used when no provider figure is
-	// available: ~4 bytes per token for code and English prose. It is only
-	// ever compared against a threshold with 16k of slack, so being 30% wrong
-	// moves when compaction fires, never whether the request fits.
+	// available: ~4 bytes per token for code and English prose. It remains an
+	// estimate; the final request check leaves margin and learns from refusals.
 	bytesPerToken = 4
 
-	// THE THRESHOLD FOLLOWS THE WINDOW, AND THE WINDOW IS THE MODEL CARD'S UNTIL
-	// AN ENDPOINT SAYS OTHERWISE.
-	//
-	// There used to be a flat ceiling here — twice [defaultContextWindow], so
-	// 256k — and it was put in for a real failure: the catalog row for
-	// ~deepseek/deepseek-v4-flash-latest claims 1,310,720 tokens, the trigger
-	// followed the claim to 1,114,112, a conversation grew to 386,309 tokens
-	// with compaction never once firing, and what came back at that size was the
-	// model's own template turned inside out.
-	//
-	// The ceiling answered that by disbelieving EVERY claim above 256k, and the
-	// bill for it was paid by every model that was telling the truth. Measured
-	// on 2026-08-31: a two-and-a-half-hour run on a model advertising 1.3M
-	// compacted nineteen times, each pass throwing away the prefix cache the run
-	// was otherwise getting 57–61% of its prompt back from, and the model was
-	// reduced to keeping its own notes file to survive the folding.
-	//
-	// So the ceiling is not a constant any more, it is a MEASUREMENT: the
-	// narrowest prompt this model has actually been refused for, learned from
-	// the overflow refusal itself and remembered across processes
-	// (internal/provider's NoteServedWindow, and the branch in [Agent.runTurn]
-	// that teaches it). A model nobody has refused is believed; one that has
-	// refused is capped at what it refused, for good. The 386k incident now
-	// costs one turn per model per machine instead of every model forever, and
-	// what it costs is paid by the model that earned it.
-	//
-	// Two guards stand behind that trade and neither is new.
-	// [Agent.guardOversizeRequest] still shrinks a transcript that has grown past
-	// the window before it goes out, and the reply guard cuts an answer that has
-	// stopped being language (internal/provider's CutBabble and CutMachinery),
-	// which is exactly the shape the 386k incident came back in.
+	// The catalog governs routine cleanup until this session learns an
+	// explicit endpoint window. Final request admission belongs to the provider,
+	// which also budgets schemas, replayed reasoning and the output allowance.
+
 )
 
 // window is the model's context in tokens, most specific answer first: the one
@@ -4483,30 +5010,9 @@ func (a *Agent) trustedWindow() int {
 	return trustedWindow(a.window(), int(a.servedWindow.Load()))
 }
 
-// learnServedWindow is the closing half of the loop the threshold rides on: an
-// endpoint has just refused a prompt for being too long, so what it refused is
-// now the ceiling on that model's claim — in this session from the next check
-// onward, and in every later process through the memo.
-//
-// It is called with the estimate that was refused rather than with a figure from
-// the error, because no provider states one: what is known is that THIS many
-// tokens was too many, here, and that is the honest ceiling.
-func (a *Agent) learnServedWindow(model string, estimate int) {
-	if estimate <= 0 {
-		return
-	}
-	provider.NoteServedWindow(model, estimate)
-	if learned := provider.ServedWindow(model); learned > 0 {
-		a.servedWindow.Store(int64(learned))
-	}
-}
-
-// noteModelWindow refreshes what is known about the window of the model now in
-// use. It is called wherever the model or the window moves, so that the memo a
-// previous session wrote is in force from this session's first check.
-func (a *Agent) noteModelWindow(model string) {
-	a.servedWindow.Store(int64(provider.ServedWindow(model)))
-}
+// noteModelWindow clears the active endpoint reading when the model changes.
+// Durable endpoint evidence is applied by the provider at the request boundary.
+func (a *Agent) noteModelWindow(_ string) { a.servedWindow.Store(0) }
 
 // childWindow is how large the window of the model a CHILD agent is about to run
 // on should be taken to be — a task node's worker, an adaptive run's worker, a
@@ -4549,30 +5055,13 @@ func (a *Agent) compactThreshold() int {
 	return compactThresholdOf(a.trustedWindow())
 }
 
-// TrustedWindow is a claimed context window with everything this process has
-// learned applied over it — the figure the compaction machinery works from, as
-// opposed to [Agent.window], which stays the model's own claim because the
-// status meter is describing the model rather than this law.
-//
-// Called without a model there is nothing to have learned, so the claim comes
-// back untouched; [TrustedWindowFor] is the door that applies a model's memo.
-//
-// It is exported for the same reason [CompactThreshold] is: a surface that
-// needs to know how much room the guard leaves must read the guard, not a
-// second copy of it.
-func TrustedWindow(window int) int { return TrustedWindowFor("", window) }
+// TrustedWindow returns a catalog window without guessing an endpoint.
+// The provider applies endpoint-specific evidence to each assembled request.
+func TrustedWindow(window int) int { return window }
 
-// TrustedWindowFor is [TrustedWindow] for a NAMED model: the claim, capped by
-// the narrowest prompt that model has been refused for, when this process has
-// ever seen it refused.
-//
-// An empty model, or one nothing has been learned about, gets its claim back
-// unchanged — which is the ordinary case and the emptiness law applied to a
-// measurement: "nothing was learned" may not be spelled the same way as "this
-// model has no room".
-func TrustedWindowFor(model string, window int) int {
-	return trustedWindow(window, provider.ServedWindow(model))
-}
+// TrustedWindowFor preserves the surface API, but a model-only memo is no
+// longer a context limit. Old served_window entries were rejected prompt sizes.
+func TrustedWindowFor(_ string, window int) int { return window }
 
 // trustedWindow is the law itself over two plain numbers, so that an agent
 // holding a learned figure of its own and a surface asking about a model by name
@@ -4761,7 +5250,7 @@ func (a *Agent) compactTargetTokens() int {
 // keepRecentTokens is the verbatim tail budget, capped at a quarter of the
 // window. Keeping 20k of a 200k window is a tail; keeping 20k of an 8k window
 // is not a compaction at all, and without the cap a small-window session would
-// find nothing to summarize and overflow with the pass "succeeding".
+// find nothing to fold and overflow with the pass "succeeding".
 func (a *Agent) keepRecentTokens() int {
 	return keepRecent(a.trustedWindow())
 }
@@ -4791,8 +5280,9 @@ func keepRecent(window int) int {
 // costs the turn: 386,309 tokens went out against a row claiming 1.3M and came
 // back as corrupted template text rather than an error anything could catch.
 //
-// The bar is [TrustedWindow], not the model's own claim, for exactly that
-// reason — the claim is what was wrong.
+// This early estimate excludes encoded schemas and framing. The provider's
+// final encoding guard checks those, output allowance and the serving limit
+// together before any request can leave.
 func (a *Agent) guardOversizeRequest(ctx context.Context, hub *eventHub) {
 	ceiling := a.trustedWindow()
 	if ceiling <= 0 {
@@ -4804,9 +5294,9 @@ func (a *Agent) guardOversizeRequest(ctx context.Context, hub *eventHub) {
 	if estimate <= ceiling {
 		return
 	}
-	// A pass that finds nothing is not an error here: the transcript is then
-	// the person's own words and the recent tail, and the step goes out because
-	// there is nothing left to take out of it.
+	// A no-op here still reaches the provider's final encoding guard. If the
+	// protected content cannot fit, that guard returns a local context refusal
+	// for the bounded emergency pass instead of sending it upstream.
 	_, _ = a.compact(ctx, hub)
 }
 
@@ -4828,39 +5318,114 @@ func (a *Agent) maybeCompact(ctx context.Context, hub *eventHub) {
 	_, _ = a.compact(ctx, hub)
 }
 
-// ErrNothingToCompact says a compaction pass had nothing to do: the whole
-// transcript already fits inside the keep-recent tail. It is a sentinel rather
-// than a silent no-op so a surface's /compact can say "nothing to compact"
+// ErrNothingToCompact says a pass found no eligible history to reduce.
+// User instructions and recent work may still fill the window. It is a
+// sentinel rather than a silent no-op so a surface's /compact can say "nothing to compact"
 // instead of reporting a success that changed nothing.
 var ErrNothingToCompact = errors.New("session: nothing to compact")
+
+// NothingToCompact is [ErrNothingToCompact] with the reason a person can act
+// on: how little older conversation there was, or why the summary that would
+// have shortened it did not land. errors.Is still matches the sentinel.
+type NothingToCompact struct{ Why string }
+
+func (e *NothingToCompact) Error() string {
+	if e.Why == "" {
+		return ErrNothingToCompact.Error()
+	}
+	return ErrNothingToCompact.Error() + ": " + e.Why
+}
+
+func (e *NothingToCompact) Is(target error) bool { return target == ErrNothingToCompact }
+
+// NothingToCompactWhy reads the reason out of a no-op, and reports false for
+// any other error. It reads the words as well as the type, because a remote
+// engine's error reaches a surface as its text alone.
+func NothingToCompactWhy(err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	var typed *NothingToCompact
+	if errors.As(err, &typed) {
+		return typed.Why, true
+	}
+	text := err.Error()
+	if !strings.HasPrefix(text, ErrNothingToCompact.Error()) {
+		return "", false
+	}
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, ErrNothingToCompact.Error()), ":")), true
+}
+
+// SummarySkipped says a pass shortened the conversation while its summary did
+// not land. It travels as a result of /compact so the surface can report both
+// facts even when the pass ran without an event hub.
+type SummarySkipped struct{ Why string }
+
+func (e *SummarySkipped) Error() string { return "session: compacted: summary skipped: " + e.Why }
+
+// SummarySkippedWhy also reads remote errors that carry only their text.
+func SummarySkippedWhy(err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	var typed *SummarySkipped
+	if errors.As(err, &typed) {
+		return typed.Why, true
+	}
+	const prefix = "session: compacted: summary skipped: "
+	if strings.HasPrefix(err.Error(), prefix) {
+		return strings.TrimPrefix(err.Error(), prefix), true
+	}
+	return "", false
+}
 
 // ErrCompactionInFlight says another pass is already running. The second caller
 // gets an error for the same reason: it did nothing, and it should say so.
 var ErrCompactionInFlight = errors.New("session: a compaction pass is already running")
 
 // compactionPass is what one pass did, and it is the ONLY thing a pass produces:
-// two counts and, when something was folded, the marker line that stands in its
-// place. There is no summary because there is no summarizer — a pass is a
-// rearrangement of text this session already has (see the file header comment on
-// [Agent.compact]).
+// its counts and, when something was folded, the marker line that stands in its
+// place. A summary, when the last rung writes one, is in the transcript like any
+// message; the pass keeps only how many messages it replaced.
 type compactionPass struct {
 	stubbed int
 	folded  int
-	marker  string
+	// summarized is how many messages the pass's summary note replaced
+	// (compact_summary.go), zero when the free rungs were enough.
+	summarized int
+	marker     string
+	// summarySkipped explains an attempted summary that did not land after
+	// the free rungs changed the conversation.
+	summarySkipped string
+	// The pass as facts, journaled on its marker (compaction_facts.go):
+	// what the conversation weighed after it, the summary it spliced and who
+	// wrote it, what that summary stands for, and why a summary it asked for
+	// did not land.
+	at           time.Time
+	startedAt    time.Time
+	arrived      int
+	tokensAfter  int
+	summary      string
+	summaryModel string
+	turns        int
+	coversFrom   time.Time
+	coversUntil  time.Time
+	failed       string
+	full         bool
 	// stored says the full record went somewhere a later session can still read
 	// it — the store's thread (chatlog.go). It is what makes the difference
 	// between the two announce lines honest.
 	stored bool
 }
 
-func (p compactionPass) empty() bool { return p.stubbed == 0 && p.folded == 0 }
+func (p compactionPass) empty() bool { return p.stubbed == 0 && p.folded == 0 && p.summarized == 0 }
 
-// compact runs one pass, and IT MAKES NO MODEL CALL AT ALL.
+// compact runs one pass, and IT MAKES NO MODEL CALL UNLESS THE FREE RUNGS FAIL.
 //
-// The old pass paid a summarizer to write prose about the prefix it was about to
-// throw away. It was expensive at the worst moment, it was lossy by
+// The pass before 2026-08-18 paid a summarizer to write prose about the prefix
+// on every compaction. It was expensive at the worst moment, it was lossy by
 // construction, and the loss was unrecoverable because the transcript the prose
-// was written from went with it. What replaces it is two mechanical passes over
+// was written from went with it. What replaced it is two mechanical passes over
 // the same messages, in order of how cheap the content is to give up:
 //
 //  1. THE STUB PASS. A tool result the model has already used is a pointer to
@@ -4879,40 +5444,59 @@ func (p compactionPass) empty() bool { return p.stubbed == 0 && p.folded == 0 }
 // What the model is handed instead of a summary is the STATE CARD, which rides
 // in the system prompt on every turn and is maintained incrementally by the
 // post-turn extractor (card.go). So the cost of knowing what the conversation is
-// about is amortized across the turns that produced it, and the compaction
-// itself is free.
+// about is amortized across the turns that produced it, and those two rungs are
+// free.
 //
-// The lock is held across the WHOLE pass, which the old one could not do because
-// it was waiting on a provider. That is not a cost, it is the removal of one:
-// the mid-batch race the old pass had to repair — a tool result landing after
-// the cut while the summary was being written — cannot happen when nothing is
-// awaited.
-func (a *Agent) compact(_ context.Context, hub *eventHub) (bool, error) {
+//  3. THE SUMMARY, and only when the two above leave the conversation over the
+//     line the pass needs (compact_summary.go). They never touch a person's
+//     words or the turn in hand, so a conversation made mostly of those had no
+//     way down at all: every pass found nothing while the window filled. The
+//     conversation's own model rewrites the oldest part — person and assistant
+//     alike — as one note, keeping the most recent person messages whole and
+//     the original lines in the journal.
+//
+// The lock is held across the two free rungs. The summary is the one wait on a
+// provider, and it is made with the lock released and the region compared
+// before the answer is spliced in; the old summarizer held the lock and could
+// not be interrupted.
+func (a *Agent) compact(ctx context.Context, hub *eventHub) (bool, error) {
+	return a.compactWithPolicy(ctx, hub, a.automaticCompactPolicy())
+}
+
+func (a *Agent) compactWithPolicy(ctx context.Context, hub *eventHub, policy compactPolicy) (bool, error) {
+	changed, _, err := a.compactWithPolicyResult(ctx, hub, policy)
+	return changed, err
+}
+
+func (a *Agent) compactWithPolicyResult(ctx context.Context, hub *eventHub, policy compactPolicy) (bool, string, error) {
 	// A PASS SAYS ITSELF WHILE IT RUNS, and it says itself from OUTSIDE the
 	// lock. A phase post reaches a surface, and a surface answers one by asking
 	// for a frame — so a phase posted with this agent's mutex held is a surface
 	// waiting on a lock the pass is holding while the pass waits on the surface
 	// (phasenews.go). Nothing is being claimed here, so an in-flight pass that
 	// is refused below still ends this clock on the way out.
+	// The instant the pass began: where it stands in the conversation is
+	// before anything that arrives while it runs ([CompactionFact.StartedAt]).
+	startedAt := passInstant()
 	a.tellPhase(provider.PhaseTidying, "the conversation", time.Now())
 	defer a.endPhase()
+	// The definitions are outside the transcript and take the belt's own lock.
+	// Read their weight before taking the session lock, then use it only for
+	// the person's meter; the policy's transcript-only lines stay unchanged.
+	belt := a.beltTokens()
 
 	a.mu.Lock()
+	if a.closed || a.journalClosing {
+		a.mu.Unlock()
+		return false, "", errAgentClosed
+	}
 	if a.compacting {
 		a.mu.Unlock()
-		return false, ErrCompactionInFlight
+		return false, "", ErrCompactionInFlight
 	}
 	a.compacting = true
-	tokensBefore := a.estimateTokensLocked()
-	// AND THE PASS IS ANNOUNCED THE MOMENT IT BEGINS, not only when it ends.
-	// [EventCompacting] has said in its own doc comment since it was declared
-	// that a pass is visible while it runs, and until this line nothing in the
-	// repository ever sent it — three handlers in internal/tui3 waited on an
-	// event with no sender, so a person watching a turn stop to tidy itself saw
-	// the finished line and never the work. The event goes out under the lock
-	// deliberately: [eventHub.send] only appends to queues and cannot block,
-	// which is what makes it safe here and a phase post not.
-	hub.send(Event{Kind: EventCompacting, Hint: "compacting " + approxTokens(tokensBefore) + " tokens"})
+	a.compactDone = make(chan struct{})
+	tokensBefore := max(a.estimateTokensLocked(), a.transcriptTokensLocked()+belt)
 
 	// THE CONVERSATION IS SHAPED FOR THE SCROLLBACK BEFORE IT IS EDITED. This is
 	// the same region a resume recovers from the journal ([replayedSession.earlier]),
@@ -4932,8 +5516,10 @@ func (a *Agent) compact(_ context.Context, hub *eventHub) (bool, error) {
 	// The system message needs no removing — shapeEntries drops it.
 	earlier := shapeEntries(a.messages, a.file, a.presentation)
 
-	pass := compactionPass{stored: a.chatlog != nil}
-	pass.stubbed = a.stubOldOutputsLocked()
+	pass := compactionPass{stored: a.chatlog != nil, startedAt: startedAt}
+	if !policy.active {
+		pass.stubbed = a.stubOldOutputsLocked()
+	}
 	// THE FOLD IS ASKED FOR AGAINST THE TARGET, NOT THE TRIGGER. The pass fires
 	// at the threshold, and the stub pass alone routinely lands the estimate just
 	// under it — below the trigger, above the target, with no headroom at all. The
@@ -4941,27 +5527,103 @@ func (a *Agent) compact(_ context.Context, hub *eventHub) (bool, error) {
 	// thousand tokens crossed the line again, and the session was back in exactly
 	// the once-per-step thrash [compactTarget] exists to end. What buys the
 	// headroom is the same figure the fold already stops at.
-	if a.estimateTokensLocked() > a.compactTargetTokens() {
-		pass.folded, pass.marker = a.foldLocked()
+	if policy.active || a.estimateTokensLocked() > policy.target {
+		pass.folded, pass.marker = a.foldWithPolicyLocked(policy)
+	}
+	// THE LAST RUNG IS A SUMMARY, and it is the only one that waits on a model
+	// (compact_summary.go). The lock is released for the call and taken back
+	// to splice the answer in; [Agent.compacting] still holds every other pass
+	// off, and a transcript that moved in the gap keeps its shape.
+	// why is what a pass that changed nothing says about itself (a person's
+	// /compact reads it; an automatic pass says nothing either way).
+	why := ""
+	appendedDuringSummary := 0
+	attempted := false
+	seq := a.passSeq + 1
+	if summaryWanted(policy, pass, a.transcriptTokensLocked()) {
+		plan, short, ok := a.planSummaryLocked(policy)
+		if ok && a.hasGoogleData() {
+			healthy := a.healthyModelFor(ctx, purposeSummary, plan.model, func() string { return a.model })
+			if googleClientSafe(a.googleServiceLocked(healthy)) {
+				plan.model = healthy
+				plan.address, plan.source = a.summaryEndpointLocked(healthy)
+			} else if !googleClientSafe(a.googleServiceLocked(plan.model)) {
+				ok = false
+			}
+		}
+		why = short
+		if ok {
+			attempted = true
+			lengthBeforeSummary := len(a.messages)
+			turns, from, until := a.summaryProvenanceLocked(plan)
+			a.summarizing = true
+			a.mu.Unlock()
+			// THE ONE PROOF A SUMMARY IS BEING WRITTEN, sent with the lock
+			// released and before the request: a surface shows the wait for
+			// as long as it lasts and no longer.
+			hub.send(Event{Kind: EventSummaryStarted, Compaction: &CompactionFact{Seq: seq, At: startedAt, StartedAt: startedAt, TokensBefore: tokensBefore}})
+			a.tellPhase(provider.PhaseTidying, "summarizing the conversation", time.Now())
+			summary, answeredBy, err := a.writeSummaryAs(ctx, plan)
+			a.mu.Lock()
+			a.summarizing = false
+			appendedDuringSummary = max(0, len(a.messages)-lengthBeforeSummary)
+			pass.arrived = appendedDuringSummary
+			if err == nil {
+				pass.summarized, why = a.spliceSummaryLocked(plan, summary)
+			} else {
+				why = summaryFailedWhy(ctx, err)
+			}
+			if pass.summarized > 0 {
+				// The model that ANSWERED, which a reroute can make different
+				// from the one the plan asked for.
+				pass.summary, pass.summaryModel = summary, answeredBy
+				pass.turns, pass.coversFrom, pass.coversUntil = turns, from, until
+			} else {
+				pass.failed = summaryFailedWord(ctx, err, why)
+			}
+		}
+	}
+	// ONLY A SUMMARY THAT WAS ASKED FOR AND DID NOT LAND IS "SKIPPED". Too
+	// little older conversation to be worth a call is not a failure: a fold
+	// that changed something says what it folded, as it always did, and the
+	// reason is kept for the pass that changed nothing ([NothingToCompact]).
+	if attempted && pass.summarized == 0 {
+		pass.summarySkipped = why
 	}
 	a.compacting = false
+	close(a.compactDone)
+	a.compactDone = nil
 
 	if pass.empty() {
-		// Nothing was old enough to stub and nothing was foldable: the whole
-		// transcript is the person's own words and the recent tail, which is
-		// what [ErrNothingToCompact] has always meant.
+		// No eligible material was reduced. A manual pass and a routine pass
+		// protect different tails, so this is not a claim about total size.
+		//
+		// A SUMMARY THAT WAS ASKED FOR AND DID NOT LAND IS STILL A FACT. The
+		// surface that showed it being written has to be told it ended, and
+		// a resumed conversation has to say the same thing, so the failure is
+		// numbered, kept and journaled like a pass — with no marker, because
+		// the transcript did not move.
+		var failure *CompactionFact
+		if attempted {
+			tokens := a.meterTokensLocked()
+			fact := a.recordPassLocked(CompactionFact{
+				StartedAt: startedAt, Arrived: pass.arrived,
+				TokensBefore: tokensBefore, TokensAfter: tokens, Failed: pass.failed,
+				Full: a.contextFullLocked(tokens),
+			})
+			a.file.appendCompactionFailed(fact)
+			failure = &fact
+		}
 		a.mu.Unlock()
-		// AND [EventCompacted] FOLLOWS [EventCompacting] ON EVERY PATH, which is
-		// the promise the pair is declared with (session.go). A surface opens a
-		// row on the first and settles it on the second; a pass that announced
-		// itself and then said nothing would leave that row open for the rest of
-		// the session, so a pass that found nothing says exactly that.
-		// AND IT SAYS WHICH OF THE TWO THINGS THIS EVENT MEANS. The kind alone
-		// cannot: it is sent on both paths, so a reader that rebased on it
-		// rebased on a replacement that did not happen ([Event.Unchanged]).
-		hub.send(Event{Kind: EventCompacted, Hint: "nothing to compact", Unchanged: true})
-		return false, ErrNothingToCompact
+		if failure != nil {
+			hub.send(Event{Kind: EventSummaryFailed, Compaction: failure})
+		}
+		return false, "", &NothingToCompact{Why: why}
 	}
+
+	// Mechanical reduction is synchronous. Publish a paired seam only once
+	// it changed something; an automatic no-op leaves no transcript row.
+	hub.send(Event{Kind: EventCompacting, Hint: "compacting " + approxTokens(tokensBefore) + " tokens"})
 
 	// The pass really edited the transcript, so the region above it is now
 	// history and this is the record of it. The region a PREVIOUS pass left is
@@ -4982,12 +5644,17 @@ func (a *Agent) compact(_ context.Context, hub *eventHub) (bool, error) {
 	// time, under this lock, at the one moment a person is most likely to be
 	// pressing Esc ([Agent.Interrupt] wants the same lock).
 	a.earlier = earlier
-	a.earlierFloor = countEntries(a.messages)
+	a.earlierFloor = countEntries(a.messages[:len(a.messages)-appendedDuringSummary])
 
 	// The provider's context figure described the request that is now gone.
-	// Zero sends the estimator back to the content until the next response.
+	// Estimate the rebuilt transcript AND the definitions the next request
+	// carries. Keep that weight as the transcript grows until a provider's
+	// next reported count replaces it.
 	a.contextTokens = 0
-	tokensAfter := a.estimateTokensLocked()
+	a.contextBeltTokens = belt
+	tokensAfter := a.meterTokensLocked()
+	pass.at, pass.tokensAfter, pass.full = passInstant(), tokensAfter, a.contextFullLocked(tokensAfter)
+	fact := a.recordPassLocked(passFact(pass, tokensBefore))
 	// The whole rebuilt window is re-journaled behind the marker, not just the
 	// tail: a stub and a fold are edits to messages the file already holds ABOVE
 	// the marker, and replay discards everything above it. Writing the window is
@@ -4999,12 +5666,15 @@ func (a *Agent) compact(_ context.Context, hub *eventHub) (bool, error) {
 		windowReasoning := append([]provider.MessageReasoning(nil), a.messageReasoning[1:]...)
 		a.file.appendCompaction(pass, tokensBefore, window, windowReasoning)
 	}
+	// AND WHAT THE PASS LET GO OF IS LET GO OF: the marks of messages it folded
+	// away are the last thing holding their words ([presentationIndex.retain]).
+	a.retainPresentationLocked()
 	a.mu.Unlock()
 
 	if hub != nil {
-		hub.send(Event{Kind: EventCompacted, Hint: compactionHint(pass, tokensBefore, tokensAfter)})
+		hub.send(Event{Kind: EventCompacted, Hint: compactionHint(pass, tokensBefore, tokensAfter), Summarized: pass.summarized, Compaction: &fact})
 	}
-	return true, nil
+	return true, pass.summarySkipped, nil
 }
 
 // compactionHint is the one dim line the turn after a pass shows, and every
@@ -5025,7 +5695,13 @@ func compactionHint(pass compactionPass, before, after int) string {
 	if pass.folded > 0 {
 		clauses = append(clauses, fmt.Sprintf("folded %d message%s", pass.folded, plural(pass.folded)))
 	}
-	if before > after {
+	if pass.summarized > 0 {
+		clauses = append(clauses, fmt.Sprintf("summarized %d message%s", pass.summarized, plural(pass.summarized)))
+	}
+	if pass.summarySkipped != "" {
+		clauses = append(clauses, "summary skipped: "+pass.summarySkipped)
+	}
+	if before > after && approxTokens(before) != approxTokens(after) {
 		clauses = append(clauses, fmt.Sprintf("%s → %s tokens", approxTokens(before), approxTokens(after)))
 	}
 	if pass.stored {
@@ -5063,15 +5739,30 @@ func compactionHint(pass compactionPass, before, after int) string {
 // foldable material before it gets there still succeeds with what it took —
 // the target is how far to go, never a condition on the pass.
 func (a *Agent) foldLocked() (int, string) {
+	return a.foldWithPolicyLocked(compactPolicy{target: a.compactTargetTokens(), keep: a.keepRecentTokens()})
+}
+
+func (a *Agent) foldWithPolicyLocked(policy compactPolicy) (int, string) {
 	a.alignReasoningLocked()
-	limit := a.cutPointLocked()
-	protectTurn := a.turnContinuesLocked()
-	target := a.compactTargetTokens() * bytesPerToken
+	limit := a.cutPointForLocked(policy.keep)
+	if policy.active {
+		// The newest call and all of its answers remain whole even when one
+		// batch alone exceeds the recent allowance. Pending calls never fold.
+		for i := len(a.messages) - 1; i > 0; i-- {
+			if a.messages[i].Role == "assistant" {
+				limit = min(limit, i)
+				break
+			}
+		}
+	}
+	protectTurn := !policy.active && a.turnContinuesLocked()
+	target := policy.target * bytesPerToken
 	total := 0
-	for _, message := range a.messages {
-		total += messageBytes(message)
+	for i := range a.messages {
+		total += a.transcriptMessageBytesLocked(i)
 	}
 
+	beforeTotal := total
 	folded := make(map[int]bool, 16)
 	first, last := -1, -1
 	for index := 1; index < limit && total > target; {
@@ -5099,7 +5790,7 @@ func (a *Agent) foldLocked() (int, string) {
 		// A stub is useful only while its tool call remains in the window. Keep
 		// tool batches intact: folding the assistant call would either orphan the
 		// stub or fold the stub too, defeating the required stubs-plus-folds shape.
-		if len(a.messages[index].ToolCalls) > 0 {
+		if !policy.active && len(a.messages[index].ToolCalls) > 0 {
 			keepsStub := false
 			for cursor := index + 1; cursor < batch; cursor++ {
 				if strings.HasPrefix(strings.TrimSpace(messageContentText(a.messages[cursor])), stubMarker) {
@@ -5114,7 +5805,7 @@ func (a *Agent) foldLocked() (int, string) {
 		}
 		for cursor := index; cursor < batch; cursor++ {
 			folded[cursor] = true
-			total -= messageBytes(a.messages[cursor])
+			total -= a.transcriptMessageBytesLocked(cursor)
 			if first < 0 {
 				first = cursor
 			}
@@ -5134,6 +5825,9 @@ func (a *Agent) foldLocked() (int, string) {
 	// when this run actually reached it, since a post can fail and a fold that
 	// sends the model to a store holding nothing is the dead pointer again.
 	marker := foldMarker(len(folded), journal, from, to, a.chatlog.ref(a.messages[first]) != "")
+	if total+messageBytes(textMessage("user", marker)) >= beforeTotal {
+		return 0, ""
+	}
 	rebuilt := make([]ai.Message, 0, len(a.messages)-len(folded)+1)
 	rebuiltReasoning := make([]provider.MessageReasoning, 0, cap(rebuilt))
 	rebuilt = append(rebuilt, a.messages[0])
@@ -5201,8 +5895,8 @@ const foldMarkerPrefix = "[folded "
 // a dead one. The original lines stay above the compaction marker in that
 // file; the path is the recovery floor.
 //
-//	[folded 31 messages · grep or read /home/x/.codeaf/v3/sessions/abc.jsonl, lines 12..40]
-//	[folded 31 messages · grep or read /home/x/.codeaf/v3/sessions/abc.jsonl]
+//	[folded 31 messages · grep or read /workspace/.codeaf/v3/sessions/abc.jsonl, lines 12..40]
+//	[folded 31 messages · grep or read /workspace/.codeaf/v3/sessions/abc.jsonl]
 //	[folded 31 messages · full record in the store]
 //	[folded 31 messages · full record in the session journal]
 //
@@ -5246,12 +5940,14 @@ func foldLineSpan(from, to int) string {
 
 // cutPointLocked walks back from the tail until the keep-recent budget is
 // spent and returns the index the kept tail starts at.
-func (a *Agent) cutPointLocked() int {
-	budget := a.keepRecentTokens() * bytesPerToken
+func (a *Agent) cutPointLocked() int { return a.cutPointForLocked(a.keepRecentTokens()) }
+
+func (a *Agent) cutPointForLocked(keep int) int {
+	budget := keep * bytesPerToken
 	cut := len(a.messages)
 	// index 0 is the system message; it is never summarized and never cut.
 	for cut > 1 {
-		size := messageBytes(a.messages[cut-1])
+		size := a.transcriptMessageBytesLocked(cut - 1)
 		if budget-size < 0 {
 			break
 		}
@@ -5275,11 +5971,22 @@ func (a *Agent) cutPointLocked() int {
 // threshold. Taking the max keeps the honest number as a floor while letting
 // the content speak for everything after it.
 func (a *Agent) estimateTokensLocked() int {
-	total := 0
-	for _, message := range a.messages {
-		total += messageBytes(message)
+	estimate := a.transcriptTokensLocked()
+	if a.contextTokens > estimate {
+		return a.contextTokens
 	}
-	estimate := EstimateTokens(total)
+	return estimate
+}
+
+// meterTokensLocked is what a person is shown: [Agent.estimateTokensLocked]
+// plus, between a compaction and the provider's next count, the tool
+// definitions the next request carries. THE THRESHOLDS DO NOT READ IT. The fold
+// and the automatic trigger are measured on the transcript estimate their laws
+// were written against (compaction_headroom_test.go); only the status line, the
+// /compact note and the ⚭ figures need the whole request, so that a pass does not
+// read as a larger drop than the next request will show.
+func (a *Agent) meterTokensLocked() int {
+	estimate := a.transcriptTokensLocked() + a.contextBeltTokens
 	if a.contextTokens > estimate {
 		return a.contextTokens
 	}
@@ -5478,6 +6185,7 @@ func (a *Agent) addDetachedUsageAs(response *ai.Response, model string, calls in
 // see [Agent.addDetachedUsageAs]. It is variadic so that the thirty callers that
 // are on a turn's clock say nothing and mean it.
 func (a *Agent) addUsageAs(response *ai.Response, model string, calls int, role string, ledger, emptyReflex bool, detached ...bool) {
+	a.noteAnswer(response, model, calls)
 	if response == nil || response.Usage == nil {
 		return
 	}
@@ -5498,9 +6206,23 @@ func (a *Agent) addUsageAs(response *ai.Response, model string, calls int, role 
 	// AN ERRAND'S ROW CARRIES NO LANE. Nothing timed this call — the witness
 	// watches the turn's own stream — and the turn's figures on this row would be
 	// a measurement of one request filed against another.
-	a.bank(bankedCall{used: aux, model: model, role: role, ledger: ledger, late: len(detached) > 0 && detached[0]})
+	// AN ERRAND'S ROAD WAS NOTED BY ITS OWN LADDER beside the answer it
+	// returned ([noteAnswerBilling]); an answer nobody noted is banked with no
+	// billing and no price word, which is "nobody said".
+	billing, noted := takeAnswerBilling(response)
+	price := ""
+	if noted {
+		price = usagePriceProvider
+	}
+	// The row names the model that answered, as [Agent.addUsage]'s does, and
+	// keeps the one asked for beside it.
+	answered := strings.TrimSpace(response.Model)
+	if answered == "" {
+		answered = strings.TrimSpace(model)
+	}
+	a.bank(bankedCall{generationID: response.ID, used: aux, model: answered, requested: model, role: role, ledger: ledger, late: len(detached) > 0 && detached[0], billing: billing, price: price})
 	// The write is outside the lock for the reason [Agent.sealTurn]'s is: the
 	// file has its own, and holding the agent's across a disk write would put
 	// every reader of the session's totals behind it.
-	a.file.appendUsage(aux, model, true, role)
+	a.file.appendUsage(aux, answered, true, role, !ledger)
 }

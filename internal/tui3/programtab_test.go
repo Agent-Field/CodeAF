@@ -1,13 +1,7 @@
 package tui3
 
-// A PROGRAM'S TASK OPENS INSIDE THE CONVERSATION'S TAB, and the tab bar keeps
-// working while it is open. These tests drive the owner's report of 2026-09-24
-// through the surface's own Update loop: open senior-dev's task by every door a
-// person has onto it, then leave it by `esc`, by a press on the conversation's
-// tab, and by a press on Home, and read what the FRAME shows after each — how
-// many tabs are drawn selected, whether Home is on the bar, and whether the
-// program's page is still covering whatever the press chose (tabbar_test.go
-// holds the readings and the ordinary room they are held against).
+// A PROGRAM'S TASK OPENS INSIDE THE CONVERSATION'S TAB, and the tab bar keeps working
+// while it is open.
 
 import (
 	"strings"
@@ -54,14 +48,42 @@ func newProgramTabLab(t *testing.T, status string) *tabLab {
 	return lab
 }
 
+// Finished program output is opened from history; active rows keep their direct
+// sidebar door. Both gestures reach the same canonical stored program page.
+func programTabHistoryDoor(t *testing.T, l *tabLab) bool {
+	t.Helper()
+	if l.a.tasks[7].state != session.TaskDone {
+		return false
+	}
+	l.a.showPage(pageTasks)
+	l.a.taskSheet.regroup(l.a)
+	l.a.taskSheet.cursor = l.a.tasksSettle(0)
+	for i := 0; i < 20; i++ {
+		if item, ok := l.a.taskSheetCurrent(); ok && (item.entry.ID == "7" || item.plan != nil && item.plan.ID == "7") {
+			drive(t, l.a, runCmd(l.a.taskSheet.enter(l.a))...)
+			return true
+		}
+		l.a.taskSheetMove(1)
+	}
+	t.Fatal("finished program unavailable in task history")
+	return true
+}
+
 // programTabDoors is every door onto the program's task a test can drive
 // through the loop, each named for what a person does.
 var programTabDoors = []struct {
 	name string
 	open func(t *testing.T, l *tabLab)
 }{
-	{"a press on its rail row", func(t *testing.T, l *tabLab) { clickRail(t, l.a, 0) }},
-	{"enter on its rail row", func(t *testing.T, l *tabLab) {
+	{"a press on active row or task history", func(t *testing.T, l *tabLab) {
+		if !programTabHistoryDoor(t, l) {
+			clickRail(t, l.a, 0)
+		}
+	}},
+	{"enter on active row or task history", func(t *testing.T, l *tabLab) {
+		if programTabHistoryDoor(t, l) {
+			return
+		}
 		l.a.side.open[railDone] = true
 		l.a.railWhere = railSpot{id: 7}
 		l.a.railHold = true

@@ -56,7 +56,7 @@ func plainWords(sentence string) string {
 // A filesystem failure arrives as an [os.PathError] wrapped on every floor it
 // passed on the way up:
 //
-//	open notebook: stat /home/x/.codeaf/graph.db: no such file or directory
+//	open notebook: stat /workspace/.codeaf/graph.db: no such file or directory
 //	create chat workspace: mkdir /nope: permission denied
 //
 // `stat`, `mkdir` and `open` are the names of system calls — a library's words
@@ -246,12 +246,12 @@ var remedies = []struct {
 	},
 	{
 		fact:   "no auth credentials found",
-		remedy: "export OPENROUTER_API_KEY (or OPENAI_API_KEY) and run it again.",
+		remedy: "export OPENROUTER_API_KEY and run it again.",
 	},
 	{
 		// The most common first-run failure there is ([config.ErrNoAPIKey]).
-		fact:   "openrouter_api_key (or openai_api_key) is required",
-		remedy: "export OPENROUTER_API_KEY (or OPENAI_API_KEY) and run it again.",
+		fact:   "openrouter_api_key is required",
+		remedy: "export OPENROUTER_API_KEY and run it again.",
 	},
 	{
 		fact:   "insufficient credits",
@@ -261,6 +261,10 @@ var remedies = []struct {
 
 func remedyFor(fact string) string {
 	lowered := strings.ToLower(fact)
+	// Older callers can still send the retired missing-key sentence. Match
+	// that refusal precisely so a key-source suffix on an auth error never
+	// gains unrelated missing-key advice.
+	lowered = strings.ReplaceAll(lowered, "openrouter_api_key (or openai_api_key) is required", "openrouter_api_key is required")
 	for _, known := range remedies {
 		if strings.Contains(lowered, known.fact) {
 			return known.remedy

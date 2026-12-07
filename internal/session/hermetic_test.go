@@ -40,8 +40,13 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+	"time"
 
+	"github.com/Agent-Field/codeaf/internal/cell/celltest"
+	"github.com/Agent-Field/codeaf/internal/cellstore"
+	"github.com/Agent-Field/codeaf/internal/furrow"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/testutil"
 )
 
 func TestMain(m *testing.M) { os.Exit(runTests(m)) }
@@ -51,6 +56,18 @@ func TestMain(m *testing.M) { os.Exit(runTests(m)) }
 // call, and a package that leaks a directory per run to stop leaking files per
 // run has not fixed anything.
 func runTests(m *testing.M) int {
+	if err := testutil.CanonicalizeTempRoots(); err != nil {
+		fmt.Fprintf(os.Stderr, "session tests: %v\n", err)
+		return 1
+	}
+	// A DIRECTIVE'S ANSWER WAITS TO SEE ITS MEMBERS START (team_sendoutcome.go),
+	// four seconds as shipped. Most tests that send one have no member that
+	// could start and assert nothing about the outcome, so the package waits a
+	// quarter of a second; the tests that do read the outcome take their own
+	// wait ([fastTeamWake]).
+	teamWatchClockMu.Lock()
+	teamSendSettle, teamSendLook = 250*time.Millisecond, 5*time.Millisecond
+	teamWatchClockMu.Unlock()
 	// The guard watches wherever this machine actually keeps its state: the real
 	// home, or the CODEAF_HOME a developer had already pointed somewhere else.
 	// It asks [home.InheritedDir] rather than [home.Dir] because Dir hands a
@@ -64,12 +81,18 @@ func runTests(m *testing.M) int {
 	// directory of its own runs here. See hermetic_checkout_test.go.
 	tree := watchTheCheckout()
 
+	// AND GO KEEPS THE DEVELOPER'S OWN MODULE CACHE, pinned before HOME moves.
+	// Unset, Go's module cache follows HOME, so a test that ran go made Go fetch
+	// the module's toolchain into the throwaway home on every run: half a
+	// gigabyte of read-only files that the cleanup below could not remove.
+	keepModuleCache()
+
 	root, err := os.MkdirTemp("", "codeaf-session-test-home-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "session tests: no temporary home: %v\n", err)
 		return 1
 	}
-	defer os.RemoveAll(root)
+	defer removeTestHome(root)
 	if err := os.Setenv("HOME", root); err != nil {
 		fmt.Fprintf(os.Stderr, "session tests: could not move HOME: %v\n", err)
 		return 1
@@ -91,7 +114,8 @@ func runTests(m *testing.M) int {
 	// PATH — so this is the whole of "no furrow here".
 	//
 	// A test that wants the rung installs a furrow of its own over the top of
-	// this with t.Setenv, which is restored for it on the way out.
+	// this with t.Setenv, which is restored for it on the way out; a test that
+	// seals through the product's own engine asks [sealEngine].
 	if err := os.Setenv("CODEAF_FURROW", filepath.Join(root, "no-furrow-in-the-tests")); err != nil {
 		fmt.Fprintf(os.Stderr, "session tests: could not pin furrow away: %v\n", err)
 		return 1
@@ -121,7 +145,17 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 
+	// AND A PROGRAM'S COPIES ARE CUT UNDER THIS RUN'S OWN TEMPORARY HOME, not
+	// the machine's temporary folder (programcopy.go), so a test that leaves a
+	// run's copy unfinished leaves it where the rest of this run's files go.
+	programCopyRoot = func() string { return filepath.Join(root, "worktrees") }
+	programCopyShared = func() string { return filepath.Join(root, "worktrees") }
+
+	// The real plandb CLI is built once for the run, beside its other files.
+	planE2EBuildDir = filepath.Join(root, "plandb-cli")
+
 	code := m.Run()
+	cellstore.StopSpawned() // no engine daemon outlives the run
 
 	if moved := tree.moved(); moved != "" {
 		fmt.Fprintf(os.Stderr, "\n%s\n", moved)
@@ -174,4 +208,56 @@ func grew(before, after map[string]bool) []string {
 	}
 	sort.Strings(added)
 	return added
+}
+
+// testFurrowEnvVar names a furrow binary for this suite's real-engine proofs.
+// It is separate from CODEAF_FURROW because runTests pins that one away.
+const testFurrowEnvVar = "CODEAF_TEST_FURROW"
+
+// sealEngine lifts this suite's furrow pin for one test that seals for real and
+// returns the engine codeaf itself would seal with. With CODEAF_TEST_FURROW
+// unset the lifted pin leaves the embedded engine, which `make furrow` stages
+// before every make test target; with neither, the test skips by name.
+func sealEngine(t *testing.T) string {
+	t.Helper()
+	t.Setenv(furrow.BinaryEnvVar, os.Getenv(testFurrowEnvVar))
+	return celltest.Engine(t)
+}
+
+// keepModuleCache pins GOMODCACHE to where this machine already keeps it, as Go
+// itself would compute it from the original GOPATH or home, unless it is set.
+func keepModuleCache() {
+	if os.Getenv("GOMODCACHE") != "" {
+		return
+	}
+	base := ""
+	if paths := filepath.SplitList(os.Getenv("GOPATH")); len(paths) > 0 && paths[0] != "" {
+		base = paths[0]
+	} else if dir, err := os.UserHomeDir(); err == nil {
+		base = filepath.Join(dir, "go")
+	}
+	if base != "" {
+		_ = os.Setenv("GOMODCACHE", filepath.Join(base, "pkg", "mod"))
+	}
+	// AND GO'S BUILD CACHE, for the same reason: unset, it follows HOME too, so
+	// every go build a test runs (the real plandb CLI) compiled the whole module
+	// cold into the throwaway home, ten seconds a build under load.
+	if os.Getenv("GOCACHE") == "" {
+		if dir, err := os.UserCacheDir(); err == nil {
+			_ = os.Setenv("GOCACHE", filepath.Join(dir, "go-build"))
+		}
+	}
+}
+
+// removeTestHome makes the throwaway home's folders writable before removing
+// it. Go and git leave read-only trees behind, and os.RemoveAll alone cannot
+// delete a file from a folder it may not write.
+func removeTestHome(root string) {
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			_ = os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(root)
 }

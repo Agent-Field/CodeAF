@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,7 +29,7 @@ func runUpdate(args []string) error {
 	rc := flags.Bool("rc", false, "use the newest release candidate")
 	dev := flags.Bool("dev", false, "use the newest dev build")
 	staging := flags.Bool("staging", false, "use the newest staging build")
-	version := flags.String("version", "", "install one exact release tag")
+	version := flags.String("version", "", "install one exact release tag and pin it there until a plain codeaf update")
 	if err := parseCommandFlags(flags, args); err != nil {
 		return err
 	}
@@ -69,6 +70,12 @@ func runUpdate(args []string) error {
 		if err != nil {
 			return updateFailure(err, curl)
 		}
+		// A desktop app's engine is built from a bare commit, so the app's own
+		// refusal is asked before the source-build answer, or it is never reached.
+		if refusal := codeupdate.BundleRefusal(target, curl); refusal != "" {
+			fmt.Fprintln(updateErr, refusal)
+			return exitStatus(2)
+		}
 		if codeupdate.Kind(running) == "other" {
 			shown := strings.TrimSpace(running)
 			if shown == "" {
@@ -107,17 +114,41 @@ func runUpdate(args []string) error {
 		}
 	}
 
+	// THE LOCK, THE ON-DISK RE-READ AND EVERY REFUSAL LIVE INSIDE
+	// [codeupdate.Install], so the command line and the chat surface are one
+	// acquirer with nothing to keep in step.
 	result, err := codeupdate.Install(context.Background(), codeupdate.InstallOptions{
 		Client: client, Release: release, Target: target, Curl: curl,
+		// A NAMED TAG IS A DELIBERATE ROLLBACK; a channel or the default is not.
+		AllowDowngrade: strings.TrimSpace(choice.Version) != "",
 	})
 	if err != nil {
+		var refusal *codeupdate.RefusalError
+		if errors.As(err, &refusal) {
+			fmt.Fprintln(updateErr, refusal.Reason)
+			return exitStatus(2)
+		}
 		return updateFailure(err, curl)
 	}
+	if result.Already {
+		fmt.Fprintf(updateOut, "codeaf: %s is already installed at %s\n", result.Release.Tag, result.Path)
+		sayPinned(result)
+		return nil
+	}
 	fmt.Fprintf(updateOut, "codeaf: installed %s at %s\n", result.Release.Tag, result.Path)
+	sayPinned(result)
 	if err := updateVersionLine(result.Path, updateOut, updateErr); err != nil {
 		return updateFailure(fmt.Errorf("run the installed codeaf: %w", err), curl)
 	}
 	return nil
+}
+
+// sayPinned names the pin a named tag just set, so a person who rolled back to
+// chase a bug is not surprised by the next launch leaving it there.
+func sayPinned(result codeupdate.InstallResult) {
+	if result.Pinned {
+		fmt.Fprintf(updateOut, "codeaf: %s is pinned · it is not updated on its own until `codeaf update` runs without --version\n", result.Release.Tag)
+	}
 }
 
 func sayUpdateCheck(running string, release codeupdate.Release, choice codeupdate.Choice) error {

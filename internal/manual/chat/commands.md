@@ -1,5 +1,68 @@
 # Commands
 
+## ctrl+enter over a slash command — commands run at once
+
+`ctrl+enter` over a `/command` takes plain enter's command action, even while a turn
+is running. With no turn running or on the new-chat start page it also acts as plain
+enter. A live `/task` tag inside a sentence also keeps plain enter's door. It queues
+only non-empty words mid-turn from this conversation's own composer, with no live
+send-door tag.
+The decoded chord works wherever the terminal sends it; the queue hint and tip are
+advertised only after the terminal's key-support reply. A terminal that cannot send
+it delivers plain enter or, on some keyboards, a newline.
+
+Only messages queued from this window can be clicked back out of the queue. Their
+words return to this conversation's composer. If a draft is already there, the
+returned message is appended on a new line, keeping the draft and tray and renumbering
+its paste chips.
+
+## Bash mode — run a shell command with ! and keep its output in context
+
+Start a message with `!` to run a non-interactive shell command yourself:
+`!ls -lth`, `!pwd`, or `!git status`. Enter runs it in this conversation's workspace;
+from Home it opens a conversation in the selected project first. With `--host`,
+the command runs on the connected machine. No model is asked to run it or explain
+its result, and no provider key is needed for the command itself.
+
+Typing the leading `!` changes the composer prompt to an amber `$`; deleting it
+restores the ordinary prompt. Combined stdout/stderr appears as plain text while
+the command runs, preserving line breaks and indentation. Wide lines wrap; terminal
+control sequences are removed for safe display. The command and output remain in
+history after reopening. The model waits for your next message before responding.
+In a chat that can move between computers, file changes from `!` are included in
+its next saved turn, just like changes from the model's shell commands.
+A failed command keeps its output and exit status too. Shell paths, `@` names and
+slash words remain literal, not mentions or send tags.
+
+## What can ! shell commands do — input, timeouts, approvals and workspace permissions
+
+Commands receive no interactive input or terminal. Use non-interactive flags;
+editors, prompts and terminal apps are not supported. Each command starts a fresh
+shell in the workspace: `cd` and `export` apply only within that command. Large
+output is truncated with a notice. The foreground shell timeout applies, and
+Escape stops the command. These commands cannot be sent to background jobs. Enter
+supplies consent for ordinary commands; explicit policy denies still apply. The short
+table of dangerous commands (disk wipes, `mkfs`, reboot/shutdown and the fork bomb)
+still asks first. Shell commands run with your permissions, including network access.
+File-tool workspace guards cannot restrict shell writes; bash mode is not a sandbox.
+
+An empty `!`, attached files, or a busy conversation leaves your draft in place
+and explains what to change. Wait for the turn to finish or stop it first.
+Task pages accept task messages; run `!` commands from the parent conversation.
+
+## Conversation titles after shell commands
+
+A conversation containing only `!` commands keeps a literal command preview as
+its working name. Home and conversation lists preserve its casing and punctuation;
+long commands are clipped to fit. Shell turns do not ask a model for a title.
+After a shell opening, automatic naming waits for the first ordinary message with
+an answer and uses both, skipping recorded human shell turns. The command preview
+stays until the title arrives. This gives a question such as "what did that print?"
+the context of its answer; the answer may quote shell output. An interrupted question
+does not stop naming: if part of its answer had arrived, your next message names the chat
+from that exchange, and if none had, the next answered question does. Conversations that
+begin with an ordinary message still start naming immediately.
+
 ## Typing a slash to see the command list
 
 Type `/` in the home or conversation message box to see every available command in
@@ -22,7 +85,7 @@ A filter with no matches shows `no commands match` and keeps unrelated results h
 
 The list follows the caret as well as edits. The box remains editable while it is open.
 A command chosen inside a sentence completes its token rather than running on its own.
-Tab never submits that sentence or a finished `/task` or `/standing` tag; Enter retains
+Tab never submits that sentence or a finished `/task` tag; Enter retains
 its send behavior. With no matching command, Tab leaves the draft and screen unchanged.
 
 On home, command rows describe what they will do there, including commands that open a
@@ -53,19 +116,24 @@ handling; typing `/` there does not open this composer list.
 
 A command codeaf recognizes is not drawn as ordinary text. `/task`, `/compact`, `/clear`
 and the rest get a **chip**: a tinted background behind exactly the letters of the
-command — the same tint the *chosen* row of a list wears, the one that marks the model in
-use or the conversation you are in — with the accent ink on top.
+command — the same tint the *chosen* row in `/resume` wears, marking the
+conversation you are in — with the accent ink on top.
 No brackets, no border, and nothing added to the line.
 
 It happens in two places: **live in the message box as you type**, and in your message
 after it is sent, where it stays for as long as the conversation is scrolled back
 through.
 
-Only a command this surface will act on gets one. At the start of the box that is every
-recognized command. In the middle or at the end it is one of the two send-door tags,
-`/standing` or `/task`, including `/orders`. Other commands there are plain words. A typo
-is plain too: `/tsak` stays ordinary text. A path is never chipped, for the reasons in
-"Why a file path does not pop up the command list".
+A sentence you send into a running answer keeps its chips. A message waiting for
+the answer shows them while it waits.
+
+A chip marks any command codeaf recognises, wherever it stands — at the start, in
+the middle, or at the end. `/compact`, `/clear`, `/model` and the rest wear it
+exactly as a leading command does. It does not mean enter will run that word:
+enter acts only on a leading command, and on a send-door tag away from the head
+(the next section). A typo is plain: `/tsak` stays ordinary text. A path is never
+chipped, for the reasons in "Why a file path does not pop up the command list".
+A command glued to punctuation — `/model,` or `(/model)` — is plain, like a typo.
 
 The chip never adds a cell. A leading command runs in its usual form. A live send-door
 tag is removed from the words handed through its door, while your transcript keeps the
@@ -74,50 +142,67 @@ tag and its chip so it is clear why that door acted.
 Below the 256-colour rung there is no background to draw, and the command reads as
 **bold** instead. On a NO_COLOR terminal there is no mark at all.
 
-## Use /standing or /task in the middle of a sentence
+## Use /task in the middle of a sentence — the one command that acts away from the start
 
-A slash command at the start still runs normally. Two commands are also **send-door
-tags** anywhere else in a draft:
+A slash command at the start still runs normally. One command is also a **send-door
+tag** anywhere else in a draft:
 
-- `keep the tests green /standing` removes `/standing` from the sentence and sends
-  `keep the tests green` through the standing-order door. `/orders` is the same tag.
 - `please investigate the flaky test /task` removes `/task` and sends the remaining
   brief through the same door `/task <brief>` opens.
 
-Both roads end at something you can see: standing raises its ratification card, and task
-starts one worker in the open — its started row, and its row on the roster, where it can be
-stopped. A pasted tag does not silently do work, because the chip says what enter will do. With no other words, each tag behaves like that command's existing
-bare form. With two live tags codeaf sends nothing, leaves the draft in the box, and says
+It ends at something you can see: the task starts one worker in the open — its started
+row, and its row on the roster, where it can be stopped. A pasted tag does not silently do
+work: a live tag is named on the hint line, `enter sizes this task`, and it only ever opens
+the door you can see. With no other words, the tag behaves like a bare `/task`. With two
+live tags codeaf sends nothing, leaves the draft in the box, and says
 `one tag per send — backspace one to make it plain words`.
 
+`/standing` and `/orders` were tags too, and went with standing orders: in the middle of a
+sentence they are plain words now, and at the start they answer
+`there is no command called /standing · / lists them`. Something to do on a clock is an
+automation — say it, or use `/automations` (*Automations*).
+
 Other commands remain ordinary prose away from the start. `later I will run /compact on
-this` is sent literally, and `/compact` is plain rather than chipped.
+this` is sent literally, and codeaf still chips `/compact` there — the mark says the word
+is recognised, not that enter will run it.
+
+## Asking what a quoted /task command does
+
+`What does '/task' do?` sends that whole sentence as an ordinary message. A command
+named in straight single or double quotes, or curly quotes, never acts as a send-door
+tag. `What does “/task” do?` starts no task. The quoted command still wears the
+composer's chip in explanations and help, and a quoted path stays plain. In the sent
+message, a quoted send-door name is plain because no door acted on it.
+
+Without quotes, `What does /task do?` still contains a live task tag: Enter starts a
+task with the remaining words. Quote the command when you want to ask about it.
 
 ## Backspace after a slash tag makes it plain words
 
-With the caret immediately after a live `/standing`, `/orders`, or `/task` tag, the first
+With the caret immediately after a live `/task` tag, the first
 backspace removes its chip but deletes no letter. The word is now plain prose and Enter
 sends it to the conversation normally. A second backspace edits the word as usual.
 
 Editing the demoted word makes codeaf recognize its current spelling afresh. Edits before
-it merely move the annotation with the text. Emptying or sending the draft forgets all
-demotions.
+it merely move the annotation with the text. The word stays plain in the sent message
+too, including one typed while an answer was still coming that waited its turn, and a
+waiting message pulled back into the box keeps it plain there. Emptying the draft forgets
+all demotions.
 
 ## Slash command did nothing
 
-A command in the middle of a sentence acts only when it is `/standing`, `/orders`, or
-`/task`, and a chip is the promise that it will act. `/clear`, `/model`, `/compact` and
-the other commands are plain prose there. Put one of those commands at the start if you
-want to run it. If a send-door word is plain, it was demoted with backspace; edit it or
-type it again to make it live.
+A command in the middle of a sentence acts only when it is `/task`. Every other command
+there is still highlighted — `/compact`, `/clear` and `/model` wear the same chip as any
+recognized word — but enter sends it as ordinary words. Put one of those commands at the start if you want to run it. If a send-door word
+is plain, it was demoted with backspace; edit it or type it again to make it live.
 
 The command list follows that rule when you choose a row from it:
 
 - If the word is at the very start of the box and there is nothing else in it, enter runs
   the command — or, for a row that takes an argument, writes `/model ` into the box.
 - Anywhere else, choosing a non-door row replaces just that word with the command's name,
-  parks the caret after it, and runs nothing. Choosing `/standing` or `/task` completes a
-  live tag; Enter on the finished tag routes the send as described above.
+  parks the caret after it, and runs nothing. Choosing `/task` completes a live tag;
+  Enter on the finished tag routes the send as described above.
 
 So the list can never send a message you did not send yourself, and choosing a row mid
 sentence is a way of spelling a word rather than a second way of running a command.
@@ -162,7 +247,7 @@ Canonical word, the other words it answers to, its argument form, and what it do
 | `/new` | `/clear`, `/clean`, `/reset` | — | closes this session and starts a fresh one |
 | `/drafts` | — | — | lists cleared drafts, newest first; enter restores one to the box and `d` lets one go; an empty ring says `no cleared draft is waiting` |
 | `/resume` | `/sessions` | — | opens the earlier-conversations picker |
-| `/compact` | — | — | summarizes the conversation now |
+| `/compact` | — | — | shortens the conversation now |
 
 ## Home, project and file context commands — what does /workspace path do
 
@@ -181,16 +266,21 @@ Canonical word, the other words it answers to, its argument form, and what it do
 | `/land` | — | `now` | …puts it in: a branch merged for a repository, files copied back for a plain folder |
 | `/land` | — | `<folder>` | …when more than one folder is waiting; `/land <folder> now` puts that one in |
 
-## Rewind, approvals and standing commands
+## Rewind, approvals and automations commands
 
 | Command | Aliases | Argument | Effect |
 |---|---|---|---|
 | `/rewind` | `/undo`, `/back` | — | opens the rewind timeline — the whole conversation as a list (esc esc is the quick inline version) |
 | `/permissions` | `/perms` | — | lists what runs without asking; `d` drops a line |
+| `/automations` | — | — | opens the automations place (also `alt+7`): every reminder, piece of scheduled work and watch, with its schedule and how its last run went; `→` then `r` runs, `s` stops, `p` pauses, `e` edits, `d` deletes, `o` opens where it was asked |
+| `/automations` | — | `add <title> …` | adds one exactly as typed, read back on a `save this automation?` card first; `edit`, `run`, `pause`, `resume` and `delete` take its id |
 | `/autonomy` | — | — | prints this project's rules for questions while you are away; refuses when the conversation has no project to keep them in |
 | `/autonomy` | — | `<kind> <ask\|recommend [duration]\|decide>` | changes one project question rule; refuses an unknown kind or rule, a bad duration, and changes to confirmation or clarification that their limits forbid |
-| `/standing` | `/orders` | `<words>` | makes those words a standing order — a card to answer, never work done once |
-| `/standing` | `/orders` | — | what stands over this conversation; `p` pauses, `s` stops, `n` excepts this place |
+
+`/standing` and `/orders` are not commands any more: they answer
+`there is no command called /standing · / lists them`. What runs on a clock is
+`/automations`, and a rule is a memory, kept with `/remember` (or `/always`, the same
+command).
 
 ## Programs, skills and memory commands
 
@@ -201,12 +291,13 @@ Canonical word, the other words it answers to, its argument form, and what it do
 | `/subharness` | `/sub` | `<name>` | opens that subharness's intake card straight away |
 | `/<program>` | — | `<brief>` | one row per program this build carries: starts a task that program does on its own |
 | `/senior-dev` | — | `<brief>` | when this build or far engine carries senior-dev, its named row hands the whole task to that program; with no brief, it shows the required `<brief>` usage |
+| `/review` | — | `[<pull request>] [what to focus on] \| post <report>` | when this build or far engine carries review, reviews a GitHub pull request (its link, `owner/repo#N` or `#N`), or with nothing after it the current branch's; `post <report>` posts a review it wrote, on your yes. It changes no files |
+| `/sec` | — | `[changes [since <ref>]] [quick \| thorough]` | when this build or far engine carries sec, audits the whole repository for security problems, or with `changes` only the branch's changes; with nothing after it, the whole repository. It changes no files |
 | `/skill` | `/skills` | — | opens the skill shelf under the message box; enter toggles a skill, and its chip stays attached across messages |
-| `/memory` | — | — | opens the memory panel |
-| `/memory` | `/memories` | `<query>` | prints matching memories into the conversation |
-| `/memories` | — | — | prints every memory into the conversation |
-| `/remember` | — | `<text>` | keeps one thing across conversations |
-| `/forget` | — | `<query>` | forgets the best matching memory |
+| `/memory` | `/memories` | — | opens the Memory tab (`alt+8`) |
+| `/memory` | `/memories` | `<words>` | prints the remembered lines those words name into the conversation |
+| `/remember` | `/always` | `<text>` | keeps one line in front of every conversation: for this project, or for you everywhere when typed on home or in a conversation with no project; it says `remembered · <text> · <where>` |
+| `/always` | — | — | prints every line kept here — on home, the ones that hold everywhere |
 
 ## Crew and task commands
 
@@ -218,14 +309,14 @@ Canonical word, the other words it answers to, its argument form, and what it do
 | `/crew` | — | `models <rule>` | which models a seat may be picked from — `all`, `open`, `≤in/out`, ids |
 | `/crew` | — | `cap <dollars\|off>` | the most tasks' crews may spend in a day |
 | `/crew` | — | `cap task <dollars>` | the most one task may spend — $5 unless set; `-yes-spend` does not lift it |
-| `/task` | — | — | opens the full-screen task page — the same page as `/history` and ctrl+. |
+| `/task` | — | — | opens the full-screen activity page — the same place as `/history` and ctrl+. |
 | `/task` | — | `<brief>` | starts one worker at once; its brief is written and its width read beside it, and wide work splits |
 | `/task` | — | `solo <brief>` | starts one worker at once, with no reading of its width |
 | `/task` | — | `--best <brief>` | starts the task on the strongest crew the allowed models make, this task only |
 | `/task` | — | `--cheap <brief>` | starts the task on the cheapest crew that does the work, this task only |
 | `/stop` | — | — | asks before stopping the open task or selected work; with no target says `open a running task to stop it` |
 | `/redo` | — | `stronger` | runs the last task again on a stronger crew, and teaches the crew that kind of work needs more |
-| `/history` | — | — | opens the full-screen sessions place — every task this machine has run, filterable (also ctrl+.) |
+| `/history` | — | — | opens the full-screen activity page — every task this machine has run, filterable (also ctrl+.) |
 
 ## Status, search, teams and spending commands
 
@@ -233,26 +324,45 @@ Canonical word, the other words it answers to, its argument form, and what it do
 |---|---|---|---|
 | `/status` | `/info`, `/context` | — | prints every fact the status line knows, one per line |
 | `/status` | `/info`, `/context` | `--json` | prints the same facts as one JSON object, keys in the same order |
-| `/search` | none | none | opens the search place, everything said on this machine (also `alt+9`) |
 | `/spend` | none | none | opens the spend place, what this machine has cost, by the day (also `alt+5`) |
-| `/wall` | | | every open conversation at once, as a grid of live tiles, and the teams you group them into (also `alt+v`, or `▦` under the box) |
-| `/teams` | | | the teams page: your teams as a tree, what waits on you, and the selected team's manager conversation (also `alt+2`, or `teams` on the tab bar) |
+| `/wall` | | | every saved conversation at once, with live or saved previews and card-based team creation (also `alt+v`; `▦ All` shows only current tabs) |
+| `/teams` | | | the teams page: your teams as a tree, what waits on you, member previews and the selected team's interaction table (also `alt+2`, or `teams` on the tab bar) |
+| `/helpers` | | `<what to ask the manager>` | asks the team this conversation manages to suggest helpers: sends your words after it, or bare a one-sentence default ask, shown in full; makes no team, and in a conversation that manages none it says to make one with `+ New from this session`, last in the Teams dropdown while no team is selected, which makes the team at once and puts `/helpers` and the ask in the box; on home it says to open that conversation first |
 | `/cost` | `/usage`, `/tokens` | — | prints what this conversation has spent, and on what |
 | `/effort` | `/think`, `/thinking` | — | opens this conversation's thinking levels; says it is unavailable when the session has no dial |
 | `/effort` | `/think`, `/thinking` | `<rung>` | sets this conversation's thinking level; an unknown rung lists the accepted levels and changes nothing |
 | `/budget` | `/limits` | — | what codeaf may spend · every limit on one tab |
 | `/budget` | `/limits` | `<amount>` | sets the day's limit · `none` removes it |
-| `/budget` | `/limits` | `<row> <amount>` | sets one by name: `day`, `conversation`, `plan`, `practice` |
+| `/budget` | `/limits` | `<row> <amount>` | sets one by name: `day`, `conversation`, `plan` |
+
+## Pairing commands — /pair, /pair <code>, /sync, /link and /laptop
+
+While hosted relay storage is off, a chat still moves by blind pass-through between your paired computers when both are running codeaf; see *Blind pass-through*.
+
+| Command | Aliases | Argument | Effect |
+|---|---|---|---|
+| `/pair` | `/sync`, `/link`, `/laptop` | — | shows a code like `42-715-302`, valid 10 minutes, that gives your chats to another computer, then asks `y / n` when that computer types it |
+| `/pair` | `/sync`, `/link`, `/laptop` | `<code>` | on the other computer: uses a code from `/pair` there, and shows three words to compare while it waits |
+| `/pair` | `/sync`, `/link`, `/laptop` | `<code> --replace` | on the other computer: like `<code>`, but a computer with chats of its own is asked first, and only an explicit `y` joins the shared chats; existing local chats stay here but stop syncing, shared memories and settings clear, and local provider keys stay here |
+| `/pair` | `/sync`, `/link`, `/laptop` | `<link>` | on a device that is already paired: opens a new device's request from the link it shows, with its name, system, time and a check number to compare, then `a` approves and `d` declines |
+| `/devices` | — | — | lists your devices with `●` online and `○` away; `n` renames this device, `r` asks before removing the computer under the cursor; only `y` removes it and any other key keeps it, and a removed device can only return as a new request you approve (`/settings` → `Devices` holds the same list, including this computer and `Add another device`) |
+
+The words to type are `/pair`, `/pair <code>`, `/sync`, `/link` and `/laptop`. All five open the same door. In a terminal `codeaf pair --code` shows a code and `codeaf pair <code>` uses one; bare `codeaf pair` requests approval by link instead. From the terminal, `codeaf devices` lists your computers, `codeaf devices permit <name> [--watch on|off] [--drive on|off]` shows or changes whether a paired computer may watch or type here, `codeaf devices revoke <name>` removes one, and `codeaf devices rename <name>` renames this computer. The page *Pairing your chats with a second computer* has the whole story: the three words, one attempt for each code, and what revoking cannot take back.
 
 ## Cache, display and export commands
 
 | Command | Aliases | Argument | Effect |
 |---|---|---|---|
+| `/setup` | — | — | prepare this machine: shows what this device lacks for the conversation (present, installable, impossible) and, for a chat that moved here, the folders it did not bring along, and does nothing else |
+| `/setup` | — | `now` | installs missing tools and rebuilds folders left behind by a move; asks first unless listed commands were approved or approvals are open |
 | `/cache` | — | — | how big the shared build cache is, and where |
 | `/cache` | — | `clean` | asks first, then deletes the cache to free disk — confirm with `/cache clean now` |
+| `/cache` | — | `clean now` | deletes the shared build cache now |
 | `/debug` | — | — | keeps the full record of **this conversation** from here on, and says which folder it goes to |
-| `/update` | `/upgrade` | — | installs the newest stable release and restarts this conversation on it |
-| `/update` | `/upgrade` | `<stable\|rc\|dev\|staging\|tag>` | installs that channel's newest release or one exact tag, then restarts this conversation on it |
+| `/update` | `/upgrade` | — | installs the newest stable release in the background for the next launch, and unpins |
+| `/update` | `/upgrade` | `<stable\|rc\|dev\|staging\|tag>` | installs that channel's newest release or one exact tag for the next launch; a tag pins the file there |
+| `/update skip` | `/upgrade skip` | — | answers an open update offer not now, for that release only |
+| `/update never` | `/upgrade never` | — | turns `automatic updates` off, so no release installs itself as codeaf opens or in the background; the setting row does the same |
 | `/copy` | — | — | enters copy mode (also ctrl+b) |
 | `/select` | — | — | hands the pointer back to the terminal (also ctrl+s) |
 | `/export` | `/save` | — | writes the whole conversation to a file |
@@ -276,7 +386,7 @@ aligned, each row with its alias tail. The first line is the product's own name,
 `codeaf` — the one place inside a conversation it names itself.
 
 Under the table `/help` prints the keys that have no slash command, including
-`ctrl+c`, `ctrl+o`, `ctrl+q`, `ctrl+e`, `ctrl+t` (a new chat), `ctrl+w` (close this tab),
+`ctrl+c`, `ctrl+o`, `ctrl+enter`, `ctrl+e`, `ctrl+t` (a new chat), `ctrl+w` (close this tab),
 `alt+t` (the task roster), `ctrl+l`, `alt+backspace` (the word kill), `ctrl+,`, `@path`,
 `alt+enter`, and `d` inside `/permissions`. The keys page covers those in full. The
 `ctrl+c` line reads `ctrl+c         quits everything · mid-turn it interrupts instead, like esc`.
@@ -285,13 +395,15 @@ Under the table `/help` prints the keys that have no slash command, including
 rows, directly under the `tab` row:
 
 ```
-alt+1…9        go to a place · in the tab bar's own order: home teams chats sessions spend settings standing memory search
+alt+1…8        go to a place · 1 home · 2 AI teams · 3 chats · 4 activity · 5 spend · 6 settings · 7 automations · 8 memory
 alt+.          on a place: what else is here · every key that place has, drawn
                on a place, tab is the next place · esc back
 ```
 
-On a Mac those read `opt+1…9` and `opt+.`; the substitution happens once, at the moment of
-drawing, and the words are the same.
+On a Mac those read `opt+1…8` and `opt+.`; the substitution happens once, at the moment of
+drawing, and the words are the same. The digits follow that list, not the bar's
+left-to-right order: `alt+8` is Memory, and `alt+7` is automations, which is on the bar
+only while you are in it.
 
 **One gesture, one spelling.** Wherever the sheet names the escape key it writes `esc
 back` — the places row, the task roster on `alt+t`, the conversation switcher on `alt+k`,
@@ -302,8 +414,8 @@ open to find out how many there are. The longer `esc leaves it as it was` is a d
 sentence and stays where it is: it is said over a value you were editing, and it means the
 edit is discarded, not that you moved.
 
-Two rows say what their key DOES rather than naming the thing it reaches: `ctrl+,` is
-`open settings`, and `n` on the `/standing` row is `keep it out of here`.
+A row may say what its key DOES rather than naming the thing it reaches: `ctrl+,` is
+`open settings`.
 
 The last line of `/help` is `session · <path>`, and it appears **only when the session
 has a file**. The path is written against your home — `~/.codeaf/v3/…` — so that it fits
@@ -327,11 +439,13 @@ The key is named on the first row of `/help` itself, and on the line every sessi
 with — `esc interrupts · ctrl+c quits · ? for help`. `/?` is also an alias of
 `/help`, and has been all along.
 
-`/quit` (or `/exit`, `/q`) **closes the conversation in front**, and it does it at once —
-it is typed out on purpose, so it is not asked twice. Your draft is written to disk
-synchronously first, with any message still waiting for an answer folded in underneath it,
-so nothing typed in the last moment is lost. Then that conversation's running turn is
-interrupted and its agent is closed for real.
+## /quit, /exit, /q and ctrl+c — leaving one conversation or all of them, and the warning when an automation is running
+
+`/quit` (or `/exit`, `/q`) **closes the conversation in front**, at once — it is typed out
+on purpose, so it is not asked twice. Your draft is written to disk synchronously first,
+with any message still waiting for an answer folded in underneath it, so nothing typed in
+the last moment is lost. Then that conversation's running turn is interrupted and its agent
+is closed for real.
 
 **If this terminal is holding another conversation, codeaf stays up** and the most recently
 open one comes forward, saying `closed · <the name of the one that went>`. `/quit` leaves
@@ -339,21 +453,34 @@ the program only when the conversation it closed was the last one. Home's page h
 whole arrangement under *Switch between projects without leaving*.
 
 `ctrl+c` is the other road out, it takes **one press**, and it closes **everything** —
-every conversation this terminal holds, not just the one in front. Nothing is asked and
-nothing is named first: your draft and anything waiting for an answer are written to disk,
-and codeaf exits. Work the codeaf service is running keeps going and is there when you open
-the workspace again; work running inside this terminal stops with it.
-While a turn is running `ctrl+c` interrupts the turn instead, and that press does not leave.
-The keys page has the whole rule under "Quitting codeaf".
+every conversation this terminal holds, not just the one in front. Your draft and anything
+waiting for an answer are written to disk, and codeaf exits. Work the codeaf service is
+running keeps going and is there when you open the workspace again; work running inside
+this terminal stops with it. While a turn is running `ctrl+c` interrupts the turn instead,
+and that press does not leave.
+
+**A running automation is no reason to ask.** Automations run only while a codeaf window is
+open, and closing the last one pauses them: a run it cuts off runs again, once, when a
+window is next open, and nothing is said about the cut-off attempt. Nothing is asked or
+named first. The keys page has the whole rule under "Quitting codeaf", and *Automations*
+the rest.
 
 ## /new — start another conversation in this project
 
 `/new` (or `/clear`, `/clean`, `/reset`) opens a fresh conversation on the same config,
 with a fresh agent and a fresh session file.
 
+On a current engine connection, opening runs in the background. The screen says
+`opening conversation… · esc cancels` while it prepares the conversation. Repeated
+Enter does not create another one. Words you type meanwhile belong to the new
+conversation and wait, unsent, in its box once it opens. Esc or clicking cancels the
+pending transition; the existing conversation and its unsent draft stay available, and
+anything typed for the new one comes back to this one, unsent.
+
 **It adds one rather than closing this one.** The conversation you were in is left open
 behind it — still streaming its turn, still running its tasks — and `tab` over an empty
-message box goes back. The **tab strip** above the transcript then shows both.
+message box goes back. An untouched new conversation has no tab. A draft or first
+sent message gives it a name, and the **tab strip** above the transcript then shows both.
 
 **The one exception is a conversation nobody has used yet**: no transcript, no turn ever
 run, nothing out and nothing waiting. That one is closed and replaced, because closing it
@@ -368,9 +495,7 @@ re-read from the new agent.
 the box goes with **you** rather than with the conversation: it is carried into the new one
 and cleared in the old, along with any message that was waiting for an answer.
 
-It ends with a note that says which of the two happened: `new conversation · <project>`
-when it added one, and `new session · <path>` — or just `new session` with no file — when
-it replaced a fresh empty one.
+It ends with `new conversation · <project>` whether it adds a conversation or replaces a fresh empty one. `<project>` is the folder’s base name, such as `proj-a`; no transcript path appears. With no project name it says `new conversation`.
 
 **How many conversations are already open is never a reason to refuse.** The ninth and
 the fiftieth `/new` open exactly like the first, and the one you were in is left running.
@@ -397,29 +522,36 @@ new session failed: <error>
 A close that fails says so and the surface continues. A launcher that cannot build the
 replacement says so, and nothing is replaced.
 
-## /compact — summarize the conversation now
+## /compact — shorten the conversation now
 
-`/compact` notes `compacting…` immediately and runs the compaction off the loop.
+`/compact` notes `compacting…` immediately and reduces older completed work, even below
+the automatic threshold. It first turns old tool results into pointers and folds older
+assistant work, which costs nothing. If enough older conversation remains, the conversation's
+own model writes a **summary** in the same pass, replacing older messages.
+Your three most recent messages and
+everything after them stay word for word unless a cut that keeps fewer is what reaches the
+line: codeaf chooses the cut that keeps the most and still gets under it — three, two, your
+latest with the reply before it, or your latest alone. When no cut can reach the line,
+`/compact` keeps all of your last three messages that exist, since summarizing more
+would not reach it either. With only two since the last summary, it keeps both; if
+there is too little before them, it writes no summary and says why. Only recovery
+from a refused request then keeps fewer. The
+latest message and the system prompt always stay word for word. The full record
+stays in the session journal, and the summary names that file.
 
-**There is no success message.** A compaction that worked is silent — the note that it
-started is all you get.
-
-A failure comes back as:
-
-```
-compact failed: <error>
-```
-
+Success reports `⚭ compacted · about N to M tokens` when the measured count fell, or
+`⚭ compacted` without a size when it did not; the figures are estimates, and the line
+stays in the conversation as the answer to your command. When nothing
+changed it says `nothing to compact — ` and why: for example `only ~400 tokens since the
+last summary — too little to summarize`, `there is nothing before your last 3 messages to
+summarize`, or `the model could not write a summary: ` and the reason. The status line's
+count drops as soon as the pass lands.
+Other failures say `compact failed: ` followed by the reason. The pass runs off the input
+loop, so the surface stays responsive, and a message you send while it runs is not held
+behind it; if that message is too long to send before the pass lands, it waits for the pass
+and then goes. A summary on a slow model can take a minute; the chat waits up to five. If the
+engine is still working after that, it says `still compacting — it is taking longer than usual and finishes on its own; the token count in the status line drops when it lands`.
 `/compact` has no argument form and no alias.
-
-**A compaction costs nothing and asks no model.** It is two mechanical passes over
-the messages this session already has: tool results the model has already used
-become pointers to their own bytes, and if that is not enough the oldest assistant
-work is replaced by one marker line naming how much went and where it can be read.
-Your own words are never folded. There is **no summariser** and there is **no
-`compaction` role in settings** — there was one, and it was a priced row wired to
-nothing. What the model is handed instead of a summary is the state card, which is
-maintained a little at a time by the reader that runs after each turn.
 
 ## /rewind — go back to an earlier point in the conversation
 
@@ -457,7 +589,10 @@ nothing to rewind
 ## /copy — read the conversation back and copy from it
 
 `/copy` freezes the visible conversation and enters copy mode. It is the same thing
-ctrl+b does. In copy mode ↑↓ move, `v` marks, `a` takes the block, `y` yanks.
+ctrl+b does. In copy mode ↑↓ move, `v` marks, `a` takes the block, and `enter`
+copies the selection (`y` also works). The status says `COPY · clipboard sent`
+after the clipboard write is sent to your terminal; terminal clipboard permissions
+still apply. `esc` leaves copy mode.
 
 **`/copy` silently does nothing in two states**, with no message either way:
 
@@ -558,11 +693,13 @@ Tab completes the path as you type it.
 ## Does export save to my laptop — /export writes this conversation here
 
 `/export` (or `/save`) writes the **whole** conversation to a markdown file somebody else
-can read. It is built from the full transcript, not from the tail on screen.
+can read. It is built from the full journal — including turns from before `/compact` — not
+from the tail on screen.
 
 With no argument the file lands in the local root under a name derived from the session,
-like `20260817-150405_a3f2-port-the-resume-picker.md` — the transcript file stem plus the
-session name in kebab case, clipped to 48 characters. With neither file nor name it is
+`transcript-<session name>.md` (like `transcript-port-the-resume-picker.md`) — the
+transcript file stem plus the session name in kebab case, clipped to 48 characters, or
+`transcript.md` before the conversation has a name. With neither file nor name it is
 called `conversation.md`.
 
 With a path, `~` is home, a bare name is under the conversation's directory, and an
@@ -715,15 +852,16 @@ The labels come in this order, and each is dropped when its value is empty: `ses
 `task` (only inside a task room), `model` (the full routing address, with `:level` when a
 reasoning level is set), `crew`, `task model` (only in a room), `served`, `search`,
 `approvals`, then the telemetry words — `spend`, `cache`, `context`, `compacts at`,
-`compaction`, `background`, `changes`, `rate`, `open`, `watching`, `speed`, `connection`,
-`state` — then `tasks`, `keeping watch`, `place`, `keys`, and last `build` and `file`.
+`compaction`, `background`, `changes`, `rate`, `open`, `speed`, `connection`,
+`state` — then `tasks`, `automations`, `place`, `keys`, and last `build` and `file`.
 Labels are padded into two aligned columns.
 
-Four other words are facts this command and the phone's sheet carry and the status row
+Three other words are facts this command and the phone's sheet carry and the status row
 does not: `changes` (`Σ +128 −14`), `rate` (`1.2k tok/s avg`, this turn's output over its
-whole wall time — the right edge of the row shows the live `38 tok/s` instead), `open`
-(`2 open · 1 waiting`) and `watching` (the standing count, which is drawn at the foot of the
-task column). `crew` is a fifth and has its own line above.
+whole wall time — the right edge of the row shows the live `38 tok/s` instead) and `open`
+(`2 open · 1 waiting`). `crew` is a fourth and has its own line above. `automations` is
+there only while something is on the clock or running —
+`3 on the clock · next weekly update Mon 12 Oct at 09:00 · 1 running` (*Automations*).
 
 The `crew` line sits directly under `model` and says the crew is auto, with any seat you
 pinned after it:
@@ -738,6 +876,11 @@ is where it is read. Every ordinary launch has a crew — auto is an answer, not
 so the line is always there; the one session that shows none is a **remote** one opened
 with `--host`, where the crew belongs to the other machine.
 
+In a chat opened live from another of your computers (*Remote control*), `/status` adds a
+`road` line that says how the view travels: `live · direct` between the two computers, or
+`live · relay` through the server in between. It follows the road the view is on right now, with no
+notice when it changes, and an offline copy and an ordinary chat draw none.
+
 `/status` differs from the on-screen status sheet in two deliberate ways:
 
 - The session **file** is added. A path is a thing you copy into another program.
@@ -749,13 +892,13 @@ Over `--host` the `place` and `file` values are written in full as `machine:/pat
 ## Is the asking on — what `/status` says under `approvals`, and where the YOLO badge went
 
 `/status` carries the tool gate's posture on a line of its own, labelled `approvals`, in
-the engine's posture words: `ask` (it asks you), `guardian` (a small model answers the
-plainly safe ones first), `allow` (it runs things without asking) or `deny` (it refuses).
+the person's words: `asks` (it asks you), `guardian` (a small model answers the plainly
+safe ones first), `YOLO` (it runs things without asking) or `blocks` (it blocks every call the rules do not name).
 It is **this conversation's** posture — the one the `◇` cell on the legend shows — whichever
 setting decided it. `/status --json` carries the same fact under the `approvals` key, and
 the phone's status sheet has the same row.
 
-The legend spells that fact as a cell: `◇ asks`, `◇ guardian`, `◇ YOLO`, `◇ refuses`. The
+The legend spells that fact as a cell: `◇ asks`, `◇ guardian`, `◇ YOLO`, `◇ blocks`. The
 status line draws `YOLO` only while the gate is open **and** the legend has no cell — a
 conversation whose engine has no approvals door — because there a permanent badge is a badge
 nobody reads. The welcome box draws neither the cell nor the badge: the legend and its cell come up the
@@ -765,9 +908,12 @@ cell, `◇ on its own`, and the badge stays off. A page has room for the whole a
 names the posture whichever it is.
 
 The cell, the badge and the line always agree, because all three read one posture. Walk
-it with `alt+a` and all three move on the keystroke; change "ask before running" in
+it with `alt+a` and all three move on the keystroke; change "tool approvals" in
 `/settings` and they move together for a conversation that follows the rows, or the panel
 says `saved · from the next session`.
+
+A running engine reading the same settings picks up the changed rules before
+its next tool decision even when the panel could not push them immediately.
 
 The one session with no `approvals` line is a remote one whose engine carried no posture
 over the wire. The gate there is the far machine's, and a line drawn from this laptop's
@@ -808,20 +954,14 @@ pipe it into and it is not written to a file. That also means it is wrapped to t
 of your terminal, so text copied off the screen carries the line breaks the frame put in
 and the note's leading `· `; strip those before feeding it to a parser.
 
-## /search and /spend — the typed doors onto those two places
-
-`/search` opens the **search place** — everything that has been said on this machine,
-found by the words you remember of it. It is the same place `alt+9` opens and the same
-place `tab` walks to. It takes no argument: the place *is* a box, and typing in it
-searches. With the **memory** row off nothing said is indexed, and the place says so and
-searches nothing — find the conversation from home's box instead (see the *places* page).
+## /spend — open the machine-wide spending page
 
 `/spend` opens the **spend place** — what this machine has cost, by the day, by the model
 and by what it was for. It is the same place `alt+5` opens.
 
 **`/spend` used to be an alias of `/cost` and is not any more.** The two answer different
 questions: `/cost` is *this conversation's* bill, printed into the conversation, and the
-spend place is *the whole machine* — every window, every task and every standing run,
+spend place is *the whole machine* — every window, every task and every automation's run,
 including a session opened from another machine over `--host` whose calls are still made
 here. The word `spend` belongs to the bigger reading, so the one guess most people make
 now lands on the place. `/cost` keeps `/usage` and `/tokens`.
@@ -872,30 +1012,54 @@ the same row the Spending tab writes through.
 | `/budget` | opens the Spending tab on `per day` |
 | `/budget 50` | sets the day's limit to $50 |
 | `/budget none` | removes the day's limit — the row then reads `no limit` |
+| `/budget conversation 20` | sets the open conversation’s limit to $20 immediately and saves the default |
+| `/budget conversation none` | removes the open conversation’s limit |
 | `/budget plan 20` | sets one row by name |
 | `/budget plan` | a row named with no figure opens the tab on that row |
 
+If a turn says `conversation limit reached`, use `/budget conversation 20`
+(or another amount above the recorded spend), then send the message again — `↑`
+brings it back, since the box is cleared on enter. `/budget 20`
+changes only the daily limit and cannot release a conversation's separate cap.
+The refusal names `/budget conversation`; a daily refusal names `/budget day`.
+With no amount, either command opens settings on the corresponding row. A failed
+live update says `saved for the next conversation · this one still has its previous limit`.
+
 The row names it takes are **`day`** (`daily`, `today`), **`conversation`** (`chat`,
-`session`), **`plan`** (`plans`, `ask`) and **`practice`** — the four rows that can be
-edited. There is **no `/budget task`**: the per-task limit for an ordinary `/task` is set in `/crew`, with
+`session`) and **`plan`** (`plans`, `ask`) — the three rows that can be edited. `/budget
+practice` answers `There is no practice limit any more — codeaf no longer practises on its
+own. Use /budget day, /budget conversation or /budget plan.` There is **no `/budget task`**: the per-task limit for an ordinary `/task` is set in `/crew`, with
 `/crew cap task <$>`. senior-dev has a separate ceiling for each run; see its page
 for the shell flags and conversation limits that can lower it.
 
 A write says back what it landed, in the tab's own words for that row — `per day · $50`,
 or `per day · no limit`. A figure it cannot read is refused in the row's own words with
 the rows listed after it: `that's not a dollar amount — a number, or none for no limit ·
-rows: day, conversation, plan, practice`. A row this machine does not have answers `that
+rows: day, conversation, plan`. A row this machine does not have answers `that
 limit is not on this machine`.
 
 The `$` is optional, and the amount can be a word — see the next section.
 
 ## /cache — the build cache, disk space, and why codeaf is using so much disk
 
-`/cache` prints one line: how big the shared build cache is and where it lives —
-`~/.codeaf/cache`. That directory holds the toolchain caches task workers fill as they
+`/cache` prints one line: how big the shared build cache is and where it lives.
+New caches live under `~/.codeaf/cache`. That directory holds the toolchain caches task workers fill as they
 build — go modules and build outputs, npm, pip, cargo — shared across sessions so the same
 module is downloaded once instead of per task. It can quietly grow to hundreds of
 megabytes; that growth is this cache, not your conversations.
+
+With the experimental private-task switch on Linux and macOS, project caches
+also live beneath this cache directory and are reused by tasks
+using the same working root. Older admitted cache locations remain in use;
+`/cache` includes them in its size and lists them before an explicit clean.
+Temporary files and saved work are outside the cache cleanup.
+
+The desktop engine also keeps rebuildable task-list answers in
+`~/.codeaf/cache/app-tasks`, capped at 96 MiB total and 256 files. Oldest files
+are evicted first. The engine prunes entries for missing or deleted conversations
+on its first inventory scan and once per minute while running; deleting a
+conversation in the app drops its entry immediately. Cleaning this cache makes
+the next task listing rebuild its answer.
 
 With nothing in it, `/cache` answers `the cache is empty · ~/.codeaf/cache`.
 
@@ -931,7 +1095,8 @@ deletes anything; `codeaf cache clean --yes` skips the question for scripts.
 
 **What `/cache clean` will not do:** it does not delete conversations, reset the
 dashboard, or forget memories. To start a fresh conversation the command is `/new`;
-memories are dropped with `/forget`.
+a memory is forgotten on the Memory tab (`→` then `f`, or `delete`), or by asking. There is no
+`/forget` command any more.
 
 ## /model — pick a model
 
@@ -940,8 +1105,12 @@ place with a short list of models under it. It is bottom-anchored, so the conver
 shrinks above it and nothing pops up over what you were reading. Pressing the model's
 name on the legend line above the box opens the same picker.
 
-Models from connected providers sit under their provider's name as a dim heading, default
-provider first; a custom provider's heading is the name you gave it.
+With only OpenRouter connected, models have no provider heading. OpenRouter is
+absent without its key: with only Ollama connected, the list contains only Ollama's
+installed models. When direct providers are connected, models sit under their
+provider's name as a dim heading; OpenRouter comes first when it has a key, followed
+by the connected providers in your saved order. A custom provider's heading is the
+name you gave it.
 
 `/model <slug>` switches straight to that slug: no list, no confirmation, and no check
 that the slug exists in any list. If the slug is in no known list, the context window is
@@ -963,20 +1132,36 @@ thinking control takes. enter switches.
 provider or `auto`; enter pins, ← or tab walks back out. *Providers → Pinning one provider yourself*
 has the rest.
 
-**Enter chooses and the list stays up; esc is the way out.** Pressing enter on a row
-switches to it there and then and leaves the list on screen, so you can compare two models
-by their prices, switch, and switch back without reopening anything — and the mark moves to
-whatever you just chose. The same is true of a provider inside a fold: enter pins it, the
-list stays.
+**Enter on a model selects it and closes the list immediately.** The keyboard returns
+to your half-typed draft or the settings page that opened the list. To compare another
+model, reopen the picker. Enter with no matching model leaves the list open and changes
+nothing. Enter inside a provider fold keeps its controls open, including when it opens
+OpenRouter's machines or pins a provider.
 
-esc itself changes **nothing** — it closes the list and gives your half-typed draft and the
-frame back as they were. What enter already did is already done; esc does not undo it. The
-filter is forgotten when the picker closes.
+Esc closes without choosing another model and restores the draft and frame. Provider
+changes already made stay done. The filter is forgotten when the picker closes.
 
-The cursor opens on the model in use, which is also the marked row, so enter with nothing
-typed confirms rather than changes. Emptying the filter with ctrl+u puts it back there.
+## Where the /model cursor opens — Enter confirms the model in use
 
-The placeholder in the empty filter box reads:
+Every model list opens on the model it holds: `/model` opens on the model in use,
+highlighted and on screen on the first frame, so enter with nothing typed confirms it.
+A settings slot or role, a task's model word, home's draft, the task composer's `alt+o`
+and a lane list or chip likewise open on their held model. A refresh puts the cursor
+back on that model, keeping the typed filter; `ctrl+u` emptying the box returns there
+too. If the held model is absent, the cursor rests on the first selectable row, skipping
+unavailable notices. `/model <query>` and typing a filter start the narrowed list at
+its first row.
+
+The model in use is bold in the accent with no band of its own. The cursor supplies
+the highlighted band, and hovering another row lifts that row too. Arrows, page keys
+and the wheel stop at the list's ends with the cursor visibly on screen, counting the
+headings and extra lines. The wheel walks the open model list, three rows a notch,
+in `/model`, settings slots and roles, home's draft and the task composer; the page
+beneath stays put until the list closes.
+
+## Model picker filter box and key hints
+
+The model picker's empty filter box reads:
 
 ```
 filter by name · ctrl+r refresh
@@ -1000,23 +1185,29 @@ back` — the foot names whichever key actually works at that moment. What is le
 the box is the name of the box and the one key that is about the LIST rather than about the
 row under the cursor.
 
-Choosing a model sets it on the agent, teaches the surface its context window and tells
+## Choosing a model and saving it for the next launch
+
+Choosing a model in `/model` sets it on the agent, teaches the surface its context window and tells
 the session — compaction fires at a fraction of that window, so this is not decoration —
 notes `model · <model>`, and writes the choice into your profile, so the next `codeaf`
-opens on it. Over `--host` the switch takes for the session and is not written down: the
+opens on it if it is still in the available model list. Otherwise a local launch chooses
+an available chat model; with no known models, it holds the draft until discovery supplies
+one. Over `--host` the switch takes for the session and is not written down: the
 model a remote session opens on is that machine's to resolve.
 
 ## What the model picker lists, and what it will not do
 
 At launch, codeaf fetches a connected provider's model list once if it has an empty cached list.
 After that, `ctrl+r` asks for a fresh list (see "Refreshing the model list" below).
-The list is what is already known, tried in this order,
-each rung used only when the one above it came back empty after filtering:
+The list offers models only from usable provider connections: a key, a signed-in
+account, or an explicitly anonymous connection such as Ollama. With only Ollama
+connected, only its installed models appear. With several providers connected, their
+models appear together. An unconnected provider contributes no rows, even when its
+public catalog or cache is available.
 
-1. the catalog handed in at launch,
-2. `~/.codeaf/v3/models.json`,
-3. five names this build remembers: `deepseek/deepseek-v4-flash`, `openai/gpt-4.1-mini`,
-   `anthropic/claude-sonnet-4.5`, `google/gemini-2.5-flash`, `moonshotai/kimi-k3`.
+Each provider contributes its known catalog, or its own cached list while discovery
+is warming. A known catalog is authoritative; an empty list never adds built-in
+model guesses. Slots still keep only models with their required capabilities.
 
 Filtering is over the model's **name** and nothing else — no word in the box means
 anything but itself. It splits your text on whitespace and every word must match, each
@@ -1067,7 +1258,9 @@ Limits:
 ## Refreshing the model list — a new model came out but it is not in /model; the model list is out of date
 
 The list `/model` shows is fetched from the router at most once a day, so a model a
-provider shipped this morning may not be in it yet. With the picker open, press
+provider shipped this morning may not be in it yet. When the saved list is more than a day
+old, codeaf starts with it anyway — starting never waits on that fetch — and fetches the
+newer list in the background, so it is there the next time codeaf starts. With the picker open, press
 **`ctrl+r`** to fetch the newest list now from the router and every connected provider
 that lists models. Each provider's group fills as its answer arrives; one provider's
 failure does not stop the others. The placeholder names it — `ctrl+r refresh` —
@@ -1099,6 +1292,10 @@ machine, whose list of names the picker shows.
 surface `codeaf resume` opens on. The list is resolved at that keystroke, so a
 conversation you had in another terminal since is in it.
 
+While the list loads, it says `reading saved conversations… · esc cancels`.
+You can type a filter immediately or press esc to leave. A late result never
+reopens a picker you cancelled, and enter waits until the list is available.
+
 A filter box takes the input line's place. Type to filter, ↑↓ to move, pgup/pgdown by 10.
 The filter ranks over the name and the description together, every token matching, prefix
 beating substring beating subsequence — which is why typing `migration` finds the session
@@ -1109,9 +1306,10 @@ esc leaves the conversation exactly as it was.
 Ten rows show, each a name, a description and an age. The name climbs a ladder: the title
 the session gave itself, else the first seven words you said in it, else the transcript's
 file name — then title-cased, with small words left lowercase and nothing ever
-lowercased, so `OpenAI` keeps its shape. The description is the last thing that happened,
-capped at 80 columns. The age (`2h ago`, or a date past a month) is reserved first and
-never cut. **Ids and file names appear nowhere.**
+lowercased, so `OpenAI` keeps its shape. A name that is still a `!` command is the
+exception: it is shown as typed, clipped only to fit, never title-cased or cut to seven
+words. The description is the last thing that happened, capped at 80 columns. The age
+(`2h ago`, or a date past a month) is reserved first and never cut. **Ids and file names appear nowhere.**
 
 The cursor opens on the conversation you are already in. enter on another row closes this
 agent, interrupting a running turn first, opens the chosen transcript, clears everything
@@ -1168,7 +1366,7 @@ box, opens it on a one-conversation machine and on an empty one alike, and over 
 it opens the far machine's.
 
 There is no argument form. There are three other ways in: **`alt+1`**, home being the first
-of the six words on the tab bar; **`space` twice** on an empty box; and **`tab`** from any
+of the eight words on the tab bar; **`space` twice** on an empty box; and **`tab`** from any
 other place.
 
 **It is seven panels**, in one column under 110 cells, two from 110 and three from 170,
@@ -1176,14 +1374,15 @@ always in one order: an unheaded list of open tabs followed by up to three dimme
 closed conversations, `needs you` (every question waiting on you, a digit answers the
 top one from anywhere), `projects` (click a folder to select it for the next message),
 `tasks` (the last day's tasks, running or landed, newest first), `since you left` (what landed while you were
-away), `spend` (today and the fortnight) and `standing` (standing orders, soonest first).
+away), `spend` (today and the fortnight) and `automations` (every automation that will run
+again, soonest first; it and every row open `/automations`).
 Which column a panel stands in follows what it holds: the panels with rows fill the **field**
 at the left, and the **rail** at the right holds `projects` and `spend` at its top with the
 quiet panels under them. An empty panel keeps its heading and one dim line naming what
 arrives there.
 
-`↑`/`↓` walk a column, `←`/`→` cross columns, `enter` opens, `esc` closes back into the
-conversation you came from. **Typing does two things at once**: what you type is a new
+`↑`/`↓` walk the field, `→` opens a row's verbs and `←` closes them (no arrow crosses
+columns), `enter` opens, `esc` closes back into the conversation you came from. **Typing does two things at once**: what you type is a new
 conversation waiting to be sent AND a live search over every project on the machine — the
 panels give way to the matches, with `start a new conversation: "…"` directly above the box
 holding the cursor, so type-and-enter still starts a chat. **A line that starts with `/` is
@@ -1192,6 +1391,12 @@ the command list*). The box says `› type to search or start something new` and
 names the available draft controls:
 `alt+p project · alt+e effort · alt+a approvals · alt+k chats · / commands`. The arrow, `enter`, `ctrl+o` and `tab`
 keys still work, without hints on this row.
+
+Starting or reopening a conversation from home leaves the screen responsive while
+it opens. Your message is sent only after that conversation is ready. If opening
+fails, home keeps your draft and shows the reason. Editing or navigating while it
+opens cancels that pending transition, so a late reply cannot move you elsewhere
+or send the earlier draft.
 
 Search matches conversation names, project names, task titles and **what tasks came to** —
 the one-sentence outcome — so `postgres` finds the chat whose work mentioned it, including
@@ -1245,7 +1450,7 @@ time — an armed row first, then the panel.
 The heading is `what runs without asking`, drawn whether or not anything is under it. A
 `$` marks a row about one shell command, a `◇` (or `o` in linear mode) a row about a
 whole tool. The dim tail carries only what the heading did not already say: `every call`
-for a tool row, `refused` for a deny, `asks every time` for a prompt, and nothing at all
+for a tool row, `block` for a deny, `ask` for a prompt, and nothing at all
 for an ordinary shell allow. With nothing banked you get the heading and nothing under it.
 
 Shell command rules keep the order they were written in, because first match wins. Tool
@@ -1354,46 +1559,50 @@ That one sentence covers every way of having none — no registry wired, a regis
 nothing in it, and **every `--host` session**, because the registry lives on the far
 machine. No list opens behind it. See the *Subharnesses* page for the card and its keys.
 
-## /standing — the command's two forms, bare and with words after it
+## /automations — the list of what runs on a clock, and the typed forms add, edit, run, pause, resume and delete
 
-`/standing` (or `/orders`) has two forms, and they do different things. The words form
-leads — making an order is what the command exists for; the page is the follow-up.
+**Bare, `/automations` opens the automations place** — the same place `alt+7` opens: every
+reminder, piece of scheduled work and watch codeaf runs on a clock while it is open, one
+row each with its kind, its schedule, where it is now and how its last run went. `enter`
+opens a row's history; `→` draws its verbs — `r` run now, `s` stop the run, `p` pause or
+resume, `e` edit, `d` delete, `o` open where it was asked. With none saved it opens all the
+same, on its heading and
+`reminders, scheduled work and watches · "remind me at 6" or "every morning at 9"`.
 
-**With words after it, those words become a new standing order.**
+**With words after it, it is one of six exact forms**, read with no model in between:
 
 ```
-/standing always run the tests before you say you are done
+/automations add leave at 18:00 say "time to leave"
+/automations edit 3f2a9c every 30m
+/automations run 3f2a9c
 ```
 
-The tag form works in the middle or at the end too: `always run the tests /standing` and
-`always /orders run the tests` hand the remaining sentence through the same door. Press
-backspace immediately after the tag to make it plain words instead.
+`pause`, `resume` and `delete` take the id the same way; its first few characters are
+enough when no other id starts the same way. `add` and `edit` end on a card —
+`save this automation?` or `save this change?` — answered `1 Save` or `0 Don't save`, and
+nothing is saved before it. `run`, `pause`, `resume` and `delete` do not ask: typing the id
+is the confirmation. Any other first word says
+`unknown "<word>" — the forms are add, edit, run, pause, resume and delete`, and a window
+that cannot keep automations says `this window cannot change automations`.
+*Automations* has every clause and every refusal.
 
-They go through the same deliberate door `ctrl+enter` opens: codeaf is told to shape the
-sentence into a standing order's card — when it wakes, what it does, how far it reaches —
-and it never carries the sentence out as one-off work as well. Nothing stands until you
-answer the card. A sentence that cannot stand at all gets one short line saying so and
-nothing else. Typed while an answer is still arriving it waits above the box and goes
-through the marked door when its turn comes. On a build with no ambient side it says
-`nothing here can hold a standing order` and sends nothing.
+**The command list carries two rows**: `/automations`, whose tail reads
+`what runs on a clock · run, pause, edit or delete one`, and `/automations add <title> …`,
+whose tail reads `…or add one exactly, read back on a card first`. The `+ /automations` row
+in the column on the right puts `/automations ` in your box.
 
-**Bare, it opens a page.** A short list under the message box of what stands over this
-conversation, on up to three shelves, with `p` to pause one, `s` to stop one, `n` to except
-this place and `enter` to open the conversation that asked for it. With nothing standing it
-opens all the same, on its heading `standing orders` and one dim line:
-`reminders, watches and routines · "remind me at 6" or "every morning at 9"`
-Nothing is written into the conversation either way.
-
-Nothing on the page is ever named at the command line — the words are always a new order,
-never a query, because the only way to name one is to read it off the page first.
-
-**The command list carries both rows, the words form first**: `/standing <words>` whose
-tail reads `keep this true · a card, never work done once`, and under it `/standing` on
-its own, whose tail reads `…or what stands over this conversation · stop, pause or not
-here`. Pressing the words row puts the command in your box rather than running it. The
-`+ /standing` row at the foot of the column on the right does the same thing.
+You rarely need the typed forms: say it — "remind me at 6", "every Monday at 9, draft the
+weekly update" — and it is proposed on a card. `/standing` and `/orders` are gone.
 
 ## /task — start work you can walk away from
+
+`/task --on <computer> <brief>` runs a task in its own copy on a paired computer
+running `codeaf serve --take-tasks`, while the chat stays here. Quote shown names containing
+spaces: `/task --on "mac mini" Fix the export`. `--best` or `--cheap` may go on
+either side of `--on`; `solo` follows the flags. `here` and `this computer`
+choose this computer. The flag is offered only where paired tasks are available;
+Linux and macOS are supported on both ends, Windows not yet. See *Tasks on
+another computer* for placement, the **Run tasks on** default and `run it here`.
 
 `/task <brief>` starts work directly from the words after the command; the brief does not
 pass through the conversation model. **Nothing is waited for in front of it**: the task
@@ -1415,7 +1624,7 @@ The row is called by the first words you typed for a second or two, and then by 
 name a small model gives it.
 
 When a `/task` runs on the run engine (*The worker harness* page), the row it writes to the
-tasks place carries the step its worker is on **right now** — the running glyph `◐`, the shell
+activity page carries the step its worker is on **right now** — the running glyph `◐`, the shell
 lead `$` and the command — with the task's `N steps · $0.11` under it. The line is there only
 while a step is in flight, and goes the moment the command ends.
 
@@ -1423,10 +1632,10 @@ while a step is in flight, and goes the moment the command ends.
 strips the tag and takes the remaining words through this same road. Backspace
 immediately after the tag makes it plain prose.
 
-**A bare `/task` opens the full-screen task page** — the same page `/history` and `ctrl+.`
-open, holding every task this project has ever run. It does *not* print a usage line, and
+**A bare `/task` opens the full-screen activity page** — the same place `/history` and `ctrl+.`
+open, holding this machine's conversation and task record. It does *not* print a usage line, and
 it starts nothing. On a project that has never run one it opens the page anyway, headed
-`tasks` over one line: `work you send off with /task lands here, and its record stays`. The `+ /task`
+`activity` over one line: `work you send off with /task lands here, and its record stays`. The `+ /task`
 row at the foot of the task column types `/task ` into your box, which is why the word on
 its own has an answer worth giving.
 
@@ -1449,7 +1658,7 @@ happened:
 `/task adaptive` on its own, with no brief after it, starts nothing and prints the usage
 line instead: `usage: /task <brief> · /task solo <brief>`.
 
-The `starting a task` row in `/settings` → Session decides what the plain form does:
+The `task planning` row in `/settings` → Tasks decides what the plain form does:
 `sized` is the default and is the behaviour above, and `single` always starts one worker
 and does not read its width at all. `solo` typed on the command line overrides the row
 either way. Two of the row's old answers are gone — `ask` with the two-choice list it
@@ -1504,43 +1713,30 @@ and nothing to walk between — the arrows keep their ordinary meaning — and w
 forming there is no head that counts, only the block described under *Why is there a line
 next to my task*. A typed `/task` never joins the block: it has no wait in front of it.
 
-## /history — the task history command: past tasks, every task this project has run
+## /history — task history in the activity page, including past tasks
 
-`/history`, or `ctrl+.`, opens a full-screen page holding the project's whole task record:
-this conversation's work **and every earlier conversation's**. It is the one place that
-answers "what did we do about this last week" — the roster's column beside the conversation
-is built from this session's own work, and carries only a short dulled note of the rest.
+`/history` opens the full-screen `[activity]` place, the same destination as `ctrl+.`,
+`alt+4` and a bare `/task`. It lists this machine's conversations and their nested
+tasks across projects and earlier sessions. The column beside a conversation holds
+that conversation's tasks; the activity page holds the broader record. There is no
+`/tasks` command. `/task <brief>` and `/task solo <brief>` start work; `/history`
+only opens the record.
 
-**It is not `/tasks`, and there is no `/tasks` command.** `/task <brief>` and its `solo` form
-mean *give codeaf work*; this page starts none, so it does not share their word. Typing
-`/history` is the only slash form — but the PLACE this opens is called `tasks` on the tab
-bar, and **`alt+4`** and `tab` reach it without a command at all. The word is a place, not a
-command.
+The place groups conversation trees under `running` and `completed`, with each
+task's state on its row. A conversation with a live or unanswered task stays under
+`running`; its tree moves to `completed` when the work settles. The lists start
+newest first and their age heading reverses the order. Rows can be folded.
 
-Two sections. `running` is the tree of everything still going, drawn whole, with each task's
-current call, clock, tokens and spend under its name — and a row a run writes there carries
-the step its worker is on right now: the running glyph `◐`, the shell lead `$` and the command,
-with the task's `N steps · $0.11` beneath it. `earlier` is a flat list, newest first, of
-everything the project has finished — one line each, the same rows the `@` list offers.
+**Type to filter.** Printable keys, including spaces, narrow the list. The box
+at the foot says `› type to filter this list`; `backspace`, `ctrl+w` and `ctrl+u`
+edit the filter. `esc` clears a filter first, then closes the place. `↑`/`↓`
+move through rows. `enter` opens a task this conversation holds in its room;
+otherwise it opens that task's record card. `→` opens the row's available
+actions. Another window's running task can be opened or located when its row
+offers that action.
 
-**Type to filter.** Any printable key, spaces included, narrows both sections at once
-against the titles, the ids and the outcomes; the bottom of the page shows what was typed
-as `filter · port`, and a section with no match disappears entirely. `backspace`, `ctrl+w`
-and `ctrl+u` edit it. `esc` clears the filter first and closes the page on the second press.
-
-`esc` closes it. `↑`/`↓` move, `enter` opens the row: a task this session is holding opens
-its room, and a task another conversation ran goes into your message box as
-`@its-name` — that conversation is closed, so there is no room to open, and the mention is
-what carries its outcome and its transcript to the model when you send.
-
-Its `running` section also carries **a row for each task every other codeaf window open on
-this directory has out right now**, marked `another window` on the right. Those rows take
-no cursor and `enter` does nothing on them: there is no room here and nothing has landed for
-a mention to point at. They are how you find out that the directory is busy somewhere else.
-
-On a project that has never run a task the page opens on its heading and one line,
-`work you send off with /task lands here, and its record stays`. The tasks pages describe the
-page in full.
+On a machine with no task record, the place still opens under `activity` with
+`work you send off with /task lands here, and its record stays`.
 
 ## /crew — the crew panel, and the three seats a task runs on
 
@@ -1605,7 +1801,7 @@ status sheet. Change that machine's profile there.
 ## /connect — your connected accounts
 
 `/connect` (or `/connections`) opens the connect panel. Its pinned `providers` group
-holds the six built-in model providers plus every one already connected; the account
+holds every built-in model provider plus every one already connected; the account
 catalog groups follow it. The Codex row says `browser`; enter opens the sign-in road and
 the waiting card keeps the address available to copy. The other listed providers say what
 they need. Pick a row and connect it. There is no argument form. **Custom OpenAI-compatible API** connects a custom provider: it asks for a
@@ -1648,8 +1844,8 @@ this split when it opens; configure the remote profile on that machine.
 ## /settings, /set, /config — opening and navigating settings
 
 `/settings` (or `/set`, `/config`, or ctrl+,) opens a fullscreen page: a tab bar over the
-codeaf settings, plus a tab of connected accounts. It was the first of the three fullscreen
-pages here — the others are `/history` (the task page, ctrl+.) and `/home` — and **only one
+codeaf settings, plus tabs for connected accounts and paired devices. It was the first of the three fullscreen
+pages here — the others are `/history` (the activity page, ctrl+.) and `/home` — and **only one
 of the three is ever up at a time**: opening any one closes the other two.
 
 Moving in it:
@@ -1657,7 +1853,7 @@ Moving in it:
 - ↑ / ctrl+p and ↓ / ctrl+n move a row at a time. Headings are stepped over, never landed
   on. pgup/pgdown move 16. home/end jump to the ends.
 - ← and → switch sections, clamping at the ends rather than wrapping. **`tab` no longer
-  does**: it is the way to the next place — home, tasks, standing, memory, spend, search,
+  does**: it is the way to the next place — home, AI teams, activity, memory, spend,
   settings — here as everywhere else, and `shift+tab` walks that circle back. The panel's own
   bar is the second one, under the places' bar.
 - **Any printable key types into a search box** that filters across all tabs at once,
@@ -1670,12 +1866,17 @@ Moving in it:
 - A click on a tab word switches tabs. A click on a row **selects** it, and a second click
   on the already-selected row **acts** on it. One press never does both.
 
-esc backs out one layer at a time: the search first, then anything the `Connections` tab
-has standing open, then the panel. The head line says `esc close` on the right. The
+Choice settings open a list with the current value marked; Enter or a click chooses
+and saves. Text and number editors offer adjacent Save/Cancel controls. Invalid
+input keeps the draft and shows its error beside it. Escape cancels an open editor
+or choice list without saving.
+
+esc backs out one layer at a time: the search first, then anything the `Connections` or `Devices` tab
+has open, then the panel. The head line says `esc close` on the right. The
 bottom legend normally reads
 `↑↓ move · ←→ tabs · enter change · type to search · esc close`.
 
-Only the selected row shows its description, at most two wrapped lines. A `•` (or `*` in
+Selected and hovered rows share a stable description area with scope and known restart requirements. A `•` (or `*` in
 ASCII) before a value means you changed it from the untouched default. `set by <NAME>`
 after a value means an environment variable holds it.
 
@@ -1687,11 +1888,12 @@ Every change made in the settings panel goes through the settings registry and i
 **saved to your global profile**.
 
 So does a change you ask codeaf for. There are **two doors onto one file**: the panel,
-and the `change_setting` tool codeaf reaches when you say "set my daily budget to 5" or
-"use a different model for planning". Both go through the same registry, take the same
+and the `change_setting` tool codeaf reaches when you say "hide hints" or
+"expand completed tool details". Both go through the same registry, take the same
 validation, refuse in the same words, and land in the same `config.json` — so a row you
 change by asking is a row you find changed in the panel, and the reverse. `settings` is
-the read beside it, listing every row by the key `change_setting` names. Which rows
+the read beside it, listing live-chat rows by the key `change_setting` names. It uses
+the same categories and labels as the panel and explains raw write values. Which rows
 codeaf refuses to change for you, and why, is on the permissions page.
 
 The project layer, `<workspace>/.codeaf/config.json`, is deliberately not writable from
@@ -1743,7 +1945,7 @@ Refusals inside the panel, exactly as written:
   they say `that model is chosen where its session is opened`.
 - Any refusal from the settings registry is shown on the foot line in the registry's own
   words. Nothing is swallowed.
-- A search that matches nothing says `nothing matches`. The `Connections` tab has its own
+- A search that matches nothing says `nothing matches`. The `Connections` and `Devices` tabs have their own
   sentences.
 
 ## config.json keys are not read — why codeaf says a setting I wrote is ignored
@@ -1759,191 +1961,51 @@ config.json keys are not read: models, tiers; anything set under them is ignored
 
 It names every unread key, sorted. It is said **once per profile for that set of keys**:
 the next launch with the same keys says nothing, and a set that changes — a key added
-or taken away — is said again. It is not a tip, so turning tips off in the Display
-tab's `hints` row does not hide it, and a conversation over `--host` says it about the
+or taken away — is said again. It is not a tip, so turning tips off in the General
+category's `show hints` row does not hide it, and a conversation over `--host` says it about the
 profile on the machine running the work. Nothing is rewritten: to act on it, move the
 value to the key a settings row names (`settings` lists every one), or delete the key.
 
-## The nine settings tabs
+## Settings categories — where did Session, Context, Workspace, Display and Providers go
 
-The tabs, in order:
+Settings now groups controls by what you want to change:
 
-```
-Session · Context · Workspace · Display · Spending · Safety · Tasks · Providers · Connections
-```
+`General · Models · Memory · Tasks · AI teams · Permissions · Spending · Connections · Devices · Privacy`
 
-## The settings tab strip on a narrow terminal
+General holds appearance, input and updates. Models holds model selection and
+advanced routing/context controls. Memory holds `learn from chats and jobs` —
+automatic memory learning, on by default unless saved off, with its extra model-call cost — and a link to
+the Memory tab. Tasks controls delegated work; AI teams sets defaults
+for groups of AI chats. Permissions controls approvals. Spending holds limits.
+Connections holds accounts, keys, web search and remote connection settings.
+Devices lists your paired computers, renames this one, removes another, and starts
+`/pair` from `Add another device`. A paired account on a relay that reports storage permission also has `relay storage`: when off, Enter opens a request and shows its code and link, including from Settings search. Self-hosted storage needs no request.
+Privacy holds history, drafts and data-sharing choices.
 
-The nine tabs need about 96 columns. On anything narrower the strip **scrolls** rather
-than being cut: the tab you are standing on is always drawn and always inked, its
-neighbours are drawn while they fit, and each end that had to give a tab up wears a `…`
-saying there is more that way. `←` and `→` still walk the nine one at a time, and the
-strip follows.
+Old saved keys and values are unchanged. Search accepts old labels and keys,
+including settings inside Advanced. The resident's practice, arrival-brief and
+tenure controls are gone, with the background routine they tuned. See **Settings** for scope,
+activation timing and how an existing profile carries forward.
 
-It anchors left while you are near `Session` and right while you are near `Connections`,
-so both ends of the walk look exactly like a strip that fits. A tab the strip could not
-draw cannot be clicked, because nothing on this surface acts on something you cannot see.
+## Settings categories on a narrow terminal
 
-**Session** — the rows this conversation carries that belong nowhere else: "memory" and
-"fallback models". Two rows, and that is the honest size of it.
+Wide terminals show a category list beside the controls. Narrow terminals show
+a scrolling category bar. The selected category remains visible; `…` indicates
+more categories. Left and right change category and the bar follows. Only
+visible controls can be clicked. Hover shows row help without changing its value.
 
-The four ssh rows a `--host` conversation rides on ("ssh reuse", "ssh heartbeat", "ssh
-missed heartbeats", "ssh traffic") are **not** here any more — they are on **Workspace**.
-Every one of them lands on the next launch rather than on the conversation in front of
-you, so they are a fact about this machine and not about this session. Nothing you saved
-moved: the keys they are stored under are unchanged.
-
-The models codeaf uses on your behalf are **not** here — they are on Providers, with
-the row that says which model you are talking to. They used to be on this tab, one tab away
-from it, which made "which model does the planning" and "which model am I talking to" two
-errands on two screens. Neither is the conversation's own money limit here any more: it is
-`per conversation` on **Spending**.
-
-**Context** — what a model carries. Rows: "compact at", "answer room", "working set",
-"context reuse", "searching", "exa key", "firecrawl key", "jina key".
-
-The selected **searching** row is a live explanation rather than a static
-description. On untouched `auto` it reads `now firecrawl, keyless — set
-search.exaKey or search.firecrawlKey to raise it`; a pinned Exa row with no key
-quotes the exact `Search failed (exa): no API key` answer; a configured pin
-reads `exa, with your key`. Provider and key changes land on the next search in
-the conversation already open.
-
-**Workspace** — this machine and this project: what codeaf does with its own time here, and
-what it may reach on your behalf. Rows: "quiet before practice", "arrival brief after",
-"tenure after", "background checks", "model in commits", "google sign-in id", "google sign-in
-secret", "slack sign-in id", and the four ssh rows — "ssh reuse", "ssh heartbeat", "ssh
-missed heartbeats", "ssh traffic". **It holds no money row at all** — every one of those
-moved to Spending.
-
-The ssh rows are here because "what may codeaf reach on your behalf" is this tab's own
-question, and a link to another machine is that question asked about a machine rather
-than about an account. They are not on the tab named **Connections**: that one is the
-catalog of third-party accounts you sign in to, and it is built from the account list
-rather than from the settings registry.
-
-**"background checks"** is on by default: one small timer under your own login checks
-your reminders, watches and routines every 5 minutes with no window open. Off removes it
-and nothing standing is lost — see *Keeping an eye on things* for the whole of it.
-
-**Spending** — money, and nothing that is not money. Seven lines: the reading `today`, then
-"per day", "per conversation", "per plan", the readings "per task" and "per standing run",
-and "practice". `/budget` and `/limits` open it. *Models, context, and what it costs* has
-every row and every door onto them.
-
-**Safety** — what codeaf may do without asking you first. Rows: "ask before running",
-"tool exceptions", "shell command rules", "guardian", "approval countdown", "background
-after", "task countdown", "who settles work that needs a look".
-
-**Tasks** — how work you can walk away from is run. Rows: "starting a task", "check task
-work", "task repair rounds", "tasks at once", "busy machine", "memory floor", "task
-model".
+Type to search across settings, connection services and paired devices. Escape clears the
+search before leaving settings. Advanced controls remain searchable while
+collapsed. Escape from an editor cancels its unfinished edit.
 
 ## What the number on a settings row is counted in
 
-Every row that shows a number shows what the number counts, so a whole tab can be read
-without moving the cursor onto each row. The unit is part of the value:
-
-| Row | Reads | Counted in |
-| --- | --- | --- |
-| ssh reuse | `300s` | seconds a connection stays reusable after its channel closes |
-| ssh heartbeat | `3s` | seconds of silence before ssh asks whether the far machine is there |
-| ssh missed heartbeats | `3` | unanswered heartbeats — the label says what is counted |
-| approval countdown | `10s` | seconds an approval question counts down before it pauses and keeps waiting |
-| background after | `30s` | seconds a foreground command runs before it becomes a job |
-| task countdown | `15s` | seconds a proposed task waits for you before it starts |
-| compact at | `60%` | how much of the model's window is filled before compaction |
-| answer room | `65536 tok` | tokens every call keeps free for its answer |
-| working set | `160000 tok` | tokens of material kept quoted in front of a worker |
-| context reuse | `250%` | shares of one whole context a job may re-send — 100% is once |
-| memory floor | `1536 MB` | megabytes that must be free before another task starts |
-| busy machine | `1.5 per core` | the load average per core at which new tasks wait |
-| tenure after | `3 clean firings` | clean firings a standing charter needs to earn tenure |
-| chat width | `50%` | the chat pane's share of the frame while the task rail is open |
-
-A row whose label already names what is counted — "task repair rounds", "tasks at once",
-"ssh missed heartbeats" — shows the figure alone rather than saying the word twice.
-
-**A row takes its unit back.** The box a value is typed into opens on the bare figure, and
-typing the unit back in is accepted: `120s` on "ssh reuse" and `120` both save 120
-seconds. Anything else is refused in the row's own words.
-
-**A duration row is different and always was.** "quiet before practice" and "arrival brief
-after" are written the way you would say them — `20m`, `4h`, `1h30m` — and `0` turns them
-off.
-
-**Display** — how the surface draws itself and what it remembers of your typing. Rows:
-"input history", "keep drafts", "task column", "chat width",
-"mouse", "timestamps", "turn work". There is no "nerd font" or "linear mode" row: icons
-need no patched font anywhere on this surface, and the accessible single-column rendering
-is the `--linear` flag at launch rather than a persisted setting.
-
-**Providers** — which model answers what. It leads with the **Models section**, in this
-order:
-
-1. **your model** — the model you are talking to. It is the conversation slot, and picking
-   here is the same road `/model` takes — the same picker, providers and all. Its value carries
-   the provider serving it: `deepseek/deepseek-v4-flash · auto (cloudflare now)`.
-2. **provider** — which provider answers your model. enter opens them with
-   what has been measured of each, and enter on one pins it.
-3. **speed guard** — whether an answer slow to start is asked of the next-best provider as
-   well.
-4. **routing** — what every request prefers among the providers, and it cycles
-   `simple`, `latency`, `price`, `off`. **`simple` is what it ships as**: codeaf sends no
-   preference of its own, a provider you pinned goes out as the whole request, and with no pin
-   the router's own default routing answers. `latency` asks for the fastest provider and
-   `price` for the cheapest, on every call. With `off` nothing is measured, so the two rows
-   above it have no provider to name.
-5. **prompt profile** — how much codeaf tells the model before you type: `auto`, `lean`,
-   `full`. Another cycle row. `auto` reads the model's context window and goes lean under
-   32,000 tokens (see *Models, context, and what it costs*).
-6. **reflex** — `near-free · reads every turn — memory, titles, safety`
-7. **small work** — `cheap · the small calls — names, digests, the safety gate`
-8. **seats** — `the worker, planner and checker, the models they may be picked from, the providers they may route through, and the per-task and daily caps · enter opens /crew`
-9. **pinned roles**, and hanging off it the **roles** list — one row per auxiliary call
-    codeaf makes for itself, grouped under its row. Those rows come from the running binary
-    rather than the settings registry.
-
-**worker**, **checker** and **planner** are the crew's three seats, and on the tab they are
-one row, **seats** (`auto · 1 pinned · models open · 3 of 4 providers · per task $5 · crew daily cap $5.00`).
-`enter` on it opens the `/crew` panel, where the seats, the allowed models, the providers
-and the per-task and daily caps are changed; `esc` there comes back to the row.
-
-**A pin for a role this build no longer has is ignored, and the row stops showing it.** Roles
-come and go with the calls that use them — `compaction` was one, and a compaction has not asked
-a model since long before it was deleted. A pin left behind for a word like that is dropped
-when the row is read, never written back, and the foot line says `compaction is no longer a
-role — that pin is ignored` the next time you change any pin. **Every other pin on the row
-keeps working**, which is the whole point: the row is one string holding all of them, and
-refusing the lot over one dead word would leave you unable to change any of them without
-editing `config.json` by hand.
-
-Typing a word that is not a role is still refused outright, with the real names listed — that
-refusal is for the pin you are adding now, which is the one you can do something about.
-
-The four machine rows lead because the endpoint serving your model is part of the same
-decision as the model, and they used to sit at the foot of the tab, forty rows below it.
-
-Then the rest of the tab: "looking", "reading", "reply guard" — whether a reply
-that has come apart is cut and asked again, on by default (see *Models, context, and what
-it costs*) — and one row per capability slot added automatically from the settings
-registry: drawing, speaking, composing, filming, voice.
-
-The reflex and small work rows are **select** rows and open the model picker. The crew's
-worker, checker and planner have no rows of their own here: the one **seats** row opens the
-`/crew` panel, and a seat is pinned there or with `/crew pin` — a pin may carry a thinking
-level, `/crew pin planner moonshotai/kimi-k3:high`, and the seat is then asked at that level.
-
-The connected model providers have their own section on the tab, each with its billing
-door, the safe spelling of its key, its region and its order. The section ends with a
-`+ add a provider` row, and once a custom provider is connected an `active
-provider` row follows it: it reads
-`answering on localhost · enter moves it to homelab`, and enter moves this conversation
-onto the next provider, wrapping past the last back to the first. The
-[services page](services.md) has the whole of it.
-
-**Connections** — the accounts this profile has connected and what each may do. Its rows
-come from the engine rather than the settings registry.
+Settings show units with their values: dollars, seconds, percentages, tokens,
+RAM in MB and task counts. The editor explains accepted values and validates
+before saving. Zero is not interchangeable between controls: it can mean no
+limit, waiting indefinitely or disabling a behavior. Read the selected control's
+help before changing it. Invalid input keeps the editor open with an explanation;
+it does not silently save another value.
 
 ## Changing a row in settings
 
@@ -1972,7 +2034,7 @@ hear, and everything else follows the general chat rule. Its legend is
 
 Because the picker is the same component, everything true of `/model`'s ranking, its rows
 and its ctrl+t effort knob is true here too — **including the providers** on the row that has
-them. On **your model**, `→` or `tab` unfolds the providers serving the model under the
+them. On **chat model**, `→` or `tab` unfolds the providers serving the model under the
 cursor, walks the cursor into them, and `enter` on one pins it, exactly as under
 `/model`. The legend says `↑↓ move · → or tab providers · enter choose · esc cancel · type to filter`
 on a model and `↑↓ move · ← or tab back · enter choose · esc cancel · type to filter`
@@ -1981,12 +2043,18 @@ have no provider row behind them, so nothing unfolds there and the legend does n
 key.
 
 While any of those layers is up — the value box, the model picker, the key box on the
-Connections tab — the foot drops `tab next place`, because the layer has taken that key.
+Connections tab, the device rename box on the Devices tab — the foot drops `tab next place`, because the layer has taken that key.
+
+## Task model seats and their limits in Settings
+
+Models → Advanced includes the seats door to `/crew`. Its default summary is
+`per task $5 · crew daily cap $5.00`; actual saved limits appear when configured.
+Change those limits in `/crew`, which owns them, rather than a duplicate setting.
 
 ## The roles rows in settings — pinning a role, and del to unpin
 
-The **roles** list sits on the **Providers** tab, directly under "pinned roles". Each row is
-one call codeaf makes outside a turn — `title`, `guardian`, `auditor`,
+The **roles** list is in **Models → Advanced**, alongside "pinned roles". Each row is
+one call codeaf makes outside a turn — `title`, `guardian`, `checker`,
 `planner`, `designer`, `worker`, `router`, `vision`, `reflex`, and `spellout`, which is the
 one of them you ask for yourself with `ctrl+r` (see the keys page) — drawn as
 `<role>    <model>`, with `pinned` after it when that role has a model of its own.
@@ -2007,7 +2075,8 @@ above` or `follows small work above` instead.
   and del does nothing on any other row of the sheet.
 - Typing filters these rows too: they answer to their own names and to the line that says
   what they do — neither of which is in any settings key. Searching for `image` finds
-  `vision`, whose description mentions it.
+  `vision`, whose description mentions it. Searching for `checker` finds the seat that
+  checks finished work; its row and model picker both use that word.
 
 Every pin is written into the "pinned roles" registry row and nowhere else, so the list and
 that text box are one setting seen two ways. What each role does and how the tiers work is
@@ -2015,7 +2084,7 @@ in the models page.
 
 ## Which model draws my pictures, speaks, films, or looks at an image
 
-Each of those is one row on the **Providers** tab, and the row is the front door: the model
+Each of those is one row on the **Models** category, and the row is the front door: the model
 you pick there is the model that runs. A blank row reads `automatic`, which is not "off" —
 it means codeaf picks one for you.
 
@@ -2029,6 +2098,10 @@ one order:
 3. the best model the catalog advertises that publishes the capability;
 4. a name this build remembers.
 
+**Looking stops after step 2.** For looking at an image, steps 3 and 4 are never taken: with
+no looking row and no `vision` pin, codeaf looks with the model you are talking to when it
+can see, and otherwise nothing looks — it never elects another vendor's model for you.
+
 Steps 3 and 4 read one preference list per kind of media, strongest first, and these are
 the names at the head of each list — what an `automatic` row actually gets:
 
@@ -2038,12 +2111,10 @@ the names at the head of each list — what an `automatic` row actually gets:
 | speaks | `fish-audio/s2.1-pro` |
 | composes | `google/lyria-3-clip-preview` |
 | films | `bytedance/seedance-2.5` |
-| looks at an image | `google/gemini-3.7-flash` |
 
 Each list has older names under its leader — `krea/krea-2-medium-turbo` under drawing,
 `fish-audio/s1`, `openai/gpt-4o-mini-tts` and `hexgrad/kokoro-82m` under speech,
-`google/lyria-3-pro-preview` under music, `bytedance/seedance-2.0-mini` under video,
-`qwen/qwen3.8-27b` under looking — used when
+`google/lyria-3-pro-preview` under music, `bytedance/seedance-2.0-mini` under video — used when
 your catalog does not advertise the leader. When the whole list misses, the catalog's own
 rows are used — settled ones first: a row whose name marks it experimental (`-exp`,
 `-preview`, `:free`, alpha, beta, a stealth vendor) is passed over while any ordinary row
@@ -2117,7 +2188,7 @@ Every command in the terminal answers `--help` (and `-h`) with its own usage: th
 that names its shape and its flags, then its flags one to a row, then
 
 ```
-run `codeaf --help` for every command and the environment table.
+run `codeaf --help` for every command, `codeaf help env` for the variables.
 ```
 
 It goes to **standard output** and the command leaves with **0**. Asking a program what
@@ -2167,8 +2238,8 @@ questions about codeaf out of it rather than out of what it remembers about othe
 
 ## codeaf --help, and --help on any command — what does this command take, what are its flags, how do I see the usage
 
-`codeaf --help` prints every command, what each is for, and the environment table under
-them. **Any single command answers for itself the same way:**
+`codeaf --help` prints every command and what each is for, then points to
+`codeaf help env` for every variable and its default. **Any single command answers for itself the same way:**
 
 ```
 codeaf do --help
@@ -2217,8 +2288,64 @@ tabs included, and opening a row brings the tab and its draft back too.
 
 ## Dismiss task notifications
 
-`/dismiss` hides settled task notifications in the current conversation window.
-`/dismiss undo` restores them. With an empty message box, select a task
-notification and press `delete` to dismiss just that notification. Pending
-`your call` decisions stay visible. Dismissal does not stop work, accept a
-result, delete a task, or remove its output from Sessions.
+Routine task completions stay in Tasks automatically, including older conversations.
+`/dismiss` hides manually dismissible settled notifications; `/dismiss undo` restores
+those dismissals without making routine task completions appear in chat. Pending
+`your call` decisions stay visible. Dismissal does not stop work, accept a result,
+delete a task, or remove its output. Open Tasks to read results and run details.
+With an empty message box, select a task notification and press `delete` to dismiss
+just that notification.
+
+## Process history and logs — /processes
+
+`/processes` opens this conversation's running and finished processes. Click a row or
+select it with the arrow keys and press Enter to read its log. `/processes <id>` opens
+a known process directly. Escape returns from a log to the list, then back to chat.
+The sidebar itself only shows running processes, without a completed count.
+
+## Desktop engine methods for cache, autonomy and harnesses
+
+Desktop clients can read the machine build cache through `cache.status` and clean
+it through `cache.clean {confirm: true}` after asking you first. Cleaning uses the
+same directory and safeguards as `/cache clean now`; builds start cold afterwards.
+Conversations and settings are not removed.
+
+`autonomy.get {agent}` lists the terminal's eight question kinds and their saved
+rules. `autonomy.set {agent, kind, rule}` accepts ask, decide or recommend with an
+optional duration. Confirmation and clarification always ask. These rules belong
+to the conversation's project and follow its engine connection to another machine.
+
+`harness.list` lists the latest saved shapes with descriptions and run history.
+Choosing a shape belongs to the client's draft tray: there is no `harness.use`
+engine method. The terminal panel's selection shows a card; its picker sets a chip.
+`agents.run_harness {id, name, text, client_id?}` runs that saved shape with your
+next message as its input, through the same runner as the terminal picker.
+It returns a turn and ordinary reply events. A running turn refuses as busy;
+an unknown name refuses before a turn starts. An engine without the door says
+`harnesses are unavailable here`. Attachments stay for an ordinary message.
+The optional `client_id` correlates the user entry, as with `agents.send`;
+sending it twice still starts two runs when the conversation is free.
+
+Cache and saved-harness listing are machine-local. Running a saved harness uses
+the conversation's engine connection when that engine supports it.
+## /setup — prepare this machine so a conversation can run here
+
+A conversation carries a record of the tools and services it has used (codeaf builds it by
+watching what ran; the agent cannot write it). `/setup` compares that record with this
+machine and lists three kinds of line: what is already here, what the agent can install
+("needs jq — agent can set it up"), and what is impossible on this machine (a GPU, a
+Mac-only toolchain, a service on another network). Impossible lines are shown and never
+attempted. For a chat that moved here from another machine it also lists `not brought along:`
+the install folders a lockfile rebuilds (`node_modules`, `.venv`) with the command that brings
+each back (see "What a moved chat left behind" in home). When nothing is installable and
+nothing was left behind, `/setup` says so and does nothing.
+
+## /setup now — install missing tools after a move, with ordinary network access
+
+`/setup now` starts a **setup turn**: the agent installs the installable items and brings back what a move left behind, into user space. A new chat's commands already have the network and this computer's ordinary access; `/setup` is not needed to open the network or to install outside the workspace. Each setup call asks first unless approvals are open (`--yolo` or the allow posture), or the arrival card already approved that exact listed command. The setup approval floor still applies in a host-bound chat. Calls are recorded as external and the turn says `Setup` in `codeaf cell log`.
+
+Limits: a setup turn is never replayed on another machine (the agent does it again there), never attempts impossible items, and can be rewound like any turn. When it ends, codeaf looks at what is now on this machine and updates the record. Existing cells keep their declared class: an older sandboxed cell still has its folder limits and opens its network for the setup turn only. Moving chats and pairing are available by default on Linux, macOS and native Windows on every build with a compatible engine. Pair both computers first. A compatible furrow engine is required. Without a cell there is nothing to set up.
+
+## Why pairing commands do not turn on relay storage — request access in Devices
+
+Hosted relay storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence, remote control (once it is turned on) and live `--at` still work. After pairing, press enter on **Settings → Devices → relay storage** to ask for approval. A self-hosted relay with `--store` needs no request.

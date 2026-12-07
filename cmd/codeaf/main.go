@@ -13,7 +13,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"io"
 	"log"
 	"os"
@@ -24,28 +23,55 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-
+	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/calllog"
+	"github.com/Agent-Field/codeaf/internal/cellstore"
 	"github.com/Agent-Field/codeaf/internal/codexauth"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/delegate/builtin"
-	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
-	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/plan"
 	"github.com/Agent-Field/codeaf/internal/plandb"
+	"github.com/Agent-Field/codeaf/internal/relayserve"
 	"github.com/Agent-Field/codeaf/internal/router"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/teams"
 	"github.com/Agent-Field/codeaf/internal/telemetry"
 	"github.com/Agent-Field/codeaf/internal/trace"
 	codeupdate "github.com/Agent-Field/codeaf/internal/update"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
+var flushFinalSaves = cellstore.Flush
+
 func main() {
-	home.Adopt(log.Printf)
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "git-credential":
+			runHostedGitCredential(os.Args[2:], os.Stdin, os.Stdout)
+			return
+		}
+	}
+	// THE APP'S --HOME IS READ BEFORE ANYTHING READS THE STATE ROOT, which
+	// the adoption, the witness and the telemetry consent below all do.
+	useAppHomeEarly(os.Args[1:])
+	// THE DEVELOPER-ONLY PROFILE STARTS FIRST AND STOPS LAST, and is inert
+	// unless CODEAF_DIAGNOSTIC_PROFILE_DIR is set (diagnostics.go).
+	stopDiagnostics := startDiagnostics()
+	if startupMaintenanceNeeded(os.Args[1:]) {
+		home.Adopt(log.Printf)
+		// CODEAF SCHEDULES NOTHING ON THE MACHINE. Real starts remove the
+		// timers installed by the feature that automations replaced.
+		automation.RemoveOldTimers()
+	}
+	home.Witness(home.Dir())
 	registerRunningCLI()
-	os.Exit(execute())
+	code := execute()
+	// The teams store folds its WAL back in as it closes (internal/teams).
+	teams.Close()
+	stopDiagnostics()
+	os.Exit(code)
 }
 
 // registerRunningCLI tells the worker harness which binary a worker's `codeaf`
@@ -184,6 +210,18 @@ func surfaceProcs(ncpu int) int {
 // one calm sentence over a restored terminal instead of spilling a goroutine
 // dump across the screen the user was working in.
 func execute() (code int) {
+	prepareFinalReport()
+	// Every CLI door shares this exit, including verbs with no session to close.
+	// C28 requires their grouped call and turn records to reach disk too.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), cellstore.SealWithin)
+		defer cancel()
+		if !finishFinalSaving(ctx) {
+			if code == 0 {
+				code = 1
+			}
+		}
+	}()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			code = reportFault(os.Stderr, fmt.Sprint(recovered), debug.Stack())
@@ -200,7 +238,7 @@ func execute() (code int) {
 	// still owes an answer to. Any error reads as "on" — the default — and
 	// the run carries on.
 	telemetry.Configure(telemetryConfiguredOff())
-	telemetrySession := telemetryBegin()
+	telemetrySession := telemetryStart(telemetryBegin())
 	defer func() {
 		telemetryEnd(telemetrySession, code)
 	}()
@@ -223,16 +261,13 @@ func execute() (code int) {
 	// log's close and therefore runs before it, so a compaction that had to be
 	// deferred still has somewhere to say so.
 	beliefs, stopBeliefs := context.WithCancel(context.Background())
-	defer func() {
-		stopBeliefs()
-		lanes.Flush()
-	}()
+	beliefsDone := startLaneSaving(beliefs)
+	defer finishLaneSaving(stopBeliefs, beliefsDone)
 	// AND THE LANE-SHEET BEAT RIDES THE SAME LIFETIME. It is started later, at
 	// the one seam every surface measures through (lanebeat.go), and it is a
 	// goroutine of exactly this shape: process-wide, nobody's request, stopped
 	// at the same exit.
 	laneBeatCtx = beliefs
-	guard.Go("lanes/persist", func() { lanes.Persist(beliefs) })
 	err := run()
 	var status exitStatus
 	switch {
@@ -255,7 +290,7 @@ func execute() (code int) {
 		// `plan`, `models` and `run` said only the machine half — so four
 		// callers out of five were told the cause and not what to do about it.
 		fmt.Fprintln(os.Stderr, "codeaf needs a model to work with.")
-		fmt.Fprintln(os.Stderr, "export OPENROUTER_API_KEY (or OPENAI_API_KEY) and run it again.")
+		fmt.Fprintln(os.Stderr, "export OPENROUTER_API_KEY and run it again.")
 		return 1
 	default:
 		// And every other failure passes the one rule about what a person may
@@ -293,6 +328,16 @@ func run() error {
 		// command that draws nothing and reads no keys would only be a puzzle
 		// in a list of commands that do.
 		return runRemoteEngine(os.Args[2:])
+	case "sessionhost":
+		// The compose stack starts this machinery, so it is deliberately
+		// absent from the usage text.
+		return runSessionhost(os.Args[2:])
+	case "app":
+		// The desktop app's backend: JSON lines on this process's own pipes,
+		// every agent held in this one process (app.go). Like `engine` it is
+		// absent from the usage text, because the app starts it and a person
+		// never types it.
+		return runApp(os.Args[2:])
 	case "serve":
 		// The other half of reaching this machine, for the machines ssh cannot
 		// reach: it dials OUT to a relay and holds the connection open, so a
@@ -301,12 +346,51 @@ func run() error {
 		// is a command a person runs and watches — which is why it is in the
 		// usage text and `engine` is not (chatv3_at.go).
 		return runServe(os.Args[2:])
+	case "pair":
+		// Share this computer's chats with another one: one side shows a code,
+		// the other types it (pair.go). It is a command a person runs and
+		// watches, so it is in the usage text.
+		return runPair(os.Args[2:])
+	case "relay":
+		// The relay program itself, the same relayserve.Main that cmd/relay
+		// builds: `codeaf relay --listen :8787 --store <dir>`. It is run by
+		// whoever hosts the relay and not typed in a conversation, so like
+		// `engine` it is absent from the usage text.
+		return relayserve.Main(os.Args[2:])
+	case "cluster":
+		return runCluster(os.Args[2:])
+	case "devbox":
+		return runDevbox(os.Args[2:])
+	case "phone":
+		// Keep this computer ready to start chats and answer from your phone
+		// without opening the desktop app (phone.go). Like `relay`, it stays off
+		// the `codeaf --help` front page and answers its own `codeaf phone --help`.
+		return runPhone(os.Args[2:])
 	case "devices":
 		// Who is allowed to open a conversation here, and the door for taking
 		// that back. REVOKING IS THIS MACHINE'S DECISION AND ONLY THIS
 		// MACHINE'S, which is why it is a command here rather than something a
 		// surface can do down the wire (chatv3_at.go).
 		return runDevices(os.Args[2:])
+	case "factory":
+		// The factory host and its verbs (factory_command.go).
+		return runFactory(os.Args[2:])
+	case "runner":
+		// This machine as a factory's runner (runner_command.go).
+		return runRunner(os.Args[2:])
+	case "attach":
+		// Which factory this machine's windows talk to (factory_attach.go).
+		return runAttach(os.Args[2:])
+	case "org":
+		// The terminal's door into an organization: sign in, sign out
+		// (door_org.go).
+		return runOrg(os.Args[2:])
+	case "task":
+		// Start a task in a workstream and follow it on one line, answering its
+		// quick Asks here (door_task.go).
+		return runTask(os.Args[2:])
+	case "detach":
+		return runDetach(os.Args[2:])
 	case "do":
 		return runDo(os.Args[2:])
 	case "plan":
@@ -319,7 +403,7 @@ func run() error {
 		return runPlanCommand(os.Args[2:])
 	case "plandb":
 		// The plan store's CLI, through the same Main cmd/plandb builds into
-		// bin/plandb (docs/design/plandb-cli/DESIGN.md). This door is the
+		// bin/plandb. This door is the
 		// fallback road when the sibling binary is not where a bash-belt
 		// worker's shell can find it; Main answers the exit code directly.
 		return exitStatus(plandb.Main(os.Args[2:]))
@@ -353,14 +437,33 @@ func run() error {
 	case "services":
 		return runServices(os.Args[2:])
 	case "wake":
+		// A verb that does nothing, kept for the operating-system timers an
+		// older build installed, which go on running it until this build's
+		// first start removes them (wake.go). It is DELIBERATELY ABSENT from
+		// the usage text below for the same reason `engine` is: nobody types
+		// it, and the one thing it must never do is exit 1.
 		return runWake(os.Args[2:])
+	case "cell":
+		// The turn chain of a cell (cell.go): its log and its rewind. Machinery
+		// available when a compatible engine is available, DELIBERATELY ABSENT from the
+		// usage text below, like `engine` and `tick`.
+		return runCell(os.Args[2:])
+	case "identity":
+		// The person's one root secret and its passphrase-wrapped export
+		// (identity.go). Machinery, so
+		// DELIBERATELY ABSENT from the usage text below, like `cell`.
+		return runIdentity(os.Args[2:])
 	case "tick":
-		// One bounded pass over the standing items — the reminders, watches and
-		// routines a conversation left behind (tick.go). It is what the OS
-		// timer runs, and it is DELIBERATELY ABSENT from the usage text below
-		// for the same reason `engine` is: it draws nothing, asks nothing, and
-		// on an ordinary machine prints nothing at all.
-		return runTick(os.Args[2:])
+		// THE OLD TIMER'S VERB, KEPT SO IT ENDS QUIETLY. An operating-system
+		// timer installed by an older build still runs `codeaf tick` until this
+		// build's first start takes it off the machine (main above does that
+		// first); it is answered with nothing rather than an unknown verb.
+		return nil
+	case "clock":
+		// The one process that runs automations while a window is open
+		// (chatv3_clock.go). A window starts it; it is machinery, and like
+		// `engine` it is absent from the usage text.
+		return runClock(os.Args[2:])
 	case "doctor":
 		return runDoctor(os.Args[2:])
 	case "logs":
@@ -371,10 +474,12 @@ func run() error {
 		return runRebuild(os.Args[2:])
 	case "why":
 		return runWhy(os.Args[2:])
-	case "telemetry":
-		// The person's door onto the anonymous-usage pipe: what it is doing,
-		// exactly what would leave, and the switch. It emits nothing itself.
-		return runTelemetry(os.Args[2:])
+	case "atlas":
+		// The architecture map of the two-computer work — pair, continue,
+		// furrow — drawn as boxes and arrows a person can drag and open
+		// (internal/atlas). It is a surface a person sits in front of with no
+		// key and nothing spent, so it is in the usage text.
+		return runAtlas(os.Args[2:])
 	case "manual":
 		// Everything codeaf knows about itself, read straight (manual.go). It
 		// is the same corpus the chat's manual tool reads, printed as it is
@@ -382,6 +487,10 @@ func run() error {
 		// because the questions people ask most are the ones they ask before
 		// there is a key to make a model call with.
 		return runManual(os.Args[2:])
+	case "browser":
+		// A headless browser for a Factory step's screenshots and fps
+		// (browser.go), bounded by a wall time and a memory limit.
+		return runBrowser(os.Args[2:])
 	case "patch":
 		// The edit hand's exact-match replacement (patch.go). One old text in,
 		// one file with it replaced out, a count in the refusal when the text is
@@ -486,9 +595,9 @@ Talk to it — a surface you sit in front of
   codeaf
       open the conversation this directory was last having
   codeaf chat [--model slug] [--reasoning level] [--session path] [--yolo]
-              [--host host[:path]] [--at name[:path]] [--once "text"]
-              [--no-compact] [--one-model] [--no-host] [--debug]
-              [--max-cost dollars] [--max-hours hours]
+              [--host host[:path]] [--at name[:path]] [--org https://host]
+              [--once "text"] [--no-compact] [--one-model] [--no-host]
+              [--debug] [--max-cost dollars] [--max-hours hours]
       --no-host stays in this process; --debug keeps the full run record
       --max-cost and --max-hours bound unattended work and require --yolo
   codeaf resume
@@ -512,12 +621,11 @@ Hand it work — nobody is watching, the answer is on stdout
 ` + handWorkFooter + `
 
 Look at what happened — read-only, no key, nothing spent
-  codeaf why self [--db path]
-      show today's self-spend receipts
-  codeaf why <task-id> [--db path]
-      what one piece of work did — its turns, tools, arguments, how it ended
-  codeaf telemetry
-      the anonymous usage counts: status, info, show, off, on
+  codeaf why self | <task-id> [--db path]
+      today's self-spend receipts, or what one piece of work did
+  codeaf atlas [map]
+      an architecture map — pairing and the rest — drag boxes, step flows;
+      bare codeaf atlas shows the picker, an unknown name lists what there is
   codeaf logs [--tail 40] [--follow] [--path] [--json] [--run id]
               [--call id] [--tag t] [--model m] [--node n] [--body id]
       every model call codeaf made — what was asked, which lane answered, what
@@ -526,7 +634,7 @@ Look at what happened — read-only, no key, nothing spent
       the models this machine will use, and what each has been measured at
   codeaf pool [show|status|verify] [--json] [--key key]
       the Model Pool: what is resolved and cached; verify fetches with a key
-  codeaf doctor [--db path]
+  codeaf doctor [--db path] [--fix]
       is this install healthy, and where does it keep things
   codeaf manual
       every page of codeaf's own manual, one per line
@@ -541,33 +649,50 @@ Housekeeping — changes state on disk or on the network
       connect one: openrouter and codex sign in in your browser; the others
       take a key on stdin, or ask for one without echo
   codeaf disconnect <provider>
-      forget a service and the key or sign-in behind it
+      forget a provider and the key or sign-in behind it
   codeaf update [--check] [--stable|--rc|--dev|--staging] [--version tag]
-      check or install a release; this build's own channel is the default
+      check or install a release; this build's own channel is the default;
+      --version pins that release until a plain codeaf update moves it
   codeaf cache
       what the shared build cache holds, and how big it is
   codeaf cache clean [--yes]
       delete the build cache; you type "` + cacheCleanWord + `" to confirm, --yes skips it
   codeaf rebuild [--db path] [--yes]
       discard everything codeaf worked out from the journal and replay it
-  codeaf serve [--workspace path] [--relay url]
+  codeaf pair [--via url] [--name name]
+      add this device to yours: shows a link to approve from one you use
+  codeaf pair approve <link-or-token> [--check <n>]
+      approve a device's link or terminal token after comparing its check number
+  codeaf devbox up | down <name> · status [<name>]  [--yes] [--dir D]
+      an always-on computer of yours on your own Railway account
+  codeaf serve [--workspace path] [--via url] [--take-tasks]
       be reachable from your other devices without ssh, with a pairing code
-  codeaf devices
-      list the devices paired with this machine
-  codeaf devices revoke <name> [--all]
-      stop one device opening a conversation here, --all every device of it
+  codeaf devices | codeaf cluster status
+      list your devices and the ones that can use this machine
+  codeaf devices revoke <name> [--all] | rename <name>
+      remove one (cannot undo what a device holds), or name this one
+  codeaf devices permit <name> [--watch on|off] [--drive on|off]
+      show or change whether a paired computer may watch or type here
+  codeaf factory [serve|add|name|steps|convert|token|revoke|revoke-sessions]
+  codeaf attach <url> | codeaf detach | codeaf runner join <link>
+      a team factory: host it (` + factoryDefaultListen + `), use it, or run its jobs here
+  codeaf org login <url> [--user name] | codeaf org logout [<url>]
+      sign in or out of your organization here; bare codeaf org says where
+  codeaf task "<what to do>" [--workstream name] [--afi|--me] [--org url]
+              [--request text] [--no-follow]
+      start a task in a workstream, owned by you, and follow it on one line
+  codeaf task follow <task-id> [--org url]
+      follow it again; quick questions are answered here, decisions in WorkAF
   codeaf notebook [--db path]
       what it has learned, and what it has been corrected on
   codeaf notebook retract|restore <seq> [--db path]
 ` + collectionsSummary + `
-  codeaf competence [--db path] [--model slug]
-      what it has been measured as good at
-  codeaf services [--db path]
-      long-running processes it was asked to keep
-  codeaf services stop <name> [--db path]
-  codeaf wake [--db path] [--timeout 2m]
-      run one full background pass by hand and exit
+  codeaf competence [--db path] [--model slug] [--json [--scope id]]
+      what it has been measured as good at; --json, what each model proved
+  codeaf services [stop <name>] [--db path]
+      long-running processes it was asked to keep, or stop one
   codeaf patch FILE --old TEXT --new TEXT | codeaf doc PATH [--pages A-B]
+  codeaf browser shot PAGE OUT.png | codeaf browser fps PAGE | browser which
   codeaf web fetch URL | web search QUERY | codeaf image "PROMPT" --out PATH
   codeaf plandb <verb> [--db path] [--json]
   codeaf help env
@@ -590,8 +715,7 @@ Examples:
     codeaf logs --tail 20 --model anthropic/claude-opus-4
     codeaf chat --host devbox:~/src/api   the chat here, the work over there
 
-Every command answers ` + "`codeaf <command> --help`" + ` with its own line and its flags.
-The environment table is ` + "`codeaf help env`" + ` — every variable and its default.`
+Every command answers ` + "`codeaf <command> --help`" + ` with its own line and its flags.`
 
 // environmentText is the reference half of the old `--help`: every variable a
 // person can set, and what it defaults to.
@@ -612,16 +736,19 @@ const legacyEnvironmentHelp = "AFORGE_* names are read for one release when CODE
 
 var environmentText = `codeaf — the environment
 
-Every variable below is read at launch. A variable set here always wins over the
-` + "`/settings`" + ` sheet in the chat, and that row reads read-only in the sheet rather
-than fighting your shell.
+Variables are read when a process starts. An idle folder engine restarts when
+this terminal's relevant environment changes. A busy engine stays running; the
+window names codeaf engine --stop --workspace <dir> to pick up the change.
+A variable that pins a ` + "`/settings`" + ` row wins over that row.
 
 ` + legacyEnvironmentHelp + `
 
-  OPENROUTER_API_KEY   a provider key, and the first of three places one is
-                       looked for — this, then OPENAI_API_KEY, then the key
-                       kept in your profile. Any one of them is enough, so a
-                       machine set up in the chat needs no variable at all;
+  OPENROUTER_API_KEY   first choice; then the key kept in your profile; then
+                       OPENAI_API_KEY only with an OpenRouter-shaped key.
+                       Other OpenAI keys are ignored on OpenRouter.
+                       With a custom CODEAF_BASE_URL, the order is this,
+                       OPENAI_API_KEY (any shape), then your profile key.
+                       A connected machine needs no variable at all;
                        ` + "`codeaf doctor`" + ` names the one that answered.
   CODEAF_CODEX_ISSUER  ` + codexauth.DefaultIssuer + ` by default; the sign-in issuer
                        used by ` + "`codeaf connect codex`" + `.
@@ -660,16 +787,12 @@ than fighting your shell.
   CODEAF_DAILY_BUDGET  ` + usageDollars(config.DefaultDailyBudgetUSD) + `  the day's spending limit in dollars (0 = unlimited)
   CODEAF_PLAN_CONSENT  ` + usageDollars(config.DefaultPlanConsentUSD) + `  a plan estimated above this quotes its price
                        and waits for your word (0 = never asks)
-  CODEAF_IMAGE_MODEL   image-generation model (catalog-resolved by default)
+` + config.ResponsePatienceHelp() + `  CODEAF_IMAGE_MODEL   image-generation model (catalog-resolved by default)
   CODEAF_SPEECH_MODEL  speech-synthesis model (catalog-resolved by default)
   CODEAF_MUSIC_MODEL   music-generation model (catalog-resolved by default)
   CODEAF_VIDEO_MODEL   video-generation model (catalog-resolved by default)
   CODEAF_VISION_MODEL  image-inspection proxy (talk, work, catalog-resolved)
   CODEAF_DOC_ENGINE    auto (default), local, free or ocr document reading
-  CODEAF_PRACTICE_BUDGET
-                       ` + usageDollars(config.DefaultPracticeBudgetUSD) + `  daily self-practice carve-out (0 = disabled)
-  CODEAF_PRACTICE_IDLE 20m  quiet period before self-practice
-  CODEAF_BRIEF_AFTER   4h  minimum absence before an arrival brief (0 = always)
   CODEAF_MAX_HOURS     how many hours an unattended chat --yolo session may
                        carry its own work on (default none: it stops when the
                        model stops); the window closes itself ` + strconv.Itoa(int(launchWallGrace/time.Minute)) + ` minutes
@@ -680,12 +803,23 @@ than fighting your shell.
   CODEAF_PREAUTHORIZE_SPEND
                        1 spends past the day's limit without stopping a
                        headless run to ask
+  CODEAF_SYNC_URL      relay for your chats; off disables syncing
+  CODEAF_MOVE_FILES_FIRST=1
+                       wait for all workspace files before opening a moved chat
+  CODEAF_PASSTHROUGH
+                       off (also 0, false, no) turns blind pass-through off:
+                       while hosted relay storage is off, a chat then stays on
+                       the computer that has it instead of passing straight
+                       through the relay to a paired computer that is
+                       also running codeaf (default on)
+  CODEAF_RELAY         relay override for pairing and remote connections
   CODEAF_HOME          the whole state root — journal, workspace, CAS, craft,
                        profiles, catalog, skills (default ~/.codeaf). Move it
                        to run a disposable store that touches nothing of yours.
   CODEAF_NO_UPDATE_CHECK
-                       1 skips the launch check; /update and codeaf update
-                       still work.
+                       1 skips the launch check and the update a released
+                       codeaf installs as it opens; /update and codeaf
+                       update still work.
   CODEAF_PROFILE_DIR   where measured behaviour is kept (default CODEAF_HOME)
   CODEAF_CALL_LOG      the model-call log (default <profile>/logs/calls.jsonl).
                        "off" writes nothing; any other value is the file to
@@ -694,9 +828,13 @@ than fighting your shell.
                        also record each call's whole request and response —
                        your prompts included. Off by default, and for one run
                        at a time.
+  CODEAF_GITHUB_LOG    a file: one line per GitHub request, by endpoint and
+                       status, with the rate limit GitHub reported. Names,
+                       paths and tokens are not written. Off by default.
   CODEAF_TELEMETRY    on (default). off turns the anonymous usage counts off;
-                       ` + "`codeaf telemetry`" + ` says what they are and what would
-                       leave, DO_NOT_TRACK=1 does the same
+                       docs/TELEMETRY.md in the repository says what they are,
+                       DO_NOT_TRACK=1 does the same, and so does the telemetry
+                       switch in the chat's /settings
   CODEAF_TELEMETRY_ENDPOINT
                        where the usage counts go
                        (default https://agentfield.ai/api/oss/codeaf/telemetry);
@@ -824,7 +962,8 @@ func runPlanNew(name string, args []string) error {
 	if err != nil {
 		return err
 	}
-	useAutoSeats(settings)
+	held := useAutoSeats(settings)
+	defer stopPoolErrands(held)
 	seats := doorSeats(settings, *model, *planModel, goal)
 	applySeats(&settings, seats)
 	workClient, err := settings.Client()
@@ -1004,7 +1143,8 @@ func runRevise(name string, args []string) error {
 	if err != nil {
 		return err
 	}
-	useAutoSeats(settings)
+	held := useAutoSeats(settings)
+	defer stopPoolErrands(held)
 	seats := doorSeats(settings, *model, *planModel, graph.Goal+"\n\n"+event)
 	applySeats(&settings, seats)
 	workClient, err := settings.Client()

@@ -65,16 +65,22 @@ func (a *Agent) ReplaceQuestion(ctx context.Context, answer Answer) (<-chan Even
 	switch q.Kind {
 	case QuestionTask:
 		owner.ResolveTask(q.ID, TaskAnswer{})
-	case QuestionStanding:
-		owner.ResolveStanding(q.ID, StandingAnswer{})
+	case QuestionAutomation:
+		owner.ResolveAutomation(q.ID, AutomationAnswer{})
 	case QuestionHarness:
 		owner.ResolveHarness(q.ID, false, "")
 	case QuestionSubharness:
 		owner.ResolveSubharness(q.ID, false, nil)
 	case QuestionConnect:
 		owner.ResolveConnect(q.Ref, false)
+	case QuestionFactory:
+		owner.ResolveFactory(q.Ref, FactoryAnswer{})
+	case QuestionRecipe:
+		owner.ResolveRecipe(q.Ref, RecipeAnswer{})
+	case QuestionItem:
+		owner.ResolveItem(q.Ref, ItemAnswer{})
 	}
-	return a.Submit(ctx, words)
+	return a.submitTextAnswer(ctx, words, nil, true)
 }
 
 // clarifyQuestion starts an independent conversation with a snapshot
@@ -90,18 +96,20 @@ func (a *Agent) clarifyQuestion(answer Answer) error {
 	}
 	a.mu.Lock()
 	cfg := a.config
+	cfg.ClientTools = nil
 	cfg.Model = a.model
 	cfg.SessionFile, cfg.Place = "", Place{}
 	cfg.rootSession = a.id
 	cfg.Errand, cfg.Interactive = true, true
 	cfg.InTask, cfg.Divide, cfg.HarnessCards = false, false, false
-	cfg.Standing = nil
+	cfg.Automations = nil
 	cfg.tasker, cfg.taskID = nil, 0
 	cfg.ApprovalPolicy = a.approvalPolicy
 	if cfg.ApprovalPolicy == nil {
 		cfg.ApprovalPolicy = a.config.ApprovalPolicy
 	}
 	cfg.System = a.system
+	cfg.System = clientToolsWithoutSections(cfg.System)
 	if a.guardianOverride != nil {
 		cfg.Guardian = *a.guardianOverride
 	}
@@ -141,7 +149,7 @@ func (a *Agent) clarifyQuestion(answer Answer) error {
 	a.discussions[id] = d
 	a.mu.Unlock()
 	a.HoldQuestion(q.Kind, q.Token())
-	events, err := child.Submit(discussionCtx, prompt)
+	events, err := child.submitTextAnswer(discussionCtx, prompt, nil, true)
 	if err != nil {
 		child.Close()
 		close(d.done)
@@ -206,6 +214,9 @@ func (a *Agent) clarifyQuestion(answer Answer) error {
 			a.emitDiscussion(QuestionDiscussion{ID: id, Event: &Event{Kind: EventTextDelta, Text: reply.String()}})
 		}
 		a.mu.Lock()
+		if child.hasGoogleData() {
+			a.markGoogleDataLocked()
+		}
 		if a.discussionRecorded == nil {
 			a.discussionRecorded = make(map[string]bool)
 		}

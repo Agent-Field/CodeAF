@@ -1,17 +1,19 @@
 package session
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/exec"
+	"github.com/Agent-Field/codeaf/internal/shell"
 )
 
 // THE PROMPT NAMES EXACTLY THE TOOLS THE CALL CARRIES.
 //
 // prompts/system.md is one embedded text read by every agent this package
 // builds — the conversation, a worker that may hand parts out, a worker on the
-// floor of the tree, a standing check — and the belt those agents get is not one
-// belt. Five families come off it by their own gates (tools.go): the settings
+// floor of the tree, an automation's run — and the belt those agents get is not
+// one belt. Five families come off it by their own gates (tools.go): the settings
 // pair and `watch` inside a task, `search_conversations` where no store was
 // opened, `tasks` and `propose_task` on the floor of the tree, `use_service`
 // where there is no account hub. A sentence in the page naming one of those is
@@ -28,10 +30,10 @@ import (
 // So the tool-naming facts of the session-facts section live HERE and are
 // composed at render time, each from THE PREDICATE THAT PUTS ITS TOOL ON THE
 // BELT. Where a tool is absent the fragment says what to do instead rather than
-// saying nothing, in the voice the page's own `remember` and `stand` sentences
-// already use ("Without `remember`, say plainly that memory is off"): a worker
-// told the truth spends its turn on the work, and a worker told nothing spends
-// it guessing.
+// saying nothing, in the voice the page's own `remember` sentence already uses
+// ("Without either, say saving is unavailable"): a worker told the
+// truth spends its turn on the work, and a worker told nothing spends it
+// guessing.
 //
 // prompt_belt_test.go is the both-ways proof, over every agent shape this
 // package builds.
@@ -46,9 +48,9 @@ const (
 	handoffFactsToken = "HANDOFF_FACTS"
 	programFactsToken = "PROGRAM_FACTS"
 	// AND THE FOURTH IS A PARAGRAPH OF ITS OWN AND NOT A RUN OF BULLETS. What
-	// can be left behind to fire later is `stand`'s alone ([standingFacts]), so
-	// the token stands on its own line where the section used to open.
-	standingFactsToken = "STANDING_FACTS"
+	// can be left behind to run later is `automation`'s alone
+	// ([automationFacts]), so the token stands on its own line.
+	automationFactsToken = "AUTOMATION_FACTS"
 )
 
 // ── the predicates ──────────────────────────────────────────────────────────
@@ -58,29 +60,14 @@ const (
 // prompt is built before the agent exists (agent.go's newAgent). The belt
 // functions read these SAME predicates, which is what makes it impossible for
 // the two to disagree about a tool.
-
-// hasStore controls writable memory and its prompt extraction. Conversation
-// search has its own read-only predicate so workers can inherit just that door.
-//
-// AND A LEAN PREFIX HAS NO WRITABLE MEMORY (promptprofile.go). The reflex is two
-// model calls on every turn on top of the one the person is waiting for, which
-// on a small open-weight seat is the most expensive thing in the turn that
-// nobody asked for — so the brain is not built (agent.go's newAgent), `remember`
-// is not on the belt, and the page's own "Without `remember`, say plainly that
-// memory is off" clause becomes the truth rather than a fallback.
-//
-// THE STORE ITSELF IS UNTOUCHED, and that distinction is the whole of this line.
-// Config.Memory is also the conversation's own RECORD — the chat log every
-// session writes and `search_conversations` reads — and taking that away would
-// be a session that forgets what was said, which is not what "the reflex is off"
-// means and is not what any window is short of.
-func (c Config) hasStore() bool { return c.Memory != nil && !c.promptProfile().lean() }
+// A chat-owned reading carries only earlyTools, so predicates for every other
+// capability answer false even when the config still holds its ordinary doors.
 
 // maySeeSettings says whether the settings pair belongs on this belt
 // (tools_settings.go). It comes off inside a task for the sharpest reason on
 // the belt: a node runs in a worktree with nobody watching, so a permanent
 // change to the person's machine made there is one they never saw made.
-func (c Config) maySeeSettings() bool { return !c.InTask }
+func (c Config) maySeeSettings() bool { return !c.readingTask() && !c.InTask }
 
 // shelvesCapabilities says whether this shape holds its rarely-reached tools
 // back on a named shelf, one `load_capability` call away, rather than carrying
@@ -89,12 +76,15 @@ func (c Config) maySeeSettings() bool { return !c.InTask }
 // telling the model to load cannot be rendered for a shape whose belt carries
 // the tools directly — which a worker or a task node does, because the saving
 // is only worth having on a prefix re-sent every turn.
-func (c Config) shelvesCapabilities() bool { return !c.InTask }
+func (c Config) shelvesCapabilities() bool { return !c.readingTask() && !c.InTask }
 
 // mayWatch says whether `watch` belongs on this belt (tools.go). It comes off
 // inside a task because its whole delivery mechanism is a note arriving in a
 // conversation, and a node has none.
-func (c Config) mayWatch() bool { return !c.InTask }
+func (c Config) mayWatch() bool {
+	_, err := shell.Bash()
+	return !c.readingTask() && !c.InTask && err == nil
+}
 
 // mayAsk says whether `ask` belongs on this belt. It is unconditional on the
 // conversation's belt — only the shelf changes whether the schema is carried now
@@ -102,14 +92,21 @@ func (c Config) mayWatch() bool { return !c.InTask }
 // the person through the plan CLI and never through a consent gate (bashbelt.go
 // builds that belt; this is the same fact asked of a config before there is an
 // agent, so the belt and the page cannot disagree about the verb).
-func (c Config) mayAsk() bool { return !c.mayBashBelt() }
+func (c Config) mayAsk() bool { return !c.readingTask() && !c.mayBashBelt() }
+
+// mayRequestSecret says whether `request_secret` belongs on this belt: where
+// `ask` does, and only when somebody is there to type into its box
+// (secret_request.go).
+func (c Config) mayRequestSecret() bool { return c.mayAsk() && c.Interactive }
 
 // mayProposeTask says whether the task pair — `propose_task` and the `tasks`
 // window onto what it started — belongs on this belt: always in a conversation,
 // and in a node only when it was handed the conversation's graph and is not
 // standing on the floor of the tree ([Agent.mayProposeTask] is this asked of a
 // live agent, and task.go states the fan-out law it comes from).
-func (c Config) mayProposeTask() bool { return !c.InTask || (c.mayFanOut() && !c.bashBelt) }
+func (c Config) mayProposeTask() bool {
+	return !c.readingTask() && (!c.InTask || (c.mayFanOut() && !c.bashBelt))
+}
 
 // mayQuickTask says whether `quick_task` belongs on this belt, and it is
 // [Config.mayProposeTask] and not a second reading of it (task_quick.go).
@@ -120,57 +117,71 @@ func (c Config) mayProposeTask() bool { return !c.InTask || (c.mayFanOut() && !c
 // written as its own predicate rather than as the other one spelled twice
 // because the page's bullet is about THIS verb, and a fact naming the wrong
 // predicate is a sentence nobody can check.
-func (c Config) mayQuickTask() bool { return c.mayProposeTask() && !c.oneTaskRoad() }
+//
+// THE DESKTOP APP KEEPS IT ([Config.QuickTasks]) where the terminal's one task
+// road takes it off: small work done in place, read and carried on from, is a
+// thing the app offers whatever road the full tasks take.
+//
+// AND A FACTORY STAGE NEVER HAS IT ([Config.mayStage]). A quick task's answer
+// comes back as a note to read and carry on from, which is a chat's habit: on
+// codeaf#1765 a plan stage handed part of its reading to one, said it was
+// finished, and ended without the report its runner was waiting for. A stage's
+// work is its own, as its reads are ([Config.maySweepReads]); what it may still
+// hand out is a full task, checked and merged into its checkout.
+func (c Config) mayQuickTask() bool {
+	return c.mayProposeTask() && !c.mayStage() && (!c.oneTaskRoad() || c.QuickTasks && !c.InTask)
+}
 
 // oneTaskRoad says whether this agent is a conversation whose hand-offs are
 // runs in the plan store: the bash belt is asked for and a run engine is wired.
 //
-// THERE IS ONE WAY TO PUT WORK OUT UNDER THE BELT, AND IT IS `propose_task`.
-// The owner's words, 2026-09-18: one way, a task; the model launches several
-// when it needs to, and each is more of the plan. So `quick_task` is ABSENT
-// here, not refusing: it runs on the session tree, outside the plan store, where
-// no tree on the screen can show it and no check reads it, and a belt that
-// carried it would be offering a second engine under the first one's name. The
-// predicate is [stagedProposal.Commit]'s own guard, so the verb leaves the belt
-// exactly where a proposal starts a run and nowhere else; with no engine wired
-// a proposal still runs on the session tree and both verbs stay.
+// THERE IS ONE WAY TO PUT WORK OUT UNDER THE BELT, AND IT IS `propose_task`. one way, a
+// task; the model launches several when it needs to, and each is more of the plan. So
+// `quick_task` is ABSENT here, not refusing: it runs on the session tree, outside the plan
+// store, where no tree on the screen can show it and no check reads it, and a belt that
+// carried it would be offering a second engine under the first one's name. The predicate
+// is [stagedProposal.Commit]'s own guard, so the verb leaves the belt exactly where a
+// proposal starts a run and nowhere else; with no engine wired a proposal still runs on
+// the session tree and both verbs stay.
 func (c Config) oneTaskRoad() bool {
 	return !c.InTask && bashBeltAsked() && chatRunEngine != nil
 }
 
-// mayTickItems says whether `items` belongs on this belt (task_quick.go), and
-// it is the presence of the node's own list door and nothing else: a quick
-// task's worker has one, and every other agent this package builds has none.
-func (c Config) mayTickItems() bool { return c.quickItems != nil }
+// mayTickItems says whether `items` belongs on this belt (task_quick.go): an
+// ordinary quick worker has its own list door, while a reading only looks.
+func (c Config) mayTickItems() bool { return !c.readingTask() && c.quickItems != nil }
 
 // hasConnect says whether the accounts pair belongs on this belt
-// (tools_connect.go). It is written as the hub CONSTRUCTOR'S OWN ANSWER rather
-// than as a second reading of the two fields, so that a door that starts
+// (tools_connect.go). Outside a reading it is the hub CONSTRUCTOR'S OWN ANSWER
+// rather than a second reading of the two fields, so that a door that starts
 // handing over a hub some other way cannot make the prompt and the belt
 // disagree: [newConnectHub] is what agent.go calls at construction, and
 // a.connect is never reassigned afterwards, so this is settled for the life of
 // the agent at the moment the prompt is rendered.
-func (c Config) hasConnect() bool { return newConnectHub(c) != nil }
+func (c Config) hasConnect() bool { return !c.readingTask() && newConnectHub(c) != nil }
 
-// mayStand says whether `stand` belongs on this belt, and it is
-// [Config.standingStore] — the ONE reading of that availability, which
-// [Agent.standingTools] builds the tool from (tools_standing.go). It is not a
-// second reading of the two fields: the belt and the page must not be able to
-// disagree about whether anything can be scheduled from here.
+// mayAutomate says whether `automation` belongs on this belt, and it is the ONE
+// reading of that availability, which [Agent.automationTools] builds the tool
+// from (automation_tool.go): a store behind the conversation, and a
+// conversation that is not itself a task or an automation's run. The belt and
+// the page must not be able to disagree about whether anything can be
+// scheduled from here.
+//
+// A conversation that belongs to a workstream has none either: a workstream's
+// standing work is set up in the workstream itself (People and rules › Keeps
+// running), never as an app-wide automation (workstream_mark.go).
 //
 // It is the sharpest absence on the belt — a model told it can leave something
 // behind will plan a whole reply around one — and it is the predicate the page's
-// standing section is composed from.
-func (c Config) mayStand() bool { return c.standingStore() != nil }
+// automation paragraph is composed from.
+func (c Config) mayAutomate() bool {
+	return !c.readingTask() && c.automationStore() != nil && c.AutomationRun == nil && !c.InTask && !c.belongsToWorkstream()
+}
 
-// signsGitWork says whether the attribution law belongs on this belt, and the
-// answer is always yes. It used to be the person's `attribution` row, and that
-// row is gone (2026-09-23): codeaf signs every commit it writes. It used to
-// carry a second half too — a fork's hand was told nothing because its `bash`
-// was rebuilt read-only — and that half went with `fork` itself: every shape
-// this package still builds carries a `bash` that could make a commit. It stays
-// a predicate because the belt-fact table is written in predicates.
-func (c Config) signsGitWork() bool { return true }
+// signsGitWork says whether the attribution law belongs on this belt: a reading
+// cannot make a commit, and every other shape signs unless the person turned
+// attribution off ([Config.AttributionOff]).
+func (c Config) signsGitWork() bool { return !c.readingTask() && !c.AttributionOff }
 
 // assistedByModel is the model this belt's `Assisted-by` line names: the model
 // the page is rendered for, or nothing when the person turned the model's name
@@ -188,10 +199,12 @@ func (c Config) assistedByModel() string {
 // the same two trailer lines the model is told to write
 // (internal/exec's [exec.AttributionTrailers]).
 //
-// ITS ZERO VALUE STILL SIGNS, with the bare `Assisted-by: CodeAF` line. The
-// repository's CONTRIBUTING rule is checked at the commit door, not represented
-// by a value here. This value carries only whether the line names a model.
+// ITS ZERO VALUE STILL SIGNS, with the bare `Assisted-by: CodeAF` line. When
+// off is true, sign and signOnce leave the message unchanged.
 type gitSignature struct {
+	// off is the person's `attribution` row turned off: no trailer lines are
+	// added at all.
+	off bool
 	// named is the person's `attribution.model` row: whether the line names
 	// the model at all.
 	named bool
@@ -225,17 +238,21 @@ func signedModel(node *TaskNode) string {
 // none — the spelling a record that outlives the agent keeps it in
 // ([ProgramFolder.SignModel]).
 func (s gitSignature) namedModel() string {
-	if !s.named {
+	if s.off || !s.named {
 		return ""
 	}
 	return s.model
 }
 
 // sign is a commit message as the harness leaves it: one blank line, then the
-// two trailer lines. The files where the harness writes its OWN commits import
-// os/exec as `exec`, which is why they reach internal/exec's one spelling of
-// the block through here rather than by name.
+// two trailer lines, or the message unchanged when attribution is off. The
+// files where the harness writes its OWN commits import os/exec as `exec`,
+// which is why they reach internal/exec's one spelling of the block through
+// here rather than by name.
 func (s gitSignature) sign(message string) string {
+	if s.off {
+		return message
+	}
 	model := ""
 	if s.named {
 		model = s.model
@@ -244,8 +261,12 @@ func (s gitSignature) sign(message string) string {
 }
 
 // signOnce preserves lines a worker already wrote and supplies only the
-// missing attribution, through the same model choice as the harness's commits.
+// missing attribution, through the same model choice as the harness's commits,
+// or leaves the message unchanged when attribution is off.
 func (s gitSignature) signOnce(message string) string {
+	if s.off {
+		return message
+	}
 	model := ""
 	if s.named {
 		model = s.model
@@ -254,13 +275,17 @@ func (s gitSignature) signOnce(message string) string {
 }
 
 // signsGitWork is the signature a live agent's own commits carry, off the same
-// two facts the sentence the model is told is rendered from — the model the
-// conversation is on NOW, and the person's model-name row — so that the
-// harness's commits and the model's own read the same. The commits a landing
-// writes are not on any belt; nobody is asked about them (task_run.go's
-// [signed]).
+// facts the sentence the model is told is rendered from — whether attribution
+// is off, the model the conversation is on NOW, and the person's model-name
+// row — so that the harness's commits and the model's own read the same. The
+// commits a landing writes are not on any belt; nobody is asked about them
+// (task_run.go's [signed]).
 func (a *Agent) signsGitWork() gitSignature {
-	return gitSignature{named: !a.config.AttributionModelOff, model: a.Model()}
+	return gitSignature{
+		off:   a.config.AttributionOff,
+		named: !a.config.AttributionModelOff,
+		model: a.Model(),
+	}
 }
 
 // mayDesignHarness says whether the two harness hands belong on this belt
@@ -268,7 +293,7 @@ func (a *Agent) signsGitWork() gitSignature {
 // written, and somebody watching who can answer the card. A design nobody can
 // approve is two model calls spent on a page that will be dropped.
 func (c Config) mayDesignHarness() bool {
-	return c.HarnessStore != nil && c.RunHarness != nil && c.AskConsent
+	return !c.readingTask() && c.HarnessStore != nil && c.RunHarness != nil && c.AskConsent
 }
 
 // mayProposeSubharness says whether the saved-programs pair belongs on this
@@ -282,17 +307,17 @@ func (c Config) mayDesignHarness() bool {
 // verb and no sentence: a model handed a propose verb over an empty list would
 // offer programs it invented.
 func (c Config) mayProposeSubharness() bool {
-	return c.AskConsent && c.HarnessCards && len(c.subharnessRows()) > 0
+	return !c.readingTask() && c.AskConsent && c.HarnessCards && len(c.subharnessRows()) > 0
 }
 
 // mayBashBelt says whether this agent's belt is the experiment's bash belt
-// (bashbelt.go, docs/design/bash-task-loop/DESIGN.md): the one `bash` tool
+// (bashbelt.go, the implementation): the one `bash` tool
 // plus the hands that cannot be a shell command. InTask is half of the
 // predicate so no road can hand the experiment to a conversation, and the
 // flag is asked ONLY here — the one-reading law every belt verb follows —
 // so the prompt and the belt cannot disagree about which belt a worker is
 // on.
-func (c Config) mayBashBelt() bool { return c.InTask && c.bashBelt }
+func (c Config) mayBashBelt() bool { return c.InTask && c.bashBelt && !c.readingTask() }
 
 // ── the facts ───────────────────────────────────────────────────────────────
 
@@ -329,10 +354,38 @@ type beltFact struct {
 	// because that is the only verb such a belt carries. Empty falls back to
 	// [beltFact.present].
 	oneRoad string
+	// stage is the present wording for a factory stage ([Config.mayStage]),
+	// whose belt carries `propose_task` and never `quick_task`
+	// ([Config.mayQuickTask]). Empty falls back to [beltFact.present]; a stage
+	// on the one task road reads [beltFact.oneRoad], which names no quick task
+	// either.
+	stage string
 	// fill, when set, is applied to the chosen text before it is placed: it is
 	// how a fact writes a fact of THIS launch into itself — the delegates this
 	// machine has (delegate_door.go) — where every other fact is a constant.
 	fill func(Config, string) string
+}
+
+// quickBesideRuns is the one-road wording with quick tasks kept beside it
+// ([Config.QuickTasks]): the run road stays the road for work that must be
+// checked and landed, and `quick_task` is named for the small work done where
+// the model stands. Every other wording is left as it is.
+func quickBesideRuns(c Config, text string) string {
+	if !c.oneTaskRoad() || !c.mayQuickTask() {
+		return text
+	}
+	const one = "You are one mind with a clock, and ONE way to put more minds on the work:\n`propose_task`."
+	if !strings.HasPrefix(text, one) {
+		return text
+	}
+	return "You are one mind with a clock, and two ways to put more minds on the work.\n" +
+		"A `quick_task` is a copy of your abilities working where you stand: it starts\n" +
+		"the instant you ask, reads and writes in this same folder, and its last message\n" +
+		"comes back to you as a note. It is for small work you will read and carry on\n" +
+		"with — a rename across files, a handful of edits — and it becomes a full task\n" +
+		"only when it must run a command that can change things or touches more than " +
+		strconv.Itoa(QuickTaskFileLimit) + " files.\n" +
+		"The other is `propose_task`." + strings.TrimPrefix(text, one)
 }
 
 // beltFacts is the whole of it, in the order the section reads.
@@ -341,27 +394,36 @@ var beltFacts = []beltFact{{
 	holds:   Config.mayAsk,
 	shelved: "- `ask` waits in the `questions` group; `load_capability` fetches it.",
 }, {
+	// THE FENCE IS SAID BEFORE IT IS MET (internal/executor's fence.go). A
+	// fenced run that is not told reaches for `brew install` or `docker pull`,
+	// is refused, and spends turns finding out; an unfenced one is told
+	// nothing, because nothing is different for it.
+	holds: Config.fenced,
+	// It is one short line because every byte of it is in the widest prefix
+	// (prefixbudget_test.go); the refusal sentence itself says the rest.
+	present: "- No brew/docker here.",
+}, {
 	// THE CLOCK, whose second sentence is the one place the session facts named a
 	// conditional verb for everybody. The first sentence is true of every shape —
-	// the `Project` footer is rendered for all of them — and the second was
-	// telling a worker with no `stand` to reach for `when.in`, which is the
+	// the `Project` footer is rendered for all of them — and the second would be
+	// telling a worker with no `automation` to reach for `when.in`, which is the
 	// defect this file was written for, one section further down the same page.
-	tools:   []string{"stand"},
-	holds:   Config.mayStand,
-	present: "- YOU KNOW WHAT TIME IT IS: `Project`'s `Now` line gives local time to the minute, offset, zone by name and weekday, so NEVER run `date` for it. It does not tick inside a turn, so when a MINUTE matters use `stand`'s `when.in` or the `now:` line a `stand` result ends with.",
+	tools:   []string{"automation"},
+	holds:   Config.mayAutomate,
+	present: "- YOU KNOW WHAT TIME IT IS: `Project`'s `Now` line gives local time to the minute, offset, zone by name and weekday, so NEVER run `date` for it. It does not tick inside a turn, so when a MINUTE matters use `automation`'s `when.in` or the `now:` line an `automation` result ends with.",
 	// AND THE ABSENT CASE MUST NOT CONTRADICT ITSELF. It cannot say NEVER run
 	// `date` and in the same breath send the model to the clock, because with no
-	// `stand` the shell IS the only clock: the rule stays what it is for the
+	// `automation` the shell IS the only clock: the rule stays what it is for the
 	// four facts the footer already gives, and the one case it does not cover is
 	// named as the exception.
 	absent: "- YOU KNOW WHAT TIME IT IS: `Project`'s `Now` line gives local time to the minute, offset, zone by name and weekday, so never shell out for any of those four. It does not tick inside a turn, so a moment that must be exact to the MINUTE is the one case for a single `date` call.",
 }, {
 	tools: []string{"propose_task", "tasks"},
 	holds: Config.mayProposeTask,
-	present: "- ON `propose_task` NEVER NAME THE METHOD: a task is always given its own copy, so \"work in this repo directly\", a branch or a checkout is never yours to specify.\n" +
+	present: "- ON `propose_task` NEVER NAME THE METHOD: a task gets a folder of its own, so \"work in this repo directly\", a branch or a checkout is never yours to specify.\n" +
 		"- Earlier work referred to but not pointed at (\"the reconciler task\", \"same as before\"): call `tasks` with their words BEFORE answering.\n" +
 		// AND THE TWO TRIGGERS THAT LOST THEIR HOME when the tool descriptions
-		// gave up their routing prose (docs/design/prompt-diet/DESIGN.md §4).
+		// gave up their routing prose.
 		// [tasksDescription] says what an id DOES; what it cannot say is when to
 		// reach for one, and the second half is a refusal: "continue task N" is
 		// the `continue` field on a task that already exists, and a model that
@@ -391,7 +453,7 @@ var beltFacts = []beltFact{{
 		// [shiftNotYours]), and a verb reaching for a graph that has closed is
 		// refused in the tool's own reply (tools_tasks.go). Every one of those was
 		// bought on each request of every turn in order to be told a second time on
-		// the one turn it mattered (docs/design/prompt-diet/DESIGN.md §2).
+		// the one turn it mattered.
 		"- To send the person's current correction to a running task, use `tasks` with `id` and `forward: true`. `say` is your own coordination and ends nothing; `stop` ends a task.",
 	absent: "- THE RECORD OF EARLIER WORK IS NOT REACHABLE FROM HERE and none of this work goes to anybody else: answer from the brief and from what is in front of you, and say plainly when something earlier is referred to that you cannot see. A `[Task reference: ...]` block you were handed carries transcript URIs, and `read` takes one exactly as printed, `file://` and all: `grep` a journal or `read` it with `offset`/`limit`, and never expand an outcome line into work you did not read.",
 }, {
@@ -454,7 +516,7 @@ var beltFacts = []beltFact{{
 	// prose (tools_capabilities.go), read by the turn that fetched the pair,
 	// because it is not a fact anybody needs before there is a refusal to relay,
 	// and what `load_capability` does once it is called is that verb's own
-	// description (lane C's registry files it there).
+	// description.
 	present: "- A preference changed goes through `settings` for the row and `change_setting` for the write, never `edit` or `write` on a config file.",
 	shelved: "- A preference changed goes through `settings` for the row and `change_setting` for the write, never `edit` or `write` on a config file. Both wait in the `settings` group and `load_capability` fetches them.",
 	absent:  "- YOU CANNOT CHANGE A PREFERENCE FROM INSIDE A TASK: say so and point at `/settings`, and never `edit` or `write` a config file instead.",
@@ -471,30 +533,30 @@ var beltFacts = []beltFact{{
 	// a landing writes is not the model's and carries the same two lines without
 	// being told (task_run.go's [commitTaskWorkAs]).
 	//
-	// IT HAS NO ABSENT CASE, because signing has no off. The law's own commit
-	// sentence spells both trailer lines in their order, with the `Assisted-by`
-	// one left as a slot the render fills from the model this page is for
-	// ([Config.assistedByModel]) — so the law is the one place both lines are
-	// said, and the page does not say them a second time.
+	// A reading uses [readingPrompt] rather than this belt, and cannot commit.
+	// The law's commit sentence spells both trailer lines in their order, with
+	// the `Assisted-by` one left as a slot the render fills from the model this
+	// page is for ([Config.assistedByModel]). When the person turns attribution
+	// off, the absent case carries [exec.AttributionOffLaw] so a model that has
+	// seen AI trailers in training is explicitly told not to invent any of its
+	// own.
 	tools:   []string{"bash"},
 	holds:   Config.signsGitWork,
 	present: "- " + exec.AttributionLaw,
-	absent:  "",
+	absent:  "- " + exec.AttributionOffLaw,
 }}
 
 // handoffFacts is `## Work or words`: the ways work leaves this turn, composed
 // from the belt so that what a model reads is what it actually has.
 //
-// IT IS A PICTURE AND NOT A RULE LIST, which is the owner's ruling of
-// 2026-09-10 and a reversal of how this section was written. What it hands the
-// model is what it HAS and what each thing COSTS — one mind with a clock; a
-// quick task that is a copy of its abilities where it stands; a task that is a
-// worker in a copy of the folder, checked and merged; the arithmetic that
-// pieces kept cost their sum and pieces handed out cost the longest of them —
-// and the model does its own reasoning from that. There are no shapes of work
-// enumerated here, because a list of shapes is a list somebody has to keep
-// true: the moment it says "a survey is quick" it has stopped teaching and
-// started matching, and the next request is one nobody wrote a row for.
+// IT IS A PICTURE AND NOT A RULE LIST. What it hands the model is what it HAS and what
+// each thing COSTS — one mind with a clock; a quick task that is a copy of its abilities
+// where it stands; a task that is a worker in a copy of the folder, checked and merged;
+// the arithmetic that pieces kept cost their sum and pieces handed out cost the longest of
+// them — and the model does its own reasoning from that. There are no shapes of work
+// enumerated here, because a list of shapes is a list somebody has to keep true: the
+// moment it says "a survey is quick" it has stopped teaching and started matching, and the
+// next request is one nobody wrote a row for.
 //
 // IT REPLACED A LIST THAT SORTED ON WIDTH, and the list was measurably wrong.
 // Until this ruling the first bullet read "WIDE WORK — a sweep across many
@@ -533,8 +595,8 @@ var handoffFacts = []beltFact{{
 	present: "You are one mind with a clock, and two ways to put more minds on the work run\n" +
 		"beside you. A `quick_task` is a copy of your abilities working where you stand:\n" +
 		"it starts the instant you ask, reads and writes in this same folder, and its\n" +
-		"last message comes back to you as a note. A `propose_task` is a worker in a copy\n" +
-		"of the folder, checked and merged when it finishes, that outlives this window.\n" +
+		"last message comes back to you as a note. A `propose_task` is a worker in a folder\n" +
+		"of its own, checked and merged when it finishes, that outlives this window.\n" +
 		"Both are yours to steer and to stop, and both wake you when they land.\n" +
 		"\n" +
 		"So WEIGH THE CLOCK BEFORE YOU BEGIN, and again each time the material shows you\n" +
@@ -560,7 +622,7 @@ var handoffFacts = []beltFact{{
 		"so fold them as they arrive. When nothing independent of what you handed out\n" +
 		"remains, end your turn. That is how you wait.",
 	oneRoad: "You are one mind with a clock, and ONE way to put more minds on the work:\n" +
-		"`propose_task`. Each is a worker in a copy of the folder, checked when it\n" +
+		"`propose_task`. Each is a worker in a folder of its own, checked when it\n" +
 		"finishes, that outlives this window. The first opens a run; every one after it\n" +
 		"while that run lives joins the same run as another task of it, and so does a\n" +
 		"`/task` the person types. SEVERAL PROPOSALS IN ONE MESSAGE ARE HOW YOU WORK IN\n" +
@@ -592,6 +654,22 @@ var handoffFacts = []beltFact{{
 		"answer them: `tasks` with `stop` ends work that should not go on, and `tasks`\n" +
 		"with `note` tells a worker a fact it is missing. You are the only one holding\n" +
 		"the conversation, so you are the only one who can know. Leave the rest alone.",
+	// A STAGE IS TOLD THE ONE ROAD IT HAS, in the goal paragraph's own words, and
+	// no picture of a quick task it does not carry.
+	stage: "You are one mind with a clock, and one way to put more minds on the work beside\n" +
+		"you: `propose_task`, a worker in a folder of its own, checked and merged when it\n" +
+		"finishes. It is yours to steer and to stop, and it wakes you when it lands. This\n" +
+		"conversation is one step of a factory job, so it has no quick tasks: what you\n" +
+		"would read and carry on with, you read yourself.\n" +
+		"\n" +
+		"THE GOAL IS THE SHORTEST WALL TIME FOR THE WHOLE JOB: parts of the step that do\n" +
+		"not need each other may go out together and cost the longest of them alone. One\n" +
+		"read, one edit, one command is never worth a hand-off: do it here.\n" +
+		"\n" +
+		"AFTER HANDING OUT YOU ARE NOT WAITING. Do the piece you kept. Each landing comes\n" +
+		"to you as a note, and starts a turn if yours has ended, so fold them as they\n" +
+		"arrive. When nothing independent of what you handed out remains, end your turn.\n" +
+		"That is how you wait.",
 	bashAbsent: "Work goes out through the plan when it has parts that do not need each other:\n" +
 		"`plandb add` and `plandb split` in bash are how, and every ready task they make\n" +
 		"is given a worker of its own. What is yours alone you carry here, in the order\n" +
@@ -600,6 +678,7 @@ var handoffFacts = []beltFact{{
 		"stand, so a sweep across many files, research across many sources or the same\n" +
 		"change over many items is work you open and carry yourself, in the order that\n" +
 		"finishes it.",
+	fill: quickBesideRuns,
 }, delegateFact, {
 	tools:   []string{"build_harness", loadCapabilityToolName},
 	holds:   Config.mayDesignHarness,
@@ -612,7 +691,36 @@ var handoffFacts = []beltFact{{
 	present: "AND A SHAPE OF WORK A SAVED PROGRAM ALREADY DOES: `propose_subharness`.",
 	shelved: "AND A SHAPE OF WORK A SAVED PROGRAM ALREADY DOES: `propose_subharness`, in the `harnesses` group.",
 	absent:  "",
+}, {
+	// THE FACTORY FLOOR, on the door's own predicate (tools_factory.go). One
+	// short sentence, because the mechanics ride with the verb's description
+	// and every byte here is paid on every request (prefixbudget_test.go); and
+	// nothing at all where there is no door, because a sentence denying a floor
+	// nobody mentioned is a sentence about machinery the model never needed.
+	//
+	// `factory_recipe` IS FOLDED INTO THE SAME SENTENCE rather than given one of
+	// its own, because the page had one byte of headroom when it arrived. The
+	// sentence is spelled with both verbs, which is the widest page and the one
+	// the budget weighs, and the fill takes the second verb out on a belt whose
+	// recipe door is nil, so the page never names a verb the belt lacks.
+	tools:   []string{"factory_add", "factory_recipe"},
+	holds:   Config.mayFactory,
+	present: factoryFact,
+	absent:  "",
+	fill: func(c Config, text string) string {
+		if c.mayFactory() && !c.mayRecipe() {
+			return strings.Replace(text, factoryFactRecipe, "", 1)
+		}
+		return text
+	},
 }}
+
+// factoryFact is the factory row's sentence with both verbs in it, and
+// factoryFactRecipe the clause a belt without the recipe door drops.
+const (
+	factoryFactRecipe = ", `factory_recipe`"
+	factoryFact       = "AND THE FACTORY: `factory_add`" + factoryFactRecipe + "; a card asks."
+)
 
 // programFacts is the ROUTING LINE for saved recipes and saved programs: which
 // verb exists here, and — where they are shelved — the group to load it from.
@@ -645,64 +753,66 @@ var programFacts = []beltFact{{
 	absent: "",
 }}
 
-// standingFacts is what the page says about work that outlives this window, and
-// it is now ONE SENTENCE where it was a 2,482-byte section.
+// automationFacts is what the page says about work that outlives this turn, and
+// it is ONE SENTENCE.
 //
 // EXISTENCE IS THE PAGE'S; MECHANICS RIDE WITH THE VERB; CONSEQUENCES RIDE WITH
 // THE EVENT. Those are the three classes the prompt diet files every law under
-// (docs/design/prompt-diet/DESIGN.md §2), and the old section was all three of
-// them stacked in message[0]:
+// :
 //
 //   - EXISTENCE — that a sentence can be left behind rather than done — is the
 //     only part needed BEFORE the model plans, because "remind me at 6" has to
-//     be recognised as `stand`'s before anything else happens. That is the
-//     sentence below, and it stays.
-//   - MECHANICS — the waking kinds, the hold, `when.in` against `when.at`, the
-//     RFC3339 arithmetic, what a card offers, what it costs — are needed at the
-//     CALL, and tools_standing.go's [standDescription] and [standSchemaJSON]
-//     already own every one of them, at greater length and beside the field
-//     each governs. The page was the second copy.
-//   - CONSEQUENCES — what to do when one fires — are needed only on the turn one
-//     fires, and standing_run.go's [standingNewsRule] is already appended to the
-//     firing's own line: "this already happened. Relay it to the person in one
-//     line. Do not call stand again for it". The page was the second copy of
-//     that too, and a page that explains a message the message explains itself
-//     is a page paid for on every request for a turn most sessions never have.
+//     be recognised as `automation`'s before anything else happens. That is the
+//     sentence below.
+//   - MECHANICS — the kinds, `when.in` against `when.at`, the cron line, what a
+//     card offers, what one run may spend — are needed at the CALL, and
+//     automation_tool.go's [automationDescription] and [automationSchemaJSON]
+//     own every one of them, beside the field each governs.
+//   - CONSEQUENCES — what a run said, what it did — reach the person through
+//     the window, not through the model: a run's line in the conversation that
+//     made it does not wake a turn at all.
 //
-// The rest — background checks running with no window open, the card's four
-// answers, that "remind me in 1 minute" IS the timer — is ON DEMAND: the chat
-// manual's keeping-an-eye and standing-orders pages carry all of it in the words
-// a person asks it in, and `manual` is a tool the model has.
-//
-// The absent case is the sentence the page already carried for it, which is why
-// this row leaves [promptNamesBeyondTheBelt] with one entry fewer: that ledger is
-// for what predates the seam, and this no longer does.
-var standingFacts = []beltFact{{
-	tools: []string{"stand"},
-	holds: Config.mayStand,
-	present: "SOMETHING TO LEAVE BEHIND — a reminder, a watch on the world, a rhythm, a rule\n" +
-		"that binds work nobody has done yet — is `stand`'s: \"remind me at 6\", \"tell me\n" +
-		"when CI goes red\", \"every Monday draft the update\", \"always run the tests\".\n" +
-		"PROPOSE IT, and never do it instead of proposing it, which answers a request\n" +
-		"they did not make. `stand`'s own description says how to tell one from the work\n" +
-		"in front of you and how to say when.",
+// The rest — that automations run only while codeaf is open, the history, the
+// keys on the list — is ON DEMAND: the chat manual carries it in the words a
+// person asks it in, and `manual` is a tool the model has.
+var automationFacts = []beltFact{{
+	tools: []string{"automation"},
+	holds: Config.mayAutomate,
+	present: "SOMETHING TO LEAVE BEHIND — a reminder, work on a rhythm, a watch on the\n" +
+		"world — is `automation`'s: \"remind me at 6\", \"every Monday draft the update\",\n" +
+		"\"tell me when CI goes red\". PROPOSE IT, and never do it instead of proposing\n" +
+		"it, which answers a request they did not make; one that exists is CHANGED,\n" +
+		"never proposed again. `automation`'s own description says how to tell one\n" +
+		"from the work in front of you and how to say when.",
 	// AND THE ABSENT CASE NAMES NO VERB: a sentence naming a tool this belt does
 	// not carry is the lie the whole file exists to prevent (prompt_belt_test.go
-	// asks it of every shape). Neither case carries a heading any more, because
-	// a heading over one sentence is a heading nobody needs.
+	// asks it of every shape).
 	//
-	// IT DENIES SCHEDULING AND NOTHING ELSE. An earlier wording said nothing
-	// this agent does keeps working once the window closes, which is far wider
-	// than the missing verb and false on this build: work handed to a task
-	// outlives the turn that started it, is checkpointed and comes home on its
-	// own (task_run.go), and a session is restored rather than lost. What
-	// [Config.mayStand] actually decides is whether a thing can be left to fire
-	// LATER, so that is the whole of what this sentence says.
+	// IT DENIES SCHEDULING AND NOTHING ELSE. Work handed to a task outlives the
+	// turn that started it, is checkpointed and comes home on its own
+	// (task_run.go), and a session is restored rather than lost. What
+	// [Config.mayAutomate] actually decides is whether a thing can be left to
+	// run LATER, so that is the whole of what this sentence says.
 	absent: "NOTHING CAN BE SCHEDULED FROM HERE: there is no way to leave a reminder, a\n" +
 		"rhythm or a condition to watch behind you, so say so plainly rather than\n" +
 		"promising to check back later. Work already handed off is a different thing\n" +
 		"and is not affected.",
+	// A PERSONAL WORKSTREAM'S CONVERSATION has no `automation` and holds
+	// `ws_remind` in its place (workstream_remind.go), so its absent case is
+	// that verb's, and never the denial above.
+	fill: wsRemindFact,
 }}
+
+// wsRemindFact is the automation fact for a belt that holds `ws_remind`.
+func wsRemindFact(c Config, text string) string {
+	if c.mayAutomate() || !c.mayRemindInWorkstream() {
+		return text
+	}
+	return "A REMINDER OR A WATCH FOR THIS WORKSTREAM is `ws_remind`'s: \"remind me\n" +
+		"tomorrow at 9\", \"tell me when the venue answers\". PROPOSE IT, never do it\n" +
+		"instead. Work on a clock is not yours to set up here: it goes to People and\n" +
+		"rules."
+}
 
 // revisionFacts uses the same capability predicate as the tool and joins the
 // other conditional fragments, so the prompt contract can check both directions.
@@ -742,7 +852,7 @@ var promptSections = []promptSection{
 	{token: beltFactsToken, facts: beltFacts, join: "\n"},
 	{token: handoffFactsToken, facts: handoffFacts, join: "\n\n"},
 	{token: programFactsToken, facts: programFacts, join: "\n\n"},
-	{token: standingFactsToken, facts: standingFacts, join: "\n\n"},
+	{token: automationFactsToken, facts: automationFacts, join: "\n\n"},
 }
 
 // renderBeltFacts composes the section for one shape.
@@ -759,6 +869,8 @@ func renderBeltFacts(config Config, facts []beltFact, join string) string {
 			text = fact.present
 			if fact.oneRoad != "" && config.oneTaskRoad() {
 				text = fact.oneRoad
+			} else if fact.stage != "" && config.mayStage() {
+				text = fact.stage
 			}
 			// AND THE SHELVED WORDING ONLY WHERE THE SHAPE ACTUALLY SHELVES
 			// THESE TOOLS. A worker or a task node carries them directly, so
@@ -792,6 +904,12 @@ func renderBeltFacts(config Config, facts []beltFact, join string) string {
 // whole of the fixed prefix that depends on the shape, which is why
 // prefixbudget_test.go weighs this and not [systemPrompt].
 func promptWithBeltFacts(config Config) string {
+	// A reading has a page about looking and returning its answer. The ordinary
+	// page teaches file changes and questions even without its conditional facts.
+	if config.readingTask() {
+		return strings.ReplaceAll(strings.TrimRight(readingPrompt, "\n"), readingToolsToken,
+			"`"+strings.Join(readingToolNames(), "`, `")+"`")
+	}
 	page := systemPrompt
 	for _, section := range promptSections {
 		page = strings.Replace(page, section.token, renderBeltFacts(config, section.facts, section.join), 1)
@@ -805,6 +923,9 @@ func promptWithBeltFacts(config Config) string {
 	for strings.Contains(page, "\n\n\n") {
 		page = strings.ReplaceAll(page, "\n\n\n", "\n\n")
 	}
+	if config.mayNameTaskComputer() && config.mayProposeTask() {
+		page += "\n\nA task that works in its own copy can run on a paired computer. The optional `computer` argument on `propose_task` names its shown name; omitted uses Run tasks on, whose default is this computer. A remote task runs alone; wait for it to finish before proposing more work."
+	}
 	return page
 }
 
@@ -816,9 +937,8 @@ func promptWithBeltFacts(config Config) string {
 // honest:
 //
 //   - WRITTEN FOR BOTH CASES ALREADY. The page names the tool and, in the same
-//     breath, says what to do without it — "Without `remember`, say plainly that
-//     memory is off", "Without `stand` this build cannot watch anything once the
-//     window closes". prompt_belt_test.go holds these to that: where the belt
+//     breath, says what to do without it — "Without either, say saving is
+//     unavailable". prompt_belt_test.go holds these to that: where the belt
 //     lacks the tool, the sentence stating the absence must be in the rendered
 //     prompt.
 //
@@ -829,7 +949,7 @@ func promptWithBeltFacts(config Config) string {
 //
 // The value is the marker the test looks for in the absent case.
 var promptNamesBeyondTheBelt = map[string]string{
-	"remember": "Without `remember`, say plainly that memory is off",
+	"remember": "Without either, say saving is unavailable",
 	// A hand inherits the caller's page but intentionally carries a smaller,
 	// closed belt; its appended tail is the truthful capability account.
 	"ask": "Use `ask` only as the last rung",

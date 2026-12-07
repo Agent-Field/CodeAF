@@ -68,10 +68,15 @@ func collectComponents(root string, environment []string) ([]component, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read licences for %s: %w", module.Path, err)
 		}
+		description := ""
+		if module.Path == "go.etcd.io/raft/v3" {
+			description = "The Apache-2.0 Raft source is a modified copy in `third_party/raft`: codeaf injects per-node election randomness for deterministic replay. The pinned upstream version, patch and licence are retained there."
+		}
 		components = append(components, component{
-			Identifier: module.Path,
-			Version:    module.Version,
-			Licences:   licences,
+			Description: description,
+			Identifier:  module.Path,
+			Version:     module.Version,
+			Licences:    licences,
 		})
 	}
 
@@ -123,7 +128,7 @@ func collectComponents(root string, environment []string) ([]component, error) {
 
 func listCompiledModules(root string, environment []string) ([]moduleVersion, error) {
 	const format = `{{if and (not .Standard) .Module}}{{if not .Module.Main}}{{.Module.Path}} {{.Module.Version}}{{end}}{{end}}`
-	out, err := runGo(root, environment, "list", "-deps", "-f", format, "./cmd/codeaf")
+	out, err := runGo(root, environment, "list", "-p=1", "-deps", "-f", format, "./cmd/codeaf")
 	if err != nil {
 		return nil, fmt.Errorf("list modules compiled into cmd/codeaf: %w", err)
 	}
@@ -326,6 +331,7 @@ func renderNotices(components []component) []byte {
 	var out bytes.Buffer
 	out.WriteString("# Third-party notices\n\n")
 	out.WriteString("This file covers every third-party Go module compiled into the codeaf binary, plus the two copied components carried in this repository's own tree. It ships beside the binaries in every release. Regenerate it with `go run ./cmd/codeaf-notices generate`.\n")
+	out.WriteString("\nThe embedded furrow engine is a separate Apache-2.0 project from [Agent-Field/furrow](https://github.com/Agent-Field/furrow), copyright 2026 furrow contributors. Its source is maintained upstream; codeaf records its release and artifact hashes in `internal/furrowbin/pin.json`. See [furrow's licence](https://github.com/Agent-Field/furrow/blob/main/LICENSE). Explicit developer artifacts and `FURROW_SOURCE` checkouts replace that pinned engine. Every release platform embeds it, native Windows included.\n")
 	for _, component := range components {
 		fmt.Fprintf(&out, "\n## %s\n\n", component.Identifier)
 		// THE THREE FACTS ARE A LIST because consecutive plain lines are one

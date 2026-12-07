@@ -74,9 +74,30 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	"github.com/Agent-Field/codeaf/internal/fsreplace"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/teams"
 )
+
+// teamView is the teams this conversation's own view reads: the ones its keys
+// are in, the ones above and the open ones below ([teams.LoadConversationView]),
+// never every team in the profile.
+func teamView(profile string, keys []string) (*teams.File, error) {
+	convs := make([]string, 0, len(keys))
+	for _, key := range keys {
+		convs = append(convs, teams.ConversationName(key))
+	}
+	return teams.LoadConversationView(profile, convs...)
+}
+
+// A team names a member's conversation the way the app names an agent: by the
+// folder its transcript lives in, as this package lays folders out. The store
+// indexes memberships by that name (internal/teams conv.go).
+func init() {
+	teams.SetConversationName(func(transcript string) string {
+		return filepath.Base(DirOf(filepath.Clean(transcript)))
+	})
+}
 
 // teamRole is one team this conversation is in, as teams.json says right now.
 type teamRole struct {
@@ -90,7 +111,7 @@ type teamRole struct {
 	// managed says the team has a manager at all, its own or, for a sub-team
 	// with none, the nearest one above it (boss). A member's `team_post` is
 	// offered only in a team that has one, because the manager is the one the
-	// room is run by (docs/design/conversations-and-teams/DESIGN.md, section 5).
+	// room is run by.
 	managed bool
 	// boss is the managed team whose manager this membership answers to: the
 	// team itself when it has a manager, and otherwise the nearest open
@@ -103,6 +124,16 @@ type teamRole struct {
 	// manager is the global manager, and its other members are the top-level
 	// teams' managers.
 	root bool
+	// top says this seat in the root is a top-level team's manager's now
+	// ([teams.File.TopManagers]). The root can hold others, a manager that
+	// stopped being one or a conversation the person put there, and only a
+	// manager is told it sits there because it manages a team
+	// ([teamMemberRole]).
+	top bool
+	// dissolvable says this conversation manages the team and the team has
+	// never held anyone but it ([teams.File.Dissolvable]), which is when its
+	// manager is given team_dissolve (team_dissolve.go).
+	dissolvable bool
 	// key is the conversation key this conversation is stored under in the
 	// team, the one spelling of [Agent.teamKeysLocked] the file holds. An event
 	// this conversation writes names it ([teams.Entry.Member]).
@@ -124,18 +155,42 @@ type teamRole struct {
 	reportsTo string
 	// derived says handle is the word list's guess, which the title model
 	// chooses again once (handlepick.go).
-	derived bool
+	derived  bool
+	joinedAt time.Time
+	startID  string
+	// paused says the person paused this membership ([teams.Member.Paused]):
+	// team traffic starts no turn here until they resume it (team_pause.go).
+	paused bool
+	// standby says this membership was made without work to start on
+	// ([teams.Member.Standby]): its start line is its role's description and
+	// starts no turn.
+	standby bool
+	// roleName is what this member is in the team for ([teams.Member.Role]).
+	roleName string
 }
 
 // fileStamp is what a stat says about a file, and the whole of how this file
-// decides a read is worth doing: a teams file or a Traffic log whose size and
-// modification time have not moved has nothing new in it. present is false for
-// a file that is not there.
+// decides a read is worth doing: a Traffic log whose size and modification
+// time have not moved has nothing new in it. The teams store's is its own
+// count of writes instead ([teamsStampOf]). present is false for a file that
+// is not there.
 type fileStamp struct {
 	size    int64
 	mod     time.Time
+	rev     string
 	present bool
 	read    bool
+}
+
+// teamsStampOf is the teams store's stamp ([teams.Stamp]): its count of
+// writes moves on every write, where teams.db's stat need not (WAL mode does
+// not grow the file, and a coarse clock may not move its time).
+func teamsStampOf(profile string) fileStamp {
+	rev := teams.Stamp(profile)
+	if rev == teams.MissingStamp {
+		return fileStamp{read: true}
+	}
+	return fileStamp{rev: rev, present: true, read: true}
 }
 
 func stampOf(path string) fileStamp {
@@ -167,6 +222,8 @@ type teamSeat struct {
 	configAt fileStamp
 	defaults teams.Defaults
 	roles    []teamRole
+	// Released memberships are announced once, rather than on later role changes.
+	released map[string]bool
 	// cursors is the id of the last Traffic entry read, per team, and
 	// trafficAt is each log as it was when this conversation last caught up on
 	// it. cursorsRead says cursors has been loaded from the session folder.
@@ -207,6 +264,18 @@ type teamSeat struct {
 	// thread.go). Memory only: a conversation reopened answers nothing until
 	// the manager next speaks to it, which reads as a thread of its own.
 	answering map[string]string
+	// handed is, per team, when this conversation was first handed the work
+	// it is on by that team's manager (a directive, or the brief it was
+	// started on). It lasts as long as the work does, across the turns a
+	// command it waits on separates ([Agent.teamHandedCarried]), and is what
+	// makes the person's stop the stop of handed-out work.
+	handed map[string]time.Time
+	// stopHold is the person's stop of this conversation's turn while it sat
+	// in a team, kept until a turn next begins (team_stophold.go).
+	stopHold teamStopHold
+	// pauseHold is the person's pause of this conversation, as the wakes
+	// decided under the agent's lock read it (team_pause.go).
+	pauseHold teamPauseHold
 }
 
 // teamAnsweringLocked is the id this conversation's replies in team id answer
@@ -311,7 +380,7 @@ func (a *Agent) teamRolesLocked(profile string) []teamRole {
 	if len(keys) == 0 {
 		return nil
 	}
-	now := stampOf(teams.Path(profile))
+	now := teamsStampOf(profile)
 	settings := a.teamDefaultsMovedLocked(profile)
 	if now == a.team.teamsAt && !settings {
 		return a.team.roles
@@ -319,9 +388,11 @@ func (a *Agent) teamRolesLocked(profile string) []teamRole {
 	if !now.present {
 		a.team.teamsAt, a.team.roles, a.team.file = now, nil, nil
 		a.team.events.member.Store(false)
+		a.team.stopHold.seated.Store(false)
+		a.team.pauseHold.paused.Store(false)
 		return nil
 	}
-	file, err := teams.Load(profile)
+	file, err := teamView(profile, keys)
 	if err != nil {
 		// AN UNREADABLE FILE IS THE INTERFACE'S TO SET ASIDE ([teams.SetAside]),
 		// never this reader's. What was known a moment ago stays known, and the
@@ -332,6 +403,8 @@ func (a *Agent) teamRolesLocked(profile string) []teamRole {
 	a.team.roles = rolesFor(file, keys, a.team.defaults)
 	a.team.file = file
 	a.team.events.member.Store(eventfulRoles(a.team.roles))
+	a.team.stopHold.seated.Store(len(a.team.roles) > 0)
+	a.team.pauseHold.paused.Store(pausedRoles(a.team.roles))
 	return a.team.roles
 }
 
@@ -393,21 +466,43 @@ func rolesFor(file *teams.File, keys []string, d teams.Defaults) []teamRole {
 			boss:        boss,
 			bossName:    bossName,
 			root:        team.Root,
+			top:         team.Root && topManager(file, member.Key),
 			key:         member.Key,
 			wakes:       effective.Wake,
 			questionsUp: effective.QuestionsUp,
 			derived:     member.HandleDerived(),
+			joinedAt:    member.JoinedAt,
+			startID:     member.StartID,
+			paused:      member.Paused && team.Manager != member.Key,
+			standby:     member.Standby,
+			roleName:    strings.TrimSpace(member.Role),
 		}
+		role.dissolvable = role.manager && file.Dissolvable(team.ID)
 		if hasHome {
 			role.questionsUp = file.Effective(home.Team, d).QuestionsUp
 		}
-		if role.managed && !role.manager && hasHome && home.Team != boss {
+		if role.managed && !role.manager && ((!hasHome && member.Independent) || (hasHome && home.Team != boss)) {
 			role.shared = true
+			if member.Independent {
+				role.questionsUp = false
+			}
 			if at, ok := file.Team(home.Team); ok {
 				role.reportsTo = at.Name
 			}
 		}
 		roles = append(roles, role)
+	}
+	// A PAUSE HOLDS THE CONVERSATION IN EVERY TEAM. The person paused the
+	// member, not one of its memberships, and an interface that finds the
+	// member paused ends a turn another team's traffic started; so no team's
+	// traffic starts one. A team this conversation manages is not held.
+	for _, role := range roles {
+		if role.paused {
+			for i := range roles {
+				roles[i].paused = !roles[i].manager
+			}
+			break
+		}
 	}
 	return roles
 }
@@ -439,14 +534,22 @@ func memberOf(team teams.Team, keys []string) (teams.Member, bool) {
 // costs; but a verb that cannot work must be absent, not broken (CLAUDE.md),
 // and a demotion is rare enough that paying once for it is cheap. A role
 // gained again appends its verbs at the tail as before.
-func (a *Agent) teamBoundary() string {
+func (a *Agent) teamBoundary() string { return a.teamBoundaryFor(false) }
+
+// teamBoundaryFor is [Agent.teamBoundary] for a turn that is running. person
+// says the person's own words opened it, which is the one turn that reads what
+// a paused membership is holding (team_pause.go).
+func (a *Agent) teamBoundaryFor(person bool) string {
+	a.clientToolsBoundary()
 	profile := a.config.teamProfile()
 	if profile == "" {
 		return ""
 	}
+	// Asked before the seat's lock: the door reads the floor's store.
+	lead := a.factoryLead()
 	a.team.mu.Lock()
 	roles := a.teamRolesLocked(profile)
-	news := a.teamNewsLocked(profile, roles)
+	news := a.teamNewsLocked(profile, roles, person)
 	claims := a.team.claims
 	a.team.claims = nil
 	if len(claims) > 0 {
@@ -458,7 +561,28 @@ func (a *Agent) teamBoundary() string {
 		a.team.mu.Lock()
 		roles = a.teamRolesLocked(profile)
 	}
-	role := teamRoleBlock(roles, a.team.file)
+	role := teamRoleBlock(roles, a.team.file, lead)
+	var releases []string
+	if a.team.file != nil {
+		for _, t := range a.team.file.Teams {
+			if !t.Closed() {
+				continue
+			}
+			for _, key := range a.team.keys {
+				if t.Holds(key) && !a.team.released[t.ID] {
+					if a.team.released == nil {
+						a.team.released = map[string]bool{}
+					}
+					a.team.released[t.ID] = true
+					releases = append(releases, "Team "+t.Name+" has been disbanded. Your membership in it has ended.")
+					break
+				}
+			}
+		}
+	}
+	if len(releases) > 0 {
+		news = strings.TrimSpace(strings.Join(releases, "\n") + "\n\n" + news)
+	}
 	told := append([]string(nil), a.team.told...)
 	a.team.told = nil
 	a.team.mu.Unlock()
@@ -473,7 +597,7 @@ func (a *Agent) teamBoundary() string {
 	// seat's lock, so a restart keeps the clock (team_wrapup.go).
 	a.teamWrapUpNote(profile)
 	a.setTeamRole(role)
-	a.armTeamTools(roles)
+	a.armTeamTools(roles, lead)
 	// A handle that is still the word list's guess is chosen once, beside the
 	// turn (handlepick.go).
 	a.teamHandlePass(roles)
@@ -481,22 +605,41 @@ func (a *Agent) teamBoundary() string {
 }
 
 // armTeamTools puts the verbs these roles give onto the belt.
-func (a *Agent) armTeamTools(roles []teamRole) {
+func (a *Agent) armTeamTools(roles []teamRole, lead bool) {
 	var arriving []bare.Tool
-	manager, member := false, false
+	manager, member, dissolvable := false, false, false
 	for _, role := range roles {
 		manager = manager || role.manager
 		member = member || (!role.manager && role.managed)
+		// Traffic can change without teams.json changing, so the cached role
+		// alone cannot say whether this verb can still work at this boundary.
+		dissolvable = dissolvable || (role.dissolvable && !teams.HasTraffic(a.config.teamProfile(), role.id))
 	}
-	if manager {
+	switch {
+	case lead:
+		// A FACTORY ITEM'S MANAGER HAS THE READS ALONE: its members are the
+		// steps the floor's runner runs, and a directive, a stop or a start of
+		// its own would drive what the runner owns (the owner's run of
+		// 2026-10-09 sent @plan a directive while the runner ran plan).
+		for _, tool := range a.managerTools() {
+			if tool.Name == teamStatusToolName || tool.Name == teamReadToolName {
+				arriving = append(arriving, tool)
+			}
+		}
+		member = false
+	case manager:
 		arriving = append(arriving, a.managerTools()...)
+		arriving = append(arriving, a.teamLinkTools()...)
 		arriving = append(arriving, a.packetTools()...)
 		arriving = append(arriving, a.wrapUpTools()...)
+	}
+	if dissolvable {
+		arriving = append(arriving, a.dissolveTools()...)
 	}
 	if member {
 		arriving = append(arriving, a.memberTools()...)
 	}
-	if manager || member {
+	if (manager || member) && !lead {
 		arriving = append(arriving, a.raiseTools()...)
 	}
 	allowed := make(map[string]bool, len(arriving))
@@ -553,6 +696,11 @@ func (a *Agent) retireTeamTools(allowed map[string]bool) {
 		if teamManagerToolName(tool.Name) {
 			a.teamRetired[tool.Name] = teamRetiredManager
 		}
+		// team_dissolve leaves a conversation that still manages its team
+		// when the team was used, and that is a different sentence.
+		if tool.Name == teamDissolveToolName && allowed[teamStatusToolName] {
+			a.teamRetired[tool.Name] = teamRetiredDissolve
+		}
 	}
 	a.tools = kept
 	a.definitions, _ = toolDefinitions(kept)
@@ -593,8 +741,9 @@ func (a *Agent) teamRetiredNotice(name string) (string, bool) {
 }
 
 // teamNewsLocked reads each team's Traffic past this conversation's cursor and
-// composes what is addressed to it. The caller holds a.team.mu.
-func (a *Agent) teamNewsLocked(profile string, roles []teamRole) string {
+// composes what is addressed to it. person says the person's own words opened
+// the turn this is read for. The caller holds a.team.mu.
+func (a *Agent) teamNewsLocked(profile string, roles []teamRole, person bool) string {
 	if len(roles) == 0 {
 		return ""
 	}
@@ -602,13 +751,24 @@ func (a *Agent) teamNewsLocked(profile string, roles []teamRole) string {
 	// THE CURSOR IS WRITTEN DOWN ONLY WHEN IT MATTERS AFTER A RESTART: when a
 	// team's first cursor is taken, because a restart would take a later one and
 	// skip what was said while this was closed, and when something was
-	// delivered, because a restart must not deliver it twice. A cursor that
-	// moved over lines addressed to somebody else is kept in memory; a restart
-	// reads those lines again and hands on none of them, which costs a read and
-	// never a message, where a write per step cost a file per step.
+	// delivered, because a restart must not deliver it twice; and when it passed
+	// an entry that wakes this conversation, because the next process seeds its
+	// wake watch from the written cursor and would start a turn on it again (a
+	// member's finished event gives the manager no line, so it woke Afi on the
+	// same two events every launch). A cursor that moved over lines addressed to
+	// somebody else is kept in memory; a restart reads those lines again and
+	// hands on none of them, which costs a read and never a message, where a
+	// write per step cost a file per step.
 	save := false
 	var groups []string
 	for _, role := range roles {
+		// A PAUSED MEMBERSHIP'S TRAFFIC WAITS FOR THE RESUME, whatever started
+		// this turn. A sub-task landing or a command ending is not the person
+		// lifting the pause, and a directive handed over here was gone when
+		// they did. Only a turn the person opened reads it (team_pause.go).
+		if role.paused && !role.manager && !person {
+			continue
+		}
 		path := teams.TrafficPath(profile, role.id)
 		stamp := stampOf(path)
 		cursor, known := a.team.cursors[role.id]
@@ -627,8 +787,19 @@ func (a *Agent) teamNewsLocked(profile string, roles []teamRole) string {
 		var lines []string
 		for _, entry := range entries {
 			cursor = entry.ID
+			if teamWakes(role, entry) {
+				save = true
+			}
+			if !role.joinedAt.IsZero() && entry.At.Before(role.joinedAt) && !a.teamOwnStart(role, entry) {
+				continue
+			}
 			if line := a.teamEntryLineLocked(profile, role, entry); line != "" {
 				lines = append(lines, line)
+				if role.standby && entry.Kind == teams.KindStart && !role.manager {
+					// Its start line is handed over: standby is over.
+					a.teamStandbyOver(profile, role)
+				}
+				a.teamHandedLocked(role, entry)
 				// WHAT THE MANAGER LAST SAID TO IT IS WHAT IT ANSWERS, until the
 				// manager says something else: its next reply to the manager, and
 				// the events its turn raises, name it.
@@ -645,6 +816,8 @@ func (a *Agent) teamNewsLocked(profile string, roles []teamRole) string {
 		// behind it, so the stamp is left unmatched and the next boundary reads on.
 		if len(entries) < teamPageLimit {
 			a.team.trafficAt[role.id] = stamp
+			// And nothing a pause held is still owed a turn: this one has it.
+			delete(a.team.watch.pausedHeld, role.id)
 		}
 		if len(lines) > 0 {
 			groups = append(groups, teamNewsGroup(role, lines))
@@ -657,36 +830,58 @@ func (a *Agent) teamNewsLocked(profile string, roles []teamRole) string {
 	return strings.Join(groups, "\n\n")
 }
 
+// teamOwnStart reports whether entry is the start that made this
+// conversation: the manager's start admitted for this membership, inside
+// [teamStartGrace] of when this process began. Only that brief crosses the
+// join boundary. Legacy memberships with no join boundary retain the old
+// handle-based startup path; a stamped join needs the exact start identity.
+//
+// THE JOIN IS ALWAYS AFTER THE START. The manager writes the start, the
+// interface opens the conversation on reading it, and only then makes it a
+// member; and the engine's teams door stamps a new member's join with the time
+// it took the edit (internal/remote's teams.go). A bound that took the start
+// too handed every started member nothing, so none of them ever woke
+// (team_wake.go), and a manager reported helpers running that were idle.
+func (a *Agent) teamOwnStart(role teamRole, entry teams.Entry) bool {
+	return !role.manager && role.handle != "" && entry.Kind == teams.KindStart && entry.From == teams.FromManager &&
+		entry.To == role.handle && !entry.At.Before(a.startedAt.Add(-teamStartGrace)) &&
+		((role.startID != "" && entry.ID == role.startID) || (role.startID == "" && role.joinedAt.IsZero()))
+}
+
 // firstTeamCursor is where a conversation starts reading a team it has no
-// cursor for.
-//
-// A FRESH CONVERSATION DOES NOT REPLAY THE TEAM'S HISTORY. It starts at the last
-// entry written before this process began, so what it is handed is what was said
-// while it was listening, and a member added to a team with a month of Traffic
-// is not handed the month.
-//
-// THE ONE EXCEPTION IS ITS OWN START. A member the manager started with
-// `team_start` is opened by the interface after the start is written, and the
-// manager may have said something to it in between; so a start addressed to
-// this conversation's handle, written shortly before this process began, is
-// where it starts reading instead. It starts reading AT the start and not after
-// it, because the start carries the brief, and the brief is handed to the new
-// member here, marked as the manager's, on its first request ([teamBriefLine]).
-// The person never typed it, so it must not arrive as the person's message.
+// cursor for. A fresh conversation skips the team's earlier history except
+// its own start, whose brief is handed over as the manager's words.
 func (a *Agent) firstTeamCursor(profile string, role teamRole) string {
+	// A MEMBER ON STANDBY HAS NOT BEEN HANDED ITS START LINE, however long ago
+	// it was written and however many times its conversation has been opened
+	// since: it takes no turn until its manager's first directive, so no
+	// boundary has saved a cursor for it. It starts just before that line, and
+	// reads it and everything sent to it since.
+	if role.standby && !role.manager && role.startID != "" {
+		return teamCursorBefore(role.startID)
+	}
 	tail, err := teams.ReadTraffic(profile, role.id, "", teamFirstLook)
 	if err != nil {
 		return teamLogStart
 	}
+	// AND A MEMBER WITH DIRECTIVES HELD BY A PAUSE STARTS BEFORE THE OLDEST OF
+	// THEM. A paused member is left closed, so nothing of its own wrote down
+	// where it was; the sender's "held" line is the record that a directive is
+	// owed to it, and with no cursor saved none of them was ever delivered.
+	if held := teamHeldFirst(role, tail); held != "" {
+		return teamCursorBefore(held)
+	}
 	born := a.startedAt
+	if since := a.config.TeamListeningSince; !since.IsZero() && since.Before(born) {
+		born = since
+	}
 	cursor := teamLogStart
 	started := ""
 	for _, entry := range tail {
 		if !entry.At.After(born) {
 			cursor = entry.ID
 		}
-		if role.handle != "" && entry.Kind == teams.KindStart && entry.To == role.handle &&
-			!entry.At.Before(born.Add(-teamStartGrace)) {
+		if a.teamOwnStart(role, entry) {
 			started = entry.ID
 		}
 		// AND THE DIRECTIVE IT WAS OPENED FOR. A member nobody had open is
@@ -771,6 +966,9 @@ func teamLine(role teamRole, entry teams.Entry) string {
 		}
 		return ""
 	}
+	if entry.Kind == teams.KindBrief {
+		return teamBriefChangedLine(role, entry)
+	}
 	if entry.Kind != teams.KindNote && entry.Kind != teams.KindDirective {
 		return ""
 	}
@@ -806,7 +1004,11 @@ func teamLine(role teamRole, entry teams.Entry) string {
 		// nothing more (the verb refuses the rest); a directive that reached
 		// it anyway, from an older build, is information.
 		if role.shared {
-			word = fmt.Sprintf("◆ fyi from the manager of %q (you report to %q, whose word directs you)", role.name, role.reportsTo)
+			if role.reportsTo == "" {
+				word = fmt.Sprintf("◆ fyi from the manager of %q (you are independent; this is a note)", role.name)
+			} else {
+				word = fmt.Sprintf("◆ fyi from the manager of %q (you report to %q, whose word directs you)", role.name, role.reportsTo)
+			}
 		}
 		return word + teamAimed(entry.To, false) + number + ": " + text
 	}
@@ -910,7 +1112,7 @@ func cutRunesTeam(text string, n int) string {
 // A session with no folder keeps it in memory, and a restart of one starts
 // again from [Agent.firstTeamCursor].
 func (a *Agent) teamCursorFile() string {
-	return a.config.Place.join(placeTeamCursors)
+	return a.config.Place.truth(placeTeamCursors)
 }
 
 func (a *Agent) readTeamCursorsLocked() {
@@ -929,15 +1131,43 @@ func (a *Agent) readTeamCursorsLocked() {
 		return
 	}
 	var stored struct {
-		Read map[string]string `json:"read"`
+		Read   map[string]string `json:"read"`
+		Device string            `json:"device,omitempty"`
 	}
 	if json.Unmarshal(raw, &stored) != nil {
 		return
 	}
+	// A COPIED FILE'S POSITIONS COUNT ANOTHER COMPUTER'S LOG. A chat continued
+	// here from another computer brings its cursor file along, and those ids
+	// number lines this computer never wrote, so every team starts again from
+	// [Agent.firstTeamCursor], exactly as for a team met for the first time;
+	// that keeps the directive a rouse opened this conversation for.
+	sharing := a.teamsSharing()
+	if sharing && stored.Device != "" && stored.Device != teamCursorDevice() {
+		return
+	}
 	for id, cursor := range stored.Read {
-		if strings.TrimSpace(cursor) != "" {
-			a.team.cursors[id] = cursor
+		if strings.TrimSpace(cursor) == "" {
+			continue
 		}
+		// An untagged file can still have travelled: it was written before its
+		// computer paired. A position past the end of this computer's log was
+		// not written here, and keeping it would silently skip every local line
+		// up to it, so that team alone starts again. A position at or before the
+		// end can at worst hand a line over twice, the direction this must fail
+		// in, and a log that cannot be read keeps the cursor as it always did.
+		if sharing {
+			if tail, err := teams.ReadTraffic(a.config.teamProfile(), id, "", 1); err == nil {
+				end := teamLogStart
+				if len(tail) > 0 {
+					end = tail[len(tail)-1].ID
+				}
+				if cursor > end {
+					continue
+				}
+			}
+		}
+		a.team.cursors[id] = cursor
 	}
 }
 
@@ -953,9 +1183,14 @@ func (a *Agent) saveTeamCursorsLocked() {
 	for id, cursor := range a.team.cursors {
 		read[id] = cursor
 	}
+	device := ""
+	if a.teamsSharing() {
+		device = teamCursorDevice()
+	}
 	raw, err := json.Marshal(struct {
-		Read map[string]string `json:"read"`
-	}{read})
+		Read   map[string]string `json:"read"`
+		Device string            `json:"device,omitempty"`
+	}{read, device})
 	if err != nil {
 		return
 	}
@@ -980,7 +1215,7 @@ func writeTeamFile(path string, raw []byte) error {
 		_ = os.Remove(name)
 		return err
 	}
-	if err := os.Rename(name, path); err != nil {
+	if err := fsreplace.Rename(name, path); err != nil {
 		_ = os.Remove(name)
 		return err
 	}
@@ -1011,19 +1246,49 @@ func (a *Agent) refreshTeamDigest(ctx context.Context) {
 	if profile == "" || ctx.Err() != nil {
 		return
 	}
-	block := a.teamDigest(profile)
+	sharing := a.teamsSharing()
+	a.mu.Lock()
+	a.adoptTeamDigestSharingLocked(sharing)
+	generation := a.teamDigestGeneration
+	a.mu.Unlock()
+	block := a.teamDigestWithSharing(profile, sharing)
+	current := a.teamsSharing()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || ctx.Err() != nil || generation != a.teamDigestGeneration {
+		return
+	}
+	a.adoptTeamDigestSharingLocked(current)
+	if current != sharing {
 		return
 	}
 	a.teamDigestText = block
+}
+
+// adoptTeamDigestSharingLocked retires every scratch digest made under a
+// different sharing state. Keep its message slot so turn and checkpoint indices
+// stay valid; these notes are request context and are never journalled.
+func (a *Agent) adoptTeamDigestSharingLocked(sharing bool) {
+	if a.teamDigestKnown && a.teamDigestSharing != sharing {
+		a.teamDigestGeneration++
+		a.teamDigestText = ""
+		for i, message := range a.messages {
+			if message.Role == "user" && strings.HasPrefix(messageContentText(message), teamNoteOpening+"\n\n") {
+				a.messages[i] = textMessage("user", teamNoteOpening+"\n\nThe previous team history reading is no longer current.")
+			}
+		}
+	}
+	a.teamDigestSharing, a.teamDigestKnown = sharing, true
 }
 
 // teamDigest is one digest per managed team, "" for a conversation that
 // manages none. Who the manager is and what it does is not here: that is the
 // role note's, which cannot arrive late ([teamRoleBlock]).
 func (a *Agent) teamDigest(profile string) string {
+	return a.teamDigestWithSharing(profile, a.teamsSharing())
+}
+
+func (a *Agent) teamDigestWithSharing(profile string, sharing bool) string {
 	a.team.mu.Lock()
 	roles := a.teamRolesLocked(profile)
 	keys := append([]string(nil), a.teamKeysLocked()...)
@@ -1051,9 +1316,10 @@ func (a *Agent) teamDigest(profile string) string {
 			continue
 		}
 		team = managedView(file, team)
-		log, _ := teams.ReadTraffic(profile, role.id, "", teamStateLook)
+		log, _ := teams.ReadHistory(profile, role.id, teamStateLook, sharing)
 		states := memberStates(team, keys, now, log, &a.team.journals)
 		markShared(file, team, states)
+		markPaused(file, team, states)
 		parts = append(parts, teams.Digest(team, states, recentOf(log), teamDigestBudget))
 	}
 	return strings.TrimSpace(strings.Join(parts, "\n\n"))
@@ -1358,13 +1624,20 @@ const teamRoleWithdrawn = "You are no longer the manager or a member of any team
 // teamManagerLaws is how a manager works, stated once in the role. The verbs'
 // own descriptions carry how each is called.
 const teamManagerLaws = "Seven laws:\n" +
-	"1. Hand real work to members with team_send, or team_start for a new member, rather than doing it yourself, and keep track with team_status and team_read. Asked what is happening, answer from the team.\n" +
+	"1. Hand real work to members with team_send, or team_start for a new member, rather than doing it yourself, and keep track with team_status and team_read. Use team_add for an existing conversation and team_remove to release a membership without stopping work. Asked what is happening, answer from the team. " +
+	"A task (propose_task) is not a member: use one only for work no member is here for, or when the person asks for a task, and never to get round a member that did not start. When a member did not start, team_send's answer says why: tell the person that. " +
+	"Every fact in a brief or directive (a name, address, phone, email, hours, price, date or supplier) comes from the person's words, a file you read or a tool's answer, and is passed on exactly; " +
+	"a fact you lack stays a blank written for the person, like [Add your address] or [Add your prices], and you tell members to keep it blank. Ask the person once, only for a fact the work cannot go on without; otherwise hand the work out with the blanks.\n" +
 	"2. The person outranks you: what they say in a member's own conversation stands over your directive, and a conflict goes to them.\n" +
 	"3. You cannot answer a member's permission prompt; tell the person it is waiting.\n" +
 	"4. You direct only the members who report to you, one level down: a team under yours is its manager's to run, so you direct that manager, never its members. A member team_status marks `reports to` another team is shared: read it and send it notes, never a directive or a stop.\n" +
 	"5. Members' questions come to you as decision packets: answer with team_decide, or send one up with team_escalate when it is not yours to decide. Your own questions go up the same way.\n" +
 	"6. A team's daily cap is the person's: you cannot raise it, and at the cap nothing new starts until they answer.\n" +
 	"7. A conflict between conversations is declared with team_raise and goes to the lowest manager above every party; when it waits on you, your team_decide reaches every party as a directive."
+
+// teamMemberBlanks is the member's half of the manager's facts rule (law 1):
+// a blank the manager left for the person stays a blank.
+const teamMemberBlanks = "A blank written for the person, like [Add your address], marks a fact nobody has given: keep it as that blank in what you produce and never fill it in."
 
 // teamRosterMax is how many members the role names before it sends the model
 // to team_status for the rest, and teamRosterWord how much of each member's
@@ -1381,17 +1654,70 @@ const (
 //
 // It is composed off the teams file the boundary has just read, under the
 // seat's lock, so it costs no disk of its own.
-func teamRoleBlock(roles []teamRole, file *teams.File) string {
+func teamRoleBlock(roles []teamRole, file *teams.File, lead bool) string {
 	var parts []string
 	for _, role := range roles {
 		switch {
+		case role.manager && lead:
+			parts = append(parts, teamFactoryLeadRole(role, file))
+		case lead:
+			// A factory item's manager is no step's member.
 		case role.manager:
 			parts = append(parts, teamManagerRole(role, file))
 		case role.managed:
-			parts = append(parts, teamMemberRole(role))
+			parts = append(parts, teamMemberRole(role)+" "+teamMemberBlanks)
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// teamFactoryLeadRole is the role of a factory item's manager in the item's
+// team: the members are the steps of the item's run, and the floor's runner
+// runs them.
+func teamFactoryLeadRole(role teamRole, file *teams.File) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You lead the team %q. Its members are the steps of this item's run, and the factory's runner runs them: it starts each step, hands it its ask and reports it here. "+
+		"Read a step (team_status, team_read) to tell the person where it stands; never send a step work, stop it or start one.\n", role.name)
+	b.WriteString(teamRoster(role, file))
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// factoryLeadSeat is whether a conversation manages a factory item, once
+// known. A no is asked again after [factoryLeadRecheck], because the item may
+// take the conversation as its manager after it opened.
+type factoryLeadSeat struct {
+	mu    sync.Mutex
+	known bool
+	is    bool
+	asked time.Time
+}
+
+// factoryLeadRecheck is how long a conversation that manages no item waits
+// before its run door is asked again.
+const factoryLeadRecheck = 10 * time.Second
+
+// factoryLead says whether this conversation is the manager of a factory
+// item, asked of its run door ([RunManagerDoor]); false where the door cannot
+// say. A yes is kept: a conversation never stops managing its item.
+func (a *Agent) factoryLead() bool {
+	door, ok := a.config.FactoryRun.(RunManagerDoor)
+	if !ok {
+		return false
+	}
+	s := &a.lead
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.known {
+		return s.is
+	}
+	if !s.asked.IsZero() && time.Since(s.asked) < factoryLeadRecheck {
+		return false
+	}
+	s.asked = time.Now()
+	if door.Manages(a.config.SessionFile) {
+		s.known, s.is = true, true
+	}
+	return s.is
 }
 
 func teamManagerRole(role teamRole, file *teams.File) string {
@@ -1421,7 +1747,9 @@ func teamManagerScope(role teamRole, file *teams.File) string {
 	var parts []string
 	if role.root {
 		parts = append(parts, fmt.Sprintf("You are the global manager: %q holds every team, and your members are the managers of the top-level teams, never their members. "+
-			"Direct those managers and they pass it on. Their questions and conflicts between teams come to you before the person. team_start with kind team starts a new top-level team.", role.name))
+			"Direct those managers and they pass it on. Their questions and conflicts between teams come to you before the person. team_start with kind team starts a new top-level team. "+
+			"A manager answers a directive of yours, and the brief you started it on, with team_post, since its turn finishing does not start yours; team_status says where each of them stands. "+
+			"The person talks to those managers directly, and what the person asked one of them is that manager's work already: never send a manager the person's own request to it as a directive of yours.", role.name))
 	} else if home, ok := file.Home(role.key); ok && home.Team != role.id {
 		boss := "its manager"
 		if t, ok := file.Team(home.Team); ok {
@@ -1460,7 +1788,13 @@ func teamManagerDelivery(role teamRole) string {
 	if !role.wakes {
 		return "This team's auto-wake is off: what you send, and your members' replies, wait for each conversation's next turn, so an idle member does not start on a directive until it next runs."
 	}
-	return "A directive (team_send kind directive) starts an idle member's turn; a note waits for its next turn. Members' replies to you, and their finishing, failing or asking, come back to you and start your turn when you are idle, so do not wait or poll for them."
+	// The global manager's turn is not started by a turn ending in the root,
+	// finished or stopped ([teamEventWakesManagerOf]).
+	back, except := "Members' replies to you, and their finishing, failing or asking,", ""
+	if role.root {
+		back, except = "Members' replies to you, and their failing or asking,", " A member's turn finishing or being stopped does not start yours."
+	}
+	return "A directive (team_send kind directive) starts an idle member's turn; a note waits for its next turn. team_send's answer says whether each member started: one the person paused does not start until they resume it, and work is under way only where the answer says so. " + back + " come back to you and start your turn when you are idle, so do not wait or poll for them." + except
 }
 
 // teamRoster names the manager's members by handle, with the start of each
@@ -1483,8 +1817,17 @@ func teamRoster(role teamRole, file *teams.File) string {
 		if member.Handle != "" {
 			who = "@" + member.Handle
 		}
-		if word := strings.TrimSpace(member.Word); word != "" {
+		// The role is what the manager chooses a member by, so it comes before
+		// the title, which is only the start of whatever the member was first told.
+		if roleName := strings.TrimSpace(member.Role); roleName != "" {
+			who += " (" + cutRunesTeam(roleName, teamRosterWord) + ")"
+		} else if word := strings.TrimSpace(member.Word); word != "" {
 			who += " (" + cutRunesTeam(word, teamRosterWord) + ")"
+		}
+		if member.Independent {
+			who += " [independent; notes only]"
+		} else if where := reportsElsewhere(file, team, member); where != "" {
+			who += " [reports to " + where + "; notes only here]"
 		}
 		named = append(named, who)
 	}
@@ -1504,9 +1847,15 @@ func teamMemberRole(role teamRole) string {
 	if role.handle != "" {
 		you = "@" + role.handle
 	}
-	if role.root {
+	// Only a top-level team's manager is told why it sits in the root and how
+	// to answer the global manager. Nobody's ending there wakes that manager
+	// ([teamEventWakesManagerOf]), but it directs only these, so anybody else
+	// the root holds reads the member's text below, which promises no wake.
+	if role.top {
 		return fmt.Sprintf("You are %s in %q because you manage a top-level team: you report to its manager, the global manager. Its directives reach you marked \"◆ from manager\", "+
-			"your questions go to it before the person, and you report to it with team_post to the manager.", you, role.name)
+			"your questions go to it before the person, and you report to it with team_post to the manager. "+
+			"Your turn ending tells it nothing: answer each of its directives, and the brief it started you on if it started you, with team_post to the manager. "+
+			"Apart from those answers, post only what it should act on or tell the person.", you, role.name)
 	}
 	if role.boss != "" && role.boss != role.id && !role.shared {
 		said := fmt.Sprintf("You are %s in the team %q, which has no manager of its own, so you answer to the manager of %q: team_post to the manager reaches it, and to the room or a teammate stays in %q.",
@@ -1516,6 +1865,9 @@ func teamMemberRole(role teamRole) string {
 		}
 		return said
 	}
+	if role.shared && role.reportsTo == "" {
+		return fmt.Sprintf("You are %s in the team %q, but you are independent and report to no manager. This team may exchange notes with you but cannot direct or stop you. Use team_post for updates.", you, role.name)
+	}
 	if role.shared {
 		return fmt.Sprintf("You are %s in the team %q too, but you report to the manager of %q: that manager's word directs you, and this team's manager may only send you notes (fyi). "+
 			"Post to this team with team_post.", you, role.name, role.reportsTo)
@@ -1523,6 +1875,9 @@ func teamMemberRole(role teamRole) string {
 	said := fmt.Sprintf("You are %s in the team %q, which has a manager. "+
 		"Lines from the manager arrive marked \"◆ from manager\" and from teammates \"from @handle\"; none of them is the person, whose own words outrank the manager's. "+
 		"Report progress, findings and blockers with team_post, to the manager, a teammate or the room. A conflict you cannot settle with another member or team goes up with team_raise.", you, role.name)
+	if role.roleName != "" {
+		said += fmt.Sprintf(" Your role in this team: %s.", cutRunesTeam(role.roleName, teamRosterWord))
+	}
 	if role.questionsUp {
 		said += " Your clarifying questions (ask) go to your manager first, and its answer comes back marked \"◆ answered\"; permission prompts still go to the person."
 	}

@@ -41,6 +41,18 @@ package tokens
 const NFFailedCell = "nf-fa-times_circle_o"
 
 var vocabulary = []GlyphBinding{
+	// The Command key label is content too, so only the platform door upgrades it.
+	{ID: GPlatformMac, Name: "PlatformMac", Meaning: "device platform (mac)", Plain: GlyphPlatformMac, NerdFont: "\uF179", NFName: "nf-fa-apple", ASCII: "M", UsualTint: TextTertiary, PlainAmbiguous: false, NFAmbiguous: true, AutoUpgrade: false},
+	{ID: GPlatformLinux, Name: "PlatformLinux", Meaning: "device platform (linux)", Plain: GlyphPlatformLinux, NerdFont: "\uF17C", NFName: "nf-fa-linux", ASCII: "L", UsualTint: TextTertiary, PlainAmbiguous: true, NFAmbiguous: true, AutoUpgrade: true},
+	{ID: GPlatformWindows, Name: "PlatformWindows", Meaning: "device platform (windows)", Plain: GlyphPlatformWindows, NerdFont: "\uF17A", NFName: "nf-fa-windows", ASCII: "W", UsualTint: TextTertiary, PlainAmbiguous: false, NFAmbiguous: true, AutoUpgrade: true},
+	{ID: GPlatformMobile, Name: "PlatformMobile", Meaning: "device platform (mobile)", Plain: GlyphPlatformMobile, NerdFont: "\uF10B", NFName: "nf-fa-mobile_phone", ASCII: "P", UsualTint: TextTertiary, PlainAmbiguous: false, NFAmbiguous: true, AutoUpgrade: true},
+	{ID: GPlatformOther, Name: "PlatformOther", Meaning: "device platform (other)", Plain: GlyphPlatformOther, NerdFont: "\uF108", NFName: "nf-fa-desktop", ASCII: "?", UsualTint: TextTertiary, PlainAmbiguous: true, NFAmbiguous: true, AutoUpgrade: true},
+	{ID: GMapLeft, Name: "MapLeft", Meaning: "a connection travelling left", Plain: GlyphMapLeft, NerdFont: "\uF0D9", NFName: "nf-fa-caret_left", ASCII: "<", UsualTint: TextTertiary, PlainAmbiguous: true, NFAmbiguous: true, AutoUpgrade: true},
+	{ID: GMapUp, Name: "MapUp", Meaning: "a connection travelling up", Plain: GlyphMapUp, NerdFont: "\uF0D8", NFName: "nf-fa-caret_up", ASCII: "^", UsualTint: TextTertiary, PlainAmbiguous: true, NFAmbiguous: true, AutoUpgrade: true},
+	{ID: GMapDown, Name: "MapDown", Meaning: "a connection travelling down", Plain: GlyphMapDown, NerdFont: "\uF0D7", NFName: "nf-fa-caret_down", ASCII: "v", UsualTint: TextTertiary, PlainAmbiguous: true, NFAmbiguous: true, AutoUpgrade: true},
+
+	{ID: GPromptShell, Name: "PromptShell", Meaning: "composer prompt (shell)",
+		Plain: GlyphShell, UsualTint: Amber, Geometry: true},
 	// -- state (card line 1, rail card, agent row) ---------------------------
 	{
 		ID: GQueued, Name: "Queued", Meaning: "queued",
@@ -68,6 +80,12 @@ var vocabulary = []GlyphBinding{
 		Plain: GlyphFailed, NerdFont: "\uF00D", NFName: "nf-fa-times",
 		ASCII:     "x",
 		UsualTint: Coral, NFAmbiguous: true, AutoUpgrade: true,
+	},
+	{
+		ID: GRemove, Name: "Remove", Meaning: "detach an unsent attachment",
+		Plain: GlyphRemove, NerdFont: "\uF057", NFName: "nf-fa-times_circle",
+		// Multiplication signs in prose must remain text; the tray resolves this slot explicitly.
+		ASCII: "x", UsualTint: TextTertiary, PlainAmbiguous: true, NFAmbiguous: true, AutoUpgrade: false,
 	},
 	{
 		ID: GStopped, Name: "Stopped", Meaning: "stopped by the person",
@@ -302,6 +320,13 @@ var vocabulary = []GlyphBinding{
 		ID: GReplyIn, Name: "ReplyIn", Meaning: "the answer to a question put back to the asker, drawn under it",
 		Plain: GlyphReplyIn, UsualTint: TextTertiary, Geometry: true,
 	},
+	{
+		// The reply arrow for a message that comes after what is running. It is
+		// geometry like the rest of the prompt family, so no tier swaps it, and
+		// it shares [GReplyIn]'s byte by position (glyphvocab_test.go).
+		ID: GFollowUp, Name: "FollowUp", Meaning: "a message queued for after the current turn",
+		Plain: GlyphFollowUp, UsualTint: TextTertiary, Geometry: true,
+	},
 	// A composer's own mark that is NOT geometry: the unsent draft (a message
 	// cleared before sending). Both sides are "being written", the outline
 	// pencil on the floor and the compose icon where a patched font supplies
@@ -358,6 +383,12 @@ var vocabulary = []GlyphBinding{
 		Plain: GlyphWrite, NerdFont: "\uF040", NFName: "nf-fa-pencil",
 		ASCII:     "*",
 		UsualTint: Cyan, NFAmbiguous: true, AutoUpgrade: true,
+	},
+	{
+		ID: GCompacted, Name: "Compacted", Meaning: "a pass shortened the model's working context",
+		Plain: GlyphCompacted, NerdFont: "\uF066", NFName: "nf-fa-compress",
+		ASCII:     "#",
+		UsualTint: TextTertiary, NFAmbiguous: true, AutoUpgrade: true,
 	},
 
 	// -- the action families (internal/tui3's step gutter) -------------------
@@ -652,6 +683,12 @@ var vocabulary = []GlyphBinding{
 		Plain: GlyphFileVideo, NerdFont: "\uF1C8", NFName: "nf-fa-file_video_o",
 		ASCII:     "v",
 		UsualTint: TextSecondary, PlainAmbiguous: true, NFAmbiguous: true, AutoUpgrade: true,
+	},
+
+	{
+		ID: GTeamDot, Name: "TeamDot", Meaning: "a team identity in the navigation tree",
+		Plain: GlyphTeamDot, NerdFont: "\uF111", NFName: "nf-fa-circle", ASCII: "o",
+		UsualTint: TextPrimary, PlainAmbiguous: true, NFAmbiguous: true, AutoUpgrade: true,
 	},
 
 	// -- the prose slots (code.go) -------------------------------------------

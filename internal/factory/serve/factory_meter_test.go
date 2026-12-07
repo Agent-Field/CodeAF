@@ -1,0 +1,330 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/provider/modelapi"
+)
+
+const (
+	testRunnerToken = "cfs_runner-test-token-000000000000"
+	testSweafToken  = "cfs_sweaf-test-token-0000000000000"
+	testPrafToken   = "cfs_praf-test-token-00000000000000"
+	testFactoryKey  = "sk-test-factory-0001"
+)
+
+// factoryRig is an organization server with the Factory's model door on. Each
+// call is answered by script: what the provider billed for it.
+type factoryRig struct {
+	*wsOrg
+	mu    sync.Mutex
+	cost  float64
+	calls int
+	keys  []string
+	// gate, when set, holds every answered call until it is closed; started
+	// hears each call that reached the provider.
+	gate    chan struct{}
+	started chan struct{}
+}
+
+func newFactoryRig(t *testing.T) *factoryRig {
+	t.Helper()
+	rg := &factoryRig{wsOrg: newWSOrg(t), cost: 0.01}
+	rg.cfg.FactoryMeter = &FactoryMeterConfig{
+		UpstreamKey: testFactoryKey,
+		Services:    map[string]string{FactoryRunner: testRunnerToken, "swe-af": testSweafToken, "pr-af": testPrafToken},
+		// $0.0001 a token out and nothing in: a call's quote is its max_tokens
+		// times $0.0001.
+		ModelPrice: func(string) (float64, float64, bool) { return 0, 0.0001, true },
+		CompleterFor: func(_ string, key string) func(string) modelapi.Completer {
+			return func(model string) modelapi.Completer {
+				return hostedModelCompleter(func(ctx context.Context, _ []ai.Message, _ ...ai.Option) (*ai.Response, error) {
+					rg.mu.Lock()
+					rg.calls++
+					rg.keys = append(rg.keys, key)
+					cost, gate, started := rg.cost, rg.gate, rg.started
+					rg.mu.Unlock()
+					if started != nil {
+						started <- struct{}{}
+					}
+					if gate != nil {
+						<-gate
+					}
+					return meteredAnswer(ctx, model, "ok", cost), nil
+				})
+			}
+		},
+	}
+	restartAccessOrg(t, rg.wsOrg)
+	t.Cleanup(rg.h.closeFactoryModels)
+	return rg
+}
+
+func (rg *factoryRig) send(bearerToken, method, target string, body any) *httptest.ResponseRecorder {
+	text := ""
+	switch b := body.(type) {
+	case nil:
+	case string:
+		text = b
+	default:
+		data, _ := json.Marshal(b)
+		text = string(data)
+	}
+	r := httptest.NewRequest(method, target, strings.NewReader(text))
+	r.RemoteAddr = "192.0.2.9:1234"
+	if bearerToken != "" {
+		r.Header.Set("Authorization", "Bearer "+bearerToken)
+	}
+	w := httptest.NewRecorder()
+	rg.h.ServeHTTP(w, r)
+	return w
+}
+
+func (rg *factoryRig) grant(t *testing.T, g api.FactoryModelGrant) api.FactoryModelAccess {
+	t.Helper()
+	w := rg.send(testRunnerToken, http.MethodPost, api.FactoryModelAccessPath, g)
+	if w.Code != http.StatusOK {
+		t.Fatalf("grant = %d %s", w.Code, w.Body)
+	}
+	var access api.FactoryModelAccess
+	if err := json.Unmarshal(w.Body.Bytes(), &access); err != nil {
+		t.Fatal(err)
+	}
+	return access
+}
+
+func (rg *factoryRig) call(token string, maxTokens int) *httptest.ResponseRecorder {
+	body := `{"model":"deepseek/deepseek-v4.1-flash","messages":[{"role":"user","content":"Hi"}],"max_tokens":` +
+		itoa(maxTokens) + `}`
+	return rg.send(token, http.MethodPost, modelapi.ChatURL(api.FactoryModelPath), body)
+}
+
+func (rg *factoryRig) upstreamCalls() int {
+	rg.mu.Lock()
+	defer rg.mu.Unlock()
+	return rg.calls
+}
+
+// A job's model call goes through the door with the job's own access, is
+// answered on the organization's key (which the caller never sees), and lands
+// in the Factory ledger with everything that attributes it, at the provider's
+// billed cost with the door's quote beside it, and NOT in the chat spend table.
+func TestFactoryJobCallIsMeteredIntoTheFactoryLedgerOnly(t *testing.T) {
+	rg := newFactoryRig(t)
+	access := rg.grant(t, api.FactoryModelGrant{Job: 12, Step: "build", Role: "worker", Repo: "acme/api",
+		StartedBy: "abir", Team: "Platform", Services: []string{"swe-af"}, BudgetUSD: 1})
+	if !strings.HasPrefix(access.Token, "cfj_") || access.ModelURL == "" {
+		t.Fatalf("access = %+v", access)
+	}
+	if w := rg.call(access.Token, 100); w.Code != http.StatusOK {
+		t.Fatalf("job call = %d %s", w.Code, w.Body)
+	}
+	if rg.keys[0] != testFactoryKey {
+		t.Fatalf("the upstream was called with %q, want the organization's Factory key", rg.keys[0])
+	}
+	calls, err := rg.st.FactoryJobCalls(12)
+	if err != nil || len(calls) != 1 {
+		t.Fatalf("ledger = %+v, %v", calls, err)
+	}
+	c := calls[0]
+	if c.Step != "build" || c.Role != "worker" || c.Repo != "acme/api" || c.StartedBy != "abir" || c.Team != "Platform" ||
+		c.Model == "" || c.CostUSD != 0.01 || c.QuoteUSD != 0.01 || c.Service != "swe-af" {
+		t.Fatalf("ledger row = %+v", c)
+	}
+	if by, _ := rg.st.WorkstreamSpendSince("2000-01-01T00:00:00Z"); len(by) != 0 {
+		t.Fatalf("a Factory call reached the chat spend table: %v", by)
+	}
+}
+
+// SWE-AF and PR-AF hold a service access, never a provider key, and cannot
+// carry a job's own access. Their calls are attributed to the one live grant
+// that names their service.
+func TestServiceCallIsAttributedToItsServicesLiveJob(t *testing.T) {
+	rg := newFactoryRig(t)
+	rg.grant(t, api.FactoryModelGrant{Job: 3, Step: "review", Role: "checker", Repo: "acme/web", StartedBy: "mia", Services: []string{"pr-af"}})
+	rg.grant(t, api.FactoryModelGrant{Job: 4, Step: "build", Role: "worker", Repo: "acme/api", StartedBy: "abir", Services: []string{"swe-af"}})
+	if w := rg.call(testPrafToken, 10); w.Code != http.StatusOK {
+		t.Fatalf("pr-af call = %d %s", w.Code, w.Body)
+	}
+	calls, _ := rg.st.FactoryJobCalls(3)
+	if len(calls) != 1 || calls[0].Service != "pr-af" || calls[0].Role != "checker" || calls[0].StartedBy != "mia" {
+		t.Fatalf("job 3's calls = %+v", calls)
+	}
+	// A service may not open access for a job: only the runner registers grants.
+	if w := rg.send(testSweafToken, http.MethodPost, api.FactoryModelAccessPath, api.FactoryModelGrant{Job: 9}); w.Code != http.StatusForbidden {
+		t.Fatalf("swe-af registering a grant = %d %s", w.Code, w.Body)
+	}
+	if w := rg.call("cfj_never-issued", 10); w.Code != http.StatusUnauthorized {
+		t.Fatalf("an unknown access = %d %s", w.Code, w.Body)
+	}
+	if w := rg.call(testFactoryKey, 10); w.Code != http.StatusUnauthorized {
+		t.Fatalf("the provider key itself = %d %s", w.Code, w.Body)
+	}
+}
+
+// THE BUDGET ACTS BEFORE THE SPEND. A call whose quote would pass what is left
+// of the job's budget is refused with a sentence and never reaches the
+// provider; the grant says it is capped so the runner can pause the job and ask
+// the person who started it; raising the budget opens it again.
+func TestAJobAtItsBudgetIsRefusedBeforeTheCall(t *testing.T) {
+	rg := newFactoryRig(t)
+	rg.cost = 0.09
+	access := rg.grant(t, api.FactoryModelGrant{Job: 21, Step: "build", Repo: "acme/api", StartedBy: "abir", BudgetUSD: 0.10})
+	if w := rg.call(access.Token, 100); w.Code != http.StatusOK { // quoted $0.01, billed $0.09
+		t.Fatalf("first call = %d %s", w.Code, w.Body)
+	}
+	w := rg.call(access.Token, 200) // quoted $0.02, $0.01 left
+	if w.Code != http.StatusPaymentRequired || !strings.Contains(w.Body.String(), "budget of $0.10") || rg.upstreamCalls() != 1 {
+		t.Fatalf("over-budget call = %d %s; upstream %d", w.Code, w.Body, rg.upstreamCalls())
+	}
+	var state api.FactoryModelGrantState
+	r := rg.send(testRunnerToken, http.MethodGet, api.FactoryModelAccessPath+"/21", nil)
+	if err := json.Unmarshal(r.Body.Bytes(), &state); err != nil || state.State != api.FactoryGrantCapped ||
+		!strings.Contains(state.Words, "@abir") || state.SpentUSD != 0.09 || state.NodeSpentUSD != 0 {
+		t.Fatalf("grant state = %d %s", r.Code, r.Body)
+	}
+	rg.grant(t, api.FactoryModelGrant{Job: 21, Step: "build", Repo: "acme/api", StartedBy: "abir", BudgetUSD: 1})
+	if w := rg.call(access.Token, 200); w.Code != http.StatusOK {
+		t.Fatalf("after the budget was raised = %d %s", w.Code, w.Body)
+	}
+}
+
+// A repo's monthly cap in the organization's policy stops every job on it.
+func TestARepoAtItsMonthlyCapIsRefused(t *testing.T) {
+	rg := newFactoryRig(t)
+	policy, _ := rg.st.OrgPolicy()
+	policy.Factory.RepoMonthlyCapUSD = map[string]float64{"acme/api": 0.005}
+	if _, err := rg.st.SavePolicy(policy, policy.Rev); err != nil {
+		t.Fatal(err)
+	}
+	access := rg.grant(t, api.FactoryModelGrant{Job: 30, Repo: "acme/api", StartedBy: "abir"})
+	w := rg.call(access.Token, 100)
+	if w.Code != http.StatusPaymentRequired || !strings.Contains(w.Body.String(), "acme/api") || rg.upstreamCalls() != 0 {
+		t.Fatalf("call past the repo cap = %d %s; upstream %d", w.Code, w.Body, rg.upstreamCalls())
+	}
+}
+
+// THE $0.00027 AGAINST $0.56 BUG. A call is booked at what the provider billed,
+// never at the door's estimate, and one that cost more than its quote is
+// flagged. Before the door, a job's own view counted only the factory's small
+// calls and none of SWE-AF's, so a $0.56 run read $0.00027.
+func TestTheLedgerKeepsTheBilledCostAndFlagsAnOverQuote(t *testing.T) {
+	rg := newFactoryRig(t)
+	rg.cost = 0.56
+	rg.grant(t, api.FactoryModelGrant{Job: 40, Repo: "acme/api", StartedBy: "abir", Services: []string{"swe-af"}})
+	if w := rg.call(testSweafToken, 3); w.Code != http.StatusOK { // quoted $0.0003
+		t.Fatalf("call = %d %s", w.Code, w.Body)
+	}
+	var state api.FactoryModelGrantState
+	r := rg.send(testRunnerToken, http.MethodGet, api.FactoryModelAccessPath+"/40", nil)
+	if err := json.Unmarshal(r.Body.Bytes(), &state); err != nil || state.NodeSpentUSD != 0.56 {
+		t.Fatalf("grant state = %d %s, want the node's $0.56", r.Code, r.Body)
+	}
+	job, _ := rg.st.FactoryJobSpend(40)
+	if job.USD != 0.56 || job.OverQuote != 1 {
+		t.Fatalf("job 40 = %+v, want the billed $0.56, flagged over its quote", job)
+	}
+}
+
+// Members see the Factory spend of the jobs they started; the operator sees all.
+func TestFactorySpendReadsKeepMembersToTheirOwnJobs(t *testing.T) {
+	rg := newFactoryRig(t)
+	a := rg.grant(t, api.FactoryModelGrant{Job: 1, Repo: "acme/api", StartedBy: "abir", Team: "Platform"})
+	m := rg.grant(t, api.FactoryModelGrant{Job: 2, Repo: "acme/web", StartedBy: "mia", Team: "Growth"})
+	rg.call(a.Token, 100)
+	rg.call(m.Token, 100)
+	rg.call(m.Token, 100)
+
+	var mine api.FactorySpend
+	w := rg.send(rg.tokens["abir"], http.MethodGet, api.FactorySpendPath+"?by=job&window=month", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &mine); err != nil || w.Code != http.StatusOK || len(mine.Rows) != 1 || mine.Rows[0].Key != "1" {
+		t.Fatalf("abir's spend = %d %s", w.Code, w.Body)
+	}
+	var all api.FactorySpend
+	w = rg.send(rg.tokens["owner"], http.MethodGet, api.FactorySpendPath+"?by=person&window=30d", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &all); err != nil || len(all.Rows) != 2 || all.Rows[0].Key != "mia" || all.Rows[0].USD != 0.02 {
+		t.Fatalf("operator's spend = %d %s", w.Code, w.Body)
+	}
+	if w := rg.send(rg.tokens["abir"], http.MethodGet, api.FactorySpendPath+"/jobs/2", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("abir reading mia's job = %d %s", w.Code, w.Body)
+	}
+	var job api.FactoryJobSpend
+	w = rg.send(rg.tokens["mia"], http.MethodGet, api.FactorySpendPath+"/jobs/2", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &job); err != nil || len(job.Calls) != 2 || job.QuoteUSD != 0.02 || job.USD != 0.02 {
+		t.Fatalf("mia's job = %d %s", w.Code, w.Body)
+	}
+	var top api.FactoryTopSpend
+	w = rg.send(rg.tokens["owner"], http.MethodGet, api.FactorySpendPath+"/top?window=month", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &top); err != nil || len(top.People) != 2 || top.People[0].Key != "mia" || len(top.Repos) != 2 {
+		t.Fatalf("top = %d %s", w.Code, w.Body)
+	}
+	_ = provider.Billed{}
+}
+
+// TWO JOBS IN FLIGHT SHARE ONE CAP. A call still out holds its quote against
+// every limit it counts toward, so a second job's call in the same repo is
+// quoted against what the first left, not against the whole cap.
+func TestTwoJobsInFlightCannotTogetherPassTheirRepoCap(t *testing.T) {
+	rg := newFactoryRig(t)
+	policy, _ := rg.st.OrgPolicy()
+	policy.Factory.RepoMonthlyCapUSD = map[string]float64{"acme/api": 0.015}
+	if _, err := rg.st.SavePolicy(policy, policy.Rev); err != nil {
+		t.Fatal(err)
+	}
+	rg.gate, rg.started = make(chan struct{}), make(chan struct{}, 4)
+	a := rg.grant(t, api.FactoryModelGrant{Job: 50, Repo: "acme/api", StartedBy: "abir"})
+	b := rg.grant(t, api.FactoryModelGrant{Job: 51, Repo: "acme/api", StartedBy: "mia"})
+	first := make(chan int, 1)
+	go func() { first <- rg.call(a.Token, 100).Code }() // quoted $0.01
+	<-rg.started
+	second := make(chan *httptest.ResponseRecorder, 1)
+	go func() { second <- rg.call(b.Token, 100) }() // quoted $0.01, $0.005 left
+	select {
+	case w := <-second:
+		if w.Code != http.StatusPaymentRequired || !strings.Contains(w.Body.String(), "acme/api") {
+			t.Errorf("second job's call = %d %s", w.Code, w.Body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the second job's call was let through while the first held the repo's room")
+	}
+	close(rg.gate)
+	if code := <-first; code != http.StatusOK {
+		t.Fatalf("first job's call = %d", code)
+	}
+}
+
+// A job whose starter is not known still says who can act, without a broken
+// handle.
+func TestAJobWithNoStarterIsRefusedInPlainWords(t *testing.T) {
+	rg := newFactoryRig(t)
+	access := rg.grant(t, api.FactoryModelGrant{Job: 60, BudgetUSD: 0.001})
+	w := rg.call(access.Token, 100)
+	if w.Code != http.StatusPaymentRequired || strings.Contains(w.Body.String(), "@the") || !strings.Contains(w.Body.String(), "budget of $0.00") {
+		t.Fatalf("refusal = %d %s", w.Code, w.Body)
+	}
+}
+
+// An organization admin who is not the operator also sees every job's spend.
+func TestAnAdminReadsEveryonesFactorySpend(t *testing.T) {
+	rg := newFactoryRig(t)
+	if _, err := rg.st.SetPersonRole("abir", "admin", "owner", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m := rg.grant(t, api.FactoryModelGrant{Job: 2, Repo: "acme/web", StartedBy: "mia"})
+	rg.call(m.Token, 100)
+	var all api.FactorySpend
+	w := rg.send(rg.tokens["abir"], http.MethodGet, api.FactorySpendPath+"?by=person", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &all); err != nil || all.Scope != "all" || len(all.Rows) != 1 || all.Rows[0].Key != "mia" {
+		t.Fatalf("admin's spend = %d %s", w.Code, w.Body)
+	}
+}

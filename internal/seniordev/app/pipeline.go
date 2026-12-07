@@ -18,9 +18,10 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/Agent-Field/codeaf/internal/delegate"
 	"github.com/Agent-Field/codeaf/internal/seniordev/baked"
+	"github.com/Agent-Field/codeaf/internal/seniordev/engine/orclient"
 	"github.com/Agent-Field/codeaf/internal/seniordev/session/runbudget"
-	"github.com/Agent-Field/codeaf/internal/seniordev/util"
 )
 
 type pipelineDeps struct {
@@ -61,6 +62,10 @@ type pipeline struct {
 	fingerprintFiles map[string]worktreeFileFingerprint
 	fingerprintNonce uint64
 
+	// kept is what the note files in .senior-dev last held, so a removed one
+	// can be written back ([pipeline.readNote]).
+	kept keptNotes
+
 	// verificationTimeouts remembers entrypoints that hung at the verification
 	// ceiling so a second pass does not pay the full ceiling again for an
 	// identical command against an unchanged tree.
@@ -77,6 +82,13 @@ type pipeline struct {
 	// on the last verdict (rememberVerifiedTree in workspace_git.go).
 	lastVerify        *projectVerificationResult
 	lastVerifyTreeSHA string
+	// inbox is where the person's side sends the run messages while it works
+	// (steering.go), nil for a run nobody talks to and once it has closed.
+	inbox   delegate.Listener
+	inboxMu sync.Mutex
+	// promptSaved is the receipt the next turn gives once its prompt, which
+	// carries steering, is saved (steering.go).
+	promptSaved func()
 }
 
 type pipelineResult struct {
@@ -124,7 +136,13 @@ func newPipeline(args cliArgs, workspace string, deps pipelineDeps) *pipeline {
 	if aware, ok := deps.Backend.(adaptiveRouterBackend); ok {
 		aware.setAdaptiveRouter(router)
 	}
-	runtime := newConfiguredRuntime(workspace, deps.Backend, deps.Config)
+	// The record folder's store is made only now, when the store opens and
+	// every refusal is behind the run.
+	stateDir := args.StateDir
+	if stateDir == "" {
+		stateDir = claimRecordStore(args.RecordStore)
+	}
+	runtime := newConfiguredRuntime(workspace, stateDir, deps.Backend, deps.Config)
 	runtime.now = now
 	runtime.events = deps.Events
 	if deps.Events != nil && runtime.bus != nil {
@@ -229,6 +247,9 @@ func soloResultStatus(outcome soloOutcome) (string, string) {
 	case "pass-unverified":
 		return "pass", "submitted; verification did not complete"
 	case "unsubmitted":
+		if soloVerificationPassed(outcome.Verification) && outcome.TerminalReason != "" {
+			return "fail", outcome.TerminalReason
+		}
 		return "fail", "the run ended without submitting"
 	default:
 		if reason == "" {
@@ -276,17 +297,34 @@ func (runner *pipeline) prepareWorkspace(ctx context.Context) error {
 	if err := runner.recorder.Prepare(ctx); err != nil {
 		return err
 	}
-	if !runner.recorder.CommitsOnWrite() {
-		// The recorder keeps its own copies of the tree, so a per-write commit
-		// buys nothing -- and under --in-place the workspace may be a
-		// repository this run has no business writing history into.
-		util.DisableEagerCommit()
-	}
 	runner.events.stage("bootstrap", "ready", map[string]any{
 		"workspace": absolute, "recorder": runner.recorder.Kind(),
+		"models": coderModels(runner.args.High), "effort": runner.args.Variant,
 	})
 	return nil
 }
+
+// coderModels is the pool the coder routes on as codeaf names models — without
+// the service in front — for the `bootstrap` record, which codeaf reads to
+// show what the run was launched on (delegate.StageRecord.Models). It is the
+// pool after the crew's leniency and the defaults, which is the pool the run
+// actually works with and not the one it was asked for.
+//
+// IT IS HELD TO [coderModelsShown], so the list and the recorder beside it fit
+// the record's cap together (stage_data.go's [stageRecordData]).
+func coderModels(pool string) []string {
+	models := splitPool(pool)
+	if len(models) > coderModelsShown {
+		models = models[:coderModelsShown]
+	}
+	for i, model := range models {
+		models[i] = strings.TrimPrefix(model, orclient.Service+"/")
+	}
+	return models
+}
+
+// coderModelsShown is the most models the `bootstrap` record names.
+const coderModelsShown = 12
 
 func (runner *pipeline) note(message string) {
 	_, _ = io.WriteString(runner.notes, message)
@@ -362,7 +400,8 @@ func splitModelID(value string) (providerID, modelID string) {
 }
 
 func gitOutput(ctx context.Context, workspace string, args ...string) string {
-	command := exec.CommandContext(ctx, "git", args...)
+	//codeaf:plumbing git read of the workspace
+	command := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks"}, args...)...)
 	command.Dir = workspace
 	output, err := command.Output()
 	if err != nil {

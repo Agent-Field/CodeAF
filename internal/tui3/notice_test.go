@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -106,6 +108,32 @@ func TestEveryNoticeEventIsFiredSomewhere(t *testing.T) {
 		if n.retire != "" && names[n.retire] == "" {
 			t.Errorf("notice %q retires on %q, which is not a declared constant", n.id, n.retire)
 		}
+	}
+}
+
+// THE STEER-AND-QUEUE TIP IS ARMED ONLY WHERE THE CHORD CAN BE SENT. ctrl+enter
+// queues nothing on a terminal that cannot tell it from a plain enter
+// (followup.go, input.go), so a tip naming it there would teach a key that does
+// not work — the one thing this table must never do.
+func TestTheSteerAndQueueTipIsArmedOnlyWhereTheChordExists(t *testing.T) {
+	_, a := wired(nil)
+	a.turn = 1
+	var tip *notice
+	for i := range notices {
+		if notices[i].id == "steer-and-queue" {
+			tip = &notices[i]
+			break
+		}
+	}
+	if tip == nil {
+		t.Fatal("the steer-and-queue tip is not in the table")
+	}
+	if tip.armed(a) {
+		t.Fatal("the tip was armed on a terminal that cannot send the chord")
+	}
+	enhanced(t, a)
+	if !tip.armed(a) {
+		t.Fatal("the tip was not armed on a terminal that can send the chord")
 	}
 }
 
@@ -611,6 +639,37 @@ func TestAHintArmsDrawsLowestRetiresAndStaysRetired(t *testing.T) {
 	}
 }
 
+// Learning one budget command must not hide the hint for the other scope.
+func TestBudgetHintsRetireOnlyForTheScopeUsed(t *testing.T) {
+	for _, tc := range []struct {
+		command             string
+		daily, conversation bool
+	}{
+		{"/budget", true, false},
+		{"/budget 20", true, false},
+		{"/budget day", true, false},
+		{"/budget daily 20", true, false},
+		{"/budget today 20", true, false},
+		{"/budget conversation", false, true},
+		{"/budget conversation 2", false, true},
+		{"/budget chat 2", false, true},
+		{"/budget session 2", false, true},
+		{"/budget plan", false, false},
+		{"/budget practice", false, false},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			a, _ := sheetApp(t)
+			a.slash(tc.command)
+			if got := a.notices.retired("budget-cap"); got != tc.daily {
+				t.Fatalf("daily hint retired = %v, want %v", got, tc.daily)
+			}
+			if got := a.notices.retired("conversation-budget-cap"); got != tc.conversation {
+				t.Fatalf("conversation hint retired = %v, want %v", got, tc.conversation)
+			}
+		})
+	}
+}
+
 // EVERY RETIRE EVENT IS PROVED BY ITS OWN GESTURE, through the real seam and
 // not by calling [app.noticeEvent] by hand: each driver here does what a
 // person does, and the event has to have been fired by it. A retire rule in the
@@ -646,17 +705,17 @@ func TestEveryRetireEventIsProvedByItsGesture(t *testing.T) {
 				t.Fatal("copy mode did not open")
 			}
 		},
-		eventModelSwitched:   func(t *testing.T, a *app) { a.switchModel("openai/gpt-4.1", 1_000_000) },
-		eventCompacted:       func(t *testing.T, a *app) { drive(t, a, compactedMsg{}) },
-		eventFilesOpened:     func(t *testing.T, a *app) { a.slash("/files") },
-		eventResumeOpened:    func(t *testing.T, a *app) { a.slash("/resume") },
-		eventCostShown:       func(t *testing.T, a *app) { a.slash("/cost") },
-		eventStandingOpened:  func(t *testing.T, a *app) { a.slash("/standing") },
-		eventDeliverableMade: func(t *testing.T, a *app) { a.exportDone(exportedMsg{path: "/tmp/lab/talk.md"}) },
-		eventAsked:           func(t *testing.T, a *app) { a.askHere("what is this") },
-		eventTaskTyped:       func(t *testing.T, a *app) { a.slash("/task") },
-		eventManualAsked:     func(t *testing.T, a *app) { a.slash("/manual") },
-		eventTabReopened:     func(t *testing.T, a *app) { drive(t, a, reopenPress()) },
+		eventModelSwitched:     func(t *testing.T, a *app) { a.switchModel("openai/gpt-4.1", 1_000_000) },
+		eventCompacted:         func(t *testing.T, a *app) { drive(t, a, compactedMsg{}) },
+		eventFilesOpened:       func(t *testing.T, a *app) { a.slash("/files") },
+		eventResumeOpened:      func(t *testing.T, a *app) { a.slash("/resume") },
+		eventCostShown:         func(t *testing.T, a *app) { a.slash("/cost") },
+		eventAutomationsOpened: func(t *testing.T, a *app) { a.slash("/automations") },
+		eventDeliverableMade:   func(t *testing.T, a *app) { a.exportDone(exportedMsg{path: "/tmp/lab/talk.md"}) },
+		eventAsked:             func(t *testing.T, a *app) { a.askHere("what is this") },
+		eventTaskTyped:         func(t *testing.T, a *app) { a.slash("/task") },
+		eventManualAsked:       func(t *testing.T, a *app) { a.slash("/manual") },
+		eventTabReopened:       func(t *testing.T, a *app) { drive(t, a, reopenPress()) },
 		eventAtOpened: func(t *testing.T, a *app) {
 			drive(t, a, key("@"), key("s"), key("h"))
 			if !a.comp.open {
@@ -672,10 +731,11 @@ func TestEveryRetireEventIsProvedByItsGesture(t *testing.T) {
 			runCmd(a.showPage(pageHome))
 			runCmd(a.homeSlash("/project " + t.TempDir()))
 		},
-		eventModelListOpened: func(t *testing.T, a *app) { a.slash("/model") },
-		eventCrewShown:       func(t *testing.T, a *app) { a.slash("/crew") },
-		eventBudgetShown:     func(t *testing.T, a *app) { a.slash("/budget") },
-		eventSpendOpened:     func(t *testing.T, a *app) { a.slash("/spend") },
+		eventModelListOpened:         func(t *testing.T, a *app) { a.slash("/model") },
+		eventCrewShown:               func(t *testing.T, a *app) { a.slash("/crew") },
+		eventBudgetShown:             func(t *testing.T, a *app) { a.slash("/budget") },
+		eventConversationBudgetShown: func(t *testing.T, a *app) { a.slash("/budget conversation") },
+		eventSpendOpened:             func(t *testing.T, a *app) { a.slash("/spend") },
 		eventSteered: func(t *testing.T, a *app) {
 			a.state = stateWorking
 			a.input.setText("go left instead")
@@ -684,15 +744,16 @@ func TestEveryRetireEventIsProvedByItsGesture(t *testing.T) {
 		eventQueued: func(t *testing.T, a *app) {
 			a.state = stateWorking
 			a.input.setText("and then this")
-			drive(t, a, key("ctrl+q"))
+			drive(t, a, tea.KeyboardEnhancementsMsg{Flags: 1})
+			drive(t, a, key("ctrl+enter"))
 		},
 		eventChatStarted:      func(t *testing.T, a *app) { drive(t, a, key("ctrl+t")) },
 		eventPlaceJumped:      func(t *testing.T, a *app) { drive(t, a, key("alt+3")) },
 		eventRemembered:       func(t *testing.T, a *app) { a.slash("/remember the parser is under internal") },
-		eventSearchOpened:     func(t *testing.T, a *app) { a.slash("/search") },
 		eventSubharnessOpened: func(t *testing.T, a *app) { a.slash("/subharness") },
 		eventConnectOpened:    func(t *testing.T, a *app) { a.slash("/connect") },
 		eventAutonomyAsked:    func(t *testing.T, a *app) { a.slash("/autonomy") },
+		eventHelpersUsed:      func(t *testing.T, a *app) { a.slash("/helpers") },
 		eventHomeGesture: func(t *testing.T, a *app) {
 			// A door that can open a conversation is what opens home at all
 			// ([app.homeDoorOpen]); the bare test app has none.
@@ -930,33 +991,6 @@ func TestUnreadProfileKeysNoticeShowsWithHintsOff(t *testing.T) {
 		}
 	}
 	t.Fatal("with hints off, the unread config key was never named")
-}
-
-// A RETIRED ROW IS TOLD IN ITS OWN WORDS. A profile still saying `attribution`
-// is told the row is gone and what can still be turned off — not the generic
-// "ignored and defaults apply", which says nothing a person can act on — and an
-// unknown key beside it still gets the generic line.
-func TestARetiredRowIsToldInItsOwnSentence(t *testing.T) {
-	a := newTestApp(&fakeAgent{model: "m"})
-	a.notices = newNoticeBoard(filepath.Join(t.TempDir(), noticeLedgerName), "", true)
-	a.showUnreadProfileKeys([]string{"attribution", "models"})
-	var told, generic bool
-	for _, entry := range a.entries {
-		if entry.kind != entryNote {
-			continue
-		}
-		told = told || entry.text == config.RetiredRowNote("attribution")
-		generic = generic || strings.Contains(entry.text, "config.json keys are not read: models;")
-		if strings.Contains(entry.text, "not read: attribution") {
-			t.Fatalf("the retired row was folded into the generic line: %q", entry.text)
-		}
-	}
-	if config.RetiredRowNote("attribution") == "" || !told {
-		t.Fatal("a profile still saying attribution was not told the row is gone")
-	}
-	if !generic {
-		t.Fatal("the unknown key beside it lost its own line")
-	}
 }
 
 // ── THE CONVERSATION'S RULE ─────────────────────────────────────────────────

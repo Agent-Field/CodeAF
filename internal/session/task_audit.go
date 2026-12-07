@@ -12,7 +12,7 @@ package session
 // conversation — was built on a sentence the executor wrote about itself.
 //
 // That is the failure mode LongHorizon-Harness names in one line
-// (harness-research-notes.md §1, arXiv:2608.01964): task state is updated ONLY
+//: task state is updated ONLY
 // from independent audit evidence, and executor self-reports never flip a
 // record to completed. An agent that has spent forty steps on a change is the
 // worst available judge of whether the change works — not because it lies, but
@@ -455,7 +455,7 @@ const (
 // defect the three tiers were drawn to end.
 //
 // `finished, but needs your look — ` WAS THIS LEAD AND IT IS DELETED as
-// person-facing text (docs/design/task-states/DESIGN.md). It named a state no
+// person-facing text. It named a state no
 // surface calls that any more, and it said the same sentence for a branch that
 // would not merge as for work nobody could check.
 //
@@ -1289,7 +1289,7 @@ func (a *Agent) auditOnce(ctx context.Context, node *TaskNode, tree taskTree, gr
 	// through two thirty-second shares without a word (#941). Opened this way,
 	// every request the checker makes under it carries the time it has left, and
 	// the adapter's effort ladder sizes its thinking to fit (callwindow.go).
-	auditCtx, done := openCallWindow(ctx, bound, callWindow{})
+	auditCtx, done := openCallWindow(ctx, bound, callWindow{timeout: a.config.auditTimeout})
 	defer done()
 
 	fmt.Fprintf(log, "audit: verifying against the acceptance\n")
@@ -1628,11 +1628,13 @@ func (a *Agent) repairNode(ctx context.Context, node *TaskNode, tree taskTree, v
 	defer room.speaking(spoke)
 
 	wrote, stopped, runErr := runTaskChild(ctx, child, node, repairInstruction(node, tree, verdict, changed), tree.dir, a.taskLimits(node), room, log)
+	a.inheritGoogleData(child)
 	// AND THE ROUND'S OWN CHECK REPLACES THE LAST ONE'S. The auditor that judges
 	// after this round is judging the tree this worker left, so the evidence it is
 	// shown has to be this worker's ([lastToolReceipts]). It is taken before the
 	// deferred Close above runs, which is the only moment the transcript exists.
 	node.keepReceipts(lastToolReceipts(child, auditReceiptCount))
+	node.keepTestReceipts(lastTestReceipts(child))
 	switch {
 	case stopped != "":
 		fmt.Fprintf(log, "repair %d: %s\n", round, stopped)
@@ -1782,7 +1784,7 @@ func checkerConclusion(node *TaskNode, fallback string) string {
 // instruction — its goal, its constraints, the conventions it was told to
 // follow — and an auditor reading it starts grading effort and intention. The
 // acceptance is the contract (Argus's two-tier goal contract,
-// harness-research-notes.md §1: the objective moves only with authority), and
+// the implementation §1: the objective moves only with authority), and
 // it is the SAME frozen text the node was finished against. The node's own last
 // words are included as a CLAIM, labelled as one: it is the thing under audit,
 // not evidence about it.
@@ -2496,7 +2498,7 @@ func lastToolReceipts(child *Agent, most int) []toolReceipt {
 		if call, ok := calls[index]; ok {
 			receipt.tool = call.Function.Name
 			// The arguments are JSON and a pretty-printed call would spend six lines
-			// of the packet saying what one says (tools_standing.go's [oneLine]).
+			// of the packet saying what one says (livesessions.go's [oneLine]).
 			receipt.args = clip(oneLine(call.Function.Arguments), taskReportLineLimit)
 
 		}
@@ -2566,6 +2568,11 @@ func (n *TaskNode) startedAt() time.Time {
 // It is exported because two callers need it: a surface with a person in front
 // of it, and the model through the `tasks` tool (tools_tasks.go).
 func (a *Agent) ResolveUnverified(id uint64, resolution TaskResolution, why string) error {
+	a.settingsWrites.Add(1)
+	defer a.settingsWrites.Add(-1)
+	if err := a.CheckSettingsWork(); err != nil {
+		return err
+	}
 	return a.resolveUnverifiedBy(id, resolution, why, TaskAskOwnerPerson)
 }
 
@@ -2582,6 +2589,9 @@ func (a *Agent) ResolveUnverified(id uint64, resolution TaskResolution, why stri
 func (a *Agent) resolveUnverifiedBy(id uint64, resolution TaskResolution, why string, by TaskAskOwner) error {
 	node := a.taskNode(id)
 	if node == nil {
+		if _, found, err := a.resolveCompletedRun(context.Background(), id, resolution, why, by); found {
+			return err
+		}
 		return fmt.Errorf("no task %d in this session", id)
 	}
 	// The state is read here for the ERROR, and claimed again inside each of the
@@ -2912,7 +2922,7 @@ func (a *Agent) reauditTask(node *TaskNode) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(a.rootContext())
 	// NO JOB ROW, NO RE-AUDIT. The registry is where the cancel is registered, so
 	// a goroutine started without one would run on a bare context: no `jobs kill`,
 	// no death at [Agent.Close], and a landing that finishes a node into a session
@@ -3103,10 +3113,9 @@ func refutedLine(why string, by TaskAskOwner) string {
 // is what the checker would have been built on anyway — this is a question about
 // where to go next, and a build with nothing to resolve simply has nowhere.
 func (a *Agent) auditorModel() string {
-	a.mu.Lock()
-	source, model := a.config.RolesSource, a.model
-	a.mu.Unlock()
-	judge, err := roles.Resolve(roles.Source(source), roles.RoleAuditor, model)
+	reader := a.roleModels()
+	model := reader.model
+	judge, err := reader.Resolve(roles.RoleAuditor, model)
 	if err != nil {
 		return model
 	}
@@ -3156,7 +3165,7 @@ func (a *Agent) newAuditAgent(dir string, node *TaskNode, door auditDoor, on str
 	a.mu.Unlock()
 	nodeRung := node.effortRung()
 
-	judge, err := roles.Resolve(roles.Source(parent.RolesSource), roles.RoleAuditor, model)
+	judge, err := readerFor(parent, model).Resolve(roles.RoleAuditor, model)
 	if err != nil {
 		return nil, err
 	}
@@ -3168,9 +3177,19 @@ func (a *Agent) newAuditAgent(dir string, node *TaskNode, door auditDoor, on str
 		judge = named
 	}
 	auditor, err := a.newChildAgent(Config{
+		// Checking spends under the same daily authority as the work it checks,
+		// without gaining access to the person's profile or settings tools.
+		DailyBudgetUSD:      a.dailyCeilingUSD(),
+		DailyBudgetResolved: true,
+		SpendPreauthorized:  parent.SpendPreauthorized,
 		// A checker can independently read the source a worker cited, without
 		// gaining the writable memory store or any additional mutation tool.
 		ConversationHistory: parent.conversationHistory(),
+		// AND THE CONVERSATION'S MEMORY, LENT READ-ONLY: a judge that must not
+		// gain the writable store still reads the same owner's lines the node
+		// worked under ([TaskGraph.memoryWorld]).
+		bindingStore:     parent.bindingBrain(),
+		MemoryProjectKey: parent.MemoryProjectKey,
 		// The auditor reads rather than writes, but reading is what makes a
 		// dropping: a long file it looks at is stubbed on its way out of the live
 		// context (stub.go), and with nothing here those bytes landed in the
@@ -3199,6 +3218,7 @@ func (a *Agent) newAuditAgent(dir string, node *TaskNode, door auditDoor, on str
 		// belt is what actually constrains this agent: there is no hand here
 		// that writes. AskConsent is off and InTask is on for the node's own
 		// reason — there is nobody in a worktree to ask.
+		// An unreadable profile still requires a person, just as it does for a worker.
 		ApprovalPolicy: &approval.Policy{Default: approval.ActionAllow},
 		AskConsent:     false,
 		InTask:         true,
@@ -3221,7 +3241,8 @@ func (a *Agent) newAuditAgent(dir string, node *TaskNode, door auditDoor, on str
 		pacing:      node.pacing,
 		RolesSource: parent.RolesSource,
 		// Beside the ladder it overrides, for task_run.go's reason.
-		OneModel: parent.OneModel,
+		OneModel:      parent.OneModel,
+		DefaultPinned: parent.DefaultPinned,
 	})
 	if err != nil {
 		return nil, err
@@ -3369,7 +3390,7 @@ func readingOnlyBash(tool bare.Tool, door auditDoor, voice shellLeash) bare.Tool
 			Command string `json:"command"`
 		}
 		if err := decodeToolArguments(args, &fields); err != nil {
-			return "Invalid arguments: " + err.Error(), true, nil
+			return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 		}
 		command := fields.Command
 		if voice == auditShell {
@@ -3381,7 +3402,7 @@ func readingOnlyBash(tool bare.Tool, door auditDoor, voice shellLeash) bare.Tool
 				fields.Command = command
 				rewritten, err := json.Marshal(fields)
 				if err != nil {
-					return "Invalid arguments: " + err.Error(), true, nil
+					return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 				}
 				args = rewritten
 			}

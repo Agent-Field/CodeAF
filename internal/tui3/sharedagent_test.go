@@ -309,6 +309,28 @@ func TestSharedChatRoundTripRestoresEachDraftAndCaret(t *testing.T) {
 	}
 }
 
+// A SHARED ENGINE'S GRID KEEPS SAVED CONVERSATIONS AS SNAPSHOTS. Swapping the
+// single remote handle must never make a remembered conversation look live.
+func TestSharedEngineWallDoesNotKeepTheSwappedConversationOpen(t *testing.T) {
+	a, _, _ := sharedSurface(t)
+	a.width, a.height = 160, 40
+	_ = a.tabsRow(a.width)
+	cmd, refusal := a.openBeside("/srv/app", "/srv/app/b.jsonl")
+	if refusal != "" {
+		t.Fatal(refusal)
+	}
+	drain(t, a, cmd)
+	tiles := a.wallTiles(a.now())
+	if len(tiles) != 2 {
+		t.Fatalf("shared wall has %d tiles: %+v", len(tiles), tiles)
+	}
+	for _, tile := range tiles {
+		if tile.live != (tile.tab.key == "/srv/app/b.jsonl") {
+			t.Fatal("shared grid pretended the swapped conversation was live")
+		}
+	}
+}
+
 // C5: a shared handle cannot keep the old turn alive, so its waiting messages
 // return to the composer. The fallback keeps every attachment too, with the
 // draft's tray first and each waiting message following in queue order.

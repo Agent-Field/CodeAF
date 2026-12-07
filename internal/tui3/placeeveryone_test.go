@@ -87,11 +87,11 @@ func everyPlaceTable() []everyPlace {
 			},
 		},
 		{
-			id:     pageStanding,
-			open:   func(t *testing.T) *app { return standPlaceLab(t) },
-			cursor: func(a *app) int { return a.orders.cursor },
+			id:     pageAutomations,
+			open:   func(t *testing.T) *app { return autoPlaceLab(t) },
+			cursor: func(a *app) int { return a.autoPlace.cursor },
 			hits: func(a *app) []int {
-				_, hits, _, _ := a.standingPlaceFrame(a.width, a.height)
+				_, hits := automationsPlaceFrame(a)
 				return hits
 			},
 		},
@@ -110,15 +110,6 @@ func everyPlaceTable() []everyPlace {
 			cursor: func(a *app) int { return a.spend.cursor },
 			hits: func(a *app) []int {
 				_, hits, _, _ := a.spendFrame(a.width, a.height)
-				return hits
-			},
-		},
-		{
-			id:     pageSearch,
-			open:   searchPlaceWithHits,
-			cursor: func(a *app) int { return a.search.cursor },
-			hits: func(a *app) []int {
-				_, hits, _, _ := a.searchFrame(a.width, a.height)
 				return hits
 			},
 		},
@@ -240,7 +231,7 @@ func settingsPlaceLab(t *testing.T) *app {
 
 // everyEmptyPlace is each place that can hold nothing, opened on a machine
 // that has put nothing in it. Settings is absent because it is never empty, and
-// home because its empty panels are lane G's and are pinned beside the grid.
+// home because its empty panels are pinned beside the grid.
 func everyEmptyPlace() []everyPlace {
 	opened := func(id page) func(t *testing.T) *app {
 		return func(t *testing.T) *app {
@@ -257,10 +248,10 @@ func everyEmptyPlace() []everyPlace {
 			a.showPage(pageTasks)
 			return a
 		}},
-		{id: pageStanding, open: func(t *testing.T) *app {
+		{id: pageAutomations, open: func(t *testing.T) *app {
 			t.Helper()
-			a, _ := standingPlaceApp(t, nil, nil)
-			a.openStanding()
+			a, _ := automationLab(t)
+			runCmd(a.openAutomations())
 			return a
 		}},
 		{id: pageMemory, open: func(t *testing.T) *app {
@@ -270,7 +261,6 @@ func everyEmptyPlace() []everyPlace {
 			return a
 		}},
 		{id: pageSpend, open: opened(pageSpend)},
-		{id: pageSearch, open: func(t *testing.T) *app { return searchLab(t, &searchFakeStore{}) }},
 	}
 }
 
@@ -299,8 +289,8 @@ func TestTabLeavesEveryPlaceAndComesBack(t *testing.T) {
 	}
 }
 
-// alt+1…9 JUMPS FROM EVERY PLACE. The numbers are the bar's own order and they
-// mean the same thing wherever you are standing — or, for a room with nothing
+// alt+1…8 JUMPS FROM EVERY PLACE. The numbers are [placeOrder]'s, not the bar's,
+// and they mean the same thing wherever you are standing — or, for a room with nothing
 // in it, they say why and leave you where you were. What they may never do is
 // nothing at all.
 func TestTheNumbersJumpFromEveryPlace(t *testing.T) {
@@ -369,7 +359,7 @@ func TestTheWheelNeverReachesTheConversationFromAPlace(t *testing.T) {
 // THE POINTER SELECTS ON EVERY PROMOTED PLACE. Every list uses its one cursor
 // for the highlight and for the row that keyboard actions operate on.
 func TestThePointerSelectsOnEveryPromotedPlace(t *testing.T) {
-	promoted := map[page]bool{pageStanding: true, pageMemory: true, pageSpend: true, pageSearch: true}
+	promoted := map[page]bool{pageAutomations: true, pageMemory: true, pageSpend: true}
 	for _, place := range everyPlaceTable() {
 		if !promoted[place.id] {
 			continue

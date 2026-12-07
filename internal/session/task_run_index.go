@@ -25,8 +25,11 @@ package session
 // index would be the same work named twice in one answer.
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/plandb"
 )
 
 // indexRunRow appends one published run row to the project's index. A job's
@@ -39,7 +42,33 @@ func (a *Agent) indexRunRow(notice TaskNotice) {
 	a.mu.Lock()
 	session := a.sessionID()
 	a.mu.Unlock()
+	entry := withLocalWorkerHistory(crewRunEntry(notice, session), a.config.Place)
+	worktree := ""
+	if where := notice.Copy; where != nil {
+		worktree = where.Dir
+		entry.Where, entry.Ground, entry.Mode, entry.Rung = where.Dir, where.Ground, where.Mode, where.Rung
+	}
+	entry.ArtifactURI = taskArtifactURI(worktree, notice.Branch, notice.Merge)
+	if records := a.beltRunReportFolder(notice.ID); records != "" {
+		entry.ArtifactURI = taskURI(records)
+	}
+	if notice.State.settled() && entry.Cost == 0 {
+		entry.Cost = a.beltRunSpent(notice.ID)
+	}
+	a.recordTaskIndexEntry(entry)
+	// Another window learns the run started, or ended, now rather than at the
+	// next heartbeat.
+	a.nudgePresence()
+}
+
+// crewRunEntry is the row a hand-off's run publishes, without the facts that
+// name a folder on the machine that ran it (Where, Ground, Mode, Rung and the
+// artifact URI). The live writer adds those, and a row rebuilt on another
+// machine ([RebuiltTaskRows]) leaves them absent, because a path of the first
+// machine is a lie anywhere else.
+func crewRunEntry(notice TaskNotice, session string) TaskIndexEntry {
 	entry := TaskIndexEntry{
+		Computer: notice.Computer, Unreachable: notice.Unreachable, RanElsewhere: notice.RanElsewhere,
 		ID:         strconv.FormatUint(notice.ID, 10),
 		Parent:     taskIndexParent(notice.Parent),
 		Name:       TaskSlug(notice.Title),
@@ -58,6 +87,8 @@ func (a *Agent) indexRunRow(notice TaskNotice) {
 		// AND WHICH PROGRAM HAS IT, so every surface drawing this file can put the
 		// program's badge on the row ([TaskIndexEntry.Program]).
 		Program: notice.Program,
+		Crew:    notice.Crew,
+		Model:   notice.Model,
 	}
 	// A PERSON'S STOP IS THE ROW'S ENDING, as it is on a node's row
 	// ([TaskNode.endingLocked]): the stop road publishes the flag and no word.
@@ -65,22 +96,10 @@ func (a *Agent) indexRunRow(notice TaskNotice) {
 		entry.Ending = TaskEndingStopped
 	}
 	entry.Files, entry.FilesChanged = taskFileCitations(notice.Changed)
-	worktree := ""
-	if where := notice.Copy; where != nil {
-		worktree = where.Dir
-		entry.Where, entry.Ground, entry.Mode, entry.Rung = where.Dir, where.Ground, where.Mode, where.Rung
-	}
-	entry.ArtifactURI = taskArtifactURI(worktree, notice.Branch, notice.Merge)
 	if notice.State.settled() {
 		entry.Cost = notice.CostUSD
-		if entry.Cost == 0 {
-			entry.Cost = a.beltRunSpent(notice.ID)
-		}
 	}
-	a.recordTaskIndexEntry(entry)
-	// Another window learns the run started, or ended, now rather than at the
-	// next heartbeat.
-	a.nudgePresence()
+	return entry
 }
 
 // beltRunSpent is what the live run whose own row id is this one came to, as
@@ -93,6 +112,25 @@ func (a *Agent) beltRunSpent(id uint64) float64 {
 		return run.spent
 	}
 	return 0
+}
+
+// beltRunReportFolder is the record folder of the live run with this id when
+// a program that answers with a report has it, and "" for any other run.
+//
+// A REPORT'S ROW POINTS AT THE REPORT. A program that lands text works on the
+// person's folder in place and changes nothing there, so the artifact the row
+// would otherwise name is the repository itself, which says nothing about where
+// the report went: another conversation reading this row searched the disk for
+// it, and opened a different run's report first. The report is written in the
+// task's record folder (delegate.EnvRecords), so that folder is the artifact.
+func (a *Agent) beltRunReportFolder(id uint64) string {
+	a.beltMu.Lock()
+	defer a.beltMu.Unlock()
+	run := a.beltRun
+	if run == nil || run.row != id || run.delegate == nil || run.delegate.LandsTree() || run.store == nil {
+		return ""
+	}
+	return plandb.TaskDir(filepath.Dir(run.store.Path()), run.root)
 }
 
 // presenceBeltRuns is the live run this conversation has out, and each hand-off

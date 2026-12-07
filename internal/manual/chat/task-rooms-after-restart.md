@@ -1,6 +1,6 @@
 # A task's room after a restart
 
-## See what a task did after restarting — a finished task's room shows its whole transcript
+## Inside a task I cannot see the chat session or the output — see its whole transcript after restarting
 
 Close codeaf, open the same conversation again, and walk into a task that finished in the
 earlier life of it — `enter` on its roster row, a click on its strip chip, a `task 7`
@@ -12,7 +12,9 @@ and where the task was spawned under another task it names that too:
 `this task has finished — say it to main, or open its parent, Ship the port`.
 
 That works because the task's transcript is a real file on disk, kept beside the
-conversation that commissioned it — `<session folder>/tasks/<YYYYMMDD-HHMMSS>_<task id>.jsonl`
+conversation that commissioned it — `<session folder>/.cell/tasks/<YYYYMMDD-HHMMSS>_<task id>.jsonl`
+for a cell, or `<session folder>/tasks/<YYYYMMDD-HHMMSS>_<task id>.jsonl` for a
+older conversation that keeps its original layout
 — and the conversation's task checkpoint remembers which file is which. A checkpoint
 written by an older codeaf that did not remember is no worse off: the file is named with
 the task's id, so the room finds it by that id in the same directory, and remembers it from
@@ -23,7 +25,9 @@ once under one id — interrupted, then resumed — opens on the latest run.
 Nothing about this changes what the room is while a task is **running**: that page is the
 live edge, and history comes off the same journal as it always did.
 
-## Task page is empty — I opened a task and there is nothing in it
+## Task page is empty
+
+I opened a task and there is nothing in it: the room draws what the task already knows.
 
 An open room that shows nothing but `this task has finished — say it to main` used to be what a
 finished task looked like after a restart: the transcript was on disk, but the resumed
@@ -39,9 +43,12 @@ this task's transcript is not here any more
 this task has finished — say it to main
 ```
 
-That line means the file itself is gone: a session folder you deleted, or work that
-happened on another machine. It is a fact about the disk, not a fault in the task. A room
-with even one block in it never shows the line.
+That line means the journal is absent on this computer: a session folder you deleted,
+or work on another machine whose chat has not been brought here. Continuing a chat
+carries its task journals too, so a normal move alone is not a reason for a missing
+transcript. A room with even one block in it never shows the line.
+
+## Nothing on this page yet: a queued or newly started task
 
 When the task has **not landed** — it is queued behind the running ones, or it has only
 just started and nothing has been written for it yet — the page says the other half of
@@ -54,8 +61,11 @@ nothing on this page yet — it fills in as the task works
 Neither of the landed lines would be true there: nothing was lost, and nothing is over.
 This one comes off by itself the moment the task's first block arrives.
 
-**A room never draws a blank body under its header.** Above that line the page draws what
-it already knows, which is different for work that is still going and work that is over.
+## What an empty task page shows before any tool has run or after the transcript is lost
+
+**A room never draws a blank body under its header.** A landed task draws what it knows
+above the foot line `this task has finished — say it to main`. Before landing it draws
+that above `nothing on this page yet — it fills in as the task works`, with no foot.
 
 For a task that has **not landed**, the page draws **the instruction you gave it** — the
 brief, held since the task was admitted — and then, where the engine has said one, the
@@ -73,14 +83,12 @@ Every one of those rows is drawn only while the page has no blocks, so the whole
 replaced — not added to — the moment the transcript arrives. Opening the page starts
 nothing and restarts nothing: it reads work that is already running.
 
-The header above it is saying the state in one word (`working`, `waiting`, `queued`) with
-the clock beside it, so the body never repeats that word — what it adds is the reason
-underneath it, which is the thing the header has no room for.
+The header gives the state (`working`, `waiting`, `queued`) and clock; the body adds
+the reason instead of repeating the state.
 
-For a task that **has landed**, the report takes that place. If the roster still holds it —
-and it does, for anything that landed in a conversation you have open — the report is drawn
-above the line, so the page tells you what the work came to even when the transcript behind
-it is gone:
+For a task that **has landed**, its report takes that place when the roster holds it —
+as it does for landings in an open conversation. Even with the transcript gone, it says
+what the work came to:
 
 ```
 Added the guard in parseRow and covered it with a test.
@@ -88,11 +96,10 @@ this task's transcript is not here any more
 this task has finished — say it to main
 ```
 
-The header is drawn from the same record, which is why it stays correct — the name, the
-state, the elapsed — in every one of these cases.
+The header reads the same record, keeping the name, state and elapsed correct.
 
-The room is one of two doors onto old work. The other is the task page (`ctrl+.`,
-`/history`), whose `enter` on an `earlier` row opens a card with the task's report read off
+The room is one of two doors onto old work. The other is the activity page (`ctrl+.`,
+`/history`), whose `enter` on a completed task's row opens a card with the task's report read off
 the same journal — and which says `its transcript is not on this disk any more` in the same
 case. If the room is empty, the card will be too; the file is the same file.
 
@@ -117,9 +124,14 @@ different kinds of row, and only a task has a chat inside it.
   the only way to read the file: a far job's log lives on the far machine and the page
   says `its log is on ` plus that machine's name.
 
+In the desktop app, reopening a conversation restores its background processes and the
+links from the bash calls that started them. New records keep the full command, start,
+end and observed exit code. Older records recover the command and link only when the
+bash result names the job; missing times and exit codes remain unknown.
+
 A job's row is easy to tell apart before you open it: it sits in the `jobs` section under
-`tasks` and `standing`, not among the families, and it has no dim under-line starting with
-`job` and a number — that line is gone. The handle `job 4` is on the page.
+the tasks and the automations, not among the families, and it has no dim under-line
+starting with `job` and a number — that line is gone. The handle `job 4` is on the page.
 
 Earlier versions of codeaf got this wrong in a way worth naming, in case you remember it: a
 job's page came up with a correct header — its name, `done`, its elapsed — over a body

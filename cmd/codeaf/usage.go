@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Agent-Field/codeaf/internal/delegate/builtin"
+	"github.com/Agent-Field/codeaf/internal/devbox"
 )
 
 // This file is the ONE SEAM every subcommand's flags are built and parsed at.
@@ -199,6 +200,9 @@ func writeCommandUsage(w io.Writer, flags *flag.FlagSet) {
 		shape = "  codeaf " + flags.Name()
 	}
 	fmt.Fprintln(w, shape)
+	if flags.Name() == "pair" {
+		fmt.Fprint(w, pairNumericHelp)
+	}
 	if rows := flagRows(flags); rows != "" {
 		fmt.Fprint(w, rows)
 	}
@@ -339,11 +343,7 @@ func breakLong(word string, width int) []string {
 // cache clean` are one noun with two verbs on it, not one word meaning two
 // things, and without this entry `codeaf cache --help` would print the
 // destructive command's line under the harmless one's name.
-// `devices revoke` is the same shape as `cache clean` and is here for the same
-// reason: one noun, a harmless reading verb and a destructive one, and without
-// the entry `codeaf devices --help` would print the revoking line under the
-// listing's name.
-var longerCommands = []string{"cache clean", "devices revoke"}
+var longerCommands = []string{"cache clean"}
 
 // usageForCommand lifts one command's lines out of [usageText].
 //
@@ -354,12 +354,21 @@ var longerCommands = []string{"cache clean", "devices revoke"}
 // flag anybody added, which is the same defect the environment table's
 // interpolated dollar figures were fixed for.
 func usageForCommand(name string) string {
+	if name == "devbox" {
+		return devboxUsage
+	}
+	if name == "phone" || name == "phone serve" {
+		return phoneUsage
+	}
 	// Collection editing has its own short reference page so the front page
 	// can introduce organization without listing every membership operation.
 	if name == "collections" {
 		return collectionsUsage
 	}
 	lines := strings.Split(usageText, "\n")
+	if strings.HasPrefix(name, "devbox ") {
+		lines = strings.Split(devboxUsage, "\n")
+	}
 	var blocks []string
 	for index := 0; index < len(lines); index++ {
 		if !strings.HasPrefix(lines[index], "  codeaf ") {
@@ -378,8 +387,18 @@ func usageForCommand(name string) string {
 			block = append(block, following)
 			index = next
 		}
-		if commandLine(block[0], name) {
-			blocks = append(blocks, strings.Join(block, "\n"))
+		// The front page shares a row to stay inside its line cap, but each
+		// command's own help needs its own shape. Only an explicit codeaf
+		// prefix starts another command; pipes inside arguments or alternate
+		// forms of the same command remain part of its synopsis.
+		for at, shape := range strings.Split(block[0], " | codeaf ") {
+			if at > 0 {
+				shape = "  codeaf " + shape
+			}
+			if commandLine(shape, name) {
+				own := append([]string{shape}, block[1:]...)
+				blocks = append(blocks, strings.Join(own, "\n"))
+			}
 		}
 	}
 	// AND WHAT THE GROUP SAYS ONCE, EACH OF ITS PAGES SAYS TOO. The exit ladder
@@ -444,6 +463,14 @@ func askedForHelp(args []string) bool {
 
 // commandHelp answers that gesture for a door with no flag set of its own.
 func commandHelp(name string) error {
+	if name == "devbox" {
+		writeCommandUsage(usageOut, devboxFlags("devbox", true, &devbox.Options{}))
+		return exitHelped
+	}
+	if name == "cluster" {
+		fmt.Fprint(usageOut, clusterHelp)
+		return exitHelped
+	}
 	writeCommandUsage(usageOut, commandFlags(name))
 	return exitHelped
 }
@@ -455,6 +482,11 @@ func commandHelp(name string) error {
 // scrolled off the top of the terminal and the obvious next step was never
 // named. Now it is the miss, the nearest thing to it, and where the rest is.
 func unknownCommand(typed string) error {
+	if typed == "telemetry" {
+		return fmt.Errorf("there is no `codeaf %s`.\n"+
+			"turn counts off with CODEAF_TELEMETRY=off, DO_NOT_TRACK=1, or the telemetry switch in /settings.\n"+
+			"docs/TELEMETRY.md lists what is sent.\nrun `codeaf --help` for every command", typed)
+	}
 	if nearest := nearestCommand(typed); nearest != "" {
 		return fmt.Errorf("there is no `codeaf %s`. did you mean `codeaf %s`?\n"+
 			"run `codeaf --help` for every command", typed, nearest)
@@ -503,12 +535,13 @@ func commandWords() []string {
 }
 
 // knownCommands is every word the dispatch answers to, in the order the table
-// introduces them. `engine` and `tick` are deliberately absent for the same
-// reason they are absent from the usage text: nothing types them. The programs
-// this build carries are joined to it where it is read ([commandWords]).
+// introduces them. `engine`, `tick` and `wake` are deliberately absent for the
+// same reason they are absent from the usage text: nothing types them. The
+// programs this build carries are joined to it where it is read
+// ([commandWords]).
 var knownCommands = []string{
-	"chat", "resume", "serve", "devices", "do", "plan", "revise", "run", "exec",
-	"show", "models", "pool", "notebook", "collections", "competence", "services", "wake", "patch",
+	"chat", "resume", "pair", "serve", "devbox", "devices", "cluster", "org", "task", "do", "plan", "revise", "run", "exec",
+	"show", "models", "pool", "notebook", "collections", "competence", "services", "browser", "patch",
 	"doc", "web", "image",
 	"doctor",
 	"logs", "cache", "rebuild", "why", "manual", "version", "help",

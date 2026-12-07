@@ -125,29 +125,63 @@ func TestUnqualifiedIdsStayOnTheDefaultService(t *testing.T) {
 	}
 }
 
+// THE GO SUBSCRIPTION'S KEYS DO NOT START WITH sk-. The shared OpenAI-shaped
+// rule refused every real key before the connect check made a request.
+func TestTheOpenCodeGoKeyRuleAcceptsItsOwnPrefix(t *testing.T) {
+	for _, key := range []string{"oc_sk_opencode-0123456789abcdef", " oc_sk_x "} {
+		if !LooksLikeOpenCodeKey(key) {
+			t.Errorf("LooksLikeOpenCodeKey(%q) refused a Go key", key)
+		}
+	}
+	for _, key := range []string{"", "oc_sk_", "sk-opencode-0123456789", "oc_sk_key with space"} {
+		if LooksLikeOpenCodeKey(key) {
+			t.Errorf("LooksLikeOpenCodeKey(%q) accepted a wrong shape", key)
+		}
+	}
+}
+
 func TestVendoredRowsCarryTheCodexServiceInItsDecidedPlace(t *testing.T) {
 	// C12: Codex is a model service whose models are qualified on every surface.
 	rows := Vendored()
-	want := []string{"deepseek", "z-ai", "moonshot", "minimax", "qwen", "codex", "ollama", "custom"}
-	if len(rows) != len(want) {
-		t.Fatalf("vendored rows = %d, want %d", len(rows), len(want))
+	want := []string{"deepseek", "z-ai", "moonshot", "minimax", "qwen", "aiand", "codex", "ollama", "custom", "claude-code", "opencode-go"}
+	// The established order stays fixed, but an appended provider is welcome.
+	if len(rows) < len(want) {
+		t.Fatalf("vendored rows = %d, want at least %d", len(rows), len(want))
 	}
 	for i := range want {
 		if rows[i].ID != want[i] {
 			t.Errorf("row %d = %q, want %q", i, rows[i].ID, want[i])
 		}
-		if rows[i].ID != "codex" && rows[i].Probe.Timeout != ProbeTimeout {
+		if rows[i].ID != "codex" && rows[i].ID != "claude-code" && rows[i].Probe.Timeout != ProbeTimeout {
 			t.Errorf("row %s probe timeout = %s, want %s", rows[i].ID, rows[i].Probe.Timeout, ProbeTimeout)
 		}
 	}
-	if !rows[6].KeyOptional {
+	// OLLAMA IS NAMED, NEVER COUNTED. A row that may omit its key is a
+	// statement about a service, so it is read by identity — an insertion above
+	// it moves it down an index without saying anything about it.
+	ollama, ok := vendoredByID(rows, "ollama")
+	if !ok {
+		t.Fatal("the vendored rows name no ollama")
+	}
+	if !ollama.KeyOptional {
 		t.Fatal("only Ollama may omit its key")
 	}
-	for index, row := range rows {
-		if index != 6 && row.KeyOptional {
+	for _, row := range rows {
+		if row.ID != "ollama" && row.KeyOptional {
 			t.Fatalf("%s unexpectedly accepts a blank key", row.ID)
 		}
 	}
+}
+
+// vendoredByID finds one vendored row by its own id, the way a caller that
+// cares about a service rather than about its position in the table finds it.
+func vendoredByID(rows []Source, id string) (Source, bool) {
+	for _, row := range rows {
+		if row.ID == id {
+			return row, true
+		}
+	}
+	return Source{}, false
 }
 
 // THE ROWS RECORD THE BEST KNOWN TRUTH, AND OBSERVATION OUTRANKS THE SURVEY.
@@ -180,19 +214,37 @@ func TestVendoredListingHintsAndProbeModelsMatchTheProviderSurvey(t *testing.T) 
 		{"moonshot", ListingNone, "kimi-k2.7-code", "kimi-k2.7-code"},
 		{"minimax", ListingNone, "MiniMax-M3", "MiniMax-M3"},
 		{"qwen", ListingNone, "qwen3.8-flash", "qwen3.7-plus"},
+		// OBSERVED on 2026-10-02 with a live key against api.aiand.com, and read
+		// again off https://api.aiand.com/v1/api.json: <base>/models answered 200
+		// with thirteen models, so the hint is ListingModels rather than a guess.
+		// The probe is the cheapest lane that still holds a million tokens
+		// ($0.15/$0.25) and the preference the cheapest that also takes a file
+		// ($0.15/$0.50) — NOT the flagship, which the manifest answers 200 for and
+		// marks `attachment: false`. Both figures are the listing's own.
+		{"aiand", ListingModels, "deepseek-ai/deepseek-v4-flash", "zai-org/glm-5.3-flash"},
 		{"codex", ListingNone, "", "gpt-5.5"},
 		{"ollama", ListingModels, "", ""},
 		{"custom", ListingModels, "", ""},
+		{"claude-code", ListingNone, "", "sonnet"},
+		// /models answers 200 without a bearer and 401 with a bad bearer.
+		// The connect check always sends a bearer, so its 200 proves that
+		// the key sent was accepted. Chat completions share that root.
+		{"opencode-go", ListingModels, "", "glm-5.3"},
 	}
-	rows := Vendored()
+	// Rows are read by identity, not position: claude-code sits between
+	// custom and opencode-go and makes no listing claim this table covers.
+	byID := map[string]Source{}
+	for _, row := range Vendored() {
+		byID[row.ID] = row
+	}
 	for index, expected := range want {
-		row := rows[index]
+		row := byID[expected.id]
 		if row.ID != expected.id || row.Listing != expected.listing || row.ProbeModel != expected.probeModel || row.Preferred != expected.preferred {
 			t.Errorf("row %d = id %q listing %v probe %q preferred %q, want %q %v %q %q",
 				index, row.ID, row.Listing, row.ProbeModel, row.Preferred,
 				expected.id, expected.listing, expected.probeModel, expected.preferred)
 		}
-		if row.ID != "codex" && (row.Probe.Method != "GET" || row.Probe.Address != "/models") {
+		if row.ID != "codex" && row.ID != "claude-code" && (row.Probe.Method != "GET" || row.Probe.Address != "/models") {
 			t.Errorf("row %s does not try the listing first: %+v", row.ID, row.Probe)
 		}
 	}
@@ -299,7 +351,7 @@ func TestEveryVendoredProbeNamesTheSharedTimeout(t *testing.T) {
 		}
 		return true
 	})
-	if timeoutFields != 2 {
-		t.Fatalf("modelsource describes %d probe timeout fields, want 2", timeoutFields)
+	if timeoutFields != 3 {
+		t.Fatalf("modelsource describes %d probe timeout fields (models, chat, plan proof), want 3", timeoutFields)
 	}
 }

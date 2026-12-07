@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/gitidentity"
 	"github.com/Agent-Field/codeaf/internal/seniordev/util"
 )
 
@@ -26,6 +27,9 @@ type gitRecorder struct {
 	note         func(string)
 	startRules   *ignoreRules
 	startTracked map[string]bool
+	// inputs is the person's untracked files codeaf copied in, with their
+	// fingerprints, as [gitRecorder.startLists] last read them.
+	inputs gitidentity.Inputs
 }
 
 func newGitRecorder(workspace string, note func(string)) *gitRecorder {
@@ -42,17 +46,40 @@ func newGitRecorder(workspace string, note func(string)) *gitRecorder {
 
 // Git still tracks a path after an ignore rule matches it. Such a path is
 // part of the candidate and must never be filtered as ignored-at-start.
+//
+// AN INPUT THE RUN LEFT AS IT WAS IS FILTERED THE SAME WAY, and one it changed
+// is not: the person's untracked file it finished is its work, and the rest are
+// only what it was given (gitidentity's inputs.go). That holds for the
+// candidate and a restore alike.
 func (recorder *gitRecorder) ignoredAtStart(path string, paths []string) bool {
-	return !recorder.startTracked[path] && ignoredAtStart(path, recorder.startRules, paths)
+	return !recorder.startTracked[path] &&
+		(ignoredAtStart(path, recorder.startRules, paths) || recorder.inputs.LeftAlone(recorder.workspace, path))
 }
 
-func (recorder *gitRecorder) Kind() string         { return "git" }
-func (recorder *gitRecorder) CommitsOnWrite() bool { return true }
+// startLists reads the two lists codeaf wrote before the run — the paths git
+// ignored, and the inputs it copied in — keeping the inputs for
+// [gitRecorder.ignoredAtStart], and fails when either cannot be read, because
+// a check that cannot tell an input from work must not stage anything.
+func (recorder *gitRecorder) startLists() ([]string, error) {
+	paths, err := util.InitialIgnoredPaths()
+	if err != nil {
+		return nil, err
+	}
+	inputs, err := util.InitialInputs()
+	if err != nil {
+		return nil, err
+	}
+	recorder.inputs = inputs
+	return paths, nil
+}
+
+func (recorder *gitRecorder) Kind() string { return "git" }
 
 // git runs a git command in the workspace and keeps NUL-delimited path lists
 // byte-for-byte while trimming ordinary human-readable output.
 func (recorder *gitRecorder) git(args ...string) (string, error) {
 	argv := util.GitArgv(args...)
+	//codeaf:plumbing git recorder of workspace changes
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = recorder.workspace
 	out, err := cmd.CombinedOutput()
@@ -132,12 +159,37 @@ func (recorder *gitRecorder) Snapshot() (string, error) {
 	}
 	defer os.Remove(tmpIndex)
 	env := append(os.Environ(), "GIT_INDEX_FILE="+tmpIndex)
+	//codeaf:plumbing git recorder of workspace changes
 	read := exec.Command("git", "read-tree", "HEAD")
 	read.Dir, read.Env = recorder.workspace, env
 	if out, err := read.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git read-tree HEAD: %v: %s", err, strings.TrimSpace(string(out)))
 	}
-	add := exec.Command("git", "add", "-A", ".")
+	startPaths, err := recorder.startLists()
+	if err != nil {
+		return "", err
+	}
+	// AN INPUT THE RUN LEFT ALONE NEVER ENTERS GIT'S OBJECT STORE. Resetting
+	// it after a blanket add keeps it out of the tree but still writes its
+	// contents as a blob. Exclude it before staging, including literal unusual
+	// names; an input the run changed is its work and is staged.
+	paths, err := recorder.git("ls-files", "--cached", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return "", err
+	}
+	pathspecs := []string{"."}
+	for _, path := range strings.Split(paths, "\x00") {
+		if path != "" && (recorder.ignoredAtStart(path, startPaths) || gitRunArtifact(path)) {
+			pathspecs = append(pathspecs, ":(top,exclude,literal)"+path)
+		}
+	}
+	pathspecFile := tmpIndex + ".paths"
+	defer os.Remove(pathspecFile)
+	if err := os.WriteFile(pathspecFile, []byte(strings.Join(pathspecs, "\x00")+"\x00"), 0o600); err != nil {
+		return "", err
+	}
+	//codeaf:plumbing git recorder of workspace changes
+	add := exec.Command("git", "add", "-A", "--pathspec-from-file="+pathspecFile, "--pathspec-file-nul")
 	add.Dir, add.Env = recorder.workspace, env
 	if out, err := add.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git add -A: %v: %s", err, strings.TrimSpace(string(out)))
@@ -145,15 +197,12 @@ func (recorder *gitRecorder) Snapshot() (string, error) {
 	// The candidate must obey the ignore rules from the START of the run,
 	// even after the model rewrote .gitignore. This is a private temporary index;
 	// the real index never stages these paths.
-	listed := exec.Command("git", "ls-files", "--cached", "-z")
+	//codeaf:plumbing git recorder of workspace changes
+	listed := exec.Command("git", "--no-optional-locks", "ls-files", "--cached", "-z")
 	listed.Dir, listed.Env = recorder.workspace, env
 	staged, err := listed.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git ls-files in temporary index: %v: %s", err, strings.TrimSpace(string(staged)))
-	}
-	startPaths, err := util.InitialIgnoredPaths()
-	if err != nil {
-		return "", err
 	}
 	var excluded []string
 	for _, path := range strings.Split(string(staged), "\x00") {
@@ -162,12 +211,14 @@ func (recorder *gitRecorder) Snapshot() (string, error) {
 		}
 	}
 	if len(excluded) > 0 {
+		//codeaf:plumbing git recorder of workspace changes
 		reset := exec.Command("git", append([]string{"reset", "-q", "HEAD", "--"}, excluded...)...)
 		reset.Dir, reset.Env = recorder.workspace, env
 		if out, err := reset.CombinedOutput(); err != nil {
 			return "", fmt.Errorf("git reset temporary index: %v: %s", err, strings.TrimSpace(string(out)))
 		}
 	}
+	//codeaf:plumbing git recorder of workspace changes
 	write := exec.Command("git", "write-tree")
 	write.Dir, write.Env = recorder.workspace, env
 	out, err := write.CombinedOutput()
@@ -214,7 +265,7 @@ func (recorder *gitRecorder) Restore(handle, wantTree string) error {
 	if err != nil {
 		return err
 	}
-	startPaths, err := util.InitialIgnoredPaths()
+	startPaths, err := recorder.startLists()
 	if err != nil {
 		return err
 	}
@@ -250,7 +301,7 @@ func (recorder *gitRecorder) DifferentPaths(handle string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	startPaths, err := util.InitialIgnoredPaths()
+	startPaths, err := recorder.startLists()
 	if err != nil {
 		return nil, err
 	}
@@ -334,8 +385,9 @@ func (recorder *gitRecorder) Change(base string) (soloTreeChange, error) {
 func (recorder *gitRecorder) ListPaths(
 	ctx context.Context, maxBytes int,
 ) ([]string, int, bool, error) {
+	//codeaf:plumbing git recorder of workspace changes
 	command := exec.CommandContext(
-		ctx, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+		ctx, "git", "--no-optional-locks", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
 	)
 	command.Dir = recorder.workspace
 	stdout, err := command.StdoutPipe()
@@ -376,7 +428,17 @@ func (recorder *gitRecorder) Summary(
 	if head := gitOutput(ctx, workspace, "rev-parse", "HEAD"); head != "" {
 		data["head_sha"] = head
 	}
-	nameOutput := gitOutput(ctx, workspace, "diff", "--name-only", "--no-renames", base, "--")
+	// Measure the candidate tree, including files the run has not staged.
+	// Snapshot applies the same start-time exclusions as Change; a failed
+	// capture still leaves the old tracked working-tree measurement available.
+	diffTargets := []string{base, "--"}
+	if tree, err := recorder.Snapshot(); err == nil {
+		diffTargets = append([]string{base + "^{tree}", tree, "--"}, seniorDevArtifactPathspecs...)
+	}
+	diffArgs := func(flags ...string) []string {
+		return append(append([]string{"diff"}, flags...), diffTargets...)
+	}
+	nameOutput := gitOutput(ctx, workspace, diffArgs("--name-only", "--no-renames")...)
 	files := 0
 	if strings.TrimSpace(nameOutput) != "" {
 		files = len(strings.Split(strings.TrimSpace(nameOutput), "\n"))
@@ -385,7 +447,7 @@ func (recorder *gitRecorder) Summary(
 
 	additions, deletions, binaries := int64(0), int64(0), 0
 	for _, line := range strings.Split(
-		gitOutput(ctx, workspace, "diff", "--numstat", "--no-renames", base, "--"), "\n",
+		gitOutput(ctx, workspace, diffArgs("--numstat", "--no-renames")...), "\n",
 	) {
 		fields := strings.Fields(line)
 		if len(fields) < 3 {
@@ -406,7 +468,8 @@ func (recorder *gitRecorder) Summary(
 
 	var patchBytes countingWriter
 	var diffError bytes.Buffer
-	command := exec.CommandContext(ctx, "git", "diff", "--binary", "--no-renames", base, "--")
+	//codeaf:plumbing git recorder of workspace changes
+	command := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks"}, diffArgs("--binary", "--no-renames")...)...)
 	command.Dir, command.Stdout, command.Stderr = workspace, &patchBytes, &diffError
 	status := "completed"
 	if err := command.Run(); err != nil {
@@ -422,25 +485,6 @@ func (recorder *gitRecorder) Summary(
 		data["untracked_files"] = 0
 	}
 	return data, status
-}
-
-// gitStatusFindings reports an unclean index as a landing finding. It exists
-// only under the git recorder: the advice it gives -- commit before verifying
-// -- is meaningless where nothing commits.
-func (recorder *gitRecorder) statusFindings() []string {
-	status, err := recorder.git("status", "--porcelain")
-	if err != nil {
-		return nil
-	}
-	entries := nonEmptyLines(status)
-	if len(entries) == 0 {
-		return nil
-	}
-	return []string{fmt.Sprintf(
-		"git status is not clean (%d uncommitted entr%s) — the pinned command must pass "+
-			"on the COMMITTED tree, so commit before verifying",
-		len(entries), plural(len(entries), "y", "ies"),
-	)}
 }
 
 // summaryTimeout bounds the observational patch summary.

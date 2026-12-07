@@ -141,7 +141,7 @@ func TestTeamQuestionsUpOffAndPermissionsStayThePersons(t *testing.T) {
 	}
 	fixture := newTeamFixture(t, true)
 	web := teamAgent(t, fixture, fixture.web, nil, nil)
-	if _, up := web.askUp(Question{Ask: AskPermission, Head: "run bash?"}); up {
+	if _, up := web.askUp(context.Background(), Question{Ask: AskPermission, Head: "run bash?"}); up {
 		t.Fatal("a permission kind went up")
 	}
 	off := false
@@ -150,7 +150,7 @@ func TestTeamQuestionsUpOffAndPermissionsStayThePersons(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, up := web.askUp(Question{Ask: AskClarification, Head: "tabs?"}); up {
+	if _, up := web.askUp(context.Background(), Question{Ask: AskClarification, Head: "tabs?"}); up {
 		t.Fatal("a question went up with questions_up off")
 	}
 }
@@ -346,6 +346,49 @@ func TestTeamACapHoldsNewWorkAndAsksThePersonOnce(t *testing.T) {
 	}
 	if waiting, _, _ := teams.OpenPackets(fixture.profile, teams.Person); len(waiting) != 0 {
 		t.Fatalf("a stop raised another packet: %+v", waiting)
+	}
+}
+
+// TWO TEAMS MAY EACH SPEND UNDER THE PROFILE DEFAULT. Their separate default
+// pools must not be combined at the global manager group, while an explicit
+// cap on that group still caps both teams together.
+func TestDefaultTeamCapsUseSeparatePools(t *testing.T) {
+	fixture := newTeamFixture(t, true)
+	rootID, alphaID, betaID := "root-root-root", "alpha-alpha-a", "beta-beta-b"
+	file := &teams.File{Version: teams.Version, Teams: []teams.Team{
+		{ID: rootID, Name: teams.RootName, Root: true},
+		{ID: alphaID, Name: "alpha", Parent: rootID},
+		{ID: betaID, Name: "beta", Parent: rootID},
+	}}
+	manager := teamAgent(t, fixture, fixture.manager, nil, nil)
+	manager.team.mu.Lock()
+	manager.team.file = file
+	manager.team.defaults = teams.Defaults{CapUSDDay: 5}
+	manager.team.mu.Unlock()
+
+	oldOf, oldStamp, oldDay := teamSpendOf, teamSpendStamp, teamToday
+	teamSpendOf = func(_, owner, day string) (teams.Spend, error) {
+		usd := 3.0
+		if owner == rootID {
+			usd = 6
+		}
+		return teams.Spend{Team: owner, Day: day, USD: usd}, nil
+	}
+	teamSpendStamp = func(_, owner, _ string) string { return "default|" + owner }
+	teamToday = func() string { return "2026-09-24" }
+	t.Cleanup(func() { teamSpendOf, teamSpendStamp, teamToday = oldOf, oldStamp, oldDay })
+
+	roles := []teamRole{{id: alphaID, managed: true}, {id: betaID, managed: true}}
+	if held := manager.teamCapHold(fixture.profile, roles); held != "" {
+		t.Fatalf("separate default pools held work: %q", held)
+	}
+
+	capUSD := 5.0
+	if err := file.SetSettings(rootID, func(s *teams.Settings) { s.CapUSDDay = &capUSD }); err != nil {
+		t.Fatal(err)
+	}
+	if held := manager.teamCapHold(fixture.profile, roles); !strings.Contains(held, "All teams reached its $5 cap today") {
+		t.Fatalf("explicit root cap did not hold both teams: %q", held)
 	}
 }
 
@@ -579,9 +622,15 @@ func holdDecisions(t *testing.T, profile, teamID string) func() {
 // used to leave it out: this process never tried again, and only a restart
 // sent the report. The next look tries again, and the report goes out once.
 func TestTeamWrapUpBusyDecisionsIsTriedAgain(t *testing.T) {
+	teamWatchClockMu.Lock()
 	every := teamWatchEvery
 	teamWatchEvery = time.Hour
-	t.Cleanup(func() { teamWatchEvery = every })
+	teamWatchClockMu.Unlock()
+	t.Cleanup(func() {
+		teamWatchClockMu.Lock()
+		teamWatchEvery = every
+		teamWatchClockMu.Unlock()
+	})
 	fixture := newTeamFixture(t, true)
 	stubCapSpend(t, &capSpend{usd: 0.5, stamp: "s1"})
 	manager := teamAgent(t, fixture, fixture.manager, nil, nil)
@@ -693,14 +742,14 @@ func TestTeamACapHoldsAWake(t *testing.T) {
 	webAnswers := oneAnswer(1)
 	teamAgent(t, fixture, fixture.web, webAnswers, nil)
 	appendTraffic(t, fixture, teams.Entry{Kind: teams.KindDirective, From: teams.FromManager, To: "web", Text: "Fix the header."})
-	deadline := time.Now().Add(teamWakeSettle + 40*teamWatchEvery)
+	deadline := time.Now().Add(teamWakeDelay() + 40*teamWatchInterval())
 	held := false
 	for time.Now().Before(deadline) && !held {
 		log, _ := teams.ReadTraffic(fixture.profile, fixture.teamID, "", 0)
 		for _, entry := range log {
 			held = held || strings.HasPrefix(entry.Text, "held @web: harbor reached its $5 cap today")
 		}
-		time.Sleep(teamWatchEvery)
+		time.Sleep(teamWatchInterval())
 	}
 	if !held {
 		t.Fatal("the Traffic never said the wake was held")

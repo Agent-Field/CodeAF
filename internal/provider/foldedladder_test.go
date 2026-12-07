@@ -13,7 +13,7 @@ import (
 
 // ── THE RUNG IS A MOVE ──────────────────────────────────────────────────────
 //
-// docs/design/recovery/DESIGN.md §4's last un-folded loop. The ladder walked
+// the implementation §4's last un-folded loop. The ladder walked
 // `relaxationPlan` itself until 2026-09-11 — a private length, under a deadline
 // that could not see it, beside a move generator that already knew the rungs —
 // and what it does now is ask [control.Next] for its rung like every other move.
@@ -61,7 +61,7 @@ func TestTheLadderTakesItsRungFromTheMoveGenerator(t *testing.T) {
 	want := []string{
 		"Retry 1/3: relaxed the endpoint filter",
 		"Retry 2/3: removed max_tokens",
-		"Retry 3/3: removed tools",
+		"Retry 3/3: sent without tools, which no provider serving this model accepts — it cannot read, search or change files on this answer",
 	}
 	if len(notices) != len(want) {
 		t.Fatalf("the ladder said %#v, want %#v", notices, want)

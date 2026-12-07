@@ -12,7 +12,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
-	"github.com/Agent-Field/codeaf/internal/config"
 )
 
 // THE NOTICES: telling a person one thing at the moment it becomes true.
@@ -34,17 +33,15 @@ import (
 //     The channel exists and is empty; a wave that ships something registers a
 //     row with [notice.news] set and writes nothing else.
 //
-// ONE TABLE, TWO BOXES, TWO RULES. Until 2026-09-22 a hint row named which box
-// it could draw beside; the owner ruled that there is ONE set of tips, and the
-// two boxes say them by rules of their own, because a conversation is a screen
-// you sit in and home is a screen you pass through. A CONVERSATION RANKS: the
-// first eligible row in the table's order takes the foot, so a tip that has
-// just become true is said at once — `/compact summarizes the conversation
-// now` when the window crosses half, not forty minutes later — and
-// [noticeGap] keeps a busy first session from reading as a slideshow
-// ([noticeBoard.rank]). HOME TAKES TURNS: every tip that is true gets one, the
-// row moving on with every visit and every [hintEvery] at rest
-// ([noticeBoard.rotate]). Both go through [noticeBoard.pick].
+// ONE TABLE, TWO BOXES, TWO RULES. Until 2026-09-22 a hint row named which box it could
+// draw beside; there is ONE set of tips, and the two boxes say them by rules of their own,
+// because a conversation is a screen you sit in and home is a screen you pass through. A
+// CONVERSATION RANKS: the first eligible row in the table's order takes the foot, so a tip
+// that has just become true is said at once — `/compact summarizes the conversation now`
+// when the window crosses half, not forty minutes later — and [noticeGap] keeps a busy
+// first session from reading as a slideshow ([noticeBoard.rank]). HOME TAKES TURNS: every
+// tip that is true gets one, the row moving on with every visit and every [hintEvery] at
+// rest ([noticeBoard.rotate]). Both go through [noticeBoard.pick].
 //
 // THE TABLE BELOW IS THE ONE PLACE A NOTICE IS WRITTEN DOWN, the way commands.go
 // is the one place a command is. [checkNotices] runs over it at init and fails
@@ -130,9 +127,9 @@ const (
 	eventResumeOpened = "resume-opened"
 	// eventCostShown is /cost answered.
 	eventCostShown = "cost-shown"
-	// eventStandingOpened is the standing page raised or an order made — either
-	// proves the person knows the word.
-	eventStandingOpened = "standing-opened"
+	// eventAutomationsOpened is the automations place raised or an automation's
+	// card put in front of the person — either proves the person knows the word.
+	eventAutomationsOpened = "automations-opened"
 	// eventDeliverableMade is something written for the person: an export that
 	// landed on disk.
 	eventDeliverableMade = "deliverable-made"
@@ -166,13 +163,15 @@ const (
 	eventModelListOpened = "model-list-opened"
 	// eventCrewShown is /crew answered, bare or with a subcommand (crew.go).
 	eventCrewShown = "crew-shown"
-	// eventBudgetShown is /budget answered, bare or with a figure (budget.go).
+	// eventBudgetShown is /budget reaching the daily limit (budget.go).
 	eventBudgetShown = "budget-shown"
+	// eventConversationBudgetShown is /budget reaching the conversation limit.
+	eventConversationBudgetShown = "conversation-budget-shown"
 	// eventSpendOpened is the spend place raised by any door (pages.go).
 	eventSpendOpened = "spend-opened"
 	// eventSteered is enter over a running answer steering it (steer.go).
 	eventSteered = "steered"
-	// eventQueued is ctrl+q holding a message for after the turn (followup.go).
+	// eventQueued is ctrl+enter holding a message for after the turn (followup.go).
 	eventQueued = "queued"
 	// eventChatStarted is the new-chat page raised by ctrl+t or the tab strip's
 	// plus (chatstart.go).
@@ -181,8 +180,6 @@ const (
 	eventPlaceJumped = "place-jumped"
 	// eventRemembered is /remember reaching its command (memory.go).
 	eventRemembered = "remembered"
-	// eventSearchOpened is the search place raised by any door (pages.go).
-	eventSearchOpened = "search-opened"
 	// eventSubharnessOpened is /subharness reaching its command, bare or named
 	// (app.go).
 	eventSubharnessOpened = "subharness-opened"
@@ -197,6 +194,9 @@ const (
 	// are doors a person already knows, and the tip is about the one they
 	// cannot see.
 	eventHomeGesture = "home-gesture"
+	// eventHelpersUsed is /helpers reaching its command, bare or with words,
+	// or the Teams dropdown's `+ New from this session` chosen (helpers.go).
+	eventHelpersUsed = "helpers-used"
 )
 
 // noticeEvents is every event there is, in one list, so the table check can
@@ -205,12 +205,13 @@ var noticeEvents = []string{
 	eventBoot, eventTurnEnded, eventTaskStarted, eventTaskPageOpened,
 	eventMenuOpened, eventRewound, eventCopyEntered, eventModelSwitched,
 	eventCompacted, eventFilesOpened, eventResumeOpened, eventCostShown,
-	eventStandingOpened, eventDeliverableMade,
+	eventAutomationsOpened, eventDeliverableMade,
 	eventAsked, eventTaskTyped, eventManualAsked, eventTabReopened, eventAtOpened, eventAttached,
 	eventFolderPicked, eventProjectSet, eventModelListOpened, eventCrewShown, eventBudgetShown,
+	eventConversationBudgetShown,
 	eventSpendOpened, eventSteered, eventQueued, eventChatStarted,
-	eventPlaceJumped, eventRemembered, eventSearchOpened, eventSubharnessOpened,
-	eventConnectOpened, eventAutonomyAsked, eventHomeGesture,
+	eventPlaceJumped, eventRemembered, eventSubharnessOpened,
+	eventConnectOpened, eventAutonomyAsked, eventHomeGesture, eventHelpersUsed,
 }
 
 // notice is one thing the surface may tell a person, and the whole of the rule
@@ -320,20 +321,10 @@ var (
 // and the page say the same words — and notice_test.go holds the page to every
 // line here, so the table cannot say a thing the manual does not.
 //
-// TWENTY-THREE ROWS, AND EVERY CUT WAS DELIBERATE. A survey of the surface on
-// 2026-09-21 turned up forty-eight lines worth saying; thirty of those shipped,
-// /project made thirty-one when it became a command of its own on 2026-09-22,
-// and three reads of the whole list by the owner that same day took it to
-// twenty-two; the way home by two spaces made it twenty-three on 2026-09-24,
-// at the owner's word. `alt+3`, `alt+1`–`alt+7`, `/search` and `/subharness` came off
-// as rows the foot or the tab bar already teaches; the two lines about a
-// running answer became one; `/ask`'s came off ahead of the door it taught;
-// `/folder`'s came off because it was not true and /attach's line now covers
-// both kinds; the second /attach row was one row too many about one command;
-// and `ctrl+.` came off on the owner's word. What was left out is
-// what the foot already names — `alt+p`, `alt+e`, `alt+a`, `alt+k`, `/` — and
-// the second spelling of anything already here. `/ shows every command` was a
-// row until both feet started saying `/ commands` outright (footswap.go).
+// TWENTY-THREE ROWS, AND EVERY CUT WAS DELIBERATE. What was left out is what the foot
+// already names — `alt+p`, `alt+e`, `alt+a`, `alt+k`, `/` — and the second spelling of
+// anything already here. `/ shows every command` was a row until both feet started saying
+// `/ commands` outright (footswap.go).
 var notices = []notice{
 	// ── the rows this surface shipped with ─────────────────────────────────
 	{
@@ -342,7 +333,7 @@ var notices = []notice{
 			pct, ok := a.ctxPercent()
 			return ok && pct >= contextHintPct
 		},
-		text:   "/compact summarizes the conversation now",
+		text:   "/compact shortens the conversation now",
 		retire: eventCompacted,
 	},
 	{
@@ -386,16 +377,14 @@ var notices = []notice{
 		retire: eventResumeOpened,
 	},
 	{
-		id: "standing-after-several-sessions", slot: slotHint,
-		armed: func(a *app) bool { return len(a.welcome.recent) >= 3 },
-		// THE TWO "KEEPS" ROWS ARE TOLD APART SINCE 2026-09-22. This one and
-		// `/remember` both said "keeps", which taught a person that the two
-		// commands did the same thing in different words. They do not: a
-		// standing order is a CONDITION the work has to honour — it rides into
-		// a task's brief under its own heading and the worker reports when it
-		// cannot meet one — and a memory is a fact carried forward.
-		text:   "/standing turns a message into a rule work must follow",
-		retire: eventStandingOpened,
+		// SOMEBODY WHO HAS COME BACK SEVERAL TIMES has work worth doing on a
+		// clock. The row names the place that lists what runs while codeaf is
+		// open, and retires the first time the place is opened or a card for
+		// one is put in front of them.
+		id: "automations-after-several-sessions", slot: slotHint,
+		armed:  func(a *app) bool { return len(a.welcome.recent) >= 3 },
+		text:   "/automations lists what codeaf does on a clock while it is open",
+		retire: eventAutomationsOpened,
 	},
 	// ── starting work ───────────────────────────────────────────────────────
 	//
@@ -403,18 +392,16 @@ var notices = []notice{
 	// until 2026-09-22 and came off with the command it taught. Asking from
 	// home now uses the ask-here row, so that tip would point at a dead door.
 	{
-		// THE WAY BACK, AT THE OWNER'S WORD ON 2026-09-24. The controls name
-		// the door as `space space home` ([app.idleHint]), but a label of three
-		// words reads as chrome after the first day, and this
-		// row says what it is in a sentence. It is never armed on home, where
-		// there is nowhere to go back to, and it retires on the gesture itself
-		// rather than on reaching home by `/home` or the tab. IT RANKS FIRST of
-		// the rows a conversation earns by talking, because a person who does
-		// not know the way back out of a conversation has no use yet for any
-		// of the commands below it.
+		// The controls name the door as `space space home` ([app.idleHint]), but a label of
+		// three words reads as chrome after the first day, and this row says what it is in a
+		// sentence. It is never armed on home, where there is nowhere to go back to, and it
+		// retires on the gesture itself rather than on reaching home by `/home` or the tab. IT
+		// RANKS FIRST of the rows a conversation earns by talking, because a person who does not
+		// know the way back out of a conversation has no use yet for any of the commands below
+		// it.
 		id: "home-by-two-spaces", slot: slotHint,
 		armed:  awayFromHome,
-		text:   "space space takes you back to home",
+		text:   "space space brings you back to home",
 		retire: eventHomeGesture,
 	},
 	{
@@ -424,17 +411,27 @@ var notices = []notice{
 		retire: eventTaskTyped,
 	},
 	{
-		// THE THIRD ROW ABOUT A STANDING ORDER, and it says the same thing as
-		// the one above in the same words since 2026-09-22. It read `sends your
-		// message as something to keep true` — which is exactly the spelling
-		// `/standing`'s row had just been taken off, for teaching that a rule
-		// and a memory were one thing (see `remember-one-thing`). The two rows
-		// retire on the SAME event, so they are one lesson told twice, and
-		// telling it twice in two vocabularies is the way to teach neither.
-		id: "standing-by-chord", slot: slotHint,
+		// It names the row and not /helpers, because /helpers asks a team that already exists.
+		// It is armed only where the row would act: a conversation that has been spoken to, no
+		// team selected on the strip, and not already a manager ([helpersTipArmed]). It retires
+		// the first time the row is chosen or /helpers is typed.
+		id: "helpers-team", slot: slotHint,
+		armed:  helpersTipArmed,
+		text:   "+ New from this session in the Teams menu makes this chat a team's manager",
+		retire: eventHelpersUsed,
+	},
+	{
+		// THE OTHER HALF OF THE SAME LESSON: an automation is made by typing it
+		// exactly or by saying what you want and when, and the card shows the
+		// real schedule before anything is saved. It LEADS WITH THE COMMAND
+		// because home's row says a key or a command first (hometip_test.go),
+		// and it keeps its id, which a profile that retired it still holds. It
+		// retires on the same event as the row that names the place, because
+		// the two are one lesson.
+		id: "automations-by-saying", slot: slotHint,
 		armed:  ready,
-		text:   "ctrl+enter makes your message a rule instead of a request",
-		retire: eventStandingOpened,
+		text:   "/automations add sets one up exactly · or just say when, like every Monday at 9",
+		retire: eventAutomationsOpened,
 	},
 	{
 		id: "manual-answers", slot: slotHint,
@@ -499,8 +496,14 @@ var notices = []notice{
 	{
 		id: "budget-cap", slot: slotHint,
 		armed:  ready,
-		text:   "/budget sets the spending cap for the day",
+		text:   "/budget sets the daily spending limit across all conversations",
 		retire: eventBudgetShown,
+	},
+	{
+		id: "conversation-budget-cap", slot: slotHint,
+		armed:  ready,
+		text:   "/budget conversation sets the per-conversation spending limit",
+		retire: eventConversationBudgetShown,
 	},
 	// ── steering a running answer ───────────────────────────────────────────
 	{
@@ -508,10 +511,18 @@ var notices = []notice{
 		// 2026-09-22: `steer-with-enter` and `queue-with-ctrl-q` were a row
 		// each and the owner folded them together. It is a NEW id and not
 		// either of theirs, because a person who retired one of the pair has
-		// not been told the other half ([notice.id]).
+		// not been told the other half ([notice.id]). The queue half moved onto
+		// ctrl+enter on 2026-09-30 (followup.go); the words follow the key.
+		//
+		// THE TERMINAL'S REPLY GATES THE TIP, NOT A DECODED KEY. A terminal
+		// speaking modifyOtherKeys can deliver ctrl+enter without that reply,
+		// and the router honours it. Plain terminals deliver enter on many
+		// keyboards or ctrl+j on some, keeping the ordinary send or newline.
+		// The steer half is taught by the running foot on every terminal;
+		// this tip advertises the pair only after the terminal answered.
 		id: "steer-and-queue", slot: slotHint,
-		armed:  spoken,
-		text:   "using enter steers conversations · use ctrl+q to queue messages",
+		armed:  func(a *app) bool { return spoken(a) && a.keysDisambiguated },
+		text:   "using enter steers conversations · use ctrl+enter to queue messages",
 		retire: eventQueued,
 	},
 	// ── moving around ───────────────────────────────────────────────────────
@@ -526,7 +537,7 @@ var notices = []notice{
 		id: "remember-one-thing", slot: slotHint,
 		armed: ready,
 		// The other half of the pair above: a fact, and the way back out of it.
-		text:   "/remember carries a fact forward, /forget drops it",
+		text:   "/remember carries a fact forward, and the Memory tab forgets it",
 		retire: eventRemembered,
 	},
 	{
@@ -543,11 +554,7 @@ var notices = []notice{
 		// the keyboard is the one setting a person cannot guess exists until
 		// it has already decided something for them (autonomysheet.go).
 		//
-		// COPY MODE ITSELF IS NOT GONE, and this row is the only reason to
-		// think it might be. It was taken out on 2026-09-22 and put back on
-		// 2026-09-23 at the owner's word — "we don't need a hint, but don't
-		// remove the feature" — so `ctrl+b`, `/copy` and the frozen viewport
-		// all work and simply have no row here.
+		// COPY MODE ITSELF IS NOT GONE, and this row is the only reason to think it might be.
 		id: "autonomy-rule", slot: slotHint,
 		armed:  spoken,
 		text:   "/autonomy sets how questions are handled while you are away",
@@ -678,14 +685,13 @@ type noticeBoard struct {
 	// counted from it when the tip leaves or the row goes out of sight
 	// ([noticeBoard.settle]), and only if it stood [noticeReadTime].
 	since [noticeSlots]time.Time
-	// hidden is the cross on a tip row having been pressed: the row draws
-	// nothing at all until HOME ITSELF GOES OUT OF VIEW ([app.dropHome]), or
-	// for a conversation's row until the conversation does
-	// ([app.liftChatTipCross]), which is the only thing that lifts it. Deciding the slot again does not
-	// lift it, and neither does the two-minute beat: a cross answered with
-	// another sentence on the same screen is the surface talking over somebody
-	// who asked it to stop (the owner's ruling, 2026-09-22). It is this
-	// session's and never the ledger's — putting a tip away is not using it.
+	// hidden is the cross on a tip row having been pressed: the row draws nothing at all
+	// until HOME ITSELF GOES OUT OF VIEW ([app.dropHome]), or for a conversation's row until
+	// the conversation does ([app.liftChatTipCross]), which is the only thing that lifts it.
+	// Deciding the slot again does not lift it, and neither does the two-minute beat: a cross
+	// answered with another sentence on the same screen is the surface talking over somebody
+	// who asked it to stop. It is this session's and never the ledger's — putting a tip away
+	// is not using it.
 	hidden [noticeSlots]bool
 
 	// ── THE CONVERSATION'S HALF ────────────────────────────────────────────
@@ -784,13 +790,12 @@ type noticeCandidate struct {
 // returns "" for nothing, and it changes nothing on the board but the
 // [noticeBoard.advance] it spends — [noticeBoard.take] records the decision.
 //
-// TWO BOXES, TWO RULES, ONE LIST (the owner's ruling, 2026-09-22). Home's row
-// is a ROTATION and the conversation's is a RANKING, because the two rows are
-// read in different ways: home is a screen somebody passes through, where
-// every tip should get its turn; a conversation is a screen somebody sits in,
-// where the tip worth saying is the one about what is happening RIGHT NOW.
-// The conversation's rule is the one this surface shipped with and is restored
-// here after a build that put it on the rotation with home.
+// TWO BOXES, TWO RULES, ONE LIST. Home's row is a ROTATION and the conversation's is a
+// RANKING, because the two rows are read in different ways: home is a screen somebody
+// passes through, where every tip should get its turn; a conversation is a screen somebody
+// sits in, where the tip worth saying is the one about what is happening RIGHT NOW. The
+// conversation's rule is the one this surface shipped with and is restored here after a
+// build that put it on the rotation with home.
 func (b *noticeBoard) pick(slot noticeSlot, cands []noticeCandidate, turn int) string {
 	if slot == slotHint {
 		return b.rank(cands, turn)
@@ -1161,24 +1166,9 @@ func (a *app) noticeHomeQuiet() bool {
 		a.paneExchange() == nil && !a.targetPickShowing() && !a.composer.open && !a.hopShowing()
 }
 
-// noticeDismiss is the cross on a tip row, and what it means is ENOUGH OF
-// THESE FOR NOW — not "say something else". The row goes blank and STAYS
-// blank for the rest of this sitting: on home, until home is left and come
-// back to; in a conversation, until the conversation is left and come back to
-// ([noticeBoard.hidden] names both, and they are the same law — the cross is
-// lifted by the row's screen going out of view).
-//
-// THE OWNER'S RULING, 2026-09-22: "do not show another hint until the user
-// comes back to the home tab after leaving it". A cross answered with a second
-// sentence in the same breath is the surface talking over somebody who has
-// just asked it to stop.
-//
-// AND THE TIP THAT WAS PUT AWAY KEEPS ITS WHOLE ALLOWANCE. Its standing is
-// thrown away rather than counted: a person who pressed the cross was telling
-// the surface they did not want to read that line now, which is the opposite
-// of having read it, and spending a showing on the gesture would retire a tip
-// six dismissals in. The slot is asked to advance, so the row that comes back
-// is a different one and this tip takes its turn again later in the ring.
+// A new hint is shown only after the person returns home or sends another
+// message. Updating the hint every few seconds would distract from the current
+// work.
 func (a *app) noticeDismiss(slot noticeSlot) {
 	b := &a.notices
 	if b.seen == nil {
@@ -1264,10 +1254,9 @@ func (a *app) chatTipReady() string {
 	if a.notices.hidden[slotHint] || a.at(pageHome) {
 		return ""
 	}
-	// THE CLOSED SIDE COLUMN IS NOT ONE OF THOSE STATES. `alt+l tasks` is what
-	// the keys row says at rest once the column is put away ([app.sideBackHint]),
-	// and a tip that went quiet whenever it did was a tip that only ever
-	// appeared with the sidebar open (the owner's report, 2026-09-24).
+	// THE CLOSED SIDE COLUMN IS NOT ONE OF THOSE STATES. `alt+l tasks` is what the keys row
+	// says at rest once the column is put away ([app.sideBackHint]), and a tip that went
+	// quiet whenever it did was a tip that only ever appeared with the sidebar open.
 	if word := a.hintWord(); a.questionRoomOpen() || (word != "" && word != a.sideBackHint()) ||
 		(a.chordLost && a.chords.meta == chordMetaWord) {
 		return ""
@@ -1385,19 +1374,5 @@ func (a *app) showUnreadProfileKeys(keys []string) {
 	a.notices.ledger.show(id)
 	a.notices.ledger.retire(id)
 	a.notices.save()
-	// A KEY WHOSE ROW WAS RETIRED ON PURPOSE GETS ITS OWN SENTENCE. "Ignored and
-	// defaults apply" is true of it and says nothing a person can act on: the
-	// row's note says what is always true now and what can still be chosen
-	// (internal/config's RetiredRowNote).
-	var unknown []string
-	for _, key := range keys {
-		if note := config.RetiredRowNote(key); note != "" {
-			a.note(note)
-			continue
-		}
-		unknown = append(unknown, key)
-	}
-	if len(unknown) > 0 {
-		a.note("config.json keys are not read: " + strings.Join(unknown, ", ") + "; anything set under them is ignored and defaults apply.")
-	}
+	a.note("config.json keys are not read: " + strings.Join(keys, ", ") + "; anything set under them is ignored and defaults apply.")
 }

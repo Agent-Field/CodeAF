@@ -1,4 +1,4 @@
-# Providers — the places models come from
+# Providers and services — the places models come from
 
 Older builds called these **services** (or connections, or model services); this page and
 the surfaces it describes now say **provider**. The word `codeaf services` in a shell is
@@ -7,27 +7,45 @@ something else again: long-running background processes, covered by their own pa
 ## Add a key — connect a provider, add an api key, use a different provider
 
 An api key for another provider, or another model provider, is added here. Open `/connect` or
-`/connections`. The `providers` group lists DeepSeek, Z.ai, Moonshot, MiniMax, Alibaba Qwen, Codex,
-Ollama and **Custom OpenAI-compatible API**, followed by any provider already connected and, once
+`/connections`. The `providers` group includes every built-in provider from setup,
+including **Custom OpenAI-compatible API**.
+Connected providers appear first, followed by the remaining options and any saved custom instances. Once
 a custom provider is connected, a `+ add a provider` row. Codex says `browser`; it signs
-in a ChatGPT plan instead of asking for an API key. Ollama needs no key. The other named vendors
-ask for theirs.
+in a ChatGPT plan instead of asking for an API key. OpenRouter offers the same browser/key
+screen as setup: `enter connects in browser`, or paste an existing key. Ollama needs no key.
+The other named vendors ask for theirs.
 Pick a row and answer its fields. A successful listed provider says
 `deepseek-direct is connected · 6 models`; one without a list says only
 `deepseek-direct is connected`. A provider with more than one billing door names the one it
 bound: `z-ai-direct is connected · coding plan · 4 models` or
-`z-ai-direct is connected · pay-as-you-go · 10 models`. The Providers tab in `/settings`
+`z-ai-direct is connected · pay-as-you-go · 10 models`. The Connections category in `/settings`
 then shows the provider, door, safe spelling of its key, region and order.
 
 The default provider remains first. With two or more providers, `/model` groups models by
 provider in that order; with only the default provider, the picker remains ungrouped.
+
+## Add OpenRouter after Ollama — add another provider from the model menu
+
+Open `/model` and choose `+ add a provider`. Its flat list shows every built-in
+provider from initial setup, with `connected` or `not connected` beside each. Local servers
+found on this machine appear separately. An unconnected row starts its connection;
+a connected row says `enter manages` and opens `/connect` focused on that provider.
+The custom API option says `connected · add another` when a custom connection exists;
+it always adds another address, while `/connect` manages saved custom instances.
+
+To add OpenRouter while using Ollama, select **OpenRouter**, then press Enter to sign in
+in your browser or paste an existing key and press Enter to save it. `esc close`
+returns to the provider menu; during browser sign-in, Esc cancels the attempt first.
+This does not repeat onboarding or replace your draft. Ollama stays connected, and
+`/model` combines both providers' available models. Adding a provider does not change a
+current model that is still available.
 
 ## Using codeaf with only a direct provider — no OpenRouter key at all
 
 Yes. When the conversation is on a model from a connected provider, that provider can carry
 the turn without an OpenRouter key. Pressing `enter` sends the message; the setup screen
 does not open, and codeaf does not show
-`openrouter is not connected · enter on your message connects in a browser, or export OPENROUTER_API_KEY`.
+`no model provider is connected · enter on your message chooses a provider, or use /connect`.
 Ollama counts as connected without a key because its local provider explicitly needs none.
 
 The small background calls follow the same road — naming a session, titling a task, the
@@ -39,7 +57,7 @@ default provider does have a key, those calls keep using their configured models
 
 ## What model do I get after connecting a provider — why did my model change
 
-A successful connection from `/connect`, or a reconnect from the Providers tab in
+A successful connection from `/connect`, or a reconnect from the Connections category in
 `/settings`, moves this conversation onto that provider in the same moment. A plan door's
 first documented model wins. Otherwise codeaf uses the vendor's preferred model when the
 provider listed it or published no list, then the first model the provider listed. With no
@@ -63,19 +81,40 @@ the variable.
 `--at`, connecting a provider is absent because the profile behind the conversation is
 not the local profile the panel could write.
 
-## Use my own DeepSeek key — connecting DeepSeek, GLM, Kimi, Qwen or MiniMax directly
+## Use my own DeepSeek key — connecting DeepSeek, GLM, Kimi, Qwen, MiniMax or OpenCode Go directly
 
-Open `/connect` and choose the vendor in the `models` group. DeepSeek and MiniMax open
-`your key` directly. Z.ai, Moonshot and Alibaba Qwen first open `your region` as a
-choice with `International` under the cursor and `China` below it; a region is never
-typed. Up and down, or `ctrl+p` and `ctrl+n`, move the cursor. A letter jumps to a
-region whose name starts with it, enter takes the row under the cursor and opens
-`your key`, and esc returns to the provider row with nothing saved. The same choice
-opens when reconnecting one of these providers from its Providers row in `/settings`.
-Z.ai is the direct provider for GLM and Moonshot is the direct provider for Kimi.
-MiniMax, Ollama and **Custom OpenAI-compatible API** are single-door providers. MiniMax makes no plan
-claim because its plan and metered traffic currently have no wire-level difference
-codeaf can use to prove which balance answered.
+Open `/connect` and choose the vendor in the `providers` group. DeepSeek, MiniMax and
+OpenCode Go open `your key` directly. Z.ai, Moonshot and Alibaba Qwen first open
+`your region` as a choice with `International` under the cursor and `China` below it;
+a region is never typed. Up and down, or `ctrl+p` and `ctrl+n`, move the cursor. A
+letter jumps to a region whose name starts with it, enter takes the row under the
+cursor and opens `your key`, and esc returns to the provider row with nothing saved.
+The same choice opens when reconnecting one of these providers from its Providers row
+in `/settings`. Z.ai is the direct provider for GLM, Moonshot is the direct provider
+for Kimi and OpenCode Go is the subscription for the models OpenCode tests. MiniMax,
+Ollama and **Custom OpenAI-compatible API** are single-door providers. MiniMax makes
+no plan claim because its plan and metered traffic currently have no wire-level
+difference codeaf can use to prove which balance answered.
+
+## OpenCode Go — connecting the subscription, its key and its models
+
+OpenCode Go is a monthly subscription from OpenCode for open coding models. Open
+`/connect`, choose **OpenCode Go** in the `providers` group, paste the API key from
+`opencode.ai/auth` and press Enter. The key variable is `OPENCODE_API_KEY`, and a key
+that starts with `oc_sk_` is accepted without another question. No region is asked.
+
+Before it saves anything codeaf asks OpenCode's usage meter whether a Go subscription
+covers the key. A key from a workspace without one is refused in OpenCode's own words
+(`OpenCode Go subscription required`) rather than saved, because its calls would bill
+the workspace balance. codeaf saves the connection as a plan, lists the models the
+subscription serves and moves the conversation onto `glm-5.3` when the plan lists it. A successful line
+says `opencode-go is connected` with the number of models the plan listed, and
+models read `opencode-go/glm-5.3`. Chat completions carry a stable session identity
+because the service requires one before it reads the key.
+
+From a shell, `codeaf connect opencode-go` asks for the same key. If Extra Usage is
+enabled on the Go page in the OpenCode Console, requests past the plan limits can
+draw from your Console credits.
 
 A provider name cannot be confused with the author part of a model already on the default
 provider. When `deepseek` is already an author there, codeaf connects the direct provider
@@ -93,9 +132,9 @@ and its models read `deepseek-direct/<model id>`.
 
 ## Connect a provider — what is asked for, and what codeaf checks before it saves anything
 
-Open `/connect` and choose a row in `providers`. DeepSeek asks for `your key`. Z.ai,
-Moonshot and Alibaba Qwen ask `your region` with one row per region: `International`
-is first and starts under the cursor, then `China`. Up and down, or `ctrl+p` and
+Open `/connect` and choose a row in `providers`. DeepSeek and OpenCode Go ask for
+`your key`. Z.ai, Moonshot and Alibaba Qwen ask `your region` with one row per region:
+`International` is first and starts under the cursor, then `China`. Up and down, or `ctrl+p` and
 `ctrl+n`, move the cursor; a letter jumps to a region whose name starts with it;
 enter takes the row under the cursor and then opens `your key`; esc backs out with
 nothing saved. The region is a choice and cannot be typed. Ollama asks for nothing.
@@ -108,6 +147,11 @@ A key with the wrong shape is stopped before any call:
 provider's own answer, cut at 120 characters on a word boundary:
 `deepseek refused that key — Authentication Fails, Your api key is invalid`. No answer is
 different: `deepseek did not answer · nothing was saved`.
+
+When a connection is proved by its model list, the list is read in full up to 16 MiB,
+including providers whose rows carry extra metadata. A larger list, unreadable JSON,
+or an interrupted response does not save that connection; previously saved keys and
+providers stay as they were.
 
 codeaf checks each billing door in order with a one-token completion and binds the first
 one that answers. A no-plan or payment answer on one door moves the connection check to
@@ -197,6 +241,16 @@ A provider answering the current turn cannot be cut:
 the disconnected sentence first and then says
 `this conversation was on deepseek-direct/deepseek-v4-pro · it is now on ~deepseek/deepseek-v4-flash-latest`, or, when nothing can replace it,
 `this conversation was on deepseek-direct/deepseek-v4-pro and nothing else here can take it · connect a provider or pick a model`.
+The replacement is for this run only; it leaves the saved model and profile model
+settings unchanged. Later turns use the replacement the sentence names while it is
+listed, and the configured model returns when it is available again.
+Choosing the replacement yourself saves it, even if it is already running.
+
+OpenRouter uses the same two-Enter confirmation. A saved profile key is cleared from the
+profile and the running session; its models disappear, while Ollama and other connected
+providers remain usable. A shell credential cannot be removed by the menu: it names the
+shell variable and asks you to unset it and restart. A provider answering the current
+turn must finish before it can be disconnected.
 
 ## Model names carry the provider they came from
 
@@ -204,7 +258,7 @@ The default provider's model ids remain unchanged and unqualified. A model from 
 provider is written `<provider>/<model id>`, such as
 `deepseek-direct/deepseek-v4-pro`. That first segment is how the conversation remembers
 where the model can be reached. With two or more connected providers, `/model` shows a dim
-heading for each provider, default first, in the order shown in the Providers tab. A
+heading for each provider, default first, in the order shown in the Connections category. A
 custom provider's heading is the name you gave it.
 
 The status line uses the same spelling: an unqualified default-provider id, and
@@ -242,6 +296,46 @@ its models appear under the provider's heading in `/model`. A custom address tha
 fails this check remains editable with the error shown. A local
 provider has one host, so there is nothing to choose between and that is not a fault.
 
+## My local model keeps timing out — Ollama gives up after 2 minutes. How do I make codeaf wait longer? (slow local model timeout and patience)
+
+Ollama and llama.cpp can spend minutes reading a long prompt before the first token.
+
+Set **patience** (`response.patience`) in **Models** in `/settings`. The default
+`auto` uses 1x for hosted endpoints and 10x for local endpoints. A number from
+1 to 100 (`10`, `10x`, or `2.5`) uses the same multiplier and rescue policy
+everywhere. Set `1` to get the old behaviour exactly. Try
+`CODEAF_RESPONSE_PATIENCE=30 codeaf` for 30x everywhere.
+
+These are the hosted defaults.
+
+- 2 minutes for reply headers, or 20 minutes on a local endpoint.
+- After headers, 10 seconds with no answer byte on a conversation turn, or
+  90 seconds for the first token with keepalives.
+- 45 seconds between pieces of a reply. Keepalives can extend either silence
+  wait to 2 minutes 30 seconds.
+- 5 minutes for a reply below about 6 tokens per second. A reply that keeps
+  pace can run up to 20 minutes.
+- 2 minutes 30 seconds for a non-streamed reply once the server has answered once.
+- 2 minutes for one compaction summary request.
+- 90 seconds for a conversation turn to give up on an unreachable model.
+- 10 seconds before a slow hosted call can send a second request.
+
+Local addresses include `localhost`, `127.0.0.0/8`, `::1`,
+`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` (Tailscale),
+IPv6 unique-local or link-local addresses, names ending in `.local`, `.lan` or
+`.internal` (including `host.docker.internal`), and names without a dot like
+`gpu-box`. The Ollama row counts as local wherever it runs. codeaf reads the
+address text without DNS.
+
+Under `auto`, codeaf only sends a second request while the first is in flight
+if the local gateway has advertised multiple providers for the model. Without
+them it never cuts a silent request to ask the same machine again; a first token
+minutes after the headers is waited on for up to 15 minutes on a conversation
+turn. If a request fails, the turn can move to another model. A cut can say
+`nothing came back from the model in 15m0s`,
+`the model stopped mid-reply and went quiet for 7m30s`, or
+`the model did not answer in time` if the connection never answered.
+
 ## Custom OpenAI-compatible API — a proxy, a gateway, or your own endpoint
 
 The **Custom OpenAI-compatible API** row in `/connect` accepts an OpenAI-compatible base URL and key.
@@ -259,7 +353,7 @@ available spelling (`localhost-direct`, then numbered ones) and the connect line
 what it used.
 
 That name is the provider everywhere. It is the row's name in `/connect` and on the
-Providers tab, the heading its models sit under in `/model`, and the first segment of
+Connections category, the heading its models sit under in `/model`, and the first segment of
 every model id it serves, so a model on a provider named `homelab` reads
 `homelab/glm-5.3` and `/model homelab/glm-5.3` moves onto it. A refusal or a success
 names the provider by the name it was given; neither switches back to `custom`.
@@ -270,14 +364,16 @@ becomes that first provider's edit door once one is connected and a `+ add a
 provider` row connects a new one; with none connected yet, **Custom OpenAI-compatible API** is the
 door onto the first.
 
-On the Providers tab in `/settings` each custom provider is a row of its own. `enter`
+On the Connections category in `/settings` each custom provider is a row of its own. `enter`
 opens its available actions. Custom providers offer refresh, rename, change key,
 and disconnect; rename reopens the address and name with their saved values. An
 empty key box keeps the saved key. A changed name is a rename: every model id already picked under the old
 name is re-spelled with the new one, the conversation's own pick first (a turn still
 answering is waited out), and with it the stored ones: reasoning levels, the
 worker, checker and planner pins, role pins, the fallback chain and the capability slots. A rename changes a label and nothing
-else; it does not move the conversation onto a different model. `ctrl+r` on the row
+else; it carries saved and temporary selections separately, keeping a temporary
+replacement unsaved. A deferred rename stays with its conversation; a later
+explicit model or main/fallback choice supersedes it. `ctrl+r` on the row
 reconnects with the saved details. The `+ add a provider` row checks the address and asks for a name,
 requesting a key only when the server requires authentication, so the tab never sends you to `/connect` to add one.
 The `active provider` row reads

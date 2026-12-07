@@ -56,10 +56,26 @@ func newPrincipalFor(a *Agent) Principal {
 	// node has a brief and an auditor of its own, an errand is forty cells that
 	// close with home. Every one of them is built from a fresh Config literal
 	// today and would inherit none of this — but two roads COPY the
-	// conversation's config wholesale (standing_run.go), and a third written
-	// next year will too. The guard belongs here, once, where the answer is
-	// decided, rather than as a line every copier has to remember.
+	// conversation's config wholesale (automation_run.go's look and its work),
+	// and a third written next year will too. The guard belongs here, once,
+	// where the answer is decided, rather than as a line every copier has to
+	// remember.
 	if a.config.InTask || a.config.Errand {
+		return NewPerson()
+	}
+	// AND A FACTORY STAGE OR MANAGER HAS ONE OWNER ALREADY, ITS RUNNER.
+	//
+	// A stage conversation ends by calling `stage_result`, and whether that
+	// result met the stage is [factory.Met], asked by code. A goal owner beside
+	// it is a second judge reading the brief, and the two disagree out loud: on
+	// 2026-10-18 a plan stage's goal owner read its ending at round 16, said
+	// done, sealed the turn with `finishing here · what was asked is done`, and
+	// the runner then recorded a stage that never reported. So a stage is owned
+	// by nobody here, which also takes away the marks, the ceiling and the
+	// handovers ([Agent.checkpoints] reads no goal owner on a screenless
+	// session): the conversation works until it reports, and the runner says
+	// what happens when it does not (internal/factory/run's chatstage.go).
+	if a.config.mayStage() || a.jobChatOf() != nil {
 		return NewPerson()
 	}
 	// AND A CONVERSATION SOMEBODY IS STEERING WORKS FOR THE PERSON STEERING
@@ -375,7 +391,7 @@ func (g *TaskGraph) stuckWordLocked(node *TaskNode, known map[uint64]bool) strin
 // THE SECOND ONE IS THE TIER'S WORD AND NOT THIS FILE'S (task_status.go's
 // [taskWordYourCall]). `needs your look` was one surface's private spelling of
 // the state every other surface now calls your call, and it is deleted
-// (docs/design/task-states/DESIGN.md). It carries its "is" because it lands in
+// . It carries its "is" because it lands in
 // the middle of a sentence rather than on a row — "which is your call" — and a
 // word that reads as a row and nowhere else is a word this line cannot use.
 func waitWord(state TaskState) string {

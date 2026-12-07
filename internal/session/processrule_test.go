@@ -121,6 +121,14 @@ func TestAModelThatWillNotWriteNotesHasItsToolsHeldAtTheEnforcedRung(t *testing.
 	if !failed {
 		t.Fatal("no harness-made tool failure carried the demand out to the surface")
 	}
+	for _, event := range collected {
+		if event.Kind == EventToolFailed && event.HarnessMade {
+			row := toolEntryFor(t, agent.Transcript(), event.CallID)
+			if !row.ToolResult.HarnessMade() || row.ToolResult.Invoked() || row.ToolResult.RejectedBeforeRun() {
+				t.Fatalf("held history lost producer facts: %+v", row)
+			}
+		}
+	}
 }
 
 // And it lands honestly if it still refuses, rather than arguing forever.
@@ -461,7 +469,7 @@ func TestTheManualSaysAStoppedWorkerGetsItsOwnRowAndNoLongerDeniesIt(t *testing.
 		// The row, in the words tui3 draws it in. THE ROW LOST ITS BRANCH CLAUSE
 		// AND ITS `!` with the task-states wave: the tier word leads, the reason
 		// rides beside it, and `branch kept` is a fact of its own rather than a
-		// suffix welded onto the sentence (docs/design/task-states/DESIGN.md).
+		// suffix welded onto the sentence.
 		"incomplete · would not write its notes down",
 		// The landing note, in the words taskNote writes it in — the tier word
 		// first, then the title, then the reason ([TaskReasonOf]).

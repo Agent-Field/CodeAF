@@ -80,13 +80,11 @@ package session
 //     load-then-ask inside a turn, so the `questions` group is put on the belt at
 //     construction through the one arming door ([Agent.armFamily]) and is not
 //     offered by the loading verb.
-//  4. THE MEMORY REFLEX DOES NOT RUN and the project's instruction file rides
-//     under [leanInstructionLimit]. The reflex is two model calls every turn on
-//     top of the one the person is waiting for; on a small window it is the most
-//     expensive thing in the turn that nobody asked for. It is off by the
-//     predicate that already decides writable memory ([Config.hasStore]) rather
-//     than by a switch of its own — and the conversation's own record is
-//     untouched, because reading what was said costs nothing per turn.
+//  4. THE PROJECT'S INSTRUCTION FILE rides under [leanInstructionLimit].
+//     Memory is NOT a lean casualty: the person's kept lines are bounded
+//     ([store.MemoryBlockRunes]) and hold over a small model exactly as
+//     over a large one, and the one call after a turn runs on the reflex tier,
+//     not on this window.
 //
 // ── AND FULL IS UNTOUCHED ──
 //
@@ -97,6 +95,7 @@ package session
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/Agent-Field/codeaf/internal/env"
 
@@ -116,10 +115,21 @@ const (
 	profileFull promptProfile = config.PromptProfileFull
 	// profileLean is the Pi-sized prefix.
 	profileLean promptProfile = config.PromptProfileLean
+	// profileChat is the prefix of a model that takes no tools (chatpage.go).
+	// It is not a word a person types: it is decided by what the model can
+	// do, above the pin, the row and the window, and it ends when the
+	// conversation moves to a model that can use tools.
+	profileChat promptProfile = "chat"
 )
 
-// lean is the one question the rest of the package asks of a profile.
-func (p promptProfile) lean() bool { return p == profileLean }
+// lean is the one question the rest of the package asks of a profile. The
+// chat prefix answers yes: everything a lean prefix gives up — memory, the
+// second instruction file, the shelf — a conversation with no tools gives up
+// too.
+func (p promptProfile) lean() bool { return p == profileLean || p == profileChat }
+
+// chat says the prefix is the tool-less page with an empty belt.
+func (p promptProfile) chat() bool { return p == profileChat }
 
 const (
 	// leanWindowThreshold is the window under which the prefix goes lean, in
@@ -153,19 +163,24 @@ const (
 
 // ── the decision ────────────────────────────────────────────────────────────
 
-// promptProfile is this session's profile, SETTLED ONCE at construction
-// (agent.go's newAgent) and read from the config everywhere after.
-//
-// It is a method on [Config] and not on [Agent] because every reader of it is a
-// reader the agent does not exist for yet: the page is rendered before the agent
-// is built, and the belt is built from the same config a moment later. That is
-// the same law beltfacts.go's predicates are written under — every predicate is
-// answerable from the config alone — and it is what makes it impossible for the
-// page and the belt to disagree about which profile this is.
-//
-// A config nobody settled derives the answer live, which is what a test asking
-// the question of a bare [Config] wants.
+// livePromptProfile keeps the launch choice and the current automatic shape.
+// The pointer is private to one engine, even when its Config came from a parent.
+// Background memory readers share the atomic value; request boundaries own
+// changes to the page and belt.
+type livePromptProfile struct {
+	current atomic.Value
+	auto    bool
+	// launch is the profile an explicit choice named, which a conversation
+	// returns to when it leaves a model that takes no tools. Unused when auto.
+	launch promptProfile
+}
+
+// promptProfile also works before an engine exists, when the page and belt
+// are first composed from a bare Config.
 func (c Config) promptProfile() promptProfile {
+	if c.liveProfile != nil {
+		return c.liveProfile.current.Load().(promptProfile)
+	}
 	if c.profile != "" {
 		return c.profile
 	}
@@ -189,6 +204,20 @@ func settlePromptProfile(c Config) promptProfile { return resolvePromptProfile(c
 // changes it. Both answer `auto` by saying nothing, and then the window decides
 // exactly as it did before either existed.
 func resolvePromptProfile(c Config) promptProfile {
+	// A MODEL THAT TAKES NO TOOLS IS ABOVE EVERY RUNG. The pin, the row and the
+	// window choose how much of the working page to send; none of them can
+	// make a model use a tool, and a page about tools it cannot call is a page
+	// that lies (chatpage.go).
+	if c.takesNoTools(c.Model) {
+		return profileChat
+	}
+	return chosenPromptProfile(c)
+}
+
+// chosenPromptProfile is the ladder under the capability: the pin, the row,
+// then the window. A live conversation returns to it when it moves from a
+// model with no tools to one that has them.
+func chosenPromptProfile(c Config) promptProfile {
 	if pinned, ok := promptProfileWord(env.Get(promptProfileEnv)); ok {
 		return pinned
 	}
@@ -261,10 +290,9 @@ type leanSection struct {
 // default would make the lean arm quietly lose every law written after this
 // file.
 //
-// THE HEADINGS ARE MATCHED AGAINST THE COMPOSED PAGE, which is why
-// `Things that keep working after this window` is here at all: it is not a
-// heading in prompts/system.md but one composed into it from beltfacts.go's
-// [standingFacts]. promptprofile_test.go fails if a row names a heading the
+// THE HEADINGS ARE MATCHED AGAINST THE COMPOSED PAGE, not against
+// prompts/system.md alone, because the page is composed from beltfacts.go's
+// sections too. promptprofile_test.go fails if a row names a heading the
 // widest page does not have, so a rename cannot silently stop a drop.
 var leanPageSections = []leanSection{{
 	heading: "How you spend the time",
@@ -275,12 +303,11 @@ var leanPageSections = []leanSection{{
 		"also the one page a worker and a conversation read byte-identically " +
 		"(taskprompt_test.go), so a profile that trimmed it here would break that pin " +
 		"as well as the outcome.",
-	// THE STANDING SECTION USED TO BE A ROW HERE and is not one any more: the
-	// diet took `# Things that keep working after this window` off the page for
-	// EVERY shape, leaving one sentence composed from [standingFacts] and no
-	// heading at all. A row naming it would now decide nothing, which
-	// promptprofile_test.go refuses — and it is the right outcome: a law the lean
-	// arm did not need turned out to be a law nobody needed on the page.
+	// THE SECTION ON WORK THAT OUTLIVES THE WINDOW USED TO BE A ROW HERE and is
+	// not one any more: the diet took `# Things that keep working after this
+	// window` off the page for EVERY shape, leaving one sentence composed from
+	// [automationFacts] and no heading at all. A row naming it would now decide
+	// nothing, which promptprofile_test.go refuses.
 }, {
 	heading: "Messages from codeaf",
 	keeps:   true,
@@ -342,6 +369,9 @@ func leanDropsSection(heading string) bool {
 // questionsGroup is the group `ask` is in, spelled once because two places need
 // it: the table in tools_capabilities.go that owns it, and the pre-arming below.
 const questionsGroup = "questions"
+
+// secretsGroup is the shelf group `request_secret` waits in.
+const secretsGroup = "secrets"
 
 // leanCapabilityGroups is what a LEAN belt shelves on top of
 // [capabilityGroups], built exactly the way that table is — names, no schemas,
@@ -509,7 +539,24 @@ func (c Config) instructionLimit() int {
 // carries both is carrying two copies of one set of house rules. On a full
 // prefix both are quoted, because a frontier model can hold them and the rules
 // the person actually edits are the highest-value text in the prefix
-// (docs/design/prompt-diet/DESIGN.md §7 says so in as many words). On a lean one
+// . On a lean one
 // the second copy is the first thing to go — and it is the second FOUND rather
 // than a named file, so a project that has only CLAUDE.md still gets its rules.
 func (c Config) onlyOneInstructionFile() bool { return c.promptProfile().lean() }
+
+// LeanWindow is [leanWindowThreshold] for a caller outside this package: the
+// window under which a model is given the lean prefix, in tokens. The desktop
+// app's model list says which models fall under it, and it reads the line here
+// so the warning and the prefix cannot come to disagree.
+func LeanWindow() int { return leanWindowThreshold }
+
+// takesNoTools says the catalog knows this model and says it takes no tool
+// calls — the same test internal/provider's toolless.go leaves the tools off
+// by. Unknown is false: a model nobody has described keeps the working page.
+func (c Config) takesNoTools(model string) bool {
+	if c.SupportsParameter == nil {
+		return false
+	}
+	supported, known := c.SupportsParameter(model, "tools")
+	return known && !supported
+}

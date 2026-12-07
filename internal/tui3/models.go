@@ -27,11 +27,10 @@ import (
 //     as [Options.Models] (see cmd/codeaf/chatv3.go);
 //  2. this package's own cache, ~/.codeaf/v3/models.json, written whenever a
 //     catalog fetch elsewhere succeeded;
-//  3. [BuiltinModels], five names this build remembers.
 //
-// The third rung is what makes the first launch on a cold machine still open a
-// picker rather than an empty box, and the second is what makes the launch
-// after it show the whole catalog instantly.
+// Only connections with credentials, or an explicitly anonymous service, may
+// contribute rows. A cold list stays empty until discovery answers; built-in
+// names are not evidence that this account can use a model.
 //
 // [app.modelList] is where that order is actually applied; the pieces live here.
 
@@ -43,8 +42,11 @@ import (
 // session keeps whatever window it was configured with (design-law-v2 §16
 // EMPTINESS, and the same rule catalog.Model.ContextLength states).
 type Model struct {
-	ID            string `json:"id"`
-	ContextLength int    `json:"context_length,omitempty"`
+	ID string `json:"id"`
+	// ListedAt is the provider catalog's listing time, in Unix seconds.
+	// Zero is unknown; this is not a release date inferred from a model name.
+	ListedAt      int64 `json:"listed_at,omitempty"`
+	ContextLength int   `json:"context_length,omitempty"`
 
 	// The three prices are PER TOKEN in US dollars, as the catalog publishes
 	// them. They are here — on a row a picker draws — because of one line this
@@ -118,12 +120,10 @@ type Model struct {
 	Direct bool `json:"-"`
 }
 
-// modelCacheName is the file under the codeaf state root. It is v3's own list
-// and deliberately NOT internal/catalog's cache: this one holds the two fields
-// a picker draws, so reading it costs a kilobyte or two rather than the whole
-// six-hundred-row catalog, and a schema change on either side cannot break the
-// other.
-var modelCacheName = []string{"v3", "models.json"}
+// The default filename is derived once so reading the default picker cache
+// keeps its existing path-only cost. Its smaller schema stays independent of
+// the catalog's cache even though catalog owns both filenames.
+var modelCacheName = []string{"v3", modelcatalog.PickerCacheName("", modelcatalog.DefaultBaseURL)}
 
 // ModelCachePath is ~/.codeaf/v3/models.json, moved wholesale by CODEAF_HOME
 // the way every other file codeaf writes is.
@@ -132,11 +132,7 @@ func ModelCachePath() string { return home.Join(modelCacheName...) }
 // ModelCachePathFor returns the cache owned by one service-and-base pair. The
 // default pair keeps the legacy path so an ordinary upgrade stays warm.
 func ModelCachePathFor(source, base string) string {
-	key := modelcatalog.CacheKey(source, base)
-	if key == "" {
-		return ModelCachePath()
-	}
-	return home.Join("v3", "models-"+key+".json")
+	return home.Join("v3", modelcatalog.PickerCacheName(source, base))
 }
 
 // modelCache is the file's shape. The list is wrapped in an object so a field
@@ -208,7 +204,7 @@ func readModelCacheName(name string) []Model {
 // cachedModelsFor is THE FRAME'S DOOR onto a service's cached rows: the memo,
 // and nothing else. An empty answer is "nobody has read that file yet" as much
 // as it is "the file holds nothing", and both draw the same thing — the rung
-// below, which is the built-ins (see this file's head). The loop fills the memo
+// below, which holds no invented models (see this file's head). The loop fills the memo
 // at `open` ([app.learnModelLists]), on the pulse's beat and whenever a fetch
 // rewrites a file ([app.forgetModelList]).
 func (a *app) cachedModelsFor(source, base string) []Model {
@@ -281,6 +277,7 @@ func (a *app) serviceModelsLanded(source, address string) {
 		a.forgetModelList("", modelcatalog.DefaultBaseURL)
 		a.modelLists.learn(modelCacheNameFor("", modelcatalog.DefaultBaseURL))
 	}
+	a.ensureAvailableModel()
 	if a.pick.open {
 		a.pick.restock(a.modelPickerList())
 	}
@@ -331,8 +328,8 @@ func WriteModelCacheFor(source, base string, models []Model) error {
 	return os.Rename(name, path)
 }
 
-// BuiltinModels is the last rung: names this build remembers, in the order a
-// person is most likely to want them. No context lengths — these are not rows
+// BuiltinModels seeds model-author names for connection-name collision checks.
+// These names are never offered as picker rows. No context lengths — they are not rows
 // anybody fetched, and inventing a window for a model this process has never
 // heard back from is exactly the guess [Model.ContextLength]'s zero exists to
 // avoid.
@@ -358,6 +355,9 @@ func cleanModels(models []Model) []Model {
 			continue
 		}
 		seen[model.ID] = true
+		if model.ListedAt < 0 {
+			model.ListedAt = 0
+		}
 		if model.ContextLength < 0 {
 			model.ContextLength = 0
 		}
@@ -461,7 +461,7 @@ func keepModels(models []Model, keep modelFilter) []Model {
 //
 // The list a slot actually draws is resolved by [app.modelsFor], which applies
 // that slot's own predicate to EVERY rung of the source order — the door's
-// catalog, the disk cache and the built-ins alike — because the rule is about
+// catalog and disk cache alike — because the rule is about
 // what a row IS and not about where it came from.
 func chatModels(models []Model) []Model { return keepModels(models, chatModel) }
 
@@ -577,7 +577,15 @@ func speaksAloud(model Model) bool { return makesModality(model, "speech", speec
 // catalog files speech under music; the marks below are narrow enough that a
 // silent TTS row cannot reach it, and a row that PUBLISHED "music" is taken at
 // its word the way every other row on this surface is.
-func composesMusic(model Model) bool { return makesModality(model, "music", musicMarks) }
+func composesMusic(model Model) bool {
+	if len(model.Output) > 0 {
+		if hasModality(model.Output, "music") {
+			return true
+		}
+		return hasModality(model.Output, "audio") && markedID(model.ID, musicMarks)
+	}
+	return markedID(model.ID, musicMarks)
+}
 
 // filmsVideo is the "filming" slot's question.
 func filmsVideo(model Model) bool { return makesModality(model, "video", videoMarks) }

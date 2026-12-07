@@ -127,7 +127,7 @@ type welcome struct {
 	// first says this is the FIRST CONVERSATION on this machine — the greeting
 	// that opens the moment the setup screen goes — and it changes three things
 	// about the unit, each stated where it acts (onboarding.go holds the screen
-	// before it, and docs/design/onboarding/DESIGN.md the whole journey):
+	// before it, and the implementation the whole journey):
 	//
 	//   - IT SAYS WHAT THIS BOX IS FOR. A heading, one instruction and the folder
 	//     the conversation is standing in, above three starting points. Every
@@ -156,10 +156,6 @@ type welcome struct {
 	// move it (see [app.welcomeKey]).
 	sel    int
 	recent []Session
-	// noticeDrawn says the last layout of this unit carried the whole usage
-	// notice ([app.welcomeNoticeRows]). It is the frame's own note, read by the
-	// frame that drew it (view.go) and by nothing that only measures.
-	noticeDrawn bool
 }
 
 func (w *welcome) animating() bool { return w.open && w.step < welcomeFrames }
@@ -227,12 +223,6 @@ func (a *app) dismissWelcome() {
 		return
 	}
 	a.welcome = welcome{spent: true}
-	// THE NOTICE GOES WITH THE GREETING THAT SHOWED IT. Once a frame has drawn it
-	// and the door has recorded it, the next greeting in this process — a `/new`,
-	// a second tab — is not owed it again.
-	if a.telemetryNoticeSettled {
-		a.telemetryNotice = ""
-	}
 	a.noteLandingKeys()
 	a.touch()
 }
@@ -369,7 +359,12 @@ const (
 // ENTER ON A STARTING POINT FILLS THE BOX AND SENDS NOTHING. That is the whole
 // contract: the sentence lands in the composer, the caret goes after it, and the
 // next thing that happens is whatever the person types. An enter with no row
-// selected is an ordinary send and is not taken here.
+// selected is an ordinary send and is not taken here — AND SO IS AN ENTER WITH
+// THE BOX ALREADY FULL. The row stays selected after it fills the box, and an
+// earlier build kept taking enter for it: the second enter, the one a person
+// presses to send what the first one wrote, filled nothing (the box was not
+// empty) and sent nothing either. Four of five new people read that as enter
+// not working. Once there are words in the box, enter is the composer's.
 func (a *app) welcomeStarterKey(name string) (tea.Cmd, bool) {
 	w := &a.welcome
 	switch name {
@@ -391,7 +386,7 @@ func (a *app) welcomeStarterKey(name string) (tea.Cmd, bool) {
 		a.touch()
 		return nil, true
 	case "enter":
-		if w.starter < 0 || w.starter >= len(welcomeStarters) {
+		if w.starter < 0 || w.starter >= len(welcomeStarters) || !a.input.empty() {
 			return nil, false
 		}
 		a.takeStarter(w.starter)
@@ -460,7 +455,7 @@ func (a *app) resumeSession(chosen Session) tea.Cmd {
 // is holding, and it is ONE SENTENCE IN ONE PLACE.
 //
 // It replaces the engine's own error, which reads
-// `session file: /Users/…/b9c0d3ad…/transcript.jsonl is open in another codeaf`
+// `session file: /workspace/b9c0d3ad…/transcript.jsonl is open in another codeaf`
 // — a full path, wrapped across two lines of somebody's conversation, naming a
 // directory they have never had a reason to look at and a fact they cannot act
 // on. The path is not the news. The news is that the conversation is open
@@ -542,7 +537,7 @@ func (a *app) openSession(chosen Session) (tea.Cmd, string) {
 		// fields would clear the recent list, the draft and the approval trio
 		// ([app.takeUp] states this). The surface keeps what it was holding.
 		conv = Conversation{Agent: conv.Agent, SessionFile: conv.SessionFile,
-			Workspace: a.workspace, Place: a.place, Owned: a.owned,
+			Workspace: a.workspace, Place: a.place, Owned: a.owned && a.movedName == "",
 			ContextWindow: a.ctxWindow, DraftFile: a.draftFile, History: a.history,
 			RecentSessions: a.recentSessions, SaveApproval: a.saveApproval,
 			SaveBashApproval: a.saveBashApproval, ApplyApprovals: a.applyApprovals}
@@ -573,7 +568,7 @@ func (a *app) openSession(chosen Session) (tea.Cmd, string) {
 		// The door had something to say about how this conversation came to be
 		// open, and the entry line is where the first one's notice lands too
 		// ([Options.Notice]).
-		a.note(conv.Notice)
+		eachLine(conv.Notice, a.note)
 	}
 	return cmd, ""
 }
@@ -642,12 +637,8 @@ func (a *app) welcomePress(slot int) tea.Cmd {
 // first screen of a fresh install (TestTheWordmarkCanSpellTheProductsWholeName
 // is what holds the two together).
 //
-// THE WORD IS SPELLED `codeaf` AND DRAWN `CodeAF`. The table is keyed by the
-// letters of [product], which is the one spelling every sentence uses, but the
-// forms under `a` and `f` are capitals: the owner wants the two letters at the
-// end to stand up out of the word (2026-09-17), and a letterform table is the
-// one place a drawing may differ from the text without the text changing. The
-// terminal that gets the word instead of the drawing still gets `codeaf`.
+// THE WORD IS SPELLED `codeaf` AND DRAWN `CodeAF`. The terminal that gets the word instead
+// of the drawing still gets `codeaf`.
 //
 // THE TOP ROW IS THE CAP LINE AND THE BASELINE IS ONE LINE, and both come from
 // one fact about box-drawing: a bar sits at the MIDDLE of its cell and only a
@@ -693,12 +684,9 @@ var wordmarkGlyphs = map[rune][4]string{
 	// make a hole of the two blanks below.
 	'e': {"   ", "┌─┐", "├─╴", "└─┘"},
 	'n': {"   ", "┌─┐", "│ │", "╵ ╵"},
-	// A CAPITAL: the apex on the cap line, the crossbar a third of the way up,
-	// and two legs that reach the baseline apart. It used to be `┌─┐ / ├─┤ /
-	// └─┘`, which is not an `a` but two closed bowls of equal size stacked on
-	// each other, and two equal closed bowls are an `8` — which is what the
-	// owner read on the first screen. Opening the bottom is what makes it a
-	// letter, and the crossbar is what keeps it from being the `n` above.
+	// A CAPITAL: the apex on the cap line, the crossbar a third of the way up, and two legs
+	// that reach the baseline apart. Opening the bottom is what makes it a letter, and the
+	// crossbar is what keeps it from being the `n` above.
 	'a': {"┌─┐", "│ │", "├─┤", "╵ ╵"},
 	// A CAPITAL, AND THE TOP ARM IS THE LONGER ONE. Both arms of the old `f`
 	// were two cells, which is a lowercase `f` drawn without its hook and reads
@@ -1100,24 +1088,13 @@ func (a *app) welcomeUnit(width int) ([]string, []welcomeMark, int, int) {
 		add(pal.dim(line), welcomeMark{})
 	}
 
-	// THE USAGE NOTICE, WHOLE OR NOT AT ALL. An install that has not yet shown
-	// the anonymous usage counts' notice shows it here, dim, under the starting
-	// points, because this is the first screen a new person reads with the
-	// surface up, and the notice promises to be read before any count is sent
-	// (docs/TELEMETRY.md). Half a notice is not a notice, so a frame without the
-	// room draws none of it, and a notice no frame drew is not counted as seen
-	// ([app.settleTelemetryNotice]); it is still owed on the next launch.
-	w.noticeDrawn = false
-	if notice := a.welcomeNoticeRows(unit); len(notice) > 0 {
-		spare := a.welcomeRowsLeft() - a.statusHeight(width) - len(rows) - 1
-		if len(notice)+1 <= spare {
-			add("", welcomeMark{})
-			for _, line := range notice {
-				add(pal.dim(line), welcomeMark{})
-			}
-			w.noticeDrawn = true
-		}
-	}
+	// THERE IS NO USAGE NOTICE UNDER THE STARTING POINTS ANY MORE. Until
+	// 2026-10-01 the first conversation's screen drew the anonymous usage
+	// counts' six-line notice here, dim, and nothing was sent until a frame had
+	// drawn it. New people read it as a thing to deal with on a screen that is
+	// supposed to be three sentences long; the disclosure is README.md and
+	// docs/TELEMETRY.md in the repository, and the switch is `telemetry` in
+	// /settings.
 
 	// THE SESSIONS TAKE ONLY THE ROOM THE WINDOW HAS LEFT. A twelve-row window
 	// with four sessions to list would draw the last of them over the status row;
@@ -1136,39 +1113,6 @@ func (a *app) welcomeUnit(width int) ([]string, []welcomeMark, int, int) {
 		}
 	}
 	return rows, marks, caretX, caretRow
-}
-
-// welcomeNoticeRows is the owed usage notice as the unit's rows, or nil when
-// nothing is owed. A line wider than the unit is wrapped at its own indent
-// rather than cut, because every word of the notice is part of what it says.
-func (a *app) welcomeNoticeRows(unit int) []string {
-	if a.telemetryNotice == "" || unit <= 0 {
-		return nil
-	}
-	var rows []string
-	for _, line := range strings.Split(a.telemetryNotice, "\n") {
-		if ansi.StringWidth(line) <= unit {
-			rows = append(rows, line)
-			continue
-		}
-		body := strings.TrimLeft(line, " ")
-		indent := strings.Repeat(" ", len(line)-len(body))
-		for _, part := range wrap(body, max(1, unit-len(indent))) {
-			rows = append(rows, indent+part)
-		}
-	}
-	return rows
-}
-
-// settleTelemetryNotice tells the door, once, that a frame has drawn the owed
-// notice. It runs on the update loop and never inside a frame, because the door
-// writes the record to disk and the frame may not touch the disk.
-func (a *app) settleTelemetryNotice() {
-	if !a.telemetryNoticeOnFrame || a.telemetryNoticeSettled || a.telemetryNoticeShown == nil {
-		return
-	}
-	a.telemetryNoticeSettled = true
-	a.telemetryNoticeShown()
 }
 
 // welcomeStarterKeysWord is the line under the three starting points: the two

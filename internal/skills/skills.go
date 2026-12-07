@@ -8,8 +8,8 @@
 // them: discovery reads them IN PLACE and reports the original directory, so
 // the caller can register the folder itself as the artifact.
 //
-// The package is pure on purpose. It reads directories the foreign harnesses
-// own and writes nothing; it takes the project and home directories as
+// Discovery reads directories the foreign harnesses own without writing to them.
+// The package takes the project and home directories as
 // arguments rather than resolving them; and it knows nothing about the store —
 // what a discovery becomes is the resident's decision. That is what keeps the
 // scan testable against fixture trees, and keeps the fact shape another
@@ -57,23 +57,42 @@ const (
 // folder are the common way a skill reaches several harnesses at once, and a
 // scan that skipped links saw none of those.
 //
-// TWO MORE SOURCES FOLLOW THESE SIX WITHIN EACH SCOPE, and they come last on
-// purpose (see [Discover]): the skills that arrived inside an installed and
+// TWO MORE SOURCES FOLLOW THESE FOLDERS WITHIN EACH SCOPE, and they come last
+// on purpose (see [Discover]): the skills that arrived inside an installed and
 // enabled Claude Code plugin ([RootClaudePlugins], plugins.go), and the skills
 // Codex ships with itself ([RootCodexSystem]). Nobody placed either of them
-// by hand, so any skill a person did place by hand, in any of the six folders,
-// owns the name over them.
+// by hand, so any skill a person did place by hand, in any of the hand-kept
+// folders, owns the name over them.
 var skillRoots = []string{
-	".codeaf/skills",
+	RootCodeaf,
 	".agents/skills",
 	".claude/skills",
 	".codex/skills",
 	".cursor/skills",
 	".gemini/skills",
+	".opencode/skills",
+	".goose/skills",
 }
 
+// homeSkillRoots are hand-kept folders that exist ONLY in the home directory,
+// read after [skillRoots] in the user scope. OpenCode and Goose keep a
+// person's own skills under ~/.config rather than in a dot folder named after
+// the tool, so ~/.opencode/skills and ~/.goose/skills are empty on a machine
+// that uses them and these are where their global skills actually live. They
+// are never read under a project: a project's .config folder is somebody's
+// application settings, not a place either tool looks for skills.
+var homeSkillRoots = []string{
+	".config/opencode/skills",
+	".config/goose/skills",
+}
+
+// RootCodeaf is codeaf's own skills folder: the first root, and the only one
+// that belongs to codeaf and not to another harness. [Options.OwnHomeDir]
+// moves it alone.
+const RootCodeaf = ".codeaf/skills"
+
 // RootCodexSystem is the folder Codex installs its own bundled skills into.
-// It sits INSIDE .codex/skills, where the six-root scan sees it as one child
+// It sits INSIDE .codex/skills, where the folder scan sees it as one child
 // with no SKILL.md and passes over it, so it is read as a root of its own.
 //
 // IT RANKS LAST IN ITS SCOPE, below the plugin skills too. A system skill is
@@ -85,7 +104,21 @@ const RootCodexSystem = ".codex/skills/.system"
 // directory, not any skills folder under them.
 type Options struct {
 	ProjectDir string
-	HomeDir    string
+	// HomeDir is the person's login home, where the other harnesses keep their
+	// folders, plugins and settings.
+	HomeDir string
+	// OwnHomeDir is where codeaf's own user folder, <dir>/.codeaf/skills, is
+	// read, when that is not HomeDir. The desktop app keeps codeaf's state, and
+	// the skills it installs for codeaf, in a folder of its own while the
+	// person's other programs stay in their real home; reading <HomeDir>/.codeaf
+	// there would be reading the command line's skills. Empty means HomeDir,
+	// which is every caller that does not move codeaf's own folder.
+	OwnHomeDir string
+	// OmitSize leaves every Skill.SizeBytes zero. Sizing a skill walks its
+	// whole folder, so a caller that never reads the weight — the import pass,
+	// which walks the same folders again to sign them — says so and skips a
+	// full tree walk per skill on every call. The default is unchanged.
+	OmitSize bool
 }
 
 // Skill is one discovered skill. The shape is FROZEN — the resident registers
@@ -123,7 +156,7 @@ type Skill struct {
 
 // Discover scans the conventional skill folders under one project directory
 // and one home directory, in issue #1277's order, and returns what it found:
-// within each scope the six hand-kept folders, then the skills of every
+// within each scope the hand-kept folders, then the skills of every
 // installed and enabled Claude Code plugin, then Codex's bundled skills —
 // every folder that holds a SKILL.md, winners first, losers marked Shadowed,
 // and unreadable ones carried with a Warning rather than dropped. It never
@@ -136,13 +169,22 @@ func Discover(opts Options) ([]Skill, error) {
 	if projectDir == "" && homeDir == "" {
 		return nil, fmt.Errorf("discover skills: neither a project nor a home directory was given")
 	}
+	// own is where this base's RootCodeaf is read, and dir is where every other
+	// root is. They are one directory except in the user scope of a caller that
+	// moved codeaf's own folder (Options.OwnHomeDir), and ownOnly marks the base
+	// that exists for that folder alone.
 	type scanBase struct {
-		dir   string
-		scope string
+		dir, own string
+		scope    string
+		ownOnly  bool
 	}
-	bases := make([]scanBase, 0, 2)
+	ownDir := strings.TrimSpace(opts.OwnHomeDir)
+	if ownDir == "" {
+		ownDir = homeDir
+	}
+	bases := make([]scanBase, 0, 3)
 	if projectDir != "" {
-		bases = append(bases, scanBase{dir: absolute(projectDir), scope: ScopeProject})
+		bases = append(bases, scanBase{dir: absolute(projectDir), own: absolute(projectDir), scope: ScopeProject})
 	}
 	// The project bases come first, so collection order is precedence order:
 	// anything found under the project shadows the same name under the home,
@@ -155,7 +197,11 @@ func Discover(opts Options) ([]Skill, error) {
 	// base also matters to callers that scan only HomeDir: it remains user
 	// scope rather than becoming project scope merely by being first.
 	if homeDir != "" && absolute(homeDir) != absolute(projectDir) {
-		bases = append(bases, scanBase{dir: absolute(homeDir), scope: ScopeUser})
+		bases = append(bases, scanBase{dir: absolute(homeDir), own: absolute(ownDir), scope: ScopeUser})
+	} else if homeDir != "" && absolute(ownDir) != absolute(projectDir) {
+		// The home folded into the project, but codeaf's own folder is not the
+		// project's: it is still a user skill folder, and still owed a read.
+		bases = append(bases, scanBase{own: absolute(ownDir), scope: ScopeUser, ownOnly: true})
 	}
 
 	// The plugin registry is read once for both scopes: it lives under the
@@ -168,7 +214,7 @@ func Discover(opts Options) ([]Skill, error) {
 	// take reads one skill folder into the result, settling its name against
 	// every skill collected before it.
 	take := func(dir, root, scope, plugin string) {
-		skill, state := readSkill(dir, root, scope)
+		skill, state := readSkill(dir, root, scope, !opts.OmitSize)
 		skill.Plugin = plugin
 		switch state {
 		case stateNotASkill:
@@ -200,13 +246,30 @@ func Discover(opts Options) ([]Skill, error) {
 	for _, base := range bases {
 		scope := base.scope
 		for _, root := range skillRoots {
-			collect(filepath.Join(base.dir, root), root, scope, "")
+			folder := base.dir
+			if root == RootCodeaf {
+				folder = base.own
+			} else if base.ownOnly {
+				continue
+			}
+			collect(filepath.Join(folder, root), root, scope, "")
+		}
+		if base.ownOnly {
+			continue
+		}
+		// The home-only folders follow the shared ones in whichever base IS
+		// the home directory: the user scope, or the project scope when codeaf
+		// was opened in the home directory itself and the two bases folded.
+		if homeDir != "" && base.dir == absolute(homeDir) {
+			for _, root := range homeSkillRoots {
+				collect(filepath.Join(base.dir, root), root, scope, "")
+			}
 		}
 		// THE PLUGIN SKILLS, after every hand-kept folder in the scope and
 		// before the harness's own bundled skills. A project scope carries
 		// the plugins installed for this project; when the home directory
 		// folded into the project base above, it carries the person's own
-		// plugins after them too, the same way it already carries their six
+		// plugins after them too, the same way it already carries their hand-kept
 		// home folders.
 		plugins := userPlugins
 		if scope == ScopeProject {
@@ -280,7 +343,7 @@ func readSkillFile(path string) ([]byte, error) {
 }
 
 // readSkill reads one direct child directory of a skills root.
-func readSkill(dir, root, scope string) (Skill, skillState) {
+func readSkill(dir, root, scope string, sized bool) (Skill, skillState) {
 	skill := Skill{Dir: dir, Scope: scope, Root: root}
 	data, err := readSkillFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
@@ -304,7 +367,9 @@ func readSkill(dir, root, scope string) (Skill, skillState) {
 	}
 	skill.Name = name
 	skill.Description = description
-	skill.SizeBytes = directorySize(dir)
+	if sized {
+		skill.SizeBytes = directorySize(dir)
+	}
 	if warning != "" {
 		skill.Warning = warning
 	}
@@ -314,12 +379,27 @@ func readSkill(dir, root, scope string) (Skill, skillState) {
 	return skill, stateLoaded
 }
 
+// Description is the one-line description a SKILL.md's frontmatter gives, or
+// "" when the frontmatter has none or will not parse. It is the same lenient
+// read Discover makes, so a catalog says what the skill says about itself.
+func Description(text string) string {
+	_, description, _ := parseSkillMarkdown(text)
+	return description
+}
+
 // parseSkillMarkdown reads the frontmatter of one SKILL.md leniently, the way
 // the agentskills.io client guide recommends. Two kinds of defect, two
 // dispositions: a skill whose name breaks the field rules or does not match
 // its folder still LOADS, with the defect in the returned warning; a skill
 // with no description, no name, or frontmatter that will not parse is SKIPPED,
 // and the returned warning says why.
+// Describe is a SKILL.md's frontmatter description, one line, or "" when it
+// has none that parses.
+func Describe(text string) string {
+	_, description, _ := parseSkillMarkdown(text)
+	return description
+}
+
 func parseSkillMarkdown(text string) (name, description, warning string) {
 	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	if !strings.HasPrefix(normalized, "---\n") {

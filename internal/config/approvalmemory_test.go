@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // THE APPROVAL MEMORY, as round trips.
@@ -294,5 +295,36 @@ func TestTheBashRowEditsThroughTheRegistry(t *testing.T) {
 	}
 	if row.EmptyLabel == "" {
 		t.Fatal("an empty rules row would render as a blank")
+	}
+}
+
+func TestRevokeSavedApprovalPreservesOtherProfileRules(t *testing.T) {
+	profile := t.TempDir()
+	if err := RememberToolApproval(profile, "read", "allow"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RememberToolApproval(profile, "write", "deny"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, answered, err := SavedApprovalAnswers(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := answered(KeyToolApprovals, "read", "allow")
+	if at.IsZero() {
+		t.Fatal("saved answer has no revision")
+	}
+	if ok, err := RevokeSavedApproval(profile, KeyToolApprovals, "read", at.Add(-time.Second)); ok || err != nil {
+		t.Fatalf("stale revoke: %v %v", ok, err)
+	}
+	if ok, err := RevokeSavedApproval(profile, KeyToolApprovals, "read", at); !ok || err != nil {
+		t.Fatalf("exact revoke: %v %v", ok, err)
+	}
+	tools, _, _, err := SavedApprovalAnswers(profile)
+	if err != nil || len(tools) != 1 || tools["write"] != "deny" {
+		t.Fatalf("profile rules after revoke: %+v %v", tools, err)
+	}
+	if ok, err := RevokeSavedApproval(profile, KeyToolApprovals, "read", at); ok || err != nil {
+		t.Fatalf("repeat revoke: %v %v", ok, err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
 
 // prompt is the input line's mark. Two cells, and the only furniture below the
@@ -339,6 +340,13 @@ func (e *editor) down() {
 // two typed overlays are read before the editor, because while a list is up the
 // four keys that move and commit it are the list's.
 func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
+	a.touchLive()
+	// The removal or type-permission question consumes its answer whole, including cancellation chords.
+	if c := a.openDevicesCard(); c != nil && c.confirming() {
+		cmd, _ := c.key(a, msg.String())
+		a.touch()
+		return cmd
+	}
 	// LEAVING IS NEVER MODAL, and these two rungs are read above the door, so
 	// each of them lets the door's key past: a page that is on its way and a
 	// page that is up both took it, and on an engine that never answered the
@@ -365,6 +373,12 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	// The move picker, over everything, and then a team's card have the
 	// keyboard while they are up (teammove.go, teamsheet.go).
+	if a.tcreate.on && !door {
+		return a.teamCreateKey(msg)
+	}
+	if a.tmembers.on && !door {
+		return a.teamMembershipKey(msg)
+	}
 	if a.tmove.on && !door {
 		return a.teamMoveKey(msg)
 	}
@@ -373,6 +387,13 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if a.wall.on && !door {
 		return a.wallKey(msg)
+	}
+	// AND THE MAP, on the same terms: /atlas's sheet takes the whole keyboard
+	// while it is up, esc and q hand it back, and ctrl+c keeps its meaning
+	// (atlascmd.go). It reads above the first-run setup because it cannot be
+	// open at the same time as anything else that owns the frame.
+	if a.atlas.on && !door {
+		return a.atlasKey(msg)
 	}
 	if !door && wallOpenPressed(msg) {
 		return a.openWall()
@@ -427,6 +448,13 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 
+	// THE UPDATE OFFER'S THREE CHORDS, read above every place and below every
+	// modal. They are chords and never letters: an offer answered by `y` is an
+	// offer that eats the first word of somebody's sentence (updateoffer.go).
+	if cmd, taken := a.updateOfferKey(msg); taken {
+		return cmd
+	}
+
 	// THE CHIP'S CHORD IS READ ABOVE EVERY PLACE, because the chip is drawn on
 	// every page and a door that only opened from the conversation would be a
 	// door that is not there wherever a person is actually standing when the
@@ -452,10 +480,9 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Batch(cmd, a.takeRoomPump())
 	}
 
-	// AND THE ONE KEY THE PROPOSAL STILL OWNS, which is not an answer: ctrl+e
-	// unfolds the assignment in the transcript (task.go). It is below the block
-	// because the block is where the proposal is answered and a key it draws
-	// must reach it first.
+	// The proposal's own keys disclose its brief or choose its computer without
+	// answering it (task.go). The question block comes first because a key it
+	// draws must reach the place where the proposal is answered.
 	if cmd, taken := a.taskKey(msg); taken {
 		return cmd
 	}
@@ -477,7 +504,7 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 	// five (pages.go). Each of the seven takes the whole frame, so there is
 	// nothing under it a key could mean anything to — and the six classes of the
 	// grammar are read before the place's own keys, on every place, which is what
-	// makes `tab`, `alt+1…9` and `→` mean one thing wherever a person is standing
+	// makes `tab`, `alt+1…8` and `→` mean one thing wherever a person is standing
 	// ([app.placeKeyPress]).
 	//
 	// IT USED TO BE FIVE ARMS AT THREE DIFFERENT RUNGS. The settings panel and
@@ -603,6 +630,13 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		return a.permPanelKey(msg)
 	}
 
+	// And the pairing panel, on the same terms (pair.go): opened by a command,
+	// nothing typed under it, and while it asks a question the only keys it reads
+	// are the answer and esc.
+	if a.pair.open && msg.String() != "ctrl+c" {
+		return a.pairKey(msg)
+	}
+
 	// And /subharness, which is those panels' twin in every respect that matters
 	// here: opened by a command, nothing being typed under it, and esc leaving
 	// the conversation exactly as it was (subharness.go). Being modal is what
@@ -638,6 +672,11 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		// What the second press used to buy — the draft and everything parked
 		// above it written down before the program ends — is bought by
 		// [app.quit] itself, on this press, and is owed to a real SIGINT too.
+		//
+		// AN AUTOMATION IN HAND IS NO EXCEPTION. Automations run only while a
+		// window is open, and closing the last one pauses them: a run it cut off
+		// runs again, once, when a window next opens (internal/automation's
+		// clock.go). Nothing is lost by leaving, so nothing asks first.
 		return a.quit()
 	}
 
@@ -677,6 +716,13 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 	// ctrl+c is read above it and stays the door.
 	if cmd, taken := a.rewindKey(msg); taken {
 		return cmd
+	}
+
+	// The rotation key is below every modal so it never changes a model while
+	// a person is answering a different question in a panel.
+	if msg.String() == modelCycleKey && a.at(pageNone) && !a.roomOpen() && !a.linear {
+		a.cycleChatModel()
+		return nil
 	}
 
 	// The welcome box reads two keys and gives every other one back (welcome.go):
@@ -786,7 +832,7 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 	// And enter belongs to the LINE under that list, not to the list. A person
 	// who typed a path out in full would otherwise have it swapped for whatever
 	// the ranking put first, by the key they pressed to run the command.
-	if a.comp.open && a.comp.arg && msg.String() == "enter" {
+	if a.comp.open && a.comp.arg && (msg.String() == "enter" || msg.String() == "ctrl+enter" && !a.queueSendOffered()) {
 		a.comp.close()
 		return a.enter()
 	}
@@ -799,7 +845,7 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		return cmd
 	}
 
-	// AND alt+1…9 IS READ HERE, ON THE CONVERSATION'S ROAD. It is the one class
+	// AND alt+1…8 IS READ HERE, ON THE CONVERSATION'S ROAD. It is the one class
 	// of the place grammar that belongs to no place — it is how a person GETS to
 	// a room — and every claim above has already had its say, so a modal overlay
 	// that wants the chord still gets it first and nothing below has taken a
@@ -847,6 +893,9 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 
 	switch msg.String() {
 	case "esc":
+		if a.cancelBrowserSignIns() {
+			return nil
+		}
 		// esc during a recall is the recall's: it puts the person's own draft
 		// back. A modal-ish state that could not be left by the dismiss key
 		// would be a trap, and the turn is still interruptible the moment the
@@ -867,27 +916,26 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		a.interrupt()
 		return cmd
 
-	case "enter":
+	case "enter", "ctrl+enter":
+		// THE QUEUE BELONGS TO THIS CONVERSATION'S RUNNING TURN. Everywhere
+		// else the chord takes enter's ordinary road, commands included. A
+		// decoded chord is honoured even without a keyboard-enhancement reply:
+		// modifyOtherKeys can deliver it too. Plain terminals send enter on
+		// many keyboards and ctrl+j on some, and those keep their own meanings.
+		if msg.String() == "ctrl+enter" && a.queueSendOffered() {
+			return a.followUp()
+		}
 		if a.steerAvailable() {
 			return a.steerIn()
 		}
 		return a.enter()
 
-	case standMarkKey:
-		// KEEP THIS TRUE (standmark.go). It is read directly beside enter because
-		// it is enter — the same road with the sentence marked as something that
-		// should stand, so the model shapes it into a card instead of doing it
-		// once. It sits ABOVE the newline pair below because those two are the
-		// other spellings of a different gesture entirely, and a chord that fell
-		// through to them would open a line where somebody meant to send.
-		return a.enterStanding()
-
 	case steerKeySuper, steerKeyMeta:
 		// AND ALSO THIS, WITHOUT STOPPING ANYTHING (steer.go). It is read directly
-		// beside the mark above and the stop below because all three are the same
+		// beside the queue above and the stop below because all three are the same
 		// hand shape — a modifier on the send — and each is a narrower claim than
-		// plain enter: keep this true, put this into the answer, stop the answer
-		// and say this instead.
+		// plain enter: hold it for after, put this into the answer, stop the
+		// answer and say this instead.
 		//
 		// TWO NAMES, ONE KEYSTROKE. cmd+enter arrives as `super+enter` off a
 		// kitty-protocol terminal and as `meta+enter` off one speaking
@@ -896,10 +944,9 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		// every terminal there is until both of their names were bound (see the
 		// caret jumps below, and steer.go).
 		//
-		// It is above the newline pair below for standmark.go's reason exactly:
-		// those two are the other spellings of a different gesture, and a chord
-		// that fell through to them would open a line where somebody meant to
-		// correct an answer.
+		// It is above the newline pair below because those two are the other
+		// spellings of a different gesture, and a chord that fell through to
+		// them would open a line where somebody meant to correct an answer.
 		if a.state == stateWorking {
 			return a.enter()
 		}
@@ -908,14 +955,14 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 	case bargeKey:
 		// STOP THIS AND SAY THIS INSTEAD (bargein.go). It is read directly beside
 		// the two chords above because it is the third reading of one hand shape —
-		// a modifier on the send — and it sits UNDER the standing mark for the
-		// same reason that one sits under enter: each of the three is a narrower
-		// claim than the one before it, and the narrowest is read last.
+		// a modifier on the send — and it sits UNDER the queue for the same reason
+		// that one sits under enter: each of the three is a narrower claim than
+		// the one before it, and the narrowest is read last.
 		//
-		// It is above the newline pair below for standmark.go's reason exactly:
-		// those two are the other spellings of a different gesture, and a chord
-		// that fell through to them would open a line where somebody meant to
-		// stop an answer.
+		// It is above the newline pair below for the same reason: those two are
+		// the other spellings of a different gesture, and a chord that fell
+		// through to them would open a line where somebody meant to stop an
+		// answer.
 		return a.bargeIn()
 
 	case "shift+enter", "alt+enter", "ctrl+j":
@@ -927,10 +974,9 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		a.editTags(at, at, 1)
 		return a.edited()
 
-	case "ctrl+q":
-		// The other way to say something to a working session: after the work,
-		// not into it (followup.go). Enter stays steering.
-		return a.followUp()
+	// `ctrl+q` IS DELIBERATELY UNBOUND HERE (2026-09-30): queueing moved onto
+	// ctrl+enter, and a control key with no meaning left does nothing rather
+	// than acquiring a new one — the key sheet and the manual say so.
 
 	case "alt+o":
 		return a.openVisiblePicture()
@@ -949,6 +995,10 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		// A SELECTED PROPOSAL OWNS IT TOO, for the other half of the same reason:
 		// a click on that card opens the node's room now, so the brief keeps the
 		// key rather than losing both gestures (task.go's [app.openCard]).
+		if c := a.selectedWorkCompletion(); c != nil && c.text != "" {
+			a.toggleWorkCompletionDetails(c)
+			return nil
+		}
 		if a.openDone(a.sel) || a.openCard(a.sel) {
 			return nil
 		}
@@ -1039,11 +1089,12 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 
 	case "up":
-		// ↑ has four meanings and they are read in the order a person's hand
+		// ↑ has three meanings and they are read in the order a person's hand
 		// means them: inside a multi-line draft it moves the caret; at the top
-		// of the draft it walks history; with nothing typed and calls on screen
-		// it selects one; and past all of those it scrolls.
-		if !a.input.onFirstLine() {
+		// of the draft it walks history, after taking back a parked message;
+		// with nothing typed and calls on screen it selects one; and past all
+		// of those it scrolls.
+		if !a.recalling() && !a.input.onFirstLine() {
 			a.input.up()
 			a.touch()
 			return a.syncLists()
@@ -1055,6 +1106,12 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		// parked, which is one message on screen twice and two turns spent on it.
 		// Read here, the block is taken back and the sentence is yours again
 		// (park.go).
+		//
+		// AND THE SESSION'S QUEUE IS NOT READ AT ALL. A queued follow-up is in
+		// the session's hands, not the surface's: the one gesture that takes one
+		// back out is a CLICK on its row (followup.go's [app.followPress]), and
+		// ↑ naming it would take down a message the person only meant to scroll
+		// past.
 		if a.input.empty() && !a.recalling() && a.recallParked() {
 			return a.edited()
 		}
@@ -1067,7 +1124,7 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		return a.scroll(-1)
 
 	case "down":
-		if !a.input.onLastLine() {
+		if !a.recalling() && !a.input.onLastLine() {
 			a.input.down()
 			a.touch()
 			return a.syncLists()
@@ -1352,72 +1409,100 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Batch(a.edited(), a.homeByTwoSpaces())
 	}
 	if text := msg.Key().Text; text != "" {
-		// The ordinary case: a key that carries text types it.
-		//
-		// This line used to claim it also caught a paste that arrived as
-		// keystrokes, and it could not: a pasted newline arrives as a key named
-		// "enter", which the switch above matches and SUBMITS on, so a paste on a
-		// terminal whose brackets leaked was sent to the model a line at a time.
-		// The bracket is what catches that now, before this router is reached at
-		// all (app.go's [app.pasteKey]).
-		// A CHARACTER TYPED OVER A SELECTED RUN REPLACES IT, which is what every
-		// text field does and what the pointer's own gesture promises
-		// (editselect.go). The tags are moved for the removal first, so the
-		// insertion below is measured against the text that is actually there.
-		a.dropDraftPick()
-		at := a.input.cursor
-		a.input.insert(text)
-		a.editTags(at, at, len([]rune(text)))
-		// THE FIRST RUNE HOLDS AN OPEN TASK PROPOSAL. This is the typed-character
-		// door; app.paste applies the same hold after the clipboard changes this
-		// box, so both roads share the engine-owned clock policy. The question
-		// block holds it too, off any key it reads (question.go's
-		// [app.holdQuestionClocks]) — this is the half that fires for a rune the
-		// question never sees, which is every rune once the box has words in it.
-		if a.task != nil {
-			a.holdTask(a.task.id)
-		}
-		// AND THE ENGINE IS TOLD SOMEBODY IS WRITING (internal/session's Typing).
-		// It is here, on the one line every typed character passes through,
-		// because that is exactly what it is for: seconds before a request is
-		// made we know one is coming and roughly where it will go, and a
-		// one-token measurement of the two machines it would go to costs about
-		// two hundredths of a cent and takes a stale half-hour aggregate out of
-		// the wait a person is about to sit through.
-		//
-		// EVERY CHARACTER CALLS IT AND ALMOST NONE OF THEM BUY ANYTHING. The
-		// debounce is the engine's — at most one pair every twenty seconds per
-		// model, none at all when the speed guard is off or nobody is waiting —
-		// so a composer has no first-keystroke state to keep and cannot get it
-		// wrong. Nothing waits for it: it returns before anything is sent.
-		a.laneTyping()
-		cmd := a.edited()
-		// AND A DROP TYPED IN CHARACTER BY CHARACTER IS WATCHED FOR HERE, which
-		// is the one line every typed character in this program passes through
-		// (dropkeys.go). Some terminals deliver a dragged file as KEYSTROKES
-		// rather than as the bracketed paste [app.paste] already understands, and
-		// nothing above this line is looking at keys. Ordinary typing pays two
-		// integer comparisons for it and nothing else — no clock, no syscall, no
-		// frame — and a run that could not be a path closes the fold at once.
-		if wake := a.dropWatch(&a.input, &a.chips, at, text); wake != nil {
-			return tea.Batch(cmd, wake)
-		}
-		return cmd
+		return a.typeCharacter(text)
 	}
 	return nil
 }
 
-// enter is the submit key, and it has one first meaning: send the draft.
-func (a *app) enter() tea.Cmd { return a.enterLine(false) }
+// typeCharacter is the composer's ordinary text door. An unasked arrival
+// card reaches it before any empty-box shortcut can consume the first letter.
+func (a *app) typeCharacter(text string) tea.Cmd {
+	// The ordinary case: a key that carries text types it.
+	//
+	// This line used to claim it also caught a paste that arrived as
+	// keystrokes, and it could not: a pasted newline arrives as a key named
+	// "enter", which the switch above matches and SUBMITS on, so a paste on a
+	// terminal whose brackets leaked was sent to the model a line at a time.
+	// The bracket is what catches that now, before this router is reached at
+	// all (app.go's [app.pasteKey]).
+	// A CHARACTER TYPED OVER A SELECTED RUN REPLACES IT, which is what every
+	// text field does and what the pointer's own gesture promises
+	// (editselect.go). The tags are moved for the removal first, so the
+	// insertion below is measured against the text that is actually there.
+	a.dropDraftPick()
+	at := a.input.cursor
+	a.input.insert(text)
+	a.editTags(at, at, len([]rune(text)))
+	// THE FIRST RUNE HOLDS AN OPEN TASK PROPOSAL. This is the typed-character
+	// door; app.paste applies the same hold after the clipboard changes this
+	// box, so both roads share the engine-owned clock policy. The question
+	// block holds it too, off any key it reads (question.go's
+	// [app.holdQuestionClocks]) — this is the half that fires for a rune the
+	// question never sees, which is every rune once the box has words in it.
+	if a.task != nil {
+		a.holdTask(a.task.id)
+	}
+	// AND THE ENGINE IS TOLD SOMEBODY IS WRITING (internal/session's Typing).
+	// It is here, on the one line every typed character passes through,
+	// because that is exactly what it is for: seconds before a request is
+	// made we know one is coming and roughly where it will go, and a
+	// one-token measurement of the two machines it would go to costs about
+	// two hundredths of a cent and takes a stale half-hour aggregate out of
+	// the wait a person is about to sit through.
+	//
+	// EVERY CHARACTER CALLS IT AND ALMOST NONE OF THEM BUY ANYTHING. The
+	// debounce is the engine's — at most one pair every twenty seconds per
+	// model, none at all when the speed guard is off or nobody is waiting —
+	// so a composer has no first-keystroke state to keep and cannot get it
+	// wrong. Nothing waits for it: it returns before anything is sent.
+	a.laneTyping()
+	cmd := a.edited()
+	// AND A DROP TYPED IN CHARACTER BY CHARACTER IS WATCHED FOR HERE, which
+	// is the one line every typed character in this program passes through
+	// (dropkeys.go). Some terminals deliver a dragged file as KEYSTROKES
+	// rather than as the bracketed paste [app.paste] already understands, and
+	// nothing above this line is looking at keys. Ordinary typing pays two
+	// integer comparisons for it and nothing else — no clock, no syscall, no
+	// frame — and a run that could not be a path closes the fold at once.
+	if wake := a.dropWatch(&a.input, &a.chips, at, text); wake != nil {
+		return tea.Batch(cmd, wake)
+	}
+	return cmd
+}
 
-// enterLine is that key's whole road, with the one thing the CHORD changes left
-// as an argument: whether the person marked this sentence as something to keep
-// true (standmark.go). Everything above the send is identical either way — the
-// recall history, the draft file, the slash, the mentions — and it is one
-// function so it stays that way.
-func (a *app) enterLine(marked bool) tea.Cmd {
+// enter is the submit key, and it has one first meaning: send the draft.
+func (a *app) enter() tea.Cmd { return a.enterLine() }
+
+// enterLine is the send key's whole road. The chord that used to add a marked
+// reading to it — ctrl+enter, "keep this true" — is queueing's now
+// (followup.go), and the marked reading went with standing orders; everything a
+// message does to this surface — the transcript line, the turn number, the
+// recall history, the draft file — is the same whichever way the sentence was
+// handed over. A pair link typed where a message would go opens the
+// approval screen instead (pairlink.go).
+func (a *app) enterLine() tea.Cmd {
+	return a.enterCheckedLine(false)
+}
+
+// enterCheckedLine keeps the send road whole after its off-loop ownership read.
+// Re-entering with the same draft preserves every attachment and local gate.
+func (a *app) enterCheckedLine(ownershipRead bool) tea.Cmd {
+	if a.tmemberStart.key == a.frontTabKey() && a.tmemberStart.said.pending {
+		a.note("The member is still being added")
+		return nil
+	}
+	if cmd, took := a.takePairLink(); took {
+		return cmd
+	}
+	// A known link refusal is checked before any draft, attachment or recall is spent.
+	if a.link.SendRefusal != nil && !strings.HasPrefix(strings.TrimSpace(a.input.String()), "/") && (!a.input.empty() || len(a.chips) > 0) {
+		if sentence := a.link.SendRefusal(); sentence != "" {
+			a.note(sentence)
+			return nil
+		}
+	}
 	if a.startingChat() {
-		return a.startChatEnter(marked)
+		return a.startChatEnter()
 	}
 	// A WATCHER'S SEND KEY IS THE TAKE-BACK, and nothing below it runs
 	// (watching.go). The router already turns enter into this, so reaching here
@@ -1426,7 +1511,7 @@ func (a *app) enterLine(marked bool) tea.Cmd {
 	// window that is not holding the keyboard. The draft is untouched: not
 	// cleared, not sent, exactly where it was.
 	if a.watching() {
-		return a.takeKeyboard()
+		return a.liveBarEnter()
 	}
 	if a.openSelectedPaste() {
 		return nil
@@ -1443,9 +1528,6 @@ func (a *app) enterLine(marked bool) tea.Cmd {
 	// empty message — "what is this?" is often the picture itself — so the two
 	// tests below both ask about the tray as well as about the words.
 	held := len(a.chips) > 0
-	if !strings.HasPrefix(line, "/") && (line != "" || held) && a.updateStopsTurn() {
-		return nil
-	}
 	// An empty draft with a call selected is a reader, not a typist: enter
 	// opens what ↑/↓ picked out. A draft of any length is a sentence, and a
 	// sentence wins.
@@ -1453,6 +1535,9 @@ func (a *app) enterLine(marked bool) tea.Cmd {
 		if key, ok := selectedCaption(a.sel); ok {
 			a.toggleCap(key)
 			return nil
+		}
+		if c := a.selectedWorkCompletion(); c != nil {
+			return a.openWorkCompletion(c)
 		}
 		a.openTool(a.sel)
 		return nil
@@ -1464,6 +1549,28 @@ func (a *app) enterLine(marked bool) tea.Cmd {
 	if windowsDroppedLineShape(line) && a.inputDroppedLine(line) {
 		return a.edited()
 	}
+	if _, bash := session.BashCommand(a.pastesUnfolded(line)); bash {
+		if !ownershipRead && a.watchesConversation() {
+			if tag := a.missingPaste(line); tag != "" {
+				a.note(draftOrphanSendWord + " · " + tag)
+				return nil
+			}
+			if refusal := bashRefusal(a.pastesUnfolded(line), len(a.chips) > 0, a.stream != nil || a.state == stateWorking); refusal != "" {
+				a.note(refusal)
+				return nil
+			}
+			return a.checkBeforeSend()
+		}
+		return a.enterBash(line)
+	}
+	// Continuing is a local choice, so a displaced window offers it before
+	// asking for a provider connection or a model. The move may bring the
+	// saved connection this computer needs along with the chat.
+	if !strings.HasPrefix(line, "/") && (line != "" || held) {
+		if !ownershipRead && a.watchesConversation() {
+			return a.checkBeforeSend()
+		}
+	}
 	// A MODEL MESSAGE THAT STILL NEEDS THE DEFAULT PROVIDER OPENS ITS CONNECTION
 	// BEFORE THE DRAFT IS CLEARED. This is the returning half of the key gate: a
 	// person who pressed esc to read an existing conversation can still type
@@ -1474,6 +1581,14 @@ func (a *app) enterLine(marked bool) tea.Cmd {
 	if !strings.HasPrefix(line, "/") && (line != "" || held) &&
 		a.defaultProviderNeeded() {
 		a.openSetup(false)
+		return nil
+	}
+	// DISCOVERY MUST CHOOSE A REAL MODEL BEFORE THE DRAFT LEAVES THE BOX.
+	// The surface can open while catalogs warm, but a guessed launch model
+	// must never receive the message in the meantime.
+	if !strings.HasPrefix(line, "/") && (line != "" || held) && !a.ensureAvailableModel() {
+		a.note(noAvailableModelWord)
+		a.openPicker()
 		return nil
 	}
 	// A TAG IS READ BEFORE THE DRAFT IS CLEARED. More than one cannot choose a
@@ -1495,7 +1610,10 @@ func (a *app) enterLine(marked bool) tea.Cmd {
 	}
 	var tagDoor sendDoor
 	var tagWords string
-	tagShown := line
+	// A DEMOTION MUST SURVIVE THE RESET. [editor.reset] nils demotedTags, and
+	// the transcript is painted long after that, so the ranges are snapshotted
+	// here and threaded to the entry (app.go's [app.submittingShown]).
+	plain := a.input.plainTags()
 	if !strings.HasPrefix(line, "/") && len(tags) == 1 {
 		tag := tags[0]
 		tagDoor = commandDoor(string(a.input.value[tag.from+1 : tag.to]))
@@ -1532,13 +1650,7 @@ func (a *app) enterLine(marked bool) tea.Cmd {
 	// Send-door tags use the command's existing bare and argument forms. Both
 	// roads stop at a visible card or chooser, so this act cannot become silent
 	// work merely because the token arrived in pasted prose.
-	switch tagDoor {
-	case sendDoorStanding:
-		if tagWords == "" {
-			return a.openStanding()
-		}
-		return a.standingSayShown(tagWords, tagShown)
-	case sendDoorTask:
+	if tagDoor == sendDoorTask {
 		return a.runTaskCommand(tagWords)
 	}
 	// A PICKED HARNESS TAKES THE SENTENCE, and it takes it whole: the person
@@ -1548,7 +1660,7 @@ func (a *app) enterLine(marked bool) tea.Cmd {
 	// the tray's own hint says to type the request, and enter on nothing is the
 	// no-op it always was.
 	if a.harnChip != "" {
-		return a.runPickedHarness(line)
+		return a.runPickedHarness(line, plain)
 	}
 	// EVERY "@task" IN THE SENTENCE GROWS ITS FOOTNOTE HERE, and here is after
 	// the line has been remembered: what ↑ brings back is what the person typed,
@@ -1564,22 +1676,14 @@ func (a *app) enterLine(marked bool) tea.Cmd {
 	// still happens at once, because those are things said to THIS SURFACE rather
 	// than to the model.
 	if a.parking() {
-		// AND THE MARK WAITS WITH THE WORDS. A marked sentence typed over a
-		// running answer is parked like any other, and it goes through the marked
-		// door when its turn comes: a mark dropped on the way into the queue would
-		// be the sentence quietly becoming ordinary work, which is the one ending
-		// this gesture exists to rule out (park.go).
-		return a.park(line, marked)
+		return a.park(line, plain)
 	}
 	shownLine := line
 	line = a.expandPastes(line)
 	if held {
-		return a.submitImagesShown(line, shownLine)
+		return a.submitImagesShown(line, shownLine, plain)
 	}
-	if marked {
-		return a.submitStandingShown(line, shownLine)
-	}
-	return a.submitShown(line, shownLine)
+	return a.submitShown(line, shownLine, plain)
 }
 
 // completePath is tab: the file list over a command's path argument, opened if
@@ -1595,6 +1699,11 @@ func (a *app) completePath() tea.Cmd {
 		return nil
 	}
 	a.touch()
+	if a.comp.words != nil {
+		// A word argument's catalog was named at the door: there is no walk to
+		// wait for, and the list is already on the screen.
+		return nil
+	}
 	return a.loadFiles()
 }
 
@@ -1854,12 +1963,16 @@ func draftBlockTacked(e *editor, pal palette, width, maxRows int, hint, lead, ta
 // [app.draftInk]) — a dim box is how the walk says these words were never
 // sent.
 func draftBlockWithTags(e *editor, pal palette, width, maxRows int, hint, lead string, demoted []segment, ink func(string) string) ([]string, int, int) {
-	return draftBlockFull(e, pal, width, maxRows, hint, lead, "", demoted, ink)
+	return draftBlockFull(e, pal, width, maxRows, hint, lead, "", demoted, ink, lead == "")
 }
 
 // draftBlockFull is the whole of it, and the only one of these four that takes
 // every knob. The three above are the shapes that are actually asked for.
-func draftBlockFull(e *editor, pal palette, width, maxRows int, hint, lead, tack string, demoted []segment, ink func(string) string) ([]string, int, int) {
+func draftBlockFull(e *editor, pal palette, width, maxRows int, hint, lead, tack string, demoted []segment, ink func(string) string, shell ...bool) ([]string, int, int) {
+	mark := pal.dim(prompt)
+	if len(shell) > 0 && shell[0] && len(e.value) > 0 && e.value[0] == '!' {
+		mark = pal.warn(pal.glyph(tokens.GPromptShell) + " ")
+	}
 	chip := ""
 	if tack != "" {
 		chip = pal.chip(tack) + " "
@@ -1881,7 +1994,7 @@ func draftBlockFull(e *editor, pal palette, width, maxRows int, hint, lead, tack
 		// out and keeps the way out itself, which is the same ladder the foot of
 		// every place is fitted by; on a hint with nothing to drop it is exactly
 		// [fit], so the boxes whose placeholder is a plain phrase lose nothing.
-		return []string{lead + pal.dim(prompt) + chip + pal.dim(hintFit(hint, room))}, head, 0
+		return []string{lead + mark + chip + pal.dim(hintFit(hint, room))}, head, 0
 	}
 
 	// THE BLOCK IS ANCHORED AT THE TOP AND TEXT FLOWS DOWN. The first row of the
@@ -1915,7 +2028,7 @@ func draftBlockFull(e *editor, pal palette, width, maxRows int, hint, lead, tack
 		row0 := under
 		switch {
 		case i == 0 && opening:
-			row0 = lead + pal.dim(prompt) + chip
+			row0 = lead + mark + chip
 		case i == top:
 			// The block is scrolled: say so where the prompt would be, in the
 			// same two cells, so the rows do not shift under the caret.

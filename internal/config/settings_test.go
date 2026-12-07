@@ -1,17 +1,17 @@
 package config
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/cell/celltest"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/pool/poolcfg"
-	"github.com/Agent-Field/codeaf/internal/standing"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
 )
 
@@ -113,12 +113,6 @@ func TestRegistryCoversEveryUserFacingEnvironmentPin(t *testing.T) {
 		}
 	}
 	for _, name := range OperatorEnvPins {
-		registered[name] = true
-	}
-	// A RETIRED ROW'S VARIABLE IS READ ONLY TO BE TOLD IT IS GONE
-	// ([retiredRowEnv]), which is the opposite of a pin: nothing it says is
-	// obeyed, so it has no row to be.
-	for _, name := range retiredRowEnv {
 		registered[name] = true
 	}
 
@@ -241,8 +235,7 @@ func TestRegistryGroupsEveryCategoryAndEveryModelSlot(t *testing.T) {
 func TestSettingsResolveEnvironmentThenFileThenDefault(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{
-		"CODEAF_DAILY_BUDGET", "CODEAF_PRACTICE_BUDGET", "CODEAF_PRACTICE_IDLE",
-		"CODEAF_BRIEF_AFTER", "CODEAF_TENURE_AFTER", "CODEAF_DOC_ENGINE", "CODEAF_VISION_MODEL",
+		"CODEAF_DAILY_BUDGET", "CODEAF_DOC_ENGINE", "CODEAF_VISION_MODEL",
 	} {
 		t.Setenv(name, "")
 	}
@@ -250,10 +243,6 @@ func TestSettingsResolveEnvironmentThenFileThenDefault(t *testing.T) {
 	rows := registry(t, dir)
 	defaults := map[string]string{
 		KeyDailyBudget:    formatDollars(DefaultDailyBudgetUSD),
-		KeyPracticeBudget: formatDollars(DefaultPracticeBudgetUSD),
-		KeyPracticeIdle:   "20m",
-		KeyBriefAfter:     "4h",
-		KeyTenureAfter:    "3",
 		KeyDocumentEngine: "auto",
 		KeyVisionModel:    "automatic",
 	}
@@ -269,10 +258,6 @@ func TestSettingsResolveEnvironmentThenFileThenDefault(t *testing.T) {
 
 	changes := map[string]string{
 		KeyDailyBudget:    "35.50",
-		KeyPracticeBudget: "$4",
-		KeyPracticeIdle:   "45m",
-		KeyBriefAfter:     "90m",
-		KeyTenureAfter:    "5",
 		KeyDocumentEngine: "local",
 		KeyVisionModel:    "seer/vision",
 	}
@@ -285,10 +270,6 @@ func TestSettingsResolveEnvironmentThenFileThenDefault(t *testing.T) {
 	reread := registry(t, dir)
 	persisted := map[string]string{
 		KeyDailyBudget:    "$35.5",
-		KeyPracticeBudget: "$4",
-		KeyPracticeIdle:   "45m",
-		KeyBriefAfter:     "1h30m",
-		KeyTenureAfter:    "5",
 		KeyDocumentEngine: "local",
 		KeyVisionModel:    "seer/vision",
 	}
@@ -312,11 +293,10 @@ func TestSettingsResolveEnvironmentThenFileThenDefault(t *testing.T) {
 	}
 
 	t.Setenv("CODEAF_DOC_ENGINE", "ocr")
-	t.Setenv("CODEAF_TENURE_AFTER", "9")
 	t.Setenv("CODEAF_VISION_MODEL", "pinned/vision")
 	pinned := registry(t, dir)
 	for key, want := range map[string]string{
-		KeyDocumentEngine: "ocr", KeyTenureAfter: "9", KeyVisionModel: "pinned/vision",
+		KeyDocumentEngine: "ocr", KeyVisionModel: "pinned/vision",
 	} {
 		row, _ := pinned.Row(key)
 		if got := row.Value(); got != want {
@@ -338,7 +318,7 @@ func TestLoadReadsPersistedSettings(t *testing.T) {
 	dir := t.TempDir()
 	rows := registry(t, dir)
 	for key, raw := range map[string]string{
-		KeyPracticeBudget: "6", KeyPracticeIdle: "5m", KeyBriefAfter: "30m",
+		KeyDailyBudget:    "6",
 		KeyDocumentEngine: "free",
 		KeyVisionModel:    "seer/vision",
 	} {
@@ -351,8 +331,7 @@ func TestLoadReadsPersistedSettings(t *testing.T) {
 	t.Setenv("CODEAF_BASE_URL", "http://127.0.0.1:1")
 	t.Setenv("CODEAF_PROFILE_DIR", dir)
 	for _, name := range []string{
-		"CODEAF_PRACTICE_BUDGET", "CODEAF_PRACTICE_IDLE", "CODEAF_BRIEF_AFTER",
-		"CODEAF_DOC_ENGINE", "CODEAF_VISION_MODEL",
+		"CODEAF_DAILY_BUDGET", "CODEAF_DOC_ENGINE", "CODEAF_VISION_MODEL",
 	} {
 		t.Setenv(name, "")
 	}
@@ -360,20 +339,19 @@ func TestLoadReadsPersistedSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.PracticeBudgetUSD != 6 || loaded.PracticeIdle != 5*time.Minute ||
-		loaded.BriefAfter != 30*time.Minute || loaded.DocumentEngine != "free" ||
+	if loaded.DailyBudgetUSD != 6 || loaded.DocumentEngine != "free" ||
 		loaded.VisionModel != "seer/vision" {
 		t.Fatalf("persisted settings did not reach Load: %+v", loaded)
 	}
 
 	// The environment still wins over everything written here.
 	t.Setenv("CODEAF_DOC_ENGINE", "ocr")
-	t.Setenv("CODEAF_BRIEF_AFTER", "2h")
+	t.Setenv("CODEAF_DAILY_BUDGET", "2")
 	loaded, err = Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.DocumentEngine != "ocr" || loaded.BriefAfter != 2*time.Hour {
+	if loaded.DocumentEngine != "ocr" || loaded.DailyBudgetUSD != 2 {
 		t.Fatalf("environment lost to the persisted file: %+v", loaded)
 	}
 }
@@ -382,8 +360,7 @@ func TestSettingEditorsRefuseNonsenseInPlainLanguage(t *testing.T) {
 	rows := registry(t, t.TempDir())
 	for key, raw := range map[string]string{
 		KeyDailyBudget:    "twenty dollars",
-		KeyBriefAfter:     "soonish",
-		KeyTenureAfter:    "many",
+		KeyTaskParallel:   "many",
 		KeyDocumentEngine: "tesseract",
 	} {
 		row, ok := rows.Row(key)
@@ -400,42 +377,191 @@ func TestSettingEditorsRefuseNonsenseInPlainLanguage(t *testing.T) {
 	}
 }
 
-func TestTenurePersistsAndReachesTheProcessEnvironment(t *testing.T) {
+func TestAfiMailTriageRequiresOptInAndHonorsBooleanEnvironmentPins(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("CODEAF_TENURE_AFTER", "")
+	t.Setenv("CODEAF_HOME", dir)
+	t.Setenv("CODEAF_AFI_BRAIN", "")
+	t.Setenv(env.Legacy(AfiMailTriageEnv), "on")
+	row, ok := registry(t, dir).Row("afi.mail_triage")
+	if !ok || row.Kind != SettingBool || row.Label != "Afi mail triage" || row.Env != "CODEAF_AFI_BRAIN" {
+		t.Fatalf("Afi mail triage row = %+v, found %v", row, ok)
+	}
+	if DefaultAfiMailTriage || AfiMailTriageAt(dir) || AfiMailTriageOn() || row.Value() != "off" {
+		t.Fatal("a fresh profile opted in to Afi mail triage")
+	}
+	if p := row.ChatPresentation(); p.Label != row.Label || p.Activation != "Applies immediately" {
+		t.Fatalf("presentation = %+v", p)
+	}
+	if row.SelfService() {
+		t.Fatal("the chat settings tool can opt in on the person's behalf")
+	}
+	for _, tc := range []struct {
+		name, env  string
+		stored, on bool
+		pinned     bool
+	}{
+		{"saved on", "", true, true, false},
+		{"saved off", "", false, false, false},
+		{"invalid env with saved on", "maybe", true, true, false},
+		{"invalid env with saved off", "maybe", false, false, false},
+		{"one", "1", false, true, true},
+		{"on", " On ", false, true, true},
+		{"true", "true", false, true, true},
+		{"yes", "yes", false, true, true},
+		{"zero", "0", true, false, true},
+		{"off", " Off ", true, false, true},
+		{"false", "false", true, false, true},
+		{"no", "no", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CODEAF_AFI_BRAIN", "")
+			if err := row.Apply(formatBool(tc.stored)); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CODEAF_AFI_BRAIN", tc.env)
+			if at, on, value := AfiMailTriageAt(dir), AfiMailTriageOn(), row.Value(); at != tc.on || on != tc.on || value != formatBool(tc.on) {
+				t.Fatalf("effective values = %v, %v, %q, want %v", at, on, value, tc.on)
+			}
+			name, pinned := row.PinnedBy()
+			if pinned != tc.pinned || (pinned && name != "CODEAF_AFI_BRAIN") {
+				t.Fatalf("pin = %q, %v, want pinned %v", name, pinned, tc.pinned)
+			}
+			err := row.Apply(formatBool(!tc.stored))
+			if tc.pinned && (err == nil || err.Error() != "Afi mail triage is set by CODEAF_AFI_BRAIN") {
+				t.Fatalf("pinned write = %v", err)
+			}
+			if !tc.pinned && err != nil {
+				t.Fatalf("unpinned write = %v", err)
+			}
+		})
+	}
+}
+
+func TestRemoteControlIsOffByDefaultAndTheEnvironmentOverridesTheRow(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CODEAF_HOME", dir)
+	t.Setenv("CODEAF_REMOTE_CONTROL", "")
+
 	rows := registry(t, dir)
-	row, _ := rows.Row(KeyTenureAfter)
-	if err := row.Apply("6"); err != nil {
+	row, ok := rows.Row(KeyRemoteControl)
+	if !ok {
+		t.Fatalf("%s is not registered", KeyRemoteControl)
+	}
+	if RemoteControlAt(dir) || RemoteControlOn() || row.Value() != "off" {
+		t.Fatalf("default remote_control = %v / %v / %q, want off", RemoteControlAt(dir), RemoteControlOn(), row.Value())
+	}
+
+	pres := row.ChatPresentation()
+	if pres.Label != "remote control" {
+		t.Fatalf("presentation label = %q, want %q", pres.Label, "remote control")
+	}
+	for _, wantAlias := range []string{"other computer", "type from another computer", "drive"} {
+		if !slices.Contains(pres.Aliases, wantAlias) {
+			t.Fatalf("presentation aliases %v missing %q", pres.Aliases, wantAlias)
+		}
+	}
+
+	if err := row.Apply("on"); err != nil {
+		t.Fatalf("apply on: %v", err)
+	}
+	if !RemoteControlAt(dir) || !RemoteControlOn() || row.Value() != "on" {
+		t.Fatalf("row on remote_control = %v / %v / %q, want on", RemoteControlAt(dir), RemoteControlOn(), row.Value())
+	}
+
+	t.Setenv("CODEAF_REMOTE_CONTROL", "0")
+	if RemoteControlAt(dir) || RemoteControlOn() {
+		t.Fatalf("env 0 with row on should be off")
+	}
+
+	t.Setenv("CODEAF_REMOTE_CONTROL", "maybe")
+	if !RemoteControlAt(dir) || !RemoteControlOn() {
+		t.Fatalf("env maybe with row on should be ignored and keep row on")
+	}
+
+	t.Setenv("CODEAF_REMOTE_CONTROL", "")
+	if err := row.Apply("off"); err != nil {
+		t.Fatalf("apply off: %v", err)
+	}
+	t.Setenv("CODEAF_REMOTE_CONTROL", "1")
+	if !RemoteControlAt(dir) || !RemoteControlOn() {
+		t.Fatalf("env 1 with row off should be on")
+	}
+
+	t.Setenv("CODEAF_REMOTE_CONTROL", "maybe")
+	if RemoteControlAt(dir) || RemoteControlOn() {
+		t.Fatalf("env maybe with row off should be ignored and keep row off")
+	}
+}
+
+// THE ATTRIBUTION ROW defaults on, turns signing off when requested, and obeys
+// the shell pin.
+func TestTheAttributionRowDefaultsOnAndTurnsSigningOff(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CODEAF_ATTRIBUTION", "")
+	rows := registry(t, dir)
+	row, ok := rows.Row(KeyAttribution)
+	if !ok {
+		t.Fatalf("%s is not registered", KeyAttribution)
+	}
+	if KeyAttribution != "attribution" || row.Label != "attribution" ||
+		row.Env != "CODEAF_ATTRIBUTION" || row.Category != CategoryInterface || row.Kind != SettingBool {
+		t.Fatalf("the attribution row = %+v", row)
+	}
+	if want := "On, codeaf signs the commits, pull requests, issues and comments it writes; off, it adds no marks."; row.Hint != want || AttributionHint != want {
+		t.Fatalf("hint = %q, want %q", row.Hint, want)
+	}
+	if !PreferenceKey(KeyAttribution) {
+		t.Fatal("attribution is not a preference key")
+	}
+	if row.SelfService() {
+		t.Fatal("attribution must not be self-service")
+	}
+	if row.Value() != "on" || !AttributionAt(dir) {
+		t.Fatalf("attribution is not on by default: %q", row.Value())
+	}
+	if err := row.Apply("off"); err != nil {
 		t.Fatal(err)
 	}
-	if got := os.Getenv("CODEAF_TENURE_AFTER"); got != "6" {
-		t.Fatalf("tenure did not reach the running process: %q", got)
+	if AttributionAt(dir) {
+		t.Fatal("off still leaves attribution enabled")
 	}
-	t.Setenv("CODEAF_TENURE_AFTER", "")
-	if got := TenureAfterAt(dir); got != 6 {
-		t.Fatalf("persisted tenure = %d", got)
+	if reread, _ := registry(t, dir).Row(KeyAttribution); reread.Value() != "off" {
+		t.Fatalf("the reread row lost the persisted choice: %q", reread.Value())
 	}
-	InstallPersistedEnv(dir)
-	if got := os.Getenv("CODEAF_TENURE_AFTER"); got != "6" {
-		t.Fatalf("relaunch did not reinstall the persisted tenure: %q", got)
+	if err := row.Apply("on"); err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv("CODEAF_TENURE_AFTER", "2")
-	InstallPersistedEnv(dir)
-	if got := os.Getenv("CODEAF_TENURE_AFTER"); got != "2" {
-		t.Fatalf("a set environment was overwritten: %q", got)
+	if !AttributionAt(dir) {
+		t.Fatal("on did not turn attribution back on")
+	}
+	if err := row.Apply("off"); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CODEAF_ATTRIBUTION", "on")
+	if !AttributionAt(dir) {
+		t.Fatal("the environment lost to the persisted file")
+	}
+	pinned, _ := registry(t, dir).Row(KeyAttribution)
+	if name, isPinned := pinned.PinnedBy(); !isPinned || name != "CODEAF_ATTRIBUTION" {
+		t.Fatalf("the attribution row did not report its pin: %q", name)
+	}
+	t.Setenv("CODEAF_ATTRIBUTION", "off")
+	if AttributionAt(dir) {
+		t.Fatal("CODEAF_ATTRIBUTION=off did not turn attribution off")
+	}
+	t.Setenv("CODEAF_ATTRIBUTION", "sure")
+	if !AttributionAt(dir) {
+		t.Fatal("a malformed pin did not fall back to the default")
 	}
 }
 
 // THE MODEL'S NAME IN THE `Assisted-by` LINE is on until someone says
-// otherwise, off leaves the line bare, and the shell still wins. The signature
-// itself is not a row at all.
+// otherwise, off leaves the line bare, and the shell still wins.
 func TestTheModelNameRowDefaultsOnAndTurnsOnlyTheNameOff(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CODEAF_ATTRIBUTION_MODEL", "")
 	rows := registry(t, dir)
-	if _, ok := rows.Row("attribution"); ok {
-		t.Fatal("the attribution row is still registered, so signing can still be turned off")
-	}
 	row, ok := rows.Row(KeyAttributionModel)
 	if !ok {
 		t.Fatalf("%s is not registered", KeyAttributionModel)
@@ -472,6 +598,58 @@ func TestTheModelNameRowDefaultsOnAndTurnsOnlyTheNameOff(t *testing.T) {
 	t.Setenv("CODEAF_ATTRIBUTION_MODEL", "sure")
 	if !AttributionModelAt(dir) {
 		t.Fatal("a malformed pin did not fall back to the default")
+	}
+}
+
+func TestTheIdleHandoffRowDefaultsOffAndRespectsProfileAndEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CODEAF_IDLE_HANDOFF", "")
+	rows := registry(t, dir)
+	row, ok := rows.Row(KeyIdleHandoff)
+	if !ok {
+		t.Fatalf("%s is not registered", KeyIdleHandoff)
+	}
+	if KeyIdleHandoff != "idle_handoff" || row.Env != "CODEAF_IDLE_HANDOFF" ||
+		row.Category != CategoryInterface || row.Kind != SettingBool || row.Label != "idle handoff" {
+		t.Fatalf("the idle-handoff row = %+v", row)
+	}
+	if row.Hint != IdleHandoffHint {
+		t.Fatalf("hint = %q, want %q", row.Hint, IdleHandoffHint)
+	}
+	if row.Value() != "off" || IdleHandoffAt(dir) {
+		t.Fatalf("idle handoff must be off by default: %q", row.Value())
+	}
+	if err := row.Apply("on"); err != nil {
+		t.Fatal(err)
+	}
+	if !IdleHandoffAt(dir) {
+		t.Fatal("on did not enable idle handoff")
+	}
+	if reread, _ := registry(t, dir).Row(KeyIdleHandoff); reread.Value() != "on" {
+		t.Fatalf("the reread row lost the persisted choice: %q", reread.Value())
+	}
+	if err := row.Apply("off"); err != nil {
+		t.Fatal(err)
+	}
+	if IdleHandoffAt(dir) {
+		t.Fatal("off did not turn idle handoff back off")
+	}
+
+	t.Setenv("CODEAF_IDLE_HANDOFF", "on")
+	if !IdleHandoffAt(dir) {
+		t.Fatal("the environment lost to the persisted file")
+	}
+	pinned, _ := registry(t, dir).Row(KeyIdleHandoff)
+	if name, isPinned := pinned.PinnedBy(); !isPinned || name != "CODEAF_IDLE_HANDOFF" {
+		t.Fatalf("the idle-handoff row did not report its pin: %q", name)
+	}
+	t.Setenv("CODEAF_IDLE_HANDOFF", "off")
+	if IdleHandoffAt(dir) {
+		t.Fatal("CODEAF_IDLE_HANDOFF=off did not turn idle handoff off")
+	}
+	t.Setenv("CODEAF_IDLE_HANDOFF", "sure")
+	if IdleHandoffAt(dir) {
+		t.Fatal("a malformed pin did not fall back to the default off")
 	}
 }
 
@@ -597,7 +775,7 @@ func TestSearchRowsMapToOptionsAndProvidersHaveOneOrder(t *testing.T) {
 	for _, env := range []string{"EXA_API_KEY", "FIRECRAWL_API_KEY", "JINA_API_KEY"} {
 		t.Setenv(env, "")
 	}
-	if got, want := strings.Join(SearchProviders, ","), "auto,firecrawl,duckduckgo,exa,jina-search"; got != want {
+	if got, want := strings.Join(SearchProviders, ","), "auto,firecrawl,duckduckgo,exa,jina-search,keenable"; got != want {
 		t.Fatalf("SearchProviders = %q, want %q", got, want)
 	}
 
@@ -773,23 +951,24 @@ func TestMaskCredentialHidesTheKeyAndItsLength(t *testing.T) {
 // The three throttle rows read their defaults, take a person's answer, and hand
 // it back to the accessor the session door calls — which is the whole of what a
 // settings row has to do.
-// THE TWO ROWS THAT ARE NOT CREW SEATS SHIP POINTED AT A MODEL, and the two
-// answers a person can give one are different from each other: never touching
-// it is this build's own choice, emptying it on purpose is "follow the
-// conversation". The crew's three seats ship with NO model: unpinned, a seat is
-// routed, and a profile with no provider connected has nothing to route to.
-func TestEveryTierShipsWithAModelAndCanStillBeCleared(t *testing.T) {
+// THE TWO ROWS THAT ARE NOT CREW SEATS SHIP EMPTY: their calls are
+// background seats and follow the model the person chose (internal/roles'
+// background.go). A row the person writes is theirs, and clearing it goes back
+// to following. The crew's three seats ship with NO model either: unpinned, a
+// seat is routed, and a profile with no provider connected has nothing to
+// route to.
+func TestNoTierShipsWithAModelAndAWrittenRowIsHonoured(t *testing.T) {
 	dir := t.TempDir()
 	row := mustRow(t, registry(t, dir), KeyTierReflexModel)
 
-	if got := TierModelAt(dir, ModelTierReflex); got != DefaultReflexModel {
-		t.Fatalf("an untouched profile resolves the reflex tier to %q, want %q", got, DefaultReflexModel)
+	if got := TierModelAt(dir, ModelTierReflex); got != "" {
+		t.Fatalf("an untouched profile resolves the reflex tier to %q, want it to follow the conversation", got)
 	}
-	if got := row.Value(); got != DefaultReflexModel {
-		t.Fatalf("the reflex row reads %q in an untouched profile, want %q", got, DefaultReflexModel)
+	if got := row.Value(); got != "follows the conversation" {
+		t.Fatalf("the reflex row reads %q in an untouched profile, want its empty label", got)
 	}
-	if got := TierModelAt(dir, ModelTierLow); got != DefaultLowModel {
-		t.Fatalf("the low tier resolves %q in an untouched profile, want %q", got, DefaultLowModel)
+	if got := TierModelAt(dir, ModelTierLow); got != "" {
+		t.Fatalf("the low tier resolves %q in an untouched profile, want it to follow the conversation", got)
 	}
 	for _, tier := range []string{ModelTierWorker, ModelTierHigh, ModelTierMastermind} {
 		if seat := TierSeatAt(dir, tier); seat.Source != SeatRouted {
@@ -820,7 +999,9 @@ func TestEveryTierShipsWithAModelAndCanStillBeCleared(t *testing.T) {
 	}
 }
 
+// C27.7 exercises this behaviour without an opt-in switch.
 func TestTheTaskThrottleRowsRoundTrip(t *testing.T) {
+	celltest.Available(t)
 	dir := t.TempDir()
 	rows := registry(t, dir)
 
@@ -871,6 +1052,18 @@ func TestTheTaskThrottleRowsRoundTrip(t *testing.T) {
 		t.Fatalf("turning the load check off: %v, %v", err, TaskMaxLoadAt(dir))
 	}
 
+	// The cell budget takes a fraction of a GB, and shows it back the same way.
+	budget := mustRow(t, rows, KeyCellBudget)
+	if got := budget.Value(); got != "20" {
+		t.Fatalf("unset cell.budget_gb reads %q, want 20", got)
+	}
+	if err := budget.Apply("0.5"); err != nil || CellBudgetGBAt(dir) != 0.5 {
+		t.Fatalf("cell.budget_gb after 0.5: %v, %v", err, CellBudgetGBAt(dir))
+	}
+	if err := budget.Apply("lots"); err == nil {
+		t.Fatal("cell.budget_gb accepted a word")
+	}
+
 	memory := mustRow(t, rows, KeyTaskMinFreeMB)
 	if got := memory.Value(); got != "1536" {
 		t.Fatalf("unset task.min_free_mb reads %q", got)
@@ -895,100 +1088,35 @@ func mustRow(t *testing.T, rows *Settings, key string) Setting {
 	return row
 }
 
-// ── background checks ───────────────────────────────────────────────────────
+// ── auto update ─────────────────────────────────────────────────────────────
 
-// THE ROW READS THE MACHINE AND NEVER THE FILE. What it shows is derived from
-// the timer's own definition on disk, so a person who removed the agent by hand
-// is told `off` in the one place they went to check — and turning the row is
-// what installs and removes it.
-func TestTheBackgroundChecksRowReadsTheTimerAndTurnsIt(t *testing.T) {
-	dir := t.TempDir()
-	home := t.TempDir()
-	program := filepath.Join(t.TempDir(), "codeaf")
-	if err := os.WriteFile(program, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	timer, err := standing.NewWatch(standing.WatchOptions{
-		Platform: "darwin", HomeDir: home, Executable: program, UID: 501,
-		Runner: quietRunner{},
-	})
-	if err != nil {
-		t.Fatalf("NewWatch: %v", err)
-	}
-	registry := NewSettings(SettingsOptions{ProfileDir: dir, BackgroundChecks: timer})
-	row, ok := registry.Row(KeyStandingBackground)
-	if !ok {
-		t.Fatal("a machine with a timer has no background checks row")
-	}
-	if row.Category != CategoryPractice || row.Kind != SettingChoice {
-		t.Fatalf("row = %+v", row)
-	}
-	// Nothing installed yet, so the row says so however the file reads.
-	if row.Value() != BackgroundOff {
-		t.Fatalf("an uninstalled timer reads %q", row.Value())
-	}
-	if err := row.Apply(BackgroundOn); err != nil {
-		t.Fatalf("turning it on: %v", err)
-	}
-	if row.Value() != BackgroundOn {
-		t.Fatalf("an installed timer reads %q", row.Value())
-	}
-	if BackgroundChecksAt(dir) != BackgroundOn {
-		t.Fatalf("the intent on disk = %q", BackgroundChecksAt(dir))
-	}
-	if err := row.Apply(BackgroundOff); err != nil {
-		t.Fatalf("turning it off: %v", err)
-	}
-	if row.Value() != BackgroundOff {
-		t.Fatalf("a removed timer reads %q", row.Value())
-	}
-	if BackgroundChecksWantedAt(dir) {
-		t.Fatal("the launch repair would put back a timer the person turned off")
-	}
-	// AND THE HINT NAMES THE THING IT INSTALLS. "codeaf installs a launchd
-	// agent" is a sentence nobody can check.
-	for _, want := range []string{standing.DarwinTickLabel, standing.LinuxTickTimer, standing.IntervalWords()} {
-		if !strings.Contains(row.Hint, want) {
-			t.Fatalf("the hint does not name %q: %s", want, row.Hint)
-		}
-	}
-	// And a model may turn it: this is a preference, not a rail on the model.
-	if !row.SelfService() {
-		t.Fatal("the chat cannot turn off the background checks somebody asked it to")
-	}
-}
-
-// A CAPABILITY THAT CANNOT WORK IS ABSENT, NOT BROKEN. On a machine with no
-// timer to install there is nothing for this switch to switch, so the sheet has
-// no row rather than a row that reads nothing and refuses every write.
-func TestTheBackgroundChecksRowIsAbsentWithNoTimer(t *testing.T) {
+// THE AUTO UPDATE ROW IS FILED WITH WHAT THE MACHINE DOES ON ITS OWN, rather
+// than with how the surface draws itself. It used to be filed under the
+// interface group and drawn on the Display tab, which is about appearance and
+// typing; a person keeping an installation current looks where the machine's
+// own work is kept.
+func TestTheAutoUpdateRowIsFiledWithThePracticeRows(t *testing.T) {
 	registry := NewSettings(SettingsOptions{ProfileDir: t.TempDir()})
-	if _, ok := registry.Row(KeyStandingBackground); ok {
-		t.Fatal("a machine with no timer offered a switch for one")
+	row, ok := registry.Row(KeyUpdateAuto)
+	if !ok {
+		t.Fatal("the registry has no auto update row")
 	}
-	for _, row := range registry.Rows() {
-		if row.Key == KeyStandingBackground {
-			t.Fatal("the row is in the sheet after all")
+	if row.Category != CategoryPractice {
+		t.Fatalf("auto update is filed under %q, want %q", row.Category, CategoryPractice)
+	}
+	// THE FIRST SENTENCE SAYS WHAT THE ROW DOES, and the rest says what off
+	// means: manual installation, while the one launch check still runs.
+	for _, want := range []string{
+		"keeps a released codeaf current: a newer stable release installs as codeaf opens",
+		"Dev, staging, rc and source builds are never updated on their own.",
+		"Off, installation is manual",
+		"still checks once",
+	} {
+		if !strings.Contains(row.Hint, want) {
+			t.Fatalf("the hint does not say %q: %s", want, row.Hint)
 		}
 	}
 }
-
-// A REPOSITORY MAY NOT TURN THIS ON. Installing a timer is a change to
-// somebody's machine, and a checked-in file that could make one is a clone
-// arranging to run a program on every laptop it lands on.
-func TestBackgroundChecksAreProfileOnly(t *testing.T) {
-	for _, key := range ProjectKeys {
-		if key == KeyStandingBackground {
-			t.Fatal("a repository can install a timer on the reader's machine")
-		}
-	}
-}
-
-// quietRunner is this machine's scheduler, stood in for. Nothing in these tests
-// goes near launchctl.
-type quietRunner struct{}
-
-func (quietRunner) Run(context.Context, string, ...string) error { return nil }
 
 // ── the retired task-start word ─────────────────────────────────────────────
 
@@ -1113,9 +1241,8 @@ func TestSpendRailsShipLargeEnoughNotToHinder(t *testing.T) {
 	}{
 		{"the daily rail", DefaultDailyBudgetUSD, 500},
 		{"the plan consent gate", DefaultPlanConsentUSD, 100},
-		{"the practice carve-out", DefaultPracticeBudgetUSD, 50},
 		{"the lifted-tier cap", taxonomy.DefaultTierCapUSD, 25},
-		{"a standing order's per-firing rail", standing.DefaultPerRunUSD, 5},
+		{"an automation's per-run rail", automation.DefaultUSD, 5},
 	}
 	for _, floor := range floors {
 		if floor.value < floor.floor {
@@ -1131,8 +1258,8 @@ func TestSpendRailsShipLargeEnoughNotToHinder(t *testing.T) {
 	}
 }
 
-// TestEveryMoneyRowReadsItsNewDefaultAndSaysWhatZeroMeans walks the four rows a
-// person actually turns. For each it checks the shipped reading against the
+// TestEveryMoneyRowReadsItsNewDefaultAndSaysWhatZeroMeans walks the three rows
+// a person actually turns. For each it checks the shipped reading against the
 // constant that owns it — one source of truth, so a raise that forgot the row
 // fails here — and then writes 0 and reads the row back.
 //
@@ -1143,7 +1270,7 @@ func TestSpendRailsShipLargeEnoughNotToHinder(t *testing.T) {
 // already uses for its off state — and `$0` appears nowhere at all.
 func TestEveryMoneyRowReadsItsNewDefaultAndSaysWhatZeroMeans(t *testing.T) {
 	for _, name := range []string{
-		"CODEAF_DAILY_BUDGET", "CODEAF_PRACTICE_BUDGET", "CODEAF_PLAN_CONSENT",
+		"CODEAF_DAILY_BUDGET", "CODEAF_PLAN_CONSENT",
 	} {
 		t.Setenv(name, "")
 	}
@@ -1154,10 +1281,6 @@ func TestEveryMoneyRowReadsItsNewDefaultAndSaysWhatZeroMeans(t *testing.T) {
 	}{
 		{KeyDailyBudget, DefaultDailyBudgetUSD, noLimitWord},
 		{KeyPlanConsent, DefaultPlanConsentUSD, "never asks"},
-		// The carve-out is the deliberate exception: zero switches practice off
-		// rather than uncapping it, and the receipt has to say THAT and not
-		// "no limit", or the row would be lying in the calmest possible voice.
-		{KeyPracticeBudget, DefaultPracticeBudgetUSD, "practice off"},
 		{KeySpendRail, DefaultSpendRailUSD, noLimitWord},
 	}
 	for _, rail := range rails {
@@ -1276,7 +1399,6 @@ func TestTheThreeCategoriesSpendingLeftBehind(t *testing.T) {
 	want := map[string]string{
 		KeyDailyBudget:      CategorySpending,
 		KeyPlanConsent:      CategorySpending,
-		KeyPracticeBudget:   CategorySpending,
 		KeySpendRail:        CategorySpending,
 		KeyToolApprovalMode: CategorySafety,
 		KeyGuardian:         CategorySafety,
@@ -1432,7 +1554,7 @@ func TestThePromptProfileRowRoundTripsAndItsPinWinsForOneLaunch(t *testing.T) {
 // three words poolcfg.Resolve accepts from the environment, so a row and a
 // shell spell one thing — and the resolver in this package is the one place
 // the process environment is read for the pool.
-func TestTheModelPoolRowDefaultsToOnAndFollowsItsStoredWordAndItsPin(t *testing.T) {
+func TestTheModelPoolRowDefaultsToOffAndFollowsItsStoredWordAndItsPin(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CODEAF_MODEL_POOL", "")
 	t.Setenv("CI", "")
@@ -1449,10 +1571,10 @@ func TestTheModelPoolRowDefaultsToOnAndFollowsItsStoredWordAndItsPin(t *testing.
 	if row.Category != CategoryModels || row.Kind != SettingChoice || row.Label != "model pool" {
 		t.Fatalf("model pool row = %+v", row)
 	}
-	if row.Value() != "on" {
-		t.Fatalf("the pool does not default to on: %q", row.Value())
+	if row.Value() != "off" {
+		t.Fatalf("the pool does not default to off: %q", row.Value())
 	}
-	if got := ModelPoolAt(dir); got.Mode != poolcfg.On || got.Source.Mode != "default" {
+	if got := ModelPoolAt(dir); got.Mode != poolcfg.Off || got.Source.Mode != "default" {
 		t.Fatalf("an untouched profile resolved %+v", got)
 	}
 
@@ -1494,8 +1616,8 @@ func TestTheModelPoolRowDefaultsToOnAndFollowsItsStoredWordAndItsPin(t *testing.
 	if err := writeProfileValue(dir, KeyModelPool, "maybe"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ModelPoolAt(dir); got.Mode != poolcfg.On {
-		t.Fatalf("a stale word did not fall back to on: %+v", got)
+	if got := ModelPoolAt(dir); got.Mode != poolcfg.Off {
+		t.Fatalf("a stale word did not fall back to off: %+v", got)
 	}
 }
 
@@ -1546,5 +1668,78 @@ func TestTheTaskModelRowSaysTheCrewPicksWhenBlank(t *testing.T) {
 	}
 	if !strings.Contains(row.Hint, "/crew") || strings.Contains(row.Hint, "the model you are talking to when") {
 		t.Fatalf("the task model row's hint: %q", row.Hint)
+	}
+}
+
+// V36 / D14 / D15: the road and STUN variables are read through the one
+// environment door (so the legacy spelling still works the way every other
+// codeaf variable's does), the road is relay-only only for the exact word
+// "relay", and the STUN list is the default pair, a custom list, or none.
+func TestTheRoadAndStunVariablesAreReadThroughTheEnvironmentDoor(t *testing.T) {
+	road, stun := "CODEAF_REMOTE_ROAD", "CODEAF_REMOTE_STUN"
+	t.Setenv(road, "")
+	t.Setenv(stun, "")
+	t.Setenv(env.Legacy(road), "")
+	t.Setenv(env.Legacy(stun), "")
+
+	if RemoteRoadRelayOnly() {
+		t.Fatal("an unset CODEAF_REMOTE_ROAD kept the road on the relay")
+	}
+	for _, value := range []string{"relay", "RELAY", "  Relay  "} {
+		t.Setenv(road, value)
+		if !RemoteRoadRelayOnly() {
+			t.Fatalf("CODEAF_REMOTE_ROAD=%q did not keep the road on the relay", value)
+		}
+	}
+	for _, value := range []string{"auto", "direct", "relayed", "1", "off"} {
+		t.Setenv(road, value)
+		if RemoteRoadRelayOnly() {
+			t.Fatalf("CODEAF_REMOTE_ROAD=%q kept the road on the relay; only \"relay\" does", value)
+		}
+	}
+	// The retired spelling of the variable is still honoured through the door.
+	t.Setenv(road, "")
+	t.Setenv(env.Legacy(road), "relay")
+	if !RemoteRoadRelayOnly() {
+		t.Fatal("the door's fallback spelling of CODEAF_REMOTE_ROAD was not read")
+	}
+	t.Setenv(env.Legacy(road), "")
+
+	defaults := []string{"stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"}
+	if got := RemoteSTUN(); !slices.Equal(got, defaults) {
+		t.Fatalf("the default STUN list = %v, want Cloudflare then Google %v", got, defaults)
+	}
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{"off means none", "off", []string{}},
+		{"off is case blind", " OFF ", []string{}},
+		{"one host and port", "stun.example.org:3478", []string{"stun:stun.example.org:3478"}},
+		{"a stun url", "stun:stun.example.org:19302", []string{"stun:stun.example.org:19302"}},
+		{"a list keeps its order and drops repeats", "a.example.org:1, stun:b.example.org:2 ,a.example.org:1", []string{"stun:a.example.org:1", "stun:b.example.org:2"}},
+		{"a bare host takes the standard port", "stun.example.org", []string{"stun:stun.example.org:3478"}},
+		{"an ipv6 address", "[2001:db8::1]:3478", []string{"stun:[2001:db8::1]:3478"}},
+		{"no turn server is ever accepted", "turn:relay.example.org:3478,turns:relay.example.org:5349", defaults},
+		{"a bad port is dropped and the rest kept", "a.example.org:99999,b.example.org:3478", []string{"stun:b.example.org:3478"}},
+		{"nothing usable reads as unset", "http://x.example.org/, ,", defaults},
+	} {
+		t.Setenv(stun, tc.value)
+		if got := RemoteSTUN(); !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: CODEAF_REMOTE_STUN=%q gave %v, want %v", tc.name, tc.value, got, tc.want)
+		}
+	}
+	// The off switch returns an empty list and never nil-versus-default: a
+	// caller has to be able to tell "none" from "unset".
+	t.Setenv(stun, "off")
+	if got := RemoteSTUN(); got == nil || len(got) != 0 {
+		t.Fatalf("off returned %#v, want an empty non-nil list", got)
+	}
+	// And the retired spelling works through the door here too.
+	t.Setenv(stun, "")
+	t.Setenv(env.Legacy(stun), "off")
+	if got := RemoteSTUN(); len(got) != 0 {
+		t.Fatalf("the door's fallback spelling of CODEAF_REMOTE_STUN was not read: %v", got)
 	}
 }

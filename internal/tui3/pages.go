@@ -44,10 +44,9 @@ const (
 	pageNone page = iota
 	pageHome
 	pageTasks
-	pageStanding
+	pageAutomations
 	pageMemory
 	pageSpend
-	pageSearch
 	pageSettings
 	// pageTeams is the team-level view (place_teams.go). It is appended rather
 	// than put after pageHome because the ids are only names: the order a
@@ -84,9 +83,9 @@ const (
 type place interface {
 	// id is which place this is, and it is the key the registry files it under.
 	id() page
-	// word is the one lowercase word this place is called, on the tab bar and in
-	// the manual. It is the whole of a place's name: a tab bar of two-word labels
-	// is a menu, and this is a bar.
+	// word is the concise label this place is called, on the tab bar and in
+	// the manual. A qualifier is retained when it prevents a different meaning,
+	// as AI teams distinguishes the destination from human collaboration.
 	word() string
 	// counted answers whether a number in front of this place would mean
 	// anything — see [page.counted].
@@ -134,6 +133,18 @@ type place interface {
 	// line naming four keys nobody has, so the way out has to be a target rather
 	// than a legend.
 	bar(a *app, width int) (string, placeHit, bool)
+	// showsOffer is whether THIS PLACE DRAWS THE OFFER'S KEYS ROW — the line a
+	// launch release speaks in ([app.updateOfferHint]) — rather than a foot of
+	// its own. The countdown reads it to know whether its sentence can be read
+	// and its chord answered where the person is standing (updateoffer.go's
+	// [app.updateOfferHidden]).
+	//
+	// ONLY HOME ANSWERS TRUE, and the conversation answers by not being a place
+	// at all ([app.showing] is nil there). Every other place's keys row is its
+	// own sentence about the row under its cursor ([place.hint]), drawn by
+	// [placeFrame], and the offer is not on it — so its ten seconds are not
+	// spent behind a line the person cannot read.
+	showsOffer(a *app) bool
 	// ownFrame is the ONE ESCAPE from [placeFrame], and exactly two places take
 	// it. Home unpacks a second hit map — the pane a row shares with an errand —
 	// and below sixty columns is an inbox and a sheet rather than a list
@@ -236,13 +247,12 @@ type place interface {
 	caretRow(a *app, width int, rows []placeRow) (row, column int, drawn bool)
 	// box is the editor this place types into, and nil where it has none.
 	//
-	// ONLY HOME HAS A BOX THAT SENDS ANYTHING (the owner's ruling, 2026-09-17).
-	// Tasks, memory and search keep an editor because typing there FILTERS or
-	// SEARCHES, and each of them draws its own letters in its own body; the
-	// standing and spend places take no text at all, and the foot under every
-	// place but home draws no box. The shared composer that used to sit under
-	// all seven — `enter talk about it · alt+enter send it off as a task` — was a
-	// box on six pages where `enter` opened a row and the sentence went nowhere.
+	// ONLY HOME HAS A BOX THAT SENDS ANYTHING. Tasks and memory keep an editor because typing
+	// there FILTERS or SEARCHES, and each of them draws its own letters in its own body; the
+	// automations and spend places take no text at all, and the foot under every place but
+	// home draws no box. The shared composer that used to sit under all seven — `enter talk
+	// about it · alt+enter send it off as a task` — was a box on six pages where `enter`
+	// opened a row and the sentence went nowhere.
 	box(a *app) *editor
 	// note is the one line a place may say about what it is HOLDING, drawn under
 	// the rule and above the composer.
@@ -317,6 +327,11 @@ func (placeBase) remote(a *app) string { return "" }
 func (placeBase) bar(a *app, width int) (string, placeHit, bool) {
 	return "", nil, false
 }
+
+// showsOffer is NO UNLESS A PLACE SAYS OTHERWISE: a place that has not told the
+// registry its foot is the offer's draws a foot of its own, and the countdown
+// waits there rather than spending its ten seconds invisibly ([place.showsOffer]).
+func (placeBase) showsOffer(a *app) bool { return false }
 func (placeBase) ownFrame(a *app, width, height int) ([]string, []placeHit, int, int, bool) {
 	return nil, nil, 0, 0, false
 }
@@ -377,50 +392,33 @@ func (placeBase) caretRow(a *app, width int, rows []placeRow) (int, int, bool) {
 // and a row of [placeOrder], and nothing else anywhere.
 var placeRegistry = map[page]place{}
 
-// placeOrder is the whole set, in the one order that matters: `alt+1` through
-// `alt+9`, and, for the first [placeBarPlaces] of them, left to right along
-// the tab bar and round the circle `tab` walks.
-//
-// THE BAR IS FOUR PLACES AND HOME IS THEIR SUMMARY (DESIGN.md's law 10). What
-// wants you and what is running (home), the work itself (sessions, the tasks
-// place), what it cost (spend), and how this machine is set (settings), with
-// teams and the way back to the chats between home and the work. Standing,
-// memory and search come after them: still rooms, still reached by
-// `/standing`, `/memory` and `/search`, by the typed box's place offers, by
-// `alt+7`…`alt+9` and by the map, but not drawn on a bar a person reads a
-// hundred times a day, until they are the rooms a person walks into a hundred
-// times a day.
-//
-// THE THREE KEEP A DIGIT EACH so a hand that learned `alt+7` finds a room there
-// rather than a key that does nothing.
-//
-// IT IS A LIST HERE AND NOT AN `init` ORDER. Go runs a package's `init`s in
-// filename order, so a registry that took its order from them would put the tab
-// bar's reading order at the mercy of what a file happens to be called — and
-// `place_home.go` sorts after `place_tasks.go` would silently reorder the bar
-// and every number on it.
-//
-// TEAMS IS SECOND AND THE CHATS THIRD (the owner's order, 2026-09-24). Teams
-// is where a person runs the work they handed off (place_teams.go, DESIGN.md
-// section 8.4), so it is read as often as home is; the chats (place_chats.go)
-// are the room a person came from, and goes back to more than to any other.
-var placeOrder = []page{pageHome, pageTeams, pageChats, pageTasks, pageSpend, pageSettings, pageStanding, pageMemory, pageSearch}
+// placeOrder preserves the established numbered shortcuts for existing users.
+// Visual order is independent: moving a destination must not retrain a shortcut.
+var placeOrder = []page{pageHome, pageTeams, pageChats, pageTasks, pageSpend, pageSettings, pageAutomations, pageMemory}
 
-// placeBarPlaces is how many of [placeOrder] the tab bar draws: the four a day
-// is read through, teams beside home, and the way back to the chats.
-const placeBarPlaces = 6
+// placeBarOrder groups daily work before utilities. Memory stays discoverable
+// even before the first saved memory, and automations sit beside it on the bar
+// from the first launch: a reminder said in a conversation has to have
+// somewhere visible to be found again, and a word that appeared only while a
+// person stood in it was a place nobody knew was there.
+var placeBarOrder = []page{pageHome, pageChats, pageTeams, pageTasks, pageMemory, pageAutomations, pageSpend, pageSettings}
+
+// placeBarPlaces is how many of [placeBarOrder] the bar draws at rest. It is
+// all of them; [barPages] still knows how to lend the bar a room that is off
+// it, for the day one is added that does not fit.
+const placeBarPlaces = 8
 
 // barPages is the places the bar draws while a person stands at `here`: the
 // first [placeBarPlaces], and the room they are standing in when it is one of
 // the others — a bar with no word lit is a bar that does not know where you
-// are. With the map up (`every`) it is all of them, numbered, so the three that
-// are off the bar are on the one surface whose job is to show every key.
+// are. With the map up (`every`) it is all of them, numbered, so a room off the
+// bar would still be on the one surface whose job is to show every key.
 func barPages(here page, every bool) []page {
 	if every {
-		return placeOrder
+		return placeBarOrder
 	}
-	shown := placeOrder[:placeBarPlaces:placeBarPlaces]
-	for _, id := range placeOrder[placeBarPlaces:] {
+	shown := placeBarOrder[:placeBarPlaces:placeBarPlaces]
+	for _, id := range placeBarOrder[placeBarPlaces:] {
 		if id == here {
 			return append(shown, id)
 		}
@@ -442,7 +440,7 @@ func placeDigitOf(id page) int {
 // placeChord is the chord that reaches one place, spelled the way the command
 // menu and the help write it — `alt+3`. It is READ OFF [placeOrder] so a row
 // that names a place's key cannot go on naming the key it had before the bar
-// was reordered (commands.go's /spend and /search rows did exactly that).
+// was reordered (commands.go's /spend row did exactly that).
 func placeChord(id page) string { return chordAltWord + itoa(placeDigitOf(id)) }
 
 // registerPlace files one place under its own id. A second registration for one
@@ -471,21 +469,28 @@ func pages() []page {
 	return rooms
 }
 
-// placeWordList is the seven words in digit order, for the one sentence on the
-// key sheet that has to say which digit is which (commands.go).
+// placeWordList is every place's word with the digit that reaches it, in digit
+// order — `1 home · 2 AI teams · 3 chats · …` — for the one sentence on the key
+// sheet that has to say which digit is which (commands.go).
 //
 // IT IS READ OFF [placeOrder] AND NOT TYPED OUT, because a hand-written list on
 // the help sheet is a second answer to what `alt+3` opens — and the day a place
 // is added or the order changes, the sheet is the last thing anybody would think
 // to edit. One source of truth (CLAUDE.md's design laws).
+//
+// AND EVERY WORD CARRIES ITS DIGIT, because the digits are NOT the tab bar's
+// order. [placeBarOrder] regrouped the bar and kept every number where it was,
+// so memory is the fifth word on the bar and `alt+8`. A bare list in digit order
+// is a list a reader counts along against the bar they can see, which is how
+// the sheet came to call this list "the tab bar's own order".
 func placeWordList() string {
 	words := make([]string, 0, len(placeOrder))
 	for _, id := range placeOrder {
 		if pl, ok := placeRegistry[id]; ok {
-			words = append(words, pl.word())
+			words = append(words, itoa(placeDigitOf(id))+" "+pl.word())
 		}
 	}
-	return strings.Join(words, " ")
+	return strings.Join(words, " · ")
 }
 
 // placeFor is the place one id names, and nil for the conversation or for an id
@@ -504,7 +509,7 @@ func (a *app) showing() place { return placeRegistry[a.page] }
 // somewhere else.
 func (a *app) at(id page) bool { return a.page == id }
 
-// word is the one lowercase word a place is called.
+// word is the concise label a place is called.
 func (p page) word() string {
 	if pl := placeFor(p); pl != nil {
 		return pl.word()
@@ -517,15 +522,21 @@ func (p page) lookKey() string {
 	if p == pageTasks {
 		return "tasks"
 	}
+	if p == pageTeams {
+		return "teams"
+	}
+	if p == pageMemory {
+		return "memory"
+	}
 	return p.word()
 }
 
 // counted answers whether a number in front of a place would mean anything.
 //
-// A COLLECTION CAN BE COUNTED AND A STATE CANNOT. Home, tasks, standing and
+// A COLLECTION CAN BE COUNTED AND A STATE CANNOT. Home, tasks, automations and
 // memory each hold a pile of things, so "two of them changed" is a fact about
-// the place. Spend is a sum, search is something you do, and settings is how
-// this machine is set — a number in front of any of the three would be a number
+// the place. Spend is a sum, and settings is how
+// this machine is set — a number in front of either would be a number
 // about nothing, and the tab bar would be teaching a lie about what is in there.
 func (p page) counted() bool {
 	pl := placeFor(p)
@@ -533,26 +544,49 @@ func (p page) counted() bool {
 }
 
 // parsePageWord is the typed surface's half of the tab bar: a person who types
-// `sta` is offered the standing place beside the chats that match (SCREEN 1g).
+// `aut` is offered the automations place beside the chats that match (SCREEN
+// 1g).
 //
 // AN EXACT WORD BEATS A PREFIX, and a prefix that fits two places is no answer
-// at all — `s` is `standing`, `spend`, `search` and `settings` at once, and
+// at all — `s` is `sessions`, `spend` and `settings` at once, and
 // offering the first of those would be the surface guessing. So an ambiguous
 // prefix offers nothing, and the person types one more letter.
+// placeNames keeps older typed destinations working when their display label changes.
+// These are navigation words, not slash-command aliases: /sessions still resumes a chat.
+func placeNames(id page) []string {
+	names := []string{strings.ToLower(id.word())}
+	switch id {
+	case pageTeams:
+		names = append(names, "teams")
+	case pageTasks:
+		names = append(names, "sessions")
+	case pageMemory:
+		// The tab was "memory" until 2026-10-14; the word a person learned
+		// still reaches it.
+		names = append(names, "memory")
+	}
+	return names
+}
+
 func parsePageWord(s string) (page, bool) {
 	word := strings.ToLower(strings.TrimSpace(s))
 	if word == "" {
 		return 0, false
 	}
 	for _, id := range pages() {
-		if id.word() == word {
-			return id, true
+		for _, name := range placeNames(id) {
+			if name == word {
+				return id, true
+			}
 		}
 	}
 	found, count := page(0), 0
 	for _, id := range pages() {
-		if strings.HasPrefix(id.word(), word) {
-			found, count = id, count+1
+		for _, name := range placeNames(id) {
+			if strings.HasPrefix(name, word) {
+				found, count = id, count+1
+				break // Several aliases for one destination are still one match.
+			}
 		}
 	}
 	return found, count == 1
@@ -605,7 +639,7 @@ func (a *app) placeCount(id page) int {
 // measurement and the paint can never come to disagree about how wide a word
 // is.
 func (a *app) barChipWord(id page, numbered bool) string {
-	word := id.word()
+	word := navLabel(id)
 	if numbered {
 		word = itoa(placeDigitOf(id)) + " " + word
 	}
@@ -616,7 +650,7 @@ func (a *app) barChipWord(id page, numbered bool) string {
 }
 
 // placeMachineLead is the word in front of the machine's name on the nav's far
-// end. It is there so that a bare `spark` on the row the places are drawn in
+// end. It is there so that a bare `laptop` on the row the places are drawn in
 // cannot be read as one more place.
 const placeMachineLead = "on "
 
@@ -773,10 +807,9 @@ func (a *app) barReach() bool {
 	if pl == nil || a.bar.on || a.tabRow < 0 {
 		return false
 	}
-	// HOME'S COLUMN HAS NO WAY UP ONTO THE BAR (owner, 2026-09-17: "don't let
-	// users scroll up out of the left column onto the tabs"). `↑` at the top of
-	// the field stays where it is; the bar is reached by a press on it, `tab`,
-	// or a place's own chord. Every other place keeps the walk.
+	// HOME'S COLUMN HAS NO WAY UP ONTO THE BAR. `↑` at the top of the field stays where it
+	// is; the bar is reached by a press on it, `tab`, or a place's own chord. Every other
+	// place keeps the walk.
 	if pl.id() == pageHome {
 		return false
 	}
@@ -865,7 +898,12 @@ type placeRow struct {
 // frame otherwise. It is the only door onto a place's rows — a place's own
 // `<word>Frame` function is a two-line shim over this that casts the hit map
 // back into that place's vocabulary.
-func (a *app) placeDraw(pl place, width, height int) ([]string, []placeHit, int, int) {
+func (a *app) placeDraw(pl place, width, height int) (lines []string, hits []placeHit, caretX, caretY int) {
+	defer func() {
+		if reader, ok := pl.(interface{ rememberHits(*app, []placeHit) }); ok {
+			reader.rememberHits(a, hits)
+		}
+	}()
 	// AND THE VERB STRIP IS DROPPED HERE IF THE CURSOR HAS LEFT ITS ROW. Every
 	// way a cursor can move ends in a frame — a press, a hover, a wheel tick, a
 	// filter re-ranking the list, the three-second beat re-reading it — so this
@@ -928,8 +966,8 @@ func placeHitsOf[H any](hits []placeHit, blank H) []H {
 }
 
 // placeLineHits is [placeHitsOf] for the places whose rows answer with a LINE OF
-// THEIR OWN BODY — the standing list, memory, spend and search all do — where a
-// row that answers to nothing is -1.
+// THEIR OWN BODY — memory and spend both do — where a row that answers to
+// nothing is -1.
 func placeLineHits(hits []placeHit) []int { return placeHitsOf(hits, -1) }
 
 // placeFrame is THE frame. Every place is drawn in it, and the head, the foot
@@ -1013,7 +1051,8 @@ func placeFrameWithBar(a *app, width, height int,
 	case hasBox && box != nil && len(box.value) > 0:
 		// Blank lines still hold the caret. The send-time emptiness check
 		// discards whitespace, but the editor must draw everything typed.
-		draftRows, draftCX, draftCY = draftBlock(box, pal, width-2, homeDraftRows, "", "")
+		draftRows, draftCX, draftCY = draftBlockWithTags(box, pal, width-2, homeDraftRows, "", "", nil, pal.ink)
+		draftRows = a.paintDraftMentions(draftRows)
 	}
 	// THE BOX HAS A FLOOR ([boxFloor]) AND EVERY BRANCH ABOVE IS HELD TO IT, the
 	// target's filter included. The rows that make it up are added BELOW what was
@@ -1086,7 +1125,14 @@ func placeFrameWithBar(a *app, width, height int,
 	// after the body would push the box down by three cells the moment the chord
 	// was pressed.
 	layer := a.composerRows(width, pal)
+	homeMessage := ""
+	if a.at(pageHome) && !a.composer.open {
+		homeMessage, _ = a.placeMsgLine(width)
+	}
 	foot := 2 + len(tray) + draftHeight + len(strip) + len(layer)
+	if homeMessage != "" {
+		foot++
+	}
 	room := height - len(lines) - foot - spacingRuleClearance
 	if room < 1 {
 		room = 1
@@ -1321,7 +1367,10 @@ func placeFrameWithBar(a *app, width, height int,
 		}
 		fallthrough
 	default:
-		if msg, ok := a.placeMsgLine(width); ok {
+		if homeMessage != "" {
+			add(a.creditPlaceMessage(width, homeMessage, pal), nil)
+			add(a.homeFootWithWarning(width, pal, ""), nil)
+		} else if msg, ok := a.placeMsgLine(width); ok {
 			add(a.creditPlaceMessage(width, msg, pal), nil)
 		} else if hasBox {
 			// HOME'S KEYS ROW CARRIES THE PROJECT AT ITS RIGHT (hometip.go's
@@ -1423,6 +1472,20 @@ func (a *app) scopeWorkspace() string {
 			}
 		}
 	}
+	return a.ownWorkspace()
+}
+
+// ownWorkspace is the folder on THIS computer that Home starts things in when
+// nothing points elsewhere: this window's workspace, and never the folder of a
+// live view in front, which is a path on the computer that runs that chat and
+// may not exist here. A new conversation started from Home in a folder this
+// computer does not have is the failure this prevents, and so is a project row
+// for a folder nobody here can open. For a local conversation in front it is
+// exactly [app.workspace].
+func (a *app) ownWorkspace() string {
+	if a.liveView != nil {
+		return strings.TrimSpace(a.workspaceBeforeLive)
+	}
 	return strings.TrimSpace(a.workspace)
 }
 
@@ -1446,11 +1509,6 @@ func scopeAddress(line homeLine) string {
 	if path := strings.TrimSpace(line.row.ProjectDir); path != "" {
 		return path
 	}
-	// A standing item: the project root the order belongs to, which
-	// [standing.Item.Workspace] holds as a resolved path for exactly this.
-	if path := strings.TrimSpace(line.item.Workspace); path != "" {
-		return path
-	}
 	// A project heading: the project's own path, which is an address where its
 	// name is not.
 	return strings.TrimSpace(line.proj.Path)
@@ -1459,12 +1517,11 @@ func scopeAddress(line homeLine) string {
 // The sentences the router says. Each is quoted in the manual exactly as it is
 // spelled here.
 const (
-	// placeRestWord is what home's box row says with nothing typed into it: the
-	// promise the foot used to open with. It said `say what you want done` on
-	// every place until 2026-09-17, when the box came off every place but home
-	// and the owner ruled that the one box left says what it is for — both of
-	// its readings, the search and the start — and the foot under it keeps
-	// only the draft controls ([app.targetChordWords]).
+	// placeRestWord is what home's box row says with nothing typed into it: the promise the
+	// foot used to open with. It said `say what you want done` on every place until
+	// 2026-09-17, when the box came off every place but home and the one box left says what
+	// it is for — both of its readings, the search and the start — and the foot under it
+	// keeps only the draft controls ([app.targetChordWords]).
 	placeRestWord = "type to search or start something new"
 	// placeHintWords is the second line of the composer, AND IT IS THE DESIGN'S
 	// OWN SENTENCE WORD FOR WORD (SCREEN 2b, and FIDELITY.md item 3 quotes it as
@@ -1495,7 +1552,7 @@ const (
 	// it where the place declares no verbs).
 	//
 	// IT SAYS WHAT THE KEY DOES. It read `→ verbs on this row`, which named a
-	// CATEGORY on a line where `alt+1…9 go to a place`, `alt+enter send it off as
+	// CATEGORY on a line where `alt+1…8 go to a place`, `alt+enter send it off as
 	// a task` and `esc close` all name an act — and `verbs` is the machinery's
 	// word for the strip rather than anybody's word for what pressing `→` gets
 	// them. The card's own `→ verbs: pause, stop` keeps the noun because the acts
@@ -1504,7 +1561,7 @@ const (
 	placeMapVerbWords = "→ show what this row can do"
 	// placeMapWords is the hint line while the map is drawn (SCREEN 3b): the
 	// chord list, in the cells the hint was already in.
-	placeMapWords = "alt+1…9 go to a place · " + placeMapTaskWords + " · " +
+	placeMapWords = "alt+1…8 go to a place · " + placeMapTaskWords + " · " +
 		placeMapVerbWords + " · " + mapCloseWords
 	// placeMapTaskWords is the map's clause about the chord that starts a task,
 	// named so the line can be drawn WITHOUT it: only home starts things, so on
@@ -1604,7 +1661,17 @@ func boxFloor(height int) int {
 // placeRestWord is what home's box row says with nothing typed in it — the
 // design's own sentence (SCREEN 2b). It is home's alone now: no other place
 // draws a box ([place.box]).
-func (a *app) placeRestWord() string { return "› " + placeRestWord }
+//
+// AND AN ERRAND'S PANE SAYS ITS OWN. While the pane holds the keyboard the box
+// at the foot is the pane's ([placeHome.box]), and typing there writes a
+// follow-up — so home's sentence over it promised a search and a new start the
+// box under the keys does not do ([exchangeRestWord]).
+func (a *app) placeRestWord() string {
+	if ex := a.paneExchange(); ex != nil && ex.focused {
+		return "› " + exchangeRestWord(ex)
+	}
+	return "› " + placeRestWord
+}
 
 // placeHintSaid is the line under the composer, IN THE ONE SPELLING EVERY
 // CONSTANT ON THIS SURFACE IS AUTHORED IN. Home writes its own sentence for
@@ -1641,7 +1708,7 @@ func (a *app) placeHintSaid() string {
 		// what the keys are — and the place's resting foot is four clauses that
 		// the design fixes word for word (FIDELITY.md item 3). A key bound on
 		// every place and drawn on none of them would break SCREEN 3a's clause,
-		// and this is the line that keeps it, exactly as it keeps the `ctrl+1…9`
+		// and this is the line that keeps it, exactly as it keeps the `ctrl+1…8`
 		// alias ([chordSpelling.mapLine]).
 		line := a.chords.mapLine(a.placeMapSaid(), a.ctrlDigits())
 		if a.hopAvailable() {
@@ -1684,8 +1751,8 @@ func (a *app) placeHintSaid() string {
 // has no verbs to open.
 //
 // A KEY DRAWN THAT DOES NOTHING IS SCREEN 3a'S CLAUSE READ BACKWARDS. The map
-// promised `→ verbs on this row` over all seven places while [placeSearch]
-// declares no verbs at all — so on search the arrow the map named opened
+// promised `→ verbs on this row` over all seven places while an empty place
+// declares no verbs at all — so there the arrow the map named opened
 // nothing and fell through to the caret inside the box. The line is built from
 // what the standing place actually declares rather than from a constant that
 // cannot know, which is the same rule the foot above it already keeps: key
@@ -1973,7 +2040,7 @@ func (a *app) placeMsgLine(width int) (string, bool) {
 	// find out — [app.sayHomeAsk] runs on a key, and a person who made the window
 	// smaller has pressed none. That left the decision on no part of the screen
 	// at all, which is the one state a question may never be in.
-	if msg == "" && a.at(pageHome) && !a.homeAskFitsColumn() {
+	if msg == "" && a.at(pageHome) && !a.homeAskFitsColumn() && a.machineScreen(width) == nil {
 		msg = a.homeAskFoot()
 	}
 	if msg == "" {
@@ -1990,7 +2057,21 @@ func (a *app) placeMsgLine(width int) (string, bool) {
 	// line, so its keys are read by the same grammar ([paintHint]) rather than
 	// dimmed flat, and the door's clause keeps the colour every other key on
 	// this surface wears.
-	return " " + a.pathLink(path, paintHint(hintFitBeside(a.placeHint(), msg, width-2), a.pal, a.pal.dim)), true
+	line := ""
+	if a.at(pageHome) {
+		// News has its own dim row; the footer below remains a key legend.
+		line = a.pathLink(path, a.pal.dim(fit(msg, max(width-2, 1))))
+	} else {
+		line = a.pathLink(path, paintHint(hintFitBeside(a.placeHint(), msg, width-2), a.pal, a.pal.dim))
+	}
+	// AND A LINE THAT NAMES SOMEWHERE TO GO CARRIES THE WAY THERE: the address
+	// [app.tellHere] was handed with it, for as long as the line still says it.
+	// It wraps the line whole, after the fitting, because a link occupies no
+	// cells (opener.go's [linkify]).
+	if a.msgLink != "" && msg == a.msgLinkFor && path == "" {
+		line = linkify(line, a.msgLink)
+	}
+	return " " + line, true
 }
 
 // ── opening a place ─────────────────────────────────────────────────────────
@@ -2007,12 +2088,9 @@ func (a *app) placeMsgLine(width int) (string, bool) {
 //
 // ── EVERY PLACE OPENS, ALWAYS ───────────────────────────────────────────────
 //
-// This function used to have a second half: a place that refused to open put
-// back whatever was standing, and three places refused — tasks with no task in
-// the world, standing with nothing standing, memory with no store behind it. The
-// owner ran the binary on a fresh machine and found that `alt+2`, `alt+3` and
-// `alt+4` did nothing at all, because on a fresh machine all three of those are
-// exactly the state a new person is in.
+// This function used to have a second half: a place that refused to open put back whatever
+// was standing, and three places refused — tasks with no task in the world, standing with
+// nothing standing, memory with no store behind it.
 //
 // SCREEN 1f'S PREAMBLE IS THE LAW NOW: an almost-empty place is the best teacher
 // on the machine, so it always opens and spends the whole frame saying what it
@@ -2070,7 +2148,8 @@ func (a *app) showPage(id page) (cmd tea.Cmd) {
 	// frame: the pulse draws a memo and never a file, so a room walked into
 	// between two beats would otherwise open under yesterday's figure
 	// (homemachine.go's [app.readMachineMoney]).
-	a.readMachineMoney(a.now())
+	money := a.readMachineMoneyLater(a.now())
+	defer func() { cmd = tea.Batch(money, cmd) }()
 	next := placeFor(id)
 	if next == nil {
 		// THE CONVERSATION IS A PAGE ID LIKE ANY OTHER, and it is the one with no
@@ -2090,8 +2169,6 @@ func (a *app) showPage(id page) (cmd tea.Cmd) {
 		a.noticeHomeRotate()
 	case pageSpend:
 		a.noticeEvent(eventSpendOpened)
-	case pageSearch:
-		a.noticeEvent(eventSearchOpened)
 	}
 	return next.open(a)
 }
@@ -2120,6 +2197,7 @@ func (a *app) closeModals() {
 	a.harnPanel.close()
 	a.crewUI.close()
 	a.permPanel.close()
+	a.pair.hide()
 	a.subPage.close()
 	// AND HOME'S OWN MODEL LIST, which IS drawn where it stands and is still a
 	// list nobody left open on purpose: walking to another place and back to a
@@ -2167,7 +2245,7 @@ func (a *app) pageShowing() bool { return a.showing() != nil }
 
 // placeBodyPress is a press on one place's own rows: the row under it is
 // entered, exactly as `enter` on it would (the law is [place.press]'s).
-func (a *app) placeBodyPress(y int) (tea.Cmd, bool) {
+func (a *app) placeBodyPress(x, y int) (tea.Cmd, bool) {
 	pl := a.showing()
 	// AND NO GESTURE REACHES A PAGE THAT IS UNDER THE COMPOSER LAYER. Its rows are
 	// drawn at the faintest tier precisely to say they are not the subject any
@@ -2176,14 +2254,25 @@ func (a *app) placeBodyPress(y int) (tea.Cmd, bool) {
 	if pl == nil || a.composer.open {
 		return nil, false
 	}
+	if point, ok := pl.(interface {
+		pressAt(*app, int, int) (tea.Cmd, bool)
+	}); ok {
+		return point.pressAt(a, x, y)
+	}
 	return pl.press(a, y)
 }
 
 // placeBodyHover selects the row reached by the pointer. The same cursor
 // drives keyboard actions, and a place repaints only when that row changes.
-func (a *app) placeBodyHover(y int) bool {
+func (a *app) placeBodyHover(x, y int) bool {
 	pl := a.showing()
-	return pl != nil && !a.composer.open && pl.hover(a, y)
+	if pl == nil || a.composer.open {
+		return false
+	}
+	if point, ok := pl.(interface{ hoverAt(*app, int, int) bool }); ok {
+		return point.hoverAt(a, x, y)
+	}
+	return pl.hover(a, y)
 }
 
 // placeBodyWheel is the wheel over one place: it walks that place's cursor, by
@@ -2191,10 +2280,15 @@ func (a *app) placeBodyHover(y int) bool {
 // does with it (app.go's wheel ladder). A place whose window follows its cursor
 // has no offset of its own to move, so a scroll and a selection are one gesture
 // here — the bargain the task page and home both already struck.
-func (a *app) placeBodyWheel(delta int) (tea.Cmd, bool) {
+func (a *app) placeBodyWheel(x, y, delta int) (tea.Cmd, bool) {
 	pl := a.showing()
 	if pl == nil || a.composer.open {
 		return nil, false
+	}
+	if point, ok := pl.(interface {
+		wheelAt(*app, int, int, int) (tea.Cmd, bool)
+	}); ok {
+		return point.wheelAt(a, x, y, delta)
 	}
 	return pl.wheel(a, delta)
 }
@@ -2203,8 +2297,8 @@ func (a *app) placeBodyWheel(delta int) (tea.Cmd, bool) {
 // from the last. `back` is `shift+tab`, the same circle walked the other way.
 //
 // THE CIRCLE IS THE BAR ([barPages]). `tab` is the bar walked by a key, so it
-// goes where the words are: the four, and the room you are standing in when it
-// is one of the three off the bar — from which `tab` goes on to home.
+// goes where the words are, and from a room off the bar, were there one, it
+// goes on to home.
 func nextPage(at page, back bool) page {
 	// `tab` walks the rooms, and the chats are the way out of them rather than
 	// one of them (place_chats.go), so the walk steps over the word.

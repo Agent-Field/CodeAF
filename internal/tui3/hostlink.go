@@ -44,15 +44,23 @@ import (
 // LinkSeam is what a door that opened this conversation over a connection can
 // tell the surface about that connection.
 //
-// It is functions rather than a handle for [StandingSeam]'s reason: the door
-// owns what the link IS and this package owns what a person reads, and a test
-// of "what does the status line say while it is reconnecting" should be a
-// string handed over rather than a pipe torn in half.
+// It is functions rather than a handle because the door owns what the link IS
+// and this package owns what a person reads, and a test of "what does the
+// status line say while it is reconnecting" should be a string handed over
+// rather than a pipe torn in half.
 //
 // The zero value is a surface with no connection to report — every local
 // session, every test, and every headless frame. Nothing half-works there: no
 // segment is drawn, no notice is looked for, and no question is asked about.
 type LinkSeam struct {
+	// SendRefusal reads known connection state before the composer spends a draft.
+	// Nil is a local connection with no remote-send gate.
+	SendRefusal func() string
+
+	// EngineBuild reads the latest welcome already held by the client. It
+	// changes after redial onto a replacement engine and never touches the wire.
+	EngineBuild func() string
+
 	// Note is the quiet true sentence about the link right now, and the empty
 	// string whenever there is nothing to say — which is almost always. It
 	// reads `reconnecting to devbox — trying for up to 5 minutes` while a
@@ -62,8 +70,7 @@ type LinkSeam struct {
 	// is laid out twice per frame and the frame turns thirty times a second, so
 	// a Note that reached for the wire would be a terminal that stopped
 	// repainting for as long as the far machine took to answer — on a link that
-	// had just died, ten seconds per frame ([hostStanding] in cmd/codeaf states
-	// the whole of that law about its own seam, and keeps a cache to obey it).
+	// had just died, ten seconds per frame.
 	//
 	// This one needs no cache, and that is a fact about the client rather than
 	// a hope: the sentence is built from a field the redial loop has already
@@ -145,9 +152,8 @@ type LinkSeam struct {
 // HeldQuestion is one card raised while no window was attached to the
 // conversation, as the far machine kept it.
 //
-// It is this package's own type and not internal/remote's, for [StandingSeam]'s
-// reason again — this package does not import the wire — and it is three of the
-// wire's four fields with the event already unwrapped.
+// It is this package's own type and not internal/remote's, and it is three of
+// the wire's four fields with the event already unwrapped.
 //
 // THE FOURTH IS THE STREAM IT BELONGS TO, AND IT IS DELIBERATELY NOT HERE. The
 // wire carries it so a surface can put a card back where it was in a room with
@@ -155,11 +161,11 @@ type LinkSeam struct {
 // goes — over the input, in the order the questions were raised — so a field
 // for it would be a field nobody reads.
 type HeldQuestion struct {
-	// Kind is which door answers this: "consent", "standing", "harness",
-	// "connect". A KIND THIS BUILD DOES NOT KNOW IS SKIPPED, which is the
-	// wire's stated contract: a newer engine holding a question this surface
-	// cannot draw must leave that question waiting for a build that can, rather
-	// than be drawn as something it is not or refuse the conversation.
+	// Kind is which door answers this: "consent", "harness" or "connect". A
+	// KIND THIS BUILD DOES NOT KNOW IS SKIPPED, which is the wire's stated
+	// contract: a newer engine holding a question this surface cannot draw must
+	// leave that question waiting for a build that can, rather than be drawn as
+	// something it is not or refuse the conversation.
 	Kind string
 	// Event is the event that raised it, so the card drawn is the card that
 	// would have been drawn live.
@@ -170,14 +176,13 @@ type HeldQuestion struct {
 	Since time.Time
 }
 
-// The four kinds this build draws. They are spelled here rather than imported
+// The three kinds this build draws. They are spelled here rather than imported
 // because this package cannot see internal/remote, and they are a closed list
 // on purpose — see [app.replayHeld] for what an unrecognised one does.
 const (
-	heldConsent  = "consent"
-	heldStanding = "standing"
-	heldHarness  = "harness"
-	heldConnect  = "connect"
+	heldConsent = "consent"
+	heldHarness = "harness"
+	heldConnect = "connect"
 )
 
 // ── 1. the note, on the status line ─────────────────────────────────────────
@@ -202,7 +207,7 @@ func (a *app) linkSegment() string {
 	if note := a.linkNote(); note != "" {
 		return note
 	}
-	if !a.hosted() || a.linkLatency <= 0 {
+	if !a.hosted() || !a.linkLatencyFresh() {
 		return ""
 	}
 	return a.host + " · " + latencyWord(a.linkLatency)
@@ -229,6 +234,24 @@ func (a *app) linkNoting() bool { return a.linkNote() != "" }
 // adds twelve empty round trips a minute rather than turning observation into
 // traffic.
 const hostPingEvery = 5 * time.Second
+
+// hostPingMargin tolerates a normal reply without keeping an unanswered reading.
+const hostPingMargin = time.Second
+
+func (a *app) linkLatencyFresh() bool {
+	return a.linkLatency > 0 && !a.linkLatencyAt.IsZero() && a.now().Sub(a.linkLatencyAt) < hostPingEvery+hostPingMargin
+}
+
+type linkLatencyExpiredMsg struct{ at time.Time }
+
+// linkLatencyExpiry repaints an idle bar even while its next ping is still waiting.
+func (a *app) linkLatencyExpiry() tea.Cmd {
+	if !a.linkLatencyFresh() {
+		return nil
+	}
+	at := a.linkLatencyAt
+	return surfaceTick(hostPingEvery+hostPingMargin, func(time.Time) tea.Msg { return linkLatencyExpiredMsg{at: at} })
+}
 
 // latencyHandful is the EWMA's effective window. A quarter of each new sample
 // moves the reading, so a brief spike is visible without making the status row
@@ -275,11 +298,12 @@ func (a *app) linkPingBack(msg linkPingMsg) {
 	if msg.err != nil || msg.elapsed <= 0 {
 		return
 	}
-	if a.linkLatency <= 0 {
+	if !a.linkLatencyFresh() {
 		a.linkLatency = msg.elapsed
 	} else {
 		a.linkLatency = (a.linkLatency*time.Duration(latencyHandful-1) + msg.elapsed) / latencyHandful
 	}
+	a.linkLatencyAt = a.now()
 	a.touch()
 }
 
@@ -315,7 +339,9 @@ func latencyWord(elapsed time.Duration) string {
 // surface has one way of saying those (app.go's [feed.note]) — the same road the
 // door's own entry notice takes on the first frame.
 func (a *app) takeLinkNotice() {
-	if a.link.Notice == nil {
+	// Updates can still arrive while quit waits for saving. They must leave
+	// unread sentences for the closing report because the window is leaving.
+	if a.quitting || a.link.Notice == nil {
 		return
 	}
 	if said := a.link.Notice(); said != "" {
@@ -329,17 +355,13 @@ func (a *app) takeLinkNotice() {
 // from before the status line's news crossed a connection. It is in the
 // engine-host sentences' own voice (cmd/codeaf's busyEngineHostSentence): the
 // machine is older, nothing is wrong, and it says when that changes.
-const newsSilenceNote = "this conversation's engine is an older codeaf, so the host and tok/s are not shown — they come back once it picks up this build"
+const newsSilenceNote = "this window uses an older background engine; host and tok/s are unavailable · /status shows the engine and window builds; reopening one window may keep the same engine"
 
 // sayNewsSilence says [newsSilenceNote] once per window, the first time a turn
 // that produced an answer ends on an engine that has sent no news.
 //
-// THE DEFECT IT ANSWERS. The news frames rode an existing wire version on
-// purpose, so a surface attached to an engine from before them — which the door
-// does, rather than retire a busy one — drew no `via` and no rate and nothing
-// saying why, and the owner read the gap as those two vanishing at random. The
-// engine's version is not the question; whether the news arrives is, so that is
-// what is asked ([LinkSeam.NewsSilent]).
+// THE DEFECT IT ANSWERS. The engine's version is not the question; whether the news
+// arrives is, so that is what is asked ([LinkSeam.NewsSilent]).
 //
 // AN ANSWER HAS TO HAVE ARRIVED, because that is what makes silence a fact. An
 // engine with the news posts a phase on every request it makes, so a turn that
@@ -406,11 +428,11 @@ func (a *app) askHeld() tea.Cmd {
 //
 // EACH ONE GOES THROUGH THE DOOR ITS LIVE TWIN GOES THROUGH ([app.event]), and
 // that is the whole design: this surface already knows how to draw a permission
-// question, a reminder asking to stand, a harness offer and an account request,
-// and every one of those answers back through a call keyed by the card's own id
-// rather than by the stream it came down. So a held card is not a second kind
-// of card — it is the same card, arriving by a different road, and the key that
-// answers it is the key that always answered it.
+// question, a harness offer and an account request, and every one of those
+// answers back through a call keyed by the card's own id rather than by the
+// stream it came down. So a held card is not a second kind of card — it is the
+// same card, arriving by a different road, and the key that answers it is the
+// key that always answered it.
 //
 // A KIND THIS BUILD DOES NOT KNOW IS SKIPPED AND NOT GUESSED AT. The far
 // machine may be a newer build holding a question this one has never drawn; a
@@ -430,7 +452,7 @@ func (a *app) replayHeld(msg heldMsg) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, q := range msg.questions {
 		switch q.Kind {
-		case heldConsent, heldStanding, heldHarness, heldConnect:
+		case heldConsent, heldHarness, heldConnect:
 		default:
 			continue
 		}

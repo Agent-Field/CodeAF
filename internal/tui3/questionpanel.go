@@ -11,11 +11,10 @@ import (
 
 // ── THE PANEL ───────────────────────────────────────────────────────────────
 //
-// A QUESTION HANGS ABOVE THE BOX AS ONE OBJECT (owner ruling 2026-09-11, frame
-// pick A). It is the one drawing every question with anything to weigh gets —
-// the model's own `ask`, a permission, a task proposal, a standing card, a
-// landing, a confirmation — and the chooser (questionchooser.go) is what decides
-// that a question has anything to weigh.
+// A QUESTION HANGS ABOVE THE BOX AS ONE OBJECT. It is the one drawing every question with
+// anything to weigh gets — the model's own `ask`, a permission, a task proposal, an
+// automation card, a landing, a confirmation — and the chooser (questionchooser.go) is
+// what decides that a question has anything to weigh.
 //
 //	╭─ ? Which storage for the session index? ─────────────── model asks ─╮
 //	│                                                                     │
@@ -161,8 +160,8 @@ func (a *app) questionPanelInside(q questionShown, width, inner, above int, edge
 		rows = append(rows, questionPanelGap+a.pal.dim(fit(a.questionWritingRow(q), inner-2)))
 		keyRow = a.pal.data("esc") + a.pal.dim(" back")
 	}
-	if len(edge) == 0 && a.questionPanelTyping(q) {
-		input, _, _ := a.inputBlock(inner - len(questionPanelGap))
+	if len(edge) == 0 && (q.continuation != nil || a.questionPanelTyping(q)) {
+		input := a.questionPreviewRows(q, inner-len(questionPanelGap))
 		for _, line := range input {
 			rows = append(rows, questionPanelGap+line)
 		}
@@ -391,14 +390,13 @@ func (a *app) questionPanelBodyIn(q questionShown, inner, evidence int) []string
 	// reaches, and a row a person could land the pointer on would make `enter`
 	// mean two things.
 	//
-	// THIS IS WHERE A QUESTION'S OWN DIM LINES GO, and the reason is the second
-	// key tier. The row UNDER the frame carries the quieter keys and nothing
-	// else — the owner's hints ruling put exactly `↑↓ choose · enter take it ·
-	// esc later` in the bottom edge and the dropped keys on one dim row below —
-	// so a sentence mixed in there is the "no hierarchy in the hints" that ruling
-	// exists to prevent. A line about the question belongs inside the object: one
-	// blank row, then `questionPanelGap + a.pal.dim(fit(line, room))`, which
-	// framed.draw then sets to the frame's one width.
+	// THIS IS WHERE A QUESTION'S OWN DIM LINES GO, and the reason is the second key tier. The
+	// row UNDER the frame carries the quieter keys and nothing else — put exactly `↑↓ choose
+	// · enter take it · esc later` in the bottom edge and the dropped keys on one dim row
+	// below — so a sentence mixed in there is the "no hierarchy in the hints" that ruling
+	// exists to prevent. A line about the question belongs inside the object: one blank row,
+	// then `questionPanelGap + a.pal.dim(fit(line, room))`, which framed.draw then sets to
+	// the frame's one width.
 	if row := a.questionScopeRow(q, room); row != "" {
 		rows = append(rows, "", row)
 	}
@@ -415,18 +413,10 @@ func (a *app) questionPanelBodyIn(q questionShown, inner, evidence int) []string
 			}
 		}
 	}
-	// AND A QUESTION WHOSE CLOCK ANSWERS SAYS WHAT A PERSON CAN DO ABOUT IT, on
-	// one dim line, INSIDE the frame (#954, and this is the place lane A and I
-	// agreed it goes).
-	//
-	// IT IS A SENTENCE, AND THE ROW UNDER THE FRAME IS THE SECOND TIER OF KEYS.
-	// The owner's hints ruling is that the bottom edge carries exactly
-	// `↑↓ choose · enter take it · esc later` and one dim row under it carries
-	// the rest of the KEYS, dropped right-to-left — so a sentence appended to
-	// that region is a third kind of thing in a place with a stated grammar, and
-	// the hierarchy it creates is the one that ruling exists to prevent. Inside
-	// the frame it is what it is: a fact about this question, under this
-	// question, in the same dim the panel's other asides wear.
+	// A question answered by its clock names the available action on a dim line
+	// inside the frame. The bottom edge carries the primary keys, and the row below
+	// carries secondary keys; mixing a sentence into either would obscure that
+	// hierarchy.
 	if aside := a.questionClockAside(q, room); aside != "" {
 		rows = append(rows, questionPanelGap+aside)
 	}
@@ -456,21 +446,34 @@ func (a *app) questionPanelContext(q questionShown, room int) []string {
 	if reason == "" || a.questionSubjectAt(q.question) >= 0 {
 		return nil
 	}
-	out := make([]string, 0, 2)
-	for i, line := range wrap(reason, room) {
-		if i >= questionPanelReasonRows {
-			break
-		}
+	lines := wrap(reason, room)
+	// A SENTENCE THAT DOES NOT FIT THE BOUND SAYS SO. Two rows used to be kept and
+	// the rest dropped without a mark, so a hand test (2026-11-19) read a refusal
+	// that ended at `switch it back on` and a continue card that ended at `copies
+	// that folder too: 174`: half a sentence with nothing to say it was half. The
+	// bound still holds, because the answers are what the card is for, but its last
+	// row carries the ellipsis.
+	if len(lines) > questionPanelReasonRows {
+		lines = lines[:questionPanelReasonRows]
+		last := questionPanelReasonRows - 1
+		lines[last] = fit(strings.TrimRight(lines[last], " ")+glyphMore, room)
+	}
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
 		out = append(out, questionPanelGap+a.pal.dim(line))
 	}
 	return out
 }
 
-// questionPanelReasonRows is how many rows the asker's sentence may take. Two,
-// because it is the one thing a person has to READ before they answer and half
-// a sentence is worse than two rows of one — and no more, because the answers
-// are what the panel is for.
-const questionPanelReasonRows = 2
+// questionPanelReasonRows is how many rows the asker's sentence may take.
+// Six, because it is the one thing a person has to READ before they answer and
+// half a sentence is worse than a few rows of one: the longest sentences a card
+// carries (the continue card for a big folder, the refusal for blind
+// pass-through switched off) are about thirty words, which is four rows on the
+// narrowest card and one or two on a wide one. Not more, because the answers
+// are what the panel is for, and a sentence longer than this ends in an
+// ellipsis rather than silently.
+const questionPanelReasonRows = 6
 
 // questionPanelTool is the name of the tool a permission is about, read off the
 // transcript's own row for the call so the panel and the row cannot name it two
@@ -974,7 +977,7 @@ func questionOtherAt(q session.Question) int { return len(q.Options) }
 // row at all.
 //
 // A QUESTION THAT TAKES WORDS TAKES THEM HERE. The ladder's last rung is "free
-// text: always available, never the only door" (docs/design/questions/DESIGN.md),
+// text: always available, never the only door",
 // and until this row existed the door was a letter nothing on screen named. The
 // two shapes that do NOT get it are the two where the answers ARE the question:
 // a confirmation, which takes no words at all ([questionTakesWords]), and any

@@ -1,23 +1,31 @@
 {
   "repository": "Agent-Field/furrow",
-  "tag": "v0.1.0",
-  "version": "0.1.0",
+  "tag": "v0.3.7",
+  "version": "0.3.7",
   "artifacts": {
     "darwin-amd64": {
       "asset": "furrow-darwin-amd64",
-      "sha256": "07998fe49a2aa19f4ed08755b9dea65a48b08d1fd680b58528c55b3579cb6852"
+      "sha256": "d7461a77f434fea744719201a0fac3bed7ddfbcf71297b4634134c7c35fcbbea"
     },
     "darwin-arm64": {
       "asset": "furrow-darwin-arm64",
-      "sha256": "1093751669e56b576a2b658fbd9c4529caaf3567eaa09c9f76e0d5db02f8fa16"
+      "sha256": "9bcd074184271f63deb11b748a1f51db390621ec1541a42645007dba84072f95"
     },
     "linux-amd64": {
       "asset": "furrow-linux-amd64",
-      "sha256": "c7f87ede6f352aad05d3aea42517eac9c86609adeb625187286411492663e2b4"
+      "sha256": "63fc4edf565576a7d767606441b8daa15a66d126a9508002c47ddacc9a6dccbf"
     },
     "linux-arm64": {
       "asset": "furrow-linux-arm64",
-      "sha256": "89f13d506f2f7f54d2c8920c53b5784f0b0188ae70f758e912b71bfefdf1d1d6"
+      "sha256": "93d1e64d16f82c0030f1a667725cea695cc2a11f12b73aeea05fcc9a862fb480"
+    },
+    "windows-amd64": {
+      "asset": "furrow-windows-amd64.exe",
+      "sha256": "beaa63bbfdad5ac1cd1776ada43879acc0315e53600e71cf4abad929cc25a53b"
+    },
+    "windows-arm64": {
+      "asset": "furrow-windows-arm64.exe",
+      "sha256": "07030ec4bf41aa29ec45ea0ffbf145701bfd7b2ee0157c7a1a5118f7b7d7d288"
     }
   }
 }

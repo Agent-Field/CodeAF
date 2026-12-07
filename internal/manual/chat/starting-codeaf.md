@@ -1,6 +1,6 @@
 # What codeaf is, and how you start it
 
-## What codeaf is
+## What codeaf is — how to start codeaf
 
 codeaf is a working colleague in a terminal. You talk to it in ordinary language,
 and it works in the directory you started it in — reading, writing, running
@@ -15,7 +15,8 @@ One terminal can hold several at once — up to eight, each on its own project, 
 in front and the rest running behind it; `tab` and home move between them. It is
 not a background service and it does not keep working after you close the window:
 the work happens while you are here, except for jobs and tasks it has already
-started, which have their own rules.
+started, which have their own rules, and automations — reminders, scheduled work and
+watches — which run on a clock only while a codeaf window is open (*Automations*).
 
 ## What it is called
 
@@ -37,12 +38,13 @@ name that appeared in one early wordmark and never shipped a release.
 Three things you already have keep working, so nothing on your machine has to be
 moved by hand:
 
-- **Your state folder.** The first time the renamed build starts it renames
+- **Your state folder.** The first real start of the renamed build renames
   `~/.aforge` to `~/.codeaf` and tries to leave a link behind at the old path, so a
   `PATH` line pointing at `~/.aforge/bin`, a login item, a running daemon or a
   script of your own still resolves. It happens once, it never overwrites a
   `~/.codeaf` directory that is already there. If the move itself cannot be done,
-  it says so and carries on reading the old folder.
+  it says so and carries on reading the old folder. Asking for version, help
+  or the manual does not perform this adoption or create the link.
 - **Your environment variables.** A variable spelled `AFORGE_…` is still read
   wherever the `CODEAF_…` one is unset or empty — `AFORGE_HOME` still moves the state
   folder, for example. Set the new spelling when you next edit that file;
@@ -54,7 +56,12 @@ moved by hand:
 If you have seen “CodeAF” as the name of a coding harness in a benchmark table,
 that is a different program and nothing here talks to it.
 
-## Starting it
+## Starting it — how do I start codeaf
+
+Opening a chat lets you read and draft while its first local save finishes.
+The next tool call and a move to another device still wait for saving; opening
+the screen does not mean the chat is ready to move. A saving failure is reported
+instead of silently discarding the pending work.
 
 | What you type | What you get |
 | --- | --- |
@@ -64,20 +71,21 @@ that is a different program and nothing here talks to it.
 | `codeaf resume` | the chat, opened on the picker of earlier conversations |
 | `codeaf chat --host devbox` | the chat here, the work on another machine |
 
-**The very first launch on a machine with nothing configured** opens on a short setup
-instead — connect OpenRouter in your browser, check the chat model, set the spending rails —
-and then on the empty conversation. The preference questions are shown once. The
-OpenRouter step returns on any later local interactive launch while no key exists,
-including a named or resumed conversation using the default service, and `enter` on an
-unsent message brings it back without clearing the draft. A conversation on a connected
-direct service's model sends without an OpenRouter key and does not open that step. The
-getting-started page has the whole flow. First run does not offer Codex; connect a
-ChatGPT plan later from the Codex row in `/connect` or with `codeaf connect codex`.
+**The very first launch on a machine with nothing configured** begins with **choose a
+model provider**. The chooser puts the built-in providers in one list.
+On a short terminal the key hint yields first, and the list scrolls as you move
+the selection.
+The chosen provider's connection screen follows, then the chat model and daily limit.
+Ollama asks for no key. OpenRouter and Codex say `enter connects in browser` on their
+connection screens and wait for Enter before opening sign-in. `alt+left` returns to provider choice; `esc` skips an idle setup
+screen. The preference questions appear once. When a later local conversation still
+needs a provider, the chooser returns without clearing its draft. A working connection
+bypasses provider selection. The getting-started page describes the whole flow.
 
 A `--once` or piped run cannot open a browser. When its model uses the keyless default
 service it stops at the door with `codeaf chat needs a model to talk with.` Its next line
-says to run bare `codeaf` in a terminal to connect OpenRouter, or to export
-`OPENROUTER_API_KEY` (or `OPENAI_API_KEY`). A connected direct service can carry that run
+says to run bare `codeaf` in a terminal to choose a model provider, or to export
+`OPENROUTER_API_KEY`. A connected direct service can carry that run
 instead. A custom `CODEAF_BASE_URL` is never offered the OpenRouter connection.
 That variable still changes only the default service. To add a supported second place
 models come from, connect a service through `/connect`; the [services page](services.md)
@@ -191,8 +199,8 @@ turn before recording your message or calling a model.
 
 A turn already running and work already delegated may finish. These are not hard
 reservations across every concurrent task, so the final bill can exceed a limit.
-`/budget` remains a separate conversation spending limit; the stricter dollar limit
-applies. Launch limits are changed by relaunching with different flags. A refusal
+`/budget conversation` remains a separate conversation spending limit; the stricter
+dollar limit applies. Launch limits are changed by relaunching with different flags. A refusal
 states which launch limit was reached.
 
 The local persistent host carries these launch settings. Explicit `--host` still
@@ -692,8 +700,7 @@ one move. Nothing is copied out first and nothing is mirrored anywhere else.
 
 codeaf removes a conversation of its own accord in exactly one case: one you **started in a
 temp directory**, seven days after you last said anything to it. Every other conversation
-under `~/.codeaf/v3/projects/` stays whatever its age. See *What gets cleaned up, and when*
-on the keeping-an-eye page.
+under `~/.codeaf/v3/projects/` stays whatever its age.
 
 **Three ways to keep the work instead**, all of them before the fact rather than after:
 
@@ -768,7 +775,7 @@ second terminal while codeaf is running.
 the screen.** That is on purpose: codeaf takes over the whole terminal, so a warning
 printed to it would land spliced into the middle of what you are typing and be gone with
 the next redraw. It holds internal warnings, recovered internal faults with their stacks,
-and notes about things codeaf fell back from — the kind of thing to send along if you are
+notes about things codeaf fell back from, and the cause of a save that failed at quit — the kind of thing to send along if you are
 reporting something odd. The redirect lasts exactly as long as the conversation is up, and
 ordinary output goes back to the terminal when you quit.
 
@@ -798,3 +805,63 @@ will tell you so instead of inventing an answer.
 ## /drafts and the ↑ walk — cleared drafts come back too
 
 `ctrl+u`, a conversation switch, any clear that empties the whole box — codeaf pushes the draft onto a ring of ten (the kill ring, `draftring.go`). The usual `↑` walk, which used to answer about the sent lines, now visits the ring first, dim in front of the sent history. `/drafts` opens the same ring as its own page: a list with `enter` restorer over what is left in the box (that box, too, joins the ring before the restored line takes it), and `d` letting one go for good. A cleared draft is never lost and never keeps its place in the ring once it lands back in the box.
+
+Even with no cleared drafts, the page draws its heading and the line `no cleared draft is waiting`.
+
+## I changed or unset my API key in the shell but codeaf still uses the old one — your key was not accepted for this model — codeaf ignores my OPENAI_API_KEY
+
+A folder's engine keeps the environment it started with. When you open codeaf from
+a terminal with changed keys or settings, it restarts by itself if no window is
+attached, no turn is running, no question is waiting, and no background task, job
+or run is going. The window says `the engine restarted to pick up this terminal's environment`.
+Saved conversations reopen from their journals. Changes to `PWD`, `TERM` or `PATH`
+do not restart it.
+
+If the engine is still in use, codeaf joins it and says it started with a different
+environment. Close its other windows or let its work finish, or copy
+`codeaf engine --stop --workspace <dir>` from that line and open codeaf again.
+For example:
+`codeaf engine --stop --workspace '/tmp/my project'`.
+Stopping ends any work still running there; quote spaces and escape apostrophes,
+as in `codeaf engine --stop --workspace '/tmp/it'\''s project'`.
+`codeaf engine --status --workspace <dir>` and `--status-all` report a known
+environment difference; an engine without a recorded environment is joined.
+
+On OpenRouter, keys are tried in this order: `OPENROUTER_API_KEY`, the key saved
+in your profile, then `OPENAI_API_KEY` only if it starts with `sk-or-`.
+An OpenAI key such as `sk-proj-…` or `sk-…` is not sent to OpenRouter or copied
+into the profile. A custom `CODEAF_BASE_URL` keeps the order `OPENROUTER_API_KEY`,
+`OPENAI_API_KEY` of any shape, then the profile key.
+
+`codeaf doctor` names which key is in use and explains an unused `OPENAI_API_KEY`
+without printing it. A key saved by `codeaf connect openrouter` or `/settings`
+reaches a conversation when you next open it or switch models;
+`OPENROUTER_API_KEY` still wins. `your key was not accepted for this model` means
+the provider refused the key; doctor helps find the source to replace.
+
+## Chats on another computer and hosted relay storage
+
+Pairing and live `--at` access work while hosted relay storage is off. Hosted storage is off by default while its privacy terms are being finished, so chats are not stored on the relay until approval; they still move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). After pairing, request access in Settings → Devices → relay storage → enter. The panel shows the public request code and link as well as opening a browser. Sync starts by itself after a background reading sees approval; `/status` refreshes it without holding up the chat. A self-hosted `codeaf relay --store <directory>` needs no request.
+
+## Relay storage is off — a notice in an open chat
+
+A paired account with storage off sees one of two notices once when a chat first tries to sync. While blind pass-through carries your chats it says `chats move between your computers by blind pass-through while both run codeaf; keys, memories, teams and preferences wait for relay storage (request access in Settings under Devices)`, because the chats are not stuck and only what needs the relay's storage waits. When blind pass-through is off or unavailable (see *Turn off blind pass-through*), it says `relay storage is off for this account, so chats stay on this computer; request access in Settings under Devices`. If access is withdrawn after syncing starts, the chat shows it once again. This appears in the window showing the chat, including an already-open window. Your chats keep saving on this computer.
+
+## Starting after an upgrade — standing orders and rules from an earlier version
+
+Standing orders and rules stored by an earlier chat version were not carried over.
+If this home's `v3/standing/` contains old items, its first interactive launch
+shows a notice once on Home and in the conversation: `They were not carried over.`
+The notice says `Recreate schedules in /automations and rules with /remember.`
+
+The list is `<codeaf home>/v3/standing-upgrade-report.txt`, normally
+`~/.codeaf/v3/standing-upgrade-report.txt`. It gives each item's original words,
+instruction, workspace, schedule, status and source file. Paused and retired items
+are separate from active counts; unreadable and unknown-format files are named
+without guessing. The report is saved before the home remembers the notice. If
+saving fails, a later interactive launch tries again. Headless starts do not
+consume it. A remote home's notice and report belong to that remote home.
+
+The old `v3/standing/` is untouched. Recreate schedules in `/automations` and rules
+with `/remember`, checking their scope and limits. Nothing is imported or run
+from the report, and a home without old items has no notice.

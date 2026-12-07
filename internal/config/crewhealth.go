@@ -65,6 +65,10 @@ type CrewAccountState struct {
 	CreditKnown bool
 	CreditUSD   float64
 	ResetAt     time.Time
+	// ReadAt is when the account was read. A positive balance lifts a payment
+	// refusal only when it was read after that refusal; a reading with no
+	// time lifts nothing.
+	ReadAt time.Time
 }
 
 // CrewAccounts is the OPTIONAL adapter that primes route health for providers
@@ -112,10 +116,13 @@ func crewHealthAt(profileDir string) crewHealth {
 	if CrewRouteHistory != nil {
 		history = CrewRouteHistory(profileDir)
 	}
-	h := crewHealthOf(history, time.Now())
-	// AN OPENROUTER BALANCE KNOWN TO BE LOW ([CreditsLowAt]) is an account out
-	// of credit before any call is made: the seats reach for free routes and
-	// the crew line says so, instead of a first paid call being refused.
+	now := time.Now()
+	// A refusal of a credential no longer in force, or of credit since found,
+	// holds nothing back ([crewHeldAgainstNow]).
+	h := crewHealthOf(crewHeldAgainstNow(profileDir, history, now), now)
+	// With free-route opt-in, a low OpenRouter balance steers automatic seats
+	// toward free routes. Without it, a small positive balance remains usable
+	// until a real payment refusal or known-zero account says otherwise.
 	if useFreeDefaultsAt(profileDir) {
 		h.unaffordable[modelsource.DefaultID] = true
 		h.lowBalance = map[string]bool{modelsource.DefaultID: true}
@@ -273,10 +280,12 @@ func forgetCrewHealth() {
 func crewHealthCached(profileDir string) crewHealth {
 	crewHealthCache.mu.Lock()
 	defer crewHealthCache.mu.Unlock()
-	if crewHealthCache.dir == profileDir && time.Since(crewHealthCache.at) < crewHealthFresh {
+	generation := SettingsGeneration()
+	if crewHealthCache.dir == profileDir && crewHealthCache.generation == generation && time.Since(crewHealthCache.at) < crewHealthFresh {
 		return crewHealthCache.health
 	}
 	crewHealthCache.dir, crewHealthCache.at, crewHealthCache.health = profileDir, time.Now(), crewHealthAt(profileDir)
+	crewHealthCache.generation = generation
 	return crewHealthCache.health
 }
 
@@ -288,6 +297,9 @@ var crewHealthCache struct {
 	dir    string
 	at     time.Time
 	health crewHealth
+	// generation is the settings generation it was read at: a key written, a
+	// key the app handed over, a credit reading, is seen by the next call.
+	generation uint64
 }
 
 // usable is the routes this health leaves, with their learned failure rates.
@@ -306,39 +318,47 @@ func (h crewHealth) usable(routes []crewroute.Route) []crewroute.Route {
 	return out
 }
 
-// crewCandidatesNoticed is [CrewCandidatesAt] with the one notice a decision
-// carries when it had to reach for free routes.
-//
-// WHEN NOTHING PAID CAN BE REACHED, THE FREE POOLS ARE USED — whatever the
-// free-routes row says — because a task on a free pool is better than a task
-// that cannot start, and the line says so: a free pool may log what it is
-// sent. A paid route coming back (a paid call answering, a provider reporting
-// credit) puts the next task back on normal routing on its own.
+// crewCandidatesNoticed keeps the automatic candidate set within the person's
+// free-route choice, even when every paid account is out of credit.
 func crewCandidatesNoticed(profileDir string, health crewHealth) ([]crewroute.Candidate, string) {
 	rule, providers, off := CrewAllowedAt(profileDir), CrewProvidersAt(profileDir), CrewProvidersOffAt(profileDir)
 	facts := crewRouteFacts{free: CrewFreeRoutesAt(profileDir), health: health}
 	candidates := off.Candidates(crewCandidatesWith(rule, providers, facts))
-	if facts.free || len(health.unaffordable) == 0 || anyPaidRoute(candidates) {
-		return candidates, ""
+	if facts.free && len(health.unaffordable) > 0 && onlyFreeRoutes(candidates) {
+		return candidates, "free routes in use (may log prompts) · credit unavailable on " + strings.Join(crewSet(health.unaffordable), ", ")
 	}
-	facts.free = true
-	withFree := off.Candidates(crewCandidatesWith(rule, providers, facts))
-	if len(withFree) == len(candidates) {
-		return candidates, ""
-	}
-	return withFree, "free routes in use (may log prompts) · credit unavailable on " + strings.Join(crewSet(health.unaffordable), ", ")
+	return candidates, ""
 }
 
-// anyPaidRoute is whether any candidate is reachable on a route that bills.
-func anyPaidRoute(candidates []crewroute.Candidate) bool {
+// A notice names free routes only when every available route is free; an
+// empty candidate set or a subscription/local alternative is not free use.
+func onlyFreeRoutes(candidates []crewroute.Candidate) bool {
+	found := false
 	for _, c := range candidates {
 		for _, r := range c.Routes {
-			if r.Kind == crewroute.Metered {
-				return true
+			if r.Kind != crewroute.Free {
+				return false
 			}
+			found = true
 		}
 	}
-	return false
+	return found
+}
+
+// AutomaticCrewRungs excludes free pools from automatic substitution while the
+// switch is off. An explicit pin is resolved separately and is never rewritten.
+// Check again when selecting a saved ladder: a task can outlive a settings edit.
+func AutomaticCrewRungs(profileDir string, rungs []crewroute.Pick) []crewroute.Pick {
+	if CrewFreeRoutesAt(profileDir) {
+		return rungs
+	}
+	out := make([]crewroute.Pick, 0, len(rungs))
+	for _, rung := range rungs {
+		if rung.Kind != crewroute.Free && !crewroute.IsFree(rung.Send) {
+			out = append(out, rung)
+		}
+	}
+	return out
 }
 
 // crewSet is a set's members in order.
@@ -395,16 +415,40 @@ func (e ErrCrewUnreachable) Error() string { return e.Action }
 // LogCrewRoute writes one seat's first-call outcome on its route: answered
 // (kind empty), or failed with a route-failure kind and when the route said it
 // may be asked again.
+//
+// IT KNOWS NOTHING OF THE CREDENTIAL THE CALL WAS SENT WITH, and does not guess
+// it from the settings in force now: a key changed while the call was in
+// flight would be blamed for the old key's refusal. Its refusals are written
+// unprinted, and lifted only by a credential change recorded after them
+// ([crewCredentialsSeen]); a caller that took the [CrewDispatch] fact when it
+// sent the call writes it with [LogCrewRouteSent].
 func LogCrewRoute(profileDir, call string, d crewroute.Decision, repo, title string, seat crewroute.Seat, pick crewroute.Pick, kind string, until time.Time) {
+	LogCrewRouteSent(profileDir, call, d, repo, title, seat, pick, kind, until, CrewDispatch{})
+}
+
+// LogCrewRouteSent is [LogCrewRoute] for a call whose [CrewDispatch] fact was
+// taken when it was sent: a refusal is written against the print of the
+// credential that call carried, and holds nothing against any other.
+func LogCrewRouteSent(profileDir, call string, d crewroute.Decision, repo, title string, seat crewroute.Seat, pick crewroute.Pick, kind string, until time.Time, sent CrewDispatch) {
 	if kind != "" {
 		// A FAILURE IS SEEN BY THE VERY NEXT CALL, not a few seconds later:
 		// the cache that spares every request a read of the log is dropped.
 		forgetCrewHealth()
 	}
-	router.LogCrewRoute(ProfilePath(profileDir, ""), call, CrewRecordOf(d, repo, title), router.CrewRouteOutcome{
+	outcome := router.CrewRouteOutcome{
 		Seat: string(seat), Send: pick.Send, Provider: pick.Provider,
 		Paid: pick.Kind == crewroute.Metered, Kind: kind, Until: until,
-	})
+	}
+	if crewCredentialRefusal(kind) {
+		// THE REFUSAL IS WRITTEN AGAINST THE CREDENTIAL IT REFUSED — the print
+		// taken when the call was sent, never the credential itself. Before
+		// it is written, a change of credential since the last reading is
+		// recorded, so it is dated before this refusal and never mistaken for
+		// a reconnect after it.
+		outcome.Cred = sent.Cred
+		crewCredentialsSeen(profileDir, []string{pick.Provider}, time.Now())
+	}
+	router.LogCrewRoute(ProfilePath(profileDir, ""), call, CrewRecordOf(d, repo, title), outcome)
 }
 
 // CrewRescue is the last of a seat's ladder, after everything the router
@@ -414,6 +458,7 @@ func LogCrewRoute(profileDir, call string, d crewroute.Decision, repo, title str
 // ([crewroute.Decision.Ladder]).
 func CrewRescue(profileDir string, class crewroute.Class, seat crewroute.Seat, chatModel string) []crewroute.Pick {
 	health := crewHealthAt(profileDir)
+	rule := CrewAllowedAt(profileDir)
 	var out []crewroute.Pick
 	seen := map[string]bool{}
 	add := func(send string) {
@@ -429,10 +474,19 @@ func CrewRescue(profileDir string, class crewroute.Class, seat crewroute.Seat, c
 		// NOT EVEN THE PERSON'S OWN MODEL rides an account that just said it
 		// is out of credit, or a key that was just refused: the conversation
 		// running on it proves the model, not the account.
+		if pin.Kind == crewroute.Free && !CrewFreeRoutesAt(profileDir) {
+			return
+		}
 		if health.disconnected[pin.Provider] || (pin.Kind == crewroute.Metered && health.unaffordable[pin.Provider]) {
 			return
 		}
 		if model, known := crewCatalogModel(send); known && !crewroute.Seatable(seat, crewroute.Candidate{Model: model, Routes: []crewroute.Route{{Send: pin.Send}}}) {
+			return
+		}
+		// NO RESCUE OUTSIDE THE ALLOWED MODELS: the last crew that worked and
+		// the person's own model are rescues only where the rule admits them
+		// on the route they would run.
+		if !crewPinAdmitted(rule, send, pin.Provider) {
 			return
 		}
 		out = append(out, crewroute.Pick{Seat: seat, Model: pin.Model, Provider: pin.Provider, Send: pin.Send, Kind: pin.Kind})
@@ -445,17 +499,13 @@ func CrewRescue(profileDir string, class crewroute.Class, seat crewroute.Seat, c
 	return out
 }
 
-// crewFreeRescue is the seat on a free pool when EVERY PAID ROUTE IS OUT OF
-// REACH — the free-routes switch off or on. With the switch on the pools are
-// already routes on the seat's ladder; with it off they are used only here,
-// and the crew line says so ([crewCandidatesNoticed]'s notice). The best few
-// free picks for the seat, each a different model, so a pool at its limit
-// leaves the next.
+// crewFreeRescue offers the best few allowed free pools only after explicit
+// free-route opt-in. An empty paid balance never grants that permission.
 func crewFreeRescue(profileDir string, class crewroute.Class, seat crewroute.Seat, health crewHealth) []crewroute.Pick {
-	candidates, notice := crewCandidatesNoticed(profileDir, health)
-	if notice == "" {
+	if !CrewFreeRoutesAt(profileDir) {
 		return nil
 	}
+	candidates, _ := crewCandidatesNoticed(profileDir, health)
 	var free []crewroute.Candidate
 	for _, c := range candidates {
 		var routes []crewroute.Route
@@ -499,9 +549,16 @@ var CrewLastGood = func(profileDir string) *router.CrewRecord {
 }
 
 // crewRescued is a decision the router could not form for want of a seat,
-// formed with that seat on its rescue: the last good crew's model, then the
-// person's own. Nothing to rescue it with is the one action.
-func crewRescued(profileDir string, req crewroute.Request, health crewHealth, chatModel string, cause error) (crewroute.Decision, error) {
+// formed with that seat on its rescue: the last good crew's model, then a free
+// pool of an allowed model — ONLY EVER A MODEL THE ALLOWED MODELS ADMIT.
+//
+// THE PERSON'S OWN CHAT MODEL IS NOT A RESCUE AT ADMISSION. A role with nothing
+// allowed to run on is a question for the person ("allow a model, or pin
+// one"), answered with a typed refusal naming the role and why each model was
+// turned away ([crewroute.NoEligibleError]) — not a task quietly started on a
+// model they never allowed for it. (Inside a running task the seat's ladder may
+// still reach the chat model when the rule admits it: [CrewRescue].)
+func crewRescued(profileDir string, req crewroute.Request, health crewHealth, cause error) (crewroute.Decision, error) {
 	var missing crewroute.NoCandidateError
 	if !errors.As(cause, &missing) {
 		return crewroute.Decision{}, cause
@@ -512,9 +569,9 @@ func crewRescued(profileDir string, req crewroute.Request, health crewHealth, ch
 	}
 	var rescued []string
 	for tries := 0; tries < len(crewroute.Seats); tries++ {
-		rescue := CrewRescue(profileDir, req.Class, missing.Seat, chatModel)
+		rescue := CrewRescue(profileDir, req.Class, missing.Seat, "")
 		if len(rescue) == 0 {
-			return crewroute.Decision{}, ErrCrewUnreachable{Action: health.crewAction()}
+			return crewroute.Decision{}, crewNoEligible(profileDir, missing.Seat, ErrCrewUnreachable{Action: health.crewAction()})
 		}
 		r := rescue[0]
 		pins[missing.Seat] = crewroute.Pin{Model: r.Model, Provider: r.Provider, Send: r.Send, Kind: r.Kind}
@@ -535,5 +592,5 @@ func crewRescued(profileDir string, req crewroute.Request, health crewHealth, ch
 			return crewroute.Decision{}, err
 		}
 	}
-	return crewroute.Decision{}, ErrCrewUnreachable{Action: health.crewAction()}
+	return crewroute.Decision{}, crewNoEligible(profileDir, missing.Seat, ErrCrewUnreachable{Action: health.crewAction()})
 }

@@ -3,6 +3,7 @@ package tui3
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,8 +12,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/chatlist"
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
 
@@ -127,10 +129,22 @@ func homeTick(gen int) tea.Cmd {
 // been closed and reopened re-arms nothing either, which is how there stays one
 // clock.
 func (a *app) homeBeat(gen int) tea.Cmd {
-	if !a.at(pageHome) || gen != a.homeGen {
+	if !a.at(pageHome) {
+		if !a.watchesConversation() {
+			return a.tendWatch(a.devicesCardOpen())
+		}
+		// Closing home advances its generation once. Its one outstanding tick
+		// now belongs to the open conversation; older visits cannot start a
+		// second chain, and the directory keeps its adaptive polling pace.
+		if gen != a.homeGen && gen+1 != a.homeGen {
+			return nil
+		}
+		return tea.Batch(a.pollMachines(a.now()), homeTick(a.homeGen))
+	}
+	if gen != a.homeGen {
 		return nil
 	}
-	a.refreshHome()
+	refresh := a.refreshHomeLater()
 	a.refreshCreditWarnings()
 	// AND THE ROW A MOVE LEFT BEHIND IS AIMED AT AGAIN, because the reading above
 	// has just put the cursor back on this window's own conversation and the row
@@ -140,7 +154,7 @@ func (a *app) homeBeat(gen int) tea.Cmd {
 	// THE BEAT REBUILDS THE LIST AND THE CURSOR FOLLOWS ITS CONVERSATION
 	// ([homeView.build]), so the row the card is about may be a row nothing has
 	// read for. It is an arrival like a key (homecardread.go).
-	asked := tea.Batch(a.refreshHomeCard(a.now()), a.refreshGridReadings(a.now()), a.askEngines())
+	asked := tea.Batch(refresh, a.refreshHomeCard(a.now()), a.refreshGridReadings(a.now()), a.askEngines())
 	// A task starting in another window arrives on this beat, and the spinner it
 	// earns needs the fast clock — woken here because this is the only moment
 	// home learns anything ([app.homeAnimating]; paint keeps it turning and lets
@@ -204,7 +218,7 @@ const homeGutter = 4
 // of home's "while you were away": no notification, no banner, one cell of one
 // row saying something finished here (see [homeView.seen]).
 //
-// ── THE TWO MARKS THE DESIGN RE-SPELLED (owner-signed, FIDELITY.md item 4) ───
+// ── THE TWO MARKS THE DESIGN RE-SPELLED ───
 //
 // `?` AND NOT `▲` FOR A ROW THAT HAS STOPPED ON YOU. The triangle was this
 // screen's own invention and it was the wrong shape twice over: a warning
@@ -413,6 +427,13 @@ type homeRowKind uint8
 // line that says nothing.
 const homeEmptyRow homeRowKind = 230
 
+// homeMachineRow is ONE CHAT ON ANOTHER MACHINE in the sessions panel
+// (homepanel_machines.go). It is numbered outside the iota block for
+// [homeEmptyRow]'s reason. A row that carries its chat ([homeLine.remote]) is a
+// cursor stop and enter runs the offer it makes ([app.homeMachineEnter]); the
+// dim `other machines unreachable` line under the list carries none and is not.
+const homeMachineRow homeRowKind = 231
+
 const (
 	// homeHeading is a project's name. It is not a cursor stop: there is
 	// nothing to do to a project, and a cursor that had to be walked past every
@@ -450,21 +471,6 @@ const (
 	homeAction
 	// homeBlank is the empty line between projects.
 	homeBlank
-	// homeItem is ONE STANDING ITEM — a reminder, a watch, a rule, an overnight
-	// job — under the project it belongs to (homestanding.go). It is a cursor
-	// stop and it answers three keys: enter opens the conversation that asked
-	// for it, p pauses it, s stops it.
-	//
-	// It is a kind of its own and not a conversation with a different glyph,
-	// because the two objects have two lives and two doors: a conversation is
-	// opened, an item is opened THROUGH — the door it offers is the chat that
-	// made it, which is provenance and not identity.
-	homeItem
-	// homeItemFold is the band's tail — "…2 more keeping an eye" — and it is a
-	// DOOR exactly as [homeQuiet] is, with the same two marks and the same
-	// gestures. A line that says work is being hidden and cannot be asked to
-	// stop hiding it is a dead end somebody hits and gives up at.
-	homeItemFold
 	// homeProject is ONE WHOLE PROJECT ON ONE LINE — `▸ wisp   6 · 2d` — under
 	// the rule, and it is a cursor stop and a DOOR: enter or → opens it IN
 	// PLACE, where it becomes a block shaped like a tier-one project with a `▾`
@@ -497,16 +503,19 @@ type homeLine struct {
 	says string
 	// row is the conversation, for [homeSession].
 	row session.SessionRow
+	// remote is the chat on another machine a [homeMachineRow] stands for, and
+	// nil on the line that only says the machines cannot be reached.
+	remote *chatlist.Row
 	// quiet is how many conversations the collapsed line stands for, and since
 	// when nobody has been in them. folded says the line is hiding them right
 	// now; an expanded project keeps the line as the way back.
 	quiet  int
 	since  time.Time
 	folded bool
-	// bare marks a heading over a project with NO conversations in it, which is
-	// on the screen because something is keeping an eye on that workspace
-	// (homestanding.go's [app.readBareBands]).
-	bare bool
+	// folder is the folder a row belongs to when it is not a conversation's —
+	// an automation's workspace, on the `automations` panel — which is what
+	// `ctrl+o` opens from it ([homeRowFolder]).
+	folder string
 	// proj is the WHOLE project, for [homeProject]: a folded project line says
 	// how many conversations it holds and what is happening in them, and an
 	// opened one carries the same line as its heading. It is the project as the
@@ -539,12 +548,6 @@ type homeLine struct {
 	// have to find the row again in a project index the window it is opening has
 	// not read yet — and would have nothing to show until it did.
 	task *session.TaskIndexEntry
-	// item is the standing item, for [homeItem], and view carries the two facts
-	// about NOW that the document does not hold (homestanding.go's
-	// [StandingItemView]). They are resolved when the row is built, so a row and
-	// the card beside it can never disagree about whether something is firing.
-	view StandingItemView
-	item standing.Item
 	// cmd is the command a [homeCommand] row offers — a pointer into the one
 	// command table (commands.go), which is built once at init and never
 	// rewritten, so a row can hold it without the staleness a world index would
@@ -554,16 +557,6 @@ type homeLine struct {
 	// index into [homeView.comp]'s lines, which are rebuilt with this list
 	// (homeat.go).
 	comp int
-}
-
-// homeBare is one project home knows only through the things keeping an eye on
-// it. It carries a [session.Project] because everything downstream — the
-// heading, the fold, the item rows — reads one, and the time separately because
-// [session.Project.At] is a question about conversations and this project has
-// none.
-type homeBare struct {
-	project session.Project
-	at      time.Time
 }
 
 // homeView is the whole surface's state. The zero value is closed, which is
@@ -609,8 +602,7 @@ type homeView struct {
 	// DOOR — a panel whose heading names a place ([homeHeadAt],
 	// [app.homeHeadDoor]) — or -1. A heading is no cursor stop, so [hover] never
 	// lands on one; this is the one fact the pointer adds to a heading, and it
-	// is drawn as an underline under the word rather than a ground (owner,
-	// 2026-09-17: a clickable heading should say so under the mouse).
+	// is drawn as an underline under the word rather than a ground.
 	headHover int
 	// projectHover underlines a clickable project without moving the list cursor.
 	projectHover int
@@ -636,9 +628,11 @@ type homeView struct {
 	// mode and nothing to switch: a person's fingers should not have to choose
 	// what a word is for before they have finished typing it.
 	box editor
+	// The tray belongs to Home's next message, never to the conversation behind it.
+	chips []chip
 	// carrying says the tray this box's next message would take with it is
-	// holding something ([app.chips], attach.go). It is a COPY of a fact that
-	// lives on the app, kept the way [homeView.exchanges] is and for the same
+	// holding something ([homeView.chips], attach.go). It is a COPY of a fact that
+	// lives on this view, kept the way [homeView.exchanges] is and for the same
 	// reason: every question this screen asks about "is anything typed" is asked
 	// from a method on the view, and a file dropped on home leaves NOTHING in the
 	// box — an ordinary file rides the tray and writes no token — so a screen
@@ -668,33 +662,6 @@ type homeView struct {
 	// It outlives a rescan and a query, because folding is a thing a person did
 	// and not a thing the data said.
 	expanded map[string]bool
-	// items is each project's standing band, keyed by the project's BUCKET
-	// directory, as it stood at the last reading (homestanding.go). It is held
-	// beside the world rather than read per frame for [app.homeHeld]'s reason:
-	// the column is drawn on every keystroke and every pointer movement, and the
-	// store is a directory of documents.
-	items map[string][]StandingItemView
-	// bare is the projects home knows ONLY through their standing items: a
-	// workspace with a watch or a reminder on it and no conversation on this
-	// machine at all (homestanding.go's [app.readBareBands]). They are kept
-	// beside the world rather than folded into it because the world is a
-	// reading of the projects root and these are not in it.
-	bare []homeBare
-	// fired is what is NOT in [homeView.items] and belongs on the screen anyway:
-	// standing things that went off and stood down since the look stamp, taken
-	// from the same reading (homestanding.go's [app.standItems]).
-	//
-	// A ONE-OFF RETIRES IN THE PASS THAT FIRES IT, so it is never in a band and
-	// never on the list — and the `since you left` block, which is the one place
-	// on this screen whose whole subject is what happened while nobody was
-	// looking, could not see the commonest thing that happens while nobody is
-	// looking. The bands say what is true now; this says what went.
-	fired []StandingItemView
-	// itemsOpen is the bands somebody opened by hand, by the same key. It is a
-	// second map and not a flag beside [homeView.expanded] because they are two
-	// folds over two different things, and a person who opened the watches
-	// should not thereby have opened eleven quiet conversations.
-	itemsOpen map[string]bool
 
 	// seen is when home was last closed — the look stamp, read once when the
 	// screen opens (session's look.go). Work that landed after it is NEWS, and
@@ -747,10 +714,6 @@ type homeView struct {
 	// Reading one is a scan of the file ([session.Peek]) and the cursor moves
 	// on every arrow key, so the second look at a row is free.
 	last map[string]session.Summary
-	// news caches one disk-backed band by transcript. It expires with home's
-	// refresh clock so another window's arrivals become visible without the
-	// inbox being read on the paint clock.
-	news map[string]homeNewsCache
 	// artifacts is THE ONE READING of the machine's deliverables index, filed by
 	// the conversation that made each file (homeband_deliverables.go). It is one
 	// reading for the whole screen and not one per row, because the index is one
@@ -774,11 +737,18 @@ type homeView struct {
 	// arming a person cannot see is a keystroke with a memory.
 	armed string
 
+	// keptChat and keptNext are where the walk through a chat's kept copies
+	// stands: the chat the kept-turns key was last pressed on, and the copy its
+	// next press raises the card for ([app.offerKeptCopy]).
+	keptChat string
+	keptNext int
+
 	// ask is the ONE question home is holding about a row on its own list, or
 	// nil (homeconfirm.go). It is not on the block: home takes the frame whole,
 	// so the block's rows are not on screen here, and a card home raised about a
 	// row on home is not a thing to meet after walking away from home.
-	ask *questionShown
+	ask         *questionShown
+	permitAsked bool
 
 	// tier is which of home's three shapes this frame has room for — the list
 	// alone, the list and a card, or the zones in a column of their own beside
@@ -828,15 +798,8 @@ type homeView struct {
 	sections  map[string]bool
 	inbox     []homePhoneNote
 	inboxAt   time.Time
-	standRoot string
 	bar       []hudSpan
 	barRow    int
-
-	// liftedItems is the standing items the phone's triage sections have already
-	// drawn, keyed by [phoneItemKey], so [homeView.projectBlock] does not draw
-	// them a second time under their own project (homephone.go's second law).
-	// It is nil at every wider tier, where nothing is lifted.
-	liftedItems map[string]bool
 
 	// bandOpen is which list-shaped bands of the right column a person opened,
 	// by band and subject (homebands.go). It dies with the screen.
@@ -853,12 +816,14 @@ type homeView struct {
 	// instead of the door.
 	cardHover string
 	repos     map[string]homeRepoReading
-	// week is what the standing ledger says about the last seven days, by item
-	// id, and weekAt when it was read. ONE READING SERVES EVERY CARD on the
-	// screen (homestanding.go's [app.standWeek]): the ledger is a file per day,
-	// and a card asking per item would open the same week once per row.
-	week   map[string]standing.Spend
-	weekAt time.Time
+	// autos and active are the machine's automations and the runs in hand, taken
+	// from the watcher's last reading on home's own beat ([app.furnishHome]),
+	// so the `automations` panel and `since you left` are drawn from one
+	// reading of them (automationwatch.go).
+	autos  []automation.Automation
+	active []automation.Run
+	// others holds the last listing of chats on other machines for redraws.
+	others machineReading
 
 	// The resting grid's own state (homegrid.go). cols is how many columns this
 	// frame has room for, settled by the draw before the lines are built exactly
@@ -937,21 +902,25 @@ func (a *app) openHome() tea.Cmd { return a.showPage(pageHome) }
 func (a *app) raiseHome() tea.Cmd {
 	a.closeLists()
 	a.dismissWelcome()
-	world, known := a.readWorldKnown()
+	world, known := a.homeReading.world, a.homeReading.known
 	// THE SAME VIEW THE GREETING BUILDS, BY THE SAME CONSTRUCTOR, AND THE SAME
 	// READINGS: [app.newHomeView] and [app.furnishHome] are the one list of each,
 	// and this road adds only what a door has that a greeting does not — the
 	// cursor's memory of where this window was before.
 	a.home = a.newHomeView(world, known)
-	a.furnishHome()
+	a.useHomeReading(a.homeReading)
+	a.furnishHomeCached()
 	a.home.openAt(a.file)
 	// AND THE CURSOR STANDS ON THE CONVERSATION BEFORE THIS ONE, where this
 	// window has one (homegrid.go's [app.homePreselect]).
 	a.homePreselect()
+	// OPENING HOME IS A PERSON ARRIVING: the directory is asked now and the wait
+	// starts over at the fast pace (machinepoll.go).
+	a.machinePoll.hurry()
 	// AND THE CARD'S OWN READINGS ARE TAKEN AT THE ARRIVAL, never in the draw
 	// (homecardread.go). The repository among them is a command, so it is asked
 	// for rather than waited on and comes back as a message.
-	asked := tea.Batch(a.refreshHomeCard(time.Now()), a.refreshGridReadings(time.Now()))
+	asked := tea.Batch(a.refreshHomeLater(), a.refreshHomeCard(time.Now()), a.refreshGridReadings(time.Now()))
 	a.touch()
 	// THE PAINT CLOCK JOINS THE SLOW TICK when a row on the column is running:
 	// the spinner and the count-up are claims about this instant, and a still
@@ -1110,11 +1079,10 @@ func worldHasElsewhere(world session.World, here string) bool {
 // session, and — over a connection — the answer the ENGINE gave to the same
 // question about its own disk (internal/remote's Places.World). It is one
 // function because home was never the only place that takes this walk: the tasks
-// place reads its rows out of `world.Projects[].Sessions[].Tasks.Rows`, standing
-// walks the projects to ask what else keeps an eye on that machine, spend joins
-// its titles onto the ledger, and search opens a hit's conversation out of it.
-// So there is ONE answer to which machine the places are describing, taken at
-// one moment, and five screens cannot disagree about it.
+// place reads its rows out of `world.Projects[].Sessions[].Tasks.Rows`, spend
+// joins its titles onto the ledger, and search opens a hit's conversation out
+// of it. So there is ONE answer to which machine the places are describing,
+// taken at one moment, and four screens cannot disagree about it.
 //
 // THE ANSWER MAY BE THAT THERE IS NO ANSWER YET. Over a wire the far machine has
 // not always replied by the first frame, and a world nobody has answered is not
@@ -1149,10 +1117,17 @@ func (a *app) readWorldKnown() (session.World, bool) {
 		return session.World{}, false
 	}
 	if file := strings.TrimSpace(a.file); file != "" {
+		// A cache may hand the same slices to several readers. Adopt can insert and
+		// sort rows, so only the reader's own slices may be changed.
+		world.Projects = slices.Clone(world.Projects)
+		for i := range world.Projects {
+			world.Projects[i].Sessions = slices.Clone(world.Projects[i].Sessions)
+		}
 		world.Adopt(a.worldRoot(), session.SessionRow{
 			Transcript: file, Title: a.title, Workspace: a.workspace, Model: a.model,
 		}, time.Now())
 	}
+	a.homeReading.world, a.homeReading.known = world, true
 	return world, true
 }
 
@@ -1265,11 +1240,20 @@ func (a *app) dropHome() {
 // way. So there is one constructor, and a field added to the view is a field
 // both roads get.
 func (a *app) newHomeView(world session.World, known bool) homeView {
+	draft := a.openingHomeDraft
+	a.openingHomeDraft = composerState{}
+	notice := a.homeAccountNotice
+	if a.machineRead.computerRemoved {
+		notice = ""
+	}
 	return homeView{
+		box: draft.box, chips: draft.chips, carrying: len(draft.chips) > 0,
+		msg:        notice,
 		tabs:       a.tabList,
 		holding:    a.holding,
 		closedTabs: func() []chatTab { return a.closedTabs },
 		why:        a.homeWhyEmpty(),
+		others:     a.othersNow(),
 		world:      world,
 		known:      known,
 		far:        a.hosted(),
@@ -1279,7 +1263,7 @@ func (a *app) newHomeView(world session.World, known bool) homeView {
 		// wears `here` instead of an age (place_home.go).
 		bucket: homeBucketOf(a.file),
 		here:   homeSessionDirOf(a.file),
-		launch: a.workspace,
+		launch: a.ownWorkspace(),
 		// AND THE CONVERSATION THIS WINDOW HAS ASKED FOR, if there is one.
 		// Raising home builds a fresh [homeView], and a claim that survived
 		// somebody walking to another page and back must survive with it —
@@ -1295,20 +1279,12 @@ func (a *app) newHomeView(world session.World, known bool) homeView {
 		headHover:    -1,
 		projectHover: -1,
 		last:         map[string]session.Summary{},
-		news:         map[string]homeNewsCache{},
 		expanded:     map[string]bool{},
-		itemsOpen:    map[string]bool{},
 		// AND THE ERRANDS ARE STILL HERE. They belong to the window, not to the
 		// screen, so opening home again finds every one that was still going —
 		// with its row, its tail and its pane exactly as they were left
 		// (homeexchange.go).
 		exchanges: a.exchanges,
-		// AND WHAT THE NEXT MESSAGE IS ALREADY CARRYING. The tray belongs to the
-		// person rather than to the screen (attach.go), so a picture attached in
-		// the conversation is a picture home's box is holding the moment it opens
-		// — and it is the reason this screen can be "typed into" with nothing
-		// typed at all ([homeView.carrying]).
-		carrying: len(a.chips) > 0,
 	}
 }
 
@@ -1326,16 +1302,19 @@ func (a *app) newHomeView(world session.World, known bool) homeView {
 // was simply not asked for on that road. So there is one list, and a reading
 // added to it is a reading every road takes.
 //
-// Order matters in two places and nowhere else: the bands come first because
-// the machine's counts are taken over them, and the folders are statted after
-// the bands because a project home knows only through a watch is one of the
-// projects this has to answer for ([homeView.readGone]).
+// Order matters in one place: the shape the column is drawn in is settled
+// first, because every build after it reads it.
 func (a *app) furnishHome() {
-	// THE BANDS ARE READ WITH THE WORLD AND NEVER SEPARATELY. An item's row and
-	// the conversation rows above it are one triage order, and two readings taken
-	// a beat apart would sort a firing item against a world that had not heard of
-	// it yet.
-	a.readStandBands()
+	// phone lane: the one fact the column's own build needs and cannot ask the
+	// app for — which shape it is drawn in (homephone.go). It is settled here
+	// because this is the one call that runs before every build of the list;
+	// the frame settles it again before it draws, for a terminal that changed
+	// width in between.
+	a.home.phone = a.homePhone()
+	// WHAT THE AUTOMATIONS HAVE BEEN DOING, as the watcher last read it: the
+	// `automations` panel and the runs `since you left` names
+	// (homepanel_next.go, switcher.go).
+	a.home.autos, a.home.active = a.watch.list, a.watch.active
 	// AND WHAT MEMORY HAS TO SAY FOR ITSELF, on the same reading of the same
 	// beat (place_home.go's [app.readSwitchLedger]).
 	a.readSwitchLedger()
@@ -1351,12 +1330,12 @@ func (a *app) furnishHome() {
 	// because that index is a file and a card is a draw.
 	a.readHomeArtifacts()
 	// AND WHAT THE MACHINE SAYS ABOUT ITSELF IS READ WITH THE WORLD TOO: the
-	// pulse line's money and counts are derived from these bands, and a reading
+	// pulse line's money and counts are derived from this reading, and a reading
 	// taken on its own clock would be a top line describing a machine the column
 	// below it had already moved past (homemachine.go's [app.readMachine]).
 	// Home's own line leaves the counts out; the next frame out of home draws
 	// them, and draws these.
-	a.readMachine(a.now(), a.home.world.Sessions(), a.home.items)
+	a.readMachine(a.now(), a.home.world.Sessions())
 	// AND THE FOLDERS ARE STATTED WITH THE WORLD AND NEVER SEPARATELY. A
 	// repository deleted in another terminal while home is up shows up here on
 	// the next beat, and never sooner and never oftener ([homeView.gone]).
@@ -1364,6 +1343,8 @@ func (a *app) furnishHome() {
 	// [homeView.build] is the one that keeps the cursor on its conversation, so
 	// on the beat this is a rescan and a rebuild and nothing else.
 	a.home.build()
+	a.rememberHomeReading()
+	a.considerPermitAsk()
 }
 
 // placesRoot is where the projects live. The field is the test's door and
@@ -1462,13 +1443,11 @@ func (a *app) refreshHome() {
 func (h *homeView) build() {
 	if len(h.box.value) == 0 {
 		h.projectPaste = homeProjectPaste{}
+		// An empty box draws the grid without visiting completionLines, so it
+		// must close the list before that grid inherits the previous choice.
+		h.comp.sync(&h.box)
 	}
 	previous := h.focused()
-	// AND THE ITEM UNDER THE CURSOR IS FOLLOWED THE SAME WAY. A band re-sorts
-	// when something starts firing, exactly as the conversations above it do, and
-	// a cursor that held its line number would land the person on a different
-	// watch between two glances.
-	previousItem := h.focusedItem()
 	// AND SO IS THE PROJECT UNDER IT. A folded project line is a cursor stop like
 	// any other, and the second tier re-sorts when something starts running in a
 	// project nobody has touched for a week.
@@ -1520,7 +1499,7 @@ func (h *homeView) build() {
 	if h.comp.open {
 		// The `@` list keeps the completion's own cursor, which rank() moves
 		// with the query (homeat.go).
-		h.cursor = h.clamp(h.comp.cursor)
+		h.cursor = h.clamp(h.completionCursor())
 		h.picked = len(h.lines) > 0
 		return
 	}
@@ -1568,10 +1547,6 @@ func (h *homeView) build() {
 		h.point(previous.Transcript)
 		return
 	}
-	if previousItem != "" {
-		h.pointItem(previousItem)
-		return
-	}
 	if previousProject != "" {
 		h.pointProject(previousProject)
 	}
@@ -1598,26 +1573,6 @@ func (h *homeView) pointProject(dir string) {
 			return
 		}
 	}
-}
-
-// focusedItem is the id of the standing item under the cursor, and "" when the
-// cursor is not on one.
-func (h *homeView) focusedItem() string {
-	if h.cursor < 0 || h.cursor >= len(h.lines) || h.lines[h.cursor].kind != homeItem {
-		return ""
-	}
-	return h.lines[h.cursor].item.ID
-}
-
-// pointItem puts the cursor on the row holding an item, and leaves it where it
-// is when that item is not on the list any more.
-func (h *homeView) pointItem(id string) {
-	if id == "" {
-		return
-	}
-	h.pointAt(func(line homeLine) bool {
-		return line.standsForItem() && line.item.ID == id
-	})
 }
 
 // pointAction puts the cursor on "start a new conversation", which is the last
@@ -1720,6 +1675,12 @@ func (h *homeView) buildWorld() {
 	var found []homeHit
 	for _, project := range h.world.Projects {
 		hit := homeHit{project: project}
+		// Rank each row once; the sort must not rescan titles and task outcomes.
+		type rankedRow struct {
+			row   session.SessionRow
+			score int
+		}
+		var ranked []rankedRow
 		for _, row := range project.Sessions {
 			// A PUT-AWAY ROW STILL COMPETES UNDER A QUERY, because a filter that
 			// hid a match would be lying about the machine — and typing its name
@@ -1730,6 +1691,9 @@ func (h *homeView) buildWorld() {
 				continue
 			}
 			hit.rows = append(hit.rows, row)
+			if query != "" {
+				ranked = append(ranked, rankedRow{row, score})
+			}
 			if score > hit.score {
 				hit.score = score
 			}
@@ -1749,11 +1713,10 @@ func (h *homeView) buildWorld() {
 			// which is what the screen is for when nobody is searching (session's
 			// sortSessions).
 			rows := hit.rows
-			sort.SliceStable(rows, func(i, j int) bool {
-				a, _ := homeRank(rows[i], project, query, h.world.Read)
-				b, _ := homeRank(rows[j], project, query, h.world.Read)
-				return a > b
-			})
+			sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
+			for i := range ranked {
+				rows[i] = ranked[i].row
+			}
 			// SORTED BEST-FIRST AND THEN TURNED OVER, rather than sorted worst-first
 			// in one pass. The two are not the same list: a stable sort leaves rows
 			// of EQUAL score in the world's own order, so sorting ascending would
@@ -1826,14 +1789,9 @@ type homeHit struct {
 	project session.Project
 	rows    []session.SessionRow
 	score   int
-	// at is where this project sits in the recency order, which is the
-	// project's own stamp for one with conversations in it and the newest
-	// thing its items have done for one without ([standBareAt]).
+	// at is where this project sits in the recency order: the project's own
+	// stamp, which is when somebody last spoke in it.
 	at time.Time
-	// bare says this project has NO conversations at all and is on the screen
-	// because something is keeping an eye on it (homestanding.go's
-	// [app.readBareBands]).
-	bare bool
 }
 
 // homeTiers splits the projects into the ones home draws OPEN and the ones it
@@ -1866,72 +1824,24 @@ func homeTiers(found []homeHit, bucket string) (open, folded []homeHit) {
 	return open, folded
 }
 
-// projectBlock is one project drawn OPEN: its standing band split around its
-// conversations, and the quiet tail under them.
+// projectBlock is one project drawn OPEN: its errands, its conversations, and
+// the quiet tail under them.
 //
 // It is one function because two tiers draw it. A tier-one project is this
 // block under a dim heading; a folded project somebody opened is this block
 // under its own `▾` line, which is what "opens in place" means — the same shape
 // arriving where the one line was, rather than a different screen.
 func (h *homeView) projectBlock(hit homeHit, query string) {
-	// THE BAND SPLITS AROUND THE CONVERSATIONS, and the split is triage
-	// (homestanding.go's header states it whole): an item that needs somebody
-	// or is firing right now sits ABOVE the conversations, with the rows this
-	// screen exists for; everything still waiting for its time sits under
-	// them, above the quiet fold.
-	//
-	// AND A SEARCH DRAWS NO BAND AT ALL. The box searches conversations — by
-	// name, by project, by what their tasks came to (see [homeRank]) — and a
-	// band of items riding along under every hit would be rows the query
-	// never considered, drawn as though it had.
-	var hot, cold []StandingItemView
-	var itemsFolded int
-	if query == "" {
-		shownItems, folded := standSplit(h.items[hit.project.Dir], h.itemsOpen[hit.project.Dir])
-		itemsFolded = folded
-		for _, view := range shownItems {
-			// AND A ROW APPEARS ONCE (homephone.go's second law). The phone's
-			// triage sections lift the items that need somebody or are firing
-			// right now to the top of the screen, and an item drawn there is
-			// not drawn again down here. The map is empty on every wider frame,
-			// where the zones are a summary rather than a second copy of the
-			// row.
-			if h.liftedItems[phoneItemKey(hit.project, view)] {
-				continue
-			}
-			if standHot(view) {
-				hot = append(hot, view)
-				continue
-			}
-			cold = append(cold, view)
-		}
-	}
-	// AND THE ERRANDS SIT ABOVE ALL OF IT. An exchange is the hottest thing a
-	// block can hold — it is a conversation this person started seconds ago and
-	// it may be holding a question for them — so it takes the top of the block,
-	// above the items that are firing and above the conversations
-	// (homeexchange.go's [homeView.exchangeLines] carries the order inside).
+	// THE ERRANDS SIT ABOVE ALL OF IT. An exchange is the hottest thing a block
+	// can hold — it is a conversation this person started seconds ago and it may
+	// be holding a question for them — so it takes the top of the block, above
+	// the conversations (homeexchange.go's [homeView.exchangeLines] carries the
+	// order inside).
 	h.lines = append(h.lines, h.exchangeLines(hit.project)...)
-	for _, view := range hot {
-		h.lines = append(h.lines, h.itemLine(hit.project, view))
-	}
 	shown, quiet, since := h.split(hit.project, hit.rows, query)
 	for _, row := range shown {
 		h.lines = append(h.lines, homeLine{
 			kind: homeSession, project: hit.project.Name, dir: hit.project.Dir, row: row,
-		})
-	}
-	for _, view := range cold {
-		h.lines = append(h.lines, h.itemLine(hit.project, view))
-	}
-	// A BAND WITH NOTHING BEHIND IT DRAWS NO DOOR, opened or not. An opened
-	// band whose items have since dropped under the cap is a band that is
-	// hiding nothing, and a fold control over nothing is a control that does
-	// nothing (home.go's quiet tail follows the same rule for a search).
-	if itemsFolded > 0 {
-		h.lines = append(h.lines, homeLine{
-			kind: homeItemFold, project: hit.project.Name, dir: hit.project.Dir,
-			quiet: itemsFolded, folded: !h.itemsOpen[hit.project.Dir],
 		})
 	}
 	// A SEARCH HAS NO TAIL LINE. Everything that matched is on screen, so
@@ -1958,24 +1868,17 @@ func (h *homeView) holdsExchange(dir string) bool {
 // projectHot reports whether a project holds anything a person would want to be
 // told about from behind a fold.
 //
-// IT COUNTS BOTH KINDS OF ROW, and it must: a project's standing items are
-// exactly as capable of needing somebody as its conversations are
-// (homestanding.go's [standTriage] ranks the two kinds on one ladder for the
-// same reason), and a project sorted under the quiet ones while a watch of its
-// own sits stopped on a question would be this screen hiding the row it exists
-// for. It is the same pair of counts [homeProjectNote] then says out loud, so
-// the order of the block and the words on its lines can never disagree.
+// It is the same pair of counts [homeProjectNote] then says out loud, so the
+// order of the block and the words on its lines can never disagree.
 func (h *homeView) projectHot(project session.Project) bool {
 	waiting, running := h.projectCounts(project)
 	return waiting > 0 || running > 0
 }
 
 // projectCounts is what a folded project has to say for itself: everything
-// waiting on somebody and everything moving, over both kinds of row.
+// waiting on somebody and everything moving.
 func (h *homeView) projectCounts(project session.Project) (waiting, running int) {
-	waiting, running = project.NeedsPerson(), project.Running()
-	itemsWaiting, itemsRunning := standCounts(h.items[project.Dir])
-	return waiting + itemsWaiting, running + itemsRunning
+	return project.NeedsPerson(), project.Running()
 }
 
 // blank appends the one empty line that separates two sections, and never two
@@ -2064,9 +1967,7 @@ func (l homeLine) sameRow(other homeLine) bool {
 	switch l.kind {
 	case homeSession:
 		return l.row.Transcript != "" && l.row.Transcript == other.row.Transcript && l.cellKey() == other.cellKey()
-	case homeItem:
-		return l.item.ID != "" && l.item.ID == other.item.ID
-	case homeQuiet, homeItemFold, homeProject, homeProjectRow:
+	case homeQuiet, homeProject, homeProjectRow:
 		return l.dir != "" && l.dir == other.dir
 	// a grid panel's fold: one per panel, told apart by the panel.
 	case homeFold:
@@ -2088,6 +1989,8 @@ func (l homeLine) sameRow(other homeLine) bool {
 		return l.project != "" && l.project == other.project && l.dir == other.dir
 	case homeAction, homeAskHere:
 		return true
+	case homeMachineRow:
+		return l.remote != nil && other.remote != nil && l.remote.Cell == other.remote.Cell
 	}
 	return false
 }
@@ -2365,14 +2268,6 @@ func (h *homeView) clamp(at int) int {
 	return at
 }
 
-// itemLine is one standing item as a line of the column.
-func (h *homeView) itemLine(project session.Project, view StandingItemView) homeLine {
-	return homeLine{
-		kind: homeItem, project: project.Name, dir: project.Dir,
-		view: view, item: view.Item,
-	}
-}
-
 // stop reports whether the cursor may rest on this line. A heading names a
 // project and a blank separates two, and neither is a thing to do anything to;
 // everything else on the column answers enter.
@@ -2380,7 +2275,7 @@ func (l homeLine) stop() bool {
 	switch l.kind {
 	// Project rows select the draft only by pointer; keyboard navigation keeps
 	// its cursor in the field and Option+P chooses the project.
-	case homeSession, homeQuiet, homeAction, homeItem, homeItemFold, homeAskHere,
+	case homeSession, homeQuiet, homeAction, homeAskHere,
 		homeProject, homeExchangeRow, homeFold:
 		return true
 	// the router's lane: an offered place is a door like every other door on this
@@ -2390,6 +2285,10 @@ func (l homeLine) stop() bool {
 	// phone lane: the inbox's own two stops (homephone.go).
 	case homePhoneNews, homePhoneMore:
 		return true
+	// a chat on another machine is a door into what can be done with it; the
+	// sentence saying the machines cannot be reached is only read.
+	case homeMachineRow:
+		return l.remote != nil
 	// the switcher's own: a `since you left` line is a door into the place that
 	// owns it. Its headings are not, for [homeHeading]'s reason (place_home.go),
 	// and neither is a [homeReadout] — spend's lines are read, not stood on.
@@ -2404,6 +2303,20 @@ func (l homeLine) stop() bool {
 // than wrapping, for the reason every list here does ([moveCursor]).
 func (h *homeView) move(delta int) {
 	if delta == 0 || len(h.lines) == 0 {
+		return
+	}
+	// Home and the list share one choice, so an arrival can follow the row
+	// an arrow selected rather than restoring a second, stale cursor.
+	if h.comp.open {
+		for cursor, at := range h.comp.sel {
+			if at == h.cursor {
+				h.comp.cursor = cursor
+				break
+			}
+		}
+		h.comp.move(delta)
+		h.cursor = h.clamp(h.completionCursor())
+		h.picked = len(h.lines) > 0
 		return
 	}
 	// ON THE GRID THE WALK STAYS IN ITS COLUMN (homegrid.go's [homeView.gridMove]):
@@ -2538,6 +2451,8 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 	// is a condition, still true, and the foot is where this screen says it.
 	if word := a.takeoverLine(); word != "" {
 		h.say(word, "")
+	} else if a.homeContinueInFlight() {
+		h.say(a.homeMoveLine(), "")
 	}
 	a.sayHomeAsk()
 	// AND THE ROUTER'S OWN LINE COMES DOWN WITH HOME'S. A refusal that put a
@@ -2547,7 +2462,7 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 	a.pageMsg = ""
 	// THE ROUTER IS READ FIRST, AND IT IS ONE FUNCTION FOR EVERY PLACE
 	// (placekeys.go). It claims the chords that mean the same thing wherever you
-	// are standing, alt+1…9, tab, alt+enter, alt+., the shift arrows, and `→`
+	// are standing, alt+1…8, tab, alt+enter, alt+., the shift arrows, and `→`
 	// when the row has verbs — and hands everything else straight back, so this
 	// handler keeps its right of first refusal over its own keys.
 	if cmd, took := a.placeKey(msg); took {
@@ -2596,7 +2511,7 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 	// was ("2 hours later" begins with a 2). The numbered chips are drawn on
 	// the row itself, and a key the screen is visibly advertising may take the
 	// press.
-	if h.box.empty() {
+	if h.box.empty() && !a.homeContinueInFlight() {
 		if cmd, took := a.homeGridAnswer(msg.String()); took {
 			return cmd
 		}
@@ -2610,11 +2525,11 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 	// errand everywhere else; it is THE WAY TO THE NEXT PLACE now, on every
 	// place, because a key meaning "next section" here and "next place" on the
 	// other six is exactly the per-place grammar the router exists to end
-	// (placekeys.go). Both of the things it did are still reachable and neither
-	// lost a gesture: the zones are crossed into with `←` and back out with `→`
-	// ([homeView.crossColumns], which the file already described as "tab's
-	// circle, unrolled onto the two keys that already point the way"), and the
-	// errand in the pane is taken into with `→` from its own row.
+	// (placekeys.go). Neither of the things it did needs it now. There are no
+	// zones left to cycle: every row the cursor can stand on is in the field,
+	// which is one column at every width, and no arrow crosses columns any more
+	// (homegrid.go's THE ARROWS STAY IN THEIR COLUMN). And the errand in the
+	// pane is taken into with `→` from its own row.
 	case "esc":
 		// ONE LAYER AT A TIME, the settings panel's rule: a box with something
 		// in it is cleared first, and the second esc leaves. A person who typed
@@ -2625,6 +2540,9 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 		// the only one that is doing something to another window while it stands
 		// (takeover.go's [app.cancelTakeover]).
 		if a.cancelTakeover() {
+			return nil
+		}
+		if a.liveMoveFrom == "" && a.cancelHomeTake() {
 			return nil
 		}
 		// THE @ LIST IS INNER TO THE BOX, and so it goes first. It is drawn
@@ -2670,14 +2588,23 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		return a.homeEnter()
 
-	case "ctrl+enter", "alt+enter":
-		// `ask here` WITHOUT LEAVING THE BOX. Two spellings because terminals
-		// disagree about which one they can send — the same law input.go states
-		// for alt+enter and ctrl+j — and ctrl+enter reaches this switch only on a
-		// terminal that can distinguish it from a plain enter at all (the kitty
-		// protocol, win32-input). alt+enter is the one that survives everywhere,
-		// and the hint line names ctrl+enter because it is the one a hand
-		// reaches for.
+	case "ctrl+enter":
+		if a.homeContinueInFlight() {
+			return nil
+		}
+		// `ask here` WITHOUT LEAVING THE BOX, on a terminal that can tell
+		// ctrl+enter from a plain enter at all (the kitty protocol, win32-input).
+		// The foot does not name it, because most terminals cannot send it; the
+		// `↑` onto the row is the gesture every terminal has (homeHintWords).
+		//
+		// `alt+enter` IS NOT A SECOND SPELLING OF IT, AND IT USED TO BE LISTED
+		// HERE AS ONE. The router above takes that chord on every place
+		// (placekeys.go) — on home it opens the composer layer, whose second
+		// press sends the sentence through this same errand door with a project,
+		// a model and a cap settled (composerlayer.go's [app.composerSend]) — so
+		// an `alt+enter` arm in this switch was a branch no key could reach. Home
+		// is the only place that layer opens; a home that took the chord back
+		// would leave the layer reachable from nowhere.
 		return a.askHere(strings.TrimSpace(h.box.String()))
 
 	// ── THE CARD'S OWN KEYS ARE CHORDS ─────────────────────────────────────
@@ -2730,8 +2657,8 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		// EVERY FIELD ROW WITH A FOLDER OPENS IT — a conversation's workspace,
-		// the workspace a standing order stands over, the
-		// conversation a `since you left` line happened in ([homeRowFolder]).
+		// the workspace an automation runs in, the conversation a `since you
+		// left` line happened in ([homeRowFolder]).
 		// The chord keeps working even though the foot no longer names it. A
 		// row with no folder says nothing, which is the emptiness law on a key.
 		if line, ok := h.previewLine(); ok {
@@ -2775,11 +2702,8 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 		// CARET", and this is the narrowest guard that says so.
 		//
 		// AND IT IS THE CARET'S POSITION AND NOT THE BOX'S EMPTINESS THAT
-		// DECIDES, because the way back out of the archive runs through this
-		// key: a person types the name of a row they put away, the list finds
-		// it, and `ctrl+e` from there brings it back. The caret is at the end of
-		// what they just typed at that moment, so the key does what the card's
-		// legend promises — and mid-sentence, where the hand meant a jump, it
+		// DECIDES, because a row action is taken only from the end of the draft.
+		// The key does what the card's legend promises — and mid-sentence, where the hand meant a jump, it
 		// jumps. One press is never destructive; a second press, from the end of
 		// the line, is the row's.
 		if !h.box.empty() && h.box.cursor != h.box.lineEnd() {
@@ -2787,34 +2711,18 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 			h.build()
 			return nil
 		}
-		// CTRL+E SETS THE ROW ASIDE, whichever kind of row it is: a
-		// conversation goes into the archive, a standing item is paused. On a
-		// put-away row it is its own undoing — the same key from inside the
-		// archive brings the row back to its project. The world is re-read on
-		// the spot so the row moves under the hand rather than on the next
-		// sweep.
-		if line, ok := h.previewLine(); ok {
-			switch line.kind {
-			case homeSession:
-				return a.homeArchiveRow(line.row)
-			case homeItem:
-				return a.homeItemWrite(line, standing.StatusPaused)
-			}
+		// The row opens deletion confirmation for a conversation.
+		if line, ok := h.previewLine(); ok && line.kind == homeSession {
+			return a.conversationDeleteOpen(line.row.Transcript, homeName(line.row))
 		}
 		return nil
 
 	case "ctrl+x":
-		// AND CTRL+X STOPS A STANDING ITEM FOR GOOD, the stronger form of the
-		// key above it on this list and on the item card's own legend.
-		line, ok := h.previewLine()
-		if ok && line.standsForItem() {
-			return a.homeItemWrite(line, standing.StatusRetired)
-		}
-		// AND IT STOPS A PIECE OF WORK THIS WINDOW HOLDS, through the stop card,
+		// CTRL+X STOPS A PIECE OF WORK THIS WINDOW HOLDS, through the stop card,
 		// which asks first — the same verb the row's strip offers
-		// (homepanel_running.go's [app.runningVerbs]), reached where `→` crosses
-		// columns instead of opening the strip.
-		if ok {
+		// (homepanel_running.go's [app.runningVerbs]), reached without opening
+		// the strip.
+		if line, ok := h.previewLine(); ok {
 			for _, v := range a.runningVerbs(line) {
 				if v.key == 's' {
 					return v.do()
@@ -2822,21 +2730,6 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 		return nil
-
-	case effortKey:
-		// ALT+E MOVES THE RUNG OF WHATEVER THIS CARD IS ABOUT, which on home is
-		// two things and not one: at rest the card is the machine's own and the
-		// rung is the install's default (homeband_thinking.go), and on a standing
-		// item's row it is that item's. Both go through [app.cycleHomeEffort],
-		// which reads the same subject the card was drawn from — so the rung that
-		// moves is always the rung a person can see.
-		//
-		// A CONVERSATION'S ROW IS DELIBERATELY NOT ONE OF THEM. A session's rung
-		// is its own sticky setting and belongs to the window that session is
-		// open in; moving it from a list would be this screen reaching into a
-		// conversation somebody else is sitting in front of. The key does nothing
-		// there and the card's legend never names it.
-		return a.cycleHomeEffort()
 
 	case "backspace":
 		h.box.deleteBackward()
@@ -2871,10 +2764,11 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "right":
 		// AN ERRAND IN THE PANE IS TAKEN INTO WITH `→`, AND IT USED TO BE `tab`.
 		// `tab` is the way to the next place now (pages.go), so the toggle moved
-		// onto the arrow that already points at the column the errand is drawn in
-		// — the same law [homeView.crossColumns] follows two clauses down, where →
-		// walks from the zones into the list. `esc` still hands the keyboard back,
-		// which is the half of the toggle that never moved.
+		// onto the arrow that already points at the column the errand is drawn
+		// in. The arrow is free on that row: an errand's row has no verbs for the
+		// router to open (placekeys.go), and no arrow crosses columns any more
+		// (homegrid.go). `esc` still hands the keyboard back, which is the half of
+		// the toggle that never moved.
 		if h.box.empty() {
 			if ex := a.paneExchange(); ex != nil && !ex.focused {
 				ex.focused = true
@@ -2888,10 +2782,6 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 		// opened without walking to the bottom of it.
 		if line, ok := h.focusedLine(); ok && line.kind == homeQuiet {
 			h.fold(line.dir, true)
-			return nil
-		}
-		if line, ok := h.focusedLine(); ok && line.kind == homeItemFold {
-			h.foldItems(line.dir, true)
 			return nil
 		}
 		// AND THE SAME TWO ARROWS OVER A WHOLE PROJECT, and over the folded block
@@ -2925,10 +2815,6 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		if line, ok := h.focusedLine(); ok && (line.kind == homeQuiet || line.kind == homeSession) && h.expanded[line.dir] {
 			h.fold(line.dir, false)
-			return nil
-		}
-		if line, ok := h.focusedLine(); ok && (line.kind == homeItemFold || line.kind == homeItem) && h.itemsOpen[line.dir] {
-			h.foldItems(line.dir, false)
 			return nil
 		}
 		if line, ok := h.focusedLine(); ok && line.kind == homeProject && !line.folded {
@@ -2971,7 +2857,7 @@ func (a *app) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 			// run left standing here is never spent into the draft behind this
 			// screen (dropkeys.go). Ordinary typing pays two integer comparisons
 			// for it: no clock, no syscall, no extra frame.
-			return a.dropWatch(&h.box, &a.chips, at, text)
+			return a.dropWatch(&h.box, &h.chips, at, text)
 		}
 		return nil
 	}
@@ -3040,32 +2926,6 @@ func (h *homeView) fold(dir string, open bool) {
 	h.cursor = h.clamp(held)
 }
 
-// foldItems opens or closes one project's standing band, and leaves the cursor
-// on the line that did it so the gesture can be reversed without moving. It is
-// [homeView.fold] over the other fold, and it is a second function rather than a
-// parameter because the two folds are two maps: opening the watches must not
-// open eleven quiet conversations.
-func (h *homeView) foldItems(dir string, open bool) {
-	if h.itemsOpen == nil {
-		h.itemsOpen = map[string]bool{}
-	}
-	if open {
-		h.itemsOpen[dir] = true
-	} else {
-		delete(h.itemsOpen, dir)
-	}
-	held := h.cursor
-	h.rebuild()
-	for at, line := range h.lines {
-		if line.kind == homeItemFold && line.dir == dir {
-			h.cursor = at
-			h.picked = true
-			return
-		}
-	}
-	h.cursor = h.clamp(held)
-}
-
 // rebuild is [homeView.build] with the cursor left alone, for the callers that
 // are moving it themselves.
 func (h *homeView) rebuild() {
@@ -3083,10 +2943,6 @@ func (h *homeView) buildFor() {
 	if !h.searching() {
 		h.cmd.close()
 	}
-	// NOTHING IS LIFTED UNTIL A SHAPE LIFTS IT. Only the phone's inbox takes
-	// rows out of their projects, and a map left standing from the frame before
-	// this one would silence a row on a screen that never lifted it.
-	h.liftedItems = nil
 	// bridge lane: whichever shape the column takes, THE ONE MOVING CELL is
 	// chosen with the lines rather than at the draw (homespinner.go). It is
 	// settled here, in the one place both fillers pass through, for the reason
@@ -3108,10 +2964,29 @@ func (h *homeView) buildFor() {
 	h.buildGrid()
 }
 
+// homeContinueInFlight reports whether a continue initiated from Home is currently running.
+func (a *app) homeContinueInFlight() bool {
+	if a.homeTaking != "" && !a.homeTakeAutomatic && !a.homeTakeAbandoned {
+		return true
+	}
+	return a.continueChecking != nil && !a.continueChecking.automatic
+}
+
 // homeSubmit runs the draft selected by the new-conversation row or a send tag.
 func (a *app) homeSubmit() tea.Cmd {
+	if a.homeContinueInFlight() {
+		return nil
+	}
 	h := &a.home
 	typed := strings.TrimSpace(h.box.String())
+	if isPairLink(typed) {
+		h.box.reset()
+		h.build()
+		return a.openApprove(typed)
+	}
+	if _, bash := session.BashCommand(typed); bash {
+		return a.homeStart(typed)
+	}
 	if h.runLabel(typed) != "" {
 		return a.homeSlash(typed)
 	}
@@ -3140,6 +3015,9 @@ func (a *app) homeSubmit() tea.Cmd {
 // one depending on what is in the box.
 func (a *app) homeEnter() tea.Cmd {
 	h := &a.home
+	if a.homeContinueInFlight() && (!h.box.empty() || len(h.chips) > 0) {
+		return nil
+	}
 	// A DROP THE FOLD IS STILL HOLDING IS SPENT BEFORE THE LINE IS READ, which
 	// is input.go's law about enter said at this surface's other send door: a
 	// gesture nothing has finished answering must not be read as the text it
@@ -3147,6 +3025,9 @@ func (a *app) homeEnter() tea.Cmd {
 	// pressed enter inside two frames meant the drop (dropkeys.go). The net
 	// under the row below catches whatever this did not.
 	a.spendDrop()
+	if _, bash := session.BashCommand(h.box.String()); bash {
+		return a.homeSubmit()
+	}
 	if project := h.pastedProject(); project != "" {
 		h.projectPaste.path = ""
 		h.build()
@@ -3170,7 +3051,7 @@ func (a *app) homeEnter() tea.Cmd {
 		// work, and the nearest work is the conversation this terminal is already
 		// holding, which is the same door `esc` is said with the key a hand
 		// reaches for first.
-		if strings.TrimSpace(h.box.String()) == "" {
+		if strings.TrimSpace(h.box.String()) == "" && !a.homeContinueInFlight() {
 			a.closeHome()
 		}
 		return nil
@@ -3195,26 +3076,28 @@ func (a *app) homeEnter() tea.Cmd {
 		// (homeslash.go's [app.homeRunCommand]).
 		return a.homeRunCommand(line)
 	case homeCompletion:
-		// ENTER PUTS THE PATH IN, or a picture on the tray (homeat.go).
-		return a.homeCompleteFile(line)
+		// ENTER PUTS THE TEAM, THE CONVERSATION OR THE PATH IN, or a picture on
+		// the tray (homeat.go).
+		return a.homeComplete(line)
 	case homeAskHere:
+		if a.homeContinueInFlight() {
+			return nil
+		}
 		// The same sentence, asked rather than opened (homeexchange.go).
 		return a.askHere(strings.TrimSpace(h.box.String()))
 	case homeExchangeRow:
 		// ENTER ON AN ERRAND HANDS IT THE KEYBOARD. There is nothing to open —
 		// the exchange is already drawn beside the row, or on a narrow frame is
 		// about to take the whole screen — so the one thing enter can mean here
-		// is "I am talking to this one now", which is what tab means from the
-		// same row and what a second click on it means.
+		// is "I am talking to this one now", which is what `→` means from the
+		// same row and what a second click on it means. (`tab` meant it once;
+		// it is the next place now, on home as on every place.)
 		if line.ex != nil {
 			line.ex.focused = true
 		}
 		return nil
 	case homeQuiet:
 		h.fold(line.dir, line.folded)
-		return nil
-	case homeItemFold:
-		h.foldItems(line.dir, line.folded)
 		return nil
 	case homeFold:
 		// A PANEL'S FOLD OPENS THE PANEL, AND SHUTS IT AGAIN (homegrid.go's
@@ -3228,17 +3111,16 @@ func (a *app) homeEnter() tea.Cmd {
 		// here: there is no one conversation a project line stands for.
 		h.foldProject(line.dir, line.folded)
 		return nil
+	case homeMachineRow:
+		// A CHAT ON ANOTHER MACHINE ANSWERS WITH THE OFFER IT MAKES
+		// (homepanel_continue.go): continue it here, or what to do with a branch.
+		return a.homeMachineEnter(line)
 	case homeLedger:
 		// A `since you left` LINE IS A DOOR INTO THE PLACE THAT OWNS IT
 		// (place_home.go). It is the whole discoverability mechanism of this
 		// design: you learn a place exists on the day it has something to tell
 		// you, and enter takes you to it.
 		return a.homeLedgerEnter(line)
-	case homeItem:
-		// THE DOOR AN ITEM OFFERS IS ITS PROVENANCE and not itself: "why did I
-		// get this?" opens the conversation that asked for it
-		// (homestanding.go's [app.homeItemEnter]).
-		return a.homeItemEnter(line)
 	}
 	return a.homeOpenLine(line)
 }
@@ -3249,6 +3131,24 @@ func (a *app) homeEnter() tea.Cmd {
 // cursor" is two answers to whether a project somewhere else may be opened, and
 // the phone tier had the older one.
 func (a *app) homeOpenLine(line homeLine) tea.Cmd {
+	if !a.homeTakeOpening {
+		a.continueChecking = nil
+	}
+	if !a.homeTakeOpening && a.homeTakeAutomatic && (!a.homeTakeAbandoned || a.homeTakeResult == nil) && homeSessionID(line.row) == a.homeTaking {
+		// A local row can still be the old copy of the arriving chat. Joining the
+		// move avoids opening that copy before the replacement has settled.
+		a.homeTakeAutomatic, a.homeTakeAbandoned, a.homeTakePending = false, false, nil
+		a.home.say(a.homeMoveLine(), "")
+		return nil
+	}
+	if !a.homeTakeOpening {
+		a.abandonAutomaticTake()
+	}
+	if line.row.DeletionPending {
+		a.conversationDeleteOpen(line.row.Transcript, homeName(line.row))
+		return nil
+	}
+	a.teamViewSet("")
 	h := &a.home
 	if line.row.Archived {
 		if err := a.writeHomeArchived(line.row, false); err != nil {
@@ -3256,10 +3156,35 @@ func (a *app) homeOpenLine(line homeLine) tea.Cmd {
 			return nil
 		}
 	}
+	// A missing reading or stale own hold can hide a free chat after restart.
+	// An open window or an answered display needs no ownership round trip.
+	if a.idleOpenEnabled() && !a.homeTakeOpening && a.taker != nil && !a.hosted() && !a.machineRead.computerRemoved {
+		if a.machineRead.down || a.machineRead.err != nil {
+			return a.homeOpenLocalLine(line)
+		}
+		if source, ok := a.machines.(chatlist.SendSource); ok && a.homeLocalReadNeeded(line) {
+			if _, available := a.taker.(availableTaker); available {
+				return a.homeResolveLocal(line, source)
+			}
+		}
+		id := homeSessionID(line.row)
+		for _, row := range a.machineRead.rows {
+			if row.Cell == id && row.AutoOpen {
+				return a.homeMachineEnter(homeLine{remote: &row})
+			}
+		}
+	}
+	return a.homeOpenLocalLine(line)
+}
+
+// homeOpenLocalLine is the ordinary local door, including offline opening.
+func (a *app) homeOpenLocalLine(line homeLine) tea.Cmd {
+	h := &a.home
 	if line.row.Transcript == a.file {
 		a.rememberOpen(a.frontTabKey())
 		a.closeHome()
-		return a.homeLandOnTask(line)
+		said := a.spendHomeTakeFor(line)
+		return tea.Batch(a.homeLandOnTask(line), said)
 	}
 	// THE ORDER OF THESE CHECKS IS THE FEATURE. Identity comes first, because a
 	// transcript THIS PROCESS holds answers [session.InUse] true about itself —
@@ -3280,7 +3205,8 @@ func (a *app) homeOpenLine(line homeLine) tea.Cmd {
 		// surface narrating a door it just walked through.
 		cmd, _ := a.bringForward(line.row.Transcript)
 		a.closeHome()
-		return tea.Batch(cmd, a.homeLandOnTask(line))
+		said := a.spendHomeTakeFor(line)
+		return tea.Batch(cmd, a.homeLandOnTask(line), said)
 	case !a.canOpen():
 		h.say(resumeUnavailableWord, "")
 		return nil
@@ -3326,6 +3252,9 @@ func (a *app) homeOpenLine(line homeLine) tea.Cmd {
 // an engine. The refusal is read rather than guessed at, because between the
 // question and the open a window can appear.
 func (a *app) homeHeldEnter(line homeLine) tea.Cmd {
+	if !a.shared && a.engineHolds(homeWhere(line)) {
+		return a.homeOpenLater(line, true)
+	}
 	if !a.engineHolds(homeWhere(line)) {
 		return a.homeTakeoverEnter(line)
 	}
@@ -3359,6 +3288,9 @@ func (a *app) engineHolds(workspace string) bool {
 // spellings of "open the row" is two answers to whether a folder that vanished
 // is checked, and the second road is the one where the most time has passed.
 func (a *app) homeOpenDoor(line homeLine) tea.Cmd {
+	if !a.shared {
+		return a.homeOpenLater(line, false)
+	}
 	cmd, refusal := a.homeWalkIn(line)
 	if refusal != "" {
 		// HOME TAKES THE REFUSAL ITSELF rather than letting it be said in the
@@ -3377,6 +3309,7 @@ func (a *app) homeOpenDoor(line homeLine) tea.Cmd {
 // road, and reading the refusal is the only way to tell those apart
 // ([app.homeHeldEnter]).
 func (a *app) homeWalkIn(line homeLine) (tea.Cmd, string) {
+	a.teamViewSet("")
 	where := homeWhere(line)
 	if !homeFolderThere(where) {
 		// ONE os.Stat, ON THE KEYSTROKE, in the same place the flock probe puts
@@ -3513,12 +3446,6 @@ func (h *homeView) readGone() {
 			look(row.ProjectDir)
 		}
 	}
-	// AND THE PROJECTS HOME KNOWS ONLY THROUGH A WATCH ([homeBare]). They have
-	// no conversations, so the loop above never reached them, and a workspace
-	// somebody set a reminder on is exactly as deletable as one they talked in.
-	for _, bare := range h.bare {
-		look(bare.project.Path)
-	}
 	h.gone = gone
 }
 
@@ -3533,6 +3460,16 @@ func (a *app) homeGone(where string) bool {
 		return false
 	}
 	return a.home.gone[where]
+}
+
+// homeFolderHere is whether the last reading found this folder on this
+// machine. A folder the reading has not reached is not here: Home reads in
+// the background, and until it answers, a copy taken from another machine must
+// not be named for a folder that may exist only on the machine it left.
+func (a *app) homeFolderHere(where string) bool {
+	where = strings.TrimSpace(where)
+	gone, asked := a.home.gone[where]
+	return where != "" && asked && !gone
 }
 
 // homeRowGone is the same question asked about one conversation's row.
@@ -3563,38 +3500,48 @@ func (a *app) homeStartInProject(project string) tea.Cmd {
 	return a.homeStartWithProject("", project)
 }
 
+// homeStartWithProject leaves the draft visible while the next conversation
+// opens. The shared legacy connection still swaps in place and keeps its
+// existing transition semantics.
 func (a *app) homeStartWithProject(text, place string) tea.Cmd {
-	if (strings.TrimSpace(text) != "" || place != "" || len(a.chips) > 0) && a.updateStopsTurn() {
+	if a.homeContinueInFlight() {
 		return nil
 	}
+	a.abandonAutomaticTake()
+	a.teamViewSet("")
+	// THE SHELL REFUSAL COMES BEFORE THE ROAD IS CHOSEN, so a line home will not
+	// run is refused the same way whichever road would have opened it.
+	if _, bash := session.BashCommand(text); bash {
+		if refusal := bashRefusal(text, len(a.home.chips) > 0, false); refusal != "" {
+			a.home.say(refusal, "")
+			return nil
+		}
+	}
+	if a.shared {
+		return a.homeStartWithProjectNow(text, place)
+	}
+	return a.homeStartLater(text, place)
+}
+
+func (a *app) homeStartWithProjectNow(text, place string) tea.Cmd {
 	if !a.canStart() {
 		a.home.say(newUnavailableWord, "")
 		return nil
 	}
+	if !a.mainComposer().empty() && (a.agent == nil || a.convKey(a.file) == "") {
+		a.home.say(startDraftUnownedWord, "")
+		return nil
+	}
 	if place != "" {
-		// THE TRAY GOES WITH THE PERSON HERE TOO, and carrying it means taking
-		// it OUT of the conversation being stepped aside from before the aside
-		// is stowed. [app.detachConversation] hands the draft and the chips to
-		// the aside together, which is right for a switch — both belong to the
-		// conversation being left — and wrong for this one: these files were
-		// dropped on HOME, for the conversation home is about to open, and
-		// leaving them behind is the surface losing something somebody dropped.
-		// It is the law [app.renew] already applies on the other branch of this
-		// same door (`a.chips = side.chips`).
-		//
-		// THE DRAFT IS A DIFFERENT MATTER AND IS LEFT ALONE. The stepped-aside
-		// conversation's own unsent sentence is its own and comes back with it;
-		// home's box is not that sentence, and what was typed in it was a PLACE,
-		// which this branch has just spent.
-		carried := a.chips
-		a.chips = nil
+		// Home's cargo is handed over only after the old conversation is kept.
+		carried := a.home.chips
 		cmd, refusal := a.startBeside(place)
-		a.chips = carried
 		if refusal != "" {
 			a.home.say(refusal, "")
 			return nil
 		}
 		a.closeHome()
+		a.chips = carried
 		// AND THE PINNED MODEL COMES WITH IT. A path typed into the box is still
 		// a conversation started from home, and the rule above the box said what
 		// it would answer on (homedraft.go).
@@ -3634,6 +3581,9 @@ func (a *app) homeStartWithProject(text, place string) tea.Cmd {
 	if strings.TrimSpace(text) == "" {
 		return started
 	}
+	if _, bash := session.BashCommand(text); bash {
+		return tea.Batch(started, a.submitBash(text))
+	}
 	return tea.Batch(started, a.submit(text))
 }
 
@@ -3646,9 +3596,8 @@ func (a *app) homeStartWithProject(text, place string) tea.Cmd {
 // TWO ROADS, AND WHICH ONE IS THE TARGET'S OWN ANSWER. A target somewhere other
 // than this window's workspace is [app.startBeside] — a fresh conversation
 // THERE, with the one in front stepped aside into the keeper. The window's own
-// workspace is [app.renew], which additionally TAKES THE PLACE of the
-// conversation behind home when that one is fresh and empty, and that is the
-// behaviour a person has had since before home had a target.
+// workspace is [app.renew], which replaces a fresh conversation only when it
+// has no draft to keep. Home's composer replaces anything /new carried forward.
 //
 // THE FOLDER PIN IS SPENT HERE AND THE MODEL PIN IS NOT (homedraft.go's owner
 // ruling). It is spent on the way OUT rather than on the way in, so a door that
@@ -3661,30 +3610,31 @@ func (a *app) homeOpenAtTarget() (tea.Cmd, bool) {
 // Consuming a slash draft rebuilds Home's rows and can move its cursor to a
 // different project; that new selection must not redirect the submitted work.
 func (a *app) homeOpenAt(target string) (tea.Cmd, bool) {
+	// A draft with no conversation identity cannot be put in the keeper.
+	if !a.mainComposer().empty() && (a.agent == nil || a.convKey(a.file) == "") {
+		a.home.say(startDraftUnownedWord, "")
+		return nil, false
+	}
+	carried := a.home.chips
 	where := strings.TrimSpace(target)
 	if where != "" && where != strings.TrimSpace(a.workspace) {
-		// THE TRAY GOES WITH THE PERSON, and carrying it means taking it OUT of
-		// the conversation being stepped aside from before the aside is stowed —
-		// the law the typed-path branch above states in full.
-		carried := a.chips
-		a.chips = nil
 		cmd, refusal := a.startBeside(where)
-		a.chips = carried
 		if refusal != "" {
 			a.home.say(refusal, "")
 			return nil, false
 		}
 		a.closeHome()
+		a.putComposer(composerState{chips: carried})
 		return tea.Batch(cmd, a.applyTargetPins()), true
 	}
-	a.closeHome()
-	// THE TRAY COMES TOO, and it comes through [app.renew] rather than around it:
-	// the conversation being left hands its chips to the aside and the renew hands
-	// them back, on the law that the draft goes with the PERSON (detach.go).
-	renewed, started := a.renew()
+	// Keep Home visible until creation succeeds, so a refusal keeps both drafts.
+	renewed, started := a.renewRefusing(func(word string) { a.home.say(word, "") })
 	if !started {
 		return nil, false
 	}
+	a.closeHome()
+	// /new carries the old draft by design. Home starts its own message instead.
+	a.putComposer(composerState{chips: carried})
 	return tea.Batch(renewed, a.applyTargetPins()), true
 }
 
@@ -3734,16 +3684,16 @@ func (a *app) homeDroppedLine(line string) bool {
 	// `/image ` followed by a dropped file is somebody using the command exactly
 	// as documented — and a dropped path puts its own `/` at the front of this
 	// box. Taking it out first is what tells the two apart.
-	held := len(a.chips)
+	held := len(h.chips)
 	h.box.reset()
-	took := a.droppedLineInto(&h.box, &a.chips, line)
-	if len(a.chips) == held {
+	took := a.droppedLineInto(&h.box, &h.chips, line)
+	if len(h.chips) == held {
 		// Nothing was taken — a folder, a file over the ceiling, a name that is
 		// not on this machine — and every one of those has already said so. The
 		// words go back exactly where they were typed.
 		h.box.setText(line)
 	}
-	h.carrying = len(a.chips) > 0
+	h.carrying = len(h.chips) > 0
 	h.build()
 	a.touch()
 	return took
@@ -3847,7 +3797,7 @@ func (h *homeView) runLabel(text string) string {
 	// memory and it asks the disk nothing, so a command pays what it always paid:
 	// no command this surface answers has a separator inside its own word, which
 	// is exactly the test. Without it a dropped screenshot stood on this row
-	// wearing `run /Users/…/Screenshot\ 2026-08-31\ at\ 5.png`, a promise enter
+	// wearing `run /workspace/Screenshot\ 2026-08-31\ at\ 5.png`, a promise enter
 	// could only break.
 	if droppedPathShape(text) {
 		return ""
@@ -3907,6 +3857,9 @@ func (a *app) homeHeldNow(row session.SessionRow) bool {
 // homeWhere is the project a row belongs to, in the words a person would type:
 // the project's own path, and its bucket name when nothing recorded one.
 func homeWhere(line homeLine) string {
+	if line.row.Owned && strings.TrimSpace(line.row.Workspace) != "" {
+		return line.row.Workspace
+	}
 	if path := strings.TrimSpace(line.row.ProjectDir); path != "" {
 		return path
 	}
@@ -3921,7 +3874,7 @@ func homeSessionDirOf(transcript string) string {
 	if transcript == "" {
 		return ""
 	}
-	return filepath.Clean(filepath.Dir(transcript))
+	return filepath.Clean(session.DirOf(transcript))
 }
 
 // homeBucketOf is the project directory a transcript belongs to. A session
@@ -3933,11 +3886,7 @@ func homeBucketOf(transcript string) string {
 	if transcript == "" {
 		return ""
 	}
-	dir := filepath.Dir(transcript)
-	if filepath.Base(transcript) == "transcript.jsonl" {
-		return filepath.Clean(filepath.Dir(dir))
-	}
-	return filepath.Clean(dir)
+	return filepath.Clean(session.BucketOf(transcript))
 }
 
 // ── the door from inside a conversation ─────────────────────────────────────
@@ -3973,7 +3922,7 @@ const homeDoorWord = "space space home"
 // person would call text ([app.homeDoorShowing]), and the gesture demanded a box
 // holding EXACTLY one space. Every draft the two disagreed about was a door
 // drawn over a gesture that could not fire — and one of them is easy to land in
-// and impossible to see: `ctrl+enter` and `shift+enter` (standmark.go,
+// and impossible to see: `ctrl+enter` and `shift+enter` (followup.go,
 // bargein.go) arrive as a bare `ctrl+j` on every terminal that cannot spell
 // them, and `ctrl+j` opens a line (input.go). Two of those on an empty box left
 // `\n\n` in it, the frame drew an empty box over an advertised door, and the
@@ -4119,6 +4068,9 @@ func (a *app) homePress(x, y int) tea.Cmd {
 	}
 	width, height := a.size()
 	lines, hits, _, _ := a.homeFrame(width, height)
+	if cmd, took := a.addMachinePress(x, y, width); took {
+		return cmd
+	}
 	if y < 0 || y >= len(hits) {
 		return nil
 	}
@@ -4382,7 +4334,7 @@ func (a *app) homeFrame(width, height int) ([]string, []int, int, int) {
 	// THE TRAY IS READ WHERE THE FRAME IS BUILT, so what this screen believes it
 	// is holding and what the row above the box draws can never disagree
 	// ([homeView.carrying]). It is a length and a comparison.
-	a.home.carrying = len(a.chips) > 0
+	a.home.carrying = len(a.home.chips) > 0
 	// HOME IS A PLACE, SO IT PAINTS FROM THE PLACE LADDER (styles.go's
 	// [palette.onPlaces] — the conversation's inks, with the three roles THE
 	// ONE-ACCENT LAW retires re-pointed). The swap is made here as well as in
@@ -4408,6 +4360,8 @@ func (a *app) homeFrame(width, height int) ([]string, []int, int, int) {
 		a.home.build()
 	}
 	if a.home.phone {
+		a.addMachine.targets = nil
+		a.addMachine.focused = false
 		// THE PHONE FRAME IS HOME'S OWN SHAPE AND NOT THE ROUTER'S, so the box
 		// span the router keeps for the pointer is not written by it — and a
 		// span left standing from the wide frame would be a press resolved
@@ -4434,14 +4388,21 @@ func (a *app) homeFrame(width, height int) ([]string, []int, int, int) {
 	lines, hits, caretX, caretY := placeFrame(a, width, height,
 		func(width, room int) []placeRow { return placeHome{}.body(a, width, room) })
 	// THE HIT MAPS ARE KEPT WHERE THE POINTER CAN FIND THEM, and they are written
-	// by the draw for the reason [standingCard.choiceRow] is: the press and the
-	// hover resolve against what this frame actually drew, so a stale map is a
-	// click answering for a row that has moved. They are unpacked AFTER the frame
-	// so the clamp that cuts rows cuts both of them the same way.
+	// by the draw for hover.go's reason: the press and the hover resolve against
+	// what this frame actually drew, so a stale map is a click answering for a
+	// row that has moved. They are unpacked AFTER the frame so the clamp that
+	// cuts rows cuts both of them the same way.
 	marks := placeHitsOf(hits, homeMark{line: -1, pane: -1})
 	rows, panes := make([]int, len(marks)), make([]int, len(marks))
+	a.addMachine.targets = make([]addMachineTarget, len(marks))
+	inputVisible := false
 	for i, mark := range marks {
 		rows[i], panes[i] = mark.line, mark.pane
+		a.addMachine.targets[i] = mark.addMachine
+		inputVisible = inputVisible || mark.addMachine == addMachineInput
+	}
+	if !inputVisible {
+		a.addMachine.focused = false
 	}
 	a.home.pane = panes
 	a.home.gridMarks = nil
@@ -4474,8 +4435,9 @@ type homePainted struct {
 // It is named apart from [homeHit], which is a PROJECT that survived the box and
 // has nothing to do with the pointer.
 type homeMark struct {
-	line int
-	pane int
+	addMachine addMachineTarget // 1 opens the instructions; 2 focuses the link input.
+	line       int
+	pane       int
 	// grid says the row is the resting grid's, where one screen row holds a line
 	// of EVERY column and the x of the press says which (homecell.go's
 	// [homeGridZip]); cells is those lines, -1 where a column drew nothing.
@@ -4637,7 +4599,7 @@ func (a *app) homeList(width, room int, pal palette) []homeDrawn {
 		case h.comp.open && !h.comp.loaded:
 			word = homeLookingWord
 		case h.comp.open:
-			word = homeNoFileWord
+			word = h.comp.emptyWord()
 		case h.searching():
 			word = homeNoMatchWord
 		case !h.known:
@@ -4744,26 +4706,6 @@ func (a *app) homeLine(line homeLine, at, width int, pal palette) string {
 		return overlayRowTinted(homeFoldMark(line.folded, pal)+" "+line.project,
 			h.projectNote(line.proj, h.world.Read, pal.ascii), h.projectInk(line.proj),
 			at == h.cursor, markNone, at == h.hover && at == h.cursor, width, pal)
-	case homeItem:
-		// ONE ITEM, ONE ROW, drawn by the renderer home's errand box shares
-		// (homestanding.go's [StandingItemRow]).
-		return StandingItemRow(a, line.view, width, h.world.Read, at == h.cursor, at == h.hover && at == h.cursor)
-	case homeItemFold:
-		// THE SAME FOLD MARK AS THE QUIET TAIL, over the same kind of thing: a
-		// line standing for rows you cannot see, and an arrow saying which way it
-		// goes.
-		mark := glyphOpen
-		if line.folded {
-			mark = glyphShut
-		}
-		if pal.ascii {
-			mark = ">"
-			if !line.folded {
-				mark = glyphOpenASCII
-			}
-		}
-		return overlayRow(mark+" "+standFoldWord(line.quiet, line.folded), "",
-			at == h.cursor, false, at == h.hover && at == h.cursor, width, pal)
 	case homeExchangeRow:
 		// ONE ERRAND, ONE ROW, wearing what it is doing (homeexchange.go's
 		// [app.exchangeRowLine]).
@@ -4771,8 +4713,9 @@ func (a *app) homeLine(line homeLine, at, width int, pal palette) string {
 	case homePlace:
 		// A PLACE, OFFERED BECAUSE THE WORDS MATCH ITS NAME (homeplaces.go).
 		return a.homePlaceRow(line, at, width, pal)
-	case homeCompletion:
-		// A PATH, OFFERED BECAUSE THE WORDS AFTER `@` MATCH IT (homeat.go).
+	case homeCompletion, homeCompletionRule:
+		// A TEAM, A CONVERSATION OR A PATH, OFFERED BECAUSE THE WORDS AFTER `@`
+		// MATCH IT, and the rules of that list (homeat.go).
 		return a.homeCompletionRow(line, at, width, pal)
 	case homeCommand:
 		// A COMMAND, OFFERED BECAUSE THE WORDS MATCH ITS NAME OR AN ALIAS
@@ -4935,12 +4878,6 @@ func homeFoldMark(folded bool, pal palette) string {
 // and so does one with work running, and both sort above the quiet projects
 // ([homeView.projectHot]). Everything else says how long since anybody spoke in
 // it, which is the only fact a quiet project has.
-//
-// THE COUNTS INCLUDE THE PROJECT'S STANDING ITEMS. A watch stopped on a
-// question needs a person exactly as a conversation does, and one firing right
-// now is work in flight; the count says how many things want you, not how many
-// chats do. The leading number stays the conversations, because that is what
-// opening the line shows you.
 func (h *homeView) projectNote(project session.Project, now time.Time, ascii bool) string {
 	parts := []string{itoa(len(project.Sessions))}
 	waiting, running := h.projectCounts(project)
@@ -5334,13 +5271,6 @@ func (a *app) homeCardRows(width, room int, pal palette) []string {
 		// the screen until home was closed (homeexchange.go's [app.exchangePane]).
 		return a.exchangePane(line.ex, width, room, pal)
 	}
-	if ok && line.standsForItem() {
-		// THE OTHER KIND OF CARD, in the same column and the same bands
-		// (homestanding.go's [StandingItemCard]). It is a card about an item
-		// rather than about a conversation, and it is assembled by the same
-		// [homeBands] so a short frame drops from the bottom on both.
-		return StandingItemCard(a, line.view, line.project, strings.TrimSpace(line.item.Workspace), width, room, a.home.world.Read)
-	}
 	if ok && line.kind == homeProject {
 		// THE CARD FOR A WHOLE PROJECT. This function still owns only the two
 		// lines nothing may displace — what it is called, and where it is — and
@@ -5559,10 +5489,22 @@ func withChords(hint, chords string) string {
 	if chords == "" {
 		return hint
 	}
-	if at := strings.LastIndex(hint, railSep); at >= 0 && strings.HasPrefix(hint[at+len(railSep):], "esc") {
+	if at := strings.LastIndex(hint, railSep); at >= 0 && footWayOut(hint[at+len(railSep):]) {
 		return hint[:at] + railSep + chords + hint[at:]
 	}
 	return dotted(hint, chords)
+}
+
+// footWayOut reports whether one clause is a foot's way out: a clause that
+// begins with `esc`, or the errand pane's [exchangeBackWord], whose way out is
+// two keys and names the zone toggle first.
+//
+// IT HAS TO KNOW THE SECOND SHAPE. Read as "begins with esc" alone, the pane's
+// way out was not one, so the chords went on after it, [hintFit] protected the
+// last of them, and the way back to the list was the first clause a narrow
+// frame gave up.
+func footWayOut(clause string) bool {
+	return strings.HasPrefix(clause, "esc") || clause == exchangeBackWord
 }
 
 // homeVerbsWord is how the CARD advertises the strip. It names the key and the
@@ -5591,7 +5533,17 @@ func (a *app) homeHintWords() string {
 		// standing beside the column with no line saying how to reach it is the
 		// half of the toggle nobody finds; the list's own verbs come first,
 		// because that is the zone the hand is in.
-		return "↑↓ move · enter or tab answer this " + homeAskHereWord + " · esc close"
+		//
+		// AND IT NAMES ONLY THE KEYS THAT GO IN. It said `enter or tab` long
+		// after `tab` became the next place on every place (placekeys.go), so
+		// the line sent a person who believed it off home altogether. `→` is
+		// the way in that replaced it ([app.homeKey]'s `right` arm), and only
+		// over an empty box: with a draft the arrow is the caret's, and `esc`
+		// clears the draft before it closes anything.
+		if !a.home.box.empty() {
+			return "↑↓ move · enter answer this " + homeAskHereWord + " · esc clear"
+		}
+		return "↑↓ move · enter or → answer this " + homeAskHereWord + " · esc close"
 	}
 	line, _ := a.home.focusedLine()
 	switch {
@@ -5634,17 +5586,12 @@ func (a *app) homeHintWords() string {
 			return "enter runs this command · ↑ ask here · ↑↑ pick a match · esc clear"
 		}
 		return "enter starts a new conversation and sends this · ↑ ask here · ↑↑ pick a match · esc clear"
-	case a.home.gridOn() && (line.kind == homeSession || line.kind == homeItem || line.kind == homeLedger):
-		// ONE SENTENCE ON EVERY ROW OF THE GRID. A conversation, a standing
-		// order, a landing, a line of news: each used to say its own thing here
-		// — `enter opens the place this happened in`, `enter open where it was
-		// asked · ctrl+e pause` — and the foot changed under the hand on every
-		// step of the cursor. The owner ruled (2026-09-15) that the rows under
-		// the moving headings all rest on the resting sentence, so the foot is
-		// something a person reads once and then stops reading; `enter open` is
-		// true of every one of them. The rows' own sentences below still serve
-		// the phone and the filtered list, where there is no grid to be
-		// consistent across.
+	case a.home.gridOn() && (line.kind == homeSession || line.kind == homeLedger):
+		// ONE SENTENCE ON EVERY ROW OF THE GRID. A conversation, an automation, a landing, a
+		// line of news: each used to say its own thing here — `enter opens the place this
+		// happened in`, `enter open where it was asked · ctrl+e pause` — and the foot changed
+		// under the hand on every step of the cursor. The rows' own sentences below still serve
+		// the phone and the filtered list, where there is no grid to be consistent across.
 	case line.kind == homeFold:
 		// The panel's fold is a toggle and the foot says which way it will go;
 		// the words are the ones every fold door on every place uses
@@ -5654,10 +5601,6 @@ func (a *app) homeHintWords() string {
 		return "enter or → show them · esc close"
 	case line.kind == homeQuiet:
 		return "enter or ← fold them away · esc close"
-	case line.kind == homeItemFold && line.folded:
-		return "enter or → show them · esc close"
-	case line.kind == homeItemFold:
-		return "enter or ← fold them away · esc close"
 	case line.kind == homeProject && line.folded:
 		return "enter or → open this project here · esc close"
 	case line.kind == homeProject:
@@ -5666,11 +5609,6 @@ func (a *app) homeHintWords() string {
 		// THE ROW SAYS WHERE IT GOES, so the hint says what the key does with it
 		// and never repeats the name (place_home.go).
 		return "enter opens the place this happened in · esc close"
-	case line.kind == homeItem:
-		// THE KEYS THE CARD BESIDE IT ALREADY NAMES, said once more where the
-		// hand is. One vocabulary, two places (homestanding.go's
-		// [homeItemActions]). Grid rows already took the resting sentence above.
-		return homeItemActions + " · esc close"
 	case a.home.searching():
 		return "enter open · ↓ back to starting a new conversation · esc clear"
 	}
@@ -5721,14 +5659,6 @@ func (a *app) homeSubject() (bandSubject, bool) {
 	switch line.kind {
 	case homeSession:
 		return bandSubject{kind: bandKindSession, row: line.row, project: line.project, dir: strings.TrimSpace(line.row.ProjectDir), world: a.home.world}, true
-	case homeItem:
-		return bandSubject{kind: bandKindItem, item: line.view, project: line.project, dir: strings.TrimSpace(line.item.Workspace), world: a.home.world}, true
-	case homeLedger:
-		// A STANDING ITEM'S ROW ON `standing` IS THE ITEM'S SUBJECT, as its row
-		// on the tasks panel was ([homeLine.standsForItem]).
-		if line.standsForItem() {
-			return bandSubject{kind: bandKindItem, item: line.view, project: line.project, dir: strings.TrimSpace(line.item.Workspace), world: a.home.world}, true
-		}
 	case homeProject:
 		// A WHOLE PROJECT IS A SUBJECT TOO ([bandKindProject]). The dir is the
 		// workspace the sessions recorded rather than the bucket, which is what

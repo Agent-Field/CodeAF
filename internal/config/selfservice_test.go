@@ -36,14 +36,14 @@ func TestTheRestraintRowsAreNotSelfService(t *testing.T) {
 		KeyToolApprovalMode, KeyToolApprovals, KeyBashApprovals,
 		KeyGuardian, KeyConsentTimeout, KeyTaskAutoApprove,
 		// What may be spent without asking.
-		KeyDailyBudget, KeyPlanConsent, KeyPracticeBudget, KeySpendRail,
+		KeyDailyBudget, KeyPlanConsent, KeySpendRail,
 		KeyTaskRepairRounds, KeyWorkingSet, KeyContextReuse,
 		// How hard the machine may be worked.
 		KeyTaskParallel, KeyTaskMaxLoad, KeyTaskMinFreeMB, KeyBashBackgroundAfter,
 		// What every team inherits: a manager is a model.
 		KeyTeamsCapUSDDay, KeyTeamsSubSharePct, KeyTeamsDepthLimit, KeyTeamsQuestionsUp, KeyTeamsWake,
 		// Whether the work is checked, and how it is signed.
-		KeyTaskAudit, KeyAttributionModel,
+		KeyTaskAudit, KeyAttribution, KeyAttributionModel,
 		// The credentials.
 		KeyExaKey, KeyFirecrawlKey, KeyJinaKey, KeyGoogleOAuthClient, KeyGoogleOAuthSecret, KeySlackOAuthClient,
 	}

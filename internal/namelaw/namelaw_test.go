@@ -37,10 +37,17 @@ const legacyMarker = "legacy-name"
 
 var retiredName = regexp.MustCompile(`(?i)aforge|openaf`)
 
+// hostedSrc is the page and handlers the hosted relay serves to people.
+const hostedSrc = "relay/hosted/src"
+
+// capitalised is the spelling a person must never read. The protocol headers
+// (Codeaf-Now, Codeaf-Vouch) are wire names, not prose, so a hyphen after
+// Codeaf is the one allowed form.
+var capitalised = regexp.MustCompile(`CodeAF|Codeaf([^-]|$)`)
+
 var rootFiles = map[string]bool{
 	"go.mod": true, "Makefile": true, ".gitignore": true, "SIZE-BUDGET": true,
 	"README.md": true, "CLAUDE.md": true, "AGENTS.md": true, "PERF.md": true,
-	"BENCHMARKS.md": true,
 }
 
 // TestW4TheFinishedTreeHasNoOldProductName is the repository-sized assertion.
@@ -86,7 +93,6 @@ func TestW4EveryCoverageClassFailsWithFileAndLine(t *testing.T) {
 		{"agent guide", "CLAUDE.md", "# Safe\naforge\n", 2},
 		{"agent guide link surface", "AGENTS.md", "# Safe\naforge\n", 2},
 		{"performance guide", "PERF.md", "# Safe\naforge\n", 2},
-		{"benchmark guide", "BENCHMARKS.md", "# Safe\naforge\n", 2},
 		{"top-level doc", "docs/LIVE.md", "# Safe\naforge\n", 2},
 		{"rule doc", "docs/rules/live.md", "# Safe\naforge\n", 2},
 	}
@@ -183,11 +189,7 @@ func TestW4FrozenAndNonProductPathsStayExempt(t *testing.T) {
 	root := fixtureTree(t, map[string]string{
 		"CHANGELOG.md":                     "aforge\n",
 		"docs/changes/unreleased/x.md":     "aforge\n",
-		"docs/design/x/DESIGN.md":          "aforge\n",
-		"docs/design/x/frame.txt":          "aforge\n",
 		"bench-results/run.txt":            "aforge\n",
-		"audit-notes/run.md":               "aforge\n",
-		"harness-research-notes.md":        "aforge\n",
 		"internal/live/testdata/record.go": "aforge\n",
 		"bench/tool/fixtures/record.go":    "aforge\n",
 		"third_party/example/live.go":      "aforge\n",
@@ -226,7 +228,7 @@ func TestW7ThePromptNamesCodeafOnceAndNamesNoRetiredProduct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantFiles := []string{"bashrules.md", "bashtask.md", "bashworker.md", "discipline.md", "divide.md", "fanout.md", "landing-answer.md", "program-outcome.md", "quick.md", "revise.md", "runask.md", "runsummary.md", "shape.md", "system.md", "worker.md"}
+	wantFiles := []string{"bashrules.md", "bashtask.md", "bashworker.md", "canvas-guide.md", "chat.md", "discipline.md", "divide.md", "fanout.md", "landing-answer.md", "program-outcome.md", "quick.md", "reading.md", "revise.md", "runask.md", "runsummary.md", "shape.md", "system.md", "worker.md"}
 	var gotFiles []string
 	var corpus []byte
 	for _, entry := range entries {
@@ -252,6 +254,44 @@ func TestW7ThePromptNamesCodeafOnceAndNamesNoRetiredProduct(t *testing.T) {
 	if !bytes.HasPrefix(system, []byte(identity)) {
 		t.Fatalf("system.md does not open with the one product identity: %q", identity)
 	}
+}
+
+// TestHostedPageSpellsTheProductLowercase refuses the capitalised spelling in
+// every hosted relay source line, and proves headers stay allowed.
+func TestHostedPageSpellsTheProductLowercase(t *testing.T) {
+	root := repoRoot(t)
+	for _, line := range capitalisedLines(root) {
+		t.Error(line)
+	}
+	fixture := fixtureTree(t, map[string]string{
+		hostedSrc + "/page.js": "const a = 'Open in CodeAF';\nconst h = 'Codeaf-Now';\nconst b = 'Codeaf';\n",
+	})
+	got := capitalisedLines(fixture)
+	if len(got) != 2 || !strings.Contains(got[0], "page.js:1") || !strings.Contains(got[1], "page.js:3") {
+		t.Fatalf("want page.js lines 1 and 3 refused, headers allowed; got %v", got)
+	}
+}
+
+func capitalisedLines(root string) []string {
+	var found []string
+	_ = filepath.WalkDir(filepath.Join(root, filepath.FromSlash(hostedSrc)), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || filepath.Ext(path) != ".js" {
+			return err
+		}
+		body, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		rel, _ := filepath.Rel(root, path)
+		for index, line := range strings.Split(string(body), "\n") {
+			if capitalised.MatchString(line) {
+				found = append(found, fmt.Sprintf("%s:%d spells the product with capitals; it is codeaf\n  %s", filepath.ToSlash(rel), index+1, strings.TrimSpace(line)))
+			}
+		}
+		return nil
+	})
+	sort.Strings(found)
+	return found
 }
 
 func repoRoot(t *testing.T) string {
@@ -367,6 +407,9 @@ func coveredFile(rel string) bool {
 	if rel == ".github/PULL_REQUEST_TEMPLATE.md" || rel == ".github/rulesets/README.md" {
 		return true
 	}
+	if hasPathPrefix(rel, hostedSrc) && ext == ".js" {
+		return true
+	}
 	if dir == "scripts" && (ext == ".sh" || ext == ".py") {
 		return true
 	}
@@ -381,7 +424,7 @@ func coveredFile(rel string) bool {
 
 func exemptDir(rel string) bool {
 	for _, dir := range []string{
-		".git", "docs/changes", "docs/design", "bench-results", "audit-notes",
+		".git", "docs/changes", "bench-results",
 		"third_party", "bin", "internal/furrowbin", "internal/namelaw",
 	} {
 		if rel == dir || hasPathPrefix(rel, dir) {
@@ -398,7 +441,7 @@ func exemptDir(rel string) bool {
 }
 
 func exemptFile(rel string) bool {
-	if rel == "CHANGELOG.md" || rel == "harness-research-notes.md" {
+	if rel == "CHANGELOG.md" {
 		return true
 	}
 	return strings.HasPrefix(rel, "internal/manual/") && strings.HasSuffix(rel, ".pack.gz")

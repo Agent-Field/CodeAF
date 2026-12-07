@@ -101,9 +101,8 @@ func TestAConversationsTipCoversTheProjectOnTheKeysRow(t *testing.T) {
 	}
 }
 
-// THE TIP STANDS WITH THE TASK COLUMN OPEN OR PUT AWAY (the owner's report,
-// 2026-09-24): a column put away — whose keys row then says `ctrl+g tasks` —
-// does not silence it.
+// THE TIP STANDS WITH THE TASK COLUMN OPEN OR PUT AWAY: a column put away — whose keys row
+// then says `ctrl+g tasks` — does not silence it.
 func TestTheConversationsTipStandsWithTheColumnOpenOrAway(t *testing.T) {
 	a, _, _ := taskApp(t)
 	a.profileDir = t.TempDir()
@@ -252,7 +251,7 @@ func TestTheWayHomeTipIsSaidAwayFromHomeOnly(t *testing.T) {
 	if row.id == "" {
 		t.Fatal("the way-home tip is not on the table")
 	}
-	if row.text != "space space takes you back to home" || row.retire != eventHomeGesture {
+	if row.text != "space space brings you back to home" || row.retire != eventHomeGesture {
 		t.Fatalf("the way-home tip reads %q and retires on %q", row.text, row.retire)
 	}
 	a, _ := chatTipLab(t)
@@ -464,61 +463,6 @@ func TestEnterOnAttachInTheListOpensTheBrowserAtOnce(t *testing.T) {
 	drive(t, h, key("enter"))
 	if !h.folder.open || !h.folder.forTarget {
 		t.Fatalf("enter on /attach on home did not open the browser aimed at the target; the box holds %q", h.home.box.String())
-	}
-}
-
-// WITH NO CONVERSATION STORE BEHIND THE WINDOW — memory off — THE PLACE
-// REFUSES, and says which silence this is. It matched conversations by their
-// name and project for one build on 2026-09-22, the way home's box does, and
-// the owner took that back on 2026-09-23: a place called `search` that
-// searches something narrower than it says is worse than one that refuses,
-// because half a search reads exactly like a whole one that found nothing.
-func TestWithNoIndexTheSearchPlaceSaysSoAndSearchesNothing(t *testing.T) {
-	a := placeApp(t)
-	a.searchStore = nil
-	a.searchArm = func(int) tea.Cmd { return nil }
-	a.showPage(pageSearch)
-	_, world := searchFixture()
-	a.search.world = world
-	a.rebuildSearch()
-	if text := placeFrameText(a); !strings.Contains(text, "no index of this machine's conversations") {
-		t.Fatalf("the place does not say it has no index:\n%s", text)
-	}
-	// And typing does not send a read, nor draw a result under the words.
-	typeInto(t, a, "swarm")
-	if cmd := a.searchTick(searchTickMsg{gen: a.search.ask.gen}); cmd != nil {
-		t.Fatal("a place with no index sent a store read")
-	}
-	text := placeFrameText(a)
-	if !strings.Contains(text, "no index of this machine's conversations") {
-		t.Fatalf("the refusal went away once words were typed:\n%s", text)
-	}
-	if strings.Contains(strings.ToLower(text), "swarm splitting") {
-		t.Fatalf("a place with no index drew a conversation it matched by name:\n%s", text)
-	}
-	if strings.Contains(text, searchNothingSaid("swarm")) {
-		t.Fatalf("a search that never happened claimed nothing was said:\n%s", text)
-	}
-}
-
-// `/search` typed on home opens the place, and typing there searches — the
-// road the owner walked.
-func TestSlashSearchOnHomeOpensThePlaceAndTypingSearches(t *testing.T) {
-	lab := newHomeLab(t)
-	a := lab.door("")
-	a.searchStore = nil
-	a.searchArm = func(int) tea.Cmd { return nil }
-	a.showPage(pageHome)
-	drive(t, a, key("/"), key("s"), key("e"), key("a"), key("r"), key("c"), key("h"), key("enter"))
-	if !a.at(pageSearch) {
-		t.Fatalf("/search on home did not open the search place; %v is showing", a.showing())
-	}
-	drive(t, a, key("p"), key("a"), key("r"))
-	if got := a.search.query.String(); got != "par" {
-		t.Fatalf("typing on the search place put %q in its box", got)
-	}
-	if a.search.ask.query != "par" {
-		t.Fatalf("the place is answering for %q", a.search.ask.query)
 	}
 }
 

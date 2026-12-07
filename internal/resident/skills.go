@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/env"
+	procexec "github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/skills"
 	"github.com/Agent-Field/codeaf/internal/store"
@@ -348,11 +348,14 @@ func runSkillCheck(ctx context.Context, skillDir string) error {
 
 	trialCtx, cancel := context.WithTimeout(ctx, skillTrialTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(trialCtx, filepath.Join(skillDir, "check.sh"))
-	cmd.Dir = clean
-	cmd.Env = safeSkillCheckEnv(skillDir)
-	cmd.WaitDelay = time.Second
-	output, runErr := cmd.CombinedOutput()
+	res, runErr := procexec.Host.In(clean).Exec(trialCtx, procexec.ExecRequest{
+		Argv: []string{filepath.Join(skillDir, "check.sh")}, Env: safeSkillCheckEnv(skillDir),
+		Group: procexec.GroupInherit, WaitDelay: time.Second, Combined: true,
+	}, nil)
+	output := res.Stdout
+	if runErr == nil {
+		runErr = res.Failure()
+	}
 	if trialCtx.Err() == context.DeadlineExceeded {
 		return fmt.Errorf("check.sh timed out after %s: %s", skillTrialTimeout, boundedSkillOutput(output))
 	}
@@ -621,8 +624,9 @@ func (r *Reconciler) importForeignSkills() {
 		return
 	}
 	// The home directory is the one door internal/home owns: CODEAF_HOME
-	// moves it wholesale, and a test binary that named no home of its own is
-	// handed the quarantine rather than the home of whoever ran it, so the
+	// moves it wholesale, except under the desktop app's --home, which keeps
+	// the person's real home; and a test binary that named no home of its own
+	// is handed the quarantine rather than the home of whoever ran it, so the
 	// scan never imports a real person's skills into a throwaway store.
 	homeDir, err := home.Login()
 	if err != nil {
@@ -653,38 +657,67 @@ func (r *Reconciler) reconcileImportedSkills(projectDir, homeDir string) {
 // half-imported is a state the next pass repairs and a failed pass is one
 // nothing repairs.
 func ReconcileImportedSkills(st *store.Store, projectDir, homeDir string) {
-	discovered, err := skills.Discover(skills.Options{ProjectDir: projectDir, HomeDir: homeDir})
-	if err != nil {
-		return
-	}
-	active, err := st.SkillFacts(store.FactActive, skillCandidateScanLimit)
-	if err != nil {
-		return
-	}
-	// Only facts this pass itself recorded are its business. The map is
-	// keyed by the original directory because that is the skill's identity
-	// across runs — names, scopes and docs may change, the folder is what the
-	// person deleted or edited. SkillFacts is newest first, so the first fact
-	// seen for a directory is the one to keep; a second one can only exist
-	// when a crash landed between one import's activation and the supersede it
-	// was about to journal, and it retires here so the shelf keeps its
-	// one-active-fact-per-folder shape.
-	imported := make(map[string]store.Fact)
-	for _, fact := range active {
-		if fact.Trust != importedSkillTrust {
-			continue
-		}
-		dir := filepath.Clean(strings.TrimSpace(fact.Artifact))
-		if dir == "" {
-			continue
-		}
-		if existing, seen := imported[dir]; seen {
-			_ = st.SupersedeFactWithReason(fact.Seq, existing.Seq, "duplicate import record")
-			continue
-		}
-		imported[dir] = fact
-	}
+	reconcileImportedSkillsWith(st, projectDir, homeDir, skillDigests)
+}
 
+// reconcileImportedSkillsWith is the same door over a cache of the caller's own.
+func reconcileImportedSkillsWith(st *store.Store, projectDir, homeDir string, digests *digestCache) {
+	importPasses.do(importKey{shelf: st, project: projectDir, home: homeDir}, func() {
+		importPass(st, projectDir, homeDir, digests)
+	})
+}
+
+// importPass is one uncoalesced pass. Discovery skips folder
+// sizing (nothing here reads it) and each folder's digest goes through the
+// cache. Remembered dependencies are statted before discovery, so an unchanged
+// shelf needs neither directory listings nor content reads.
+func importPass(st *store.Store, projectDir, homeDir string, digests *digestCache) {
+	key := importKey{shelf: st, project: projectDir, home: homeDir}
+	importPasses.publish(st, func() {
+		if digests.imports.unchanged(key) {
+			return
+		}
+		stamps, valid := importStamps(key)
+		digests.imports.countScan()
+		if scanAndPublishImport(st, projectDir, homeDir, digests.digest, true) && valid {
+			digests.imports.remember(key, stamps)
+		}
+	})
+}
+
+// importScan is what the disk said, gathered without touching the shelf.
+type importScan struct {
+	alive map[string]bool
+	ready []importReady
+}
+
+type importReady struct {
+	dir, scope, body, digest string
+}
+
+// runImportPass serializes a shelf's scan and publication together. A scan
+// gathered before another workspace installed or edited a shared skill must
+// not publish after the newer scan and replace its facts. Different shelves
+// remain independent; the gate exists only while its callers are active.
+func runImportPass(st *store.Store, projectDir, homeDir string, digest func(string) (string, error), omitSize bool) {
+	importPasses.publish(st, func() {
+		scanAndPublishImport(st, projectDir, homeDir, digest, omitSize)
+	})
+}
+
+// discoveryOptions is the one place a pass's two directories become a scan: the
+// login home is where the other harnesses' folders are read, and codeaf's own
+// folder is read where the state root says (internal/home's OwnLogin), which
+// is the login home itself for every process but the desktop app's.
+func discoveryOptions(projectDir, homeDir string, omitSize bool) skills.Options {
+	return skills.Options{ProjectDir: projectDir, HomeDir: homeDir, OwnHomeDir: home.OwnLogin(homeDir), OmitSize: omitSize}
+}
+
+func scanAndPublishImport(st *store.Store, projectDir, homeDir string, digest func(string) (string, error), omitSize bool) bool {
+	discovered, err := skills.Discover(discoveryOptions(projectDir, homeDir, omitSize))
+	if err != nil {
+		return false
+	}
 	// alive is every directory this scan still endorses — shadowed ones
 	// included, because a folder another root outranks has not gone away, and
 	// superseding a live folder because it lost a naming contest would retire
@@ -692,13 +725,14 @@ func ReconcileImportedSkills(st *store.Store, projectDir, homeDir string) {
 	// folder even when it carries a soft warning — a name that does not match
 	// its folder is still a working skill, per the spec's client guide — while
 	// a skipped one (no name, no description, unparseable) endorses nothing.
-	alive := make(map[string]bool)
+	complete := true
+	scan := importScan{alive: make(map[string]bool)}
 	for _, skill := range discovered {
 		if skill.Name == "" || skill.Description == "" {
 			continue
 		}
 		dir := filepath.Clean(skill.Dir)
-		alive[dir] = true
+		scan.alive[dir] = true
 		if skill.Shadowed {
 			continue
 		}
@@ -711,24 +745,79 @@ func ReconcileImportedSkills(st *store.Store, projectDir, homeDir string) {
 		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 			digestDir = resolved
 		}
-		digest, err := contentDigest(digestDir)
+		sum, err := digest(digestDir)
 		if err != nil {
+			complete = false
 			continue
 		}
-		if existing, ok := imported[dir]; ok && existing.Digest == digest {
+		scan.ready = append(scan.ready, importReady{dir: dir, scope: importedSkillScope(skill, projectDir),
+			body: clipFactBody(skill.Description), digest: sum})
+	}
+	return publishImport(st, projectDir, homeDir, scan) && complete
+}
+
+// ownsImported limits retirement to the scope this scan actually inspected.
+// Plugin artifacts may live outside their project's directory, so containment
+// cannot establish ownership. The store normalizes scope text on write.
+func ownsImported(fact store.Fact, projectDir, homeDir string) bool {
+	if strings.HasPrefix(fact.Scope, "repo:") {
+		return fact.Scope == strings.ToLower(strings.TrimSpace("repo:"+projectDir))
+	}
+	// A shelf has one login home; plugin installations may live outside it.
+	return strings.HasPrefix(fact.Scope, "harness:")
+}
+
+func publishImport(st *store.Store, projectDir, homeDir string, scan importScan) bool {
+	active, err := st.SkillFacts(store.FactActive, skillCandidateScanLimit)
+	if err != nil {
+		return false
+	}
+	// Match and repair imported facts by their folder across the whole shelf.
+	// Ownership limits retirement below, never identity. The map is keyed by
+	// the original directory because that is the skill's identity across
+	// runs — names, scopes and docs may change, the folder is what the person
+	// deleted or edited. SkillFacts is newest first, so the first fact seen
+	// for a directory is the one to keep; a second one can only exist when a
+	// crash landed between one import's activation and the supersede it was
+	// about to journal, and it retires here so the shelf keeps its
+	// one-active-fact-per-folder shape.
+	complete := true
+	imported := make(map[string]store.Fact)
+	for _, fact := range active {
+		if fact.Trust != importedSkillTrust {
+			continue
+		}
+		dir := filepath.Clean(strings.TrimSpace(fact.Artifact))
+		if dir == "" {
+			continue
+		}
+		if existing, seen := imported[dir]; seen {
+			if err := st.SupersedeFactWithReason(fact.Seq, existing.Seq, "duplicate import record"); err != nil {
+				complete = false
+			}
+			continue
+		}
+		imported[dir] = fact
+	}
+	for _, skill := range scan.ready {
+		if existing, ok := imported[skill.dir]; ok && existing.Digest == skill.digest {
 			continue
 		}
 		candidate, err := st.RecordSkillCandidateFrom(store.FactWriterOther, store.RootID,
-			importedSkillScope(skill, projectDir), clipFactBody(skill.Description), dir, importedSkillTrust)
+			skill.scope, skill.body, skill.dir, importedSkillTrust)
 		if err != nil {
+			complete = false
 			continue
 		}
-		if err := st.ActivateSkill(candidate.Seq, dir, digest); err != nil {
+		if err := st.ActivateSkill(candidate.Seq, skill.dir, skill.digest); err != nil {
+			complete = false
 			continue
 		}
-		if existing, ok := imported[dir]; ok {
-			_ = st.SupersedeFactWithReason(existing.Seq, candidate.Seq,
-				"imported skill changed on disk")
+		if existing, ok := imported[skill.dir]; ok {
+			if err := st.SupersedeFactWithReason(existing.Seq, candidate.Seq,
+				"imported skill changed on disk"); err != nil {
+				complete = false
+			}
 		}
 	}
 
@@ -738,15 +827,18 @@ func ReconcileImportedSkills(st *store.Store, projectDir, homeDir string) {
 	// for. A shadowed folder stays alive, so it never reaches this arm.
 	gone := make([]string, 0, len(imported))
 	for dir := range imported {
-		if !alive[dir] {
+		if !scan.alive[dir] && ownsImported(imported[dir], projectDir, homeDir) {
 			gone = append(gone, dir)
 		}
 	}
 	sort.Strings(gone)
 	for _, dir := range gone {
-		_ = st.SupersedeFactWithReason(imported[dir].Seq, 0,
-			"skill folder no longer holds a readable SKILL.md")
+		if err := st.SupersedeFactWithReason(imported[dir].Seq, 0,
+			"skill folder no longer holds a readable SKILL.md"); err != nil {
+			complete = false
+		}
 	}
+	return complete
 }
 
 // importedSkillScope names where a discovered skill came from, in the tree's

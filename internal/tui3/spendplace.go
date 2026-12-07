@@ -9,6 +9,7 @@ package tui3
 
 import (
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -61,11 +62,11 @@ type spendReading struct {
 	subjects []session.SubjectSpend
 	loudest  session.DaySpend
 	loudFor  session.SubjectSpend
-	// names is the join THE LEDGER CANNOT MAKE FOR ITSELF: a task id, a standing
-	// id or a conversation id against the word a person calls that thing. The
-	// ledger holds ids and nothing else and says so
+	// names is the join THE LEDGER CANNOT MAKE FOR ITSELF: a task id, an
+	// automation id or a conversation id against the word a person calls that
+	// thing. The ledger holds ids and nothing else and says so
 	// ([session.SubjectSpend.ID]), so the page reads the titles off the records
-	// it is already holding — the world's task index, the standing seam — and
+	// it is already holding — the world's task index, the automations — and
 	// hands them here ([spendReading.naming]). A subject nobody could name keeps
 	// its id, which is a worse row than a title and a better one than a blank.
 	names map[string]string
@@ -216,8 +217,17 @@ func (r spendReading) modelName(id string) string {
 // bound to nothing — which draws NO ROLE WORD at all rather than a blank column
 // or a guess. A model can be on the bill for a hundred reasons and be nobody's
 // crew today; saying so is the emptiness law.
-func (r spendReading) modelRole(id string) string {
-	return r.crew.role[spendModelKey(id)]
+//
+// A row the provider served under a resolved id is joined by that id first and
+// then by the alias it asked for, which is what the settings carry.
+func (r spendReading) modelRole(model session.ModelSpend) string {
+	if role := r.crew.role[spendModelKey(model.Model)]; role != "" {
+		return role
+	}
+	if model.Requested == "" {
+		return ""
+	}
+	return r.crew.role[spendModelKey(model.Requested)]
 }
 
 // spendModelKey is the ONE SPELLING OF A MODEL'S IDENTITY on this page, so the
@@ -314,17 +324,8 @@ func readSpend(lines []session.UsageLine, win session.UsageWindow, now time.Time
 		totals:   session.UsageTotals(priced),
 		days:     session.UsageByDay(priced, win),
 		models:   session.UsageByModel(priced),
+		subjects: spendSubjects(priced),
 	}
-	// A subject exists only when the ledger names one of its addresses. The
-	// grouping reader's default conversation bucket is useful arithmetic, but
-	// an addressless line is not evidence for a person-facing role word.
-	var subjectPriced []session.UsageLine
-	for _, line := range priced {
-		if strings.TrimSpace(line.Task) != "" || strings.TrimSpace(line.Standing) != "" || strings.TrimSpace(line.Session) != "" {
-			subjectPriced = append(subjectPriced, line)
-		}
-	}
-	r.subjects = session.UsageBySubject(subjectPriced)
 	for _, day := range r.days {
 		if day.USD > r.loudest.USD {
 			r.loudest = day
@@ -332,16 +333,94 @@ func readSpend(lines []session.UsageLine, win session.UsageWindow, now time.Time
 	}
 	if r.loudest.USD > 0 {
 		var onDay []session.UsageLine
-		for _, line := range subjectPriced {
+		for _, line := range priced {
 			if sameSpendBucket(session.UsageLineDay(line), r.loudest.At, win.Grain) {
 				onDay = append(onDay, line)
 			}
 		}
-		if subjects := session.UsageBySubject(onDay); len(subjects) > 0 {
+		if subjects := spendSubjects(onDay); len(subjects) > 0 {
 			r.loudFor = subjects[0]
 		}
 	}
 	return r
+}
+
+const (
+	// spendSubjectKnowledge and spendSubjectOther classify ledger rows that carry
+	// none of the three subject ids (task, automation, conversation) so that
+	// every priced row in the window stands under exactly one topic (#2679).
+	spendSubjectKnowledge   = "knowledge"
+	spendKnowledgeTopicWord = "learning from your conversations"
+	spendSubjectOther       = "other"
+	spendOtherTopicWord     = "other work"
+)
+
+func isKnowledgeUsageLine(line session.UsageLine) bool {
+	role := strings.ToLower(strings.TrimSpace(line.Role))
+	return role == "knowledge" || role == "memory" || strings.TrimSpace(line.LibraryActivity) != ""
+}
+
+func hasUsageSubjectAddress(line session.UsageLine) bool {
+	return strings.TrimSpace(line.Automation) != "" ||
+		strings.TrimSpace(line.Standing) != "" ||
+		strings.TrimSpace(line.Task) != "" ||
+		strings.TrimSpace(line.Root) != "" ||
+		strings.TrimSpace(line.Session) != ""
+}
+
+// spendSubjects rolls up the window's priced lines by what the money was for,
+// dearest first, so that every dollar in the header is under exactly one topic
+// (#2679). Lines that carry a task, automation or conversation id use
+// [session.UsageBySubject]; id-less knowledge compiler lines land under
+// [spendKnowledgeTopicWord], and any other id-less line lands under
+// [spendOtherTopicWord].
+func spendSubjects(lines []session.UsageLine) []session.SubjectSpend {
+	var addressed []session.UsageLine
+	var knowledge, other session.SubjectSpend
+	for _, line := range lines {
+		if hasUsageSubjectAddress(line) {
+			addressed = append(addressed, line)
+			continue
+		}
+		if isKnowledgeUsageLine(line) {
+			knowledge.Kind = spendSubjectKnowledge
+			knowledge.ID = spendKnowledgeTopicWord
+			knowledge.Calls += line.Calls
+			knowledge.Tokens += line.Input + line.Output
+			knowledge.USD += line.USD
+			if knowledge.Workspace == "" {
+				knowledge.Workspace = strings.TrimSpace(line.Workspace)
+			}
+			continue
+		}
+		other.Kind = spendSubjectOther
+		other.ID = spendOtherTopicWord
+		other.Calls += line.Calls
+		other.Tokens += line.Input + line.Output
+		other.USD += line.USD
+		if other.Workspace == "" {
+			other.Workspace = strings.TrimSpace(line.Workspace)
+		}
+	}
+	rows := session.UsageBySubject(addressed)
+	if knowledge.USD > 0 || knowledge.Calls > 0 {
+		rows = append(rows, knowledge)
+	}
+	if other.USD > 0 || other.Calls > 0 {
+		rows = append(rows, other)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		switch {
+		case rows[i].USD != rows[j].USD:
+			return rows[i].USD > rows[j].USD
+		case rows[i].Calls != rows[j].Calls:
+			return rows[i].Calls > rows[j].Calls
+		case rows[i].Kind != rows[j].Kind:
+			return rows[i].Kind < rows[j].Kind
+		}
+		return rows[i].ID < rows[j].ID
+	})
+	return rows
 }
 
 func sameSpendBucket(at, bucket time.Time, grain session.UsageGrain) bool {
@@ -473,14 +552,14 @@ func (r spendReading) paint(width int, pal palette, lit func(int) bool) ([]strin
 		if shown > spendSubjectCap && !r.unfolded {
 			shown = spendSubjectCap
 		}
-		// THE PROMISES ARE DRAWN APART FROM THE WORK, under a heading of their own
-		// and measured into their own columns ([spendStandingWord]). They are not
-		// a third CUT — a promise is one of the things money was for — so the
-		// control stays on `by topic` above them and the fold still counts the
-		// whole list.
+		// THE AUTOMATIONS ARE DRAWN APART FROM THE WORK, under a heading of their
+		// own and measured into their own columns ([spendAutomationWord]). They
+		// are not a third CUT — an automation is one of the things money was for
+		// — so the control stays on `by topic` above them and the fold still
+		// counts the whole list.
 		var work, promises []session.SubjectSpend
 		for _, subject := range r.subjects[:shown] {
-			if subject.Kind == session.SubjectStanding {
+			if subject.Kind == session.SubjectAutomation {
 				promises = append(promises, subject)
 				continue
 			}
@@ -488,8 +567,8 @@ func (r spendReading) paint(width int, pal palette, lit func(int) bool) ([]strin
 		}
 		// THE CUT'S HEADING IS DRAWN WHETHER OR NOT THE WORK HAS ROWS, because it
 		// is the only way back to the other cut: a window whose whole bill was
-		// standing orders would otherwise strand a person on a page with no
-		// control on it.
+		// automations would otherwise strand a person on a page with no control
+		// on it.
 		cut = head(func(at int) string { return placeLead + r.sliceHeading(inner, on(at), pal) })
 		fields, table := r.subjectTable(work, inner, rule)
 		for at, subject := range work {
@@ -497,8 +576,8 @@ func (r spendReading) paint(width int, pal palette, lit func(int) bool) ([]strin
 			out = append(out, placeLead+spendSubjectRowLit(fields[at], table, inner, on(len(out)), pal))
 		}
 		if len(promises) > 0 {
-			out = appendPlaceSection(out, placeLead+placeHeading(fit(spendStandingWord, inner), pal))
-			fields, table := r.standingTable(promises, inner, rule)
+			out = appendPlaceSection(out, placeLead+placeHeading(fit(spendAutomationWord, inner), pal))
+			fields, table := r.automationTable(promises, inner, rule)
 			for at, subject := range promises {
 				doors[len(out)] = subject
 				out = append(out, placeLead+spendSubjectRowLit(fields[at], table, inner, on(len(out)), pal))
@@ -1037,25 +1116,22 @@ func (r spendReading) sliceHeading(width int, lit bool, pal palette) string {
 	return placeHeading(fit(said, width), pal)
 }
 
-// spendStandingWord heads the STANDING PROMISES, which answer the same question
-// as the rows above them and answer it with different facts.
+// spendAutomationWord heads the AUTOMATIONS, which answer the same question as
+// the rows above them and answer it with different facts.
 //
-// A PROMISE'S FACTS ARE NOT A TASK'S. What a person wants of a task or a
+// AN AUTOMATION'S FACTS ARE NOT A TASK'S. What a person wants of a task or a
 // conversation is where it ran and what kind of thing it was; what they want of
-// a promise is how often it went off and what one firing costs — and neither of
-// those is a column the rows above could fill. Mixed into one table the promises
-// wore a `standing · 88 firings` tag crammed into the project's column and a
-// kind word that had to be suppressed to stop the row saying `standing` twice.
-// Given a table of their own they simply have their own columns, which is the
-// whole of the fix.
-const spendStandingWord = "by standing order"
+// an automation is how much it calls the model and what one call costs — and
+// neither of those is a column the rows above could fill. Given a table of
+// their own they simply have their own columns.
+const spendAutomationWord = "by automation"
 
 // spendSeatsWord heads the block drawn last on the page: what the run's own
 // tasks have spent, by seat.
 //
 // THE LEDGER ABOVE AND THIS BELOW ARE TWO DIFFERENT MONEY. Everything the page
 // draws above counts the calls THIS MACHINE made — the conversation, the
-// titles, the standing promises, the work — while this counts what a run's own
+// titles, the automations, the work — while this counts what a run's own
 // tasks were charged, which the plan store writes per seat as the worker harness
 // spends (internal/session's PlanSpend). They stand on one page because a person
 // reading a bill wants both: what the machine cost, and how the work it sent off
@@ -1331,7 +1407,7 @@ func spendRowIn(fields []string, table spendTable, ink func(int, string) string,
 }
 
 // spendFigureWord is one figure and the word for what it counts — `9,400 calls`,
-// `88 firings` — with the UNIT PADDED to the widest spelling in its own column.
+// `1 call` — with the UNIT PADDED to the widest spelling in its own column.
 //
 // DIGITS ARE COMPARED FROM THE RIGHT, and the column right-aligns whole fields,
 // so a row saying `1 call` beside one saying `9,400 calls` would line its `call`
@@ -1415,7 +1491,7 @@ const (
 //
 // THE CAPTION DOES NOT PROMISE IT, and no longer needs to. It read `what ran it ·
 // by the model, and the role it was bound to` while every heading on this page
-// was a sentence; the headings are `by model`, `by topic`, `by standing order`
+// was a sentence; the headings are `by model`, `by topic`, `by automation`
 // now and name only how each table cuts the money — the calls and the tokens are
 // not enumerated up there either.
 //
@@ -1431,7 +1507,7 @@ func (r spendReading) modelTable(width, rule int) ([][]string, spendTable) {
 	for _, model := range r.models {
 		rows = append(rows, []string{
 			r.modelNameField(model),
-			strings.TrimSpace(r.modelRole(model.Model)),
+			strings.TrimSpace(r.modelRole(model)),
 			spendFigureWord(spendCountFigure(model.Calls), plural("call", model.Calls), calls),
 			spendTokenFigure(model.Tokens),
 			spendMoneyWord(model.USD),
@@ -1506,19 +1582,19 @@ func (r spendReading) subjectTable(subjects []session.SubjectSpend, width, rule 
 	return rows, spendMeasured(rows, drop, map[int]int{spendColSecond: spendProjectCap}, rule, width)
 }
 
-// standingTable is `by standing order` measured — the promises, in the two facts
-// that are theirs and nobody else's ([spendStandingWord] says why they are a
-// table apart).
-func (r spendReading) standingTable(subjects []session.SubjectSpend, width, rule int) ([][]string, spendTable) {
-	firings := 0
+// automationTable is `by automation` measured — the automations, in the two
+// facts that are theirs and nobody else's ([spendAutomationWord] says why they
+// are a table apart).
+func (r spendReading) automationTable(subjects []session.SubjectSpend, width, rule int) ([][]string, spendTable) {
+	calls := 0
 	for _, subject := range subjects {
-		firings = max(firings, ansi.StringWidth(plural("firing", subject.Calls)))
+		calls = max(calls, ansi.StringWidth(plural("call", subject.Calls)))
 	}
 	rows := make([][]string, 0, len(subjects))
 	for _, subject := range subjects {
 		rows = append(rows, []string{
 			tokens.GlyphProseBullet + " " + r.name(subject),
-			spendFigureWord(spendCountFigure(subject.Calls), plural("firing", subject.Calls), firings),
+			spendFigureWord(spendCountFigure(subject.Calls), plural("call", subject.Calls), calls),
 			spendFigureWord(spendEachFigure(subject), spendEachWord, 0),
 			spendMoneyWord(subject.USD),
 		})
@@ -1527,17 +1603,16 @@ func (r spendReading) standingTable(subjects []session.SubjectSpend, width, rule
 	return rows, spendMeasured(rows, drop, nil, rule, width)
 }
 
-// spendEachWord is the unit behind a promise's per-firing figure.
-const spendEachWord = "a run"
+// spendEachWord is the unit behind an automation's per-call figure.
+const spendEachWord = "a call"
 
-// spendEachFigure is WHAT ONE FIRING COST, which is the figure a person acts on:
-// a promise that has gone off two hundred times is cheap or dear by this column
-// and not by its total.
+// spendEachFigure is WHAT ONE CALL COST, which is the figure a person acts on:
+// an automation that has called the model two hundred times is cheap or dear by
+// this column and not by its total.
 //
-// It is written by the money column's own rule ([spendMoneyWord]), so a firing
-// that cost a twentieth of a cent reads `$0.01 a run` — the smallest figure this
-// page can say — rather than the words `under a cent a run` that used to stand
-// in the kind word's column and say nothing a person could line up.
+// It is written by the money column's own rule ([spendMoneyWord]), so a call
+// that cost a twentieth of a cent reads `$0.01 a call` — the smallest figure
+// this page can say.
 func spendEachFigure(subject session.SubjectSpend) string {
 	if subject.Calls <= 0 || subject.USD <= 0 {
 		return ""

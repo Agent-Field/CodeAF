@@ -126,7 +126,7 @@ func (s *server) keep(files []WireFile) ([]string, error) {
 
 	out := make([]string, 0, len(files))
 	for _, file := range files {
-		path, err := writeAttachment(place, workspace, file)
+		path, err := KeepAttachment(place, workspace, file)
 		if err != nil {
 			return nil, err
 		}
@@ -148,7 +148,7 @@ func (s *server) keep(files []WireFile) ([]string, error) {
 //
 // THE BYTES GO WHERE AN ATTACHMENT GOES AND NOWHERE ELSE. [server.keep] is the
 // implementation entire, so the name law ([attachmentName]) and the naming
-// ([writeAttachment]) are the ones the message lane already obeys rather than a
+// ([KeepAttachment]) are the ones the message lane already obeys rather than a
 // second spelling of them that could drift — which matters more here than
 // anywhere, because this door is reached from a web page on a machine the
 // engine cannot see.
@@ -191,7 +191,7 @@ func (s *server) depositFile(call Frame) (json.RawMessage, error) {
 // borrowed session that copied every log file somebody dropped into the repo it
 // was lent would be littering. So it lands in the session's own folder, which
 // is where everything a session holds ABOUT ITSELF lives — one folder per
-// session is one gesture to delete them (docs/CHAT-V3.md, Decision 26).
+// session is one gesture to delete them.
 //
 // It is NOT under [session.Place.Logs], which is the other thing in that folder
 // that is not a deliverable, because the droppings there carry the sweep's
@@ -223,7 +223,7 @@ func attachmentsWriteDir(place session.Place, workspace string) string {
 	return filepath.Join(workspace, filepath.FromSlash(attachmentsFlatDirectory))
 }
 
-// writeAttachment puts one arriving file on disk under a name that cannot
+// KeepAttachment puts one arriving file on disk under a name that cannot
 // collide and cannot escape: the moment it arrived, the head of its own digest,
 // and then the name the surface gave it, sanitized.
 //
@@ -233,7 +233,7 @@ func attachmentsWriteDir(place session.Place, workspace string) string {
 // own name is kept on the end because THE MODEL IS TOLD THIS PATH: a file
 // called `20260824-141233-a1b2c3d4` tells it nothing, and one called
 // `…-sales-q3.csv` tells it what it is holding before it opens anything.
-func writeAttachment(place session.Place, workspace string, file WireFile) (string, error) {
+func KeepAttachment(place session.Place, workspace string, file WireFile) (string, error) {
 	name, err := attachmentName(file.Name)
 	if err != nil {
 		return "", err
@@ -670,7 +670,7 @@ func (a *Agent) SubmitFiles(ctx context.Context, text string, files []WireFile, 
 // THE ERROR IS THE ENGINE'S SENTENCE AND NOTHING SOFTENS IT. A file this
 // session will not hand over is a decision taken on the machine that owns the
 // file, and a surface that redrew that refusal in its own words would be
-// guessing at somebody else's boundary (the same bargain [Client.SaveStanding]
+// guessing at somebody else's boundary (the same bargain [automationsAnswer]
 // makes with a store that refused a write).
 func (c *Client) FetchFile(path string) (FetchedFile, error) {
 	payload, err := c.call(nil, MethodFetchFile, FetchFileArgs{Path: path})
@@ -682,4 +682,10 @@ func (c *Client) FetchFile(path string) (FetchedFile, error) {
 		return FetchedFile{}, err
 	}
 	return file, nil
+}
+
+// CheckAttachmentName applies the receiving attachment store's name rule.
+func CheckAttachmentName(name string) error {
+	_, err := attachmentName(name)
+	return err
 }

@@ -2,7 +2,7 @@ package tui3
 
 // ── A QUICK NODE, AS THIS SURFACE DRAWS IT ──────────────────────────────────
 //
-// A quick task (session's TaskKindQuick, docs/design/quick-task/DESIGN.md) is
+// A quick task (session's TaskKindQuick, the implementation) is
 // work that runs WHERE THE PERSON IS: the caller's own folder, no worktree, no
 // branch, no merge and no landing of its own — its last message is its answer.
 // So everything this column and this card usually say about a delivery is a
@@ -113,9 +113,8 @@ func TestAQuickLandingShowsItsAnswerAndNoBranchOrMergeRow(t *testing.T) {
 	notice.Result = "keys.go and keys_test.go agree; parse.go is the odd one out."
 	notice.ResultWhole = notice.Result
 	drive(t, a, taskEventMsg{gen: a.taskGen, ev: update(7, "compare the four files", session.TaskDone, notice)})
-	clickHit(t, a, hitDone)
 
-	text := taskText(a)
+	text := retainedLandingText(t, a, 7)
 	if !strings.Contains(text, "parse.go is the odd one out.") {
 		t.Fatalf("the open card does not carry the worker's last message:\n%s", text)
 	}
@@ -153,9 +152,8 @@ func TestAQuickLandingThatWroteFilesNamesThem(t *testing.T) {
 	notice.Result = "the note is written."
 	notice.Changed = []string{"notes/summary.md"}
 	drive(t, a, taskEventMsg{gen: a.taskGen, ev: update(7, "write the summary", session.TaskDone, notice)})
-	clickHit(t, a, hitDone)
 
-	text := taskText(a)
+	text := retainedLandingText(t, a, 7)
 	if !strings.Contains(text, doneChangedLabel+"notes/summary.md") {
 		t.Fatalf("the card never names the file it wrote:\n%s", text)
 	}

@@ -2,7 +2,7 @@ package run
 
 // A PROGRAM CODEAF CARRIES IS ONE MORE WORKER KIND. A program that does a
 // whole task on its own — senior-dev first (internal/delegate,
-// docs/design/delegate/PROTOCOL.md) — is seated on a task exactly where the
+// the implementation) — is seated on a task exactly where the
 // bash worker is: it reads the same context for its limits, banks its dollars
 // into the same account, publishes the same live step, appends to the same
 // trajectory, and comes home with the same Report. Nothing above the factory
@@ -49,10 +49,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/delegate"
+	"github.com/Agent-Field/codeaf/internal/gitidentity"
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/plandb"
 	"github.com/Agent-Field/codeaf/internal/provider/modelapi"
@@ -106,14 +109,27 @@ type DelegateSetup struct {
 	Ledger string
 	// Keepalive overrides the model API's keepalive interval, for a test.
 	Keepalive time.Duration
+	// AuthKeySource names the safe credential source for the served model,
+	// so a connected provider never borrows the default provider's explanation.
+	AuthKeySource func(model string) string
 	// PlainFolder says the program works in its folder without git
 	// (session.RunSpec.PlainFolder), so the program's line carries its own
 	// flags for that (delegate.Delegate.PlainFolder).
 	PlainFolder bool
-	// Branch is the run's own task branch; IgnoredFile is its start-time
-	// ignore list. Both are passed to the child before any eager commit.
-	Branch      string
+	// IgnoredFile is the run's start-time ignore list, and InputsFile the
+	// untracked files copied into its copy with their fingerprints
+	// (session.ProgramFolder.InputsFile). Both are passed to the child, whose
+	// recorder keeps both out of every tree it records.
 	IgnoredFile string
+	InputsFile  string
+	// BriefNote is the line the program's brief opens with when it works in a
+	// copy of the person's repository (session.ProgramFolder.BriefNote): where
+	// the copy is. Empty for a folder worked in itself.
+	BriefNote string
+	// Hold is the file the run's hold on the program's folder is taken on
+	// (session.ProgramFolder.Hold), handed to the program's process so the
+	// folder stays held until it has gone ([delegate.HoldEnv]). Nil hands none.
+	Hold *os.File
 	// Crew is the conversation's crew (session.RunSpec.Crew), which the
 	// program's line carries in its own flags (delegate.Delegate.CrewFlags) so
 	// it works on the models the person chose. Zero leaves it to its own.
@@ -185,6 +201,18 @@ type delegateSink struct {
 	reader  delegate.ActionReader
 	stepped bool
 	step    string
+	// inboxPath is the listening program's inbox (delegate's inbox.go), empty
+	// for a program that does not listen. ctx bounds the forwarding that feeds
+	// it, and the rest is what the forwarding and the program's receipts share.
+	inboxPath string
+	ctx       context.Context
+	inboxMu   sync.Mutex
+	sent      map[string]bool
+	had       map[string]bool
+	closedWhy string
+	// forwarding closes when the forwarding loop has returned, nil while it
+	// was never started.
+	forwarding chan struct{}
 }
 
 // remember writes one received record to the task's action log, stamped with
@@ -198,6 +226,7 @@ func (s *delegateSink) remember(action delegate.Action) {
 		return
 	}
 	if strings.TrimSpace(s.taskDir) != "" {
+		action.Launch = s.record.Launch
 		_ = delegate.AppendAction(s.taskDir, action)
 	}
 	s.live(action)
@@ -254,6 +283,17 @@ func (s *delegateSink) Hello(h delegate.Hello) {
 		// It is a record, so a disk that refuses it costs the page its heading
 		// and never the run.
 		s.record.Stages = h.Stages
+		// A PROGRAM THAT SAYS IT LISTENS, STARTED WITH AN INBOX, IS FED ONE.
+		// Its record says so, which is what the conversation and the page read
+		// before they offer to send it words.
+		if h.Listening() && s.inboxPath != "" && s.forwarding == nil {
+			s.record.Listening = true
+			s.forwarding = make(chan struct{})
+			go func() {
+				defer close(s.forwarding)
+				s.forward()
+			}()
+		}
 		_ = delegate.WriteProgram(s.taskDir, s.record)
 		return
 	}
@@ -269,6 +309,12 @@ func (s *delegateSink) Hello(h delegate.Hello) {
 
 func (s *delegateSink) Stage(record delegate.StageRecord) {
 	s.remember(delegate.StageAction(time.Now(), record))
+	// THE MODELS THE PROGRAM SAYS IT RUNS ON go on its record the moment it
+	// says them, for the task's page to name ([delegate.StageRecord.Models]).
+	// A child of another build is not this run's program ([delegateSink.Hello]).
+	if s.mismatch == "" && s.record.Heard(record) {
+		_ = delegate.WriteProgram(s.taskDir, s.record)
+	}
 }
 
 func (s *delegateSink) Step(record delegate.StepRecord) {
@@ -285,6 +331,326 @@ func (s *delegateSink) Step(record delegate.StepRecord) {
 		s.lastErr = err
 	}
 	s.remember(delegate.StepAction(time.Now(), record))
+}
+
+// forward copies the task's notes into the listening program's inbox as they
+// are written, until the program stops reading or the run ends.
+//
+// A NOTE IS SENT ONCE AND HAD ONLY WHEN THE PROGRAM SAYS SO. Sent is this
+// loop's own mark, so a note is appended once; had is the program's receipt
+// ([delegateSink.Heard]), written to the trajectory the way a bash worker
+// writes the notes it was handed, so a later worker of the same task does not
+// hand them over again. Notes the task already had before this run are skipped.
+//
+// EACH TICK READS ONE PAGE FROM WHERE THE LOOP HAS PUBLISHED UP TO
+// ([taskInbox]), never the task's oldest two hundred: a task whose first two
+// hundred had all been sent never sent the two-hundred-first. That position is
+// a PUBLICATION position and never a receipt: it moves past a note once the
+// inbox took it (or refused its words), and the note is had only when the
+// program says it heard it.
+func (s *delegateSink) forward() {
+	tick := time.NewTicker(inboxPoll)
+	defer tick.Stop()
+	f := s.newForwarding(s.worker.store)
+	for {
+		s.inboxMu.Lock()
+		closed := s.closedWhy != ""
+		s.inboxMu.Unlock()
+		if closed {
+			return
+		}
+		s.forwardOnce(f)
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// inboxForwarding is the forwarding loop's own state: where it has published up
+// to, and the notes whose words the inbox refused.
+type inboxForwarding struct {
+	inbox    *taskInbox
+	rejected map[string]bool
+}
+
+func (s *delegateSink) newForwarding(pages notePager) *inboxForwarding {
+	return &inboxForwarding{inbox: newTaskInbox(pages, s.taskID), rejected: map[string]bool{}}
+}
+
+// forwardOnce is one tick's decision: ONE page of the task's notes after the
+// loop's position, each published to the inbox in order.
+//
+// The program's own words, the notes already sent or heard, and the ones
+// whose words the inbox refused are passed by BEFORE the batch bound, so the
+// program's reports cannot occupy every delivery and starve later direction.
+// The marks are read under their lock one note at a time, rather than copied
+// whole every tick.
+//
+// A BUSY OR FAILED READ, OR A NOTE TOO LARGE TO READ, PUBLISHES NOTHING AND
+// MOVES NOTHING: the next tick asks again from the same place, and a note too
+// large to read holds the notes after it for as long as it is in the store —
+// nothing in the product edits or deletes one note, so only the task's removal
+// or a hand edit clears it ([taskInbox.next]). The position moves only past
+// notes the inbox took or refused for their words.
+func (s *delegateSink) forwardOnce(f *inboxForwarding) {
+	skip := func(note plandb.NoteEnvelope) bool {
+		if f.rejected[note.ID] || strings.TrimSpace(note.Agent) == s.name {
+			return true
+		}
+		s.inboxMu.Lock()
+		done := s.sent[note.ID] || s.had[note.ID]
+		s.inboxMu.Unlock()
+		return done
+	}
+	batch, err := f.inbox.next(s.ctx, notesPerDelivery, skip)
+	if err != nil {
+		return
+	}
+	for _, note := range batch.notes {
+		// REGISTER THE SEND BEFORE PUBLISHING THE LINE. A child can save and
+		// receipt it before AppendInbox returns, and that receipt must already
+		// have a sent mark to pair with.
+		s.inboxMu.Lock()
+		s.sent[note.ID] = true
+		s.inboxMu.Unlock()
+		if err := delegate.AppendInbox(s.inboxPath, delegate.Message{ID: note.ID, From: messageFrom(note), Text: note.Body}); err != nil {
+			s.inboxMu.Lock()
+			delete(s.sent, note.ID)
+			s.inboxMu.Unlock()
+			// Words the inbox cannot carry stay unread for the report, but
+			// cannot block later direction; an I/O failure waits for the next
+			// tick instead, and the position does not move.
+			if errors.Is(err, delegate.ErrInboxMessage) {
+				f.rejected[note.ID] = true
+				continue
+			}
+			return
+		}
+	}
+	f.inbox.settle(batch)
+}
+
+// endForwarding stops the forwarding loop and waits for it to return.
+func (s *delegateSink) endForwarding() {
+	if s.stop != nil {
+		s.stop()
+	}
+	if s.forwarding != nil {
+		<-s.forwarding
+	}
+}
+
+// inboxPoll is how often a listening program's notes are looked for.
+var inboxPoll = time.Second
+
+// messageFrom is who a note is from, as a program is told it.
+func messageFrom(note plandb.NoteEnvelope) string {
+	switch {
+	case note.From == plandb.NoteFromPerson:
+		return delegate.FromPerson
+	case strings.TrimSpace(note.Agent) == plandb.NoteAgentChat:
+		return delegate.FromConversation
+	}
+	return delegate.FromWorker
+}
+
+// reportUnheard leaves one note on a listening program's task naming the
+// messages it never said it heard, once the program is gone.
+//
+// A MESSAGE THE PROGRAM NEVER READ IS SAID NOT TO HAVE BEEN READ. The box that
+// sent it said the program reads it before its next model call, and a message
+// that arrives during the call that hands the work in has no next call: the
+// inbox closes with the hand-in, and the words were never before the model.
+// Without this the page would show the message and nothing after it, which
+// reads as though it were taken.
+func (s *delegateSink) reportUnheard() {
+	s.reportUnheardFrom(s.worker.store)
+}
+
+// reportUnheardFrom is [delegateSink.reportUnheard] reading through the pager
+// it is handed, so a test can make the read meet a busy store.
+//
+// IT WALKS THE TASK'S NOTES A PAGE AT A TIME, not the oldest two hundred, so a
+// message after the two-hundredth that was never heard is named like any
+// other. THE WALK IS ONE SYNCHRONOUS CALL UNDER ONE DEADLINE
+// ([unheardCheckMost]) and at most [unheardPagesMost] pages; nothing outlives
+// it and nothing retries. Its context is the run's without the run's own
+// cancellation, because a program a cut stopped is exactly the one whose
+// unread messages need naming — the deadline is what bounds it.
+//
+// A WALK THAT DID NOT REACH THE TASK'S LAST NOTE SAYS SO. The page bound, the
+// deadline, a busy store, a note too large to read or any other failure ends
+// it, and the report then names what it found and says the rest could not be
+// checked, once. It never reads as a complete account and never counts
+// messages it did not see.
+func (s *delegateSink) reportUnheardFrom(pages notePager) {
+	if !s.record.Listening {
+		return
+	}
+	s.inboxMu.Lock()
+	had := make(map[string]bool, len(s.had))
+	for id := range s.had {
+		had[id] = true
+	}
+	why := s.closedWhy
+	s.inboxMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), unheardCheckMost)
+	defer cancel()
+	// unheard keeps only the quotes the report has room for, and total counts
+	// every unheard message found, so a long walk holds a report's worth of
+	// words and a number, never every message it passed.
+	var unheard []string
+	var cut error
+	total, kept := 0, 0
+	unspoken := func(note plandb.NoteEnvelope) bool {
+		spoken := note.From == plandb.NoteFromPerson || strings.TrimSpace(note.Agent) == plandb.NoteAgentChat
+		return !spoken || had[note.ID]
+	}
+	walk := newTaskInbox(pages, s.taskID)
+	for read := 0; ; read++ {
+		if read == unheardPagesMost {
+			cut = errUnheardWalkBound
+			break
+		}
+		batch, err := walk.next(ctx, plandb.NotePageMax, unspoken)
+		if err != nil {
+			cut = err
+			break
+		}
+		for _, note := range batch.notes {
+			quote := "“" + unheardExcerpt(strings.TrimSpace(note.Body)) + "”"
+			total++
+			if kept+1+len(quote) <= unheardReportMost {
+				unheard = append(unheard, quote)
+				kept += 1 + len(quote)
+			}
+		}
+		walk.settle(batch)
+		if batch.end {
+			break
+		}
+	}
+	if why == "" {
+		why = "it ended"
+	}
+	if total == 0 {
+		if cut == nil {
+			return
+		}
+		s.leaveUnheardReport(fmt.Sprintf("%s may not have read every message before it stopped reading (%s): its notes could not all be checked (%s).",
+			unheardExcerpt(s.name), unheardExcerpt(why), unheardCutReason(cut)))
+		return
+	}
+	body := fmt.Sprintf("%s did not read %s before it stopped reading (%s):",
+		unheardExcerpt(s.name), map[bool]string{true: "this", false: "these"}[total == 1 && cut == nil], unheardExcerpt(why))
+	var rest string
+	if cut != nil {
+		rest = fmt.Sprintf(" … the rest of the task's notes could not be checked (%s).", unheardCutReason(cut))
+	}
+	// more is the count of found messages the report had no room to quote;
+	// after a cut it is a floor, and it says so.
+	more := func(n int) string {
+		floor := ""
+		if cut != nil {
+			floor = "at least "
+		}
+		if n == 1 && cut == nil {
+			return " … 1 more message was not read."
+		}
+		return fmt.Sprintf(" … %s%d more messages were not read.", floor, n)
+	}
+	said := 0
+	for _, quote := range unheard {
+		if len(body)+1+len(quote)+len(more(total-said))+len(rest) > unheardReportMost {
+			break
+		}
+		body += " " + quote
+		said++
+	}
+	if said < total {
+		body += more(total - said)
+	}
+	s.leaveUnheardReport(body + rest)
+}
+
+// leaveUnheardReport writes the unread report on the task. The report is the
+// worker's own, so no later worker of the task is handed it as a message.
+func (s *delegateSink) leaveUnheardReport(body string) {
+	if note, err := s.worker.store.AddNote(s.taskID, s.name, body); err == nil {
+		_ = appendTrajectory(s.storeDir, s.taskID, Step{Kind: trajectoryNotesKind, Notes: []string{note.ID}})
+	}
+}
+
+// Unread reports quote enough to identify each message, with room below the
+// store's 32 KiB note cap for the sentence and a count of omitted messages.
+const (
+	unheardExcerptMost = 300
+	unheardReportMost  = 30 << 10
+)
+
+// unheardPagesMost is how many pages the unread report's walk may read, and
+// unheardCheckMost the one deadline the whole walk runs under. A page examines
+// at most [notesExaminedPerDecision] notes; a walk either bound stops says it
+// stopped ([delegateSink.reportUnheardFrom]).
+const (
+	unheardPagesMost = 20
+	unheardCheckMost = 2 * time.Second
+)
+
+// errUnheardWalkBound is how a walk the bound cut short is named in the report.
+var errUnheardWalkBound = errors.New("the task has more notes than one check reads")
+
+// unheardCutReason is why the unread report's walk stopped, in the words a
+// person reads on the task's page; anything unnamed is its own bounded text.
+func unheardCutReason(err error) string {
+	switch {
+	case errors.Is(err, plandb.ErrNoteBusy):
+		return "the plan was busy"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "the check ran out of time"
+	case errors.Is(err, plandb.ErrNoteTooLarge):
+		return "a message there is too large to read: " + unheardExcerpt(err.Error())
+	}
+	return unheardExcerpt(err.Error())
+}
+
+// unheardExcerpt cuts on a rune boundary so a saved quote keeps readable words.
+func unheardExcerpt(text string) string {
+	runes := []rune(text)
+	if len(runes) > unheardExcerptMost {
+		return string(runes[:unheardExcerptMost]) + "…"
+	}
+	return text
+}
+
+// Heard is the program's receipt for messages it put before its model.
+func (s *delegateSink) Heard(ids []string) {
+	s.inboxMu.Lock()
+	var fresh []string
+	for _, id := range ids {
+		if s.sent[id] && !s.had[id] {
+			s.had[id] = true
+			fresh = append(fresh, id)
+		}
+	}
+	s.inboxMu.Unlock()
+	if len(fresh) > 0 {
+		_ = appendTrajectory(s.storeDir, s.taskID, Step{Kind: trajectoryNotesKind, Notes: fresh})
+	}
+}
+
+// InboxClosed is the program saying it reads no more messages.
+func (s *delegateSink) InboxClosed(reason string) {
+	if strings.TrimSpace(reason) == "" {
+		reason = "it reads no more messages"
+	}
+	s.inboxMu.Lock()
+	s.closedWhy = reason
+	s.inboxMu.Unlock()
+	s.record.InboxClosed = reason
+	_ = delegate.WriteProgram(s.taskDir, s.record)
 }
 
 func (s *delegateSink) Terminal(t delegate.Terminal) {
@@ -309,6 +675,8 @@ type delegateMeter struct {
 	// ledger row; onCharge folds each call into that conversation's books.
 	conversation string
 	onCharge     func(session.RunCharge)
+	tokensIn     atomic.Int64
+	tokensOut    atomic.Int64
 }
 
 // bank books one charge in all four places.
@@ -329,6 +697,8 @@ type delegateMeter struct {
 // the conversation's receipt and the spending page could not place — 94.9% of
 // one day's spend on 2026-09-23 was senior-dev calls filed under nobody.
 func (m *delegateMeter) bank(charge modelapi.Charge) {
+	m.tokensIn.Add(int64(charge.TokensIn))
+	m.tokensOut.Add(int64(charge.TokensOut))
 	if m.onCharge != nil {
 		m.onCharge(session.RunCharge{
 			Model: charge.Model, TokensIn: charge.TokensIn, TokensOut: charge.TokensOut,
@@ -340,7 +710,7 @@ func (m *delegateMeter) bank(charge modelapi.Charge) {
 		m.unstored(charge, err)
 	}
 	line := m.stamp(session.UsageLine{
-		Model: charge.Model, Calls: 1, Input: charge.TokensIn, Output: charge.TokensOut, USD: charge.CostUSD,
+		Model: charge.Model, ModelRequested: charge.Requested, Calls: 1, Input: charge.TokensIn, Output: charge.TokensOut, USD: charge.CostUSD,
 		Reconciled: charge.Late,
 	})
 	session.RecordUsage(m.ledgerPath(), session.TagUsage(line, roles.RoleWorker, session.SeatWorker))
@@ -441,8 +811,15 @@ func (w *DelegateWorker) Run(ctx context.Context, task plandb.Task) (Report, err
 		workspace: w.workspace, ledger: w.setup.Ledger,
 		conversation: w.setup.Conversation, onCharge: w.setup.OnCharge,
 	}
+	// THIS LAUNCH'S IDENTITY IS DRAWN BEFORE ANYTHING OF IT IS WRITTEN: the
+	// model API stamps it on every turn, the sink on every line of the action
+	// log, the record carries it, and the process's descendants are marked
+	// with it (delegate.Launch.Marker). It is what a reader ties a line to this
+	// process by — never the time a line was received.
+	launch := delegate.NewLaunch()
 	api, err := modelapi.Open(modelapi.Config{
 		TaskDir:      taskDir,
+		Launch:       launch,
 		CompleterFor: w.completerFor(),
 		Serves:       w.setup.Serves,
 		ModelPrice:   w.setup.ModelPrice,
@@ -450,16 +827,12 @@ func (w *DelegateWorker) Run(ctx context.Context, task plandb.Task) (Report, err
 		Ceiling:      w.cost,
 		Bank:         meter.bank,
 		Unbilled:     meter.unbilled,
-		// THE LIVE STEP GOES WITH THE PROCESS, EVEN WHILE ITS LAST PRICE IS
-		// OWED. The API's close waits for a cut call's receipt after the program
-		// has exited, and a row reading "implement · running" through that wait
-		// would claim a present that is over.
-		Settling: func(int) { _ = w.store.ClearLive(task.ID) },
 		// NOBODY IS READING THE PROGRAM'S CALLS AS THEY ARRIVE: it is a task's
 		// worker, and the person is in their conversation or away from it.
-		Role:      lanes.RoleLeafUnattended,
-		Node:      w.program.Name,
-		Keepalive: w.setup.Keepalive,
+		Role:          lanes.RoleLeafUnattended,
+		Node:          w.program.Name,
+		Keepalive:     w.setup.Keepalive,
+		AuthKeySource: w.setup.AuthKeySource,
 	})
 	if err != nil {
 		reason := fmt.Sprintf("open %s's model API: %v", w.program.Name, err)
@@ -473,10 +846,49 @@ func (w *DelegateWorker) Run(ctx context.Context, task plandb.Task) (Report, err
 	launchCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	sink := &delegateSink{worker: w, taskID: task.ID, storeDir: storeDir, taskDir: taskDir, name: w.program.Name, stop: stop,
-		record: delegate.ProgramRecord{Name: w.program.Name, CeilingUSD: w.cost}}
+		record: delegate.ProgramRecord{Name: w.program.Name, CeilingUSD: w.cost, Launch: launch},
+		ctx:    launchCtx, sent: map[string]bool{}, had: notesAlreadyHad(storeDir, task.ID)}
+	// NO RECORD BEFORE HELLO ON A NORMAL LAUNCH. A task folder outlives its
+	// process, so remove the previous run's listening state before a new child
+	// starts. If removal fails, replace it so stale refusals cannot survive.
+	if err := os.Remove(filepath.Join(taskDir, delegate.ProgramFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		_ = delegate.WriteProgram(taskDir, sink.record)
+	}
+	// THE LAUNCH'S FIRST LINE IS WRITTEN BEFORE ITS PROCESS IS STARTED, so every
+	// line this process is the cause of lands after it, and a reader looking
+	// back from the end of the log knows where this launch's lines begin
+	// (delegate.ActionStart). A disk that refuses it costs that knowledge and
+	// never the run.
+	if launch != "" && strings.TrimSpace(taskDir) != "" {
+		_ = delegate.AppendAction(taskDir, delegate.StartAction(time.Now(), launch))
+	}
+	childEnv := append(delegate.ChildEnv(api.API()), "SENIOR_DEV_IGNORED_AT_START="+w.setup.IgnoredFile,
+		gitidentity.InputsEnv+"="+w.setup.InputsFile)
+	// THE TASK'S FOLDER IS THE PROGRAM'S RECORD FOLDER: a program that answers
+	// with a report leaves the report there, beside its conversation and its
+	// actions, rather than in the person's folder.
+	childEnv = append(childEnv, delegate.RecordsEnv(taskDir)...)
+	// THE INBOX STARTS EMPTY ON EVERY LAUNCH. It lives in the task's folder,
+	// which outlives a run, and a program reads it from its first line: a second
+	// worker of the same task would otherwise be handed the last run's messages
+	// as new ones. An inbox that cannot be emptied is not handed over at all, and
+	// the program runs as one nobody talks to.
+	if w.program.Listens {
+		path := filepath.Join(taskDir, delegate.InboxName)
+		if os.WriteFile(path, nil, 0o600) == nil {
+			sink.inboxPath = path
+			childEnv = append(childEnv, delegate.EnvInbox+"="+path)
+		}
+	}
 	brief := strings.TrimSpace(task.Description)
 	if brief == "" {
 		brief = strings.TrimSpace(task.Title)
+	}
+	// A PROGRAM WHOSE BRIEF IS WORDS READS NO NOTE ABOVE THEM: it reads its
+	// scope off the brief's first line (delegate.Delegate.Words), and the
+	// folder it works in is its --dir.
+	if note := strings.TrimSpace(w.setup.BriefNote); note != "" && !w.program.Words {
+		brief = note + "\n\n" + brief
 	}
 	started = time.Now()
 	sink.record.StartedAt = started
@@ -487,22 +899,46 @@ func (w *DelegateWorker) Run(ctx context.Context, task plandb.Task) (Report, err
 			delegate.RunFacts{Plain: w.setup.PlainFolder, Crew: w.setup.Crew}),
 		// NO PROVIDER KEY IS INHERITED BY THE PROGRAM (delegate.ChildEnv): the API's
 		// address and token are what its engine needs; model commands lose both.
-		Env:        append(delegate.ChildEnv(api.API()), "SENIOR_DEV_EXPECTED_BRANCH="+w.setup.Branch, "SENIOR_DEV_IGNORED_AT_START="+w.setup.IgnoredFile),
+		Env:        childEnv,
 		Dir:        w.workspace,
 		StderrPath: filepath.Join(taskDir, delegateStderrName),
 		Grace:      w.setup.Grace,
+		Hold:       w.setup.Hold,
+		Marker:     launch,
 	}, sink)
 	// THE INSTANT THE PROCESS WAS GONE, and not the instant its stdout drained
 	// ([delegate.Result.ExitedAt] says why; a shell run reads it the same way).
 	ended = result.ExitedAt(started, time.Now())
+	// THE LIVE STEP GOES THE INSTANT THE PROCESS DOES, before the record, the
+	// forwarding or the API's wait for receipts: a price that lands anywhere in
+	// that stretch is booked against a program that is gone, and the row must
+	// not still read "implement · running" when it is.
+	_ = w.store.ClearLive(task.ID)
 	// THE RECORD IS WRITTEN AGAIN NOW, WHOLE, AND WHETHER OR NOT A HELLO CAME. A
 	// program that died before it said hello is still a program this run
 	// started, and its page and its row need its times as much as a finished
 	// one's do. A child of ANOTHER BUILD is the one exception: it was never this
 	// run's program, and it is not written down as one.
 	if sink.mismatch == "" {
+		// THE RECEIPTS ARE THIS LAUNCH'S OWN, KEPT IN THE WRITE THAT ENDS IT: the
+		// terminal line this process wrote on its own stdout is the one word for
+		// which reports it wrote and exactly what they hold
+		// (delegate.ReportReceipt). A process that wrote no terminal line, or issued no receipt on it,
+		// leaves a record with no receipt, and a report an earlier launch left
+		// in the folder is never this launch's.
+		sink.record.ReportReceipts = w.program.IssuedReceipts(result.Reading.Terminal)
 		sink.record.EndedAt = ended
+		// AN EXITED PROGRAM READS NO MORE WORDS, even when a crash or a cut
+		// left it no chance to close its inbox itself.
+		if sink.record.Listening && sink.record.InboxClosed == "" {
+			sink.InboxClosed("it has stopped working")
+		}
 		_ = delegate.WriteProgram(taskDir, sink.record)
+		// THE FORWARDING ENDS BEFORE THE REPORT IS WRITTEN, so the report is
+		// read against every note that was ever sent and never lands in an
+		// inbox nobody reads.
+		sink.endForwarding()
+		sink.reportUnheard()
 	}
 	// The program has exited: its API goes with it, so nothing it left behind
 	// can spend, and the calls that were still running write their last turn.
@@ -511,12 +947,8 @@ func (w *DelegateWorker) Run(ctx context.Context, task plandb.Task) (Report, err
 	// seconds later, and it has to reach the task's spend rows, the run's total
 	// read just below and the conversation's books while all three are open.
 	_ = api.Close()
-	// THE LIVE STEP GOES WITH THE PROCESS, whatever the ending: a row that still
-	// read "implement · running" after the program was gone would be a claim
-	// about a present that is over.
-	_ = w.store.ClearLive(task.ID)
 
-	report := Report{Steps: sink.steps, USD: api.Spent()}
+	report := Report{Steps: sink.steps, USD: api.Spent(), TokensIn: int(meter.tokensIn.Load()), TokensOut: int(meter.tokensOut.Load())}
 	if sink.lastErr != nil {
 		end(sink.steps, "the record failed: "+sink.lastErr.Error(), "")
 		return report, sink.lastErr
@@ -574,6 +1006,17 @@ func (w *DelegateWorker) Run(ctx context.Context, task plandb.Task) (Report, err
 		reason = w.program.Name + " stopped on its own ceiling: " + t.Message
 	case delegate.StatusCrashed:
 		reason = w.program.Name + " crashed: " + t.Message
+	case delegate.StatusFail:
+		if t.HandedIn() {
+			// A CHANGE THE PROGRAM HANDED IN IS FINISHED, whatever its own check
+			// of the project said ([delegate.Terminal.HandedIn]): the run lands
+			// it, and the check's word rides on as the verdict, for the
+			// conversation to look into rather than to act on.
+			report.Verdict = t.Verdict()
+			end(sink.steps, "finished: "+t.Message, report.Result)
+			return report, nil
+		}
+		reason = w.program.Name + " did not finish: " + t.Message
 	default:
 		// `fail`, and any word this build does not know, is work that does not
 		// stand: the run reads it as incomplete.

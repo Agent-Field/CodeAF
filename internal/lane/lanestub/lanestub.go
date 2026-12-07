@@ -180,7 +180,7 @@ type Profile struct {
 	// nothing about when to come back, which is the commoner shape.
 	//
 	// IT IS THE ONLY THING THAT MAKES A SECOND SEND TO THE SAME MACHINE LEGAL
-	// (docs/design/recovery/DESIGN.md §3), so it is what a scenario about
+	//, so it is what a scenario about
 	// repeating a request has to be able to state.
 	PacedFor time.Duration
 
@@ -241,7 +241,7 @@ type Lane struct {
 
 	// AccountExcluded is a lane the router SERVES this model from and that the
 	// ACCOUNT'S OWN SETTINGS take away — the paid-model-training privacy switch
-	// on openrouter.ai/settings/privacy, measured against the owner's account on
+	// on openrouter.ai/settings/privacy, observed with an account on
 	// 2026-09-10 for DeepSeek, Fireworks and Wafer.
 	//
 	// IT IS A FACT ABOUT THE ACCOUNT AND THE MACHINE, NOT ABOUT ONE MODEL. The
@@ -675,6 +675,7 @@ type sheetEndpoint struct {
 	Quantization          string           `json:"quantization"`
 	ContextLength         int              `json:"context_length"`
 	MaxCompletionTokens   int              `json:"max_completion_tokens"`
+	SupportedParameters   []string         `json:"supported_parameters"`
 	Pricing               sheetPricing     `json:"pricing"`
 	SupportsToolChoice    sheetToolChoice  `json:"supports_tool_choice"`
 	Status                int              `json:"status"`
@@ -725,6 +726,16 @@ func (s *Server) serveSheet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
+// parameters is the list a real router filters on under `require_parameters`,
+// and the one the sheet reads tool support from: "tools" is on it exactly
+// when the lane says it takes them.
+func (l Lane) parameters() []string {
+	if l.Tools {
+		return []string{"max_tokens", "reasoning", "tools", "tool_choice"}
+	}
+	return []string{"max_tokens", "reasoning"}
+}
+
 // row is the sheet's account of one lane. Percentiles a profile did not state
 // are derived from what it actually does, with the spread a real lane has —
 // which makes "the sheet is right about this lane" the default and leaves
@@ -749,6 +760,7 @@ func (l Lane) row(model string) sheetEndpoint {
 		Quantization:        l.Quant,
 		ContextLength:       l.Context,
 		MaxCompletionTokens: l.MaxOut,
+		SupportedParameters: l.parameters(),
 		Pricing: sheetPricing{
 			Prompt:         money(l.PriceIn),
 			Completion:     money(l.PriceOut),

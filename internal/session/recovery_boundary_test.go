@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -128,6 +129,26 @@ func TestTheBoundaryReadsARoutingRefusalAsTheWire(t *testing.T) {
 	ended := taxonomy.Classify(evidence, limits)
 	if ended.Class != taxonomy.Transport || ended.Action != taxonomy.ActionGiveUp {
 		t.Fatalf("a spent ladder with no chain read as %s, want giving up on the request", ended)
+	}
+}
+
+func TestSpentDataPolicyRefusalExplainsHowToContinue(t *testing.T) {
+	refusal := measuredPolicyRefusal()
+	refusal.Routing = false // The spent ladder decodes its final payload again.
+	spent := &provider.RefusalError{Model: "fixture/model", Refusal: refusal, Attempts: 3}
+	verdict := taxonomy.Classify(wireEvidence(spent, 1), taxonomy.Limits{}.Floored())
+	if verdict.Reason != taxonomy.ReasonUnservable || verdict.Action != taxonomy.ActionGiveUp {
+		t.Fatalf("spent ladder verdict = %s", verdict)
+	}
+	const want = "no provider serving this model promises not to keep or train on your data, and codeaf only uses providers that do. pick another model with /model"
+	for _, ended := range []error{
+		endingWords(spent, verdict, "OpenRouter", ""),
+		transportFailure(spent, verdict, "fixture/model", 3, nil, "OpenRouter", ""),
+		transportFailure(spent, verdict, "fixture/model", 3, []string{"fixture/alternative"}, "OpenRouter", ""),
+	} {
+		if ended.Error() != want || !errors.Is(ended, spent) {
+			t.Fatalf("ending = %q, want %q with the original refusal", ended, want)
+		}
 	}
 }
 

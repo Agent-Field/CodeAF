@@ -173,7 +173,7 @@ const (
 
 // Evidence is everything the boundary is allowed to reason from.
 //
-// It is deliberately small and deliberately dumb: booleans and counts that the
+// It is deliberately small and deliberately simple: booleans and counts that the
 // call site reads off the helpers it already has ([provider.RefusalFrom],
 // [provider.CutFrom], a tally the work carries), never an error to be
 // re-grepped here. A second pattern list in this package would be a second
@@ -194,6 +194,16 @@ type Evidence struct {
 	// rather than a finding about the model or the work, but its one verdict is
 	// a report: another endpoint, request shape, or model cannot change it.
 	TerminalTransport bool
+
+	// AdmissionRefused says the caller's own local authority declined to let
+	// this send go out (a spending-cap observer, or a surface that cannot be
+	// observed while observation is required). This local boundary says nothing
+	// about the provider, machine, shape or model, so no other endpoint, shape
+	// or model may be bought past it. An admitted send, including this one in
+	// the redirect case, may already have reached the provider; its financial
+	// outcome is independent. It is
+	// generic on purpose: it names no policy and is not a credential failure.
+	AdmissionRefused bool
 
 	// Upstream is the provider the router NAMED as the one that refused, empty
 	// when the router refused on its own account. The emptiness is the fact: a
@@ -246,7 +256,7 @@ type Evidence struct {
 	//
 	// IT IS CARRIED RATHER THAN INFERRED. `Status >= 400 && Upstream == ""` was
 	// the inference, and it was made in three places with three different lists
-	// of exceptions bolted onto it — which is the defect docs/design/recovery
+	// of exceptions bolted onto it — which is the defect the implementation
 	// §2.6 counts. The transport decides it once, at its refusal door
 	// ([provider.APIError.OurRequest]), and it travels here as a fact.
 	OurBytes bool
@@ -263,10 +273,8 @@ type Evidence struct {
 	// envelope code ([provider.APIError.Overflow]).
 	Overflow bool
 
-	// Compacted says this turn has ALREADY made the request smaller once. It is
-	// the difference between [ActionCompact] and giving the overflow back as
-	// [Work]: compaction that did not fit is a request that is not going to fit,
-	// and asking for it twice is a loop.
+	// Compacted says this failed generation exhausted its bounded context
+	// recovery allowance. Successful generations begin a new episode.
 	Compacted bool
 
 	// Spent says the TRANSPORT'S OWN SHAPE LADDER has been climbed and has run
@@ -281,13 +289,13 @@ type Evidence struct {
 	// with its budget declared spent, never [Work]: a turn that reads it as the
 	// work ends with the router's own sentence on the screen while a chain the
 	// person configured sits unasked, which is the failure
-	// docs/design/recovery/DESIGN.md §5 is written about.
+	// the implementation §5 is written about.
 	Spent bool
 
 	// OutOfTime says the CALLER'S OWN DEADLINE is gone: the plan's give-up, in
 	// the person's time (`lane.Role.GiveUp` scaled by [Limits.Patience]), which
 	// is the one thing that bounds how long a failing request may go on
-	// recovering (docs/design/recovery/DESIGN.md §4).
+	// recovering.
 	//
 	// IT IS THE COUNT'S REPLACEMENT AND NOT THE LADDER'S. `TransportAttempts`
 	// used to answer "is there another try in this" from a number; the number is
@@ -450,8 +458,7 @@ type Evidence struct {
 // identically, nothing can be taken off the next body, and the only moves left
 // are a wait and then another model.
 //
-// THE MEASURED FAILURE IS THE ORDER THIS REPLACED (2026-09-11 14:39–14:41, the
-// owner's own task on deepseek/deepseek-v4.1-flash). `Status == 429` was asked
+// A per-machine rate limit must remain distinct from an account rate limit. `Status == 429` was asked
 // before `Upstream != ""`, so a per-machine `(via Wafer: … temporarily
 // rate-limited upstream)` rode the account-limiter road — wait, double, send the
 // same order again — for eight sends and ninety seconds, while six other
@@ -623,7 +630,7 @@ func classOf(e Evidence) Class {
 	if e.Overflow {
 		return Shape
 	}
-	if e.TerminalTransport || e.Empty || e.Malformed || e.Timeout || e.Idle || e.Cut || e.Degenerate || e.Wire {
+	if e.TerminalTransport || e.AdmissionRefused || e.Empty || e.Malformed || e.Timeout || e.Idle || e.Cut || e.Degenerate || e.Wire {
 		return Transport
 	}
 	// A WITHDRAWN MODEL IS THE WIRE WITH ONE MOVE, and it is asked before the

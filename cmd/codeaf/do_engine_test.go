@@ -136,6 +136,9 @@ func beltRunEnv(t *testing.T) string {
 	t.Setenv("CODEAF_TASK_BELT", "bash")
 	t.Setenv("CODEAF_PLANDB_BIN", beltStubCLI(t))
 	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	// The command fixture runs in this test process, so its usage writer must
+	// finish before the disposable home is removed.
+	t.Cleanup(session.CloseUsage)
 	settings := config.NewSettings(config.SettingsOptions{ProfileDir: profile})
 	for _, key := range []string{config.KeyTaskMaxLoad, config.KeyTaskMinFreeMB} {
 		row, ok := settings.Row(key)
@@ -251,8 +254,18 @@ func beltRepoWorkspace(t *testing.T) string {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}
-	dir := t.TempDir()
+	// The engine records every path under the repository's canonical root
+	// (internal/session repositoryRoot resolves symlinks so one spelling serves
+	// every later path and lock), and on macOS t.TempDir() is spelled through
+	// the /var -> /private/var link. Resolving it here lets a test compare the
+	// files the envelope names against the workspace it built, on any host.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	beltGit(t, dir, "init")
+	beltGit(t, dir, "config", "--local", "maintenance.auto", "false")
+	beltGit(t, dir, "config", "--local", "gc.auto", "0")
 	beltGit(t, dir, "checkout", "-b", "work")
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("the project\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -875,4 +888,49 @@ func beltProfileModels(t *testing.T, profile string, models map[string]string) {
 		}
 	}
 	assertBeltMachineGateDisabled(t, profile)
+}
+
+func TestDoAuthenticationFailureReachesHumanAndJSON(t *testing.T) {
+	for _, asJSON := range []bool{false, true} {
+		name := "human"
+		if asJSON {
+			name = "json"
+		}
+		t.Run(name, func(t *testing.T) {
+			beltRunEnv(t)
+			seat := &beltSeat{ever: func(context.Context, []ai.Message) (*ai.Response, error) {
+				return nil, errors.New("API error (401): Missing Authentication header")
+			}}
+			var stdout, stderr strings.Builder
+			err := doErrand(doRequest{
+				task: "write out.txt", workspace: t.TempDir(), asJSON: asJSON,
+				timeout: 10 * time.Second, slots: bound(1), stdout: &stdout, stderr: &stderr,
+				newBeltCompleter: func(string) session.Completer { return seat },
+			})
+			if code := exitCodeOf(err); code != 2 {
+				t.Fatalf("auth refusal exited %d; want 2: %v", code, err)
+			}
+			want := "your key was not accepted for this model — the shell's OPENROUTER_API_KEY"
+			if asJSON {
+				var envelope struct {
+					Error string `json:"error"`
+					Stop  string `json:"stop"`
+				}
+				if err := json.Unmarshal([]byte(stdout.String()), &envelope); err != nil {
+					t.Fatal(err)
+				}
+				if envelope.Error != want || envelope.Stop != "incomplete" {
+					t.Errorf("receipt error=%q stop=%q; want %q and incomplete", envelope.Error, envelope.Stop, want)
+				}
+			} else if !strings.Contains(stderr.String(), want) {
+				t.Errorf("human stderr lacks auth ending %q: %q", want, stderr.String())
+			}
+			if seat.seen != 1 {
+				t.Errorf("auth refusal made %d calls; want 1", seat.seen)
+			}
+			if strings.Contains(stdout.String()+stderr.String(), "test-key") {
+				t.Error("the key reached the output")
+			}
+		})
+	}
 }

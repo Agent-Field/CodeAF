@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/cellstore"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -27,6 +28,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/testutil"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
 
@@ -47,9 +49,14 @@ import (
 // itself is deliberately left alone: this package draws `~` in front of paths
 // and those readings are about the real one.
 func TestMain(m *testing.M) {
+	// Loopback fixtures stand in for hosted providers, including their retry policy.
+	if _, pinned := os.LookupEnv(config.EnvResponsePatience); !pinned {
+		os.Setenv(config.EnvResponsePatience, "1")
+	}
 	startCmdProfile()
 	surfaceTick = harnessTick
 	code := runTests(m)
+	cellstore.StopSpawned() // no engine daemon outlives the run
 	writeCmdProfile()
 	// A DEADLINE-DROPPED COMMAND LEAVES A GOROUTINE PARKED on a channel nobody
 	// will write to; an owner-proven empty waiter is never started. The count is
@@ -103,6 +110,13 @@ func waitOut(cmd tea.Cmd) tea.Msg {
 // temporary root is still removed on the way out — os.Exit runs no deferred
 // call.
 func runTests(m *testing.M) int {
+	if err := testutil.CanonicalizeTempRoots(); err != nil {
+		fmt.Fprintf(os.Stderr, "tui3 tests: %v\n", err)
+		return 1
+	}
+	// The scratch roots were read at package initialisation, before the
+	// temporary folder took its physical spelling; fixtures now live under it.
+	homeScratchRoots[0] = filepath.Clean(os.TempDir())
 	root, err := os.MkdirTemp("", "codeaf-tui3-test-home-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tui3 tests: no temporary state root: %v\n", err)
@@ -137,14 +151,15 @@ func runTests(m *testing.M) int {
 // reason [Agent] is an interface — the surface is driven without a provider, a
 // key, or a file.
 type fakeAgent struct {
-	turns  [][]session.Event
-	turn   int
-	live   chan session.Event
-	model  string
-	window int
-	usage  session.Usage
-	sent   []string
-	stops  int
+	turns    [][]session.Event
+	turn     int
+	live     chan session.Event
+	model    string
+	window   int
+	usage    session.Usage
+	sent     []string
+	bashSent []string
+	stops    int
 	// stopDoor is the door the last stop named (internal/session's stopcause.go).
 	stopDoor session.StopDoor
 	closes   int
@@ -164,11 +179,10 @@ type fakeAgent struct {
 	// levels is the reasoning strength held per model id, the session's own map
 	// as far as the surface can see it (internal/session's agent.go).
 	levels map[string]string
-	// marked is every sentence that went through the MARKED door — the chord
-	// that means "keep this true" (standmark.go). It is kept beside `sent`
-	// rather than folded into it because which door a message took is the whole
-	// question those tests ask.
-	marked []string
+	// queue is the session side of the follow-up queue (followup.go), held in
+	// step with the surface's: a take-back the surface drew without this queue
+	// losing the message would be a removal the session never made.
+	queue []chan session.Event
 	// imageText and images are every message that went through the picture
 	// door. They live on the common fake for the keeper tests, where the point is
 	// that a held send reaches this agent rather than the conversation in front.
@@ -527,6 +541,7 @@ const harnessTickSymbol = "github.com/Agent-Field/codeaf/internal/tui3.harnessTi
 // paying the old price.
 var blockingCommands = []string{
 	"waitDesign",
+	"waitErrand",
 	"waitEvent",
 	"waitGuestNotices",
 	"waitGuestQuestions",
@@ -763,21 +778,6 @@ func resolveThroughLanes(agent any, answer session.Answer) error {
 		}
 		door.ResolveConnect(answer.Ref, key == "1")
 		return nil
-	case session.QuestionStanding:
-		door, ok := agent.(standingAgent)
-		if !ok {
-			return errNoSuchLane
-		}
-		if words := strings.TrimSpace(answer.Words()); words != "" && key == "" {
-			door.ResolveStanding(answer.ID, session.StandingAnswer{Change: words})
-			return nil
-		}
-		action, found := session.AnswerFromKey(session.QuestionStanding, key)
-		if !found {
-			return errNoSuchLane
-		}
-		door.ResolveStanding(answer.ID, action.Standing)
-		return nil
 	}
 	return errNoSuchLane
 }
@@ -950,10 +950,9 @@ func key(s string) tea.KeyPressMsg {
 		// are not single runes, so without a case here they fell through to the
 		// zero key and every test that "pressed pgdown" pressed nothing at all.
 		return tea.KeyPressMsg{Code: tea.KeyPgDown}
-	case standMarkKey:
-		// The marked send (standmark.go). It is spelled out here because the
-		// fall-through below only builds single-rune chords, and a chord that
-		// silently became the zero key would be a test pressing nothing.
+	case "ctrl+enter":
+		// The queue send (followup.go), spelled out for the same reason as the
+		// chord below it — the fall-through only builds single-rune chords.
 		return tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModCtrl}
 	case "shift+enter":
 		return tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift}
@@ -1202,17 +1201,20 @@ func TestCompactionDrawsADivider(t *testing.T) {
 	a := newTestApp(agent)
 	runTurn(t, a, agent, "keep going")
 
-	// The compaction mark is machinery, so a turn that settles on an answer
-	// tucks it away with the rest of the work (workfold.go). Nobody wants to be
-	// told the context was squeezed while they are reading the reply; they want
-	// it when they go looking for why, which is what ctrl+e is for.
+	// A PASS THAT ONLY STUBBED AND FOLDED IS MACHINERY, so a turn that settles
+	// on an answer tucks it away with the rest of the work (workfold.go), and
+	// ctrl+e brings it back — one quiet line, not a rule across the page. Only
+	// a pass that wrote a summary stands ([TestACompactionMidTurnStaysVisibleWhenTheWorkFolds]).
 	if folded := plain(frame(a)); strings.Contains(folded, "compacted from") {
-		t.Fatalf("a settled turn still shows the compaction mark:\n%s", folded)
+		t.Fatalf("a settled turn still shows a free pass's mark:\n%s", folded)
 	}
 	drive(t, a, key("ctrl+e"))
 	got := plain(frame(a))
-	if !strings.Contains(got, "⚭ compacted from ~84k tokens") || !strings.Contains(got, "──") {
-		t.Fatalf("the compaction divider is missing:\n%s", got)
+	if !strings.Contains(got, "· ⚭ compacted from ~84k tokens") {
+		t.Fatalf("the opened work does not carry the compaction line:\n%s", got)
+	}
+	if row := findRow(t, a, "compacted from ~84k tokens"); strings.Contains(row, "──") {
+		t.Fatalf("the compaction mark is still a rule: %q", row)
 	}
 }
 
@@ -1995,8 +1997,8 @@ func TestNewOnAFreshConversationReplacesIt(t *testing.T) {
 		t.Fatalf("replacing a fresh conversation left %d open", a.openCount())
 	}
 	got := plain(frame(a))
-	if !strings.Contains(got, "new session · /tmp/next.jsonl") {
-		t.Fatalf("/new has to name the file:\n%s", got)
+	if !strings.Contains(got, "new conversation · lab") {
+		t.Fatalf("/new has to name the project:\n%s", got)
 	}
 }
 

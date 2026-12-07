@@ -85,7 +85,7 @@ func TestRefusalStripsOptionalParametersInOrderAndSaysSo(t *testing.T) {
 		"Retry 1/4: relaxed the endpoint filter",
 		"Retry 2/4: removed reasoning",
 		"Retry 3/4: removed max_tokens",
-		"Retry 4/4: removed tools",
+		"Retry 4/4: sent without tools, which no provider serving this model accepts — it cannot read, search or change files on this answer",
 	}
 	if len(notices) != len(want) {
 		t.Fatalf("notices = %#v, want %d lines", notices, len(want))
@@ -168,7 +168,7 @@ func TestAnAllProvidersIgnoredRefusalClimbsTheLadder(t *testing.T) {
 //
 // It used to walk [Client.fallbackChain] at its foot: a model hop inside the
 // adapter, on a budget nobody above could see, while internal/session's turn
-// loop walked the same list for the same reason (docs/design/recovery/DESIGN.md
+// loop walked the same list for the same reason (the implementation
 // §2.2). Live evidence from 2026-09-10 22:32 says what it cost beyond the double
 // spend — the hop carried the ORIGINAL model's `provider.only` across and was
 // answered `404 No allowed providers are available for the selected model`,
@@ -443,7 +443,7 @@ func pacedChainClient(t *testing.T, handler http.Handler, fallbacks []string) *C
 //
 // There was a second door here — `recoverFromPacing` — which walked the fallback
 // models when the attempt loop's patience ran out. It was the other half of the
-// two-model-hop defect (docs/design/recovery/DESIGN.md §2.2) and it is deleted.
+// two-model-hop defect and it is deleted.
 // The 429 now travels back exactly as it arrived: the response boundary reads it
 // as the wire, the turn spends its own budget on it, and if that budget runs out
 // the ONE model hop in this build takes it to the next model knowing what has
@@ -501,5 +501,13 @@ func TestAServerFaultDoesNotEnterTheChain(t *testing.T) {
 		if got, _ := recorded.body(index)["model"].(string); got != "sim/model" {
 			t.Fatalf("request %d rode %q; a fault never moves a model", index, got)
 		}
+	}
+}
+
+func TestConfiguredFallbackEqualToMainDoesNotChooseCatalogNeighbour(t *testing.T) {
+	called := false
+	client := &Client{config: Config{Fallbacks: []string{"deepseek/deepseek-v4.1-flash"}, NearestModels: func(string) []string { called = true; return []string{"guessed/model"} }}}
+	if got := client.fallbackChain("deepseek/deepseek-v4.1-flash"); len(got) != 0 || called {
+		t.Fatalf("default fallback escaped to a guessed neighbour: %v, catalog=%v", got, called)
 	}
 }

@@ -57,6 +57,11 @@ func parseConversationReference(ref string) (conversationReference, error) {
 }
 
 // conversationHistory preserves an explicit read-only source across descendants.
+//
+// THE ORDER IS THE DECOUPLING: an explicit reader wins, then the memory store
+// (which every pre-split caller handed for both purposes), then the
+// conversation index — so a session with memory OFF and an index still has
+// the search verb. MEMORY OFF IS NOT SEARCH OFF; it is not remembering.
 func (c Config) conversationHistory() ConversationHistoryReader {
 	if c.ConversationHistory != nil {
 		return c.ConversationHistory
@@ -64,10 +69,26 @@ func (c Config) conversationHistory() ConversationHistoryReader {
 	if c.Memory != nil {
 		return c.Memory
 	}
+	if c.MemoryIndex != nil {
+		return c.MemoryIndex
+	}
 	return nil
 }
 
-func (c Config) hasConversationHistory() bool { return c.conversationHistory() != nil }
+// conversationIndexStore is the store this session's conversation is INDEXED
+// into: the explicit index when the door opened one, else the memory store,
+// which every door before the split passed for both purposes. Nil indexes
+// nothing — and indexing nothing without a memory store was the old defect.
+func (c Config) conversationIndexStore() *store.Store {
+	if c.MemoryIndex != nil {
+		return c.MemoryIndex
+	}
+	return c.Memory
+}
+
+func (c Config) hasConversationHistory() bool {
+	return !c.readingTask() && c.conversationHistory() != nil
+}
 
 const (
 	// The store owns both search limits so the tool schema cannot drift from
@@ -128,19 +149,19 @@ func (a *Agent) searchConversationsTool(ctx context.Context, args json.RawMessag
 	}
 	if len(args) > 0 {
 		if err := decodeToolArguments(args, &parsed); err != nil {
-			return "Invalid arguments: " + err.Error(), true, nil
+			return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 		}
 		// Ignoring an invented message_id would turn a requested read into a
 		// browse. Enforce this schema so a wrong call can be corrected.
 		var fields map[string]json.RawMessage
 		if err := decodeToolArguments(args, &fields); err != nil {
-			return invalidArgumentsPrefix + err.Error(), true, nil
+			return rejectToolArguments(ctx, invalidArgumentsPrefix+err.Error()), true, nil
 		}
 		for key := range fields {
 			switch key {
 			case "query", "session_id", "ref", "limit":
 			default:
-				return fmt.Sprintf("Invalid arguments: unknown field %q; to read a message, copy its source ref", key), true, nil
+				return rejectToolArguments(ctx, fmt.Sprintf("Invalid arguments: unknown field %q; to read a message, copy its source ref", key)), true, nil
 			}
 		}
 	}
@@ -148,16 +169,16 @@ func (a *Agent) searchConversationsTool(ctx context.Context, args json.RawMessag
 	messageID := int64(0)
 	if strings.TrimSpace(parsed.Reference) != "" {
 		if query != "" || strings.TrimSpace(parsed.SessionID) != "" {
-			return "Invalid arguments: supply ref alone when reading a message", true, nil
+			return rejectToolArguments(ctx, "Invalid arguments: supply ref alone when reading a message"), true, nil
 		}
 		target, err := parseConversationReference(strings.TrimSpace(parsed.Reference))
 		if err != nil {
-			return "Invalid arguments: " + err.Error(), true, nil
+			return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 		}
 		parsed.SessionID, messageID = target.SessionID, target.MessageID
 	}
 	if query == "" && strings.TrimSpace(parsed.SessionID) == "" {
-		return "Invalid arguments: query is required unless session_id is supplied", true, nil
+		return rejectToolArguments(ctx, "Invalid arguments: query is required unless session_id is supplied"), true, nil
 	}
 	limit := parsed.Limit
 	if limit <= 0 {

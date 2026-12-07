@@ -76,7 +76,7 @@ type spendPage struct {
 	read time.Time
 	// held is whether the ledger holds ANY priced line at all, in any window, and
 	// it is what tells the two empty pages apart — the same fact and the same
-	// argument as the standing and tasks places' own ([standingPlace.held]).
+	// argument as the tasks place's own ([tasksReading.held]).
 	//
 	// A WINDOW EMPTIED BY THE ARROWS IS NOT AN EMPTY MACHINE. Both draw no rows,
 	// and the right answer to each is the opposite of the other: a machine that
@@ -387,11 +387,11 @@ func (a *app) rebuildSpend() {
 // person calls that thing.
 //
 // THE LEDGER HOLDS IDS AND NOTHING ELSE and says so in its own header — no
-// title for a task, none for a standing item, only the ids a page joins against
+// title for a task, none for an automation, only the ids a page joins against
 // the records it is already reading. So this walks the world's task index by
-// (session, id) and the standing seam's items by id, and anything neither knows
-// keeps the id: a row headed by an id is a poorer row than one headed by a
-// title, and a far better one than a blank.
+// (session, id) and the automations this window last read by id, and anything
+// neither knows keeps the id: a row headed by an id is a poorer row than one
+// headed by a title, and a far better one than a blank.
 //
 // IT IS BUILT FROM A WORLD THIS PLACE READ ITSELF, ON THE WAY IN. It used to read
 // home's cached world — which is nil the moment home is left, and leaving home is
@@ -400,18 +400,11 @@ func (a *app) rebuildSpend() {
 // scan is one walk of the places root on `open` and on the place clock's beat,
 // which is what every other place pays for its own reading.
 //
-// AND THE PROMISES ARE ASKED OF EVERY PROJECT, not of this window's. A firing
-// costs money in the workspace it fires in, so a page asking only about the
-// project the window happens to be in cannot name a promise in any other one.
-//
-// IT IS ASKED ONCE, AND ONLY WHERE THE WORLD IS READ ([app.readSpendLines]).
-// The orders came through [StandingSeam.Items], which is the store's List
-// filtered to one workspace — so asking it per project walked the standing root
-// once per project and parsed every document on the machine each time, to build
-// one map. [StandingSeam.All] is the same answer for one read. A surface with no
-// way to ask it at all — a connection, whose door answers by workspace — names
-// no promise rather than fanning out into N reads, and those rows keep their
-// ids, which the header above says is the poorer row and not the wrong one.
+// AND THE AUTOMATIONS ARE EVERY PROJECT'S, not this window's. A run costs money
+// in the workspace it runs in, so a page naming only the project the window
+// happens to be in could not name one anywhere else. The watcher's list is the
+// whole store, already read on its own beat (automationwatch.go), so the join
+// asks no seam anything ([app.readSpendLines] is the one place it is made).
 func (a *app) spendNames(world session.World) map[string]string {
 	names := map[string]string{}
 	for _, project := range world.Projects {
@@ -426,12 +419,11 @@ func (a *app) spendNames(world session.World) map[string]string {
 			}
 		}
 	}
-	if a.stands.All == nil {
-		return names
-	}
-	for _, item := range a.stands.All() {
-		if title := strings.TrimSpace(item.Title()); title != "" {
-			names[session.SubjectStanding+"\x00"+item.ID] = title
+	// AND EVERY AUTOMATION, by the id its runs' calls were written under, read
+	// off the watcher's last reading of the store (automationwatch.go).
+	for _, item := range a.watch.list {
+		if title := strings.TrimSpace(item.Title); title != "" {
+			names[session.SubjectAutomation+"\x00"+item.ID] = title
 		}
 	}
 	return names
@@ -552,12 +544,10 @@ func (a *app) spendKey(msg tea.KeyPressMsg) tea.Cmd {
 // MONEY WAS SPENT ON, which is the only door this page has and the only one it
 // should have.
 //
-// A task goes to the task page, where its own record card is; a standing item
-// goes to the standing place, where the promise it was made under lives; a
-// conversation goes to home, which is the switcher and the one screen that can
-// resolve a conversation id into an open window. Anything else opens nothing
-// and says nothing, because a door onto a thing this build cannot find is worse
-// than no door at all.
+// A task goes to the task page, where its own record card is; an automation
+// goes to the automations place with the cursor on its row; a conversation is
+// opened. Anything else opens nothing and says nothing, because a door onto a
+// thing this build cannot find is worse than no door at all.
 func (a *app) openSpendRow() (tea.Cmd, bool) {
 	stop := a.spendStopAt(a.spend.cursor)
 	if !stop.ok {
@@ -599,12 +589,12 @@ func (a *app) openSpendRow() (tea.Cmd, bool) {
 		// a person then had to work out for themselves that the thing they asked
 		// for was not there. A door onto a thing this build cannot find is worse
 		// than no door at all, and the place's own message line is where a
-		// refusal goes (place_search.go's [app.openConversationRow] says it the
+		// refusal goes (conversationrow.go's [app.openConversationRow] says it the
 		// same way).
 		a.pageMsg = spendGoneTaskWord
 		return nil, true
-	case session.SubjectStanding:
-		return a.openStandingAt(stop.subject.ID), true
+	case session.SubjectAutomation:
+		return a.openAutomationsAt(stop.subject.ID), true
 	case session.SubjectConversation:
 		// AND A CONVERSATION IS OPENED, not merely pointed at. This arm went to
 		// home — the switcher — on the argument that home is the one screen that
@@ -613,7 +603,7 @@ func (a *app) openSpendRow() (tea.Cmd, bool) {
 		// page, with the conversation they named nowhere on it.
 		//
 		// [app.openConversationRow] is the door every place that is not home
-		// already uses (place_search.go), with all of its refusals: a transcript
+		// already uses (conversationrow.go), with all of its refusals: a transcript
 		// this terminal is already holding is brought forward rather than
 		// reopened, a folder that has since gone says so, and the conversation
 		// this window was in is detached rather than closed.
@@ -928,6 +918,14 @@ const (
 // surface advertising a key that does nothing.
 func (placeSpend) about() string { return "what the work has cost" }
 
+func spendCanOpenSubject(subject session.SubjectSpend) bool {
+	switch subject.Kind {
+	case session.SubjectTask, session.SubjectAutomation, session.SubjectConversation:
+		return true
+	}
+	return false
+}
+
 func (placeSpend) hint(a *app) string {
 	var parts []string
 	stop := a.spendStopAt(a.spend.cursor)
@@ -939,7 +937,7 @@ func (placeSpend) hint(a *app) string {
 		// frame. A control with two positions has one useful thing to say about
 		// itself, and it is where the key goes.
 		parts = append(parts, spendSliceWord+a.spend.slice.step(1).word())
-	case stop.rails || stop.subject.Kind != "":
+	case stop.rails || spendCanOpenSubject(stop.subject):
 		// AND `enter` IS NAMED ONLY ON A ROW IT OPENS SOMETHING FROM. The rows of
 		// `by model` are stops so that a long table scrolls under the cursor
 		// ([spendReading.paint]), and they open nothing — a model is not a thing

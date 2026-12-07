@@ -39,7 +39,9 @@ import (
 	"fmt"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/plandb"
+	"github.com/Agent-Field/codeaf/internal/search"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -122,13 +124,59 @@ type Seats struct {
 // for a tier key the profile has never held and only a row CLEARED on purpose
 // reads empty, so a fallback means somebody emptied a row rather than that the
 // profile is old.
-func CrewFactory(store *plandb.Store, workspace, profileDir string, seats Seats, standing string, completerFor func(model string) session.Completer) WorkerFactory {
+func CrewFactory(store *plandb.Store, workspace, profileDir string, seats Seats, always string, preauthorized bool, completerFor func(model string) session.Completer, sourceSets ...modelsource.Set) WorkerFactory {
+	return crewFactory(store, workspace, profileDir, seats, always, preauthorized, completerFor, nil, sourceSets)
+}
+
+// CrewFactoryWithWorkers carries execution options into workers while retaining
+// the run's resolved memory and daily spending permission.
+func CrewFactoryWithWorkers(store *plandb.Store, workspace, profileDir string, seats Seats, always string, preauthorized bool, completerFor func(model string) session.Completer, workerOpts []WorkerOption, sourceSets ...modelsource.Set) WorkerFactory {
+	return crewFactory(store, workspace, profileDir, seats, always, preauthorized, completerFor, workerOpts, sourceSets)
+}
+
+func crewFactory(store *plandb.Store, workspace, profileDir string, seats Seats, always string, preauthorized bool, completerFor func(model string) session.Completer, workerOpts []WorkerOption, sourceSets []modelsource.Set) WorkerFactory {
+	// The admitted source set explains the refused account without resolving
+	// worker requests a second time. The completer still owns every route.
+	var sources modelsource.Set
+	if len(sourceSets) > 0 && !sourceSets[0].Empty() {
+		sources = sourceSets[0]
+	} else {
+		sources = config.ResolveSources(profileDir, config.APIKeyAt(profileDir), config.DefaultBaseURL)
+	}
+	// The run's daily ceiling, resolved ONCE from the run's profile: a worker's
+	// own session is handed no ProfileDir, so it cannot read the limit the person
+	// selected and would otherwise fall back to the default (#1546). Zero when
+	// there is none. The person's `--yes-spend` rides beside it, lifting that one
+	// limit in the worker exactly as it does in the crew guard.
+	dailyBudgetUSD, _ := config.DailyBudgetUSDAt(profileDir)
+	attributionOff := !config.AttributionAt(profileDir)
+	attributionModelOff := !config.AttributionModelAt(profileDir)
+	workerFor := func(model string, completer session.Completer) *BashWorker {
+		worker := NewBashWorker(store, workspace, model, completer, workerOpts...)
+		worker.profileDir = profileDir
+		worker.dailyBudgetUSD = dailyBudgetUSD
+		worker.spendPreauthorized = preauthorized
+		worker.attributionOff = attributionOff
+		worker.attributionModelOff = attributionModelOff
+		// The memory section rides on every worker this run seats, read once by
+		// the door that built the factory.
+		worker.always = always
+		// A run worker has no parent agent to inherit the web pair from. Bind
+		// the same live resolver the chat and CLI use to this run's profile.
+		worker.searchProvider, worker.searchFetcher = search.Live(func() search.Options {
+			return config.SearchOptionsAt(profileDir)
+		})
+		worker.authKeySource = func(model string) string {
+			return config.APIKeySourceForModel(profileDir, sources, model)
+		}
+		return worker
+	}
 	return func(task plandb.Task) Worker {
 		// UNDER `--one-model` THERE IS NO TIER TO READ. The door named one model
 		// for every seat ([Seats.One]), so the role does not matter and neither
 		// the profile nor the environment is asked.
 		if seats.One != "" {
-			return NewBashWorker(store, workspace, seats.One, standing, completerFor(seats.One))
+			return workerFor(seats.One, completerFor(seats.One))
 		}
 		// A task the store cannot name — which the supervisor never hands over —
 		// reads as the work seat, the same fallback SeatFor gives an unknown
@@ -136,16 +184,34 @@ func CrewFactory(store *plandb.Store, workspace, profileDir string, seats Seats,
 		role, _ := store.RoleOf(task.ID)
 		tier := SeatFor(role)
 		model := seatModel(profileDir, tier, seats)
+		if tier == config.ModelTierWorker {
+			if named := taskWorkModel(store, task); named != "" {
+				model = named
+			}
+		}
 		if model == "" {
 			return seatlessWorker{tier: tier}
 		}
-		// EVERY CALL IS MARKED WITH THE SEAT THE TASK SITS, because this is the
-		// one place that knows it: the spend guard holds the checker to its own
-		// ceiling by seat, and a crew whose seats share one model would give it
-		// nothing else to tell a check's call from a worker's.
+		// Every call carries its seat and task id so a shared guard gives each
+		// check its own ceiling, including when seats share a model or a task
+		// is seated again after a wake.
 		seat, _ := config.CrewTierSeat(tier)
-		return NewBashWorker(store, workspace, model, standing, session.SeatCompleter(seat, completerFor(model)))
+		return workerFor(model, session.SeatCompleterFor(seat, task.ID, completerFor(model)))
 	}
+}
+
+// taskWorkModel keeps a named work model through splits. Coordinators and checks
+// retain their own seats; work leaves use the nearest explicit ancestor override.
+func taskWorkModel(store *plandb.Store, task plandb.Task) string {
+	for current := &task; current != nil; current = store.Task(current.ParentID) {
+		if current.Model != "" {
+			return current.Model
+		}
+		if current.ParentID == "" {
+			break
+		}
+	}
+	return ""
 }
 
 // seatModel is the model a task riding tier is seated on, and the one answer

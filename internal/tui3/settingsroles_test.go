@@ -80,6 +80,10 @@ func toProviders(t *testing.T, a *app) {
 	for at, title := range settingTabs {
 		if title == tabProviders {
 			a.sheet.tab = at
+			if a.sheet.advanced == nil {
+				a.sheet.advanced = map[string]bool{}
+			}
+			a.sheet.advanced[tabProviders] = true
 			a.sheet.build()
 			return
 		}
@@ -181,8 +185,9 @@ func TestTheRolesSectionSaysWhatAnswersEachRole(t *testing.T) {
 	}
 }
 
-// A ROLE ON A SMALL-WORK CLASS ANSWERS ON THE MODEL THAT CLASS SHIPS WITH, a
-// role on a crew seat answers on its pin, and a crew seat nothing pinned — with
+// A BACKGROUND ROLE ON A SMALL-WORK CLASS NOTHING WROTE ANSWERS ON THE
+// CONVERSATION'S MODEL (internal/roles' background.go), a role on a crew seat
+// answers on its pin, and a crew seat nothing pinned — with
 // no catalog to route from — falls to the conversation, [roles.Resolve]'s
 // floor, never a model this build chose for everybody.
 func TestARoleFollowsItsClassAndThenTheConversation(t *testing.T) {
@@ -194,11 +199,11 @@ func TestARoleFollowsItsClassAndThenTheConversation(t *testing.T) {
 		role roles.Role
 		want string
 	}{
-		{roles.RoleTitle, config.DefaultLowModel},
-		{roles.RoleReflex, config.DefaultReflexModel},
+		{roles.RoleTitle, a.model},
+		{roles.RoleReflex, a.model},
 	} {
 		if got := roleItem(t, a, c.role).model; got != c.want {
-			t.Errorf("%s resolves to %q, want its class's shipped %q", c.role, got, c.want)
+			t.Errorf("%s resolves to %q, want the conversation's %q", c.role, got, c.want)
 		}
 	}
 	setRow(t, a, config.KeyTierMastermindModel, "vendor/pinned-planner")
@@ -248,9 +253,9 @@ func TestPinningARoleWritesThePinnedRolesRow(t *testing.T) {
 		t.Fatalf("pinning the planner moved the designer to %q", got)
 	}
 
-	// The list a role is pinned from stays open ([app.pickerKey]); the panel
-	// behind it is what this reads.
-	drive(t, a, key("esc"))
+	if a.sheet.sel != nil || !a.at(pageSettings) {
+		t.Fatal("choosing a role model must return to the settings panel")
+	}
 	cursorToRole(t, a, roles.RolePlanner)
 	a.touch()
 	screen := plain(frame(a))

@@ -1,9 +1,6 @@
 package tui3
 
-// SELECTING TEXT IN A BOX, AND TAKING BACK WHAT WAS TYPED. The two halves of
-// what the owner asked for: "i am unable to select text with highlight from
-// input bar in all places … it acts like normal text", and "maybe even ctrl+z
-// as well like undo or redo like shift z".
+// SELECTING TEXT IN A BOX, AND TAKING BACK WHAT WAS TYPED.
 
 import (
 	"strings"
@@ -364,9 +361,9 @@ func TestASweepOverAPlacesComposerSelectsAndCopiesIt(t *testing.T) {
 // defect editkeys.go was written for, kept from happening again.
 func TestCtrlZReachesAPlacesComposer(t *testing.T) {
 	lab := newHomeLab(t)
-	a, box := driveToPlace(t, lab, pageSearch)
+	a, box := driveToPlace(t, lab, pageMemory)
 	if box == nil {
-		t.Fatal("the search place has no box to type into")
+		t.Fatal("the memory place has no box to type into")
 	}
 	for _, r := range "fix the flaky test" {
 		a.key(key(string(r)))

@@ -1,0 +1,15 @@
+{
+  "rule": "Held out before any fix (about 25%): every scenario of the landlord, jobseeker and student personas (whole personas), plus one 90-day horizon (founder-90d-s601-revive), the only timezone move (traveler-7d-s204-tzmove) and one wrong-triage run (sales-7d-s402-tn15). The improvement loop never opens a held-out report; it records only their pass counts.",
+  "heldout": [
+    "founder-90d-s601-revive",
+    "jobseeker-7d-s110",
+    "landlord-7d-s109",
+    "landlord-7d-s209-spoof",
+    "landlord-90d-s602-slow",
+    "sales-7d-s402-tn15",
+    "student-7d-s106",
+    "student-7d-s206-quiet",
+    "student-7d-s303-dismiss",
+    "traveler-7d-s204-tzmove"
+  ]
+}

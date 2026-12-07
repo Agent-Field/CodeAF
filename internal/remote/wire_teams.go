@@ -59,30 +59,41 @@ type TeamsReadArgs struct {
 // [MethodTeamsUpdate]: the file moved since the base, nothing was written, and
 // Stamp is where it is now.
 type TeamsReading struct {
-	Stamp string           `json:"stamp"`
-	Same  bool             `json:"same,omitempty"`
-	Stale bool             `json:"stale,omitempty"`
-	Teams []teamstore.Team `json:"teams,omitempty"`
+	// Sharing is the engine's effective gate, including unchanged-file replies.
+	// Absence identifies engines that predate this fact.
+	Sharing *bool            `json:"sharing,omitempty"`
+	Stamp   string           `json:"stamp"`
+	Same    bool             `json:"same,omitempty"`
+	Stale   bool             `json:"stale,omitempty"`
+	Teams   []teamstore.Team `json:"teams,omitempty"`
 }
 
 // TeamsUpdateArgs is the whole list the window wants written, and the stamp
 // of the file it made that list from.
 type TeamsUpdateArgs struct {
-	Base  string           `json:"base"`
-	Teams []teamstore.Team `json:"teams"`
+	Base              string           `json:"base"`
+	Teams             []teamstore.Team `json:"teams"`
+	MembershipVersion int              `json:"membership_version,omitempty"`
 }
 
 // TeamsTrafficArgs is one team's log after a cursor: After "" is the tail,
 // the last Limit entries; an id pages forward from it.
 type TeamsTrafficArgs struct {
-	Team  string `json:"team"`
-	After string `json:"after,omitempty"`
-	Limit int    `json:"limit,omitempty"`
+	// History requests display-only mirrors as well as the local log.
+	History bool   `json:"history,omitempty"`
+	Mirror  string `json:"mirror,omitempty"`
+	Team    string `json:"team"`
+	After   string `json:"after,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
 }
 
 // TeamsTraffic is what came after the cursor, oldest first, and the log's
 // stamp when it was read.
 type TeamsTraffic struct {
+	// Cursor remains local; Reset replaces a pane tail when the mirror moves.
+	Mirror  string            `json:"mirror,omitempty"`
+	Cursor  string            `json:"cursor,omitempty"`
+	Reset   bool              `json:"reset,omitempty"`
 	Entries []teamstore.Entry `json:"entries,omitempty"`
 	Stamp   string            `json:"stamp,omitempty"`
 }
@@ -113,14 +124,23 @@ const (
 	// conversations offered could form and which existing teams more of them
 	// belong in.
 	MethodTeamsPropose = "Teams.Propose" // TeamProposeArgs → session.TeamProposal
+	// MethodTeamsProposePriced quotes or makes one approved request. A separate
+	// method keeps a quote away from older engines that would run the model.
+	MethodTeamsProposePriced = "Teams.ProposePriced" // TeamProposeArgs → session.TeamProposal
 )
 
 // TeamNameArgs is the titles a group is named from, and how long the wall
 // will wait. Zero Budget uses the engine's ceiling; a negative Budget has
 // already expired and never starts a model call.
+//
+// Words is the most words the name may have, zero for the group's three. It
+// is optional on the wire both ways: an engine from before it reads a request
+// without it and answers up to three words, which the surface cuts to what it
+// asked for (internal/tui3's helpers.go).
 type TeamNameArgs struct {
 	Titles []string      `json:"titles"`
 	Budget time.Duration `json:"budget,omitempty"`
+	Words  int           `json:"words,omitempty"`
 }
 
 // TeamProposeArgs is everything one Organize ask is about, and how long the

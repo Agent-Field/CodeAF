@@ -36,11 +36,11 @@ import (
 // opened so the row is there. Over --host against an engine without the teams
 // doors ([app.teamsOff]) the page cannot open, so the press still opens the
 // conversations view on that team, and the hint says that rather than the
-// page. A member's hint names the title: `Open @security · santosh dev2
+// page. A member's hint names the title: `Open @security · example dev2
 // branch… · click`.
 //
 // THE HOVER IS A GROUND, as every other control on this surface answers the
-// pointer, and not the task link's brightening: the owner's bar is that
+// pointer, and not the task link's brightening: the interaction rule is that
 // everything clickable has a hover ground.
 //
 // THE ORDINALS ARE THE TASK LINKS' OWN SPACE, offset by [teamLinkOrd]. A block
@@ -276,7 +276,13 @@ func (a *app) teamLinkPress(link taskLink) tea.Cmd {
 		return a.openTeamFromLink(t)
 	}
 	m, ok := t.Member(link.member)
-	if !ok || m.Key == a.frontTabKey() {
+	if !ok {
+		return nil
+	}
+	if cmd, remote := a.teamsRemoteFront(m.Key); remote {
+		return cmd
+	}
+	if m.Key == a.frontTabKey() {
 		return nil
 	}
 	for _, tab := range a.tabList() {
@@ -303,7 +309,7 @@ func (a *app) openTeamFromLink(t team) tea.Cmd {
 	// The pointer was on a link in the chat that is no longer drawn; kept, it
 	// would leave that link's hint on a page that has no such link.
 	a.dropHover()
-	a.tp.sel = t.ID
+	a.teamsViewFromSelection(t.ID)
 	cmd := a.showPage(pageTeams)
 	a.tp.focus = true
 	a.tp.cur = teamsRef{act: teamsActSelect, id: t.ID}

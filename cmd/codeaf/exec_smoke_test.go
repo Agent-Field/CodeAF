@@ -107,6 +107,7 @@ func smokeEnv(t *testing.T, baseURL string) (env []string, home string) {
 		// sending first_run, session_started and session_ended.
 		"CODEAF_TELEMETRY=off",
 		"CODEAF_TELEMETRY_ENDPOINT=",
+		"DO_NOT_TRACK=1",
 	}, home
 }
 
@@ -282,7 +283,7 @@ func TestExecBinaryWithoutAKeyFailsCleanly(t *testing.T) {
 
 // A stamped smoke run is a real usage-count source unless the environment
 // says otherwise, so the closed environment above must hold: one task run
-// leaves no telemetry directory behind and the status verb reports off.
+// leaves no telemetry directory behind.
 func TestSmokeBinaryNeverSendsUsageCounts(t *testing.T) {
 	binary := buildCodeafStamped(t, "v0.0.0-smoke")
 	server := fakeOpenRouter(t)
@@ -296,14 +297,6 @@ func TestSmokeBinaryNeverSendsUsageCounts(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "telemetry")); !os.IsNotExist(err) {
 		t.Fatalf("a telemetry directory was created by a smoke run")
-	}
-
-	stdout, stderr, code := runSmoke(t, binary, env, "", "telemetry", "status")
-	if code != 0 {
-		t.Fatalf("telemetry status exited %d\nstderr:\n%s", code, stderr)
-	}
-	if !strings.Contains(stdout, "telemetry off") {
-		t.Fatalf("status printed %q, want it to report telemetry off", stdout)
 	}
 }
 
@@ -330,4 +323,69 @@ func TestExecBinaryNamesItsKeptBranchAndVerdict(t *testing.T) {
 	if got := fields["kept_branch"]; got != "work-branch" {
 		t.Fatalf("kept_branch = %v, want work-branch\n%s", got, fields)
 	}
+}
+
+// AFTER `exec` IN A GIT REPOSITORY, `git status --porcelain` SHOWS ONLY WHAT THE
+// WORKER CHANGED (#1758), and the trace is still where the code reads it back.
+// The run is the real binary against a stub endpoint: an answer-only run leaves
+// the status empty, and a run whose worker writes one file shows exactly that
+// file. Before the fix both reported `?? .codeaf/`, which a person who commits
+// with `git add -A` would have published.
+func TestExecBinaryKeepsScratchOutOfGit(t *testing.T) {
+	if _, err := osexec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	binary := buildCodeafStamped(t, "v0.0.0-smoke")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+
+	check := func(t *testing.T, server *httptest.Server, wantStatus string) {
+		t.Helper()
+		repo := t.TempDir()
+		gitT(t, repo, "init", "-q")
+		env, _ := smokeEnv(t, server.URL)
+		env = append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
+		stdout, stderr, code := runSmoke(t, binary, env, "", "exec", "Reply with ok.", "--json", "-w", repo)
+		if code != 0 {
+			t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+		traces, err := filepath.Glob(filepath.Join(repo, ".codeaf", "trace", "task-*.trace.log"))
+		if err != nil || len(traces) == 0 {
+			t.Errorf("trace files under --dir = %v, err = %v", traces, err)
+		}
+		if got := gitT(t, repo, "status", "--porcelain"); got != wantStatus {
+			t.Errorf("git status --porcelain = %q, want %q", got, wantStatus)
+		}
+	}
+
+	t.Run("answer only", func(t *testing.T) {
+		check(t, fakeOpenRouter(t), "")
+	})
+	t.Run("worker writes a file", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(r.URL.Path, "/models") {
+				_, _ = w.Write([]byte(`{"data":[]}`))
+				return
+			}
+			var body struct {
+				Messages []struct{ Role string }
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			for _, message := range body.Messages {
+				if message.Role == "tool" {
+					_, _ = w.Write([]byte(`{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`))
+					return
+				}
+			}
+			_, _ = w.Write([]byte(`{"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"call_write","type":"function","function":{"name":"write","arguments":"{\"path\":\"worker.txt\",\"text\":\"hello\"}"}}]}}]}`))
+		}))
+		defer server.Close()
+		check(t, server, "?? worker.txt")
+	})
 }

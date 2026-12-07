@@ -27,9 +27,8 @@ import (
 // [Agent.effortLocked] or effort.Resolve — because a file that stamps without
 // resolving has picked its own rung, which is exactly the defect.
 var ladderStampers = map[string]string{
-	"loop.go":         "the person's own turn: the rung latched with the model at the top of a turn",
-	"auxiliary.go":    "every errand in the package, through the one role-call door",
-	"standing_run.go": "a firing's sentinel, at the standing role's own floor",
+	"loop.go":      "the person's own turn: the rung latched with the model at the top of a turn",
+	"auxiliary.go": "every errand in the package, through the one role-call door",
 }
 
 // legacyEffortStampers are the calls that still speak the ADAPTER'S older
@@ -43,15 +42,17 @@ var ladderStampers = map[string]string{
 // site cannot join it by accident, because joining it means editing this map and
 // writing down which of the two things the call is.
 var legacyEffortStampers = map[string]string{
-	"harness_build.go":  "a design round's role call, from the designer tier's own suffix",
-	"harness_task.go":   "carries a design's phase effort onto its node",
-	"task_shape.go":     "the shaper's role call, from the shaper tier's own suffix",
-	"task_store.go":     "rebuilds a design's phase effort off the checkpoint",
-	"task_restart.go":   "restores the same saved design phase effort when retrying its checkpoint",
-	"orchestrate.go":    "an adaptive-run node's role call, from the node's own tier",
-	"subharness_env.go": "a saved program's ai() call, from the options its author wrote",
-	"agent.go":          "the per-model dial's doc comment, which names the shape it is NOT",
-	"callwindow.go":     "an answer ask's thinking switched off: a requirement of that one call shape, not a person's depth",
+	"harness_build.go":   "a design round's role call, from the designer tier's own suffix",
+	"harness_task.go":    "carries a design's phase effort onto its node",
+	"task_shape.go":      "the shaper's role call, from the shaper tier's own suffix",
+	"task_store.go":      "rebuilds a design's phase effort off the checkpoint",
+	"task_restart.go":    "restores the same saved design phase effort when retrying its checkpoint",
+	"orchestrate.go":     "an adaptive-run node's role call, from the node's own tier",
+	"subharness_env.go":  "a saved program's ai() call, from the options its author wrote",
+	"agent.go":           "the per-model dial's doc comment, which names the shape it is NOT",
+	"callwindow.go":      "an answer ask's thinking switched off: a requirement of that one call shape, not a person's depth",
+	"compact_summary.go": "a compaction summary asked at low effort: a digest of what already happened is that one call shape's own economy, not a person's depth",
+	"sideask.go":         "a side ask beside the chat asked at low effort: a question about work already written down, put while a person waits on a button, is that one call shape's own economy, not a person's depth",
 }
 
 // EVERY FILE THAT STAMPS A RUNG ALSO RESOLVES ONE.

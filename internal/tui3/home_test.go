@@ -162,7 +162,7 @@ func (l *homeLab) app(standing string) *app {
 	// falls back to the package's one shared test home, which every /export
 	// test writes into — so `since you left` in one lab read the files another
 	// test made, and a firing folded under `3 more` only when the whole suite
-	// ran (a red the Spark found twice and a lone run never could).
+	// ran (a red the test machine found twice and a lone run never could).
 	a.artifacts = filepath.Join(l.root, "v3", session.ArtifactsIndexName)
 	// THE LEDGER IS THE LAB'S TOO. An empty path is the door's way of saying
 	// "this machine's" (usage_ledger.go's [UsageCache] falls back to
@@ -601,10 +601,9 @@ func TestHomePutsASessionThatNeedsYouFirst(t *testing.T) {
 	if !strings.Contains(text, tokens.GlyphNeedsHuman+" Pricing Research") {
 		t.Fatalf("the row does not wear the needs-you mark:\n%s", text)
 	}
-	// AND WHAT IT IS STOPPED ON IS UNDER THE ROW ITSELF while the row is being
-	// read — under the pointer or the cursor (owner, 2026-09-17) — not one
-	// keystroke away in a pane: the `needs you` panel draws the question on the
-	// line under the title (homepanel_needs.go).
+	// AND WHAT IT IS STOPPED ON IS UNDER THE ROW ITSELF while the row is being read — under
+	// the pointer or the cursor — not one keystroke away in a pane: the `needs you` panel
+	// draws the question on the line under the title (homepanel_needs.go).
 	homeLineOf(t, a, func(l homeLine) bool { return l.cell != nil && l.cell.title == "Pricing Research" })
 	if under := homeLineBelow(homeText(a), tokens.GlyphNeedsHuman+" Pricing Research", 3); !strings.Contains(under, "can I run: rm -rf build/") {
 		t.Fatalf("the row does not show what it is stopped on under its thread title:\n%s", homeText(a))
@@ -695,7 +694,7 @@ func TestEnterStillStartsAChatWithMatchesOnScreen(t *testing.T) {
 	if !strings.Contains(homeText(a), "Pricing Research") {
 		t.Fatal("the query matched nothing, so this proves nothing")
 	}
-	runCmd(a.homeEnter())
+	spend(t, a, a.homeEnter())
 	if a.at(pageHome) {
 		t.Fatal("enter on the action row left home open")
 	}
@@ -972,8 +971,8 @@ func TestTheRestingBoxKeepsACaretOnTheCellTheFirstLetterLandsOn(t *testing.T) {
 // clause it deliberately leaves out (SCREEN 1a and 2b, FIDELITY.md item 3).
 //
 // It is pinned as a literal rather than against the constants alone because the
-// constants are what a careless edit changes: the owner's order was "follow the
-// exact design", and the only assertion that can catch a sentence drifting is
+// constants are what a careless edit changes: the only assertion that can
+// catch a sentence drifting is
 // one that carries the sentence.
 //
 // THE LAW THAT DIED IS `esc close` ON THE RESTING ROW. Home used to end every
@@ -983,10 +982,8 @@ func TestTheRestingBoxKeepsACaretOnTheCellTheFirstLetterLandsOn(t *testing.T) {
 // still closes home, and every other row's hint still ends with it, which is the
 // second half of this test.
 //
-// AND THE PROMISE MOVED INTO THE BOX ON 2026-09-17. `type to search or start
-// something new` opened this foot until the owner ruled that the one box
-// left on a place says what it is for, and the lowest line is for keys
-// (footswap.go): the box row is the promise, the foot is the keys.
+// AND THE PROMISE MOVED INTO THE BOX ON 2026-09-17. The box says what typing does, and the
+// lowest line names keys (footswap.go), so the two do not compete for the same space.
 func TestHomesRestingFootIsTheDesignsSentence(t *testing.T) {
 	a, _ := homeRestLab(t, 120)
 	width, height := a.size()
@@ -1504,7 +1501,7 @@ func TestHomeOpensAnotherProjectAndTheOneYouLeaveGoesOnRunning(t *testing.T) {
 	openHomeFixtureTabs(a)
 	a.openHome()
 	a.home.point(other)
-	a.homeEnter()
+	spend(t, a, a.homeEnter())
 
 	if a.at(pageHome) {
 		t.Fatalf("opening another project left home up saying %q", a.home.msg)
@@ -1577,7 +1574,7 @@ func TestHomeRefusesARowWhoseFolderIsGone(t *testing.T) {
 	openHomeFixtureTabs(a)
 	a.openHome()
 	a.home.point(gone)
-	a.homeEnter()
+	spend(t, a, a.homeEnter())
 
 	if !a.at(pageHome) {
 		t.Fatal("a refused open closed home")
@@ -1610,7 +1607,7 @@ func TestHomeMarksARowWhoseFolderIsGoneWhereverItsAddressIsDrawn(t *testing.T) {
 	a := lab.app(mine)
 	a.width, a.height = 200, 30
 	openHomeFixtureTabs(a)
-	a.openHome()
+	spend(t, a, a.openHome())
 
 	// AT REST: THE ROW'S OWN MARGIN.
 	for _, line := range strings.Split(homeBodyText(a), "\n") {
@@ -1679,7 +1676,7 @@ func TestHomeLeavesARowWhoseFolderIsThereAlone(t *testing.T) {
 	for _, v := range a.homeRowVerbs() {
 		offered[v.word] = true
 	}
-	for _, word := range []string{"new in project", "open folder", "copy project"} {
+	for _, word := range []string{"new in project", "open folder", "copy name"} {
 		if !offered[word] {
 			t.Fatalf("the row lost the verb %q: %v", word, offered)
 		}
@@ -1718,7 +1715,7 @@ func TestHomeStatsAFolderOncePerReadingAndNotPerFrame(t *testing.T) {
 	t.Cleanup(func() { homeFolderThere = was })
 
 	a := lab.app(mine)
-	a.openHome()
+	spend(t, a, a.openHome())
 	// ONE PER PROJECT DIRECTORY, not one per conversation: two conversations in
 	// -tmp-alpha carry the same recorded folder and are one syscall between them.
 	opened := map[string]int{}
@@ -1752,18 +1749,14 @@ func TestHomeStatsAFolderOncePerReadingAndNotPerFrame(t *testing.T) {
 // Every sentence typed at home opens a conversation OF ITS OWN, however many are
 // already open, and each one is sent its own sentence and nobody else's.
 //
-// THE DEFECT THIS CLOSES, in the owner's own words: "whenever I create a new
-// chat, it seems to go into the same chat instead of creating a new one". Home
-// closed itself, asked [app.renew] for a conversation, and sent the sentence
-// whether or not one came back — so from the eighth conversation onward, where
-// the keeper used to refuse another, every new chat typed at home was delivered
-// to the conversation that was already on the screen. The same one, every time,
-// with the refusal noted underneath it.
+// Home closed itself, asked [app.renew] for a conversation, and sent the sentence whether
+// or not one came back — so from the eighth conversation onward, where the keeper used to
+// refuse another, every new chat typed at home was delivered to the conversation that was
+// already on the screen. The same one, every time, with the refusal noted underneath it.
 //
-// THE CAP ITSELF IS GONE (keeper.go, owner's ruling 2026-08-31), so the count
-// here deliberately runs well past the eight that used to be the whole of the
-// defect: the ninth sentence and the twentieth get conversations of their own
-// exactly as the first did.
+// THE CAP ITSELF IS GONE (keeper.go 2026-08-31), so the count here deliberately runs well
+// past the eight that used to be the whole of the defect: the ninth sentence and the
+// twentieth get conversations of their own exactly as the first did.
 func TestHomeTypingOpensItsOwnConversationEveryTime(t *testing.T) {
 	lab := newHomeLab(t)
 	mine := lab.session("-tmp-alpha", "aaaa000000000001", "one", "/tmp/alpha", time.Now())
@@ -1781,7 +1774,7 @@ func TestHomeTypingOpensItsOwnConversationEveryTime(t *testing.T) {
 		for _, r := range text {
 			a.homeKey(key(string(r)))
 		}
-		runCmd(a.homeEnter())
+		spend(t, a, a.homeEnter())
 	}
 	// EVERY SENTENCE GETS ITS OWN CONVERSATION, twenty of them. The first
 	// replaces the fresh empty one this window opened on; every one after it is
@@ -1844,7 +1837,7 @@ func TestHomeTypingStartsANewConversationAndSendsIt(t *testing.T) {
 	// possibly a provider — so it is run here the way the loop would run it.
 	// [runCmd] walks into the batch rather than stopping at the message that
 	// stands for one.
-	runCmd(cmd)
+	spend(t, a, cmd)
 	if a.at(pageHome) {
 		t.Fatal("starting a conversation left home on the screen")
 	}
@@ -2089,7 +2082,7 @@ func TestEnterOnTheRowYouAreInJustStepsIntoIt(t *testing.T) {
 }
 
 // AN EMPTY MACHINE'S HOME WHISPERS WHAT ARRIVES, panel by panel, and never
-// says it is empty (docs/design/home-mission-control/DESIGN.md §4).
+// says it is empty.
 func TestAnEmptyMachinesHomeWhispersWhatArrives(t *testing.T) {
 	lab := newHomeLab(t)
 	a := lab.app("")
@@ -2169,7 +2162,7 @@ func TestHomeDrawsNothingUntilTheFarMachineHasAnswered(t *testing.T) {
 	a := lab.app("")
 	a.host = "box"
 	a.world = func() (session.World, bool) { return session.World{}, false }
-	a.openHome()
+	spend(t, a, a.openHome())
 	text := homeText(a)
 	for _, part := range homeEmptyWhispers() {
 		if strings.Contains(text, part) {
@@ -2487,12 +2480,10 @@ func TestHomesBoxWrapsALongDraftInsteadOfTruncatingIt(t *testing.T) {
 	}
 }
 
-// HOME IS ALWAYS REACHABLE. This pin used to say the opposite — that the door
-// was shut and the gesture inert on a machine whose only conversation was this
-// one, because a door that opened on nothing should be neither drawn nor bound.
-// The owner ruled the other way: being greeted by home and being able to GO
-// there are two questions, and an empty home is a designed screen rather than a
-// refusal ([app.homeDoorOpen]). So the reversal is deliberate and pinned here.
+// HOME IS ALWAYS REACHABLE. This pin used to say the opposite — that the door was shut and
+// the gesture inert on a machine whose only conversation was this one, because a door that
+// opened on nothing should be neither drawn nor bound. So the reversal is deliberate and
+// pinned here.
 func TestTheDoorIsOpenWithOnlyThisConversation(t *testing.T) {
 	lab := newHomeLab(t)
 	mine := lab.session("-alpha", "aaaa000000000001", "the only one", lab.workspace("alpha"), time.Now())
@@ -2588,8 +2579,7 @@ func TestAnEmptyHomeKeepsItsShapeAtEveryWidth(t *testing.T) {
 			}
 		}
 		// AND AN EMPTY HOME HAS NO ROW TO STAND ON AT ALL: `projects` is never
-		// empty (DESIGN.md §4) but its rows are read and not stood on (owner,
-		// 2026-09-17), and every other panel whispers — a whisper names what
+		// empty (DESIGN.md §4) but its rows are read and not stood on, and every other panel whispers — a whisper names what
 		// arrives rather than a thing to open.
 		if stops := (placeHome{}).stops(a); len(stops) != 0 {
 			t.Fatalf("at %d columns an empty home offered rows to stand on: %v", tc.width, stops)
@@ -2631,7 +2621,7 @@ func TestAFreshConversationTheWalkCannotSeeStillHasARow(t *testing.T) {
 	}
 	a := lab.app(mine)
 	a.workspace, a.title = alpha, "first thing"
-	a.openHome()
+	spend(t, a, a.openHome())
 	// The row wears the title the way every row does ([homeName] cases it), so
 	// the comparison is case-blind: the claim is that the title is there.
 	text := strings.ToLower(homeText(a))
@@ -2651,7 +2641,7 @@ func TestAFreshConversationTheWalkCannotSeeStillHasARow(t *testing.T) {
 	// conversation, the world holds it once.
 	seen := lab.session("-alpha", "bbbb000000000001", "spoken in", alpha, time.Now())
 	b := lab.app(seen)
-	b.openHome()
+	spend(t, b, b.openHome())
 	rows := 0
 	for _, project := range b.home.world.Projects {
 		for _, row := range project.Sessions {
@@ -3069,7 +3059,7 @@ func TestTheRaceLosesInTheSameWordsNotARawError(t *testing.T) {
 	a.home.point(theirs)
 	before := len(a.entries)
 
-	a.homeKey(key("enter"))
+	spend(t, a, a.homeKey(key("enter")))
 	if !a.at(pageHome) {
 		t.Fatal("losing the race closed home")
 	}
@@ -3125,7 +3115,7 @@ func TestAnUnlockedRowStillOpens(t *testing.T) {
 	if strings.Contains(homeText(a), homeHeldShort) {
 		t.Fatalf("an unheld row was drawn as held:\n%s", homeText(a))
 	}
-	a.homeKey(key("enter"))
+	spend(t, a, a.homeKey(key("enter")))
 	if a.at(pageHome) {
 		t.Fatal("opening a free conversation left home up")
 	}
@@ -3293,60 +3283,22 @@ func TestHomeCaretStaysInTheDraftWhenItWraps(t *testing.T) {
 // in it (switcher.go) — so the law the fold was protecting, that nothing a
 // person put away is LOST, is kept by the box instead: typing its name finds
 // it, exactly as typing any other name does, and ctrl+e there brings it back.
-func TestPuttingARowAwayTakesItOffTheListAndItsNameFindsItAgain(t *testing.T) {
+func TestHomeDeleteChordAsksBeforeRemovingARow(t *testing.T) {
 	lab := newHomeLab(t)
 	now := time.Now()
 	mine := lab.session("-tmp-alpha", "aaaa000000000001", "keep this one", lab.workspace("alpha"), now)
-	lab.session("-tmp-alpha", "aaaa000000000002", "the junk drawer plan", lab.workspace("alpha"), now.Add(-time.Minute))
+	target := lab.session("-tmp-alpha", "aaaa000000000002", "junk drawer", lab.workspace("alpha"), now.Add(-time.Minute))
 	a := lab.app(mine)
 	openHomeFixtureTabs(a)
 	a.openHome()
 	a.width, a.height = 100, 30
-
-	// Walk the cursor onto the junk row and press ctrl+e.
-	at := -1
-	for i, line := range a.home.lines {
-		if line.kind == homeSession && strings.Contains(line.row.Title, "junk drawer") {
-			at = i
-			break
-		}
-	}
-	if at < 0 {
-		t.Fatalf("the junk row is not on home:\n%s", homeText(a))
-	}
-	a.home.cursor, a.home.picked = at, true
+	a.home.point(target)
 	drive(t, a, key("ctrl+e"))
-
-	_, closed := homeConversationLines(a)
-	if len(closed) != 1 || !closed[0].cell.closed {
-		t.Fatal("closed conversation did not become a dimmed row")
+	if !a.cdelete.on || a.cdelete.file != target {
+		t.Fatal("delete chord did not ask")
 	}
-	// AND THE SCREEN SAYS WHERE IT WENT. A row that vanished with no sentence
-	// would be the surface hiding something on a keystroke.
-	if !strings.Contains(a.home.msg, homeClosedWord) {
-		t.Fatalf("putting a row away said %q", a.home.msg)
-	}
-
-	// A search still finds it, which is the whole of the way back.
-	a.home.box.setText("junk")
-	a.home.build()
-	back := -1
-	for i, line := range a.home.lines {
-		if line.kind == homeSession && line.row.Archived {
-			back = i
-			break
-		}
-	}
-	if back < 0 {
-		t.Fatalf("typing its name does not find the put-away row:\n%s", homeText(a))
-	}
-	a.home.cursor, a.home.picked = back, true
-	drive(t, a, key("ctrl+e"))
-	drain(t, a, a.openHome())
+	drive(t, a, key("esc"))
 	assertHomeTabParity(t, a)
-	if a.file != closed[0].row.Transcript || a.tabShut[a.convKey(a.file)] {
-		t.Fatal("ctrl+e did not reopen the saved conversation's tab")
-	}
 }
 
 // A BARE LETTER ALWAYS TYPES. The foot promises "type to search or start
@@ -3401,7 +3353,7 @@ func TestALetterAlwaysTypesWhateverIsChosen(t *testing.T) {
 // asked whether this process holds it ([app.homeTrue]), and the key that answers
 // is a transcript path with its symlinks walked ([convKey]) — a walk of THIS
 // laptop for a file on the far machine. That walk is not free: on macOS `/home`
-// is an automounter's mount point, so each row's `Lstat("/home/santosh")` waited
+// is an automounter's mount point, so each lookup of a child directory waited
 // on autofs, and home over --host cost up to a second per frame with the keys
 // queued behind it. A hosted key is the cleaned spelling and the disk is never
 // asked ([app.convKey]); this counts the asking so it cannot come back.
@@ -3433,7 +3385,7 @@ func TestHomeOverHostNeverResolvesTheFarMachinesPathsOnThisDisk(t *testing.T) {
 	prior := resolveTranscript
 	resolveTranscript = func(path string) (string, error) { walked++; return path, nil }
 	defer func() { resolveTranscript = prior }()
-	a.openHome()
+	spend(t, a, a.openHome())
 	if !a.at(pageHome) {
 		t.Fatal("home did not open over --host")
 	}
@@ -3482,7 +3434,7 @@ func driveToPlace(t *testing.T, lab *homeLab, where page) (*app, *editor) {
 // conversation's draft, and the second opens home and leaves nothing behind
 // in the box.
 func TestDoubleSpaceFromEveryTypingPlaceGoesHome(t *testing.T) {
-	for _, where := range []page{pageTasks, pageMemory, pageSearch} {
+	for _, where := range []page{pageTasks, pageMemory} {
 		lab := newHomeLab(t)
 		a, box := driveToPlace(t, lab, where)
 		if box == nil {
@@ -3509,7 +3461,7 @@ func TestDoubleSpaceFromEveryTypingPlaceGoesHome(t *testing.T) {
 // HOME, and a letter between them disarms the door (placekeys.go's
 // [app.placeHomeGesture]).
 func TestDoubleSpaceFromABoxlessPlaceGoesHome(t *testing.T) {
-	for _, where := range []page{pageSpend, pageStanding} {
+	for _, where := range []page{pageSpend, pageAutomations} {
 		lab := newHomeLab(t)
 		a, box := driveToPlace(t, lab, where)
 		if box != nil {
@@ -3553,7 +3505,7 @@ func TestSpaceStaysTheVerbOnSettings(t *testing.T) {
 // place types into and no other: a sentence aimed at a filter is nobody's way
 // of asking for home.
 func TestASingleSpaceThenALetterTypesNormallyOnAPlace(t *testing.T) {
-	for _, where := range []page{pageTasks, pageMemory, pageSearch} {
+	for _, where := range []page{pageTasks, pageMemory} {
 		lab := newHomeLab(t)
 		a, box := driveToPlace(t, lab, where)
 		a.key(key(" "))
@@ -3606,7 +3558,7 @@ func TestThePlaceDoorIsShutOnHome(t *testing.T) {
 // editor, and this holds it: the two spaces type into the card, and the person
 // stays where they are.
 func TestTheDoorStaysShutOverTheMemoryCardEditor(t *testing.T) {
-	a, memory := memoryPlaceApp(t, []store.Memory{{ID: "m1", Title: "uses neovim", Text: "uses neovim daily", Tags: []string{"editor"}, UseCount: 7, Scope: store.MemoryScopeUser}})
+	a, memory := memoryPlaceApp(t, []store.Memory{{ID: "m1", Title: "uses neovim", Text: "uses neovim daily", Tags: []string{"editor"}, Owner: store.OwnerUser}})
 	memory.origins["m1"] = memoryOrigin{title: "Editor setup", at: time.Now().Add(-2 * time.Hour)}
 	// THE DOOR HAS TO EXIST FOR THIS TEST TO MEAN ANYTHING. The gesture is bound
 	// only on a machine home is reachable from ([app.homeDoorOpen] — a.canOpen()),
@@ -3620,14 +3572,18 @@ func TestTheDoorStaysShutOverTheMemoryCardEditor(t *testing.T) {
 		t.Fatal("the door is shut, so this test would hold nothing: give the fixture a seam")
 	}
 	a.slash("/memory")
+	if got, ok := a.mem.choice(); !ok || got.ID != "m1" {
+		t.Fatalf("the cursor did not open on the first line kept")
+	}
+	drive(t, a, key("up")) // onto the person's group
 	if _, ok := a.mem.shelfUnder(); !ok {
-		t.Fatalf("the cursor did not open on a shelf heading")
+		t.Fatalf("up did not land on a group")
 	}
-	drive(t, a, key("enter")) // roll the biggest shelf up
+	drive(t, a, key("left")) // fold the group
 	if strings.Contains(plain(frame(a)), "uses neovim") {
-		t.Fatalf("enter did not close the shelf")
+		t.Fatalf("← did not fold the group")
 	}
-	drive(t, a, key("enter")) // and back open, the way the hand walks it
+	drive(t, a, key("right")) // and open it again, the way the hand walks it
 	drive(t, a, key("down"))  // onto the line under the cursor
 	if got, ok := a.mem.choice(); !ok || got.ID != "m1" {
 		t.Fatalf("down did not land on the line: %v %v; frame:\n%s", got, ok, plain(frame(a)))

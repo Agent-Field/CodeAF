@@ -18,7 +18,7 @@ import (
 //	(blank)                                              ↓ latest · ctrl+l
 //	───────────    a thin dim rule: below it is your business
 //	(consent)      the approval question, when one is waiting
-//	(follow)       after yield · N, when something is queued
+//	(follow)       the queued rows, when the session is holding messages
 //	(blank)
 //	 › the draft   one row, or up to six of a pasted block
 //	(overlay)      the open list, when one is open
@@ -137,10 +137,16 @@ const (
 	// about the column as well as the row, since the other clauses on the line are
 	// statements.
 	chromeParkedHint
+	// chromeQueued is one row of a message the SESSION is holding for after this
+	// turn (followup.go); index is which queued message that row belongs to, so
+	// a press takes that one back out of the session's queue and into the box.
+	// The block is its messages and nothing else: no line is drawn under it.
+	chromeQueued
 	// chromeJump is the gap row the jump-to-latest chip is floating on. The row
 	// is EMPTY apart from the chip, and the chip is right-aligned, so a press on
 	// it is a question about the column as well as the row (jumpchip.go).
 	chromeJump
+	chromeCompletionToast
 	// chromeLegend is the rule between the transcript and the box. Its right
 	// end carries the hint slot, and the one thing in that slot a person can
 	// press is the door home (home.go's [app.homeDoorPress]).
@@ -279,9 +285,14 @@ func (a *app) frame() (string, int, int) {
 	// The teams page's members card hangs over its pane (teamcrew.go), a
 	// team's card (teamsheet.go) over whatever is drawn under it, and the move
 	// picker (teammove.go) over both, since the card opens it.
+	body = a.teamsOrganizeOver(body)
 	body = a.teamCrewOver(body)
 	body = a.teamSheetOver(body)
 	body = a.teamMoveOver(body)
+	body = a.teamMembershipOver(body)
+	body = a.teamCreateOver(body)
+	body = a.conversationDeleteOver(body)
+	body = a.completionToastOver(body)
 	return norm.NFC.String(body), caretX, caretY
 }
 
@@ -298,6 +309,9 @@ func (a *app) frameBody() (string, int, int) {
 	// [app.navPress]).
 	a.tabRow = -1
 	width, height := a.size()
+	if a.conversationOpening && a.conversationPreview != nil {
+		return a.conversationPreviewFrame(width, height)
+	}
 	if a.pasteEdit.open {
 		return a.pasteEditorFrame(width, height)
 	}
@@ -307,6 +321,14 @@ func (a *app) frameBody() (string, int, int) {
 	a.caret = true
 	if a.wall.on {
 		return strings.Join(a.wallFrame(width, height), "\n"), 0, 0
+	}
+	// AND THE MAP, on the same terms and for the same reason: a fullscreen
+	// sheet takes the frame WHOLE, with no composer under it and nothing of
+	// the conversation at the edges (atlascmd.go). There is nothing to type
+	// into, so the caret is hidden the way home at rest hides it.
+	if a.atlas.on {
+		a.caret = false
+		return strings.Join(a.atlasFrame(width, height), "\n"), 0, 0
 	}
 	// THE FIRST-RUN SETUP IS DECIDED BEFORE EVERY OTHER FULLSCREEN SURFACE,
 	// because it is the one that may be open before any of them exists and it
@@ -339,7 +361,7 @@ func (a *app) frameBody() (string, int, int) {
 	// with a refusal under a box that should never have been on the page.
 	//
 	// IT IS UNDER THE PLACES because a place is a room in the machine and this is
-	// one job in one conversation; alt+1…9 leaves it, and [app.standDownRest]
+	// one job in one conversation; alt+1…8 leaves it, and [app.standDownRest]
 	// closes it on the way out so it cannot reappear under a place somebody has
 	// since walked away from.
 	//
@@ -436,12 +458,6 @@ func (a *app) chatFrameLines(width, height int) ([]string, int, int) {
 		}
 	}
 	chrome, chromeMarks, caretX, caretRow := a.chrome(width)
-	// The chrome just laid out is the frame's own, so what its greeting drew is
-	// what this frame shows: an owed usage notice among it is noted here, and the
-	// update loop tells the door ([app.settleTelemetryNotice]).
-	if a.welcome.noticeDrawn {
-		a.telemetryNoticeOnFrame = true
-	}
 	// The welcome box rides at the top of the frame rather than at the bottom
 	// with the chrome it is built with ([welcomeLift] states why). Splitting it
 	// off here keeps [app.frameOut]'s law intact: what is left is still the tail,
@@ -505,12 +521,6 @@ func (a *app) chatFrameLines(width, height int) ([]string, int, int) {
 		rows = append(rows, a.roomKinRows(width)...)
 	}
 	rows = append(rows, strip...)
-	// AND THE TEAMS PAGE'S OWN ROWS, while it hosts this conversation: the team's
-	// header, members and inbox, pinned under the strip and charged in
-	// [app.topHeight] on the same terms (teamspagehost.go).
-	if a.teamsHosting() {
-		rows = append(rows, a.teamsHostTop(width)...)
-	}
 	// THE ROSTER TAKES THE BODY WHOLE on a frame with no columns to lend it: the
 	// same rows, the same folds, the same footer, laid out at the full width
 	// instead of squeezed into thirty columns that are not there (task.go's
@@ -708,7 +718,13 @@ func (a *app) chrome(width int) ([]string, []chromeRow, int, int) {
 	// addGap spends one row of the ladder, and hands it to the chip if the chip
 	// has not been placed yet. THE TIP DOES NOT RIDE THIS ROW: it stands at the
 	// keys row's right end, over the project (footswap.go's [app.hintRow]).
+	toastPlaced := false
 	addGap := func() {
+		if a.completionToastAllowed() && !toastPlaced {
+			toastPlaced = true
+			add("", chromeRow{kind: chromeCompletionToast})
+			return
+		}
 		if chip != "" && !jumped {
 			jumped = true
 			add(chip, chromeRow{kind: chromeJump})
@@ -758,7 +774,7 @@ func (a *app) chrome(width int) ([]string, []chromeRow, int, int) {
 	}
 	// THE QUESTION BLOCK IS THE FIRST OF THE PINNED BLOCKS, because it is the
 	// one every other block on this ladder is being folded into
-	// (docs/design/questions/DESIGN.md). It carries the receipts of what was
+	//. It carries the receipts of what was
 	// just answered as well as what is still open, so it sits ABOVE the older
 	// blocks rather than under them: a receipt is about a question that has
 	// gone, and a receipt drawn below a question that is still up would read as
@@ -799,8 +815,12 @@ func (a *app) chrome(width int) ([]string, []chromeRow, int, int) {
 	for i, line := range a.guardRows(width) {
 		add(line, a.guardMark(i))
 	}
-	if line := a.followRow(width); line != "" {
-		add(line, chromeRow{})
+	// THE QUEUE THE SESSION IS HOLDING sits in the same slot the count it
+	// replaced sat in (followup.go), and each of its rows is pressable the way a
+	// parked row is: a click takes that message back out of the session's queue
+	// and into the box, before the turn that would have run it begins.
+	for i, line := range a.followRows(width) {
+		add(line, a.followMark(i, width))
 	}
 	// AND WHAT IS WAITING TO GO INTO ANOTHER FOLDER, in the same slot and by the
 	// same law: one dim row while there is something to land, nothing at all
@@ -1003,7 +1023,7 @@ func (a *app) chromeBaseHeight() int {
 // the status line, where a place draws one blank, its rule, its box and its hint
 // on the same clearance ([spacingRuleClearance], pages.go's [placeFrame]). It
 // used to keep a second blank under the box that no place has, so `esc` from
-// home into a chat moved the box and the rule up a row (PLACES-AUDIT.md, lane K).
+// home into a chat moved the box and the rule up a row.
 //
 // AND A QUESTION'S PAGE BRINGS ITS OWN RULE (questionroom.go's
 // [app.questionFootRows]): the rule that closes its two panes meets their seam
@@ -1056,7 +1076,6 @@ func (a *app) size() (int, int) {
 	// pane hosts the conversation, the conversation's width is the terminal's
 	// less the rail, so every layout and hit test it makes resolves against the
 	// cells it is really drawn in.
-	width -= a.teamsHostRail()
 	if width < 8 {
 		width = 8
 	}
@@ -1239,8 +1258,7 @@ func (a *app) viewHeight() int {
 // that cannot honestly act. So the rows the block is holding are rows the page
 // is about to reclaim, and measuring the frame as it stands would refuse the
 // page over its own space: on a twenty-row terminal with a permission waiting,
-// `ctrl+t` did exactly nothing, and said nothing either (#677, found on the
-// taller frame lane P draws a consent in).
+// `ctrl+t` did exactly nothing, and said nothing either.
 //
 // IT IS THE ONLY QUESTION THIS ANSWERS. A page whose own content will not fit is
 // still the page's business ([startTinyWord]); what is settled here is whether
@@ -1266,7 +1284,7 @@ func (a *app) startPageBody() int {
 // about where the body starts. Neither of the two may ask [app.viewHeight] back,
 // which is why both answer from the terminal's size alone.
 func (a *app) topHeight() int {
-	return a.headHeight() + a.stripHeight() + a.teamsHostTopHeight()
+	return a.headHeight() + a.stripHeight()
 }
 
 // headHeight is what the pinned focus header costs the body region: one row
@@ -1349,6 +1367,7 @@ func (a *app) offsetFor(total, height int) int {
 // an offset in already-rendered memory; the command that materializes history
 // lands later on the update loop.
 func (a *app) scroll(delta int) tea.Cmd {
+	a.touchLive()
 	height := a.viewHeight()
 	total := len(a.visible(a.bodyWidth()))
 	at := a.offsetFor(total, height) + delta
@@ -1403,17 +1422,26 @@ func (a *app) clampScroll() {
 }
 
 // resizeGrace is how long a resize is given to stop moving before the scroll is
-// clamped against it. It is longer than the paint clock's tick and far shorter
-// than the gap between two deliberate resizes, which is the window a DRAG lives
-// in: the sizes a person sweeps through on the way to the one they want.
+// clamped and the terminal repainted. It is longer than the paint clock's tick
+// and far shorter than the gap between two deliberate resizes, which is the
+// window a DRAG lives in: the sizes a person sweeps through on the way to the
+// one they want.
 const resizeGrace = 80 * time.Millisecond
 
-// resizeSettledMsg is the end of a resize burst.
-type resizeSettledMsg struct{}
+// resizeSettledMsg carries the size version a grace tick waited on, so a drag
+// that outlives the grace can wait again instead of repainting while it moves.
+type resizeSettledMsg struct{ version uint64 }
+
+// resizeSettlement snapshots the current size before waiting, because reading
+// the app from a timer's goroutine would race the next size on the update loop.
+func (a *app) resizeSettlement() tea.Cmd {
+	version := a.resizeVersion
+	return surfaceTick(resizeGrace, func(time.Time) tea.Msg { return resizeSettledMsg{version: version} })
+}
 
 // resized takes one new terminal size.
 //
-// THE SIZE IS TAKEN IMMEDIATELY AND THE CLAMP IS THE ONLY THING DEFERRED, and
+// THE SIZE IS TAKEN IMMEDIATELY; THE CLAMP AND COMPLETE REPAINT ARE DEFERRED, and
 // that is the whole of this coalescing — stated here because the tempting
 // version is the wrong one. Holding the WIDTH back until a drag settles would
 // mean painting a frame laid out for a width the terminal no longer has, and a
@@ -1432,9 +1460,10 @@ type resizeSettledMsg struct{}
 //
 // A SIZE WITH NO LAYOUT STANDING BEHIND IT IS CLAMPED ON THE SPOT — the startup
 // one, and the one after a rewind threw the row list away (rewind.go's
-// [app.rebuildTranscript]). There is no burst to wait out at either, and a
-// surface that opened with its scroll a tick behind would be one that opened
-// scrolled to the wrong place.
+// [app.rebuildTranscript]). A surface that opened with its scroll a tick behind
+// would be one that opened scrolled to the wrong place. A frame already drawn
+// still owes its complete repaint at settlement, even when setup or a place
+// never built the transcript cache.
 //
 // THE ROOM NEEDS NOTHING HERE. Its rows are keyed on the width they were built
 // for and rebuilt lazily by [app.roomRows] when the frame asks, so a page open
@@ -1448,6 +1477,7 @@ func (a *app) resized(width, height int) tea.Cmd {
 		return nil
 	}
 	a.width, a.height = width, height
+	a.resizeVersion++
 	// A hover names a door the last layout drew. The new width may not draw
 	// it: `more ▾` leaves the row once the places fit, and a nav word may
 	// fold. The hint reads the hover, not the row, so leaving it would keep
@@ -1456,13 +1486,17 @@ func (a *app) resized(width, height int) tea.Cmd {
 	a.touch()
 	if a.rows == nil {
 		a.clampScroll()
-		return nil
+		// Setup and places can draw without a transcript cache. Once a frame
+		// has reached the terminal, they owe the same repaint as the chat.
+		if !a.drawn {
+			return nil
+		}
 	}
 	if a.sizing {
 		return nil
 	}
 	a.sizing = true
-	return surfaceTick(resizeGrace, func(time.Time) tea.Msg { return resizeSettledMsg{} })
+	return a.resizeSettlement()
 }
 
 // follow is what every append calls: content grew, and a reader at the live

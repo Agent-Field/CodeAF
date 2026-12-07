@@ -3,15 +3,17 @@ package tui3
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // ── THE SPENDING TAB, AND EVERY DOOR ONTO IT ────────────────────────────────
 //
-// docs/design/spending/DESIGN.md's acceptance list, one test per point. The
+// the implementation's acceptance list, one test per point. The
 // design's own sentence is the thing under test: money has ONE EDITOR and MANY
 // DOORS, and no door is a second editor.
 
@@ -48,13 +50,25 @@ func spendingRows(a *app) []string {
 // and the rows are in the order a person worries about them — not alphabetical,
 // not registry order, not by key.
 func TestTheSpendingTabIsTheSevenRowsAndNothingElse(t *testing.T) {
+	// A MACHINE THAT PRICED EVERY CALL. The shortfall rows are facts about this
+	// process's past, and a process that ran other tests first has a past; this
+	// test is about the tab a person sees when nothing is short.
+	nothingWentUnpriced(t)
 	a, _ := spendingSheet(t)
 	// A day with something on it, so the receipt row is drawn at all.
 	a.dayCost, a.dayCosted = 3.42, true
 	a.sheet.today = a.todayReading()
 	a.sheet.build()
-	want := []string{spendTodayWord, "per day", "per conversation", "per plan",
-		"per task", "per standing run", "practice"}
+	want := []string{spendTodayWord}
+	// The shortfall rows read process-wide counters another test in this binary
+	// may already have moved; when they are nonzero the tab draws them under the
+	// day, and they are tested on their own in onefigure_test.go.
+	if session.UsageDrops() > 0 {
+		want = append(want, spendUnwrittenWord)
+	}
+	// The unpriced count is pinned to zero above, so that row is never drawn
+	// here, whatever the real counter says.
+	want = append(want, "daily spending limit", "per-chat spending limit", "ask before a plan costs more than", "per task", "per automation")
 	if got := spendingRows(a); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("the Spending tab reads\n  %v\nwant\n  %v", got, want)
 	}
@@ -65,6 +79,44 @@ func TestTheSpendingTabIsTheSevenRowsAndNothingElse(t *testing.T) {
 			if !strings.Contains(frame, row) {
 				t.Fatalf("row %q is missing from the %d-column frame:\n%s", row, width, frame)
 			}
+		}
+	}
+}
+
+// nothingWentUnpriced says, for one test, that this process has not failed to
+// price a call. See [unbilledCount] for why the real count cannot be trusted to
+// be zero in a binary that has run other tests.
+func nothingWentUnpriced(t *testing.T) { t.Helper(); callsLeftUnpriced(t, 0) }
+
+// callsLeftUnpriced says, for one test, how many calls this process has failed
+// to price.
+func callsLeftUnpriced(t *testing.T, count int64) {
+	t.Helper()
+	was := unbilledCount
+	unbilledCount = func() int64 { return count }
+	t.Cleanup(func() { unbilledCount = was })
+}
+
+// TestTheSpendingTabNamesUnpricedCallsDirectlyUnderTheDayAndOnlyWhenThereAreSome
+// is the other half of the seven-rows law: the one extra row the tab may draw is
+// the shortfall row, directly under the day it makes short, and it appears if
+// and only if calls went unpriced.
+func TestTheSpendingTabNamesUnpricedCallsDirectlyUnderTheDayAndOnlyWhenThereAreSome(t *testing.T) {
+	callsLeftUnpriced(t, 2)
+	a, _ := spendingSheet(t)
+	a.dayCost, a.dayCosted = 3.42, true
+	a.sheet.today = a.todayReading()
+	a.sheet.build()
+	rows := spendingRows(a)
+	today, unbilled, limit := slices.Index(rows, spendTodayWord), slices.Index(rows, spendUnbilledWord), slices.Index(rows, "daily spending limit")
+	if today != 0 || unbilled <= today || unbilled >= limit {
+		t.Fatalf("with two unpriced calls the Spending tab reads %v, want %q first and %q before the first limit", rows, spendTodayWord, spendUnbilledWord)
+	}
+	callsLeftUnpriced(t, 0)
+	a.sheet.build()
+	for _, row := range spendingRows(a) {
+		if row == spendUnbilledWord {
+			t.Fatalf("the Spending tab still draws %q with nothing unpriced", spendUnbilledWord)
 		}
 	}
 }
@@ -85,8 +137,8 @@ func TestSafetyAndTasksHoldWhatSpendingLetGoAndWorkspaceNamesNoMoney(t *testing.
 		config.KeyBashApprovals:       tabSafety,
 		config.KeyGuardian:            tabSafety,
 		config.KeyConsentTimeout:      tabSafety,
-		config.KeyBashBackgroundAfter: tabSafety,
-		config.KeyTaskSettle:          tabSafety,
+		config.KeyBashBackgroundAfter: tabTasks,
+		config.KeyTaskSettle:          tabTasks,
 		config.KeyTaskAutoApprove:     tabSafety,
 		config.KeyTaskStart:           tabTasks,
 		config.KeyTaskAudit:           tabTasks,
@@ -97,7 +149,6 @@ func TestSafetyAndTasksHoldWhatSpendingLetGoAndWorkspaceNamesNoMoney(t *testing.
 		config.KeyTaskModel:           tabTasks,
 		config.KeyDailyBudget:         tabSpending,
 		config.KeyPlanConsent:         tabSpending,
-		config.KeyPracticeBudget:      tabSpending,
 		config.KeySpendRail:           tabSpending,
 	}
 	for key, tab := range want {
@@ -105,18 +156,10 @@ func TestSafetyAndTasksHoldWhatSpendingLetGoAndWorkspaceNamesNoMoney(t *testing.
 			t.Errorf("%s is drawn on %q, want %q", key, where[key], tab)
 		}
 	}
-	// THE THREE NEW TABS ARE THE REGISTRY'S THREE CATEGORIES, ONE TO ONE. A row
-	// filed under one and drawn under another is two answers to one question.
+	// Presentation categories may differ from the resident registry without changing storage.
 	for _, row := range a.sheet.rows {
-		meta, ok := settingMetaFor(row)
-		if !ok {
-			continue
-		}
-		if category, mapped := settingTabCategory[meta.tab]; mapped && row.Category != category {
-			t.Errorf("%s is drawn on %q and filed under %q", row.Key, meta.tab, row.Category)
-		}
-		if tab, mapped := tabForCategory(row.Category); mapped && meta.tab != tab {
-			t.Errorf("%s is filed under %q and drawn on %q", row.Key, row.Category, meta.tab)
+		if meta, ok := settingMetaFor(row); ok && meta.tab != row.ChatPresentation().Category {
+			t.Errorf("%s presentation drift", row.Key)
 		}
 	}
 	// AND NOTHING ON WORKSPACE NAMES MONEY.
@@ -126,8 +169,7 @@ func TestSafetyAndTasksHoldWhatSpendingLetGoAndWorkspaceNamesNoMoney(t *testing.
 		}
 	}
 	// AND THE BAR READS IN THE DESIGN'S ORDER.
-	want2 := []string{tabSession, tabContext, tabWorkspace, tabDisplay,
-		tabSpending, tabSafety, tabTasks, tabTeams, tabProviders, tabConnections}
+	want2 := []string{tabGeneral, tabProviders, tabMemory, tabTasks, tabTeams, tabSafety, tabSpending, tabConnections, tabDevices, tabPrivacy}
 	if strings.Join(settingTabs, " ") != strings.Join(want2, " ") {
 		t.Fatalf("the tab bar reads %v", settingTabs)
 	}
@@ -208,10 +250,9 @@ func mustSpendRow(t *testing.T, a *app, key string) config.Setting {
 func TestNoLimitIsAWordAndZeroIsNeverDrawn(t *testing.T) {
 	a, _ := spendingSheet(t)
 	rows := map[string]string{
-		config.KeyDailyBudget:    config.NoLimitWord,
-		config.KeySpendRail:      config.NoLimitWord,
-		config.KeyPlanConsent:    "never asks",
-		config.KeyPracticeBudget: "practice off",
+		config.KeyDailyBudget: config.NoLimitWord,
+		config.KeySpendRail:   config.NoLimitWord,
+		config.KeyPlanConsent: "never asks",
 	}
 	for key, word := range rows {
 		for _, typed := range []string{"none", "no", "off", "unlimited", "∞", "0", "$0"} {
@@ -283,8 +324,8 @@ func TestARowsReceiptIsThereWhenItIsKnownAndAbsentWhenItIsNot(t *testing.T) {
 	if got := taskReading(t.TempDir()).receipt.full; !strings.Contains(got, "set in /crew") {
 		t.Fatalf("per task's receipt = %q", got)
 	}
-	if got := standingReading().value.full; got != "$5 a firing" {
-		t.Fatalf("per standing run reads %q", got)
+	if got := automationReading().value.full; got != "$5 a run" {
+		t.Fatalf("per automation reads %q", got)
 	}
 }
 
@@ -318,10 +359,21 @@ func TestEveryDoorLandsOnTheSameEditor(t *testing.T) {
 	if rail := config.SpendRailUSDAt(dir); rail != 5 {
 		t.Fatalf("/budget conversation 5 wrote %v", rail)
 	}
-	// A row named with no figure is a question, and the answer is the row.
+	// Practice is gone, and so is its limit: the old word is answered in
+	// words rather than read as an amount for the day.
+	if _, available := budgetRowFor("practice"); available {
+		t.Fatal("a budget door is offered for practice nothing does any more")
+	}
 	a.budget("practice")
-	if item, ok := a.sheet.current(); !ok || item.row.Key != config.KeyPracticeBudget {
-		t.Fatal("/budget practice lands on the practice row")
+	refused := false
+	for _, entry := range a.entries {
+		refused = refused || strings.Contains(entry.text, budgetPracticeGone)
+	}
+	if !refused {
+		t.Fatal("the retired practice door gave no explanation")
+	}
+	if _, present := a.registry().Row("practice_budget_usd"); present {
+		t.Fatal("the practice row is still registered")
 	}
 	// A TASK IS NOT A ROW, because there is no per-task rail to write.
 	if _, ok := budgetRowFor("task"); ok {
@@ -360,8 +412,16 @@ func TestTheMoneySegmentIsADoorOntoTheTab(t *testing.T) {
 
 func TestTheDoorTheTripLineNamesIsRealFromTheBox(t *testing.T) {
 	a, _ := sheetApp(t)
-	if a.slash("/budget"); !a.at(pageSettings) || settingTabs[a.sheet.tab] != tabSpending {
-		t.Fatal("the refusal names /budget and /budget must open the tab")
+	for _, row := range []struct{ word, key string }{
+		{"conversation", config.KeySpendRail},
+		{"day", config.KeyDailyBudget},
+	} {
+		if a.slash("/budget " + row.word); !a.at(pageSettings) || settingTabs[a.sheet.tab] != tabSpending {
+			t.Fatalf("/budget %s must open the Spending tab", row.word)
+		}
+		if item, ok := a.sheet.current(); !ok || item.row.Key != row.key {
+			t.Fatalf("/budget %s must select the limit named by the refusal", row.word)
+		}
 	}
 	if canonicalCommand("limits") != "budget" {
 		t.Fatal("/limits is the same door")
@@ -429,7 +489,7 @@ func TestAtSixtyColumnsEveryLabelSurvivesAndTheReceiptGoesFirst(t *testing.T) {
 			t.Fatalf("a label was cut at sixty columns: %q", line)
 		}
 	}
-	for _, want := range []string{"per day", "per conversation", "per plan", "per task", "practice"} {
+	for _, want := range []string{"daily spending limit", "per-chat spending limit", "ask before a plan costs more than", "per task"} {
 		if !sheetHas(a, want) {
 			t.Fatalf("%q did not survive sixty columns", want)
 		}

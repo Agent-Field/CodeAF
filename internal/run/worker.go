@@ -13,9 +13,9 @@ import (
 )
 
 // Report is what a worker hands back when its task ends well. Result is the
-// task's own account of itself and lands in the store verbatim; Steps and USD
-// feed the run's counters, and USD in particular feeds the shared cost
-// counter the Limits govern.
+// task's own account of itself and lands in the store verbatim; Steps, USD and
+// token counts feed the run's receipt, and USD in particular feeds the shared
+// cost counter the Limits govern.
 //
 // WAITING IS NOT A RESULT. A worker that called `plandb wait` has not finished
 // its task: it parked it, the store released its claim, and it is owed a wake
@@ -23,10 +23,12 @@ import (
 // set and no Result, and the supervisor leaves the task open rather than
 // writing a completion.
 type Report struct {
-	Result  string
-	Steps   int
-	USD     float64
-	Waiting bool
+	Result    string
+	Steps     int
+	USD       float64
+	TokensIn  int
+	TokensOut int
+	Waiting   bool
 	// Verdict is a program's own word for the finished work it handed in —
 	// senior-dev's `pass` or `pass-unverified` — when a delegated run's program
 	// finished; empty for every other worker ([delegate.Terminal.Verdict]).
@@ -58,6 +60,11 @@ type Limits struct {
 	// reached it no new worker starts, work in flight ends, and the run ends on
 	// the limit word of the outcome ladder.
 	CostUSD float64
+	// CostCeiling, when set, is CostUSD as it stands now: a person who raises
+	// the cap of a task that is already running raises what it answers, and
+	// the counter reads it at every reading. It only ever raises the limit;
+	// a run with no CostUSD has none for it to raise.
+	CostCeiling func() float64
 	// Elapsed is how long the whole run may remain active. When it passes,
 	// workers already in flight are ended and drained, no new worker starts,
 	// and the run ends on the same limit word as the cost counter.
@@ -99,7 +106,17 @@ const costDust = 1e-9
 // refused for it ended as work that did not finish instead of on the limit the
 // person set.
 func (l Limits) costReached(spent float64) bool {
-	return l.CostUSD > 0 && l.CostUSD-spent <= costDust
+	limit := l.costLimit()
+	return limit > 0 && limit-spent <= costDust
+}
+
+// costLimit is the dollar limit at this reading: CostUSD, or the higher figure
+// a raise made of it while the run was going ([Limits.CostCeiling]).
+func (l Limits) costLimit() float64 {
+	if l.CostUSD <= 0 || l.CostCeiling == nil {
+		return l.CostUSD
+	}
+	return max(l.CostUSD, l.CostCeiling())
 }
 
 // stepsPerTaskKey is the type behind the context value, so a worker reads its

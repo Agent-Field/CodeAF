@@ -80,6 +80,26 @@ func nudged(attempt int) delegate.Shown {
 	}
 }
 
+// steered is senior-dev handing its model words from the person's side
+// (app/steering.go): who they came from, and the last of them.
+func steered(facts stageFacts) delegate.Shown {
+	who := "a message"
+	switch facts.text("from") {
+	case delegate.FromPerson:
+		who = "your message"
+	case delegate.FromConversation:
+		who = "the chat's message"
+	}
+	if count := facts.whole("messages"); count > 1 {
+		who = fmt.Sprintf("%d messages", count)
+	}
+	shown := delegate.Shown{Step: stepWords[app.StepImplement], Steer: true, Text: "gave its model " + who}
+	if text := facts.text("detail"); text != "" {
+		shown.Text += ": " + text
+	}
+	return shown
+}
+
 // presentAction is one line of the log in senior-dev's words, for every line
 // that needs nothing before it to be read.
 func presentAction(action delegate.Action) (delegate.Shown, bool) {
@@ -246,11 +266,30 @@ func presentStage(stage, status string, facts stageFacts) (delegate.Shown, bool)
 		return delegate.Shown{Text: text}, true
 	case "implement/unsubmitted":
 		return delegate.Shown{Text: "stopped without handing in its work"}, true
+	case "implement/steered":
+		return steered(facts), true
+	case "implement/notes-rewritten":
+		// Something the work ran removed the file (app/notes_kept.go); the
+		// run wrote it back as it last read it and carried on.
+		text := "wrote its notes back after something removed them"
+		if file := facts.text("file"); file != "" {
+			text = "wrote " + file + " back after something removed it"
+		}
+		return delegate.Shown{Text: text}, true
 
 	case "compaction-capacity/pinned":
 		text := "learned how much its model can hold"
 		if limit := facts.whole("limit_tokens"); limit > 0 {
 			text = fmt.Sprintf("learned its model holds %s tokens", thousands(limit))
+		}
+		return delegate.Shown{Text: text}, true
+	case "compaction-capacity/guessed":
+		// Neither catalog could size the model, so the run started on the
+		// guess (app/window_check.go); a person seeing it compact every few
+		// steps is told why on the first line it writes.
+		text := "could not learn how much its model holds"
+		if limit := facts.whole("limit_tokens"); limit > 0 {
+			text += fmt.Sprintf("; assumed %s tokens", thousands(limit))
 		}
 		return delegate.Shown{Text: text}, true
 	case "compaction/summarized", "compaction/fallback":

@@ -58,12 +58,14 @@ wall-clock time.
 
 ## The card quotes three backticks instead of a sentence — a code fence at the top of a task's report
 
-**The quoted line on a landed card is the report's first line that says something**, not its
-literal first line. A task that answers with a diff, a command's output or a JSON block
-opens its report with the code fence around that answer, and a fence marker — three
-backticks or three tildes, with or without a language word like `go` or `diff` after it — is
-punctuation rather than a sentence. Blank lines and fence markers are passed over, and the
-first line that is neither is what the card quotes.
+**The quoted line a task shows is the report's first line that says something**, not its
+literal first line, and this holds everywhere a report is quoted: the landed card in the
+conversation, the row on the `/tasks` table, the work band on the home page, and the task
+record. A task that answers with a diff, a command's output or a JSON block opens its report
+with the code fence around that answer, and a fence marker — three backticks or three
+tildes, with or without a language word like `go` or `diff` after it — is punctuation rather
+than a sentence. Blank lines and fence markers are passed over, and the first line that is
+neither is what gets quoted.
 
 So a report that is nothing but a fenced block quotes the first line inside the block, which
 is the answer itself:
@@ -77,9 +79,11 @@ A report with no line to quote at all draws no quotation marks — an empty pair
 card claiming the work said something. The card falls back to its subtitle and, failing
 that, to `started 14:02` on its own.
 
-Until 2026-09-11 the card took the report's first line literally, so work that answered
+Until 2026-09-11 every surface took the report's first line literally, so work that answered
 inside a fence drew a quoted half of three backticks and nothing else — the one line the
-card exists for spent on the punctuation around the answer.
+quote exists for spent on the punctuation around the answer. The landed card learned to skip
+the fence first; the tasks table, the home panels and the task record quote the sentence
+too, because every surface now reads the report through one shared reader.
 
 ## Why most of the work is hidden on a task page — the `▸ worked` chips, the caption outline, and `ctrl+e`
 
@@ -365,8 +369,9 @@ Three things that look like the same picture and are not:
   page then says `nothing on this page yet — it fills in as the task works`. The roster's row for it
   says `queued`; the page fills when it starts.
 - **A row that was never a task.** A background job — a server, a build, a watch, a video
-  render — sits in the `jobs` section under `tasks` and `standing`, not among the families,
-  and its page is a card, not a chat, because a job has no agent and writes no transcript.
+  render — sits in the `jobs` section under the tasks and the automations, not among the
+  families, and its page is a card, not a chat, because a job has no agent and writes no
+  transcript.
   What it shows is the name, the handle `job 4`, the command, the clock or ending, and the
   end of its log. A job that has not written its first line yet draws no tail and no error.
   Its row is the one under the `jobs` label.
@@ -540,6 +545,10 @@ was running to read your line at its next step, and your line is what starts it 
 this` is the third: there was nobody inside the task to read you, because its work was
 already in front of the checker. The words are kept on the task, the check is not allowed
 to land it as done over them, and the task takes another round with them instead.
+
+A note delivered while the worker's final answer is streaming still gets a reader.
+The worker takes another request with your words before its runner closes it; merely
+saving the words in the transcript does not mark the note read.
 
 **A correction can change what the task is judged by, and only yours can.** Say "CSV
 instead of JSON" into a running task and the worker can fold it into the task's own
@@ -731,3 +740,18 @@ Click any row there to open that task's room. The trail at the top of the room r
 `<conversation> ▸ <parent title> ▸ <this task>`, and a click on the parent's name in it
 opens the parent's room again. `esc` returns to the conversation. This opens a room
 rather than changing the rail's fold.
+
+## Where the app map's brief came from — original request, removed conversation, offline origin
+
+The app graph carries an exact message address for a task when its record kept
+`origin_journal` and `origin_line`. Editing the task's instructions does not change
+that address. The agent map's brief comes from its first user request; a crew
+started with a goal points to the message that submitted that goal to its manager.
+A goal edited in settings has no chat message to open.
+
+The graph explicitly distinguishes no origin recorded, a conversation whose
+journal was removed, and an explicitly hosted origin this local reader cannot
+reach. It keeps the brief's own text when the journal is gone. Older absolute
+paths contain no machine identity and cannot establish that another machine is
+offline. It never finds an origin by matching the task's words. This is an app
+map response; it does not add a map command to the terminal.

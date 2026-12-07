@@ -90,15 +90,15 @@ func (m *skillMemory) SkillFacts(status string, limit int) ([]store.Fact, error)
 
 func (m *skillMemory) Snapshot(int) (store.MemoryShelves, error) { return store.MemoryShelves{}, nil }
 func (m *skillMemory) ChangedSince(time.Time) (int, int, error)  { return 0, 0, nil }
-func (m *skillMemory) ListMemories(string, int) ([]store.Memory, error) {
-	return nil, nil
-}
-func (m *skillMemory) UpdateMemory(string, string, string, []string) error { return nil }
-func (m *skillMemory) ForgetMemory(string) error                           { return nil }
-func (m *skillMemory) RestoreMemory(string) error                          { return nil }
+func (m *skillMemory) UpdateMemory(string, string) error         { return nil }
+func (m *skillMemory) ForgetMemory(string) error                 { return nil }
+func (m *skillMemory) RestoreMemory(string) error                { return nil }
 func (m *skillMemory) MemoryProvenance(string) (string, string, time.Time, error) {
 	return "", "", time.Time{}, nil
 }
+
+// The stub is the Memories tab's seam, held to it by the compiler.
+var _ MemoryStore = (*skillMemory)(nil)
 
 // seedSkill writes one skill folder under a root directory the way the
 // foreign harnesses keep them.
@@ -426,6 +426,25 @@ func TestAFolderWithNoSkillMDIsRefusedInOneLine(t *testing.T) {
 	}
 }
 
+// AN EMPTY CATALOG MUST NOT CLOSE BEFORE A PATH CHOICE. The folder row is a
+// choice offered by the picker itself, even when the shelf has no skills.
+func TestEmptySkillCatalogStaysOpenForAFolderChoice(t *testing.T) {
+	a, _, _, home := skillApp(t)
+	empty := filepath.Join(home, "not-a-skill")
+	if err := os.MkdirAll(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	typeInto(t, a, "/skill "+empty)
+	if !a.skillPick.open {
+		t.Fatal("the empty catalog closed before the folder choice")
+	}
+	drive(t, a, key("enter"))
+	if said := strings.Join(plainRows(a), "\n"); !strings.Contains(said, "no SKILL.md in") {
+		t.Fatalf("the folder refusal was lost:\n%s", said)
+	}
+}
+
 // ── the chip ────────────────────────────────────────────────────────────────
 
 // THE CHIP CARRIES THE NAME FOR ONE SKILL AND A COUNT FOR MORE, and one
@@ -521,6 +540,19 @@ func TestBareSkillOpensThePickerOnTheWholeShelf(t *testing.T) {
 	}
 }
 
+func TestBareSkillOnAnEmptyShelfDoesNotLeaveAPathInTheBox(t *testing.T) {
+	a, _, _, _ := skillApp(t)
+
+	cmd := a.slash("/skill")
+	spend(t, a, cmd)
+	if a.skillPick.open {
+		t.Fatal("empty /skill opened a picker with no choices")
+	}
+	if got := a.input.String(); got != "" {
+		t.Fatalf("empty /skill left %q in the box", got)
+	}
+}
+
 // THE COMMAND LIST CARRIES THE ROW, spelled the way the other query-bearing
 // commands are.
 func TestSkillIsOnTheCommandList(t *testing.T) {
@@ -554,14 +586,11 @@ var _ = tea.Msg(nil)
 // has no reading of the skill shelf at all.
 type memoryOnly struct{}
 
-func (memoryOnly) Snapshot(int) (store.MemoryShelves, error)        { return store.MemoryShelves{}, nil }
-func (memoryOnly) ChangedSince(time.Time) (int, int, error)         { return 0, 0, nil }
-func (memoryOnly) ListMemories(string, int) ([]store.Memory, error) { return nil, nil }
-func (memoryOnly) UpdateMemory(string, string, string, []string) error {
-	return nil
-}
-func (memoryOnly) ForgetMemory(string) error  { return nil }
-func (memoryOnly) RestoreMemory(string) error { return nil }
+func (memoryOnly) Snapshot(int) (store.MemoryShelves, error) { return store.MemoryShelves{}, nil }
+func (memoryOnly) ChangedSince(time.Time) (int, int, error)  { return 0, 0, nil }
+func (memoryOnly) UpdateMemory(string, string) error         { return nil }
+func (memoryOnly) ForgetMemory(string) error                 { return nil }
+func (memoryOnly) RestoreMemory(string) error                { return nil }
 func (memoryOnly) MemoryProvenance(string) (string, string, time.Time, error) {
 	return "", "", time.Time{}, nil
 }

@@ -4,10 +4,12 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/reportline"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
@@ -32,12 +34,14 @@ import (
 type hitKind uint8
 
 const (
-	hitNone     hitKind = iota
-	hitTool             // a tool call: click expands that call inline
-	hitFold             // the "N earlier tool calls" line: click expands the turn
-	hitCaption          // one step heading: click opens that step's calls
-	hitWorkFold         // one completed turn's folded machinery
-	hitMore             // the "… N more lines" foot of a capped expansion: click lifts the cap
+	hitNone               hitKind = iota
+	hitTool                       // a tool call: click expands that call inline
+	hitFold                       // the "N earlier tool calls" line: click expands the turn
+	hitCaption                    // one step heading: click opens that step's calls
+	hitWorkFold                   // one completed turn's folded machinery
+	hitWorkReceiptDetails         // original receipt details inside a work disclosure
+	hitWorkCompletion             // a task result or process log nested in its work disclosure
+	hitMore                       // the "… N more lines" foot of a capped expansion: click lifts the cap
 	// hitBrief is the door under a node's folded instruction (brieffold.go):
 	// click opens the rest of it, click again folds it back. It is a hit of its
 	// own rather than another hitMore because the two answer the same gesture
@@ -82,10 +86,11 @@ const (
 // the mouse hit-tests row.entry, and ↑/↓ walk the same list. Two sources of
 // truth for "which entry is this row" is how a click lands on the wrong call.
 type row struct {
-	text  string
-	entry int // index into app.entries; -1 for a blank or the fold line
-	hit   hitKind
-	turn  int // the turn a fold line folds
+	text       string
+	entry      int // index into app.entries; -1 for a blank or the fold line
+	hit        hitKind
+	turn       int // the turn a fold line folds
+	completion *workCompletion
 	// activity says this row already carries the running turn's sign of life.
 	// The footer reads the actual drawing so an opened or absent compact block
 	// cannot suppress the only remaining indication of work.
@@ -232,7 +237,7 @@ func (a *app) visible(width int) []row {
 	return a.rows
 }
 
-// layout is THE SPACING LAW (docs/CHAT-V3.md D11), and it is a law because it
+// layout is THE SPACING LAW, and it is a law because it
 // is enforced in exactly one place. Every blank row on this surface is emitted
 // by the four rules below and by nothing else — no entry appends one, no
 // renderer leaves one behind (see [trimBlanks]):
@@ -300,7 +305,11 @@ func (a *app) layout(width int) []row {
 		if !ok {
 			line, ok = a.ellipsis()
 			if ok && !a.workFoldOpen(a.conversation(), a.turn) && !a.unfolded[a.turn] {
-				line = a.activityLine("  " + a.shimmer("Working"))
+				word := "Working"
+				if a.conversationOpening {
+					word = conversationOpeningState
+				}
+				line = a.activityLine("  " + a.shimmer(word))
 			}
 		}
 	}
@@ -387,15 +396,39 @@ func (a *app) deckRows(d deck, width int) ([]row, bool) {
 	// tense earlier. The lens chooses live compactness independently of its
 	// settled fold policy, and each page owns its disclosure key.
 	lives := deriveLiveWork(d)
+	if d.lens.foldPast == foldTurns {
+		for at, w := range lives {
+			if w.last {
+				w.completions = a.workCompletionsFor(d, w.turn)
+				lives[at] = w
+			}
+		}
+	}
 	// The compact work window already owns the activity indication. Keep
 	// the anchored logo for the initial waiting state, not as a second
 	// animated row stranded above a reply after work resumes.
 	if len(lives) > 0 {
 		showActivity = false
 	}
+	appendVirtualDisclosure := func(f workfold) {
+		if wasUser || wasBlock {
+			gap()
+		}
+		out = append(out, row{text: a.pal.dim(fit(a.workfoldLabel(d, f), max(0, width-workIndentCols(width)))), entry: -1, hit: hitWorkFold, turn: f.key})
+		if a.workFoldOpen(d, f.key) {
+			out = append(out, a.completionRows(f.completions, max(0, width-workIndentCols(width)))...)
+		}
+		wasCluster, wasBlock, wasUser, wasNote = true, false, false, false
+	}
 	for i := 0; i < len(es); i++ {
 		e := &es[i]
-		if f, ok := folds[i]; ok {
+		if f, ok := folds[i]; ok && f.virtual {
+			appendVirtualDisclosure(f)
+		}
+		if e.completion != nil {
+			continue
+		}
+		if f, ok := folds[i]; ok && !f.virtual {
 			// THE CHIP IS NAMED BY ITS OWN KEY AND NOT BY THE TURN
 			// (workfold.go's [workfold.key]): a room's page is one turn holding a
 			// chip per phase, and a row that carried the turn would make every
@@ -416,7 +449,7 @@ func (a *app) deckRows(d deck, width int) ([]row, bool) {
 			// the pass used to sniff for a row that already began with two spaces
 			// so as not to move this one twice, and the sniff caught every other
 			// row that happened to open on two spaces as well (see the pass).
-			out = append(out, row{text: a.pal.dim(a.workfoldLabel(d, f)), entry: -1, hit: hitWorkFold, turn: f.key})
+			out = append(out, row{text: a.pal.dim(fit(a.workfoldLabel(d, f), max(0, width-workIndentCols(width)))), entry: -1, hit: hitWorkFold, turn: f.key})
 			if !open {
 				i = f.answer - 1
 				wasCluster, wasBlock, wasUser, wasNote = false, false, false, false
@@ -447,6 +480,7 @@ func (a *app) deckRows(d deck, width int) ([]row, bool) {
 				}
 				out = append(out, a.disclosedEntryRows(d, at, width)...)
 			}
+			out = append(out, a.completionRows(f.completions, max(0, width-workIndentCols(width)))...)
 			i = f.answer - 1
 			wasCluster, wasBlock, wasUser, wasNote = true, false, false, false
 			continue
@@ -540,6 +574,9 @@ func (a *app) deckRows(d deck, width int) ([]row, bool) {
 					out = append(out, a.toolRows(d, call, call == toolsTo-1, width)...)
 				}
 			}
+			if w.last {
+				out = append(out, a.completionRows(w.completions, max(0, width-workIndentCols(width)))...)
+			}
 			wasCluster, wasBlock, wasUser, wasNote = true, false, false, false
 			i = w.end - 1
 			continue
@@ -595,6 +632,13 @@ func (a *app) deckRows(d deck, width int) ([]row, bool) {
 			for end < len(es) && es[end].kind == entryDone {
 				end++
 			}
+			// Later landings can own disclosures too, even when the whole
+			// batch suppresses their superseded decision cards.
+			for at := i + 1; at < end; at++ {
+				if f, ok := folds[at]; ok && f.virtual {
+					appendVirtualDisclosure(f)
+				}
+			}
 			if cards := a.doneCluster(d, nil, i, end, width); len(cards) > 0 {
 				gap()
 				out = append(out, cards...)
@@ -644,7 +688,7 @@ func (a *app) deckRows(d deck, width int) ([]row, bool) {
 		// paragraphs.
 		if (e.kind == entryNote && !wasNote) ||
 			wasCluster || wasBlock || wasUser || e.kind == entryUser || e.kind == entrySteer || e.kind == entryTask ||
-			(e.kind == entryStanding && e.stand != nil && !e.stand.news()) ||
+			(e.kind == entryAutomation && e.auto != nil && !e.auto.news()) ||
 			// AND THE BREATH ABOVE A PROMOTED ANSWER (hierarchy.go's
 			// [answerBreath]). It is asked HERE, inside the same condition as the
 			// four rules above it, because [gap] is not idempotent: two calls are
@@ -674,9 +718,9 @@ func (a *app) deckRows(d deck, width int) ([]row, bool) {
 		// [taskLink]).
 		links := 0
 		for n, text := range rows {
-			// A STANDING CARD HAS NO PRESSABLE ROW ANY MORE. Its answers are the
+			// AN AUTOMATION CARD HAS NO PRESSABLE ROW. Its answers are the
 			// question, and the question is drawn — and pressed — above the box
-			// like every other one (standing.go, question.go's [app.questionPress]).
+			// like every other one (automation.go, question.go's [app.questionPress]).
 			drawn := row{text: text, entry: i, hit: hit}
 			// THE LINK PASS RUNS ON THE MODEL'S OWN ROWS AND ON NOTHING ELSE
 			// (markdown.go). It is applied HERE — after the block was rendered and
@@ -727,7 +771,7 @@ func (a *app) deckRows(d deck, width int) ([]row, bool) {
 		}
 		wasCluster = false
 		wasNote = e.kind == entryNote
-		wasBlock = e.kind == entryTask || (e.kind == entryStanding && e.stand != nil && !e.stand.news())
+		wasBlock = e.kind == entryTask || (e.kind == entryAutomation && e.auto != nil && !e.auto.news())
 		// The change-of-speaker gap belongs to the person's message and not to a
 		// kind of block: a divider between the question and the reply carries the
 		// mark forward, because the reply still opens under their words.
@@ -901,6 +945,9 @@ func (a *app) captionSpanBody(d deck, c caption, width int) []row {
 // disclosedEntryRows preserves each retained entry's interaction when the
 // surrounding work is opened, including landed-card doors and assistant links.
 func (a *app) disclosedEntryRows(d deck, at, width int) []row {
+	if d.entries[at].completion != nil {
+		return nil
+	}
 	e := &d.entries[at]
 	// The caption owns its lifted narration, including the disclosed remainder.
 	if e.kind == entryAssistant && e.capHead {
@@ -983,12 +1030,6 @@ func (a *app) entryRows(d deck, i, width int) []string {
 	// its spinner is a function of the frame (connect.go). It rejoins the cache
 	// the moment it settles, which is the moment it stops moving.
 	if e.kind == entryConnect && e.conn != nil && e.conn.state == connectWaiting {
-		return a.renderEntry(i, e, width)
-	}
-	// AND AN OPEN STANDING CARD, for the reason the proposal above is not: its
-	// meter drains toward the moment the engine declines it (standing.go). It
-	// rejoins the cache the moment it is answered.
-	if e.kind == entryStanding && e.stand != nil && !e.stand.settled() && !e.stand.news() {
 		return a.renderEntry(i, e, width)
 	}
 	// AND A CORRECTION THAT IS STILL MOVING, for the reason all four of those are
@@ -1206,10 +1247,15 @@ func (a *app) renderEntry(i int, e *entry, width int) []string {
 		// The original-file link is independent of the terminal's ability to paint pixels.
 		pictureDoors := a.pathLinks
 		marked, pictureMasks := a.maskPictureMarkers(requestDisplayText(e), e, pictureDoors)
-		body := wrap(marked, userBodyCols(width))
+		body, bodyAt := wrapWithOffsets(marked, userBodyCols(width))
 		if strings.TrimSpace(e.text) == "" {
-			body = nil
+			body, bodyAt = nil, nil
 		}
+		// AND A WORD THE PERSON DEMOTED STAYS PLAIN (slashchip.go). The ranges
+		// are offsets into the displayed text, which [wrapWithOffsets] expanded
+		// tabs in; they are rebased once here and each row's own offset does the
+		// rest.
+		plain := tabExpandedSegments(e.plainTags, marked)
 		// AND A NODE'S INSTRUCTION SHOWS ITS OPENING AND NOT ALL OF ITSELF
 		// (brieffold.go). The cut is made on the WRAPPED lines, so it lands where
 		// a reader's eye would land rather than at some count of bytes; the door
@@ -1223,23 +1269,16 @@ func (a *app) renderEntry(i int, e *entry, width int) []string {
 			if i == 0 {
 				lead = a.pal.accent(a.pal.youGlyph())
 			}
-			// AND A RECOGNIZED SLASH COMMAND KEEPS ITS CHIP AFTER IT IS SENT
-			// (slashchip.go). The box is where a person learns that this surface
-			// knows the word, and a message that dropped the mark on its way into
-			// the transcript would take the fact back the moment it mattered — a
-			// conversation scrolled back through is the only record of what was
-			// asked for. Every row of a wrapped message opens at a boundary: the
-			// wrap breaks on spaces, and a word too long to break on one is not a
-			// command either.
-			// Sent tag ranges are stored on the unwrapped message. Wrapped rows
-			// cannot reuse those offsets, so a line away from the head may chip a
-			// send door only when this entry records that one acted.
-			spans := transcriptCommandSpans([]rune(line), e.actedTags)
-			if len(e.actedTags) > 0 && i > 0 {
-				// Wrapping changes offsets; routed messages are ordinarily one line,
-				// while the scanner still safely recognizes their door on this row.
-				spans = commandSpans([]rune(line), true)
+			// A CHIP IS A RECOGNITION MARK, NOT A SEND PROMISE, so every
+			// recognized command in a sent message keeps it — the same widening
+			// rule as the draft (slashchip.go's [commandSpans]). Every row of a
+			// wrapped message opens at a boundary: the wrap breaks on spaces,
+			// and a word too long to break on one is not a command either.
+			at := 0
+			if i < len(bodyAt) {
+				at = bodyAt[i]
 			}
+			spans := transcriptCommandSpans([]rune(line), plain, at)
 			out = append(out, lead+paintCommandSpans(line, spans, a.pal, words))
 		}
 		// AND A PATH THE PERSON TYPED IS A DOOR TOO (pathlink.go). The commonest
@@ -1309,8 +1348,8 @@ func (a *app) renderEntry(i int, e *entry, width int) []string {
 	case entryTask:
 		return a.taskCardRows(e.card, width, a.sel == i)
 
-	case entryStanding:
-		return StandingCardRows(a, e.stand, width, a.sel == i)
+	case entryAutomation:
+		return AutomationCardRows(a, e.auto, width, a.sel == i)
 
 	case entryHarness:
 		return a.harnessFeedRows(e.harness, width, a.sel == i)
@@ -1861,17 +1900,39 @@ func (a *app) silentFor() time.Duration {
 	return time.Since(a.lastDelta)
 }
 
-// divider is the compaction mark: a rule with the fact in it, because a
+var compactASCIIPunctuation = strings.NewReplacer(" · ", " - ", " → ", " to ", " — ", " - ", "…", "...")
+
+// compactASCII spells a compaction line's MARKS in ASCII and leaves its WORDS
+// alone. The linear tier is a screen reader's, and a reason or a summary's first
+// line in the person's own language is read out as written; only punctuation
+// and symbols a plain terminal cannot draw become ASCII, or `?` when there is
+// no spelling for them.
+func compactASCII(hint string) string {
+	return strings.Map(func(r rune) rune {
+		if r <= unicode.MaxASCII || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsSpace(r) || unicode.IsMark(r) {
+			return r
+		}
+		return '?'
+	}, compactASCIIPunctuation.Replace(hint))
+}
+
+// divider is the compaction mark: one dim line with the fact in it, because a
 // conversation that silently lost its middle is a conversation the person
 // cannot reason about.
+//
+// IT IS A LINE AND NOT A RULE. It was a full-width rule with the fact centred
+// in it, the loudest shape on the page for the surface's own housekeeping, and
+// the design language is dim telemetry with no borders. It now wears the
+// note lane's lead, so it reads as what it is — something codeaf did, said
+// once, quietly — and the mark tells it apart from the notes around it.
 func (a *app) divider(hint string, width int) string {
-	label := " ⚭ " + hint + " "
-	rest := width - ansi.StringWidth(label) - 2
-	if rest < 0 {
-		return a.pal.dim(ansi.Truncate("──"+label, width, glyphMore))
+	lead, more := "· ", glyphMore
+	if a.linear || a.pal.ascii {
+		lead = "- "
+		more = ">"
+		hint = compactASCII(hint)
 	}
-	left := rest / 2
-	return a.pal.dim(strings.Repeat("─", left+2) + label + strings.Repeat("─", rest-left))
+	return a.pal.dim(ansi.Truncate(lead+a.icon(tokens.GCompacted)+" "+hint, width, more))
 }
 
 // compactRow draws one compaction pass, in the two shapes it has.
@@ -1889,9 +1950,10 @@ func (a *app) divider(hint string, width int) string {
 // violet is not available to it — that hue means a person is being asked
 // something, and nobody is being asked anything here.)
 //
-// SETTLED, it is the rule it always was, with what it cost in time:
+// SETTLED, it is the one dim line [app.divider] draws, with what it cost in
+// time, and it stays standing when the turn's work folds (workfold.go):
 //
-//	───── ⚭ compacted from ~84k tokens · took 6s ─────
+//	· ⚭ compacted · summarized 4 messages · ~31k → ~13k tokens · took 6s
 //
 // The duration is dropped under a second, by the same law the tool clock uses
 // ([countUpWord]'s floor): "took 0s" is a column read for nothing.
@@ -2010,13 +2072,6 @@ const (
 	// weaker of the two. The phone sheet and /status still carry it.
 	segOpen
 	segAmbient
-	// segKeeping is the standing side's own presence: how many things are
-	// keeping an eye on this project (homestanding.go). It is OFF THE LINE as
-	// well, and unlike the open count it went somewhere: it is a line at the
-	// foot of the task column now (task.go's [app.railFootRows]), beside the
-	// counts of what that column is holding, which is where the rest of this
-	// project's live work is already written down.
-	segKeeping
 	segDelta
 	segCost
 	segCtx
@@ -2043,6 +2098,15 @@ const (
 	// a narrow frame gives up a number rather than the one segment saying that
 	// the session has stopped and is waiting for them.
 	segQuestions
+	// segFiles is `files arriving · 40 of 112 MB` while workspace files arrive in
+	// the background after the chat opens, or the plain-words failure and retry
+	// when they could not arrive (C2, C4).
+	segFiles
+	// segSeal is `not sealed`, drawn while the last seal of the conversation's
+	// calls failed and never otherwise (sealseam.go). It is not in
+	// [dropOrder]: a narrow frame gives up a number before the fact that there
+	// is nothing to rewind to.
+	segSeal
 	segState
 	segCount
 )
@@ -2054,14 +2118,14 @@ const (
 // THE PAINT IS CARRIED RATHER THAN ASKED FOR AGAIN, AND THAT IS THE WHOLE OF
 // WHY THIS FIELD EXISTS. Every width decision this row makes is made from the
 // PLAIN cluster ([app.paintParts] says so out loud): the gap between the two
-// clusters, the right-aligned row's indent, and the columns the keeping and
-// money doors are pressed on (standdoor.go, moneydoor.go) are all arithmetic on
-// what the plain string measured. So a painted segment that measures one cell
-// more than the text it was measured as makes a row a cell wider than the
-// frame — and the renderer under us composes into a cell grid exactly the
-// terminal's width, so what happens is not a wrap but a QUIET CUT: the last
-// cell of the row is dropped, and `⠋ working · 10s` is drawn `⠋ working · 10`.
-// The two doors are meanwhile one column left of where they are drawn.
+// clusters, the right-aligned row's indent, and the columns its doors are
+// pressed on (moneydoor.go) are all arithmetic on what the plain string
+// measured. So a painted segment that measures one cell more than the text it
+// was measured as makes a row a cell wider than the frame — and the renderer
+// under us composes into a cell grid exactly the terminal's width, so what
+// happens is not a wrap but a QUIET CUT: the last cell of the row is dropped,
+// and `⠋ working · 10s` is drawn `⠋ working · 10`. The doors are meanwhile one
+// column left of where they are drawn.
 //
 // The state word is where that happened. It carries the turn's count-up clock,
 // [app.stateSegment] reads [app.now] to build it, and `now` is `time.Now()` in
@@ -2386,8 +2450,8 @@ func (a *app) servedRiderAt(width int) string {
 	// rate is the layer's figure for a stretch that is over, and drawn beside
 	// the pulse's "nothing has come back yet" it is the same contradiction said
 	// by a second row.
-	if sighting.Rate > 0 && a.state == stateWorking && !a.awaitingReply() {
-		fields = append(fields, rowSay(tokenWord(int(sighting.Rate))+" tok/s"))
+	if rate := int(sighting.Rate); rate > 0 && a.state == stateWorking && !a.awaitingReply() {
+		fields = append(fields, rowSay(tokenWord(rate)+" tok/s"))
 	}
 	if words := rowLed(fields, roomFor(room)); words != "" {
 		return riderLead + words
@@ -2406,24 +2470,22 @@ func (a *app) servedRiderAt(width int) string {
 // It never carries a rate. How fast the machine is writing is a claim about now
 // and stands beside the state word instead ([app.liveRiderAt]).
 //
-// IT IS WHOLE OR NOTHING, AND IT DOES NOT AGE OUT. Until 2026-09-17 it was
-// ` · via deepinfra`, said as `· deepinfra` on a tight line and gone ten
-// minutes after the last answer ([servedWindow]). The owner ruled that the
-// machine is written beside the model as one word — `deepseek-v4.1-flash
-// (baidu)` — and that the last machine to answer stays named until another
-// does: a conversation read half an hour later still ran on that machine.
-// The sheet's `served` row keeps the window, because the figures beside its
-// name are about one answer ([app.servedRiderAt]).
+// IT IS WHOLE OR NOTHING, AND IT DOES NOT AGE OUT. Until 2026-09-17 it was ` · via
+// deepinfra`, said as `· deepinfra` on a tight line and gone ten minutes after the last
+// answer ([servedWindow]). The machine is written beside the model as one word —
+// `deepseek-v4.1-flash (baidu)` — and that the last machine to answer stays named until
+// another does: a conversation read half an hour later still ran on that machine. The
+// sheet's `served` row keeps the window, because the figures beside its name are about one
+// answer ([app.servedRiderAt]).
 //
-// IT IS DRAWN WHOEVER SERVED, AND THAT IS THE OWNER'S OWN RULING (2026-09-09).
-// It used to go silent when the server's name was already inside the model id —
-// `z-ai/glm-5.3-flash` answered by z-ai — on the argument that the reader
-// already had the word. On this line they do not: the seam spells the model as
-// its BASENAME ([modelBase]), so the vendor half of the id is not on the screen
-// at all, and a rider that appeared for one endpoint and vanished for another
-// read as the sighting having been lost rather than as the vendor having served
-// its own model. The sheet's `served` row keeps the old rule, because the row
-// above it there is the model's WHOLE routing address (statusdeck.go).
+// IT IS DRAWN WHOEVER SERVED (2026-09-09). It used to go silent when the server's name was
+// already inside the model id — `z-ai/glm-5.3-flash` answered by z-ai — on the argument
+// that the reader already had the word. On this line they do not: the seam spells the
+// model as its BASENAME ([modelBase]), so the vendor half of the id is not on the screen
+// at all, and a rider that appeared for one endpoint and vanished for another read as the
+// sighting having been lost rather than as the vendor having served its own model. The
+// sheet's `served` row keeps the old rule, because the row above it there is the model's
+// WHOLE routing address (statusdeck.go).
 //
 // THE RULING WAS KEPT HERE AND BROKEN ONE CALL DOWN until 2026-09-10: the lane
 // layer's rider, which speaks first, still went silent for a vendor serving its
@@ -2462,15 +2524,13 @@ func (a *app) modelRiderAt(width int) string {
 // so it is drawn ONLY while it is being measured, and the line is empty the
 // moment it is not.
 //
-// TWO OTHER FIGURES WERE HERE AND BOTH WERE ABOUT THE PAST. The served
-// sighting's rate is what SOME answer within the last ten minutes averaged, and
-// it sat on an idle line as a live figure nobody was producing; the per-turn
-// burn ([app.burnSegment]) is a turn's whole output over a turn's whole wall
-// time, waits and tool calls included, which is a different quantity from "how
-// fast is this writing" and reads low by a factor of several on any turn that
-// ran a tool. The owner rejected both on 2026-09-09. The burn is still on
-// /status and the phone sheet under its own label, where it is not claiming to
-// be now.
+// TWO OTHER FIGURES WERE HERE AND BOTH WERE ABOUT THE PAST. The served sighting's rate is
+// what SOME answer within the last ten minutes averaged, and it sat on an idle line as a
+// live figure nobody was producing; the per-turn burn ([app.burnSegment]) is a turn's
+// whole output over a turn's whole wall time, waits and tool calls included, which is a
+// different quantity from "how fast is this writing" and reads low by a factor of several
+// on any turn that ran a tool. The burn is still on /status and the phone sheet under its
+// own label, where it is not claiming to be now.
 //
 // WHILE IT WRITES, THE RATE IS THE WHOLE SEGMENT. `writing · 4s · friendli 61
 // t/s` said three things a person already had: the state word two runs to the
@@ -2496,10 +2556,11 @@ func (a *app) liveRiderAt(width int) string {
 		// and a rate quoted beside the pulse's own silence is this program
 		// contradicting itself out loud. The emptiness law does the rest — a rate
 		// nobody has measured yet is nothing, never `0 tok/s`.
-		if !a.windowWorking() || news.Rate <= 0 {
+		rate := int(news.Rate)
+		if !a.windowWorking() || rate <= 0 {
 			return ""
 		}
-		return rowLed([]rowField{rowSay(tokenWord(int(news.Rate)) + " tok/s")}, roomFor(width))
+		return rowLed([]rowField{rowSay(tokenWord(rate) + " tok/s")}, roomFor(width))
 	}
 	return rowLed(phaseFields(news, a.now()), roomFor(width))
 }
@@ -2615,14 +2676,13 @@ func (a *app) telemetry(width int) []hudPart {
 	add(segAmbient, a.ambientSegment())
 	add(segYolo, a.approvalSegment())
 	// THE FACTS OFF THE LINE. The crew word, the session delta, the per-turn
-	// burn, the open count and the standing count are not drawn on the status
-	// row (foot.go's [groupOff]) — the phone sheet and /status still say all
-	// five, and this list is where both read.
+	// burn and the open count are not drawn on the status row (foot.go's
+	// [groupOff]) — the phone sheet and /status still say all four, and this
+	// list is where both read.
 	add(segCrew, a.crewSegment())
 	add(segDelta, a.deltaSegment())
 	add(segBurn, a.burnSegment())
 	add(segOpen, a.openSegment())
-	add(segKeeping, a.keepingSegment())
 	add(segRate, a.liveRiderAt(-1))
 	// A LINK THAT HAS STOPPED WORKING OUTRANKS EVERY NUMBER ON THIS LINE, and
 	// says so by never being dropped: it is not in [dropOrder], so a narrow
@@ -2633,6 +2693,8 @@ func (a *app) telemetry(width int) []hudPart {
 	// link's own reason said one rung louder: the numbers are not moving, and
 	// this is the segment that says whose move it is (question.go).
 	add(segQuestions, a.questionSegment())
+	add(segFiles, a.filesSegment())
+	add(segSeal, a.sealSegment())
 	if word, painted := a.stateSegment(); word != "" {
 		parts = append(parts, hudPart{kind: segState, text: word, paint: painted})
 	}
@@ -2714,9 +2776,6 @@ func (a *app) paintPart(part hudPart) string {
 	if part.paint != "" {
 		return part.paint
 	}
-	// The standing count is not here any more: it is a line at the foot of the
-	// task column, and it is painted where it is drawn (task.go's
-	// [app.railStandingLine]).
 	switch part.kind {
 	case segCost:
 		// MONEY IS A DOOR AND A BOUND, and this is the only segment on the line
@@ -2754,6 +2813,15 @@ func (a *app) paintPart(part hudPart) string {
 		// own argument at the one hue this surface reserves for a person being
 		// waited on (question.go, styles.go's [hueWarn]).
 		return a.pal.warn(part.text)
+	case segFiles:
+		if a.filesMoveFailed() {
+			return a.pal.warn(part.text)
+		}
+		return a.pal.dim(part.text)
+	case segSeal:
+		// LOUD FOR WHAT IT MEANS, [segYolo]'s argument: it is true for exactly as
+		// long as it is drawn, so its age says nothing.
+		return a.pal.bad(part.text)
 	case segYolo:
 		// The one segment that is loud because of what it MEANS rather than
 		// because of when it changed. It is a reading here and not a door: the
@@ -3198,12 +3266,14 @@ func (a *app) contextSegment() (string, bool) {
 // tiny, because "there is a cache and it is barely hitting" is a different fact
 // from the empty segment's "there is no cache accounting here at all".
 func (a *app) warmSegment() string {
+	if a.cacheSaved == 0 && len(a.cacheReadByModel) > 0 {
+		a.repriceCache()
+	}
 	share, ok := session.Usage{Input: a.inputTokens, CacheRead: a.cacheRead}.CachedShare()
 	if !ok {
 		return ""
 	}
-	// The word rides with the rate because the rate alone was the owner's own
-	// stumble: two percentages share this line, and the one that means "of the
+	// The word rides with the rate to distinguish the two readings: two percentages share this line, and the one that means "of the
 	// window" and the one that means "served from the cache" are told apart by
 	// a word, not by position. It is the same word the per-turn note spends on
 	// the same subject ("⟲ 9.8k cached"), so the running share and the turn
@@ -3244,6 +3314,9 @@ func (a *app) warmSegmentShort() string {
 // it is waiting for them. "your call" rather than "your answer" because it is
 // shorter and because it is what it is.
 func (a *app) stateWord() (string, string) {
+	if a.conversationOpening {
+		return conversationOpeningState, a.pal.accent(conversationOpeningState)
+	}
 	// COPY OUTRANKS EVERYTHING, because it is the only state on this line that is
 	// about the KEYBOARD rather than about the turn. While the viewport is frozen
 	// the keys do something else entirely (copymode.go), and a status line that
@@ -3288,7 +3361,7 @@ func (a *app) stateWord() (string, string) {
 	}
 	// Required input outranks work. A proposal with a deadline starts on its
 	// own; it offers an intervention, not a question that blocks progress.
-	if a.asking() || a.awaitingStanding() || a.awaitingSubharness() ||
+	if a.asking() || a.awaitingSubharness() ||
 		(a.awaitingTask() && a.task.deadline.IsZero()) {
 		return waitingWord, a.pal.askBold(waitingWord)
 	}
@@ -3387,7 +3460,7 @@ func (a *app) legend(width int) string {
 	// (styles.go). The question is bottom-anchored and so is this border — the two
 	// of them framing the question is the surface pointing at it with both hands.
 	paint := a.pal.dim
-	if a.asking() || a.awaitingTask() || a.awaitingStanding() {
+	if a.asking() || a.awaitingTask() {
 		paint = a.pal.ask
 	}
 	// THE LADDER, in the order of what a person can recover elsewhere. Each rung
@@ -3403,6 +3476,7 @@ func (a *app) legend(width int) string {
 	// not cleared down there).
 	a.homeDoor = hudSpan{}
 	a.seamProjectSpan = hudSpan{}
+	a.seamModelCycleSpan = hudSpan{}
 	a.seamModelSpan, a.seamEffortSpan, a.seamApprovalSpan = hudSpan{}, hudSpan{}, hudSpan{}
 	a.doors = a.doors[:0]
 	a.moneySpan, a.moneyRow = hudSpan{}, 0
@@ -3435,13 +3509,14 @@ func (a *app) legend(width int) string {
 	//
 	// IN A ROOM THE THREE SPANS ARE THE NODE'S DOORS (roomseam.go), recorded
 	// on the same bargain and pressed through the same three functions.
-	seam, dial, gate := hudSpan{}, hudSpan{}, hudSpan{}
+	seam, dial, gate, cycle := hudSpan{}, hudSpan{}, hudSpan{}, hudSpan{}
 	lift := func(text string) string {
 		return paintSpans(text, paint,
 			spanLift{span: seam, lift: func(text string) string {
 				return seamModelPaint(a.pal, text, a.hoveringStatusModel())
 			}, on: true},
 			spanLift{span: dial, lift: a.paintEffortChip, on: a.effortSeamLit()},
+			spanLift{span: cycle, lift: a.pal.underline, on: a.hot.kind == hoverModelCycle},
 			spanLift{span: gate, lift: a.paintApprovalChip, on: a.approvalSeamLit()})
 	}
 	// seat is one attempt: FIT IS DECIDED ON THE PLAIN WIDTHS BEFORE ANYTHING
@@ -3454,7 +3529,15 @@ func (a *app) legend(width int) string {
 		if !legendFits(left, rung.width, width) {
 			return "", false
 		}
+		cycle = hudSpan{}
+		if suffix := a.modelCycleSuffix(); suffix != "" && span.pressable() {
+			if at := strings.Index(left, suffix); at >= 0 {
+				start := ansi.StringWidth(left[:at])
+				cycle = hudSpan{from: start, to: start + ansi.StringWidth(suffix)}
+			}
+		}
 		seam, dial, gate = span, dialSpan, gateSpan
+		a.seamModelCycleSpan = shiftIntoBorder(cycle)
 		a.seamModelSpan, a.seamEffortSpan, a.seamApprovalSpan = shiftIntoBorder(span), shiftIntoBorder(dialSpan), shiftIntoBorder(gateSpan)
 		right, painted := rung.plain, ""
 		var ledger []hudPart
@@ -3483,6 +3566,7 @@ func (a *app) legend(width int) string {
 		}
 		line, at, ok := a.legendLinePainted(left, right, painted, width, lift)
 		if !ok {
+			a.seamModelCycleSpan = hudSpan{}
 			a.seamModelSpan, a.seamEffortSpan, a.seamApprovalSpan = hudSpan{}, hudSpan{}, hudSpan{}
 			return "", false
 		}
@@ -3742,7 +3826,14 @@ func (a *app) legendLeftSpanFrom(pieces *seamPieces, room int, tier seamTier) (s
 			// left says only whose numbers ride its right — the conversation's,
 			// never the node's (room.go's law about the telemetry). At phone
 			// width the right is the keys and the left stays empty.
+			//
+			// A PROGRAM'S ROOM SAYS WHAT ITS RUN WAS LAUNCHED ON INSTEAD: the
+			// models the program works on, which no other line of its page
+			// names ([app.programModelsWord]).
 			if a.seamCarriesTelemetry() {
+				if word := a.programModelsWord(room); word != "" {
+					return word, hudSpan{}, hudSpan{}, hudSpan{}, true
+				}
 				return roomTotalsWord, hudSpan{}, hudSpan{}, hudSpan{}, true
 			}
 			return "", hudSpan{}, hudSpan{}, hudSpan{}, true
@@ -3824,13 +3915,13 @@ func (a *app) footHint(width int) string {
 		return ""
 	}
 	if hint := a.hintWord(); hint != "" {
-		return hint
+		return a.withUpdateOffer(hint)
 	}
 	// A WORD OF THE HEAD UNDER THE POINTER says what it opens and its key
 	// (topnav.go's [app.headHint]), under a state's own keys and over every
 	// resting sentence.
 	if hint := a.headHint(); hint != "" {
-		return hint
+		return a.withUpdateOffer(hint)
 	}
 	// AND UNDER THE STATES, BUT OVER EVERY TIP AND DOOR: THE CHORD THAT DID NOT
 	// ARRIVE. A Mac whose Option key is composing accents answers the switcher's
@@ -3841,7 +3932,13 @@ func (a *app) footHint(width int) string {
 	// all on every other terminal (chords.go's [app.chordWatch] arms it only on a
 	// Mac, and only after a chord was actually aimed and missed).
 	if a.chordLost && a.chords.meta == chordMetaWord {
-		return a.chords.chordShortWords()
+		return a.withUpdateOffer(a.chords.chordShortWords())
+	}
+	// AND UNDER THOSE, THE UPDATE OFFER. While its grace is open it appends its
+	// defer clause to whatever outranks it (above), so the chance to say "not
+	// now" survives a running turn; at rest it takes the slot outright.
+	if hint := a.updateOfferHint(width); hint != "" {
+		return hint
 	}
 	return a.idleHint()
 }
@@ -3874,7 +3971,7 @@ func (a *app) idleHint() string {
 // name a key that works.
 //
 // THE NOUN IS `chats` AND IT USED TO BE THE VERB `switch`. One word for one door
-// is the rule the audit-words pass was written to keep (docs/design/polish/
+// is the rule the audit-words pass was written to keep (the implementation
 // audit-words.md found `esc` spelled three ways across two panels), and this
 // door had picked up two: the tab row's own control said `Chats`, home's rule
 // says `alt+k chats`, and this line said `switch`. The noun is the one that
@@ -3933,6 +4030,11 @@ const hopDoorWord = hopOpenKey + " chats"
 // this slot exists to prevent, and it was the default state of it.
 func (a *app) hintWord() string {
 	switch {
+	case a.hot.kind == hoverModelCycle:
+		if next := a.nextRotationModel(); next != "" {
+			return "next model: " + next + " · " + modelCycleKey
+		}
+		return "choose quick switch models · " + modelCycleKey
 	case a.released:
 		// IT LEADS BECAUSE THE HANDOVER IS READ FIRST ([app.key] takes the pointer
 		// back above every overlay), and because it is the one state on this slot
@@ -3978,13 +4080,13 @@ func (a *app) hintWord() string {
 			return filesCopyVerbs
 		}
 		return filesVerbs
-	case a.at(pageStanding):
-		// The standing page names its verbs here because they are the half of it
-		// nobody can guess, and it names the ones the ROW UNDER THE CURSOR
-		// actually has: one of them stops a thing for good, and an order in
-		// another project cannot be excepted from a place it never reached
-		// ([standingPlace.hint]).
-		return a.orders.hint(a)
+	case a.at(pageAutomations):
+		// The automations place names its verbs here because they are the half
+		// of it nobody can guess, and it names the ones the ROW UNDER THE CURSOR
+		// actually has ([automationsPlace.hint]).
+		return a.autoPlace.hint(a)
+	case a.pair.open:
+		return a.pair.hint()
 	case a.crewUI.open:
 		// The crew panel prints its keys in its own bottom edge (crewpanel.go),
 		// and a slot repeating them would say the same thing twice on one screen.
@@ -4031,6 +4133,10 @@ func (a *app) hintWord() string {
 			return hint
 		}
 		return "↑↓ · enter · esc"
+	case a.approvals != nil && isPairLink(a.input.String()):
+		// A pair link in the box is not a message: enter opens the request it
+		// names (takePairLink), and nothing else in the slot says so.
+		return "enter opens the join request"
 	case a.shaping():
 		// The widening answer is part-way given and the block is on its second
 		// beat (question.go): the numbers bank a shape and esc puts the question
@@ -4065,6 +4171,8 @@ func (a *app) hintWord() string {
 		// room is open, esc leaves the page and does not touch the conversation's
 		// turn, so "esc interrupt" would be naming a key that is spoken for.
 		return a.roomHint()
+	case a.recalling():
+		return recallKeysWord
 	case a.state == stateWorking:
 		// ONE RUNNING STATE, ONE COMPOSED LINE (steer.go's [app.runHint]). Its
 		// clauses ask their keys' own guards and remain in one fixed order, so the
@@ -4073,37 +4181,20 @@ func (a *app) hintWord() string {
 	case a.spell.asking:
 		// THE EXPANSION IS OUT. The slot the chord was named in is where the
 		// spinner for it belongs — the person pressed a key at the end of this
-		// line and this is the line answering (spellout.go). It ranks above the two
-		// offers below because it is not an offer: it is something happening.
+		// line and this is the line answering (spellout.go). It ranks above the
+		// offer below because it is not an offer: it is something happening.
 		return a.spellWorkingWord()
 	case a.slashTagHint() != "":
-		// A LIVE TAG OWNS ENTER, so its line outranks the two optional chords
-		// below. A HINT MAY ONLY NAME A KEY THAT WORKS, and exactly one tag is the
+		// A LIVE TAG OWNS ENTER, so its line outranks the optional chord below.
+		// A HINT MAY ONLY NAME A KEY THAT WORKS, and exactly one tag is the
 		// only state where enter has the promised alternate meaning.
 		return a.slashTagHint()
-	case a.standMarkOffered():
-		// THE DRAFT LOOKS LIKE A CONDITION, so the slot says the chord that makes
-		// it one (standmark.go). It ranks HERE — under the running turn, over the
-		// column's own line — for this slot's ordering law: the chord is read at
-		// the bottom of [app.key]'s plain switch, so every state above has already
-		// taken the keyboard, and esc while an answer is streaming is a key the
-		// person is far more likely to want next.
-		//
-		// It costs no rows. The legend is on the frame in every state, and this is
-		// the slot it already carries — so a draft that starts looking like a rule
-		// changes one word at the end of a line and moves nothing.
-		return standMarkHint
 	case a.spellOffered():
 		// AND THE DRAFT LOOKS LIKE SOMETHING TO BUILD, with room left to say what
-		// it means, so the slot offers to spell it out (spellout.go). It ranks
-		// directly UNDER the standing hint because these two are the only lines
-		// here that are about the sentence being typed rather than about a state
-		// the surface is in — but the sharing itself is decided in
-		// [app.spellOffered], which answers no while the standing hint is up, so
-		// this ordering is a statement of the same rule and never a second one.
+		// it means, so the slot offers to spell it out (spellout.go).
 		//
-		// It costs no rows, for the reason the line above it costs none: this is
-		// the legend, which is on the frame in every state.
+		// It costs no rows: this is the legend, which is on the frame in every
+		// state.
 		return spellOutHint
 	case a.railAway && a.railAvail() && a.headHint() == "":
 		// THE COLUMN IS AWAY AND THIS SESSION HAS RUN SOMETHING (task.go's
@@ -4218,6 +4309,10 @@ func initialOf(segment string) string {
 	}
 }
 
+// tabStop is the expansion shared by wrapping and command-chip coordinates,
+// so changing the displayed spaces moves demotions by the same amount.
+const tabStop = "    "
+
 // wrap breaks a block of plain text to width, keeping its own newlines. The
 // text is unstyled at this point: styling after wrapping is what keeps every
 // width measurement honest.
@@ -4225,7 +4320,7 @@ func wrap(text string, width int) []string {
 	if width < 4 {
 		width = 4
 	}
-	text = strings.ReplaceAll(text, "\t", "    ")
+	text = strings.ReplaceAll(text, "\t", tabStop)
 	var out []string
 	for _, para := range strings.Split(text, "\n") {
 		if para == "" {
@@ -4235,6 +4330,93 @@ func wrap(text string, width int) []string {
 		out = append(out, strings.Split(ansi.Wrap(para, width, ""), "\n")...)
 	}
 	return out
+}
+
+// wrapWithOffsets is [wrap] for a block whose command chips must be subtracted
+// against ranges that live in the text BEFORE it was broken into rows. It
+// returns the same rows [wrap] would, and beside them the rune offset in the
+// wrapped text at which each row's first rune was taken.
+//
+// TABS ARE EXPANDED FIRST, exactly as [wrap] does, so the offsets are in that
+// expanded text's coordinates. The alignment then walks each paragraph's source
+// and skips only the whitespace the wrapper dropped at a break — the one place
+// [ansi.Wrap] removes characters — which keeps every later row honest where a
+// whole-entry subtraction would not.
+func wrapWithOffsets(text string, width int) ([]string, []int) {
+	if width < 4 {
+		width = 4
+	}
+	text = strings.ReplaceAll(text, "\t", tabStop)
+	var rows []string
+	var at []int
+	start := 0
+	for _, para := range strings.Split(text, "\n") {
+		if para == "" {
+			rows = append(rows, "")
+			at = append(at, start)
+			start++
+			continue
+		}
+		paraRunes := []rune(para)
+		p := 0
+		for _, row := range strings.Split(ansi.Wrap(para, width, ""), "\n") {
+			r := []rune(row)
+			if p > len(paraRunes) {
+				p = len(paraRunes)
+			}
+			if !runesHavePrefix(paraRunes[p:], r) {
+				for p < len(paraRunes) && unicode.IsSpace(paraRunes[p]) {
+					p++
+				}
+			}
+			rows = append(rows, row)
+			at = append(at, start+p)
+			p += len(r)
+		}
+		start += len(paraRunes) + 1
+	}
+	return rows, at
+}
+
+// runesHavePrefix reports whether value begins with prefix.
+func runesHavePrefix(value, prefix []rune) bool {
+	if len(prefix) > len(value) {
+		return false
+	}
+	for i := range prefix {
+		if value[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// tabExpandedSegments moves ranges from a text's own rune coordinates into the
+// coordinates [wrapWithOffsets] consumes, where every tab has already become
+// four spaces. It is a no-op on the overwhelmingly common text with no tab.
+func tabExpandedSegments(segs []segment, text string) []segment {
+	if len(segs) == 0 || !strings.Contains(text, "\t") {
+		return segs
+	}
+	runes := []rune(text)
+	out := make([]segment, len(segs))
+	added := len(tabStop) - 1
+	for i, s := range segs {
+		out[i] = segment{from: s.from + added*tabsBefore(runes, s.from), to: s.to + added*tabsBefore(runes, s.to)}
+	}
+	return out
+}
+
+// tabsBefore counts the tabs in runes before offset at.
+func tabsBefore(runes []rune, at int) int {
+	at = min(max(at, 0), len(runes))
+	n := 0
+	for i := 0; i < at; i++ {
+		if runes[i] == '\t' {
+			n++
+		}
+	}
+	return n
 }
 
 // wrapSheet is [wrap] for a column sheet such as /help. Each source line keeps
@@ -4435,45 +4617,11 @@ func firstLine(s string) string {
 }
 
 // firstProseLine is the first line of a report that says something, and it is
-// what the quoted half of a card is built from.
-//
-// A REPORT IS THE MODEL'S OWN MARKDOWN, and a model that has just run a command
-// or produced a diff opens with the fence around it rather than with a sentence
-// — the fence is not a defect in the report, it is how the answer is spelled.
-// The literal first line of such a report is ``` or ~~~, which is a row of
-// punctuation and says nothing at all; quoting it spends the one line the card
-// exists to draw on the wrapper around the answer.
-//
-// SO THE WHOLE LAW IS ONE SENTENCE: a blank line says nothing, a fence marker
-// says nothing, and the first line that is neither is what the work came to.
-// The markers are read by [mdFenceOpen], the same door the renderer reads them
-// through, so a marker with a language word after it — go, sh, diff, json —
-// is a marker here for exactly the reason it is one there: a line this surface
-// would DRAW as prose is quoted as prose, and there is no second opinion about
-// what a fence is.
-//
-// THAT MEANS A REPORT THAT IS NOTHING BUT A FENCED BLOCK QUOTES THE FIRST LINE
-// INSIDE IT, which is the point rather than an exception to it: the work's
-// answer IS the block's contents, and a reading that stepped over the whole
-// block to look for prose underneath would quote nothing at all — the emptiness
-// law doing the opposite of its job, going silent where there was something to
-// say.
-//
-// AND A REPORT WITH NO PROSE AT ALL RETURNS NOTHING, which hands the row to the
-// emptiness law where it does belong: the card falls back to its subtitle and,
-// failing that, draws the start stamp alone rather than an empty pair of
-// quotation marks claiming the work said something ([app.doneUnder] does that
-// already, and nothing here has to learn it twice).
+// what the quoted half of a card is built from. It is the surface's wrapper over
+// reportline.FirstProse — the one reading every surface and the engine share, so
+// a report that opens with a fence is quoted by its first sentence here and on the
+// tasks table and the home panels alike (#931), with no second opinion about what
+// a fence is.
 func firstProseLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if _, _, fence := mdFenceOpen(trimmed); fence {
-			continue
-		}
-		return trimmed
-	}
-	return ""
+	return reportline.FirstProse(s)
 }

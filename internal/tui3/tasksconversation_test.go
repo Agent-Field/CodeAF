@@ -33,7 +33,7 @@ import (
 // is the depth the old page could not draw. `thor clips` finished yesterday and
 // has nothing under it but one row.
 func tasksChatFixture() (session.World, session.UsageWindow, time.Time) {
-	loc := time.FixedZone("fixture", -4*60*60)
+	loc := time.Local // #1808: the window buckets in local time, so a fixed foreign offset would shift the dates by $TZ
 	now := time.Date(2026, time.September, 6, 13, 0, 0, 0, loc)
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 
@@ -153,8 +153,8 @@ func tasksCursorOn(a *app, name string) (int, bool) {
 // THE WORK HANGS UNDER THE CHAT THAT ASKED FOR IT, and the chat is a row.
 func TestEveryPieceOfWorkIsDrawnUnderItsOwnConversation(t *testing.T) {
 	r := tasksChatReading()
-	// EVERY CONVERSATION OPENS SHUT (the owner's ruling, 2026-09-11) and what this
-	// test is about is the SHAPE behind that fold, so it reads the page after `→`.
+	// EVERY CONVERSATION OPENS SHUT and what this test is about is the SHAPE behind that
+	// fold, so it reads the page after `→`.
 	if shut := tasksLineOf(t, r.lay(120), "Shipping the Gate"); !shut.folds || !shut.open {
 		t.Fatalf("a conversation came out folds=%v open=%v, and every fold on this page opens open",
 			shut.folds, shut.open)
@@ -214,8 +214,8 @@ func TestAConversationRowIsNeitherRunnableNorCancellable(t *testing.T) {
 	if _, ok := a.taskSheetCurrent(); ok {
 		t.Fatal("a conversation answered the question every caller asks about a piece of work")
 	}
-	if verbs := a.taskSheet.verbs(a); len(verbs) != 0 {
-		t.Fatalf("the conversation was offered %d verbs of its own", len(verbs))
+	if verbs := a.taskSheet.verbs(a); len(verbs) != 1 || verbs[0].key != 'x' || verbs[0].word != "delete" {
+		t.Fatalf("conversation must offer deletion without task verbs: %+v", verbs)
 	}
 	if chat.row.Transcript != "/journals/room-a/session.jsonl" {
 		t.Fatalf("the conversation's door points at %q", chat.row.Transcript)
@@ -420,7 +420,7 @@ func TestTheCursorKeepsAConversationAcrossARebuild(t *testing.T) {
 // work it was cut from, and out from under the conversation that asked for it,
 // is a hit with the only thing that explains it taken away — and a hit left
 // behind a fold nobody opened is a query that appears to have found nothing.
-func TestAQueryKeepsTheAncestorsOfWhatItFoundAndOpensThePath(t *testing.T) {
+func TestAQueryKeepsTheWholeConversationAndOpensItsTree(t *testing.T) {
 	a := tasksChatApp(t)
 	a.taskSheet.query.setText("token table")
 	a.taskSheetTyped()
@@ -428,13 +428,13 @@ func TestAQueryKeepsTheAncestorsOfWhatItFoundAndOpensThePath(t *testing.T) {
 	r := a.tasksFiltered()
 	width, _ := a.size()
 	page := tasksPage(r, width)
-	for _, want := range []string{"Shipping the Gate", "port the parser", "port the lexer", "port the token table"} {
+	for _, want := range []string{"Shipping the Gate", "rotate the certificate", "port the parser", "port the lexer", "port the token table"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("the query lost %q from\n%s", want, page)
 		}
 	}
-	// AND NOTHING ELSE CAME WITH THEM.
-	for _, gone := range []string{"rotate the certificate", "Thor Clips", "render the fight clip"} {
+	// Other conversations stay out, even when they reuse the same task numbers.
+	for _, gone := range []string{"Thor Clips", "render the fight clip"} {
 		if strings.Contains(page, gone) {
 			t.Fatalf("the query kept %q, which matches nothing:\n%s", gone, page)
 		}

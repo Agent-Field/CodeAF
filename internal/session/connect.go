@@ -85,6 +85,14 @@ type connectStatus struct {
 	// Blank is the label for the one thing a browser service has to ask before
 	// it knows where to open. Empty is the ordinary browser trip.
 	Blank string
+	// Allowances are the named reads a key proved at connect time, each
+	// "read" or "refused" (internal/connect/key_allowance.go).
+	Allowances map[string]string
+}
+
+// allows reports whether this key proved the named read.
+func (c connectStatus) allows(name string) bool {
+	return c.keyed() && c.Allowances[name] == connect.AllowanceRead
 }
 
 // keyed reports whether this account is one the person connects with a key.
@@ -124,7 +132,9 @@ func (c connectStatus) asks() bool { return c.Blank != "" }
 type connectHub interface {
 	Services() []connectStatus
 	Connected(id string) bool
-	BeginAuth(ctx context.Context, id, answer string) (url string, wait func(context.Context) (connectStatus, error), err error)
+	// code is the one-time code a device sign-in (GitHub's) is approved with
+	// on url, and "" for a sign-in that needs none.
+	BeginAuth(ctx context.Context, id, answer string) (url, code string, wait func(context.Context) (connectStatus, error), err error)
 	ConnectKey(ctx context.Context, id string, key string) (connectStatus, error)
 	Client(ctx context.Context, id string) (*http.Client, error)
 	Request(ctx context.Context, id, method, path, query, body string) (string, error)
@@ -162,7 +172,7 @@ func newConnectHub(config Config) connectHub {
 }
 
 func (h managerHub) Services() []connectStatus {
-	live := h.manager.Services()
+	live := append(h.manager.Services(), h.manager.CustomMCPServices()...)
 	services := make([]connectStatus, 0, len(live))
 	for _, status := range live {
 		services = append(services, asConnectStatus(status))
@@ -182,6 +192,8 @@ func asConnectStatus(status connect.Status) connectStatus {
 		Auth:      status.Auth,
 		Address:   status.Address,
 		Blank:     status.Blank,
+
+		Allowances: status.Allowances,
 	}
 }
 
@@ -219,6 +231,17 @@ func (h managerHub) SetCapabilityState(service, capability string, state connect
 	return h.manager.SetCapabilityState(service, capability, state)
 }
 
+// NoteUse records a connector call this conversation is about to make.
+func (h managerHub) NoteUse(service, chat, folder string, at time.Time) error {
+	return h.manager.NoteUse(service, chat, folder, at)
+}
+
+// useNoter is the optional half of the seam that records connector use; a
+// hub without it (a test's) simply keeps no record.
+type useNoter interface {
+	NoteUse(service, chat, folder string, at time.Time) error
+}
+
 func (h managerHub) ToolCapability(service, tool string) string {
 	return h.manager.ToolCapability(service, tool)
 }
@@ -227,14 +250,18 @@ func (h managerHub) MCPTools(ctx context.Context, service string) ([]connect.MCP
 	return h.manager.MCPTools(ctx, service)
 }
 
+func (h managerHub) MCPToolAllowed(service, tool string) bool {
+	return h.manager.MCPToolAllowed(service, tool)
+}
+
 func (h managerHub) MCPCall(ctx context.Context, service, tool string, args json.RawMessage) (string, error) {
 	return h.manager.MCPCall(ctx, service, tool, args)
 }
 
-func (h managerHub) BeginAuth(ctx context.Context, id, answer string) (string, func(context.Context) (connectStatus, error), error) {
+func (h managerHub) BeginAuth(ctx context.Context, id, answer string) (string, string, func(context.Context) (connectStatus, error), error) {
 	flow, err := h.manager.BeginAuth(ctx, id, answer)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	wait := func(ctx context.Context) (connectStatus, error) {
 		status, err := flow.Wait(ctx)
@@ -243,7 +270,7 @@ func (h managerHub) BeginAuth(ctx context.Context, id, answer string) (string, f
 		}
 		return asConnectStatus(status), nil
 	}
-	return flow.URL(), wait, nil
+	return flow.URL(), flow.Code(), wait, nil
 }
 
 // service finds one service by id, and reports whether this build has it at all.
@@ -265,6 +292,7 @@ func (a *Agent) service(id string) (connectStatus, bool) {
 // whether it needs a typed answer — a key, or the one thing the service's
 // address is missing.
 type connectAsk struct {
+	service  string
 	answers  chan connectAnswer
 	needsKey bool
 	// name is the account in the words a person owns it by, and secret says what
@@ -318,7 +346,7 @@ func (a *Agent) ResolveConnect(id string, approve bool) {
 	if !waiting {
 		return
 	}
-	if ask.needsKey {
+	if ask.needsKey && (a.connect == nil || !a.connect.Connected(ask.service)) {
 		approve = false
 	}
 	// Buffered to one and read at most once, so this never blocks and never
@@ -384,6 +412,7 @@ func (a *Agent) askConnect(ctx context.Context, service connectStatus) (connectA
 	a.connectSeq++
 	id := "connect-" + strconv.FormatUint(a.connectSeq, 10)
 	ask := connectAsk{
+		service:  service.ID,
 		answers:  make(chan connectAnswer, 1),
 		needsKey: service.keyed() || service.asks(),
 		name:     strings.TrimSpace(service.Name),
@@ -563,16 +592,22 @@ func (a *Agent) armFamily(tools []bare.Tool) ([]string, error) {
 
 	held := make(map[string]bool, len(a.tools))
 	for _, tool := range a.tools {
-		held[tool.Name] = true
+		if _, client := a.clientTools.names[tool.Name]; !client {
+			held[tool.Name] = true
+		}
 	}
 	var arriving []bare.Tool
 	var names []string
 	for _, tool := range tools {
+		if connect.IsGoogleTool(tool.Name) {
+			a.googleToolsArmed.Store(true)
+		}
 		if held[tool.Name] {
 			continue
 		}
 		arriving = append(arriving, tool)
 		names = append(names, tool.Name)
+		held[tool.Name] = true
 	}
 	if len(arriving) == 0 {
 		return nil, nil
@@ -584,12 +619,23 @@ func (a *Agent) armFamily(tools []bare.Tool) ([]string, error) {
 	// Fresh arrays, exact length: the old ones are still being walked by
 	// whatever took a snapshot a moment ago, and appending into spare capacity
 	// would write into the array they are reading.
-	grownTools := make([]bare.Tool, 0, len(a.tools)+len(arriving))
-	grownTools = append(append(grownTools, a.tools...), arriving...)
-	grownDefinitions := make([]ai.ToolDefinition, 0, len(a.definitions)+len(definitions))
-	grownDefinitions = append(append(grownDefinitions, a.definitions...), definitions...)
-	a.tools = grownTools
-	a.definitions = grownDefinitions
+	builtins, builtinDefinitions, err := a.clientToolBuiltinsLocked(len(arriving))
+	if err != nil {
+		return nil, err
+	}
+	builtins = append(builtins, arriving...)
+	a.tools = a.clientToolTailLocked(builtins, a.clientTools.sets)
+	tail, _ := toolDefinitions(a.tools[len(builtins):])
+	a.definitions = append(append(builtinDefinitions, definitions...), tail...)
+	for _, tool := range arriving {
+		known := false
+		for _, kept := range a.profileArmed {
+			known = known || kept.Name == tool.Name
+		}
+		if !known {
+			a.profileArmed = append(a.profileArmed, tool)
+		}
+	}
 	return names, nil
 }
 

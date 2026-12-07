@@ -1,5 +1,58 @@
 # The worker harness
 
+## Private task workspaces and saved workspace identities
+
+This section applies only to chats opted into the experimental private-task
+switch, `CODEAF_PROTOTYPE_WORKSPACE_OWNERSHIP=1` with an absolute `CODEAF_HOME`,
+on Linux and macOS. A saved private-task policy travels with the chat and remains
+active there even after the switch is off. Windows is not supported.
+
+Ordinary chats keep their existing automatic task landing. New chats record the
+private-task policy only with this opt-in; an identity alone does not enable it.
+
+Foreground chat editing still uses the project you opened. Delegated tasks get
+private copies, and cooperating tasks share the execution's declared layout.
+A place mode you explicitly selected still applies. Naming a project does not
+grant permission to land changes there: review and apply the retained results
+explicitly. Concurrent changes in your own folder must be preserved.
+
+Saved runs carry a private workspace identity separate from their local path.
+Reopening a known identity uses its recorded local location. An unknown identity
+stops with an explanation rather than guessing a replacement folder.
+Standard temporary files stay outside the deliverable copy; foreground chat
+scratch has its own location too. Runs and chats on the same project share its
+cache, so each task does not create another copy of that cache.
+Your home and account configuration stay where they are. These locations are
+not a shell sandbox: commands can still use external paths and other caches.
+The experiment does not promise automatic removal of those files.
+
+## Experimental private task history and folder mapping on Take
+
+This section applies only to chats opted into the experimental private-task
+switch, `CODEAF_PROTOTYPE_WORKSPACE_OWNERSHIP=1` with an absolute `CODEAF_HOME`,
+on Linux and macOS. A saved private-task policy travels with the chat and remains
+active there even after the switch is off. Windows is not supported.
+
+A plain folder's private mirror needs its complete recorded Git history to
+reopen on another device. Before transfer, the prototype screens that entire
+portable history, including deleted historical files and metadata, using the
+same secret rules as ordinary capture. If it finds secret material or cannot
+complete screening, it refuses the new seal. Your local work and private archive
+remain available; it does not strip files or silently send an incomplete copy.
+A previous published snapshot can still be available, so a successful takeover
+of that older snapshot does not mean the refused work has transferred. Keep
+working locally and resolve the reported secret-screening refusal before trying
+to move the latest work. There is no bypass that sends the unscreened history.
+
+The older singleton task-copy route supports one resolved working root for
+takeover and chat forks. Several distinct roots on that route refuse before
+unbundling task work or detaching the fork's task history. Known authenticated
+aliases for the same recorded local root can resolve together. Structured
+`workspace_set` tasks use separate per-root receiving associations instead; see
+“Private tasks across several working roots” below. When continuing a remote
+conversation, choose a local folder for each missing source association in the
+folder picker. Mapping those folders grants no permission to apply results.
+
 ## What happens when I type /task
 
 On this shipped default road, `/task <brief>` starts a **run** rather than a
@@ -23,7 +76,10 @@ works in that one copy.
 
 **A second `/task` joins the run already underway** when it is about the same folder:
 the new work becomes a child of the run's root, shares the run's copy, and its answer
-says `It joined the work already underway and shares its copy.` A proposed task about
+says `It joined the work already underway and shares its copy.` The exception is a run that
+only reads its folder, the home folder apart: there is no copy to share, and a proposed
+task that joins it is told `It joined the work already underway, which only reads <folder>
+and writes in a folder of its own` instead. A proposed task about
 ANOTHER folder is refused while that run is underway, with both folders named and
 `tasks that run together share one copy of one folder. Propose it again when that work
 has ended`. A task handed off after the run has ended starts a run of its own, in a new
@@ -35,18 +91,30 @@ in its own words — and new work never runs inside it. A task handed off in the
 seconds while a run is finishing (its work landing, its summary being written) waits
 until that run is over and then starts its own: it never joins a run on its way out.
 
+## Run subtasks in app task lists
+
+App task lists keep each run's internal tasks under their actual parent. A direct child
+names the run's listed task id; deeper children name their parent's listed id. The
+`parent` field lets a client build that tree instead of counting every internal part as
+another top-level conversation task. When a recorded group is known, the parts carry the
+same group as their run.
+
 ## When does a task run's work come home, including commits its workers made
 
-When a `/task` run on the worker harness ends, its copy's uncommitted work is committed and
-merged into the folder it was cut from, the copy is given back, and the run's page
-carries `its work is in <folder> on <branch>`. The conversation is woken with the same
+When a `/task` run on the worker harness ends, any uncommitted work in its copy is committed.
+On a branch eligible for automatic landing, that work is merged into the folder it was
+cut from and the run's page carries `its work is in <folder> on <branch>`. The copy is
+given back in either case. The conversation is woken with the same
 note a landed task sends: the outcome word, how long the run took (`ran 4m 12s`, from the
 hand-off to the moment its work ended, and left out under a second), the result the root
 reported, and where the work went (`landed on <branch>: N files`, or the sentence saying
 why it did not). Work
 that will not go in is never forced: the branch is kept in your repository and the note
 names it, for example `its branch <branch> was kept`, when your checkout moved on after
-the copy was cut. A run whose workers committed everything still names its
+the copy was cut. A protected checkout, including `main` or `master`, also keeps the
+task branch: the card says `branch kept · task/x` and the note says
+`its branch task/x was kept: your checkout is on main, which tasks do not merge into automatically`
+(with the actual branch name in place of `main`). A run whose workers committed everything still names its
 branch and changed files; codeaf signs those commits before the work comes home.
 A file lands under its own name whatever characters it holds, including spaces, quotes,
 accents or a newline; only codeaf's own `plandb.db` and the files beside it, `.codeaf/`
@@ -54,8 +122,8 @@ files, and untracked build caches stay out of the landing commit (see *Why a tas
 commit has no __pycache__* below).
 A run that only read says `nothing to land: the run's working copy holds no change`
 and changes no file. The
-landing card says `merged` when the work is in your folder and `branch kept` only for a
-branch that is waiting. A hand-off that joined the run ends with it: its row settles
+landing card says `merged` when the work is in your folder and `branch kept` when its
+branch is waiting. A hand-off that joined the run ends with it: its row settles
 `done` or `incomplete` when the run's does. The
 row the run was published under settles `done` when the run finished whole and
 `incomplete` on any other ending. Each of these rows is in the project's task list (the
@@ -110,6 +178,9 @@ Each row wears one state word, mapped off the store's own status:
 - `your call` — the store says `paused`: the task is held at a gate, which is your
   call and nothing else's.
 
+A ready task retained after its run's supervisor leaves reads `queued`; it stays
+available for continuation. Ready rows of a live run keep their usual word.
+
 Beside the word a row may carry the steps its worker recorded and the dollars its
 spend rows hold — each left out when it is nothing.
 
@@ -155,7 +226,7 @@ or the model; the task's room does, where the store's spend has them. The parts 
 row each, the finished ones included. Every one of those rows is a
 door: click the run's row, or select it and press `enter`, and its room opens over the
 conversation; click a part's row or a check's row and THAT task's room opens. It is the
-room the tasks place opens and the run's tab opens: what the task was asked, its steps,
+room the activity page opens and the run's tab opens: what the task was asked, its steps,
 its notes, and the box that leaves a note. A task handed to a program such as senior-dev
 opens its own program room instead (see *A program's task page is a conversation, not
 steps*). `esc` goes back to the conversation exactly as
@@ -179,12 +250,14 @@ started.
 
 ## Can I still read a task from an earlier run?
 
-Yes. Every run this conversation has made stays on the rail, oldest first. You
-can open any task from an earlier run and read its description, notes, steps and
-spend. An ended run is there to read, not to steer: a note, pause, resume, cancel,
+Yes. Open Tasks to find earlier runs. The sidebar keeps active work and unresolved
+decisions; completed runs remain in activity history. You can open an earlier
+task to read its saved result and local worker transcript. Description, notes,
+steps and spend remain available when the run's plan database is present.
+An ended run is there to read, not to steer: a note, pause, resume, cancel,
 amend or priority on one of its tasks answers `that task's run has ended` and changes
 nothing. Only the run that is underway takes those. A run that has finished is ended
-from that moment, even while it is still the newest run on the rail and nothing has
+from that moment, even while it is still the newest run and nothing has
 started after it: steering one of its tasks answers the same sentence.
 
 ## Does a new task pick up a run that did not finish? A new /task starts fresh
@@ -223,7 +296,9 @@ plan could not be opened or its copy could not be cut, the answer is
 started in its place.` A typed `/task` answers the same sentence; the model, reading
 it at the proposal door, is told besides to propose it again or tell you what stopped
 it — words for the model, never shown to you. It reads as a failure, never as `task N started`,
-and the task is not quietly put on the older engine's tree. Only a build with no run
+and the task is not quietly put on the older engine's tree. The approved task's own
+row settles `failed` with that sentence as its reason — it is never left waiting to
+begin — and it is still listed failed after the conversation is reopened. Only a build with no run
 engine at all, or a conversation with nowhere to keep a plan, uses the older engine,
 because there the run road was never there to take.
 
@@ -279,7 +354,7 @@ to the column's width; the glyph and the `$` are never spent on it.
 **The line is there only while a step is in flight.** A task that has not started, one held
 behind named work, and one that has landed all draw their ordinary row and no live line — the
 store clears the step the moment its command ends. These rows are a run's **plan rows**, drawn
-in the tasks place (`/history`, `ctrl+.`, `alt+4`, and the roster raised over the frame), not
+in the activity page (`/history`, `ctrl+.`, `alt+4`, and the roster raised over the frame), not
 on the always-on column, which draws this conversation's own tree.
 
 ## What a run task's room shows while it runs
@@ -294,7 +369,7 @@ room's head says the task is working, how long it has run and what it has cost, 
 task room's head does. When the command ends the store clears the live step and the next
 read draws it as an ordinary call, with what came back behind it.
 
-## A program's task page is the actions it took, not steps — a delegate's page: open it, leave it, no tab of its own, no note box, what the box says
+## What does the delegate's task page show — a program's actions, open it, leave it, no tab of its own, no note box, what the box says
 
 A task handed to a program codeaf carries (`/<name> <brief>`, such as `/senior-dev`)
 opens **inside the conversation's own tab**, as any task does: from its row on the side
@@ -315,16 +390,20 @@ it, and the program gets no tab of its own.
 ```
 
 `esc`, a press on the conversation's tab and a press on the `home` tab leave it; none of them
-stops the run. `ctrl+o` opens and folds a long brief. `ctrl+y` turns the page to the
+stops the run. `ctrl+o` opens the whole brief as the page, which scrolls like the page, and closes it. `ctrl+y` turns the page to the
 program's raw calls and back. `x` over an empty box, `/stop`, or `Stop` at the end of the
 line over the page asks `Stop this task?` and ends the whole run.
 
-**The box sends nothing.** A program reads no message. The box says `<program> reads no
-messages — say it to main` (`senior-dev reads no messages — say it to main`), and `enter`
-over a sentence says the same line on the page and leaves your words in the box. Once the
-run has ended its foot and its box say `this task has finished — say it to main`.
+**The box sends to a program that listens.** senior-dev listens until it hands in or stops
+working: the box says `Tell senior-dev something… (esc: main)` and `enter` sends the sentence,
+which it reads before its next model call. A program that does not listen, or no longer does,
+is not sent anything: before a listening program starts, the box says `<program> has not
+started reading messages yet — say it to main`; otherwise it says `<program> reads no
+messages — say it to main`, or `<program> reads no more messages (…)` with its reason, and
+`enter` over a sentence says the same line and leaves your words in the box. Once the run has
+ended its foot and its box say `this task has finished — say it to main`.
 
-In the tasks place, `enter` on the program's row opens the same page as a page of that
+In the activity page, `enter` on the program's row opens the same page as a page of that
 place, with no box at all.
 
 ## Reading a program's actions — the step words down the side, how each came out, the call in flight, how long it has run
@@ -359,7 +438,7 @@ once more after its work has landed, so the note on where the work went is on th
 
 ## A program's raw calls — ctrl+y, the dialogue with its model, what it sent and what the model answered
 
-`ctrl+y` on a program's page — in its room or in the tasks place — turns it to the raw
+`ctrl+y` on a program's page — in its room or in the activity page — turns it to the raw
 calls the program made, and `ctrl+y` again turns it back to the actions; the key row says
 which: `ctrl+y calls` or `ctrl+y actions`. A page opens on the actions.
 
@@ -440,11 +519,19 @@ has never heard of, one with no words on it, or one that has already landed draw
 
 ## Does a subtask see my original request
 
-Yes — every worker that is not the run's root reads your sentence again, word for
-word, in a section of its page headed *The ask this run serves*. The planner's work
-order is only that worker's one part of it, and where the two disagree about that
-part your words win — a worker that had to go against them says so in its report
-rather than quietly choosing.
+Workers below a person-typed root read your sentence again, word for word, under
+*The ask this run serves*. Proposed assignments carry their own title, work, output
+and done-condition instead of the conversation message. Where that assignment and
+a descendant's work order disagree about its part, the assignment wins and the
+worker says so in its report.
+
+A handoff joined into a live run is its own assignment. Its worker already has
+that work order; its descendants and checks inherit the joined assignment's ask,
+even when the run began with another proposal or a task you typed yourself.
+
+On waking, a worker reads only its own additions as children it dispatched. Other
+work, including joined handoffs, reviews and fixes, is listed separately with an
+instruction not to redo it.
 
 ## Steering a task: notes, pause, cancel, amend, priority
 
@@ -460,23 +547,23 @@ this conversation's plan**, so a task another chat spawned is never reachable:
 - **pause** / **resume** — hold a task and everything under it out of the ready
   frontier without changing its rung, so running steps finish and nothing new in
   the subtree is launched; or release the hold. The key is `p`: a running row
-  reads `p pause` and a held one `p resume`. The key is on the tasks place's
+  reads `p pause` and a held one `p resume`. The key is on the activity page's
   rows only: in a task's room `p` is a letter in the box. A run cannot be paused
   as a whole, so its own row names no `p pause`.
 - **cancel** — end a task, its descendants and the work hard-depending on it. The
-  key is `x stop it` (the roster's own cancel key), on the row and in the room.
+  key is `s stop it` on a Sessions row and `x stop it` in the room.
+  Sessions also offers `x delete` for permanent deletion of the task and its descendants.
   In a room, `x` over an empty box raises the `Stop this task?` card first, for a
-  part as for the run. On the run's own row and room that key ends the whole run
+  part as for the run. On the run's own row and room the stop action ends the whole run
   and asks first; see "How do I stop a run?" below.
 - **amend** — prepend text to a task's description, the way the CLI's `task amend
   --prepend` does, so the plan learns while it runs.
 - **priority** — set a task's priority through the store's revision verb.
 
-`x` and `p` are read only over an **empty box**: the moment there is a note to
+`s` on a Sessions row, `x` in a task room, and `p` are read only over an **empty box**: the moment there is a note to
 type, a letter is a letter. A task that has ended, `done` or `incomplete`, is offered
-neither: its row and its room name no `x stop it` and no `p pause`, because the store
-would refuse both, **and neither key does anything there**. In an ended task's room
-both are letters in the box; on an ended row in the list they are letters too. No
+neither stop nor pause, because the store would refuse both. An ended Sessions row
+still offers `x delete`; in an ended task room these letters remain text. No
 `Stop this task?` card is raised over a run that has already finished.
 
 Two refusals are this layer's own, and they are the words the pane reads back:
@@ -493,10 +580,10 @@ stop it`.
 ## Does the chat know what is running while I talk to it
 
 It does, while a run is live. Everything you send arrives with the run's rows in
-front of it — a plain sentence, a message with pictures attached, and a draft you
-marked standing alike: one line per task, the number you see on the side list,
-its title, its state in the side list's own words (`queued`, `running`, `done`,
-`stopped`, `incomplete`, `your call`), and the newest note left on it. You never
+front of it — a plain sentence and a message with pictures attached alike: one
+line per task, the number you see on the side list, its title, its state in the
+side list's own words (`queued`, `running`, `done`, `stopped`, `incomplete`,
+`your call`), and the newest note left on it. You never
 see that block — the conversation reads it, and your own sentence is what stays
 on the screen and in the transcript.
 
@@ -627,8 +714,9 @@ A stop ends the run now: every part still open is ended, what it was running is 
 off, and no further model call is made for it. The row reads `stopped`. A second stop
 on a run that is already stopping answers that it is already stopping.
 
-`x` on one PART's row in the tasks place ends that part only, at once and without a
-card, and the rest of the run carries on. In a part's room `x` asks first, with the
+`s stop it` on one PART's verbs strip in Sessions ends that part only, without
+a card, and the rest of the run carries on. `x delete` instead asks confirmation
+and permanently removes that part and its contained subtasks. In a part's room `x` asks first, with the
 same card, and ends that part only. A row nothing drives any more is cleared the same way:
 the stop settles it as `stopped` and answers `stopped task N (<title>) — nothing was
 driving it any more`. A run cannot be paused as a whole, so under the run's own
@@ -636,6 +724,12 @@ task no `p pause` is named.
 
 Closing the window, `ctrl+c` and `/quit` do NOT stop a run: it carries on without the
 window and its work lands by itself. Stop it first if you want it ended.
+
+Stopping a delegated run also stops its workers and prevents another checking or
+acceptance pass from starting. Its saved work and trace remain available. A request
+already sent can still return its final usage receipt; stopping does not erase costs
+already incurred. If bringing finished work home has already begun, that operation
+finishes and its actual result is preserved.
 
 ## What a stopped run keeps: its branch after you stop it, bring it in or drop it
 
@@ -646,6 +740,11 @@ conversation and the run's page say where the work is and what to do with it:
 ```
 stopped · its work so far is kept on <branch> and did not go into <folder> · merge that branch to bring it in, or delete it to drop it
 ```
+
+**Work the worker already committed counts too.** The stopped row lists files
+changed since the run began, together with any pending edits committed as it
+stops. A clean working copy does not mean the run changed nothing: its existing
+commits stay on the named branch.
 
 A run stopped before it changed anything says `stopped · it had changed nothing` and
 names no branch. The next `/task` after a stop starts a fresh run; it never picks the
@@ -783,6 +882,14 @@ no proof is not done: the worker proves it then, or reports it undone in its
 result. Reaching the end of the steps is not the same as having met every
 requirement in them, and speed is no permission to skip the walk.
 
+An up-to-date plan remains readable while another worker is writing: `plandb show`
+and the other read commands see the last committed state. Mutations wait for the
+writer within a bounded retry budget. If that wait expires, the command reports
+that no changes were made and asks you to retry after the other writer finishes.
+Creating or upgrading an older database still requires a write lock. Paths passed
+to `--db` name the literal file, including spaces, percent signs and punctuation;
+a relative path remains relative to the command's working folder.
+
 ## Costs and limits
 
 - **The cost cap.** A run may spend what is left of the conversation's own **spend rail**
@@ -793,7 +900,7 @@ requirement in them, and speed is no permission to skip the walk.
   as the conversation may. A run started when that figure is already spent still gets
   one paid call — its first worker's — before the limit ends it.
 - **Reaching the dollar limit ends every worker in flight**, whichever worker's
-  spending crossed it: a live reading and a worker's final receipt end the rest alike.
+  recorded spending crossed it. Usage on an open stream does not trigger the stop.
   The run's own task is ended with `a limit you set stopped it`.
 - **The time limit.** An elapsed-time limit on the session ends a run too: see
   "Does a time limit stop a running task?" on the page about starting codeaf.
@@ -819,7 +926,10 @@ named on a door or in the profile:
 - **`--model` is the work seat** — the model a leaf that does the work itself
   runs on. `codeaf do` reads it from `--model`, then `CODEAF_MODEL`, then a
   `/crew pin`, then the worker the crew picks for this task; a `/task` in a
-  conversation takes the worker its crew picked for it. A root is born a leaf, so its first
+  conversation takes the worker its crew picked for it, unless the chat names a model
+  in `propose_task`: that model overrides `task.model` and the crew worker for this
+  task and its work descendants only. Planning and checking keep their crew seats.
+  No `/crew pin` is needed. A root is born a leaf, so its first
   launch rides this seat, and so does every task the plan adds under it.
 - **`--plan-model` is the plan seat** — the model the root and every task that
   has children run their coordinating turns on. `codeaf do` resolves it the same
@@ -869,8 +979,10 @@ with 0.
 `codeaf do` works in the directory you hand it with `-w` / `--dir` (the current
 directory by default), **edited in place, on whatever branch is checked out there**.
 codeaf makes no commit of its own. Its workers can commit their changes; when
-the run ends, codeaf adds the bare `Assisted-by: CodeAF` and co-author lines to
-those commits once. Any work still uncommitted is left for you to read, commit
+the run ends and attribution is on, codeaf adds the bare `Assisted-by: CodeAF`
+and co-author lines to those commits once (turn `attribution` off in `/settings`
+or set `CODEAF_ATTRIBUTION=off` to leave them unsigned). Any work still
+uncommitted is left for you to read, commit
 or throw away.
 
 Your own work is never touched by the run's accounting: an edit you had not
@@ -922,6 +1034,15 @@ Declare each proof command when the task is created: add `--check '<the command
 that proves it>'` to `plandb add`, and repeat `--check` when the task has more than
 one command to run. The check runs every command exactly as declared before it
 probes any acceptance sentence those commands do not cover.
+
+Each declaration is **one rerunnable command the read-only check can run**.
+`plandb add` and `plandb task set-checks` refuse joins, pipes, redirections,
+variable expansions, command substitutions and commands the check is not allowed to run before anything is
+added or changed. Repeat `--check` for separate commands. Checks run from the
+root of the task's own folder: omit `cd` and name files relative to that root.
+The command is not split or rewritten for you; repair the declaration and try
+the add or set-checks again. Quoted shell characters that are only text remain
+allowed, such as `grep 'alpha && beta' README.md`.
 
 A task with **no declared check** is checked by reading its result and by the
 acceptance alone. Commands mentioned only in the task's prose are not declarations,
@@ -1003,3 +1124,70 @@ conversation with nowhere to keep a plan, answers the older road — so a conver
 the run road cannot serve at all gets exactly the door it always had. A run road
 that was there and failed does NOT fall back: the task answers `task N did not
 start: <the reason>` and nothing is started on the older engine in its place.
+
+## Private tasks across several working roots
+
+This section applies only to chats opted into the experimental private-task
+switch, `CODEAF_PROTOTYPE_WORKSPACE_OWNERSHIP=1` with an absolute `CODEAF_HOME`,
+on Linux and macOS. A saved private-task policy travels with the chat and remains
+active there even after the switch is off. Windows is not supported.
+
+In a conversation using private-task policy, a `propose_task` request may
+declare a `workspace_set` of 1–64 roots: its primary slot and explicit source
+folders, slots and `read`/`write` uses. The harness makes private sibling copies
+and gives every delegated worker those routes and each root's scoped instructions. A model cannot
+authorize landing into the source folders. These routes are not an operating
+system sandbox; unrestricted commands can still reach other paths.
+Named shell writes can target every admitted writable copy; read-only copies and
+source folders remain protected. A refusal names the writable copies available.
+
+Restart requires every recorded execution root and its sibling layout. Missing,
+relocated or incompletely admitted roots block the whole execution. Failed
+preparation keeps its completed copies and ownership receipt; it does not retry
+the missing work automatically.
+
+## Experimental multi-root relay and retained copies
+
+This section applies only to chats opted into the experimental private-task
+switch, `CODEAF_PROTOTYPE_WORKSPACE_OWNERSHIP=1` with an absolute `CODEAF_HOME`,
+on Linux and macOS. A saved private-task policy travels with the chat and remains
+active there even after the switch is off. Windows is not supported.
+
+Relay requires compatible workspace-aware builds at both ends. Each source root needs
+its own explicitly admitted receiving association. Complete screened histories
+and edits are staged privately before execution can reopen; source landing
+permission does not travel. Independent branches keep settled changed outputs
+and original history, while inherited active tasks gain no runnable authority.
+Visible empty folders and ordinary folder permissions travel in versioned
+metadata. Unsafe or incomplete metadata and unsupported permissions refuse;
+older prototype V2 snapshots need a new capture before transfer.
+Folders must let their owner read, write and enter them. Special permission bits
+are unsupported; the prototype refuses them rather than changing permissions.
+
+Every receiving computer needs a build that understands private-task checkpoints;
+an older build can take the chat and drop its tasks. Seal cost grows with retained
+private roots because their complete histories are captured and screened again.
+
+This remains a prototype. Mixed older singleton copies and workspace sets refuse
+transfer, and active cross-device plan recovery is not established by restoring
+files alone. Workspace sets stay resident rather than being partially compacted.
+Ordinary profiles retain their existing task behavior.
+
+## Saving tasks and the checkpoint fence
+
+Workspace captures and checkpoint writes take a private conversation lock in
+every profile, including legacy profiles, so policy activation cannot bypass
+the checkpoint fence. This creates local control files during capture and
+checkpoint writes; it does not change legacy task placement or rewrite history.
+
+## Open a task that finished on another computer
+
+A task that finished on another computer is still available in Tasks after you
+move its chat here. Open it to read its title, saved description when present,
+recorded steps and worker transcript. The historical page is read-only: finished
+work cannot be restarted, retried or resumed from that page. The original
+computer keeps its existing task page.
+
+The transcript tab opens with the saved steps and worker conversation expanded.
+`ctrl+e` folds or opens that work. `Tab` switches between transcript and work;
+the saved history remains readable even when the run's working copy is gone.

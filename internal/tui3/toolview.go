@@ -12,7 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// THE TOOL CLUSTER (docs/CHAT-V3.md D11).
+// THE TOOL CLUSTER.
 //
 // A turn's calls are one object on the screen, not a stream of them: a rail
 // down the left, one row per call, the elbow closing the run.
@@ -272,6 +272,12 @@ func (a *app) toolBlock(e *entry, room int, phone bool) ([]string, int) {
 
 // toolBlockRows draws that block, and says whether what it drew may be kept.
 func (a *app) toolBlockRows(e *entry, room int, phone bool) (rows []string, more int, keep bool) {
+	// A command the person ran keeps its literal output visible at every width,
+	// including while it runs; ordinary tool previews have a different purpose.
+	if session.IsUserBashCall(e.callID) && e.open {
+		rows, more = a.detailBody(e, room)
+		return rows, more, true
+	}
 	if e.status == toolForming {
 		return a.formingRows(e, room, previewCap(phone)), 0, true
 	}
@@ -666,7 +672,7 @@ func (a *app) joinTail(mark tailSeg, figures []tailSeg) (string, int) {
 
 // joinFact appends one fact to another with the surface's own separator, in
 // both forms at once — a plain string to measure and a painted one to draw. It
-// is not homestanding.go's [joinDot], which joins one string to another; this
+// is not homewords.go's [joinDot], which joins one string to another; this
 // one keeps the measured copy and the drawn copy in step, which is the whole
 // reason the right column can add up.
 func joinFact(plain, painted, addPlain, addPainted string) (string, string) {
@@ -1399,8 +1405,14 @@ func (a *app) toolLimit(e *entry) time.Duration {
 	// it, and the row must count down against the same figure. A surface that
 	// read the argument for itself drew a bound the engine had not armed, which
 	// is the one number on this row a person cannot check.
+	backgroundAfter := a.bashBackgroundAfter
+	// A command the person entered never joins the job registry, so its row
+	// must count against the runner's timeout rather than a handoff clock.
+	if session.IsUserBashCall(e.callID) {
+		backgroundAfter = 0
+	}
 	return time.Duration(session.BashBoundSeconds(
-		json.RawMessage(raw), a.bashBackgroundAfter,
+		json.RawMessage(raw), backgroundAfter,
 	) * float64(time.Second))
 }
 
@@ -1415,7 +1427,7 @@ func (a *app) toolLimit(e *entry) time.Duration {
 // where every other figure obeys the emptiness law — a task's record card read
 // `done · landed 1h ago · ran 6m 0s` beside a row that had just said `42m`, so
 // the same clock changed grain across one keypress
-// (docs/design/polish/audit-tasks.md row 17). It is the law
+// . It is the law
 // [reltime.Elapsed] already states for the settled figure, said here for the
 // live one; `4m 30s` is untouched.
 func countUpWord(d time.Duration) string {
@@ -1470,11 +1482,10 @@ func countUpRungs(big int, bigUnit string, small int, smallUnit string) string {
 // waiting on a person, in which case the whole row is the question.
 func (a *app) paintName(e *entry, name string) string {
 	if e.status == toolConsent {
-		// THE WORDS ARE INK AND THE MARK IS THE AMBER (owner ruling 2026-09-11,
-		// colour pick C). A row waiting on a person already wears `?` in the
-		// gutter; painting its name and its target in the question hue as well
-		// was the same claim made three times, and it made the transcript shout
-		// at the exact moment a person was trying to READ a command.
+		// THE WORDS ARE INK AND THE MARK IS THE AMBER. A row waiting on a person already wears
+		// `?` in the gutter; painting its name and its target in the question hue as well was
+		// the same claim made three times, and it made the transcript shout at the exact moment
+		// a person was trying to READ a command.
 		return a.pal.ink(name)
 	}
 	return a.pal.muted(name)
@@ -1699,6 +1710,18 @@ const (
 func (a *app) detailBody(e *entry, width int) ([]string, int) {
 	if width < 8 {
 		width = 8
+	}
+	if session.IsUserBashCall(e.callID) {
+		if e.detail.Output == "" {
+			return nil, 0
+		}
+		var rows []string
+		for _, line := range strings.Split(e.detail.Output, "\n") {
+			for _, row := range strings.Split(ansi.Hardwrap(drawableLine(line), width, true), "\n") {
+				rows = append(rows, a.pal.ink(row))
+			}
+		}
+		return rows, 0
 	}
 	if e.status.live() {
 		rows, more, _ := a.liveDetail(e, width)

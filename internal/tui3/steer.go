@@ -41,12 +41,10 @@ import (
 // ── WHAT CANNOT BE STEERED, AND WHY IT IS LEFT WAITING ──────────────────────
 //
 // [session.Agent.Steer] is WORDS ONLY — pictures reach a running turn by their
-// own door, which assembles parts and journals durable references — and a
-// sentence somebody MARKED as something to keep true is a sentence bound for a
-// different door entirely (standmark.go). Neither is refused with a note: the
-// message simply stays parked and goes as its own turn, which is what it would
-// have done had nobody pressed anything. A gesture whose failure mode is the
-// default behaviour needs no apology for it.
+// own door, which assembles parts and journals durable references. A message
+// carrying them is not refused with a note: it simply stays parked and goes as
+// its own turn, which is what it would have done had nobody pressed anything. A
+// gesture whose failure mode is the default behaviour needs no apology for it.
 //
 // ── THE REFUSAL IS ANSWERED BY DELIVERING THE WORDS ANYWAY ──────────────────
 //
@@ -80,8 +78,8 @@ import (
 //
 // WHY THIS ONE — WHAT THE AUDIT LEFT. The gesture has to read as a SEND rather
 // than as a letter, which means a modifier on enter, and the other three are
-// spent: `alt+enter` (with `ctrl+j`) opens a line, `ctrl+enter` marks the
-// sentence as something to keep true (standmark.go), and `ctrl+shift+enter` stops the
+// spent: `alt+enter` (with `ctrl+j`) opens a line, `ctrl+enter` queues the
+// sentence for after this turn (followup.go), and `ctrl+shift+enter` stops the
 // answer and sends (bargein.go). cmd+enter is what is left, and it is the right
 // one on its own merits — it is the "send it now, properly" chord in every chat
 // application a person has ever used. Here it is deliberately secondary: plain
@@ -129,6 +127,29 @@ type steerAgent interface {
 	Steer(words string) (<-chan session.Event, error)
 }
 
+// steerAsPerson splices words the person typed. Plain Steer is also the
+// engine's and runners' door and counts nobody, so a session in this process
+// is steered by the person's door ([session.Agent.SteerMessage]). A linked
+// engine's agent, and any wrapper around one, keeps plain Steer: its wire's
+// server takes a correction as the person's, and a wrapper's own Steer may
+// count the stream.
+func steerAsPerson(agent steerAgent, words string) (<-chan session.Event, error) {
+	if local, ok := agent.(*session.Agent); ok {
+		return local.SteerMessage(session.Submission{Text: words})
+	}
+	return agent.Steer(words)
+}
+
+// followUpAsPerson queues words the person typed, by the person's door
+// ([session.Agent.FollowUpMessage]) on a session in this process, for
+// [steerAsPerson]'s reasons.
+func followUpAsPerson(agent Agent, text string) (<-chan session.Event, error) {
+	if local, ok := agent.(*session.Agent); ok {
+		return local.FollowUpMessage(session.Submission{Text: text})
+	}
+	return agent.FollowUp(text)
+}
+
 // steerable reports whether this session has the verb at all.
 func (a *app) steerable() bool {
 	_, ok := a.agent.(steerAgent)
@@ -138,12 +159,9 @@ func (a *app) steerable() bool {
 // steerable reports whether ONE waiting message can go into a running turn.
 //
 // A message with pictures cannot: [session.Agent.Steer] takes words and the
-// tray travels by its own door. A message somebody MARKED cannot either: the
-// mark says the sentence is bound for the standing door, and a steer that
-// dropped it would be the sentence quietly becoming ordinary work, which is the
-// one ending that gesture exists to rule out (standmark.go).
+// tray travels by its own door.
 func (p parked) steerable() bool {
-	return p.text != "" && len(p.chips) == 0 && !p.standing && !p.sending
+	return p.text != "" && len(p.chips) == 0 && !p.sending
 }
 
 // spoken is this message as the model reads it: its own chips unfolded into
@@ -253,7 +271,14 @@ func (a *app) steerParkOffered() bool {
 // tool row opened, nothing at all ([app.bargeIn] reads the same signal for the
 // same reason).
 func (a *app) steerIn() tea.Cmd {
+	return a.steerInChecked(false)
+}
+
+func (a *app) steerInChecked(ownershipRead bool) tea.Cmd {
 	if !a.steerAvailable() {
+		if ownershipRead {
+			return a.enterCheckedLine(true)
+		}
 		// THE KEY IS ABSENT WHEREVER IT CANNOT WORK, and absent means it does
 		// nothing at all rather than saying it cannot (spellout.go's [app.spellKey]
 		// states it). Swallowing is safe because this chord carries no text —
@@ -261,12 +286,16 @@ func (a *app) steerIn() tea.Cmd {
 		// bottom of input.go's router would have done nothing with it anyway.
 		return nil
 	}
+	if !ownershipRead && a.needsOwnershipRead() {
+		return a.checkBeforeSendWith(func() tea.Cmd { return a.steerInChecked(true) })
+	}
 	a.noticeEvent(eventSteered)
 	waiting := len(a.parks)
 	// The mark is deliberately not passed, for [app.bargeIn]'s reason: ctrl+enter
-	// is the gesture that means "keep this true" and this one means "and also
-	// this" — a chord that did both would be one keystroke making two decisions.
-	cmd := a.enterLine(false)
+	// is the gesture that means "queue it for after this turn" and this one means
+	// "and also this" — a chord that did both would be one keystroke making two
+	// decisions (followup.go).
+	cmd := a.enterCheckedLine(ownershipRead)
 	if len(a.parks) == waiting {
 		// The road did something other than park. The turn is left alone and the
 		// words went wherever that road sends them, which is the guard above said
@@ -338,9 +367,9 @@ func (a *app) promoteParked(at int) tea.Cmd {
 	}
 	one := a.parks[at]
 	if !one.steerable() {
-		// LEFT EXACTLY WHERE IT WAS. A message with pictures on it, or one marked
-		// as something to keep true, waits for the turn to end and goes through its
-		// own door — which is what it was always going to do.
+		// LEFT EXACTLY WHERE IT WAS. A message with pictures on it waits for the
+		// turn to end and goes through its own door — which is what it was always
+		// going to do.
 		return nil
 	}
 	agent, ok := a.agent.(steerAgent)
@@ -355,7 +384,7 @@ func (a *app) promoteParked(at int) tea.Cmd {
 	// carry is the message as it was parked (pastechip.go).
 	spoken := one.spoken()
 	return func() tea.Msg {
-		ch, err := agent.Steer(spoken)
+		ch, err := steerAsPerson(agent, spoken)
 		return steeredMsg{words: one.text, park: one, ch: ch, err: err}
 	}
 }
@@ -421,11 +450,10 @@ func (a *app) tookSteer(msg steeredMsg) tea.Cmd {
 // typingHint is the send half of the running-turn hint while there is something
 // in the box or on the tray.
 //
-// It teaches plain enter first, then the stop-and-send chord only when the
-// terminal says it can distinguish it. `cmd+enter waits` remains on the keys
-// page, but this live slot spends its cells on the actions that move now.
+// It teaches plain enter first, then the queue key where the terminal can send it and
+// there are words to queue.
 //
-//	enter steers it in · ctrl+shift+enter stops and sends
+//	enter steers it in · ctrl+enter queue
 var steerShortHint = "enter " + steerSendWord
 
 // enterWaitHint is the plain-enter half of the running-turn hint. The tray and
@@ -440,10 +468,10 @@ func (a *app) typingHint() string {
 	if a.steerOffered() {
 		first = steerShortHint
 	}
-	if !a.bargeOffered() {
-		return first
+	if a.queueFootOffered() {
+		return first + hintSegment + queueFootWord
 	}
-	return first + hintSegment + bargeKey + " " + bargeSendWord
+	return first
 }
 
 // runSendOffered is [app.bargeOffered] without the terminal's chord gate. It is
@@ -457,10 +485,13 @@ func (a *app) runSendOffered() bool {
 }
 
 // runHint is the one line while a turn runs. Its order follows the hand across
-// the box: send, stop-and-send, background, stop. Every conditional clause asks
+// the box: send, queue, background, stop. Every conditional clause asks
 // the same predicate as its key, so a word in this line is a working gesture on
 // the frame that drew it.
 func (a *app) runHint() string {
+	if a.conversationOpening {
+		return "esc cancel opening"
+	}
 	if a.questionWriting() {
 		// WHILE THE BOX IS A QUESTION'S, THE QUESTION'S ROW IS THE HINT.
 		// `enter steers it in · esc interrupt` over a box whose enter answers
@@ -487,6 +518,41 @@ func (a *app) runHint() string {
 // Idle controls yield from the left to commands and home; running hints keep
 // their existing priority from the left. Every step removes at least one clause.
 func (a *app) hintShorter(slot string) string {
+	switch slot {
+	case recallKeysWord:
+		return "↑↓ history · esc draft"
+	case "↑↓ history · esc draft":
+		return "↑↓ history"
+	case copyKeysWord:
+		return "v select · enter copy · esc"
+	case "v select · enter copy · esc":
+		return "enter copy · esc"
+	}
+	// THE OFFER'S OWN CLAUSE SURVIVES THE TURN'S. It is appended to a running
+	// turn's keys, and the generic rule below cannot shorten a line that extends
+	// the run hint without deleting the whole row. So while the grace is open the
+	// line is shortened FROM THE TURN'S LEFT and the offer keeps its clause: with
+	// a ten-second countdown running, "not now" is the one thing a person still
+	// has a moment to say, and dropping it first would take away the only control
+	// the countdown has.
+	//
+	// WHEN THE TURN IS DOWN TO ITS LAST CLAUSE, the offer's clause is what goes,
+	// because a keys row cannot be shorter than the key that stops the turn —
+	// and the row must always shorten, or a narrow frame would spin here.
+	if full := a.runHint(); full != "" && strings.HasSuffix(slot, hintSegment+updateOfferDeferWords) && a.offer.offering() {
+		base := strings.TrimSuffix(slot, hintSegment+updateOfferDeferWords)
+		if base != "" && strings.HasSuffix(full, base) {
+			if parts := strings.Split(base, hintSegment); len(parts) > 1 {
+				return strings.Join(parts[1:], hintSegment) + hintSegment + updateOfferDeferWords
+			}
+		}
+		return base
+	}
+	// A DEFER CLAUSE LEFT OVER FROM A FINISHED OFFER FOLDS BACK to the turn's own
+	// keys rather than being shortened away with the line that carries them.
+	if full := a.runHint(); full != "" && strings.HasPrefix(slot, full+hintSegment) {
+		return full
+	}
 	idle := a.idleHint()
 	if slot != "" && (slot == idle || strings.HasSuffix(idle, hintSegment+slot)) {
 		parts := strings.Split(slot, hintSegment)

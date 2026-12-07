@@ -1,23 +1,118 @@
 # Commands you type in a terminal
 
-## Is there a newer version — update a dev build — keep a dev build up to date — latest dev — /update — why does it say this every time I start
+## codeaf cluster status when the relay cannot be reached
 
-At launch, a stable, dev or staging build behind the newest release of its own
-channel gets one dim line: `codeaf <newest> is out · you have <running> · /update
-installs it and restarts · or: <curl line>`. A release candidate gets that line
-when its stable line is published. An equal or ahead build gets no line. Source
-and unstamped builds make no launch request, and their `/update` answers `this
-codeaf was built from source · rebuild with make build, or install a release:
-curl -fsSL https://agentfield.ai/get/codeaf | bash`.
+If the service cannot be reached, `codeaf cluster status` exits with a failure
+status and uses the same sentence as `codeaf devices`:
+`the relay at <address> cannot be reached from here — check this computer's network`.
+The address is your configured relay. Check this computer's network
+and that the service is running, then try the command again.
 
-`/update` downloads the release, checks its sha256, replaces this executable and
-restarts the same conversation; `/upgrade` is its alias. With no channel word,
-a dev or staging build selects its own channel; stable and rc select stable. An
-explicit channel or tag wins. Finish a running turn or task first. An ahead dev
-build refuses with `this codeaf is <running>, ahead of the newest dev <newest> —
-/update <newest> installs it anyway`; naming the tag is the deliberate downgrade.
+## Is there a newer version — update codeaf — update a dev build — keep a dev build up to date — latest dev — /update — why does it say this every time I start
 
-Set `CODEAF_NO_UPDATE_CHECK=1` to skip only the launch check. Dev and staging
+Every launch of a release build checks whether there is a newer version: the
+newest release of the channel it follows. What happens next depends on the build:
+
+- A released codeaf — a stable tag, in a file named `codeaf` — with `automatic
+  updates` on (the default) installs the newest stable release BEFORE the chat
+  opens and starts on it. The terminal says `updating codeaf <running> to
+  <newest> · ctrl+c opens <running> now`, then `codeaf <newest> installed ·
+  opening it`, and the chat's first line says `codeaf updated from <old> to
+  <new> as it opened · automatic updates in /settings turns this off`.
+- Every other build is told and never replaced unasked: dev and staging builds,
+  release candidates, `devaf`, `stageaf`, any other file name, a pinned file,
+  and any codeaf with `automatic updates` off. Before the chat opens the
+  terminal prints `codeaf <newest> is out · you have <running> · codeaf update
+  installs it` (with the file's own name: `devaf update`), and the chat says
+  `codeaf <newest> is out · you have <running> · /update installs it for the
+  next launch`. Nothing is downloaded until you ask.
+
+A release candidate is told when its stable line is published. An equal or
+ahead build gets nothing. Source and unstamped builds — `make build`, `go run`
+— make no launch request at all, and their `/update` answers `this codeaf was
+built from source · rebuild with make build, or install a release: curl -fsSL
+https://agentfield.ai/get/codeaf | bash`. A codeaf owned by Homebrew, Nix or the
+system package manager, or one in a folder this account cannot write, is never
+replaced in place: the launch names the manager and the curl line instead. So is
+the codeaf inside a Mac application, such as the one the desktop app carries
+(`WorkAF.app/Contents/…`): that app updates it, and `codeaf update` and
+`/update` say so, although that engine is a source build.
+
+## Does it update itself automatically — automatic updates — auto update on launch — restart on the new version — stop updating itself
+
+Only a released codeaf moving to a newer stable release is updated without
+being asked, and only where a person is waiting: standard input and output are
+a terminal, `CI` is unset, and the launch is not `--once`. The look is cached
+for 24 hours and otherwise waits at most 1.5 seconds; a look that got no answer
+is not waited on again for an hour. The install waits at most 20 seconds and
+then hands the terminal to the new build with the same arguments.
+
+Every way it stops short opens the build already on disk. ctrl+c says `update
+stopped · opening <running>`, and that window does not count down to the same
+release again. A slow download says `codeaf <newest> is still downloading ·
+opening <running> now · the chat installs it in the background`, and for a day
+that release is left to the chat rather than waited on at launch. A failure says
+`codeaf <newest> could not be installed · <reason> · opening <running>` and
+counts: a release backs off for hours after a failure and stops being tried on
+its own after three. A release you skipped, or one backing off, prints nothing
+at launch.
+
+When the launch could not finish, the chat's offer takes over: `codeaf <newest>
+is out · installs in 10s · <skip chord> skip · /update` waits in the keys line,
+counted down from about ten seconds, then installs in the background and says
+`codeaf <newest> installed · restart to use the new version`. It never blocks a
+keystroke or restarts the conversation. `/update` while it is up
+installs at once; the skip chord, or `/update skip`, answers that one release
+and it is never offered again.
+
+To stop all of it, turn off `automatic updates` on `/settings`' **General**
+tab or type `/update never`; launches still say what is out.
+`CODEAF_NO_UPDATE_CHECK=1` makes no request at all. Turning the row off does not
+cancel an install already downloading.
+
+## Pin a version — stay on an older version — roll back to an earlier release
+
+`codeaf update --version <tag>` or `/update <tag>` installs that exact release
+and PINS it: ``codeaf: <tag> is pinned · it is not updated on its own until
+`codeaf update` runs without --version`` (the chat says `… until /update runs
+without a version`). Naming the release already installed pins it in place
+without a download. Naming a tag is also the only way to roll back.
+
+A pinned file is never updated on its own. Its launches say `codeaf <newest> is
+out · you have <running>, pinned · codeaf update installs it and unpins`, and an
+automatic install that races a pin is refused with `codeaf <tag> is pinned on
+this machine · /update or codeaf update installs <newest> and unpins it`.
+
+A plain `codeaf update`, `codeaf update --stable`, or `/update` with no tag
+installs the newest release and unpins. The pin belongs to the file, not to a
+profile: it is kept beside it in `<file>.install.lock`, every profile running
+that file sees it, and a file reinstalled with the curl line is no longer
+pinned.
+
+## /update in the chat — install in the background — skip — never — channel — rollback
+
+`/update` downloads the release, checks its sha256 and replaces this executable
+IN THE BACKGROUND; `/upgrade` is its alias. It never quits, never restarts the
+conversation and never stops a running turn or task — the session keeps the build
+it started on, and the new one is what opens the next time codeaf is started.
+`/update` [skip|never] answers an open offer. With no channel word, a dev or
+staging build selects its own channel; stable and rc select stable. An explicit
+channel or tag wins. An ahead dev build refuses with `this codeaf is <running>,
+ahead of the newest dev <newest> — /update <newest> installs it anyway`; naming
+the tag is the deliberate downgrade, and it is the ONLY road that rolls a file
+back — a bare `/update` you type while an offer is up installs what the offer is
+about and never steps the file backwards. An automatic or channel update never installs an older build than the one
+on disk, and a release already on disk is a quiet no-op. If the file is owned by
+Homebrew, Nix or the system package manager, or is inside a Mac application
+bundle, or is in a folder this account cannot write, neither road replaces it in place. One install runs at a time per executable:
+two terminals, or two profiles sharing one codeaf, cannot replace it at once, and
+a window that resolves a release another terminal has already superseded installs
+nothing.
+
+## Skip the update check — CODEAF_NO_UPDATE_CHECK — update-check.json — which curl line reinstalls this file
+
+Set `CODEAF_NO_UPDATE_CHECK=1` to skip the launch check and the update before
+the chat opens. Dev and staging
 answers are cached beside `config.json` for one hour in `update-check.dev.json`
 and `update-check.staging.json`; stable and rc use `update-check.json` for 24
 hours. A cached newer release is still shown. The curl line reinstalls this file
@@ -33,7 +128,8 @@ stable release its launch line just named, and a file under any other name gets
 
 `codeaf update` and `codeaf update --check` default to dev on a `dev-*` build,
 staging on a `staging-*` build, and stable on stable or rc. `--stable`, `--rc`,
-`--dev`, `--staging`, or `--version <tag>` overrides that choice.
+`--dev`, `--staging`, or `--version <tag>` overrides that choice. `--version
+<tag>` also pins the file at that release, and any install without it unpins.
 
 `--check` exits 3 when the selected release is newer, and also whenever a dev or
 staging tag is selected from a build of another channel, because a channel tag
@@ -94,7 +190,13 @@ exactly once, or what it fetched is not a shell script, it answers 502.
 Building from source needs nothing published: clone the repository, run `make build`,
 then run `bin/codeaf` from the checkout.
 
-The installer writes `~/.codeaf/bin/codeaf`, adds it to your shell profile, and
+On Windows, run the Bash installer from Git Bash. It installs `codeaf.exe` and
+adds its native bin folder to the Windows user PATH only when missing, preserving
+existing entries. Open a new terminal afterward. If the update fails, or you use
+`--no-modify-path`, the guide prints the exact `powershell.exe -NoProfile -Command`
+line to run from Git Bash, then open a new terminal.
+
+On macOS and Linux the installer writes `~/.codeaf/bin/codeaf`, adds it to your shell profile, and
 when a folder already on `PATH` is writable (`~/.local/bin`, `~/bin`, or
 `/usr/local/bin`) it links `codeaf` there too, so the command works in the same
 terminal with nothing to paste. It never replaces anything there but its own link:
@@ -105,10 +207,39 @@ model. On a terminal it ends by asking `Start codeaf in <folder> now? [Y/n]`; `e
 starts it there, and the first run connects a model. `--no-start` or
 `CODEAF_NO_START=1` skips the question, and nothing is asked when the output is not a
 terminal, when `CI` is set, or when the install runs in your home folder or `/` —
-`cd` into a project and type `codeaf` there instead. It prints nothing about telemetry; codeaf itself shows that
-notice before any count is sent.
+`cd` into a project and type `codeaf` there instead. It prints nothing about telemetry, and
+neither does codeaf: what the anonymous usage counts carry is written in `docs/TELEMETRY.md`
+in the repository, and the `telemetry` switch in `/settings` turns them off.
 `/update` in the chat or `codeaf update` in a terminal replaces it in place;
-running the install line again works too.
+running the install line again works too. With `automatic updates` on, a codeaf
+installed this way also installs each new stable release itself as it opens.
+
+## The installer stopped — GitHub API rate limit used up, curl install fails with 403, 401 Bad credentials, GitHub rejected GITHUB_TOKEN, token refused, repository you cannot read
+
+The installer names GitHub's refusal. These are example messages; `HH:MM ZONE`
+stands for the reset time GitHub supplies:
+
+- `GitHub's API rate limit for this address is used up until HH:MM ZONE; export GITHUB_TOKEN to use your own, or pin VERSION=<tag>`
+- `GitHub rejected GITHUB_TOKEN (401: Bad credentials), and the request without it failed too (401: Bad credentials); replace or unset GITHUB_TOKEN, or pin VERSION=<tag>`
+- `GitHub refused GITHUB_TOKEN access to Agent-Field/codeaf (403: Resource not accessible by personal access token), and the request without it failed too (403: Resource not accessible by personal access token); check what GITHUB_TOKEN may read, or pin VERSION=<tag>`
+
+A token GitHub refuses with 401, 403 or 429 is set aside for the rest of the run,
+and the same lookup is asked once without it. If that works, installation
+continues with a note: `GitHub refused GITHUB_TOKEN (its rate limit is used up until HH:MM ZONE); continuing without it`.
+Other token failures get no retry. `GITHUB_TOKEN` supplies the token when
+non-empty; otherwise `GH_TOKEN` does, and the message names `GH_TOKEN` instead.
+Downloads never carry the token.
+
+The reset time comes from GitHub's header in this machine's local time, with
+no zone suffix if the machine supplies none. Without a renderable reset, a
+numeric Retry-After header gives `for about a minute` or `for about M minutes`;
+with neither it says `for up to an hour`. A 403 without quota evidence means
+access was refused. A 404 can also mean a repository you cannot read. Some wget
+builds discard error bodies or headers, so a refusal can lack its message or
+quota details.
+
+Pinning a complete release tag bypasses the API lookup for any of these failures:
+`curl -fsSL https://agentfield.ai/get/codeaf | VERSION=<tag> bash`.
 
 ## What is devaf — dev build beside codeaf — side by side — two versions — install under a different file name — --name
 
@@ -132,7 +263,9 @@ may contain ASCII letters, digits, `.`, `_`, and `-`, and must begin with a
 letter or digit. codeaf and devaf share `~/.codeaf`, including keys and
 conversations, and one engine per workspace; opening a workspace with the other
 build retires an idle host or joins a busy compatible one. A devaf launch checks
-the dev channel hourly, and bare `/update` keeps following dev.
+the dev channel hourly, and bare `/update` keeps following dev. A devaf is never
+updated on its own: a launch behind the newest dev build says `codeaf <newest>
+is out · you have <running> · devaf update installs it` and opens as it is.
 
 ## What is stageaf — staging build beside codeaf — try the next release early — install staging — how often does staging update
 
@@ -148,11 +281,12 @@ channel and name lines. It installs `~/.codeaf/bin/stageaf` (`stageaf.exe` on
 Windows) beside an untouched codeaf. `stageaf version` still starts with `codeaf`.
 It shares `~/.codeaf` with codeaf and devaf, including keys and conversations.
 A stageaf launch checks the staging channel hourly; bare `/update` follows staging.
+Like devaf it is never updated on its own; `stageaf update` installs the newest
+staging build when you ask.
 
-The promotion runs once a week and moves staging to the newest dev commit at
-the Friday 17:00 Toronto-time cutoff when the full check passes. When the check
-fails or there is nothing new, staging stays where it was. A person still
-decides when main moves.
+Promotion runs when dispatched and moves staging to the selected dev commit
+after the full check passes. When the check fails or there is nothing new,
+staging stays where it was. Moving main is a separate release decision.
 
 ## Why codeaf do may download rtk — compressed shell output and how to turn it off
 
@@ -182,7 +316,7 @@ Without that variable, codeaf looks for `rtk` on `PATH`, then its managed copy. 
 to rtk carry `RTK_TELEMETRY_DISABLED=1` and `RTK_NO_TOML=1`: codeaf does not opt you
 into a third party's collection.
 
-## Running codeaf from the terminal — can I run this without the chat
+## Running codeaf from the terminal — can I run this without the chat, every verb a terminal takes
 
 Typing `codeaf` with no arguments opens the conversation. Everything else is a verb after
 it, and there are five kinds:
@@ -192,8 +326,8 @@ talk to it              chat · resume
 hand it work            do "<task>" · exec "<prompt>" · run <program>
 look at what happened   why self · why <task-id> · notebook · competence · services ·
                         logs · models · doctor · manual · version
-housekeeping            connect · disconnect · cache · cache clean · rebuild · wake ·
-                        serve · devices · help env
+housekeeping            connect · disconnect · cache · cache clean · rebuild ·
+                        serve · pair · devices · help env
 plan work by hand       plan new "<goal>" · plan show <plan.json> ·
                         plan revise <plan.json> "…" · plan run <plan.json>
 ```
@@ -204,14 +338,659 @@ to a person: **`codeaf plandb`** answers the same commands the worker runs in ba
 critical-path` — against the run's own `plandb.db`, so a plan a worker is driving can be
 read the way the worker reads it.
 
-Two more exist and are deliberately kept out of the help text, because nothing types them
-by hand: **`codeaf engine`** is the far half of `chat --host`, started by ssh, and
-**`codeaf tick`** is the one bounded pass the background timer runs every five minutes.
-Neither draws anything or reads a key.
+Five more exist and are deliberately kept out of the help text, because nothing types
+them by hand: **`codeaf app`** is the backend the codeaf desktop app starts and talks to
+over its own pipes, holding every agent the app shows in that one process;
+**`codeaf engine`** is the far half of `chat --host`, started by ssh, and
+**`codeaf clock`** is the one process that runs your automations while a codeaf window is
+open — a window starts it, and it leaves by itself half a minute after the last window
+closes. Neither draws anything or reads a key. **`codeaf tick`** and **`codeaf wake`** are
+kept out of it as well, because they do nothing any more (see *codeaf wake and codeaf
+tick* below).
+
+## The agent says gh or brew is command not found in the desktop app — PATH, Homebrew, zprofile
+
+The desktop app helps agents find Homebrew tools such as `gh` and `brew`
+automatically. When it starts the engine, it reads the `PATH` from your login
+shell with `$SHELL -l -c`. The probe has a 3-second limit and skips interactive
+startup files such as `~/.zshrc`. The engine appends missing folders in the
+order the login shell reported them and keeps its existing `PATH` in place.
+
+The engine then adds the usual Homebrew folders (`/opt/homebrew/bin`,
+`/opt/homebrew/sbin`, `/usr/local/bin` and `/home/linuxbrew/.linuxbrew/bin`) and
+`~/.local/bin` if they exist and are missing from `PATH`. If the probe fails,
+times out or returns no `PATH`, only these usual folders are
+considered. Windows keeps the `PATH` it started with.
+
+If you installed a tool elsewhere, add its folder to your login shell's `PATH`.
+For zsh, put that setting in `~/.zprofile` and restart the desktop app.
+
+## The desktop app's command became a background process — its work log link
+
+When a command becomes a job, the desktop backend names that process on the
+command's finished work-log row and on the same row read back from history.
+This includes `background:true`, a foreground command kept past its session
+clock or timeout, a command kept by a steer, and a declined `keep_running`
+request run as a job for that turn. Waiting for approval does not break the link.
+A kept service is linked only where the backend publishes its process row.
+Each command keeps its own link; starting another command does not carry an
+earlier command's link.
+
+The link comes from the engine's job or service registry. A normal foreground
+completion, failed call, refusal, argument rejection or interrupted command
+gets no process link, however often its output mentions a job. Older records
+without the fact leave the link absent; the backend does not guess from words
+or from the call's clock.
+
+## The desktop app's keys, day cap and budget asks — what codeaf app keeps
+
+Keys pasted into the codeaf desktop app are kept in the Mac's keychain, not by codeaf.
+The app hands them to `codeaf app` at every launch and that process holds them in memory
+only: while it runs, a key never reaches the profile's `config.json`, and a provider the
+app disconnected is not quietly reconnected from a key in the profile or the shell. A key
+the provider rejects is reported in the provider's own words and status code; one codeaf
+turns away itself (an OpenRouter management key) says why in codeaf's words. Which providers the
+app connects, and how, is *Connecting a provider from the app* below. The GitHub token
+pasted while setting up the app's factory is kept the same way and handed back at every
+launch, so the factory stays connected after a restart; choosing gh's own login keeps only
+that choice, and gh keeps its token. The same is true of a Jira token and of an AgentField
+control plane's API key (and the node secret codeaf made for it): codeaf hands each one to
+the app to keep in the keychain when it is connected, the app hands it back at the next
+launch, and disconnecting removes the kept copy too. An app older than this does not keep
+them, and then the factory's Jira or AgentField connection is gone after a restart until it
+is connected again.
+
+The app's day cap is the profile's daily limit, the same one `/budget day` sets: setup,
+Settings and the terminal all read and change that one figure, and a cap an older app
+kept for itself is adopted into it once, keeping the tighter positive limit. A message sent once today's spending has reached the day cap is not sent at
+all; the agent asks instead, `Day cap reached · $40.00 of $40.00`, with *Raise for today*
+(back to the set figure at midnight) or *Wait until tomorrow*. An agent with a budget asks
+once it has spent four fifths of it — `It's close to its $5.00 budget` — and again when it
+reaches it, offering *Raise budget*, *Stop* or *Tell it something*. Raising either limit
+runs again the message it refused. Neither limit stops a turn halfway: a turn that crosses
+one finishes, and the next is the one that waits.
+
+The app's own settings (new agents' folder, the 12-second proposed-task clock, 7 idle
+days before an agent reads closed) and its setup progress live in `app/state.json` under
+codeaf's home folder, so quitting setup halfway resumes there; the day cap is not among
+them, because it is the profile's.
+
+## Desktop setup model default and provider key health
+
+On every OS, fresh setup supplies the same default model as the CLI. A saved
+model remains the person's choice. The app wire's `setup.get` and `health.check`
+include optional `provider_key`: `state` is `ok`, `invalid`, or `unknown`, with
+`checked_at` after a check finishes. Starting the engine makes no key-check
+request. codeaf checks it once in the background when setup or health is first
+read, using OpenRouter's key auth endpoint with a two-second deadline. A handover
+of the app's stored key also starts the check. Reads never wait for it and say
+`unknown` until it completes; later reads and turns do not repeat it. A key or
+address change starts a new check. `codeaf doctor` checks directly on every OS.
+Linux and macOS desk reads run no git or gh commands; Windows health reads also
+report machine readiness.
+A real-turn 401 also marks that key invalid. An invalid key says
+`Your OpenRouter key stopped working. Sign in again.` Offline or a timeout means
+`unknown` and does not prevent starting.
+
+## Connecting a provider from the app — Ollama, a custom endpoint, Codex, regions
+
+The app's setup and its Settings offer every provider `/connect` offers, in the
+same order, and ask each for what `/connect` asks: OpenRouter a key or a browser
+sign-in; DeepSeek, MiniMax and ai& a key; Z.ai, Moonshot and Alibaba Qwen a region
+(International or China) and then a key; Ollama and a custom OpenAI-compatible endpoint
+an address, with a key only if they want one; Codex the ChatGPT plan sign-in in the
+browser and nothing else. Setup connects as many of them as you like, one after another,
+or none at all, and Settings connects one later; with none connected, setup says there
+are no models yet instead of offering a default.
+
+OpenRouter's key is checked against OpenRouter's own record of it before its models are
+listed, so a revoked or made-up key, or a management key, is turned away rather than
+reported as working; all of its requests share ten seconds to answer. Every other
+provider is checked the way `/connect` checks it: its model list, a one-token call where
+it has none, and for a provider with a coding plan each way of paying in turn, plan
+first. What the check found besides the key — the region, the plan the key opened, the
+address — is kept in the profile where the terminal reads it; the key is not. A provider
+that has no model list offers the model `/connect` would move a conversation onto; one
+that answers with an empty list is turned away, at the check and again when the
+connection is saved. Another custom endpoint is added as its own connection, with its
+own saved address and id, rather than replacing the first (see "Add another custom
+endpoint or replace a connection").
+
+The ChatGPT sign-in is the one credential the app leaves in the profile, exactly where
+the terminal keeps it, because its tokens change on every refresh; the app keeps no key
+for it. One sign-in waits for the browser at a time, for up to ten minutes, and it can be
+cancelled while it waits without signing anything out. Removing it in the app signs the
+account out of that profile, as `codeaf disconnect codex` does — a sign-in still waiting
+is cancelled first, and one already being saved has to finish before it can be removed.
+Removing Ollama or a custom endpoint disconnects it.
+
+## The desktop app's processes — stop, rerun, and what a Mac going to sleep does to them
+
+The app lists each conversation's background processes, running and ended, for
+seven days, and shows a process's output by line or follows it live. Stop
+stops it; Rerun starts its command again as a new process. When the Mac goes
+to sleep the app stops every running process and the agent reads asleep; on
+waking, each stopped process leaves one line, such as `link checker stopped
+while this Mac slept · Rerun`, and nothing is restarted for you.
+
+## The desktop app's work log — what each step says, and a command's whole output
+
+Each step in the app's work log says its kind (read, search, command, edit,
+web, an account, a task, or a step that asked you first), when it started and
+ended, which steps the agent started together, a command's exit code, and
+whether it repeats an earlier command of the same reply. An edit says the
+lines it added and removed. A command still going shows its last three lines,
+and twelve once it ends. A command's whole output is kept on this Mac for a
+week under the app's folder in codeaf's home, so it can be opened after the
+reply ends, or after the app restarts.
+
+Live step events also carry the conversation's spend so far when it is known
+and positive; the saved conversation total can catch up after the reply ends.
+
+## The desktop app's conversation — steer or queue, the decision dock, and notes to a task
+
+In the desktop app a message typed while the agent works can steer or queue.
+A steer reaches the agent after its current step, like a correction typed in
+the terminal; if the reply ends first, the words are sent as the next message.
+Queued messages wait in order until the reply ends; they can be edited,
+reordered or taken out until then. Thinking shows while it happens and is not
+kept. Words the agent says before a step show as an update.
+
+The dock above the message box shows one question at a time: why it is asked,
+what it shows, the agent's suggested answer, the tasks waiting on it, and a
+clock only when the question has one. Later puts it aside; You decide takes
+the agent's suggestion. Commands asked about together are answered together
+or one by one. A note to a task says when a step of the task read it, and a
+task can be paused, resumed or tried again from its page.
+
+## The desktop app's Inbox — every open question in one list, Undo, and Later
+
+The app's Inbox lists every question any agent the app holds is waiting on,
+each with the two turns before it and where it comes from. An answer given
+there waits five seconds before it is sent, and Undo takes it back. Later puts
+a question aside without answering it. A question answered anywhere else, in
+the conversation, on a task's page or in the terminal, leaves the Inbox at
+once with its receipt. An agent with a question open is kept open until the
+question is answered.
+
+## The desktop app's crews — they are your teams
+
+A crew in the desktop app is a codeaf team: the same teams, members, handles,
+manager, sub-teams, daily caps, team log and decisions you see in the Teams
+page, under another name. A crew made in the app is a team in the terminal,
+and the other way round. While the app is open it does for a crew what a
+terminal window does for a team it holds: it opens the member a manager starts
+with `team_start` and stops the one a manager stops. Members with live work,
+questions, running factory stages, processes or work awaiting recovery are opened
+at startup. Once opened, a crew member stays held across its engine closing or a
+factory stage resuming, so its questions still reach you. Idle
+members stay as saved records until you open their chat, send them a message,
+or crew traffic wakes them; a member woken by its manager is seen working.
+When the app and a terminal both hold one manager, the first to claim a start
+opens the member and the other does nothing, so one `team_start` makes one
+member. Each member's row shows the step it is on, or the question it waits on.
+
+A question that climbs to you, a cap reached and a closing report arrive in the
+app's dock and Inbox as decisions; your answer decides them for the team.
+Closing a crew does not stop its conversations.
+
+A few things exist only in the app and the terminal never shows them: a crew's
+goal and end date, linked jobs, issues and pull requests, roles (instructions
+and a model sent to a member as a message), a member's own budget, the Pause
+and Resume controls for a member, and an agent's proposal to bring in helpers.
+A pause itself is the team's record: the terminal's manager is told a paused
+member did not start, and `team_status` shows it paused.
+
+## Idle desktop chats, recovery checks and crew traffic
+
+While the desktop app is open, startup checks every saved candidate for work
+awaiting recovery. After startup, chats with live factory stages, kept or
+starting services, crew holds or due retries are checked every two seconds.
+Chats seen live in the last 10 minutes also keep these prompt checks after
+closing. Crew traffic and team changes retain their immediate file-watch checks.
+
+Other closed chats are checked in small batches, so every quiet chat's presence,
+tasks, team and process files are checked within a minute, allowing one extra
+two-second tick at the boundary. New work wakes the chat on its next check.
+These checks also find missed changes when file watching is unavailable or a
+work directory disappears and is re-created. Watcher errors still trigger an
+immediate crew check. The app watches shared crew directories; saved chats do
+not each add file watches.
+
+## Closing, archiving and renaming agents in the desktop app — and finding one
+
+In the desktop app, Move to Closed lets an agent's conversation go and takes it
+off the rail; nothing in it is deleted, and opening it or sending to it opens
+it again. Archive closes it and puts it away with the same archive mark the
+terminal's conversation list uses, so it is listed only when you ask for
+archived agents; Reopen brings either back exactly as it was. Select idle picks
+the open agents nobody has spoken in for the idle days in Settings (seven
+unless you change it). Rename gives an agent the name you type, and codeaf never
+renames it after that. Search (⌘K) finds agents and crews by name, tasks by
+title, and the words of every conversation.
+
+## The desktop app's Settings window — what each row changes
+
+The desktop app's Settings window reads and writes the same places the
+terminal does wherever there is one. The default model is the profile's chat
+model; the Checks and Planner models are the crew's high and planner rows (the
+ones /crew changes), and leaving them empty follows the default; the fallback
+model is the profile's fallback list. Day cap, per-agent budget and task cap
+are the spending limits; the proposed-task clock also times a choice with a
+suggested answer. Appearance, text size, open at login, the dock badge and the
+three pinned models (⌥⌘1–3) are the app's own. Permissions lists every
+always-allow rule, a tool's or a command pattern's, and removing one takes it
+out of the profile; Memory lists what codeaf remembers and forgets a line on
+request; Export writes a CSV of every billed call between two days into the
+app's exports folder. GitHub is connected on the Connectors page or in the
+Factory's first step, one connection for both (see "Connect GitHub").
+
+## Quitting the desktop app mid-reply — Interrupted · Continue; a reopened app never resumes a chat or spends money unasked
+
+An agent in the middle of a reply is stopped where it stands, and it waits
+for you. When the app opens again that chat shows a dim
+"Interrupted" line where the turn stopped, with **Continue** beside it. Until
+you press it nothing in the chat runs or spends: the reply does not resume, its
+running tasks stay interrupted, and their background work does not wake the
+chat. Opening the chat to read it starts nothing either.
+
+Continue carries the reply on once, on the chat's own model, with "Resumed
+after quit" in front of it, and picks its tasks up where their records stand. A
+second press does nothing. Sending a message or answering a question in that
+chat also clears the mark, and its tasks carry on with you there.
+
+A process the model started is sent SIGTERM, then SIGKILL five seconds later,
+and the Processes list says "stopped by quit". Automations are not touched by a
+quit and fire again once the app is open. A conversation the app joined in a
+terminal window is that window's, and quitting the app only lets go of it.
+
+The app waits for local saving, publishes the newest saved turn and releases its
+hold so another computer can continue. Each saving boundary waits up to 30 seconds.
+A successful save is quiet; a definite final-save failure is kept in the engine
+log and leaves unsaved turns on this computer. A chat whose folder was deleted
+while it was open, such as a finished job's checkout, has nothing left to save
+there and is not a failure.
+
+A reply stopped by a quit still has its cost recorded. The app asks the router
+for that call's price once more, for at most two seconds, and waits at most
+three seconds in all; a price the router has not worked out yet is recorded as
+unpriced, with its tokens, instead of holding the quit.
+
+Crew members follow the same quit and resume rules. A member still opening
+does not hold up quitting for optional file cleanup; its files are kept.
+Closing the desktop's input pipe starts the same bounded shutdown as a first
+SIGTERM, including while the engine is waiting for a lock. A second SIGTERM
+ends the process immediately.
+
+## When the desktop app closes unexpectedly — a reply stuck working, Interrupted · Continue
+
+If the desktop app closes unexpectedly during a reply, opening it again does
+not carry the reply on. Once the old window's working claim has run out, the
+chat reads "Interrupted" with **Continue** beside it, exactly as after a quit,
+and nothing in it — the reply, its running tasks, their background work —
+runs or spends until you press Continue. Opening the chat to look at it does
+not start anything. Another window still working on the conversation is left
+alone, an idle conversation stays idle, and a deleted conversation never
+carries on.
+
+Continue carries the reply on once, with "Resumed after the app closed" in
+front of it. Finished steps are not repeated; the agent checks the result of
+an unfinished step before relying on it. A message, correction, queued message
+or answer from you in that chat also clears the Interrupted mark and lets its
+tasks carry on. These lines stay in the conversation when you close and reopen
+the app.
+
+Earlier builds carried such a reply on unasked, up to twice in a row. That is
+gone: a chat that was mid-turn at a quit or crash waits for you.
+
+## Reopening the app while the last one is still leaving — your factory isn't answering, another codeaf is still running this factory
+
+When the app closes, or its window is killed, the codeaf behind it leaves by
+itself: it never keeps working without the app. It lets go of this machine's
+factory first (a running job stops the way a quit stops it and goes back to the
+queue), then stops its replies and processes; a stopped reply waits for your
+Continue when the app opens again. Leaving takes at most two minutes, including the final saving waits.
+A second SIGTERM or SIGINT ends it at once.
+
+If the app is opened again before the last one has let go, the factory on this
+machine is listed as not answering with the words "Another codeaf on this
+machine is still running this factory. It comes back here once that one
+stops." The next look at the factory list after that serves it here again,
+with nothing to set up. The same words appear while a terminal's
+`codeaf factory serve` holds this machine's factory; stop that one, or start
+the factory in the app to use it through that codeaf.
+
+## The desktop app's clocks — a proposed task, and a choice with a suggestion
+
+In the desktop app a proposed task waits on a clock (twelve seconds unless you
+change it in Settings) and starts on its own when it runs out; its receipt
+says how long the clock was, as in "Started on its own after 12s". A choice the
+agent asks with a suggested answer runs on the same clock and takes the
+suggestion when it runs out ("Picks Suggested in 12s"); holding the card or
+typing in it stops the clock. A choice with no suggestion, anything
+irreversible, and a project that set its own rule for choices never run on it.
+In the terminal neither clock applies unless you set one with /autonomy.
+
+## Pausing a handed-over task in the desktop app
+
+A reply you moved to a task, and any task codeaf handed over to run on its own,
+can be paused from the app like any other task: nothing new starts under it and
+the worker stops at its next step until you resume it. Its page shows the
+worker's steps as its log, and a note you leave shows when the worker read it.
+A task is never renamed after a single file it touches.
+
+## A conversation open in a terminal and in the desktop app at once
+
+When the app opens an agent a terminal already has open, it joins that
+terminal's conversation instead of opening a second copy, even when the
+conversation lives in another folder's terminal (a crew member a manager
+started). If it cannot reach that terminal it says the conversation is open in
+another codeaf window rather than opening it twice.
+
+If that window accepts a connection but does not answer, the app waits up to
+five seconds across all candidate windows, then shows “Couldn’t open chat”:
+“This chat didn’t answer from the other codeaf window. Try again, or continue
+there.” Choose “Try again” when that window answers again. A failed open sends
+no message, takes over no work and leaves the terminal's conversation alone.
+The five-second limit ends with the handshake; joined replies can run longer.
+
+A joined conversation keeps the rules of the window that opened it, because
+they are how it behaves for everyone: a proposed task's clock, a choice's
+clock, moving a running reply to a task, naming, and saving proposed reminders
+as automations follow the terminal. One thing changes while the app is
+joined: a command's output streams as it arrives, in the app and in the
+terminal's row for that command. The app still says the agent is working
+whenever a turn runs, whoever started it.
+
+## Automations in the desktop app — agree to an automation before it runs, and how it earns trust
+
+In the desktop app, a reminder or a piece of scheduled work an agent proposes
+is saved as proposed the moment its card appears, and NOTHING RUNS until you
+agree: Save on the card, or Ratify in Automations, makes it active; Don't
+save or Not now takes it away; a card left unanswered keeps it proposed. These
+are the same automations `/automations` lists in the terminal.
+
+Scheduled work proposed this way asks before each run: when it comes due it
+waits for your answer: Go, "Go, and stop asking", Skip this one or Not right
+(showing its budget per run). Only one run of an automation waits for you at a time: a time that
+comes while one is waiting is passed over, and a run that would wait beside it
+is folded into it ("folded into the run already waiting for you"), so you are
+never asked about the same work twice and a Go runs it once. A Go given hours
+late works on how things stand when you give it, not when the run came due: the
+work starts then, and a watch with work looks then. Five Go's make it trusted,
+and it runs alone after that; one Not right puts it back to asking first. Run
+now counts as a Go. Reminders and watches that only look never ask. Pause keeps
+the trust; Stop ends it for good and keeps its history. Each automation says where
+its results go: this chat, the crew, everywhere, or not here.
+
+The app keeps the clock running while it is open. Nothing runs while it is
+closed or the Mac sleeps; a time missed then runs once, late, and the app says
+it was missed. A run waiting for your Go shows as queued in the terminal's
+list, and only the desktop app can answer it.
+A third, **`codeaf cell`**, is typed by hand but is not in the help text: it works
+by default on Linux and macOS on every build. Native Windows is supported too; a compatible furrow engine is required. Its verbs are described under "The cell verbs" below.
+
+## Stop an automation asking before every run — Go and stop asking, trust an order when you agree to it, trust it later
+
+Scheduled work asks for your Go before each run until it is trusted, and there
+are three ways to trust it sooner than five Go's. The question on a waiting run
+offers **Go, and stop asking** beside Go: that run goes ahead, counts as one Go,
+and the order is trusted from then on, so its next times run without asking.
+Agreeing to an order with its trust set to trusted saves it active and trusted,
+and its first run starts at its time with no question; leave the trust alone, or
+set it to asks first, and the first run asks, as every new order's does. Setting
+an order's trust to trusted later does the same from then on, and if a run is
+waiting for your Go at that moment it starts at once and its question goes away,
+because nobody is left being asked about an order that no longer asks. Trusting
+costs no Go: the count of Go's stays where it was. A paused order keeps its
+waiting run waiting until you answer it.
+
+To undo it, set the order's trust back to asks first, or say Not right on a run:
+it asks before every run again and counts its Go's from nothing. A reminder, or
+a watch that only looks, never asks, so there is nothing to stop. These answers
+are the desktop app's, and an engine too old to know "Go, and stop asking" offers
+only Go, Skip this one and Not right.
+
+## codeaf pair — show a code, or use one, from the terminal
+
+**`codeaf pair approve <link>`** compares the four-digit check number and asks `y / n`: only `y` or `yes` approves, and `d`, Esc, Enter or anything else decline. Code pairing keeps its `y / n` question.
+
+**`codeaf pair`** on a new computer asks to join your devices and shows a link to approve from a computer that is already in (`codeaf pair approve <link>`); **`codeaf pair --code`** shows a code that gives your chats to another computer. **`codeaf pair <code>`** uses a code that another computer showed, for example `codeaf pair 42-715-302`. `CODEAF_SYNC_URL=<url>` or `--via <url>` keeps the invitation on that service's own pairing page and includes `--via` in the token command; it never prints the hosted page link for a self-hosted invitation. `--via <url>` names the sync address to go through, and a solo computer with submitted chats refuses ordinary pairing and explains `--replace`. Terminal pairing prints “Paired with <name>. Run codeaf to open your chats.” Start codeaf again to share existing chats, saved keys, memory and preferences in the background; reopen after an interruption to resume. A computer with local work refuses and changes nothing. Explicit `--replace` confirms replacement: local chats stay here but stop syncing, shared memories and settings clear, and local provider keys stay here. The page *Pairing your chats with a second computer* has the whole story.
+
+## The architecture map — codeaf atlas [map], /atlas [map], what talks to what, how two computers pair and continue a chat
+
+The atlas draws a picture of the parts behind the two-computer work — the
+pairing, the devices, the chats that move, the sync and the furrow engine — as
+boxes and arrows, with flows you can step through. It opens no conversation, makes no
+model request and spends nothing; it is a map of the code, not a control. The old
+Bun + OpenTUI version that lived in `tools/atlas` is gone: everything goes
+through Go, from the one model and one registry of maps inside the binary.
+
+Maps are named. **`codeaf atlas pairing`** opens the pairing map — codeaf on
+two computers, pairing with a link and continuing a chat on the other — and
+**`/atlas pairing`** opens the same map inside the chat, over the conversation
+you are typing in, on the same terms: no model request is made, nothing is spent, and
+`esc` or `q` closes it and gives the conversation back exactly as it was, with
+the transcript, the draft and everything you had open untouched. A box you
+dragged stays where you put it the next time you open the map.
+
+Bare `codeaf atlas` and bare `/atlas` open a **picker** instead: one row per
+registered map, its name and its one-line description. `enter` opens the row
+the cursor is on; `esc` or `q` leaves without opening anything — back to the
+shell, or back to the chat. `tab` completes map names after `/atlas`, the way
+other commands with arguments complete theirs. A name that is not a map exits
+the CLI non-zero with `no map "<name>" — available maps: …`; in the chat the
+same line lands in the transcript like any other slash error.
+
+## Architecture map keys — moving boxes and stepping through a flow
+
+Once a map is open:
+
+- Drag a box with the mouse to move it; the arrows follow.
+- Click a box, or `tab` then `enter`, to open what it does, its files and what
+  it talks to; click again (or `enter`) to close it.
+- `1` `2` `3` or `f` open the flows; `←` `→` (or `h` `l`) step through one,
+  and `p` plays it. `0` goes back to the overview.
+- `?` shows the keys and the colour legend.
+- In the chat, `esc` or `q` closes the map and returns to the conversation; in
+  the standalone command, `q` or `ctrl+c` quits and gives the terminal back.
+
+It is meant for a terminal of 120×35 or larger and still works at 80×24.
+`codeaf atlas --help` answers with its usage like every other command.
+
+The map uses the same Display `step icons` choice as the chat. Rich, plain and
+linear glyphs are resolved from one shared vocabulary; changing that choice changes
+the map's marks too.
+
+## Where the architecture map's engine source lives
+
+The engine's authoritative source is Agent-Field/furrow. The Rust engine boxes
+point to this build's local pin and Go callers rather than a vendored engine tree.
+Other boxes name files inside this repository. The pin is the source of the engine
+version; the map does not keep a second version number.
+
+## The cell verbs — list a cell's turns and rewind it
+
+Moving chats and pairing are available by default on Linux, macOS and native Windows on every build with a compatible engine. Pair both computers first. They need a compatible furrow engine. `codeaf cell` is hidden from the
+help text. **`codeaf cell log [<cell>]`** lists a cell's
+turns, newest first, one line each (turn, parent, time, trigger, tools, receipt; a setup turn says `Setup` and its calls are marked `[external]`), and
+**`codeaf cell rewind <turn> [<cell>]`** puts the cell's files and transcript back to that
+turn. A rewind adds a new turn on top of the newest one and deletes nothing, so it can be
+rewound too. It refuses while a tool call began and never finished. With no cell named,
+both use the cell the current folder is in.
+
+## Do moving chats restrict commands, network access or installs
+
+New interactive chats declare `host-bound`: shell commands run on this computer with the network and the same access as any program you run. `codeaf chat --once`, `codeaf exec` and factory steps are limited to their own folder instead ("What an unattended run may touch"). Moving chats does not change that access. `/setup` compares the tools a chat used with this machine and can install missing tools or rebuild folders left behind by a move; it is not needed for ordinary network access. A cell already declared sandboxed by an earlier build keeps that class.
+
+## Your identity — codeaf identity show, export and import
+
+Your identity is the one root secret codeaf keeps for you on a machine: a signing key, a
+secret for deduplicating file content, and the key your saved secrets are sealed under. It
+lives in `identity.json` in the codeaf home, readable by you only. There is no account.
+These verbs are hidden from the help text and are available by default on Linux, macOS and native Windows with a compatible furrow engine. An older engine says `moving chats needs a newer furrow engine than this build carries`.
+
+**`codeaf identity show`** prints your public id, a short fingerprint you can compare by
+eye between two machines, the cell key id, and this machine's device id. It makes the identity the first time it runs.
+
+**`codeaf identity export [<file>]`** asks for a passphrase (typed twice at a prompt, or one line
+piped in) and writes your identity wrapped under it, to the file or to the
+screen. The blob is safe to copy; without the passphrase it opens to nothing. Keep the
+passphrase: losing it and every machine loses the identity.
+
+**`codeaf identity import [--replace] <file>`** asks for the passphrase and makes that
+identity this machine's. Afterwards `show` prints the same id and cell key id on both
+machines. It refuses to overwrite a different identity already here unless you pass
+`--replace`, and after a replace the secrets sealed under the old identity can no longer
+be read. A wrong passphrase and a damaged blob get the same refusal.
+
+## Replacing an identity — rotate, device keys and an older vault
+
+**`codeaf identity rotate [--grace 7d] [--yes] [--abandon]`** replaces your identity on every
+computer you keep: a new root, every chat and your saved keys sealed again under it, and the
+old identity deleted by the relay after the grace period. It is how a lost computer is locked
+out for good. It asks first and says what it costs; `--abandon` stops a rotation that has not
+switched yet. With hosted relay storage off it still completes, without resealing uploads: chats stay on your computers and the old stored frames wait for grace-period erasure. With storage on, successor proof carries approval unless the new identity already has its own setting. Read *Locking out a lost computer for good*.
+
+Each machine also has its own device key, made the first time and never exported. Your
+identity signs a small certificate for it, so two machines share one id but keep separate
+device ids, and one machine can be told apart from another.
+
+A vault made before identities existed keeps working: its old key becomes the identity's
+key the first time the identity is made on that machine.
+
+## List your chats on every machine — codeaf cell list --all, and what its lines mean
+
+**`codeaf cell list --all`** prints every chat you have on any of your machines, one line
+each: id, title, device, where it runs (`working on <device>`, `held on <device>`, `<device> offline`,
+`<K> turns from <device>: discard`, or `-` for one held here or let go), and how
+long ago its last saved turn was. It needs no terminal UI, so it works over ssh. Without
+`--all` it prints the usage line. With sync off (`CODEAF_SYNC_URL=off`, or no relay to sync through) it prints
+`sync is off: set CODEAF_SYNC_URL to your relay's address` and lists nothing. With a relay
+set but no identity on this machine it prints
+`this machine has no identity yet: codeaf identity import` and lists nothing, and when the
+other machines cannot be reached it starts with `the relay is not answering`.
+
+## A different sync setting on an existing engine
+
+The engine keeps its sync setting from startup. Changing `CODEAF_SYNC_URL` to another address or `off` retires an idle engine before opening a chat and says `the engine restarted to pick up this terminal's sync setting`. If another window or work still uses it, the new window refuses to attach: `the background engine for this folder started with a different environment than this terminal and is still in use — codeaf chat --no-host opens this window on its own and leaves the other one running; or, after work finishes, close every window for this workspace and reopen. To stop now (interrupts active turns and tasks), run codeaf engine --stop --workspace <folder>`. The command names the exact folder.
+
+To use the new setting at once without touching the other window, run `codeaf chat --no-host`, with `--session <path>` to open a particular chat; for example `CODEAF_SYNC_URL=off codeaf chat --no-host`. That window runs its own engine in this terminal and ends with it.
+
+Only a terminal that sets `CODEAF_SYNC_URL` itself is asking for a different relay. A window with the variable unset — `codeaf chat --host` reaching this computer over ssh, whose shell usually does not carry what you exported, or a terminal you never set it in — joins the running engine and its relay as it is. It restarts the engine only when the relay a pairing saved on this computer has changed since the engine started.
+
+## Sync your chats between machines — what is CODEAF_SYNC_URL, and CODEAF_SYNC_INTERVAL_MS
+
+Hosted relay storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence, remote control (once it is turned on) and live `--at` still work. After pairing, press enter on **Settings → Devices → relay storage** to ask for approval. A self-hosted relay with `--store` needs no request.
+
+Moving chats and pairing are available by default on Linux, macOS and native Windows on every build with a compatible engine. Pair both computers first.
+
+Older chats move through an independent copy. Once paired, codeaf prepares chats active in the last 30 days in the background, one at a time; opening another older chat prepares its copy then. This build shows and writes to the copy. The original files stay untouched and remain usable in older codeaf builds.
+
+These environment settings are not rows in `/settings`. `CODEAF_SYNC_URL=off` stops relay
+traffic; new chats still keep their local cells.
+
+## What is CODEAF_SYNC_URL — the relay address or off
+
+**`CODEAF_SYNC_URL`** is the relay's address, like `http://host:8787`, or the word `off`.
+Plain `http` is for trying it out inside an ssh tunnel; later the relay needs TLS. Unset, it
+is the relay a pairing saved on this computer, and with none saved it is codeaf's hosted
+relay when this build has one (see "Where your chats are stored" in use-this-on-another-computer); a build with no
+hosted relay keeps sync off until you name one. `off` turns sync off. Set to something that is not a web address, it stops with
+`CODEAF_SYNC_URL is not a web address like http://host:8787`. Set on a machine with no
+identity, a headless sync command stops with `this machine has no identity yet: codeaf identity import`.
+Starting the app creates a local solo identity when a relay is configured. It sends nothing
+to the relay until pairing; that identity alone does not connect your other computers.
+
+## How often chat turns sync — CODEAF_SYNC_INTERVAL_MS
+
+After pairing, codeaf sends sealed chat turns to the relay configured by `CODEAF_SYNC_URL`.
+
+**`CODEAF_SYNC_INTERVAL_MS`** is how often unsaved turns are sent to the relay, in
+milliseconds. The default is `5000`. A longer interval means fewer requests and more turns
+that only this machine has if it goes to sleep. It must be a positive number.
+
+Everything sent is sealed under your identity first; the relay holds no names, no titles and
+no file content it can read. Requests are signed by this machine's own device key, so the
+relay can tell your machines apart. `codeaf cell list --all` and the sessions panel on home
+show your chats on the other machines once both machines share an identity and this setting.
+
+## Why did my tool call not run after I continued the chat on my laptop — closing the chat, the view-only window, kept branch and clock warning
+
+With sync on, the chat you are typing in sends each saved turn to your relay, and by default (`idle handoff` is off by default; turn it on in **Settings → General → idle handoff** or with `CODEAF_IDLE_HANDOFF=1`) holds the chat for this machine while it is open. Closing the chat sends what is left and lets go of it, and with `idle handoff` on in two or more paired machines an idle chat also lets go of its hold about 2 seconds after it goes idle once everything is saved, so another machine can continue it (or with `idle handoff` on open it directly on Home or through `agents.open` with no Move-here step). New work in the window that released it takes it back in place if nobody else took it; unpaired, sync-off, single-device and default (`idle handoff` off) homes keep their hold while open. If this machine sleeps or loses its connection while still holding the chat, presence stops answering; the other machines mark it offline after 25 seconds of silence, within 30 seconds. The lease itself expires after about ninety seconds (after which another paired machine still asks Move here, including when the holder was working; a window whose hold merely lapsed admits nothing until you reopen or continue it).
+You do not have to wait for expiry while a hold is still live: press enter on a chat that says `working on <device>`, `held on <device>` or `<device> offline` on another
+machine and choose **Move here**, and it is taken at once (see "Move a chat here that another
+machine left" in home).
+
+When another machine does, this window says `<device> moved this chat. This copy is read-only and may be behind`,
+with the name of the machine that took over (or the first digits of its id when it has no name). From then on
+this window now only shows it: a tool call the model tries here answers with that same line and does
+not run, so the two machines never both change the chat. Nothing on the other machine is overwritten.
+
+Turns you saved here that had not reached the relay yet are not lost. They are kept as a separate chat
+that starts from the last turn both machines share, and `codeaf cell list --all` shows it as
+`<K> turns from <device>: discard`. Open this chat again and it carries on as that separate chat.
+
+**`codeaf cell discard <branch> [<cell>]`** sets such a branch aside: it is archived, not deleted, and it leaves
+every machine's list. It runs on the machine that holds the chat and says `discarded <branch>`; on any other
+machine it refuses, naming the chat whose hold is missing. (Home discards a branch from any of your
+machines: enter on its row, or `→` then `k` on its chat's row when it is shown there as a `copy` note.) **There is no `codeaf cell merge` in this version:** folding a branch back into its chat is not
+offered anywhere, so a branch row says `discard` alone.
+
+If this computer's clock is more than five minutes off, sync shows `this computer's clock is off by more than 5 minutes`
+once and tries again on the next round; fix the clock and it carries on. With sync off none of
+this exists and the chat behaves as it always did.
+
+## What syncing a conversation cost — how much data it uploaded, codeaf cell report, and sending the numbers only if you choose
+
+Each time a conversation is synced to another machine, codeaf adds one line of counts to a file on this
+machine, `v3/sync/stats/<cell>.jsonl` in the codeaf home: how many turns, frames and objects that flush
+carried, how many bytes went up and came down, and how many put, get and has requests it made. Requests that
+no flush carries are counted too, in a line with a dash for its turn: what it cost to fetch a conversation
+when you move it here, and what a publish that failed had already sent. Sending your secrets along with
+a conversation is counted apart, in `v3/sync/stats/vault.jsonl`, because it serves every conversation. A line holds
+counts only: no time, no file names, no titles and no content. The file never leaves the machine on its own.
+
+**`codeaf cell report [<cell>]`** (when cells are available) prints one row per flush and a total row for the
+cell, or for the cell the current folder is in, then a `vault` row for what carrying your secrets cost on this
+machine. The vault row is never added into the cell's total. Every request this machine made to the relay is
+in exactly one row, so the rows of all conversations plus the vault add up to what the relay counted for
+this machine. A cell that has never been synced has no rows, and
+with no vault row either the report prints nothing at all rather than a table of zeros.
+
+**`codeaf cell report --export <file>`** also writes those same lines to the file you name, and says so:
+"counts only: bytes, objects and requests per turn; no content, no paths". Nothing is exported unless you
+type `--export`, so a report on its own writes no file and sends nothing.
+
+## Free disk from old conversations — codeaf cell gc and the cell disk budget
+
+At launch, codeaf removes unfinished older-chat scratch copies untouched for a week only when their original transcript remains, their copy lock is free, and they have no ready marker or sealed history. Completed copies stay.
+
+**`codeaf cell gc [--dry-run]`** (when cells are available) frees disk from finished
+conversations. A conversation that codeaf keeps its own working folder for has files that
+can always be written back from what codeaf sealed. `gc` removes those working files of
+finished conversations, least recently opened first, toward the disk budget:
+the `cell disk budget` row in settings, or `CODEAF_CELL_BUDGET_GB` for one launch, in
+gigabytes (a fraction such as 0.5 works), 20 when unset, 0 for no limit. The settings row is absent when cells are unavailable. `codeaf doctor`
+shows a `cells` row with what they hold against that budget. Only a conversation nobody is using and that is
+fully sealed is touched. One that is open in any window, one opened in the last ten
+minutes, and one with a call still in flight or not yet sealed are passed over, and `gc`
+says why beside each. Your own project folders are never removed: a conversation
+working in a folder of yours is passed over with "workspace is yours", however much disk
+you are short of. What stays is the conversation itself (its transcript and history),
+so it still lists and opens, and opening one writes its files back, byte for byte. These sealed working files are removed only by explicit gc, not automatically when opening a chat, while idle or on a timer. The budget is the default for explicit gc only. A fresh snapshot is checked by restoring it into a temporary folder. Only top-level entries that match that restored copy byte for byte are removed. Withheld secrets, `.furrowpolicy` exclusions, rebuildable dependency folders and any directory containing excluded files stay in place. The policy file and the lockfiles (or their containing folders) stay too, so reopening preserves those exclusions. `--dry-run`
+removes nothing and prints the exact top-level paths that would go (it still checks a fresh capture):
+
+```
+cells hold 24576.0 MiB, budget 20480.0 MiB
+  01M3NZ9GCNB38JGMWYVG7V6WWC  6144.0 MiB  would evict
+    captured.txt
+    src
+```
 
 ## Connect from the terminal without opening the chat — codeaf connect and codeaf disconnect
 
-`codeaf connect` lists every model service this profile knows, whether it is connected,
+`codeaf connect` lists every model provider this profile knows, whether it is connected,
 and whether its door is a browser or a key. `codeaf connect codex` signs a ChatGPT plan
 in through the browser; `codeaf connect openrouter` uses OpenRouter's existing browser
 road. Add `--no-browser` to print the address without opening it. For Codex on another
@@ -221,15 +1000,17 @@ machine, the next line gives the tunnel to run before opening that address here:
 ssh -L 1455:localhost:1455 <that machine>
 ```
 
-If that sign-in chose port 1457 instead, the printed command uses 1457. DeepSeek and
-MiniMax take a key through the same checked connection as `/connect`; Ollama takes none.
-Z.ai, Moonshot and Qwen take a key and also need `--region intl` or `--region cn`. A key
+If that sign-in chose port 1457 instead, the printed command uses 1457. DeepSeek,
+MiniMax and OpenCode Go take a key through the same checked connection as `/connect`;
+Ollama takes none. Z.ai, Moonshot and Qwen take a key and also need `--region intl` or
+`--region cn`. A key
 is read from stdin when it is piped, or asked for without echo on a terminal. A new custom
-service is created only in the chat: an unknown custom name says it is not a service this
+provider is created only in the chat: an unknown custom name says it is not a provider this
 profile knows. Once the chat has created one, `codeaf connect <its name>` can reconnect
 that instance with a key.
 
-`codeaf disconnect <service>` forgets the connection and its key or sign-in. Neither
+`codeaf disconnect <provider>` says `forget a provider and the key or sign-in behind it`
+in its help. The command forgets that provider and its key or sign-in. Neither
 command sends a prompt, calls a model or adds model spend. They do not print keys or
 tokens.
 
@@ -248,6 +1029,8 @@ through the same code path the tool on the belt runs, so the two cannot drift:
   through the billed parser rungs on your profile's key. A plain text file is printed as
   it is, with no call at all. `--pages` names pages of a PDF the local rung reads; billed
   text arrives with no page boundaries, so a range on a scan is refused.
+  `codeaf doc --help` prints `codeaf doc PATH [--pages A-B]` and the flags without
+  reading a file or making a model call.
 - **`codeaf web fetch URL`** and **`codeaf web search QUERY`** are the belt's web verbs:
   one page fetched with the markup stripped and bounded the way `web_fetch` bounds it,
   or one search rendered as the numbered list `web_search` renders, on whatever provider
@@ -261,13 +1044,31 @@ through the same code path the tool on the belt runs, so the two cannot drift:
 fetch on a keyed provider, and every `image` call the model and are billed like any
 other call.
 
+## A headless browser for a Factory step — codeaf browser
+
+**`codeaf browser`** runs this computer's Chrome, Chromium or Playwright Chromium
+headless, so a Factory step can prove a visual claim:
+
+- **`codeaf browser shot PAGE OUT.png`** saves a screenshot of the page.
+  `--size 1280x800` sets the viewport and `--wait 1s` how long the page draws first.
+- **`codeaf browser fps PAGE`** counts the frames per second the page draws, for
+  `--seconds 5`.
+- **`codeaf browser which`** prints the browser it found, or says none is installed.
+
+It opens only a file or a page served on this computer, keeps the browser's profile in
+the step's own temp folder, and stops the browser with its whole process group at its
+wall time (`--timeout`, 60 seconds) or memory limit (`--memory-mb`, 2 GB). A step's brief
+names it as `"$CODEAF_CLI" browser …` whenever a browser is installed. It makes no model
+call and spends nothing.
+
 ## What codeaf --help prints — the six groups, and where the environment table went
 
 `codeaf help`, `--help` and `-h` all print the same thing: every command under six
 headings, in this order — **Talk to it**, **Hand it work**, **Hand it a whole task**,
 **Look at what happened**, **Housekeeping** and **Plan work by hand** — then five worked
 examples. **Hand it a whole task** lists the programs this build carries, such as
-`codeaf senior-dev`; a build that carries none prints the other five.
+`codeaf senior-dev`, `codeaf sec` and `codeaf review`; a build that carries none
+prints the other five.
 
 **The environment table is not on that page**: it is `codeaf help env`, because it is a
 reference somebody consults and it used to be more than half of what `--help` printed.
@@ -278,6 +1079,15 @@ Every verb also answers `<verb> --help` with its own line and its flags, and `co
 The top-level synopsis includes `do` worker limits and model choices (`--slots`,
 `--best`, `--cheap`, `--pin`, and `--check-model`). It also names chat
 `--max-cost` and `--max-hours`; those unattended-work limits require `--yolo`.
+
+## Conversation time limit — --max-hours
+
+When the conversation reaches `--max-hours`, its delegated runs, background jobs,
+and automatic memory or title work stop before the terminal error appears:
+`conversation time limit reached · start a new conversation or relaunch with a larger --max-hours`.
+The stopped run records `a time limit you set stopped it`. Start a new conversation
+or relaunch with a larger limit to do more work. Closing a window is different: it
+detaches the window and does not itself stop delegated work.
 
 ## What $? means after a headless one-shot — the codes it leaves with
 
@@ -344,10 +1154,26 @@ again, or bring the work to `codeaf` where it can be answered.
 
 Asking for help is never a failure: `--help` on any verb exits 0.
 
+## chat --once --json — watched chat token usage and spending
+
+`codeaf chat --once --json` prints one result object with `ok`, `stop`,
+`answer`, `model` and `error`. Empty answer, model and error fields are omitted.
+It also carries the same accounting fields as `codeaf exec --json`:
+`tokens: {"in": 100, "out": 20}` and `spend_usd: 0.125`.
+These total this invocation's model calls, including steering turns and calls
+settled while closing. Resuming a saved conversation excludes earlier usage.
+A failure after paid work still carries its tokens and spending. Unmeasured
+usage is zero; it does not establish that an unpriced call was free.
+The watched door keeps its existing `stop: "done"` or `"error"` meanings.
+
 ## The --json result object — one shape, three commands
 
 `--json` on `codeaf do`, `codeaf exec` and `codeaf run` prints **one object on
-stdout, always parseable, printed even when the run failed**:
+stdout, always parseable, printed even when the run failed**. On `do`, that also
+includes a refusal after its flags parse, such as a blank brief or conflicting
+`--best` and `--cheap`: `ok` is false, `stop` is `error`, and `error` carries
+the same refusal stderr prints. An unrecognized flag is refused with usage on
+stderr before the command can enter this envelope path:
 
 ```json
 {
@@ -374,9 +1200,9 @@ stdout, always parseable, printed even when the run failed**:
 | `stop` | why it ended: `done`, `error`, `incomplete`, `unchecked`, `budget`, `turn-cap`, `deadline`, `price`, `question` |
 | `answer` | what was produced, in prose. Empty when nothing was |
 | `files` | the paths it wrote. Never null — a run that wrote nothing carries `[]` |
-| `error` | why it could not be run at all, in the same words stderr carried. Empty on every run that started, however it ended — a limit that cut a run short and a provider that failed mid-run both say why under `incomplete` |
+| `error` | why it could not be run, including a failed model call on `do`'s default run road. The same reason appears on stderr; a limit that stopped the work is named by `stop` and `blocked_on` |
 | `spend_usd` | what it cost, whole, in dollars |
-| `tokens` | `{"in": …, "out": …}` |
+| `tokens` | `{"in": …, "out": …}` — the input and output totals across the run's model calls |
 | `seconds` | wall clock |
 | `core_done_seconds` | when the requested work was first found done, in seconds from the start; absent when the gate never said so |
 | `model` | the model the work ran on |
@@ -428,6 +1254,10 @@ climbs its own ladder — the flag, then its variable, then a `/crew pin` in the
 then the crew picked for this task — and the rung that answered is named beside the seat
 (`--model`, `CODEAF_MODEL`, `pinned`, `routed`). **The checker never inherits the planner:**
 a `--plan-model` says who plans and nothing about who checks.
+
+`codeaf chat --one-model` and `codeaf resume --one-model` keep text calls on the
+session model; with that flag, an explicit media-model pin that cannot handle
+the operation leaves it unavailable rather than switching models.
 
 `codeaf do` takes three more, all for this one task:
 
@@ -516,7 +1346,9 @@ answer includes the check's own sentence about what could not be read.
 
 Some fields belong to one command and stay. `codeaf do` carries `spend_work` and
 `spend_overhead` — what the work cost against what it cost to decide what the work should
-be — and `blocked_on`, `learned`, `plan_model`, `model_source`, `plan_model_source`,
+be. On the default run road, every call belongs to a run node, including structuring and
+checks: `spend_work` equals `spend_usd`, and `spend_overhead` is zero. It also carries
+`blocked_on`, `learned`, `plan_model`, `model_source`, `plan_model_source`,
 `check_model`, `check_model_source`, `class`, `crew`, `est_usd`, `effort` and `subharness`. It also carries `judged_by` when the settled root records an answered gate
 attempt and `unjudged` when that gate could not be reached. Both keys can be absent when
 no root gate row is available; neither key replaces `ok` and `stop`. `codeaf run` carries `output`, which is
@@ -547,53 +1379,18 @@ not one word on stderr. It is an escape hatch for scripts already written, it ap
 the script to is `stop` in `--json`, which names why a run ended in a word rather than a
 number and is the same word on all three commands.
 
-## What does codeaf wake do — running the background pass by hand, once
+## codeaf wake and codeaf tick — the old background passes
 
-`codeaf wake` does one bounded pass of the work that normally happens on the five-minute
-timer, prints what it did, and exits. **It starts no permanent process and no worker
-runner.** Unlike everything else on this page that only reads, it spends: it makes model
-calls.
+`codeaf wake` and `codeaf tick` were background passes an operating-system timer used to
+run; they now do nothing. Nothing is scheduled on the machine any more: automations run
+only while a window is open.
 
-```
-codeaf wake [--db path] [--timeout 2m]
-```
+Both still answer, quietly and with exit status **0**, because a timer an older version
+installed goes on running them until this version's first start removes it — and an
+unknown command would exit 1, which the timer reports as a failure every five minutes.
+Neither is listed in `--help`, and neither takes, checks or refuses a flag.
 
-`--timeout` defaults to **2m**. It takes a duration — `--timeout 5m`, `--timeout 90s` — and
-a bare number is still read as seconds, so `--timeout 120` is the same wall. Zero or less
-is refused at the flag: `--timeout: must be positive`. Inside that wall it takes at most
-**32** passes, and stops early the moment a pass changes nothing.
-
-The flag used to be `--max-seconds`, which was the same wall spelled a third way and in the
-unit rather than in the quantity: `codeaf wake --max-seconds 5m` was a parse error on a
-machine where `codeaf do --timeout 5m` works. **`--max-seconds` still works for one
-release** and says so on stderr the first time it is used:
-
-```
-note: `--max-seconds` is now `--timeout` — the old spelling works for one more release.
-```
-
-**It defers to a live one.** If something else already holds the role for that store, it
-prints one line and does nothing:
-
-```
-resident alive (pid 41207) — skipping wake
-```
-
-The exception is a holder that is alive but has stopped completing passes. Waiting on that
-forever is how a stalled process quietly stops every check on the machine, so it says so
-and goes anyway:
-
-```
-resident (pid 41207) has not ticked since 2026-09-02T11:04:18Z — waking anyway
-```
-
-The last line counts what the pass did:
-
-```
-examined 3, checked 2, fired 1, no 0, errors 0, rail waits 0, practice 0, learning 2
-```
-
-## What did that task actually do — see one piece of work's turn-by-turn record, with codeaf why
+## What did that task actually do — see one piece of work's turn-by-turn record, what one step of a headless run did, with codeaf why
 
 This prints one piece of work's whole record: every turn, what it said, every tool it
 called with its arguments, what came back, and how it ended.
@@ -657,11 +1454,13 @@ when an existing resident did the work and this invocation cannot establish its 
 `why` reads a store, and by default that store is `~/.codeaf/graph.db`. A headless
 `codeaf do` run does **not** work there: it uses a separate store of its own, kept only when
 the run failed or you asked for it with `--keep`, and the last line on the error stream
-says where:
+says where, and the line above it says how to carry the run on:
 
 ```
+continue it with: codeaf do --continue 3f81c2
 record kept at ~/.codeaf/runs/codeaf-do-3f81c2
 ```
+
 
 That directory holds a `graph.db`, and that is what to point the reader at:
 
@@ -671,14 +1470,59 @@ codeaf why self      --db ~/.codeaf/runs/codeaf-do-3f81c2/graph.db
 ```
 
 `--db` means the same thing on `why`, `notebook`, `competence`, `services`, `doctor`,
-`rebuild`, `wake` and `do`. **None of them will create a store**: a `--db` that is not a
-regular file is refused, each in its own words — `open receipts: <path> is not a regular
-database file` from `why`, `open notebook: …`, `open competence map: …`, `open store: …`
-from `rebuild`, `open wake store: …`.
+`rebuild` and `do`. **None of them will create a store**: a `--db` that is not a regular
+file is refused, each in its own words — `open receipts: <path> is not a regular database
+file` from `why`, `open notebook: …`, `open competence map: …`, `open store: …` from
+`rebuild`.
 
 **A conversation's tasks are somewhere else entirely.** A task commissioned in the chat
 writes its transcript to a file beside the conversation, not into this store, and its room
-in the chat replays it. `why` is the reader for headless work and for the background pass.
+in the chat replays it. `why` is the reader for headless work.
+
+## Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch
+
+`codeaf exec` works in the folder `--dir` names (`-w` is the shorthand; the default is the
+current folder) and writes its own files there: the run's record under `.codeaf/trace/`, job
+logs under `.codeaf/jobs/`, and output too long to keep in the conversation under `.obs/`.
+The worker's own shell reads those files back, so they stay where they are.
+
+When that folder is inside a Git repository, `codeaf exec` adds those three folders to the
+repository's `info/exclude` before it starts, which hides those three scratch folders from
+`git status` when the rules take effect. That file lives inside `.git`, is never committed,
+and is shared by linked worktrees. It is best effort: nothing is added when the folder is
+not a repository or the file cannot be written; a `.gitignore` rule such as
+`!/.codeaf/trace/` still wins; files Git already tracks stay tracked; and your own other
+files under `.codeaf/`, such as `config.json`, still show.
+
+## Continue a kept headless run — codeaf do --continue
+
+`codeaf do --continue <id>` carries a kept run on: the id is the part of the folder name after
+`codeaf-do-`, an unambiguous start of it is enough, and the folder's own path works too. Words
+after it are this round's finding (`codeaf do --continue 3f81c2 "also add a test"`). The new run
+is handed the original assignment unchanged, how the last run ended and what its plan reached,
+and it works in `--dir` (the current directory unless you say otherwise), where the last run's
+edits already are. It is a new run with its own record and its own id, and continuing a
+continuation still names the first request once. Only a kept record can be continued: a run that
+finished cleanly keeps none unless you passed `--keep`. An id nothing matches, or matches twice,
+is refused in words. Only the run engine keeps this record, so `--continue` is refused when
+`CODEAF_TASK_BELT` selects the older engine.
+
+## Continuing a sealed headless run — its cell and incomplete calls
+
+Cells are available by default on Linux, macOS and native Windows on every build with a compatible engine.
+Native Windows is supported too, and a compatible furrow engine is required. `codeaf do`
+runs inside a cell, the same kind of folder a chat is, and
+the tool calls the run's workers make are sealed as turns, one turn for each set of calls the
+model asked for together, taken after the calls' results are written down, and the end of
+a worker's turn is sealed after its answer: `codeaf cell log` lists the turns,
+and the kept record holds a `cell` file naming the cell. `codeaf do --continue <id>` then goes
+on in that same cell from its last sealed turn: its files stand as that turn left them, and the
+new run is told how many turns were sealed. A call that began and never finished (the run was
+killed in the middle of it) is listed in the new run's brief and is never run again, so the new
+run looks at what it left before relying on it. A run's cell is host-bound, so every call it
+seals counts as external. A record from a run made without cells has no cell and continues
+from the record alone, as before. Without a compatible engine, `do` continues from its kept record as before.
+
 
 ## What have I spent today — the receipts, with codeaf why self
 
@@ -761,6 +1605,33 @@ machine would run work on. **On a machine with no evidence the whole answer is o
 No competence evidence yet.
 ```
 
+## What has each model proven — checked results, with codeaf competence --json
+
+`codeaf competence --json` prints the desktop Competence map: **which model passes checks,
+and where**, from the checked-results ledger beside spending.
+
+A checked result is one finished task whose declared checks — the tests, lint or build its
+proposal named — actually ran against the work and came back with a real exit status. Every
+check exiting zero is a pass; any failing is a failure. It is credited to the one model that
+answered the task's work, after any fallback, even a free one. A task answered by two models,
+that another task joined, or with a check that could not start, is not counted at all. A
+checker's opinion, a task that finished with no check, and anything a model says about its
+own work are never counted; a check that was killed or cut off counts as failed. Undo does not
+appear yet: the only undo there is takes back quick tasks, which run no checks.
+
+Results are grouped by place (the repository or folder) and kind of work (the words of the
+task's title) into `strong`, `frontier`, `weak` and `stale`. A scope with no result in the last
+30 days is `stale`. Otherwise four in five passing, with at least three results, is `strong`;
+two in five or fewer is `weak`; everything between is `frontier`.
+
+`--model <id>` maps that exact model; left alone it is the model with the newest result.
+`--scope <id>` narrows to one place, kind of work or scope from the map's own `filters`.
+
+Deleting a source keeps its results. **Earlier work is not inferred**: a new ledger starts
+with `"model": ""` and four empty groups. No model is called and routing never changes.
+A complete read is bounded to 32 MiB and 10 seconds. Oversized or unreadable history is
+unavailable, never classified from a partial subset.
+
 ## The Model Pool — what this machine reads from it, with codeaf pool
 
 The public Model Pool is a signed index of measured models. It does not seat
@@ -770,10 +1641,13 @@ the copy built into the binary. Your runs can improve the shared measurements. N
 the machine — what is shared is a measurement of the run, not the work. One
 setting answers for all of it, `model_pool` in `/settings`, with three
 values: `on` reads and sends, `read` uses the pool and sends nothing, `off`
-does neither. It defaults to `on`. `CODEAF_MODEL_POOL` pins the same word
-from the shell, and on a CI machine with neither set codeaf reads but does
-not send. **The telemetry off switch stops the pool sending too**:
-`CODEAF_TELEMETRY=off`, `DO_NOT_TRACK=1` or `codeaf telemetry off` caps the
+does neither. It defaults to `off`, including in CI: no pool judge calls,
+pool routing or pool records. Each role still follows your task-model and
+tier settings, and in Auto the router picks from your allowed models.
+`CODEAF_MODEL_POOL=on` or a saved `model_pool = on` enables it; an earlier
+explicit choice stays honoured. A missing or blank saved word means you never
+chose and stays off. `CODEAF_MODEL_POOL` pins the same word from the shell. **The telemetry off switch stops the pool sending too**:
+`CODEAF_TELEMETRY=off`, `DO_NOT_TRACK=1` or the `telemetry` switch in `/settings` caps the
 pool at `read` — it wins over an explicit `on` — and `codeaf pool status`
 then says `mode read · telemetry`.
 
@@ -783,7 +1657,7 @@ codeaf pool [show|status|verify] [--json] [--key key]
 
 `show` — also what bare `codeaf pool` prints — is the reading form: the mode
 and the addresses in force with the word saying where each came from
-(`default`, `setting`, `env`, `ci`, or `telemetry` when the telemetry off switch capped
+(`default`, `setting`, `env`, or `telemetry` when the telemetry off switch capped
 sending), then what index is cached, how old
 it is and how many cells it holds, or `no index cached yet · built-in
 seed of <date>`. The binary carries a seed index of scored runs, shown until a fresher
@@ -799,8 +1673,7 @@ Only `codeaf pool` reads that sheet; it does not pick the next crew.
 
 `codeaf pool status` reports how many outbox rows wait to be sent and whether the mode
 allows sending and reading. Its `pending` line can also say `dropped N` and `identity set`;
-it counts waiting rows but does not list them. `codeaf telemetry show` prints the rows
-themselves as JSON. Status also says whether the relay and mirror answered, what the last
+it counts waiting rows but does not list them. Status also says whether the relay and mirror answered, what the last
 judge did, how many runs are `pending judge:`, and what happened in the `last sweep:`.
 `--json` prints the same answer as one object; `show` reads nothing off the network.
 
@@ -819,6 +1692,12 @@ cost. The judge asks with the key the install holds at that moment, so a task
 that lands just after you paste a key into first-run setup is scored with that key.
 A task that lands while there is no key at all is not judged. It is not marked
 judged either, so the next start scores it once a key exists.
+
+Quitting cancels unfinished scoring and waits at most one second for the pool's
+background work to stop. A cancelled score is left pending; the next ordinary launch retries
+it. After quitting, that pool work sends no new requests and writes no files, even if
+a late response arrives. A cancelled push keeps its unsent rows in `outbox.jsonl`
+for the next push. Scores saved before you quit stay saved.
 
 With `model_pool` on, the rows leave for the relay after each judged run and
 once more at start-up, under this install's own nonce and nothing else. The
@@ -853,6 +1732,10 @@ own keypair, and `CODEAF_MODEL_POOL_RELAY_URL` with `models.pool.public_key`
 `codeaf services` lists the long-running processes started here and not yet stopped — a dev
 server, a watcher — one per line, tab separated: the name, the status, how long it has been
 up, what is watched for health, and where its log is.
+
+A shell command that has already finished keeps any background server or watcher
+it left running when the turn ends. Interrupting a command that is still running
+stops the command and its child processes.
 
 ```
 dev-server	running	2h	port:5173	/tmp/dev.log
@@ -977,7 +1860,7 @@ as a command that broke.
 
 ## Which of these cost money, and which need no API key
 
-**These read, need no key and spend nothing**: `why`, `telemetry`, `notebook`, `competence`, `services`
+**These read, need no key and spend nothing**: `why`, `notebook`, `competence`, `services`
 (listing), `doctor`, `logs`, `cache`, `show`, `manual`, `version` and `--help`. They are
 safe in a shell prompt, a CI step or a bug report.
 
@@ -985,7 +1868,7 @@ safe in a shell prompt, a CI step or a bug report.
 model catalog, but spends nothing of yours.
 
 **These spend**, because all of them call a model: `chat`, `do`, `exec`, `run`,
-`plan new`, `plan revise`, `plan run` and `wake`. The door opens when the default
+`plan new`, `plan revise` and `plan run`. The door opens when the default
 service has a key or any connected service holds its credential — a Codex sign-in, an
 Ollama connection, a vendor key. So with no OpenRouter key a headless command still
 starts once another service is connected; point it at that service's model with
@@ -996,16 +1879,42 @@ lines:
 
 ```
 codeaf needs a model to work with.
-export OPENROUTER_API_KEY (or OPENAI_API_KEY) and run it again.
+export OPENROUTER_API_KEY and run it again.
 ```
 
 **For the default service, `OPENROUTER_API_KEY` is not required** — it is the first of three places its key is looked
-for. The variable, then `OPENAI_API_KEY`, then the default-service key kept in your profile, which is where
-the one you pasted on the first run or typed into `/settings` lives. Any one of them is
-enough, so a machine set up in the chat runs `codeaf do` with no variable set at all.
+for. On OpenRouter the order is that variable, the default-service key kept in your
+profile, then `OPENAI_API_KEY` only if it starts with `sk-or-`. An OpenAI key such as
+`sk-proj-…` is ignored. With a custom `CODEAF_BASE_URL`, the order is
+`OPENROUTER_API_KEY`, `OPENAI_API_KEY` of any shape, then the profile key. The profile is
+where the one connected in the browser or typed into `/settings` lives, so a machine
+set up in the chat runs `codeaf do` with no variable set at all.
 Each directly connected service may instead name its own environment variable, which is
 stored with that service. `codeaf doctor`'s first row still reports only which default-service key answered — `key set · OPENROUTER_API_KEY`, or
-`key set · /home/you/.codeaf/config.json`, or `key none ·` and the two lines above.
+`key set · /home/you/.codeaf/config.json`, or `key none ·` and the remedy above.
+When `OPENAI_API_KEY` is set but unused, doctor explains whether it was outranked or
+was not an OpenRouter key, without printing its value. `codeaf help env` explains
+which variables the folder engine picks up when it restarts.
+
+**These key variables are removed from a model's shell environment.** `OPENROUTER_API_KEY`,
+`OPENAI_API_KEY` and every connected service's own key variable are stripped before a
+bash call or background job starts, the same way `TMUX` is. This does not stop a shell
+with file access from reading a key saved in the profile. To let a command use an
+already exported provider key, set `CODEAF_ALLOW_PROVIDER_KEYS_IN_SHELL=1` in the shell
+that starts codeaf. This setting does not export a key stored only in the profile.
+
+If the default provider answers with an authentication refusal (`401` or `403`), codeaf stops
+without retrying it as a provider failure. The ending names the safe source of the key it used:
+`your key was not accepted for this model — the shell's OPENROUTER_API_KEY`,
+`the shell's OPENAI_API_KEY`, or `the key saved in your profile`. It never prints the key itself.
+`codeaf do` prints that sentence on stderr; `codeaf do --json` carries it in `error`,
+with `stop:"incomplete"` and exit 2. A directly connected provider uses its own key,
+so its refusal does not name the default provider's key source. This also applies to
+bash workers in `do` runs: they use the profile admitted by `CODEAF_PROFILE_DIR`,
+including its saved key and connected providers. A chat task keeps the provider,
+model, and credential chosen for its crew seat; its key-source explanation cannot
+reroute that call through the default provider. Delegated programs resolve the key
+explanation for the model actually served, including a fallback onto another model.
 
 **These change state without model spending**: `connect`, `disconnect`, `cache clean`,
 `rebuild`, `notebook retract|restore`, `services stop` and `devices revoke`. A browser
@@ -1015,30 +1924,63 @@ first — `cache clean` wants the word `now` typed out, the same word `/cache cl
 wants in the chat, and `rebuild` wants `y` — and `--yes` skips the question on both. The other three act at once, and all three can be undone: a
 retracted belief restores, a stopped service starts again, a revoked device pairs again.
 
-## What does it count about a run — the anonymous usage counts, and `codeaf telemetry`
+## Does codeaf collect data about me — telemetry, the anonymous usage counts
 
-`codeaf telemetry` is the door onto the anonymous usage counts: `status` says whether
-they are on and why not when they are off; `info` opens on `codeaf does NOT collect or
-share your chat` and then says what is collected, shaped like the data — for each stream, under a line naming where it goes or why it is not sent, every
-every-event field with the value this machine would send now and one example row per
-event (`session_ended  mode=chat  duration=5-30m  turns=6-20 …`) with the stop reasons a
-row can carry, and for the Model Pool one example row in the relay's own bytes; `show`
-prints what is waiting to leave right now as one JSON object, a key per destination
-(`usage`, `model_pool`) with its `destination`, an `off` reason when nothing is sent
-there, and `waiting`, the rows themselves, `[]` on the day you install; and `off` and
-`on` write the answer to your profile. `info` lists only what is sent, never a disclaimer.
-`session_ended` also carries `total_tokens`, the one exact number on it: the input and
-output tokens the provider reported across the session, never which model or what it read.
-`CODEAF_TELEMETRY=off` — or `DO_NOT_TRACK=1`, or `codeaf telemetry off` — stops both: the
-usage counts go quiet and the Model Pool is capped at `read`, so it can still fetch the index
-and sends nothing. The pool's own switch, `model_pool` in `/settings` or
-`CODEAF_MODEL_POOL`, adds `off`, which asks no judge at all. It reads and
-sends nothing of its own — it is a command about the counts, not a session. The
-notice names the bargain before the first byte leaves. A chat shows it once, dim,
-on the first conversation's screen under the starting points, and nothing is sent
-until a frame has drawn it. A task command and `chat --once` print it to stderr
-instead. `CODEAF_TELEMETRY=off` or `DO_NOT_TRACK=1` turns the counts off entirely. See
-docs/TELEMETRY.md for the whole contract.
+codeaf sends anonymous usage counts to AgentField, **on by default**: version, OS,
+mode (chat or task), session counts and errors in bands, and the tokens each provider
+call used. Never prompts, code, file names, paths, repo names, keys, email, IP or
+machine name, and no model names. Each completed provider call queues a `usage_delta`
+with provider-reported token counts when available and separate estimates for missing
+text counts. A hashed receipt key pairs an estimate with a later provider receipt,
+so analytics select reported counts per component instead of adding both. A recovered
+receipt with just one token count leaves the other component's estimate available;
+a cost-only receipt adds no token measurement. No text is sent. The queue is sent every 30 seconds while
+the session stays open and once more when it ends; `session_ended` carries the outcome
+and bucketed counts without repeating those tokens.
+
+The relay is `https://agentfield.ai/api/oss/codeaf/telemetry`;
+`CODEAF_TELEMETRY_ENDPOINT` moves it. The full disclosure, field by field, is
+`docs/TELEMETRY.md` in the repository, linked from the README's *Telemetry* section.
+The product prints no notice. With `model_pool` on, one scored row per crew seat also
+leaves for the Model Pool after a task lands (*Model Pool* above).
+
+## Missing streaming token counts — connected services and refused usage options
+
+Connected services ask for streaming token counts with `stream_options.include_usage`.
+If a service explicitly refuses that option with HTTP 400 or 422, codeaf retries
+once without it and omits it on later calls to that endpoint. An unrelated error
+does not turn usage reporting off. Only the default router receives the
+`usage.include` opt-in.
+The usage-option repair can follow or precede an independent reasoning repair;
+each distinct repair is used once in that chain.
+
+Missing text counts may have separately labelled estimates in anonymous usage
+events. Estimates never change spending, prices or token limits. An interrupted
+answer estimates only what arrived. Provider-reported counts, including explicit
+zeroes, remain measurements. Separate answers keep separate hashed receipts even
+if a connected service repeats its own answer id.
+Opaque reasoning replay in the input leaves its input estimate unknown. Role or
+metadata frames alone do not establish output on a cut stream; a normally
+finished empty answer can honestly estimate zero output.
+
+## How to turn telemetry off now — /settings stops sending immediately
+
+On the *display* tab of `/settings`, turn the `telemetry` switch off. It writes
+`telemetry = off` to your profile and stops sending immediately: no new event is
+spooled and later periodic and exit flushes send nothing. Turning it back on takes
+effect the next time codeaf starts. A request already on the wire may complete;
+counts already queued locally stay unsent while it is off.
+
+Other ways to turn the counts off: `CODEAF_TELEMETRY=off`, `DO_NOT_TRACK=1`,
+`telemetry = off` in the project's `.codeaf/config.json` (a project may only turn it
+off), or an empty `CODEAF_TELEMETRY_ENDPOINT`. Every switch also caps the Model Pool
+at `read`: its index is still fetched and nothing is sent. Dirty or unstamped builds
+and test binaries never report.
+
+`codeaf telemetry` is no longer a command. It exits with an error naming the off
+switches and `docs/TELEMETRY.md`, which lists what is sent. The former `status`, `info`
+and `show` verbs were removed. Unsent events can be read directly in
+`~/.codeaf/telemetry/spool.jsonl`.
 
 ## Reading a plan by hand — codeaf plan new, show, revise and run
 
@@ -1115,7 +2057,7 @@ on every command.
 | `--budget N` | `--token-budget N` | *budget* is a word about **money** everywhere else here — `CODEAF_DAILY_BUDGET`, `/budget`, `--max-cost` — so `--budget 150000` read as $150,000 |
 | `--run-budget N` | `--total-token-budget N` | the same, for the whole-run wall |
 | `--turns N` | `--max-turns N` | it is a limit, and every other limit says so |
-| `--max-seconds N` | `--timeout 2m` | one duration flag, one spelling, on `do`, `exec`, `plan run` and `wake` |
+| `--max-seconds N` | `--timeout 2m` | one duration flag, one spelling, on `do`, `exec` and `plan run` |
 | `--brief` | `--instructions` | it writes a self-contained instruction for every step |
 | `--contracts=false` | `--no-method` | a boolean that defaults on needs a negative spelling, and what it turns off is a **working method** |
 | `--ensemble 0\|-1\|N` | `--passes auto\|off\|N` | a tri-state is words, not magic integers |
@@ -1146,37 +2088,81 @@ a negative count is refused too. The command's own usage follows the line, and t
 short block of labelled rows. It needs no key and spends nothing.
 
 ```
-codeaf doctor [--db path]
+codeaf doctor [--db path] [--fix]
 ```
 
 Every row is labelled in the words a developer would search for:
 
 ```
+key              set · OPENROUTER_API_KEY
 store            /home/you/.codeaf/graph.db · 496 KiB
 resident         this terminal while open
-background timer not installed · last wake not yet
 spend            rail $20.00
 model calls      /home/you/.codeaf/logs/calls.jsonl · 26 KiB
 ```
 
-`store` names the file the journal and every derived table live in, and how big it is —
-`· not created` on a machine that has not made one yet. `background timer` is the row about
-the five-minute pass: whether it is installed, when it last woke, when it next checks, and
-`· checks look stalled` when an installed one has not woken for several cadences. `spend`
+`key` comes first: whether a default-service key is present, and where it came
+from — never the key itself. `store` names the file the journal and every derived table
+live in, and how big it is — `· not created` on a machine that has not made one yet. `spend`
 is the day against its limit, and `model calls` is where the call log is and what it
-weighs. A machine with charters or unanswered questions on it prints a `standing` row too.
+weighs. `store` used to read `brain` — nobody looking for where their data lives searches
+for a brain.
 
-Both of the first two labels are recent. `store` used to read `brain` — nobody looking for
-where their data lives searches for a brain — and `background timer` used to be named after
-a piece of the *other* product in this binary, which is not a thing the chat has at all.
+**There is no background timer row any more.** Earlier versions printed one about a
+five-minute pass an operating-system timer ran, and a `standing` row counting what that
+pass kept; codeaf no longer installs anything on the machine, so there is nothing for
+either row to read.
 
 **It leaves out what it has not measured.** A machine that has spent nothing today prints
 the limit and no figure beside it, rather than `$0.00` — a zero nobody measured reads as a
-machine that counted, which is the opposite of the truth. Same for the counts beside it:
-nothing to say is nothing printed.
+machine that counted, which is the opposite of the truth.
 
 That command is about this *install*. `/status` in the chat is about the conversation you
 are in. They are related and they are not the same reading.
+
+## Doctor provider key, git identity, gh sign-in and Windows Git Bash checks
+
+On every OS, `codeaf doctor` checks OpenRouter key auth without making a model call. Its
+`provider key` row reports `ok`, `invalid`, or `unknown`; an offline endpoint or a
+two-second timeout is `unknown`. An invalid key says
+`Your OpenRouter key stopped working. Sign in again.` Connect OpenRouter again.
+The `key` row above it still names the credential's source without printing it.
+
+Doctor on every OS, and the app wire's `health.check` on Windows, report git availability,
+`git config user.name`, `git config user.email`, and `gh auth status`. Each command
+has a two-second deadline. Fix identity with
+`git config --global user.name "Your Name"` and
+`git config --global user.email "you@example.com"`. Fix gh sign-in with
+`gh auth login --web`. Missing gh is information; install GitHub CLI when you need
+GitHub workflows. These probes inherit your normal environment, including
+`GH_TOKEN`; model shells continue to filter credentials.
+
+On Linux and macOS, desk setup and health reads run no git or gh commands,
+so they cannot prompt for access to gh credentials in the login Keychain. These
+command checks run only when you explicitly run `codeaf doctor`. Missing gh
+does not change its exit code.
+
+On Windows the same health checks use codeaf's shell resolver to find native Git
+Bash. Install Git for Windows or set `CODEAF_BASH` to its `bash.exe`. A package
+manager's git shim lookup has its own three-second ceiling. WSL's launcher does
+not count as Git Bash. Windows sign-in links and file opens use the Windows
+file protocol handler.
+
+## I deleted my codeaf home while the engine was stopping
+
+A running process remembers its original home directory. If you remove it or
+replace it with a different directory, attempts to make an identity or device
+refuse with `codeaf home was removed or replaced; restart codeaf to use the current folder`.
+Late saving work does not make a new identity there. If the engine is already
+stopping and still closing chats, it exits promptly when its original home is
+removed. With the home intact, stopping keeps its usual saving order and limits.
+A new process can still create a home on first use.
+
+## Repair a busy engine store or sync state — codeaf doctor --fix
+
+When an engine store lock or cross-computer sync issue exists on this computer, `codeaf doctor` adds `engine store` and `sync` rows naming a busy store holder (`busy · held by <command>, pid <pid>`), an `unfinished continue · chat <id>`, `duplicate rows · chat <id>`, or a `lapsed hold on this computer · chat <id>`. Healthy stores and clean sync state print nothing.
+
+Without `--fix`, `codeaf doctor` changes nothing. `codeaf doctor --fix` releases unfinished continues started by this computer, and retires duplicate branch copies whose turns are all already in the main chat, printing one `fixed:` line for each repair. A store lock whose process has ended is already free, so doctor neither reports nor removes it, and a busy store waits for its holder to finish or quit. It never touches another computer's live hold and never deletes a turn that exists only in the copy or scratch folder it inspects.
 
 ## codeaf help, and the verbs that take no flags at all
 
@@ -1206,3 +2192,99 @@ An empty quoted argument, whitespace-only arguments, or empty piped input are
 rejected before planning or model work starts. Supply the goal as command
 arguments or pipe it through standard input; a single `-` explicitly selects
 standard input. A missing goal is not a request for the model to invent work.
+
+## A brief containing literal -- or words that look like flags
+
+For delegated programs such as `codeaf senior-dev`, the first standalone `--`
+ends flag parsing. Every argument after it belongs to the brief, including
+another literal `--`. For example, `codeaf senior-dev -- --` supplies the brief
+`--`; `codeaf senior-dev -- --max-cost 2` supplies the words `--max-cost 2`
+as the brief rather than setting a cost ceiling. Put ceilings before the first
+`--` when using this form.
+
+## Do receipt tokens and spending after an incomplete turn
+
+On `codeaf do`'s default run road, paid calls remain in `tokens.in`, `tokens.out`
+and the spend total when a later call fails in the same turn. Auxiliary summary
+calls count too. A worker settles outstanding provider receipts before reporting
+its final totals. With no receipt outstanding, it adds no receipt wait to the
+ending. Otherwise it waits at most the provider's existing receipt deadline and keeps
+the figures already received when a receipt cannot be settled. An incomplete
+receipt therefore reports the work's paid calls as well as its failure reason.
+
+## Desktop messages with an invalid client id
+
+The desktop app refuses a message with an invalid `client_id` as `bad_params`
+before opening its conversation or starting a turn. This applies to creating an
+agent, sending, queueing and steering. An id must be valid UTF-8, at most 256
+bytes, with no control characters. Client ids correlate entries with messages;
+they are not idempotency keys, and repeated ids are allowed.
+## What background processes are still running
+
+Run `codeaf services` in the terminal to list long-running services started here
+and not yet stopped, with each name, status, age, health check and log path.
+`codeaf services stop <name>` stops a named service. If none are running, the
+command says `nothing is being kept running.`
+
+For the current chat's background commands, watches or renders, use `/processes`
+in that chat. Click a process to open its log. The sidebar shows only running
+processes; finished logs remain available on demand without an ended count.
+
+## Desktop app quit and saving helpers
+
+Saving helpers started by the desktop app use a one-minute idle limit. While a
+reply is running or a save is still in progress, the app's engine sends a light
+health request about every 20 seconds to the helpers it started, so they stay
+ready. An idle app sends none: its saving helper exits after about one minute
+and stops using the processor, and the next save starts it again, which can add
+a short delay to that save. These requests never start or restart a helper, and
+failures are ignored.
+
+After the engine quits or is killed, the requests stop. Its saving helpers exit
+by themselves after about one minute without activity. Quit sends no shutdown
+request to a saving helper, so another window can continue saving through it;
+that activity delays its idle exit. A real saving operation starts a helper again
+when needed.
+
+A helper already running when the app connects keeps its existing idle limit.
+Terminal and command-line helpers keep their normal ten-minute idle limit.
+
+## Crew proposals in the desktop app stream beside the chat
+
+**Bring in helpers** asks the conversation's own model about the work without
+starting a turn or changing the chat's history or model context. The proposal
+arrives in complete lines, with its size and name before its helpers. Proposal
+generation asks for reasoning to be off, or the lowest level the provider supports.
+Your chat's reasoning setting stays the same. The default
+is the smallest useful crew, usually one to three helpers. Separate teams are
+proposed only for separate streams of work that each need multiple people.
+Each helper's brief describes what it is responsible for, and an accepted crew
+joins on standby with nobody started.
+
+The final **Bring in helpers** ask still offers **Make the crew**, **Edit**, and
+**Keep it one agent**. If the stream stops after at least one helper, the ask
+keeps those helpers and says "Stopped after 2 helpers", with the actual count.
+An answer with no usable helpers leaves one quiet notice. Proposed handles are
+limited to 12 characters. Longer model-proposed handles are shortened at the last
+hyphen that fits, or to the first 12 characters, with numbering for clashes. A
+handle you type in the proposal's card may be up to 24 characters.
+
+Accepting a proposal keeps this conversation as manager and creates one flat
+crew. All helpers are seated under their approved handles before creation returns.
+Duplicate helper handles are refused before a crew is made. An automatic manager
+handle that clashes with a helper gets a free handle; the manager remains the same
+conversation. If setup fails after the crew is made, accepting the same proposal
+continues seating its missing helpers and reuses their original starts. Repeating
+a completed acceptance returns the same crew. Proposed reporting handles are recorded on members. Team groups do not
+create nested crews yet.
+
+## Log what codeaf asks GitHub (CODEAF_GITHUB_LOG, rate limit)
+
+Set `CODEAF_GITHUB_LOG` to a file to get one JSON line for each GitHub request
+codeaf makes: when, which factory route or loop caused it (`caller`), the method,
+the endpoint with names taken out (`/repos/:owner/:repo/issues/:n`), the status,
+and the rate limit GitHub reported (`res`, `rem`, `used`). A 304 does not count
+against the limit. `"m":"GH"` is a `gh` the engine ran. It is off by default. It
+never holds a token, a query, a body, a repository name or a file path. A `gh` run
+by an agent's own shell command is not in it: a jump in `used` between two lines
+that the lines do not explain was spent somewhere else on the same account.

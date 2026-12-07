@@ -22,6 +22,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/trace"
+
+	"github.com/Agent-Field/codeaf/internal/providerhttp"
 )
 
 var refreshLocks struct {
@@ -47,7 +49,7 @@ func ClientWithOptions(profileDir string, options Options) *http.Client {
 	if options.HTTPClient != nil {
 		timeout = options.HTTPClient.Timeout
 	}
-	return &http.Client{Transport: transport, Timeout: timeout}
+	return &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: providerhttp.CheckRedirect}
 }
 
 // Translate authenticates every backend request and translates the provider
@@ -706,7 +708,9 @@ func translateResponse(response *http.Response, wantsStream bool) (*http.Respons
 				_, writeErr := fmt.Fprintf(writer, "data: %s\n\n", encoded)
 				return writeErr
 			})
-			if err == nil && state.failure == nil {
+			// Only a mapped terminal event proves the Responses answer finished.
+			// A clean upstream EOF without one must reach the provider as a cut.
+			if err == nil && state.terminal && state.failure == nil {
 				_, err = io.WriteString(writer, "data: [DONE]\n\n")
 			}
 			_ = writer.CloseWithError(err)

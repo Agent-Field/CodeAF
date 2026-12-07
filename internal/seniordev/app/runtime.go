@@ -55,7 +55,12 @@ type turn struct {
 	LoadInstructions    func(context.Context) []string
 	Tools               []steploop.ToolDefinition
 	Execute             func(context.Context, steploop.ToolCall) (steploop.ToolResult, error)
-	BetweenStepReminder func() string
+	// BetweenStepReminder answers words to save before the next model call and
+	// the receipt to give once they are saved (steering.go).
+	BetweenStepReminder func() (string, func())
+	// PromptSaved is called once the turn's prompt is saved, for a prompt that
+	// carries words somebody is owed a receipt for.
+	PromptSaved         func()
 	AfterAssistant      func(context.Context, string)
 	CompactionDecisions compaction.DecisionSink
 	ModelRequests       modelRequestSink
@@ -150,7 +155,7 @@ func (runtime *runtimeAdapter) emitTurnProvenance(configured turn) {
 func (runtime *runtimeAdapter) compactionProvenance(configured turn) map[string]any {
 	cfg, err := runtime.config.overflowConfig()
 	if concrete, ok := runtime.backend.(*modelAPIBackend); ok && concrete != nil && err == nil {
-		cfg = concrete.withPinnedCapacity(cfg, configured.SessionID)
+		cfg = concrete.withPinnedCapacity(cfg, configured.ProviderID, configured.ModelID)
 	}
 	// Config accepts only the window policy or an empty value, so the policy
 	// in force is always the window.
@@ -182,7 +187,7 @@ func (runtime *runtimeAdapter) compactionProvenance(configured turn) map[string]
 		return record
 	}
 	marks := overflow.Watermarks(overflow.UsableInput{Cfg: cfg, Model: model})
-	if pinned, ok := concrete.pinnedCapacityFor(configured.SessionID); ok {
+	if pinned, ok := concrete.pinnedCapacityFor(configured.ProviderID, configured.ModelID); ok {
 		record["pinned_capacity_tokens"] = pinned
 	}
 	record["model_context_tokens"] = model.Limit.Context
@@ -193,11 +198,13 @@ func (runtime *runtimeAdapter) compactionProvenance(configured turn) map[string]
 	return record
 }
 
-func newConfiguredRuntime(workspace string, client backend, cfg *seniorDevConfig) *runtimeAdapter {
+// newConfiguredRuntime is the runtime for one run in workspace, its session
+// store in stateDir or, with that empty, in the workspace's own .senior-dev.
+func newConfiguredRuntime(workspace, stateDir string, client backend, cfg *seniorDevConfig) *runtimeAdapter {
 	runtime := &runtimeAdapter{
 		backend: client, config: cfg, workspace: workspace, now: time.Now,
 	}
-	runtime.durable, runtime.initErr = openDurableSessions(context.Background(), workspace)
+	runtime.durable, runtime.initErr = openDurableSessionsIn(context.Background(), workspace, stateDir)
 	if runtime.durable != nil && runtime.durable.bus != nil {
 		runtime.bus = runtime.durable.bus
 	} else {
@@ -298,6 +305,9 @@ func (runtime *runtimeAdapter) runTurn(ctx context.Context, request turn) (turnR
 	}
 	request.PromptPersisted = true
 	request.PromptMessageID = messageID
+	if request.PromptSaved != nil {
+		request.PromptSaved()
+	}
 	if request.ManageScratch {
 		releaseScratch := tool.AcquireShellScratch(request.SessionID)
 		defer releaseScratch()
@@ -519,12 +529,19 @@ type modelAPIBackend struct {
 	config         *seniorDevConfig
 	router         *adaptive.AdaptiveModelRouter
 	catalog        modelsdev.Catalog
+	// windowFor answers a model's window from the catalog codeaf keeps for
+	// this profile (config.CachedContextWindow), zero when it cannot say. It
+	// is asked only when models.dev cannot size the model
+	// ([seniorDevModels.sizedModel]); nil leaves models.dev the only source,
+	// which is what an injected engine test wants.
+	windowFor func(model string) int
 	// events receives the records the backend emits on its own, after
 	// configureTurn: the compaction-capacity pins (compaction_pin.go).
 	events *eventWriter
-	// pinnedCapacity is the per-session capacity a context-overflow rejection
-	// named (compaction_pin.go). A run is one process, so the map is the
-	// whole of the state.
+	// pinnedCapacity is the per-model capacity a context-overflow rejection
+	// named (compaction_pin.go). Every session routed to the same endpoint
+	// faces the same window, so one pin serves the whole run. A run is one
+	// process, so the map is the whole of the state.
 	pinMu          sync.Mutex
 	pinnedCapacity map[string]float64
 }

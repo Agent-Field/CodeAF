@@ -12,6 +12,8 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/trace"
+
+	"github.com/Agent-Field/codeaf/internal/providerhttp"
 )
 
 // ── THE ADAPTER BETWEEN A BELIEF AND A WIRE ─────────────────────────────────
@@ -444,7 +446,7 @@ func (c *Client) applyLaneChoice(prefs *providerPrefs, model string, knobs callK
 		// of a model is its CHEAPEST endpoint, so the ceiling vetoed every lane
 		// more than a quarter dearer than the cheapest — before the router had
 		// read the order at all. Recorded on 2026-09-11
-		// (docs/design/routing/ASSESSMENT-20260911.md): the belief asked for
+		//: the belief asked for
 		// GMICloud, Novita, Fireworks; the ceiling of $0.75 left one of them;
 		// the account's data policy excluded that one; 404. The frontier has
 		// already priced every lane it named with the person's own λ
@@ -645,7 +647,15 @@ func (c *Client) drawLaneChoice(knobs callKnobs, model string, request *ai.Reque
 // it is stamped. That is what makes the plan's set ([requestSet]) and the body's
 // set one fact rather than two that agree on a good day.
 func (c *Client) withLaneChoice(ctx context.Context, request *ai.Request) context.Context {
-	if request == nil || !c.carriesPreferences() || c.routing() == RoutingOff {
+	if request == nil || c.routing() == RoutingOff {
+		return ctx
+	}
+	// Demand lets a later sheet replace a weak negative capability answer; a
+	// terminal refusal cannot be replaced, so it wakes nothing.
+	if !lanes.PrefsRefused(c.config.BaseURL) {
+		lanes.Default().RecordRouting()
+	}
+	if !c.carriesPreferences() {
 		return ctx
 	}
 	if expectedAnswerFrom(ctx) == 0 {
@@ -891,14 +901,14 @@ func (f sheetFetcher) Fetch(ctx context.Context, url, bearer string) (io.ReadClo
 		request.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	// And this read is attributed like every other read this binary makes of
-	// the router — the values are the package's own constants and no caller
-	// carries them (attribution.go).
+	// the router — the app is this binary's own and no caller carries it
+	// (attribution.go).
 	ApplyAttribution(request.Header)
 	client := f.http
 	if client == nil {
-		client = &http.Client{Timeout: sheetTimeout}
+		client = &http.Client{Timeout: sheetTimeout, CheckRedirect: providerhttp.CheckRedirect}
 	}
-	response, err := client.Do(request)
+	response, err := providerhttp.Do(client, request)
 	if err != nil {
 		return nil, err
 	}

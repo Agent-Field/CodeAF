@@ -1,50 +1,20 @@
 package exec
 
 import (
-	"errors"
-	"fmt"
+	"context"
 	"io"
-	"os"
 	"os/exec"
-	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
+	commandshell "github.com/Agent-Field/codeaf/internal/shell"
 )
 
 const (
 	serviceTerminateGrace = 2 * time.Second
 	serviceStopPoll       = 20 * time.Millisecond
 )
-
-// ProcessStartTime is the platform identity helper used both when a service
-// is recorded and when it is re-adopted. Darwin and the other Unix targets
-// supported by codeaf expose lstart through ps; callers degrade safely when a
-// platform does not.
-func ProcessStartTime(pid int) (time.Time, error) {
-	if pid <= 0 {
-		return time.Time{}, errors.New("invalid pid")
-	}
-	command := exec.Command("ps", "-o", "lstart=", "-p", fmt.Sprint(pid))
-	// ps renders lstart in the caller's locale, which reorders month and day.
-	// Asking for C makes the one format we depend on the one we get; the
-	// day-first layouts below keep a platform that ignores the request usable.
-	command.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", "LC_TIME=C")
-	output, err := command.Output()
-	if err != nil {
-		return time.Time{}, err
-	}
-	raw := strings.Join(strings.Fields(string(output)), " ")
-	for _, layout := range []string{
-		"Mon Jan 2 15:04:05 2006", "Mon Jan _2 15:04:05 2006",
-		"Mon 2 Jan 15:04:05 2006", "Jan 2 15:04:05 2006", "2 Jan 15:04:05 2006",
-	} {
-		if parsed, parseErr := time.ParseInLocation(layout, raw, time.Local); parseErr == nil {
-			return parsed.UTC(), nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("parse process start time %q", raw)
-}
 
 // ProcessIdentityMatches protects re-adoption from PID reuse. A platform that
 // cannot expose start time reports an error; callers can preserve the process
@@ -60,13 +30,15 @@ func ProcessIdentityMatches(pid int, startedAt time.Time) (bool, error) {
 // StartDetachedService uses the same shell, log, session/process-group shape
 // as background jobs. No pipe or resident goroutine is created.
 func StartDetachedService(command, dir, logPath string) (int, time.Time, error) {
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	logFile, err := commandshell.OpenLog(logPath, 0o644)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
-	cmd := exec.Command("bash", "-lc", command)
-	configureDetachedCommand(cmd, dir, logFile)
-	if err := cmd.Start(); err != nil {
+	cmd, err := detachedCommand(executor.Host, context.Background(), dir, command, nil, logFile, 0)
+	if err == nil {
+		err = processgroup.Start(cmd)
+	}
+	if err != nil {
 		_ = logFile.Close()
 		return 0, time.Time{}, err
 	}
@@ -82,13 +54,26 @@ func StartDetachedService(command, dir, logPath string) (int, time.Time, error) 
 	return pid, started, nil
 }
 
-func configureDetachedCommand(cmd *exec.Cmd, dir string, output io.Writer) {
-	cmd.Dir = dir
-	cmd.Stdout = output
-	cmd.Stderr = output
-	// A new session is also a new process group. It preserves group-wide job
-	// teardown and lets an adopted service survive the chat terminal closing.
-	processgroup.ConfigureDetached(cmd)
+// detachedCommand builds the shell command a background job or service runs
+// as: a login bash in dir, in a session of its own, writing to one shared
+// output. A new session is also a new process group; it preserves group-wide
+// job teardown and lets an adopted service survive the chat terminal closing.
+func detachedCommand(
+	seat executor.Seat, ctx context.Context, dir, command string, environment []string, output io.Writer, wait time.Duration,
+) (*exec.Cmd, error) {
+	bash, err := commandshell.Bash()
+	if err != nil {
+		return nil, err
+	}
+	cmd, err := seat.In(dir).Command(ctx, executor.ExecRequest{
+		Argv: append([]string{bash}, commandshell.PipefailArgs(bash, []string{"-lc"}, command)...), Env: environment,
+		Group: executor.GroupSession, WaitDelay: wait,
+	})
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdout, cmd.Stderr = output, output
+	return cmd, nil
 }
 
 // StopServiceProcess terminates the whole detached session, preserving the
@@ -106,25 +91,21 @@ func StopServiceProcess(pid int, startedAt time.Time) error {
 		return nil
 	}
 	if matched, err := ProcessIdentityMatches(pid, startedAt); err != nil || !matched {
-		return nil
+		return unverifiedServiceStop(pid)
 	}
-	if err := processgroup.Terminate(pid); err != nil {
+	if err := serviceTerminate(pid); err != nil {
 		return err
 	}
 	deadline := time.Now().Add(serviceTerminateGrace)
-	for serviceLeaderAlive(pid) && time.Now().Before(deadline) {
+	for serviceTreeAlive(pid) && time.Now().Before(deadline) {
 		time.Sleep(serviceStopPoll)
 	}
-	if serviceLeaderAlive(pid) {
+	if serviceTreeAlive(pid) {
 		if err := processgroup.Kill(pid); err != nil {
 			return err
 		}
 	}
-	// One last sweep of anything the session leader left behind. Best effort:
-	// the group is commonly already gone, and a stop must not fail for saying
-	// so twice.
-	_ = processgroup.Kill(pid)
-	return nil
+	return finishServiceStop(pid)
 }
 
 // serviceLeaderAlive asks about the leader rather than the group: a group

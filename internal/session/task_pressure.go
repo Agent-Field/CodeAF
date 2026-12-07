@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 	"strconv"
@@ -280,6 +281,67 @@ type runAdmission struct {
 	lanes    *TaskLanes
 }
 
+// HeldWhy is the last refused start in a person's words: which ceiling held
+// it, what this computer read, and the setting that moves it. "" until a start
+// has been refused.
+func (g *runAdmission) HeldWhy() string { return g.governor.heldWhy() }
+
+// admissionHeldWhy is a gate's [runAdmission.HeldWhy], "" for a gate that
+// cannot say one.
+func admissionHeldWhy(gate RunAdmission) string {
+	if words, ok := gate.(interface{ HeldWhy() string }); ok {
+		return words.HeldWhy()
+	}
+	return ""
+}
+
+// heldWhy is the governor's last refusal as [runAdmission.HeldWhy] says it.
+func (g *admissionGovernor) heldWhy() string {
+	if g == nil {
+		return ""
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return machineBusyWords(g.heldBy, g.sample, g.maxLoad, g.minFreeMB)
+}
+
+// machineBusyWords says why the machine gate holds a start, in the words a
+// person reads beside a queued task. A HOLD IS NEVER SILENT: a task that waits
+// says what it waits for and which setting moves that, or a queue that never
+// moves reads as broken. "" is no ceiling named.
+func machineBusyWords(heldBy string, reading machineReading, maxLoad float64, minFreeMB int) string {
+	switch heldBy {
+	case config.KeyTaskMaxLoad:
+		return fmt.Sprintf("Waiting for this computer to be less busy · load is %.1f per core and a task starts below %g (%s)", reading.loadPerCore, maxLoad, config.KeyTaskMaxLoad)
+	case config.KeyTaskMinFreeMB:
+		return fmt.Sprintf("Waiting for free memory · %d MiB is free and a task starts with %d MiB (%s)", reading.availableMB, minFreeMB, config.KeyTaskMinFreeMB)
+	}
+	return ""
+}
+
+// taskWaitingWords is a waiting word as a person reads it: why, given the
+// gate's own sentence when it has one, and the word itself otherwise.
+// WaitingWords is why this task waits as a person reads it ([taskWaitingWords]),
+// "" once it has ended or when nothing holds it.
+func (n TaskNotice) WaitingWords() string {
+	if n.State.settled() {
+		return ""
+	}
+	return taskWaitingWords(n.Waiting, n.WaitingWhy)
+}
+
+func taskWaitingWords(word, why string) string {
+	switch {
+	case word == "":
+		return ""
+	case strings.TrimSpace(why) != "":
+		return why
+	case word == waitingMachineBusy:
+		return "Waiting for this computer · " + waitingMachineBusy + " (" + config.KeyTaskMaxLoad + ", " + config.KeyTaskMinFreeMB + ")"
+	}
+	return "Waiting · " + word
+}
+
 // NewRunAdmission builds the machine gate for either run door. Zeroing both
 // ceilings gives the engine a nil gate, the governor's existing off rule.
 func NewRunAdmission(maxLoad float64, minFreeMB int, lanes *TaskLanes) RunAdmission {
@@ -365,7 +427,7 @@ func newAdmissionGovernor(maxLoad float64, minFreeMB int) *admissionGovernor {
 	return &admissionGovernor{
 		maxLoad:   maxLoad,
 		minFreeMB: minFreeMB,
-		read:      hostReading,
+		read:      readHost,
 		now:       time.Now,
 	}
 }
@@ -378,7 +440,7 @@ func newAdmissionGovernorForProfile(maxLoad float64, minFreeMB int, profileDir s
 	governor := newAdmissionGovernor(maxLoad, minFreeMB)
 	// An empty profile selects the ordinary CODEAF_HOME profile too.
 	if governor == nil {
-		governor = &admissionGovernor{read: hostReading, now: time.Now}
+		governor = &admissionGovernor{read: readHost, now: time.Now}
 	}
 	governor.settings = func() (float64, int) {
 		return config.TaskAdmissionLimitsAt(profileDir, maxLoad, minFreeMB)
@@ -562,6 +624,15 @@ func (g *admissionGovernor) footprintLocked() int {
 	}
 	return max(share, g.peakShareMB)
 }
+
+// readHost is the reading every governor is built over, and it is a variable
+// for one reason: a test of HELD work needs the hold to be there at the first
+// StartTask, before any governor exists for it to reach into through the
+// `read` field, and on a host with no /proc — macOS — the real reading is
+// unknown and an unknown reading holds nothing. A test states its machine
+// here (littleMemoryHost in task_pressure_test.go) and restores this when it
+// ends. Nothing outside a test assigns it.
+var readHost = hostReading
 
 // hostReading asks this machine what it is carrying. Every part is read
 // independently, and a part that cannot be read is reported as zero rather

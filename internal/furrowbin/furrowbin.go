@@ -10,6 +10,7 @@
 // the reader's, and the pages that described it had to hedge every sentence. So
 // the binary rides along, and the only thing that still varies is whether a
 // particular folder has been attached with `furrow watch`.
+// Native Windows carries the same engine contract as Linux and macOS.
 //
 // The bytes get here in three moves, and each one is somewhere else:
 //
@@ -35,7 +36,9 @@ package furrowbin
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -83,32 +86,79 @@ func Embedded() bool {
 }
 
 var (
-	ensureOnce sync.Once
+	ensureMu   sync.Mutex
 	ensurePath string
-	ensureErr  error
 )
 
 // Ensure puts the embedded furrow on disk if it is not already there and
 // returns the path to it.
 //
-// It is memoised for the life of the process because it sits in front of belt
-// construction, where it is asked once per session and would otherwise cost a
-// stat each time; the first call in a fresh state root costs one decompression
-// and one six-megabyte write, and every call after that on every later boot
-// costs one stat.
+// The answer is remembered for the life of the process because it sits in front
+// of belt construction, where it is asked once per session, and the first call
+// in a fresh state root costs one decompression and one six-megabyte write. A
+// remembered path is only trusted while its file is still there: a state root
+// that was cleaned or replaced under a long-lived process would otherwise leave
+// every later seal spawning a program that no longer exists. The steady state
+// is one stat.
 func Ensure() (string, error) {
-	ensureOnce.Do(func() { ensurePath, ensureErr = extract() })
-	return ensurePath, ensureErr
+	ensureMu.Lock()
+	defer ensureMu.Unlock()
+	if ensurePath != "" && installed(ensurePath) {
+		return ensurePath, nil
+	}
+	path, err := extract()
+	ensurePath = path
+	return path, err
 }
 
 // extract is Ensure's one-time body: find the carried bytes, then put them
 // where the state root keeps them.
+//
+// THE STEADY STATE NEVER HOLDS THE ARCHIVE IN MEMORY. The name the file lives
+// under is stamped with a hash of the embedded archive, and it used to be
+// computed from a copy of those six megabytes made on every start of every
+// codeaf process that asked for furrow (including the desktop engine
+// when it checks what moving chats needs): a six-megabyte heap allocation that
+// raised the process's collector target for as long as it lived, and the
+// embedded pages read in on top of it. The hash is now streamed from the
+// embedded file in small pieces, which gives the same twelve digits and so the
+// same file name, and the bytes are copied out only when that file is not there
+// yet and has to be written.
 func extract() (string, error) {
-	archive, err := staged.ReadFile(stagedName())
+	name := stagedName()
+	stamp, err := stagedStamp(name)
 	if err != nil {
 		return "", ErrNotEmbedded
 	}
-	return extractInto(home.Join("bin"), Version(), archive)
+	dir, version := home.Join("bin"), Version()
+	if path := installName(dir, version, stamp); installed(path) {
+		return path, nil
+	}
+	archive, err := staged.ReadFile(name)
+	if err != nil {
+		return "", ErrNotEmbedded
+	}
+	return extractInto(dir, version, archive)
+}
+
+// stagedStamp is [stamp] of the embedded archive at name, read through the file
+// rather than into a slice.
+func stagedStamp(name string) (string, error) {
+	file, err := staged.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	return streamStamp(file)
+}
+
+// streamStamp is [stamp] of everything r yields, without holding it.
+func streamStamp(r io.Reader) (string, error) {
+	hash := sha256.New()
+	if _, err := io.Copy(hash, r); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil))[:stampLength], nil
 }
 
 // extractInto is the part with the laws in it, and it takes its directory and
@@ -116,14 +166,16 @@ func extract() (string, error) {
 // the real one has exactly one of — a fresh state root, a version already
 // there, an older version beside it, a root that cannot be written to.
 func extractInto(dir, version string, archive []byte) (string, error) {
-	// THE PATH IS STAMPED WITH THE VERSION, AND THAT IS WHAT MAKES REPLACING A
-	// RUNNING BINARY IMPOSSIBLE RATHER THAN CAREFUL. A codeaf that upgrades
-	// its pinned furrow writes a file with a new name; the old one keeps its
-	// inode and any furrow still running out of it keeps running. This repo has
-	// paid the other bill twice — a binary written over in place is a process
-	// killed with signal 9 on macOS the moment it next pages in — and the
-	// lesson generalises past codeaf's own binary to any binary it writes.
-	path := filepath.Join(dir, "furrow-"+version)
+	// THE PATH IS STAMPED WITH THE VERSION AND THE ARCHIVE'S HASH, AND THAT IS
+	// WHAT MAKES REPLACING A RUNNING BINARY IMPOSSIBLE RATHER THAN CAREFUL. A
+	// codeaf that carries a different furrow writes a file with a different
+	// name; the old one keeps its inode and any furrow still running out of it
+	// keeps running. This repo has paid the other bill twice — a binary written
+	// over in place is a process killed with signal 9 on macOS the moment it
+	// next pages in. The hash is what the version alone cannot say: furrow is
+	// built from source now and its version does not move with every change, so
+	// a machine holding furrow-0.1.0 would trust the old engine forever.
+	path := installPath(dir, version, archive)
 
 	// One stat is the steady state. A file at this path is complete by
 	// construction — it got there by rename, below, and a rename either
@@ -131,7 +183,7 @@ func extractInto(dir, version string, archive []byte) (string, error) {
 	// its executable bit are the whole check. Hashing six megabytes on every
 	// boot to re-learn what the build already verified against the pin would
 	// be paying twice for one fact.
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 && info.Size() > 0 {
+	if installed(path) {
 		return path, nil
 	}
 
@@ -169,6 +221,38 @@ func extractInto(dir, version string, archive []byte) (string, error) {
 	}
 	return path, nil
 }
+
+// installed says the file at path is a complete furrow: an ordinary,
+// executable, non-empty file.
+func installed(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && installedFile(info)
+}
+
+func installedFile(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0) && info.Size() > 0
+}
+
+// installPath is the one place the extracted file's name is decided:
+// furrow-<version>-<stamp>. The stamp is hashed from the embedded archive
+// bytes, which Ensure reads once per process, never from the extracted file.
+func installPath(dir, version string, archive []byte) string {
+	return installName(dir, version, stamp(archive))
+}
+
+// installName is installPath for a stamp already in hand.
+func installName(dir, version, stamp string) string {
+	return filepath.Join(dir, "furrow-"+version+"-"+stamp+executableSuffix())
+}
+
+// stamp is the first twelve hex digits of the archive's sha256: enough that two
+// engines never share a name, short enough to read in a directory listing.
+func stamp(archive []byte) string {
+	sum := sha256.Sum256(archive)
+	return hex.EncodeToString(sum[:])[:stampLength]
+}
+
+const stampLength = 12
 
 // decompress inflates the staged archive. It is a plain gzip stream of the
 // artifact's own bytes and nothing else — no container format, because there is
@@ -210,3 +294,11 @@ func Compress(binary []byte) ([]byte, error) {
 // The build needs it for a platform it is cross-compiling to, which is why it
 // takes the platform rather than reading runtime's.
 func StagedFileName(platform string) string { return "furrow-" + platform + ".gz" }
+
+// executableSuffix lets Windows execute the extracted engine directly (K1).
+func executableSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}

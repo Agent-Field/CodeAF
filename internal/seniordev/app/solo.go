@@ -16,8 +16,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/seniordev/baked"
 	"github.com/Agent-Field/codeaf/internal/seniordev/engine/msgmodel"
+	"github.com/Agent-Field/codeaf/internal/seniordev/engine/steploop"
+	"github.com/Agent-Field/codeaf/internal/seniordev/netpolicy"
 	"github.com/Agent-Field/codeaf/internal/seniordev/project"
 	"github.com/Agent-Field/codeaf/internal/seniordev/tool"
 )
@@ -113,10 +116,13 @@ func (candidate *frozenCandidate) describe() string {
 	if candidate == nil {
 		return "nothing frozen"
 	}
-	return fmt.Sprintf(
-		"%d bytes across %d file(s), tree %s",
-		candidate.PatchBytes, candidate.PatchFiles, shortSHA(candidate.TreeSHA),
-	)
+	description := fmt.Sprintf("across %d file(s), tree %s", candidate.PatchFiles, shortSHA(candidate.TreeSHA))
+	// The snapshot recorder supplies changed paths without patch text. Its
+	// absent byte count must not claim a measured size of zero in the ending.
+	if candidate.PatchBytes > 0 {
+		description = fmt.Sprintf("%d bytes %s", candidate.PatchBytes, description)
+	}
+	return description
 }
 
 func shortSHA(value string) string {
@@ -216,6 +222,9 @@ func (runner *pipeline) soloIntake(goal string) error {
 	if err := os.WriteFile(specPath, []byte(goal), 0o644); err != nil {
 		return fmt.Errorf("solo intake: %w", err)
 	}
+	// Read back at once, so the brief can be written again from the first
+	// moment something could remove it.
+	_, _ = runner.readNote(seniorDevSpec)
 	runner.events.stage("intake", "captured", map[string]any{
 		"spec_path": ".senior-dev/spec.md", "spec_bytes": len(goal),
 	})
@@ -232,7 +241,7 @@ func (runner *pipeline) soloConverse(
 	defer cancel()
 	prompt, err := adaptSoloPrompt(
 		runner.recorder,
-		buildSoloPrompt(goal, runner.readPinnedCommand(), ".senior-dev/checklist.md"),
+		buildSoloPrompt(goal, runner.readPinnedCommand(), ".senior-dev/checklist.md", !netpolicy.Current().Restricted()),
 	)
 	if err != nil {
 		return err
@@ -246,7 +255,9 @@ func (runner *pipeline) soloConverse(
 			// A turn that errored may still have submitted before it died; the
 			// freeze is what decides, not the error.
 			if state.candidate() == nil {
-				if errors.Is(context.Cause(workCtx), errSoloLanding) {
+				// A work-window deadline may race with an upstream refusal. The
+				// landing allowance cannot make the refused credential usable.
+				if !authenticationTurnError(err) && errors.Is(context.Cause(workCtx), errSoloLanding) {
 					outcome.TerminalTrigger = "landing-window"
 					return runner.soloLandingTurn(ctx, goal, state, outcome)
 				}
@@ -286,9 +297,13 @@ func (runner *pipeline) soloConverse(
 					"attempt": attempt, "transport_retries": recoveryRetries,
 					"error": err.Error(),
 				})
-				if landErr := runner.soloLandingTurn(ctx, goal, state, outcome); landErr != nil {
-					runner.note("[senior-dev] implement: landing after a turn error also failed: " +
-						landErr.Error() + "\n")
+				// A refused credential cannot pay for a landing turn either.
+				// Local finalization still runs through soloShip on every ending.
+				if !authenticationTurnError(err) {
+					if landErr := runner.soloLandingTurn(ctx, goal, state, outcome); landErr != nil {
+						runner.note("[senior-dev] implement: landing after a turn error also failed: " +
+							landErr.Error() + "\n")
+					}
 				}
 				if state.candidate() != nil {
 					return nil
@@ -314,6 +329,14 @@ func (runner *pipeline) soloConverse(
 				"attempt": attempt, "correction": leakCorrections,
 			})
 			prompt = soloToolLeakPrompt()
+			continue
+		}
+		// A MESSAGE WAITING WHEN THE MODEL STOPS IS ITS NEXT PROMPT, in place of
+		// a nudge and without counting as one: it did not stall, somebody spoke
+		// to it (steering.go).
+		if steer, saved := runner.takeSteering(); steer != "" {
+			prompt = steer
+			runner.promptSaved = saved
 			continue
 		}
 		findings := runner.soloUnsubmittedFindings(state.baseSHA)
@@ -343,7 +366,14 @@ func (runner *pipeline) soloConverse(
 }
 
 func (runner *pipeline) soloTurn(ctx context.Context, goal, prompt string) (turnResult, error) {
+	// A PROMPT THAT CARRIES STEERING owes its receipt once it is saved; the
+	// receipt is this turn's alone.
+	saved := runner.promptSaved
+	runner.promptSaved = nil
 	if runner.turnForTest != nil {
+		if saved != nil {
+			saved()
+		}
 		return runner.turnForTest(ctx, goal, prompt)
 	}
 	markdown, ok := baked.GetBakedAgent("coder")
@@ -370,10 +400,22 @@ func (runner *pipeline) soloTurn(ctx context.Context, goal, prompt string) (turn
 	configured.Tools = runner.runtime.definitionsFor(
 		configured.ProviderID, configured.ModelID, "coder", nil,
 	)
-	configured.Execute = runner.runtime.registry.Execute
+	// After every tool call the note files are read again: what they say is
+	// kept, and one a command removed is written back before the model reads
+	// it ([pipeline.tendNotes]).
+	execute := runner.runtime.registry.Execute
+	configured.Execute = func(ctx context.Context, call steploop.ToolCall) (steploop.ToolResult, error) {
+		result, err := execute(ctx, call)
+		runner.tendNotes()
+		return result, err
+	}
 	configured.SystemInstructions = runner.runtime.registry.SystemInstructions(ctx)
 	configured.LoadInstructions = runner.runtime.registry.SystemInstructions
 	configured.AfterAssistant = runner.runtime.registry.ClearInstructionClaims
+	// Messages from the person's side are taken before each model call
+	// (steering.go), never in the middle of one.
+	configured.BetweenStepReminder = runner.takeSteering
+	configured.PromptSaved = saved
 	response, err := runner.runtime.runTurn(ctx, configured)
 	runner.runtime.addCost(response.CostUSD)
 	return response, err
@@ -383,6 +425,13 @@ type turnRetryInfo struct {
 	Class        string
 	StatusCode   *uint64
 	ProviderCode string
+}
+
+// authenticationTurnError reads the upstream refusal even when the program's
+// gateway wraps it in a 502. A second turn would spend the same refused key.
+func authenticationTurnError(err error) bool {
+	status, ok := provider.StatusOf(err)
+	return ok && (status == 401 || status == 403)
 }
 
 // transientTurnError recognizes only failures for which a fresh model turn is
@@ -402,13 +451,26 @@ func transientTurnError(err error) (turnRetryInfo, bool) {
 	var failure *modelTurnError
 	if errors.As(err, &failure) {
 		text += " " + strings.ToLower(failure.responseBody)
+		// The model API reserves 401/403 for the program's local token. Its
+		// gateway can carry an upstream auth refusal under an outer 502,
+		// which another attempt with the same provider key cannot cure.
+		if authenticationTurnError(failure) {
+			return turnRetryInfo{}, false
+		}
 		if permanentProviderLimit(text) || failure.kind == msgmodel.ErrNameContextOverflow {
 			return turnRetryInfo{}, false
 		}
 		providerCode := providerErrorType(failure.responseBody)
-		info := turnRetryInfo{StatusCode: failure.statusCode, ProviderCode: providerCode}
-		if failure.statusCode != nil {
-			switch status := *failure.statusCode; {
+		statusCode := failure.statusCode
+		if statusCode == nil {
+			if status, ok := provider.StatusOf(failure); ok {
+				parsed := uint64(status)
+				statusCode = &parsed
+			}
+		}
+		info := turnRetryInfo{StatusCode: statusCode, ProviderCode: providerCode}
+		if statusCode != nil {
+			switch status := *statusCode; {
 			case status == 408:
 				info.Class = "request-timeout"
 			case status == 409:
@@ -565,12 +627,6 @@ func (runner *pipeline) soloUnsubmittedFindings(baseSHA string) []string {
 				"the tree differs from the starting commit in %d file(s)", change.files))
 		}
 	}
-	// Only the git recorder has an index to be unclean, and only it can act on
-	// the advice. Under --in-place nothing commits, so the finding would send
-	// the model after a step it cannot take.
-	if git, ok := runner.recorder.(*gitRecorder); ok {
-		findings = append(findings, git.statusFindings()...)
-	}
 	if pinned := runner.readPinnedCommand(); pinned == "" {
 		findings = append(findings,
 			"no pinned command was recorded in .senior-dev/pinned.txt — "+
@@ -578,7 +634,7 @@ func (runner *pipeline) soloUnsubmittedFindings(baseSHA string) []string {
 	} else {
 		findings = append(findings, "your pinned command is: "+pinned)
 	}
-	if _, err := os.Stat(filepath.Join(runner.workspace, ".senior-dev", "checklist.md")); err != nil {
+	if _, err := runner.readNote(seniorDevChecklist); err != nil {
 		findings = append(findings,
 			"no .senior-dev/checklist.md exists — the request's own requirements were never enumerated")
 	}
@@ -593,7 +649,7 @@ func plural(count int, singular, many string) string {
 }
 
 func (runner *pipeline) readPinnedCommand() string {
-	data, err := os.ReadFile(filepath.Join(runner.workspace, ".senior-dev", "pinned.txt"))
+	data, err := runner.readNote(seniorDevPinned)
 	if err != nil {
 		return ""
 	}
@@ -645,6 +701,9 @@ func (runner *pipeline) soloFreezeWithContext(
 		ChecklistSatisfied: submission.ChecklistSatisfied,
 	}
 	state.freeze(candidate)
+	// A FROZEN TREE TAKES NO DIRECTION, so the inbox closes the moment it is
+	// frozen and codeaf refuses later words with this reason (steering.go).
+	runner.closeInbox("it has handed in its work, and what it handed in is frozen")
 	// checklist_satisfied is the model's CLAIM; checklist_items/checklist_ticked
 	// are what the file actually says. They are recorded side by side and never
 	// reconciled: models routinely claim satisfaction without ticking a box, so
@@ -700,7 +759,8 @@ func (runner *pipeline) soloRecordTree(treeSHA, message string) (string, error) 
 
 // soloFrozenRef makes the frozen candidate reachable from outside this process,
 // so a hard kill between submit and finalize still has something to restore.
-const soloFrozenRef = "refs/senior-dev/submitted"
+// It is per worktree for the reason [soloStartRef] is.
+const soloFrozenRef = "refs/worktree/senior-dev/submitted"
 
 // soloTreeChange describes the whole working tree against the run's base.
 type soloTreeChange struct {
@@ -732,7 +792,7 @@ type soloChecklist struct {
 var soloChecklistItem = regexp.MustCompile(`^\s*(?:[-*]\s*)?\[([ xX])\]\s`)
 
 func (runner *pipeline) soloChecklistState() soloChecklist {
-	raw, err := os.ReadFile(filepath.Join(runner.workspace, ".senior-dev", "checklist.md"))
+	raw, err := runner.readNote(seniorDevChecklist)
 	if err != nil {
 		return soloChecklist{}
 	}

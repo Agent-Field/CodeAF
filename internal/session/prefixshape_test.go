@@ -36,9 +36,9 @@ type prefixShape struct {
 	build func(t *testing.T, config *Config)
 }
 
-// prefixShapes are the four the cost question is actually asked about: the
-// conversation somebody types into, the same conversation with approvals off,
-// and a task room at both of the depths a room can stand at.
+// prefixShapes measure the conversation somebody types into, that conversation
+// with approvals off, the manager with durable factory status, and a task room
+// at both depths a room can stand at.
 var prefixShapes = []prefixShape{{
 	name: "chat",
 	build: func(t *testing.T, config *Config) {
@@ -53,6 +53,12 @@ var prefixShapes = []prefixShape{{
 	build: func(t *testing.T, config *Config) {
 		conversationDoor(t, config)
 		config.AskConsent = false
+	},
+}, {
+	name: "factory manager",
+	build: func(t *testing.T, config *Config) {
+		conversationDoor(t, config)
+		config.FactoryRun = &savedManagerDoor{}
 	},
 }, {
 	// A room that may still hand parts of its own work out (task_run.go).
@@ -77,7 +83,7 @@ var prefixShapes = []prefixShape{{
 
 // conversationDoor wires what cmd/codeaf's interactive door wires, including the
 // two seams that decide whole sections of the page: somebody watching who can
-// answer a card, and a store for `stand` to leave something in.
+// answer a card, and a store for `automation` to leave something in.
 func conversationDoor(t *testing.T, config *Config) {
 	t.Helper()
 	config.AskConsent = true
@@ -87,8 +93,7 @@ func conversationDoor(t *testing.T, config *Config) {
 		return "", subharness.Usage{}, nil
 	}
 	config.OrchestrateRunner = func(context.Context, string, string, float64) (string, error) { return "", nil }
-	config.Standing = &Standing{}
-	config.standingItems = &fakeStanding{}
+	config.Automations = &Automations{Store: automationStoreFor(t), Zone: "UTC"}
 }
 
 // TestTheFixedPrefixOfEveryShapeIsMeasured prints the bill each door pays and

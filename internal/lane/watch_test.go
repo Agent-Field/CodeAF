@@ -123,11 +123,11 @@ func TestEveryPlanHasACeilingEvenWithNoChoiceAtAll(t *testing.T) {
 
 // TestTheSpreadIsFlooredAtTheLanesOwnVariability: a posterior's variance is the
 // variance of the ESTIMATE and a controller handed it would believe a tail
-// impossible — and the floor under it is how variable ONE ANSWER from THIS lane
+// impossible — and the floor under it is how variable ONE ANSWER from this test
 // is, not how variable the worst lane on the sheet is.
 func TestTheSpreadIsFlooredAtTheLanesOwnVariability(t *testing.T) {
 	certain := Belief{TTFT: Posterior{X: math.Log(400), P: 1e-12}, Rate: Posterior{X: math.Log(50), P: 1e-12}}
-	// Nothing published about this lane, so what a sure belief is floored at is
+	// Nothing published about this test, so what a sure belief is floored at is
 	// the prior about one draw.
 	certainly := PaceOf(certain)
 	if !near(certainly.First.Sigma, SpreadFloor) || !near(certainly.Gap.Sigma, SpreadFloor) {
@@ -284,7 +284,7 @@ func TestAFirstTokenPastTheCrossingIsHedged(t *testing.T) {
 	cost := plan.Alts[0].First.Mean() + plan.Lambda*plan.Alts[0].Extra + plan.Margin
 
 	// BOTH TESTS, because an act before the ceiling needs both (§B): the payoff
-	// crossing, and a silence abnormal for this lane. The tail mass is the
+	// crossing, and a silence abnormal for this test. The tail mass is the
 	// per-request false-act budget over the alarm opportunities this request's
 	// own shape offers, written out here from the error function so that the
 	// scripted crossing does not read the controller's own arithmetic back.
@@ -629,8 +629,8 @@ func TestTheCallsOwnPatienceIsWhatItMaySpendRescuingItself(t *testing.T) {
 // reversed rather than removed.
 //
 // WHY THE LAW IS NOT "EVERY WATCHED ROLE AFFORDS MORE THAN EVERY UNWATCHED
-// ONE". Patience varies thirty-fold WITHIN each group — `recall` waits 18
-// seconds and `talk` ninety, `probe` 45 and `standing` nine minutes — so no
+// ONE". Patience varies many-fold WITHIN each group — `talk` waits ninety
+// seconds and `media` nine minutes, `probe` 45 and `standing` nine minutes — so no
 // per-second price can make the totals order that way, and a price that did
 // would be saying a nine-minute wait is worth less than an eighteen-second one.
 // What a wait is worth is how long it is TIMES what a second of it is worth; the

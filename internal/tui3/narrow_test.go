@@ -33,7 +33,7 @@ func TestTheNarrowNavStillSaysWhereElseYouCanGo(t *testing.T) {
 	for _, width := range []int{50, 60, 80, 120, 160} {
 		bar := navPlaces(a, width, false)
 		for _, id := range barPages(a.navLit(), false) {
-			if !strings.Contains(" "+bar+" ", " "+id.word()+" ") && !pagesHold(a.navMore.folded, id) {
+			if !strings.Contains(" "+bar+" ", " "+navLabel(id)+" ") && !pagesHold(a.navMore.folded, id) {
 				t.Fatalf("at %d columns the nav drew\n\t%q\nand a person cannot reach %q from it, on the row or behind `more`", width, bar, id.word())
 			}
 		}
@@ -42,8 +42,8 @@ func TestTheNarrowNavStillSaysWhereElseYouCanGo(t *testing.T) {
 		}
 		// AND THE AIR IS HELD: two blank cells between two words, whatever the
 		// width, because what a narrow row gives up is words and never air.
-		if width >= 80 && !strings.Contains(bar, "home  teams  chats  sessions  spend  settings") {
-			t.Fatalf("at %d columns the nav drew\n\t%q\nand should carry the six places two cells apart", width, bar)
+		if width >= 120 && !strings.Contains(bar, "Home  Chats  AI teams  Activity  Memory  Automations  Spend  Settings") {
+			t.Fatalf("at %d columns the nav drew\n\t%q\nand should carry the eight places two cells apart", width, bar)
 		}
 		if strings.Contains(bar, "   ") {
 			t.Fatalf("at %d columns the nav drew\n\t%q\nwith the air between two words changed", width, bar)
@@ -70,9 +70,9 @@ func pagesHold(list []page, id page) bool {
 // never in a bare count a person cannot press.
 func TestANavTooNarrowForEveryWordFoldsIntoMore(t *testing.T) {
 	a := placeApp(t)
-	for _, width := range []int{34, 40, 48} {
+	for _, width := range []int{34, 40, 48, 80} {
 		bar := navPlaces(a, width, false)
-		if !strings.Contains(bar, a.page.word()) {
+		if !strings.Contains(bar, navLabel(a.page)) {
 			t.Fatalf("at %d columns the nav drew\n\t%q\nand folded the place you are standing in (%q)", width, bar, a.page.word())
 		}
 		if !strings.HasSuffix(bar, a.navMoreWord(a.pal)) || !a.navMore.span.pressable() {
@@ -80,7 +80,7 @@ func TestANavTooNarrowForEveryWordFoldsIntoMore(t *testing.T) {
 		}
 		missing := 0
 		for _, id := range barPages(a.page, false) {
-			if !strings.Contains(" "+bar+" ", " "+id.word()+" ") {
+			if !strings.Contains(" "+bar+" ", " "+navLabel(id)+" ") {
 				missing++
 				if !pagesHold(a.navMore.folded, id) {
 					t.Fatalf("at %d columns %q is off the row and not behind `more`", width, id.word())
@@ -100,8 +100,9 @@ func TestANavTooNarrowForEveryWordFoldsIntoMore(t *testing.T) {
 			t.Fatalf("at %d columns the nav is %d cells wide and runs past the frame", width, got)
 		}
 	}
-	// AND A NAV THAT CARRIED EVERYTHING FOLDS NOTHING.
-	for _, width := range []int{80, 120, 160} {
+	// AND A NAV THAT CARRIED EVERYTHING FOLDS NOTHING. Eight words need
+	// eighty-six columns, so eighty is a width that folds (above).
+	for _, width := range []int{86, 120, 160} {
 		if navPlaces(a, width, false); a.navMore.span.pressable() {
 			t.Fatalf("at %d columns every place is on the row and it still folds %v", width, a.navMore.folded)
 		}
@@ -167,7 +168,7 @@ func TestTheNarrowFootDropsWholeHintsAndNeverSlicesOne(t *testing.T) {
 // IT IS EMPTY, and the two entries it opened with are gone rather than
 // forgotten: `jobpage.go` and `taskrecord.go` both went onto [hintFit] with the
 // way out moved to the end of their key rows, where the ranked-clause fitter
-// keeps it (docs/design/polish/audit-jobs.md's hint rows). The map stays so the
+// keeps it. The map stays so the
 // second half of the law below — a file fixed but still named here — has
 // something to guard the day somebody needs the ledger again.
 var hintsStillCutByCharacter = map[string]string{}
@@ -304,20 +305,15 @@ func pulseLab(t *testing.T) (*app, time.Time) {
 	return a, now
 }
 
-// THE TOP LINE GIVES THINGS UP IN THE OWNER'S ORDER.
+// THE TOP LINE GIVES THINGS UP IN PRIORITY ORDER.
 //
-// The places and the pulse share the first row now, and the owner ruled the
-// order a narrowing row gives things up in (2026-09-24): the clock first, with
-// the machine's name, then the counts (the moving one before the one that
-// wants you), then the allowance behind the day's figure, then the trailing
-// places fold into `more ▾`, and the day's figure is the last clause standing.
-// Every width is checked: a thing given up early may never be on the row while
-// a thing given up later is gone, and every rung of the ladder is met.
+// Every width is checked: a thing given up early may never be on the row while a thing
+// given up later is gone, and every rung of the ladder is met.
 func TestTheTopLineGivesThingsUpInTheOwnersOrder(t *testing.T) {
 	a, now := pulseLab(t)
 	a.showPage(pageNone)
 	a.machine = machineFacts{wants: 12, hands: 4, spent: 123.45, ceiling: 500}
-	a.host = "spark"
+	a.host = "tower"
 	clock := pulseClock(now)
 	type state struct{ clock, host, hands, wants, allowance, unfolded, spend bool }
 	seen := map[state]bool{}
@@ -326,11 +322,11 @@ func TestTheTopLineGivesThingsUpInTheOwnersOrder(t *testing.T) {
 		if got := ansi.StringWidth(line); got > width {
 			t.Fatalf("at %d columns the top line is %d cells wide:\n\t%q", width, got, line)
 		}
-		if !strings.Contains(line, product) || !strings.Contains(line, " chats ") {
+		if !strings.Contains(line, product) || !strings.Contains(line, " "+navLabel(pageChats)+" ") {
 			t.Fatalf("at %d columns the top line lost the wordmark or the lit place:\n\t%q", width, line)
 		}
 		s := state{
-			clock: strings.Contains(line, clock), host: strings.Contains(line, "on spark"),
+			clock: strings.Contains(line, clock), host: strings.Contains(line, "on tower"),
 			hands: strings.Contains(line, "4 moving"), wants: strings.Contains(line, "12 want you"),
 			allowance: strings.Contains(line, "/ "+railFigure(500)), unfolded: !a.navMore.span.pressable(),
 			spend: strings.Contains(line, "$123.45"),
@@ -416,7 +412,7 @@ func TestTheSettingsFootDropsWholeClausesNotCharacters(t *testing.T) {
 	if !strings.Contains(full, " · ") {
 		t.Fatalf("the settings foot is no longer two clauses and this test is about the wrong line: %q", full)
 	}
-	head := strings.SplitN(full, " · ", 2)[0]
+	head := "This profile"
 	for _, width := range []int{60, 80, 120, 160} {
 		note := plain(placeSettings{}.note(a, width)[0])
 		if strings.Contains(note, glyphMore) {
@@ -436,7 +432,7 @@ func TestTheSettingsFootDropsWholeClausesNotCharacters(t *testing.T) {
 	if got, want := plain(placeSettings{}.note(a, 60)[0]), " "+head; got != want {
 		t.Fatalf("at 60 columns the settings foot drew\n\t%q\nand it should be the answer alone:\n\t%q", got, want)
 	}
-	if got, want := plain(placeSettings{}.note(a, 160)[0]), " "+full; got != want {
+	if got, want := plain(placeSettings{}.note(a, 160)[0]), " "+head; got != want {
 		t.Fatalf("at 160 columns the settings foot drew\n\t%q\nand there was room for all of it:\n\t%q", got, want)
 	}
 }

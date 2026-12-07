@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/config"
 )
 
 // proposeInput is four conversations and one team, harbor, holding the third.
@@ -147,5 +149,55 @@ func TestProposeTeamsRefusesProseAfterOneFallThrough(t *testing.T) {
 	}
 	if n := client.requests(); n > roleFallThroughs+1 {
 		t.Fatalf("%d requests, want at most %d", n, roleFallThroughs+1)
+	}
+}
+
+func TestProposeTeamsReportsUsageCostAndTerminalModelFallback(t *testing.T) {
+	usd := 0.0123
+	client := &scriptedCompleter{steps: []step{func(context.Context, []ai.Message) (*ai.Response, error) {
+		response := textResponse(`{"new":[],"add":[]}`)
+		response.Usage = &ai.Usage{Cost: &usd}
+		return response, nil
+	}}}
+	agent, _ := newTestAgent(t, client, func(c *Config) { c.RolesSource = nameSettings() })
+	got, err := agent.ProposeTeams(context.Background(), proposeInput())
+	if err != nil || got.CostUSD == nil || *got.CostUSD != usd {
+		t.Fatalf("cost %+v (%v)", got, err)
+	}
+	noModel := &scriptedCompleter{steps: []step{func(context.Context, []ai.Message) (*ai.Response, error) {
+		return textResponse(`{"new":[{"name":"topic","members":["c1","c2"]}],"add":[]}`), nil
+	}}}
+	unnamed, _ := newTestAgent(t, noModel, func(c *Config) { c.RolesSource = nil })
+	if got, err := unnamed.ProposeTeams(context.Background(), proposeInput()); err != nil || noModel.requests() != 1 || len(got.New) != 1 || got.Model != unnamed.Model() {
+		t.Fatalf("missing naming model: %v, requests %d", err, noModel.requests())
+	}
+}
+
+// A naming quote validates the model and estimated price before dispatch.
+// The provider's reported charge is recorded even when it exceeds the estimate.
+func TestPricedTeamProposalReportsProviderOverrun(t *testing.T) {
+	previous := config.CrewCatalog
+	t.Cleanup(func() { config.CrewCatalog = previous })
+	config.CrewCatalog = func() []catalog.Model {
+		return []catalog.Model{{ID: "cheap/model", PromptPrice: 1e-7, CompletionPrice: 1e-7}}
+	}
+	var actual float64
+	client := &scriptedCompleter{steps: []step{func(context.Context, []ai.Message) (*ai.Response, error) {
+		response := textResponse(`{"new":[],"add":[]}`)
+		response.Usage = &ai.Usage{Cost: &actual}
+		return response, nil
+	}}}
+	agent, _ := newTestAgent(t, client, func(c *Config) { c.RolesSource = nameSettings() })
+	in := proposeInput()
+	in.Priced = true
+	quoted, err := agent.ProposeTeams(t.Context(), in)
+	if err != nil || quoted.Price == nil || quoted.Price.USD <= 0 || client.requests() != 0 {
+		t.Fatalf("quote=%+v, requests=%d, error=%v", quoted, client.requests(), err)
+	}
+	actual = 10 * quoted.Price.USD
+	in.ApprovedPrice = quoted.Price
+	got, err := agent.ProposeTeams(t.Context(), in)
+	if err != nil || got.CostUSD == nil || *got.CostUSD != actual || client.requests() != 1 || agent.Usage().CostUSD != actual {
+		t.Fatalf("proposal=%+v, usage=%+v, requests=%d, error=%v", got, agent.Usage(), client.requests(), err)
 	}
 }

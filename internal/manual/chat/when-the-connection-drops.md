@@ -55,6 +55,19 @@ are on the machine you are sitting at, so they are never at risk. And the conver
 journaled on the far machine as it happens — the far machine is the only thing that writes
 that file — so nothing that reached it is lost either way.
 
+## My live view of a chat on another computer lost its connection — the direct road stopped, no notice
+
+A chat opened live from another of your computers (*Remote control*) can travel straight between the two computers. When that direct connection stops working, the view goes back to the relay within 5 seconds when the relay is reachable, and `/status` changes from `live · direct` to `live · relay`. Nothing is printed on the screen. The words you typed are kept and sent once, a reply that is still running keeps arriving, and whoever had the keyboard keeps it. If the relay cannot be reached either, the view says `tower went offline`, keeps what it last showed and your words, and picks up where it stopped when the connection returns.
+
+## The reply stopped halfway through
+
+If the model connection ends before the model reports a finish reason or sends its `[DONE]`
+marker, codeaf drops the unfinished reply and asks again while attempts remain. Text that
+appeared while it was arriving is not kept in the conversation, even when every attempt
+ends this way. When it gives up, it says `the partial reply was dropped` and suggests
+`/model`. A reply with either completion signal is accepted, even when the other signal
+is absent.
+
 ## I closed my laptop and opened it somewhere else
 
 Under about five minutes, the surface will have redialled by itself and you are back in
@@ -260,7 +273,7 @@ A connection coming back is not somebody arriving, so a redial does **not** take
 keyboard off the machine you walked to. The returning window rejoins as a watcher and says
 
 ```
-typing from spark now                                     enter takes it back
+typing from tower now                                     enter takes it back
 ```
 
 Press `enter` there if you want it back. If nothing else had the keyboard while you were
@@ -294,15 +307,15 @@ sitting at, and a hundred of those against a machine that is switched off is you
 working for nothing. A blip is caught by the first retry; a machine that is really gone is
 not worth hammering.
 
-Every call codeaf makes over a connection already gives up after 10 seconds, so nothing
-about a dead link can leave your terminal frozen while this is going on.
+Ordinary calls over a connection give up after 10 seconds. A remote `/compact` waits up
+to five minutes for a summary to finish; the chat stays responsive while it waits.
 
 ## It said something "fell over once and will be tried again"
 
 That sentence is about one of the readings the surface keeps warm in the background over a
-connection — the places behind home, what has been spent, what is remembered, the standing
-items — and it means exactly what it says: the reading broke once, inside codeaf, and it
-will be asked for again on the next beat as if the far machine had simply not answered.
+connection — the places behind home, what has been spent, what is remembered — and it
+means exactly what it says: the reading broke once, inside codeaf, and it will be asked for
+again on the next beat as if the far machine had simply not answered.
 It is shown once, on the line where the connection's own one-off news appears, and never
 repeated, even if the same reading keeps breaking. The full record of what broke goes to
 the log file the surface writes beside the profile, `chat.log`. The fault is recorded and
@@ -312,9 +325,9 @@ the notice is queued before that background reading can start again.
 reading what has been spent over this connection fell over once and will be tried again
 ```
 
-The four readings are named `keeping the places current`, `reading what has been spent`,
-`reading what is remembered` and `reading the standing items`. Nothing on the page is lost:
-a page keeps drawing the last answer it was given until a new one arrives, and a page that
+The three readings are named `keeping the places current`, `reading what has been spent`
+and `reading what is remembered`. Nothing on the page is lost: a page keeps drawing the
+last answer it was given until a new one arrives, and a page that
 had never been answered draws nothing rather than a guess. A background reading is never
 started when there is no connection to make it on, so a surface that has no machine behind
 it is quiet rather than repeatedly failing.

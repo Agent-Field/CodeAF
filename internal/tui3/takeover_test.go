@@ -335,7 +335,7 @@ func TestTheRowOpensTheMomentTheOtherWindowLetsGo(t *testing.T) {
 	}
 
 	release()
-	a.takeoverTick(takeoverTickMsg{gen: a.takeover.gen})
+	spend(t, a, a.takeoverTick(takeoverTickMsg{gen: a.takeover.gen}))
 
 	if opened != 1 {
 		t.Fatalf("the freed row was opened %d times, want once", opened)
@@ -514,7 +514,7 @@ func TestAConversationThatCameFreeWhileAwayIsSaidWhenHomeComesBack(t *testing.T)
 	}
 	a.closeHome()
 	release()
-	a.takeoverTick(takeoverTickMsg{gen: a.takeover.gen})
+	spend(t, a, a.takeoverTick(takeoverTickMsg{gen: a.takeover.gen}))
 
 	if opened != 0 {
 		t.Fatal("a conversation was opened under somebody who had walked away")
@@ -748,7 +748,7 @@ func TestTheHolderLetsGoOntoTheConversationItWasKeeping(t *testing.T) {
 	a := lab.app(mine)
 	a.openHome()
 	a.home.point(free)
-	a.homeKey(key("enter"))
+	spend(t, a, a.homeKey(key("enter")))
 	if a.file != free || len(a.behind) != 1 {
 		t.Fatalf("the lab did not end up with one conversation in front and one kept · %q %d", a.file, len(a.behind))
 	}
@@ -780,7 +780,7 @@ func TestAKeptConversationIsLetGoOfOnItsStir(t *testing.T) {
 	a.stirLane()
 	a.openHome()
 	a.home.point(free)
-	a.homeKey(key("enter"))
+	spend(t, a, a.homeKey(key("enter")))
 	key := a.convKey(mine)
 	held := a.behind[key]
 	if held == nil {
@@ -921,7 +921,7 @@ func TestNoDoorOnTheMarginWhereEnterWouldRefuse(t *testing.T) {
 		{Bucket: "alpha", Dir: "/state/alpha", Path: "/work/alpha", Name: "alpha",
 			Sessions: []session.SessionRow{held, flat}}}}
 
-	local := readSwitcher(world, nil, nil, switcherHere{}, nil, time.Time{}, now, switcherLedgerInput{})
+	local := readSwitcher(world, nil, switcherHere{}, nil, time.Time{}, now, switcherLedgerInput{})
 	for _, row := range switcherStops(local) {
 		if !row.held {
 			t.Fatalf("%q is not held and this test needs it to be", row.title)
@@ -933,7 +933,7 @@ func TestNoDoorOnTheMarginWhereEnterWouldRefuse(t *testing.T) {
 			t.Fatal("an ordinary held conversation lost its door")
 		}
 	}
-	far := readSwitcher(world, nil, nil, switcherHere{hosted: true}, nil, time.Time{}, now, switcherLedgerInput{})
+	far := readSwitcher(world, nil, switcherHere{hosted: true}, nil, time.Time{}, now, switcherLedgerInput{})
 	for _, row := range switcherStops(far) {
 		if row.door {
 			t.Fatalf("%q was offered a move on another machine's home", row.title)
@@ -1038,7 +1038,7 @@ func TestAClaimThatSucceedsLeavesNoQuestionBehind(t *testing.T) {
 	}
 
 	release()
-	a.takeoverTick(takeoverTickMsg{gen: a.takeover.gen})
+	spend(t, a, a.takeoverTick(takeoverTickMsg{gen: a.takeover.gen}))
 
 	if _, err := os.Stat(session.TakeoverPath(homeSessionDirOf(theirs))); !os.IsNotExist(err) {
 		t.Fatal("the window opened the conversation and left its own question in the folder")

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 )
 
 // ── THE TWO COLUMNS ─────────────────────────────────────────────────────────
@@ -44,11 +43,7 @@ func bridgeLab(t *testing.T) (*app, string) {
 		ID: "1", Name: "sweep", Label: "Sweep", Title: "Sweep",
 		Status: string(session.TaskRunning), SessionID: "aaaa000000000002",
 	})
-	band := &standBand{items: []standing.Item{
-		bandItem("one", "check the deploy", alpha, standing.WhenEvery, "every 20 minutes"),
-	}}
 	a := lab.app(mine)
-	band.wire(a)
 	a.width, a.height = 200, 30
 	a.openHome()
 	return a, mine
@@ -143,11 +138,9 @@ func TestTheSecondColumnIsTheCardOfTheRowUnderTheCursor(t *testing.T) {
 	}
 }
 
-// HOME OPENS ON THE CONVERSATION THIS WINDOW HOLDS, VISIBLY SELECTED — the row
-// esc drops back into — so the first frame answers "where am I" before a key is
-// pressed. `↑` OFF THE TOP ROW STAYS THERE: the field's column has no way up
-// onto the tab bar (owner, 2026-09-17: nothing outside the left column is
-// walked, and the tabs are reached by a press, `tab` or a chord), where every
+// HOME OPENS ON THE CONVERSATION THIS WINDOW HOLDS, VISIBLY SELECTED — the row esc drops
+// back into — so the first frame answers "where am I" before a key is pressed. `↑` OFF THE
+// TOP ROW STAYS THERE: the field's column has no way up onto the tab bar, where every
 // other place's `↑` still climbs onto the bar (pages.go's [app.barReach]).
 func TestHomeOpensOnItsOwnConversationAndUpOffTheTopStaysInTheColumn(t *testing.T) {
 	a, mine := bridgeLab(t)
@@ -227,12 +220,12 @@ func TestEnterOnTheBarOpensThePlaceUnderTheCursor(t *testing.T) {
 	// Three words along the bar, past teams and the way back to the chats,
 	// which opens nothing by itself...
 	drive(t, a, key("right"))
-	if a.bar.at != pageTeams {
-		t.Fatalf("→ landed the bar cursor on %q, want teams", a.bar.at.word())
-	}
-	drive(t, a, key("right"))
 	if a.bar.at != pageChats {
 		t.Fatalf("→ landed the bar cursor on %q, want chats", a.bar.at.word())
+	}
+	drive(t, a, key("right"))
+	if a.bar.at != pageTeams {
+		t.Fatalf("→ landed the bar cursor on %q, want teams", a.bar.at.word())
 	}
 	drive(t, a, key("right"))
 	if !a.at(pageHome) {

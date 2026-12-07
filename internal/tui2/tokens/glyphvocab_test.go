@@ -83,18 +83,23 @@ func TestEveryBindingMeasuresOneCellInBothTiers(t *testing.T) {
 func TestOneGlyphOneMeaning(t *testing.T) {
 	deliberate := map[string]string{
 		GlyphStepPending: "queued, at two scales",
+		GlyphReplyIn: "the reply arrow: words that come AFTER something — an answer drawn under the " +
+			"question it answers, and a message queued to run after the current turn — told apart " +
+			"by position: the first is drawn only under a question in its room, the second only in " +
+			"the block above the message box. Both are geometry, so no tier can collapse them",
 		GlyphPointer: "a small right triangle: the row your key goes into — the fold you open, and " +
 			"the answer your enter takes on a question. Two slots so the question's pointer can be " +
 			"amber and move under a hand while a fold mark stays a dim fact",
 		GlyphFrameEdge: "a straight horizontal run: the spawn tree's, and the frame's top and bottom edge " +
 			"— both are line geometry the tier never touches",
-		GlyphFrameSide:   "a straight vertical run: the spawn tree's trunk, and the frame's sides",
-		GlyphStepDone:    "done, at two scales: a plan step and a share of a whole run",
+		GlyphFrameSide: "a straight vertical run: the spawn tree's trunk, and the frame's sides",
+		GlyphStepDone: "done, at two scales: a plan step and a share of a whole run; " +
+			"also a team identity only in the Teams navigation tree, separated by position from work state",
 		GlyphStepRunning: "working, at two scales",
 		GlyphStepBlocked: "blocked on something else, at two scales",
 		GlyphProseBullet: "a middle dot: the telemetry separator's byte, a different slot",
 		GlyphProseQuote:  "an eighth block: the code fence's gutter, and the blockquote's — both are a margin beside a block set apart",
-		GlyphShell:       "a dollar: the spend mark's byte, told apart by what follows it",
+		GlyphShell:       "a dollar: a shell call, its composer prompt, and the spend mark, told apart by position and what follows it",
 		GlyphActionCreate: "a plus: the diffstat's byte, and the step gutter's mark for a thing " +
 			"that was not there — one is bound to a number, the other stands alone in a gutter",
 		GlyphFileDocument: "a page of text, at two scales: a call that read one, and one on an " +

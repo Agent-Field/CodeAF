@@ -72,6 +72,11 @@ type taskJudgeVerdict struct {
 // WHAT IS STILL THEIRS, WORD FOR WORD, is the summary under the row and the
 // request the worker is told outranks anything a model wrote.
 func (a *Agent) StartTask(ctx context.Context, brief string, solo bool) (uint64, string, string, error) {
+	a.taskStarting.Add(1)
+	defer a.taskStarting.Add(-1)
+	if err := a.CheckWork(); err != nil {
+		return 0, "", "", err
+	}
 	brief = strings.TrimSpace(brief)
 	if brief == "" {
 		return 0, "", "", errors.New("a task needs a brief")
@@ -82,7 +87,10 @@ func (a *Agent) StartTask(ctx context.Context, brief string, solo bool) (uint64,
 	// The run road falls back here for every store it cannot serve, so the road
 	// below is the whole of this door whenever the belt is not asked for — which
 	// is every build and every caller that never asked.
-	if bashBeltAsked() {
+	// A TYPED TASK IS ITS OWN SOURCE: the command's words, captured here once so
+	// both roads below record the same directive (task_source.go).
+	ctx = withTaskSource(ctx, a.directiveSource(brief))
+	if bashBeltAsked() || a.taskComputerPreference() {
 		return a.startTaskRun(ctx, brief, solo, "")
 	}
 	return a.startTaskLegacy(ctx, brief, solo)
@@ -129,6 +137,7 @@ func (a *Agent) startTaskLegacy(ctx context.Context, brief string, solo bool) (u
 	spec := taskSpec{
 		title: taskPersonTitle(brief), summary: firstLine(brief), request: brief,
 		origin: a.taskOriginRef(), brief: brief, acceptance: taskPersonAcceptance,
+		source: taskSourceFrom(ctx), sourceCaptured: taskSourceCaptured(ctx),
 		model:    a.resolveTaskModel("").model,
 		unshaped: true, unsized: !solo,
 		// AND WHAT WAS SAID AROUND IT, from the one compiler every door uses
@@ -179,7 +188,24 @@ func taskPersonTitle(brief string) string {
 	if len(words) > 8 {
 		words = words[:8]
 	}
+	// The byte ceiling applies before the phrase boundary: otherwise a long
+	// remaining word is cut after the glue was already removed.
+	for len(words) > 1 && len(strings.Join(words, " ")) > titleLimit {
+		words = words[:len(words)-1]
+	}
+	for len(words) > 1 && taskTitleGlue[strings.ToLower(words[len(words)-1])] {
+		words = words[:len(words)-1]
+	}
 	return clip(strings.Join(words, " "), titleLimit)
+}
+
+// taskTitleGlue keeps the mechanical fallback from ending on a word that
+// promises a missing complement. The complete brief remains beside the title;
+// this only makes the short name stop at the nearest readable phrase boundary.
+var taskTitleGlue = map[string]bool{
+	"a": true, "an": true, "and": true, "by": true, "for": true,
+	"from": true, "in": true, "of": true, "on": true, "or": true,
+	"the": true, "to": true, "with": true,
 }
 
 // judgeDecomposable asks one bounded auxiliary question. Every failure is a no:

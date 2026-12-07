@@ -346,6 +346,9 @@ type providerPrefs struct {
 	AllowFallbacks    *bool     `json:"allow_fallbacks,omitempty"`
 	RequireParameters *bool     `json:"require_parameters,omitempty"`
 	MaxPrice          *maxPrice `json:"max_price,omitempty"`
+	// An empty string omits the policy on other hosts. The encoder sets it on
+	// a copy after routing, since hedges and retries can replace or drop prefs.
+	DataCollection string `json:"data_collection,omitempty"`
 }
 
 // maxPrice is the ceiling an endpoint's own tariff must sit under to serve this
@@ -364,8 +367,9 @@ type providerPrefs struct {
 // prompt ceiling that the same endpoint's tariff is derived from. That is a
 // real limit of the mechanism and not an omission here.
 type maxPrice struct {
-	Prompt     float64 `json:"prompt"`
-	Completion float64 `json:"completion"`
+	Request    *float64 `json:"request,omitempty"`
+	Prompt     float64  `json:"prompt"`
+	Completion float64  `json:"completion"`
 }
 
 // latencyPriceCeiling is how far above a model's own published list price an
@@ -460,7 +464,7 @@ func (c *Client) providerPreferences(model string, knobs callKnobs) *providerPre
 	strategy := c.routing()
 	// SIMPLE ROUTING SENDS THE PERSON'S OWN INSTRUCTION AND NOTHING ELSE.
 	// With no pin in force there is nothing to ask for: the request goes out
-	// with no provider object at all and the router's own default routing
+	// with no routing preferences and the router's own default routing
 	// answers, which is the whole of what the row promises. With a pin the
 	// one demand the choice carries is the whole object — `only` plus
 	// fallbacks off, applied by [Client.applyLaneChoice] — and the sort word,
@@ -549,6 +553,14 @@ func (c *Client) providerPreferences(model string, knobs callKnobs) *providerPre
 // request was offered no first rung and climbed every other one still pinned to
 // the machine that had refused it (issue #266).
 func (c *Client) wirePreferences(model string, knobs callKnobs) *providerPrefs {
+	if knobs.quotedPrice != nil {
+		fallback, required := false, true
+		return &providerPrefs{RequireParameters: &required, AllowFallbacks: &fallback, MaxPrice: knobs.quotedPrice}
+	}
+	if c.config.quotedTariff != nil {
+		fallback, required := false, true
+		return &providerPrefs{MaxPrice: c.config.quotedTariff, AllowFallbacks: &fallback, RequireParameters: &required}
+	}
 	if knobs.noProvider {
 		// THE ONE ENCODE THAT ASKS THE OPPOSITE QUESTION. See [callKnobs] —
 		// this is the widened retry that finds out whether a base's 400 was
@@ -556,6 +568,7 @@ func (c *Client) wirePreferences(model string, knobs callKnobs) *providerPrefs {
 		return nil
 	}
 	prefs := hedgePreference(c.providerPreferences(model, knobs), knobs)
+	prefs = c.withCallerOrder(prefs, knobs)
 	// AND THE LANES A RETRY OF THIS CALL ALREADY SAW FAIL (retryavoid.go) go in
 	// beside the hedge's demand, before the ladder and the set-servable law read
 	// the object — so a widened rung can still take the list off and the law can
@@ -1025,6 +1038,10 @@ type ServedEndpoint struct {
 	// hops counts how many times the answering endpoint CHANGED under this slot.
 	// It starts at zero for the first answer, which is an arrival and not a move.
 	hops int
+	// billing is what the answers banked through this slot were billed as
+	// (billingfact.go). It has its own lock because it is folded, not
+	// overwritten, and taken by the bank rather than read.
+	billing billingSeen
 }
 
 // Name is the endpoint that answered most recently, empty when nothing has
@@ -1251,10 +1268,13 @@ func (c *Client) noteRun(model, served string, ran time.Duration) {
 // be served by `served`, may run before it is cut. See streamguard.go's THE
 // WALL for the law and the constants.
 func (c *Client) streamWall(model, served string) time.Duration {
+	// AND THE WALL IS IN THE CLIENT'S PATIENCE, the floor, the measured floor and
+	// the ceiling alike: [wallFor] has already clamped between the three, so one
+	// multiplication moves all of them together (localpatience.go).
 	if c.velocity == nil {
-		return wallFor(0)
+		return lanes.Stretch(wallFor(0), c.patience())
 	}
-	return c.velocity.wall(model, served)
+	return lanes.Stretch(c.velocity.wall(model, served), c.patience())
 }
 
 // streamGap is how long the stream about to be opened, or the one now known to
@@ -1271,10 +1291,19 @@ func (c *Client) streamGap(model, served string) time.Duration {
 // or the one now known to be served by `served` — is expected to keep, which is
 // what its wall asks about before it cuts. See streamguard.go's [paceFor].
 func (c *Client) streamPace(model, served string) float64 {
-	if c.velocity == nil {
-		return paceFor(0)
+	// THE PACE A STREAM MUST KEEP IS THE WALL'S OTHER HALF AND GETS THE SAME
+	// PATIENCE, divided where the wall was multiplied: a machine held to ten times
+	// the wait is also allowed to write a tenth as fast before it counts as not
+	// keeping pace, or the longer wall would only postpone a cut that the old rate
+	// floor still made.
+	pace := paceFor(0)
+	if c.velocity != nil {
+		pace = paceFor(c.velocity.rate(model, served))
 	}
-	return paceFor(c.velocity.rate(model, served))
+	if factor := c.patience(); factor > 1 {
+		pace /= factor
+	}
+	return pace
 }
 
 // completionWall is the wall a reply that is NOT streamed is held to, and
@@ -1293,7 +1322,7 @@ func (c *Client) completionWall(model string) (time.Duration, bool) {
 	if c.velocity == nil || !c.velocity.measured(model) {
 		return 0, false
 	}
-	return c.velocity.wall(model, ""), true
+	return lanes.Stretch(c.velocity.wall(model, ""), c.patience()), true
 }
 
 // refuseUpstream takes the lane away from an endpoint that REFUSED this request,
@@ -1413,7 +1442,7 @@ func (c *Client) refuseUpstream(request *ai.Request, knobs callKnobs, err error,
 // NOTHING was paced, struck or learned — while every other controller on the
 // path went on acting, so the one thing that could tell the next attempt where
 // not to go was the one thing that had been silenced
-// (docs/design/recovery/DESIGN.md §2, problem 9).
+// .
 //
 // THE LAW: THE LEDGER ALWAYS RECORDS; ONLY WHAT IS EMITTED FROM IT IS
 // CONFIGURED. A base that is not a router gets a ledger with one row in it, not

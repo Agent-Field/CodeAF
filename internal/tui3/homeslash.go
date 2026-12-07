@@ -58,14 +58,11 @@ func (h *homeView) commandLines() []homeLine {
 // in the right margin WHAT ENTER WILL DO WITH IT HERE, then the command's own
 // note (commands.go's [command.note]).
 //
-// THE MARGIN USED TO SAY `a command`, which every row of the list already
-// demonstrated by existing. What a person standing on home cannot know is the
-// thing this list is now the only place to learn: that `/compact` opens a
-// conversation before it runs, that `/model` changes a draft and touches nothing
-// behind the screen, that `/quit` closes a conversation they cannot see. The
-// owner asked for that to be readable BEFORE the key is pressed, including for
-// the commands that do nothing useful here — so the fate leads the margin and
-// the note follows it.
+// THE MARGIN USED TO SAY `a command`, which every row of the list already demonstrated by
+// existing. What a person standing on home cannot know is the thing this list is now the
+// only place to learn: that `/compact` opens a conversation before it runs, that `/model`
+// changes a draft and touches nothing behind the screen, that `/quit` closes a
+// conversation they cannot see.
 //
 // AND THE FATE IS NEVER THE HALF THAT IS CUT. [overlayRow] fits the whole margin
 // to the room the label leaves, from the right, so a margin built as one string
@@ -172,12 +169,13 @@ const (
 // may touch a disk or a door; and the test that walks [commands] can then ask it
 // about every row without an app.
 //
-// THE ARGUMENT IS PART OF THE QUESTION, because three commands mean two different
-// things with and without one: `/standing` is a page and `/standing <words>`
-// raises a card in a conversation; `/task` is the task page and `/task <brief>` starts work; `/memory` is
-// the place and `/memory <query>` prints. A table keyed on the name alone would
-// send a person to the wrong one of each pair. The drop-up asks with the row's
-// own placeholder ([command.args]), which is empty on exactly the bare rows.
+// THE ARGUMENT IS PART OF THE QUESTION, because three commands mean different
+// things with and without one: `/task` is the task page and `/task <brief>`
+// starts work; `/memory` is the place and `/memory <query>` prints;
+// `/automations` is the place and `/automations add …` raises a card. A table
+// keyed on the name alone would send a person to the wrong one of each pair.
+// The drop-up asks with the row's own placeholder ([command.args]), which is
+// empty on exactly the bare rows.
 //
 // A WORD NOBODY DEFINED HAS NO FATE, and the dispatch answers it the way it
 // always did — `there is no command called /x · / lists them`, on home's line.
@@ -195,7 +193,9 @@ func homeFate(word, rest string) string {
 		// /project IS THE PIN AND /folder IS NOT, since 2026-09-22
 		// (projectcmd.go says what the two used to share).
 		return fateTargetFolder
-	case "settings", "search", "spend", "history", "home", "wall", "teams":
+	case "pair", "devices":
+		return fateAnswers
+	case "settings", "spend", "history", "home", "wall", "teams":
 		return fatePlace
 	case "resume":
 		return fateResume
@@ -205,10 +205,11 @@ func homeFate(word, rest string) string {
 		return fateQuit
 	case "new":
 		return fateFresh
-	case "land", "workspace", "dismiss":
+	case "land", "workspace", "dismiss", "delete":
 		return fateBehind
 	case "files", "permissions", "connect", "harness", "subharness", "skill",
-		"autonomy", "copy", "select", "rewind", "compact", "export", "drafts", "manual", "folder":
+		"autonomy", "copy", "select", "rewind", "compact", "export", "drafts", "manual", "folder", "processes",
+		"setup", "atlas":
 		// /manual IS HERE SINCE 2026-09-22 and not among the answers: it is a
 		// turn of a conversation now (manualcmd.go), and a turn needs one. As
 		// an answer it printed the pages into the conversation BEHIND home,
@@ -218,14 +219,23 @@ func homeFate(word, rest string) string {
 		// now — give THIS conversation a folder — so on home it needs one,
 		// exactly like /files. The pin it used to be here is /project
 		// (projectcmd.go).
+		//
+		// /setup prepares the machine for ONE conversation's needs, read from
+		// that conversation's inventory, so on home it needs one too.
 		return fateNeedsChat
-	case "standing":
-		// Bare it is the standing place; with words it is a card raised in a
-		// conversation, and there has to be one.
-		if rest == "" {
+	case "automations":
+		// Bare, or `list`, it is the automations place. `add` and `edit` end on
+		// a card, and a card is drawn in a conversation — which also becomes
+		// the automation's origin, the room its runs' lines are said in — so
+		// there has to be one. The verbs that act on one automation by its id
+		// (run, pause, resume, delete) answer on home's own line.
+		switch verb, _, _ := strings.Cut(strings.ToLower(rest), " "); verb {
+		case "", "list":
 			return fatePlace
+		case "add", "edit":
+			return fateNeedsChat
 		}
-		return fateNeedsChat
+		return fateAnswers
 	case "task":
 		// AND A BARE /task IS A PAGE AND NOT A USAGE LINE (commands.go's
 		// [app.runTaskCommand] says why). It used to open a conversation at the
@@ -250,9 +260,8 @@ func homeFate(word, rest string) string {
 		// /crew and /model. The crew is the machine's, the model has a target
 		// rule home can pin — and a thinking rung is the CONVERSATION's own scope
 		// (effortchip.go), so there is nothing here for it to be set on. Home's
-		// own rung is not this one either: `alt+e` on a standing item's card
-		// moves that item's, and the install's default is the `thinking` row of
-		// /settings (effortscope.go).
+		// own rung is not this one either: the install's default is the
+		// `thinking` row of /settings (effortscope.go).
 		return fateNeedsChat
 	case "memory", "memories":
 		// Bare it is the memory place; a query prints matching rows.
@@ -261,7 +270,19 @@ func homeFate(word, rest string) string {
 		}
 		return fateAnswers
 	case "help", "status", "cost", "budget", "cache", "debug", "update",
-		"stop", "remember", "forget":
+		"stop", "remember":
+		return fateAnswers
+	case "always":
+		// BOTH FORMS ANSWER HERE, and home is where a rule is the person's
+		// everywhere rather than one project's (memory.go's [app.runAlways]).
+		return fateAnswers
+	case "helpers":
+		// IT ANSWERS HERE, AND DOES NOTHING ELSE. /helpers makes a team of the
+		// conversation a person has been working in (helpers.go), and home has
+		// none in front: opening a fresh one would make a manager of a
+		// conversation that knows nothing, which is `+ AI manager`'s job, and
+		// acting on the one behind home would send its ask where nobody can
+		// read it. So it says where it works.
 		return fateAnswers
 	}
 	return ""
@@ -326,11 +347,16 @@ func (a *app) homeSlash(line string) tea.Cmd {
 		// the conversation `enter` is going to open. So the line under the box
 		// says which conversation actually changed, and the refusals travel here
 		// through the seam [app.renewRefusing] exists for.
-		renewed, started := a.renewRefusing(func(text string) { h.say(text, "") })
-		if started {
-			h.say(homeFreshBehindWord, "")
+		if !a.mainComposer().empty() && (a.agent == nil || a.convKey(a.file) == "") {
+			h.say(startDraftUnownedWord, "")
+			return nil
 		}
-		return renewed
+		return a.renewLater(func(text string) { h.say(text, "") }, func() tea.Cmd {
+			// The old conversation keeps its draft even when /new is asked on Home.
+			a.putComposer(composerState{})
+			h.say(homeFreshBehindWord, "")
+			return nil
+		})
 
 	case fateNeedsChat:
 		// THE SAME DOOR `enter` TAKES, and it has to be: `/compact` typed at home
@@ -396,17 +422,17 @@ func (a *app) homeTrayCommand(word, rest string) tea.Cmd {
 			}
 		}
 	}
-	held := len(a.chips)
+	held := len(a.home.chips)
 	a.echoHome = true
 	cmd := a.slash("/" + word + " " + rest)
 	a.echoHome = false
 	// A REFUSAL — no such file, not a picture, over the ceiling, already on the
 	// tray — has already put its own sentence on this line through the echo, and
 	// it is the truer one.
-	if len(a.chips) > held {
-		a.home.say(folderAttachedWord+a.chips[len(a.chips)-1].name()+homeRidesWord, "")
+	if len(a.home.chips) > held {
+		a.home.say(folderAttachedWord+a.home.chips[len(a.home.chips)-1].name()+homeRidesWord, "")
 	}
-	a.home.carrying = len(a.chips) > 0
+	a.home.carrying = len(a.home.chips) > 0
 	a.home.build()
 	a.touch()
 	return cmd

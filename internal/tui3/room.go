@@ -334,7 +334,7 @@ type taskRoom struct {
 	// feed is this page's transcript and the reducer that grows it (feed.go).
 	//
 	// IT IS THE CONVERSATION'S OWN REDUCER AND NOT A SECOND ONE, which is the
-	// whole of docs/design/lens/DESIGN.md's Decision 1: this file used to hold a
+	// whole of the implementation's Decision 1: this file used to hold a
 	// hand-copy of eleven of its methods, and being the copy is why a node's row
 	// never said "took 4s", why a retry inside a task was invisible, and why an
 	// end event paired by a different rule in here than out there. It is
@@ -707,6 +707,17 @@ func (a *app) openRoom(id uint64, title string) {
 	// [app.roomProgramCheck] takes to learn what the held row already says.
 	if a.programTask(id) {
 		a.openProgramRoom(id, title, a.heldProgramPage(id))
+		return
+	}
+	// Tabs, task links and the arrow key must read the same stored page as a
+	// sidebar click. A run row has no ordinary node to retarget or journal to
+	// stream; opening that room hid its crew and offered a picker that refused.
+	if node := a.tasks[id]; node != nil && node.planTask != "" && a.roomPageAsked != id {
+		a.roomPump = a.openRailPlan(node.planTask, func() tea.Cmd {
+			a.roomPageAsked = id
+			a.openRoom(id, title)
+			return a.takeRoomPump()
+		})
 		return
 	}
 	doors, ok := a.roomDoors()
@@ -1379,7 +1390,7 @@ func (a *app) openRoomAt(i int) bool {
 // hand-copy of the reducer instead — eleven functions that agreed with the
 // conversation's on the day they were written and had fallen behind by six event
 // kinds — which is the whole reason the reducer exists (feed.go states the law,
-// docs/design/lens/DESIGN.md's Decision 1 states the design).
+// the implementation's Decision 1 states the design).
 //
 // THE SPEND IS NOT COUNTED HERE, AND THE OMISSION IS THE DESIGN. A node's turn
 // totals are folded by its PILOT (task.go's [app.pilotEvent]), which keeps flying
@@ -1571,6 +1582,10 @@ const roomTraySteerWord = "attached files do not go with a correction · they st
 // of it: what the page says the instant enter is pressed, and what it says when
 // the answer comes back.
 func (a *app) steer() tea.Cmd {
+	if _, bash := session.BashCommand(a.pastesUnfolded(a.input.String())); bash {
+		a.roomNote("run ! commands in the conversation, not a task page")
+		return nil
+	}
 	room := a.room
 	line := strings.TrimSpace(a.input.String())
 	if room == nil || line == "" {
@@ -1604,10 +1619,15 @@ func (a *app) steer() tea.Cmd {
 		a.roomNote(roomGuestReadingWord)
 		return nil
 	}
-	// A PROGRAM READS NO MESSAGE (programroom.go). Nothing is sent and nothing is
-	// taken out of the box: the page says so, names where the words can go, and
-	// leaves the sentence where the person can carry it there.
+	// A PROGRAM THAT LISTENS TAKES THE LINE THROUGH ITS INBOX (programroom.go):
+	// the same note door a run's task takes it through, which its worker copies
+	// to the program. One that does not listen — or no longer does, having
+	// handed in — reads no message: nothing is sent and nothing is taken out of
+	// the box, and the page says so and names where the words can go.
 	if room.program != nil {
+		if room.program.listens() && !room.done {
+			return a.programRoomSteer(line)
+		}
 		a.roomNote(a.programRoomRefusal().line())
 		return nil
 	}
@@ -1913,7 +1933,7 @@ func (a *app) guardSend(revive bool) tea.Cmd {
 	// not main's, so a remove would delete the crash insurance for a sentence
 	// still sitting in the box this keystroke just came back to.
 	a.keepMainDraft()
-	return a.submitShown(line, shown)
+	return a.submitShown(line, shown, restingDoorWords([]rune(shown)))
 }
 
 // ── the guard, drawn ────────────────────────────────────────────────────────
@@ -2058,6 +2078,12 @@ func (a *app) roomKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if cmd, taken := a.guardKey(msg); taken {
 		return cmd, true
 	}
+	// THE ROOM HAS NO FOLLOW-UP QUEUE. After its overlays and question have
+	// had their own keys, the chord takes the room's enter road, including an
+	// empty-box retry or the controls of an adaptive run.
+	if msg.String() == "ctrl+enter" {
+		msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+	}
 	// THE LETTERS THAT DECIDE ABOUT A NODE THAT NEEDS A LOOK ARE NOT TAKEN HERE.
 	// A landed `your call` is a question, and the question block above the box
 	// answers it on every page with the one key grammar — which is read before
@@ -2085,6 +2111,9 @@ func (a *app) roomKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			a.closeLists()
 			return a.slash(line), true
 		}
+	}
+	if msg.String() == taskRunHereKey && a.input.empty() && !a.guarding() && !a.stopping() && !a.recalling() && !a.roomIsGuest() && a.taskCanRunHere(a.roomRetryEntry()) {
+		return a.runTaskHere(a.roomRetryEntry()), true
 	}
 	if a.room.orch != nil && !a.recalling() {
 		if cmd, taken := a.orchKey(msg); taken {
@@ -2150,8 +2179,8 @@ func (a *app) roomKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 
 	case effortKey:
 		// HOW HARD THIS NODE THINKS, one step up the ladder — the same chord that
-		// moves the install's rung on home at rest and a standing item's on its
-		// own card, bound here to the node whose page this is (taskeffort.go).
+		// moves a conversation's rung from the chip above the box, bound here to
+		// the node whose page this is (taskeffort.go).
 		// Everything that outranks the room outranks it, because it is read from
 		// inside the room's own switch and never above it.
 		if a.room.plan == nil {
@@ -2190,7 +2219,7 @@ func (a *app) roomKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		// session with no history at all — which is the same bargain the
 		// conversation struck, where ↑ has not been a one-row scroll since the day
 		// there was anything to recall.
-		if !a.input.onFirstLine() {
+		if !a.recalling() && !a.input.onFirstLine() {
 			return nil, false // the caret's, in input.go
 		}
 		if !a.recallBack() {
@@ -2199,7 +2228,7 @@ func (a *app) roomKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, true
 
 	case "down":
-		if !a.input.onLastLine() {
+		if !a.recalling() && !a.input.onLastLine() {
 			return nil, false
 		}
 		if !a.recallForward() {
@@ -2222,6 +2251,9 @@ func (a *app) roomKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 // next keystroke.
 func (a *app) roomHint() string {
 	if a.room != nil && !a.roomIsGuest() && a.room.program == nil && !a.guarding() && !a.asking() && !a.stopping() {
+		if a.input.empty() && !a.recalling() && a.taskCanRunHere(a.roomRetryEntry()) {
+			return taskRunHereVerb
+		}
 		entry := a.roomRetryEntry()
 		if hint := a.taskRetryHint(entry); hint != "" {
 			return hint
@@ -2248,7 +2280,7 @@ func (a *app) roomHint() string {
 		// person reaching for esc actually wants. It is drawn only while there is
 		// something to stop, which is the emptiness law applied to a hint.
 		if p := a.programOf(); p != nil {
-			return roomStopHint + railSep + programCallsHint(p.calls)
+			return roomStopHint + railSep + a.programViewHint()
 		}
 		return roomStopHint
 	case a.roomLandingAsking():
@@ -2265,8 +2297,8 @@ func (a *app) roomHint() string {
 	}
 	// A PROGRAM'S ROOM WITH NOTHING TO STOP still turns between its actions and
 	// its raw calls, and says the key that does it.
-	if p := a.programOf(); p != nil {
-		return programCallsHint(p.calls)
+	if a.programOf() != nil {
+		return a.programViewHint()
 	}
 	return ""
 }
@@ -2543,26 +2575,16 @@ func (a *app) railPress(x, y int) (tea.Cmd, bool) {
 	if line.more {
 		return a.showPage(pageTasks), true
 	}
-	// AND THE STANDING COUNT IS THE FOURTH, on the same terms: it is a line of
-	// the footer, it belongs to no node, and it opens the page a person reading
-	// that number is trying to find (standdoor.go). It is refused only where the
-	// page is already what they are looking at.
-	if line.keeping {
-		if a.at(pageStanding) {
-			return nil, true
-		}
-		return a.openStanding(), true
-	}
 	if line.hint {
 		a.railWiden(!a.railWide)
 		return nil, true
 	}
 	// AND THE MARGIN'S OWN LINES ARE ITS OWN: the `+` row at the foot of each
-	// section, which types its slash word into the draft, and a standing order's
-	// row, which opens the page on that order (margin.go). They are asked before
-	// the entries below for the reason the footer's lines are — they belong to no
-	// node, and a question about which node is under the pointer would answer
-	// about the space beside them.
+	// section, which types its slash word into the draft, and an automation's
+	// row, which opens the automations place on it (margin.go). They are asked
+	// before the entries below for the reason the footer's lines are — they
+	// belong to no node, and a question about which node is under the pointer
+	// would answer about the space beside them.
 	if cmd, took := a.marginPress(line); took {
 		return cmd, true
 	}
@@ -2716,7 +2738,7 @@ func (a *app) roomHeadRows(width int) []string {
 	head := []string{a.roomTrailRow(width), a.roomFactsLine(width)}
 	switch {
 	case a.programHeadsRoom():
-		head = append([]string{a.roomTitleRow(width)}, a.programHeadBriefRows(width)...)
+		head = []string{a.roomTitleRow(width)}
 	case a.roomOrganized():
 		head = []string{a.roomTrailRow(width), a.roomTitleRow(width)}
 	}
@@ -2739,8 +2761,7 @@ const roomHeadRowCount = 2
 // Compact frames already name the task in their navigation row.
 func (a *app) roomHeadCount() int {
 	if a.programHeadsRoom() {
-		width, _ := a.size()
-		return 1 + len(a.programHeadBriefRows(width))
+		return 1
 	}
 	if a.roomOrganized() {
 		return roomHeadRowCount
@@ -3360,7 +3381,7 @@ func (a *app) roomGuestTail(inner int) []row {
 	// (taskowner.go's questions lane).
 	//
 	// IT IS DIM AND NOT AMBER, AND THAT IS THE HUE LAW RATHER THAN AN OVERSIGHT.
-	// Amber is waiting on YOU and nothing else (docs/design/questions/DESIGN.md);
+	// Amber is waiting on YOU and nothing else;
 	// this question is waiting on the window that owns the work, this page has no
 	// key that would answer it, and a row here in the colour that means "press
 	// something" would be asking a person for a keystroke that does not exist.
@@ -3420,12 +3441,33 @@ func guestOwnerName(owner string) string {
 // roomStateWord is what the node is doing, in the engine's own vocabulary where
 // it has one (task.go's merge words).
 func (a *app) roomStateWord(node *taskNode) string {
+	word := a.roomLocalStateWord(node)
+	if words := a.taskComputerWords(node); words != "" {
+		if word == "" || strings.HasPrefix(words, word+" ") {
+			return words
+		}
+		return word + railSep + words
+	}
+	return word
+}
+
+// The state reading stays the same when a separate placement fact is drawn.
+func (a *app) roomLocalStateWord(node *taskNode) string {
+	// A COMPLETED WORKER CAN STILL HAVE A REFUSED LANDING, and then the room reads
+	// the same pending decision as the card, including one projected from the
+	// store. A node in a named phase keeps its phase ("awaiting your look" is the
+	// design's own word for waiting on the person), which outranks this below.
+	if taskDoingWords(node) == "" {
+		if status := a.taskStatus(node); status.Tier == session.TaskTierYourCall {
+			return status.Word
+		}
+	}
 	// A QUESTION SOMEBODY ELSE IS ANSWERING IS STILL THAT QUESTION. This line
 	// used to read `awaiting review` for a card the settle policy had handed to
 	// the model, which was a fourth word for one reading and said nothing about
 	// what the question actually was. The header reads the reading's own sentence
 	// — `your call · nobody could check it` — and WHO is holding it is the card's
-	// to say, one keypress away (tasksettle.go, docs/design/task-states/DESIGN.md).
+	// to say, one keypress away (tasksettle.go, the implementation).
 	switch node.state {
 	case session.TaskRunning:
 		// A NODE A PERSON HAS ENDED IS STOPPING, AND IT OUTRANKS EVERY PHASE
@@ -3454,8 +3496,8 @@ func (a *app) roomStateWord(node *taskNode) string {
 		// IS at this moment (session's TaskNotice.Doing) — a header that said
 		// "working" over a card waiting on the person would be the one line on the
 		// page spent on the least specific thing on it.
-		if node.doing != "" {
-			return node.doing
+		if doing := taskDoingWords(node); doing != "" {
+			return doing
 		}
 		// AND SO DOES A NODE THAT IS NOT ITS OWN WORKER RIGHT NOW. A check
 		// reading what the work left, and a round closing what the check found,
@@ -3521,7 +3563,7 @@ func (a *app) roomStateWord(node *taskNode) string {
 		// AND `failed` IS GONE. The engine keeps the state's name and a person
 		// reads the reading's own word — `incomplete` — because "failed" sends
 		// somebody looking for a fault and four of the five ways a run ends this
-		// way are not one (docs/design/task-states/DESIGN.md). The reason itself is
+		// way are not one. The reason itself is
 		// on the rail's row under the node; the header has one line and spends it
 		// on the state.
 		return a.taskStatus(node).Word
@@ -4270,9 +4312,13 @@ func (a *app) roomSteerLaneRows(rows []string, width int) []string {
 		// listening" is the question it exists to answer.
 		lane = orchSteerLane + roomSteerBack
 	}
-	if a.room.program != nil {
-		// A PROGRAM READS NO MESSAGE, so the box does not offer to steer it: it
-		// says the fact and the place the words can go, the same line enter over a
+	if p := a.room.program; p != nil && p.listens() {
+		// A PROGRAM THAT LISTENS IS OFFERED THE LINE, by name, and the box says
+		// when it reads it: before its next call to its model (programroom.go).
+		lane = programSteerLane(convProgramName(p.page)) + roomSteerBack
+	} else if a.room.program != nil {
+		// A PROGRAM THAT READS NO MESSAGE is not offered one: the box says the
+		// fact and the place the words can go, the same line enter over a
 		// sentence says (programroom.go).
 		lane = a.programRoomRefusal().fit(room)
 	} else if a.room.plan != nil {

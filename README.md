@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/readme/hero.jpg" alt="CodeAF, the open-source software factory. Direct the work from your terminal, servers or phone. Built for open models: DeepSeek, Qwen, GLM, Kimi, MiniMax, Ollama and more." width="100%">
+<a href="https://agentfield.ai/codeaf?utm_source=github-readme&utm_medium=readme&utm_campaign=codeaf-readme&utm_content=team-banner&utm_id=codeaf-readme-banner"><img src="assets/readme/team-banner.webp" alt="CodeAF and WorkAF, opening soon as open source. Rethink work: people and agents, one team. Sheets, canvases, pipelines on AgentField, a shared knowledge base, a software factory and much more, with agents working beside your team. Runs on your model and your tokens: Nemotron, Kimi, GLM, DeepSeek, Qwen, MiniMax, Inkling or any model." width="100%"></a>
 
 <br>
 
@@ -37,7 +37,7 @@ Codex, OpenCode, Kilo and DeepSeek's own harness, at the lowest cost per solved
 issue ([benchmarks](#benchmarks)).
 
 Written in Go as one small binary, with nothing else to install or run. Apache
-2.0. By [AgentField AI](https://agentfield.ai?utm_source=github-readme&utm_campaign=codeaf-readme&utm_id=codeaf-readme-byline).
+2.0. By [AgentField AI](https://agentfield.ai/?utm_source=github-readme&utm_medium=readme&utm_campaign=codeaf-readme&utm_content=byline&utm_id=codeaf-readme-byline).
 
 > **Early preview.** CodeAF is young and moving fast. Expect rough edges, and tell
 > us where you hit them on [Discord](https://discord.gg/aBHaXMkpqh) or in an [issue](https://github.com/Agent-Field/codeaf/issues).
@@ -73,8 +73,8 @@ To build it yourself: `git clone`, `make build`, `bin/codeaf`
 </details>
 
 On first start it connects OpenRouter in your browser, or takes a key. Codex signs in
-a ChatGPT plan from `/connect` or `codeaf connect codex`; DeepSeek, GLM, Kimi, MiniMax
-and Qwen take keys; Ollama needs none.
+a ChatGPT plan from `/connect` or `codeaf connect codex`; DeepSeek, GLM, Kimi, MiniMax,
+Qwen and OpenCode Go take keys; Ollama needs none.
 
 ## One window for every project
 
@@ -131,32 +131,49 @@ A factory is the third picture: one line out, one line back.
 
 ## Subharnesses: specialists built for one job
 
-A general agent does everything a little. The work that matters most comes round
-in the same shape: review this pull request, fix this issue, audit these
-dependencies. A subharness is a specialist built for exactly that job, with its
-own plan, its own checks and the models that suit it. It takes typed input and
-returns typed output, so it delivers what it promised or is marked incomplete.
-A run is a task like any other, on `home`, with a room and a stop.
+Build a change, review a pull request, or audit local code. Each built-in specialist has a process for its own job and runs as a task beside your conversation. Open its task to follow the work or stop it; its result comes back to the chat. The built-in specialists run on macOS and Linux, with no extra specialist installation.
 
-<img src="assets/readme/subharness.webp" alt="Work that comes round again goes to a specialist: from home, review PR #412 routes to the pr-af subharness; each subharness takes typed input, runs its own plan and checks, and returns typed output or says incomplete, and the result comes back to home as a task" width="100%">
+| Specialist | Try it in the chat | What comes back |
+| --- | --- | --- |
+| [senior-dev](https://agentfield.ai/docs/codeaf/senior-dev): coding changes | `/senior-dev fix the retry bug and add tests` | A submitted change and the project's build and test results, or an explanation of what could not be checked. In git, it works in a private copy on its own branch. |
+| [sec](https://agentfield.ai/docs/codeaf/sec): local security audits | `/sec changes since main` | Security findings with evidence and suggested fixes; Markdown, JSON and SARIF reports. Use `/sec` alone for the whole repository. |
+| [review](https://agentfield.ai/docs/codeaf/review): GitHub pull requests | `/review owner/repo#123 focus on retries` | Findings with file locations, reasons, suggested fixes and review coverage; Markdown and JSON reports. |
 
-- **Coming soon, native:** [PR-AF](https://github.com/Agent-Field/pr-af), the #1
-  open-source code reviewer on Martian Code-Review-Bench.
-- **Native now:** `/senior-dev`, the developer subharness. First of ten
-  harnesses on DeepSWE, in the [benchmark below](#benchmarks).
-- **Your own:** "make me a harness for triaging flaky tests" designs one, saves
-  it, and `/subharness` runs it.
+**review** is imported from [PR-AF](https://github.com/Agent-Field/pr-af), and **sec** from [SEC-AF](https://github.com/Agent-Field/sec-af), under their codeaf command names. Both read source code without running your tests, build, app or exploits. They leave your code unchanged; posting a review or fixing findings is a separate action you request. Read the report's coverage and any incomplete analysis before acting on it. As always, it's important to note that a lack of findings does not and can not guarantee a lack of security problems.
+
+The [coding benchmark below](#benchmarks) measures senior-dev. PR-AF publishes its own [Martian Code-Review-Bench results](https://github.com/Agent-Field/pr-af#benchmark-position); those are results for the original project, not a measurement of codeaf's imported review specialist.
+
+**Your own saved programs:** ask codeaf to design a harness for recurring work, such as triaging flaky tests. Review and approve its design, then open `/subharness` to run it again. See [Saved shapes of work](internal/manual/chat/saved-shapes-of-work.md).
 
 ## Benchmarks
 
 <img src="assets/readme/benchmark-deepswe.webp" alt="First on DeepSWE: senior-dev, CodeAF's developer subharness, solved the most tasks (54.9%) at the lowest cost per solved task (1x). Every other harness solved less and paid more per solve: mini-swe-agent 1.9x, codex 2.1x, pi 2.4x, claude-code 3.4x, omp, kilo and opencode about 4.5x, muse-code 11.3x, deepseek-harness 26.6x." width="100%">
 
 `/senior-dev`, CodeAF's developer subharness, against nine other coding harnesses
-on the same model, DeepSeek V4 Flash: 113 real GitHub issues from DeepSWE, graded
+on the same model, DeepSeek V4 Flash: real GitHub issues from DeepSWE, graded
 by the official verifiers. It solved the most issues and paid the least for each
 one it solved.
 
-Every number, the method and the limits: [docs/benchmarks/deepswe](docs/benchmarks/deepswe/).
+Every number, every task and the tested versions:
+[docs/benchmarks/deepswe](docs/benchmarks/deepswe/).
+
+
+## How codeaf compares
+
+codeaf is built to run many agents at once, not one. A single native Go binary
+runs every task in its own isolated copy of the repository, each on a crew of
+models with a planner and a checker, from one terminal. On DeepSWE, with every
+harness on the same model (DeepSeek V4 Flash), senior-dev solved 62 of 113 issues
+(54.9%), first of ten harnesses, at 39.9 cents per solved issue.
+
+| | Built for | Where codeaf differs | DeepSWE, on DeepSeek V4 Flash |
+| --- | --- | --- | --- |
+| [Claude Code](https://agentfield.ai/compare/codeaf-vs-claude-code) | Anthropic's agent for Claude models | Any model, a different one per seat, and many tasks running at once | 16 solved, 3.4x cost per solve |
+| [Codex CLI](https://agentfield.ai/compare/codeaf-vs-codex-cli) | OpenAI's agent, one session per terminal | Many tasks at once from one window; the same Codex plan can be one of its models | 51 solved, 2.1x cost per solve |
+| [OpenCode](https://agentfield.ai/compare/codeaf-vs-opencode) | One agent session, with subagents, in a TypeScript app on the Bun runtime | One native Go binary built to manage many agents at scale, each task isolated on its own branch | 30 solved, 4.8x cost per solve |
+| [OpenHands](https://agentfield.ai/compare/codeaf-vs-openhands) | One sandboxed agent per conversation, each in its own Docker container, behind a web UI | Many agents from one terminal process, with no container to start per agent | Not in the comparison |
+
+Task by task, against every harness: [DeepSWE head to head](https://agentfield.ai/benchmarks/deepswe-head-to-head).
 
 ## The right model for each call
 
@@ -172,8 +189,7 @@ is — a bug fix, a complex fix, open-ended work, or something else:
 
 The crew is auto by default. Each seat is scored from its catalog metadata by
 learned weights, moved by how this install's own tasks ended, over every model your
-connected providers serve. The method is in the paper,
-[Pareto Crewing](docs/design/model-pool/pareto-crewing.pdf). `/crew` shows it: the seats, the allowed models, the
+connected providers serve. `/crew` shows it: the seats, the allowed models, the
 providers, a per-task limit ($5 unless set) and an optional daily cap, and today's
 spend. `/crew pin checker <model>` pins one seat, `/crew models open` limits every
 seat to open-weight models, and `/task --best` or `/task --cheap` moves one task.
@@ -187,13 +203,14 @@ request goes to the provider that has been fastest for that kind of call.
 
 <img src="assets/readme/screens/models.webp" alt="The right model for each call: the spend page showing what ran it, by model and role: glm-5.3, deepseek-v4-flash and qwen3.8-27b with calls, tokens and dollars" width="100%">
 
-Providers built in: OpenRouter, DeepSeek, GLM, Kimi, MiniMax, Qwen, Codex through a
-ChatGPT plan, Ollama and any OpenAI-compatible endpoint.
+Providers built in: OpenRouter, DeepSeek, GLM, Kimi, MiniMax, Qwen, OpenCode Go,
+Codex through a ChatGPT plan, Ollama and any OpenAI-compatible endpoint.
 
 ## Model Pool
 
-Installs can pool what they have measured about models. It is on by
-default: what an install sends is computed, text-free numbers about the models
+Installs can pool what they have measured about models. It is off by
+default. Turn it on with `model_pool = on` in settings or
+`CODEAF_MODEL_POOL=on`. When enabled, what an install sends is computed, text-free numbers about the models
 it ran (role, model, a number, which model judged, door, size bucket, day) under
 a per-install nonce, never code,
 prompts, paths or an identity, and `codeaf pool status` shows exactly what is
@@ -201,20 +218,19 @@ waiting to go. Turn it off with `model_pool = off` on the settings sheet or
 `CODEAF_MODEL_POOL=off`; `read` uses the pool and sends nothing, and
 `CODEAF_TELEMETRY=off` caps it at `read` along with the usage counts. The relay
 publishes a signed index of what the installs measured. The index is mirrored on the `model-pool` branch at
-`pool/index.json`. The design is [Pareto Crewing](docs/design/model-pool/pareto-crewing.pdf);
-the relay's code is under `relay/`, with a [runbook](docs/design/model-pool/RUNBOOK.md)
-that includes running your own.
+`pool/index.json`. See [the relay guide](docs/relay.md) for running your own.
 
 [![pool updated](https://img.shields.io/github/last-commit/Agent-Field/CodeAF/model-pool?label=pool%20updated)](https://github.com/Agent-Field/CodeAF/tree/model-pool)
 
-## Standing orders
+## Automations
 
-Rules, reminders and watches are one thing, and you set them up by saying them.
-"Never commit straight to main here." "Every Monday, draft the weekly update."
-"Tell me when CI goes red." A card asks once; `1` and it stands, in this project
-or everywhere, on the same daily spend limit as the rest.
-
-<img src="assets/readme/screens/standing.webp" alt="The standing place: orders, reminders and watches for this project and others, when each last woke and what it cost" width="100%">
+Reminders, scheduled work and watches are one thing, and you set them up by
+saying them. "Remind me at 6 to leave." "Every Monday at 9, draft the weekly
+update." "Tell me when CI on main goes red." A card shows exactly what will run,
+when, and what one run may spend; `1` saves it. They run while codeaf is open,
+anything missed while it was closed runs once when it opens, and `/automations`
+shows each one with its history. A rule for all future work — "never commit
+straight to main here" — is a memory marked always.
 
 ## Headless is the other front door
 
@@ -235,7 +251,7 @@ best answer and records the assumption. `exec` runs one worker with no plan;
 Most agents on a remote box mean ssh, tmux, and a terminal that lags on every
 key. CodeAF splits in two instead. The screen runs on the machine in front of
 you. The conversation runs on the machine that owns the work, and `home` shows
-that machine: its projects, tasks and standing orders.
+that machine: its projects, tasks and automations.
 
 <img src="assets/readme/anywhere.webp" alt="one conversation on devbox; your terminal on the same machine, your laptop over ssh, and your phone from a mobile terminal over ssh all attach to it" width="100%">
 
@@ -262,6 +278,14 @@ Still local over a connection: spend, search and memory. Reaching a machine
 with no ssh at all, through a relay and a pairing code, is built and switches on
 when the hosted relay does. [How it works](docs/REMOTE.md).
 
+## Run it for a team: an organization
+
+An organization is a codeaf server your company hosts. People join it from the desktop app, keep their work in a
+separate organization account, and run their chats on the organization's machines: every chat in its own sandbox,
+private until its owner shares it, with the model key and git access kept out of the chat. One `docker compose up` in
+[`deploy/org`](deploy/org/README.md) brings up the server, the AgentField control plane, SWE-AF and PR-AF.
+[What an organization is, and a ten-minute path to a first hosted chat](docs/organizations.md).
+
 ## What a copilot does, and what CodeAF does
 
 | | a copilot | CodeAF |
@@ -269,8 +293,8 @@ when the hosted relay does. [How it works](docs/REMOTE.md).
 | where you work | one window, one repository | every project on the machine, from one control room |
 | what you do | watch it type | describe work, answer what needs you, decide what lands |
 | what runs | one model, one thread | six seats chosen per call, and subharnesses built for one job |
-| how long it lasts | one session | conversations, tasks and standing orders that outlive the window |
-| without you | it stops | headless, standing orders, a phone in your pocket |
+| how long it lasts | one session | conversations and tasks that outlive the window, automations on a clock |
+| without you | it stops | headless, automations, a phone in your pocket |
 
 ## Performance benchmark
 
@@ -286,29 +310,32 @@ One Go binary, 53 MB on disk: up to 21x smaller than the field.
 
 Sixteen of ours fit in half a gigabyte; claude's fourth tab alone needs more.
 
-Harness, method and every table: [docs/benchmarks/performance](docs/benchmarks/performance/).
 
 ## Docs
 
 - `codeaf manual`, or `alt+.` for the key map. The manual ships in the binary and the chat reads it too.
 - [Guide](docs/GUIDE.md): every flag, key, slash command and exit code.
-- [docs/](docs/README.md): architecture, headless, remote, limits.
+- [Documentation map](docs/README.md): product manuals, developer architecture, contracts and history.
+- [Organizations](docs/organizations.md): host one for your team, or join one; [`deploy/org`](deploy/org/README.md) is the operator's walkthrough.
+- [Contributing](CONTRIBUTING.md): setup, validation and pull requests.
 
-<details>
-<summary>Telemetry: anonymous usage counts. <code>CODEAF_TELEMETRY=off</code> turns them off.</summary>
+## Telemetry
 
-```text
-codeaf sends anonymous usage counts to AgentField.
-  Sent:  version, OS, mode, session counts, errors, and total tokens used.
-  Never: anything about you or your work. No prompts, code, file names,
-         paths, repo names, keys, email, IP, or machine name.
-  What is collected:        codeaf telemetry info
-  Turn off:                 CODEAF_TELEMETRY=off
-```
+codeaf sends anonymous usage counts to AgentField, on by default.
 
-Counts and buckets only, never your work. [docs/TELEMETRY.md](docs/TELEMETRY.md)
-lists every field and every way to turn it off.
+- **Sent:** version, OS, mode (chat or task), session counts, errors, and total
+  tokens used — as counts and bands, under a random per-install id.
+- **Never:** anything about you or your work. No prompts, code, file names,
+  paths, repo names, keys, email, IP address, machine name, or model names.
+- **Turn off:** the `telemetry` switch in the chat's `/settings`,
+  `CODEAF_TELEMETRY=off`, or `DO_NOT_TRACK=1`. Any one of them stops every
+  stream, the Model Pool's rows included.
+  The `/settings` switch stops sending immediately; turning it back on takes
+  effect the next time codeaf starts.
 
-</details>
+This page and [docs/TELEMETRY.md](docs/TELEMETRY.md) are the whole disclosure:
+the product itself prints no notice and has no telemetry command. The document
+lists every field, when it is sent, and every way to turn it off, and a test
+holds it to the code.
 
 Built by the [AgentField](https://github.com/Agent-Field/agentfield) team.

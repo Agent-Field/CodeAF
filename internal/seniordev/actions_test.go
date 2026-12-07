@@ -194,3 +194,45 @@ func TestAChangeToTheWorkWearsItsLinesAndItsOwnRecordsDoNot(t *testing.T) {
 		t.Fatalf("a write nobody counted wears lines: %+v", bare)
 	}
 }
+
+// A MESSAGE HANDED TO ITS MODEL IS A STEERING LINE that says whose words they
+// were and what they said.
+func TestAMessageHandedToItsModelSaysWhoseAndWhat(t *testing.T) {
+	read := Program.Reader()
+	shown, ok := read(stage("implement", "steered", map[string]any{"messages": 1, "from": "person", "detail": "the grader is in grade.sh"}))
+	if !ok || !shown.Steer || shown.Text != "gave its model your message: the grader is in grade.sh" {
+		t.Fatalf("the message read %+v", shown)
+	}
+	several, _ := read(stage("implement", "steered", map[string]any{"messages": 3, "from": "conversation", "detail": "last one"}))
+	if several.Text != "gave its model 3 messages: last one" {
+		t.Fatalf("three messages read %+v", several)
+	}
+}
+
+// A RUN ON A GUESSED WINDOW SAYS SO on its page: nothing could size its model,
+// and a run that then compacts every few steps has its reason on the first
+// line it wrote.
+func TestAGuessedWindowReadsOnTheRunsPage(t *testing.T) {
+	read := Program.Reader()
+	shown, ok := read(stage("compaction-capacity", "guessed", map[string]any{
+		"models": []string{"vendor/offline-model"}, "limit_tokens": 16384,
+	}))
+	if !ok || shown.Text != "could not learn how much its model holds; assumed 16,384 tokens" {
+		t.Fatalf("shown = %+v, %v", shown, ok)
+	}
+}
+
+// A NOTE FILE WRITTEN BACK SAYS SO on the run's page, naming the file when the
+// record does: something the work ran removed it, and the run put it back as
+// it last read it (app/notes_kept.go).
+func TestANoteWrittenBackReadsOnTheRunsPage(t *testing.T) {
+	read := Program.Reader()
+	named, ok := read(stage("implement", "notes-rewritten", map[string]any{"file": ".senior-dev/checklist.md", "bytes": 43}))
+	if !ok || named.Text != "wrote .senior-dev/checklist.md back after something removed it" {
+		t.Fatalf("shown = %+v, %v", named, ok)
+	}
+	unnamed, ok := read(stage("implement", "notes-rewritten", nil))
+	if !ok || unnamed.Text != "wrote its notes back after something removed them" {
+		t.Fatalf("shown = %+v, %v", unnamed, ok)
+	}
+}

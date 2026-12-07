@@ -18,6 +18,21 @@ var helloFields = map[string]bool{
 	"SessionInstance": true, "Headless": true, "Version": true, "Workspace": true, "Session": true, "Model": true,
 	"Level": true, "Launch": true, "Encodings": true, "Resume": true,
 	"Surface": true, "Back": true, "Join": true, "New": true, "Watch": true,
+	// ClientID is a random per-window id for redial focus (#1553), not a credential.
+	"ClientID": true,
+	// Window says the connection is a person's window, so the far machine holds
+	// automations presence for it (wire_automations.go). A boolean, not a credential.
+	"Window": true,
+	// Remote is the stamp a door puts on a viewer that reached this chat through
+	// another computer: a device id, a label, two booleans and the name of the road.
+	// It carries no key or address.
+	"Remote": true,
+	// LocalSavingReceipts is a boolean capability, with no key or address.
+	"LocalSavingReceipts": true,
+	// SyncNoticeWords is a boolean vocabulary capability, with no key or address.
+	"SyncNoticeWords": true,
+	// HoldInterruptedWork is a boolean about one open, with no key or address.
+	"HoldInterruptedWork": true,
 }
 
 // TestNoServiceKeyOrAddressCrossesTheWire refuses model-service credential

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
+	codeafconfig "github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/delegate"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
@@ -64,11 +65,27 @@ type Options struct {
 	High     string
 	Low      string
 	Frontier string
-	// Variant is the reasoning effort, sent as `reasoning.effort`.
+	// Variant is the reasoning effort of the coder's calls, sent as
+	// `reasoning.effort`: a rung of internal/effort, or "none" for no
+	// `reasoning` at all ([ParseVariant]). Empty sends none too; the command
+	// line's own default is [DefaultVariant].
 	Variant string
 	// InPlace edits the folder without git: no commits, no refs, and the run's
 	// checkpoints kept outside it.
 	InPlace bool
+	// VerifyBuild and VerifyTest are the commands the person named as the
+	// project's own build and test (`--verify-build`, `--verify-test`). senior-dev
+	// runs each itself on the frozen tree in place of the one discovery would
+	// have chosen; empty leaves that kind to discovery.
+	VerifyBuild string
+	VerifyTest  string
+	// StateDir is the directory `--state-dir` named: the run keeps its session
+	// store there — its database, its conversation and the lock that orders
+	// them. Empty reads SENIOR_DEV_STATE_DIR; with that empty too, the store
+	// goes in the run's record folder when codeaf named one, and in the
+	// folder's own .senior-dev only when it named none. The files the model
+	// works with stay in the folder's .senior-dev either way ([stateDirectory]).
+	StateDir string
 	// Crew says the pools came from the crew of the conversation that started
 	// the run (`--crew`), not from a person typing them: a model the catalog
 	// cannot size is dropped with a note, and a --high left empty routes on
@@ -127,10 +144,16 @@ func runWith(ctx context.Context, host delegate.Host, options Options, notes io.
 	args := cliArgs{
 		High: options.High, Low: options.Low, Frontier: options.Frontier,
 		Variant: options.Variant, InPlace: options.InPlace,
+		VerifyBuild: options.VerifyBuild, VerifyTest: options.VerifyTest,
 	}
 	if len(splitPool(args.High)) == 0 {
 		return refused("--high names no model, and the coder needs one to route on")
 	}
+	variant, ok := ParseVariant(args.Variant)
+	if !ok {
+		return refused(fmt.Sprintf("--variant %q is not a reasoning effort; say one of %s", strings.TrimSpace(args.Variant), VariantWords()))
+	}
+	args.Variant = variant
 	// A CEILING OF ZERO IS NO CEILING, and is passed as none, so senior-dev's
 	// own SENIOR_DEV_MAX_COST_USD and SENIOR_DEV_MAX_WALL_H still apply to a run
 	// codeaf set no limit on.
@@ -142,6 +165,18 @@ func runWith(ctx context.Context, host delegate.Host, options Options, notes io.
 		args.MaxHours = &ceilings.Hours
 	}
 	workspace := host.Workspace()
+	records := ""
+	if recorder, ok := host.(delegate.Recorder); ok {
+		records = recorder.Records()
+	}
+	stateDir, refusal := stateDirectory(options.StateDir, workspace)
+	if refusal != "" {
+		return refused(refusal)
+	}
+	args.StateDir = stateDir
+	if stateDir == "" {
+		args.RecordStore = recordStoreBase(records, workspace)
+	}
 	loadedConfig, err := loadSeniorDevConfig(workspace)
 	if err != nil {
 		return refused("load config: " + err.Error())
@@ -158,16 +193,19 @@ func runWith(ctx context.Context, host delegate.Host, options Options, notes io.
 			return refused("model catalog: " + err.Error())
 		}
 		client.catalog = catalog
+		// The second source of a model's window: the catalog codeaf keeps for
+		// this profile, read from disk, which knows the window of every model
+		// codeaf can list even where models.dev cannot be reached.
+		client.windowFor = codeafconfig.CachedContextWindow
 		model = client
+		models := seniorDevModels{backend: client}
+		// A model is known when something can size it: models.dev, codeaf's
+		// catalog or senior-dev's own config -- or, with models.dev unread,
+		// the guess, which is said at the start of the run below.
 		known := func(ref string) bool {
-			if len(catalog) == 0 {
-				return true
-			}
 			providerID, modelID := normalizeModelRef(splitModelID(ref))
-			if _, err := catalog.Resolve(providerID, modelID); err == nil {
-				return true
-			}
-			return len(loadedConfig.model(providerID, modelID)) > 0
+			_, _, err := models.sizedModel(providerID, modelID)
+			return err == nil
 		}
 		if options.Asked {
 			if refusal := askedRefusal(args.High, known); refusal != "" {
@@ -180,14 +218,31 @@ func runWith(ctx context.Context, host delegate.Host, options Options, notes io.
 			if options.Asked {
 				args.High = high
 			}
+			// A crew seat too small to work in is left out the way one
+			// nothing can size is; the models a person asked for are not
+			// seats, and are refused below instead ([leaveOutTinyCrewSeats]).
+			args = leaveOutTinyCrewSeats(args, options.Asked, models, notes)
 		}
+		// A MODEL TOO SMALL TO WORK IN IS REFUSED BEFORE ITS FIRST CALL, by
+		// name and size, and nothing is spent ([windowCheck]).
+		refusal, guessed := windowCheck(args, models)
+		if refusal != "" {
+			return refused(refusal)
+		}
+		sayGuessedWindows(guessed, notes, events)
 	}
 
 	runner := newPipeline(args, workspace, pipelineDeps{
 		Backend: model, Config: loadedConfig, Events: events, Notes: notes,
 	})
 	defer runner.runtime.Close()
+	// A HOST THAT CAN HAND THE RUN MESSAGES IS LISTENED TO (steering.go); any
+	// other host is a run nobody talks to, exactly as before.
+	if listener, ok := host.(delegate.Listener); ok {
+		runner.inbox = listener
+	}
 	result, runErr := runner.run(ctx, options.Goal)
+	runner.closeInbox("it has finished working")
 	result, runErr = classifyRunError(ctx, runner, result, runErr)
 	if runErr != nil {
 		_, _ = fmt.Fprintf(notes, "[senior-dev] the run failed: %v\n", runErr)
@@ -237,8 +292,14 @@ func askedRefusal(pool string, known func(string) bool) string {
 	if len(unknown) == 0 {
 		return ""
 	}
+	return capacityRefusal(unknown)
+}
+
+// capacityRefusal names models whose metadata cannot size a run, and the two
+// supported ways to supply it. A missing window is never made up here.
+func capacityRefusal(unknown []string) string {
 	return "senior-dev cannot work with " + strings.Join(unknown, ", ") +
-		": its model catalog does not know how much it can hold, so nothing was started; ask for a model it knows"
+		": its model catalog does not know how much it can hold, so nothing was started; ask for a model it knows or set its verified limits in senior-dev.json"
 }
 
 // refused is the ending of a run that could not start: its brief, its
@@ -335,13 +396,27 @@ func endingOf(result pipelineResult) delegate.Ending {
 	return ending
 }
 
+// nothingToCheck is what senior-dev saw of a project whose build and tests it
+// could not find, so ran none. The ending's sentence and its observation both
+// say it, in these words.
+const nothingToCheck = "the project has no build or tests it could find to run"
+
 // messageOf is the ending in one sentence. A run that submitted is said in
 // terms of what its own check of the project found, which is the fact the
 // status projects; everything else keeps the reason the run gave.
+//
+// A PASS WITH NO COMMAND BEHIND IT PASSED NOTHING. A folder that does not look
+// like a project — a README and nothing else — has no build or tests to find,
+// and its check comes back clean having run zero commands. Saying its build
+// and tests passed there would be a claim nothing made, so the sentence says
+// what was checked instead.
 func messageOf(result pipelineResult, data map[string]any) string {
 	inner, _ := data["status"].(string)
 	switch {
 	case result.Status == delegate.StatusPass && inner == "pass":
+		if commands, checked := data["verification_commands"]; checked && wholeNumber(commands) == 0 {
+			return "submitted a change; " + nothingToCheck
+		}
 		return "submitted a change, and the project's own build and tests passed"
 	case result.Status == delegate.StatusPass && inner == "pass-unverified":
 		return "submitted a change, and nothing finished checking it"
@@ -374,7 +449,7 @@ func observedOf(data map[string]any) string {
 	case commands > 0:
 		said = append(said, fmt.Sprintf("the project's %d build and test commands all passed", commands))
 	default:
-		said = append(said, "the project has no build or tests it could find to run")
+		said = append(said, nothingToCheck)
 	}
 	if data["suite_dead"] == true {
 		said = append(said, "its test suite could not even start")

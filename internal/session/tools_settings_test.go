@@ -96,6 +96,7 @@ func TestTheSettingsPairIsAbsentInsideATaskAndPresentWithTheDefaultProfile(t *te
 // write tool takes, grouped the way the sheet groups them.
 func TestSettingsListsEveryRowByItsRegistryKey(t *testing.T) {
 	agent, profile := settingsAgent(t)
+	agent.config.TaskComputers = testTaskComputers{}
 	agent.model = "anthropic/claude-opus-5"
 	read, _ := settingsHands(t, agent)
 	text, isError := callSetting(t, read, map[string]string{})
@@ -105,22 +106,25 @@ func TestSettingsListsEveryRowByItsRegistryKey(t *testing.T) {
 	// The conversation's own row reads the model this session is actually on.
 	// Without the live seam it reads blank, and a sheet whose first row is empty
 	// is a sheet that looks broken.
-	if !strings.Contains(text, config.ModelSettingKey("talk")+" · conversation · anthropic/claude-opus-5") {
+	if !strings.Contains(text, config.ModelSettingKey("talk")+" · chat model · anthropic/claude-opus-5") {
 		t.Errorf("the conversation row does not name the model this session is on:\n%s", text)
 	}
 	registry := config.NewSettings(config.SettingsOptions{ProfileDir: profile})
 	for _, row := range registry.Rows() {
+		if row.ChatPresentation().Hidden {
+			continue
+		}
 		if !strings.Contains(text, row.Key) {
 			t.Errorf("the listing does not carry the row %s", row.Key)
 		}
 	}
-	for _, category := range config.SettingCategories {
+	for _, category := range []string{"General", "Models", "Memory", "Tasks", "AI teams", "Permissions", "Spending", "Connections", "Devices", "Privacy"} {
 		if !strings.Contains(text, category) {
 			t.Errorf("the listing does not name the %q group", category)
 		}
 	}
 	// And the marker that stops a model spending a call to find out.
-	if !strings.Contains(text, config.KeyDailyBudget+" · daily budget") {
+	if !strings.Contains(text, config.KeyDailyBudget+" · daily spending limit") {
 		t.Errorf("the listing does not read as `key · label · value`:\n%s", text)
 	}
 	if !strings.Contains(text, "yours to change") {
@@ -187,7 +191,6 @@ func TestChangeSettingRefusesEveryRowThatRestrainsIt(t *testing.T) {
 		{config.KeyTaskAutoApprove, "0"},
 		{config.KeyDailyBudget, "500"},
 		{config.KeyPlanConsent, "0"},
-		{config.KeyPracticeBudget, "50"},
 		{config.KeySpendRail, "0"},
 		{config.KeyTaskRepairRounds, "9"},
 		{config.KeyWorkingSet, "900000"},
@@ -196,6 +199,7 @@ func TestChangeSettingRefusesEveryRowThatRestrainsIt(t *testing.T) {
 		{config.KeyTaskMaxLoad, "0"},
 		{config.KeyTaskMinFreeMB, "0"},
 		{config.KeyTaskAudit, "off"},
+		{config.KeyAttribution, "off"},
 		{config.KeyAttributionModel, "off"},
 		{config.KeyExaKey, "sk-invented"},
 		{config.KeyJinaKey, "jina-invented"},
@@ -453,51 +457,18 @@ func waitForNotice(t *testing.T, events <-chan Event) string {
 	}
 }
 
-// "TURN OFF THE BACKGROUND CHECKS" IS A SENTENCE THE CHAT CAN ACT ON. The row
-// is the switch on this machine's timer and the session is holding that timer
-// already — it is what the first standing item installed — so the hand that
-// writes rows can turn it, and turning it moves the machine rather than only
-// the file.
-func TestChangeSettingTurnsTheBackgroundChecks(t *testing.T) {
-	agent, profile := settingsAgent(t)
-	watch := &fakeWatch{installed: true}
-	agent.config.Standing = &Standing{Watch: watch}
-	_, write := settingsHands(t, agent)
-
-	text, isError := callSetting(t, write, map[string]any{
-		"key": config.KeyStandingBackground, "value": config.BackgroundOff,
-	})
-	if isError {
-		t.Fatalf("change_setting refused the row: %q", text)
-	}
-	if watch.uninstalls != 1 || watch.installed {
-		t.Fatalf("the timer was not removed: %+v", watch)
-	}
-	if profileJSON(t, profile)[config.KeyStandingBackground] != config.BackgroundOff {
-		t.Fatalf("the answer did not survive on disk: %v", profileJSON(t, profile))
-	}
-	if text, isError := callSetting(t, write, map[string]any{
-		"key": config.KeyStandingBackground, "value": config.BackgroundOn,
-	}); isError {
-		t.Fatalf("change_setting could not turn it back on: %q", text)
-	}
-	if watch.installs != 1 || !watch.installed {
-		t.Fatalf("the timer was not put back: %+v", watch)
-	}
-}
-
-// AND WITH NO TIMER THERE IS NO ROW TO NAME. A session whose machine cannot
-// have one refuses the key the way it refuses any key nobody declared, rather
-// than pretending to turn something.
-func TestChangeSettingHasNoBackgroundRowWithNoTimer(t *testing.T) {
+// THERE IS NO BACKGROUND-CHECKS ROW TO NAME. Automations run only while a
+// window is open and nothing is installed on the machine, so the old switch is
+// refused the way any key nobody declared is, rather than pretending to turn
+// something.
+func TestChangeSettingHasNoBackgroundRow(t *testing.T) {
+	const retired = "standing.background"
 	agent, _ := settingsAgent(t)
 	read, write := settingsHands(t, agent)
-	if text, _ := callSetting(t, read, map[string]any{}); strings.Contains(text, config.KeyStandingBackground) {
-		t.Fatalf("a machine with no timer listed a switch for one:\n%s", text)
+	if text, _ := callSetting(t, read, map[string]any{}); strings.Contains(text, retired) {
+		t.Fatalf("the sheet listed a switch for a timer nothing installs:\n%s", text)
 	}
-	text, isError := callSetting(t, write, map[string]any{
-		"key": config.KeyStandingBackground, "value": config.BackgroundOff,
-	})
+	text, isError := callSetting(t, write, map[string]any{"key": retired, "value": "off"})
 	if !isError {
 		t.Fatalf("a row that is not there was written anyway: %q", text)
 	}

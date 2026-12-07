@@ -10,7 +10,8 @@ package session
 // exchange (memory.go), and it was already returning a state delta that nothing
 // read ([reflex.ExtractResult.State]). Folding that delta into a small file
 // amortizes the whole cost across the turns that produced it, and leaves
-// compaction with nothing to do but rearrange.
+// compaction to rearrange in all but the last resort, when a pass that cannot
+// shrink the conversation any other way writes a summary (compact_summary.go).
 //
 // ── WHY THIS IS NOT state.json ──
 //
@@ -36,6 +37,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Agent-Field/codeaf/internal/fsreplace"
 	"github.com/Agent-Field/codeaf/internal/reflex"
 )
 
@@ -93,8 +95,8 @@ func (c Config) cardFile() string {
 	if sessionFile == "" {
 		return ""
 	}
-	if filepath.Base(sessionFile) == placeTranscript {
-		return filepath.Join(filepath.Dir(sessionFile), placeCard)
+	if dir, ok := FolderOf(sessionFile); ok {
+		return filepath.Join(dir, placeCard)
 	}
 	return strings.TrimSuffix(sessionFile, filepath.Ext(sessionFile)) + ".card.json"
 }
@@ -201,7 +203,7 @@ func (s *cardStore) saveLocked() error {
 	if err := os.WriteFile(temporary, append(encoded, '\n'), 0o644); err != nil {
 		return err
 	}
-	if err := os.Rename(temporary, s.path); err != nil {
+	if err := fsreplace.Rename(temporary, s.path); err != nil {
 		_ = os.Remove(temporary)
 		return err
 	}

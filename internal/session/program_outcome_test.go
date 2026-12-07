@@ -60,11 +60,38 @@ func TestTheOutcomeNoteSaysWhatToDoNowAndKeepsBothBounds(t *testing.T) {
 	if limit := note(programLimit, 0); !strings.Contains(limit, "ask whether to spend more") || strings.Contains(limit, "hand the work back") {
 		t.Fatalf("a limit's note does not say to ask the person first:\n%s", limit)
 	}
-	if unverified := note(programUnverified, 0); !strings.Contains(unverified, "Run the project's checks on its branch yourself") {
-		t.Fatalf("an unverified ending is not told to check the branch:\n%s", unverified)
+	// A PROGRAM'S OWN CHECK IS A LEAD, NOT A VERDICT: a change it handed in
+	// whose check did not pass is looked into before anything is fixed.
+	if unverified := note(programUnverified, 0); !strings.Contains(unverified, "run the project's own checks on its branch yourself, and act only on what yours show") ||
+		!strings.Contains(unverified, "a lead, not a verdict") || strings.Contains(unverified, "hand the work back") {
+		t.Fatalf("an ending whose own check did not pass is not told to check the branch first:\n%s", unverified)
 	}
 	if passed := note(programPassed, 0); !strings.Contains(passed, "offer to merge") {
 		t.Fatalf("a pass is not told to offer the merge:\n%s", passed)
+	}
+	for _, verdict := range []programVerdict{programPassed, programUnverified, programFailed, programCrashed} {
+		for _, want := range []string{"worktree add -q --detach \"$tmp\" <branch>", "cd \"$tmp\" && <check command>", "worktree remove --force \"$tmp\"", "Do not run checks in the person's checkout", "copy was kept", "no git history"} {
+			if got := note(verdict, 0); !strings.Contains(got, want) {
+				t.Errorf("%s landing lacks %q:\n%s", verdict, want, got)
+			}
+		}
+	}
+}
+
+// A passed program's branch was merged into the person's main by the wake
+// turn, even though nobody had asked to bring it over. The instruction must
+// govern every ending, before the verdict-specific next steps.
+func TestAProgramOutcomeLeavesBringingItsBranchOverToThePerson(t *testing.T) {
+	for _, want := range []string{
+		"For every outcome",
+		"merge, rebase, cherry-pick",
+		"the person's call",
+		"offer it and stop",
+		"only when the person asks in a later message",
+	} {
+		if !strings.Contains(programOutcomePrompt, want) {
+			t.Errorf("program outcome prompt does not teach %q", want)
+		}
 	}
 }
 
@@ -210,14 +237,14 @@ func TestProgramCommitCreditsOnlyItsAnsweredModels(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := os.WriteFile(filepath.Join(repo, "repair.txt"), []byte("done\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(folder.Dir, "repair.txt"), []byte("done\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if err := SetProgramAnswerAttribution(folder, true); err != nil {
 				t.Fatal(err)
 			}
 			folder.Finish("finished")
-			message := gitOut(t, repo, "log", "-1", "--format=%B")
+			message := gitOut(t, repo, "log", "-1", "--format=%B", folder.Branch)
 			if tc.want == "" {
 				if strings.Contains(message, "Assisted-by:") {
 					t.Fatalf("no answered call still signed the commit: %s", message)
@@ -240,14 +267,14 @@ func TestUnreadableProgramCallLogNeverCreditsTheConfiguredSeat(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(folder.Keep, delegate.ConversationFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, "repair.txt"), []byte("done\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(folder.Dir, "repair.txt"), []byte("done\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := SetProgramAnswerAttribution(folder, true); err == nil {
 		t.Fatal("unreadable call log was accepted")
 	}
 	folder.Finish("finished")
-	if message := gitOut(t, repo, "log", "-1", "--format=%B"); strings.Contains(message, "Assisted-by:") {
+	if message := gitOut(t, repo, "log", "-1", "--format=%B", folder.Branch); strings.Contains(message, "Assisted-by:") {
 		t.Fatalf("unreadable call log credited the configured seat: %s", message)
 	}
 }
@@ -279,7 +306,7 @@ func TestAProgramsLandingWakesATurnWithThePlaybook(t *testing.T) {
 		t.Fatal("the program's outcome turn was not handed the playbook")
 	}
 	last := messageText(request[len(request)-1])
-	if !strings.Contains(last, "task 7 · unverified · run 1") || !strings.Contains(last, "Run the project's checks on its branch yourself") {
+	if !strings.Contains(last, "task 7 · unverified · run 1") || !strings.Contains(last, "run the project's own checks on its branch yourself") {
 		t.Fatalf("the outcome note = %q, want the verdict and what to do now", last)
 	}
 	if got := completer.model(0); got != agent.model {
@@ -399,44 +426,221 @@ func TestSeniorDevTimeLimitLineNamesTheFolderWithoutABranch(t *testing.T) {
 	}
 }
 
-// A SECOND RUN IN A FOLDER THE FIRST LEFT ON ITS BRANCH CARRIES ON THERE. It
-// names the person's own branch, keeps every run's work on one branch, and a
-// run that adds nothing never deletes what the first one committed.
+// A RUN SENT BACK CARRIES ON ON THE FIRST RUN'S BRANCH. A second run of the
+// same line — codeaf handing the work back after an ending, before the person
+// has spoken — is handed the branch the first run's row wrote down, so it
+// starts from that work in a copy of its own rather than from the person's
+// checkout, its receipt says so, and a second run that adds nothing never
+// counts the first run's work as nothing. A different program's line is not
+// carried, and neither is a first run.
 func TestASecondRunCarriesOnOnTheFirstRunsBranch(t *testing.T) {
+	double := newBeltRunDouble("done")
+	double.work = func(workspace string) { writeFile(t, filepath.Join(workspace, "parser.go"), "package p\n") }
+	registerBeltRunEngine(t, double)
 	repo := newTestRepo(t)
-	home := strings.TrimSpace(gitOut(t, repo, "rev-parse", "--abbrev-ref", "HEAD"))
-	fake := testPrograms("fake")[0]
-	first, err := PrepareProgramFolder(ProgramFolderOrder{Program: fake, Dir: repo, Title: "Build the parser", Holder: "task 1", Keep: t.TempDir()})
+	home := currentBranch(repo)
+	agent, _ := newTestAgent(t, beltRunCompleter{text: "done"}, func(config *Config) {
+		config.Workspace = repo
+		config.Place = Place{Dir: t.TempDir()}
+		config.AskConsent = false
+		config.Delegates = testPrograms("fake")
+	})
+	id, _, _, err := agent.StartDelegate(context.Background(), "fake", "build the parser")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, "parser.go"), []byte("package p\n"), 0o644); err != nil {
-		t.Fatal(err)
+	<-double.entered
+	endBeltRun(t, agent, double)
+	if agent.programCarryOf(nil, "fake") != nil {
+		t.Fatal("a line's first run carries a branch")
 	}
-	if end := first.Finish("did not finish"); !end.Kept {
-		t.Fatalf("the first run's work was not kept: %s", end.Sentence())
+	prior := &programOutcome{row: id, program: "fake", verdict: programFailed}
+	if agent.programCarryOf(prior, "another") != nil {
+		t.Fatal("another program's line carries this one's branch")
+	}
+	carry := agent.programCarryOf(prior, "fake")
+	first := agent.runRowCopy(id)
+	if carry == nil || carry.Branch != first.Branch || canonicalPath(carry.Root) != canonicalPath(repo) || carry.Home != home || carry.Fresh {
+		t.Fatalf("the carried branch = %+v, want the first run's %+v", carry, first)
+	}
+	// A RUN WHOSE WORK PASSED IS TAKEN UP ON A NEW BRANCH, never written again.
+	if passed := agent.programCarryOf(&programOutcome{row: id, program: "fake", verdict: programPassed}, "fake"); passed == nil || !passed.Fresh || passed.Branch != first.Branch {
+		t.Fatalf("the run after a pass carries %+v, want a new branch cut from %s", passed, first.Branch)
 	}
 
-	second, err := PrepareProgramFolder(ProgramFolderOrder{Program: fake, Dir: repo, Title: "Finish the parser", Holder: "task 2", Keep: t.TempDir()})
+	fake := testPrograms("fake")[0]
+	second, err := PrepareProgramFolder(ProgramFolderOrder{Program: fake, Dir: repo, Title: "Finish the parser", Holder: "task 2", Keep: t.TempDir(), Carry: carry})
 	if err != nil {
 		t.Fatalf("the second run was refused: %v", err)
 	}
-	if second.Branch != first.Branch || second.Home != home || second.Start != first.Start || !second.Continues {
+	if second.Branch != first.Branch || second.Home != home || second.Start != first.HomeSha || !second.Continues {
 		t.Fatalf("the second run = branch %q home %q continues %v, want the first run's branch %q and the person's %q",
 			second.Branch, second.Home, second.Continues, first.Branch, home)
 	}
-	if receipt := delegateReceipt(repo, fake, runCopyOf(second.tree())); !strings.Contains(receipt, "carrying on on its branch "+first.Branch) ||
-		!strings.Contains(receipt, "your branch "+home+" does not move") {
+	if _, err := os.Stat(filepath.Join(second.Dir, "parser.go")); err != nil {
+		t.Fatalf("the first run's work is not in the second run's copy: %v", err)
+	}
+	if receipt := delegateReceipt(repo, fake, runCopyOf(second.tree())); !strings.Contains(receipt, "carrying on on its branch "+first.Branch) {
 		t.Fatalf("the second run's receipt = %q", receipt)
 	}
 	end := second.Finish("finished")
-	if end.Dropped || !end.Kept || strings.TrimSpace(gitOut(t, repo, "rev-parse", "--abbrev-ref", "HEAD")) != first.Branch {
+	if !end.Kept || currentBranch(repo) != home {
 		t.Fatalf("a second run that added nothing threw the first run's work away: %s", end.Sentence())
-	}
-	if said := end.Sentence(); !strings.Contains(said, "your branch "+home+" is as it was") {
-		t.Fatalf("the ending does not name the person's own branch: %s", said)
 	}
 	if files := gitOut(t, repo, "ls-tree", "--name-only", first.Branch); !strings.Contains(files, "parser.go") {
 		t.Fatalf("the first run's work is gone from its branch:\n%s", files)
+	}
+}
+
+// A FIX THE CHAT WOULD MAKE ITSELF GOES BACK TO THE PROGRAM. The wake turn is
+// the one moment a hand-off carries on from the program's own branch, and the
+// page once taught the chat to patch that branch in a worktree instead, so a
+// follow-up the program was built for was done by the conversation.
+func TestAProgramOutcomeCountsAHandBackAsFixingItYourself(t *testing.T) {
+	for _, want := range []string{
+		"handing it back to the same program with propose_task and via counts as doing it yourself",
+		"only for a trivial gap",
+	} {
+		if !strings.Contains(programOutcomePrompt, want) {
+			t.Errorf("program outcome prompt does not teach %q", want)
+		}
+	}
+}
+
+// A PROGRAM THAT ANSWERS WITH A REPORT IS NEVER SENT LOOKING FOR A BRANCH. Its
+// ending changed nothing in the folder, so its note carries none of the
+// worktree, check or merge advice a change gets: it says what the report is
+// for, the program's own offer, and that nothing starts on this turn.
+func TestAReportProgramsEndingAsksForASummaryAndStartsNothing(t *testing.T) {
+	const offer = "If it found problems, offer to hand them to senior-dev to fix."
+	note := func(verdict programVerdict, auto int) string {
+		return programOutcomeNote(programOutcome{row: 9, program: "sec", verdict: verdict,
+			report: true, followUp: offer, programAttempt: programAttempt{attempt: auto + 1, auto: auto}}, "done · ran 14m", 0.8)
+	}
+	passed := note(programPassed, 0)
+	for _, want := range []string{"[sec ended — for you to act on] task 9 · passed · run 1 · $0.80",
+		"it changed nothing in the folder", offer, "Start nothing on this turn."} {
+		if !strings.Contains(passed, want) {
+			t.Fatalf("a finished report's note lacks %q:\n%s", want, passed)
+		}
+	}
+	for _, verdict := range []programVerdict{programPassed, programFailed, programLimit, programCrashed} {
+		got := note(verdict, 0)
+		for _, unwanted := range []string{"worktree", "merge", "branch"} {
+			if strings.Contains(got, unwanted) {
+				t.Errorf("a %s report's note speaks of a %s:\n%s", verdict, unwanted, got)
+			}
+		}
+	}
+	if limit := note(programLimit, 0); !strings.Contains(limit, "ask whether to spend more") || strings.Contains(limit, offer) {
+		t.Fatalf("a report that stopped on a limit is not told to ask first:\n%s", limit)
+	}
+	if failed := note(programFailed, 0); strings.Contains(failed, "hand the same work") {
+		t.Fatalf("a report that did not finish is sent back on codeaf's own:\n%s", failed)
+	}
+	if crashed := note(programCrashed, programAutoRetries); strings.Contains(crashed, "hand the same work") {
+		t.Fatalf("a crash after the last retry is still sent back:\n%s", crashed)
+	}
+}
+
+// A report program's ending that named no `pass` is still a finished answer,
+// and its limit line points at nothing in the folder, because it changed
+// nothing there.
+func TestAReportProgramsRunReadsAsFinishedAndItsLimitLineNamesNoWork(t *testing.T) {
+	a := programConversation(t, nil)
+	program := testPrograms("sec")[0]
+	program.Lands = delegate.LandsText
+	store, err := plandb.Open(filepath.Join(t.TempDir(), planStoreFilename), "the audit", planRootID, "The audit", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	run := &beltRun{row: 2, root: planRootID, store: store, delegate: &program, ground: "/repo", costCeiling: 2}
+	note := a.programLandingNote(run, RunSummary{Outcome: beltRunOutcomeDone}, "done")
+	if note.programOutcome == nil || note.programOutcome.verdict != programPassed || !note.programOutcome.report {
+		t.Fatalf("a finished report reads as %+v, want a passed report", note.programOutcome)
+	}
+	line := programLimitLine(run, RunSummary{Outcome: "incomplete", Limit: RunLimitCost, USD: 2}, RunLanding{})
+	if !strings.Contains(line, "it changed nothing in /repo") || strings.Contains(line, "its work is") {
+		t.Fatalf("a report's limit line = %q", line)
+	}
+}
+
+// failingCompleter is a model that cannot answer at all: every call is
+// refused for want of a key, which ends a turn at once.
+type failingCompleter struct{ calls atomic.Int32 }
+
+func (f *failingCompleter) CompleteWithMessages(context.Context, []ai.Message, ...ai.Option) (*ai.Response, error) {
+	f.calls.Add(1)
+	return nil, provider.ErrNoAPIKey
+}
+
+// A PROGRAM'S ENDING IS NEVER LOST TO A FAILED REPLY. The turn its landing
+// wakes is the one that tells the person what the program found; when that turn
+// cannot finish an answer, the program's own account is written into the
+// conversation as the session's line — once, however many turns fail after it.
+func TestAProgramsEndingIsSaidWhenTheTurnItWokeCannotAnswer(t *testing.T) {
+	completer := &failingCompleter{}
+	agent, _ := newTestAgent(t, completer, func(config *Config) {
+		config.AskConsent = false
+		// THE JOURNAL IS WHAT MARKS A LINE AS THE SESSION'S, so the conversation
+		// has one, as every conversation a person opens does.
+		config.SessionFile = filepath.Join(t.TempDir(), "conversation.jsonl")
+	})
+	store, err := plandb.Open(filepath.Join(t.TempDir(), planStoreFilename), "the run", "1", "Audit", "whole repository")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	program := testPrograms("sec")[0]
+	program.Lands = delegate.LandsText
+	run := &beltRun{store: store, root: store.RootID(), row: 1, delegate: &program, ground: "/project"}
+	const account = "Found 2 problems: 1 confirmed and 1 likely.\n- critical · confirmed · Command injection · app/views.py:4"
+	agent.deliverBeltRunLanding(run, RunSummary{Outcome: beltRunOutcomeDone, Result: account}, RunLanding{})
+	beltRunWaitFor(t, "the failed outcome turn to end", func() bool {
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		return completer.calls.Load() > 0 && !agent.running
+	})
+	said := 0
+	for _, entry := range agent.Transcript() {
+		if strings.Contains(entry.Text, "sec ended, but the chat could not finish its answer to it") {
+			said++
+			if entry.Role != "aside" || !strings.Contains(entry.Text, "app/views.py:4") {
+				t.Fatalf("the ending was said as %s: %q", entry.Role, entry.Text)
+			}
+		}
+	}
+	if said != 1 {
+		t.Fatalf("the program's ending was said %d times after the turn failed", said)
+	}
+	// A later failed turn does not say it again.
+	agent.mu.Lock()
+	agent.programOutcomeUnansweredLocked(nil, false, false)
+	agent.mu.Unlock()
+	again := 0
+	for _, entry := range agent.Transcript() {
+		if strings.Contains(entry.Text, "could not finish its answer") {
+			again++
+		}
+	}
+	if again != 1 {
+		t.Fatalf("the ending was said %d times", again)
+	}
+	// A TURN THE PERSON STOPPED IS TOLD AS THEIRS, and still keeps the account:
+	// their key did not make the chat fail.
+	agent.mu.Lock()
+	agent.programOutcomeNow = &programOutcome{row: 2, program: "sec", account: account}
+	agent.programOutcomeUnansweredLocked(nil, false, true)
+	agent.mu.Unlock()
+	stopped := 0
+	for _, entry := range agent.Transcript() {
+		if strings.Contains(entry.Text, "sec ended, and you stopped the chat's answer to it, so here is what sec said:") &&
+			strings.Contains(entry.Text, "app/views.py:4") {
+			stopped++
+		}
+	}
+	if stopped != 1 {
+		t.Fatalf("a stopped answer was said %d times as the person's stop", stopped)
 	}
 }

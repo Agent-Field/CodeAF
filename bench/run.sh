@@ -8,6 +8,10 @@
 # the cost column: only codeaf self-reports usage.
 set -uo pipefail
 
+BENCH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=canary/lib/repo.sh
+source "$BENCH_ROOT/canary/lib/repo.sh"
+
 # ── parameters ──────────────────────────────────────────────────────────────
 REPO="${REPO:-https://github.com/MALIBA-AI/bambara-text-normalization}"
 MODEL="${MODEL:-deepseek/deepseek-v4-flash-0731}"
@@ -15,7 +19,7 @@ ISSUES="${ISSUES:-20 21 22 23}"
 HARNESSES="${HARNESSES:-codeaf pi opencode}"
 
 # Wall-clock cap per cell. A harness that has not produced a diff by here is
-# recorded as DNF rather than left to spend: opencode hit this on issue #22 and
+# recorded as DNF rather than left running indefinitely. A stalled process
 # kept spending after the diff never arrived.
 CELL_TIMEOUT="${CELL_TIMEOUT:-40m}"
 
@@ -27,7 +31,7 @@ CELL_TIMEOUT="${CELL_TIMEOUT:-40m}"
 # (2026-08-02, merge of PR #18): the last commit with all four issues open.
 BASE_COMMIT="${BASE_COMMIT:-}"
 
-# codeaf shape. Four values, against the same recorded pi and opencode rows:
+# codeaf shape. Four values use the same recorded comparison rows:
 #
 #   node     one leaf, one graph. The executor measured alone, and the drift
 #            control: byte for byte the invocation the recorded codeaf numbers
@@ -57,14 +61,14 @@ case "${1:-}" in
   --dry-run) BENCH_DRY_RUN=1 ;;
 esac
 
-# pi and opencode flags move between versions. These are the invocations the
+# External harness flags move between versions. These are the invocations the
 # recorded runs used; check them against your installed version before
 # concluding anything from a zero-file result.
 PI_BIN="${PI_BIN:-pi}"
 OPENCODE_BIN="${OPENCODE_BIN:-opencode}"
 
 RESULTS="${RESULTS:-$(pwd)/bench-results/$(date +%Y%m%d-%H%M%S)}"
-TEMPLATE="${TEMPLATE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/graphs/issue.json}"
+TEMPLATE="${TEMPLATE:-$BENCH_ROOT/graphs/issue.json}"
 
 # ── prerequisites ───────────────────────────────────────────────────────────
 TIMEOUT_BIN="$(command -v timeout || command -v gtimeout || true)"
@@ -115,20 +119,13 @@ issue_prompt() {
 Work in this repository. Implement the change and make the existing test suite pass. Do not weaken or delete tests to make them pass.'
 }
 
-# fresh_clone gives each cell a clone of its own at the same starting commit.
-# Reusing one checkout across cells leaks the previous harness's diff into the
-# next one's starting state, which silently flatters whoever runs second.
+# fresh_clone gives each cell a tree of its own at the same starting commit.
+# The shared fetch-only path keeps every upstream branch, including a gold-fix
+# branch for the issue under test, out of the refs the harness can inspect.
 fresh_clone() {
   local dir="$1"
-  rm -rf "$dir"
-  if [ -n "$BASE_COMMIT" ]; then
-    # A pinned start needs history; --depth 1 would not contain it.
-    git clone --quiet "$REPO" "$dir" || return 1
-    (cd "$dir" && git checkout --quiet "$BASE_COMMIT") || return 1
-  else
-    git clone --depth 1 --quiet "$REPO" "$dir" || return 1
-  fi
-  (cd "$dir" && git rev-parse HEAD)
+  fetch_only_tree "$dir" "$REPO" "${BASE_COMMIT:-HEAD}" || return 1
+  git -C "$dir" rev-parse HEAD
 }
 
 # setup_python builds the venv once per cell. The suite is the judge, so it is
@@ -299,8 +296,8 @@ run_harness() {
 }
 
 # harness_cost reads the run's own accounting. For codeaf that is the $ figure
-# on the run summary line, which every graph shape ends with. For pi and
-# opencode there is nothing to read, and the account-level delta is not a
+# on the run summary line, which every graph shape ends with. Other harnesses
+# provide no summary value, and the account-level delta is not a
 # substitute — see bench/README.md.
 harness_cost() {
   local harness="$1" log="$2" cell="${3:-}"

@@ -98,6 +98,11 @@ log line, never sent to a provider to fail. A renamed slug degrades to the
 best available model instead of a 404, and a machine that has never opened
 settings still draws, speaks, and films out of the box.
 
+With `--one-model`, an explicit media slot or role pin is strict: if the catalog
+does not advertise that model's required capability, the operation is unavailable
+rather than replaced by a catalog candidate. Unpinned media and launches without
+that flag keep the normal ladder.
+
 ### Decision 6 — The door stops starving the pickers
 
 `v3Models` no longer drops non-text-out rows; the full catalog reaches the
@@ -165,7 +170,7 @@ endpoint until a music model earns a schema of its own).
 
 ### Decision 9 — Perception is `read`'s job: a file is a file, in every modality
 
-Decision 20 of CHAT-V3.md refused an `extract_pdf` tool because a belt with
+There is no separate `extract_pdf` tool because a belt with
 two hands for one intention makes the model choose, and what it chooses is
 wrong. That law generalizes, and it is the whole answer to "how does the
 model know it can look and listen": the model's most natural instinct — "I

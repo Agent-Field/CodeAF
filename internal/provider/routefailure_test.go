@@ -25,6 +25,9 @@ func TestRouteFailureReadsEachProvidersWordsAsOneKind(t *testing.T) {
 		{"free pool for harnesses only", 403, `{"error":{"message":"thinkingmachines/inkling-small:free is only available on agentic harnesses","code":403}}`, RouteForbidden},
 		{"privacy excluded every endpoint", 404, `{"error":{"message":"No endpoints found matching your data policy (Free model publication). Configure: https://openrouter.ai/settings/privacy","code":404}}`, RouteForbidden},
 		{"rate limited", 429, `{"error":{"message":"Rate limit exceeded: free-models-per-day. ","code":429}}`, RouteQuota},
+		{"openrouter invalid slug", 400, `{"error":{"message":"fixture/no-model is not a valid model ID","code":400}}`, RouteUnavailable},
+		{"model code", 400, `{"error":{"message":"unknown model","code":"model_not_found"}}`, RouteUnavailable},
+		{"invalid model option is request error", 400, `{"error":{"message":"max_tokens is not a valid model option","code":400}}`, ""},
 		{"model gone", 404, `{"error":{"code":"NOT_FOUND","message":"Model not found, inaccessible, and/or not deployed"}}`, RouteUnavailable},
 		{"upstream 5xx", 503, `{"error":{"message":"Service Unavailable","code":503}}`, RouteTransient},
 		{"our own bytes", 400, `{"error":{"message":"messages: at least one message is required","code":400}}`, ""},
@@ -66,5 +69,13 @@ func TestRouteFailureOnTheWire(t *testing.T) {
 	}
 	if got, _ := RouteFailureOf(nil); got != "" {
 		t.Errorf("nil: %q", got)
+	}
+}
+
+func TestRouteFailureReadsUTCPlanReset(t *testing.T) {
+	before := time.Now().UTC()
+	_, at := RouteFailureOf(&PlanPauseError{Reset: "18:30 UTC"})
+	if at.IsZero() || at.Hour() != 18 || at.Minute() != 30 || at.Location() != time.UTC || at.Before(before) || at.After(before.Add(24*time.Hour)) {
+		t.Fatalf("UTC reset = %v", at)
 	}
 }

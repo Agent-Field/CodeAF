@@ -90,6 +90,7 @@ func (backend *modelAPIBackend) runEngine(
 	tasks := newSeniorDevCompactionController(
 		store, seniorDevSummaryClient{owner: client}, models, request.Workspace,
 		backend, system, request.Tools, request.CompactionDecisions, sessionID,
+		providerID, modelID,
 	)
 	loop := steploop.Loop{
 		Store: store, Client: client, Models: models,
@@ -169,7 +170,8 @@ func turnSystemContext(ctx context.Context, workspace string) systemprompt.Conte
 		}
 	}
 	if vcs == "" && directory != "" {
-		command := exec.CommandContext(ctx, "git", "-C", directory, "rev-parse", "--is-inside-work-tree")
+		//codeaf:plumbing git probe of the workspace
+		command := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", directory, "rev-parse", "--is-inside-work-tree")
 		if output, err := command.Output(); err == nil && strings.TrimSpace(string(output)) == "true" {
 			vcs = "git"
 		}
@@ -241,7 +243,7 @@ func messagesSince(messages []msgmodel.WithParts, messageID string) []msgmodel.W
 func turnReminderInjector(
 	store steploop.Store,
 	sessionID string,
-	next func() string,
+	next func() (string, func()),
 ) func(context.Context, []msgmodel.WithParts, msgmodel.User) ([]msgmodel.WithParts, error) {
 	if next == nil {
 		return nil
@@ -249,7 +251,7 @@ func turnReminderInjector(
 	return func(
 		ctx context.Context, messages []msgmodel.WithParts, user msgmodel.User,
 	) ([]msgmodel.WithParts, error) {
-		text := next()
+		text, saved := next()
 		if text == "" {
 			return messages, nil
 		}
@@ -270,6 +272,11 @@ func turnReminderInjector(
 		}
 		if err := store.UpdatePart(ctx, part); err != nil {
 			return nil, err
+		}
+		// THE RECEIPT FOLLOWS THE SAVE, never the read: words that never
+		// reached the session were never before the model.
+		if saved != nil {
+			saved()
 		}
 		out := append([]msgmodel.WithParts(nil), messages...)
 		return append(out, msgmodel.WithParts{Info: reminder, Parts: msgmodel.Parts{part}}), nil
@@ -380,6 +387,13 @@ type modelTurnError struct {
 	statusCode   *uint64
 	retryable    bool
 	responseBody string
+}
+
+func (err *modelTurnError) ErrorDetail() string {
+	if err == nil {
+		return ""
+	}
+	return err.responseBody
 }
 
 func (err *modelTurnError) Error() string {

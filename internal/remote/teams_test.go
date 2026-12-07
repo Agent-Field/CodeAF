@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 )
@@ -50,8 +51,10 @@ func TestTheTeamsDoorsCrossFromTheEnginesProfile(t *testing.T) {
 	if err != nil || !same.Same || same.Teams != nil {
 		t.Fatalf("a read at the held stamp: %+v, %v", same, err)
 	}
-	if raw, _ := json.Marshal(same); len(raw) > 64 {
-		t.Fatalf("an unchanged answer is %d bytes: %s", len(raw), raw)
+	// Device and inode widths vary by filesystem; only the stamp and flag cross.
+	stamp, _ := json.Marshal(wrote.Stamp)
+	if raw, _ := json.Marshal(same); string(raw) != `{"sharing":false,"stamp":`+string(stamp)+`,"same":true}` {
+		t.Fatalf("an unchanged answer must carry sharing, the held stamp and same: %s", raw)
 	}
 
 	if err := teamstore.AppendTraffic(dir, "0a0a0a0a0a0a", teamstore.Entry{Kind: teamstore.KindNote,
@@ -66,8 +69,9 @@ func TestTheTeamsDoorsCrossFromTheEnginesProfile(t *testing.T) {
 	if err != nil || len(quiet.Entries) != 0 {
 		t.Fatalf("a quiet log after the cursor: %+v, %v", quiet, err)
 	}
-	if raw, _ := json.Marshal(quiet); len(raw) > 64 {
-		t.Fatalf("a quiet Traffic answer is %d bytes: %s", len(raw), raw)
+	stamp, _ = json.Marshal(got.Stamp)
+	if raw, _ := json.Marshal(quiet); string(raw) != `{"stamp":`+string(stamp)+`}` {
+		t.Fatalf("a quiet Traffic answer must carry only the held stamp: %s", raw)
 	}
 	if _, err := loop.Client.TeamsTraffic("../escape", "", 1); err == nil {
 		t.Fatal("a team id that is a path was read")
@@ -102,11 +106,11 @@ func TestATeamsWriteAtAnOldBaseIsStale(t *testing.T) {
 	}
 }
 
-// AN UNREADABLE TEAMS FILE IS MOVED ASIDE BY THE ENGINE'S READ, AS THE MANUAL
+// AN UNREADABLE TEAMS STORE IS MOVED ASIDE BY THE ENGINE'S READ, AS THE MANUAL
 // SAYS (conversations-and-teams.md, "Where teams are kept"). Every ordinary
 // launch reads teams through these doors, so a window never reaches the local
-// seam that sets a bad file aside; without this the person could make no team
-// at all, every edit refused with "teams.json is unreadable". The bad bytes
+// seam that sets a bad store aside; without this the person could make no team
+// at all, every edit refused with "the store is unreadable". The bad bytes
 // survive beside it for a person to recover, and a write after the read lands.
 func TestAnUnreadableTeamsFileIsSetAsideByTheEnginesRead(t *testing.T) {
 	loop, dir := teamsLoop(t)
@@ -128,5 +132,70 @@ func TestAnUnreadableTeamsFileIsSetAsideByTheEnginesRead(t *testing.T) {
 	wrote, err := loop.Client.TeamsUpdate(read.Stamp, []teamstore.Team{{ID: "0a0a0a0a0a0a", Name: "beta"}})
 	if err != nil || wrote.Stale || len(wrote.Teams) != 1 {
 		t.Fatalf("a write after the read: %+v, %v", wrote, err)
+	}
+}
+
+func TestTeamMembershipDeliveryBoundaryUsesTheEngineClock(t *testing.T) {
+	loop, _ := teamsLoop(t)
+	initial, err := loop.Client.TeamsRead("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	wrote, err := loop.Client.TeamsUpdate(initial.Stamp, []teamstore.Team{{ID: "abcdefabcdef", Name: "Clock test", Members: []teamstore.Member{{Key: "/srv/member.jsonl", JoinedAt: before.Add(time.Hour), StartID: "000000000042"}}}})
+	after := time.Now()
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := wrote.Teams[0].Members[0].JoinedAt
+	if joined.Before(before) || joined.After(after) {
+		t.Fatalf("delivery boundary borrowed the client's clock: %v", joined)
+	}
+	wrote.Teams[0].Members[0].StartID = "000000000099"
+	again, err := loop.Client.TeamsUpdate(wrote.Stamp, wrote.Teams)
+	if err != nil || !again.Teams[0].Members[0].JoinedAt.Equal(joined) || again.Teams[0].Members[0].StartID != "000000000042" {
+		t.Fatal("unrelated write changed membership delivery boundary")
+	}
+}
+
+func TestHostedMembershipUpdatesRequireCapabilityAndKeepEngineJoinBoundaries(t *testing.T) {
+	loop, dir := teamsLoop(t)
+	joined := time.Unix(100, 0).UTC()
+	if err := teamstore.Save(dir, []teamstore.Team{{ID: "aaaaaaaaaaaa", Name: "team", Members: []teamstore.Member{{Key: "old", Handle: "old", JoinedAt: joined, Independent: true}}}}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := loop.Client.TeamsRead("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := teamstore.Stamp(dir)
+	if _, err = loop.Client.call(nil, MethodTeamsUpdate, TeamsUpdateArgs{Base: first.Stamp, Teams: []teamstore.Team{}}); err == nil {
+		t.Fatal("legacy writer accepted")
+	}
+	if after := teamstore.Stamp(dir); before != after {
+		t.Fatal("legacy writer changed memberships")
+	}
+	first.Teams[0].Members[0].JoinedAt = time.Time{}
+	first.Teams[0].Members = append(first.Teams[0].Members, teamstore.Member{Key: "new", Handle: "new"})
+	wrote, err := loop.Client.TeamsUpdate(first.Stamp, first.Teams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrote.Stale {
+		first, err = loop.Client.TeamsRead("", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first.Teams[0].Members[0].JoinedAt = time.Time{}
+		first.Teams[0].Members = append(first.Teams[0].Members, teamstore.Member{Key: "new", Handle: "new"})
+		wrote, err = loop.Client.TeamsUpdate(first.Stamp, first.Teams)
+	}
+	if err != nil || wrote.Stale || len(wrote.Teams) != 1 {
+		t.Fatalf("update: %+v %v", wrote, err)
+	}
+	old, _ := wrote.Teams[0].Member("old")
+	fresh, _ := wrote.Teams[0].Member("new")
+	if !old.JoinedAt.Equal(joined) || !old.Independent || fresh.JoinedAt.IsZero() {
+		t.Fatalf("join boundaries: %+v", wrote.Teams[0].Members)
 	}
 }

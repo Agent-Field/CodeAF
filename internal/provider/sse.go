@@ -32,6 +32,9 @@ import (
 type sseDecoder struct {
 	reader  *bufio.Reader
 	message []byte
+	// done records the protocol's explicit [DONE] marker, which shares the
+	// decoder's io.EOF return with an underlying connection close.
+	done bool
 	// alive, when set, is called once per SSE comment line — the ": OPENROUTER
 	// PROCESSING" keepalives a router sends while an upstream assembles its
 	// answer. Comments never become chunks (parseSSEMessage drops them), so
@@ -39,6 +42,11 @@ type sseDecoder struct {
 	// speaking — the stall watch — would never hear it (streamguard.go says
 	// what it buys). It is called from the read loop, so it must be cheap.
 	alive func()
+	// limit, when positive, bounds one message's bytes. A reader that expects
+	// one big payload (a music clip) sets it so a stream that never sends a
+	// separator cannot grow the stitch buffer without end. Zero is unbounded,
+	// which is what every chat stream has always been.
+	limit int
 	// chunk and wire are the decode targets, held here rather than declared per
 	// event: a streamed answer is thousands of events, and the address of a
 	// local one escapes into json.Unmarshal every single time.
@@ -57,6 +65,9 @@ type sseDecoder struct {
 // is now the only copy: a bigger buffer is fewer syscalls and no more memory
 // traffic.
 const sseReadBuffer = 64 << 10
+
+// errSSEMessageTooLarge is returned when one message passes the decoder's limit.
+var errSSEMessageTooLarge = errors.New("stream message is over the size limit")
 
 func newSSEDecoder(reader io.Reader) *sseDecoder {
 	return &sseDecoder{reader: bufio.NewReaderSize(reader, sseReadBuffer)}
@@ -107,6 +118,9 @@ func (d *sseDecoder) next() ([]byte, error) {
 			// be megabytes. A piece that does not fit the read buffer carries
 			// no '\n' at all, so it is stitched onto the message and cannot be
 			// mistaken for the blank line below.
+			if d.limit > 0 && len(d.message)+len(line) > d.limit {
+				return nil, errSSEMessageTooLarge
+			}
 			d.message = append(d.message, line...)
 			continue
 		}
@@ -128,11 +142,15 @@ func (d *sseDecoder) next() ([]byte, error) {
 				d.message = d.message[:0]
 				switch {
 				case done:
+					d.done = true
 					return nil, io.EOF
 				case delivered:
 					return payload, nil
 				}
 				continue
+			}
+			if d.limit > 0 && len(d.message)+len(line) > d.limit {
+				return nil, errSSEMessageTooLarge
 			}
 			d.message = append(d.message, line...)
 		}
@@ -212,9 +230,9 @@ type streamChunk struct {
 // refusal produces, or nil when the field carried nothing to report.
 //
 // The status is the router's own `code` when it sent one that is an HTTP status,
-// and 502 otherwise: a stream that broke after its headers landed is an upstream
-// failing mid-answer, which is what a bad gateway means, and inventing a 200
-// here would make the refusal look like a success to every classifier above.
+// then the status in the legacy `API error (N)` message, and 502 otherwise. A
+// text-only auth refusal must keep 401/403 or every retry classifier will see a
+// gateway failure instead.
 func streamRefusal(raw json.RawMessage) error {
 	if len(raw) == 0 {
 		return nil
@@ -230,6 +248,9 @@ func streamRefusal(raw json.RawMessage) error {
 		return nil
 	}
 	status := decoded.Code
+	if status < 400 || status > 599 {
+		status, _ = statusFromText(decoded.Message)
+	}
 	if status < 400 || status > 599 {
 		status = http.StatusBadGateway
 	}
@@ -253,6 +274,9 @@ type streamDelta struct {
 	ReasoningContent string          `json:"reasoning_content,omitempty"`
 	ReasoningText    string          `json:"reasoning_text,omitempty"`
 	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
+	// Steps are tool calls a model that runs its own tools has already run and
+	// finished ([StreamStepsRan]); no endpoint but such a transport sends them.
+	Steps json.RawMessage `json:"codeaf_steps,omitempty"`
 }
 
 // thinking reports that this delta carried thought rather than answer.
@@ -388,17 +412,23 @@ func (a *toolCallAccumulator) current() (formingCall, bool) {
 //
 // The last call of a message has no such successor and is reported by
 // [toolCallAccumulator.flush] instead, at the clean end of the stream.
-func (a *toolCallAccumulator) add(fragment toolCallDelta) (ai.ToolCall, bool) {
+// toolCallIndex keeps observation and assembly on the same call boundaries.
+func toolCallIndex(fragment toolCallDelta, order []int) int {
 	index := 0
 	switch {
 	case fragment.Index != nil:
 		index = *fragment.Index
-	case len(a.order) > 0 && fragment.ID == "":
+	case len(order) > 0 && fragment.ID == "":
 		// A continuation of the call already open.
-		index = a.order[len(a.order)-1]
+		index = order[len(order)-1]
 	default:
-		index = len(a.order)
+		index = len(order)
 	}
+	return index
+}
+
+func (a *toolCallAccumulator) add(fragment toolCallDelta) (ai.ToolCall, bool) {
+	index := toolCallIndex(fragment, a.order)
 	if a.calls == nil {
 		a.calls, a.args = make(map[int]*ai.ToolCall, 2), make(map[int]*strings.Builder, 2)
 		a.reported = make(map[int]bool, 2)

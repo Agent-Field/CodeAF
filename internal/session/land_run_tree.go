@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/config"
 )
 
 // LandRunTree commits a run's own working copy onto the branch it is checked
@@ -34,21 +37,29 @@ import (
 // with CODEAF_TASK_BELT naming the node belt would change a landing for one nobody
 // composed. With the flag off this refuses and touches nothing.
 //
-// ATTRIBUTION IS ON UNLESS CONTRIBUTING FORBIDS IT. The same two trailer
-// lines are added to worker commits and the landing commit. model is the one
-// the `Assisted-by` line names; empty leaves it bare because this door does
-// not know which model each worker used.
+// ATTRIBUTION IS ON UNLESS TURNED OFF OR CONTRIBUTING FORBIDS IT. The same two
+// trailer lines are added to worker commits and the landing commit when
+// attribution is on. model is the one the `Assisted-by` line names; empty
+// leaves it bare because this door does not know which model each worker used.
 func LandRunTree(dir, base, title, model string) (branch string, changed []string, refusal string, err error) {
+	sign := gitSignature{
+		off:   !config.AttributionAt(config.ProfileDir()),
+		named: model != "",
+		model: model,
+	}
+	return landRunTreeWithSignature(dir, base, title, sign)
+}
+
+func landRunTreeWithSignature(dir, base, title string, sign gitSignature) (branch string, changed []string, refusal string, err error) {
 	if !bashBeltAsked() {
 		return "", nil, "", errors.New("the bash belt is off: CODEAF_TASK_BELT names the node belt")
 	}
-	sign := gitSignature{named: model != "", model: model}
 	// A plumbing failure leaves the original branch intact. The work must still
 	// come home, so report the signing problem and continue the landing.
 	if _, err := signRunCommits(dir, base, sign); err != nil {
 		log.Printf("codeaf: could not sign the run's commits: %v", err)
 	}
-	saved, problem, why := commitTaskWork(dir, title, nil, sign, true)
+	saved, problem, why := commitTaskWork(dir, title, nil, sign, true, false)
 	if problem != "" {
 		if why == refusedByTheTree {
 			// The place itself would not take the write, and asking again would
@@ -59,27 +70,17 @@ func LandRunTree(dir, base, title, model string) (branch string, changed []strin
 	}
 	headMoved := false
 	if base != "" {
-		out, err := git(dir, "diff", "--name-only", "-z", base, "HEAD")
+		changed, headMoved, err = runCommittedPaths(dir, base)
 		if err != nil {
 			return "", nil, "", err
-		}
-		changed = append(changed, gitNULPaths(out)...)
-		head := runTreeHead(dir)
-		if head == "" {
-			return "", nil, "", errors.New("read the run's branch head after landing")
-		}
-		headMoved = head != base
-		if headMoved && len(changed) == 0 {
-			// The net path list measures this tree since base, not the
-			// rewrite's private range; include an outside merged branch too.
-			changed, err = runTouchedPaths(dir, base, head)
-			if err != nil {
-				return "", nil, "", err
-			}
 		}
 	} else {
 		changed = saved
 	}
+	// A worker may have committed native bookkeeping itself. Its commit is
+	// retained, but those ownership records are never deliverables to lay over
+	// another workspace's identifiers.
+	changed = slices.DeleteFunc(changed, harnessWrote)
 	if len(changed) == 0 && !headMoved {
 		return "", nil, runNothingToLand, nil
 	}
@@ -87,6 +88,29 @@ func LandRunTree(dir, base, title, model string) (branch string, changed []strin
 		return "", nil, "", errors.New("the run's working copy stands on no branch, so there is nothing to land")
 	}
 	return branch, changed, "", nil
+}
+
+// runCommittedPaths reads a run's work from its original base, because a
+// worker's own commits no longer appear in the working copy's status. A stop
+// and a landing owe the same account of those files, including commits whose
+// edits later cancelled themselves out.
+func runCommittedPaths(dir, base string) (changed []string, headMoved bool, err error) {
+	out, err := git(dir, "diff", "--name-only", "-z", base, "HEAD")
+	if err != nil {
+		return nil, false, err
+	}
+	changed = gitNULPaths(out)
+	head := runTreeHead(dir)
+	if head == "" {
+		return nil, false, errors.New("read the run's branch head")
+	}
+	headMoved = head != base
+	if headMoved && len(changed) == 0 {
+		// The net path list measures this tree since base, not the
+		// rewrite's private range; include an outside merged branch too.
+		changed, err = runTouchedPaths(dir, base, head)
+	}
+	return changed, headMoved, err
 }
 
 // runTouchedPaths names files in non-merge commits when committed work later

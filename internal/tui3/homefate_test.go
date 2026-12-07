@@ -4,9 +4,7 @@ package tui3
 // it on a screen that is not a conversation, read off the row BEFORE the key is
 // pressed, and done by the same table that drew it (homeslash.go's [homeFate]).
 //
-// The owner's ask, in their words: "see what other slash commands need clear
-// indication like that even if it's not usable". So the two claims under test
-// are that every command has a fate, and that the fate on the row is the road
+// The two claims under test are that every command has a fate, and that the fate on the row is the road
 // the dispatch actually takes.
 
 import (
@@ -67,8 +65,10 @@ func TestTheFateReadsTheArgumentWhereItChangesTheAnswer(t *testing.T) {
 	for _, want := range []struct {
 		word, rest, fate string
 	}{
-		{"standing", "", fatePlace},
-		{"standing", "keep the tests green", fateNeedsChat},
+		{"automations", "", fatePlace},
+		{"automations", "add leave at 18:00 say \"time to leave\"", fateNeedsChat},
+		{"automations", "pause 3f2a", fateAnswers},
+		{"standing", "", ""},
 		{"crew", "", fateCrew},
 		{"crew", "cap 5", fateCrew},
 		{"redo", "stronger", fateNeedsChat},
@@ -95,10 +95,8 @@ func TestTheFateReadsTheArgumentWhereItChangesTheAnswer(t *testing.T) {
 
 // ── /project: the pin, and the browser behind it ────────────────────────────
 
-// BARE /project OPENS THE ONE BROWSER, AIMED AT THE TARGET, and a folder
-// confirmed there PINS THE NEXT CONVERSATION'S FOLDER rather than moving the
-// conversation behind home. Home comes back under it with the rule already
-// saying the new folder, which is the whole of what the owner asked to see.
+// BARE /project OPENS THE ONE BROWSER, AIMED AT THE TARGET, and a folder confirmed there
+// PINS THE NEXT CONVERSATION'S FOLDER rather than moving the conversation behind home.
 func TestProjectAtHomeBrowsesForTheTargetAndPinsIt(t *testing.T) {
 	a, _, root := mixedLab(t)
 	runCmd(a.openHome())
@@ -327,8 +325,8 @@ func TestAttachAtHomeLandsOnHomesTrayAndSaysSo(t *testing.T) {
 	if !a.at(pageHome) {
 		t.Fatal("/attach <path> at home opened a conversation")
 	}
-	if len(a.chips) != 1 || a.chips[0].name() != "notes.md" {
-		t.Fatalf("the file did not reach home's tray: %+v", a.chips)
+	if len(a.home.chips) != 1 || a.home.chips[0].name() != "notes.md" {
+		t.Fatalf("the file did not reach home's tray: %+v", a.home.chips)
 	}
 	if want := folderAttachedWord + "notes.md" + homeRidesWord; a.home.msg != want {
 		t.Fatalf("home said %q, want %q", a.home.msg, want)
@@ -343,8 +341,8 @@ func TestAttachAtHomeLandsOnHomesTrayAndSaysSo(t *testing.T) {
 	if !a.at(pageHome) {
 		t.Fatal("/attach <picture> at home opened a conversation")
 	}
-	if len(a.chips) != 2 || a.chips[1].name() != "shot.png" {
-		t.Fatalf("the picture did not reach home's tray: %+v", a.chips)
+	if len(a.home.chips) != 2 || a.home.chips[1].name() != "shot.png" {
+		t.Fatalf("the picture did not reach home's tray: %+v", a.home.chips)
 	}
 	if want := folderAttachedWord + "shot.png" + homeRidesWord; a.home.msg != want {
 		t.Fatalf("home said %q, want %q", a.home.msg, want)
@@ -381,8 +379,8 @@ func TestAttachAFolderAtHomePinsTheTarget(t *testing.T) {
 	if a.target.where != inner {
 		t.Fatalf("a folder after /attach pinned %q, want %q", a.target.where, inner)
 	}
-	if len(a.chips) != 0 {
-		t.Fatalf("a folder reached the tray: %+v", a.chips)
+	if len(a.home.chips) != 0 {
+		t.Fatalf("a folder reached the tray: %+v", a.home.chips)
 	}
 	if a.home.msg != "" {
 		t.Fatalf("the project selection added a footer message: %q", a.home.msg)
@@ -399,6 +397,8 @@ func TestNewAtHomeSaysItWasTheConversationBehindHome(t *testing.T) {
 	lab := newHomeLab(t)
 	mine := lab.session("-tmp-alpha", "aaaa000000000001", "porting the resume picker", "/tmp/alpha", time.Now())
 	a := lab.app(mine)
+	a.input.setText("old unsent prompt")
+	a.chips = []chip{{path: "old.png"}}
 	runCmd(a.openHome())
 
 	next := &fakeAgent{model: "m"}
@@ -406,12 +406,24 @@ func TestNewAtHomeSaysItWasTheConversationBehindHome(t *testing.T) {
 		return Conversation{Agent: next, SessionFile: "/tmp/alpha/next/transcript.jsonl"}, nil
 	}
 	typeHome(a, "/new")
-	runCmd(a.key(key("enter")))
+	spend(t, a, a.key(key("enter")))
 
+	if a.input.String() != "" || len(a.chips) != 0 {
+		t.Fatal("/new on Home carried the old conversation draft")
+	}
 	if !a.at(pageHome) {
 		t.Fatal("/new at home left the screen")
 	}
 	if a.home.msg != homeFreshBehindWord {
 		t.Fatalf("/new said %q, want %q", a.home.msg, homeFreshBehindWord)
+	}
+}
+
+// Process logs are conversation-owned, so home must not inspect a hidden chat.
+func TestProcessesAtHomeNeedsTheTargetConversation(t *testing.T) {
+	for _, arg := range []string{"", "7"} {
+		if got := homeFate("processes", arg); got != fateNeedsChat {
+			t.Fatalf("/processes %s targets hidden conversation: %q", arg, got)
+		}
 	}
 }

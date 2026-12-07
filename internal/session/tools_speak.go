@@ -25,6 +25,7 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
 // audioDirectory is where a spoken file lands when the model does not say and
@@ -78,17 +79,21 @@ func (a *Agent) speakTool(client MediaGenerator, defaultModel string) bare.Tool 
 		Execute: func(ctx context.Context, args json.RawMessage) (string, bool, error) {
 			var parsed speakArguments
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			text := strings.TrimSpace(parsed.Text)
 			if text == "" {
-				return "Invalid arguments: text is required", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: text is required"), true, nil
 			}
 			// The call's own choice, resolved before anything is paid for
 			// (tools_image.go states the shape).
 			model, refusal := a.mediaPick(modalitySpeech, parsed.Model, defaultModel)
 			if refusal != "" {
-				return "Invalid arguments: " + refusal, true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+refusal), true, nil
+			}
+
+			if err := a.checkUnquotedSideCall(ctx); err != nil {
+				return err.Error(), true, nil
 			}
 
 			// Every failure is a TOOL ERROR and never a Go error, exactly as
@@ -107,7 +112,7 @@ func (a *Agent) speakTool(client MediaGenerator, defaultModel string) bare.Tool 
 			}
 			// Paid for before it is saved, on the session's pocket and no
 			// turn's — tools_image.go states the reason.
-			a.addAuxiliaryUsage(&ai.Response{Usage: response.Usage}, model, 1)
+			a.addAuxiliaryUsageAs(&ai.Response{Usage: response.Usage}, model, 1, string(roles.RoleSpeech))
 
 			path, err := a.mediaDestination(parsed.Path, text, speechExtension,
 				AudioDir(a.config.Place, a.config.Workspace))
@@ -120,13 +125,12 @@ func (a *Agent) speakTool(client MediaGenerator, defaultModel string) bare.Tool 
 			if err := os.WriteFile(path, response.Audio, 0o644); err != nil {
 				return "Could not save the generated audio: " + err.Error(), true, nil
 			}
-			RecordArtifact(a.config.ArtifactsIndex, Artifact{
+			a.recordMedia(Artifact{
 				Path:    path,
-				Session: a.journalID(),
 				Title:   mediaTitle(text, path),
 				Kind:    "audio",
 				Created: time.Now(),
-			})
+			}, GeneratedMedia(path, response.Audio, model).WithUsage(response.Usage).WithSaid(text).WithMade(madeBy(ctx, nil)))
 			return describeGeneratedAudio(a.config.Workspace, path, len(response.Audio), model), false, nil
 		},
 	}

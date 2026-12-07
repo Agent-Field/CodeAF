@@ -3,21 +3,16 @@ package tui3
 import (
 	"strings"
 
+	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/subharness"
 )
 
 // THE FIXTURE DOOR ONTO THE QUESTION PAGE, and why one exists at all.
 //
-// A question with a diagram under each answer, four axes to compare on and a
-// dial for an input shape is a question NOTHING IN THIS PROGRAM RAISES YET: the
-// tool that lets a model ask one is lane E2's and the cards that promote into
-// this page are lane S1's, so on the day this page landed there was no way to
-// put a real one on a real screen. The alternative to this file was a page whose
-// author had only ever seen it through a test's string comparison, and
-// CLAUDE.md's `make demo-home` exists because the owner has already ruled on
-// that trade once: a fixture with something on every place is how you SEE a page
-// full, and a page nobody has looked at is not done.
+// These fixtures make diagrams, comparisons and input forms inspectable in a
+// real terminal without calling a model. A populated example exposes layout
+// problems that a string comparison alone can miss.
 //
 // SO IT IS THE SAME SHAPE AS `make demo-home` AND UNDER THE SAME TERMS. It is
 // reached only by naming a case in the environment, it is read through
@@ -69,13 +64,13 @@ func (a *app) openDemoQuestion(env func(string) string) {
 	}
 	if build, known := blockDemos[name]; known {
 		// AND THE BLOCK'S OWN FIXTURES, on the same terms and for the same
-		// reason. The five lanes that moved onto it in the questions wave — the
-		// standing card, the harness offer, a finished design, the connect offer
-		// and the key it asks for — are each raised by MINUTES of real work: a
-		// reminder proposed by a turn, a design written by a model, an account
-		// the session reached for. A screen capture that has to pay for all of
-		// that first is a screen capture nobody takes twice, and a renderer
-		// nobody has looked at is not done.
+		// reason. The lanes it carries — the automation card, the harness offer,
+		// a finished design, the connect offer and the key it asks for — are
+		// each raised by MINUTES of real work: a reminder proposed by a turn, a
+		// design written by a model, an account the session reached for. A
+		// screen capture that has to pay for all of that first is a screen
+		// capture nobody takes twice, and a renderer nobody has looked at is not
+		// done.
 		a.raiseQuestion(questionShown{question: build()})
 		// The DRAW is what stamps a question as seen, and the guard is measured
 		// from the stamp — so the fixture spends it up front, exactly as the
@@ -224,7 +219,7 @@ func demoQuestionPairs() session.Question {
 // demoQuestionDial is a setting with a sentence under it.
 func demoQuestionDial() session.Question {
 	return session.Question{
-		ID: 5, Kind: session.QuestionStanding, Ask: session.AskJudgement, Form: session.FormRoom,
+		ID: 5, Kind: session.QuestionAutomation, Ask: session.AskJudgement, Form: session.FormRoom,
 		Asker:  session.Asker{Kind: session.AskerEngine},
 		Head:   "how much may it decide on its own here?",
 		Reason: "you have taken its pick on the last four questions in this project",
@@ -273,43 +268,27 @@ func demoQuestionLayout() session.Question {
 // OWN BUILDERS wherever there is one, so a fixture cannot drift from the thing
 // it is a picture of.
 var blockDemos = map[string]func() session.Question{
-	// THE EVIDENCE ON THE PANEL (lane R): the page's own worked example and its
+	// THE EVIDENCE ON THE PANEL: the page's own worked example and its
 	// layout case, raised onto the block instead of the page, so the list with
 	// the evidence beside it — and, narrower, unfolded under the pointer — can be
 	// seen without a model.
 	"evidence":        demoQuestionReading,
 	"evidence-layout": demoQuestionLayout,
-	"standing":        demoStandingCard,
+	"automation":      demoAutomationCard,
 	"harness-offer":   demoHarnessOffer,
 	"design":          demoHarnessDesign,
 	"connect":         demoConnectOffer,
 	"connect-key":     demoConnectKey,
 }
 
-// demoStandingCard is the reminder a turn proposed: a choice with four answers
-// and a correction lane under it.
-func demoStandingCard() session.Question {
-	return session.Question{
-		ID:     1,
-		Kind:   session.QuestionStanding,
-		Ask:    session.AskChoice,
-		Form:   session.FormCard,
-		Asker:  session.Asker{Kind: session.AskerModel},
-		Head:   session.StandingHeadCheck,
-		Reason: session.StandingAskReason,
-		Stakes: session.StakesReversible,
-		// THE WORDS ARE THE CARD'S OWN CONSTANTS and never a second spelling of
-		// them (standing.go, and the law a test in this package holds): a fixture
-		// that said the answers itself would be a picture of a card this program
-		// does not draw.
-		Options: []session.AnswerOption{
-			{Key: standYesKey, Label: standYesWord, Consequence: standYesCost},
-			{Key: session.StandingOnceKey, Label: standOnceWord, Consequence: standOnceCost},
-			{Key: session.StandingNoKey, Label: standNoWordChip, Safe: true, Consequence: standNoCost},
-		},
-		Input: session.InputShape{Kind: session.InputText, Prompt: standChangeCost},
-		Scope: []session.AnswerScope{session.ScopeOnce, session.ScopeAlways},
-	}
+// demoAutomationCard is the scheduled work a turn proposed: the engine's own
+// construction of the question, so the fixture is a picture of a card this
+// program draws and never a second spelling of one.
+func demoAutomationCard() session.Question {
+	return session.AutomationQuestion(session.AutomationNotice{ID: 1, Automation: automation.Automation{
+		Title: "weekly update", Words: "every Monday at 9, draft the weekly update",
+		Schedule: automation.Schedule{Every: "0 9 * * 1"}, Action: automation.Action{Do: "draft the weekly update"},
+	}})
 }
 
 // demoHarnessOffer is the offer to run a saved program: one line, two answers.

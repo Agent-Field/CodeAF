@@ -13,13 +13,13 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/Agent-Field/codeaf/internal/standing"
+	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/store"
 )
 
 // ── THE LAWS THE PLACES ARE BUILT ON ────────────────────────────────────────
 //
-// docs/design/home-rethink/ARCHITECTURE.md states six, and every one of them is
+// the implementation states six, and every one of them is
 // a shape a person could not see going wrong until a room was already broken.
 // They are pinned here because the whole argument for the `place` interface is
 // that a room added later cannot half-exist — and "cannot" has to be something
@@ -91,10 +91,7 @@ func TestNothingSwitchesOnAPageIdOutsideTheRegistry(t *testing.T) {
 
 // LAW 2 · EVERY PLACE IS REGISTERED ONCE AND IS IN THE TAB ORDER.
 //
-// The registry and [placeOrder] are two lists that have to be the same list. A
-// place in the registry and not in the order is a room with no tab and no
-// number; a place in the order and not in the registry is a tab that opens
-// nothing, which is exactly what the owner met on a fresh machine.
+// The registry and [placeOrder] are two lists that have to be the same list.
 func TestEveryPlaceIsRegisteredOnceAndInTabOrder(t *testing.T) {
 	if len(placeRegistry) != len(placeOrder) {
 		t.Fatalf("%d places are registered and %d are on the bar", len(placeRegistry), len(placeOrder))
@@ -148,7 +145,12 @@ func TestEveryPlaceIsRegisteredOnceAndInTabOrder(t *testing.T) {
 // registering.
 func TestOnePlaceOneFile(t *testing.T) {
 	for _, id := range pages() {
-		name := "place_" + id.word() + ".go"
+		// Source identity stays stable when product wording changes.
+		sourceName := id.word()
+		if legacy, ok := map[page]string{pageTeams: "teams", pageTasks: "sessions"}[id]; ok {
+			sourceName = legacy
+		}
+		name := "place_" + sourceName + ".go"
 		body, err := os.ReadFile(name)
 		if err != nil {
 			t.Errorf("the %s place has no %s: %v", id.word(), name, err)
@@ -230,8 +232,8 @@ func TestNoPlaceFileMentionsTheBar(t *testing.T) {
 // and nobody notices until a frame is slow.
 func TestTheReadingLayersImportNoApp(t *testing.T) {
 	readings := []string{
-		"switcher.go", "tasksplace.go", "standingplace.go",
-		"memoryplace.go", "spendplace.go", "searchplace.go", "placeprose.go",
+		"switcher.go", "tasksplace.go", "automationsplace.go",
+		"memoryplace.go", "spendplace.go", "placeprose.go",
 	}
 	fset := token.NewFileSet()
 	for _, name := range readings {
@@ -410,22 +412,15 @@ func TestAPlaceNeverReadsTheDiskOnADraw(t *testing.T) {
 			// full-text index: each is a file or a database, and none of them may
 			// be touched between one frame and the next.
 			a.memory = panicMemory{t: t, place: place.id.word()}
-			// THE STANDING SEAM IS WIRED WHETHER THE LAB WIRED IT OR NOT. A fence
-			// that was installed only where the lab had already put a seam asked
+			// THE AUTOMATIONS SEAM IS WIRED WHETHER THE LAB WIRED IT OR NOT. A
+			// fence installed only where the lab had already put a seam asks
 			// nothing at all of the labs that leave it nil — which is how the spend
-			// place came to walk the whole standing store on every window
-			// keystroke with this test green. A place reads `nil` as "there is no
-			// store to ask", so a nil seam does not exercise the question; this
-			// hands every place a store that is a fault to touch.
-			a.stands.Items = func(string) []standing.Item {
-				t.Fatalf("the %s place read the standing store on a draw or a keystroke", place.id.word())
-				return nil
-			}
-			a.stands.All = func() []standing.Item {
-				t.Fatalf("the %s place walked the standing store on a draw or a keystroke", place.id.word())
-				return nil
-			}
-			a.searchStore = panicSearch{t: t, place: place.id.word()}
+			// place once came to walk a whole store on every window keystroke with
+			// this test green. A place reads `nil` as "there is no store to ask",
+			// so a nil seam does not exercise the question; this hands every place
+			// a store that is a fault to touch, and the watcher's last reading is
+			// what a place may read instead.
+			a.autos = panicAutomations(t, place.id.word())
 
 			for _, width := range []int{44, 60, 120, 200} {
 				a.width = width
@@ -493,7 +488,7 @@ func (p panicMemory) RestoreMemory(id string) error {
 	return nil
 }
 
-func (p panicMemory) UpdateMemory(id, title, text string, tags []string) error {
+func (p panicMemory) UpdateMemory(id, text string) error {
 	p.blame("rewrite a line")
 	return nil
 }
@@ -506,22 +501,6 @@ func (p panicMemory) MemoryProvenance(id string) (string, string, time.Time, err
 func (p panicMemory) ChangedSince(since time.Time) (int, int, error) {
 	p.blame("count what changed")
 	return 0, 0, nil
-}
-
-func (p panicMemory) ListMemories(scope string, limit int) ([]store.Memory, error) {
-	p.blame("list what is remembered")
-	return nil, nil
-}
-
-// panicSearch is the conversation index on the same terms.
-type panicSearch struct {
-	t     *testing.T
-	place string
-}
-
-func (p panicSearch) SearchConversations(terms string, limit int) ([]store.ConversationHit, error) {
-	p.t.Fatalf("the %s place searched what was said while drawing its body", p.place)
-	return nil, nil
 }
 
 // A FACT SPELLED TWICE IS A BUG (ARCHITECTURE.md), pinned for the words a strip
@@ -540,7 +519,7 @@ func (p panicSearch) SearchConversations(terms string, limit int) ([]store.Conve
 // than grepped — the same call [TestTheReadingLayersImportNoApp] makes and for
 // the same reason.
 func TestEachVerbWordIsSpelledOnce(t *testing.T) {
-	words := []string{memoryCardWord, memoryFixWord, memoryForgetWord, memoryUndoWord}
+	words := []string{memoryFixWord, memoryForgetWord, memoryUndoWord, memoryMoveYouWord, memoryMoveHereWord, memoryMoveMachineWord, memoryAskWord, memorySourceWord}
 	seen := map[string]int{}
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
@@ -586,5 +565,57 @@ func TestEachVerbWordIsSpelledOnce(t *testing.T) {
 		if seen[word] == 0 {
 			t.Errorf("%q is spelled nowhere at all", word)
 		}
+	}
+}
+
+func TestPlaceNavigationNamesPreserveAliases(t *testing.T) {
+	for _, c := range []struct {
+		word string
+		want page
+	}{
+		{"AI teams", pageTeams}, {"ai teams", pageTeams}, {" AI TEAMS ", pageTeams},
+		{"teams", pageTeams}, {"team", pageTeams}, {"ai", pageTeams},
+		{"Activity", pageTasks}, {"activity", pageTasks}, {"act", pageTasks},
+		{"sessions", pageTasks}, {"sess", pageTasks},
+	} {
+		if got, ok := parsePageWord(c.word); !ok || got != c.want {
+			t.Errorf("%q = %v, %v; want %v", c.word, got, ok, c.want)
+		}
+	}
+	for _, word := range []string{"", "s", "unknown"} {
+		if _, ok := parsePageWord(word); ok {
+			t.Errorf("%q resolved despite being empty, ambiguous, or unknown", word)
+		}
+	}
+}
+
+// panicAutomations is an automations seam that is a fault to touch: every door
+// fails the test rather than answering, for [panicMemory]'s reason.
+func panicAutomations(t *testing.T, place string) AutomationsSeam {
+	fail := func(door string) {
+		t.Fatalf("the %s place called the automations door %s on a draw or a keystroke", place, door)
+	}
+	return AutomationsSeam{
+		List:    func() ([]automation.Automation, error) { fail("List"); return nil, nil },
+		Runs:    func(string, int) ([]automation.Run, error) { fail("Runs"); return nil, nil },
+		Changes: func(int64) ([]automation.Run, int64, error) { fail("Changes"); return nil, 0, nil },
+		Cursor:  func() (int64, error) { fail("Cursor"); return 0, nil },
+		Active:  func() ([]automation.Run, error) { fail("Active"); return nil, nil },
+		Create: func(automation.Automation) (automation.Automation, error) {
+			fail("Create")
+			return automation.Automation{}, nil
+		},
+		Update: func(automation.Automation) (automation.Automation, error) {
+			fail("Update")
+			return automation.Automation{}, nil
+		},
+		SetStatus: func(string, automation.Status) (automation.Automation, error) {
+			fail("SetStatus")
+			return automation.Automation{}, nil
+		},
+		Delete:  func(string) error { fail("Delete"); return nil },
+		RunNow:  func(string) error { fail("RunNow"); return nil },
+		StopRun: func(int64) error { fail("StopRun"); return nil },
+		Claim:   func(int64) bool { fail("Claim"); return false },
 	}
 }

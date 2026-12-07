@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/guard"
 )
 
@@ -45,35 +46,27 @@ const (
 // still cannot grow the file without bound. Every other cap belongs to Flush.
 const persistSizeLimit = 1 << 20
 
-// spoolMu guards every in-process touch of the spool files: the append in
-// persist, the rename-and-send cycle in Flush, the read behind SpoolContents.
-// Several codeaf processes run at once, and the sending-file protocol above
-// is what keeps them apart; this mutex is what keeps one process's own
-// goroutines apart.
+// spoolMu guards shared spool filenames: appends, ownership transfers and
+// returning unsent lines. A flush reads and sends its privately owned sending
+// file without this lock, so provider receipt appends never wait for network
+// work. A directory file lock coordinates these changes across processes.
 var spoolMu sync.Mutex
 
-// noticeSeenPath is the marker that says the person has seen the notice. Until
-// it exists, nothing is sent: spooling is silent, flushing is a no-op.
-const noticeSeenFile = "notice_seen"
+// spoolPending joins accepted asynchronous appends before tests inspect disk.
+var spoolPending sync.WaitGroup
 
-// noticeSeenPath is where NoticeShown reads and MarkNoticeShown writes.
-func noticeSeenPath() string { return telemetryFile(noticeSeenFile) }
+// spoolAfterOpen is a test scheduling seam; production leaves it nil.
+var spoolAfterOpen func()
 
 // spoolPath is the JSON-lines file events wait in.
+//
+// THERE IS NO NOTICE GATE ON THE SPOOL ANY MORE. Until 2026-10-01 the binary
+// printed a six-line notice once per install and sent nothing until a frame or
+// a terminal had shown it; the disclosure now lives in the repository
+// (README.md and docs/TELEMETRY.md), the product says nothing, and the ladder
+// in enabled.go — CODEAF_TELEMETRY, DO_NOT_TRACK, the project file, the
+// profile's telemetry row — is the whole of what decides whether a flush sends.
 func spoolPath() string { return telemetryFile("spool.jsonl") }
-
-// NoticeShown reports whether the notice has been marked shown. Until it has,
-// events may be spooled but are never flushed.
-func NoticeShown() bool { return fileExists(noticeSeenPath()) }
-
-// MarkNoticeShown records that the person has seen the notice, which opens the
-// gate on flushing. A failure is silent for the same reason every other write
-// here is: the worst case is a notice seen twice.
-func MarkNoticeShown() {
-	if err := writeFilePrivate(noticeSeenPath(), []byte("shown\n")); err != nil {
-		oneWarning("telemetry: could not record that the notice was shown")
-	}
-}
 
 // warnOnce is the one line to stderr a process may ever produce for telemetry
 // failures, however many failures there are.
@@ -98,12 +91,17 @@ func Spool(event Event) {
 	if err != nil {
 		return
 	}
-	guard.Go("telemetry.spool", func() { _ = persist(line) })
+	spoolPending.Add(1)
+	guard.Go("telemetry.spool", func() {
+		defer spoolPending.Done()
+		_ = persist(line)
+	})
 }
 
 // SpoolSync appends one event and waits for the append, for tests and for a
 // caller that must see the line on disk. It shares every law with Spool and is
-// not for the product's hot path.
+// intentionally used at the completed provider receipt boundary; network
+// sending never shares its append lock.
 func SpoolSync(event Event) error {
 	if !enabledFor() {
 		return nil
@@ -121,18 +119,25 @@ func SpoolSync(event Event) error {
 // seven-day drop belong to Flush, which owns the file while it sends. The one
 // rewrite persist may do is the size guard, and only past one megabyte.
 func persist(line []byte) error {
-	spoolMu.Lock()
-	defer spoolMu.Unlock()
-	if err := ensureDir(); err != nil {
+	unlock, err := lockSpool()
+	if err != nil {
 		return err
 	}
+	defer unlock()
 	path := spoolPath()
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
+	if spoolAfterOpen != nil {
+		spoolAfterOpen()
+	}
 	_, writeErr := file.Write(append(line, '\n'))
+	syncErr := file.Sync()
 	closeErr := file.Close()
+	if syncErr != nil {
+		return syncErr
+	}
 	if writeErr != nil {
 		return writeErr
 	}
@@ -140,13 +145,17 @@ func persist(line []byte) error {
 		return closeErr
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Size() <= persistSizeLimit {
+	if err != nil {
+		return err
+	}
+	if info.Size() <= persistSizeLimit {
 		return nil
 	}
 	lines, err := readSpoolLines(path)
 	if err != nil || len(lines) < 2 {
 		return nil
 	}
+	oneWarning("codeaf: anonymous counts exceeded local storage limits; older counts were discarded")
 	return rewriteSpool(path, lines[len(lines)/2:])
 }
 
@@ -173,26 +182,27 @@ func Flush(ctx context.Context) error {
 	if !enabledFor() {
 		return nil
 	}
-	if !NoticeShown() {
-		return nil
-	}
 	deadline, hasDeadline := ctx.Deadline()
 	if !hasDeadline {
 		deadline = time.Now().Add(time.Second)
 	}
-	spoolMu.Lock()
-	defer spoolMu.Unlock()
+	unlock, err := lockSpool()
+	if err != nil {
+		return nil
+	}
 	adoptStaleSendingFiles()
 	path := spoolPath()
 	if !fileExists(path) {
-		// An empty spool is a no-op: no rename, so no sending file is left
-		// behind for a later flush to adopt.
+		unlock()
 		return nil
 	}
 	sending := sendingPath()
 	if err := os.Rename(path, sending); err != nil {
+		unlock()
 		return nil
 	}
+	// Release both locks before reading or sending the privately owned file.
+	unlock()
 	entries, err := readSpoolLines(sending)
 	if err != nil {
 		// The lines are safe where they are; a flush ten minutes on adopts
@@ -205,6 +215,7 @@ func Flush(ctx context.Context) error {
 	var survivors []spoolEntry
 	for _, entry := range entries {
 		if entry.ageKnown && ageOf(entry.event.EventTime) > MaxEventAge {
+			oneWarning("codeaf: anonymous counts expired before delivery")
 			continue
 		}
 		if !allowlistedEvents[entry.event.EventName] {
@@ -215,6 +226,7 @@ func Flush(ctx context.Context) error {
 		survivors = append(survivors, entry)
 	}
 	if len(survivors) > MaxSpoolLines {
+		oneWarning("codeaf: anonymous counts exceeded local storage limits; older counts were discarded")
 		survivors = survivors[len(survivors)-MaxSpoolLines:]
 	}
 	var batches [][]spoolEntry
@@ -248,15 +260,42 @@ func Flush(ctx context.Context) error {
 			kept = append(kept, entry)
 		}
 	}
-	if len(kept) > 0 {
-		if err := appendLines(spoolPath(), kept); err != nil {
-			// The unsent lines are still in the sending file; leave it for a
-			// later flush to adopt rather than dropping them.
-			return nil
-		}
+	unlock, err = lockSpool()
+	if err != nil {
+		return nil
+	}
+	defer unlock()
+	if err := appendLines(spoolPath(), kept); err != nil {
+		// Leave the sending file for a later flush to adopt.
+		return nil
 	}
 	_ = os.Remove(sending)
 	return nil
+}
+
+// lockSpool holds shared spool filenames stable across goroutines and processes.
+// Lock order is always spoolMu, then the directory file lock; release in reverse.
+func lockSpool() (func(), error) {
+	spoolMu.Lock()
+	if err := ensureDir(); err != nil {
+		spoolMu.Unlock()
+		return nil, err
+	}
+	file, err := os.OpenFile(telemetryFile("spool.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		spoolMu.Unlock()
+		return nil, err
+	}
+	if err := filelock.Lock(file, true, false); err != nil {
+		file.Close()
+		spoolMu.Unlock()
+		return nil, err
+	}
+	return func() {
+		_ = filelock.Unlock(file)
+		_ = file.Close()
+		spoolMu.Unlock()
+	}, nil
 }
 
 // sendingPath names the file this process flushes from: unique per process,
@@ -292,6 +331,7 @@ func appendLines(path string, entries []spoolEntry) error {
 // older than ten minutes — the sending file of a process that died mid-flush
 // — and removes it. Ten minutes is far past any flush's one-second budget, so
 // a live flush's file is never adopted out from under it.
+// The caller holds both spool locks through adoption and removal.
 func adoptStaleSendingFiles() {
 	matches, err := filepath.Glob(filepath.Join(telemetryDir(), sendingGlob))
 	if err != nil {
@@ -397,7 +437,7 @@ func batchEvents(batch []spoolEntry) []jsonEvent {
 // allowlistedEvents is the event-name half of the contract's allowlist, for
 // the flush loop's one look per line.
 var allowlistedEvents = map[string]bool{
-	"first_run": true, "session_started": true, "session_ended": true, "fault": true,
+	"first_run": true, "session_started": true, "usage_delta": true, "session_ended": true, "fault": true,
 }
 
 // httpClient is the one client, and the package's one send seam: production
@@ -470,9 +510,9 @@ func SpoolContents() []json.RawMessage {
 	return out
 }
 
-// Show returns the spool as pretty JSON — the exact answer a future
-// `codeaf telemetry show` prints, so a person can read everything that has
-// not left yet.
+// Show returns the spool as pretty JSON: everything that has not left yet. It
+// was what `codeaf telemetry show` printed until 2026-10-01; the tests are its
+// only readers now, and the spool itself is plain JSON lines a person can open.
 func Show() string {
 	contents := SpoolContents()
 	if len(contents) == 0 {

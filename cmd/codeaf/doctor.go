@@ -4,35 +4,41 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/calllog"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/lease"
 	"github.com/Agent-Field/codeaf/internal/store"
-	"github.com/Agent-Field/codeaf/internal/watchdog"
 )
 
-type standingWatchStatus interface {
-	Status() (watchdog.Status, error)
-}
+var doctorKeyClient = http.DefaultClient
 
+// doctorSnapshot is everything doctor reports.
+//
+// Two rows it used to carry are gone with the v1 resident's scheduler
+// : `background timer`, which read the
+// operating-system timer that scheduler installed, and `standing`, which
+// counted its charters beside the questions still waiting on an answer.
+// Nothing installs a timer any more and nothing makes a charter, so a row
+// about either could only ever read "not installed" and nothing — a reading
+// of machinery that is not there.
 type doctorSnapshot struct {
-	BrainPath        string
-	BrainSize        int64
-	BrainExists      bool
-	Resident         string
-	Watch            watchdog.Status
-	Spend            float64
-	Rail             float64
-	RailUnlimited    bool
-	ActiveCharters   int
-	PendingQuestions int
+	ProviderKey   appwire.ProviderKeyHealth
+	Checks        []appwire.ReadinessCheck
+	BrainPath     string
+	BrainSize     int64
+	BrainExists   bool
+	Resident      string
+	Spend         float64
+	Rail          float64
+	RailUnlimited bool
 	// CallLog is where the model-call log is and how big it has got
 	// (internal/calllog), or nothing when nothing has ever been written to it.
 	CallLog callLogReport
@@ -41,14 +47,17 @@ type doctorSnapshot struct {
 	// worth changing: the command exists to tell somebody why nothing works,
 	// and a missing key is the most common answer there is.
 	Key keyReport
-	Now time.Time
+	// Cells is what the cells' working files hold against the disk budget, "" when
+	// they hold nothing.
+	Cells       string
+	EngineStore []string
+	SyncIssues  []string
+	Fixes       []string
 }
 
-// fallbackKeyEnv is the OpenAI-shaped variable [config.Load] accepts when the
-// OpenRouter one is unset. It is spelled here because internal/config has no
-// exported name for it — and [TestDoctorNamesTheSameKeyVariablesTheDoorDoes]
-// pins this spelling against `config.ErrNoAPIKey`, so a rename there fails here
-// rather than leaving doctor pointing at a variable nobody reads any more.
+// fallbackKeyEnv is the compatibility variable [config.Load] accepts for an
+// OpenRouter-shaped key or a custom endpoint. The registry names the preferred
+// variable, so doctor names this one separately to explain when it is ignored.
 const fallbackKeyEnv = "OPENAI_API_KEY"
 
 // keyReport is the provider key doctor found, named by WHERE IT CAME FROM and
@@ -59,7 +68,7 @@ const fallbackKeyEnv = "OPENAI_API_KEY"
 // an absence — so unlike every other figure on this page it is PRINTED. The
 // emptiness law is about a measurement nobody made; this is a measurement that
 // came back "none", and it is the whole reason somebody ran doctor.
-type keyReport struct{ Where string }
+type keyReport struct{ Where, Unused string }
 
 // callLogReport is where the model-call log is and how big it has got, or
 // nothing at all. Nothing is the honest answer on a machine that has not called
@@ -79,19 +88,20 @@ func runDoctor(args []string) error {
 	if err != nil {
 		return err
 	}
-	return runDoctorWith(args, os.Stdout, dailyBudget, nil)
+	return runDoctorWith(args, os.Stdout, dailyBudget)
 }
 
-// runDoctorWith is doctor with its one outside reading injectable: the standing
-// watch.
-func runDoctorWith(args []string, output io.Writer, dailyBudget float64, override standingWatchStatus) error {
+// runDoctorWith is doctor with where it writes and the day's rail handed in,
+// so a test reads the page without a profile behind it.
+func runDoctorWith(args []string, output io.Writer, dailyBudget float64) error {
 	flags := commandFlags("doctor")
 	database := flags.String("db", defaultChatDB(), storeFlagHelp)
+	fix := flags.Bool("fix", false, "repair safe engine store and sync state")
 	if err := parseCommandFlags(flags, reorder(flags, args)); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("usage: codeaf doctor [--db path]")
+		return fmt.Errorf("usage: codeaf doctor [--db path] [--fix]")
 	}
 	path, err := expandHome(strings.TrimSpace(*database))
 	if err != nil {
@@ -116,15 +126,7 @@ func runDoctorWith(args []string, output io.Writer, dailyBudget float64, overrid
 		return fmt.Errorf("inspect brain file: %w", statErr)
 	}
 
-	watch := override
-	if watch == nil {
-		manager, managerErr := newStandingWatchManager(graph)
-		if managerErr != nil {
-			return managerErr
-		}
-		watch = manager
-	}
-	snapshot, err := collectDoctorSnapshot(path, graph, watch, dailyBudget, time.Now())
+	snapshot, err := collectDoctorSnapshot(path, graph, dailyBudget)
 	if err != nil {
 		return err
 	}
@@ -135,30 +137,42 @@ func runDoctorWith(args []string, output io.Writer, dailyBudget float64, overrid
 	// The key is read from the same profile, and for the same reason: `--db`
 	// moves the store and moves nothing about who this machine can talk to.
 	snapshot.Key = readKeyReport(strings.TrimSpace(env.Get(config.ProfileDirEnv)))
+	address := config.DefaultBaseURL
+	if settings, loadErr := config.LoadKeyless(); loadErr == nil {
+		address = settings.BaseURL
+	}
+	snapshot.ProviderKey = probeKeyHealth(doctorKeyClient, address, config.APIKeyAt(config.ProfileDir()))
+	snapshot.Checks = machineReadiness()
+	snapshot.Cells = cellsUsage()
+	snapshot.EngineStore, snapshot.SyncIssues, snapshot.Fixes = inspectAndRepairDoctor(*fix)
 	_, err = io.WriteString(output, formatDoctor(snapshot))
 	return err
 }
 
-// readKeyReport climbs the ladder [config.Load] climbs — the OpenRouter
-// variable, the OpenAI one, then the profile file — and reports the rung that
-// answered rather than the key it holds.
-//
-// IT CLIMBS THE RUNGS SEPARATELY RATHER THAN CALLING [config.APIKeyAt], because
-// the whole point of the row is WHICH ONE ANSWERED and that function folds them
-// into one string. [TestDoctorAgreesWithTheDoorAboutWhetherThereIsAKey] pins the
-// two together at every rung, so a ladder that grows a step is a red test here
-// and not a doctor that quietly says "none" to a machine that runs fine.
+// readKeyReport names the rung from the same ladder the door climbs. An unused
+// compatibility variable is explained without printing its secret, so a person
+// can tell a saved connection from a forgotten shell key.
 func readKeyReport(profileDir string) keyReport {
-	if strings.TrimSpace(os.Getenv(config.APIKeyEnv)) != "" {
-		return keyReport{Where: config.APIKeyEnv}
+	var report keyReport
+	switch config.APIKeySourceAt(profileDir) {
+	case config.APIKeySourceOpenRouter:
+		report.Where = config.APIKeyEnv
+	case config.APIKeySourceOpenAI:
+		report.Where = fallbackKeyEnv
+	case config.APIKeySourceProfile:
+		report.Where = config.BudgetConfigPath(profileDir)
 	}
-	if strings.TrimSpace(os.Getenv(fallbackKeyEnv)) != "" {
-		return keyReport{Where: fallbackKeyEnv}
+	if strings.TrimSpace(os.Getenv(fallbackKeyEnv)) != "" && report.Where != fallbackKeyEnv {
+		switch report.Where {
+		case config.APIKeyEnv:
+			report.Unused = fallbackKeyEnv + " is outranked by " + config.APIKeyEnv
+		case "":
+			report.Unused = fallbackKeyEnv + " is not an OpenRouter key, so it is not used"
+		default:
+			report.Unused = fallbackKeyEnv + " is outranked by the profile key"
+		}
 	}
-	if config.PersistedAPIKey(profileDir) != "" {
-		return keyReport{Where: config.BudgetConfigPath(profileDir)}
-	}
-	return keyReport{}
+	return report
 }
 
 // formatKey is the row: where the key came from, or that there is none and what
@@ -166,10 +180,14 @@ func readKeyReport(profileDir string) keyReport {
 // answers a keyless run with — so the page a person opens when nothing works
 // and the refusal they just read cannot tell them two different things.
 func formatKey(report keyReport) string {
+	row := "set · " + report.Where
 	if report.Where == "" {
-		return "none · " + remedyFor(config.ErrNoAPIKey.Error())
+		row = "none · " + remedyFor(config.ErrNoAPIKey.Error())
 	}
-	return "set · " + report.Where
+	if report.Unused != "" {
+		row += " · " + report.Unused
+	}
+	return row
 }
 
 // readCallLogReport measures the log without opening it for writing. A path
@@ -186,32 +204,16 @@ func readCallLogReport(path string) callLogReport {
 	return callLogReport{Path: path, Size: info.Size()}
 }
 
-func newStandingWatchManager(graph *store.Store) (*watchdog.Manager, error) {
-	var lastWake watchdog.LastWakeFunc
-	if graph != nil {
-		lastWake = graph.LastStandingWake
-	}
-	return watchdog.New(watchdog.Options{LastWake: lastWake})
-}
-
 // collectDoctorSnapshot reads everything doctor reports.
-func collectDoctorSnapshot(path string, graph *store.Store, watch standingWatchStatus, dailyBudget float64,
-	now time.Time) (doctorSnapshot, error) {
+func collectDoctorSnapshot(path string, graph *store.Store, dailyBudget float64) (doctorSnapshot, error) {
 	snapshot := doctorSnapshot{
 		BrainPath: path, Resident: readResident(residentLockFor(path)),
-		Rail: dailyBudget, RailUnlimited: dailyBudget <= 0, Now: now,
+		Rail: dailyBudget, RailUnlimited: dailyBudget <= 0,
 	}
 	if info, err := os.Stat(path); err == nil {
 		snapshot.BrainExists, snapshot.BrainSize = true, info.Size()
 	} else if !os.IsNotExist(err) {
 		return doctorSnapshot{}, fmt.Errorf("inspect brain file: %w", err)
-	}
-	if watch != nil {
-		status, err := watch.Status()
-		if err != nil {
-			return doctorSnapshot{}, fmt.Errorf("the background timer's state is unavailable")
-		}
-		snapshot.Watch = status
 	}
 	if graph == nil {
 		return snapshot, nil
@@ -221,16 +223,6 @@ func collectDoctorSnapshot(path string, graph *store.Store, watch standingWatchS
 		return doctorSnapshot{}, err
 	}
 	snapshot.Spend, snapshot.Rail, snapshot.RailUnlimited = rail.Spend, rail.Ceiling, rail.Unlimited
-	charters, err := graph.ActiveCharters()
-	if err != nil {
-		return doctorSnapshot{}, err
-	}
-	snapshot.ActiveCharters = len(charters)
-	questions, err := graph.UnresolvedQuestions(10000)
-	if err != nil {
-		return doctorSnapshot{}, err
-	}
-	snapshot.PendingQuestions = len(questions)
 	return snapshot, nil
 }
 
@@ -238,25 +230,6 @@ func formatDoctor(snapshot doctorSnapshot) string {
 	brain := snapshot.BrainPath + " · not created"
 	if snapshot.BrainExists {
 		brain = snapshot.BrainPath + " · " + humanBytes(snapshot.BrainSize)
-	}
-	watch := "not installed"
-	if snapshot.Watch.Installed {
-		watch = "installed"
-	}
-	if snapshot.Watch.LastWake.IsZero() {
-		watch += " · last wake not yet"
-	} else {
-		watch += " · last wake " + relativePast(snapshot.Watch.LastWake, snapshot.Now)
-	}
-	if snapshot.Watch.Installed && !snapshot.Watch.NextDue.IsZero() {
-		watch += " · next check " + relativeFuture(snapshot.Watch.NextDue, snapshot.Now)
-	}
-	// An arranged watch whose checks stopped landing is the one failure the
-	// user cannot see from the outside, so doctor says it rather than reading
-	// healthy while nothing has woken for several cadences.
-	if snapshot.Watch.Installed && !snapshot.Watch.LastWake.IsZero() &&
-		snapshot.Now.Sub(snapshot.Watch.LastWake) > 3*watchdog.Interval {
-		watch += " · checks look stalled"
 	}
 	// THE EMPTINESS LAW ON THE ONE PAGE PEOPLE OPEN WHEN NOTHING WORKS. A
 	// machine that has not spent anything today has not measured zero — it has
@@ -270,31 +243,11 @@ func formatDoctor(snapshot doctorSnapshot) string {
 	if today := config.SpentFigure(snapshot.Spend); today != "" {
 		spend = today + " today · " + rail
 	}
-	// The same law on the counts beside it: no charters and no questions is
-	// nothing to say, not two zeros.
-	var standingParts []string
-	if snapshot.ActiveCharters > 0 {
-		standingParts = append(standingParts, fmt.Sprintf("%d active %s",
-			snapshot.ActiveCharters, pluralWord(snapshot.ActiveCharters, "charter")))
-	}
-	if snapshot.PendingQuestions > 0 {
-		standingParts = append(standingParts, fmt.Sprintf("%d pending %s",
-			snapshot.PendingQuestions, pluralWord(snapshot.PendingQuestions, "question")))
-	}
-	// ── TWO LABELS THAT NAMED THE MACHINERY AND NOT THE MEASUREMENT ─────────
+	// ── A LABEL THAT NAMED THE MACHINERY AND NOT THE MEASUREMENT ─────────────
 	//
 	// `brain` was this row's word for the file the journal and every derived
 	// table live in. Nobody looking for where their data is searches for
 	// *brain*, and `--db`'s own help already called the same file a store.
-	//
-	// `standing watch` was the row about the background timer, and it is the
-	// RESIDENT's vocabulary — a different product in this binary, with a corpus
-	// of its own. A test forbids the chat's manual from speaking that word, so
-	// the manual could not quote doctor's own output and stay legal: the page
-	// had to describe the row in other words and hope a reader recognised it.
-	// The label moved and the ban stayed. What this row measures, in a
-	// developer's words, is what is running, since when, and whether it still
-	// answers — which is a background timer, and says so.
 	//
 	// ── AND THE ROW THAT WAS NOT THERE AT ALL ───────────────────────────────
 	//
@@ -303,17 +256,35 @@ func formatDoctor(snapshot doctorSnapshot) string {
 	// with 0 — saying nothing about the single most common reason nothing
 	// works. The key row goes FIRST because it is the answer to the question
 	// the command was opened with.
-	block := fmt.Sprintf("%-16s %s\n%-16s %s\n%-16s %s\n%-16s %s\n%-16s %s\n",
+	block := fmt.Sprintf("%-16s %s\n%-16s %s\n%-16s %s\n%-16s %s\n",
 		"key", formatKey(snapshot.Key),
 		"store", brain,
 		"resident", snapshot.Resident,
-		"background timer", watch,
 		"spend", spend)
-	if standing := strings.Join(standingParts, " · "); standing != "" {
-		block += fmt.Sprintf("%-16s %s\n", "standing", standing)
+	if snapshot.ProviderKey.State != "" {
+		block += fmt.Sprintf("%-16s %s", "provider key", snapshot.ProviderKey.State)
+		if snapshot.ProviderKey.Message != "" {
+			block += " · " + snapshot.ProviderKey.Message
+		}
+		block += "\n"
+	}
+	for _, check := range snapshot.Checks {
+		block += fmt.Sprintf("%-16s %s · %s · %s\n", check.Name, check.State, check.Message, check.Fix)
+	}
+	if snapshot.Cells != "" {
+		block += fmt.Sprintf("%-16s %s\n", "cells", snapshot.Cells)
 	}
 	if line := formatCallLog(snapshot.CallLog); line != "" {
 		block += fmt.Sprintf("%-16s %s\n", "model calls", line)
+	}
+	for _, line := range snapshot.EngineStore {
+		block += fmt.Sprintf("%-16s %s\n", "engine store", line)
+	}
+	for _, line := range snapshot.SyncIssues {
+		block += fmt.Sprintf("%-16s %s\n", "sync", line)
+	}
+	for _, line := range snapshot.Fixes {
+		block += line + "\n"
 	}
 	return block
 }
@@ -402,32 +373,4 @@ func humanBytes(size int64) string {
 		}
 	}
 	return fmt.Sprintf("%d B", size)
-}
-
-func relativePast(then, now time.Time) string {
-	if then.After(now) {
-		return "just now"
-	}
-	delta := now.Sub(then)
-	switch {
-	case delta < time.Minute:
-		return "just now"
-	case delta < time.Hour:
-		return fmt.Sprintf("%dm ago", int(delta/time.Minute))
-	case delta < 24*time.Hour:
-		return fmt.Sprintf("%dh ago", int(delta/time.Hour))
-	default:
-		return then.Local().Format("2006-01-02 15:04")
-	}
-}
-
-func relativeFuture(then, now time.Time) string {
-	if !then.After(now) {
-		return "now"
-	}
-	delta := then.Sub(now)
-	if delta < time.Minute {
-		return "in less than a minute"
-	}
-	return fmt.Sprintf("in %dm", int((delta+time.Minute-1)/time.Minute))
 }

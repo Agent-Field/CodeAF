@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // HOME'S COMPOSER ANSWERS A "/" THE WAY CHAT'S DOES: a ranked menu while typing
@@ -83,7 +81,7 @@ func TestHomeSlashEnterOnOfferedRow(t *testing.T) {
 	if a.home.lines[a.home.cursor].cmd.name != "settings" {
 		t.Fatalf("filter selected %q, want the best match /settings", a.home.lines[a.home.cursor].cmd.name)
 	}
-	runCmd(a.homeEnter())
+	spend(t, a, a.homeEnter())
 	if !a.at(pageSettings) {
 		t.Fatalf("enter on the offered /settings row did not open the settings place")
 	}
@@ -107,7 +105,7 @@ func TestHomeSlashTypedLineDispatches(t *testing.T) {
 		return Conversation{Agent: next, SessionFile: "/tmp/alpha/next/transcript.jsonl"}, nil
 	}
 	typeHome(a, "/settings")
-	runCmd(a.homeEnter())
+	spend(t, a, a.homeEnter())
 	if !a.at(pageSettings) {
 		t.Fatal("typing /settings and pressing enter did not open the settings place")
 	}
@@ -132,7 +130,7 @@ func TestHomeSlashUnknownAnswer(t *testing.T) {
 		return Conversation{Agent: next, SessionFile: "/tmp/alpha/next/transcript.jsonl"}, nil
 	}
 	typeHome(a, "/nonsense")
-	runCmd(a.homeEnter())
+	spend(t, a, a.homeEnter())
 	if a.at(pageSettings) || a.at(pageNone) {
 		t.Fatalf("an unknown command moved the surface to %v", a.page)
 	}
@@ -159,7 +157,7 @@ func TestHomePlainSentenceStillStarts(t *testing.T) {
 		return Conversation{Agent: next, SessionFile: "/tmp/alpha/next/transcript.jsonl"}, nil
 	}
 	typeHome(a, "hello there")
-	runCmd(a.homeEnter())
+	spend(t, a, a.homeEnter())
 	if a.at(pageHome) {
 		t.Fatal("a plain sentence no longer starts a conversation")
 	}
@@ -199,6 +197,8 @@ func TestHomeSlashSmokeWalks(t *testing.T) {
 	lab := newHomeLab(t)
 	mine := lab.session("-tmp-alpha", "aaaa000000000001", "porting the resume picker", "/tmp/alpha", time.Now())
 	a := lab.app(mine)
+	// The picker needs a listed model; a cold catalog offers no guesses.
+	a.models = func() []Model { return pickerCatalog }
 	a.openHome()
 	runCmd(a.openHome())
 
@@ -225,9 +225,13 @@ func TestHomeSlashSmokeWalks(t *testing.T) {
 			t.Fatalf("the foot on a model row does not name %q: %q", want, a.targetPickFoot())
 		}
 	}
-	runCmd(a.key(key("esc")))
-	if a.target.pick.open {
-		t.Fatal("esc through the router did not close the model list")
+	chosen, ok := a.target.pick.choice()
+	if !ok {
+		t.Fatal("the home model list offered no selectable model")
+	}
+	runCmd(a.key(key("enter")))
+	if a.target.pick.open || !a.at(pageHome) || a.targetModel() != chosen.ID {
+		t.Fatal("enter must choose the draft's model and return to home")
 	}
 
 	// /help answers with a note, and the note is READ where it was typed.
@@ -362,7 +366,7 @@ func TestEnterAtHomeOpensTheConversationInTheRowsFolder(t *testing.T) {
 	}
 
 	typeHome(a, "why is the lexer allocating")
-	runCmd(a.homeEnter())
+	spend(t, a, a.homeEnter())
 	if opened != theirs {
 		t.Fatalf("enter opened a conversation in %q, want the row's own folder %q", opened, theirs)
 	}
@@ -396,11 +400,10 @@ func TestModelAtHomePinsTheDraftAndSaysSo(t *testing.T) {
 	if a.model != "zhipu/glm-5.3-flash" {
 		t.Fatalf("/model at home re-modelled the conversation behind the screen: %q", a.model)
 	}
-	// AND IT SAYS NOTHING ON THE LINE UNDER THE BOX. That line used to read `model
-	// · glm-5.3 · for the next conversation you start here`, and the question it
-	// was answering is answered by the RULE below instead — which carries the
-	// pinned model for as long as the pin lasts rather than until the next note
-	// replaces it (the owner's ruling).
+	// AND IT SAYS NOTHING ON THE LINE UNDER THE BOX. That line used to read `model · glm-5.3
+	// · for the next conversation you start here`, and the question it was answering is
+	// answered by the RULE below instead — which carries the pinned model for as long as the
+	// pin lasts rather than until the next note replaces it.
 	if a.home.msg != "" {
 		t.Fatalf("home's line reads %q, want nothing — the rule says it instead", a.home.msg)
 	}
@@ -408,7 +411,7 @@ func TestModelAtHomePinsTheDraftAndSaysSo(t *testing.T) {
 	if text := homeText(a); !strings.Contains(text, modelBase("zhipu/glm-5.3")) {
 		t.Fatalf("the rule does not say the pinned model:\n%s", text)
 	}
-	// AND IT SURVIVES LEAVING HOME AND COMING BACK (the owner's ruling).
+	// AND IT SURVIVES LEAVING HOME AND COMING BACK.
 	a.closeHome()
 	runCmd(a.showPage(pageHome))
 	if a.target.model != "zhipu/glm-5.3" {
@@ -506,8 +509,8 @@ func TestAltWCyclesWhereTheNextConversationOpens(t *testing.T) {
 	a.workspace = paths[0]
 	openHomeOn(a, mine)
 	runCmd(a.openHome())
-	// Standing-only projects are visible too, even without a conversation.
-	a.home.bare = append(a.home.bare, homeBare{project: session.Project{Path: paths[3], Dir: "/buckets/delta"}})
+	lab.session("-tmp-delta", "dddd000000000001", "the deploy", paths[3], now.Add(-3*time.Hour))
+	a.refreshHome()
 	in := a.home.gridInput()
 	rows := (projectsPanel{}).rows(&in).lines
 	if len(rows) != len(paths) {
@@ -726,7 +729,7 @@ func TestHomeSlashChosenRowWritesTheNameAndNotThePlaceholder(t *testing.T) {
 	if word := chosen.cmd.typed(); !strings.Contains(word, "<") {
 		t.Fatalf("the row reads %q, so this test is no longer about a placeholder", word)
 	}
-	runCmd(a.homeEnter())
+	spend(t, a, a.homeEnter())
 	if got := a.home.box.String(); got != "/model " {
 		t.Fatalf("choosing /model <slug> left %q in the box, want %q", got, "/model ")
 	}
@@ -749,7 +752,7 @@ func TestHomeSlashMentionRewritesTheTokenInPlace(t *testing.T) {
 	if k := homeKindAt(a); k != homeCommand {
 		t.Fatalf("↑ never reached a command row; it rests on %v:\n%s", k, homeText(a))
 	}
-	runCmd(a.homeEnter())
+	spend(t, a, a.homeEnter())
 	if got := a.home.box.String(); got != "what does /settings" {
 		t.Fatalf("the mention left %q in the box", got)
 	}

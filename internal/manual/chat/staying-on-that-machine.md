@@ -41,6 +41,10 @@ the connection came back, but devbox does not keep a turn running while nothing 
 Nothing is lost either way. The far machine is the only thing that writes the session
 file and it writes it as the conversation happens.
 
+**Automations are not held this way.** They run only while a codeaf window is open on that
+machine or attached to it, so closing the last one stops them until a window is back
+(*Automations*).
+
 ## How quickly a dead ssh link is noticed and retried
 
 With the defaults, an ssh connection that stops answering is noticed in about **9
@@ -50,17 +54,17 @@ is noticed immediately. During that gap the status line says
 `reconnecting to devbox — trying for up to 5 minutes`; a message submitted in the gap is
 refused visibly rather than lost.
 
+The first SSH connection shows its sign-in and host-key prompts before the
+conversation opens. Once its handshake succeeds, diagnostics from that same
+connection and from later retries stay out of the conversation frame.
+
 A recent ssh connection is kept reusable for 300 seconds, so a new channel can avoid a
 full handshake when the underlying ssh connection is still healthy. Its control socket
 lives under this machine's codeaf state directory at `~/.codeaf/v3/ssh/` (moved by
 `CODEAF_HOME`). The same **103-byte** socket-path limit applies there: a state path too
 long disables reuse only; the ordinary ssh connection still opens.
 
-These network-dependent defaults are editable on `/settings`' **Workspace** tab as `ssh
-reuse` (`300s`), `ssh heartbeat` (`3s`), `ssh missed heartbeats` (`3`), and `ssh traffic`
-(`lowdelay`). They were on the Session tab and moved, because every one of them lands on
-the next launch rather than on the conversation in front of you; nothing you saved moved
-with them. Setting the heartbeat to 0 turns
+These network-dependent defaults are under `/settings` → **Connections** → **Advanced**: `SSH connection reuse` (`300s`), `SSH keepalive interval` (`3s`), `SSH missed keepalives` (`3`), and `SSH traffic priority` (`lowdelay`). Existing saved values are preserved. They apply to new connections. Setting the heartbeat to 0 turns
 dead-link probes off; setting reuse to 0 stops keeping a connection after its channel
 closes. Whole-stream ssh compression stays off because it usually slows a LAN attach;
 large transcript frames compress themselves only when both codeaf builds support it.
@@ -104,26 +108,26 @@ what it has and opens the one you pick.
 
 It waits for you, and it is there when you come back.
 
-A conversation can stop and ask: may this command run, should this reminder stand, should
-this saved program take the turn, may this account be connected. Those questions used to
-need somebody watching at the exact moment they were raised. On a machine that holds
-sessions they do not: a question raised with no window attached is **kept**, the turn stays
-stopped on it, and the next window to attach is handed it along with how long it has been
-waiting.
+A conversation can stop and ask: may this command run, should this automation be saved,
+should this saved program take the turn, may this account be connected. Those questions
+used to need somebody watching at the exact moment they were raised. On a machine that
+holds sessions they do not: a question raised with no window attached is **kept**, the turn
+stays stopped on it, and the next window to attach is handed it along with how long it has
+been waiting.
 
 So a long piece of work you left running does not fail four hours ago because nobody was
 there to say yes. It is sitting where it stopped.
 
-Five kinds of question wait this way: a permission question about a tool call, a reminder
-or watch asking to stand, an offer to run a saved harness, a request to connect an
-account, and a question the model asked you itself. Answer it exactly as you would have
+Five kinds of question wait this way: a permission question about a tool call, an
+automation's card asking to be saved, an offer to run a saved harness, a request to connect
+an account, and a question the model asked you itself. Answer it exactly as you would have
 answered it live — it is not a different kind of card, it is the card you would have seen,
 with the same keys and the same offer.
 
-The last of the five waits by a different route and you cannot tell them apart: the engine
-simply says what it is still waiting on the moment a window attaches, so a question raised
-into an empty room draws the same block when you arrive that it would have drawn while you
-were sitting there. See **questions** for what that block does.
+The automation card and the model's own question wait by a different route, and you cannot
+tell them apart: the engine simply says what it is still waiting on the moment a window
+attaches, so a question raised into an empty room draws the same block when you arrive that
+it would have drawn while you were sitting there. See **questions** for what that block does.
 
 **It tells you how long it sat there**, on a line of its own just above the card:
 
@@ -221,16 +225,16 @@ conversation is already running under another, codeaf says so in one line and op
 conversation in this terminal instead, where the flag is real. That one ends when the
 terminal does.
 
-## What typing from spark now means, and why my input box is one line
+## What typing from tower now means, and why my input box is one line
 
 It means another window on this conversation has the keyboard, and this one is watching.
 Where your input box was, there is one dim line instead:
 
 ```
-typing from spark now                                     enter takes it back
+typing from tower now                                     enter takes it back
 ```
 
-`spark` is the machine the other window is on — the name that machine calls itself, with
+`tower` is the machine the other window is on — the name that machine calls itself, with
 any domain trimmed off it. A second window on **this** machine reads as `another window`
 instead, which is what codeaf calls a conversation open somewhere else everywhere. A
 machine that could not say its own name gets `another window` too.
@@ -277,7 +281,7 @@ window and get on with something else on this machine.
 You get one sentence back from the machine holding the conversation:
 
 ```
-the keyboard is on spark right now — press enter here to take it back
+the keyboard is on tower right now — press enter here to move it here
 ```
 
 or, for a window on this same machine, `the keyboard is in another window right now — press
@@ -356,10 +360,13 @@ you. That is the point of the whole arrangement: the long piece of work you left
 keeps that machine's attention until it is finished, and only then does the ordinary clock
 begin.
 
-**Reminders and watches are not affected by this.** They are not held by that process:
-their pass is done by whichever codeaf is up — any open window, or the timer on that
-machine that calls `codeaf tick` with nobody sitting anywhere. A host going away hands
-their timing back to that timer exactly as closing a terminal always did.
+**Automations do not depend on it either way.** They are run by `codeaf clock`, which runs
+only while a codeaf window is open on that machine or attached to it with `--host` or
+`--at` — and a conversation the host goes on holding after its window closed is not an open
+window. So the host staying or going changes nothing for them: half a minute after the last
+window is gone a run in progress is stopped, recorded as
+`stopped · codeaf closed before it finished`, and both it and whatever falls due meanwhile
+run once, late, when a window is back (*Automations*).
 
 **And it goes early when codeaf on that machine is rebuilt under it.** It is a running copy
 of the build that started it, so a new binary at the same path does not replace it; it
@@ -450,16 +457,41 @@ It asks the engine holding that workspace what it is, and stops nothing:
   binary     /home/you/.codeaf/bin/devaf
   build      a1b2c3d4 built 2026-09-21 09:00
   started    2026-09-21 09:12 (43h00m ago)
+  chat moves available
   windows    1 attached · 3 conversations open
   stop it    codeaf engine --stop --workspace /home/you/api
 ```
 
 The first line is the answer — `this build`, `an older build`, or `a newer build than this
 binary` — and each line under it is left off when the engine did not say it; an engine too
-old to answer the question at all is named by its pid and binary alone. With nothing there
+old to answer the question at all is named by its pid and binary alone. `chat moves` reports
+whether that engine can move new chats. Older chats keep their original layout. When no window is attached and nothing is running, a `holding` line says how
+long the engine keeps the conversations it still has open before it lets go of them. With nothing there
 it says `no engine is holding /home/you/api on this machine`. `--status-all` does every
 workspace this machine has an engine folder for. As with `--stop`, no `--workspace` means
 your home directory.
+
+## An older engine holds the chat — why its models can't be changed in the app
+
+The desktop app opens a chat that an older codeaf engine holds, and you can read it there.
+Its models stay as that engine set them, and a pick answers `An older codeaf engine holds
+this conversation, so its models can't be changed here. Stop that engine, then open this
+chat again to change them.` The same sentence shows in the chat when it opens. Closing the
+older window is not enough while its engine runs on: `codeaf engine stop` ends it.
+
+## An older engine cannot move chats — what happens when a new window needs them
+
+Moving chats is available by default on Linux, macOS and native Windows with a compatible engine.
+An older engine may lack that capability. **An idle engine without it is restarted**,
+with one line saying so: `restarted the idle engine because it ran without moving chats; moving chats available now`.
+**An engine that is still working is left alone** and the window says what to do:
+finish that work, close every window for the workspace, and open again.
+
+**A chat can read as running after every window closed.** That is on purpose: the engine keeps
+a chat's lock so you can come back and be in it. It lets go on its own after the chat has
+been idle for 30 minutes, and the engine itself leaves two minutes after its last chat. Until
+then `codeaf cell gc` and the cell commands pass over that chat as running, and say how long
+the wait is; finish work and close every window for the workspace before reopening.
 
 ## Rebuilt codeaf but your conversation was still on the old engine — how codeaf tells you
 
@@ -467,17 +499,27 @@ A plain `codeaf` does not run your conversation inside the window — the sessio
 in a process of its own, so it survives the terminal closing. That process also outlives the
 build that started it.
 
-**An engine from an older build is replaced the moment a newer codeaf opens in that
-workspace**, busy or not, and you are told in one line which process that was:
+**A new window can still use an old background engine. Restarting one window does not update that engine.**
+
+An older engine holding work is joined, and steps aside at its first quiet moment. Your
+window attaches and your work carries on; the old process keeps what it was holding and is
+asked to retire once nothing is in flight. If it was holding nothing, the workspace is handed
+over at once and you are told in one line:
 
 ```
 replaced the older engine on <machine> (pid 4242, a1b2c3d4 built 2026-09-21 09:00, /home/you/.codeaf/bin/devaf) — this build holds the workspace now
 ```
 
-Its conversations are closed properly on the way out — transcripts flushed; a reply it was
-in the middle of stops where it is and keeps what it had written — and they reopen on the
-new build. Windows that were on it reconnect to the new one. `codeaf engine --daemon` does
-the same and prints the same line.
+Retiring closes its conversations properly — transcripts flushed; a reply it was in the
+middle of stops where it is and keeps what it had written — and they reopen on the new build
+at the next connection. **An attached idle window counts as holding work**, so the handover
+waits until you close it; only a stalled window whose link is gone is ignored. A host built
+before this ask ignores it, so for one of those the old process keeps its work and **your
+next safe launch — after the work is done and every window has left — opens from this build**.
+
+For a safe update, let active turns and tasks finish, close **every window for this workspace**, then reopen with the updated binary. `engine --status --workspace <path>` names the running build and attached windows. Attached windows count as in use even when no reply is running; status does not treat that alone as proof of an active turn.
+
+The startup note asks you to finish work and close every window for this workspace before reopening. Stopping the engine while another window remains open makes that window start it again; it does not complete the update.
 
 When both ends support restart detection, that reconnect retires the old reply channels
 before displaying new replies. If an answer was still open, the window says
@@ -488,8 +530,9 @@ loss to the same running engine still resumes its existing answer.
 "Older" is when the build was made, whichever file it runs from: another binary built two
 days ago is older, and so is one too old to say. **A newer engine is never replaced** by an
 older codeaf — that window joins it — and two copies of one build never take the slot from
-each other. It used to be the other way round: an older engine holding work was left in
-place, and a fresh `codeaf engine --daemon` exited without a word.
+each other. An older engine on another wire, or one too old to be asked at all, is refused
+with advice to finish work and close every window for that workspace before reopening. On Unix, a newer incompatible engine hands the bridge to its own executable once; if the file cannot be used, the refusal names that file and the installed program's update command. Nothing is signalled behind your back. It used to be the other way round for a busy engine: it was killed and replaced, which
+is the rule this page no longer states.
 
 ## What still does not work, even though the session stays open
 
@@ -508,8 +551,8 @@ Two things.
 The list used to be three long. Harness building and subharness intake cards came off it
 when the wire grew their subscription and their answer: a card raised while nobody is
 attached is handed to the next window that arrives, once, and answering it takes it down.
-Permission cards, reminders, harness offers and account connections wait for you as they
-already did.
+Permission cards, automation cards, harness offers and account connections wait for you as
+they already did.
 
 Nothing here half-works: a capability a road cannot carry is absent rather than present and
 failing, which is why the model is not given a verb it could not finish.
@@ -615,3 +658,24 @@ without another message from you. It appears as a new turn, preserving earlier
 answers above it. If your window is still drawing the previous reply, it finishes
 that stream before drawing the queued reply. Returning midway through a reply uses
 the same stream and its recorded events.
+
+## Are saved memories available on the default engine launch?
+
+Yes. Plain `codeaf` holds the conversation in this machine's engine and reads
+its memories. `/memory` or `alt+8` opens the Memory tab; `/remember <text>`
+keeps one line, `/memories` lists them, and the tab forgets one. The page and commands use the same engine store. A demo
+home's seeded lines are available on this road too.
+
+Over `--host`, these same doors reach the other machine's store. When a
+machine's memory store could not be opened, the page and the commands say so
+(`memory is unavailable in this conversation · the store could not be opened`
+here, `memory is unavailable on this machine · …` from a far engine). The
+`learn from chats and jobs` row is read at every memory step, so even an engine
+that has been running for days follows a change without a restart. Off stops
+automatic memory model calls; saved lines remain available.
+
+## Executable handoff on Windows
+
+Windows cannot replace the running bridge in place. When a newer engine needs a
+different version, this launch stops cleanly and names the installed program’s
+update command. It leaves the existing conversation and its windows running.

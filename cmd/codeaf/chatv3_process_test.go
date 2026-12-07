@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,9 +10,9 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 	"github.com/Agent-Field/codeaf/internal/tui3"
 )
 
@@ -152,7 +151,7 @@ type gateOnly struct {
 	recordingGate
 }
 
-// THE BUG THIS LANE FIXES, at the door's end.
+// THE BUG this test FIXES, at the door's end.
 //
 // The three approval seams used to be minted once, at boot, around the boot
 // agent, and the surface went on holding them through every /new and every
@@ -178,7 +177,7 @@ func TestABankedRuleReachesTheAgentItWasMintedWith(t *testing.T) {
 		t.Fatalf("the always was not saved: %v", err)
 	}
 	if len(closed.pushed) != 0 {
-		t.Fatal("the rebuilt gate went into the conversation that was closed — the bug this lane fixes")
+		t.Fatal("the rebuilt gate went into the conversation that was closed")
 	}
 	if len(front.pushed) != 1 || front.pushed[0] == nil {
 		t.Fatalf("the conversation in front was handed %d gates", len(front.pushed))
@@ -372,43 +371,6 @@ func TestOpeningAWorkspaceThatIsNotThereIsRefusedInASentence(t *testing.T) {
 	}
 }
 
-// Closing a process stops and joins its standing clock. Removing the store after
-// Close makes any late pass observable: taking the tick lock recreates the root.
-func TestCloseAllJoinsStandingTickerAndLaterProcessCanStart(t *testing.T) {
-	const interval = 10 * time.Millisecond
-	oldInterval := standingTickInterval
-	standingTickInterval = interval
-	t.Cleanup(func() { standingTickInterval = oldInterval })
-
-	proc := v3TestProcess(t)
-	root := filepath.Join(t.TempDir(), "v3", "standing")
-	store, err := standing.Open(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proc.startStandingTicks(store)
-	waitForStandingTick(t, root, interval)
-
-	proc.closeAll()
-	if err := os.RemoveAll(root); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(4 * interval)
-	if _, err := os.Stat(root); !os.IsNotExist(err) {
-		t.Fatalf("standing created files after Close returned: %v", err)
-	}
-
-	later := v3TestProcess(t)
-	laterRoot := filepath.Join(t.TempDir(), "v3", "standing")
-	laterStore, err := standing.Open(laterRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	later.startStandingTicks(laterStore)
-	waitForStandingTick(t, laterRoot, interval)
-	later.closeAll()
-}
-
 func waitForStandingTick(t *testing.T, root string, interval time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(20 * interval)
@@ -421,47 +383,60 @@ func waitForStandingTick(t *testing.T, root string, interval time.Duration) {
 	t.Fatal("standing ticker did not take its lock")
 }
 
-// TestCloseAllCancelsAnInFlightStandingPass proves a quit never waits out a
-// running pass's TickWindow: closeAll cancels the pass's context, so a pass
-// blocked on nothing but its own ctx ends at once and Close returns promptly.
-// The ordering is forced by channels, with only a generous sanity bound.
-func TestCloseAllCancelsAnInFlightStandingPass(t *testing.T) {
-	oldInterval := standingTickInterval
-	standingTickInterval = 5 * time.Millisecond
-	t.Cleanup(func() { standingTickInterval = oldInterval })
-
-	started := make(chan struct{})
-	sawCancel := make(chan struct{})
-	var once sync.Once
-	oldPass := standingTickPass
-	standingTickPass = func(ctx context.Context, _ *standing.Store) {
-		once.Do(func() { close(started) })
-		<-ctx.Done()
-		close(sawCancel)
-	}
-	t.Cleanup(func() { standingTickPass = oldPass })
-
+// Provider handoffs and engine launches run on different app wire callers.
+func TestAppKeysMovedWhileOpeningLaunch(t *testing.T) {
+	server := newV3ClientDoorServer(t)
+	t.Setenv("CODEAF_BASE_URL", server.URL)
 	proc := v3TestProcess(t)
-	store, err := standing.Open(filepath.Join(t.TempDir(), "v3", "standing"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	proc.startStandingTicks(store)
-	<-started // a pass is in flight, blocked on its ctx
-
-	closed := make(chan struct{})
-	go func() {
-		proc.closeAll()
-		close(closed)
+	t.Setenv(config.APIKeyEnv, "")
+	t.Setenv("OPENAI_API_KEY", "")
+	engineProcess.mu.Lock()
+	previous := engineProcess.proc
+	engineProcess.proc = proc
+	engineProcess.mu.Unlock()
+	defer func() {
+		engineProcess.mu.Lock()
+		engineProcess.proc = previous
+		engineProcess.mu.Unlock()
 	}()
-	select {
-	case <-closed:
-	case <-time.After(30 * time.Second):
-		t.Fatal("closeAll did not return while a standing pass was in flight; the pass's ctx was not cancelled")
-	}
-	select {
-	case <-sawCancel:
-	default:
-		t.Fatal("the in-flight standing pass did not see its ctx cancelled")
+	backend := &appBackend{keys: config.NewAppCredentials()}
+	workspace := t.TempDir()
+	stop := make(chan struct{})
+	ready := make(chan struct{})
+	var workers sync.WaitGroup
+	workers.Add(1)
+	guard.Go("test/keys-moved-launch", func() {
+		defer workers.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			key := "test-key-A"
+			if i%2 != 0 {
+				key = "test-key-B"
+			}
+			backend.keys.Set(modelsource.DefaultID, key)
+			backend.keysMoved(modelsource.DefaultID)
+			if i == 0 {
+				close(ready)
+			}
+		}
+	})
+	defer func() { close(stop); workers.Wait() }()
+	<-ready
+	for range 10 {
+		launch, err := openV3Launch(proc, v3Options{Model: "test/model", Workspace: workspace, OneModel: true})
+		if err != nil {
+			t.Fatal("launch failed during provider handoff")
+		}
+		if launch.Settings.APIKey != "test-key-A" && launch.Settings.APIKey != "test-key-B" {
+			t.Fatal("launch did not receive a complete provider key")
+		}
+		sources := launch.Settings.Sources.All()
+		if len(sources) == 0 || sources[0].Key != launch.Settings.APIKey {
+			t.Fatal("launch settings mixed provider handoffs")
+		}
 	}
 }

@@ -20,7 +20,7 @@ import (
 //	↑↓ enter esc tab      move, open, back out, next place      never text
 //	any printable         goes to the composer, always          never a verb
 //	alt+enter             send what you typed off as a task     one chord
-//	alt+1…9               jump straight to a place              drawn on the map
+//	alt+1…8               jump straight to a place              drawn on the map
 //	alt+<letter>          change how THIS place is shown        drawn on the map
 //	shift+←→↑↓            move this place's time window         no letters spent
 //	→ then a letter       act on the row — letters are verbs only here
@@ -227,6 +227,9 @@ func (a *app) placeKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		// swallowed rather than passed down, so it cannot put a newline into a
 		// filter — the same arm every other undeclared chord takes.
 		if a.at(pageHome) {
+			if a.homeContinueInFlight() {
+				return nil, true
+			}
 			return a.placeSend(), true
 		}
 		return nil, true
@@ -259,10 +262,10 @@ func (a *app) placeKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		// `→` OPENS THE ROW'S VERBS, and only when the row has any. Where it does
-		// not, the arrow keeps every meaning it already had on that place — the
-		// fold ladder and the walk across the columns on home, the caret's step
-		// inside a box everywhere — which is what makes this a new claim on the
-		// key rather than a seizure of it.
+		// not, the arrow keeps every meaning it already had on that place — on
+		// home the way into an errand's pane and the fold ladder of the phone's
+		// inbox, the caret's step inside a box everywhere — which is what makes
+		// this a new claim on the key rather than a seizure of it.
 		if a.openStrip() {
 			a.touch()
 			return nil, true
@@ -315,7 +318,7 @@ func (a *app) placeKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// placeJumpKey is `alt+1`…`alt+7` ALONE, and it is its own function because it
+// placeJumpKey is `alt+1`…`alt+8` ALONE, and it is its own function because it
 // is the one class of the six that belongs to no place.
 //
 // THE CONVERSATION IS A SURFACE THE NUMBERS HAVE TO WORK ON. Every other class
@@ -355,7 +358,7 @@ func (a *app) placeJumpKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 // else is here".
 const placeMapKey = "alt+."
 
-// placeDigit is `alt+1`…`alt+7`: the place at that position in [pages].
+// placeDigit is `alt+1`…`alt+8`: the place at that position in [placeOrder].
 //
 // WHY alt IS THE ONE THIS PROGRAM PROMISES EVERYWHERE: `alt+1` arrives as
 // esc-then-1 and has for forty years, while `ctrl+1` has no legacy encoding at
@@ -371,7 +374,9 @@ func placeDigitAt(prefix, key string) (page, bool) {
 		return 0, false
 	}
 	at := int(key[len(prefix)] - '1')
-	// The digits are the BAR's order, the chats included (place_chats.go).
+	// The digits are [placeOrder]'s, the chats included (place_chats.go) — and
+	// NOT the bar's: [placeBarOrder] regrouped the words and kept every number,
+	// so memory is fifth on the bar and `alt+8`.
 	all := placeOrder
 	if at < 0 || at >= len(all) {
 		return 0, false

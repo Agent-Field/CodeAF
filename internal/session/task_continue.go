@@ -20,6 +20,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -44,6 +45,13 @@ const continueAskedLead = "What they asked this time"
 // brief and the acceptance the node was admitted with stay the ones the work
 // is graded against.
 func (a *Agent) ContinueTask(id uint64, words string) error {
+	if !a.beginJournalWork() {
+		return errAgentClosed
+	}
+	defer a.endJournalWork()
+	if err := a.CheckWork(); err != nil {
+		return err
+	}
 	node := a.taskNode(id)
 	if node == nil {
 		return fmt.Errorf("no task %d in this session", id)
@@ -51,10 +59,26 @@ func (a *Agent) ContinueTask(id uint64, words string) error {
 	return a.tasker().reopen(node, words)
 }
 
-// RetryTask restarts incomplete work without changing its identity or assignment.
+// RetryTask restarts incomplete work. Graph nodes keep their identity and
+// assignment; an empty adaptive opening starts a fresh admitted run; a run row
+// that failed or stopped starts its work again as a fresh run
+// ([Agent.retryRunRow]).
 func (a *Agent) RetryTask(id uint64) error {
+	if !a.beginJournalWork() {
+		return errAgentClosed
+	}
+	defer a.endJournalWork()
+	if err := a.CheckWork(); err != nil {
+		return err
+	}
 	node := a.taskNode(id)
 	if node == nil {
+		if handled, err := a.retryEmptyOrchestrate(id); handled {
+			return err
+		}
+		if row, ok := a.appRunRow(id); ok {
+			return a.retryRunRow(row)
+		}
 		return fmt.Errorf("no task %d in this session", id)
 	}
 	return a.tasker().reopenAttempt(node, "", true)
@@ -142,7 +166,12 @@ func (g *TaskGraph) reopenAttempt(node *TaskNode, words string, failedOnly bool)
 		node.offer = nil
 		node.revise = nil
 	}
-	node.state = TaskQueued
+	node.setStateLocked(TaskQueued)
+	// A RETRIED TASK IS NOT A HIDDEN FAILURE ANY MORE. The dismissal is cleared in the
+	// same locked step that admits the attempt, so it is never cleared by a retry that
+	// was refused above, and a task that is working again is never left hidden
+	// (task_dismiss.go). The checkpoint below writes the cleared set with the state.
+	delete(g.dismissed, strconv.FormatUint(node.id, 10))
 	node.claimed = false
 	node.stopped = false
 	node.ending = ""
@@ -260,6 +289,14 @@ func (n *TaskNode) resumeContinuedTree(place Place, workspace string) (taskTree,
 	root, ok := repositoryRoot(ground)
 	if !ok {
 		if root, ok = repositoryRoot(workspace); !ok {
+			return taskTree{}, false
+		}
+	}
+	if _, enabled := taskStorage(place); enabled {
+		kept := taskTree{dir: dir, root: root, branch: branch, place: place, ground: ground, mode: mode}
+		if restored, back, problem := kept.reopenReleased(); back {
+			return n.ladderRecord(restored), true
+		} else if problem != "" {
 			return taskTree{}, false
 		}
 	}
@@ -444,7 +481,7 @@ func (g *TaskGraph) runAgainFromItsBranch(node *TaskNode) bool {
 		node.offer = nil
 		node.revise = nil
 	}
-	node.state = TaskQueued
+	node.setStateLocked(TaskQueued)
 	node.claimed = false
 	node.stopped = false
 	node.ending = ""

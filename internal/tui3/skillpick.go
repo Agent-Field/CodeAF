@@ -12,6 +12,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/fuzzy"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/skillpick"
 	"github.com/Agent-Field/codeaf/internal/skills"
 	store "github.com/Agent-Field/codeaf/internal/store"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
@@ -41,7 +42,7 @@ import (
 // catalog's own scan bound (internal/session's skillcatalog.go) rather than a
 // second number, because the shelf the picker shows and the shelf the model
 // is offered are the same shelf.
-const skillPickListLimit = 50
+const skillPickListLimit = skillpick.ListLimit
 
 // skillChipCap is how much of a name the tray's chip may spend
 // (harnesspick.go's [harnessChipCap], for its reason).
@@ -80,13 +81,15 @@ const (
 	// The shelf is now asked of the session itself ([skillShelf]), and memory
 	// off has a shelf of its own, so the one case left is a conversation whose
 	// door built none, or a far engine too old to be asked.
-	skillNoShelfWarning = "this conversation has no skill shelf, so this cannot be attached"
+	skillNoShelfWarning = skillpick.NoShelfWarning
+	skillEmptyWord      = "no skills are available here"
 )
 
 // skillHomeDir is where discovery looks beside the workspace: the same login
 // home the launch's import pass reads (internal/home's Login, which follows
-// CODEAF_HOME), so the list a person picks from and the shelf a choice
-// resolves against are read out of the same folders. It is a door rather than
+// CODEAF_HOME unless the desktop app's --home kept the real home), so the list
+// a person picks from and the shelf a choice resolves against are read out of
+// the same folders. It is a door rather than
 // a call so the suite can point it at a temporary home.
 var skillHomeDir = func() string {
 	dir, err := home.Login()
@@ -132,6 +135,9 @@ func (r skillPickRow) note() string {
 // skillPick is the picker's whole state. The zero value is closed.
 type skillPick struct {
 	open bool
+	// closeWhenEmpty is set only for a bare command, whose empty answer should
+	// clear the command line; a typed picker may still receive a folder path.
+	closeWhenEmpty bool
 	// rows are the shelf as it was when the list opened, attached first. It
 	// is resolved on the keystroke and not held from boot, for the harness
 	// picker's reason: another window may have installed a skill a minute ago.
@@ -267,6 +273,9 @@ func (p *skillPick) height(width int) int {
 	if !p.open {
 		return 0
 	}
+	if p.count() == 0 {
+		return 1
+	}
 	return overlayWindow(width, p.top, p.count(), harnessPickRows, p.note)
 }
 
@@ -276,6 +285,12 @@ func (p *skillPick) draw(width, n int, pal palette, hover int) []string {
 	}
 	p.follow(overlayItems(n, width))
 	fill := newOverlayFill(width, n, pal, hover)
+	if p.count() == 0 {
+		fill.plain(pal.dim(fit("  "+skillEmptyWord, width)))
+		lines, owner := fill.done()
+		p.owner = owner
+		return lines
+	}
 	for at := p.top; at < p.count() && fill.room(); at++ {
 		if !fill.add(at, p.label(at, pal), p.note(at), at == p.cursor, false) {
 			break
@@ -340,6 +355,9 @@ func (a *app) syncSkillPick() (bool, tea.Cmd) {
 	}
 	if !a.skillPick.open {
 		a.skillPick.start(a.skillPickList(), query)
+		a.skillPick.closeWhenEmpty = a.skillEmptyClose
+		a.skillEmptyClose = false
+		a.skillDiskRead = false
 		return true, tea.Batch(a.readSkillShelf(), a.readSkillDisk())
 	}
 	if query != a.skillPick.query {
@@ -368,7 +386,7 @@ func (a *app) readSkillShelf() tea.Cmd {
 		facts, err := shelf.SkillFacts(store.FactActive, skillPickListLimit)
 		reading := &skillShelfReading{readable: err == nil}
 		for _, fact := range facts {
-			reading.rows = append(reading.rows, shelfSkillRow{name: fact.SkillName(), desc: strings.TrimSpace(fact.Body)})
+			reading.rows = append(reading.rows, shelfSkillRow{name: fact.SkillName(), desc: strings.TrimSpace(fact.Body), artifact: fact.Artifact})
 		}
 		return func(here bool) tea.Cmd {
 			if !here {
@@ -397,13 +415,22 @@ func (a *app) readSkillShelf() tea.Cmd {
 // arrive when the scan answers.
 func (a *app) readSkillDisk() tea.Cmd {
 	workspace, homeDir := a.workspace, skillHomeDir()
+	folders, remoteFolders := a.agent.(interface {
+		SkillFolders() ([]skills.Skill, error)
+	})
 	return a.besideLine(func() func(bool) tea.Cmd {
-		found, _ := skillDiscover(skills.Options{ProjectDir: workspace, HomeDir: homeDir})
+		var found []skills.Skill
+		if remoteFolders {
+			found, _ = folders.SkillFolders()
+		} else {
+			found, _ = skillDiscover(skills.Options{ProjectDir: workspace, HomeDir: homeDir, OwnHomeDir: home.OwnLogin(homeDir)})
+		}
 		return func(here bool) tea.Cmd {
 			if !here {
 				return nil
 			}
 			a.skillDiskSeen = found
+			a.skillDiskRead = true
 			if a.skillPick.open {
 				a.restartSkillPick()
 				a.touch()
@@ -417,10 +444,30 @@ func (a *app) readSkillDisk() tea.Cmd {
 // query and, where it still points at a row, the cursor.
 func (a *app) restartSkillPick() {
 	cursor, query := a.skillPick.cursor, a.skillPick.query
+	closeWhenEmpty := a.skillPick.closeWhenEmpty
 	a.skillPick.start(a.skillPickList(), query)
+	a.skillPick.closeWhenEmpty = closeWhenEmpty
+	if a.skillPick.closeWhenEmpty && len(a.skillPick.rows) == 0 && query == "" && a.skillPickReadsDone() {
+		a.skillPick.close()
+		a.input.reset()
+		a.note(skillEmptyWord)
+		a.touch()
+		return
+	}
 	if cursor < a.skillPick.count() {
 		a.skillPick.cursor = cursor
 	}
+}
+
+// skillPickReadsDone says the asynchronous catalog reads have answered, so an
+// empty result is real rather than the brief state before a shelf or disk row
+// arrives. Closing only at this seam keeps an empty picker from trapping the
+// next command while preserving the picker’s useful early paint.
+func (a *app) skillPickReadsDone() bool {
+	if _, ok := a.agent.(skillShelf); ok && a.skillShelfSeen == nil {
+		return false
+	}
+	return a.skillDiskRead
 }
 
 // skillPickList resolves the shelf into rows: the attached ones first, in
@@ -428,60 +475,17 @@ func (a *app) restartSkillPick() {
 // name. Two sources are merged and deduplicated by name: the active shelf the
 // store keeps, and the folders internal/skills discovers in place.
 func (a *app) skillPickList() []skillPickRow {
-	attached := a.attachedSkillNames()
-	// WHETHER A CHOICE ON THIS LIST CAN DO ANYTHING. The shelf is the store and
-	// the rows below come off the disk, so the two can disagree, and they do in
-	// a conversation whose door built no shelf.
-	shelf, shelfReadable := a.shelfSkillFacts()
-	rows := make([]skillPickRow, 0, 16)
-	seen := make(map[string]bool, 16)
-	// THE ATTACHED ONES FIRST, in the order the session holds them. Attachment
-	// order is the conflict rule the workers read, so it is the order the list
-	// opens on too.
-	for _, name := range attached {
-		rows = append(rows, skillPickRow{name: name, on: true})
-		seen[strings.ToLower(name)] = true
+	shelf, readable := a.shelfSkillFacts()
+	entries := make([]skillpick.Entry, 0, len(shelf))
+	for _, row := range shelf {
+		entries = append(entries, skillpick.Entry{Name: row.name, Description: row.desc, Artifact: row.artifact})
 	}
-	var rest []skillPickRow
-	for _, skill := range shelf {
-		name := skill.name
-		if name == "" || seen[strings.ToLower(name)] {
-			continue
-		}
-		seen[strings.ToLower(name)] = true
-		rest = append(rest, skillPickRow{name: name, desc: skill.desc, from: skillFromShelf, on: attachedHas(attached, name)})
+	shared := skillpick.Rows(a.attachedSkillNames(), entries, a.skillDiskSeen, readable)
+	rows := make([]skillPickRow, 0, len(shared))
+	for _, row := range shared {
+		rows = append(rows, skillPickRow{name: row.Name, desc: row.Description, from: row.From, warning: row.Warning, on: row.On})
 	}
-	for _, skill := range a.skillDiskSeen {
-		if skill.Shadowed || skill.Name == "" || seen[strings.ToLower(skill.Name)] {
-			continue
-		}
-		seen[strings.ToLower(skill.Name)] = true
-		from := skillFromUser
-		if skill.Scope == skills.ScopeProject {
-			from = skillFromProject
-		}
-		warning := skill.Warning
-		if !shelfReadable {
-			// BOTH, AND THE FOLDER'S FIRST. The two warnings answer different
-			// questions: one is what is wrong with this skill, the other is
-			// what is wrong with the machine, and a row that dropped the first
-			// to make room for the second would hide a fault that outlives the
-			// setting.
-			warning = strings.TrimSpace(strings.Join([]string{warning, skillNoShelfWarning}, " · "))
-			warning = strings.TrimPrefix(warning, "· ")
-		}
-		rest = append(rest, skillPickRow{name: skill.Name, desc: skill.Description, from: from, warning: warning, on: attachedHas(attached, nameOf(skill))})
-	}
-	// PROJECT BEFORE USER, and the name as the tie-break: scope is a claim
-	// about where a skill lives and the name is the only order left inside a
-	// scope.
-	sort.SliceStable(rest, func(i, j int) bool {
-		if rest[i].from != rest[j].from {
-			return rest[i].from == skillFromProject
-		}
-		return rest[i].name < rest[j].name
-	})
-	return append(rows, rest...)
+	return rows
 }
 
 // attachedSkillNames is what the session holds, or nothing on a session
@@ -508,8 +512,9 @@ func attachedHas(names []string, name string) bool {
 
 // shelfSkillRow is one active shelf fact as the list reads it.
 type shelfSkillRow struct {
-	name string
-	desc string
+	artifact string
+	name     string
+	desc     string
 }
 
 // shelfSkillFacts is the active shelf as the SESSION last answered it, newest
@@ -533,7 +538,7 @@ func (a *app) shelfSkillFacts() ([]shelfSkillRow, bool) {
 //
 // IT IS ASKED OF THE AGENT AND NOT OF A STORE THE SURFACE HOLDS, because the
 // shelf is the session's: the store it reads is chosen by the door — the
-// memory database, or with memory off a shelf built from the skill folders
+// memory database, or without one a shelf built from the skill folders
 // alone — and a surface that read some store of its own would be a second
 // answer to "which skills can this conversation use". It was one, once: it
 // read the memory seam, which the live door wraps without any reading of
@@ -542,9 +547,6 @@ func (a *app) shelfSkillFacts() ([]shelfSkillRow, bool) {
 type skillShelf interface {
 	SkillFacts(status string, limit int) ([]store.Fact, error)
 }
-
-// nameOf keeps the discovered Skill's own name in one place.
-func nameOf(skill skills.Skill) string { return skill.Name }
 
 // ── the keys ────────────────────────────────────────────────────────────────
 

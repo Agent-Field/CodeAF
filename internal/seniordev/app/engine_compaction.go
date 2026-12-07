@@ -134,14 +134,16 @@ func newSeniorDevCompactionController(
 	tools []steploop.ToolDefinition,
 	decisions compaction.DecisionSink,
 	sessionID string,
+	providerID string,
+	modelID string,
 ) compaction.Controller {
 	service := compaction.NewService(compaction.Dependencies{
 		Store: store,
-		// The session's config, not the project's: under the window policy
-		// a context-overflow rejection may have pinned this session's
+		// The model's config, not the project's: under the window policy
+		// a context-overflow rejection may have pinned this model's
 		// capacity below the window (compaction_pin.go).
 		Config: compaction.ConfigProviderFunc(func(context.Context) (overflow.Config, error) {
-			return backend.overflowConfigFor(sessionID)
+			return backend.overflowConfigFor(providerID, modelID)
 		}),
 		Agents: compaction.AgentProviderFunc(func(
 			context.Context, string,
@@ -176,14 +178,21 @@ func newSeniorDevCompactionController(
 // soloStartRef names the run's exact starting tree, written by the solo
 // pipeline when the run begins (solo_finalize.go). It is what the changed-files
 // record diffs against.
-const soloStartRef = "refs/senior-dev/start"
+//
+// IT IS PER WORKTREE. Every ref outside `refs/worktree/` is one ref for the whole
+// repository, so two runs in two worktrees of one repository — which is how
+// codeaf runs them side by side — each wrote the other's starting tree, and a
+// compaction diffed its own work against the other run's start. Git keeps
+// `refs/worktree/*` per worktree, and it goes when the worktree does.
+const soloStartRef = "refs/worktree/senior-dev/start"
 
 const changedFilesMaxLines = 40
 
 // seniorDevChangedFiles computes the changed-files record pinned beside every
 // compaction summary: a diffstat of the working tree against the starting
-// tree (tracked files, which eager-commit makes every file the model writes)
-// plus the short status (untracked files, in-progress edits). Read-only, no
+// tree (tracked files) plus the short status (the files the model added,
+// which stay untracked because the run commits nothing, and every edit not
+// yet committed). Read-only, no
 // diff contents, hard line cap. An unavailable git answers with nothing.
 func seniorDevChangedFiles(ctx context.Context, workspace string) []string {
 	if workspace == "" {
@@ -191,6 +200,7 @@ func seniorDevChangedFiles(ctx context.Context, workspace string) []string {
 	}
 	git := func(args ...string) ([]string, bool) {
 		argv := util.GitArgv(args...)
+		//codeaf:plumbing git read of changed files
 		command := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		command.Dir = workspace
 		out, err := command.Output()

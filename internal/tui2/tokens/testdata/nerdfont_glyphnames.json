@@ -23,6 +23,15 @@
  "nf-fa-bolt": {
   "code": "f0e7"
  },
+ "nf-fa-caret_down": {
+  "code": "f0d7"
+ },
+ "nf-fa-caret_left": {
+  "code": "f0d9"
+ },
+ "nf-fa-caret_up": {
+  "code": "f0d8"
+ },
  "nf-fa-caret_right": {
   "code": "f0da"
  },
@@ -46,6 +55,9 @@
  },
  "nf-fa-code_fork": {
   "code": "f126"
+ },
+ "nf-fa-compress": {
+  "code": "f066"
  },
  "nf-fa-cog": {
   "code": "f013"
@@ -143,6 +155,9 @@
  "nf-fa-terminal": {
   "code": "f120"
  },
+ "nf-fa-times_circle": {
+  "code": "f057"
+ },
  "nf-fa-times_circle_o": {
   "code": "f05c"
  },
@@ -172,5 +187,20 @@
  },
  "nf-fa-thumb_tack": {
   "code": "f08d"
+ },
+ "nf-fa-apple": {
+  "code": "f179"
+ },
+ "nf-fa-linux": {
+  "code": "f17c"
+ },
+ "nf-fa-windows": {
+  "code": "f17a"
+ },
+ "nf-fa-desktop": {
+  "code": "f108"
+ },
+ "nf-fa-mobile_phone": {
+  "code": "f10b"
  }
 }

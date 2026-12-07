@@ -58,7 +58,7 @@ type handleFixture struct {
 }
 
 var handleTitles = map[string]string{
-	"review":    "santosh dev2 branch code complexity & security review",
+	"review":    "dev dev2 branch code complexity & security review",
 	"reviewing": "CodeAF repo issue tags & milestones",
 	"session":   "quantum gravity research updates / session monitor",
 	"lexer":     "rewrite the lexer",
@@ -228,6 +228,7 @@ func TestCleanHandleChoices(t *testing.T) {
 		"review session research":      "",
 		"x manager everyone":           "",
 		"api-docs":                     "apidocs",
+		"observabilities dashboards":   "dashboards",
 		"":                             "",
 	} {
 		if got := strings.Join(cleanHandleChoices(raw), " "); got != want {

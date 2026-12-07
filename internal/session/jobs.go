@@ -4,7 +4,7 @@ package session
 //
 // A session is a conversation, and a conversation cannot wait ten minutes for
 // `npm run dev` to exit — the command never exits, that is the point of it. So
-// bash grows one optional argument (background:true, tools.go) and the process
+// bash can fork a command (background:true, tools_jobs.go), and the process
 // it starts becomes a JOB: started, registered, watched, and reported on when
 // it ends. The model gets an id back in the same beat it made the call.
 //
@@ -57,14 +57,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	procexec "github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/factory/verification"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
+	"github.com/Agent-Field/codeaf/internal/shell"
 )
 
 const (
@@ -104,16 +111,13 @@ const (
 	// is news, and it asks for nothing.
 	//
 	// A HARNESS-AUTHORED MESSAGE CARRIES ITS OWN READING INSTRUCTION, which is
-	// the delivery class docs/design/prompt-diet/DESIGN.md §2 files this under
-	// and the pattern [standingNewsRule] was already written in — right down to
-	// the opening words, because a job's ending and a standing item's firing are
-	// the same kind of arrival and a model should not have to learn two frames
-	// for it. Saying it here costs the turn a job ends on; saying it on the page
-	// cost every request of every turn.
+	// the delivery class the implementation §2 files this under.
+	// Saying it here costs the turn a job ends on; saying it on the page cost
+	// every request of every turn.
 	//
-	// IT NAMES WHAT IT IS FORBIDDING for [standingNewsRule]'s reason: a model
-	// holding `bash` reads an exit code as an invitation to run the thing again,
-	// and a model holding `jobs` reads a quiet job as something to go and check.
+	// IT NAMES WHAT IT IS FORBIDDING because a model holding `bash` reads an
+	// exit code as an invitation to run the thing again, and a model holding
+	// `jobs` reads a quiet job as something to go and check.
 	jobExitNewsRule = "— this already happened: relay it if it matters, never re-run it and never poll for it."
 )
 
@@ -175,7 +179,10 @@ type job struct {
 	epoch   uint64
 	id      int
 	command string
-	kind    jobKind
+	// stageOwned is immutable completion ownership, independent of the parked caller.
+	stageOwned     bool
+	stageDelivered bool
+	kind           jobKind
 	// label and detail are a watch's short name and its terms ("every 10s on
 	// change"), empty for a bash job. They are set once at start and read
 	// without the lock.
@@ -212,8 +219,9 @@ type job struct {
 	// (jobname.go) and answers, when it answers, well after the job started
 	// saying things. It is empty for a job that has a label already, and for one
 	// whose namer never came back.
-	name  string
-	state jobState
+	callID string
+	name   string
+	state  jobState
 	// exitCode is meaningful only in jobExited.
 	exitCode int
 	ended    time.Time
@@ -223,6 +231,20 @@ type job struct {
 	// Such a job does not report its own death: the caller already knows, and
 	// a note saying so would be the agent telling itself what it just did.
 	killRequested bool
+	// committed is a RENDER's point of no return: the provider's bytes have
+	// arrived and the job has decided to save them. It and killRequested are
+	// both written under mu, and exactly one of them can win — see
+	// [job.commitRender] and [job.requestKillRender].
+	committed bool
+	// permit is the process-wide render place this job holds, if it is a render
+	// ([renderGate]). It is released by [job.releaseRender] when the PROVIDER
+	// GOROUTINE exits — never at a stop, and never because the row changed state.
+	permit     *renderGate
+	permitOnce sync.Once
+	// ledger and renderID tie a render job to its durable record
+	// ([renderLedger]); both are set once by [jobRegistry.beginRender].
+	ledger   *renderLedger
+	renderID string
 	// personStopped says the requested death this job is about to have is A
 	// PERSON'S STOP ([Agent.cancelJob]) rather than the model's `jobs kill` or a
 	// shutdown.
@@ -248,16 +270,21 @@ type job struct {
 	// commands somebody is still standing over, which is what a task worker parks
 	// on (task_job_park.go).
 	owed bool
+	// notify keeps an explicitly requested completion on the waking lane.
+	notify bool
 }
 
 // jobInfo is a job's status copied out from under its lock, so rendering never
 // holds it.
 type jobInfo struct {
-	id      int
-	command string
-	kind    jobKind
-	label   string
-	detail  string
+	callID          string
+	outputTruncated bool
+	url             string
+	id              int
+	command         string
+	kind            jobKind
+	label           string
+	detail          string
 	// name is the short name the job is CALLED — the label where the registry
 	// minted one, and otherwise whatever the cheap namer answered (jobname.go).
 	// It is empty until there is one: naming is an errand and the work never
@@ -278,23 +305,44 @@ type jobInfo struct {
 	// engine for a duration four times a second (jobnotice.go says why both).
 	started time.Time
 	elapsed time.Duration
+	// ended is the moment the registry settled the job, and zero while it runs.
+	// It is copied out rather than derived from started+elapsed because a saved
+	// running row's elapsed is a snapshot, and an ending computed from it would
+	// be a time the process never ended at (app_processes.go).
+	ended time.Time
 }
 
 func (j *job) info() jobInfo {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	truncated := false
+	url := ""
+	if j.sink != nil {
+		truncated = j.sink.notice() != ""
+		url = j.sink.processURL()
+	}
 	elapsed := time.Since(j.started)
 	if j.state != jobRunning {
 		elapsed = j.ended.Sub(j.started)
 	}
 	return jobInfo{
-		id: j.id, command: j.command, kind: j.kind, label: j.label, detail: j.detail,
+		id: j.id, command: verification.OriginalCommand(j.command), kind: j.kind, label: j.label, detail: j.detail, outputTruncated: truncated, url: url,
 		name:    j.name,
+		callID:  j.callID,
 		logPath: j.logPath,
 		dir:     j.dir,
 		state:   j.state, code: j.exitCode, ticks: j.ticks,
 		started: j.started, elapsed: elapsed,
+		ended: settledAt(j.state, j.ended),
 	}
+}
+
+// settledAt is a job's ending only once it has one.
+func settledAt(state jobState, ended time.Time) time.Time {
+	if state == jobRunning {
+		return time.Time{}
+	}
+	return ended
 }
 
 // setName gives the job the short name it is called, and reports whether that
@@ -346,12 +394,82 @@ func (j *job) running() bool {
 // decision made once rather than a race between two goroutines.
 func (j *job) requestKill() bool {
 	j.mu.Lock()
-	defer j.mu.Unlock()
 	if j.state != jobRunning {
+		j.mu.Unlock()
 		return false
 	}
 	j.killRequested = true
+	// A render that has not committed is cancelled by this claim, and the
+	// record says so now — not when a provider that ignores the cancel returns.
+	seal := j.kind == jobKindRender && !j.committed
+	j.mu.Unlock()
+	if seal {
+		j.sealRender(renderPatch{state: RenderCancelled})
+	}
 	return true
+}
+
+// sealRender writes the render's one terminal record, if it has a record and no
+// ending yet. It reports whether this call was the ending.
+func (j *job) sealRender(patch renderPatch) bool {
+	j.mu.Lock()
+	ledger, id := j.ledger, j.renderID
+	j.mu.Unlock()
+	if ledger == nil || id == "" {
+		return false
+	}
+	return ledger.settle(id, patch, time.Now())
+}
+
+// isCommitted reports a render's commit flag.
+func (j *job) isCommitted() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.committed
+}
+
+// commitRender is a render's gate between "the provider answered" and "a file
+// is written", and it is ATOMIC WITH THE STOP: it refuses when a stop was
+// already accepted and otherwise makes any later stop lose. So a stop either
+// lands before the file exists (nothing is ever written) or finds the render
+// already committed (and is told so), and there is no third outcome in which a
+// file appears after a stop was acknowledged.
+func (j *job) commitRender() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.killRequested {
+		return false
+	}
+	j.committed = true
+	return true
+}
+
+// saving reports whether this render has committed to saving its file, the
+// state in which a kill refuses ([job.requestKillRender]).
+func (j *job) saving() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.kind == jobKindRender && j.committed && j.state == jobRunning
+}
+
+// requestKillRender is [job.requestKill] for a render: it claims the stop unless
+// the render has already committed to saving its file, and says which. A render
+// that has committed is NOT marked killed, because the file will exist and its
+// note must still reach the model.
+func (j *job) requestKillRender() (claimed, committed bool) {
+	j.mu.Lock()
+	if j.state != jobRunning {
+		j.mu.Unlock()
+		return false, false
+	}
+	if j.committed {
+		j.mu.Unlock()
+		return false, true
+	}
+	j.killRequested = true
+	j.mu.Unlock()
+	j.sealRender(renderPatch{state: RenderCancelled})
+	return true, false
 }
 
 // payOwed settles this job's debt, reporting whether there was one to settle.
@@ -380,12 +498,12 @@ func (j *job) stillOwed() bool {
 	return j.owed
 }
 
-// markPersonStopped records that the kill about to be asked for is a person's.
-// It is called BEFORE [job.requestKill]; see the field.
-func (j *job) markPersonStopped() {
+// markPersonStopped claims the completion note before a person requests a
+// kill, or returns that ending to the reaper when the stop remains unproven.
+func (j *job) markPersonStopped(stopped bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.personStopped = true
+	j.personStopped = stopped
 }
 
 // stoppedByPerson reports whether this job's requested death is a person's stop.
@@ -406,6 +524,10 @@ func (j *job) settledKilled() bool {
 	return j.state == jobKilled
 }
 
+// waitJobTree is the platform completion barrier, replaceable by the contract
+// test so a leader exit and a still-live launch can be presented independently.
+var waitJobTree = processgroup.WaitEmpty
+
 // settle makes a job final: the log is closed, the status fields stop moving,
 // and done is released. It reports whether the death was REQUESTED, which is
 // the one thing the caller needs to decide whether to say anything about it.
@@ -414,6 +536,11 @@ func (j *job) settledKilled() bool {
 // job's middle — the reaper for a process, the timer loop for a watch — which
 // is what makes the close of done safe without a second flag guarding it.
 func (j *job) settle(code int) bool {
+	if j.cmd != nil && j.cmd.Process != nil {
+		// A managed Windows launch stays running after its leader exits while
+		// any descendant remains. Foreground command returns are separate.
+		_ = waitJobTree(j.cmd.Process.Pid, 0)
+	}
 	// The log file closes before the status is final, so a reader that sees a
 	// finished job sees a complete file. Closing it only ASKS the registry for
 	// a folder pass ([jobRegistry.askRetention]); the sweep itself never runs
@@ -467,6 +594,37 @@ func (j *job) signal(sig syscall.Signal) {
 // for a turn: a job started in one turn is still running, and still listable,
 // three turns later, and Close is what ends it.
 type jobRegistry struct {
+	// A process can be done while its checkpoint and exit note are still being delivered.
+	delivering atomic.Int64
+
+	// workStarted wakes the owner after a job becomes visible to StopWork.
+	workStarted func()
+
+	// renderMu makes "count the running renders, then add one" one step, so two
+	// renders starting together cannot both pass the cap.
+	renderMu sync.Mutex
+	// renders is the durable render ledger, opened on first use
+	// ([jobRegistry.renderLedger]).
+	renders     *renderLedger
+	rendersOnce sync.Once
+	// renderNotify carries every render record change to the session's
+	// watchers ([Agent.emitRenderUpdate]). IT IS SET ONCE, AT CONSTRUCTION,
+	// beside announce, and copied onto the ledger inside rendersOnce before the
+	// ledger is handed to anybody, so no reader can see it change. It used to be
+	// installed by the first video or music render, which left an image refusal
+	// in a session that had not rendered yet with a saved record and no event,
+	// and wrote the field under a lock its reader did not take.
+	renderNotify func(RenderRecord)
+	// rendersClosed is set, under mu, by [jobRegistry.closeRenders]; a ledger
+	// first opened after it is closed at once. NOT BY A STOP-WORK ROUND: that
+	// round reopens the registry for the next message, and a closed ledger
+	// would refuse every later picture and lose the endings of the renders
+	// the round was ending.
+	rendersClosed bool
+	// gate is the process-wide render admission this registry draws on. It is
+	// [processRenders] outside tests; a test hands two registries one private
+	// gate to prove the total is shared without disturbing other tests.
+	gate      *renderGate
 	workspace string
 	// place is the session folder, and it is what decides where the logs land
 	// (landing.go). The zero Place keeps them under the workspace, which is the
@@ -483,6 +641,12 @@ type jobRegistry struct {
 	// whether anybody has to answer; it does not reshape the news first
 	// ([jobNote] states the law).
 	notify func(string)
+	// notifyUnowed preserves the absence of a parked caller for the wake scheduler.
+	// Registries without that scheduler keep the ordinary notification lane.
+	notifyUnowed func(string)
+	// notifyQuiet carries successful process endings to the next turn without
+	// waking the agent. Tasks and renders still use notify through finish.
+	notifyQuiet func(string)
 	// notifyWatch carries a watch's news, and the bool is WHICH KIND OF NEWS IT
 	// IS: false for a periodic tick, true for the tick that ENDED the watch —
 	// `until` matched, the output went quiet, the command failed its way out
@@ -521,8 +685,10 @@ type jobRegistry struct {
 	// with nobody parked leaves it nil and pays nothing.
 	paid func()
 
-	mu   sync.Mutex
-	jobs []*job
+	// stage confines finite-check ownership to factory stage conversations.
+	stage bool
+	mu    sync.Mutex
+	jobs  []*job
 	// Claims keep ids unique even when a legacy registry changes workspace.
 	claimMu sync.Mutex
 	seq     int
@@ -543,6 +709,11 @@ type jobRegistry struct {
 	// to say no.
 	closed bool
 	epoch  uint64
+	// seat is the executor of the session these jobs belong to; nil is a
+	// registry that belongs to none and runs on the host.
+	seat procexec.Seat
+	// degradedNotice belongs to the conversation even when a job outlives its turn.
+	degradedNotice func()
 	// THE LOG-FOLDER SWEEP BELONGS TO THE REGISTRY AND NOT TO ANY ONE JOB'S
 	// ENDING (issue #1636). A job's end only ASKS for it; one pass at a time
 	// drains every folder asked for, off the road that publishes the ending, so
@@ -559,6 +730,14 @@ type jobRegistry struct {
 	retentionShut bool
 	// The stage callback is a per-registry test seam; production leaves it nil.
 	retentionStage func(string)
+	// lifecycle, when set, is told of each background command as it starts and as
+	// it ends, however it ends. It is how the record of what is running is kept
+	// without a second detector: this registry already knows, to the moment, and
+	// nothing else sees a job that outlived the call that started it.
+	lifecycle procexec.Lifecycle
+	// watchTickWait lets a test acknowledge a completed tick and release the
+	// next one. Production leaves it nil and waits on the watch's real ticker.
+	watchTickWait func(context.Context)
 }
 
 func newJobRegistry(workspace string, place Place, notify func(string), watch ...func(string, string, bool)) *jobRegistry {
@@ -567,6 +746,15 @@ func newJobRegistry(workspace string, place Place, notify func(string), watch ..
 		registry.notifyWatch = watch[0]
 	}
 	return registry
+}
+
+// runner is the session's executor rooted at dir. Jobs and watch ticks are the
+// session's own work, so they run on its seat like every other tool call.
+func (r *jobRegistry) runner(dir string) procexec.Runner {
+	if r.seat == nil {
+		return procexec.Host.In(dir)
+	}
+	return r.seat.In(dir)
 }
 
 // errSessionClosed is what BOTH doors of a shut registry say, and they say it
@@ -586,6 +774,18 @@ var errSessionClosed = errors.New("this session has closed; nothing new starts i
 // so that the overwhelmingly common case — a session already closed when the
 // call is made — costs nothing and creates no directory.
 func (r *jobRegistry) newJob(command string, kind jobKind) (*job, error) {
+	return r.newJobIn(command, kind, "")
+}
+
+// errWorkspaceMoved is a run again refused because the registry's workspace
+// is no longer the folder the command was recorded in.
+var errWorkspaceMoved = errors.New("this conversation's folder changed; the command was not run again")
+
+// newJobIn is [jobRegistry.newJob] for a job that must run in want, when want
+// is not empty. THE FOLDER IS CHECKED UNDER THE SAME HOLD THAT READS IT, so a
+// workspace anchored elsewhere between a run again's check and its fork can
+// never send the recorded command into a folder it was not recorded in.
+func (r *jobRegistry) newJobIn(command string, kind jobKind, want string) (*job, error) {
 	// NOTHING STARTS IN A SESSION THAT HAS LEFT. The refusal is here, ahead of
 	// the directory, because the first thing this function does is CREATE one:
 	// a job claimed during a quit put the jobs folder back the moment after it
@@ -596,6 +796,9 @@ func (r *jobRegistry) newJob(command string, kind jobKind) (*job, error) {
 	r.mu.Unlock()
 	if closed {
 		return nil, errSessionClosed
+	}
+	if want != "" && filepath.Clean(workspace) != filepath.Clean(want) {
+		return nil, errWorkspaceMoved
 	}
 
 	// The selected workspace/session may itself be a legitimate directory
@@ -614,10 +817,19 @@ func (r *jobRegistry) newJob(command string, kind jobKind) (*job, error) {
 	}
 	root.Close()
 
-	id, logPath, logFile, err := r.claimJobLog(directory)
+	id, spoolPath, logFile, err := r.claimJobLog(directory)
 	if err != nil {
 		return nil, err
 	}
+	// THE LOG IS NAMED THE WAY THE SESSION NAMED ITS FOLDER. The anchor above
+	// is resolved only so the retention walk can refuse links below it; the
+	// path every sentence carries ("log at …", the row, the footer) is the one
+	// the person chose, spelled by [droppingsDir] as it always was. Printing
+	// the resolved spelling told a macOS person their log was under
+	// /private/var and a person on a linked home that it was somewhere they
+	// never typed. The sink and the discard keep the resolved one, because
+	// those are the calls that walk the folder.
+	logPath := filepath.Join(droppingsDir(place, workspace, droppingJobs), filepath.Base(spoolPath))
 	started := &job{
 		epoch:   epoch,
 		id:      id,
@@ -628,7 +840,11 @@ func (r *jobRegistry) newJob(command string, kind jobKind) (*job, error) {
 		logPath: logPath,
 		done:    make(chan struct{}),
 	}
-	started.sink = newJobSink(logFile, logPath)
+	started.sink = newJobSink(logFile, spoolPath)
+	if config.AppMode() {
+		started.sink.appWindow = true
+		started.sink.chunkBytes = AppProcessOutputBytes
+	}
 	// Closing asks for maintenance before the job publishes its final state.
 	// Claim and startup also sweep, while a log write never does.
 	started.sink.finishRetention = func() { r.askRetention(directory, started.sink) }
@@ -739,13 +955,18 @@ func (r *jobRegistry) join(started *job) error {
 	if r.closed || started.epoch != r.epoch {
 		r.mu.Unlock()
 		started.sink.close()
-		if started.logPath != "" {
-			_ = jobRetentionDiscard(started.logPath)
+		// The discard walks the folder, so it takes the resolved spool path
+		// the sink holds and not the person's spelling in logPath.
+		if started.sink.base != "" {
+			_ = jobRetentionDiscard(started.sink.base)
 		}
 		return errSessionClosed
 	}
 	r.jobs = append(r.jobs, started)
 	r.mu.Unlock()
+	if r.workStarted != nil {
+		r.workStarted()
+	}
 	return nil
 }
 
@@ -758,7 +979,29 @@ func (r *jobRegistry) add(started *job) error {
 		return err
 	}
 	r.announceRow(started)
+	r.announceStart(started)
 	return nil
+}
+
+// cellRelative is a job's folder as the record spells it: relative to the
+// workspace the seal captures, "" for the root, and "" too for a folder outside
+// it, which no other machine could name (L1).
+func (r *jobRegistry) cellRelative(dir string) string {
+	rel := relativeTo(r.workspace, dir)
+	if len(rel) == 0 || rel[0] == "." {
+		return ""
+	}
+	return rel[0]
+}
+
+// announceStart tells the lifecycle observer that a command is running. Only a
+// process is a command: a watch, a task node or a render has no process group to
+// be alive or not, and the record is of what a machine will lack.
+func (r *jobRegistry) announceStart(one *job) {
+	if r.lifecycle == nil || one.kind != jobKindBash || one.cmd == nil || one.cmd.Process == nil {
+		return
+	}
+	r.lifecycle.Started(procexec.Job{ID: one.id, Command: one.command, Dir: r.cellRelative(one.dir), PGID: one.cmd.Process.Pid})
 }
 
 // announceRow publishes one job's row, and it is the ONE PLACE that decides
@@ -785,6 +1028,9 @@ func (r *jobRegistry) announceRow(one *job) {
 func (r *jobRegistry) settled(one *job, code int) bool {
 	requested := one.settle(code)
 	r.announceRow(one)
+	if r.lifecycle != nil && one.kind == jobKindBash {
+		r.lifecycle.Ended(one.id)
+	}
 	return requested
 }
 
@@ -796,11 +1042,218 @@ func (r *jobRegistry) settled(one *job, code int) bool {
 // whole purpose is to outlive the turn would be killed by the very act of
 // answering the person. The job's lifetime is the session's, and Close is the
 // only thing that ends it early.
+// jobProcessCap is how many background processes one agent may have running
+// at once; the next is refused with [errJobProcessCap]'s sentence.
+const jobProcessCap = 16
+
+var errJobProcessCap = fmt.Errorf("%d processes are running for this agent.", jobProcessCap)
+
+// runningProcesses counts the background processes still running.
+func (r *jobRegistry) runningProcesses() int {
+	running := 0
+	for _, one := range r.all() {
+		if one.kind != jobKindBash {
+			continue
+		}
+		select {
+		case <-one.done:
+		default:
+			running++
+		}
+	}
+	return running
+}
+
+// runningAny counts jobs of every kind still running: anything that could be
+// writing into the folder while a foreground command runs.
+func (r *jobRegistry) runningAny() int {
+	running := 0
+	for _, one := range r.all() {
+		select {
+		case <-one.done:
+		default:
+			running++
+		}
+	}
+	return running
+}
+
+// renderLedger opens this session's render ledger once. A session with no
+// folder (the legacy layout) keeps it in memory.
+func (r *jobRegistry) renderLedger() *renderLedger {
+	r.rendersOnce.Do(func() {
+		r.mu.Lock()
+		place := r.place
+		r.mu.Unlock()
+		ledger := openRenderLedger(place.join(placeRenders), place.ID(), time.Now())
+		ledger.notify = r.renderNotify
+		r.mu.Lock()
+		closed := r.rendersClosed
+		r.renders = ledger
+		r.mu.Unlock()
+		if closed {
+			ledger.close()
+		}
+	})
+	return r.renders
+}
+
+// closeRenders releases the ledger's file when the session itself ends
+// ([Agent.Close], an automation's run), and makes any ledger opened after it a
+// closed one, so a call that outlived the close records nothing and sends
+// nothing. It opens nothing; it is idempotent.
+func (r *jobRegistry) closeRenders() {
+	r.mu.Lock()
+	r.rendersClosed = true
+	ledger := r.renders
+	r.mu.Unlock()
+	if ledger != nil {
+		ledger.close()
+	}
+}
+
+// beginRender records a started render and ties the job to its record. run and
+// call are the tool site's own identities (runIdentity, callIDFrom), never
+// parsed from anything.
+func (r *jobRegistry) beginRender(one *job, kind, model, run, call string) error {
+	ledger := r.renderLedger()
+	id, err := ledger.beginChecked(one.id, kind, model, run, call, time.Now())
+	if err != nil {
+		return err
+	}
+	one.mu.Lock()
+	one.ledger, one.renderID = ledger, id
+	one.mu.Unlock()
+	return nil
+}
+
+// jobRenderCap is how many provider generations (video, music) one agent may
+// have running at once. It is a separate count from the process cap because a
+// render is a goroutine holding a response buffer, not a process.
+const jobRenderCap = 3
+
+// renderGate is a counting admission that never blocks: a place is taken or the
+// caller is told no. It bounds how many provider render calls (each able to hold
+// up to the media client's response ceiling, 512 MiB for video, plus its
+// decoding and transient copies) exist in the PROCESS at once. IT BOUNDS THE
+// NUMBER OF RENDERS ONLY and is not a memory guarantee: 3 x 512 MiB plus
+// decoding is the worst case it permits, and a byte budget is later work.
+type renderGate struct{ places chan struct{} }
+
+func newRenderGate(places int) *renderGate {
+	return &renderGate{places: make(chan struct{}, places)}
+}
+
+func (g *renderGate) tryAcquire() bool {
+	select {
+	case g.places <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (g *renderGate) release() { <-g.places }
+
+// processRenders is the one gate every agent in this process draws on.
+var processRenders = newRenderGate(jobRenderCap)
+
+var errProcessRenderCap = fmt.Errorf("%d renders are already running in this process, counting stopped ones whose provider has not answered yet; try again when one returns.", jobRenderCap)
+
+// releaseRender gives the job's process-wide place back, once. The render
+// goroutines defer it so that every road out of them — success, failure, a
+// stop, a panic — returns the place.
+func (j *job) releaseRender() {
+	j.permitOnce.Do(func() {
+		j.mu.Lock()
+		ledger, id := j.ledger, j.renderID
+		j.mu.Unlock()
+		if ledger != nil && id != "" {
+			ledger.release(id)
+		}
+		if j.permit != nil {
+			j.permit.release()
+		}
+	})
+}
+
+// noteCharge hands the ledger what the provider reported charging, the moment
+// the provider call returns — whatever became of the render meanwhile. A
+// render already cancelled keeps its state and gains the receipt.
+func (j *job) noteCharge(usage *ai.Usage) {
+	j.mu.Lock()
+	ledger, id := j.ledger, j.renderID
+	j.mu.Unlock()
+	if ledger != nil && id != "" {
+		ledger.charge(id, usage, time.Now())
+	}
+}
+
+var errRenderCap = fmt.Errorf("%d renders are already running for this agent; wait for one to finish or stop one with jobs kill.", jobRenderCap)
+
+// runningRenders counts the renders still running.
+func (r *jobRegistry) runningRenders() int {
+	running := 0
+	for _, one := range r.all() {
+		if one.kind != jobKindRender {
+			continue
+		}
+		select {
+		case <-one.done:
+		default:
+			running++
+		}
+	}
+	return running
+}
+
 func (r *jobRegistry) start(command string) (*job, error) {
-	started, err := r.newJob(command, jobKindBash)
+	return r.startIn(command, "")
+}
+
+// jobStartError is a background job's start error. A refusal the platform can
+// explain leads with that reason, which the background-job tool puts on its
+// first line; the original error stays wrapped either way.
+func jobStartError(goos string, err error) error {
+	reason, advice := shell.StartFailure(goos, err)
+	if reason == "" {
+		return fmt.Errorf("could not start the command: %w", err)
+	}
+	return fmt.Errorf("%s\n%s\nWindows said: %w", reason, advice, err)
+}
+
+// startIn is [jobRegistry.start] held to one folder ([jobRegistry.newJobIn]).
+func (r *jobRegistry) startIn(command, want string) (*job, error) {
+	return r.startInUnder(context.Background(), command, want)
+}
+
+// startInUnder admits a stamped request only while its caller still waits.
+// Once started, the background job keeps its existing independent lifetime.
+func (r *jobRegistry) startInUnder(ctx context.Context, command, want string, notify ...bool) (*job, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if r.runningProcesses() >= jobProcessCap {
+		return nil, errJobProcessCap
+	}
+	if err := markTaskStorageUncertain(r.workspace); err != nil {
+		return nil, err
+	}
+	program, shellArgs, shellErr := bare.StreamingShell(command)
+	if shellErr != nil {
+		return nil, shellErr
+	}
+	started, err := r.newJobIn(command, jobKindBash, want)
 	if err != nil {
 		return nil, err
 	}
+
+	// Record the request before the reaper can observe even an immediate exit.
+	started.mu.Lock()
+	started.notify = len(notify) > 0 && notify[0]
+	started.stageOwned = r.stage && verification.CheckCommand(verification.OriginalCommand(command))
+	started.callID = callIDFrom(ctx)
+	started.mu.Unlock()
 
 	// THE SAME STREAMING SHELL A FOREGROUND CALL GETS (internal/exec/bare's
 	// streaming.go). A background job is the one place where block-buffered
@@ -808,26 +1261,39 @@ func (r *jobRegistry) start(command string) (*job, error) {
 	// stays empty until exit is a job that looks dead for as long as it runs —
 	// and this used to be a hand-copied three-line shell choice with no
 	// buffering fix in it at all.
-	shell, shellArgs := bare.StreamingShell(command)
-	process := exec.Command(shell, shellArgs...)
-	process.Dir = started.dir
-	process.Env = bare.StreamingEnv()
-	// Setsid puts the job and everything it spawns in one process group, so a
-	// kill reaches the whole tree — the leader of a new session leads its own
-	// group, so every `kill -pgid` here works exactly as it did under Setpgid.
-	// A dev server that forks a compiler must not survive the kill of its
-	// parent. AND IT TAKES THE TERMINAL AWAY: a job has no controlling tty, so
-	// a child that opens /dev/tty — a CLI that is itself a screen, a prompt
+	// A new session puts the job and everything it spawns in one process group,
+	// so a kill reaches the whole tree — the leader of a new session leads its
+	// own group, so every `kill -pgid` here works exactly as it did under
+	// Setpgid. A dev server that forks a compiler must not survive the kill of
+	// its parent. AND IT TAKES THE TERMINAL AWAY: a job has no controlling tty,
+	// so a child that opens /dev/tty — a CLI that is itself a screen, a prompt
 	// that insists on the keyboard — is refused instead of painting over the
 	// person's frame. That was measured, not imagined: two review CLIs run as
 	// jobs drew their own output across the top of a running conversation.
-	processgroup.ConfigureDetached(process)
+	jobContext := context.Background()
+	if r.degradedNotice != nil {
+		jobContext = procexec.WithDegradedNotice(jobContext, r.degradedNotice)
+	}
+	process, err := r.runner(started.dir).Command(jobContext, procexec.ExecRequest{
+		Argv: append([]string{program}, shellArgs...), Env: bare.StreamingEnv(),
+		Group: procexec.GroupSession,
+	})
+	if err != nil {
+		started.sink.close()
+		return nil, fmt.Errorf("could not start the command: %w", err)
+	}
 	process.Stdout = started.sink
 	process.Stderr = started.sink
 
-	if err := process.Start(); err != nil {
+	// Recheck after the bounded registry/log setup, immediately before the
+	// effect. No cancelled request is replayed later by a detached worker.
+	if err := ctx.Err(); err != nil {
 		started.sink.close()
-		return nil, fmt.Errorf("could not start the command: %w", err)
+		return nil, err
+	}
+	if err := processgroup.Start(process); err != nil {
+		started.sink.close()
+		return nil, jobStartError(runtime.GOOS, err)
 	}
 	started.cmd = process
 	started.group = processgroup.CaptureGroup(process.Process.Pid)
@@ -893,6 +1359,38 @@ func (r *jobRegistry) startTask(id uint64, title string, cancel context.CancelFu
 // a watch's loop is tools_watch.go's: this registry owns the id, the log, the
 // row and the kill.
 func (r *jobRegistry) startRender(label, prompt string) (*job, context.Context, error) {
+	// THE PROCESS-WIDE PLACE COMES FIRST AND IS NON-BLOCKING. It is held until
+	// the provider goroutine actually returns, so a stopped render whose provider
+	// ignores the cancel keeps its place and cannot be replaced by an endless
+	// stream of new ones. Every refusal and rollback below gives it back.
+	gate := r.gate
+	if gate == nil {
+		gate = processRenders
+	}
+	if !gate.tryAcquire() {
+		return nil, nil, errProcessRenderCap
+	}
+	started, ctx, err := r.startRenderHolding(label, prompt)
+	if err != nil {
+		gate.release()
+		return nil, nil, err
+	}
+	started.permit = gate
+	return started, ctx, nil
+}
+
+// startRenderHolding is the per-registry part of [jobRegistry.startRender]; the
+// caller owns the process-wide place and gives it back if this fails.
+func (r *jobRegistry) startRenderHolding(label, prompt string) (*job, context.Context, error) {
+	// A RENDER HOLDS ITS WHOLE ANSWER IN MEMORY (up to the provider client's
+	// ceiling, 512 MB for video) and a goroutine until it settles, so the number
+	// running at once is bounded. The next is refused up front, before any money
+	// is spent, and a settled render frees its place.
+	r.renderMu.Lock()
+	defer r.renderMu.Unlock()
+	if r.runningRenders() >= jobRenderCap {
+		return nil, nil, errRenderCap
+	}
 	started, err := r.newJob(prompt, jobKindRender)
 	if err != nil {
 		return nil, nil, err
@@ -957,13 +1455,16 @@ func (r *jobRegistry) releaseParked() {
 }
 
 // finish settles a job whose middle was a goroutine rather than a process, and
-// drops its one note on the steering queue.
+// drops its one note on the steering queue. Tasks and renders keep this waking
+// path: plain processes end through settleExit instead.
 //
 // It is [jobRegistry.reap] for the kinds that have nothing to wait on: the same
 // two rules hold, which are that a death this session ASKED for says nothing —
 // the caller already knows — and that this kind's note is a sentence, not bash
 // output.
 func (r *jobRegistry) finish(done *job, code int, note string) {
+	r.delivering.Add(1)
+	defer r.delivering.Add(-1)
 	if requested := r.settled(done, code); requested {
 		return
 	}
@@ -987,6 +1488,7 @@ func (r *jobRegistry) finish(done *job, code int, note string) {
 // a clock, a timeout, a person's key or a person's steer all take the same
 // process into the same registry and mean different things by it.
 type adoption struct {
+	callID string
 	// quiet leaves the person-visible row to the caller, to be published after
 	// the claim: the process and the job id become one fact under bare's adoption
 	// lock, and the row goes out once that lock is released.
@@ -1019,6 +1521,9 @@ type adoption struct {
 // WHAT THE CALLER KNOWS AND THIS DOES NOT is [adoption], the two facts about the
 // road the takeover came down.
 func (r *jobRegistry) adopt(taken *bare.BashCall, how adoption) (*job, error) {
+	if r.runningProcesses() >= jobProcessCap {
+		return nil, errJobProcessCap
+	}
 	started, err := r.newJob(taken.Command(), jobKindBash)
 	if err != nil {
 		return nil, err
@@ -1031,6 +1536,8 @@ func (r *jobRegistry) adopt(taken *bare.BashCall, how adoption) (*job, error) {
 	// The provenance is written before the job joins the registry, which is the
 	// last instant this goroutine is the only one that can see it.
 	started.owed = how.owed
+	started.stageOwned = r.stage && verification.CheckCommand(verification.OriginalCommand(taken.Command()))
+	started.callID = how.callID
 	// THE JOIN COMES BEFORE THE ATTACH, so that a refused adoption never points
 	// bash's streams at a sink this registry has just closed and a log it has
 	// just removed. A quiet adoption takes the same door — it only declines the
@@ -1061,9 +1568,32 @@ func (r *jobRegistry) reap(watched *job) {
 
 // settleExit is what happens the moment a process's exit code is known, however
 // it became known: the job is made final, and unless the death was asked for a
-// note goes on the steering queue.
+// note goes to the waking lane or waits silently for the next turn.
 func (r *jobRegistry) settleExit(watched *job, code int) {
+	r.delivering.Add(1)
+	defer r.delivering.Add(-1)
+	// Receipt/news delivery remains live work even after the process has exited.
+	defer func() {
+		if watched.stageOwned {
+			watched.mu.Lock()
+			watched.stageDelivered = true
+			watched.mu.Unlock()
+			if r.paid != nil {
+				r.paid()
+			}
+		}
+	}()
+
 	requested := r.settled(watched, code)
+
+	// A JOB'S REAL ENDING REACHES THE JOURNAL BEFORE THE NOTE. This is the one
+	// place a promoted call's outcome can be known — its call already returned a
+	// non-error sentence — and a failure here is what a later turn must be able
+	// to warn about. A requested death (a kill, a shutdown, a person's stop) is
+	// NOT reported as an execution failure: the caller already knows, and a
+	// CANCELLATION is not a demonstrated failure of the command. The gate is
+	// `requested` here, not only in the doc comment, so a killed job can never
+	// be journaled as one that failed.
 
 	if requested {
 		// A DEATH THIS SESSION ASKED FOR RELEASES THE WORK AT ONCE. The registry's
@@ -1095,7 +1625,14 @@ func (r *jobRegistry) settleExit(watched *job, code int) {
 	// The answer is kept because a registry with no notify lane still has to
 	// release the park itself below.
 	owed := watched.payOwed()
-	if r.notify != nil {
+	quiet := code == 0 && !owed && !watched.notify && !watched.stageOwned
+	notify := r.notify
+	if quiet {
+		notify = r.notifyQuiet
+	} else if !owed && !watched.stageOwned && r.notifyUnowed != nil {
+		notify = r.notifyUnowed
+	}
+	if notify != nil {
 		note := fmt.Sprintf("job %d exited %d", watched.id, code)
 		if last := watched.sink.lastNonEmptyLine(); last != "" {
 			note += ": " + clip(last, jobExitNoteLimit)
@@ -1104,7 +1641,9 @@ func (r *jobRegistry) settleExit(watched *job, code int) {
 		// steering lane and arrives as a user-role message, which read cold is
 		// indistinguishable from somebody typing "job 3 exited 0" — and a model
 		// reading it that way runs the command again to see what they meant.
-		note += "\n" + jobExitNewsRule
+		if !quiet {
+			note += "\n" + jobExitNewsRule
+		}
 		// AND THE OUTPUT COMES WITH IT. A watch's note is its own sentence and
 		// needs none of this; a bash job's ending is the moment its output finally
 		// means something, and a note that withheld it would be an invitation to
@@ -1119,7 +1658,7 @@ func (r *jobRegistry) settleExit(watched *job, code int) {
 					strconv.Itoa(jobExitTailLines) + " lines · " + watched.sink.completionFooter(watched.logPath) + "]"
 			}
 		}
-		r.notify(note)
+		notify(note)
 		return
 	}
 	// A REGISTRY WITH NO LANE TO REPORT INTO HAS NO NOTE FOR THE RELEASE TO RIDE
@@ -1137,6 +1676,28 @@ func (r *jobRegistry) all() []*job {
 	snapshot := make([]*job, len(r.jobs))
 	copy(snapshot, r.jobs)
 	return snapshot
+}
+
+// runningNewest is the running jobs among the newest scan this registry
+// holds, newest first, and whether older jobs were left unexamined. A job's
+// end is read off its done channel, so no job's lock is taken under r.mu.
+func (r *jobRegistry) runningNewest(scan int) ([]*job, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []*job
+	examined := 0
+	for i := len(r.jobs) - 1; i >= 0; i-- {
+		if examined == scan {
+			return out, true
+		}
+		examined++
+		select {
+		case <-r.jobs[i].done:
+		default:
+			out = append(out, r.jobs[i])
+		}
+	}
+	return out, false
 }
 
 func (r *jobRegistry) find(id int) *job {
@@ -1158,13 +1719,47 @@ func (r *jobRegistry) find(id int) *job {
 // four seconds this used to spend watching for an exit nobody was waiting for
 // any more.
 func (r *jobRegistry) kill(ctx context.Context, id int) (string, bool) {
+	line, result := r.killFor(ctx, id)
+	return line, result == killNotClaimed
+}
+
+// killResult is what one kill actually did.
+type killResult int
+
+const (
+	// killNotClaimed is no such job, or one that had already ended.
+	killNotClaimed killResult = iota
+	// killRefusedSaving is a render that had already committed to saving its
+	// file: nothing was signalled and it keeps running until the file lands.
+	killRefusedSaving
+	// killSignalled is a job this kill claimed and signalled.
+	killSignalled
+	// killUnproven means neither signal round proved that the job ended.
+	killUnproven
+)
+
+// killFor is [jobRegistry.kill] with its actual result, for a caller that must
+// not report a stop that did not happen.
+func (r *jobRegistry) killFor(ctx context.Context, id int) (string, killResult) {
 	target := r.find(id)
 	if target == nil {
-		return fmt.Sprintf("No job %d.", id), true
+		return fmt.Sprintf("No job %d.", id), killNotClaimed
 	}
-	if !target.requestKill() {
+	// A render that already has its bytes and has decided to save them is not
+	// stopped: the file will exist, and its note is still coming. Saying
+	// "nothing was saved" there would be false.
+	if target.kind == jobKindRender {
+		claimed, committed := target.requestKillRender()
+		if committed {
+			return fmt.Sprintf("%s (job %d) had already finished rendering and is being saved; it was not stopped, and its note will name the file", target.label, id), killRefusedSaving
+		}
+		if !claimed {
+			info := target.info()
+			return fmt.Sprintf("Job %d already %s.", id, statusText(info)), killNotClaimed
+		}
+	} else if !target.requestKill() {
 		info := target.info()
-		return fmt.Sprintf("Job %d already %s.", id, statusText(info)), true
+		return fmt.Sprintf("Job %d already %s.", id, statusText(info)), killNotClaimed
 	}
 	if target.explicitStop != nil {
 		target.explicitStop()
@@ -1177,25 +1772,34 @@ func (r *jobRegistry) kill(ctx context.Context, id int) (string, bool) {
 		// hanging the turn on it would be worse than reporting the SIGKILL.
 		waitDoneUnder(ctx, target.done, jobTermGrace)
 	}
+	select {
+	case <-target.done:
+	default:
+		if requireJobStopProof() {
+			return fmt.Sprintf("job %d was told to stop and had not ended when the wait ran out", id), killUnproven
+		}
+	}
 	// A watch is stopped, not killed: there was no process of its own to end,
 	// and "stopped" is the word its list row and its notes already use.
 	if target.kind == jobKindWatch {
-		return fmt.Sprintf("watch %s (job %d) stopped", target.label, id), false
+		return fmt.Sprintf("watch %s (job %d) stopped", target.label, id), killSignalled
 	}
 	// A task is STOPPED and its branch is KEPT. The words matter: nothing the
 	// node wrote is thrown away by ending it, and the completion note that
 	// follows names the branch the work is on.
 	if target.kind == jobKindTask {
-		return fmt.Sprintf("%s (job %d) stopped; its branch is kept", target.label, id), false
+		return fmt.Sprintf("%s (job %d) stopped; its branch is kept", target.label, id), killSignalled
 	}
-	// A render is STOPPED and nothing was saved, which is the whole of what the
-	// model needs to know: no file landed, and no note about this job is
-	// coming. The label is the noun — "video", "music" — so the sentence names
-	// what was lost without this switch growing a case per modality.
+	// A render is STOPPED HERE and nothing was saved: no file landed (the
+	// commit gate guarantees it) and no note about this job is coming. The
+	// label is the noun — "video", "music". What this does NOT say is that the
+	// provider's job ended: nothing here tells the provider to cancel, so
+	// whether it is still running or charged is unknown, and the sentence says
+	// so rather than imply a refund.
 	if target.kind == jobKindRender {
-		return fmt.Sprintf("%s (job %d) stopped; no %s was saved", target.label, id, target.label), false
+		return fmt.Sprintf("%s (job %d) stopped; no %s was saved. Only waiting stopped here — the provider was not told to cancel, so whether it is charged is unknown", target.label, id, target.label), killSignalled
 	}
-	return fmt.Sprintf("job %d killed", id), false
+	return fmt.Sprintf("job %d killed", id), killSignalled
 }
 
 // shutdown ends every running job at Close: one SIGTERM round, ONE shared
@@ -1266,8 +1870,13 @@ func statusText(info jobInfo) string {
 			return "finished"
 		}
 		// Nor has a render: it either landed a file or failed, and both of
-		// those already reached the model as a note.
+		// those already reached the model as a note. The two are still told
+		// apart here, because a list that says "finished" for a render that
+		// produced nothing is a list that lies.
 		if info.kind == jobKindRender {
+			if info.code != 0 {
+				return "failed"
+			}
 			return "finished"
 		}
 		return fmt.Sprintf("exited(%d)", info.code)
@@ -1358,6 +1967,8 @@ type jobSink struct {
 	file            *os.File
 	closed          bool
 	base            string
+	url             string
+	appWindow       bool
 	chunkBytes      int64
 	spoolBytes      int64
 	spoolBroken     bool
@@ -1392,6 +2003,7 @@ func newJobSink(file *os.File, base string) *jobSink {
 func (s *jobSink) Write(data []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.captureProcessURLLocked(data)
 	if s.file != nil && !s.closed {
 		s.spoolLocked(data)
 	}
@@ -1461,6 +2073,9 @@ func (s *jobSink) spoolWriteLocked(piece []byte) (int, error) {
 // previous backup is removed before the copy, so even during rotation there
 // are at most two chunks. A backup is only removed if this sink created it.
 func (s *jobSink) rotateLocked() bool {
+	if s.appWindow {
+		return s.trimAppWindowLocked()
+	}
 	root, err := os.OpenRoot(filepath.Dir(s.base))
 	if err != nil {
 		s.breakSpoolLocked(err)
@@ -1632,8 +2247,8 @@ func (s *jobSink) trimLocked() {
 		return
 	}
 	start := len(s.ring) - jobRingBytes
-	// Do not cut a rune in half: a tail starting mid-character renders as a
-	// replacement glyph in the model's context for no reason.
+	// Do not cut a rune in half: a tail starting mid-character renders as
+	// a replacement glyph in the model's context for no reason.
 	for start < len(s.ring) && !utf8RuneStart(s.ring[start]) {
 		start++
 	}
@@ -1672,7 +2287,7 @@ func (s *jobSink) tail(n int) string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	text := strings.TrimRight(string(s.ring), "\n")
+	text := strings.TrimRight(shell.OutputText(string(s.ring)), "\n")
 	if text == "" {
 		return ""
 	}
@@ -1718,24 +2333,23 @@ func (s *jobSink) lastNonEmptyLine() string {
 
 // ── process plumbing ────────────────────────────────────────────────────────
 
-// jobShell mirrors bare's shell preference (/bin/bash, bash on PATH, sh). It is
-// a copy rather than a call because bare's is unexported and this slice wraps
-// that package rather than editing it; the order is three lines and it is the
-// same three lines.
+// jobShell returns the program and its arguments that run command. It shares
+// bare's shell preference through internal/shell: Unix keeps /bin/bash, bash
+// on PATH, sh, and Windows uses the engine's native bash. A bash command runs
+// under [shell.PipefailArgs], as at every other bash door, so a failing stage
+// of a pipe fails the command; sh gets the command unchanged.
 //
 // IT IS NOT FOR ANYTHING WHOSE OUTPUT SOMEBODY READS WHILE IT RUNS. A bash job
 // goes through [bare.StreamingShell] instead, which is this choice plus the
 // line-buffering that keeps a long command's log from being empty until it
-// exits. What is left on this one is a watch's tick and a standing order's step
+// exits. What is left on this one is a watch's tick and an automation's look
 // — commands that are short by construction and read only after they end.
-func jobShell() (string, []string) {
-	if _, err := os.Stat("/bin/bash"); err == nil {
-		return "/bin/bash", []string{"-c"}
+func jobShell(command string) (string, []string, error) {
+	program, flags, err := shell.Preferred()
+	if err != nil {
+		return "", nil, err
 	}
-	if bash, err := exec.LookPath("bash"); err == nil {
-		return bash, []string{"-c"}
-	}
-	return "sh", []string{"-c"}
+	return program, shell.PipefailArgs(program, flags, command), nil
 }
 
 // waitExitCode extracts an exit code from cmd.Wait's error, -1 when the process

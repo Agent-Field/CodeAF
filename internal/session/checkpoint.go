@@ -66,7 +66,7 @@ package session
 // it over would have, and asked the model to say in one line whether what was
 // left was one job or several independent parts. It was measured off-policy over
 // 240 completions against real recorded transcripts at the round-ten mark
-// (bench/oneroad/replay/RESULTS.md), and the finding that killed it is not that
+//, and the finding that killed it is not that
 // the answers were wrong. It is that THERE OFTEN WAS NO ANSWER: the running chat
 // model emitted a tool call instead of answering between 17% and 53% of the time,
 // depending on the phrasing. A mechanism whose decision is left to a model in
@@ -144,7 +144,7 @@ import (
 //
 // AND IT STAYS THERE, ON A SECOND MEASUREMENT THAT IS WORSE THAN THE FIRST. Read
 // off-policy over the same digests, the flash tier answered `(done)` on
-// HALF-FINISHED batches 15 times out of 18 (bench/oneroad/replay/RESULTS-2.md) —
+// HALF-FINISHED batches 15 times out of 18 —
 // which is not a cheaper reading of the work, it is the one answer that drops the
 // handover a person is owed ([checkpointSketch.saysDone] is what a `(done)`
 // corroborates). A tier that is wrong in that direction cannot be bought with any
@@ -515,7 +515,7 @@ const checkpointResultArrow = " → "
 // PINNED WORD FOR WORD because the wording is the measurement.
 //
 // It is variant C of four that were scored off-policy over 240 completions
-// (bench/oneroad/replay/RESULTS.md). What makes it the winner is not that it
+// . What makes it the winner is not that it
 // reasons better — it is that it asks for a DRAWING rather than a decision, and a
 // model asked to draw one line answers with one line. Across both models it left
 // nothing ambiguous and nothing unanswered, where every phrasing that asked for a
@@ -598,6 +598,41 @@ const checkpointSketchAsk = "[checkpoint] Above is what was asked and what has b
 // worker's own discovery and the roster says so when it happens, so the line says
 // "can" and not "will".
 const checkpointCeilingNote = "this is running long · moving it to a task that is watched and can split"
+
+// checkpointAskedNote is the line a reply the person moved to a task leaves.
+const checkpointAskedNote = "Moved to a task · the chat is free again"
+
+// errNothingToMove is [Agent.MoveTurnToTask]'s answer when no reply is running.
+var errNothingToMove = errors.New("no reply is running to move")
+
+// errStageStays is [Agent.MoveTurnToTask]'s answer in a factory stage.
+var errStageStays = errors.New("a factory step's reply stays in its step")
+
+// MoveTurnToTask asks that the running reply move to a task at its next step
+// boundary. It answers at once; the task arrives on the task lane like any
+// other, and a reply that ends first simply ends.
+//
+// A FACTORY STAGE'S REPLY IS NEVER MOVED ([Config.mayStage]). Its runner is
+// waiting on that conversation's `stage_result`, and a reply moved out of it
+// takes the work somewhere the report cannot come from: the app may lend a
+// running stage to a person (cmd/codeaf's app_lend.go), and this is the one
+// door through which their move would have reached it.
+func (a *Agent) MoveTurnToTask() error {
+	if err := a.CheckWork(); err != nil {
+		return err
+	}
+	if a.config.mayStage() {
+		return errStageStays
+	}
+	a.mu.Lock()
+	running := a.hub != nil
+	a.mu.Unlock()
+	if !running {
+		return errNothingToMove
+	}
+	a.moveAsked.Store(true)
+	return nil
+}
 
 // checkpointHandoffAsk is what the model is asked for on the way out, and it is
 // the LAST thing this turn does with it.
@@ -755,6 +790,29 @@ const checkpointRemainsAsk = "[still asked] Above is what the person asked for a
 // this door does, which is carry on rather than start anything.
 const checkpointCarryOnNote = "the ask is not finished · carrying on rather than stopping here"
 
+// IsCarryOnNotice says whether a notice's words are the line the harness says
+// as it sends a stopped turn back to work: the completion check's carry-on
+// ([checkpointCarryOnNote]) or one of the two nudges ([checkpointLoadNudgeNote],
+// [checkpointAskNudgeNote]). It is the ONE reading of those three lines, for
+// [IsNoChangeReply]'s reason.
+//
+// THEY ARE SAID FOR THE MOMENT THEY ARE SAID IN. None is written into the
+// transcript, and the turn they announce goes on working, so what each tells
+// the person is only that it has not stopped yet. A surface that folds a
+// settled turn's machinery away draws them while the turn runs and folds them
+// with the rest (tui3's workfold.go); a surface with no such fold leaves them
+// out, rather than keep a standing line that a reopened conversation would not
+// have and that names nothing the person can act on (codeaf app's pump).
+// The lines that END a turn — stopping, finishing, moving to a task — are not
+// these, and every surface keeps them.
+func IsCarryOnNotice(text string) bool {
+	switch strings.TrimSpace(text) {
+	case checkpointCarryOnNote, checkpointLoadNudgeNote, checkpointAskNudgeNote:
+		return true
+	}
+	return false
+}
+
 // checkpointCarryOnCap is HOW MANY TIMES ONE ASK MAY BE CARRIED ON before the
 // harness stops carrying it.
 //
@@ -845,9 +903,21 @@ const checkpointAskNudgeNote = "its question was refused and it stopped without 
 // checkpointAskNudgeLead is that continuation, carrying the refusal itself so
 // the model has the fix in front of it rather than in its history.
 func checkpointAskNudgeLead(refusal string) string {
-	return "[carry on] Your `ask` this turn was refused — " + strings.TrimSpace(refusal) + " — and the person saw no question. " +
-		"Ask again in this same turn with that fixed, or say in one line why you no longer need to."
+	return checkpointAskNudgeOpening + strings.TrimSpace(refusal) + checkpointAskNudgeClosing
 }
+
+// The two nudge continuations are written around what they name — the refusal,
+// the tools loaded — so each is spelled as the words before it and the words
+// after it. THE HALVES ARE CONSTANTS FOR THE DISPLAY'S SAKE: a reopened
+// conversation recognises the whole continuation by both halves
+// ([isContinuationContext]) and leaves it out, where a test of the "[carry on]"
+// opening alone would also hide a person's own message that began that way.
+const (
+	checkpointAskNudgeOpening  = "[carry on] Your `ask` this turn was refused — "
+	checkpointAskNudgeClosing  = " — and the person saw no question. Ask again in this same turn with that fixed, or say in one line why you no longer need to."
+	checkpointLoadNudgeOpening = "[carry on] You loaded "
+	checkpointLoadNudgeClosing = " this turn and then stopped without calling it. It is in your tool list now: call it in this same turn, or say in one line why you no longer need it."
+)
 
 // askRefusedAndNotRetried reads the transcript for the shape
 // [checkpointAskNudgeLead] answers: the newest `ask` of THIS turn came back
@@ -895,8 +965,7 @@ func checkpointLoadNudgeLead(names []string) string {
 	for _, name := range names {
 		quoted = append(quoted, "`"+name+"`")
 	}
-	return "[carry on] You loaded " + strings.Join(quoted, ", ") + " this turn and then stopped without calling it. " +
-		"It is in your tool list now: call it in this same turn, or say in one line why you no longer need it."
+	return checkpointLoadNudgeOpening + strings.Join(quoted, ", ") + checkpointLoadNudgeClosing
 }
 
 // loadedAndNeverUsed reads the transcript for the shape [Agent.checkpointReopen]
@@ -975,6 +1044,51 @@ func answeredNoteUnchanged(messages []ai.Message) bool {
 			continue
 		}
 		return messages[index].Role == "user" && strings.HasPrefix(text, checkpointCarryOnLead)
+	}
+	return false
+}
+
+// answeredWakeUnchanged reads the other shape [NoChangeReply] answers: a turn
+// the team's traffic woke ([TeamWakeNote]), whose note tells the model to say
+// exactly the token when it has nothing new for the person
+// ([teamWakeDeliveryRule]). The newest message is a tool-less reply that is
+// only the token; the calls before it are the handling the note asked for.
+// Read as an unfinished turn instead, the completion check carried it on and
+// the woken manager answered old questions to the person (owner, 2026-11-16:
+// Afi woke on startup, was reopened twice and posted two stale answers).
+//
+// THE NOTE IS READ OFF THE TRANSCRIPT, NOT THE OPENING MESSAGE. A real wake
+// ([Agent.teamWakeWith]) opens on an empty message marked a wake and the note
+// lands through the steering drain, or the turn's end drained it before the
+// wake started, so the opening message carries no words. The turn must be one
+// nobody typed (user.wake, or a note submitted as-is), and walking back from
+// the reply over the harness's own notes ([isCodeafNote]: taking stock, a
+// silent or stuck nudge, a volatile note) and a "while you worked" batch, the
+// first message to the model must be the team's wake note. A carry-on (which
+// [answeredNoteUnchanged] reads), a line the person typed or any other note
+// first means the token answers something else, and the turn is read as
+// before.
+func answeredWakeUnchanged(user userMessage, messages []ai.Message) bool {
+	last := len(messages) - 1
+	if last < 0 || messages[last].Role != "assistant" || len(messages[last].ToolCalls) > 0 ||
+		!IsNoChangeReply(partsText(messages[last])) {
+		return false
+	}
+	if !user.wake && !TeamWakeNote(partsText(user.message)) {
+		return false
+	}
+	for index := last - 1; index >= 0; index-- {
+		if messages[index].Role != "user" {
+			continue
+		}
+		text := strings.TrimSpace(partsText(messages[index]))
+		if strings.HasPrefix(text, carryOnLead) {
+			return false
+		}
+		if isCodeafNote(text) || strings.HasPrefix(text, "while you worked:") {
+			continue
+		}
+		return TeamWakeNote(text)
 	}
 	return false
 }
@@ -1661,7 +1775,7 @@ func parseCheckpointSketch(answer string) checkpointSketch {
 // four-issue batch that is the shape kimi actually draws: it found the four-way
 // fork 6 times out of 6 at round ten and wrote it as parts-then-gather every
 // time, so the shipping parser read SPLIT on 2 of 12 batch reads where reading the
-// first stage reads 6 of 6 (bench/oneroad/replay/RESULTS-2.md). The cost of the
+// first stage reads 6 of 6. The cost of the
 // rule on the traps is 4 more splits out of 72 reads, every one a genuine
 // two-way `(A | B) > C`, which is a division the evidence gate and the reviewer
 // stand behind anyway (task_divide.go).
@@ -1807,14 +1921,8 @@ func unbracket(stage string) string {
 // unless `--one-model` put the conversation's own model there (auxiliary.go).
 // A session with no client at all is the same answer for the other reason.
 func (a *Agent) markReaderAbsent() bool {
-	a.mu.Lock()
-	source, floor := a.config.RolesSource, ""
-	if a.config.OneModel {
-		floor = a.model
-	}
-	a.mu.Unlock()
 	if a.hasClient() {
-		if _, err := roles.Ladder(roles.Source(source), roles.RoleMarkReader, floor); err == nil {
+		if _, err := a.roleLadder(roles.RoleMarkReader, ""); err == nil {
 			return false
 		}
 	}
@@ -1925,6 +2033,9 @@ func (a *Agent) readMark(ctx context.Context) checkpointRead {
 	a.tellPhase(provider.PhaseTakingStock, "", began)
 	defer a.endPhase()
 	response, reader, err := a.callRole(ctx, roles.RoleMarkReader, "", messages)
+	if isGoogleRouteRefusal(err) {
+		return checkpointRead{}
+	}
 	read := checkpointRead{asked: true, model: reader, took: time.Since(began)}
 	if err != nil || response == nil {
 		read.failed = true
@@ -2122,6 +2233,10 @@ const (
 	// checkpointCeilingTrivial is the spawn floor (spawnfloor.go): the ask
 	// itself is one command, so nothing moves, whatever the work has cost.
 	checkpointCeilingTrivial = "dropped:trivial-ask"
+	// checkpointCeilingSetup is the setup turn (setup.go): the harness asked for
+	// this work itself, in the person's own conversation, and it is bounded by
+	// its brief, so it is never handed to a task.
+	checkpointCeilingSetup = "dropped:setup-turn"
 	// checkpointCeilingDelivering is the write seam standing down over a result
 	// this conversation already owns (writeseam.go's
 	// [Agent.deliveringOwnedResult]): the integration of finished work stays
@@ -2144,6 +2259,9 @@ const (
 	// every drop above because nothing was decided about the WORK: the seam has
 	// no owner to admit a task on behalf of ([Agent.handOverRunningTurn]).
 	checkpointCeilingAbandoned = "dropped:turn-abandoned"
+	// checkpointCeilingAppHolds is a reply in the desktop app, which only the
+	// person moves to a task ([Config.HandOverOnAsk]).
+	checkpointCeilingAppHolds = "dropped:the-person-moves-it"
 )
 
 // THE LAW: ONE ENDING ROW PER ENDING, WRITTEN AT THE SEAM THAT TOOK IT.
@@ -2175,6 +2293,8 @@ const (
 	checkpointSeamCeiling = "ceiling"
 	checkpointSeamWall    = "wall"
 	checkpointSeamCarry   = "carry-on"
+	// checkpointSeamAsked is the person moving the reply ([Agent.MoveTurnToTask]).
+	checkpointSeamAsked = "asked"
 )
 
 // journalCarryOnAwaited writes down the one ending the carry-on road takes on
@@ -2884,6 +3004,17 @@ func checkpointLastSaid(messages []ai.Message) string {
 // injected, nothing is said, the model is not told it was looked at, and the
 // meter simply walks on to the next mark.
 func (a *Agent) checkpointRound(ctx context.Context, hub *eventHub, user userMessage, meter *checkpointMeter, turn *Usage, started time.Time, model string, calls []ai.ToolCall, taken *Decision, aside *markAside) bool {
+	// IN THE DESKTOP APP THE PERSON MOVES A RUNNING REPLY, NOT THE CLOCK. No
+	// mark, ceiling, write seam or wall share moves it on its own; the app says
+	// the reply is running long and the person's ask is taken here, at the
+	// first boundary after it, through the one door every other move uses.
+	if a.config.HandOverOnAsk {
+		if !a.moveAsked.Swap(false) {
+			return false
+		}
+		return a.handOverRunningTurn(ctx, hub, turn, started, model,
+			checkpointAskedNote, checkpointSeamAsked, meter.rounds, meter, meter.raced, checkpointRead{}, taken).moved
+	}
 	if !a.checkpoints(ctx, user) {
 		return false
 	}
@@ -3121,9 +3252,9 @@ func (a *Agent) checkpointSettle(ctx context.Context, hub *eventHub, turn *Usage
 //     exactly the reader an unattended ending needs, so it takes the same road as
 //     a watched conversation.
 //   - AND NOT A LINE THE SESSION WROTE THAT NOBODY OWES AN ANSWER FOR. An ambient
-//     note — a standing run's own instruction, a delta nobody has to reply to — is
-//     the session talking to itself, and ending one of those with a task would be
-//     the session spending money on its own sentence.
+//     note — a delta nobody has to reply to — is the session talking to itself,
+//     and ending one of those with a task would be the session spending money on
+//     its own sentence.
 //   - AND NOT MID-INTERRUPT. A turn the person has just stopped is a turn they
 //     have said they do not want; moving its remains onto the rail would be
 //     answering an interrupt with a task.
@@ -3154,7 +3285,8 @@ func (a *Agent) checkpointSettle(ctx context.Context, hub *eventHub, turn *Usage
 // stands in front of the meter and therefore in front of every call this file
 // makes.
 func (a *Agent) checkpoints(ctx context.Context, user userMessage) bool {
-	if a.config.InTask {
+	// The factory runner owns background completion, including its manager chat.
+	if a.config.InTask || a.jobChatOf() != nil {
 		return false
 	}
 	// A SCREENLESS SESSION WITH NOBODY LEFT IN CHARGE HAS NO ONE TO READ THE
@@ -3301,7 +3433,7 @@ func (a *Agent) checkpointReopen(ctx context.Context, hub *eventHub, user userMe
 	// answer those calls may have made stale, unread; a token after the person's
 	// own words, or after a load or ask nudge, answers something that is not the
 	// reader's note at all.
-	if meter != nil && answeredNoteUnchanged(a.snapshot()) {
+	if meter != nil && (answeredNoteUnchanged(a.snapshot()) || answeredWakeUnchanged(user, a.snapshot())) {
 		return false, false
 	}
 	// A TURN THAT LOADED A TOOL AND STOPPED WITHOUT USING IT IS SENT BACK ONCE,
@@ -3808,6 +3940,9 @@ func (a *Agent) readRemains(ctx context.Context) readerLine {
 	defer done()
 	messages := []ai.Message{textMessage("user", page+"\n\n"+checkpointRemainsAsk)}
 	response, reader, err := a.callRole(ctx, roles.RoleMarkReader, "", messages)
+	if isGoogleRouteRefusal(err) {
+		return readerLine{}
+	}
 	if err != nil || response == nil {
 		return readerLine{unreachable: true}
 	}
@@ -3905,9 +4040,6 @@ func personCardAnswerLine(q Question, answer Answer) string {
 func personCardAnswerGloss(q Question, answer Answer) string {
 	if answer.DecidedBy != "" && answer.DecidedBy != DecidedByPerson {
 		return ""
-	}
-	if q.Kind == QuestionStanding && answer.FirstKey() == StandingOnceKey {
-		return "only now, don't repeat"
 	}
 	words := strings.TrimSpace(decisionRecordOf(q, answer).Words())
 	if change := strings.Join(strings.Fields(answer.Change), " "); change != "" {
@@ -4180,6 +4312,11 @@ func (a *Agent) handOverRunningTurn(ctx context.Context, hub *eventHub, turn *Us
 	if ctx.Err() != nil {
 		return checkpointHandover{decision: checkpointCeilingAbandoned}
 	}
+	// IN THE DESKTOP APP ONLY THE PERSON MOVES A REPLY ([Config.HandOverOnAsk]):
+	// every other road into this function leaves the turn running.
+	if a.config.HandOverOnAsk && seam != checkpointSeamAsked {
+		return checkpointHandover{decision: checkpointCeilingAppHolds}
+	}
 	// THE FLOOR STANDS IN FRONT OF EVERYTHING ELSE. A caller that reached here
 	// through [Agent.checkpoints] already asked, but looped.go's looping
 	// handoff and any future door share this function, and a handover that
@@ -4189,6 +4326,9 @@ func (a *Agent) handOverRunningTurn(ctx context.Context, hub *eventHub, turn *Us
 	// above writes the drop, and the turn carries on.
 	if trivialAsk(a.turnAsk()) {
 		return checkpointHandover{decision: checkpointCeilingTrivial}
+	}
+	if inSetup(ctx) {
+		return checkpointHandover{decision: checkpointCeilingSetup}
 	}
 	// A HANDOVER IS AN ENDING, AND AN UNATTENDED SESSION'S PRINCIPAL READS EVERY
 	// ENDING (see [Agent.endTurnUnderSteward]). It is asked FIRST, before the
@@ -4599,7 +4739,10 @@ func (a *Agent) handOverRunningTurn(ctx context.Context, hub *eventHub, turn *Us
 	// closing remark of a finished answer. The person's sentence is the one thing
 	// on this road nobody writes, so it is the one thing that cannot come back as
 	// machinery — and the namer improves it a second later anyway (taskname.go).
-	said, id := a.launchRouteTask(hub, verdict, asked, drawn, ahead)
+	// IN THE DESKTOP APP THE PERSON MOVED THIS REPLY, and the line above already
+	// said so; the task's start is not told a second time as though the harness
+	// had chosen the work. The terminal keeps its two lines.
+	said, id := a.launchRouteTaskTold(hub, verdict, asked, drawn, ahead, !a.config.HandOverOnAsk)
 
 	// THE GAP IS SPENT, because the person has just been interrupted by a task and
 	// does not care which of the moments noticed. routeJudgeGap exists so that work
@@ -5110,6 +5253,10 @@ func (a *Agent) checkpointBrief(ctx context.Context, turn *Usage, model string) 
 		provider.WithRole(provider.WithoutStream(ctx), lane.RoleAuxiliary),
 		purposeHandoffDraft, messages,
 		model)
+	if isGoogleRouteRefusal(err) {
+		return "", true, carryStep{rung: carryRungDraft, outcome: carrySkipped},
+			awaitDecision{refused: awaitNotClaimed}
+	}
 	if err != nil || response == nil {
 		// AND THE FAULT IS CARRIED OUT OF HERE RATHER THAN SPELLED AS SILENCE. This
 		// rung answering "" used to be indistinguishable from a rung that answered
@@ -5129,7 +5276,7 @@ func (a *Agent) checkpointBrief(ctx context.Context, turn *Usage, model string) 
 	// measurement of one request written down about another (usage_ledger.go's
 	// emptiness law for the five lane keys).
 	turn.Turns++
-	a.addUsage(turn, response, model, provider.ServedEndpointFrom(ctx).Name(), laneFacts{})
+	a.addUsage(turn, response, model, provider.ServedEndpointFrom(ctx).Name(), laneFacts{}, provider.ServedEndpointFrom(ctx).TakeBilling())
 
 	brief := strings.TrimSpace(response.Text())
 	// THE REMAINS CONTRACT IS READ FIRST, because it is the only answer here that
@@ -5256,6 +5403,9 @@ func (a *Agent) writeHandoff(ctx context.Context, asked, digest, draft string) (
 		// NO BELT, for [Agent.checkpointBrief]'s reason: a writer with no hand to
 		// reach for can only answer with the document.
 		response, writer, err := a.callRole(ctx, roles.RoleHandoff, "", messages)
+		if isGoogleRouteRefusal(err) {
+			return "", carryStep{rung: carryRungHandoff, outcome: carrySkipped}
+		}
 		if err != nil || response == nil {
 			// THE PROVIDER'S OWN WORDS COME OUT WITH THE FAILURE. On the measured run
 			// this rung died on [checkpointHandoffWindow] — ninety seconds, to the

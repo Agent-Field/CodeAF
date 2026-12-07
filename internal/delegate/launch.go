@@ -3,7 +3,7 @@ package delegate
 // The launch: one program as a child process, in its own process group, its
 // stdout read as the records and its stderr kept in a file for a person, ended
 // by SIGTERM with a grace and then SIGKILL when the caller's context ends
-// (docs/design/delegate/PROTOCOL.md). The process is codeaf's own executable
+//. The process is codeaf's own executable
 // running the program's verb ([ChildArgs]); what it is started with is the
 // caller's to say, so a test can start a script that speaks the records.
 
@@ -17,10 +17,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
 )
 
@@ -51,7 +53,57 @@ type Launch struct {
 	// Grace overrides DefaultGrace, for a test that must not wait fifteen
 	// seconds for a process that ignores SIGTERM.
 	Grace time.Duration
+	// Hold is the file the run's hold on its folder is taken on
+	// (session.ProgramFolder.Hold), which the program's process is handed as
+	// well ([HoldEnv]); nil hands it nothing.
+	Hold *os.File
+	// Marker is this launch's own identity ([NewLaunch]): the mark its
+	// descendants carry for the sweep below, and the id its caller stamps on
+	// the program record and on every line it keeps for the launch. Empty, or
+	// anything that is not one [NewLaunch] draws, has one drawn here.
+	//
+	// THE CALLER DRAWS IT BEFORE THE PROCESS IS STARTED, because the record of
+	// which lines are this process's has to be written before the process can
+	// say anything, and a time cannot tie a line to a process.
+	Marker string
 }
+
+// NewLaunch draws one launch's identity: sixteen random bytes as lowercase
+// hex, the same mark [Run] gives a launch's descendants. Empty when the
+// system's randomness failed, which leaves the launch with no identity a
+// reader can tie its lines to — unknown, never another launch's.
+func NewLaunch() string {
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(raw)
+}
+
+// ValidLaunch answers whether id has the one shape [NewLaunch] draws. A line
+// or record carrying anything else carries no launch at all.
+func ValidLaunch(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if c := id[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// HoldEnv names, in a program's environment, the descriptor its host's hold on
+// the program's folder was handed to it on ([Launch.Hold]).
+//
+// THE HOLD OUTLIVES A HOST THAT DIES. The hold is a flock, and a flock belongs
+// to the open file, not to the process: shared with the program, it is let go
+// only when the program has gone too. A host killed outright once let the next
+// codeaf take its run's copy, commit what was in it and remove it, while the
+// program — still inside the grace it is given to stop ([watchHost]) — was
+// restoring its candidate and committing its last edits there.
+const HoldEnv = "CODEAF_PROGRAM_HOLD_FD"
 
 // Result is what one launch came to.
 type Result struct {
@@ -102,22 +154,37 @@ var ErrNoTerminal = errors.New("the program exited without a terminal record")
 // terminal. The error answered is the context's own, so a run supervisor that
 // reads `context.Canceled` off a worker knows its own ending cut the task.
 func Run(ctx context.Context, launch Launch, sink Sink) (Result, error) {
-	cmd := exec.Command(launch.Bin, launch.Args...)
 	// The marker is a last-resort Linux sweep after SIGKILL stops the engine
 	// before its own subreaper can clean up its descendants.
-	markerBytes := make([]byte, 16)
-	if _, err := rand.Read(markerBytes); err != nil {
-		return Result{ExitCode: -1}, fmt.Errorf("mark %s's descendants: %w", launch.Name, err)
+	marker := launch.Marker
+	if !ValidLaunch(marker) {
+		if marker = NewLaunch(); marker == "" {
+			return Result{ExitCode: -1}, fmt.Errorf("mark %s's descendants: no randomness", launch.Name)
+		}
 	}
-	marker := hex.EncodeToString(markerBytes)
 	baseEnv := launch.Env
 	if baseEnv == nil {
 		baseEnv = os.Environ()
 	}
-	cmd.Env = append(append([]string(nil), baseEnv...), processgroup.RunMarkerEnv+"="+marker)
-	cmd.Dir = launch.Dir
-	cmd.Stdin = nil
-	processgroup.Configure(cmd)
+	cmd, err := executor.For(ctx).In(launch.Dir).Command(context.Background(), executor.ExecRequest{
+		Argv: append([]string{launch.Bin}, launch.Args...),
+		Env:  append(append([]string(nil), baseEnv...), processgroup.RunMarkerEnv+"="+marker),
+		// A FENCED PROGRAM STILL WRITES ITS OWN RECORDS AND READS ITS INBOX,
+		// which codeaf keeps outside the folder it works in.
+		Writable: recordFolders(baseEnv),
+	})
+	if err != nil {
+		return Result{ExitCode: -1}, fmt.Errorf("start %s: %w", launch.Name, err)
+	}
+	// THE HOLD RIDES WITH THE PROGRAM. The executor builds and confines the
+	// command; the hold is this launch's own, handed to the child as an extra
+	// descriptor so it outlives a host that dies ([HoldEnv]). The executor's
+	// own stream wiring leaves ExtraFiles to the caller, which is exactly what
+	// a caller-owned hold is.
+	if launch.Hold != nil && runtime.GOOS != "windows" {
+		cmd.ExtraFiles = []*os.File{launch.Hold}
+		cmd.Env = append(cmd.Env, HoldEnv+"=3")
+	}
 	stderr, err := openStderr(launch.StderrPath)
 	if err != nil {
 		return Result{ExitCode: -1}, err
@@ -135,7 +202,7 @@ func Run(ctx context.Context, launch Launch, sink Sink) (Result, error) {
 	}
 	cmd.Stdout = stdoutWrite
 	started := time.Now()
-	if err := cmd.Start(); err != nil {
+	if err := processgroup.Start(cmd); err != nil {
 		_ = stdoutRead.Close()
 		_ = stdoutWrite.Close()
 		return Result{ExitCode: -1}, fmt.Errorf("start %s: %w", launch.Name, err)
@@ -161,18 +228,33 @@ func Run(ctx context.Context, launch Launch, sink Sink) (Result, error) {
 	if grace <= 0 {
 		grace = DefaultGrace
 	}
-	var waitErr error
+	var waitErr, stopErr error
 	select {
 	case waitErr = <-waitDone:
 	case <-ctx.Done():
 		result.Stopped = true
 		_ = group.Terminate()
-		select {
-		case waitErr = <-waitDone:
-		case <-time.After(grace):
+		deadline := time.Now().Add(grace)
+		hardStop := func() {
 			result.Killed = true
 			_ = group.Kill()
-			waitErr = <-waitDone
+			stopErr = processgroup.WaitEmpty(cmd.Process.Pid, grace)
+			if stopErr != nil {
+				result.Stopped = false
+			}
+		}
+		select {
+		case waitErr = <-waitDone:
+			// A leader's exit does not end its Windows Job Object. Preserve
+			// the remaining soft grace, then stop any orphaned descendants.
+			if processgroup.WaitEmpty(cmd.Process.Pid, max(time.Until(deadline), time.Nanosecond)) != nil {
+				hardStop()
+			}
+		case <-time.After(grace):
+			hardStop()
+			if stopErr == nil {
+				waitErr = <-waitDone
+			}
 		}
 	}
 	result.Elapsed = time.Since(started)
@@ -205,6 +287,9 @@ func Run(ctx context.Context, launch Launch, sink Sink) (Result, error) {
 	}
 	_ = stdoutRead.Close()
 	result.Reading = r.reading
+	if stopErr != nil {
+		return result, fmt.Errorf("stop %s: %w", launch.Name, stopErr)
+	}
 	if result.Stopped {
 		return result, ctx.Err()
 	}
@@ -241,3 +326,21 @@ func openStderr(path string) (io.WriteCloser, error) {
 type nopCloser struct{ io.Writer }
 
 func (nopCloser) Close() error { return nil }
+
+// recordFolders is the folders a program's environment names for its records
+// and its inbox: what it must be able to write under a fence.
+func recordFolders(environment []string) []string {
+	var out []string
+	for _, kv := range environment {
+		name, value, _ := strings.Cut(kv, "=")
+		value = strings.TrimSpace(value)
+		switch {
+		case value == "":
+		case name == EnvRecords:
+			out = append(out, value)
+		case name == EnvInbox:
+			out = append(out, filepath.Dir(value))
+		}
+	}
+	return out
+}

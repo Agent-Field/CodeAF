@@ -1,15 +1,26 @@
 # Work that runs on its own — tasks, and finding out what one actually did
 
+## The engine is slow to answer when starting a task
+
+If the task start takes longer than the connection's wait, the chat says
+`the engine has not confirmed the start — the task may already be running`. This is an
+uncertain receipt, not a refusal. The task can appear in the task rail when the
+engine reports it. Check the running work before starting the same brief again.
+
 ## What a task is
 
 A task is one self-contained piece of work handed off to run on its own while the
-conversation carries on. It works in a copy of its own — a working copy of your repository, or
-a copy of the folder when the work is about a folder — and reports back when it lands. It
-never inherits the conversation: what it reads is one written brief — your own message, word
-for word, then the work, what to produce and what done means, and a pointer at the
+conversation carries on. It works in a folder of its own and reports back when it lands.
+Projects may be copied; a task that would copy your home folder reads it in place and
+starts with an empty folder. It never inherits the conversation: what it reads is one written brief.
+A task you typed yourself, or one on the older session-tree road, reads your own message word
+for word first, then the work, what to produce and what done means, and a pointer at the
 journal path and line of your original turn so it can read those words in full when the
-restatement was cut. How that is assembled is on the *how tasks run* page, under *What the
-task actually reads* and *Can the task see the original request*. The one exception is a
+restatement was cut. A task the conversation proposed on the run road reads only its own
+assignment — its title, the work, what to produce and what done means — with no message,
+quoted lines or journal pointer, so the proposing model makes it self-contained. How each is
+assembled is on the *how tasks run* page, under *What a proposed task reads*, *What the task
+actually reads* and *Can the task see the original request*. The one exception is a
 **quick task started with `inherit`**, which opens holding the conversation itself — see
 *Can it keep what it read* below.
 
@@ -55,8 +66,8 @@ that must pass, the behaviour that must hold, the output that must appear. The o
 done-condition stay on the record. A correction from you can change the effective
 assignment through `revise_assignment`; the task keeps both your words and its revision.
 
-You can keep working while a task runs. codeaf tells you not to wait for it: its report
-arrives in the conversation when it lands.
+You can keep working while a task runs. Its state updates in Tasks, where its result
+stays available. When the result answers your question, codeaf still replies in chat.
 
 **One other thing on the roster is a task, and it is not work in a copy of its own.** A sub-harness
 being designed runs as a task too — same row, same room, same `x` — with its own phases
@@ -69,7 +80,7 @@ A task can also break its own brief into smaller tasks when it finds independent
 it, and those are rows of their own on the column, each under what it is doing (see *When a
 task splits its own work*).
 
-**And a copy of its own is the ordinary task, not every task.** The other kind is the
+**And a folder of its own is the ordinary task, not every task.** The other kind is the
 **quick task**: no copy of the folder, no branch, no check and no merge — it works in the
 folder you are already in, and its last message is its answer. It is the next several
 sections, starting with *What a quick task is*. Everything below about briefs, cards,
@@ -119,7 +130,8 @@ it must wait for, and a model to run on. What it gets back is one line, at once:
 quick task 7 started: compare the four configs · 4 items
 ```
 
-That is the whole of the ceremony. If you want the other road instead, say so — *"do that
+That starts the quick work. A shell call or a 31st file asks for promotion before it runs.
+If you want the other road instead, say so — *"do that
 as a proper task"* — and the model proposes an ordinary task, card, branch, check and all.
 *"Just do it quickly"* goes the other way.
 
@@ -157,6 +169,15 @@ and next item move as it does.
 ticks a box. The items belong to the worker; the words belong to you.
 
 ## Why it said waits for task 5 — two quick tasks that would write the same file
+
+File claims accept workspace-relative files, directories and segment globs
+(`*`, `?`, `[...]`), for example `crew-0-*.md`. Wildcards never cross `/` and never match a leading `.` (`*` skips `.git` and
+`.env`; `.env*` names them); a matched
+directory covers its subtree. `**`, `..` segments, absolute glob patterns and
+malformed patterns return a tool refusal so the model can correct the claim.
+Exact absolute paths inside the workspace still normalize to relative paths.
+Symlinks cannot extend a claim outside the workspace. Potentially overlapping
+glob claims wait for each other, even without a concrete matching file name.
 
 A quick task may name the files it intends to write. When it does, and another quick task
 that is running or queued in the same folder has already claimed one of those paths, the
@@ -267,7 +288,7 @@ task; a quick task is now allowed the blank it is supposed to have.
 
 The rule is written once, in the words the model itself reads:
 
-> A task gets its own copy of the folder, is checked, and lands. A quick task works where
+> A task gets a folder of its own, is checked, and lands. A quick task works where
 > you are and its last message is its answer. If you will read the result and carry on,
 > it is quick. If it must be checked and merged on its own, or survive the window
 > closing, it is a task. One edit, one read, one command is a step: do it yourself.
@@ -285,7 +306,7 @@ inside once it has opened the material, and a wide **read** never comes down tha
 
 **And the model is told what each one costs**, rather than given a list of which kinds of
 work go where. Its own instructions describe a quick task as a copy of its abilities
-working where it stands and a task as a worker in a copy of the folder that is checked and
+working where it stands and a task as a worker in a folder of its own that is checked and
 merged, and then the arithmetic: pieces it keeps cost their sum, independent pieces handed
 out in one breath cost the longest of them. Everything on this page follows from that, and
 so does anything this page did not think to list.
@@ -333,9 +354,8 @@ reads `waiting · machine busy`; its held parts read `queued · machine busy` on
 own rows. Those begin by themselves as earlier pieces finish; there is
 nothing to do about it and nothing to come back for. how-tasks-run has the arithmetic.
 
-What it will *not* do is watch them. Each landing writes one dim line in the
-conversation and does not start a turn, so once nothing is left that is independent of the
-work it handed out, the turn simply ends — a reply that sat there polling would have spent
+What it will *not* do is watch them. Their state changes stay in Tasks, so once
+nothing is left that is independent of the work it handed out, the turn simply ends — a reply that sat there polling would have spent
 your money to learn what it was going to be told anyway. If the pieces share what they
 learn, they are one quick task's items instead, and they stay in order.
 ## Can a quick task start more work — quick tasks inside quick tasks, and the two bounds
@@ -446,7 +466,14 @@ The same guidance reaches briefs the conversation model writes with `propose_tas
 part of that tool rather than as a second call: it already has the whole conversation, so
 nothing needs to be re-read for it.
 
-## Why my task is called something I did not type — who names a task, why a row is named after a folder path or the first few words I typed, and can I rename it
+## Why does a task's first name stop at a whole word?
+
+Before its naming model answers, a person's task uses up to eight words from
+the opening line within an 80-byte limit. It stops at a whole word and removes
+trailing glue such as `and` or `of`. A single word longer than the limit is
+shortened without breaking its characters. The full brief stays with the task.
+
+## Why my task is called something I did not type — who names a task, why the task on the right is named after a folder path like /var/folders or the first few words I typed, and can I rename it
 
 The name on the roster is written by a model, not cut out of your sentence.
 
@@ -507,8 +534,8 @@ because its row is read as a design and not as a task.
 ## Stopping the sizing call — the starting a task setting, making one worker the default
 
 `/task <brief>` asks you nothing, and every answer here starts **one worker**. What the row
-decides is only what is paid to find out how wide the work is. `/settings` → Session →
-**starting a task**, or the `task.start` row:
+decides is only what is paid to find out how wide the work is. `/settings` → Tasks →
+**task planning**, or the `task.start` row:
 
 - **sized** — the default. One worker starts at once and the sizing call reads your brief
   **beside** it; where it finds independent parts in your words, they are weighed and
@@ -553,8 +580,9 @@ block in the conversation shows:
   left out entirely when it would only repeat the name;
 - the facts about the work: which other window is already in these files, `where:` it will
   run, and `from your folder as it stands — unsaved edits included` (not on a program's
-  card: senior-dev works in the folder itself, and its `where:` names the folder and says
-  `on a branch of its own` in a repository);
+  card: its `where:` names the folder and says `in a copy of its own on a branch of its
+  own` in a repository, which senior-dev starts from your folder as it stands, uncommitted
+  changes included);
 - a dim meta line reading `model <full id> · ctrl+e for the brief`. The model id leads
   because it is the one fact nothing else on screen will say again; on a narrow frame the
   hint is dropped and the model kept.
@@ -601,9 +629,28 @@ partial block disappears because that attempt's half-arrived call was discarded;
 proposal fragment starts a new block. If the call is refused before it ever becomes a
 question, it settles as `not started · the call was refused` instead of moving forever.
 
+## Will a polite request start a task — feasibility, explanation, suggestions and future direction
+
+**Automatic task routing needs a clear request to do work now.** An imperative or a
+polite question can authorize work: "Could you fix the failing tests?" and "Can you
+implement headless screenshots and add tests?" both ask codeaf to act. They remain
+eligible for normal routing; a small job that takes only a few tool calls stays here.
+
+A feasibility question, such as "Is headless screenshot capture possible on CI?", or an
+explanation request, such as "How would headless screenshots work?", stays in chat.
+"Can we get screenshots without a display?" is ambiguous without context, so codeaf
+answers or asks what you mean before starting. "We should support screenshots eventually"
+is future direction, not authorization. Suggestions, goals and plans remain discussion
+until you clearly ask codeaf to act now. The intended action and timing matter, not
+whether the sentence ends in a question mark.
+
+Both route readings follow this rule: the one alongside your message and the one after
+a reply in words alone. Both also require the work to be worth handing off, a substantial
+message of at least six words, and two models agreeing. Ambiguous messages stay in chat.
+
 ## Why a task started on its own — codeaf started work I did not ask for, this looked like work, so task N started
 
-**Sometimes work starts without you asking for it, and you are told after.** After a turn
+**Sometimes codeaf starts a task without you explicitly asking for a task, and tells you after.** After a turn
 that answered a substantial message in **words alone** — no tool call — a cheap model reads
 what you asked and the first two lines of the reply, and decides one thing: should that have
 been work? The same judge also starts reading your message **the moment you send it**,
@@ -612,7 +659,8 @@ alongside the reply rather than in front of it, which is its own section below.
 **A yes is asked twice.** The cheap model only screens — it reads every substantial message
 and every wordy turn, which is why it is cheap — and it cannot start anything on its own. Before a task exists, the same
 question is put once more to your **planner** model, in the same words, with none of the
-first answer in front of it. Only if both say yes does the work start, and then one dim line
+first answer in front of it. Both must recognize a clear request to do work now, and both
+must agree the work belongs on a task. Only then does the work start, and one dim line
 goes into the transcript:
 
 ```
@@ -671,6 +719,25 @@ type disarms it for the session. What bounds it is the list above, and the stop.
 Nodes cut by an adaptive run also appear as rows under the run's own row — see *Adaptive
 runs*, which explains what those rows can and cannot do.
 
+## Can a stopped task start again — a result wake and a fresh human request
+
+When a conversation wakes exclusively to report task results, every result is known to
+be stopped for the current request, and no fresh human message was consumed in that turn,
+answering that result does not start the same request again. Neither route reading runs.
+This includes a stopped task restored from a saved session when its delivered result carries
+that provenance. Recovery notices without result provenance follow normal routing.
+
+A new instruction you type is a fresh request and can be judged normally. That includes
+a new request that repeats the same words, or a message consumed while the stopped result
+is being answered. Mixed stopped and non-stopped results, different requests, multiple
+attempts of the same task, other background news and uncertain provenance also follow
+normal routing. These cases have no extra protection against restarting stopped work.
+
+The usual routing inputs and limits still apply. An unattended session uses its original
+goal as the routing request, including when a human message arrives during a result wake.
+Work must be worth handing off, with at least six words, two models agreeing, and at most
+one start every three turns.
+
 ## A message that reads like work makes codeaf look sooner — nothing else happens
 
 **The judge that starts work on its own looks at two moments.** One is after a turn that
@@ -695,11 +762,11 @@ four jobs, and reading the request cannot tell them apart. The answer doing the 
 this moment now only decides **how soon the answer is told what it has run up**, and the
 answer decides for itself from there.
 
-**What the judge is looking for is a request whose fastest correct answer is not a
-conversation:** several independent deliverables in one message, a sweep over many files or
-many sources, or an answer you would otherwise sit and watch a spinner for. A question, a
-discussion, one obvious edit and a few tool calls are all answered here, however large the
-subject sounds.
+**The judge needs both authorization and work worth handing off.** The fastest correct answer
+must not be a conversation: several independent deliverables in one message, a sweep over many
+files or sources, or an answer you would otherwise sit and watch a spinner for. Feasibility
+questions, discussion, suggestions and product direction are answered here, however large the
+subject sounds. A clear request whose fastest answer takes only a few tool calls stays here too.
 
 **Everything that bounds the auto-start above bounds this too** — one start every three
 turns across both moments, six words, two models agreeing, silence when either cannot
@@ -818,8 +885,8 @@ when the row goes `done`. It is on the rail like any other task, so it can be op
 and stopped from there.
 
 **If the reply had written anything at all, none of this applies.** One edit is enough: the
-answer takes the ordinary road above — a task in its own copy of the folder, briefed, checked
-and landed — and you read the two lines that road writes.
+answer takes the ordinary road above — a task in a folder of its own, briefed, checked
+and landed — and its result stays in Tasks.
 
 ## Can it keep what it read — does the moved work start over, why did it stop reading and start a task, inherit
 
@@ -1035,7 +1102,7 @@ handed to the model that has just written the answer and would be editing itself
 is set for them, they have no model at all, and this is the sentence that says so.
 
 **What to do about it.** Pin a planner with `/crew pin planner <model>`, or pin the two roles on the
-**pinned roles** row in `/settings` → Providers — they are called `markreader` and `handoff`,
+**pinned roles** row in `/settings` → Models — they are called `markreader` and `handoff`,
 so the row reads `markreader:openai/gpt-5, handoff:openai/gpt-5`. Or run with `--one-model`,
 which settles them on the model you are talking to along with everything else. Either way the
 move still happens — a task that starts knowing only what you typed is better than an answer
@@ -1704,7 +1771,11 @@ review` and `unverified` are gone the same way. The engine still calls one of it
 word names the gap it is tying off.
 
 The three reasons a queued task gives for waiting are `slot`, `machine busy` and
-`rate limited`. A named prerequisite outranks any of them, because a name is something you
+`rate limited`. On the app's task page a task the machine holds says why in words, with
+the setting that moves it: `Waiting for this computer to be less busy · load is <n> per
+core and a task starts below <limit> (task.max_load)`, or `Waiting for free memory ·
+<n> MiB is free and a task starts with <n> MiB (task.min_free_mb)`. The saved task
+row keeps the same words while it waits. A named prerequisite outranks any of them, because a name is something you
 can act on and a queue clears itself.
 
 How a branch came home is a **fact**, not a state: `merged`, `branch kept · <branch>`,
@@ -1774,38 +1845,45 @@ the roster or `jobs kill` is your decision and is drawn as `stopped`, with the b
 
 ## Where did my task's result go when it finished while codeaf was still answering
 
-If a task finishes while codeaf is still answering, its landed card and its crew line (the
-`task N crew · …` line with what it cost and `not right? /redo stronger`) appear after that
-answer ends, under it, and never inside the `▸ worked` chip the answer's steps fold into.
-They still appear if the answer fails or you stop it. A task that finishes while nothing is
-being answered appears at once. When two tasks finish, their landings stay in the order they
-arrived.
+Routine task endings, crew receipts and process exits settle inside the original
+request's collapsed **worked** disclosure. Click the disclosure, or press `ctrl+e`,
+to inspect its grouped work. Click a task row for its result or a process row for
+its log. The answer codeaf owes your question still appears directly in chat.
 
-## How work lands — what the card means by merged, branch kept, in your own folder, or conflicted
+If a completion happens out of sight while the terminal is focused, a temporary
+notification uses existing space above the input, or a page's footer. **View work**
+(`alt+j`) opens the originating work group; the cross dismisses it. Completions for
+one group coalesce and the notification disappears after six seconds. Watching the
+work update in place does not raise a duplicate notification. Reopening a conversation
+or switching tabs does not announce old completions again.
 
-Every landing writes a compact, expandable notification into the conversation and moves
-the task's row on the roster. A settled notification takes one line:
+Recognizable older standalone receipts also group on reopening, without rewriting
+or deleting the journal. When the original request cannot be established, a collapsed
+background-work group retains the receipt instead of assigning it to a later request.
+A task and its parts share one `background work` group even when their results
+arrive during different turns. Unrelated completions still group by their arrival turn.
+Ambiguous mixed messages and requested alerts remain visible. A pending `your call`
+decision stays visible with its reason and working answer controls until resolved.
 
-```
-✓ ◆ Fix nil-map crash · done · 4m12s · 3 files · ctrl+o
-```
+Tasks still retains each result, report, files, branch, models and spending.
+Process logs also remain available through `/processes`.
 
-Click the notification or select it and press `ctrl+o` to read its output and details.
-Press `enter` on the selected notification to open the task's room. Pending `your call`
-decisions keep their reason visible, including inside a folded batch.
+## How work lands — merged, branch kept, in your own folder, or conflicted
 
-With an empty message box, select a notification and press `delete` to dismiss it.
-Use `/dismiss` to hide settled task notifications from this conversation view, or
-`/dismiss undo` to show them again. Dismissal does not delete tasks, output or history,
-and cannot hide a pending `your call` decision. The task remains available in Sessions.
+The task's result page explains whether its work merged, stayed on its branch, or
+needs your decision. Routine completion state belongs to that task, rather than a
+second stream of notifications above your message box.
+
+`/dismiss` and `/dismiss undo` remain available for manually dismissed notifications.
+Undo does not turn routine task state changes back into chat messages. Neither command
+hides a pending `your call`, deletes work, accepts a result or changes the task history.
 
 **The conversation replies only when its task was started while answering your question.**
 That task carries the question until its family lands, then one short reply answers from the
 root task’s report. A part does not reply when it finishes, and neither does a check; the
 family replies once, when the root lands. If you typed `/task` yourself, you asked for work
-rather than an answer, so finishing only shows the landing line and makes no model call.
-The same is true when a task started by the conversation carries no question: the landing
-line is the whole arrival.
+rather than an answer, so finishing updates Tasks and makes no model call.
+The same is true when a task started by the conversation carries no question.
 
 **Every fact on the head is joined by ` · `, the state word included.** It used to read
 `done 4m12s`, with the state and the clock fused into one phrase while `3 files` beside
@@ -1839,6 +1917,8 @@ each its own fact, so a task you ended reads `stopped · branch kept · <branch>
 on a protected branch, was on a different branch than when the work was cut, moved
 to a different commit by your own work after the cut, or was detached. The branch
 named there holds the finished work; the how-tasks-run page explains the exact reason.
+This landing stays visible with `branch kept · <branch>` even when routine
+completed work is folded into `background work`.
 Inspect that branch and keep the delivery workflow you requested. A task finishing
 does not by itself request a merge or a checkout change.
 
@@ -1855,12 +1935,16 @@ git's: `a branch of your repository`, `its own copy of the folder`, or `your own
 the same labels the settled card uses, listed under *Does a task touch my working copy?* in
 *how tasks run*. A landing whose copy codeaf has no record of falls back to `branch`.
 
-Two or more landings in a row become one folded rollup — `✓ 3 tasks done · 9m14s` on one line. Click it or select it and press `ctrl+o` to show a compact
-row per task under it. Any failure in the batch swaps the header to `✕ N tasks landed`; any
-`your call` swaps it to `? N tasks landed`. A task you answered straight after it landed is
-counted once, by what became of it — the `?` goes with the answer. A delivery that did not land also keeps a
-warning on the batch and its individual row. The header's span is wall-clock, first
-spawn to last landing, not the sum of the parts, because tasks run at the same time.
+Routine completions fold into `background work · N tasks · ctrl+e` (or `1 task`).
+Click the disclosure or press `ctrl+e` to see each named task row with its current
+state, such as `done` or `incomplete`, and `open result` to read its report. A task
+you answered is counted once, with its settled state. A landing that still needs
+your call stays visible, as does a landing whose work remains on a kept branch:
+`branch kept · <branch>` names where to find it.
+Each task has one current state: a visible landing card takes the place of its
+completion row. If you dismiss that card, the row remains in `background work`
+or the request's worked disclosure with the newest state and `open result`.
+The same rule applies after reopening the conversation.
 
 ## What an expanded landing card shows — why is the task answer in asterisks, Markdown, the delivery warning, the facts
 
@@ -1944,95 +2028,23 @@ On a frame too narrow for one whole chip plus its `+N`, the first chip is drawn 
 land between chips a few cells apart, so the phone tier trades the tab row for one door. See
 *Tasks on a phone*.
 
-## The roster: the column of all the work
+## The roster: active work and decisions on the right
 
-The roster is the **Tasks view of the column on the right**. The column is one column in
-every chat, with one header, and it reads like this:
+The sidebar shows `Running`, `Queued` and `Waiting` work, plus unresolved decisions
+in its needs-you band. It has no `Done` or `Ended` section, no completed-work count,
+and no list of old failures. A routine completion leaves the sidebar automatically.
 
-```
-Tasks 14 · Traffic 3 new                  alt+l
-? Port the parser · your call · nobody co…
-✕ parser bench incomplete
-──────────────────────────────────────────
-Running 4
-  ⠙ rebase the parser onto dev          2m
-  ⠙ port the key table                 40s
-Queued 3 ▸
-Done 6 ▸
-+ /task
-```
+Click the `Tasks` heading to open the existing Tasks page for results and history.
+It does not show a total of past tasks. In a team chat, the `Traffic` word keeps its
+existing message count and switches to team traffic; click `Tasks` from Traffic to
+return to active work, then click it again to open task history.
 
-**The header is the column's two words.** `Tasks 14` is this conversation's work, counted
-whole. `Traffic 3 new` is what passes in the team this chat is in; a chat in no team has
-only the first word. The word in front is bold ink and the other is dim, and the other one
-keeps its count, so traffic that arrives while you read the tasks still says `3 new` on the
-header. Each word is a button with a hover ground and a hint (`Show this chat's tasks ·
-click`); press the other word to bring it to the front. A count of `0` is dim. At the right
-of the header is the column's own key, `alt+l` (`opt+l` on a Mac), and it is a button too:
-press it and the column goes away (*Hiding the task column* below).
+A task's row opens its room. The needs-you band also opens the relevant task,
+question or team decision. Work that needs your answer remains present until answered;
+ordinary completed and incomplete work stays available on demand in Tasks.
 
-**Which word is in front is remembered for the session, per kind of chat.** A manager's
-chat opens on the Traffic and every other chat opens on the Tasks. Change it in a member's
-chat and every member's chat you visit this session opens the same way; the manager's chat
-keeps its own answer. The team manager page has the Traffic view.
-
-**Under the header is the needs-you band**, when anything needs you, and nothing at all
-when nothing does:
-
-- a task whose next step is yours (a landing nobody could judge, a branch that
-  conflicted), led by its own state mark, `?` for your call, in the needs-you amber;
-- in a chat in a team, a member's question to you, or a decision put to you, led by `?` in
-  amber;
-- a task that failed while this window watched it and that you have not opened yet, led by
-  its `✕` in ordinary ink. A failure is news, not a demand, so it is never amber.
-
-The band draws at most three rows. A fourth item is drawn as a fourth row, and five or
-more show the first three and a `+2 more` row; press it to show them all, and `fewer` to go
-back to three. A thin rule closes the band. **An item in the band is not drawn again in
-the list under it**, and opening a failure is looking at it: it leaves the band and takes
-its place under Done. Each band row opens its thing: a task's room, the member's chat at the
-question, or the teams page for a decision.
-
-**Under the band the work is grouped by what it is doing:** `Running`, `Queued` (nothing in
-its way but a slot), `Waiting` (behind other work) and `Done`. Running work is always open
-and its heading wears no mark, because it does not fold. The other three start folded to
-one line, `Done 6 ▸`; press the heading, or `enter` on it, to open the group (`Done 6 ▾`)
-and again to fold it. What you open stays open for the rest of the session, through new
-work, new landings and switching chats. A group with nothing in it is not drawn at all;
-there are no empty headings and no `none` rows. When only queued tasks remain and the
-conversation is idle, the main box footer says `queued`. It says `working` when a task
-or background command is running.
-
-**Every task is one line**: its state glyph two cells in, its name cut with `…` where the
-column is too narrow, and how long it has been at it (or how long it took) in the muted ink
-at the right, `40s`, `2m`, `1h`. The time gives way before the name does: it is left off
-rather than cut a name that would fit whole without it. Inside each group the newest work
-is first. Point at a row and the hint line says the whole of it: the whole name, then what
-the row has no room for, the way it used to be written under it (what it is doing, what it
-waits on, how its branch came home, what it cost), then `click opens it`.
-
-The roster holds every task **this conversation** has admitted, not just the live ones.
-Tasks *other* sessions ran are not on it; the page `/history` opens is the one that has
-them, and one dim line at the foot of the column, `ctrl+. earlier`, is the door onto it.
-Work finishing never puts the column away, and neither does `/new`: that takes this
-session's tasks with it and leaves the column standing.
-
-Under the task list the same column carries `+ /task`, then a section labelled `standing`
-(the orders standing over this conversation) and, when this conversation has started any, a
-third labelled `jobs`. The standing orders page has that half; *Background jobs on the
-column* below has the jobs section. The header and the band stand still at the top while
-the list under them scrolls.
-
-**The column is permanent** from 100 columns up: it stands from the session's first
-keystroke, before any task exists, and work fills it rather than raising it. It is a
-quarter of the frame, never under 28 columns or over 40: 28 at 110, 30 at 120, 40 at 160.
-It is the same width in every chat and whichever word is in front, so switching words,
-opening a group, a new row and the band appearing never move the conversation beside it.
-From 120 columns up `alt+w` widens it by 16 columns, when the conversation keeps at least
-56. The one frame without it is the untouched empty conversation, which opens on a centred
-greeting and no column at all until you type, a task lands, or a standing order reaches it
-(*The empty screen* page). Under 100 columns there is no column and no edge, and `alt+t` (or
-`alt+l`) lays the same column over the body instead.
+`alt+l` (`opt+l` on a Mac) still hides the sidebar. The `+ /task` and
+`+ /automations` controls still put their command into your message box.
 
 ## Where did the workers go on the task page — find them as rows under their task
 
@@ -2044,7 +2056,7 @@ tree of who started whom; the task's own page (its kin line) and the task page h
 family.
 
 **A run's rows are on this column too.** Under the conversation that started a run, the
-column draws that run's tree out of the tasks place's reading: one line per task (the
+column draws that run's tree out of the activity page's reading: one line per task (the
 connector, the state mark and the fitted title) with `waits: <that task>` at the end of a
 line held behind named work, and the run's own row ending in the dot row (*what are the
 dots next to a task?* has the cells). While a task's worker is on a step, its row spends one
@@ -2096,10 +2108,11 @@ There is no subtitle here. The column is a presence list; the proposal card and 
 card both carry the sentence.
 
 Under the task rows, one dim `+ /task` row closes the list; press it and `/task ` is typed
-into your message box. Then a blank line, then the column's `standing` section. There are
-no state totals at the foot: the header counts the tasks and each group's heading counts its
-own. The session's spend and tokens are on the status row. When anything stands over this
-project, a `◦ 2 standing orders` line follows and opens `/standing`.
+into your message box. Then a blank line, then the automations this conversation set up —
+at most three, each its mark and title, a press opening `/automations` on it — and their
+`+ /automations` row (*Automations*). There are no state totals at the foot: the header
+opens task history and each active group's heading counts its own. The session's spend and tokens
+are on the status row.
 
 Below those are up to two door lines: `ctrl+. earlier` when the full-screen page holds work
 this column does not, and, while the column holds the keyboard or the pointer is on it,
@@ -2107,16 +2120,16 @@ this column does not, and, while the column holds the keyboard or the pointer is
 the right of its header.
 
 **Non-running rows are drawn quieter.** A running task's name is in the ordinary text
-colour; queued, waiting and finished names are muted, headings are muted with dim counts,
+colour; queued and waiting names are muted, headings are muted with dim counts,
 and the room you are standing in is the one row in the accent. A glance at the column lands
 on what is moving.
 
 ## Background jobs on the column — the jobs list on the right, what is running in the background, why a long command shows on the right, the row for a server, build or watch
 
 **A background job is not a row among the tasks.** It used to sit in the roster with the
-tasks. It is now a **third section** on the same column, under the tasks and `standing`,
-labelled `jobs`. This covers everything the `jobs` tool can list except a task's own
-worker, which already has a roster row of its own:
+tasks. It is now a **third section** on the same column, under the tasks and the
+automations, labelled `jobs`. This covers everything the `jobs` tool can list except a
+task's own worker, which already has a roster row of its own:
 
 - a command run with `bash background:true` — a server, a long build, a sweep
 - a foreground command the `background after` clock kept running as a job
@@ -2132,27 +2145,19 @@ the label toggles it. The shapes:
 ```
 jobs · 2 running
 jobs · 1 running · 4m12s
-jobs · 2 running · 6 ran
-jobs · 6 ran
 ```
 
 The clock appears **only when exactly one job is running**, because then there is one
 duration to name. Past that the count is the news.
 
-**Expanded**, every running job draws (oldest first), then finished ones fill whatever
-room is left, newest first, and the remainder is counted on an `N earlier` line rather
-than dropped. That remainder line is a count, not a door: it opens nothing, and it wears
-**no fold mark** for exactly that reason — it used to read `▸ 4 earlier` under a section
-whose head is also a `▸`, which invited a keypress that did nothing. It sits at the rows'
-own indent, under the rows it is counting.
+**Expanded**, every running job draws, oldest first. Finished processes do not
+remain in the sidebar or add an ended count. Their records and logs remain available
+through the existing `/processes` and `jobs output N`.
 
-**Zero jobs draws nothing at all** — no label, no empty row, no `0 jobs`. A conversation
-that has started none looks as it did before jobs had a section.
-
-**`/new` and switching conversations drop the section.** A job belongs to the conversation
-that started it. Coming back, or reopening it, redraws the jobs it ran, settled: a job
-still going when codeaf closed comes back `stopped`. Nothing is restarted. The log stays
-under this conversation's folder, in `logs/jobs/` — never in your project.
+**No running jobs draws nothing at all** — no label, no empty row, no history count.
+Switching tabs or reopening the conversation does not bring completed process rows back.
+A process still going when codeaf closed comes back stopped; nothing restarts itself.
+The logs remain under the conversation folder in `logs/jobs/`.
 
 The `jobs` tool, `jobs output N`, `jobs kill N`, `ctrl+g` promotion and the
 `still running as job 3` sentence are all unchanged. To kill a server you started,
@@ -2332,13 +2337,39 @@ you set it — and under the day's limit above it. An adaptive run they start op
 $100.00 default.
 
 **An ordinary `/task`, or any task codeaf's own worker does, also has a money limit of its own: $5 unless you set another**, shown on the
-Spending tab's `per task` row and set with `/crew cap task <$>`. A call that would spend
-past it is not made, whichever way the ordinary task was started, and the task stops there.
-**senior-dev has its own dollar and time ceilings for each run**, separate from that
-`per task` row; see the senior-dev page for its defaults and how to change them.
+Spending tab's `per task` row and set with `/crew cap task <$>`. It is one ceiling for the
+task's whole tree; *The per-task limit covers the whole task tree* below says what it
+counts and what happens when it is reached.
+**senior-dev, sec and review have their own dollar and time ceilings for each run**,
+separate from that `per task` row; see each program's page for its defaults and how to
+change them.
 
 Changing the engine's default changes the figure the composer layer opens on; the two are
 meant to be one number and are stated in both places on purpose.
+
+## The per-task limit covers the whole task tree — what happens when a task reaches its $5 limit, raising it with /crew cap task
+
+An ordinary `/task`, or any task codeaf's own worker does, has a money limit of its own:
+$5 unless you set another with `/crew cap task <$>`. On both task roads this is
+one ceiling for the whole tree, including planning and checks. The smaller of that limit
+and the conversation's remaining allowance wins, even when no crew was routed.
+Continuing interrupted work keeps what the same tree already spent: only the unspent
+part of its per-task limit remains available.
+A routed crew refuses a call that would cross its per-task limit. Reaching the run's
+ceiling ends workers in flight and starts no more.
+On the run road, a raise you give one task in the app, when its models need more than the
+cap, is that task's ceiling: before it starts, on a rerun, and while it runs, when the
+running tree's ceiling rises with it. The ending then names the raised amount.
+On the node belt, the saved ceiling survives restarts; reaching it refuses each worker's
+next request, queued workers spend nothing, and in-flight calls finish without
+cancellation. Every dollar counts once, including a part's spend inside the worker that
+proposed it. When the per-task limit binds, the report and its note lead with
+`this task reached its $5 limit · raise it in /crew` (with your amount), said once. On a task
+with a routed crew the same line stands under its row, and the Tasks column lists it as
+needing you.
+Raise it with `/crew cap task <$>`, then rerun the remaining work with `/task`.
+When the conversation's smaller limit binds, the report names that amount and `/settings`.
+Continuing a run is for interrupted work; a settled dollar-limit ending needs a rerun.
 
 ## The + /task row at the foot of the column — starting a task from the side
 
@@ -2363,20 +2394,20 @@ around it.
   row is teaching.
 
 Finish the sentence and send it and it is `/task <brief>` like any other: codeaf sizes the
-work, shapes the brief and starts it. The column's other section, `standing`, ends in a
-`+ /standing` row that works the same way.
+work, shapes the brief and starts it. The column's automations section ends in a
+`+ /automations` row that works the same way, typing `/automations ` (*Automations*).
 
 ## What a bare /task does — /task with nothing after it opens the task page
 
-**`/task` typed on its own opens the full-screen task page** — the same page `/history` and
-`ctrl+.` open, holding every task this project has ever run. It used to print a one-line
+**`/task` typed on its own opens the full-screen activity page** — the same place `/history` and
+`ctrl+.` open, holding this machine's conversations and their tasks. It used to print a one-line
 usage instead. It does not any more.
 
 The reason is the `+ /task` row at the foot of the task column: that row puts `/task ` in
 your box before you have said what the work is, so a `/task` sent as it stands is asking
 the only question the word can answer with no brief behind it — *what work is there.*
 
-**On a project that has never run a task it opens the page anyway**, headed `sessions` over one
+**On a project that has never run a task it opens the page anyway**, headed `activity` over one
 line — `work you send off with /task lands here, and its record stays` — which is exactly
 what `/history` and `ctrl+.` do there too.
 
@@ -2384,7 +2415,7 @@ what `/history` and `ctrl+.` do there too.
 still size, shape and start the work directly, with no proposal card in between and no
 extra question. There is no third form: `/task adaptive` is retired.
 
-**There is still no `/tasks` command**, though `sessions` is the name of the PLACE `/history`
+**There is still no `/tasks` command**, though `activity` is the name of the PLACE `/history`
 opens, `alt+4` and `tab` get there without typing anything. As a slash word the plural is not one this surface answers to;
 the two things a bare `/task` and a `/task <brief>` do are the pair of errands a person has
 about tasks — go and look at the work, or give codeaf some.
@@ -2400,7 +2431,7 @@ ctrl+. earlier
 ```
 
 - **It is a door and not a note.** Press `ctrl+.`, or click that line, and the full-screen
-  sessions place opens with every task this machine has run on it, grouped by what you do
+  activity page opens with every task this machine has run on it, grouped by what you do
   next: `running` and `completed`. `/history` is the same page.
 - **It is drawn only when there is something behind it**, and never as `0 earlier` or any
   other count of nothing. There is only ever one such line.
@@ -2417,15 +2448,15 @@ conversation's work into another one's without the column ever saying it had. Ev
 they offered is on the other side of the door, whole: every row, the filter, the cards, and
 `m` for the mention.
 
-**Where old work is listed now:** the task page (`ctrl+.`, `/history`, or that line), and
+**Where old work is listed now:** the activity page (`ctrl+.`, `/history`, or that line), and
 home (`/home`, or space twice on an empty box). The chat can also read the whole project
 record for you with its `tasks` tool; just ask.
 
-**Running work in another codeaf window** is on no surface but the task page. An ordinary
+**Running work in another codeaf window** is on no surface but the activity page. An ordinary
 task writes nothing into the project's file until it lands, so the window next door is the
 only place that work can be read from, and `/history` is the page that reads it.
 
-## The column comes back after a restart — tasks reappear on resume or a switch back
+## The column comes back after a restart — all my tasks disappeared after a restart, tasks reappear on resume or a switch back
 
 **Reopening a conversation re-draws its own tasks, and the jobs it ran.** `/resume`,
 `codeaf resume`, and switching back behind home all rebuild the column from the record:
@@ -2468,7 +2499,7 @@ you need to know a chord to recover. See *The task bar disappeared* below.
 
 The choice is remembered. It is written to your profile the moment the column moves, as
 the `ui.task_column` setting, which also appears in the settings panel (`ctrl+,`) on the
-Display tab as **task column**. A change made in the panel lands the next time codeaf
+General category as **task sidebar**. A change made in the panel lands the next time codeaf
 starts; `alt+l` acts immediately and wins for this session. On the teams page the column
 starts folded, because that page has a rail of its own on the left, and `alt+l` there opens
 it for that visit only.
@@ -2554,7 +2585,7 @@ server still has the jobs section to put a cursor on, so `alt+t` takes it.
 
 **The walk stops at this conversation's last job, after its last task.** `↓` walks the band,
 the groups and then the jobs section under them, and clamps there rather than carrying on
-into the project's record. Old work is walked on the task page (`ctrl+.`), where `enter`
+into the project's record. Old work is walked on the activity page (`ctrl+.`), where `enter`
 goes inside its card.
 
 The cursor follows the task, not the row, when a task moves from one group to another. If
@@ -2573,7 +2604,7 @@ where you type.
 
 The other things on the column that answer a press say so by lighting under the pointer:
 
-- **A group's heading** (`Queued 3 ▸`, `Done 6 ▾`) opens or folds that group. The hint line
+- **A group's heading** (`Queued 3 ▸`, `Waiting 2 ▾`) opens or folds that group. The hint line
   says `Show what is done · click` or `Fold what is done · click`. The `Running` heading does
   not fold, wears no mark and does not light.
 - **A band row** opens its thing: a task's room, the member's chat at the question, or the
@@ -2609,7 +2640,7 @@ nothing else, so a task you ran last week, in a session you have closed, is nowh
 screen until you open this.
 
 **There is no `/tasks` command** — though `sessions` is what the PLACE this opens is called on
-the tab bar, reached with `alt+4` or `tab`. `/task <brief>` starts work; `/history` opens the same sessions place
+the tab bar, reached with `alt+4` or `tab`. `/task <brief>` starts work; `/history` opens the same activity page
 started — and so does a **bare `/task`**, which opens this very page rather than printing a
 usage line. The page is also reached from the one dim door line at the bottom of the task
 column, `ctrl+. earlier`, whenever the project has work this conversation never ran.
@@ -2690,6 +2721,8 @@ reason>` when a check named what is missing or the wire, a limit or a stale brie
 and `stopped` when you ended it yourself. All of them wear `✕` except the stop, which wears
 `■`; **only the fault is coloured bad**, because nothing was found wrong with the rest.
 
+## An old task says now — the age of work from a previous session
+
 **How long ago a settled row landed is what that row's own record says.** Work reopened
 from a previous session is dated when it LANDED, not when you sat down and reopened it. It
 therefore stays in the time window it belongs to instead of being filed in the future and
@@ -2751,10 +2784,12 @@ the one fact it was opened to report.
 The list is as long as the record is — internal to codeaf each project's record keeps the
 most recent 2000 tasks — and the page scrolls rather than cutting it.
 
-## Work running in another codeaf window — a task started in my other terminal, I cannot click into a running task, open a task another window is running, why is that task page read only, the task page says it cannot ask what the work is doing, can I read another conversation's task over ssh
+## Work running in another codeaf window — a task started in my other terminal, I cannot click into a running task, open a task another window is running, why is that task page read only, the task page says it cannot ask what the work is doing
 
 Two codeaf windows open on one directory can see each other's running work, and `/history`
 is where they see it.
+Work started over ssh on another machine is a different case: see *I started a task over ssh
+and the sidebar stayed empty*.
 
 **A conversation *this* terminal is holding is never one of them.** One terminal can have
 several conversations open at once with `codeaf chat --no-host`, in this project or others,
@@ -2801,8 +2836,8 @@ change on it either: those act on work, and this window is looking at somebody e
 Nothing about opening it takes control away from the window that owns the work, and closing
 the page gives the connection back.
 
-**When the work on a reading page lands, the foot names the owner and never main.** It
-says `this task has finished — say it in docs pass` — the owner's own name, the same one
+**When the work on a reading page lands, the foot names the conversation and never main.** It
+says `this task has finished — say it in docs pass` — the conversation’s own name, the same one
 the trail carries — and `this task has finished — say it in the conversation that owns it`
 where nothing has named that conversation. `say it to main` is what an ordinary finished
 task's page says, and it would be the wrong sentence here: main is this window's own
@@ -2810,8 +2845,8 @@ conversation, whose task of the same number is different work. The box goes on s
 `Reading this task… (esc: main)`, because reading is what the page still is.
 
 **What the page says about the work is what that conversation says about it.** The reading
-opens a standing subscription to the owner's own task list — the same one every window
-attached to a conversation gets — so the state on the page is the owner's, live: work that
+opens a standing subscription to the conversation’s own task list — the same one every window
+attached to a conversation gets — so the state on the page is the conversation’s, live: work that
 lands while you are reading it stops saying it is running, and the page stops asking for more
 of a journal that has ended. Nothing is inferred from files on this machine. If the door
 that opened the page cannot offer that subscription, the page still shows the transcript and
@@ -2827,10 +2862,13 @@ owns the work:
 could not open that conversation · engine: that conversation is not open here any more
 ```
 
-**And it works where the engine is local.** `--host` and `--at` do not draw rows for other
+## Can I read another conversation's task over ssh
+
+Live pages for another window work only where the engine is local. `--host` and `--at` do not draw rows for other
 conversations at all — the presence those rows are minted from is on the engine's machine and
-is not carried across the connection — so over a remote session there is no such row and no
-such page. What you get there is the ordinary record card.
+is not carried across the connection — so over a remote session (`--host` over ssh, or `--at`)
+you cannot read another conversation's task: there is no such row and no such page. What you
+get there is the ordinary record card.
 
 **`enter where it is running`** — nothing on this machine can reach that conversation. What
 opens is a card saying where the work is and the one thing to do about it:
@@ -2860,10 +2898,15 @@ If a task you started in another terminal is on **no** row here, that window has
 Its work stopped with it, and the project's record will say `incomplete` against whatever
 it had started.
 
+## Can I read another conversation's task over ssh — --host and --at draw no rows for other conversations
+
+No. The rows for work running in another conversation, and the read-only page they open, exist only where the engine is local. Over `--host` or `--at` codeaf does not draw rows for other conversations at all: the presence those rows are made from stays on the engine's machine and is not carried across the connection. So over a remote session there is no such row and no such page; what you get there is the ordinary record card.
+
 ## Does it know what my other windows are doing — will it notice work from another terminal
 
-Yes, and it is told rather than having to go and ask. When another codeaf window on this
-same directory lands a task, or has one running, codeaf puts a small block into the chat's
+With the default `project` conversation scope, yes: it is told rather than having to
+go and ask. When another codeaf window on this same directory lands a task, or has
+one running, codeaf puts a small block into the chat's
 own context — never on your screen — that reads:
 
 ```
@@ -2900,10 +2943,32 @@ running in another window now:
   told.
 - A **task** is never given this block. A task's brief is its whole world.
 
+## Conversation scope — tell this chat only about its own work
+
+A client can set a saved conversation's scope with `agents.set_scope {id, scope}`.
+`project` is the default: the chat is told about other conversations' landed and
+running work in the same folder. `conversation` means it is told only about its
+own work. No `<elsewhere>` block is added to its turns, and the model's `tasks`
+tool lists only its own tasks. Another conversation's tasks cannot be read by
+name or id, steered or resolved through that tool. The running-in-other-windows
+section and the `scope: "everywhere"` section are absent too. Its instructions
+and the `tasks` tool's description say other windows' work is hidden from it,
+so it does not claim nothing else is running in the folder.
+
+The choice survives a restart and takes effect from the next turn; a tasks call
+also reads the saved choice. Setting it does not open or interrupt the chat,
+move its folder, or change its transcript, title, model or tasks. Set `project`
+to restore the ordinary reading. This setting has no terminal command or UI
+control. The person's `@` task list and task nodes keep their existing behavior.
+
+The checks that warn before this chat's own work writes over files other
+conversations are writing still apply.
+
 ## Asking the chat what else is running on this project right now
 
-Ask it in words. It reads the other windows itself rather than guessing from the project's
-record — which cannot answer, because an ordinary task writes no row there until it lands.
+With `project` conversation scope, ask it in words. It reads the other windows itself
+rather than guessing from the project's record — which cannot answer, because an
+ordinary task writes no row there until it lands.
 What it gets back looks like this:
 
 ```
@@ -2965,12 +3030,20 @@ wisp · /Users/ada/code/wisp
 - Inside a task this is absent, like the rest of it: a task sees the pieces it handed out
   itself and nothing wider.
 
+## Filter Sessions by conversation name, project or task name
+
+Type in Sessions to find conversations by their name, project name or path, or any
+nested task name. A match keeps the complete conversation and all its tasks, rather
+than hiding unmatched siblings or children. Conversations without tasks can match
+their name or project too. Clear the query to restore your previous folds.
+
 ## Searching the task page: type to filter, find an old task by name, where the words I type appear, my cursor jumped to another task while I was reading
 
-**Just type.** On the task page every printable key — letters, the space, and digits
-everywhere they are not an answer — builds a filter, and every section narrows against it as
-you go. The two exceptions are `1` and `2` over a row the record pane beside the list is
-drawing answers for, which answer it: see *Answer a task from the list*.
+**Just type.** On Sessions every printable key — letters, the space, and digits
+everywhere they are not an answer — builds a filter. It selects whole conversations
+by conversation name, project name or path, or any nested task name. A match keeps
+the conversation’s complete task tree, including its other tasks, visible. The two exceptions
+are `1` and `2` over a row the record pane beside the list is drawing answers for, which answer it: see *Answer a task from the list*.
 
 ```
 ⌕ parser                                            state               age ↓
@@ -2981,16 +3054,16 @@ reading ink with the dim `type to filter` standing in the box until you type. It
 an echo on a note line UNDER the rows your keystrokes had just changed; it is at the top of
 the list now, where the typing goes.
 
-- It matches a task's **title**, its **id** (typed exactly: `7` finds task 7 and nothing
-  else), its **name** as the `@` list spells it, and its **outcome**. Letters in order are
+- Task matching includes its visible **label**, full **title**, exact **id**,
+  **name** as the `@` list spells it, and **outcome**. The result is the task’s whole
+  conversation. Letters in order are
   enough — `prsr` finds `Port the parser`.
 - **Every section is filtered at once**, another window's rows included — those match on
-  their **title only**, never on an id, because ids restart with every conversation and `7`
+  their **label or title**, never on an id, because ids restart with every conversation and `7`
   typed here is a number you read in *this* window. A section with no match is not drawn at
   all, heading and all, so a filter that only matches old work leaves the `earlier` list
   alone on the page.
-- It also matches the **conversation or project** a row came out of, because that is drawn
-  on the row and anything on screen is something you can search for.
+- A **conversation or project** match also finds conversations with no tasks.
 - `backspace` deletes a character, `ctrl+w` a word, `ctrl+u` all of it.
 - **`esc` clears the filter first and closes the page on the second press** — the same
   layering the settings panel's search has. `ctrl+.` closes the page from anywhere.
@@ -3160,7 +3233,7 @@ originating conversation and available evidence. Press `esc` to return to the li
 
 ## Going inside an old task — see what a past task did, read a finished task's report, where is the story my task wrote
 
-`enter` on any row of the task page (`ctrl+.`, `/history`) that this conversation did not
+`enter` on any task row of the activity page (`ctrl+.`, `/history`) that this conversation did not
 run **goes inside that task**. A click does the same on the first press. The task column carries no rows of old
 work — its `ctrl+. earlier` line is the door onto this page — so the page is where every
 old task is opened.
@@ -3198,6 +3271,9 @@ the outcome sentence; the conversation it came out of; what it ran on and what i
 how many files it changed; where it left the work and where the story is; and then **the
 last thing the task itself said** — the whole report, read off that task's own journal, of
 which the outcome above is the first sentence.
+For a task that just settled in this conversation, `open result` shows its full
+report and changed-file count immediately, including before the saved task list
+refreshes. Reopening the conversation shows the same report and files.
 
 - **`out of <conversation>` names where the work came from**, spelled the way the row on the
   list spells it, so the page is never a smaller answer than the row that opened it. It is
@@ -3247,7 +3323,7 @@ one more dim line:
 ctrl+. earlier
 ```
 
-Click it, or press `ctrl+.`, and the full-screen task page opens. The column is left exactly
+Click it, or press `ctrl+.`, and the full-screen activity page opens. The column is left exactly
 as it was: the page is somewhere you go and come back from, not a state the column enters.
 
 **There is exactly one such line, never two.** It is drawn when the record holds tasks
@@ -3255,8 +3331,7 @@ as it was: the page is somewhere you go and come back from, not a state the colu
 beside this one. This is the common case: any directory you have worked in before has one.
 
 **`ctrl+. view more` is gone.** It stood for a family the column had folded away. The column
-folds its own groups now (`Done 6 ▸`), and the heading is the door: press it and the rows
-open in place.
+folds its active groups in place. The `Tasks` heading opens task results and history on demand.
 
 A landed task of this session's, already on the column, does not earn the line: it would be
 offering to show you what you are looking at. So a first-ever session in a fresh directory,
@@ -3271,7 +3346,7 @@ piece of work in each of them, and the tasks page can be holding several rows nu
 once — one this window is running, one an earlier conversation ran, one a window next door
 has out.
 
-Pressing a row opens **that row's** task, and the owner is what decides which door it gets:
+Pressing a row opens **that row's** task, and the conversation is what decides which door it gets:
 
 - a row this conversation is holding opens its **room** — the live page, with the box
   talking to it;
@@ -3446,10 +3521,10 @@ chips off the end and says how many went, `a accept · n not right · +1` and th
 fit. Every letter keeps working whether or not it is printed.
 
 **`alt+e` inside a room moves that task's thinking rung**, one step up each press and back
-round to `low` from `max`. It is the same chord home uses on the machine's own default and
-on a standing item, bound here to the task whose page you are standing in; the keys page
-has the whole of it. A worker already running keeps the rung it started with, so the line
-codeaf writes says `task 7 · thinking · high · its next call takes it`.
+to `auto` after `max`. It is the same chord the conversation uses on its own rung and home
+on the next conversation's, bound here to the task whose page you are standing in; the keys
+page has the whole of it. A worker already running keeps the rung it started with, so the
+line codeaf writes says `task 7 · thinking · high · its next call takes it`.
 
 **The header has separate click targets.** Ancestor crumbs open their exact task;
 the root and the `esc/← main` end return to the conversation. The current crumb does
@@ -3798,7 +3873,7 @@ what you see on screen is exactly what went on the wire. It never inlines the wo
 travels is six facts and two addresses, and the model follows either address if it needs
 more.
 
-Unknown tokens are left alone in silence — `@santosh` is a person, `@internal/x.go` is a
+Unknown tokens are left alone in silence — `@dev` is a person, `@internal/x.go` is a
 path. A task mentioned twice gets one block. A slug pasted whole and submitted in the same
 beat resolves against what is already in memory, so it may stay the plain word you typed.
 
@@ -3853,7 +3928,7 @@ That is why coordination over pieces YOU handed out is not moved into a task (*W
 pieces you handed out does not move your answer*).
 
 Nothing asks you about those. **A sub-task starts without a card:** the countdown card is
-how a person redirects work, and there is nobody inside a task's own copy to show one to, so a
+how a person redirects work, and there is nobody inside a task's own folder to show one to, so a
 task's own proposals begin the moment they are made. What you see instead is the tree.
 
 Where they show up:
@@ -4226,13 +4301,10 @@ A task that was never read for width at all (`/task solo`, the `single` row, a p
 did not mark wide) says nothing up front and can still split, off the items its own brief
 already names.
 
-**And so can work that runs while you are asleep.** A standing order that fires and starts
-work is on this road too, armed the same last way — off the items its own brief names,
-with no sizing call, because a firing runs on a rhythm you set once and a model call every
-night to re-read the same sentence is a bill nobody agreed to. The tests still decide and
-the plan is still read once before the parts exist, and the machine is still respected: a
-division at 3am on a loaded box is admitted and the parts wait for it. The firing stays open until its parts are home and their spend is on its
-own cost row. The standing orders page has the rest of what an unattended run is.
+**Scheduled work is not on this road.** A run of an automation's work — "every night at 2,
+bump the dependencies" — is a session of its own with no verb for handing work out: it
+cannot start a task, so it never divides, and a brief naming eleven items is done by that
+one run, inside its own time and money (*Automations*).
 
 ## Where the parts show up on the screen, and how to stop them
 
@@ -4281,7 +4353,23 @@ splits.
 `task.parallel` still applies to the whole session: pieces queue behind it exactly as
 top-level tasks do.
 
-## How the bash belt run splits work instead of nesting node tasks
+## Duplicate task titles on the node belt
+
+With `CODEAF_TASK_BELT=node`, `legacy` or `off`, a worker cannot add the same work
+twice anywhere in its task tree. Letter case is ignored; runs of punctuation or
+whitespace fold to one space:
+`Read: the LAW!` and `read-the law` name the same work. Ancestors, siblings, cousins and
+finished tasks all count; a cancelled task's title may be reused. A division naming
+the same work twice is refused whole, before any part starts. Quick tasks use the same
+check. Separate conversation tasks have separate trees; a person's typed task stays
+exempt.
+
+The refusal says `no: this run already has a task named "Read: the LAW!" (7), so nothing
+was added.` It tells the worker to do that work in its own hands, or name different
+work for what is different. The shared tree money limit is described above under
+*The per-task limit covers the whole task tree*.
+
+## Bash belt work splitting instead of nested node tasks
 
 With the switch unset, or `CODEAF_TASK_BELT=bash`, a task uses the run engine instead of the node tree.
 Run workers have neither `quick_task` nor `propose_task`; they split with `plandb split`.
@@ -4289,13 +4377,13 @@ The plan store allows up to 256 tasks in one added batch and 1024 tasks in one r
 A composite worker can wake at most four times to integrate its children. The node
 tree's 3/20 bounds do not apply to that run.
 
-## How many tasks run at once — can I have it do two things at the same time, can you work on several parts of my answer at once
+## How many tasks run at once, where is task.parallel, where is the tasks at once setting, can I have it do two things at the same time, can you work on several parts of my answer at once
 
 **There is no limit by default.** codeaf does not cap the number of tasks running at the
 same time.
 
 The setting `task.parallel` exists for anyone who wants a number anyway — settings panel
-(`ctrl+,` or `/settings`), category "spending". Blank means no limit. A cap is a queue and
+(`ctrl+,` or `/settings`), under Tasks as `tasks at once`. Blank means no limit. A cap is a queue and
 never a refusal: work past the cap waits and starts when a slot frees, and while it waits
 its roster row says `waiting · slot` on its hint line, and it sits under `Queued`, which
 starts folded to its heading.
@@ -4327,8 +4415,9 @@ the governor cannot say anything and therefore never holds. On those machines
 
 Separately, a task that is already running can be held by the provider's own pacing. Its
 row reads `waiting · rate limited` until the calls get through — or until the task's
-patience runs out, which is **four and a half minutes** of trying, machine after machine;
-your own turn gives up sooner, at **90 seconds**. Neither is a number of attempts: it is
+patience runs out. With hosted defaults, that is **four and a half minutes** of trying,
+machine after machine, and your own turn gives up sooner, at **90 seconds**. A local
+endpoint gets ten times the hosted figure by default. Neither is a number of attempts: it is
 how long, and nothing counts tries. See how-tasks-run.
 
 The frontier used to hold two tasks at once. Two was a guess standing in for a resource
@@ -4391,6 +4480,13 @@ today's crew spend ($5.01) has reached the daily cap of $5.00 · raise it or tur
 The day turns over at midnight on this machine's clock, and the spend starts again from nothing.
 
 ## Naming a model for one task
+
+The chat sets `model` on `propose_task` (or `quick_task` on the node task engine).
+That argument overrides `task.model` and the crew worker for this task only; it does
+not change a profile pin or the conversation model. Work descendants inherit the
+nearest named model if the task splits; planning and checking keep their crew seats.
+Ask for a model in the task request,
+not a global `/crew pin` workaround.
 
 You ask in words — "let opus do this one", "run that on gpt-5". There is no key, command or
 field for it: the model that grooms the work sets the model on the proposal. The word may
@@ -4576,7 +4672,7 @@ not a shortlist: `"claude" matches several models — say which: a, b, c, d.`
 No proposal reaches you until that is settled. The model can name one of the ids the
 refusal offers, or leave the model out so the work runs on the default.
 
-## Stopping a task — how to cancel or kill running work
+## How do I stop a running task — stopping a task, how to cancel or kill running work
 
 **`x` stops it, and it asks first.** Press `x` over an empty message box: with the roster's
 cursor on the task, or inside the task's room, or — when the roster does not hold the
@@ -4604,9 +4700,9 @@ Strip chips do not carry a stop button.
 **There is one other way to stop a task, and it asks no card.** On the **sessions** place
 (`ctrl+.`, `/history`), `→` on a task this conversation is holding opens the row's verbs and
 draws `s stop it`; `s` then ends it. That is two deliberate presses with the word on screen
-for the second of them, which is what the card protects `x` from being without — and the
-card cannot be drawn over a full-screen place anyway, so it would be a question nobody could
-see. It uses the same door in the engine and answers with the same sentence.
+for the second of them. It uses the same door in the engine and answers with the
+same sentence. On Sessions, `x` means permanent deletion instead, with its own
+confirmation card.
 
 **What stopping does.** A task that is RUNNING has its worker cut off where it stands: the
 turn it was in the middle of ends, and the task settles as `stopped`. A task still QUEUED
@@ -4683,6 +4779,18 @@ Nothing is thrown away: on every ending except a clean merge the branch is kept 
 and what the task made is committed onto that branch before it lands — so the files it
 produced are listed under `changed:` and `git merge task/…` brings them over. The merge is
 never done for you, because only work that was checked reaches your branch.
+
+## Stop a running task and its open run children
+
+Use `x` on the task's row or in its room over an empty box, then choose `stop it`.
+Stopping a run ends every still-open task in its store, including workers mid-step and
+open children whose root already finished. Earlier completed results keep their endings.
+Task lists reflect the store's stop while the last workers return, so those parts no
+longer read as running.
+
+Starting a new run also ends open children retained below an earlier completed root,
+preserving that root's result. A later stop can clear lingering children in an older
+retained store without changing the newer run.
 
 ## Continue task N — keep going on a failed or finished task, No task 1 in this project
 
@@ -4821,20 +4929,28 @@ stopped being a question — the card draws them beside an answer or not at all.
 line every question leaves, `✓ <the card's head> → accept · you · 14:02 · c change`:
 the pick in the card's own words (`accept`, `not right`, `resolve it`, `drop it`), who
 decided — `you`, `codeaf, on your settings` when the model settled it, `another window`
-when somebody else got there first — and when. The report under the second card then
+when somebody else got there first — and when. The task's retained report then
 leads `you took this as done` or `incomplete — you said it is not finished`. After `[d]`
 nothing is decided yet: the answers stay drawn and the reason row reads `codeaf is
 deciding`.
 
-The card's own head is **not** rewritten — it is the record of how the work came home, kept
-branch and all. What follows is a **second** card, when the task re-settles into `done` or
-`incomplete`, saying what became of the work. The transcript then reads as what happened:
-this landed as your call → you took it as done → `task 7 done · merged`.
+The decision receipt stays visible. When the task settles into `done` or
+`incomplete`, its routine completion folds into `background work`. Open that
+disclosure with `ctrl+e` to read the named task row and its settled state, then
+`open result` to read the report, including the reason it was refused. A landing
+whose work remains on a kept branch stays visible with `branch kept · <branch>`.
 
 **You can also just say so.** "accept task 7", "that one isn't finished" both work: codeaf
 holds the same door through its `tasks` tool, and whichever of the two is used first wins.
 The other finds the question already gone and says `already answered` rather than raising
 an error.
+
+## Saving task progress and desktop settings on Windows
+
+Task checkpoints and session, project and desktop records wait up to 630 ms when
+a Windows reader briefly has the old file open. A lasting failure keeps the old
+file and the writer's usual error handling. A task checkpoint failure is still
+logged as `session: could not write the task checkpoint` with its path and cause.
 
 ## The task has a conflict — conflicts with your branch, resolve it or drop it
 
@@ -4923,6 +5039,27 @@ This road used to read `conflicts with your branch`, which was untrue — there 
 of yours in it — and `[a]` spent a merge round, which merges *branches* and cannot see an
 untracked file at all, so it refused a second time in exactly the same words.
 
+## Resolving a local task's untracked file conflict after restarting
+
+A finished local task whose landing meets your untracked file stays `your call`,
+with its branch kept. Reopening the same conversation after a restart keeps the
+question: `your folder already has files the task wrote: <files>`. It does not
+run the task again or merge anything until you answer.
+
+Choose `a resolve it`, or ask the conversation to accept that task through
+`tasks` with its `id` and `resolve: "accept"`. For example, if both wrote
+`COLLISION.txt`, the task's version lands as `COLLISION.txt` and your exact bytes
+are kept in `COLLISION.txt.yours`. If that name already exists, your copy takes
+the next free name, such as `COLLISION.txt.yours.2`. `n drop it` takes nothing
+and keeps the task's branch.
+
+The task's room and main card both say `your call` until the landing is settled.
+Resolving keeps your bytes even when the workspace and system temporary folder
+live on different filesystems. If a file cannot move, the refusal names the
+filesystem's reason after `could not move your copies:`. If putting a copy back
+fails, `remaining copies are kept in <folder>` names where it is held; keep that
+folder until you have recovered your copy.
+
 ## Tell it something instead of answering — s tell it, and why saying looks good does not accept
 
 `s tell it` is the third chip on **every** `your call` card, and it is not a third answer.
@@ -4966,8 +5103,8 @@ it was going to be decided in is gone and nothing is going to finish that though
 
 ## Can codeaf decide on its own — can the chat decide on its own, stop asking me about tasks that need a look
 
-Yes. The setting is **`task.settle`**, in `/settings` under Session as
-`who settles work that needs a look`, and it takes two words:
+Yes. The setting is **`task.settle`**, in `/settings` under Tasks as
+`when task results need a decision`, and it takes two words:
 
 | Value | What happens when a task lands as `your call` |
 | --- | --- |
@@ -5162,7 +5299,7 @@ stop, one word, wherever you reach it from.
 
 Pressing `x` on a run that has already finished does nothing but say so.
 
-## The sessions place — tree lines, project column, folds, and the time-window keys
+## The activity page — tree lines, project column, folds, and the time-window keys
 
 The **sessions** place lists conversations and their nested work across projects, under
 **running** or **completed**. The whole conversation moves together. Both sections and
@@ -5220,7 +5357,7 @@ same word. The row's kind is not drawn, and its cost is available in the detail 
 `←` folds the branch under the cursor and `→` opens it again. When you fold one, the
 section heading says how many rows are hidden, such as `completed · 4 folded away`.
 The list scrolls through every conversation tree selected by the time window.
-This includes tasks from the run store. The side column inside a conversation has its own groups: Done starts folded, and opening it shows every task row its heading counts, including separate attempts at the same request. That column does not change the Sessions page's folds or chronological order.
+This includes tasks from the run store. The side column inside a conversation shows active work and decisions only. Completed attempts remain on the Tasks page, with their original order and results.
 
 Type to filter; every section narrows at once, and a section the query empties is not drawn.
 The one printable keys that are not the filter are `1` and `2` over a row the pane is offering
@@ -5282,14 +5419,27 @@ A task's **page** shows everything below it under its steps the same way, each
 with its live step while its worker is on one. Opening a row (`enter`) and
 leaving a note are unchanged by the tree.
 
-## Why is this group one line? — Done folds its task rows
+## Where did Done go — completed work stays in Tasks
 
-The side column puts each task under Running, Queued, Waiting or Done. Running
-stays open; the other groups start folded to one heading, such as `Done 2 ▸`.
-Press the heading or use `enter` on it to see its task rows (`Done 2 ▾`). Every
-task the heading counts gets a row, even when two attempts at the same request
-have the same title. A run's parts fold with the task row that carries them.
-Press a task row to open its page and see the work inside it.
+The sidebar is for active work and unresolved decisions. It has no Done or Ended
+fold. Click its `Tasks` heading to open results and history on demand. Finished tasks
+keep their results, reports, files, branch and run details; hiding routine completion
+receipts never deletes their records.
+
+A moved chat keeps the same finished task in Tasks even when its checkpoint has
+only completed runs and no plan nodes. The activity page lists the chat once and
+uses the task's settled state. When the transferred local worker journal is
+present, its transcript remains readable without the original plan database.
+
+## Read finished task steps and transcript after moving to another computer
+
+Open `/task`, select the finished task and press `enter`. Its saved steps and
+worker replies open expanded, including on macOS and when the chat lives under
+a temporary folder. The `transcript` tab shows that worker's conversation;
+`work` shows the working copy when it is available. If the copy is gone, the tab
+says `the run's working copy is not here any more`; return to `transcript` to
+keep reading. Finished history is read-only, offers no task actions, and never
+starts the task again.
 
 ## What does queued behind it mean? — open tasks are waiting on this one
 
@@ -5320,7 +5470,7 @@ conversation is the way today.
 
 ## Preview a task without opening it — the record beside the list, seeing what a task did, and answering a task from the list with 1 and 2
 
-On a terminal **110 columns or wider** the sessions place splits: the list keeps the left, a dim
+On a terminal **110 columns or wider** the activity page splits: the list keeps the left, a dim
 rule divides it, and the right is the record of whatever row the cursor is on. Nothing is
 opened and nothing is lost — walking down with `↑` and `↓` changes what the pane shows, and the
 list stays exactly where it was.
@@ -5419,8 +5569,10 @@ filter`. That is where your letters land — there is no message to send from th
 every printable key goes to the filter. `backspace` takes one back, `ctrl+u` clears the box,
 `ctrl+w` takes a word.
 
-The query is matched against the task's name, the main chat's title, the state word and the
-file paths the work touched. Every section narrows at once, and a section the query empties
+The query selects whole conversations by conversation name, project name or path, or any
+nested task name. A match keeps all tasks in that conversation, with their nesting intact.
+Conversations with no tasks can match their own name or project. Every section narrows at
+once, and a section the query empties
 is not drawn at all. A query that matches nothing keeps the page's own heading and count and
 says `nothing matches` under the list — there **is** work here, and your words are hiding it.
 
@@ -5431,58 +5583,27 @@ come back exactly as you left them.
 **`esc` clears the filter first and closes the place second**, which is why the foot says
 `esc clear the filter` while one is on.
 
-## The foot of the sessions place, and the one verb on its row strip
+## The foot of the activity page — x delete, row verbs and stopping work
 
-The last line of the sessions place is assembled from the clauses that are **true of the row
-under the cursor**, and never from a fixed sentence. Over a task this window is running it
-reads
+The foot names the actions available for the selected row. `enter` opens its
+conversation, task room or saved record. `→` opens its verbs. An expandable row
+also offers a fold control. Type to filter; `esc` clears a filter before leaving
+the page. `tab` selects the next place.
 
-```
-enter open its room · → verbs: stop it · type to filter · alt+. map · tab next place
-```
+Every saved conversation, task and subtask row offers `x delete` when its engine
+supports deletion. With no filter being typed, `x` opens the confirmation directly;
+it also appears in the row's verbs. The top border asks `Stop work and permanently delete?`, with `cancel` selected by default and `delete`. `enter choose`
+and `esc cancel` appear at the bottom right. Deleting a conversation removes all
+its tasks. Deleting a task removes that task and its contained subtasks; a leaf
+removes only itself. Other tasks are kept. Unfinished work that requires a deleted
+prerequisite becomes incomplete, including its dependent chain; completed results
+are preserved. A suggested dependency is advice and does not cancel work when
+deleted. These rows have no close or reopen action.
 
-The last two keys are on every place and the router adds them. What comes before them
-changes with the cursor:
-
-- `enter open its room` over a task **this conversation is holding** — it has a room.
-- `enter go inside it` over work **another conversation ran** — no room exists, so `enter`
-  opens the record card instead.
-- `enter go to that conversation` over work running in a conversation **this terminal is
-  already holding**: the row switches to it and stands in that task's room.
-- `enter read it as it runs` over work running in a conversation **the local engine holds**
-  but this window is not in — the read-only page described in *Opening a task another window
-  is running*.
-- `enter about that window` over work this machine cannot reach at all, which opens the card
-  naming where it is.
-- `→ verbs: stop it` **only while the row has that verb** — see below.
-- A row whose work has raised something for you answers on the same line, behind the door:
-  the foot reads `enter open its room · hello.txt · waiting in this conversation · alt+y`,
-  with the page's own clauses — the fold, the verbs, the filter, the way out — giving way
-  first when the width runs short. The row keeps its door, and the question keeps its way
-  in, on the one line the foot draws them on.
-- `→ what ran under it` or `← fold it back up` over a fold, whichever the fold is not.
-
-The final clauses describe the **page** rather than the row:
-
-- `esc close` returns to the conversation when the filter is clear.
-- `type to filter`, because nothing else on the frame says that a letter goes into the box on
-  the control row rather than to the page's own keys. While a filter **is** on, that slot
-  says `esc clear the filter` instead — the one fact the box itself cannot show is that esc
-  now means the filter and not the page.
-
-**`→` opens the row's verbs, and the sessions place has exactly one: `s stop it`.** It is
-offered over a task **this conversation is holding** that is still `queued` or `running` —
-the same work the roster's own `x` can end, through the same door in the engine, and it
-answers with the engine's own sentence (`stopping task 7 — its branch is kept`). A settled
-task has nothing left to stop, work another conversation ran has no live worker here, and a
-session whose engine has no cancel door is offered nothing — in every one of those cases the
-verb is **absent**, and the foot does not name it.
-
-**It asks no confirmation, and that is deliberate.** The confirmation card guards `x`, which
-is one bare keystroke over a list; on the strip the word `stop it` is drawn on screen and
-only then does `s` mean anything, which is two deliberate presses with the verb in front of
-you. The card is also not available here: it is drawn in the conversation's chrome, and a
-question raised over a full-screen place would be one nobody could see.
+A running task may separately offer `s stop it` on its verbs strip. That ends the
+work and keeps its saved record and branch, through the same engine door used by
+stopping it in its room. The strip asks no extra confirmation: `→` first exposes
+the action, then `s` chooses it. A task that has settled has nothing left to stop.
 
 ## Retry an incomplete or errored task — enter retry on its task screen
 
@@ -5506,6 +5627,13 @@ offer Retry.
 The existing task updates in place in the sidebar, task list, card and conversation
 receipt. It keeps its ID, original assignment, branch and journal. Earlier attempts stay
 in the journal; the current status and outcome follow the new attempt.
+
+**A handed-over task that failed or was stopped is retried as a new task.** Its row is a
+run's, not a task of this conversation's tree, so Retry starts the same instructions
+again as a new task with its own number, through the same start as any hand-off: the
+machine, the day's limit and the task limit still apply. The stopped row stays as it
+ended, names the task that took its work on, and offers Retry no more. A row that kept
+no instructions offers no Retry.
 
 **`continue` also re-arms the same task.** A failed or finished task can be
 continued by saying `continue task 7`, or by the `tasks` tool with `id` and `continue`.
@@ -5566,7 +5694,7 @@ row merely because both tasks have the same number.
 
 ## Why another conversation could not open
 
-If the owner refuses the connection or answers for a different conversation, codeaf
+If the conversation refuses the connection or answers for a different conversation, codeaf
 opens the task's read-only card with the reason and the owning window's details.
 Return to the list to retry, or go to that window. Local design progress never
 updates a foreign task page with the same number. The next-running-task arrow
@@ -5629,8 +5757,8 @@ runs and background jobs, including a chat held in the background. Other
 conversations are untouched. The card says `the reply, tasks and jobs stop;
 nothing is deleted` when it knows about tasks or jobs. Cancellation news cannot
 wake another reply. Only a fresh user message resumes work once cancellation
-finishes; reopening the tab does not. Stopping does not delete standing orders
-or change what quitting the whole app means.
+finishes; reopening the tab does not. Stopping does not delete or pause an
+automation, or change what quitting the whole app means.
 
 ## Accepting a saved task after its Git registration was released
 
@@ -5738,6 +5866,9 @@ no four lines.
 ## A task waiting on a busy machine after restarting the engine
 
 An ordinary task backed by its plan resumes when its conversation opens again.
+In the desktop app, a task whose chat the app's quit or crash stopped mid-turn
+does not: it stays interrupted until you press Continue on that chat's
+"Interrupted" line (see "Quitting the desktop app mid-reply").
 A task waiting for machine capacity keeps its accepted brief and exact folder,
 and waits at the same admission gate. It takes no folder lock or branch while
 waiting. A task that had already started uses its recorded working copy and plan;
@@ -5755,3 +5886,155 @@ before its cost was saved also stays interrupted: inspect the saved work before
 asking again. Its cost is never guessed or reset to make it resume, it is never
 counted as completed, and its folder is never guessed. Programs that had already started keep their existing
 interrupted-program behavior; this restart rule concerns ordinary planned tasks.
+
+## App task proposals, Hold, typing, and irreversible tasks
+
+The app's Tasks panel reads the engine's own task tree, progress, spending and
+steps, and a conversation the app is not holding still lists every task its
+folder's `tasks.json` holds, finished ones included; one the conversation left
+running when it closed is listed as failed with the result `Interrupted`. A
+proposed task in the app starts after 12 seconds by default; the app's own
+*proposed task clock* setting changes that, and the terminal's
+`task.autoapprove_seconds` is not read by the app. **Hold** and typing in one proposal remove only that task's
+clock. Other proposals keep their own deadlines. Leaving the tab does not hold
+anything. Start it answers immediately; No leaves a "Declined by you" receipt.
+A proposal marked `irreversible:true` never gets a clock. Without a watching
+session, it refuses with "this task needs your answer in a watching session".
+
+The app's task ids include their agent (`<agent>:1`), so task 1 in two agents
+is two separate objects. A stale expected state or version refuses with
+"stale: that task changed; open it again". Refresh that task before answering again.
+
+## App task notes, Change the brief, Pause, and your call
+
+A note reaches a running task through its existing steering lane. Its
+`read_at_step` stays absent until a model request carries those words. Each
+note says who left it — you or the task — from the engine's own record, and a
+note from a record that never said stays unlabelled rather than being given to
+you. An opened task shows the result, changed file paths, work log, notes and
+brief. Change the brief sends new instructions to the same task; the original
+task contract remains on its record. Plan tasks use their existing note and
+brief writers; they omit a step receipt when the engine has no such fact.
+
+## What a task's work log knows about each step
+
+The work log is one row per step, carrying that call's own facts: the tool, the
+command, when it started, how long it took, its exit code and the tail of its
+output. They are read back from whichever record the task has — the live ring
+while it runs, its journal after a restart, a handed-over run's trajectory —
+and a fact appears only where it was recorded. A step still running has no
+duration and no outcome; a step a killed session left unsettled has neither
+either; a step whose record kept no exit code is not reported as having passed.
+
+A step from an older record that kept a command and nothing else about it stays
+one plain line with its own words. It is not given a tool name, because nothing
+on that record says which tool ran.
+
+A task says how many steps it took when some record counted them, and says
+nothing at all when none did. "Took no steps" and "nobody counted" are
+different facts and are kept apart; a surface showing the second as `0 steps`
+would be claiming a count that was never made.
+
+Pause lets the current request or action finish and holds the next request or
+action. Resume releases it. Stop keeps the work already written. The per-task
+cap is the saved one, $5 when nothing was saved, and the engine stops further
+worker calls at that cap.
+
+A task at **your call** has no clock. Accept takes the work as done. Not right
+and Tell it… reopen the same task, with your words. Recheck asks its checker
+again. Let it decide hands this decision to codeaf through the existing task
+decision door. These five actions do not answer an unstarted proposal.
+
+## Undo a quick task, file hashes, and promotion before tests or file 31
+
+A quick task keeps each regular file's bytes before its first write and its
+latest after bytes in its private engine checkpoint. Repeated writes keep the
+same original. The app shows its paths and SHA-256 hashes, never the saved
+bytes. An absent file has an empty hash; an empty file has a real hash.
+
+Undo is available for an ended quick task, including one you stopped. It checks **every** after hash
+first. If any file changed, it restores nothing and lists `changed_since`,
+with "Can't undo cleanly: 2 files changed since" for two paths. Otherwise it
+restores every original file, including its permissions, and removes files
+that the quick task created. The bytes and hashes survive an engine restart.
+
+Before writing the 31st distinct file, the worker asks to become a full task.
+It also asks before **any shell call that could change something**, including
+tests hidden in scripts or aliases, before workspace restores or merges, and
+before media creation. Shell effects cannot be counted safely, so only a
+command that cannot change anything — a search, a listing, `git status`, never
+a compound line — runs inside a quick task; that is how a rename finds every use
+without becoming a full task. In the desktop app quick tasks are always
+offered, even where full tasks are runs.
+There is no clock on this promotion. Promote starts an ordinary task after
+the quick worker leaves, continuing in the same folder with its existing
+edits and the blocked action in its brief. Cancel stops the quick worker and
+keeps its edits. Promote is also available before the limit is reached.
+
+## Why did the chat hand off a reading — can that reading ask to become a task?
+
+When the chat hands a set of file reads to a quick task on its own, that worker
+can only look with `read`, `ls`, `grep` and `find`. It cannot write or edit files,
+run shell commands, create media, restore or merge a workspace, or ask you a
+question. A refused call tells it which reading tools it can use and that
+nothing ran. Ordinary quick work you or the model starts still asks before
+becoming a full task.
+
+The reading's distilled answer comes back as the first read's result. If the
+reading fails, says nothing or waits too long, the chat reads inline; moving
+the reply to a task lets its reading go. Neither a finished reading nor one
+the chat abandoned sends a separate landing message.
+
+Quick work has its own app surface, separate from the task list and task search.
+A quick task that ended without finishing says `stopped`, keeps the files it
+changed and can still be undone. It says `done` when it finished or became a
+full task. These endings survive restarting the engine; a settled quick task
+never offers a promotion it is no longer waiting for.
+
+## A reply running long in the app, and moving it to a task
+
+In the desktop app a running reply is never moved to a task on its own: the
+checkpoints that move a long or wide reply in the terminal stand down. After
+three minutes the app is told the reply is running long, with how many steps
+it has taken, and offers to move it. Moving it waits for the reply's next step,
+writes a brief from what it has done, and continues the work as a task; a reply
+that finishes first simply finishes.
+## Crew details and run again with a stronger crew on the task result
+
+Open a finished task result in Tasks to read its crew, model seats, provider, estimate,
+actual spending and any stop cause. Those details do not appear as separate chat receipts.
+When the current conversation can run the selected task again, the result offers
+`r run again with a stronger crew`. Press `r` or click that action to retry that exact
+task, rather than whichever task finished most recently. The action is absent for running
+work, another conversation's task, a program, or a crew stopped for a key or credit issue.
+Existing ordinary retry and `/redo stronger <id>` controls remain available where supported.
+
+## Processes and finished process logs — /processes
+
+Use `/processes` to open this conversation's processes on demand, including completed
+ones. Click a row or select it with the arrow keys and press Enter to open its log page.
+Escape from a log returns to the list; Escape again returns to chat. `/processes <id>`
+opens that process directly. The existing log controls still copy its path, put output
+in your message and stop a process while it is running. Finished processes never stay
+in the active-work sidebar or add an ended count.
+
+## Open a finished routed task's result or its full output
+
+Opening a finished task with a routed crew shows its result card, with the produced
+answer, report, crew models, cost and retry actions in one place. Use `o open full output`
+or click that action to open the existing task transcript room. Tasks without routed
+crew details keep their ordinary room door. An old record with no crew details does not
+invent them; reopening its owning conversation restores the details its checkpoint kept.
+
+## A conversation time limit ended my task — incomplete versus stopped
+
+A time limit you set ends the conversation's tasks as `incomplete`, with the reason
+`a time limit you set stopped it`. Pressing Stop yourself ends them as `stopped`.
+This applies to tasks and runs already underway when the conversation reaches its limit.
+
+## A saved run asks me to accept it or say it is not right
+
+If a plan finished before a restart but its final checks and landing were not
+recorded, inspect the saved working copy. On the task page, accept it or say it
+is not right, or ask the conversation to do so. The saved result alone does not
+say that the final checks passed.

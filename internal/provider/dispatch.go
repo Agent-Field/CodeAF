@@ -20,6 +20,8 @@ import (
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/lane/control"
 	"github.com/Agent-Field/codeaf/internal/trace"
+
+	"github.com/Agent-Field/codeaf/internal/providerhttp"
 )
 
 // waitContext is in media.go: one timer, stopped on the way out, so a retry
@@ -32,7 +34,7 @@ import (
 // next, and the one place a request for a completion reaches the wire
 // (`TestOneDispatcherSendsForACompletion`).
 //
-// WHAT IT REPLACED (docs/design/recovery/DESIGN.md §2 problem 1 and §4). Eleven
+// WHAT IT REPLACED. Eleven
 // controllers on one request path each owned a budget none of the others could
 // see — three transport faults here, six or sixty paced sends here, two minutes
 // or ten of pacing here, eight free moves here, four arms in hedge.go, seven
@@ -67,7 +69,7 @@ const (
 
 // ── THE BODY IS WRITTEN PER ATTEMPT, NOT PER CALL ───────────────────────────
 //
-// THE MEASURED FAILURE (the census, docs/design/recovery/census-20260910.md §6).
+// THE MEASURED FAILURE (the census, the implementation §6).
 // This loop used to be handed one encoded body above it and send those same
 // bytes again on every attempt. The bytes carry `provider.order`, `provider.only`
 // and `provider.ignore`, so "again" meant "to the same machine": 53 % of the
@@ -198,7 +200,7 @@ func (c *Client) dispatchPlan(ctx context.Context, request *ai.Request, knobs ca
 	model := c.modelFor(request)
 	plan, held := callPlanFrom(ctx)
 	if !held {
-		plan = lanes.PlanFor(lanes.Choice{}, lanes.Pace{}, RoleFrom(ctx), dispatchNow())
+		plan = c.stretchPlan(lanes.PlanFor(lanes.Choice{}, lanes.Pace{}, RoleFrom(ctx), dispatchNow()))
 	}
 	plan.Model = model
 	// THE SET IS THE REQUEST'S OWN AND NOT THE CHOICE'S. A rescue's demand and a
@@ -227,7 +229,7 @@ func (c *Client) dispatchPlan(ctx context.Context, request *ai.Request, knobs ca
 		plan.Moves = control.NewMoveLog()
 	}
 	if plan.Deadline.IsZero() {
-		plan.Deadline = dispatchNow().Add(RoleFrom(ctx).GiveUp())
+		plan.Deadline = dispatchNow().Add(lanes.Stretch(RoleFrom(ctx).GiveUp(), c.patience()))
 	}
 	return plan
 }
@@ -260,9 +262,17 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 	tellRetiredPins(ctx)
 	tellUncarriedPins(ctx)
 	tellTakeover(ctx)
-	if gate := c.config.RouteGate; gate != nil {
-		if err := gate(ctx, c.modelFor(request), callTag(ctx)); err != nil {
+	// OBSERVED SENDS ARE COUNTED PER Do, SO THE DOOR MUST BE ONE THIS FOUNDATION
+	// CAN COUNT (attemptobserver.go). Unobserved, this is one context lookup.
+	observer := actualObserverFrom(ctx)
+	if observer != nil {
+		if err := c.RequireActualAttemptCoverage(); err != nil {
 			return nil, err
+		}
+		// The attempt's identity is the trace's per-send ID; a send without a
+		// trace (the document parser) has none to name.
+		if knobs.trace == nil {
+			return nil, &UnsupportedAttemptSurfaceError{SurfaceDocument, "this send carries no attempt identity"}
 		}
 	}
 	var lastErr error
@@ -273,6 +283,11 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 	// came back as a timeout.
 	ceiling, _ := c.ceilingFor(request, knobs)
 	httpClient := c.clientFor(c.modelFor(request), stream, ceiling)
+	if observer != nil || knobs.quotedPrice != nil {
+		// A followed redirect is a second paid send that no single Do can see, so
+		// an observed send hands the 3xx back instead (it is then an ordinary error).
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	// The address is part of the bound billing door. It changes only for the
 	// one separately authorised plan overflow below; every ordinary retry and
 	// endpoint move stays on the address the service was connected to.
@@ -467,6 +482,11 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 		// the end of it (calllog.go). The count lives on the knobs rather than
 		// here because a call that is repaired or relaxed comes back through
 		// this loop with a new body and the same trace.
+		if knobs.trace != nil {
+			knobs.trace.attemptBase = currentBase
+			knobs.trace.attemptBilling = c.attemptBilling(usingOverflow)
+			knobs.trace.attemptBilled = true
+		}
 		knobs.trace.begin()
 		if attempt > 0 && switchedDoor {
 			// A BILLING-DOOR SWITCH IS NEITHER A RECONNECTION NOR A RETRY. The
@@ -633,6 +653,27 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 			cancelAttempt()
 			return nil, err
 		}
+		// Recheck after every wait, including the limiter, because another call
+		// may have spent the daily allowance while this attempt was queued.
+		if gate := c.config.RouteGate; gate != nil {
+			if err := gate(ctx, c.modelFor(request), callTag(ctx)); err != nil {
+				sharedLimiter.release(false, 0)
+				cancelAttempt()
+				return nil, &AttemptDeniedError{Cause: err}
+			}
+		}
+		// THE ONE PLACE A SEND IS ADMITTED: after the request is built and the
+		// limiter has let it through, and before anything is written to the log
+		// or the watchdog, so a refusal leaves no trace of a send that never was.
+		var handle *attemptHandle
+		if observer != nil {
+			var err error
+			if handle, err = c.admitAttempt(ctx, observer, request, knobs, usingOverflow); err != nil {
+				sharedLimiter.release(false, 0)
+				cancelAttempt()
+				return nil, err
+			}
+		}
 		// AND THIS ATTEMPT GETS ITS OWN CONTROLLER. Every send of every request is
 		// watched, and it is watched from the moment its own bytes leave — see
 		// EVERY ATTEMPT IS WATCHED in armwatch.go for the 363-second attempt whose
@@ -649,7 +690,13 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 			ctx: ctx, request: request, knobs: knobs, stream: stream,
 			attempt: attempts, began: attemptBegan, phase: calllog.PhaseStart,
 		})
-		response, err := httpClient.Do(httpRequest)
+		if knobs.quotedAttempt != nil {
+			*knobs.quotedAttempt = true
+		}
+		response, err := providerhttp.Do(&httpClient, httpRequest)
+		if handle != nil {
+			handle.afterDo(ctx, err, response != nil && err == nil)
+		}
 		if err == nil && response != nil && response.StatusCode == http.StatusPaymentRequired {
 			// Every call shape passes this transport door, including reflexes,
 			// titles, tasks, and the affordable retry itself.
@@ -674,13 +721,16 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 			// A cancelled or expired parent is a decision, not a fault. Retrying
 			// it would burn the remaining deadline on calls that cannot land.
 			if ctx.Err() != nil {
+				if sent.Load() {
+					c.settle(ctx, c.modelFor(request), nil, receiptTornReason, 0, knobs.trace)
+				}
 				return nil, fmt.Errorf("execute request: %w", err)
 			}
 			// A TRANSPORT MAY KNOW THE CREDENTIAL IT OWNS IS FINISHED. That is
 			// not a reachability fault and cannot improve under this dispatcher's
 			// machine walk; preserve the typed cause for the session's person-facing
 			// sentence and return after the one request that established it.
-			if terminalTransportFailureFrom(err) {
+			if knobs.quotedPrice != nil || terminalTransportFailureFrom(err) || providerhttp.IsBoundary(err) {
 				return nil, fmt.Errorf("execute request: %w", err)
 			}
 			lastErr = fmt.Errorf("execute request: %w", err)
@@ -740,11 +790,23 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 			continue
 		}
 		connectionPasses = 0
+		if observer != nil && response.StatusCode >= 300 && response.StatusCode < 400 {
+			// A refused redirect must never reach the content-type learner: an
+			// HTML redirect is not evidence that this client cannot stream.
+			err := &UnsupportedAttemptSurfaceError{SurfaceCompletion, "an observed completion cannot follow an HTTP redirect"}
+			_ = response.Body.Close()
+			sharedLimiter.release(false, 0)
+			cancelAttempt()
+			handle.unknown()
+			c.record(recordFacts{ctx: ctx, request: request, knobs: knobs, stream: stream,
+				attempt: attempts, began: attemptBegan, status: response.StatusCode, err: err})
+			return nil, err
+		}
 		potentialRateLimit := response.StatusCode == http.StatusTooManyRequests
 		// Error bodies can stall too. They are read below before a retry, so
 		// they need the same idle bound as successful streaming bodies.
 		if stream {
-			response.Body = newIdleWatchdog(response.Body, streamIdleTimeout, cancelAttempt)
+			response.Body = newIdleWatchdog(response.Body, lanes.Stretch(streamIdleTimeout, c.patience()), cancelAttempt)
 		}
 		// The provider's comeback instruction is read before the slot goes back,
 		// because it is what tells the limiter how wide this 429's window is:
@@ -756,15 +818,13 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 		// ── A REFUSAL THAT NAMED A MACHINE IS THAT MACHINE'S, AND THE OTHERS
 		// HAVE SAID NOTHING ─────────────────────────────────────────────────
 		//
-		// THE OWNER'S RULING, 2026-09-10: "that is in OpenRouter, that does not
-		// matter — if we get any such error or error in general we need to
-		// recover." An account-policy 404 and a 400 the router RELAYED from the
-		// endpoint it picked are neither a person's mistake nor a fact about the
-		// model: they are one machine saying no, and the answer to them is the
-		// same walk a 429 gets. Until this line they ended the call, and the
-		// rotation that eventually moved was the SESSION's — three whole turns
-		// apart, each learning the same fact over again through the ledger
-		// (refusal_test.go's `TestThreeAttemptsAfterAnUpstreamRefusalReach…`).
+		// An account-policy 404 and a 400 the
+		// router RELAYED from the endpoint it picked are neither a person's mistake nor a fact
+		// about the model: they are one machine saying no, and the answer to them is the same
+		// walk a 429 gets. Until this line they ended the call, and the rotation that eventually
+		// moved was the SESSION's — three whole turns apart, each learning the same fact over
+		// again through the ledger (refusal_test.go's
+		// `TestThreeAttemptsAfterAnUpstreamRefusalReach…`).
 		//
 		// A REFUSAL THAT NAMED NOBODY IS NOT THIS. That one is the router
 		// reading our own bytes and saying no, and every machine alive will say
@@ -773,6 +833,10 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 		// adapter can repair by itself — a knob it guessed wrong about reaches
 		// [Client.sendRepaired] a layer up, and walking it would spend a machine
 		// to discover a fact the memo already answers.
+		if knobs.quotedPrice != nil {
+			sharedLimiter.release(potentialRateLimit, named)
+			return response, nil
+		}
 		var peek []byte
 		if !retryableStatus(response.StatusCode) {
 			if !relayedByAMachine(response.StatusCode) || c.repairable(c.modelFor(request), knobs) ||
@@ -794,8 +858,20 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 		if peek == nil {
 			peek, _ = io.ReadAll(io.LimitReader(response.Body, maxErrorPeek))
 		}
+		// A context refusal needs a smaller request, even when the router names
+		// the machine that refused it. Return it to the conversation before an
+		// endpoint walk can resend the same oversized bytes. A model capability
+		// refusal also belongs to its one repair rather than an endpoint walk.
+		if failure, ok := RefusalFrom(apiError(response.StatusCode, peek)); ok && (failure.Overflow || failure.ReasoningUnsupported) {
+			response.Body = rewound(peek, response.Body)
+			sharedLimiter.release(false, 0)
+			return response, nil
+		}
 		response.Body.Close()
 		cancelAttempt()
+		// A refusal that is walked past carries no usage block, and "refused" is
+		// not "free": the send's price is unknown, never zero.
+		handle.unknown()
 		lastErr = apiError(response.StatusCode, peek)
 		// AND THE COMEBACK IS READ OUT OF THE BODY WHEN NO HEADER CARRIED IT. The
 		// census found `retry_after` recorded on not one row in ten days, while
@@ -892,7 +968,7 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 		//
 		// THE COMEBACK TIME GOES ON IT TOO, because it is the only thing that
 		// makes a repeated send to a refusing machine legal
-		// (docs/design/recovery/DESIGN.md §3). It was recorded on not one row in
+		//. It was recorded on not one row in
 		// the ten days to 2026-09-10, so eleven hundred paced refusals could not
 		// be checked against what the provider itself had asked for.
 		c.record(recordFacts{
@@ -905,6 +981,11 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 		// never reaches the endpoint walk or model chain: it either takes the one
 		// configured metered door, once, or returns its typed pause immediately.
 		if refusal.Kind == refusalPlanPaused {
+			detail := planPauseDetail(refusal.Reset, c.config.PlanOverflowDoor)
+			now := c.clock()
+			postPhase(PhaseNews{Phase: PhasePlanPaused, Detail: detail, Since: now, At: now,
+				Model: c.modelFor(request), SourceID: c.config.SourceID, PlanReset: refusal.Reset,
+				Role: RoleFrom(ctx), Session: SessionFrom(ctx), Subject: NodeFrom(ctx)})
 			useOverflow := c.config.OverflowOnPlanPause &&
 				strings.TrimSpace(c.config.PlanOverflow) != "" && !usingOverflow &&
 				claimPlanOverflow(ctx)
@@ -919,9 +1000,7 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 				pacedSince = time.Time{}
 				continue
 			}
-			detail := planPauseDetail(refusal.Reset, c.config.PlanOverflowDoor)
-			now := c.clock()
-			notePhase(ctx, c.modelFor(request), PhasePlanPaused, detail, now, now, "")
+
 			return nil, &PlanPauseError{
 				Reset: refusal.Reset, OverflowDoor: c.config.PlanOverflowDoor, Cause: lastErr,
 			}
@@ -931,8 +1010,8 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 		}
 		// ── "NOT YET" IS ANSWERED BY GOING SOMEWHERE ELSE ───────────────────
 		//
-		// THE OWNER'S RULING, 2026-09-10: a person must never work around a 429
-		// by switching models themselves. So the three moves, in this order.
+		// The recovery rule: a person must never work around a 429 by switching models themselves.
+		// So the three moves, in this order.
 		//
 		// FIRST, ANOTHER MACHINE, AT ONCE. The refusing machine is off the next
 		// body and the next body goes out with no backoff at all — see [moved].
@@ -1145,7 +1224,7 @@ func demandedThisOne(knobs callKnobs, lane string) bool {
 //
 // IT ASKS [control.Next] FOR EACH RUNG AND WALKS NOTHING ITSELF. It used to be
 // endpoints.go's own `for _, step := range c.relaxationPlan(...)`, which is the
-// seventh of the eleven budgets docs/design/recovery/DESIGN.md §2 counts: a loop
+// seventh of the eleven budgets the implementation §2 counts: a loop
 // with a private length, under a deadline that could not see it, beside a move
 // generator that already knew the rungs. The rungs are the plan's
 // ([control.Plan.Shapes], written from [Client.relaxationPlan], which is still
@@ -1230,6 +1309,14 @@ func (c *Client) recoverFromRefusal(
 			return nil, err
 		}
 		if response != nil {
+			// THE RUNG THAT LANDED IS REMEMBERED WHEN IT WAS THE TOOLS: every
+			// cheaper rung was already on and refused, so this model is not
+			// served with tools here, and the next turn is sent without them
+			// rather than refused again (toolless.go).
+			if step.bit == relaxTools && response.StatusCode < 400 {
+				c.toolless.learn(model)
+				c.leaveOffTools(ctx, model, relaxed, false)
+			}
 			return response, nil
 		}
 		last = payload
@@ -1405,13 +1492,22 @@ func backoffFor(attempt int, providerWait time.Duration) time.Duration {
 // answer with no inside can be — by the adaptive budget and, on a lane we have
 // measured, by that lane's wall.
 func (c *Client) clientFor(model string, stream bool, maxTokens int) http.Client {
+	factor := c.patience()
 	if stream && !c.unstreamable.Load() {
 		client := *c.stream
 		client.Timeout = 0
+		// AND A STREAM'S HEADER DEADLINE IS IN THE CLIENT'S PATIENCE, which is a
+		// property of the transport and so means a transport: the hosted bound is
+		// the original one, and a stretched bound is its clone (localpatience.go).
+		// Only the default streaming transport is swapped. A client built with its
+		// own HTTP client — a sign-in's, a test's — keeps the transport it brought.
+		if factor > 1 && client.Transport == http.RoundTripper(streamTransport()) {
+			client.Transport = streamTransportFor(factor)
+		}
 		return client
 	}
 	client := *c.http
-	client.Timeout = adaptiveCompletionTimeout(maxTokens, c.config.Timeout)
+	client.Timeout = lanes.Stretch(adaptiveCompletionTimeout(maxTokens, c.config.Timeout), factor)
 	if wall, measured := c.completionWall(model); measured && wall < client.Timeout {
 		client.Timeout = wall
 	}
@@ -1435,7 +1531,7 @@ func attemptContext(ctx context.Context, stream bool) (context.Context, context.
 // are worth asking again.
 //
 // IT IS NO LONGER THE WHOLE ANSWER FOR A 4XX, and that is the change of
-// docs/design/recovery/DESIGN.md §3: "a 4xx is a request we built wrong" is true
+// the implementation §3: "a 4xx is a request we built wrong" is true
 // only of a 4xx the ROUTER answered for itself. One it RELAYED is an endpoint's
 // verdict on this request, and the model's other endpoints have said nothing —
 // see [relayedByAMachine] and the walk in [Client.send].

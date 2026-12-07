@@ -1,51 +1,44 @@
 package session
 
 // Memory is what one conversation knows and the next one would otherwise have
-// to be told again.
+// to be told again: a preference, a standing rule, a correction, a decision, a
+// lasting fact about the person, their machine or their project.
 //
-// It used to be a file of lines — ~/.codeaf/v3/memory.md, appended to by a
-// `note` tool, filtered by a `forget` tool, and rendered whole into the system
-// prompt of every turn. That shape had one virtue (a person could read it) and
-// one fatal property: it only ever grew, and everything in it was paid for on
-// every request whether or not the turn had anything to do with it.
+//   - STORAGE IS NOT THE PROMPT BUDGET. Writes remain available after the
+//     working set fills. Local activation selects relevant lines, and explicit
+//     person pins always ride. The footer names how many other lines remain
+//     searchable, so admission never hides the existence of saved knowledge.
 //
-// What replaces it is the store's event-sourced brain (internal/store's
-// memory.go) with a per-turn reflex in front of it (internal/reflex). The
-// arrangement is four moments, and every one of them is optional:
+//   - RETRIEVAL IS LOCAL. Project, current brief and message cues assemble the
+//     block without a model request. Surfacing is recorded once per session;
+//     the existing post-turn call identifies actual use and durable captures.
 //
-//   - BEFORE THE TURN, the store ranks what is remembered against the message
-//     just typed and hands the router a SHORTLIST of eight titles — never
-//     bodies ([store.Store.MemoryCandidates]). The router answers which two or
-//     three of them bear on it, and only those are rendered into the <memory>
-//     block, each stamped with how long ago it was learned. A thousand
-//     remembered things cost the same small call as eight do, where the file
-//     cost all thousand.
+//   - THERE IS ONE WRITE DOOR ([Agent.keep]) and three ways to it: the person
+//     (/remember, /always, the Memories tab), the model's own `remember`, and
+//     the pass after a turn noticing something durable the person said. None of
+//     them asks a model whether to save: the duplicate check is the store's, and
+//     a line the noticing pass says replaces another replaces it.
 //
-//   - AFTER THE TURN, off the person's path entirely, the extractor reads the
-//     exchange and answers whether it held anything worth carrying into another
-//     session. Almost always it did not, which is the answer the gate is shaped
-//     around. It answers a second question in the same call: which of the lines
-//     this turn was shown actually bore on the answer, which is the only thing
-//     the store's ranking counts.
+//   - NOTHING CHANGES SILENTLY. Every line kept, replaced or forgotten by the
+//     model or by the noticing pass says one line in the conversation, naming
+//     where to take it back: the Memories tab lists every line with who kept
+//     it, forgets any of them, and puts back any line that was let go. There
+//     is no forgetting by slash command — the tab is the one place a person
+//     does it by hand, and the model's `forget` is the one place it is asked
+//     for in words.
 //
-//   - WHEN IT DID, the decider settles the new thing against what the store
-//     already holds near it: add it, refine one of them, replace one of them, or
-//     skip. That is what keeps the same preference stated in three sessions from
-//     becoming three rows.
+//   - THE SWITCH GOVERNS AUTOMATIC LEARNING. The person's memory.enabled
+//     row stops noticing and knowledge compilation. Saved lines remain
+//     available and /remember goes on working. Each memory step reads it live.
 //
-//   - AND THE MODEL HAS ONE HAND OF ITS OWN, `remember`, which walks the same
-//     decide-and-apply path synchronously so the answer it gets back is the
-//     title that actually landed.
+// A READ-ONLY POSTURE (an automation's run, [Config.bindingOnlyMemory]) reads
+// the block and does nothing else: no noticing, no verbs, no lines said.
 //
-// THE WHOLE FEATURE IS ABSENT RATHER THAN BROKEN WHEN THERE IS NO STORE. A nil
-// [Config.Memory] is memory off: no block, no reflex call, and no `remember` on
-// the belt — the model does not have the verb. That is what the memory.enabled
-// row turns off, at the door, by declining to open a brain at all.
-//
-// A REFLEX FAILURE IS INVISIBLE. Every call here fails open: the block is empty,
-// the extraction never happened, and the turn is exactly the turn it would have
-// been if this file did not exist. internal/reflex states that law; this is the
-// half of it that has to keep it.
+// A REFLEX FAILURE IS INVISIBLE TO THE TURN. The noticing pass runs after the
+// turn is sealed; a provider that does not answer leaves the turn exactly what
+// it was. A transient failure gets one delayed retry while the session remains
+// open; only an exhausted failure is journaled and said once per window. The
+// exchange is not queued across application restarts.
 
 import (
 	"bufio"
@@ -53,7 +46,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,81 +57,175 @@ import (
 	"unicode/utf8"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/reflex"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/store"
 )
 
 const (
-	// memoryBlockRunes bounds what rides in the system prompt. Roughly 1200
-	// tokens at four characters a token — a dozen remembered lines, which is far
-	// more than any turn has ever needed, and a hard stop against a router that
-	// asks for everything it was shown.
-	memoryBlockRunes = 4800
-
-	// memoryCueWords is the floor below which a message is not routed at all.
-	// "yes", "go on", "and the other one" are continuations: they say nothing
-	// the index could be matched against, and a call made on every one of them
-	// is a call made on half the messages in a working conversation.
-	memoryCueWords = 3
-
-	// memoryListLimit is how many lines /memories prints when nobody narrowed
-	// it. Fifty is a screen and a half — long enough to be the whole answer for
-	// anybody, short enough not to bury a conversation.
-	memoryListLimit = 50
-
-	// memoryNeighbors is how many near things a candidate is judged against. It
-	// is internal/reflex's own figure and the store's own idea of "close".
-	memoryNeighbors = 3
+	// memoryFailureWindow is how long one "couldn't update memory" line buys.
+	memoryFailureWindow = 5 * time.Minute
 )
 
-// memoryBrain is the store this session remembers into, and the one piece of
-// per-turn bookkeeping that goes with it.
+// memoryFull is a refusal for want of room as a person reads it: its words
+// are [MemoryFullWords] said from this conversation, and it still answers
+// errors.Is for [store.ErrMemoryFull].
+type memoryFull struct {
+	err   error
+	words string
+}
+
+func (f memoryFull) Error() string { return f.words }
+func (f memoryFull) Unwrap() error { return f.err }
+
+// memoryRoomWords is where every full-memory receipt sends the person.
+const memoryRoomWords = " · forget a line on the Memories tab to make room"
+
+// MemoryFullWords is the receipt for a change the store refused for want of
+// room ([store.ErrMemoryFull]), said from a conversation whose project lines
+// are kept under here ("" when it has none), named hereName.
+func MemoryFullWords(err error, here, hereName string) string {
+	text := err.Error()
+	if at := strings.Index(text, store.ErrMemoryFull.Error()); at >= 0 && strings.Contains(text, memoryRoomWords) {
+		// ALREADY SAID: a conversation's own receipt, come back over the wire.
+		return text[at:]
+	}
+	return "memory is full " + memoryFullWhere(err, here, hereName) + memoryRoomWords
+}
+
+// memoryFullWhere is which conversations a refused change would overflow:
+// "here" when it is this conversation's block, "for <name>" when the store
+// named another project, and "in another project" when it could not.
 //
-// It sits OUTSIDE a.mu and holds a lock of its own, for the reason the job
-// registry does: its writer is a goroutine that outlives the turn that started
-// it, and it must never contend for the lock [Agent.Interrupt] has to be able to
-// take.
+// OVER --host THE REFUSAL ARRIVES AS TEXT, which carries the project's name and
+// not its owner ([store.MemoryFullError.Error]), so the name is compared
+// instead. A refusal naming no project is read as this conversation's: it is
+// the person's and this machine's lines alone, unless the project it would
+// overflow was kept before lines carried a project's name.
+func memoryFullWhere(err error, here, hereName string) string {
+	var full *store.MemoryFullError
+	if errors.As(err, &full) {
+		switch {
+		case full.Owner == "" || full.Owner == here:
+			return "here"
+		case full.Project != "":
+			return "for " + full.Project
+		}
+		return "in another project"
+	}
+	_, name, named := strings.Cut(err.Error(), store.ErrMemoryFull.Error()+" for ")
+	if !named || name == "" || name == hereName {
+		return "here"
+	}
+	return "for " + name
+}
+
+// memoryFullError is the store's refusal for want of room as this
+// conversation says it ([MemoryFullWords]).
+func (a *Agent) memoryFullError(err error) memoryFull {
+	return memoryFull{err: err, words: MemoryFullWords(err, a.memoryHere(), a.memoryHereName())}
+}
+
+// memoryHere is the owner this conversation keeps project lines under, or ""
+// when it has no project of its own; memoryHereName is that project's name.
+func (a *Agent) memoryHere() string {
+	owner, widened := a.ownerFor(store.MemoryScopeProject)
+	if widened {
+		return ""
+	}
+	return owner
+}
+
+func (a *Agent) memoryHereName() string {
+	_, name, _ := a.projectKey()
+	return name
+}
+
+// memoryTakeBack is the clause every receipt for a change made on the person's
+// behalf ends with: where they go to see it and take it back. It names the tab
+// and not its key, because this is the engine speaking and the key is the
+// surface's to spell.
+const memoryTakeBack = "see or forget it on the Memories tab"
+
+// memoryBrain is the store this conversation remembers into, and the little
+// bookkeeping that goes with it. It holds a lock of its own, outside a.mu,
+// because its writer is a goroutine that outlives the turn that started it.
 type memoryBrain struct {
 	store *store.Store
-	// reflex is the failover memory for this conversation. It lives with the
-	// store because every reflex call is a memory call, and because the
-	// post-turn writer and next turn's router can overlap.
+	// reflex is the failover memory for this conversation's noticing calls.
 	reflex *reflex.Session
 
 	mu sync.Mutex
-	// injected is what the router asked for on the LAST routed turn — id and
-	// title both, because the post-turn pass does not merely count these, it
-	// shows them to the extractor and asks which of them helped
-	// ([store.Store.RecordMemoryOutcome]). It is replaced per turn rather than
-	// accumulated: what a turn retrieved belongs to that turn.
-	injected []reflex.Stub
-	// said holds the dim lines this session owes the person and has had no
-	// stream to say them on. The post-turn pass writes memories after the turn
-	// is sealed and its hub is closed, so a supersession settled there has
-	// nowhere to land; the next turn's refresh flushes them.
+	// said holds the lines this conversation owes the person and had no
+	// stream to say them on: the noticing pass writes after the turn's hub has
+	// closed, so its line is held for the next turn.
 	said []string
-	// imported records that the legacy memory.md has already been looked at.
-	// The rename on disk is the durable answer; this is what keeps a session
-	// from stat-ing the same absent file every turn.
+	// imported records that the legacy memory.md has been looked at.
 	imported bool
+	// overflowSaid records that this conversation has said its block holds
+	// more than fits ([Agent.refreshMemoryLocked]); it is said once.
+	overflowSaid bool
+	// upgradeChecked records that this conversation has asked whether the
+	// machine still owes the person the memory-off notice
+	// ([Agent.noteMemoryOffUpgradeLocked]).
+	upgradeChecked bool
+	// typed is whether the person typed the turn now running. The model's
+	// `remember` and `forget` act only on such a turn ([Agent.memoryTools]).
+	typed atomic.Bool
+	// refused is whether a call in the turn now running did not run for want of
+	// a yes: the person said no, put the question away, or never answered
+	// ([Agent.markRefused]). The pass after such a turn keeps nothing.
+	refused atomic.Bool
+	// failureSaid is when the last failure line went out.
+	failureSaid time.Time
+	// surfaced prevents a cache refresh from rehearsing the same line repeatedly.
+	surfaced         map[string]bool
+	selected         []store.Memory
+	selection        *store.MemoryBlock
+	selectionContext store.MemoryContext
+	contextWords     string
+	mutationSeq      int64
+	dwellContext     store.MemoryContext
 }
 
 func newMemoryBrain(s *store.Store) *memoryBrain {
 	return &memoryBrain{store: s, reflex: &reflex.Session{}}
 }
 
-// remembers reports whether this session has a brain at all. Every entry point
-// in this file asks it first, and the answer is a fact about the wiring rather
-// than about a setting: the door opens no store when memory is off.
-func (a *Agent) remembers() bool { return a.memory != nil && a.memory.store != nil }
+// remembers reports whether this conversation has a memory store at all.
+func (a *Agent) remembers() bool {
+	return a.memory != nil && a.memory.store != nil
+}
 
-// memorySourceSession is the journal header id attached to a memory write. A
-// test or embedded session without a journal still has the stable session name
-// used everywhere else for lineage.
+// bindingBrain is the store a read of the block may use: the read-only lent
+// store for a task worker, and otherwise the conversation's own.
+func (c Config) bindingBrain() *store.Store {
+	if c.bindingStore != nil {
+		return c.bindingStore
+	}
+	return c.Memory
+}
+
+// memoryWritable is remembers() AND not a read-only posture.
+func (a *Agent) memoryWritable() bool {
+	return a.remembers() && !a.config.bindingOnlyMemory
+}
+
+// noticing reports whether the pass after a turn may keep something on its
+// own: a writable conversation whose person has not turned it off. The row is
+// read HERE, every time, rather than once at the door, so an engine that has
+// been running for a day follows the person's change on the very next turn.
+func (a *Agent) noticing() bool {
+	return a.memoryWritable() && config.MemoryEnabledAt(a.config.ProfileDir)
+}
+
+// memorySourceSession is the journal header id attached to a memory write.
 func (a *Agent) memorySourceSession() string {
 	if id := a.journalID(); id != "" {
 		return id
@@ -145,74 +235,879 @@ func (a *Agent) memorySourceSession() string {
 	return a.sessionID()
 }
 
-// reflexClient is this session's own client pinned to the reflex model, or nil
-// when the ladder cannot name one.
-//
-// It is built per call rather than held, for [Agent.SetModel]'s sake: the last
-// rung of the reflex ladder is the model the conversation is talking to, and a
-// client bound at construction would answer for a model the person has since
-// left. The binding itself is one small struct.
-func (a *Agent) reflexClient() reflex.Completer {
+// ── who the memory belongs to ───────────────────────────────────────────────
+
+// projectKey is this conversation's project key and name, read under the lock
+// because anchoring a workspace moves them.
+func (a *Agent) projectKey() (key, name string, owned bool) {
 	a.mu.Lock()
-	source, model := a.config.RolesSource, a.model
-	a.mu.Unlock()
-	named, err := reflex.Model(roles.Source(source), model)
+	defer a.mu.Unlock()
+	return strings.TrimSpace(a.config.MemoryProjectKey), strings.TrimSpace(a.config.MemoryProjectName), a.config.Place.Owned
+}
+
+// memoryOwners is what this conversation may SEE: the person, this machine,
+// and this project.
+func (a *Agent) memoryOwners() []string {
+	key, _, _ := a.projectKey()
+	return MemoryOwners(key)
+}
+
+// MemoryOwners is the owner list a conversation at one project may SEE: the
+// person, this machine, and the project when its key is known. It is the one
+// builder of that list, exported for the doors outside this package that read
+// the block for a place with no conversation open on it (`codeaf do`).
+func MemoryOwners(projectKey string) []string {
+	owners := []string{store.OwnerUser, store.OwnerMachine}
+	if key := strings.TrimSpace(projectKey); key != "" {
+		owners = append(owners, store.OwnerProject(key))
+	}
+	return owners
+}
+
+// ownerFor answers the owner a line kept under a scope word lands in, and
+// whether a project line had to be widened to the person.
+//
+// A CONVERSATION WITH NO PROJECT OF ITS OWN KEEPS ITS LINES FOR THE PERSON.
+// Home, a folder nobody could prove the identity of, or a scratch folder a
+// conversation owns would otherwise make a "project" line nobody else ever
+// reads — so the line holds everywhere, and the receipt says so rather than
+// letting the reach be a surprise.
+func (a *Agent) ownerFor(scope string) (owner string, widened bool) {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case store.MemoryScopeEnv, "machine":
+		return store.OwnerMachine, false
+	case store.MemoryScopeUser, "you", "everywhere":
+		return store.OwnerUser, false
+	}
+	if key, _, owned := a.projectKey(); key != "" && !owned {
+		return store.OwnerProject(key), false
+	}
+	return store.OwnerUser, true
+}
+
+// memoryReach is where a line holds, in the words every receipt uses.
+func memoryReach(owner string, widened bool) string {
+	switch {
+	case widened:
+		return "for you everywhere, since this conversation has no project of its own"
+	case owner == store.OwnerMachine:
+		return "for this machine"
+	case owner == store.OwnerUser:
+		return "for you everywhere"
+	}
+	return "for this project"
+}
+
+// ── the block ───────────────────────────────────────────────────────────────
+
+// memoryHeading and memoryPreamble open every block, in a conversation and in a
+// brief alike: ONE spelling, because a heading written in two places will one
+// day be written two ways.
+const (
+	memoryHeading  = "Memory"
+	memoryPreamble = "Respect saved conditions: must/only/never bind; preferences are optional. Current user instructions win; current authoritative evidence corrects stale facts. Narrow exceptions don't revoke broader rules. Other lines: search_memories. Changes are shown."
+	// memoryReport is the closing line a task's or a run's section carries and
+	// a conversation's does not: a node works with nobody to ask, so a line it
+	// cannot honour has exactly one place to be said.
+	memoryReport = "If you cannot honour one of these, say so in your report."
+)
+
+// renderMemory is the section itself: the heading, the preamble, the lines
+// grouped by where they hold, how many did not fit, and the caller's closing.
+//
+// THE EMPTINESS LAW: no lines is NO SECTION — not an empty heading.
+//
+// The compatibility renderer uses the store budget. Live prompt composition
+// uses renderMemorySelection after activation admission instead.
+func renderMemory(memories []store.Memory, closing string) string {
+	fit, omitted := store.FitMemories(memories)
+	return renderMemorySelection(fit, omitted, closing)
+}
+
+// renderMemorySelection renders the admitted set without imposing a second budget on pins.
+func renderMemorySelection(fit []store.Memory, omitted int, closing string) string {
+	var lines strings.Builder
+	shown, group := 0, ""
+	for _, memory := range fit {
+		if heading := memoryGroupHeading(memory); heading != group {
+			group = heading
+			lines.WriteString(heading + ":\n")
+		}
+		shown++
+		lines.WriteString("- " + store.MemoryQuote(memory.Text) + "\n")
+	}
+	if shown == 0 && omitted == 0 {
+		return ""
+	}
+	var out strings.Builder
+	out.WriteString(memoryHeading + ":\n\n" + memoryPreamble + "\n\n")
+	out.WriteString(lines.String())
+	if omitted > 0 {
+		out.WriteString("· " + strconv.Itoa(omitted) + " more in memory\n")
+	}
+	if closing != "" {
+		out.WriteString("\n" + closing + "\n")
+	}
+	return out.String()
+}
+
+// memoryGroupHeading is the sub-heading a line's owner renders under.
+func memoryGroupHeading(memory store.Memory) string {
+	switch store.OwnerKindOf(memory.Owner) {
+	case store.OwnerUser:
+		return "For the person, everywhere"
+	case store.OwnerMachine:
+		return "For this machine"
+	}
+	if name := strings.TrimSpace(memory.ProjectName); name != "" {
+		return "For this project (" + name + ")"
+	}
+	return "For this project"
+}
+
+// MemoryWorld renders the memory section a starting worker's brief closes on,
+// or "" when nothing is kept or there is no store. It is the exported door for
+// the callers outside this package seated where a node is — a run handing its
+// workers a brief, `codeaf do` handing its own.
+//
+// A READ THAT FAILS IS NO SECTION: a worker is not where a person learns their
+// disk is gone.
+func MemoryWorld(st *store.Store, owners []string) string {
+	if st == nil || len(owners) == 0 {
+		return ""
+	}
+	ctx := store.MemoryContext{Owners: owners}
+	for _, owner := range owners {
+		if store.OwnerKindOf(owner) != store.OwnerUser && store.OwnerKindOf(owner) != store.OwnerMachine {
+			ctx.Project = owner
+		}
+	}
+	return memoryWorldForContext(st, ctx)
+}
+
+func memoryWorldForContext(st *store.Store, ctx store.MemoryContext) string {
+	if st == nil || len(ctx.Owners) == 0 {
+		return ""
+	}
+	block, err := st.AssembleMemoryBlock(ctx)
+	if err != nil {
+		return ""
+	}
+	return renderMemorySelection(block.Memories, block.Omitted, memoryReport)
+}
+
+// memoryWorld is the conversation answering for a piece of its own work, from
+// the brain a read may use, for the owners this conversation sees — so a
+// conversation and the work it hands out cannot disagree about what is kept.
+func (a *Agent) memoryWorld() string {
+	return a.memoryWorldFor("")
+}
+
+// memoryWorldFor admits memories using the worker's actual assignment. Read
+// conversation metadata under its lock, then do local retrieval off that lock.
+func (a *Agent) memoryWorldFor(brief string) string {
+	st, ctx := a.snapshotMemoryContext(brief)
+	return memoryWorldForContext(st, ctx)
+}
+
+func (a *Agent) snapshotMemoryContext(brief string) (*store.Store, store.MemoryContext) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ctx := store.MemoryContext{Owners: MemoryOwners(a.config.MemoryProjectKey), Project: a.config.MemoryProjectKey, Session: a.sessionID(), Brief: brief + " " + a.cardText}
+	return a.config.bindingBrain(), ctx
+}
+
+// memoryWorld is retained for callers asking for the conversation's context.
+func (g *TaskGraph) memoryWorld() string {
+	if g.home == nil {
+		return ""
+	}
+	return g.home.memoryWorld()
+}
+
+// memoryWorldsForFrontier snapshots queued assignments under the graph lock,
+// then resolves their distinct memory contexts outside both graph and agent
+// locks. A rule for one task must not disappear behind another task's topic.
+func (g *TaskGraph) memoryWorldsForFrontier() map[uint64]string {
+	if g.home == nil {
+		return nil
+	}
+	briefs := g.snapshotQueuedMemoryBriefs()
+	worlds := make(map[uint64]string, len(briefs))
+	for id, brief := range briefs {
+		worlds[id] = g.home.memoryWorldFor(brief)
+	}
+	return worlds
+}
+
+// queuedWithMemoryContext leaves a node admitted after the snapshot for its
+// own admission's frontier pass; it must not start with an unrelated fallback.
+func queuedWithMemoryContext(node *TaskNode, worlds map[uint64]string) bool {
+	if node == nil || node.state != TaskQueued {
+		return false
+	}
+	_, ready := worlds[node.id]
+	return worlds == nil || ready
+}
+
+// snapshotQueuedMemoryBriefs never takes the agent lock or touches storage.
+func (g *TaskGraph) snapshotQueuedMemoryBriefs() map[uint64]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	briefs := map[uint64]string{}
+	for _, id := range g.order {
+		node := g.nodes[id]
+		if node != nil && node.state == TaskQueued {
+			briefs[id] = g.inheritedLocked(node)
+		}
+	}
+	return briefs
+}
+
+// refreshMemoryLocked puts what this conversation keeps in front of the model.
+// It is called with a.mu held at the start of every turn, beside the clock's
+// refresh: a line kept a moment ago, in this window or another, holds over the
+// very next turn.
+//
+// IT IS NOT GATED ON THE PROMPT PROFILE: a person's lines hold over a small
+// model exactly as over a large one, and reading them is one indexed read.
+//
+// A READ THAT FAILS KEEPS THE LAST BLOCK. The lines did not stop holding
+// because one read did not answer, and a block that vanished for a turn would
+// re-price the prefix twice to say nothing true.
+func (a *Agent) refreshMemoryLocked() {
+	st := a.config.Memory
+	if st == nil {
+		a.memoryText = ""
+		return
+	}
+	ctx := store.MemoryContext{Owners: MemoryOwners(a.config.MemoryProjectKey), Project: a.config.MemoryProjectKey, Session: a.sessionID(), Brief: a.cardText, Tasks: memoryInflightTasks(a.cardText)}
+	if a.memory != nil {
+		ctx.Keywords = strings.Fields(a.memory.contextWords)
+	}
+	revision, err := st.MemoryMutationSeq(ctx.Owners)
+	if err != nil {
+		return
+	}
+	if a.reuseMemoryDwell(&ctx, revision) {
+		return
+	}
+	block, err := st.AssembleMemoryBlock(ctx)
+	if err != nil {
+		return
+	}
+	store.LogMemoryAssembly(block, "conversation")
+	section := renderMemorySelection(block.Memories, block.Omitted, "")
+	a.memoryText = ""
+	if section != "" {
+		a.memoryText = "\n<memory>\n" + section + "</memory>\n"
+	}
+	a.noteMemoryOffUpgradeLocked()
+	if a.memory != nil && !a.config.bindingOnlyMemory {
+		a.memory.mu.Lock()
+		a.memory.selected = append([]store.Memory(nil), block.Memories...)
+		a.memory.selection = &block
+		a.memory.selectionContext = ctx
+		a.memory.mutationSeq = revision
+		if len(ctx.DwellIDs) == 0 {
+			a.memory.dwellContext = ctx
+		}
+		if a.memory.surfaced == nil {
+			a.memory.surfaced = map[string]bool{}
+		}
+		for _, memory := range block.Memories {
+			if !a.memory.surfaced[memory.ID] {
+				if err := st.RecordMemoryEvent(memory.ID, "surfaced", ctx.Session); err == nil {
+					a.memory.surfaced[memory.ID] = true
+				}
+			}
+		}
+		a.memory.mu.Unlock()
+	}
+}
+
+// memoryUpgradeMarker is the file that says this machine has had its first
+// start after memory stopped turning off. It is per machine, beside the store,
+// because the notice it guards is about what the store's lines now do.
+func memoryUpgradeMarker() string { return home.Join("v3", "memory-upgrade-noticed") }
+
+// noteMemoryOffUpgradeLocked is for a person who had memory OFF before this build: off
+// used to keep their saved lines out of every prompt, and now it governs only the
+// noticing, so the lines ride again. That is said ONCE PER MACHINE — on the first start
+// after the upgrade, in the first conversation that turn starts in — and nothing about the
+// lines changes.
+//
+// THE MARKER IS CREATED FIRST, EXCLUSIVELY, WHATEVER THE SETTING SAYS. The
+// first start after the upgrade is the one moment "had memory off before" is
+// true of the row: a person who turns noticing off next month never had memory
+// off in the old sense and is owed nothing. Creating it exclusively means two
+// windows starting at once say it once between them. An ask-here errand does
+// not take the one chance: it is usually a single exchange in a pane that goes.
+func (a *Agent) noteMemoryOffUpgradeLocked() {
+	if a.memory == nil || a.config.bindingOnlyMemory || a.config.Errand || a.memory.upgradeChecked {
+		return
+	}
+	a.memory.upgradeChecked = true
+	marker := memoryUpgradeMarker()
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		return
+	}
+	file, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	_ = file.Close()
+	if config.MemoryEnabledAt(a.config.ProfileDir) {
+		return
+	}
+	count, err := a.memory.store.ActiveMemoryCount()
+	if err != nil || count == 0 {
+		return
+	}
+	a.memory.mu.Lock()
+	a.memory.said = append(a.memory.said, memoryOffUpgradeWords(count))
+	a.memory.mu.Unlock()
+}
+
+// memoryOffUpgradeWords is that one line.
+func memoryOffUpgradeWords(count int) string {
+	lines := strconv.Itoa(count) + " kept memory lines now ride every conversation they hold in"
+	if count == 1 {
+		lines = "1 kept memory line now rides every conversation it holds in"
+	}
+	return lines + " — memory off stops automatic learning · see or forget them on the Memories tab"
+}
+
+// memoryOverflowWords is that one line.
+func memoryOverflowWords(left int) string {
+	lines := strconv.Itoa(left) + " remembered lines don't"
+	if left == 1 {
+		lines = "1 remembered line doesn't"
+	}
+	return lines + " ride this conversation · find them on the Memories tab or with search_memories"
+}
+
+// memoryBlock is the <memory> block message[0] carries, or "" when nothing is
+// kept.
+func memoryBlock(memories []store.Memory) string {
+	section := renderMemory(memories, "")
+	if section == "" {
+		return ""
+	}
+	return "\n<memory>\n" + section + "</memory>\n"
+}
+
+// ── the one write door ──────────────────────────────────────────────────────
+
+// keep writes one line through the store's write door. It is EVERY mouth: the person's /remember, the model's `remember`,
+// the noticing pass and the legacy import. It asks no model anything.
+//
+// replaced, when set, is a line this one supersedes — the noticing pass saying
+// "this corrects line 3". It must be a line this conversation can see; the
+// store refuses anything else.
+//
+// The answer is the line as kept, where it holds in receipt words, and whether
+// it was new.
+func (a *Agent) keep(text, scope, origin string, replaced *store.Memory) (store.Memory, string, bool, error) {
+	return a.keepDurable(text, scope, origin, replaced, false, "")
+}
+
+// keepLine retains the legacy import signature. Storage is unbounded; only
+// admission to a model request applies the prompt budget.
+func (a *Agent) keepLine(text, scope, origin string, replaced *store.Memory, unbounded bool) (store.Memory, string, bool, error) {
+	return a.keepDurable(text, scope, origin, replaced, unbounded, "")
+}
+
+func (a *Agent) keepDurable(text, scope, origin string, replaced *store.Memory, unbounded bool, durability string) (store.Memory, string, bool, error) {
+	if !a.memoryWritable() || a.hasGoogleData() {
+		return store.Memory{}, "", false, errors.New("this conversation keeps no memory")
+	}
+	if durability == "ephemeral" {
+		return store.Memory{}, "", false, nil
+	}
+	// EVERY DOOR REDACTS. A person pasting a token beside what they want kept
+	// must not have it stored and rendered in front of every later turn.
+	text = memoryNoteText(text)
+	if text == "" {
+		return store.Memory{}, "", false, errors.New("there is nothing to keep")
+	}
+	owner, widened := a.ownerFor(scope)
+	if replaced != nil && replaced.Owner != owner {
+		// A REPLACEMENT HOLDS WHERE THE LINE IT REPLACES HELD. A noticing pass
+		// that said "this corrects line 3" and named a different scope word has
+		// still named line 3.
+		owner, widened = replaced.Owner, false
+	}
+	_, projectName, _ := a.projectKey()
+	reach := memoryReach(owner, widened)
+	if replaced != nil {
+		fresh, added, err := a.memory.store.SupersedeMemoryForOwners(a.memoryOwners(), replaced.ID, store.Memory{
+			Owner: owner, Type: memoryTypeForDurability(text, durability), Text: text,
+			Origin: origin, ProjectName: projectName, SourceSession: a.memorySourceSession(),
+		})
+		if err != nil {
+			return store.Memory{}, "", false, err
+		}
+		return fresh, reach, added, nil
+	}
+	result, err := a.memory.store.Write(store.WriteRequest{
+		Owner: owner, Type: memoryTypeForDurability(text, durability), Text: text,
+		Origin: origin, ProjectName: projectName, SourceSession: a.memorySourceSession(),
+		Unbounded: unbounded, Durability: durability,
+	})
+	if err != nil {
+		return store.Memory{}, "", false, err
+	}
+	if result.Outcome == store.WriteOutcomeSkipped {
+		return result.Memory, reach, false, nil
+	}
+	return result.Memory, reach, true, nil
+}
+
+// RememberPersonalNote is the profile owner's explicit note from Settings.
+// Like /always everywhere, the note belongs to the person and uses the same
+// redaction, type and duplicate checks as a chat remember.
+func RememberPersonalNote(s *store.Store, text string) (store.Memory, error) {
+	text = memoryNoteText(text)
+	if text == "" {
+		return store.Memory{}, errors.New("there is nothing to keep")
+	}
+	result, err := s.Write(store.WriteRequest{
+		Owner: store.OwnerUser, Text: text, Type: memoryTypeOf(text), Origin: store.OriginPerson,
+	})
+	return result.Memory, err
+}
+
+func memoryNoteText(text string) string {
+	return redact.Secrets(strings.Join(strings.Fields(text), " "))
+}
+
+// ── forgetting ──────────────────────────────────────────────────────────────
+
+// forgetLine drops the one line a query names among the lines this
+// conversation can see, and answers the receipt. It is the model's `forget`;
+// a person forgets a line on the Memories tab.
+//
+// IT NEVER GUESSES. Every word of the query must appear in the line (an exact
+// line wins outright); one match is forgotten, none says so, and more than one
+// forgets NOTHING and lists them — "forget the deploy line" in a store with
+// three deploy lines is a question, not an instruction.
+func (a *Agent) forgetLine(query string) (string, error) {
+	visible, err := a.memory.store.MemoriesFor(a.memoryOwners())
+	if err != nil {
+		return "", err
+	}
+	matches := matchMemories(visible, query)
+	switch len(matches) {
+	case 0:
+		return "nothing remembered matches " + strconv.Quote(strings.TrimSpace(query)), nil
+	case 1:
+	default:
+		var out strings.Builder
+		out.WriteString(strconv.Itoa(len(matches)) + " remembered lines match " + strconv.Quote(strings.TrimSpace(query)) +
+			" · nothing was forgotten · say more of the line, or forget one on the Memories tab:")
+		for _, memory := range matches {
+			out.WriteString("\n  " + memory.Text)
+		}
+		return out.String(), nil
+	}
+	target := matches[0]
+	if err := a.memory.store.ForgetMemoryForOwners(a.memoryOwners(), target.ID, a.memorySourceSession()); err != nil {
+		return "", err
+	}
+	return "forgot · " + target.Text, nil
+}
+
+// matchMemories is the lines a query names: an exact line if there is one, and
+// otherwise every line that contains every word of the query.
+func matchMemories(memories []store.Memory, query string) []store.Memory {
+	want := store.NormalizeMemoryWords(query)
+	if want == "" {
+		return nil
+	}
+	for _, memory := range memories {
+		if store.NormalizeMemoryWords(memory.Text) == want {
+			return []store.Memory{memory}
+		}
+	}
+	words := strings.Fields(want)
+	var found []store.Memory
+	for _, memory := range memories {
+		line := store.NormalizeMemoryWords(memory.Text)
+		all := true
+		for _, word := range words {
+			if !strings.Contains(line, word) {
+				all = false
+				break
+			}
+		}
+		if all {
+			found = append(found, memory)
+		}
+	}
+	return found
+}
+
+// ── what a person can ask for by hand ───────────────────────────────────────
+
+// MemoryLine is one remembered thing as a surface prints it.
+type MemoryLine struct {
+	ID    string
+	Title string
+	Text  string
+	// Where is where it holds, in receipt words ("for this project").
+	Where string
+	// Origin is who kept it ([store.OriginPerson] and its siblings), or "".
+	Origin string
+}
+
+// Remembers reports whether this conversation has a memory store at all. It is
+// true whatever the noticing row says: lines the person kept hold either way.
+func (a *Agent) Remembers() bool { return a.remembers() }
+
+// Remember keeps one line the PERSON typed — /remember <text> — for this
+// project, or for the person everywhere when the conversation has no project
+// of its own, and answers the receipt the surface prints.
+func (a *Agent) Remember(text string) (string, error) {
+	return a.rememberAs(text, store.MemoryScopeProject)
+}
+
+// RememberAlways is /always: the same errand as /remember, kept because people
+// were taught the word. everywhere is the surface saying it was typed on home,
+// which keeps it for the person in every project.
+func (a *Agent) RememberAlways(text string, everywhere bool) (string, error) {
+	scope := store.MemoryScopeProject
+	if everywhere {
+		scope = store.MemoryScopeUser
+	}
+	return a.rememberAs(text, scope)
+}
+
+func (a *Agent) rememberAs(text, scope string) (string, error) {
+	a.settingsWrites.Add(1)
+	defer a.settingsWrites.Add(-1)
+	if err := a.CheckSettingsWork(); err != nil {
+		return "", err
+	}
+	memory, reach, added, err := a.keep(text, scope, store.OriginPerson, nil)
+	if errors.Is(err, store.ErrMemoryFull) {
+		return "", a.memoryFullError(err)
+	}
+	if err != nil {
+		return "", err
+	}
+	if !added {
+		return "already remembered · " + memory.Text + " · " + reach, nil
+	}
+	return "remembered · " + memory.Text + " · " + reach, nil
+}
+
+// Memories lists what this conversation keeps, in the order its block carries
+// it — or the lines a query names.
+func (a *Agent) Memories(query string) ([]MemoryLine, error) {
+	if !a.remembers() {
+		return nil, errors.New("this conversation keeps no memory")
+	}
+	found, err := a.memory.store.MemoriesFor(a.memoryOwners())
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(query) != "" {
+		found = matchMemories(found, query)
+	}
+	return memoryLines(found), nil
+}
+
+// AlwaysMemories is the bare /always listing: what holds here, or with
+// everywhere what holds for the person and this machine wherever they work.
+func (a *Agent) AlwaysMemories(everywhere bool) ([]MemoryLine, error) {
+	if !a.remembers() {
+		return nil, errors.New("this conversation keeps no memory")
+	}
+	owners := a.memoryOwners()
+	if everywhere {
+		owners = MemoryOwners("")
+	}
+	found, err := a.memory.store.MemoriesFor(owners)
+	if err != nil {
+		return nil, err
+	}
+	return memoryLines(found), nil
+}
+
+// MoveMemory moves one line — any line the memory place is showing — to where
+// the person says it holds: `user` (for them everywhere), `env` (this machine)
+// or `project` (this conversation's project, or the person everywhere when it
+// has none). It answers the receipt.
+func (a *Agent) MoveMemory(id, scope string) (string, error) {
+	a.settingsWrites.Add(1)
+	defer a.settingsWrites.Add(-1)
+	if err := a.CheckSettingsWork(); err != nil {
+		return "", err
+	}
+	if !a.memoryWritable() {
+		return "", errors.New("this conversation keeps no memory")
+	}
+	owner, widened := a.ownerFor(scope)
+	_, name, _ := a.projectKey()
+	merged, err := a.memory.store.MoveMemory(id, owner, name)
+	if errors.Is(err, store.ErrMemoryFull) {
+		return "", a.memoryFullError(err)
+	}
+	if err != nil {
+		return "", err
+	}
+	if merged {
+		return "already kept " + memoryReach(owner, widened) + " · this copy is let go", nil
+	}
+	return "now " + memoryReach(owner, widened), nil
+}
+
+// MemoryProject is the owner this conversation keeps project lines under, or
+// "" when it has no project of its own — what lets the Memories tab say which
+// group is "this project". In process it cannot fail; the error is the wire's
+// (internal/remote), where "could not ask" must not read as "no project".
+func (a *Agent) MemoryProject() (string, error) {
+	return a.memoryHere(), nil
+}
+
+func memoryLines(found []store.Memory) []MemoryLine {
+	lines := make([]MemoryLine, 0, len(found))
+	for _, memory := range found {
+		lines = append(lines, MemoryLine{
+			ID: memory.ID, Title: memory.Title, Text: memory.Text,
+			Where: memoryReach(memory.Owner, false), Origin: memory.Origin,
+		})
+	}
+	return lines
+}
+
+// ── noticing ────────────────────────────────────────────────────────────────
+
+// learnFromTurn is the pass after a completed turn, off the person's path
+// entirely: one reflex call that updates the state card and, when this
+// conversation may notice ([Agent.noticing]) and the PERSON started the turn,
+// may keep one line the person said.
+//
+// ONLY THE PERSON'S OWN TURNS ARE READ FOR MEMORY. A task's report, a watch's
+// news or a team's directive arrives as a user-role note the session wrote
+// ([userMessage.authored]); a line kept from one of those would be a line about
+// the person that the person never said.
+func (a *Agent) learnFromTurn(user userMessage, answer string) {
+	a.learnFromTurnWithContext(context.Background(), user, answer)
+}
+
+func (a *Agent) learnFromTurnWithContext(ctx context.Context, user userMessage, answer string) {
+	if !a.memoryWritable() {
+		return
+	}
+	// AN ASK-HERE ERRAND IS NOT NOTICED: it is usually one exchange, so the
+	// line saying what was kept would have no turn after it to be said on, and
+	// what is typed there is a reminder or a watch rather than a preference.
+	//
+	// NOR IS A TURN IN WHICH A PERMISSION WAS REFUSED, DISMISSED OR LEFT
+	// UNANSWERED ([Agent.markRefused]): its state card is still kept, and
+	// nothing is kept about the person from it.
+	askMemory := personTyped(user) && a.noticing() && !a.config.Errand && !a.memory.refused.Load()
+	words := user.said
+	if strings.TrimSpace(words) == "" {
+		words = user.text()
+	}
+	if !a.startMemoryJob() {
+		return
+	}
+	a.memory.mu.Lock()
+	kept := append([]store.Memory(nil), a.memory.selected...)
+	usedContext := a.memory.selectionContext
+	a.memory.mu.Unlock()
+	// The reflex runs on a separate ledger and lifetime. Keep local imports
+	// while skipping the paid request when the turn is covered by a quote.
+	mayNotice := a.checkUnquotedSideCall(ctx) == nil
+	go func() {
+		defer a.memoryJobs.Done()
+		a.importMemoryFile()
+		if mayNotice {
+			a.noticeTurn(words, answer, askMemory, kept, usedContext, personTyped(user))
+		}
+	}()
+}
+
+// noticeTurn is the reading itself: the lines this conversation can see,
+// numbered so the reading can say one is corrected, the one call, and the
+// state card it always answers.
+func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Memory, usedContext store.MemoryContext, personAuthored bool) {
+	askMemory, kept, stateOnly := a.noticeScope(askMemory, kept)
+	client := a.reflexClient()
+	if client == nil {
+		return
+	}
+	texts := make([]string, len(kept))
+	for index, memory := range kept {
+		texts[index] = memory.Text
+	}
+	found, err := a.noticeWithRecovery(client, words, answer, texts, askMemory)
+	if err != nil {
+		a.reportNoticeFailure(err)
+		return
+	}
+	if found.State != nil {
+		a.mergeStateCard(*found.State)
+	}
+	if !stateOnly {
+		a.keepFound(found, kept, usedContext, personAuthored)
+	}
+}
+
+// noticeScope narrows a reading of a chat that holds Google data to its state
+// card: what the noticer keeps outlives the chat and joins other chats whose
+// routes are unknown, so nothing is asked about memory and none is kept.
+func (a *Agent) noticeScope(askMemory bool, kept []store.Memory) (bool, []store.Memory, bool) {
+	if a.hasGoogleData() {
+		return false, nil, true
+	}
+	return askMemory, kept, false
+}
+
+// keepFound acts on what a reading found worth remembering. Google data can
+// arrive while the reading is in flight, so the mark is read again here.
+func (a *Agent) keepFound(found reflex.NoticeResult, kept []store.Memory, usedContext store.MemoryContext, personAuthored bool) {
+	if a.hasGoogleData() {
+		return
+	}
+	for _, index := range found.Used {
+		if index > 0 && index <= len(kept) && !memoryFeedbackContradicts(found, index) {
+			if err := a.memory.store.RecordMemoryContextEvent(kept[index-1].ID, "used", usedContext); err != nil {
+				a.journalMemoryFailure("used", err)
+			}
+		}
+	}
+	if personAuthored {
+		a.recordMemoryContradictions(found, kept, usedContext)
+	}
+	if found.Keep == "" || found.Durability == "ephemeral" {
+		return
+	}
+	var replaced *store.Memory
+	if found.Replaces > 0 && found.Replaces <= len(kept) {
+		line := kept[found.Replaces-1]
+		replaced = &line
+	}
+	a.keepNoticedDurable(found.Keep, found.Scope, replaced, found.Durability)
+}
+
+// reportNoticeFailure records provider failures while memory work is admitted.
+func (a *Agent) reportNoticeFailure(err error) {
+	if a.memoryCtx.Err() == nil && !provider.IsQuoteRefusal(err) && !isGoogleRouteRefusal(err) {
+		a.journalMemoryFailure("notice", err)
+	}
+}
+
+// noticeWithRecovery gives a transient outage one later chance without putting
+// another wait on the person's turn. The original exchange and numbered working
+// set stay together, so a correction never applies to a newer turn's memories.
+// The job remains owned by memoryCtx and memoryJobs, including its backoff.
+func (a *Agent) noticeWithRecovery(client reflex.Completer, words, answer string, texts []string, askMemory bool) (reflex.NoticeResult, error) {
+	if !config.MemoryEnabledAt(a.config.ProfileDir) {
+		return reflex.NoticeResult{}, nil
+	}
+	found, err := reflex.Notice(a.memoryCtx, client, words, answer, texts, askMemory)
+	kind, _ := provider.RouteFailureOf(err)
+	if err == nil || kind != provider.RouteTransient || a.memoryCtx.Err() != nil {
+		return found, err
+	}
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-a.memoryCtx.Done():
+		return reflex.NoticeResult{}, a.memoryCtx.Err()
+	case <-timer.C:
+	}
+	if err := a.memoryCtx.Err(); err != nil {
+		return reflex.NoticeResult{}, err
+	}
+	if !config.MemoryEnabledAt(a.config.ProfileDir) {
+		return reflex.NoticeResult{}, nil
+	}
+	return reflex.Notice(a.memoryCtx, client, words, answer, texts, askMemory)
+}
+
+// keepNoticed writes what the reading found through the one door and SAYS SO:
+// a line kept on the person's behalf is never kept in silence.
+func (a *Agent) keepNoticed(text, scope string, replaced *store.Memory) {
+	a.keepNoticedDurable(text, scope, replaced, "")
+}
+
+func (a *Agent) keepNoticedDurable(text, scope string, replaced *store.Memory, durability string) {
+	memory, reach, added, err := a.keepDurable(text, scope, store.OriginNoticed, replaced, false, durability)
+	switch {
+	case errors.Is(err, store.ErrMemoryFull):
+		a.sayMemory("noticed something worth keeping, but memory is full " +
+			memoryFullWhere(err, a.memoryHere(), a.memoryHereName()) + " · " + text + memoryRoomWords)
+	case err != nil:
+		a.journalMemoryFailure("notice", err)
+	case !added && replaced != nil:
+		// THE CORRECTION WAS ALREADY KEPT, so the line it corrects is let go
+		// and nothing new is written — which is still a change to what rides,
+		// and is said ([store.Store.SupersedeMemoryForOwners]).
+		a.sayMemory("noticed · " + replaced.Text + " is let go · already kept: " + memory.Text + " · " + memoryTakeBack)
+	case !added:
+		// Already kept: nothing changed, so nothing is said.
+	case replaced != nil:
+		a.sayMemory("noticed and remembered · " + memory.Text + " · replaces " + replaced.Text + " · " + reach + " · " + memoryTakeBack)
+	default:
+		a.sayMemory("noticed and remembered · " + memory.Text + " · " + reach + " · " + memoryTakeBack)
+	}
+}
+
+// reflexClient is this conversation's own client pinned to the reflex model,
+// or nil when the ladder cannot name one. It is built per call, for
+// [Agent.SetModel]'s sake: the last rung of the reflex ladder is the model the
+// conversation is talking to.
+func (a *Agent) reflexClient() reflex.Completer {
+	reader := a.roleModels()
+	model := reader.model
+	named, err := reflex.Model(reader.Source(), model)
 	if err != nil {
 		return nil
 	}
-	fallback := reflex.FallbackModel(roles.Source(source), model)
+	if a.hasGoogleData() && !a.googleModelSafe(named) {
+		return nil
+	}
+	fallback := reflex.FallbackModel(reader.Source(), model)
 	routed := a.routedCompleter()
 	if routed == nil {
 		return nil
 	}
-	return a.memory.reflex.Bind(billedCompleter{agent: a, inner: routed}, named, fallback, a.sayMemory)
+	return a.memory.reflex.Bind(billedCompleter{agent: a, inner: routed}, named, fallback, a.sayMemory, model)
 }
 
-// billedCompleter is what makes a reflex call cost something a person can see.
-//
-// THE PERSON PAYS FOR IT, SO IT CANNOT BE FREE — the argument
-// [Agent.addAuxiliaryUsage] states for the title call, and it bites harder
-// here: this is the only auxiliary call made twice EVERY
-// turn, so a feature whose whole claim is that it is nearly free is exactly the
-// one that has to prove it on the bill. It is folded into the SESSION total and
-// never into a turn's, because no turn asked for it.
-//
-// It is a wrapper here rather than a change to internal/reflex because that
-// package is the client only: it takes a [reflex.Completer] and has no idea
-// what a session's accounting is.
+// billedCompleter is what makes a reflex call cost something a person can see:
+// it is folded into the SESSION total and never into a turn's, because no turn
+// asked for it.
 type billedCompleter struct {
 	agent *Agent
 	inner Completer
 }
 
 func (b billedCompleter) CompleteWithMessages(ctx context.Context, messages []ai.Message, options ...ai.Option) (*ai.Response, error) {
-	// EVERY REFLEX CALL IS A MEMORY CALL, said here because this wrapper is the
-	// one door all of them go through — internal/reflex takes a completer and
-	// knows nothing about roles, so a stamp inside it would be a stamp in the
-	// wrong package. The role is what keeps the reflex off the status line: it
-	// runs twice a turn, beside an answer somebody is reading, and a surface
-	// that drew whichever call answered last was drawing this one
-	// (internal/lane's roles.go, and phasenews.go for what it decides).
-	// Preserve the operation's role: foreground recall and background keeping
-	// have different latency value even though both are billed as memory.
+	// A Factory quote may become active while a reflex job is queued.
+	if err := b.agent.checkUnquotedSideCall(ctx); err != nil {
+		return nil, err
+	}
+	// EVERY REFLEX CALL IS A MEMORY CALL, and the role is what keeps it off
+	// the status line: it runs beside an answer somebody is reading.
 	if !provider.RoleFrom(ctx).Known() {
 		ctx = provider.WithRole(ctx, lane.RoleMemory)
 	}
 	response, err := b.inner.CompleteWithMessages(ctx, messages, options...)
 	if err == nil {
 		// The active model is read from the same options the provider reads.
-		// Reflex may have moved this session to the low tier, and a fixed name
-		// here would charge that answer to the model that failed.
 		var request ai.Request
 		for _, option := range options {
 			if optionErr := option(&request); optionErr != nil {
 				continue
 			}
 		}
-		// The predicate is reflex's own, for the reason it is exported: a call
-		// the reflex could not use and a call the bill calls empty must be the
-		// same call. It used to mean "empty at the ceiling we sent"; nothing
-		// sends a ceiling now, so it means empty.
 		if reflex.AnsweredNothing(response) {
 			b.agent.addEmptyReflexUsage(response, request.Model)
 		} else {
@@ -222,1004 +1117,294 @@ func (b billedCompleter) CompleteWithMessages(ctx context.Context, messages []ai
 	return response, err
 }
 
-// ── the pre-turn block ──────────────────────────────────────────────────────
+// ── the model's two verbs ───────────────────────────────────────────────────
 
-// memoryBlock is THE ONE SEAM every caller uses: the conversation before a
-// turn, and a task node's reading beside its work ([nodeMemory]). cue is what
-// the block is chosen against — the message just typed, or the brief the node
-// is working from.
-//
-// It returns "" for everything that could go wrong, and that is the contract:
-// no store, an empty index, a cue with nothing in it to route against, a
-// provider that never answered. The caller renders what it gets and never
-// branches on why.
-//
-// A caller reaching THIS function records nothing: use telemetry belongs to the
-// conversation that was actually answered, and a node borrowing its parent's
-// counters would credit the parent's memories with retrievals nobody made.
-func (a *Agent) memoryBlock(ctx context.Context, cue string) string {
-	return a.routedMemory(ctx, cue, nil, false)
+// rememberDescription and forgetDescription are what the model is told. The
+// time sentence is the mirror of the automation tool's: a timeless rule is a
+// memory, and anything with a time component is an automation.
+const (
+	rememberDescription = "Keep durable statements the person stated/accepted, no inferred details; a time component needs automation."
+	rememberSchemaJSON  = `{"type":"object","properties":{"text":{"type":"string"},"scope":{"type":"string","enum":["user","project","env"],"description":"project default; user for all work; env for this machine"},"durability":{"type":"string","enum":["standing_rule","decision","durable_fact","project_state"],"description":"For new captures"}},"required":["text"],"additionalProperties":false}`
+	forgetDescription   = "Forget revoked lines; exceptions keep broader rules."
+	forgetSchemaJSON    = `{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}`
+)
+
+func init() {
+	glossField["remember"] = "text"
+	glossField["forget"] = "text"
 }
 
-// ── what a task node is handed ──────────────────────────────────────────────
+// memoryNotTypedWords is what the model's `remember` and `forget` answer on a
+// turn the person did not type.
+//
+// A TURN THE PERSON DID NOT TYPE MAY NOT CHANGE WHAT THEY ARE REMEMBERED BY. A
+// task's report, a team's directive or a watch's news opens a turn of its own
+// ([userMessage.authored]), and a tool result inside one can carry words
+// somebody else wrote; a line kept from it would ride every future
+// conversation, with its receipt said where nobody may be watching. It is the
+// noticing pass's own rule ([Agent.learnFromTurn]), held for the model's verbs.
+const memoryNotTypedWords = "Not on this turn: the person did not type it, so nothing is kept or forgotten. Say what you would keep, and the person can /remember it."
 
-// nodeMemory is the block one task node's brief was routed to, read ONCE per
-// node run and BESIDE the work rather than in front of it (task_beside.go).
-//
-// IT USED TO BE A CONSTRUCTOR ARGUMENT, and that is the shape this replaces. The
-// router was asked inside [Agent.newTaskAgentOn], so every worker a node built
-// waited on one reflex call before it existed — six seconds on the measured node,
-// serially, between the working copy and everything else — and a node that built
-// a second worker, a repair round and a merge resolver asked the same question of
-// the same brief four times. The cue is the node's assembled brief, which is
-// settled at admission and does not move while the node runs, so one answer is
-// the answer for every worker the node builds.
-//
-// MEMORY IS AN AID, NOT A CONTRACT, and that is what lets it arrive late. A worker
-// whose first request goes out before the router has answered opens without the
-// block, and the block rides the next request that worker makes: a task worker
-// never clears what it was handed ([Agent.remembers] is false on a node) and the
-// drain before every request lands it at the tail (agent.go's
-// [Agent.landVolatileLocked]). That drain IS the join point — whatever has
-// arrived by the time a request is assembled goes with it, and nothing waits.
-//
-// It fails open exactly as [Agent.memoryBlock] does: no store, no reflex, no
-// answer, and every worker opens with the prompt it always did.
-type nodeMemory struct {
-	// id is the node this reading was routed for. A context carrying it may reach
-	// a constructor building a DIFFERENT node's worker, and a part must never be
-	// handed its parent's memories under its own brief.
-	id uint64
-	// start routes the brief the first time any worker asks for it, and the
-	// runner may ask for it earlier to overlap the working copy being made.
-	start  sync.Once
-	route  func(context.Context) string
-	ctx    context.Context
-	reader *besideWork
-
-	mu      sync.Mutex
-	settled bool
-	block   string
-	// waiting is every worker built before the answer came back. They are handed
-	// it when it does, and a worker closed by then takes nothing
-	// ([Agent.takeMemory]).
-	waiting []*Agent
+// personTyped reports whether a turn's opening message is the person's own
+// words: not a note the session wrote ([userMessage.authored]), not a woken
+// turn's opening — a task's report, a job's end, a watch firing or a team's
+// message, whose note arrives on the steering queue ([Agent.wakeLocked]) — and
+// not empty.
+func personTyped(user userMessage) bool {
+	return !user.authored && !user.wake && !user.empty()
 }
 
-type nodeMemoryKey struct{}
-
-// withNodeMemory puts one node's memory reading on the node's context, for every
-// worker the node goes on to build. It starts nothing: a node whose body never
-// builds a worker (a saved program's run) makes no reflex call, which is what it
-// made before this existed. The second answer is the one join point, and the
-// node's runner defers it.
-func (a *Agent) withNodeMemory(ctx context.Context, node *TaskNode) (context.Context, func()) {
-	if a == nil || node == nil || !a.remembers() {
-		return ctx, func() {}
+// armMemoryVerbs is said at the start of every turn: the model's memory verbs
+// act only on a turn the person typed ([memoryNotTypedWords]). A turn the
+// session opened — a task's landing, a job's ending, an answer to a question —
+// is not armed, with one exception: the empty turn started to answer a line the
+// person typed in the last seconds of the turn before
+// ([userMessage.answersPerson]), which is answering them. It also clears the
+// turn's refused mark, which belongs to one turn.
+func (a *Agent) armMemoryVerbs(user userMessage) {
+	if a.memory != nil {
+		a.memory.typed.Store(personTyped(user) || user.answersPerson)
+		a.memory.refused.Store(false)
 	}
-	cue := node.assembledBrief()
-	memory := &nodeMemory{
-		id:    node.id,
-		ctx:   ctx,
-		route: func(ctx context.Context) string { return a.memoryBlock(ctx, cue) },
-	}
-	return context.WithValue(ctx, nodeMemoryKey{}, memory), memory.end
 }
 
-// nodeMemoryOn is the reading a node's context carries for that node, or nil.
-func nodeMemoryOn(ctx context.Context, node *TaskNode) *nodeMemory {
-	memory, _ := ctx.Value(nodeMemoryKey{}).(*nodeMemory)
-	if memory == nil || node == nil || memory.id != node.id {
+// markRefused says a call in this turn did not run for want of a yes: the person
+// refused it, put its question away, or never answered. It keeps the pass after
+// the turn from reading the exchange for memory ([Agent.learnFromTurn]).
+//
+// A REFUSED CALL IS AN EVENT AND NEVER A RULE. The assistant's closing words
+// then talk about a tool that "was denied", and a small reading model takes
+// that for something the person said and keeps "shell commands are denied" for
+// every conversation they have. One answer to one question is not that.
+func (a *Agent) markRefused() {
+	if a.memory != nil {
+		a.memory.refused.Store(true)
+	}
+}
+
+// heardThePerson is a line the person typed drained into the running turn
+// ([Agent.drainSteering]): it arms the verbs for the rest of that turn, so a
+// steer typed into a woken turn still has them. The next turn arms afresh.
+func (a *Agent) heardThePerson() {
+	if a.memory != nil {
+		a.memory.typed.Store(true)
+	}
+}
+
+// memoryTools is `remember` and `forget`, on a writable conversation's belt
+// only: a read-only posture and a task worker do not have the verbs at all.
+//
+// A LEAN PREFIX DOES NOT CARRY THEM EITHER, and only for its byte budget
+// (prefixbudget_test.go): the lines kept still ride its message[0], the pass
+// after a turn still notices, and its page tells the model the person can type
+// /remember — what a small window gives up is the model's own two hands.
+func (a *Agent) memoryTools() []bare.Tool {
+	if !a.memoryWritable() || a.config.promptProfile().lean() {
 		return nil
 	}
-	return memory
+	return []bare.Tool{a.memorySearchTool(), {
+		Name:        "remember",
+		Description: rememberDescription,
+		Schema:      json.RawMessage(rememberSchemaJSON),
+		Execute: func(ctx context.Context, args json.RawMessage) (string, bool, error) {
+			var parsed struct {
+				Text       string `json:"text"`
+				Scope      string `json:"scope"`
+				Durability string `json:"durability"`
+			}
+			if err := decodeToolArguments(args, &parsed); err != nil {
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
+			}
+			if !a.memory.typed.Load() {
+				return memoryNotTypedWords, true, nil
+			}
+			switch parsed.Durability {
+			case "", "standing_rule", "decision", "durable_fact", "project_state":
+			default:
+				return "Invalid durability", true, nil
+			}
+			memory, reach, added, err := a.keepDurable(parsed.Text, parsed.Scope, store.OriginModel, nil, false, parsed.Durability)
+			if errors.Is(err, store.ErrMemoryFull) {
+				return a.memoryFullError(err).Error(), true, nil
+			}
+			if err != nil {
+				return "Could not remember that: " + err.Error(), true, nil
+			}
+			if !added {
+				return "already remembered " + reach + ": " + memory.Text, false, nil
+			}
+			a.sayMemory("remembered · " + memory.Text + " · " + reach + " · " + memoryTakeBack)
+			return "remembered " + reach + ": " + memory.Text, false, nil
+		},
+	}, {
+		Name:        "forget",
+		Description: forgetDescription,
+		Schema:      json.RawMessage(forgetSchemaJSON),
+		Execute: func(ctx context.Context, args json.RawMessage) (string, bool, error) {
+			var parsed struct {
+				Text string `json:"text"`
+			}
+			if err := decodeToolArguments(args, &parsed); err != nil {
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
+			}
+			if strings.TrimSpace(parsed.Text) == "" {
+				return "Name the line to forget by its words.", true, nil
+			}
+			if !a.memory.typed.Load() {
+				return memoryNotTypedWords, true, nil
+			}
+			receipt, err := a.forgetLine(parsed.Text)
+			if err != nil {
+				return "Could not forget that: " + err.Error(), true, nil
+			}
+			if strings.HasPrefix(receipt, "forgot · ") {
+				a.sayMemory(receipt + " · put it back on the Memories tab")
+			}
+			return receipt, false, nil
+		},
+	}}
 }
 
-// begin starts the routing if nobody has yet. It is idempotent, so the runner
-// can ask for it early and the constructor can ask for it again.
-func (m *nodeMemory) begin() {
-	if m == nil {
-		return
-	}
-	m.start.Do(func() {
-		m.reader = beside(m.ctx, func(ctx context.Context) {
-			m.settle(m.route(ctx))
-		})
-	})
-}
+// ── lines said ──────────────────────────────────────────────────────────────
 
-// settle is the router's answer arriving: kept for every worker still to come,
-// and handed to every worker already waiting. The workers are handed it outside
-// this reading's lock, because [Agent.takeMemory] takes the worker's own.
-func (m *nodeMemory) settle(block string) {
-	for _, worker := range m.keep(block) {
-		worker.takeMemory(block)
-	}
-}
-
-// keep records the answer and gives up the list of workers waiting on it.
-func (m *nodeMemory) keep(block string) []*Agent {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.settled, m.block = true, block
-	waiting := m.waiting
-	m.waiting = nil
-	return waiting
-}
-
-// handTo gives one worker the node's block: at once when it has arrived, and the
-// moment it arrives otherwise.
-func (m *nodeMemory) handTo(worker *Agent) {
-	if m == nil || worker == nil {
-		return
-	}
-	m.begin()
-	if block, arrived := m.arrivedFor(worker); arrived {
-		worker.takeMemory(block)
-	}
-}
-
-// arrivedFor answers the block when it has come back, and otherwise puts the
-// worker on the list [nodeMemory.settle] hands it to.
-func (m *nodeMemory) arrivedFor(worker *Agent) (string, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.settled {
-		m.waiting = append(m.waiting, worker)
-		return "", false
-	}
-	return m.block, true
-}
-
-// end is the join point [Agent.withNodeMemory] hands the runner.
-func (m *nodeMemory) end() {
-	if m == nil {
-		return
-	}
-	// A READING NOBODY STARTED IS SHUT HERE, so a worker built after the node's
-	// run is over cannot start one that would outlive it. The Once is also what
-	// makes the reader safe to read: it was written inside the same Once.
-	m.start.Do(func() {})
-	m.reader.end()
-}
-
-// takeMemory is a task worker receiving the block its node's brief was routed
-// to. It lands on the next request this worker assembles, and it replaces
-// nothing a person typed: a worker has no turn of its own to route against.
-func (a *Agent) takeMemory(block string) {
-	if block == "" {
+// sayMemory puts one line in front of the person: on the turn's own stream
+// when there is one, and otherwise on the standing lane every surface holds for
+// the life of the session ([Agent.WatchTaskUpdates]) — the noticing pass runs
+// after the turn's stream has closed, and the last turn before a person quits
+// has no next turn to carry its line. Only with no surface watching at all is
+// the line held for the next turn ([Agent.flushMemoryNotices]).
+func (a *Agent) sayMemory(text string) {
+	if a.config.bindingOnlyMemory || a.memory == nil {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	event := Event{Kind: EventNotice, Text: text, Unrecorded: true, NoticeKind: NoticeKindMemory}
+	if a.hub.send(event) {
 		return
 	}
-	a.memoryText = block
+	if len(a.taskWatchers) > 0 {
+		for _, watcher := range a.taskWatchers {
+			watcher.send(event)
+		}
+		return
+	}
+	a.memory.mu.Lock()
+	a.memory.said = append(a.memory.said, text)
+	a.memory.mu.Unlock()
 }
 
-// refreshMemory is the conversation's own call: route this turn's message, hand
-// any memory COMMAND in it to the store, and put the resulting block in front of
-// the model.
-//
-// IT NO LONGER RUNS IN FRONT OF THE FIRST REQUEST, and that is the whole of what
-// changed here. It used to be one line of [Agent.runTurn], awaited, so the
-// person's own model was not asked until a reflex machine had answered: the call
-// census of 2026-09-11 measured sixteen of them at a mean of 4.3 seconds and a
-// maximum of 10.7, and every message paid it before its first token. It is
-// started at the front of the turn and READ AT THE WIRE instead ([recallAside]),
-// which is loop.go's stated law about auxiliary readings.
-//
-// IT REPORTS WHETHER THE BLOCK MOVED, because that is the one fact the aside has
-// to act on: a block that is byte-for-byte what the request already carried
-// changes nothing and is worth no re-ask, and on a conversation whose subject is
-// holding still that is every turn after the first.
-//
-// It runs on its own goroutine and NOT under a.mu, because it makes a provider
-// call. The lock is taken once at the end, for the two assignments.
-//
-// EVERY LINE IT SAYS GOES THROUGH [Agent.sayMemory], and never onto a stream it
-// was handed when it started. A reading beside the turn may run after the turn
-// it was started for has ended — it is never joined, and a busy machine can
-// leave it unscheduled until then — and a line said onto that turn's closed
-// stream is a line nobody ever reads. That is how a held supersession was lost:
-// it was taken off the queue here and said to a hub that had already closed.
-func (a *Agent) refreshMemory(ctx context.Context, cue string) bool {
-	if !a.remembers() {
-		return false
+// flushMemoryNotices says the lines the last post-turn pass had nowhere to
+// say. It is called once a turn's hub is live.
+func (a *Agent) flushMemoryNotices() {
+	if a.memory == nil {
+		return
 	}
-	// The legacy file, once, before anything is routed — so a person whose
-	// standing preferences lived in memory.md is answered out of them on the
-	// very first turn after the upgrade rather than the second.
-	a.importMemoryFile()
-	// AND WHATEVER THE LAST POST-TURN PASS HAD NOWHERE TO SAY. It writes after
-	// the turn is sealed and its hub closed, so a supersession settled there has
-	// no stream; this is the first one it gets, or, when this reading has
-	// outlived its own turn, the next.
-	for _, line := range a.memory.takeNotices() {
+	a.memory.mu.Lock()
+	held := a.memory.said
+	a.memory.said = nil
+	a.memory.mu.Unlock()
+	for _, line := range held {
 		a.sayMemory(line)
 	}
-
-	// AND THERE IS NO PHASE WORD ON IT ANY MORE. `preparing saved context` was an
-	// honest sentence about a wait the person really was serving — and it is not a
-	// wait any more, so a status line that still said it would be this surface
-	// naming a call nobody is behind. THE PHASE CLOCK BELONGS TO THE THING A
-	// PERSON IS WAITING FOR (internal/lane's roles.go: only a visible role owns
-	// it), and what they are waiting for from the instant they press enter is the
-	// model's own first word.
-	block := a.routedMemory(ctx, cue, a.sayMemory, true)
-
-	a.mu.Lock()
-	moved := a.memoryText != block
-	a.memoryText = block
-	// AND IT LANDS AT THE TAIL, not in message[0]. The drain immediately before
-	// the first request would land it anyway (loop.go), and it is landed here as
-	// well so that this pass is complete on its own: what it routed is in front
-	// of the model the moment it has routed it, on any road that reaches here.
-	// The lander does nothing at all when the block has not moved, which on a
-	// conversation whose subject is holding still is every turn after the first.
-	a.landVolatileLocked()
-	a.mu.Unlock()
-	return moved
 }
 
-// ── THE RECALL RIDES BESIDE THE TURN ────────────────────────────────────────
+// journalMemoryFailure is what a failed memory write becomes: an event in the
+// journal with the reason, and — once per window — one line saying so.
 //
-// recallAside is the pre-turn recall as a HANDLE the turn carries, in the shape
-// [routeRace] already established for the work-or-words question (route_judge.go):
-// started at the front of the turn, never waited on, asked at the moments where
-// its answer can still be spent.
-//
-// WHAT IT IS FOR IS QUALITY AND NOT SPEED, which is the half that is easy to lose
-// when a wait is taken off a path. The routed block is what remembered lines this
-// request carries, so a recall that is merely DROPPED is a turn answered without
-// the person's own preferences in front of it, and a dropped route also leaves the
-// store's outcome ledger silent about lines it never got to offer — which is how
-// the ranking learns. So nothing here drops anything. Every answer is APPLIED:
-//
-//   - Back before the request is assembled — the ordinary case once the whole
-//     front of the turn overlaps it — and the first request carries it, exactly as
-//     it always did.
-//   - Back after the request went out but before the model's first token: the
-//     generation is cut and re-asked ONCE, with the block in
-//     ([Agent.cutGeneration], loop.go's errRecallCut). The person has read nothing
-//     yet, so nothing is taken off their screen, and the provider's own prefix
-//     cache makes the second send the cheap one.
-//   - Back after the first token: it is LATE, and late means the NEXT step of this
-//     same turn carries it — the block is already in the transcript by then — with
-//     the lateness written down rather than passed over in silence.
-//
-// IT IS A [sidecar] LIKE EVERY OTHER READING BESIDE THE WORK (sidecar.go), with
-// three facts of its own bolted on: whether the person has started reading, the
-// one re-ask this turn may buy, and whether the block ended up late. Those are
-// the recall's business and nothing else's, which is exactly why they are here
-// and the start/take/end law is not.
-type recallAside struct {
-	agent   *Agent
-	reading *sidecar[bool]
-	// reached says whether the person has anything of this request in front of
-	// them, so it can no longer be re-asked without taking something off their
-	// screen. It is NOT this aside's own reading: it is the turn's, shared with
-	// every other door that asks the same question, and it is handed over by the
-	// loop ([reachedThePerson], steer.go). There were two readings of this once
-	// and they disagreed about a visible thought.
-	//
-	// IT IS AN ATOMIC POINTER FOR THE REASON THE FIELD IT REPLACED WAS AN ATOMIC
-	// BOOL: the two ends are two goroutines. The turn's own hands it over
-	// ([recallAside.watch]) while this aside's reading may already be answering
-	// from the sidecar's, and a plain pointer written on one and read on the
-	// other is a race whether or not it is ever observed. A nil load is simply a
-	// reading not handed over yet, which [reachedThePerson.did] already answers
-	// as "nothing has reached them" — the safe answer, and the one that was true
-	// at that instant.
-	reached atomic.Pointer[reachedThePerson]
-	// resent is the ONE re-ask this aside may buy. One, because a second would be
-	// a door that could cut generations forever, and because there is only ever
-	// one block to land.
-	resent atomic.Bool
-	// late says the block landed behind the first token and is riding the next
-	// step instead of this one. The turn's own decomposition row reads it.
-	late atomic.Bool
-}
-
-// startRecallLocked launches the recall beside the title, from the one place a
-// turn starts (agent.go's [Agent.startTurnLocked]).
-//
-// IT IS STARTED THERE AND NOT IN THE LOOP, and the difference is measured in the
-// only currency that matters here: how much of the turn's own preparation the
-// reflex call gets to hide behind. Everything between a person's keystroke and
-// the wire — the system prompt refresh, the acceptance, the baseline, the harness
-// route, the work-or-words race, what the other windows have landed, the
-// transcript snapshot — now runs WHILE it is in flight rather than after it.
-//
-// It takes no lock of its own: it is called with a.mu held, and the goroutine
-// below takes the lock when it needs it.
-//
-// THE TURN'S HUB IT IS HANDED IS NOT WHERE THE RECALL SPEAKS. The reading may
-// outlive this turn, and even inside it a line sent before the turn's stream is
-// subscribed is a line its reader never gets, so every line goes through
-// [Agent.sayMemory], which reads whichever stream is live under the same lock.
-func (a *Agent) startRecallLocked(ctx context.Context, cue string) {
-	a.recall = nil
-	// [Agent.remembers] takes no lock — it reads two pointers fixed at
-	// construction — so it is legal under a.mu and is the same gate the routing
-	// pass itself keeps.
-	if !a.remembers() || strings.TrimSpace(cue) == "" {
+// THE FALLBACK FILE IS THE DB-IS-THE-PROBLEM ANSWER: when the journal itself
+// refuses the record, the reason goes to `v3/memory-failures.log` instead.
+func (a *Agent) journalMemoryFailure(via string, err error) {
+	if err == nil || a.memory == nil {
 		return
 	}
-	aside := &recallAside{agent: a}
-	aside.reading = readBeside(ctx,
-		func(readCtx context.Context) bool { return a.refreshMemory(readCtx, cue) },
-		// AND THE ACT IS THE INTERRUPTION, which is the only power a reading beside
-		// the work has over it (sidecar.go). A block that moved and landed before
-		// the person read a word cuts the request so it can be sent again carrying
-		// it; everything else is recorded and spent later.
-		func(moved bool) {
-			if moved {
-				aside.applyOrDefer()
-			}
-		})
-	a.recall = aside
-}
-
-// takeRecall is the turn's handle on the recall its own Submit started. It is
-// taken rather than read so that a turn cannot be handed the last turn's aside.
-func (a *Agent) takeRecall() *recallAside {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	aside := a.recall
-	a.recall = nil
-	return aside
-}
-
-// watch hands this aside the turn's own reading of what the person has in front
-// of them. The loop calls it once, with the reading its stream observer fills.
-func (r *recallAside) watch(reached *reachedThePerson) {
-	if r != nil {
-		r.reached.Store(reached)
+	reason := err.Error()
+	if storeErr := a.memory.store.JournalMemoryFailure(via, err); storeErr != nil {
+		appendMemoryFailureLog(home.Join("v3", "memory-failures.log"), via, reason, storeErr.Error())
+	}
+	a.memory.mu.Lock()
+	window := time.Since(a.memory.failureSaid) >= memoryFailureWindow
+	if window {
+		a.memory.failureSaid = time.Now()
+	}
+	a.memory.mu.Unlock()
+	if window {
+		if via == "notice" {
+			a.sayMemory("couldn't save this exchange to memory · use /remember to save an important detail")
+		} else {
+			a.sayMemory("couldn't update memory just now · " + clipWords(reason, 120))
+		}
 	}
 }
 
-// applyOrDefer is what the recall does with a block that moved: spend it on THIS
-// request if the person has read nothing yet, and on the next step if they have.
-func (r *recallAside) applyOrDefer() {
-	if r == nil {
+// clipWords bounds a reason for a line on a screen.
+func clipWords(text string, limit int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if utf8.RuneCountInString(text) <= limit {
+		return text
+	}
+	return string([]rune(text)[:limit-1]) + "…"
+}
+
+// appendMemoryFailureLog appends one line, best effort.
+func appendMemoryFailureLog(path, via, reason, storeErr string) {
+	if path == "" {
+		log.Printf("session: a memory write failed and could not be journaled (via %s): %s", via, reason)
 		return
 	}
-	if r.reached.Load().did() {
-		r.late.Store(true)
-		return
-	}
-	if r.resent.Load() {
-		return
-	}
-	// A GENERATION THAT HAS NOT STARTED NEEDS NO CUTTING. The block is already in
-	// the transcript, so the request being assembled will carry it and this aside
-	// keeps its one re-ask for a turn that actually needs one.
-	if r.agent.cutGeneration(errRecallCut) {
-		r.resent.Store(true)
-	}
-}
-
-// wasLate reports that the block arrived behind the first token, for the turn's
-// decomposition row. It is the honest half of the emptiness law here: a recall
-// that could not be spent on the request it was routed for is news, and a build
-// that simply said nothing about it is how a dropped route looked like a turn
-// with no memories to offer.
-func (r *recallAside) wasLate() bool { return r != nil && r.late.Load() }
-
-// reasked reports that this turn spent its one cut-and-re-ask on the block.
-func (r *recallAside) reasked() bool { return r != nil && r.resent.Load() }
-
-// end discards the recall, whether or not it has answered — [sidecar.end].
-func (r *recallAside) end() {
-	if r == nil {
-		return
-	}
-	r.reading.end()
-}
-
-// everAsked reports whether this turn routed anything at all, for the
-// decomposition row loop.go writes.
-func (r *recallAside) everAsked() bool { return r != nil && r.reading.everAsked() }
-
-// routedMemory is the whole pre-turn pass. say is where the one line about an
-// instruction to the store lands, and nil says nothing, which is a node's
-// reading borrowing its parent's store; record says whether the ids it injected
-// are this session's to count.
-func (a *Agent) routedMemory(ctx context.Context, cue string, say func(string), record bool) string {
-	if !a.remembers() {
-		return ""
-	}
-	if record {
-		a.memory.setInjected(nil)
-	}
-	if memoryTrivialCue(cue) {
-		return ""
-	}
-	// THE STORE RANKS, THE MODEL REJECTS. What the router is shown is the few
-	// lines most likely to bear on this cue, ranked in SQL against the words of
-	// the message, how often each line has actually helped, and how recently it
-	// changed ([store.Store.MemoryCandidates]). It used to be every title in the
-	// store, which cost about 3,200 tokens at two hundred memories and grew with
-	// everything the person had ever asked to be kept.
-	//
-	// The model is still asked, and it is asked the same question in the same
-	// words, because the failure mode here is the SEMANTIC NEAR-MISS rather than
-	// the random hit: one top-retrieved non-answer line costs 18–20% relative
-	// (Cuconasu et al., SIGIR 2024) while random ones are harmless. A store of
-	// near-synonymous preferences is nothing but hard distractors, and rejecting
-	// them is the one job arithmetic cannot do. Showing it the haystack is what
-	// stops.
-	candidates, err := a.memory.store.MemoryCandidates(cue, store.MemoryCandidatesDefault)
-	if err != nil || len(candidates) == 0 {
-		// AN EMPTY SHORTLIST IS NOT A CALL, and with two arithmetic rankings
-		// under it an empty one means an empty store. There is nothing to route
-		// against, and a reflex that billed for that would bill for every turn
-		// of every fresh install.
-		return ""
-	}
-	client := a.reflexClient()
-	if client == nil {
-		return ""
-	}
-	stubs := make([]reflex.Stub, 0, len(candidates))
-	for _, row := range candidates {
-		stubs = append(stubs, reflex.Stub{ID: row.ID, Title: row.Title, Type: row.Type, Scope: row.Scope})
-	}
-	routed, err := reflex.Route(ctx, client, cue, stubs)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return ""
-	}
-	if routed.Cmd != nil {
-		a.runMemoryCommand(say, *routed.Cmd)
-	}
-	if len(routed.Inject) == 0 {
-		return ""
-	}
-	memories, err := a.memory.store.GetMemories(routed.Inject)
-	if err != nil || len(memories) == 0 {
-		return ""
-	}
-	block, kept := renderMemoryBlock(memories, time.Now())
-	if record {
-		a.memory.setInjected(kept)
-	}
-	return block
-}
-
-// runMemoryCommand is what the router does with an instruction ABOUT memory
-// rather than a turn that needs some: "remember that I prefer tabs", "forget
-// what I said about the deploy".
-//
-// It is answered in one dim line and nothing else. The person gave an
-// instruction and it either happened or it did not; a card, an event kind or a
-// paragraph would all be this surface making a ceremony out of a note.
-func (a *Agent) runMemoryCommand(say func(string), cmd reflex.Cmd) {
-	if strings.TrimSpace(cmd.Arg) == "" {
 		return
 	}
-	if say == nil {
-		say = func(string) {}
-	}
-	switch cmd.Name {
-	case "remember":
-		memory, err := a.memory.store.AddMemory(store.Memory{
-			Type:          memoryTypeOf(cmd.Arg),
-			Scope:         store.MemoryScopeUser,
-			Title:         memoryTitleFrom(cmd.Arg),
-			Text:          cmd.Arg,
-			SourceSession: a.memorySourceSession(),
-		})
-		if err != nil {
-			return
-		}
-		say("remembered · " + memory.Title)
-	case "forget":
-		title, err := a.forgetMatching(cmd.Arg)
-		if err != nil {
-			return
-		}
-		if title == "" {
-			say("nothing matched · " + cmd.Arg)
-			return
-		}
-		say("forgot · " + title)
-	}
-}
-
-// renderMemoryBlock writes the block and reports which lines actually made it
-// in.
-//
-// The order is the ROUTER'S — the store returns what it was asked for in the
-// order it was asked (GetMemories states that contract), and the router is the
-// only thing in the system that saw the actual question. So when the budget runs
-// out it is the TAIL that goes: the last line the router named is the one it
-// thought about least, and the first one stays where a model actually reads it
-// (Lost in the Middle, TACL 2024 — gold at position 1 scores 73.4 against 50.5
-// mid-context, which is itself below answering with nothing at all).
-//
-// EVERY LINE CARRIES ITS AGE, at about five tokens each. A model cannot judge
-// whether a remembered thing has gone stale if it cannot see when it was
-// learned, and LongMemEval (ICLR 2025) measures time-awareness as the largest
-// single category lever it ablated. It is SHOWN and never asked for: the same
-// paper found a small model asked to PRODUCE a date range hallucinates one, and
-// everything upstream of this block is a two-hundred-token model on a cheap
-// tier. An unknown age renders as nothing, which is this tree's law about
-// zeroes and is also the honest answer for a row whose journal entry predates
-// the column.
-func renderMemoryBlock(memories []store.Memory, now time.Time) (string, []reflex.Stub) {
-	var (
-		body strings.Builder
-		kept []reflex.Stub
-		used int
-	)
-	for _, memory := range memories {
-		line := "- " + memory.Title + ": " + memory.Text
-		if memory.Title == "" {
-			line = "- " + memory.Text
-		}
-		if age := store.AgeLabel(memory.UpdatedAt, now); age != "" {
-			line += " (learned " + age + ")"
-		}
-		length := utf8.RuneCountInString(line) + 1
-		if used+length > memoryBlockRunes {
-			break
-		}
-		used += length
-		body.WriteString(line)
-		body.WriteString("\n")
-		kept = append(kept, reflex.Stub{
-			ID: memory.ID, Title: memory.Title, Type: memory.Type, Scope: memory.Scope,
-		})
-	}
-	if len(kept) == 0 {
-		return "", nil
-	}
-	return "\n<memory>\n" + body.String() + "</memory>\n", kept
-}
-
-// memoryTrivialCue reports that there is nothing here worth a call: an empty
-// message, or a continuation of fewer than three words with no memory verb in
-// it. "yes", "go on", "that one" say nothing the index could be matched
-// against; "forget that" is three characters shorter and is the whole point of
-// the exception.
-func memoryTrivialCue(cue string) bool {
-	fields := strings.Fields(cue)
-	if len(fields) == 0 {
-		return true
-	}
-	if len(fields) >= memoryCueWords {
-		return false
-	}
-	lowered := strings.ToLower(cue)
-	for _, verb := range []string{"remember", "forget"} {
-		if strings.Contains(lowered, verb) {
-			return false
-		}
-	}
-	return true
-}
-
-// setInjected replaces what this turn retrieved.
-func (m *memoryBrain) setInjected(stubs []reflex.Stub) {
-	m.mu.Lock()
-	m.injected = stubs
-	m.mu.Unlock()
-}
-
-// takeInjected reads what was injected and clears it, so no turn can account
-// for another turn's retrievals.
-func (m *memoryBrain) takeInjected() []reflex.Stub {
-	m.mu.Lock()
-	stubs := m.injected
-	m.injected = nil
-	m.mu.Unlock()
-	return stubs
-}
-
-// queueNotice holds one dim line until there is somewhere to say it.
-func (m *memoryBrain) queueNotice(text string) {
-	m.mu.Lock()
-	m.said = append(m.said, text)
-	m.mu.Unlock()
-}
-
-// takeNotices drains the held lines.
-func (m *memoryBrain) takeNotices() []string {
-	m.mu.Lock()
-	held := m.said
-	m.said = nil
-	m.mu.Unlock()
-	return held
-}
-
-// ── the post-turn pass ──────────────────────────────────────────────────────
-
-// learnFromTurn is what happens after the model has finished answering: the
-// exchange is read by the extractor, and anything worth keeping is settled
-// against what is already there.
-//
-// IT IS NEVER ON THE PERSON'S PATH. The turn is sealed, the room is quiet, and
-// this runs in a goroutine on the session's own context — cancelled by Close,
-// waited for by Close, and silent whatever happens to it. There is no event kind
-// for "a small thing did not work" (title.go's reasoning, unchanged).
-func (a *Agent) learnFromTurn(userMsg, assistantMsg string) {
-	if !a.remembers() {
-		return
-	}
-	injected := a.memory.takeInjected()
-	if !a.startMemoryJob() {
-		return
-	}
-	go func() {
-		defer a.memoryJobs.Done()
-		ctx := a.memoryCtx
-		client := a.reflexClient()
-		if client == nil {
-			return
-		}
-		found, err := reflex.Extract(ctx, client, userMsg, assistantMsg, injected)
-		if err != nil {
-			// AND NOTHING IS COUNTED. The accounting below is the extractor's
-			// answer; a provider outage is not evidence that a memory failed to
-			// help, and recording it as one would let somebody else's bad
-			// afternoon push a good line down the store's ranking.
-			return
-		}
-		a.recordMemoryOutcome(injected, found.Used)
-		// THE STATE DELTA IS SETTLED FIRST, AND SEPARATELY FROM THE MEMORY GATE.
-		// Mem answers whether this exchange held anything worth carrying into
-		// ANOTHER session; the delta answers what it did to THIS one, and those
-		// are different questions — most exchanges that move the work forward
-		// are worth remembering nowhere. The card is what compaction now leans
-		// on, so a delta dropped because mem came back 0 would leave the pass
-		// with nothing to hand the model back (card.go).
-		if found.State != nil {
-			a.mergeStateCard(*found.State)
-		}
-		if found.Mem == 0 {
-			return
-		}
-		_, _ = a.applyCandidate(ctx, client, found)
-	}()
-}
-
-// recordMemoryOutcome settles what this turn's injected memories did: the ones
-// the extractor named bore on the answer, and the rest were put in front of a
-// model and bore on nothing.
-//
-// THE COUNTER MEASURES HELP, NOT INJECTION. It used to credit every id the
-// router named, at the top of this pass, on the argument that being handed to a
-// model is a fact already true — which it is, and which is not the fact the
-// ranking needs. RoMeRL (arXiv 2608.02508) names that the "memory-reward trap":
-// co-retrieved memories all take the credit, so a line that has never once
-// changed an answer rises on the strength of sounding relevant.
-//
-// The unused half is the important half, and it is fixstore.go's bargain
-// exactly: a fix that was offered and then failed is counted against itself,
-// because a store that only ever counted successes would rank a coin toss at
-// the top of its own signature forever.
-func (a *Agent) recordMemoryOutcome(injected []reflex.Stub, used []string) {
-	if len(injected) == 0 {
-		return
-	}
-	helped := make(map[string]bool, len(used))
-	for _, id := range used {
-		helped[id] = true
-	}
-	var confirmed, unused []string
-	for _, stub := range injected {
-		if helped[stub.ID] {
-			confirmed = append(confirmed, stub.ID)
-			continue
-		}
-		unused = append(unused, stub.ID)
-	}
-	_ = a.memory.store.RecordMemoryOutcome(confirmed, unused)
-	// AND THE JOURNAL TAKES A PHOTOGRAPH ONCE A WEEK, so a Rebuild lands on a
-	// ranking floor rather than on zero. The interval is fixstore.go's own, and
-	// it is borrowed rather than respelled for the reason that file states about
-	// a person's working memory — there must not be two spellings of "a week"
-	// in one feature.
-	_, _ = a.memory.store.SnapshotMemoryRanking(fixDecayInterval)
+	defer file.Close()
+	stamp := time.Now().UTC().Format(time.RFC3339)
+	_, _ = file.WriteString(stamp + " via=" + via + " error=" + reason + " journal_error=" + storeErr + "\n")
 }
 
 // startMemoryJob registers one background memory pass, and refuses once the
-// session is closing. It is the [jobRegistry]'s bargain in miniature: the work
-// is tracked, so Close can wait for it, and cancelled, so Close does not wait
-// long.
+// conversation is closing, so Close can wait for it.
 func (a *Agent) startMemoryJob() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || a.memoryCtx == nil {
+	if a.closed || a.journalClosing || a.workStopped || a.memoryCtx == nil {
 		return false
 	}
 	a.memoryJobs.Add(1)
 	return true
 }
 
-// applyCandidate settles one candidate against its neighbours and writes the
-// answer. It is the ONE write path: the post-turn pass and the `remember` tool
-// both come through here, so a memory written by the model and a memory the
-// session noticed cannot be deduplicated by two different rules.
-func (a *Agent) applyCandidate(ctx context.Context, client reflex.Completer, candidate reflex.ExtractResult) (store.Memory, error) {
-	if strings.TrimSpace(candidate.Text) == "" {
-		return store.Memory{}, errors.New("session: a memory with no text says nothing")
-	}
-	fresh := store.Memory{
-		Type:          candidate.Type,
-		Scope:         candidate.Scope,
-		Title:         strings.TrimSpace(candidate.Title),
-		Text:          candidate.Text,
-		Tags:          candidate.Tags,
-		SourceSession: a.memorySourceSession(),
-	}
-	if fresh.Title == "" {
-		fresh.Title = memoryTitleFrom(candidate.Text)
-	}
-	neighbors, err := a.memory.store.SearchMemories(candidate.Text, memoryNeighbors)
-	if err != nil || len(neighbors) == 0 {
-		// NOTHING NEAR IT IS NOT A QUESTION. A store with no opinion about this
-		// subject has nothing for a decider to weigh, and asking anyway would be
-		// a call whose answer is known.
-		return a.memory.store.AddMemory(fresh)
-	}
-	near := make([]reflex.Neighbor, 0, len(neighbors))
-	for _, neighbor := range neighbors {
-		near = append(near, reflex.Neighbor{ID: neighbor.ID, Title: neighbor.Title, Text: neighbor.Text})
-	}
-	decided, err := reflex.Decide(ctx, client, candidate, near)
-	if err != nil {
-		return store.Memory{}, err
-	}
-	if title := strings.TrimSpace(decided.Title); title != "" {
-		fresh.Title = title
-	}
-	if text := strings.TrimSpace(decided.Text); text != "" {
-		fresh.Text = text
-	}
-	if len(decided.Tags) > 0 {
-		fresh.Tags = decided.Tags
-	}
-	switch decided.Op {
-	case "add":
-		return a.memory.store.AddMemory(fresh)
-	case "update":
-		// A MISSING TARGET IS A SKIP. internal/reflex validates the enum and
-		// leaves the id to the only thing that knows whether it names anything;
-		// this is that thing, and the honest answer to "refine the memory that
-		// is not there" is to change nothing.
-		if decided.TargetID == "" {
-			return store.Memory{}, nil
-		}
-		if err := a.memory.store.UpdateMemoryFromSession(decided.TargetID, fresh.Title, fresh.Text, fresh.Tags, fresh.SourceSession); err != nil {
-			return store.Memory{}, err
-		}
-		return store.Memory{ID: decided.TargetID, Title: fresh.Title, Text: fresh.Text}, nil
-	case "supersede":
-		if decided.TargetID == "" {
-			return store.Memory{}, nil
-		}
-		// The old line is read BEFORE it is retired, because the note names it
-		// and a read afterwards would be a second query for a row this one
-		// already had in hand.
-		retired, _, _ := a.memory.store.MemoryRecord(decided.TargetID)
-		replacement, err := a.memory.store.SupersedeMemory(decided.TargetID, fresh)
-		if err != nil {
-			return store.Memory{}, err
-		}
-		a.saySuperseded(retired.Title, replacement.Title)
-		return replacement, nil
-	}
-	return store.Memory{}, nil
-}
-
-// saySuperseded is the one dim line a retirement gets, and the reason it exists
-// is that it used to get none.
-//
-// A supersession is a model deciding, out of ordinary conversation and with
-// nobody asked, that something the person told this store is no longer true.
-// That is MINJA's exact mechanism (arXiv 2503.03704: 98.2% injection success
-// through nothing but ordinary queries), and BEAM (ICLR 2026) measures
-// contradiction resolution at 0.000–0.053 for every model and method it tested
-// — retiring a fact correctly is the hardest thing in this literature and
-// nothing can do it. `remember` and `forget` each say one line when they act.
-// This does the same, in the same words and on the same lane:
-//
-//	superseded · deploys on Fridays → deploys on Tuesdays
-//
-// It is dim, it is one line, and it is not a question. The record is not
-// destroyed either — the old row stays readable at its id — so the line is
-// where a person notices, and /memory is where they look.
-func (a *Agent) saySuperseded(oldTitle, newTitle string) {
-	oldTitle, newTitle = strings.TrimSpace(oldTitle), strings.TrimSpace(newTitle)
-	if oldTitle == "" || newTitle == "" {
-		// A retirement whose two halves cannot both be named is a line that
-		// would say less than nothing.
-		return
-	}
-	a.sayMemory("superseded · " + oldTitle + " → " + newTitle)
-}
-
-// sayMemory puts one dim line in front of the person, on the turn's own stream
-// when there is one and on the next turn's when there is not.
-//
-// THE HELD LINE IS NOT A COMPROMISE, it is where this pass lives. The post-turn
-// pass runs once the turn is sealed and its hub closed, on the session's own
-// lifetime — that is the whole reason nothing is waiting on it — so a line
-// written there has no stream in the room, and holding it until the next
-// refresh is what keeps it from being lost instead. `remember` and `forget` are
-// settled by the recall beside the turn, which usually lands inside it and
-// sometimes after it, and this is the one door for both.
-//
-// THE HUB ITSELF SAYS WHETHER THE LINE LANDED, and that is what makes "when
-// there is one" true — not an ordering between this door and the roads that end
-// turns. [eventHub.send] reports it from under the hub's own lock, which is the
-// only place the answer is not already stale, and a line that did not land is
-// held for the next turn exactly as a line that found no hub at all is. A nil
-// hub answers false by the same door, so there is one road here and not two.
-//
-// The line is still said under a.mu, which is how this reads the pointer at all
-// — and because every road that ends a turn clears a.hub under this lock before
-// closing the hub, the usual case is that a live hub takes it. That is now an
-// explanation of why holding a line is rare, and no longer the reason the door
-// is correct. A hub send is an append and a signal, so the lock is held for
-// nothing longer than the steer drains already hold it.
-func (a *Agent) sayMemory(text string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.hub.send(Event{Kind: EventNotice, Text: text}) {
-		return
-	}
-	a.memory.queueNotice(text)
-}
-
-// ── what a person and the model can ask for by hand ─────────────────────────
-
-// MemoryLine is one remembered thing as a surface prints it.
-type MemoryLine struct{ ID, Title, Text string }
-
-// Remembers reports whether this session has a brain at all.
-//
-// It is exported for the surface's sake and it is the difference between two
-// very different lines on screen: "nothing is remembered yet", which is a fact
-// about an empty store, and "memory is off for this session", which is a fact
-// about the wiring and names the row that changes it. A surface that could only
-// see the error would say the first when it meant the second.
-func (a *Agent) Remembers() bool { return a.remembers() }
-
-// Remember writes one thing down now and answers with the title it landed
-// under. It is /remember and it is the `remember` tool, which are the same
-// errand asked by two different mouths.
-//
-// It goes through the same decide-and-apply path the post-turn pass does, so
-// telling codeaf twice in two sessions that you prefer tabs refines one memory
-// instead of making two.
-func (a *Agent) Remember(text string) (string, error) {
-	return a.RememberScoped(text, store.MemoryScopeUser)
-}
-
-// RememberScoped is Remember with the blast radius named: something true about
-// you everywhere, only inside this project, or only on this machine.
-func (a *Agent) RememberScoped(text, scope string) (string, error) {
-	if !a.remembers() {
-		return "", errors.New("this build is not remembering anything")
-	}
-	text = strings.Join(strings.Fields(text), " ")
-	if text == "" {
-		return "", errors.New("there is nothing to remember")
-	}
-	if strings.TrimSpace(scope) == "" {
-		scope = store.MemoryScopeUser
-	}
-	candidate := reflex.ExtractResult{
-		Mem:   1,
-		Type:  memoryTypeOf(text),
-		Scope: scope,
-		Title: memoryTitleFrom(text),
-		Text:  text,
-	}
-	client := a.reflexClient()
-	if client == nil {
-		// NO REFLEX IS NOT NO MEMORY. A person who typed /remember said what
-		// they wanted kept; refusing them because a router model is unreachable
-		// would be losing their words to somebody else's outage.
-		memory, err := a.memory.store.AddMemory(store.Memory{
-			Type: candidate.Type, Scope: candidate.Scope,
-			Title: candidate.Title, Text: candidate.Text,
-			SourceSession: a.memorySourceSession(),
-		})
-		if err != nil {
-			return "", err
-		}
-		return memory.Title, nil
-	}
-	ctx := a.memoryContext()
-	memory, err := a.applyCandidate(ctx, client, candidate)
-	if err != nil {
-		return "", err
-	}
-	if memory.Title == "" {
-		// The decider skipped it: the store already holds this, which is the
-		// answer rather than a failure.
-		return candidate.Title, nil
-	}
-	return memory.Title, nil
-}
-
-// Forget drops the best match for a query and answers with the title it
-// dropped, or "" when nothing matched.
-func (a *Agent) Forget(query string) (string, error) {
-	if !a.remembers() {
-		return "", errors.New("this build is not remembering anything")
-	}
-	return a.forgetMatching(query)
-}
-
-func (a *Agent) forgetMatching(query string) (string, error) {
-	found, err := a.memory.store.SearchMemories(query, 1)
-	if err != nil {
-		return "", err
-	}
-	if len(found) == 0 {
-		return "", nil
-	}
-	if err := a.memory.store.ForgetMemoryFromSession(found[0].ID, a.memorySourceSession()); err != nil {
-		return "", err
-	}
-	return found[0].Title, nil
-}
-
-// Memories lists what is kept, newest-touched first — or the best matches for a
-// query, when one is given.
-func (a *Agent) Memories(query string) ([]MemoryLine, error) {
-	if !a.remembers() {
-		return nil, errors.New("this build is not remembering anything")
-	}
-	var (
-		found []store.Memory
-		err   error
-	)
-	if strings.TrimSpace(query) == "" {
-		found, err = a.memory.store.ListMemories("", memoryListLimit)
-	} else {
-		found, err = a.memory.store.SearchMemories(query, memoryListLimit)
-	}
-	if err != nil {
-		return nil, err
-	}
-	lines := make([]MemoryLine, 0, len(found))
-	for _, memory := range found {
-		lines = append(lines, MemoryLine{ID: memory.ID, Title: memory.Title, Text: memory.Text})
-	}
-	return lines, nil
-}
-
-// memoryContext is the session's own background context, or the process's when
-// there is none. Nothing here belongs to a turn: a write started by /remember
-// must not die because the person interrupted the answer they were reading.
-func (a *Agent) memoryContext() context.Context {
-	a.mu.Lock()
-	ctx := a.memoryCtx
-	a.mu.Unlock()
-	if ctx == nil {
-		return context.Background()
-	}
-	return ctx
-}
-
 // ── the legacy file ─────────────────────────────────────────────────────────
 
-// importMemoryFile carries a person's old memory.md into the store, once, and
-// then renames it out of the way.
-//
-// IT NEVER DELETES ANYTHING. The file is renamed to memory.md.imported, which is
-// both the durable record that this already happened and the person's copy of
-// what they wrote. A second run finds no memory.md and does nothing; a person
-// who wants it back has the file.
+// readMemoryFile reads the legacy file's lines: a leading "- " dropped,
+// headings, comments and blank lines skipped, each line cut to what the store
+// holds. found is false when there is no file to read, which is every machine
+// that has already been through the import.
+func readMemoryFile(path string) (lines []string, found bool, err error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, false, nil
+	}
+	defer func() { _ = file.Close() }()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64<<10), store.MemoryTextRunes*4)
+	for scanner.Scan() {
+		line := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(scanner.Text()), "- "))
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "<!--") {
+			continue
+		}
+		if utf8.RuneCountInString(line) > store.MemoryTextRunes {
+			line = string([]rune(line)[:store.MemoryTextRunes])
+		}
+		lines = append(lines, line)
+	}
+	return lines, true, scanner.Err()
+}
+
+// importMemoryFile carries the legacy ~/.codeaf/v3/memory.md into the store,
+// once, for the person everywhere, and renames it out of the way only after
+// every line landed. One line says how many it carried.
 func (a *Agent) importMemoryFile() {
-	if !a.remembers() {
+	if !a.memoryWritable() {
 		return
 	}
 	a.memory.mu.Lock()
@@ -1234,202 +1419,94 @@ func (a *Agent) importMemoryFile() {
 	if path == "" {
 		return
 	}
-	file, err := os.Open(path)
-	if err != nil {
+	lines, found, err := readMemoryFile(path)
+	if !found {
 		return
 	}
-	var lines []string
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64<<10), store.MemoryTextRunes*4)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		line = strings.TrimPrefix(line, "- ")
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "<!--") {
-			continue
-		}
-		if utf8.RuneCountInString(line) > store.MemoryTextRunes {
-			line = string([]rune(line)[:store.MemoryTextRunes])
-		}
-		lines = append(lines, line)
+	if err != nil {
+		a.retryImport(fmt.Errorf("reading %s: %w", path, err))
+		return
 	}
-	_ = file.Close()
-
 	imported := 0
 	for _, line := range lines {
-		if _, err := a.memory.store.AddMemory(store.Memory{
-			Type:          store.MemoryFact,
-			Scope:         store.MemoryScopeUser,
-			Title:         memoryTitleFrom(line),
-			Text:          line,
-			SourceSession: a.memorySourceSession(),
-		}); err == nil {
+		_, _, added, err := a.keepLine(line, store.MemoryScopeUser, store.OriginPerson, nil, true)
+		if err != nil {
+			a.retryImport(fmt.Errorf("importing a memory.md line: %w", err))
+			return
+		}
+		if added {
 			imported++
 		}
 	}
-	// The rename happens whether or not a line landed: a file that could not be
-	// imported this time will not import better next time, and a session that
-	// re-read it every turn would be a session that never stopped trying.
 	if err := os.Rename(path, path+".imported"); err != nil {
+		a.retryImport(fmt.Errorf("moving %s out of the way: %w", path, err))
 		return
 	}
 	if imported > 0 {
-		a.sayMemory(fmt.Sprintf("imported %d memories from memory.md", imported))
+		a.sayMemory(fmt.Sprintf("imported %d lines from memory.md", imported))
 	}
 }
 
-// ── the small judgements ────────────────────────────────────────────────────
+// retryImport journals an import failure and gives the import its next turn
+// back: the once-marker was set optimistically.
+func (a *Agent) retryImport(err error) {
+	a.memory.mu.Lock()
+	a.memory.imported = false
+	a.memory.mu.Unlock()
+	a.journalMemoryFailure("import", err)
+}
 
-// memoryTypeOf is the whole heuristic, and it is deliberately two answers wide.
-// A line carrying "prefer", "always" or "never" is somebody stating how they
-// want things done; everything else is a fact. The three richer types
-// (decision, correction, project_state) are the extractor's to choose, because
-// telling them apart takes reading an exchange — which is exactly what a
-// heuristic here cannot do.
+// memoryTypeOf is a cheap guess at what kind of line this is. Nothing reads it
+// to decide anything; it is a fact about the line worth recording.
 func memoryTypeOf(text string) string {
-	lowered := strings.ToLower(text)
-	for _, word := range []string{"prefer", "always", "never"} {
-		if strings.Contains(lowered, word) {
+	lower := strings.ToLower(text)
+	for _, cue := range []string{"prefer", "always", "never", "like", "want"} {
+		if strings.Contains(lower, cue) {
 			return store.MemoryPreference
 		}
 	}
 	return store.MemoryFact
 }
 
-// memoryTitleFrom names a memory by its first six words. A title is an index
-// line — the router reads hundreds at once and picks by them — so the opening of
-// the sentence is both the cheapest and the most recognisable thing to use.
-func memoryTitleFrom(text string) string {
-	fields := strings.Fields(text)
-	if len(fields) > 6 {
-		fields = fields[:6]
+// memoryTypeForDurability preserves the capture class for inspection and
+// consolidation rather than storing every progress update as a lasting fact.
+func memoryTypeForDurability(text, durability string) string {
+	switch durability {
+	case "durable_fact":
+		return store.MemoryFact
+	case "project_state":
+		return store.MemoryProjectState
+	case "decision":
+		return store.MemoryDecision
+	case "standing_rule":
+		return store.MemoryPreference
+	default:
+		return memoryTypeOf(text)
 	}
-	title := strings.Join(fields, " ")
-	if utf8.RuneCountInString(title) > store.MemoryTitleRunes {
-		title = string([]rune(title)[:store.MemoryTitleRunes])
-	}
-	return title
 }
 
-// ── the one tool ────────────────────────────────────────────────────────────
-
-const rememberDescription = "Remember one durable thing across sessions: a preference the person stated, a correction they made, a decision that will still bind tomorrow. Write it as a standing truth in one short line ('prefers tabs over spaces in Go'), not as a log of what just happened. It is settled against what is already remembered — a near-duplicate refines the existing line rather than adding a second — and the title it landed under comes back to you. Do not remember what the transcript already holds, what the repo or AGENTS.md already records, or anything that will be false tomorrow."
-
-const rememberSchemaJSON = `{"type":"object","properties":{"text":{"type":"string","description":"The single line to remember, in plain words"},"scope":{"type":"string","enum":["user","project","env"],"description":"How far the truth reaches: the person everywhere (default), this project only, or this machine only"}},"required":["text"],"additionalProperties":false}`
-
-// The gloss a person reads beside a memory call is the thing itself —
-// "remember prefers tabs over spaces" — for the reason every other tool's gloss
-// is its path or its command: the tool name alone says a memory call happened
-// and not what it did.
-func init() { glossField["remember"] = "text" }
-
-// memoryTools is the one hand, or nothing at all when this session has no brain.
-//
-// Nothing at all is the point, and it is the law CLAUDE.md states: a belt
-// carrying `remember` against no store is a model told it can remember, whose
-// every call is refused. A session without memory simply does not have the verb.
-func (a *Agent) memoryTools() []bare.Tool {
-	if !a.remembers() {
-		return nil
-	}
-	return []bare.Tool{{
-		Name:        "remember",
-		Description: rememberDescription,
-		Schema:      json.RawMessage(rememberSchemaJSON),
-		Execute: func(_ context.Context, args json.RawMessage) (string, bool, error) {
-			var parsed struct {
-				Text  string `json:"text"`
-				Scope string `json:"scope"`
-			}
-			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
-			}
-			title, err := a.RememberScoped(parsed.Text, parsed.Scope)
-			if err != nil {
-				return "Could not remember that: " + err.Error(), true, nil
-			}
-			return "remembered: " + title, false, nil
-		},
-	}}
-}
+// ── message[0], the state card, and close ───────────────────────────────────
 
 // refreshSystemLocked rebuilds message[0] from the base prompt, the folders
-// somebody attached, the person's standing orders and this session's record of
-// what it has decided.
+// somebody attached, what this conversation keeps, and its record of what it
+// has decided.
 //
-// message[0] is REPLACED rather than appended to: a.system stays the base, so
-// every refresh renders base + current blocks instead of stacking one act's
-// block on top of the last one's.
-//
-// THE ATTACHED FOLDERS ARE THE THIRD BLOCK and they are here for the standing
-// orders' reason exactly: a folder somebody attached holds for the life of the
-// conversation until they remove it, so it moves once per deliberate act and
-// otherwise renders byte for byte (placescontext.go).
-//
-// THE DECISION RECORD IS A SNAPSHOT AND NOT A LIVE READING, and that is the one
-// thing in this block that does not move when the thing behind it does. A
-// question answered — every `ask`, and every `allow once` on a tool — used to
-// rewrite this message the moment the answer was applied, which bought a cold
-// prefix over the whole conversation for a line the model already had: the
-// answer's own tool result is in front of it either way, and what the record is
-// FOR is the gate that refuses the same question twice ([Question.Check] reads
-// the file, not this). So the section is re-read only when message[0] is being
-// rebuilt for some OTHER reason — a folder attached, a standing order agreed,
-// the clock brought forward — all of which re-price the prefix anyway, and every
-// decision made since rides in the transcript where it happened.
-//
-// WHAT LIVES HERE IS WHAT MOVES ONLY ON A DELIBERATE ACT, and that is the whole
-// rule. message[0] sits in front of every message there is, so one changed byte
-// in it re-prices the entire transcript at the uncached rate — five times the
-// cached one — on the very next request. The base prompt never moves. A folder
-// somebody attached holds until they remove it. An order was agreed on a card
-// and holds until the person says otherwise, and a conversation may run all day
-// without one moving (standing_world.go). A decision is recorded when a question
-// is answered and never again. Each of those is a thing a person did, at most a
-// handful of times in a session, and what it costs is the same cold prefix the
-// clock costs when it is brought forward (prompt.go's clockRefresh), for the
-// same reason: a model reasoning from a stale standing fact is worse than a
-// re-priced conversation.
-//
-// THE BLOCKS THAT MOVE ON A TURN ARE NOT HERE, and the memory block was the last
-// of them to leave. The state card is rewritten by the post-turn pass every time
-// a delta lands and the other windows' work is re-read at the start of every
-// turn; the routed memory block is re-chosen against the person's own words at
-// the start of every turn, and [renderMemoryBlock] re-stamps every line it keeps
-// with an age label whose granularity is hourly for anything learned today
-// (store.AgeLabel), so it can move on a turn where the router chose identically.
-// All three ride at the TAIL of the transcript now, as appended notes
-// ([Agent.landVolatileLocked]), where a change costs the note and nothing behind
-// it. What that buys is stated as a law and pinned as one: message[0] is
+// Context admission and deliberate changes determine the memory prefix. message[0] sits in front of every message there is, so one changed byte
+// in it re-prices the entire transcript at the uncached rate on the very next
+// request. The base prompt never moves; a folder holds until it is removed; a
+// memory line moves when somebody keeps or forgets one; a decision is recorded
+// when a question is answered. What that buys is pinned as a law: message[0] is
 // byte-identical from one turn to the next unless somebody did something
 // (prefixcache_test.go).
-//
-// WHAT MOVING THE MEMORY BLOCK COSTS is a superseded line left standing in the
-// transcript where it was said, which is why the note it rides in says the last
-// one holds ([memoryNoteOpening]). That is the trade, and it is the right way
-// round: a stale line the model is told is stale is cheaper than re-pricing
-// every token of a working session's conversation on the turn the subject moved.
 func (a *Agent) refreshSystemLocked() {
 	if len(a.messages) == 0 {
 		return
 	}
-	// THE SNAPSHOT IS TAKEN WHEN THE REST OF THE MESSAGE MOVES, and only then.
-	// Everything ahead of the record is what a deliberate act rewrites; when one
-	// of those has moved, this message is being re-priced whatever the record
-	// says, so it is the moment to take the record as it now stands. When
-	// nothing ahead of it moved — a turn opening, a memory set routed — the
-	// record it already carries goes back out byte for byte.
 	if !a.recordRead {
-		// THE SESSION'S OWN RECORD IS READ ONCE, on the first rebuild — which is
-		// the conversation opening, before anything is asked. Every later reading
-		// is written by the one thing that changes the file, off this lock
-		// ([Agent.takeRecord]); this session's engine is the only writer of it,
-		// because every window's answer crosses the wire to this process
-		// (question.go's [Agent.ResolveQuestion] is the one door).
 		a.recordRead = true
 		a.recordText = DecisionsSection(a.Decisions())
 	}
-	head := a.system + a.placesText + a.standingText
+	head := a.system + a.placesText + a.memoryText
 	if head != a.systemHead {
 		a.systemHead = head
 		a.recordShown = a.recordText
@@ -1441,15 +1518,7 @@ func (a *Agent) refreshSystemLocked() {
 	a.messages[0] = textMessage("system", head+record)
 }
 
-// takeRecord re-renders the decision section from the file, off every lock this
-// package holds while a person is waiting.
-//
-// IT IS CALLED BY THE ONE THING THAT CHANGES THE FILE (question.go's
-// [Agent.recordDecision]) and by the session opening, which are the two moments
-// the record can have moved. The read and the render happen with a.mu released
-// because the file grows with the conversation and the lock is the one an
-// interrupt has to be able to take; what is held under the lock is the finished
-// string.
+// takeRecord re-renders the decision section from the file, off every lock.
 func (a *Agent) takeRecord() {
 	text := DecisionsSection(a.Decisions())
 	a.mu.Lock()
@@ -1458,22 +1527,15 @@ func (a *Agent) takeRecord() {
 }
 
 // refreshCardLocked holds the state card's new text for the note that carries
-// it. It is the card's own door, called by the post-turn pass once a delta has
-// actually changed something — and it does NOT touch message[0] any more, for
-// the reason [Agent.refreshSystemLocked] states: the card moves with the work,
-// and what moves with the work rides at the tail.
+// it at the tail of the transcript.
 func (a *Agent) refreshCardLocked(text string) {
 	a.cardText = text
 }
 
 // mergeStateCard folds one exchange's delta into the card and, when something
-// actually moved, puts the new block in front of the model.
-//
-// It runs on the post-turn goroutine, which is why the two locks are taken in
-// this order and never together: the card's own lock covers the merge and the
-// file write, and a.mu is taken afterwards for the two assignments alone. The
-// card is readable from a compaction pass, from a resume and from here, and a
-// pass holding a.mu across a file write is the deadlock this package refuses.
+// actually moved, puts the new block in front of the model. The card's own lock
+// covers the merge and the file write; a.mu is taken afterwards for the
+// assignment alone.
 func (a *Agent) mergeStateCard(delta reflex.StateDelta) {
 	if !a.card().merge(delta) {
 		return
@@ -1485,25 +1547,35 @@ func (a *Agent) mergeStateCard(delta reflex.StateDelta) {
 }
 
 // waitForMemory gives every background memory pass a bounded moment to land,
-// and then cuts whatever is left.
-//
-// IT WAITS BEFORE IT CANCELS, which is the opposite order to the turn's own
-// shutdown and is deliberate. A turn that is cancelled has a person watching who
-// asked to leave; a memory pass has nobody waiting on it and is two seconds from
-// keeping something the person said. Losing that to save two seconds on a quit
-// is the wrong trade — and the grace is the same closeGrace the journal gets, so
-// a wedged pass still cannot hold the process.
+// then cuts whatever is left, and then JOINS what it cut: a pass the grace ran
+// out on may be inside a store write no context reaches, and the door that
+// owns the store closes it the moment Close returns.
 func (a *Agent) waitForMemory(stop context.CancelFunc) {
 	settled := make(chan struct{})
 	go func() {
 		a.memoryJobs.Wait()
 		close(settled)
 	}()
+	if memoryJoined(settled) {
+		stop()
+		return
+	}
+	stop()
+	if !memoryJoined(settled) {
+		log.Printf("session: a memory pass was still running %s after it was cancelled; "+
+			"closing without it", closeGrace)
+	}
+}
+
+// memoryJoined waits up to [closeGrace] for settled and answers whether it
+// closed.
+func memoryJoined(settled <-chan struct{}) bool {
 	timer := time.NewTimer(closeGrace)
 	defer timer.Stop()
 	select {
 	case <-settled:
+		return true
 	case <-timer.C:
+		return false
 	}
-	stop()
 }

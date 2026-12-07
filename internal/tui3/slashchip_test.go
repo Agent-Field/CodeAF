@@ -6,7 +6,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/Agent-Field/codeaf/internal/standing"
+	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
 
 // ── the chip ────────────────────────────────────────────────────────────────
@@ -68,6 +69,28 @@ func sameRuns(t *testing.T, got, want []string, what string) {
 	}
 }
 
+func TestInformationalLineStartingWithBangStillChipsAKnownCommand(t *testing.T) {
+	pal := newPalette(tokens.ANSI256, false)
+	for _, line := range []string{"! use /task for this", "  ! ask about '/task'"} {
+		t.Run(line, func(t *testing.T) {
+			value := []rune(line)
+			spans := recognizedCommandSpans(value, true)
+			if len(spans) != 1 || string(value[spans[0].from:spans[0].to]) != "/task" {
+				t.Fatalf("informational line lost its known command: spans=%v", spans)
+			}
+			sameRuns(t, chipRuns(paintPayload(line, nil, pal, pal.ink)), []string{"/task"}, "informational paint")
+			if got := commandSpans(value, true); len(got) != 0 {
+				t.Fatalf("bash line acquired actionable commands: %v", got)
+			}
+			sameRuns(t, chipRuns(paintCommands(line, pal, pal.ink, true)), nil, "bash command paint")
+			sameRuns(t, chipRuns(paintDraftCommands(line, pal, pal.ink, 0, true, nil)), nil, "bash draft paint")
+			if got := transcriptCommandSpans(value, nil, 0); len(got) != 0 {
+				t.Fatalf("bash transcript acquired command chips: %v", got)
+			}
+		})
+	}
+}
+
 func TestAKnownCommandIsChippedInTheBoxAndAnUnknownWordIsNot(t *testing.T) {
 	a := newTestApp(&fakeAgent{model: "m"})
 
@@ -96,7 +119,7 @@ func TestAPathInTheBoxIsNeverChipped(t *testing.T) {
 	a := newTestApp(&fakeAgent{model: "m"})
 
 	for _, line := range []string{
-		"/Users/santosh/notes.md",
+		"/Users/dev/notes.md",
 		"read /tmp/task and say what it does",
 		"look at cmd/codeaf/main.go",
 		"https://example.com/help",
@@ -107,48 +130,65 @@ func TestAPathInTheBoxIsNeverChipped(t *testing.T) {
 	}
 }
 
-func TestOnlyASendDoorInsideASentenceIsChipped(t *testing.T) {
+// TestAllRecognisedCommandsAreChippedInsideASentence is the acceptance
+// sentence: a known command is chipped wherever it stands in the draft, and
+// keeps that mark in the transcript. The mark is a recognition mark, not a
+// promise enter will act — only the send doors still act (see the non-door
+// test below).
+func TestAllRecognisedCommandsAreChippedInsideASentence(t *testing.T) {
 	a := newTestApp(&fakeAgent{model: "m"})
+	// /senior-dev is a PROGRAM'S ROW, not a literal one: the engine's build
+	// carries it as a delegate command (delegate.go) and the launch installs it
+	// on the live table, which is how the shipped binary knows the word. Install
+	// it the same way so this test reads the real path.
+	t.Cleanup(func() { installDelegateCommands(nil) })
+	installDelegateCommands([]session.DelegateRow{{Name: "senior-dev", Description: "a program"}})
 
-	typeInto(t, a, "later I will run /compact on this")
-	sameRuns(t, boxRuns(a), nil, "an inert command mid-sentence")
-
-	a.input.reset()
-	typeInto(t, a, "keep this true /standing")
-	sameRuns(t, boxRuns(a), []string{"/standing"}, "a send-door tag")
+	typeInto(t, a, "try running /senior-dev on this")
+	sameRuns(t, boxRuns(a), []string{"/senior-dev"}, "a program named mid-sentence")
 
 	// AND IT KEEPS THE CHIP AFTER IT IS SENT. The transcript is the only record
 	// of what was asked for, and a mark that survived only until enter would be
 	// taken back at the moment it is worth having.
+	a.entries = []entry{{kind: entryUser, text: "try running /senior-dev on this"}}
+	sameRuns(t, chipRuns(a.renderEntry(0, &a.entries[0], a.width)...),
+		[]string{"/senior-dev"}, "the sent message keeps the chip")
+
+	// A SEND-DOOR TAG IS UNCHANGED away from the head.
+	a.entries = []entry{{kind: entryUser, text: "investigate the wrap /task"}}
+	sameRuns(t, chipRuns(a.renderEntry(0, &a.entries[0], a.width)...),
+		[]string{"/task"}, "a send-door tag in the sent message")
+
+	// AND SO IS A NON-DOOR COMMAND: it chips, and an unknown word beside it does
+	// not — this is the recognition rule, not a second send rule.
 	a.entries = []entry{{kind: entryUser, text: "later I will run /compact on this, not /nope"}}
 	sameRuns(t, chipRuns(a.renderEntry(0, &a.entries[0], a.width)...),
-		nil, "plain slash prose in the sent message")
+		[]string{"/compact"}, "a non-door command in the sent message")
 }
 
-func tagTestApp() (*app, *fakeAgent) {
+// tagTestApp is a surface whose engine answers the one send door there is,
+// /task, so a test can tell a tag that routed from a tag that travelled as
+// prose: door counts what started work, agent what was said.
+func tagTestApp() (*app, *taskCommandFake, *fakeAgent) {
 	agent := &fakeAgent{model: "m"}
-	a := newTestApp(agent)
-	a.stands.Items = func(string) []standing.Item { return nil }
-	return a, agent
+	door := &taskCommandFake{Agent: agent}
+	return newTestApp(door), door, agent
 }
 
 func TestATrailingAndMidSentenceTagRouteAndStrip(t *testing.T) {
-	for _, line := range []string{"keep the tests green /standing", "keep /standing the tests green"} {
-		a, agent := tagTestApp()
+	for _, line := range []string{"investigate the wrap /task", "investigate /task the wrap"} {
+		a, door, _ := tagTestApp()
 		typeInto(t, a, line)
 		drive(t, a, key("enter"))
-		if len(agent.marked) != 1 || agent.marked[0] != "keep the tests green" {
-			t.Fatalf("%q routed marked words %q", line, agent.marked)
-		}
-		if got := chipRuns(a.renderEntry(0, &a.entries[0], a.width)...); len(got) != 1 || got[0] != "/standing" {
-			t.Fatalf("the routed transcript chipped %q", got)
+		if door.singleCalls != 1 || door.brief != "investigate the wrap" {
+			t.Fatalf("%q started %d tasks with brief %q", line, door.singleCalls, door.brief)
 		}
 	}
 }
 
 func TestTwoTagsRefuseAndKeepTheDraft(t *testing.T) {
-	a, agent := tagTestApp()
-	line := "keep /standing this /task"
+	a, _, agent := tagTestApp()
+	line := "keep /task this /task"
 	typeInto(t, a, line)
 	drive(t, a, key("enter"))
 	if a.input.String() != line || len(agent.sent) != 0 {
@@ -160,66 +200,114 @@ func TestTwoTagsRefuseAndKeepTheDraft(t *testing.T) {
 }
 
 func TestBackspaceDemotesATagThenEditsAndSendsItAsProse(t *testing.T) {
-	a, agent := tagTestApp()
-	typeInto(t, a, "say /standing")
+	a, door, agent := tagTestApp()
+	typeInto(t, a, "say /task")
 	drive(t, a, key("backspace"))
-	if a.input.String() != "say /standing" || len(boxRuns(a)) != 0 {
+	if a.input.String() != "say /task" || len(boxRuns(a)) != 0 {
 		t.Fatal("first backspace did not demote without editing")
 	}
 	drive(t, a, key("enter"))
-	if len(agent.sent) != 1 || agent.sent[0] != "say /standing" || len(agent.marked) != 0 {
-		t.Fatalf("demoted send: sent=%q marked=%q", agent.sent, agent.marked)
+	if len(agent.sent) != 1 || agent.sent[0] != "say /task" || door.singleCalls != 0 {
+		t.Fatalf("demoted send: sent=%q tasks=%d", agent.sent, door.singleCalls)
 	}
+	// A DEMOTED WORD STAYS PLAIN IN THE TRANSCRIPT, exactly as it does in the
+	// box: the word no longer routes — no work starts and it travels as prose
+	// — and the demotion now carries through the reset to the entry
+	// (input.go's [app.enterLine] snapshots it), so no chip is painted for it.
 	if got := chipRuns(a.renderEntry(0, &a.entries[0], a.width)...); len(got) != 0 {
-		t.Fatalf("demoted transcript chipped %q", got)
+		t.Fatalf("demoted transcript chipped %q, want none", got)
 	}
 
-	a, _ = tagTestApp()
-	typeInto(t, a, "say /standing")
+	a, _, _ = tagTestApp()
+	typeInto(t, a, "say /task")
 	drive(t, a, key("backspace"), key("backspace"))
-	if a.input.String() != "say /standin" {
+	if a.input.String() != "say /tas" {
 		t.Fatalf("second backspace left %q", a.input.String())
 	}
 }
 
-func TestEditingADemotedTagRecognizesItAfreshAndAliasesWork(t *testing.T) {
-	a, agent := tagTestApp()
-	typeInto(t, a, "say /orders")
+func TestEditingADemotedTagRecognizesItAfresh(t *testing.T) {
+	a, door, _ := tagTestApp()
+	typeInto(t, a, "say /task")
 	drive(t, a, key("backspace"))
 	drive(t, a, key("left"), key("x"), key("backspace"), key("right"))
-	if got := boxRuns(a); len(got) != 1 || got[0] != "/orders" {
-		t.Fatalf("edited alias chipped %q", got)
+	if got := boxRuns(a); len(got) != 1 || got[0] != "/task" {
+		t.Fatalf("the edited tag chipped %q", got)
 	}
 	drive(t, a, key("enter"))
-	if len(agent.marked) != 1 || agent.marked[0] != "say" {
-		t.Fatalf("alias routed %q", agent.marked)
+	if door.singleCalls != 1 || door.brief != "say" {
+		t.Fatalf("the re-recognised tag started %d tasks with brief %q", door.singleCalls, door.brief)
 	}
 }
 
 func TestAnEditBeforeADemotedTagMovesItsPlainRange(t *testing.T) {
-	a, agent := tagTestApp()
-	typeInto(t, a, "say /standing")
+	a, door, agent := tagTestApp()
+	typeInto(t, a, "say /task")
 	drive(t, a, key("backspace"))
 	a.input.cursor = 0
 	drive(t, a, key("x"), key("enter"))
-	if len(agent.sent) != 1 || agent.sent[0] != "xsay /standing" || len(agent.marked) != 0 {
-		t.Fatalf("shifted demotion sent=%q marked=%q", agent.sent, agent.marked)
+	if len(agent.sent) != 1 || agent.sent[0] != "xsay /task" || door.singleCalls != 0 {
+		t.Fatalf("shifted demotion sent=%q tasks=%d", agent.sent, door.singleCalls)
+	}
+	// The edited word is still a demoted one, so the shifted range leaves the
+	// transcript plain too — the plainness carried through the edit.
+	if got := chipRuns(a.renderEntry(0, &a.entries[0], a.width)...); len(got) != 0 {
+		t.Fatalf("shifted demotion chipped %q, want none", got)
+	}
+}
+
+// TestADemotedTagStaysPlainWhenTheSentLineWraps is the coordinate half of the
+// demotion promise. The demoted ranges are offsets into the pre-wrap text,
+// while the transcript paints one wrapped row at a time and restarts each
+// row's offsets at zero; a subtraction that ignored the row offset would
+// either miss the tag or chip an unrelated word. Here the tag lands on a second
+// row at the suite's sixty columns, so a whole-entry subtraction would be
+// compared against a row-local span.
+func TestADemotedTagStaysPlainWhenTheSentLineWraps(t *testing.T) {
+	a, door, agent := tagTestApp()
+	line := "the quick brown fox jumps over the lazy dog and keeps going /task"
+	typeInto(t, a, line)
+	drive(t, a, key("backspace"))
+	if got := boxRuns(a); len(got) != 0 {
+		t.Fatalf("the demotion did not clear the box chip: %q", got)
+	}
+	drive(t, a, key("enter"))
+	if len(agent.sent) != 1 || agent.sent[0] != line || door.singleCalls != 0 {
+		t.Fatalf("demoted wrapped send: sent=%q tasks=%d", agent.sent, door.singleCalls)
+	}
+	rows := a.renderEntry(0, &a.entries[0], a.width)
+	if len(rows) < 2 {
+		t.Fatalf("the line did not wrap at this width: %#v", rows)
+	}
+	if got := chipRuns(rows...); len(got) != 0 {
+		t.Fatalf("a demoted tag in a wrapped transcript chipped %q, want none", got)
 	}
 }
 
 func TestNonDoorCommandsStayInertAndLeadingCommandsAreUnchanged(t *testing.T) {
-	a, agent := tagTestApp()
+	a, door, agent := tagTestApp()
 	typeInto(t, a, "please /compact later")
+	// A CHIP IS A RECOGNITION MARK, NOT A SEND PROMISE: /compact wears one
+	// mid-sentence now, and enter still does not run it.
+	if got := boxRuns(a); len(got) != 1 || got[0] != "/compact" {
+		t.Fatalf("a non-door command mid-sentence chipped %q, want [/compact]", got)
+	}
 	drive(t, a, key("enter"))
 	if len(agent.sent) != 1 || agent.sent[0] != "please /compact later" {
 		t.Fatalf("inert command sent %q", agent.sent)
 	}
+	if door.singleCalls != 0 {
+		t.Fatalf("a non-door command started %d tasks", door.singleCalls)
+	}
+	if got := chipRuns(a.renderEntry(0, &a.entries[0], a.width)...); len(got) != 1 || got[0] != "/compact" {
+		t.Fatalf("the sent non-door command chipped %q, want [/compact]", got)
+	}
 
-	a, agent = tagTestApp()
-	typeInto(t, a, "/standing keep this")
+	a, door, _ = tagTestApp()
+	typeInto(t, a, "/task keep this")
 	drive(t, a, key("enter"))
-	if len(agent.marked) != 1 || agent.marked[0] != "keep this" {
-		t.Fatalf("leading command routed %q", agent.marked)
+	if door.singleCalls != 1 || door.brief != "keep this" {
+		t.Fatalf("the leading command started %d tasks with brief %q", door.singleCalls, door.brief)
 	}
 }
 
@@ -234,6 +322,71 @@ func TestTaskTagUsesTheTaskCommandRoad(t *testing.T) {
 	}
 	if a.input.String() != "" {
 		t.Fatalf("task tag left %q in the draft", a.input.String())
+	}
+}
+
+func TestQuotedDoorNamesSendTheWholeSentenceAsProse(t *testing.T) {
+	for _, quotes := range [][2]string{{"'", "'"}, {"\"", "\""}, {"‘", "’"}, {"“", "”"}} {
+		for _, word := range []string{"task", "automations", "background", "senior-dev"} {
+			line := "What does " + quotes[0] + "/" + word + quotes[1] + " do?"
+			t.Run(line, func(t *testing.T) {
+				base := &fakeAgent{model: "m"}
+				door := &taskCommandFake{Agent: base}
+				a := newTestApp(door)
+				typeInto(t, a, line)
+				if tags := a.liveTags(); len(tags) != 0 {
+					t.Errorf("quoted command became %d actionable tags", len(tags))
+				}
+				drive(t, a, key("enter"))
+				if door.singleCalls != 0 {
+					t.Fatalf("quoted command acted: tasks=%d", door.singleCalls)
+				}
+				if len(base.sent) != 1 || base.sent[0] != line {
+					t.Fatalf("quoted question did not send whole: %q", base.sent)
+				}
+				if len(a.entries) == 0 || a.entries[0].text != line {
+					t.Fatalf("ordinary message lost the whole sentence: entries=%+v", a.entries)
+				}
+			})
+		}
+	}
+}
+
+// A DOOR NAME IS A WORD THAT CAN ACT ON A SEND, and `/task` is the one door
+// left now that standing orders are gone; an ordinary command such as
+// `/automations` keeps its chip in the transcript however it is quoted.
+func TestQuotedDoorNamesStayPlainInTheOrdinarySendTranscript(t *testing.T) {
+	for _, quotes := range [][2]string{{"'", "'"}, {"\"", "\""}, {"‘", "’"}, {"“", "”"}} {
+		for _, word := range []string{"task"} {
+			line := "What does " + quotes[0] + "/" + word + quotes[1] + " do?"
+			t.Run(line, func(t *testing.T) {
+				base := &fakeAgent{model: "m"}
+				door := &taskCommandFake{Agent: base}
+				a := newTestApp(door)
+				typeInto(t, a, line)
+				sameRuns(t, boxRuns(a), []string{"/" + word}, "the quoted draft")
+				drive(t, a, key("enter"))
+				if door.singleCalls != 0 || len(base.sent) != 1 || base.sent[0] != line {
+					t.Fatalf("quoted question did not send as prose: tasks=%d sent=%q", door.singleCalls, base.sent)
+				}
+				e := lastUserEntry(t, a)
+				if e.text != line {
+					t.Fatalf("ordinary transcript lost the question: %q", e.text)
+				}
+				sameRuns(t, chipRuns(a.renderEntry(0, e, 30)...), nil, "the quoted ordinary transcript")
+			})
+		}
+	}
+}
+
+func TestUnquotedTaskQuestionKeepsItsLiveTag(t *testing.T) {
+	base := &fakeAgent{model: "m"}
+	door := &taskCommandFake{Agent: base}
+	a := newTestApp(door)
+	typeInto(t, a, "What does /task do?")
+	drive(t, a, key("enter"))
+	if door.singleCalls != 1 || door.brief != "What does do?" {
+		t.Fatalf("unquoted task question changed: tasks=%d brief=%q", door.singleCalls, door.brief)
 	}
 }
 
@@ -276,6 +429,29 @@ func TestTheCommandListOpensAtAWordBoundaryAndNotInsideAWord(t *testing.T) {
 	}
 }
 
+// A QUOTED COMMAND IS STILL THE COMMAND. Prose that names one — the setup's
+// detail says '/budget 50' — gets its chip on the name alone, and a closing
+// quote right after the name is not part of it. A quoted path stays a path.
+func TestAQuoteIsAWordBoundaryForACommandChip(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		{"type '/budget 50' to change it", []string{"/budget"}},
+		{"\u201c/budget conversation 20\u201d sets one", []string{"/budget"}},
+		{"see '/settings'", []string{"/settings"}},
+		{"open '/Users/person/notes.md'", nil},
+	} {
+		var got []string
+		for _, span := range recognizedCommandSpans([]rune(c.text), true) {
+			got = append(got, string([]rune(c.text)[span.from:span.to]))
+		}
+		if strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%q chipped %v, want %v", c.text, got, c.want)
+		}
+	}
+}
+
 func TestAnAbsolutePathDoesNotHoldTheCommandListOpen(t *testing.T) {
 	a := newTestApp(&fakeAgent{model: "m"})
 
@@ -283,7 +459,7 @@ func TestAnAbsolutePathDoesNotHoldTheCommandListOpen(t *testing.T) {
 	if a.menu.open {
 		t.Fatalf("typing a path left the list up over %q", a.input.String())
 	}
-	typeInto(t, a, "/santosh/notes.md")
+	typeInto(t, a, "/dev/notes.md")
 	if a.menu.open {
 		t.Fatalf("the rest of a path reopened the list over %q", a.input.String())
 	}
@@ -357,11 +533,12 @@ func TestChoosingARowMidSentenceWritesTheWordAndRunsNothing(t *testing.T) {
 	if a.menu.open {
 		t.Fatal("the list reopened on top of its own answer")
 	}
-	// The caret is after the word it just wrote, and the word wears its chip.
+	// The caret is after the word it just wrote, and the word wears its chip —
+	// a recognition mark, not a send promise.
 	if a.input.cursor != len([]rune("before you answer, /compact")) {
 		t.Fatalf("the caret parked at %d", a.input.cursor)
 	}
-	sameRuns(t, boxRuns(a), nil, "the inert word the list wrote")
+	sameRuns(t, boxRuns(a), []string{"/compact"}, "the inert word the list wrote")
 
 	// And enter now SENDS the sentence: only a leading slash is a command, so a
 	// mention travels to the model as the words a person typed.
@@ -400,5 +577,56 @@ func TestARowChosenOverAnAlreadyTypedArgumentKeepsTheArgument(t *testing.T) {
 	}
 	if agent.packs != 0 {
 		t.Fatalf("it ran something (%d)", agent.packs)
+	}
+}
+
+// lastUserEntry is the newest line the person said, wherever the turn's other
+// entries landed around it.
+func lastUserEntry(t *testing.T, a *app) *entry {
+	t.Helper()
+	for i := len(a.entries) - 1; i >= 0; i-- {
+		if a.entries[i].kind == entryUser {
+			return &a.entries[i]
+		}
+	}
+	t.Fatal("no user entry in the transcript")
+	return nil
+}
+
+// A DEMOTION WAITS WITH THE WORDS. Enter over a running answer parks the
+// message, and the box's reset has already happened by the time it goes, so the
+// demoted range has to travel on the parked message or the transcript chips the
+// word the person made plain.
+func TestADemotedTagStaysPlainWhenTheMessageWaitsForTheAnswer(t *testing.T) {
+	a, door, agent := tagTestApp()
+	a.state = stateWorking
+	typeInto(t, a, "say /task")
+	drive(t, a, key("backspace"), key("enter"))
+	if len(a.parks) != 1 || len(a.parks[0].plain) != 1 {
+		t.Fatalf("the demotion did not travel with the parked message: %+v", a.parks)
+	}
+	a.state = stateIdle
+	drive(t, a, runCmd(a.sendParked())...)
+	if len(agent.sent) != 1 || agent.sent[0] != "say /task" || door.singleCalls != 0 {
+		t.Fatalf("parked demoted send: sent=%q tasks=%d", agent.sent, door.singleCalls)
+	}
+	e := lastUserEntry(t, a)
+	if got := chipRuns(a.renderEntry(0, e, a.width)...); len(got) != 0 {
+		t.Fatalf("a parked demoted tag chipped %q in the transcript, want none", got)
+	}
+}
+
+// And a parked message pulled back into the box keeps the tag plain there too:
+// the words come back exactly as they were parked.
+func TestARecalledParkedMessageKeepsItsTagPlain(t *testing.T) {
+	a, _, _ := tagTestApp()
+	a.state = stateWorking
+	typeInto(t, a, "say /task")
+	drive(t, a, key("backspace"), key("enter"))
+	if !a.recallParked() {
+		t.Fatal("nothing was recalled")
+	}
+	if a.input.String() != "say /task" || len(boxRuns(a)) != 0 {
+		t.Fatalf("the recalled demotion came back chipped: %q runs=%q", a.input.String(), boxRuns(a))
 	}
 }

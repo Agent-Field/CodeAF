@@ -4,7 +4,7 @@ package session
 //
 // A subharness is a saved PROGRAM for a shape of work this project does again
 // and again: typed input, typed output, its own tools, its own bounds
-// (docs/SUBHARNESS-PRD.md). The whole value of having one is that it gets USED,
+//. The whole value of having one is that it gets USED,
 // and the way a thing on a list stops being used is that nobody remembers the
 // list exists. So the conversation itself offers one when the work in front of
 // it is that shape — which is the same argument harness.go makes about the turn
@@ -144,13 +144,13 @@ func (a *Agent) proposeSubharnessTool() bare.Tool {
 			}
 			if len(args) > 0 {
 				if err := decodeToolArguments(args, &parsed); err != nil {
-					return "Invalid arguments: " + err.Error(), true, nil
+					return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 				}
 			}
 			name := strings.TrimSpace(parsed.Name)
 			reason := strings.TrimSpace(parsed.Reason)
 			if name == "" || reason == "" {
-				return "Invalid arguments: propose_subharness needs both the program's exact name and one line saying why it matched — the reason is what the person reads before deciding.", true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: propose_subharness needs both the program's exact name and one line saying why it matched — the reason is what the person reads before deciding."), true, nil
 			}
 			card, err := a.SubharnessIntake(name)
 			if err != nil {

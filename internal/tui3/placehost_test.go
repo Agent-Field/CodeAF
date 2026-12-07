@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/store"
 )
 
 // ── THE PLACES OVER --host ──────────────────────────────────────────────────
@@ -61,9 +60,7 @@ func TestEveryPlaceOverHostSaysWhoseMachineItIsAbout(t *testing.T) {
 		id   page
 		line string
 	}{
-		{pageMemory, memoryRemoteWord},
 		{pageSpend, spendRemoteWord},
-		{pageSearch, searchRemoteWord},
 	} {
 		t.Run(want.id.word(), func(t *testing.T) {
 			a := hostedPlaceLab(t)
@@ -105,7 +102,7 @@ func TestAHostedSurfaceWithNoWorldSeamReadsNothing(t *testing.T) {
 // it could perfectly well have shown.
 func TestThePlacesThatCrossDrawNoRefusal(t *testing.T) {
 	a := hostedPlaceLab(t)
-	for _, id := range []page{pageHome, pageTasks, pageStanding} {
+	for _, id := range []page{pageHome, pageTasks, pageAutomations} {
 		if line := placeFor(id).remote(a); line != "" {
 			t.Fatalf("%s still refuses over --host: %q", id.word(), line)
 		}
@@ -126,10 +123,7 @@ func TestTheTabBarNamesTheMachineOverHostAndNeverAtHome(t *testing.T) {
 	}
 }
 
-// The tasks place over --host draws THE FAR MACHINE'S work and not one row of
-// this one's. It is the owner's own report, turned into a test: they attached to
-// spark, pressed the tasks tab, and read "work codeaf ran on its own. 8, $22.54
-// of it." — the laptop's eight tasks and the laptop's money.
+// The tasks place over --host draws THE FAR MACHINE'S work and not one row of this one's.
 func TestTheTasksPlaceOverHostDrawsTheFarMachinesWork(t *testing.T) {
 	a := hostedPlaceLab(t)
 	now := time.Now()
@@ -175,23 +169,13 @@ func TestTheSettingsPlaceIsNotGatedOverHost(t *testing.T) {
 
 func TestHostedLatePlacesArePresentOnlyWhenTheirFarSeamsAreWired(t *testing.T) {
 	a := hostedPlaceLab(t)
-	if placeFor(pageSpend).remote(a) == "" || placeFor(pageSearch).remote(a) == "" {
+	if placeFor(pageSpend).remote(a) == "" {
 		t.Fatal("an unwired hosted reading did not keep its honest sentence")
 	}
 	a.ledger = func(time.Time) ([]session.UsageLine, bool, bool) { return nil, false, true }
-	a.searchStore = hostSearchStub{}
 	if got := placeFor(pageSpend).remote(a); got != "" {
 		t.Fatalf("wired spend still refused: %q", got)
 	}
-	if got := placeFor(pageSearch).remote(a); got != "" {
-		t.Fatalf("wired search still refused: %q", got)
-	}
-}
-
-type hostSearchStub struct{}
-
-func (hostSearchStub) SearchConversations(string, int) ([]store.ConversationHit, error) {
-	return nil, nil
 }
 
 // THE WORLD IS THE ONE SEAM, and over a connection it is the seam's answer

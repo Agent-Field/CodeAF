@@ -1,6 +1,6 @@
 # Attaching files
 
-## Pasting a lot of text
+## How do I share a file with it — attach files or paste text
 
 A paste of **3 or more lines** becomes one compact `[paste 1 · 42 lines]` chip in the
 message box. One- and two-line pastes stay ordinary text. A paste made only of real file
@@ -13,7 +13,7 @@ The model receives every character; your transcript keeps the short chip instead
 dumping the pasted document onto the screen. Sent paste chips cannot currently be opened
 from the transcript.
 
-## Paste chip — why did my paste turn into a tag
+## Paste chip — why did my paste turn into a tag, or the model says it cannot see what I pasted
 
 `[paste 1 · 42 lines]` means a large paste is folded, not lost. The number lets you refer
 to it in the rest of the message, and the line count says how much it holds. The threshold
@@ -29,7 +29,7 @@ selected.
 screen shows; what is sent is `paste 1:` followed by the full text in a fenced block — on an
 ordinary reply, on a message that waited and was steered into the running answer, on a
 line typed into a task's room, on a card's redirect or change, and on a follow-up queued
-with `ctrl+q`. The transcript, the waiting strip and the room keep the tag. If the model
+with `ctrl+enter`. The transcript, the waiting strip and the room keep the tag. If the model
 ever says it cannot see a paste, that is a bug and not a setting.
 
 ## Edit what I pasted
@@ -50,7 +50,16 @@ Inside the paste editor, `ctrl+x` does the same thing. There is no recovery afte
 is discarded, though ordinary unsent draft recovery still applies to the rest of the
 message.
 
-## Send a file with your message — /attach, how do I share a file with codeaf, how do I send it a photo or an image
+## Share a file with it — give codeaf a file to read
+
+To share a file with codeaf, attach it to your next message: `/attach <path>` (or `/upload
+<path>`, the same command) puts the file on the tray above the message box, and it goes with
+the next thing you send. Dropping the file onto the terminal does the same. A bare `/attach`
+opens a browser so you can find the file and look at it first. This is how you hand codeaf a
+log, a CSV, a PDF or a screenshot; "Send a file with your message" below has the path rules
+and the tray, and "Every refusal /attach can give you" has what it says when it cannot.
+
+## Send a file with your message — /attach, how do I share a file with it, how do I share a file with codeaf, photos and images
 
 `/attach <path>` puts an ordinary file — a log, a CSV, a PDF, a stack trace you saved —
 on the tray above the message box, and it goes with the next thing you send.
@@ -197,7 +206,7 @@ at all.
 
 **The tray lights `start` even with nothing typed.** A file on the tray *is* a message, so
 `enter` starts a new conversation and sends it — and the pictures go with you into that
-conversation, because the tray belongs to you rather than to the screen. The same is true
+conversation, because home's tray is that conversation's first message. The same is true
 of `ctrl+enter`: an errand carries what was dropped into it.
 
 **The list underneath keeps working.** Home's box is a search over every project on the
@@ -458,9 +467,14 @@ browser on local home, and it is aimed at which folder the next conversation ope
 "Choosing a folder"); `/folder` on home opens a conversation first and browses there. Over
 `--host`, both say why this machine's folder cannot be that far conversation's folder.
 
-**The tray survives the walk.** Attach a file on home, go into a conversation, come back: it
-is still there. Home's tray row cannot be clicked; a chip comes off on a conversation's own
-tray, where the `✕` is.
+**Returning to Home keeps your unsent prompt and attachments in their conversation.**
+Reopen that conversation to find the same words, cursor position and picture tokens.
+They never appear on Home or in another conversation. Home starts with an empty box
+and tray; only words and files you add there go into the new conversation. Queued
+messages keep their own attachments. If the current draft has no conversation identity
+to save it under, starting another says `finish or clear the draft in the current chat before starting another`.
+Home's tray row cannot be clicked; on a conversation's tray, click the
+chip or its remove mark (`×`, or `x` in ASCII mode).
 
 A few refusals come from the far machine instead and arrive with `engine:` in front of
 them — the file arrived with no usable name, or with a name that was really a path:
@@ -509,7 +523,8 @@ and were told the file is not there, that is what happened.
 Three ways, all the same as for a picture:
 
 - **`backspace` over an empty message box** removes the last thing on the tray.
-- **Click a chip** and it comes off.
+- **Click a chip or its remove mark** on a conversation's tray and it comes off.
+  Its mark is `×` in plain mode, a circled cross with a rich font, and `x` in ASCII mode.
 - **Send the message** — the tray empties into it.
 
 Removing a picture also takes its `[image #n]` token out of your sentence and counts the
@@ -553,18 +568,62 @@ Type `@` in the message box. The list under it has three words on the first row,
 **team**, **chat** and **file**, then teams, conversations, tasks, and files. Typing
 filters every section at once. `@file:` keeps only files, `@team:` only teams,
 `@chat:` only conversations. The three words are buttons: a press types that prefix,
-the word under the pointer takes a background, and the hint names the key, `click`.
+the hint says `click`.
+
+The conversations on it are the tabs open in this window, including other projects'
+tabs, except the one you are typing in. Only the window's own front conversation
+is absent for being unnamed with nothing sent, even if its draft names its tab.
+Held, restored and side tabs are offered without that check. Then come the twenty
+most recent in this project, read once per opening when no read is pending: a new
+`@` token or the next letter after `esc`. Openings during a read share one follow-up. For older or other-project conversations
+not open here, use `/resume`. The bare
+`@` shows eight of them; `@chat:` shows them all and scrolls. Home's box opens the
+same list with the same sections and prefixes, leaving no eligible conversation off.
+Files use the pinned target or workspace. Locally the foot's `project: `
+names that folder and the sentence opens there. Over `--host`, the unpinned
+list offers this machine's files, as in a conversation; the foot and sent
+sentence use the far workspace.
 
 Choosing a file still puts `@` and the path in the sentence, and nothing is read
-until the model asks. Choosing a team puts `●harbor` in the team's colour. Choosing
-a conversation puts `@handle`, or a short slug of the title when it has no handle,
-and the hint on the row is the full title. A conversation that is in no team is
-still on the list.
+until the model asks. Choosing a team puts `●harbor` in its current colour, on
+home too. Choosing a conversation puts `@handle`, or a short slug of the title when it has no handle,
+and the hint on the row is the full title. Conversations in no team are offered too.
 
-After you send, that team mark and that `@handle` stay clickable. A press on the
+## After sending a team or conversation mention
+
+After you send, a team mark such as `●harbor` and a conversation's `@handle` stay
+clickable. A press on the
 team opens the teams page with it selected. A press on the conversation opens it. Over
 `--host`, against an engine with no teams doors, a press on the team opens the
 conversations view on it instead. The
 model is handed a short digest of each one, not the transcript, and the other
 conversation is not messaged and not woken. The words in your transcript are the
 words you typed.
+
+## Searching files and conversations with spaces after @
+
+A bare `@` token ends at its first space, so `ask @ben to fix` stays prose and
+Enter sends the whole sentence. `@ ` is no token. Only a prefixed search can
+hold spaces: `@file:tui3 app`, `@chat:who is` or `@team:har bor`, up to three
+spaces and never across a newline. Teams, conversations and files match every
+word in any order; only the final word may match by letters in order. Tasks keep
+their own scorer for the whole query.
+
+Recents are read once per opening when no read is pending: a new `@` token or the
+next letter after `esc`. Openings during a read share one follow-up; the older answer
+cannot settle their search. Letters, caret moves and automatic closes start no read.
+After `esc`, a space or punctuation keeps even a bare `@` closed.
+Removing the token, including clearing home's box,
+ends it; the next `@` reads again. A prefixed multi-word chat search waits with
+`looking…` for its fresh read. Several words with no match close a prefixed search
+after its catalog has been read.
+
+An arrival selects the best match unless you chose a row with the arrows since
+the query last changed; that choice survives while still offered. A changed query
+returns to the best match. On home, clicking a row inserts it immediately. A space
+or punctuation after a chosen mention keeps the list closed so you can write on.
+
+The app records sound and video length only when the file's bounded header
+probe can establish it. A larger or unsupported container may still play while
+its recorded length stays unknown; range notes remain unavailable for that
+source. Playback time from the browser does not fill in the missing fact.

@@ -22,6 +22,8 @@ import (
 type taskDone struct {
 	id    uint64
 	ident taskIdent
+	// Placement survives the live node, just like the rest of this receipt.
+	placement string
 	// program is the program the work was handed to, "" for codeaf's own.
 	// Its ending is the conversation's to act on (session's program_outcome.go),
 	// so its card says it ended and that the chat has the rest
@@ -38,7 +40,7 @@ type taskDone struct {
 	// the card, `incomplete` on the record page and `stopped` on the roster. The
 	// tier is the glyph, [session.TaskStatus.Word] is the word, and
 	// [session.TaskStatus.Ask] is the question and its two answers
-	// (docs/design/task-states/DESIGN.md).
+	//.
 	status session.TaskStatus
 	// span is the node's own age at its final state. started is the record's start
 	// or the live surface's established fallback, and landed is the record's
@@ -99,6 +101,10 @@ type taskDone struct {
 	open bool
 	// Dismissal only affects this window; the task record stays in Sessions.
 	dismissed bool
+	// quiet keeps routine state changes in Tasks while retaining the landing data.
+	quiet bool
+	// attention is a concrete remedy, such as adding credit, rather than a routine failure.
+	attention string
 	// gut is how many columns of the READING GUTTER this card's rows already
 	// carry (gutter.go), for the reason the proposal's own spans carry one
 	// (task.go's [taskCard]).
@@ -111,7 +117,7 @@ type taskDone struct {
 // `your call` are [session.TaskStatus.Word], spelled once in internal/session's
 // task_status.go and read off the reading — because a state with two spellings
 // is two states to whoever is reading it, and this card used to hold four of its
-// own (docs/design/task-states/DESIGN.md).
+// own.
 const (
 	// doneWord is the record page's own reading of a landed row (taskstatus.go)
 	// and no longer this card's head: the head takes its word from the reading.
@@ -201,6 +207,7 @@ func (a *app) landedCard(node *taskNode) {
 		landed = a.now()
 	}
 	card := &taskDone{
+		placement:   a.taskComputerWords(node),
 		id:          node.id,
 		ident:       node.ident,
 		program:     a.nodeProgram(node),
@@ -226,6 +233,8 @@ func (a *app) landedCard(node *taskNode) {
 		model:       node.model,
 		cost:        node.spent(),
 	}
+	card.attention = node.actionNeeded()
+	card.quiet = card.status.Tier != session.TaskTierYourCall && card.attention == "" && !card.status.ChangesUnlanded()
 	if card.span == 0 && !node.began.IsZero() {
 		card.span = a.now().Sub(node.began)
 	}
@@ -255,9 +264,13 @@ func (a *app) landedCard(node *taskNode) {
 	// The streaming block closes so this card is its own block. If the task
 	// lands during that turn, its boundary moves the card past the final answer:
 	// a settled work fold would otherwise close over a card left inside it.
-	a.closeLive()
+	if !card.quiet {
+		a.closeLive()
+	}
 	a.entries = append(a.entries, entry{kind: entryDone, turn: a.turn, done: card})
-	a.follow()
+	if !card.quiet {
+		a.follow()
+	}
 	a.touch()
 }
 
@@ -281,6 +294,9 @@ func (a *app) sayTurnLandings() {
 		return
 	}
 	for _, id := range a.turnLandings {
+		if card := a.doneCardFor(id); card != nil && card.quiet {
+			continue
+		}
 		if said, ok := a.crewSaid[id]; ok && said.landed {
 			for i := len(a.entries) - 1; i >= 0; i-- {
 				if a.entries[i].kind == entryNote && a.entries[i].text == said.text {
@@ -366,12 +382,19 @@ func (a *app) handedBackCard(fresh *taskDone) bool {
 		return false
 	}
 	card.status = fresh.status
+	card.quiet = fresh.quiet
+	card.attention = fresh.attention
 	// A fresh decision must be visible even when its task state did not move.
-	if card.status.Tier == session.TaskTierYourCall {
+	if card.status.Tier == session.TaskTierYourCall || card.attention != "" {
 		card.dismissed = false
 	}
 	a.settleTouched(card)
 	return true
+}
+
+// hidden applies the same presentation policy to live and restored landings.
+func (card *taskDone) hidden() bool {
+	return card.dismissed || card.quiet
 }
 
 // doneCardAt is the card one entry draws, or nil.
@@ -423,7 +446,7 @@ func (a *app) openDone(i int) bool {
 func (a *app) doneCluster(d deck, out []row, from, to, width int) []row {
 	visible := 0
 	for i := from; i < to; i++ {
-		if card := d.entries[i].done; card != nil && !card.dismissed && !supersededIn(d, i, to) {
+		if card := d.entries[i].done; card != nil && !card.hidden() && !supersededIn(d, i, to) {
 			visible++
 		}
 	}
@@ -432,7 +455,7 @@ func (a *app) doneCluster(d deck, out []row, from, to, width int) []row {
 	}
 	for i := from; i < to; i++ {
 		card := d.entries[i].done
-		if card == nil || card.dismissed || supersededIn(d, i, to) {
+		if card == nil || card.hidden() || supersededIn(d, i, to) {
 			continue
 		}
 		for _, text := range a.doneRows(card, width, a.selected(i)) {
@@ -448,10 +471,20 @@ const doneRollupFloor = 1
 // doneRows draws one compact notification. Only an open card or pending
 // decision needs more than its headline.
 func (a *app) doneRows(card *taskDone, width int, sel bool) []string {
-	if card == nil || card.dismissed || width < 8 {
+	if card == nil || card.hidden() || width < 8 {
 		return nil
 	}
 	out := []string{a.doneHead(card, width, sel)}
+	if card.placement != "" {
+		for _, line := range wrap(card.placement, width-2) {
+			out = append(out, "  "+a.pal.dim(line))
+		}
+	}
+	if card.attention != "" {
+		for _, line := range wrap(card.attention, width-2) {
+			out = append(out, "  "+a.pal.warn(line))
+		}
+	}
 	if card.open || card.status.Tier == session.TaskTierYourCall {
 		if line := a.doneUnder(card, width); line != "" {
 			out = append(out, line)
@@ -489,17 +522,27 @@ func (a *app) doneHead(card *taskDone, width int, sel bool) string {
 	// THE TAIL GOES FIRST WHEN THE TERMINAL IS NARROW, which is the tool line's
 	// own rule for the same reason (toolview.go): the name is the substance, and
 	// an outcome hung off a title nobody can read is a fact about nothing.
-	room := width - 4
-	if space := room - ansi.StringWidth(tail); space >= doneTitleFloor {
-		room = space
-	} else {
-		tail = ""
-	}
-	line := lead + a.pal.ink(fit(card.title, room))
+	room, tail := doneTitleRoom(card, width-4, tail)
+	line := lead + a.pal.programTitled(card.title, card.program, room, a.pal.ink)
 	if tail != "" {
 		line += a.pal.dim(tail)
 	}
 	return line
+}
+
+// doneTitleRoom lets telemetry give way before a title loses its minimum
+// readable name and program badge, on both a lone card and a batch's row.
+func doneTitleRoom(card *taskDone, room int, tail string) (int, string) {
+	floor := doneTitleFloor
+	if card.program != "" {
+		// The badge is part of the identity, so the telemetry gives way before
+		// it can leave too little room for even the badge's short spelling.
+		floor = min(ansi.StringWidth(card.title), railTitleFloor) + programCells(programBadge(card.program).short)
+	}
+	if space := room - ansi.StringWidth(tail); space >= floor {
+		return space, tail
+	}
+	return room, ""
 }
 
 // doneTitleFloor is the fewest cells a name may be cut to before the outcome
@@ -727,7 +770,7 @@ func (a *app) doneUnder(card *taskDone, width int) string {
 // the half a person can do without; the clause naming what to press is the half
 // they cannot. So the room is spent on the key first and the reason is cut into
 // whatever is left, which is the reverse of every other fit on this card and the
-// reason this has a function of its own (docs/design/task-states/DESIGN.md).
+// reason this has a function of its own.
 //
 // A row with no room for even the key drops the key rather than the reason: half
 // a key is a press that does nothing.
@@ -1151,7 +1194,7 @@ func capFieldMark(lines []string, mark string) []string {
 func (a *app) rollupRows(d deck, out []row, from, to, width int) []row {
 	first := -1
 	for i := from; i < to; i++ {
-		if card := d.entries[i].done; card != nil && !card.dismissed && !supersededIn(d, i, to) {
+		if card := d.entries[i].done; card != nil && !card.hidden() && !supersededIn(d, i, to) {
 			first = i
 			break
 		}
@@ -1167,7 +1210,7 @@ func (a *app) rollupRows(d deck, out []row, from, to, width int) []row {
 	out = append(out, row{text: head, entry: first, hit: hitDone})
 	for i := from; i < to; i++ {
 		card := d.entries[i].done
-		if card == nil || card.dismissed || supersededIn(d, i, to) {
+		if card == nil || card.hidden() || supersededIn(d, i, to) {
 			continue
 		}
 		// A decision is never hidden inside a folded batch.
@@ -1175,7 +1218,7 @@ func (a *app) rollupRows(d deck, out []row, from, to, width int) []row {
 			continue
 		}
 		out = append(out, row{text: a.rollupRow(card, width, a.selected(i)), entry: i, hit: hitDone})
-		if card.status.Tier == session.TaskTierYourCall {
+		if card.status.Tier == session.TaskTierYourCall || card.open && card.program != "" {
 			if line := a.doneUnder(card, width-2); line != "" {
 				out = append(out, row{text: "  " + line, entry: i, hit: hitDone})
 			}
@@ -1199,7 +1242,7 @@ func (a *app) rollupHead(d deck, from, to, width int) string {
 	var first, last time.Time
 	for i := from; i < to; i++ {
 		card := d.entries[i].done
-		if card == nil || card.dismissed || supersededIn(d, i, to) {
+		if card == nil || card.hidden() || supersededIn(d, i, to) {
 			continue
 		}
 		count++
@@ -1228,8 +1271,8 @@ func (a *app) rollupHead(d deck, from, to, width int) string {
 	return fitPainted(head, width)
 }
 
-// supersededIn reports whether the card at i lands again LATER IN THE SAME RUN:
-// the first landing of a node that asked `your call` and was then decided.
+// supersededIn reports whether a later landing replaces the card at i.
+// A task's current state replaces earlier cards across turn boundaries too.
 //
 // A BATCH COUNTS WORK, NOT LANDINGS. A decision lands a node a second time, and
 // when the answer comes straight under the question both cards fall into one
@@ -1242,6 +1285,7 @@ func supersededIn(d deck, i, to int) bool {
 	if card == nil || card.id == 0 {
 		return false
 	}
+	to = len(d.entries)
 	for j := i + 1; j < to; j++ {
 		if next := d.entries[j].done; next != nil && next.id == card.id {
 			return true
@@ -1291,13 +1335,8 @@ func (a *app) rollupRow(card *taskDone, width int, sel bool) string {
 	if files := doneFilesWord(len(card.changed), card.added, card.removed); files != "" {
 		tail += " · " + files
 	}
-	room := width - used
-	if space := room - ansi.StringWidth(tail); space >= doneTitleFloor {
-		room = space
-	} else {
-		tail = ""
-	}
-	return lead + a.pal.ink(fit(card.title, room)) + a.pal.dim(tail)
+	room, tail := doneTitleRoom(card, width-used, tail)
+	return lead + a.pal.programTitled(card.title, card.program, room, a.pal.ink) + a.pal.dim(tail)
 }
 
 // doneProgramEnded is the head's word for a program's run that did not finish:

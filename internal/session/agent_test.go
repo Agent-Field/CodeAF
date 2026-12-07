@@ -19,6 +19,7 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	"github.com/Agent-Field/codeaf/internal/executor"
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/search"
@@ -272,20 +273,60 @@ func newTestAgent(t *testing.T, completer Completer, mutate func(*Config)) (*Age
 	if err != nil {
 		t.Fatalf("newAgent: %v", err)
 	}
-	// A SESSION'S DEFERRED WRITES ARE SETTLED BEFORE ITS DIRECTORIES GO AWAY, the
-	// same call an exit door owes ([Agent.SettleWrites], placemeta.go). Cleanups
-	// run last-registered-first, so this lands before the tempdirs above it.
-	//
-	// AND THE SETTLE IS AFTER THE CLOSE, which is the order these two were in the
-	// wrong way round. [Agent.Close] settles on its own way in, so a settle in
-	// front of it is a settle of what the session owed a moment ago; what can
-	// still be owed is what the CLOSE itself sets in motion — a node stopped, a
-	// follow-up dropped, a place referred on the way out — and a write owed there
-	// lands on a directory the runner has already taken away
-	// (`TempDir RemoveAll cleanup: directory not empty`).
-	t.Cleanup(agent.SettleWrites)
-	t.Cleanup(func() { _ = agent.Close() })
+	// A private render gate, so a test that leaves a provider call blocked
+	// cannot starve the next test of the process-wide places.
+	agent.jobs.gate = newRenderGate(jobRenderCap)
+	ownTestAgent(t, agent)
 	return agent, workspace
+}
+
+// newTestProviderAgent preserves the public constructor while giving its
+// test the same accounting ownership as newTestAgent.
+func newTestProviderAgent(t *testing.T, config Config) (*Agent, error) {
+	t.Helper()
+	agent, err := New(config)
+	if err == nil {
+		ownTestAgent(t, agent)
+	}
+	return agent, err
+}
+
+func newTestAgentWithConfig(t *testing.T, config Config, completer Completer) (*Agent, error) {
+	t.Helper()
+	agent, err := newAgent(config, completer)
+	if err == nil {
+		ownTestAgent(t, agent)
+	}
+	return agent, err
+}
+
+func ownTestAgent(t *testing.T, agent *Agent) {
+	t.Helper()
+	// The fixture owns the process side of shutdown before its home is removed.
+	// Close stops requests but deliberately leaves receipts and the shared usage
+	// writer alive. Join receipts before stopping that writer, or a cancelled
+	// arm can bank an unbilled marker after the old writer has already stopped.
+	// Capture this agent's ledger rather than resolving a later CODEAF_HOME.
+	t.Cleanup(func() {
+		_ = agent.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), provider.ReceiptWait)
+		defer cancel()
+		if err := agent.WaitReceipts(ctx); err != nil {
+			t.Errorf("fixture receipt settlement: %v", err)
+		}
+		// WAITRECEIPTS SCHEDULES A SAVE OF THE LATE RECEIPTS' NOTES AND DOES NOT
+		// JOIN IT (usage_pending.go): the quit path joins it afterwards, through
+		// the drive's close. A fixture whose seat pipelines its captures must join
+		// it too, or the test's temporary home is removed under a seal that is
+		// still rewriting the call log, and the removal fails with "directory not
+		// empty" (#2667's staging Full check, D3). Errors are not this fixture's to
+		// report: Close has already said what the final save did.
+		_ = executor.Drain(ctx, agent.config.seat())
+		agent.SettleWrites()
+		// Stop retains its existing bounded fallback when the disk stalls.
+		// The responsive-disk join is asserted by the fixture regression.
+		StopUsageWriter(agent.config.usageLedger)
+	})
 }
 
 // collect drains one turn's stream to close, failing rather than hanging.
@@ -533,7 +574,7 @@ func TestToolOutputIsCappedWithAByteCount(t *testing.T) {
 // edit's "+N −M" and its unified diff from the old/new strings and from nothing
 // else — the tool's own result is one sentence saying it worked. A cap that cut
 // a real edit off mid-string would not shorten the diff; it would produce the
-// wrong number (docs/CHAT-V3.md D11, rendered in internal/tui3).
+// wrong number.
 func TestToolArgsCarryAWholeEditPayload(t *testing.T) {
 	// A replacement the size of a function: far past the old 400-byte cap, and
 	// an ordinary thing for a model to send.
@@ -2291,6 +2332,111 @@ func TestInterruptClearsTheFollowUpQueue(t *testing.T) {
 	if pending != 0 {
 		t.Fatalf("%d follow-ups still queued", pending)
 	}
+}
+
+// TAKING ONE QUEUED MESSAGE BACK OUT, named by the stream the surface has held
+// since the moment it queued (agent.go's [Agent.UnqueueFollowUp]): the message
+// leaves the queue, its stream closes with no events — "this never ran" — and
+// the messages that remain drain in the order they were typed.
+func TestUnqueueFollowUpTakesOneQueuedMessageBackOut(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	completer := &scriptedCompleter{steps: []step{
+		func(context.Context, []ai.Message) (*ai.Response, error) {
+			close(entered)
+			<-release
+			return textResponse("one"), nil
+		},
+		func(context.Context, []ai.Message) (*ai.Response, error) { return textResponse("two"), nil },
+	}}
+	agent, _ := newTestAgent(t, completer, nil)
+
+	first := mustSubmit(t, agent, "the question")
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first step never started")
+	}
+	kept, err := agent.FollowUp("the follow-up")
+	if err != nil {
+		t.Fatalf("FollowUp: %v", err)
+	}
+	taken, err := agent.FollowUp("the typo")
+	if err != nil {
+		t.Fatalf("FollowUp: %v", err)
+	}
+
+	if !agent.UnqueueFollowUp(taken) {
+		t.Fatal("the queued message did not come out")
+	}
+	// A SECOND TAKE OF THE SAME STREAM IS FALSE: the message is already out,
+	// and a queue that reported it twice would be a queue nobody can read.
+	if agent.UnqueueFollowUp(taken) {
+		t.Fatal("the same message came out twice")
+	}
+	// A STREAM THAT WAS NEVER QUEUED IS NOT ONE EITHER.
+	if agent.UnqueueFollowUp(make(chan Event)) {
+		t.Fatal("an unknown stream was taken out of the queue")
+	}
+
+	close(release)
+	collect(t, first)
+	collect(t, kept)
+	dropped := collect(t, taken)
+	if len(dropped) != 0 {
+		t.Fatalf("the taken-back follow-up streamed %v, want a closed channel", kinds(dropped))
+	}
+	if completer.requests() != 2 {
+		t.Fatalf("requests = %d, want 2 — the taken-back message still ran", completer.requests())
+	}
+	if got := messageText(completer.request(1)[3]); got != "the follow-up" {
+		t.Fatalf("the surviving turn opened with %q", got)
+	}
+	if countMessages(agent, "the typo") != 0 {
+		t.Fatal("a taken-back follow-up reached the transcript")
+	}
+}
+
+// FALSE IS THE RACE, SAID HONESTLY. A turn that ended between the surface's
+// frame and the take-back has already drained the message and started its
+// turn, and a false here is the surface's sign that the words are no longer
+// its to take back — the turn is the person's whether they wanted it or not.
+func TestUnqueueFollowUpIsFalseOnceTheTurnHasStarted(t *testing.T) {
+	entered := make(chan struct{})
+	started := make(chan struct{})
+	completer := &scriptedCompleter{steps: []step{
+		func(context.Context, []ai.Message) (*ai.Response, error) {
+			close(entered)
+			return textResponse("one"), nil
+		},
+		func(context.Context, []ai.Message) (*ai.Response, error) {
+			close(started)
+			return textResponse("two"), nil
+		},
+	}}
+	agent, _ := newTestAgent(t, completer, nil)
+
+	first := mustSubmit(t, agent, "the question")
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first step never started")
+	}
+	queued, err := agent.FollowUp("the follow-up")
+	if err != nil {
+		t.Fatalf("FollowUp: %v", err)
+	}
+
+	collect(t, first)
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the follow-up's turn never started")
+	}
+	if agent.UnqueueFollowUp(queued) {
+		t.Fatal("a message whose turn already started was taken back")
+	}
+	collect(t, queued)
 }
 
 // Queued with nothing running, a follow-up starts at once: there is no turn

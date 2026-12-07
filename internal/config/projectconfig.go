@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/filememo"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,7 +24,7 @@ import (
 // Three laws, and they are the whole of it.
 //
 //  1. RESOLUTION IS PROJECT → PROFILE → BUILT-IN DEFAULT, which is exactly omp's
-//     layering and exactly the order docs/CHAT-V3.md Decision 6 states. The
+//     layering and exactly the order the implementation Decision 6 states. The
 //     environment still outranks all three where a row has a pin: a variable is
 //     the operator's explicit instruction for this process, and a file checked
 //     into a repository must not be able to overrule the shell the binary was
@@ -97,6 +98,15 @@ var ProjectKeys = []string{
 	KeyTelemetry,
 }
 
+// ProjectProgramLinks is a key only a project file answers, and no settings
+// row: the folders git ignores that a program's copy of this repository links
+// in from the person's checkout, comma-separated (`"node_modules, .env"`) or a
+// list ([ProjectConfig.Names]), an empty one linking none. It is a fact about the repository — which ignored
+// folders its build and tests need — and nobody's profile has an answer to it,
+// so it is read straight off the project file (internal/session's
+// programcopy.go) rather than through the registry the rows above are.
+const ProjectProgramLinks = "program.links"
+
 // ProjectKeyAllowed reports whether a row may live in a project file.
 func ProjectKeyAllowed(key string) bool {
 	for _, allowed := range ProjectKeys {
@@ -137,32 +147,36 @@ func LoadProjectConfig(cwd string) (ProjectConfig, error) {
 	if path == "" {
 		return ProjectConfig{}, nil
 	}
-	raw, err := os.ReadFile(path)
+	project, err := projectConfigMemo.ReadStrict(path)
 	if os.IsNotExist(err) {
 		legacy := filepath.Join(strings.TrimSpace(cwd), legacyProjectConfigDir, ProjectConfigFile)
-		path = legacy
-		raw, err = os.ReadFile(legacy)
+		project, err = projectConfigMemo.ReadStrict(legacy)
 		if os.IsNotExist(err) {
-			return ProjectConfig{path: ProjectConfigPath(cwd)}, nil
+			return ProjectConfig{path: path}, nil
 		}
 	}
 	if err != nil {
 		return ProjectConfig{}, fmt.Errorf("read project settings %s: %w", path, err)
+	}
+	return project, nil
+}
+
+var projectConfigMemo = filememo.New(func(path string, raw []byte, missing bool) (ProjectConfig, error) {
+	if missing {
+		return ProjectConfig{}, os.ErrNotExist
 	}
 	var values map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return ProjectConfig{}, fmt.Errorf("read project settings %s: %w", path, err)
 	}
 	if values == nil {
-		// A literal `null` parses without complaint and means the same as an
-		// empty object here: a file that says nothing.
 		values = map[string]json.RawMessage{}
 	}
 	if err := refuseNestedRows(path, values); err != nil {
 		return ProjectConfig{}, err
 	}
 	return ProjectConfig{path: path, values: values}, nil
-}
+})
 
 // Path is the file this layer came from, empty when there is no workspace.
 func (p ProjectConfig) Path() string { return p.path }
@@ -202,6 +216,32 @@ func (p ProjectConfig) String(key string) (string, bool, error) {
 		return "", false, p.wants(key, encoded, "text, or an object of name to value")
 	}
 	return "", false, p.wants(key, encoded, "text")
+}
+
+// Names reads one row that lists names, written either as comma-separated
+// text (`"node_modules, .env"`) or as a JSON list of text — the list is what a
+// person hand-writing the file reaches for, and a shape that read as nothing
+// would be a setting that silently does not apply (law 3). Each name is
+// trimmed and a blank one dropped, so an empty text is an empty list.
+func (p ProjectConfig) Names(key string) ([]string, bool, error) {
+	encoded, found := p.values[key]
+	if !found {
+		return nil, false, nil
+	}
+	var text string
+	var listed []string
+	if err := json.Unmarshal(encoded, &text); err == nil {
+		listed = strings.Split(text, ",")
+	} else if err := json.Unmarshal(encoded, &listed); err != nil {
+		return nil, false, p.wants(key, encoded, "comma-separated text, or a list of names")
+	}
+	names := []string{}
+	for _, name := range listed {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, true, nil
 }
 
 // Bool reads one on/off row. The words the sheet shows — on, off, yes, no — are
@@ -283,12 +323,8 @@ func (p ProjectConfig) ResolveString(profileDir, key string) (string, error) {
 		return value, nil
 	}
 	switch key {
-	case KeyToolApprovalMode:
-		return ToolApprovalModeAt(profileDir), nil
-	case KeyToolApprovals:
-		return ToolApprovalsAt(profileDir), nil
-	case KeyBashApprovals:
-		return BashApprovalsAt(profileDir), nil
+	case KeyToolApprovalMode, KeyToolApprovals, KeyBashApprovals:
+		return profileApprovalString(profileDir, key)
 	case KeyTierLowModel:
 		return TierModelAt(profileDir, ModelTierLow), nil
 	case KeyTierHighModel:
@@ -297,6 +333,31 @@ func (p ProjectConfig) ResolveString(profileDir, key string) (string, error) {
 		return ModelRolesAt(profileDir), nil
 	}
 	return "", fmt.Errorf("%q is not a text row", key)
+}
+
+// ReadProfileApprovalConfig preserves a failed profile read so policy builders
+// can require a person even when a caller or project supplies an allow mode.
+func ReadProfileApprovalConfig(profileDir string) (map[string]json.RawMessage, error) {
+	return readProfileConfigStrict(profileDir)
+}
+
+func profileApprovalString(profileDir, key string) (string, error) {
+	values, err := ReadProfileApprovalConfig(profileDir)
+	if err != nil {
+		return "", err
+	}
+	if key == KeyToolApprovalMode {
+		return toolApprovalMode(values, DefaultToolApprovalMode), nil
+	}
+	encoded, found := values[key]
+	if !found {
+		return "", nil
+	}
+	var value string
+	if err := json.Unmarshal(encoded, &value); err != nil {
+		return "", fmt.Errorf("settings row %q: %w", key, err)
+	}
+	return strings.TrimSpace(value), nil
 }
 
 // ResolveBool answers one on/off row through the ladder.

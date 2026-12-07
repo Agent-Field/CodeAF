@@ -1,7 +1,7 @@
 package delegate
 
 // The records: one JSON object per line on the program's stdout, the types
-// below read, everything else ignored (docs/design/delegate/PROTOCOL.md).
+// below read, everything else ignored.
 // Ignoring the rest is what makes the reader generic — a program's own records
 // pass straight through — and it is also why a line that is not JSON at all is
 // dropped and counted rather than failing the run: a program that printed one
@@ -22,6 +22,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -35,6 +36,10 @@ const (
 	RecordStage    = "stage"
 	RecordStep     = "step"
 	RecordTerminal = "terminal"
+	// RecordHeard names the messages a listening program has put before its
+	// model (inbox.go), and RecordInbox says it has stopped reading them.
+	RecordHeard = "heard"
+	RecordInbox = "inbox"
 )
 
 // ProtocolVersion is the version `hello` carries. Both ends are this package,
@@ -54,7 +59,18 @@ type Hello struct {
 	Protocol int      `json:"protocol"`
 	Delegate string   `json:"delegate"`
 	Stages   []string `json:"stages,omitempty"`
+	// Accepts names what the program takes from codeaf while it runs:
+	// [AcceptMessages] for a program reading its inbox (inbox.go). OPTIONAL AND
+	// ADDITIVE: a hello without it is a program that takes nothing, which is
+	// every program before it.
+	Accepts []string `json:"accepts,omitempty"`
 }
+
+// AcceptMessages is the word a listening program's hello carries.
+const AcceptMessages = "messages"
+
+// Listening reports whether the hello says the program reads its inbox.
+func (h Hello) Listening() bool { return slices.Contains(h.Accepts, AcceptMessages) }
 
 // The terminal statuses. The set is closed and it is senior-dev's, because
 // senior-dev's projection of an ending onto four words was already the right one:
@@ -96,6 +112,35 @@ type StageRecord struct {
 	// OPTIONAL AND ADDITIVE: a reader of version 2 that predates it reads the
 	// record without it.
 	Data json.RawMessage `json:"data,omitempty"`
+}
+
+// Models is the models a stage record's data says the program works on — its
+// `models`, a list of model ids, and its `effort`, the rung it asks them to
+// think at — and false for a record that names none.
+//
+// THE PROGRAM SAYS WHICH MODELS IT RUNS ON, because only the program knows. The
+// flags codeaf puts on its line are a request: the program folds in its own
+// defaults, a person's own flags on a shell line, and drops a model it cannot
+// use, and a page that named the request would name models the run never
+// touched. Any stage may carry the pair; senior-dev's `bootstrap` does.
+func (s StageRecord) Models() ([]string, string, bool) {
+	var named struct {
+		Models []string `json:"models"`
+		Effort string   `json:"effort"`
+	}
+	if len(s.Data) == 0 || json.Unmarshal(s.Data, &named) != nil {
+		return nil, "", false
+	}
+	models := make([]string, 0, len(named.Models))
+	for _, model := range named.Models {
+		if model = label(model); model != "" && !slices.Contains(models, model) {
+			models = append(models, model)
+		}
+	}
+	if len(models) == 0 {
+		return nil, "", false
+	}
+	return models, label(named.Effort), true
 }
 
 // StepRecord is one `step` record: one finished action, what was run and the
@@ -185,6 +230,27 @@ func (t Terminal) Observed() string {
 // protocol's status word, and "" when the record carried none.
 func (t Terminal) Verdict() string { return t.text("status") }
 
+// HandedIn says the program handed in a change of its own — senior-dev's
+// `submitted` — whatever its own check of that change then said, and false
+// when the record does not say.
+//
+// A CHANGE HANDED IN IS FINISHED WORK, AND A PROGRAM'S OWN CHECK OF IT IS A
+// LEAD, NOT A VERDICT. senior-dev ends `fail` when its guess at the project's
+// build and tests exits non-zero, and in a fortnight of real runs every such
+// ending came from the guess — a CI line cut in half, `python3 -m pytest` on a
+// machine with no pytest — and none from a change that broke the project. Read
+// as unfinished work, each one woke the conversation to "fix" work that was
+// never broken; the host reads a handed-in change as finished instead
+// (internal/run's DelegateWorker), with what the check said kept beside it.
+func (t Terminal) HandedIn() bool {
+	raw, ok := t.Data["submitted"]
+	if !ok {
+		return false
+	}
+	var handedIn bool
+	return json.Unmarshal(raw, &handedIn) == nil && handedIn
+}
+
 // Deliverable is the answer text of a delegate that lands text.
 func (t Terminal) Deliverable() string { return t.text("deliverable") }
 
@@ -246,6 +312,16 @@ type Sink interface {
 	// the stream is ignored, because the contract says exactly one and the
 	// first is the one the program wrote on purpose.
 	Terminal(t Terminal)
+}
+
+// MessageSink is a Sink that sends a listening program messages (inbox.go)
+// and wants to know what became of them. It is optional: [Read] tells a sink
+// that is one, and passes the records by every other.
+type MessageSink interface {
+	// Heard names the messages the program has put before its model.
+	Heard(ids []string)
+	// InboxClosed says the program reads no more messages, and why.
+	InboxClosed(reason string)
 }
 
 // Reading is what a reader saw, for the record the launch keeps: the last
@@ -344,6 +420,29 @@ func Read(r io.Reader, sink Sink) (Reading, error) {
 					Added:       rawWhole(rec.Added),
 					Removed:     rawWhole(rec.Removed),
 				})
+			}
+		case RecordHeard, RecordInbox:
+			// THE LISTENING RECORDS REACH ONLY A SINK THAT LISTENS. A host
+			// that never sent a message has nothing to do with a receipt for
+			// one, so an older sink is simply not told.
+			var rec struct {
+				IDs    []string `json:"ids"`
+				Open   *bool    `json:"open"`
+				Reason string   `json:"reason"`
+			}
+			if json.Unmarshal([]byte(line), &rec) != nil {
+				reading.Ignored++
+				continue
+			}
+			listener, ok := sink.(MessageSink)
+			if !ok {
+				continue
+			}
+			if head.Type == RecordHeard && len(rec.IDs) > 0 {
+				listener.Heard(rec.IDs)
+			}
+			if head.Type == RecordInbox && rec.Open != nil && !*rec.Open {
+				listener.InboxClosed(cut(oneLine(rec.Reason), observationCap))
 			}
 		case RecordTerminal:
 			if reading.Terminal != nil {

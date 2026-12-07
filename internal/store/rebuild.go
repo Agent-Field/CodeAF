@@ -36,6 +36,9 @@ func (s *Store) Rebuild() error {
 	if _, err := tx.Exec(`DELETE FROM messages_fts`); err != nil {
 		return fmt.Errorf("rebuild conversation index: %w", err)
 	}
+	if _, err := tx.Exec(`DELETE FROM conversation_fts`); err != nil {
+		return fmt.Errorf("rebuild readable conversation index: %w", err)
+	}
 	if _, err := tx.Exec(`DELETE FROM messages`); err != nil {
 		return fmt.Errorf("rebuild messages: %w", err)
 	}
@@ -74,12 +77,6 @@ func (s *Store) Rebuild() error {
 	if _, err := tx.Exec(`DELETE FROM self_receipts`); err != nil {
 		return fmt.Errorf("rebuild self receipts: %w", err)
 	}
-	if _, err := tx.Exec(`DELETE FROM charters_fts`); err != nil {
-		return fmt.Errorf("rebuild charter index: %w", err)
-	}
-	if _, err := tx.Exec(`DELETE FROM charters`); err != nil {
-		return fmt.Errorf("rebuild charters: %w", err)
-	}
 	if _, err := tx.Exec(`DELETE FROM services_fts`); err != nil {
 		return fmt.Errorf("rebuild service index: %w", err)
 	}
@@ -98,8 +95,8 @@ func (s *Store) Rebuild() error {
 	if _, err := tx.Exec(`DELETE FROM facts_fts`); err != nil {
 		return fmt.Errorf("rebuild facts index: %w", err)
 	}
-	if _, err := tx.Exec(`DELETE FROM memories_fts`); err != nil {
-		return fmt.Errorf("rebuild memory index: %w", err)
+	if _, err := tx.Exec(`DELETE FROM memory_durable_candidates; DELETE FROM memory_durable_topics; DELETE FROM memory_semantics; DELETE FROM memory_events; DELETE FROM memory_activation; DELETE FROM memory_topics; DELETE FROM memory_fingerprints; DELETE FROM memory_owner_counts; DELETE FROM memory_associations; DELETE FROM memory_maintenance`); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM memories`); err != nil {
 		return fmt.Errorf("rebuild memories: %w", err)
@@ -160,6 +157,13 @@ func readEvents(tx *sql.Tx) ([]Event, error) {
 }
 
 func replayEvent(tx *sql.Tx, event Event) error {
+	if ledgered[event.Kind] {
+		skip, err := prepareSharedMemoryReplay(tx, event)
+		if err != nil || skip {
+			return err
+		}
+	}
+
 	switch event.Kind {
 	case EventSpineCreated:
 		var payload spinePayload
@@ -452,12 +456,6 @@ func replayEvent(tx *sql.Tx, event Event) error {
 		}
 		return applyAgentQuestionResolution(tx, payload, event.Seq, event.Time)
 
-	case EventStandingWatchOffered, EventStandingWatchEnabled,
-		EventStandingWatchDeclined, EventStandingWatchStoodDown, EventStandingWatchPass:
-		// Standing-watch state is journal-native. Validate it on replay; status
-		// and the never-ask-twice gate read event order directly.
-		return decodeStandingWatchEvent(event.Kind, event.Payload)
-
 	case EventUsageRecorded:
 		var payload NodeUsage
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
@@ -613,7 +611,7 @@ func replayEvent(tx *sql.Tx, event Event) error {
 		return applyQuestionStatus(tx, payload, event.Seq)
 
 	case EventQuestionPracticeStarted:
-		var payload QuestionPracticeStarted
+		var payload questionPracticeStarted
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return err
 		}
@@ -626,10 +624,25 @@ func replayEvent(tx *sql.Tx, event Event) error {
 		}
 		return applyQuestionPracticeCompleted(tx, payload, event.Seq)
 
+	case EventMemoryReset:
+		_, err := tx.Exec(`DELETE FROM memories WHERE owner<>?`, OwnerMachine)
+		return err
+
 	case EventMemoryAdd:
 		var payload memoryPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return err
+		}
+		payload.Owner = ownerForReplay(payload)
+		var exists int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM memories WHERE id = ?`, payload.ID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists != 0 {
+			// ALREADY HERE. A re-applied remote add replays as the skip the
+			// fold made of it, so a journal that carries remote history
+			// rebuilds to exactly the fold's outcome.
+			return nil
 		}
 		return applyMemoryAdd(tx, payload, event.Seq)
 
@@ -661,12 +674,31 @@ func replayEvent(tx *sql.Tx, event Event) error {
 		}
 		return applyMemoryRestore(tx, payload, event.Seq)
 
-	case EventMemoryRanking:
-		var payload memoryRankingPayload
+	case EventMemoryRehomed:
+		// A RE-HOME IS A PERMISSION CHANGE TO THE ROW, so the replay must
+		// reproduce it — a rebuild that dropped the move would hand the row
+		// back to quarantine on every rebuild.
+		return applyMemoryRehomed(tx, event.Payload, event.Seq)
+
+	case EventMemoryMoved:
+		// A MOVE IS A PERMISSION CHANGE TO THE ROW, replayed for the reason a
+		// re-home is.
+		var payload memoryMovedPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return err
 		}
-		return applyMemoryRanking(tx, payload)
+		return applyMemoryMoved(tx, payload, event.Seq)
+
+	case EventMemoryInteraction:
+		var p memoryInteraction
+		if err := json.Unmarshal(event.Payload, &p); err != nil {
+			return err
+		}
+		return applyMemoryInteraction(tx, p, event.Seq)
+	case EventMemorySkipped, EventMemoryWriteFailed:
+		// Observability events: they name what a device went through and touch
+		// no view. Durable in the journal, a no-op in the views.
+		return nil
 
 	case EventScopeAliased:
 		var payload scopeAliasedPayload
@@ -721,17 +753,22 @@ func replayEvent(tx *sql.Tx, event Event) error {
 		}
 		return applyParameterChange(tx, payload, event.Seq)
 
-	case EventCharterCreated, EventCharterRevised, EventCharterStatusChanged,
-		EventCharterWatchAdvanced, EventCharterWoken, EventSentinelChecked,
-		EventCharterFired, EventCharterFiringBlocked, EventCharterFiringDeferred,
-		EventCharterProposalDeclined, EventCharterFiringProposed, EventCharterFiringDeclined,
-		EventCharterFiringReviewed, EventCharterPromoted, EventCharterDemoted:
-		return replayCharterEvent(tx, event)
-
 	default:
 		// The journal is expected to gain accounting and artifact events that do
 		// not affect the materialized views. Unknown kinds therefore remain
 		// durable but are intentionally a no-op during reconstruction.
+		//
+		// SO DO THE MEMORY EVENTS THIS BUILD NO LONGER WRITES: the ranking
+		// snapshots, the always flag and the contextual evidence, outcome and
+		// impact rows. They stay in the journal and change no view.
+		//
+		// THE v1 SCHEDULER'S EVENTS LAND HERE NOW. Charters, their wakes,
+		// sentinel checks, firings, tenure and the standing-watch decisions
+		// were journaled by machinery that has been removed (see
+		// the implementation), and the one table they built is
+		// no longer read by anything, so an old journal that holds them
+		// rebuilds everything else exactly as it did and simply leaves them
+		// where they are.
 		return nil
 	}
 }

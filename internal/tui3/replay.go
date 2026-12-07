@@ -1,6 +1,7 @@
 package tui3
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 
@@ -57,7 +58,33 @@ import (
 // the top of an hour-old conversation's last two screens and stopped, with the
 // rest of it sitting in the journal underneath. Now it is the size of ONE
 // helping — the opening one, and every one [app.backfill] hands up afterwards.
-const replayTail = 40
+const (
+	replayTail     = 40
+	olderPageLimit = 200
+)
+
+// liveOlderReader returns the front live conversation's OlderReader when the
+// front conversation is a live view and its agent implements OlderReader.
+func (a *app) liveOlderReader() OlderReader {
+	if a.liveFront() == nil || a.agent == nil {
+		return nil
+	}
+	older, _ := a.agent.(OlderReader)
+	return older
+}
+
+// syncLiveOlder resets the live transcript base and older-page availability
+// from the front live agent when it implements OlderReader.
+func (a *app) syncLiveOlder() {
+	older := a.liveOlderReader()
+	if older == nil {
+		a.transcriptBase = 0
+		a.olderMore = false
+		return
+	}
+	a.transcriptBase = max(0, older.TranscriptBase())
+	a.olderMore = a.transcriptBase > 0
+}
 
 // replay folds the tail of the agent's transcript into entries. It runs once,
 // at construction, before the surface has drawn anything — and again whenever
@@ -101,6 +128,7 @@ func (a *app) replayList(all []session.DisplayEntry) {
 	// dropped and asked for again, so a rebuild after a rewind trusts nothing it
 	// was holding before the cut.
 	a.earlier, a.earlierFloor, a.earlierFrom, a.earlierSeam = nil, 0, 0, false
+	a.syncLiveOlder()
 	if a.agent == nil {
 		return
 	}
@@ -169,7 +197,7 @@ func (a *app) moreHistory() bool {
 	if a.agent == nil {
 		return false
 	}
-	return a.replayFrom > a.earlierFloor || a.earlierFrom > 0
+	return a.replayFrom > a.earlierFloor || a.earlierFrom > 0 || (a.liveOlderReader() != nil && a.olderMore)
 }
 
 // rebase hands the backfill's bookkeeping over to the region a pass has just
@@ -325,6 +353,25 @@ func (a *app) prefetchHistory() tea.Cmd {
 			return nil
 		}
 		source = a.earlier
+	case a.liveOlderReader() != nil && a.olderMore && a.transcriptBase > 0:
+		older := a.liveOlderReader()
+		before := a.transcriptBase
+		baseCtx := a.ctx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		a.historyLoading = true
+		return func() tea.Msg {
+			entries, more, err := older.Older(baseCtx, before, olderPageLimit)
+			return historyPageMsg{
+				gen:     msg.gen,
+				entries: append([]session.DisplayEntry(nil), entries...),
+				older:   true,
+				before:  before,
+				more:    more,
+				err:     err,
+			}
+		}
 	default:
 		return nil
 	}
@@ -344,6 +391,31 @@ func (a *app) historyPrefetched(msg historyPageMsg) tea.Cmd {
 		return nil
 	}
 	a.historyLoading = false
+	if msg.older {
+		if a.liveOlderReader() == nil || a.transcriptBase != msg.before {
+			return nil
+		}
+		if msg.err != nil {
+			a.note(msg.err.Error())
+			a.touch()
+			return nil
+		}
+		a.transcript = append(append([]session.DisplayEntry(nil), msg.entries...), a.transcript...)
+		a.transcriptBase = max(0, msg.before-len(msg.entries))
+		a.olderMore = msg.more && len(msg.entries) > 0 && a.transcriptBase > 0
+		if len(msg.entries) > 0 {
+			height := a.viewHeight()
+			beforeTotal := len(a.visible(a.bodyWidth()))
+			beforeOffset := a.offsetFor(beforeTotal, height)
+			a.prepend(msg.entries, false)
+			afterTotal := len(a.visible(a.bodyWidth()))
+			if !a.stick {
+				a.offset = beforeOffset + afterTotal - beforeTotal
+			}
+		}
+		a.touch()
+		return nil
+	}
 	if msg.earlier {
 		if a.earlierFrom != msg.to {
 			return a.prefetchHistory()
@@ -686,7 +758,7 @@ func (a *app) replayBlocks(entries []session.DisplayEntry, shape replayShape) ([
 			// does live: it is what groups a cluster and what ctrl+o folds.
 			turn++
 			turns++
-			blocks = append(blocks, entry{
+			user := entry{
 				kind: entryUser, text: line, turn: turn,
 				// AND THE FIRST OF THEM IS THE INSTRUCTION THIS PAGE WAS GIVEN,
 				// marked here because here is where it is knowable: it is the
@@ -694,7 +766,12 @@ func (a *app) replayBlocks(entries []session.DisplayEntry, shape replayShape) ([
 				// after it on such a page is a correction to work already running.
 				brief:    shape.brief && turns == 1,
 				pictures: pictures, picturesHere: !a.hosted(),
-			})
+			}
+			// The renderer reshapes an instruction before wrapping it, so the
+			// resting doors must name ranges in that displayed text. Picture
+			// markers are a suffix and their masks preserve rune coordinates.
+			user.plainTags = restingDoorWords([]rune(requestDisplayText(&user)))
+			blocks = append(blocks, user)
 
 		case "assistant":
 			var confirmation *responseConfirmation
@@ -705,6 +782,7 @@ func (a *app) replayBlocks(entries []session.DisplayEntry, shape replayShape) ([
 				continue // a step that only called tools; its calls follow
 			}
 			if len(e.ReplyTags) > 0 {
+				associateReplayCompletionSources(blocks, e.ReplyTags)
 				blocks = append(blocks, taskReplySourceEntry(e.ReplyTags, turn))
 			}
 			blocks = append(blocks, entry{
@@ -731,6 +809,7 @@ func (a *app) replayBlocks(entries []session.DisplayEntry, shape replayShape) ([
 			}
 			blocks = append(blocks, entry{
 				kind: entryTool, tool: e.Tool, text: e.Hint, turn: turn, status: status,
+				open: session.IsUserBashCall(e.CallID),
 				// THE CALL'S OWN IDENTITY IS KEPT because it is what a live end has
 				// to land on: a page drawn out of the record and then kept listening
 				// pairs the end that arrives a second later with the row already
@@ -774,10 +853,23 @@ func (a *app) replayBlocks(entries []session.DisplayEntry, shape replayShape) ([
 			if shape.brief && len(blocks) == 0 && canonicalTaskRequest(text) {
 				turn++
 				turns++
-				blocks = append(blocks, entry{kind: entryUser, text: text, turn: turn, brief: true})
+				brief := entry{kind: entryUser, text: text, turn: turn, brief: true}
+				brief.plainTags = restingDoorWords([]rune(requestDisplayText(&brief)))
+				blocks = append(blocks, brief)
 				continue
 			}
 			if text == "" {
+				continue
+			}
+			// AN INTERRUPTED OPERATIONAL PARTIAL IS STILL THE MODEL'S WORK.
+			// The journal gives it an aside audience so it cannot stand as an
+			// answer, but a generic note at the end of a stopped turn is left
+			// outside the fold as news from the surface. Keep the partial as cut
+			// assistant work so the stopped chip can disclose its exact words.
+			if e.Interrupted {
+				blocks = append(blocks, entry{
+					kind: entryAssistant, text: text, turn: turn, settled: true, cut: true,
+				})
 				continue
 			}
 			// A LINE THE TEAM SENT IS A CARD, headed by who said it to whom
@@ -790,6 +882,10 @@ func (a *app) replayBlocks(entries []session.DisplayEntry, shape replayShape) ([
 				blocks = append(blocks, entry{kind: entryTeam, text: text, team: e.Team, turn: turn})
 				continue
 			case asideHidden:
+				continue
+			}
+			if e.RoutineCompletion {
+				blocks = append(blocks, replayCompletionEntries(e, blocks, turn)...)
 				continue
 			}
 			// A LINE THE SESSION WROTE GOES IN THE SESSION'S OWN LANE — the dim
@@ -807,6 +903,7 @@ func (a *app) replayBlocks(entries []session.DisplayEntry, shape replayShape) ([
 			// draws exactly as it always did.
 			blocks = append(blocks, entry{
 				kind: entryNote, text: text, turn: turn, cut: e.Interrupted,
+				told: e.Addressed || session.LegacyWatchAlert(text) || strings.HasPrefix(text, "while you worked:"),
 			})
 		}
 	}

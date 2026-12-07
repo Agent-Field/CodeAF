@@ -460,7 +460,10 @@ func TestACheckTheClockCutNamesTheClockNotTheWork(t *testing.T) {
 	}
 
 	t.Run("cut", func(t *testing.T) {
-		notice := land(t, []step{hang, hang}, 40*time.Millisecond)
+		// The window has to outlast starting the check's first call, or the
+		// clock cuts before any call and the report rightly says that instead.
+		// The hanging call still ends only when the clock cuts it.
+		notice := land(t, []step{hang, hang}, 2*time.Second)
 		if notice.State != TaskUnverified {
 			t.Fatalf("state = %q, want the person's call — nothing merges on a non-answer:\n%s", notice.State, notice.Report)
 		}
