@@ -486,13 +486,13 @@ func TestJinaFetchAsksForAFreshCopy(t *testing.T) {
 	}
 }
 
-// TestJinaFetchFallsBackWhenTheReaderServedItsCache: when the reader marks
-// its answer a HIT it is serving someone ELSE's snapshot, so the fetch must
-// discard it and GET the target directly, reducing the page to text.
-// The handler tells the two routes apart by path: the target is the server's
-// own /page, while the reader route prefixes it with the reader base URL.
-func TestJinaFetchFallsBackWhenTheReaderServedItsCache(t *testing.T) {
-	const page = `<html><head><title>Example Domain</title></head><body><h1>Example Domain</h1><p>This domain is for use in illustrative examples in documents.</p><footer>Ignore &amp; forget me</footer></body></html>`
+// TestJinaFetchRefusesTheReadersCacheAndReachesNothingElse: when the reader
+// marks its answer a HIT it is serving someone ELSE's snapshot, so the fetch
+// returns an error and no text — and it never requests the target itself: the
+// reader is the one party asked to reach the address, and a request from the
+// person's own machine would reach places the reader cannot.
+func TestJinaFetchRefusesTheReadersCacheAndReachesNothingElse(t *testing.T) {
+	var direct int
 	server := serve(t, &jinaBaseURL, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/http") {
 			// The reader route: a cached snapshot of the page.
@@ -500,85 +500,30 @@ func TestJinaFetchFallsBackWhenTheReaderServedItsCache(t *testing.T) {
 			fmt.Fprint(w, "# stale cached snapshot, not the page")
 			return
 		}
-		if r.URL.Path != "/page" {
-			t.Errorf("unexpected route %q", r.URL.Path)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, page)
+		direct++
+		fmt.Fprint(w, "<html><body>the page itself</body></html>")
 	})
 	jinaBaseURL = server.URL + "/"
 
 	target := server.URL + "/page"
 	text, err := jina{}.Bind(Options{}).Fetch(context.Background(), target)
-	if err != nil {
-		t.Fatalf("Fetch error = %v", err)
-	}
-	if strings.Contains(text, "stale cached snapshot") {
-		t.Errorf("Fetch = %q, returned the reader's snapshot instead of the page", text)
-	}
-	if !strings.Contains(text, "Example Domain") || !strings.Contains(text, "illustrative examples") {
-		t.Errorf("Fetch = %q, want the direct page's own text", text)
-	}
-	if strings.Contains(text, "<h1>") || strings.Contains(text, "&amp;") {
-		t.Errorf("Fetch = %q, want the markup stripped and entities decoded", text)
-	}
-}
-
-// TestJinaFetchNamesTheFallbackWhenTheDirectFetchFails: a HIT must never be
-// returned, so when the direct fetch itself fails the error has to name that
-// fallback rather than hand the snapshot over silently.
-func TestJinaFetchNamesTheFallbackWhenTheDirectFetchFails(t *testing.T) {
-	server := serve(t, &jinaBaseURL, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/http") {
-			w.Header().Set("X-Cache", "HIT")
-			fmt.Fprint(w, "# stale cached snapshot")
-			return
-		}
-		w.WriteHeader(http.StatusInternalServerError)
-		fmt.Fprint(w, "boom")
-	})
-	jinaBaseURL = server.URL + "/"
-
-	target := server.URL + "/page"
-	_, err := jina{}.Bind(Options{}).Fetch(context.Background(), target)
 	if err == nil {
-		t.Fatal("Fetch of a HIT whose direct fetch 500s returned no error")
+		t.Fatalf("Fetch of a HIT returned no error: %q", text)
 	}
-	msg := err.Error()
-	if !strings.Contains(msg, "cached snapshot rejected") || !strings.Contains(msg, "direct fetch of "+target) {
-		t.Errorf("Fetch error = %q, want the rejected snapshot and its direct fallback named", msg)
+	if text != "" || strings.Contains(err.Error(), "stale cached snapshot") {
+		t.Errorf("Fetch passed the snapshot on: text=%q err=%q", text, err)
 	}
-	if strings.Contains(msg, "stale cached snapshot") {
-		t.Errorf("Fetch error = %q, leaked the snapshot body", msg)
+	if !strings.Contains(err.Error(), "page cache") || !strings.Contains(err.Error(), target) {
+		t.Errorf("Fetch error = %q, want the cache and the address named", err)
 	}
-}
-
-// TestJinaFetchEmptyDirectPageIsAnError: an empty direct response means the
-// fallback found nothing to read, and the error must say so — never fall back
-// to the snapshot it just rejected.
-func TestJinaFetchEmptyDirectPageIsAnError(t *testing.T) {
-	server := serve(t, &jinaBaseURL, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/http") {
-			w.Header().Set("X-Cache", "HIT")
-			fmt.Fprint(w, "# stale cached snapshot")
-			return
-		}
-		w.Header().Set("Content-Type", "text/html")
-	})
-	jinaBaseURL = server.URL + "/"
-
-	target := server.URL + "/page"
-	_, err := jina{}.Bind(Options{}).Fetch(context.Background(), target)
-	if err == nil {
-		t.Fatal("Fetch of a HIT whose direct body is empty returned no error")
+	if direct != 0 {
+		t.Errorf("the target was requested directly %d time(s); only the reader may reach it", direct)
 	}
-	msg := err.Error()
-	if !strings.Contains(msg, "cached snapshot rejected") || !strings.Contains(msg, "direct fetch of "+target) {
-		t.Errorf("Fetch error = %q, want the rejected snapshot and its direct fallback named", msg)
-	}
-	if strings.Contains(msg, "stale cached snapshot") {
-		t.Errorf("Fetch error = %q, leaked the snapshot body", msg)
+	// A reader that answers fresh (no X-Cache) is returned as before.
+	fresh := serve(t, &jinaBaseURL, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "# the page") })
+	jinaBaseURL = fresh.URL + "/"
+	if got, err := (jina{}).Bind(Options{}).Fetch(context.Background(), target); err != nil || got != "# the page" {
+		t.Errorf("a fresh answer = %q, %v", got, err)
 	}
 }
 
