@@ -140,6 +140,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 			ProfileDir:  profile,
 			Model:       configuredModel,
 			APIKey:      turn.Key, BaseURL: factoryWorkstreamAgentBaseURL(),
+			PricedID:           pricedAs(priced.ID, priced.PricedID()),
 			DeterministicNames: true, CompactEnabled: true,
 			Workstream: turn.Door, ProjectSourceGuard: checkScope,
 			// Only what a person wrote is a leash for web_fetch; turn.Text is

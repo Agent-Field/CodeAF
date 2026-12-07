@@ -160,3 +160,58 @@ func TestQuotedImageKeepsOverrunChargeAndBlocksReuse(t *testing.T) {
 		t.Fatalf("reused quote: attempts=%d err=%v", attempts, err)
 	}
 }
+
+// A FLOATING ALIAS IS QUOTED AT ITS TARGET'S ENDPOINT RATES AND SENT AS THE
+// ALIAS. The router lists no endpoints under an alias, so the quote reads the
+// target's listing through Config.PricedID; the request still names the alias.
+// Without a resolution the alias's empty listing refuses the call unsent.
+func TestQuoteBudgetPricesAFloatingAliasByItsTarget(t *testing.T) {
+	const alias, target = "~vendor/quoted-latest", "vendor/quoted-0731"
+	for _, resolves := range []bool{true, false} {
+		attempts := 0
+		var asked []string
+		config := Config{APIKey: "fixture", BaseURL: "https://openrouter.ai/api/v1", Model: alias,
+			HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet {
+					asked = append(asked, r.URL.Path)
+					listing := `{"data":{"endpoints":[]}}`
+					if strings.HasSuffix(r.URL.Path, "/models/"+target+"/endpoints") {
+						listing = `{"data":{"endpoints":[{"pricing":{"prompt":"0.000001","completion":"0.000001"}}]}}`
+					}
+					return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(listing))}, nil
+				}
+				attempts++
+				var body struct {
+					Model string `json:"model"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				if body.Model != alias {
+					t.Fatalf("sent to %q, want the alias %q", body.Model, alias)
+				}
+				raw := `{"id":"m","model":"vendor/quoted-0731","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":14,"completion_tokens":1,"cost":0.001}}`
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(raw))}, nil
+			})}}
+		if resolves {
+			config.PricedID = func(model string) string {
+				if model == alias {
+					return target
+				}
+				return model
+			}
+		}
+		client, err := NewClient(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quote := &QuoteBudget{ID: "alias", Model: alias, USD: 0.008, PromptPerMillion: 10, CompletionPerMillion: 100}
+		_, err = client.CompleteWithinQuote(t.Context(), quote, quoteMessages("fixture"), 512)
+		if resolves && (err != nil || attempts != 1) {
+			t.Fatalf("resolved alias: attempts=%d asked=%v err=%v", attempts, asked, err)
+		}
+		if !resolves && (!errors.Is(err, ErrQuoteUnsupported) || attempts != 0) {
+			t.Fatalf("unresolved alias: attempts=%d asked=%v err=%v", attempts, asked, err)
+		}
+	}
+}

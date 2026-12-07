@@ -934,7 +934,8 @@ func (h *appFactoryHost) parentSource() (*factoryParentSource, func() session.Co
 // chat` here would read, with the launch's explicit pin on top. A one-model pin
 // goes through governance as `--one-model` does, so no crew rung survives it.
 func (h *appFactoryHost) homeParent(settings config.Config) (session.Config, error) {
-	cfg := session.Config{Workspace: h.workspace, Model: settings.Model, Sources: settings.Sources}
+	// A job's quoted calls price a floating alias at its target's endpoints.
+	cfg := session.Config{Workspace: h.workspace, Model: settings.Model, Sources: settings.Sources, PricedID: settings.Models.PricedID}
 	if h.pin != nil {
 		pin := h.pin()
 		if model := strings.TrimSpace(pin.Model); model != "" {

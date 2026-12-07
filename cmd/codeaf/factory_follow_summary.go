@@ -103,6 +103,7 @@ func factoryFollowSummary(ctx context.Context, profile, key, model, text string,
 		return "", "", 0, err
 	}
 	cc := settings.ClientConfig(model)
+	cc.PricedID = pricedAs(row.ID, row.PricedID())
 	sent, previousGate := false, cc.RouteGate
 	cc.RouteGate = func(ctx context.Context, model, tag string) error {
 		if err := serve.CheckFollowSummaryDispatch(ctx); err != nil {

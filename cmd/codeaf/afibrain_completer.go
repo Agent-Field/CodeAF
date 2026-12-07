@@ -139,7 +139,7 @@ func (c *afiCompleter) Text(ctx context.Context, req wire.TextRequest) (string, 
 // afiQuotedModel reports whether a reply came from the model the call was
 // quoted for: the configured id itself, or, for a floating id
 // ("~vendor/model-latest"), the alias target the router serves it as and the
-// quote was priced by (catalog.TextEndpointRates).
+// quote was priced by (provider.Config.PricedModel).
 func afiQuotedModel(settings config.Config, quoted, got string) bool {
 	if got == quoted {
 		return true

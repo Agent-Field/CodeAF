@@ -804,7 +804,7 @@ func cleanCanvasOps(raw []json.RawMessage, v Viewer, now time.Time) (ops []map[s
 		}
 		t, _ := op["t"].(string)
 		switch t {
-		case "put", "patch", "move", "del", "token", "version", "mark", "item":
+		case "put", "patch", "move", "del", "token", "version", "mark", "item", "cells":
 			handsOnly = false
 			if props, ok := op["props"].(map[string]any); ok && t == "put" && op["type"] == "version" {
 				props["by"] = me
@@ -1175,7 +1175,7 @@ func (h *Handler) importCanvas(w http.ResponseWriter, r *http.Request) {
 	c.FromLocal = from
 	// Never null: canvas-core reads "assets" as a list, and a canvas with no
 	// pictures (most of them) was refused as "bad JSON … expected a sequence".
-	assets := []map[string]any{}
+	assets := make([]map[string]any, 0, len(body.Assets))
 	for _, a := range body.Assets {
 		if !canvasSha.MatchString(a.Sha) || len(a.Data) > canvasAssetMost {
 			h.fail(w, http.StatusBadRequest, "each asset is its sha256 and at most 25 MB of bytes")

@@ -1928,6 +1928,14 @@ type Config struct {
 	// unwired session always did.
 	ModelPrice func(model string) (prompt, completion float64, known bool)
 
+	// PricedID is the id whose endpoint listing publishes a model's rates,
+	// which for a floating alias is its target (internal/catalog's PricedID).
+	// A quoted call reads its ceiling there; the request still names the model.
+	//
+	// NIL PRICES THE MODEL AS WRITTEN, so an alias's empty listing still
+	// refuses a quoted call exactly as an unwired session always did.
+	PricedID func(model string) string
+
 	// TaskProgressCheck is the test seam for leash checkpoints. Production uses
 	// the node's ordinary read-only checker; a test may answer deterministically.
 	TaskProgressCheck func(brief string, evidence []string) (working bool, reason string)

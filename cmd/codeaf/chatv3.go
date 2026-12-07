@@ -1204,6 +1204,9 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 		// ask: this session wants the fastest endpoint, not the dearest one
 		// wearing the model's name (internal/provider's latencyPriceCeiling).
 		ModelPrice: activeModels.PriceNow,
+		// And where that price is published: a floating alias lists no
+		// endpoints of its own, so a quoted turn reads its target's.
+		PricedID: activeModels.PricedID,
 		// Where a conversation goes when nothing serving its model will take the
 		// request at all. Closures again, and for the same reason as the vision
 		// gate: the question is about the model the failing turn was ON, which

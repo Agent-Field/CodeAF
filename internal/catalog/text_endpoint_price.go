@@ -7,8 +7,6 @@ import (
 	"math"
 	"net/url"
 	"strings"
-	"sync"
-	"time"
 )
 
 // TextRates are published US dollar rates per input token, output token, and
@@ -47,14 +45,6 @@ func TextEndpointRates(ctx context.Context, opts Options, id string) (TextRates,
 		return TextRates{}, err
 	}
 	entries := envelope.Data.Endpoints
-	if len(entries) == 0 && strings.HasPrefix(id, "~") {
-		// A floating id ("~vendor/model-latest") lists no endpoints of its own:
-		// it is served, and charged, as the model it points at (owner,
-		// 2026-12-04: every Afi reply on one failed "no enforceable quote ceiling").
-		if target, ok := aliasTargetOf(ctx, opts, id); ok {
-			return TextEndpointRates(ctx, opts, target)
-		}
-	}
 	const maxTextEndpointRows = 256
 	if len(entries) == 0 || len(entries) > maxTextEndpointRows {
 		return TextRates{}, errors.New("model catalog: missing or oversized endpoint rates")
@@ -103,39 +93,41 @@ func textRate(raw json.RawMessage) (float64, bool) {
 	return rate, ok && rate >= 0 && !math.IsNaN(rate) && !math.IsInf(rate, 0)
 }
 
-// aliasTargetTTL is how long a floating id's target is trusted before the
-// model list is read again: the router moves "-latest" ids on new releases.
-const aliasTargetTTL = time.Hour
-
-var aliasTargets sync.Map // base URL + " " + id -> aliasTarget
-
-type aliasTarget struct {
-	id string
-	at time.Time
+// PricedID is the id whose endpoint listing publishes modelID's rates.
+//
+// A floating alias has no endpoints of its own: the router answers its
+// endpoint listing with an empty list, so [TextEndpointRates] on the alias can
+// never price it. Its rates are its alias target's ([Model.PricedID]).
+//
+// Every other id comes back as written, and so does an alias this catalog
+// cannot resolve (no row, no target, rows not landed yet): its listing is
+// still empty and it is still refused, never priced as some other model. It
+// never waits. Unlike [Catalog.Servable] it neither lowercases nor answers
+// empty while warming, because its answer goes straight into a price lookup
+// and the spelling as written is the one safe default there.
+func (c *Catalog) PricedID(modelID string) string {
+	resolved := c.rowsNow()
+	if resolved == nil {
+		return modelID
+	}
+	model, ok := resolved.byID[normalizeID(modelID)]
+	if !ok || strings.TrimSpace(model.AliasTarget) == "" {
+		return modelID
+	}
+	return model.PricedID()
 }
 
-// aliasTargetOf reads where a floating id points from the router's model
-// list, which names it (alias_target.slug) where the id's own endpoint
-// listing does not. A target that floats again is not followed.
-func aliasTargetOf(ctx context.Context, opts Options, id string) (string, bool) {
-	key := strings.TrimRight(opts.BaseURL, "/") + " " + id
-	if hit, ok := aliasTargets.Load(key); ok && time.Since(hit.(aliasTarget).at) < aliasTargetTTL {
-		return hit.(aliasTarget).id, true
+// PricedID is the id whose endpoint listing publishes this row's rates: the
+// alias target for a floating alias, the same one hop [Catalog.Servable]
+// takes, and the row's own id otherwise. A variant suffix the alias carries
+// (":tee") stays on the target, because a variant is priced on its own lane.
+func (m Model) PricedID() string {
+	target := strings.TrimSpace(m.AliasTarget)
+	if target == "" {
+		return m.ID
 	}
-	models, err := fetch(ctx, opts)
-	if err != nil {
-		return "", false
+	if at := strings.LastIndex(m.ID, ":"); at > 0 && !strings.Contains(target, ":") {
+		target += m.ID[at:]
 	}
-	for _, m := range models {
-		if m.ID != id {
-			continue
-		}
-		target := strings.TrimSpace(m.AliasTarget)
-		if target == "" || target == id || strings.HasPrefix(target, "~") {
-			return "", false
-		}
-		aliasTargets.Store(key, aliasTarget{id: target, at: time.Now()})
-		return target, true
-	}
-	return "", false
+	return target
 }
