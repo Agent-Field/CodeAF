@@ -3,8 +3,10 @@ package serve
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
@@ -99,5 +101,83 @@ func TestChangingAFileARunningTaskReadAsksItsOwnerWhetherToCarryOn(t *testing.T)
 	o.do(t, "abir", "POST", path+"/tasks/"+running.ID+"/answer", -1, api.TaskAnswer{Option: "carry_on"}, 200, &answered)
 	if answered.State != factory.TaskRunning {
 		t.Fatalf("answered = %+v", answered)
+	}
+}
+
+// A SHARE THAT BECOMES A GRANT KEEPS THE WORK WHERE IT IS. The Share sheet
+// keeps an end date or an organization's own role as a grant: it adds the
+// grant first and then takes the old share away. abir still holds edit
+// through the grant, so the open task stays abir's, in the project and in a
+// project inside it; a grant that gives less than edit, or none at all, hands
+// it on as before.
+func TestAShareReplacedByAGrantKeepsTheAssignment(t *testing.T) {
+	end := func(o *wsOrg) *time.Time {
+		at := o.now.Add(30 * 24 * time.Hour)
+		return &at
+	}
+	for _, c := range []struct {
+		name  string
+		grant func(o *wsOrg) *api.GrantNew
+		child bool
+		keeps bool
+	}{
+		{name: "direct grant", keeps: true, grant: func(o *wsOrg) *api.GrantNew {
+			g := personGrant("abir", "edit")
+			g.ExpiresAt = end(o)
+			return &g
+		}},
+		{name: "team grant", keeps: true, grant: func(o *wsOrg) *api.GrantNew {
+			return &api.GrantNew{Subject: acl.Subject{Kind: "team", ID: "tm_platform"}, Role: "edit", ExpiresAt: end(o)}
+		}},
+		{name: "organization grant", keeps: true, grant: func(o *wsOrg) *api.GrantNew {
+			return &api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "edit", ExpiresAt: end(o)}
+		}},
+		{name: "inherited grant on a child project's task", child: true, keeps: true, grant: func(o *wsOrg) *api.GrantNew {
+			g := personGrant("abir", "edit")
+			g.ExpiresAt = end(o)
+			return &g
+		}},
+		{name: "a grant below edit", grant: func(o *wsOrg) *api.GrantNew {
+			g := personGrant("abir", "comment")
+			g.ExpiresAt = end(o)
+			return &g
+		}},
+		{name: "no grant", grant: func(o *wsOrg) *api.GrantNew { return nil }},
+		{name: "no grant, child project", child: true, grant: func(o *wsOrg) *api.GrantNew { return nil }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := newWSOrg(t)
+			ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+			path := "/v1/workstreams/" + ws.ID
+			in := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}}
+			o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &in}, 200, nil)
+			where := path
+			if c.child {
+				meal := o.create(t, "santosh", api.WorkstreamNew{Name: "Meal planner", Parent: ws.ID})
+				where = "/v1/workstreams/" + meal.ID
+			}
+			open := o.task(t, "abir", where, api.TaskCreate{Title: "Draft the notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir", Name: "abir"}})
+			if open.Owner.ID != "abir" {
+				t.Fatalf("the task starts as %+v", open.Owner)
+			}
+			if g := c.grant(o); g != nil {
+				o.do(t, "santosh", "POST", accessWorkstreamPath(ws.ID)+"/grants", -1, g, 201, nil)
+			}
+			none := []factory.Share{}
+			o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &none}, 200, nil)
+			var got api.WorkstreamTask
+			for _, x := range o.tasks(t, "santosh", where) {
+				if x.ID == open.ID {
+					got = x
+				}
+			}
+			want := "santosh"
+			if c.keeps {
+				want = "abir"
+			}
+			if got.Owner.ID != want || got.DoneBy.ID != want {
+				t.Fatalf("after the share went the task is owned by %+v and done by %+v, want %s", got.Owner, got.DoneBy, want)
+			}
+		})
 	}
 }
