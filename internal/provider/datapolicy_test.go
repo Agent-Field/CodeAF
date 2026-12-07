@@ -42,6 +42,12 @@ func forEachDataPolicyBase(t *testing.T, run func(*testing.T, Config, bool)) {
 	}
 }
 
+// onlyDataPolicy is what a request nobody routed carries on an OpenRouter base:
+// no routing preference of any kind, and the data policy alone.
+func onlyDataPolicy(prefs map[string]any) bool {
+	return len(prefs) == 1 && prefs["data_collection"] == dataCollectionDeny
+}
+
 func dataPolicyTransport(t *testing.T, cfg Config, handler http.Handler) Config {
 	t.Helper()
 	if cfg.BaseURL == "" {
