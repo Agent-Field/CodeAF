@@ -36,6 +36,9 @@ func (s *Store) Rebuild() error {
 	if _, err := tx.Exec(`DELETE FROM messages_fts`); err != nil {
 		return fmt.Errorf("rebuild conversation index: %w", err)
 	}
+	if _, err := tx.Exec(`DELETE FROM conversation_fts`); err != nil {
+		return fmt.Errorf("rebuild readable conversation index: %w", err)
+	}
 	if _, err := tx.Exec(`DELETE FROM messages`); err != nil {
 		return fmt.Errorf("rebuild messages: %w", err)
 	}
@@ -154,6 +157,13 @@ func readEvents(tx *sql.Tx) ([]Event, error) {
 }
 
 func replayEvent(tx *sql.Tx, event Event) error {
+	if ledgered[event.Kind] {
+		skip, err := prepareSharedMemoryReplay(tx, event)
+		if err != nil || skip {
+			return err
+		}
+	}
+
 	switch event.Kind {
 	case EventSpineCreated:
 		var payload spinePayload
@@ -614,6 +624,10 @@ func replayEvent(tx *sql.Tx, event Event) error {
 		}
 		return applyQuestionPracticeCompleted(tx, payload, event.Seq)
 
+	case EventMemoryReset:
+		_, err := tx.Exec(`DELETE FROM memories WHERE owner<>?`, OwnerMachine)
+		return err
+
 	case EventMemoryAdd:
 		var payload memoryPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
@@ -751,7 +765,7 @@ func replayEvent(tx *sql.Tx, event Event) error {
 		// THE v1 SCHEDULER'S EVENTS LAND HERE NOW. Charters, their wakes,
 		// sentinel checks, firings, tenure and the standing-watch decisions
 		// were journaled by machinery that has been removed (see
-		// docs/design/automations/DESIGN.md), and the one table they built is
+		// the implementation), and the one table they built is
 		// no longer read by anything, so an old journal that holds them
 		// rebuilds everything else exactly as it did and simply leaves them
 		// where they are.

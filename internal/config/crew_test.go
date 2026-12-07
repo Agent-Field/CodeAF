@@ -61,6 +61,12 @@ func crewProfile(t *testing.T) string {
 		{ID: "vendor/unpriced", PriceUnknown: true, Parameters: []string{"tools"}},
 	}
 	CrewCatalog = func() []catalog.Model { return rows }
+	// These are Auto's tests, so the profile has opted in to Auto: an untouched
+	// profile runs every role on the workspace default model
+	// (taskmodels_default_test.go).
+	if err := writeProfileValue(dir, KeyTaskModelsMode, string(crewroute.ModeAuto)); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 
@@ -69,7 +75,7 @@ const (
 	openTask = "Add a --json flag to the status command so scripts can read it"
 )
 
-func TestAnUntouchedProfileRoutesEverySeat(t *testing.T) {
+func TestAnAutoProfileRoutesEverySeat(t *testing.T) {
 	dir := crewProfile(t)
 	seats, err := ResolveSeats(dir, SeatFlags{}, CrewAsk{Task: crewroute.Task{Text: fixTask}})
 	if err != nil {
@@ -154,7 +160,7 @@ func TestTheLadderFlagThenEnvThenPinThenRouter(t *testing.T) {
 	}
 }
 
-func TestPinsRoundTripAndRefuseWhatTheRuleLeavesOut(t *testing.T) {
+func TestPinsRoundTripAndAreKeptOutsideTheRule(t *testing.T) {
 	dir := crewProfile(t)
 	if err := SetCrewPin(dir, crewroute.Worker, "z-ai/glm-5.3-flash@openrouter"); err != nil {
 		t.Fatal(err)
@@ -181,9 +187,20 @@ func TestPinsRoundTripAndRefuseWhatTheRuleLeavesOut(t *testing.T) {
 	if err := SetCrewPin(dir, crewroute.Planner, "moonshotai/kimi-k3@fireworks"); err == nil || !strings.Contains(err.Error(), "not a connected provider") {
 		t.Errorf("a pin on an unconnected provider: %v", err)
 	}
-	// A rule that would strand a pin is refused and names the pin.
-	if err := SetCrewAllowed(dir, "≤0.1/0.2"); err == nil || !strings.Contains(err.Error(), "pinned to z-ai/glm-5.3-flash") {
-		t.Errorf("a rule that strands the worker pin: %v", err)
+	// A RULE THAT LEAVES A PIN OUTSIDE IS WRITTEN AND THE PIN IS KEPT (V79): the
+	// role reads as set aside, and a task routes it until the person allows the
+	// model again or unpins it.
+	if err := SetCrewAllowed(dir, "≤0.1/0.2"); err != nil {
+		t.Fatalf("a rule that leaves the worker pin outside: %v", err)
+	}
+	if pin, ok := CrewPinAt(dir, crewroute.Worker); !ok || pin.Model != "z-ai/glm-5.3-flash" {
+		t.Fatalf("the pin was not kept: %+v %v", pin, ok)
+	}
+	if !CrewPinBlockedAt(dir, crewroute.Worker) {
+		t.Error("a pin outside the rule does not read as set aside")
+	}
+	if err := SetCrewAllowed(dir, "open"); err != nil {
+		t.Fatal(err)
 	}
 	if err := SetCrewPin(dir, crewroute.Worker, "auto"); err != nil {
 		t.Fatal(err)
@@ -448,6 +465,13 @@ func TestADirectRouterConnectionServesItsCatalogVendorsUnderItsOwnIds(t *testing
 			IntelligenceIndex: 45, CodingIndex: 68, AgenticIndex: 44, ArenaElo: 1300,
 			ContextLength: 262144, Parameters: []string{"tools"}},
 	)
+	// ai&'s own listing publishes its own prices (unit data): a direct route
+	// is weighed at them, and is no route at all without them.
+	seedOwnPrices(t, dir, "aiand", map[string][3]float64{
+		"deepseek-ai/deepseek-v4-flash": {8.246e-8, 1.6492e-7, 1.6492e-8}, "zai-org/glm-5.3-flash": {1.5e-7, 5e-7, 5e-8},
+		"moonshotai/kimi-k3": {3e-6, 1.5e-5, 3e-7}, "qwen/qwen3.8-flash": {2e-7, 6e-7, 0},
+		"openai/gpt-oss-120b": {1e-7, 4e-7, 0}, "google/gemma-4-31b-it": {2e-7, 5e-7, 0},
+	})
 	routes := map[string]string{}
 	families := map[string]bool{}
 	for _, c := range CrewCandidatesAt(dir) {
@@ -500,6 +524,77 @@ func TestADirectRouterConnectionServesItsCatalogVendorsUnderItsOwnIds(t *testing
 	}
 }
 
+// OPENCODE GO IS ONE PLAN OVER MANY LABS, and its own API takes bare ids. The
+// crew row names the catalog vendors it serves; the send keeps the connection
+// prefix and drops the catalog's vendor segment, which is what the provider's
+// split then turns into the bare id the plan expects.
+func TestOpenCodeGoReachesCatalogVendorsWithBareSends(t *testing.T) {
+	provider := CrewProvider{
+		ID: "opencode-go", Written: "opencode-go", Kind: crewroute.Plan,
+		Serves:  []string{"glm-5.3", "kimi-k3", "deepseek-v4-pro", "grok-4.7"},
+		vendors: crewVendors["opencode-go"],
+	}
+	for _, testCase := range []struct{ model, send string }{
+		{"z-ai/glm-5.3", "opencode-go/glm-5.3"},
+		{"moonshotai/kimi-k3", "opencode-go/kimi-k3"},
+		{"deepseek/deepseek-v4-pro", "opencode-go/deepseek-v4-pro"},
+		{"x-ai/grok-4.7", "opencode-go/grok-4.7"},
+	} {
+		route, ok := provider.route(testCase.model, crewroute.Model{ID: testCase.model}, true)
+		if !ok || route.Send != testCase.send || route.Kind != crewroute.Plan {
+			t.Errorf("%s routed %+v, found=%t, want %q on the plan", testCase.model, route, ok, testCase.send)
+		}
+	}
+	if route, ok := provider.route("mistralai/mistral-large-4", crewroute.Model{ID: "mistralai/mistral-large-4"}, true); ok {
+		t.Errorf("OpenCode Go offered a vendor it does not serve: %+v", route)
+	}
+}
+
+func TestOpenCodeGoCrewRoutesUseOnlyTheRememberedModelIDs(t *testing.T) {
+	dir := crewProfile(t)
+	t.Setenv("OPENCODE_API_KEY", "")
+	if err := WriteSources(dir, []PersistedSource{{ID: "opencode-go", Written: "opencode-go", Key: "oc_sk_crewtest", Door: "go"}}); err != nil {
+		t.Fatal(err)
+	}
+	widenCrewCatalog(t,
+		catalog.Model{ID: "z-ai/glm-5.3", PromptPrice: 1e-6, Parameters: []string{"tools"}},
+		catalog.Model{ID: "openai/gpt-6-luna", PromptPrice: 1e-6, Parameters: []string{"tools"}},
+	)
+	checkRoutes := func(t *testing.T, wantModel, wantSend string) {
+		t.Helper()
+		found := false
+		for _, candidate := range CrewCandidatesAt(dir) {
+			for _, route := range candidate.Routes {
+				if route.Provider != "opencode-go" {
+					continue
+				}
+				if candidate.Model.ID != wantModel || route.Send != wantSend || route.Kind != crewroute.Plan {
+					t.Errorf("unexpected OpenCode Go route for %s: %+v", candidate.Model.ID, route)
+					continue
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("missing OpenCode Go plan route for %s as %s", wantModel, wantSend)
+		}
+	}
+	t.Run("no listing", func(t *testing.T) {
+		checkRoutes(t, "z-ai/glm-5.3", "opencode-go/glm-5.3")
+	})
+	t.Run("cached listing", func(t *testing.T) {
+		service, ok := ResolveSources(dir, "", DefaultBaseURL).ByID("opencode-go")
+		if !ok {
+			t.Fatal("OpenCode Go is not connected")
+		}
+		models := []catalog.Model{{ID: "gpt-6-luna"}, {ID: "glm-5.3-20261103"}}
+		if err := catalog.Remember(CatalogOptionsFor(service, dir), models); err != nil {
+			t.Fatal(err)
+		}
+		checkRoutes(t, "openai/gpt-6-luna", "opencode-go/gpt-6-luna")
+	})
+}
+
 // ONE KEY, TWO FAMILIES, TWO SEATS. This is the claim the row above cannot make
 // on its own: that a multi-family provider is not merely reachable but USABLE as
 // one route, so a single connection can carry a planner and a checker that sit on
@@ -516,6 +611,10 @@ func TestOneMultiFamilyKeyCarriesSeatsOnDifferentLabs(t *testing.T) {
 	widenCrewCatalog(t, catalog.Model{ID: "qwen/qwen3.8-flash", OpenWeights: true, PromptPrice: 2e-7, CompletionPrice: 6e-7,
 		IntelligenceIndex: 40.1, CodingIndex: 70.2, AgenticIndex: 49, ArenaElo: 1330,
 		ContextLength: 1310720, Parameters: []string{"tools"}})
+	seedOwnPrices(t, dir, "aiand", map[string][3]float64{
+		"deepseek-ai/deepseek-v4-flash": {8.246e-8, 1.6492e-7, 1.6492e-8}, "zai-org/glm-5.3-flash": {1.5e-7, 5e-7, 5e-8},
+		"moonshotai/kimi-k3": {3e-6, 1.5e-5, 3e-7}, "qwen/qwen3.8-flash": {2e-7, 6e-7, 0},
+	})
 	decision, err := RouteCrew(dir, CrewAsk{Task: crewroute.Task{Text: openTask}})
 	if err != nil {
 		t.Fatal(err)
@@ -866,9 +965,9 @@ func TestAPinnedThinkingLevelIsSentWithThePin(t *testing.T) {
 	}
 }
 
-// `auto` IN THE REFLEX OR SMALL-WORK ROW WAS THIS BUILD'S OWN MODEL for that
-// row before crews were routed, and it still is: it is never sent to a
-// provider as a model id, and the migration takes the row away. A row a person
+// `auto` IN THE REFLEX OR SMALL-WORK ROW reads as an unwritten row — which
+// now follows the conversation, since neither row ships a model: it is never
+// sent to a provider as a model id, and the migration takes the row away. A row a person
 // cleared on purpose (empty) is theirs and stays.
 func TestAutoInAHelperRowReadsTheDefaultAndMigrates(t *testing.T) {
 	dir := crewProfile(t)
@@ -876,7 +975,7 @@ func TestAutoInAHelperRowReadsTheDefaultAndMigrates(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tier := range []string{ModelTierLow, ModelTierReflex} {
-		if got := TierModelAt(dir, tier); got == "" || strings.EqualFold(got, "auto") {
+		if got := TierModelAt(dir, tier); strings.EqualFold(got, "auto") {
 			t.Errorf("before migration the %s row reads %q", tier, got)
 		}
 	}

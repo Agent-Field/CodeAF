@@ -47,6 +47,7 @@ package session
 import (
 	"context"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -55,7 +56,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	procexec "github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/shell"
 	"github.com/Agent-Field/codeaf/internal/verify"
 )
 
@@ -194,7 +198,7 @@ func (a *Agent) checkNow(ctx context.Context, tree, check string) (CheckRun, boo
 		return CheckRun{Command: check, Unread: notEnoughTimeToRun + check}, false
 	}
 	started := time.Now()
-	run := runOneCheck(ctx, tree, check, window)
+	run := runOneCheck(procexec.With(ctx, a.config.seatFor(ctx)), tree, check, window)
 	took := time.Since(started)
 	after := treeStateNow(tree)
 	moved := after != state
@@ -242,15 +246,27 @@ func (a *Agent) wallBoundedWindow(window time.Duration) time.Duration {
 // runOneCheck also serves task-baseline callers, whose context already carries
 // their checking deadline. Session callers supply the smaller wall-sized window.
 func runOneCheck(ctx context.Context, tree, check string, windows ...time.Duration) CheckRun {
+	if err := markTaskStorageUncertain(tree); err != nil {
+		return CheckRun{Command: check, Tail: err.Error()}
+	}
 	window := sessionCheckWindow
 	if len(windows) > 0 {
 		window = windows[0]
 	}
 	ctx, done := context.WithTimeout(ctx, window)
 	defer done()
-	command := exec.CommandContext(ctx, "bash", "-c", check)
-	command.Dir = tree
-	output, err := command.CombinedOutput()
+	bash, err := shell.Bash()
+	if err != nil {
+		return CheckRun{Command: check, Tail: err.Error()}
+	}
+	// I0: the check uses its caller's seat, while retaining its unbounded drain.
+	command, err := procexec.For(ctx).In(tree).Command(ctx, procexec.ExecRequest{
+		Argv: []string{bash, "-c", check}, Env: bare.StreamingEnv(), WaitDelay: -1,
+	})
+	if err != nil {
+		return CheckRun{Command: check, Tail: err.Error()}
+	}
+	output, err := processgroup.CombinedOutput(command)
 	// A COMMAND THAT RAN AND A COMMAND THAT COULD NOT BE RUN ARE DIFFERENT NEWS.
 	// An exit status — whatever it was — is the shell having executed the thing
 	// and answered; anything else is the command not being there, the window

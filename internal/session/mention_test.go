@@ -110,3 +110,33 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
+func TestMorningBriefUsesMentionAsRecordedText(t *testing.T) {
+	fixture := newTeamFixture(t, true)
+	const task = `"Review @parser"`
+	seen := false
+	var digest string
+	completer := &scriptedCompleter{steps: []step{
+		func(_ context.Context, messages []ai.Message) (*ai.Response, error) {
+			for _, message := range messages {
+				got := messageContentText(message)
+				seen = seen || strings.Contains(got, task)
+				if strings.Contains(got, digest) {
+					t.Errorf("brief facts included the cross-chat digest: %q", got)
+				}
+			}
+			return textResponse("Reviewed."), nil
+		},
+	}}
+	agent := teamAgent(t, fixture, fixture.manager, completer, func(cfg *Config) {
+		cfg.automationReadOnlyBrief = true
+	})
+	digest = agent.mentionNote(task)
+	if digest == "" {
+		t.Fatal("the fixture needs a mention an ordinary submission would expand")
+	}
+	collect(t, mustSubmit(t, agent, task))
+	if !seen {
+		t.Fatal("the brief did not reach the model")
+	}
+}

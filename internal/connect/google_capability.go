@@ -55,3 +55,9 @@ var googleTools = map[string]string{
 	"calendar_list":   "calendar-read",
 	"calendar_create": "calendar-write",
 }
+
+// IsGoogleTool reports whether the Google account owns this tool.
+func IsGoogleTool(name string) bool {
+	_, ok := googleTools[name]
+	return ok
+}

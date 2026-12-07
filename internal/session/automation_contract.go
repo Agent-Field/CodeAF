@@ -3,7 +3,7 @@ package session
 // automation_contract.go is the shape the engine and a surface agree on for
 // automations: the card a proposal raises, the answer it waits for, the door a
 // conversation's config carries, and the question the card is on the block as.
-// docs/design/automations/DESIGN.md is the design.
+// the implementation is the design.
 //
 // THE QUESTION IS BUILT ONCE, HERE. The standing card it replaces was built in
 // the engine AND again in the surface, and the two copies disagreed about
@@ -98,7 +98,9 @@ const AutomationChangeHead = "save this change?"
 // that tells the two cards apart, on the engine's side of the wire and on every
 // surface's, without a field of its own to keep in step.
 func AutomationHead(item automation.Automation) string {
-	if strings.TrimSpace(item.ID) != "" {
+	// A standing order saved as proposed before its card has an id and is
+	// still a proposal, never a change.
+	if strings.TrimSpace(item.ID) != "" && item.Status != automation.StatusProposed {
 		return AutomationChangeHead
 	}
 	switch item.Kind() {
@@ -181,7 +183,7 @@ func AutomationQuestion(notice AutomationNotice) Question {
 		Asker:   Asker{Kind: AskerModel},
 		Head:    AutomationHead(notice.Automation),
 		Reason:  AutomationAskReason,
-		Subject: SubjectRef{Kind: SubjectOrder, ID: notice.ID, Name: strings.TrimSpace(notice.Automation.Title)},
+		Subject: SubjectRef{Kind: SubjectOrder, ID: notice.ID, Ref: notice.Automation.ID, Name: strings.TrimSpace(notice.Automation.Title)},
 		Options: options,
 		Stakes:  StakesReversible,
 		// THE TURN IS STOPPED ON IT: the `automation` call waits for the answer

@@ -35,6 +35,13 @@ var packagesThatReachAModel = []string{
 	"internal/head",
 }
 
+// canaryChildLimit is each package's limit in the canary's child run, and it is
+// internal/session's: the state root is process-wide (internal/home.Dir), so
+// every session test that moves HOME or another switch runs alone, and the
+// package as a whole has measured past ten minutes on a loaded box. The gate
+// gives this package the same twenty (Makefile, LONG_TEST_TIMEOUT).
+const canaryChildLimit = "20m"
+
 // cheapestPackageThatReachesAModel is the one the canary runs a second time to
 // prove there is traffic to refuse at all: it streams scripted answers through
 // a client and finishes in under a second.
@@ -93,7 +100,7 @@ func TestNoTestInTheTreeWritesIntoTheLedgerOfWhoeverRanIt(t *testing.T) {
 // resolves its own path exactly as a person's own run would.
 func runUnderTheCanaries(t *testing.T, goTool, root, homeRoot, profileRoot string, packages []string) (string, error) {
 	t.Helper()
-	run := exec.Command(goTool, append([]string{"test", "-count=1", "-timeout", "10m"}, relativeTo(packages)...)...)
+	run := exec.Command(goTool, append([]string{"test", "-count=1", "-timeout", canaryChildLimit}, relativeTo(packages)...)...)
 	run.Dir = root
 	run.Env = append(withoutTheLogPin(os.Environ()),
 		home.EnvVar+"="+homeRoot,

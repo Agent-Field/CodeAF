@@ -147,8 +147,8 @@ func TestTheNamerAsksAtTheEndOfTheUserMessage(t *testing.T) {
 		t.Fatalf("the namer's system message = %q, want %q", got, titleSystem)
 	}
 	user := messageContentText(asked[1])
-	if !strings.Contains(user, "5-8 word phrase") || strings.Contains(user, "tab:") || strings.Contains(user, "≤12") {
-		t.Fatalf("namer must request only one five-to-eight-word title: %s", user)
+	if !strings.Contains(user, conversationName) || strings.Contains(user, "tab:") || strings.Contains(user, "≤12") {
+		t.Fatalf("namer must request only the one conversation name: %s", user)
 	}
 	if !strings.HasSuffix(user, titlePrompt) {
 		t.Fatalf("the instruction is not the last thing the namer says:\n%s", user)
@@ -196,7 +196,7 @@ func TestASessionNamedWithTheInstructionKeepsThePlaceholder(t *testing.T) {
 // Invalid replies have a bounded LADDER, and later turns do not reset it.
 //
 // WHAT BOUNDS IT IS [titleWindow] AND NOT A COUNT (`titleAttempts`, deleted —
-// docs/design/recovery/DESIGN.md §7). The asks are the window divided by the
+// the implementation §7). The asks are the window divided by the
 // doubling wait in front of each of them: nothing, then 1s, 2s, 4s … so the
 // eighth would be asked 127 seconds in, past the two minutes, and seven are
 // asked. The clock is the test's ([onATestClock]), so none of that is spent.

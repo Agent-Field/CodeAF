@@ -29,12 +29,12 @@ const askDescription = "Ask only after the decision ladder is exhausted. Give a 
 // used it was the one tool deepseek-v4-flash could not call (2026-09-10: three
 // calls with the answers list rendered as a string). A structural test
 // (schema_test.go) keeps every belt schema free of references.
-const askBlockSchemaJSON = `{"type":"object","properties":{"kind":{"type":"string","enum":["text","diagram","table","diff","image","layout"]},"title":{"type":"string"},"body":{"type":"string","description":"Text or lines"},"rows":{"type":"array","description":"Table rows","items":{"type":"array","items":{"type":"string"}}},"path":{"type":"string","description":"Image path"}},"required":["kind"]}`
+const askBlockSchemaJSON = `{"type":"object","properties":{"kind":{"type":"string","enum":["text","diagram","table","diff","image","layout"]},"title":{"type":"string"},"body":{"type":"string"},"rows":{"type":"array","description":"Table rows","items":{"type":"array","items":{"type":"string"}}},"path":{"type":"string","description":"Image path"}},"required":["kind"]}`
 
 // askSchemaTemplate is the schema with BLOCK where the evidence block goes.
 //
 // EVERY DESCRIPTION HERE IS A CONTRACT AND NOT A GLOSS (schemalaw_test.go states
-// the law; docs/design/prompt-diet/BENCH.md §4a is the bill). `ask` is shelved on
+// the law; the implementation §4a is the bill). `ask` is shelved on
 // a full belt and PRE-ARMED on a lean one (promptprofile.go), which makes this
 // the one schema a small model pays for on every request of every turn: it was
 // four thousand two hundred and seventy-seven bytes, thirty percent of the whole
@@ -64,7 +64,13 @@ const askBlockSchemaJSON = `{"type":"object","properties":{"kind":{"type":"strin
 // standing and the answer arrives later as a message. Rather than write the
 // exception twice, the verb says what to ask and `blocking.turn` says what comes
 // back — which is where a model reading one field at a time will find it.
-const askSchemaTemplate = `{"type":"object","properties":{"head":{"type":"string","description":"Decision in one sentence"},"kind":{"type":"string","enum":ASKKINDS,"description":"assumption options stand unless struck; ratify waits on nothing"},"form":{"type":"string","enum":FORMS,"description":"Smallest form evidence needs"},"reason":{"type":"string","description":"Why ask now after cheaper rungs"},"subject":{"type":"object","description":"Existing subject","properties":{"kind":{"type":"string","enum":SUBJECTS},"id":{"type":"integer","description":"Task id"},"callId":{"type":"string"},"ref":{"type":"string","description":"String id"},"name":{"type":"string"}}},"options":{"type":"array","description":"Answers, or assumptions that stand","items":{"type":"object","properties":{"key":{"type":"string","description":"A single digit, 1 upward"},"label":{"type":"string","description":"Short label"},"body":{"type":"string","description":"Meaning"},"consequence":{"type":"string","description":"What happens"},"safe":{"type":"boolean","description":"Changes nothing"},"widening":{"type":"boolean","description":"Grants more"},"blocks":{"type":"array","description":"Evidence","items":BLOCK},"dimensions":{"type":"object","description":"Value per axis","additionalProperties":{"type":"string"}}},"required":["key","label"]}},"input":{"type":"object","description":"checklist and pairs use the options; blanks and dial carry their shape here","properties":{"kind":{"type":"string","enum":INPUTS},"blanks":{"type":"array","description":"Named fields, kind blanks","items":{"type":"object","properties":{"label":{"type":"string"},"kind":{"type":"string","enum":BLANKS},"default":{"type":"string"},"choices":{"type":"array","description":"kind choice","items":{"type":"string"}}},"required":["label"]}},"dial":{"type":"object","description":"Number on a range, kind dial","properties":{"min":{"type":"number"},"max":{"type":"number"},"default":{"type":"number"},"labels":{"type":"array","description":"Words for the ends","items":{"type":"string"}}},"required":["min","max"]},"prompt":{"type":"string","description":"One line over the box"},"secret":{"type":"boolean","description":"A credential, never drawn back"}}},"pick":{"type":"object","properties":{"key":{"type":"string","description":"Option key"},"reason":{"type":"string"},"confidence":{"type":"string","enum":CONFIDENCE},"wouldChange":{"type":"string","description":"What would change it"}},"required":["key"]},"stakes":{"type":"string","enum":STAKES,"description":"Cost if wrong"},"blocking":{"type":"object","properties":{"turn":{"type":"boolean","description":"Default true stops your turn until they answer. false returns at once, keep working, their answer arrives as a message"},"tasks":{"type":"array","description":"Task names","items":{"type":"string"}}}},"scope":{"type":"array","description":"Allowed lifetimes","items":{"type":"string","enum":SCOPES}},"attach":{"type":"array","description":"Evidence before answers","items":BLOCK}},"required":["head","kind","reason","stakes"],"additionalProperties":false}`
+//
+// `questions` WAS BOUGHT THE SAME WAY. Several separate settings asked as one
+// free-text question is the failure it fixes (ask_questions.go), and its bytes
+// came out of descriptions that said a field's name back to the model:
+// `reason`, `stakes`, `label`, `subject`, `blocking.tasks`, `pick.wouldChange`
+// and a block's `body`.
+const askSchemaTemplate = `{"type":"object","properties":{"head":{"type":"string","description":"Decision in one sentence"},"kind":{"type":"string","enum":ASKKINDS,"description":"assumption options stand unless struck; ratify waits on nothing"},"form":{"type":"string","enum":FORMS,"description":"Smallest form evidence needs"},"reason":{"type":"string"},"subject":{"type":"object","properties":{"kind":{"type":"string","enum":SUBJECTS},"id":{"type":"integer","description":"Task id"},"callId":{"type":"string"},"ref":{"type":"string","description":"String id"},"name":{"type":"string"}}},"options":{"type":"array","description":"Answers, or assumptions that stand","items":{"type":"object","properties":{"key":{"type":"string","description":"A single digit, 1 upward"},"label":{"type":"string"},"body":{"type":"string","description":"Meaning"},"consequence":{"type":"string","description":"What happens"},"safe":{"type":"boolean","description":"Changes nothing"},"widening":{"type":"boolean","description":"Grants more"},"blocks":{"type":"array","description":"Evidence","items":BLOCK},"dimensions":{"type":"object","description":"Value per axis","additionalProperties":{"type":"string"}}},"required":["key","label"]}},"questions":{"type":"array","description":"One per separate setting","items":{"type":"object","properties":{"id":{"type":"string"},"question":{"type":"string"},"options":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"recommended":{"type":"boolean"},"detail":{"type":"string"}}}},"allow_other":{"type":"boolean"},"optional":{"type":"boolean"}}}},"input":{"type":"object","description":"checklist and pairs use the options; blanks and dial carry their shape here","properties":{"kind":{"type":"string","enum":INPUTS},"blanks":{"type":"array","description":"Named fields, kind blanks","items":{"type":"object","properties":{"label":{"type":"string"},"kind":{"type":"string","enum":BLANKS},"default":{"type":"string"},"choices":{"type":"array","description":"kind choice","items":{"type":"string"}}},"required":["label"]}},"dial":{"type":"object","description":"Number on a range, kind dial","properties":{"min":{"type":"number"},"max":{"type":"number"},"default":{"type":"number"},"labels":{"type":"array","description":"Words for the ends","items":{"type":"string"}}},"required":["min","max"]},"prompt":{"type":"string","description":"One line over the box"},"secret":{"type":"boolean","description":"A credential, never drawn back"}}},"pick":{"type":"object","properties":{"key":{"type":"string","description":"Option key"},"reason":{"type":"string"},"confidence":{"type":"string","enum":CONFIDENCE},"wouldChange":{"type":"string"}},"required":["key"]},"stakes":{"type":"string","enum":STAKES},"blocking":{"type":"object","properties":{"turn":{"type":"boolean","description":"Default true stops your turn until they answer. false returns at once, keep working, their answer arrives as a message"},"tasks":{"type":"array","items":{"type":"string"}}}},"scope":{"type":"array","description":"Allowed lifetimes","items":{"type":"string","enum":SCOPES}},"attach":{"type":"array","description":"Evidence before answers","items":BLOCK}},"required":["head","kind","reason","stakes"],"additionalProperties":false}`
 
 // askSchemaJSON is the wire schema: the template with the block written out in
 // full at both places it stands, and EVERY ENUM WRITTEN FROM THE CONSTANTS THE
@@ -100,18 +106,19 @@ func jsonEnum[T ~string](values []T) string {
 }
 
 type askArguments struct {
-	Head     string         `json:"head"`
-	Kind     AskKind        `json:"kind"`
-	Form     QuestionForm   `json:"form"`
-	Reason   string         `json:"reason"`
-	Subject  SubjectRef     `json:"subject"`
-	Options  []AnswerOption `json:"options"`
-	Input    InputShape     `json:"input"`
-	Pick     *Pick          `json:"pick"`
-	Stakes   Stakes         `json:"stakes"`
-	Blocking askBlocking    `json:"blocking"`
-	Scope    []AnswerScope  `json:"scope"`
-	Attach   []Block        `json:"attach"`
+	Head      string         `json:"head"`
+	Kind      AskKind        `json:"kind"`
+	Form      QuestionForm   `json:"form"`
+	Reason    string         `json:"reason"`
+	Subject   SubjectRef     `json:"subject"`
+	Options   []AnswerOption `json:"options"`
+	Questions []AskItem      `json:"questions"`
+	Input     InputShape     `json:"input"`
+	Pick      *Pick          `json:"pick"`
+	Stakes    Stakes         `json:"stakes"`
+	Blocking  askBlocking    `json:"blocking"`
+	Scope     []AnswerScope  `json:"scope"`
+	Attach    []Block        `json:"attach"`
 }
 
 // askBlocking is [Blocking] as the ASKER may write it, and the one difference is
@@ -150,8 +157,17 @@ func (a *Agent) askTool() bare.Tool {
 func (a *Agent) executeAsk(ctx context.Context, raw json.RawMessage) (string, bool, error) {
 	var in askArguments
 	if err := decodeToolArguments(raw, &in); err != nil {
-		return "Invalid arguments: " + err.Error(), true, nil
+		return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 	}
+	return a.raiseAsk(ctx, in)
+}
+
+// raiseAsk is `ask` once its arguments are read. It is a seam of its own
+// because `request_secret` (secret_request.go) is this same question with a
+// shape the engine writes instead of the model: one lane, one park, one answer
+// door, so a credential is never a second kind of question a surface has to
+// learn.
+func (a *Agent) raiseAsk(ctx context.Context, in askArguments) (string, bool, error) {
 	// A PICK WITH NO KEY IS NO PICK. A model that writes `pick: {key: ""}` with
 	// "their taste decides it" beside it has declined to recommend, which the
 	// object spells as a nil pick; refusing it as a pick that names nothing
@@ -168,7 +184,7 @@ func (a *Agent) executeAsk(ctx context.Context, raw json.RawMessage) (string, bo
 	// `blocking.turn`, which is how a model says it has work in hand that does
 	// not depend on the answer. Either of them is enough to let the call carry on.
 	waits := in.Kind.Waits() && in.Blocking.waits()
-	q := Question{ID: id, Kind: QuestionAsk, Ask: in.Kind, Form: in.Form, Asker: Asker{Kind: AskerModel}, Head: in.Head, Reason: in.Reason, Subject: in.Subject, Options: in.Options, Input: in.Input, Pick: in.Pick, Stakes: in.Stakes, Scope: in.Scope, Attach: in.Attach,
+	q := Question{ID: id, Kind: QuestionAsk, Ask: in.Kind, Form: in.Form, Asker: Asker{Kind: AskerModel}, Head: in.Head, Reason: in.Reason, Subject: in.Subject, Options: in.Options, Questions: normalizeAskItems(in.Questions), Input: in.Input, Pick: in.Pick, Stakes: in.Stakes, Scope: in.Scope, Attach: in.Attach,
 		// AND WHICH STEP ASKED IT. A model may call `ask` three times in one
 		// batch, and those three questions are one moment to a person
 		// (question.go's [Question.Batch]).
@@ -189,20 +205,59 @@ func (a *Agent) executeAsk(ctx context.Context, raw json.RawMessage) (string, bo
 	// its own is waiting and this engine cannot derive that from anything.
 	q.Blocking = Blocking{Turn: waits, Tasks: in.Blocking.Tasks}
 	q.Policy = a.autonomyFor(q.Ask)
+	// A CHOICE WITH A SUGGESTED ANSWER RUNS ON THE SURFACE'S CLOCK when the
+	// surface asked for one and the project set nothing for choices itself; a
+	// choice with no suggestion has nothing for a clock to take, and stays.
+	//
+	// AND IT RUNS ONLY ONCE A SURFACE HAS DRAWN THE CARD. The surface's clock is
+	// a countdown on a card, so until a surface says it drew it ("asks.shown",
+	// [Agent.StartQuestionClock]) the question waits with no clock, blocking or
+	// not: a suggestion is never taken for somebody no surface showed it to. A
+	// project's own row is the person's choice and runs from the raise.
+	surfaceClock := false
+	if secs := a.config.ChoiceClockSeconds; secs > 0 && q.Ask == AskChoice && q.Pick != nil && q.Policy.Kind == PolicyAsk {
+		if _, set := a.readAutonomy()[AskChoice]; !set {
+			q.Policy = Policy{Kind: PolicyRecommendThenAuto, After: time.Duration(secs) * time.Second}
+			surfaceClock = true
+		}
+	}
 	if q.Stakes == StakesIrreversible {
 		q.Policy = Policy{Kind: PolicyAsk}
+		surfaceClock = false
 	}
-	if q.Policy.Kind == PolicyRecommendThenAuto {
+	// A CREDENTIAL IS ONLY EVER THE PERSON'S TO TYPE. No clock takes a pick for
+	// them, no default answers it, and nobody else is asked first: a manager
+	// model answering a step's question would type the key into its own
+	// transcript, which is exactly where it must never be.
+	if q.SecretAnswer() {
+		q.Pick, q.Policy, surfaceClock = nil, Policy{Kind: PolicyAsk}, false
+	}
+	if q.Policy.Kind == PolicyRecommendThenAuto && !surfaceClock {
 		q.Deadline = time.Now().Add(q.Policy.After)
 	}
 	if err := q.Check(a.Decisions()); err != nil {
 		return askRefusedLead + err.Error(), false, nil
 	}
+	if q.SecretAnswer() {
+		if !a.config.Interactive {
+			return "your call: " + strings.TrimSpace(q.Head) + " (nobody to ask, so nothing was asked for)", false, nil
+		}
+		return a.parkAsk(ctx, q, theirs, in.Blocking, false)
+	}
+	// A FACTORY STEP'S QUESTION GOES TO ITS ITEM'S MANAGER FIRST, and the
+	// call waits for the answer, the manager's or the person's
+	// (tools_factory_answer.go): the step has nobody else to ask.
+	if said, routed, err := a.askInbox(ctx, q); routed {
+		if err != nil {
+			return "", false, err
+		}
+		return said, false, nil
+	}
 	// A TEAM MEMBER'S CLARIFYING QUESTION GOES TO ITS MANAGER FIRST, as a
 	// decision packet, when its team says questions go up (team_questions.go).
 	// A conversation in no team pays a stat of the teams file here, and only
 	// when it asks.
-	if said, up := a.askUp(q); up {
+	if said, up := a.askUp(ctx, q); up {
 		return said, false, nil
 	}
 	if !a.config.Interactive && q.Policy.Kind == PolicyAsk {
@@ -233,7 +288,7 @@ func (a *Agent) executeAsk(ctx context.Context, raw json.RawMessage) (string, bo
 		// Nothing was asked, so there is nothing in the book and nothing to
 		// deliver: the answer is this call's own result, rendered the one way
 		// every answer is rendered ([askAnswerText]).
-		// AND THE LINE LEAVES THE ENGINE. docs/design/questions/DESIGN.md's
+		// AND THE LINE LEAVES THE ENGINE. the implementation's
 		// HEADLESS law is that the policy applies AND IS PRINTED — a run that
 		// took a default silently is a run whose decision nobody can find
 		// afterwards. The engine does not print; the answer carries the sentence
@@ -244,7 +299,14 @@ func (a *Agent) executeAsk(ctx context.Context, raw json.RawMessage) (string, bo
 		a.emitQuestion(EventQuestionAnswered, q, &answer)
 		return askAnswerText(q, answer, theirs, nil), false, nil
 	}
-	open := &askOpen{q: q, theirs: theirs}
+	return a.parkAsk(ctx, q, theirs, in.Blocking, surfaceClock)
+}
+
+// parkAsk puts the question on screen and, where the turn waits on it, waits
+// for the answer.
+func (a *Agent) parkAsk(ctx context.Context, q Question, theirs map[string]string, blocking askBlocking, surfaceClock bool) (string, bool, error) {
+	id := q.ID
+	open := &askOpen{q: q, theirs: theirs, deferred: surfaceClock}
 	a.mu.Lock()
 	wait := a.asked.parkLocked(open)
 	a.mu.Unlock()
@@ -264,7 +326,7 @@ func (a *Agent) executeAsk(ctx context.Context, raw json.RawMessage) (string, bo
 	// clock at all while the timer lived in the select below.
 	a.startAskClock(open)
 	if wait == nil {
-		if !in.Blocking.waits() {
+		if !blocking.waits() {
 			// THE ASKER SAID ITS TURN DOES NOT WAIT. The question stays up, the
 			// turn carries on around it, and the answer arrives as a message
 			// ([Agent.deliverAskAnswer]).
@@ -289,6 +351,14 @@ func (a *Agent) executeAsk(ctx context.Context, raw json.RawMessage) (string, bo
 			// lock it was already holding (steerquestion.go), so this only takes
 			// the presence row down and finds nothing else to take.
 			letGo()
+			// A DISMISSAL CLOSES THE SAME WAY and says so (askdismiss.go):
+			// nobody answered, and no words of theirs follow it.
+			a.mu.Lock()
+			dismissed := open.dismissed
+			a.mu.Unlock()
+			if dismissed {
+				return askDismissed, false, nil
+			}
 			return askTalkedPast, false, nil
 		}
 		if !AnswerResolves(answer) {
@@ -370,6 +440,18 @@ func (a *Agent) retireTurnQuestions() {
 // answer to the call parked on the question, or — where the question outlived
 // its call — to the model as a message.
 func (a *Agent) answerAsk(answer Answer) error {
+	// A CREDENTIAL BECOMES A FILE BEFORE ANYTHING ELSE TOUCHES THE ANSWER. This
+	// is the one door every surface's answer to the model's own question comes
+	// through, and both of its roads — the call parked on the question and the
+	// message to a turn that moved on — render whatever leaves here, so the
+	// typed words are swapped for the file's path at the top and neither road
+	// can see them (secret_request.go).
+	a.mu.Lock()
+	asked := a.asked.atLocked(answer.ID)
+	a.mu.Unlock()
+	if asked != nil && asked.q.SecretAnswer() {
+		answer = keepSecretAnswer(asked.q, answer)
+	}
 	if !AnswerResolves(answer) {
 		// AN ASK-BACK TAKES THE CALL OFF THE QUESTION AND LEAVES THE QUESTION.
 		// It is one question with two answers coming: the words now, the
@@ -383,9 +465,15 @@ func (a *Agent) answerAsk(answer Answer) error {
 			return nil
 		}
 		// They asked back about a question that is already standing on its own,
-		// so there is no call to come back. The words go to the model as words;
-		// the question is untouched.
-		a.enqueueSteering(askBackNote(open.q, answer))
+		// so there is no call to come back. This conversation's own model owes
+		// the explanation: the person just asked it, so there is nobody for the
+		// principal to find. Their words leave the decision open, including on
+		// a viewer; the answer mark does not grant permission for tools.
+		note := wakeNote(askBackNote(open.q, answer))
+		note.answer = true
+		// Keep the answer mark through the turn's final drain.
+		note.batch = false
+		a.enqueueNote(note)
 		return nil
 	}
 	// THE SETTLE AND THE HANDOVER ARE ONE LOCKED STEP (askwait.go's
@@ -579,6 +667,9 @@ func defaultAnswer(q Question, from string) Answer {
 		}
 	} else if q.Pick != nil {
 		answer.Key, answer.Picked = q.Pick.Key, []string{q.Pick.Key}
+	}
+	if len(q.Questions) > 0 {
+		answer.Answers, answer.LeftToAgent = q.RecommendedAnswers()
 	}
 	return answer
 }

@@ -6,8 +6,13 @@ import (
 	"os"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/config"
 	internalenv "github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/syncsetup"
+	"github.com/Agent-Field/codeaf/internal/teams"
 	"github.com/Agent-Field/codeaf/internal/tui3"
 	codeupdate "github.com/Agent-Field/codeaf/internal/update"
 )
@@ -21,6 +26,7 @@ var (
 	surfaceRunningExecutable = os.Executable
 	surfaceRevision          = buildinfo.Revision
 	surfaceArguments         = func() []string { return append([]string(nil), os.Args[1:]...) }
+	surfaceForceExit         = os.Exit
 )
 
 // ── THE ONE WAY THE v3 SURFACE IS RUN ───────────────────────────────────────
@@ -44,6 +50,71 @@ var (
 // it would lack is everything below, which is why [TestOnlyTheSurfaceHelperRunsTheV3Surface]
 // reads this package's sources rather than trusting the next door to remember.
 func runSurface(ctx context.Context, options tui3.Options) error {
+	stopStorage := syncsetup.StartStorageRefresh(ctx, home.Dir(), false)
+	defer stopStorage()
+	// While this window runs, the computer also answers for the chats it shared
+	// live, so another computer can take them (see syncsetup.StartLiveTransfer).
+	defer syncsetup.StartLiveTransfer(ctx, home.Dir())()
+	if options.Host == "" {
+		if options.Notices == nil {
+			options.Notices = surfaceNotices
+		}
+		defer teams.WatchSharingErrors(options.ProfileDir, options.Notices.SayOnce)()
+	}
+	if options.SyncService == "" && options.Host == "" {
+		options.SyncService = chatSyncService()
+	}
+	if options.SyncStats == nil && options.Host == "" {
+		options.SyncStats = chatSyncStats
+	}
+	forced := armFinalSaving()
+	var progressAllowed func() bool
+	if options.Host == "" {
+		// Hosted local chats use this pairing; an explicit remote host uses its own.
+		progressAllowed = func() bool { return !syncsetup.ConfirmedRemoved(home.Dir()) }
+	}
+	setFinalSyncService(options.SyncService, progressAllowed)
+	previousCompatibility := options.SavingCompatibility
+	options.SavingCompatibility = func(check func() bool) {
+		retainSavingCompatibility(check)
+		if previousCompatibility != nil {
+			previousCompatibility(check)
+		}
+	}
+	previousDurability := options.SavingDurability
+	options.SavingDurability = func(check func() bool) {
+		retainLocalDurability(check)
+		if previousDurability != nil {
+			previousDurability(check)
+		}
+	}
+	previousSaveFailure := options.SaveFailure
+	options.SaveFailure = func(err error) {
+		recordFinalSaveFailure(err)
+		if previousSaveFailure != nil {
+			previousSaveFailure(err)
+		}
+	}
+	previousNotices := options.SavingNotices
+	options.SavingNotices = func(lines []string) {
+		recordFinalSaveNotices(lines)
+		if previousNotices != nil {
+			previousNotices(lines)
+		}
+	}
+	previousClosing, previousForce := options.ClosingStarted, options.ForceQuit
+	options.ClosingStarted = func(done <-chan struct{}) {
+		retainFinalClose(done)
+		if previousClosing != nil {
+			previousClosing(done)
+		}
+	}
+	options.ForceQuit = func() {
+		forceFinalClose()
+		if previousForce != nil {
+			previousForce()
+		}
+	}
 	revision := surfaceRevision()
 	executable, executableErr := surfaceRunningExecutable()
 	curl := codeupdate.CurlCommand
@@ -55,6 +126,43 @@ func runSurface(ctx context.Context, options tui3.Options) error {
 	if restart == nil {
 		restart = &codeupdate.Plan{}
 		options.Restart = restart
+	}
+	options.CellsUnavailable = cell.UnavailableReason()
+	options.TeamsPaired = teamPaired
+	if options.TaskComputers == nil && options.Host == "" {
+		options.TaskComputers = v3TaskComputers(options.ProfileDir)
+	}
+	if options.CellsUnavailable == "" && options.Host == "" {
+		wireSync(&options)
+		options.WaitForRelease = func() bool {
+			s, err := syncOf()
+			return err == nil && s.Coordinating()
+		}
+		stateCtx, stopState := context.WithCancel(ctx)
+		stateDone := make(chan struct{})
+		guard.Go("sync/home-state", func() {
+			defer close(stateDone)
+			if s, err := syncOf(); err == nil {
+				s.RunState(stateCtx)
+			}
+		})
+		copiesDone := make(chan struct{})
+		guard.Go("sync/older-chats", func() { defer close(copiesDone); runOlderChats(stateCtx) })
+		defer func() {
+			if s, err := syncOf(); err == nil {
+				_ = s.HandBack(ctx)
+			}
+			stopState()
+			<-stateDone
+			<-copiesDone
+		}()
+		options.Pairing = chatPairDoor{}
+		door := newApprovalsDoor(home.Dir())
+		options.Approvals = door
+		// THE ONE-TIME QUESTION ABOUT OLDER PAIRINGS is asked only while remote
+		// control is on, and the asker reads that setting each time, so turning
+		// it on in this window brings the question with it.
+		options.PermitAsk = newPermitAsker(door)
 	}
 	options.UpdateRunning = revision
 	options.UpdateCurl = curl
@@ -80,6 +188,8 @@ func runSurface(ctx context.Context, options tui3.Options) error {
 		// A BREW, DISTRO OR NIX FILE, OR ONE IN A FOLDER THIS ACCOUNT CANNOT
 		// WRITE, is not ours to replace in place.
 		Refusal: func() string { return codeupdate.InstallRefusal(executable, curl) },
+		// The desktop app's engine is a source build, so /update asks this first.
+		BundleRefusal: func() string { return codeupdate.BundleRefusal(executable, curl) },
 		// THE BUILD'S HALF OF THE AUTOMATIC ROAD, decided by the check off the
 		// frame on the resolved file (codeupdate.AutomaticFor), exactly as the
 		// launch's own road decides it (prelaunch.go): only a stable codeaf
@@ -131,7 +241,19 @@ func runSurface(ctx context.Context, options tui3.Options) error {
 	defer closeWire()
 	options.Output = wire
 	return withSurfaceLogger(options.ProfileDir, func() error {
-		return runSurfaceProgram(ctx, options)
+		err := runSurfaceProgram(ctx, options)
+		startFinalSaveProgress()
+		select {
+		case <-forced:
+			// A second quit interrupt keeps the baseline escape after screen restoration.
+			stopFinalSaveProgress()
+			surfaceForceExit(130)
+			return err
+
+		default:
+		}
+		awaitFinalCloses(ctx)
+		return err
 	})
 }
 

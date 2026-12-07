@@ -322,6 +322,14 @@ func (a *app) frameBody() (string, int, int) {
 	if a.wall.on {
 		return strings.Join(a.wallFrame(width, height), "\n"), 0, 0
 	}
+	// AND THE MAP, on the same terms and for the same reason: a fullscreen
+	// sheet takes the frame WHOLE, with no composer under it and nothing of
+	// the conversation at the edges (atlascmd.go). There is nothing to type
+	// into, so the caret is hidden the way home at rest hides it.
+	if a.atlas.on {
+		a.caret = false
+		return strings.Join(a.atlasFrame(width, height), "\n"), 0, 0
+	}
 	// THE FIRST-RUN SETUP IS DECIDED BEFORE EVERY OTHER FULLSCREEN SURFACE,
 	// because it is the one that may be open before any of them exists and it
 	// goes away to reveal whichever of them was decided underneath (firstrun.go).
@@ -766,7 +774,7 @@ func (a *app) chrome(width int) ([]string, []chromeRow, int, int) {
 	}
 	// THE QUESTION BLOCK IS THE FIRST OF THE PINNED BLOCKS, because it is the
 	// one every other block on this ladder is being folded into
-	// (docs/design/questions/DESIGN.md). It carries the receipts of what was
+	//. It carries the receipts of what was
 	// just answered as well as what is still open, so it sits ABOVE the older
 	// blocks rather than under them: a receipt is about a question that has
 	// gone, and a receipt drawn below a question that is still up would read as
@@ -1015,7 +1023,7 @@ func (a *app) chromeBaseHeight() int {
 // the status line, where a place draws one blank, its rule, its box and its hint
 // on the same clearance ([spacingRuleClearance], pages.go's [placeFrame]). It
 // used to keep a second blank under the box that no place has, so `esc` from
-// home into a chat moved the box and the rule up a row (PLACES-AUDIT.md, lane K).
+// home into a chat moved the box and the rule up a row.
 //
 // AND A QUESTION'S PAGE BRINGS ITS OWN RULE (questionroom.go's
 // [app.questionFootRows]): the rule that closes its two panes meets their seam
@@ -1250,8 +1258,7 @@ func (a *app) viewHeight() int {
 // that cannot honestly act. So the rows the block is holding are rows the page
 // is about to reclaim, and measuring the frame as it stands would refuse the
 // page over its own space: on a twenty-row terminal with a permission waiting,
-// `ctrl+t` did exactly nothing, and said nothing either (#677, found on the
-// taller frame lane P draws a consent in).
+// `ctrl+t` did exactly nothing, and said nothing either.
 //
 // IT IS THE ONLY QUESTION THIS ANSWERS. A page whose own content will not fit is
 // still the page's business ([startTinyWord]); what is settled here is whether
@@ -1360,6 +1367,7 @@ func (a *app) offsetFor(total, height int) int {
 // an offset in already-rendered memory; the command that materializes history
 // lands later on the update loop.
 func (a *app) scroll(delta int) tea.Cmd {
+	a.touchLive()
 	height := a.viewHeight()
 	total := len(a.visible(a.bodyWidth()))
 	at := a.offsetFor(total, height) + delta

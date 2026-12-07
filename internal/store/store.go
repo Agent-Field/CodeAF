@@ -12,13 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/cas"
-	"github.com/Agent-Field/codeaf/internal/sqliteuri"
+	"github.com/Agent-Field/codeaf/internal/sqlitefile"
 	_ "modernc.org/sqlite"
 )
 
@@ -291,7 +292,7 @@ type Provenance struct {
 	// self-maintenance inquiry admitted it. It is empty for ordinary user work.
 	//
 	// NOTHING SETS IT ANY MORE. The v1 resident's charters went with its
-	// scheduler (docs/design/automations/DESIGN.md), but the field is part of
+	// scheduler, but the field is part of
 	// every splice event a store already holds and the nodes column replay
 	// writes it into, so it stays: dropping it would need a migration to say
 	// nothing new, and an old journal must still replay byte for byte.
@@ -489,6 +490,9 @@ type Store struct {
 	// statements holds the parsed form of the reads taken often enough that the
 	// driver's own re-parse is most of what they cost (prepared.go).
 	statements statementCache
+	// ledger keeps a second, sealed copy of every memory event (memory_ledger.go);
+	// nil when the opener installed none.
+	ledger MemoryLedger
 }
 
 const schema = `
@@ -645,7 +649,7 @@ func probeOpen(path string) error {
 
 // pathReason strips an operating-system error down to its reason alone.
 // [openFailure] has already named the path, and `could not open ~/.codeaf/graph.db:
-// open /home/you/.codeaf/graph.db: permission denied` says it twice.
+// open /workspace/.codeaf/graph.db: permission denied` says it twice.
 func pathReason(err error) error {
 	var failure *fs.PathError
 	if errors.As(err, &failure) && failure.Err != nil {
@@ -697,8 +701,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("could not open %s: %w", storePathForPerson(absolute), pathReason(err))
 	}
 
-	u := sqliteuri.File(absolute)
-	query := u.Query()
+	query := make(url.Values)
 	// busy_timeout is SQLite's own patience and nothing else's: no caller waits
 	// it out any more, because every write goes through [Store.beginWrite] and
 	// gives up on its own clock first (writelock.go).
@@ -706,9 +709,8 @@ func Open(path string) (*Store, error) {
 	query.Add("_pragma", "foreign_keys(1)")
 	query.Add("_pragma", "synchronous(NORMAL)")
 	query.Set("_txlock", "immediate")
-	u.RawQuery = query.Encode()
 
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sql.Open("sqlite", sqlitefile.URI(absolute, query.Encode()))
 	if err != nil {
 		return nil, openFailure(absolute, err)
 	}
@@ -734,6 +736,9 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(threadSchema); err != nil {
 		return closeOnError(fmt.Errorf("initialize thread schema: %w", err))
 	}
+	if _, err := db.Exec(messageRefSchema); err != nil {
+		return closeOnError(fmt.Errorf("initialize message refs: %w", err))
+	}
 	if err := migrateThreadSchema(db); err != nil {
 		return closeOnError(fmt.Errorf("migrate thread schema: %w", err))
 	}
@@ -741,6 +746,9 @@ func Open(path string) (*Store, error) {
 	// message view, and the view's shape is what that migration settles.
 	if err := migrateMessagesFTS(db); err != nil {
 		return closeOnError(fmt.Errorf("migrate conversation index: %w", err))
+	}
+	if err := migrateConversationFTS(db); err != nil {
+		return closeOnError(fmt.Errorf("migrate readable conversation index: %w", err))
 	}
 	// Sessions come after messages for the same reason, twice over: the table
 	// indexes the message view, and its backfill reads it.
@@ -947,16 +955,22 @@ func appendEvent(tx *sql.Tx, nodeID string, kind EventKind, payload any) (int64,
 		return 0, time.Time{}, fmt.Errorf("encode %s event: %w", kind, err)
 	}
 	at := time.Now().UTC()
+	seq, err := insertEvent(tx, at, nodeID, kind, encoded)
+	return seq, at, err
+}
+
+// insertEvent journals an already-encoded event at the instant given.
+func insertEvent(tx *sql.Tx, at time.Time, nodeID string, kind EventKind, encoded []byte) (int64, error) {
 	result, err := tx.Exec(`INSERT INTO events (ts, node_id, kind, payload) VALUES (?, ?, ?, ?)`,
 		formatTime(at), nodeID, kind, string(encoded))
 	if err != nil {
-		return 0, time.Time{}, fmt.Errorf("append %s event: %w", kind, err)
+		return 0, fmt.Errorf("append %s event: %w", kind, err)
 	}
 	seq, err := result.LastInsertId()
 	if err != nil {
-		return 0, time.Time{}, fmt.Errorf("read %s sequence: %w", kind, err)
+		return 0, fmt.Errorf("read %s sequence: %w", kind, err)
 	}
-	return seq, at, nil
+	return seq, nil
 }
 
 // journalTime is RFC 3339 with a fixed-width nanosecond field. The width is

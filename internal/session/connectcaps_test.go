@@ -10,6 +10,15 @@ import (
 	"github.com/Agent-Field/codeaf/internal/connect"
 )
 
+// The expected names pin the public Google tool list independently of its declaration.
+var googleFamily = map[string]bool{
+	"gmail_search":    true,
+	"gmail_read":      true,
+	"gmail_send":      true,
+	"calendar_list":   true,
+	"calendar_create": true,
+}
+
 // googleStatus is the account as a conversation that has already picked it up
 // sees it.
 func googleStatus() connectStatus {
@@ -221,6 +230,7 @@ func TestACapabilityTurnedOffAfterArmingRefusesTheCall(t *testing.T) {
 	completer := &scriptedCompleter{steps: sendTurn()}
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionAllow}
 		config.AskConsent = true
 	})
@@ -347,6 +357,7 @@ func TestYesOnACapabilityIsTheNamedAllow(t *testing.T) {
 	completer := &scriptedCompleter{steps: sendTurn()}
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionAllow}
 		config.AskConsent = true
 	})
@@ -380,6 +391,7 @@ func TestAskOnACapabilityAsksEvenWhereTheFloorWouldNot(t *testing.T) {
 	}}
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionAllow}
 		config.AskConsent = true
 	})
@@ -407,6 +419,7 @@ func TestYesDoesNotOverruleADenyRule(t *testing.T) {
 	completer := &scriptedCompleter{steps: sendTurn()}
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.ApprovalPolicy = &approval.Policy{
 			Default: approval.ActionAllow,
 			Tools:   map[string]approval.Action{"gmail_send": approval.ActionDeny},
@@ -436,6 +449,7 @@ func TestAlwaysOnAConnectorPromptWritesTheSetting(t *testing.T) {
 	completer := &scriptedCompleter{steps: sendTurn()}
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionAllow}
 		config.AskConsent = true
 	})

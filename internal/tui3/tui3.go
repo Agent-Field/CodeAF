@@ -3,7 +3,7 @@
 // one input line — the person types, the agent works, and what it does streams
 // back as it happens.
 //
-// It is deliberately less than docs/CHAT-V3.md describes. The rooms,
+// It is deliberately less than the implementation describes. The rooms,
 // the cards and the node drill-in all belong to the tasker, and the tasker is
 // not attached yet: when it is, it arrives as extra tools inside the session
 // and extra panes beside this one. Until then a surface that draws a rail
@@ -48,9 +48,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/Agent-Field/codeaf/internal/blobstore"
+	"github.com/Agent-Field/codeaf/internal/chatlist"
 	"github.com/Agent-Field/codeaf/internal/codexauth"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/credits"
+	"github.com/Agent-Field/codeaf/internal/knowledge"
 	"github.com/Agent-Field/codeaf/internal/leave"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -184,6 +187,30 @@ type Agent interface {
 	EarlierHistory() session.EarlierHistory
 }
 
+// OlderReader is an Agent that can fetch entries from before the ones it hands
+// over in Transcript(), a page at a time.
+type OlderReader interface {
+	// Older returns up to limit entries that come immediately before the absolute
+	// index before (counted from the start of the chat's transcript), oldest
+	// first, and whether there are still older ones.
+	Older(ctx context.Context, before, limit int) ([]session.DisplayEntry, bool, error)
+	// TranscriptBase is the absolute index of Transcript()[0].
+	TranscriptBase() int
+}
+
+// PermitAsker asks once on Home whether computers paired before remote control
+// shipped should also be allowed to type into chats on this computer.
+type PermitAsker interface {
+	// AskOnce says whether Home should ask now, and the names of the computers it
+	// is about. It is true at most until Answer is called once. IT IS ASKED ON THE
+	// UPDATE LOOP, every time Home is built, so it must answer from what the door
+	// already holds and never read a file or the wire.
+	AskOnce() (names []string, ask bool)
+	// Answer records the person's decision: true lets those computers type, and
+	// false keeps them watching. Either answer ends the question for good.
+	Answer(allow bool) error
+}
+
 // detachable is an agent whose conversation OUTLIVES THIS TERMINAL, and it is
 // how this surface tells the two apart without guessing.
 //
@@ -301,6 +328,18 @@ type Conversation struct {
 	// Nil leaves whatever the surface holds, which is every local door — there is
 	// no link — and every door whose conversations share one connection.
 	Link *LinkSeam
+
+	// Live is what the door says about a conversation running on another of this
+	// person's computers and viewed inside this local window ([LiveSeam]). Nil
+	// means the conversation is not a live view, and every live-view behaviour is
+	// absent.
+	Live *LiveSeam
+
+	// Seal is what THIS conversation's seat says about its seals ([SealSeam]).
+	// It is per conversation because a window can switch between them: the
+	// segment and the sentences are the shown session's own. The zero value is
+	// a conversation whose calls are not sealed, which draws nothing.
+	Seal SealSeam
 }
 
 // TaskOwnerAsk names the conversation a task page wants to look into.
@@ -420,6 +459,86 @@ type CodexFlow interface {
 
 // Options configures one surface.
 type Options struct {
+	// TaskComputers is absent where this conversation cannot place tasks on
+	// paired computers, so the surface can leave those controls out together.
+	TaskComputers session.TaskComputers
+	// Knowledge is the native vault on this machine. Hosted windows leave it nil.
+	Knowledge *knowledge.Vault
+	// WaitForRelease is a local lifecycle hint. A coordinating terminal must
+	// join its idle chat releases before its coordination member can stop.
+	WaitForRelease func() bool
+	// CellsUnavailable is resolved before the surface starts, so paint never
+	// probes an engine and unsupported capabilities have no live doors.
+	CellsUnavailable string
+	// Machines lists this person's chats on their other machines. Nil is a
+	// machine that syncs nothing, and home then draws nothing extra: the
+	// sessions panel is exactly what it was (homepanel_machines.go).
+	Machines chatlist.Source
+	// DeviceID identifies this computer even before the first device listing.
+	DeviceID string
+	// SaveFailure keeps a close failure for the terminal's restored screen.
+	// The callback may run outside the update loop.
+	SaveFailure func(error)
+	// SavingNotices retains final sentences until the screen is restored on quit.
+	SavingNotices func([]string)
+	// ClosingStarted retains pending cleanup until the restored terminal can report it.
+	ClosingStarted func(<-chan struct{})
+	// SavingDurability retains local-save receipt predicates for chats being closed.
+	SavingDurability func(func() bool)
+	// SavingCompatibility retains whether each remote engine negotiated saving receipts.
+	SavingCompatibility func(func() bool)
+	// ForceQuit cancels that wait when a second interrupt asks to leave immediately.
+	ForceQuit func()
+	// Takeover continues a chat from another machine here. Nil is a machine
+	// that cannot, and the offer is then absent rather than failing
+	// (homepanel_continue.go).
+	Takeover Taker
+	// OpenLive opens a chat held on another of this person's computers as a live
+	// view inside this local window. Nil means this window has no road to open
+	// one on (no other computer, or a hosted session) and the surface behaves as
+	// it does without live views.
+	OpenLive func(ctx context.Context, row chatlist.Row) (Conversation, error)
+	// RemoteControl says, at the moment it is asked, whether remote control is
+	// switched on. It is read each time a live view could be opened and never
+	// kept, so turning the setting on or off in a running window takes effect
+	// on the next Enter without a restart. Nil means the opener's presence is
+	// the whole answer: a window given OpenLive and no RemoteControl offers live
+	// views.
+	RemoteControl func() bool
+	// PermitAsk asks once on Home whether older paired computers may type into
+	// chats on this computer. Nil means there is nothing to ask.
+	PermitAsk PermitAsker
+	// Pairing shares this computer's chats with another, and receives another's
+	// (pair.go). Nil is a connection that cannot, and /pair then says so in one
+	// sentence while the first-run screen leaves its code field out.
+	Pairing Pairing
+	// TeamsPaired supplies this computer's pairing gate at preference adoption.
+	TeamsPaired func() bool
+	// SyncService names the service selected for this chat's sync notices.
+	SyncService string
+	// SyncStats reads the selected relay only when /status is requested.
+	// Nil leaves sync space absent for connections that cannot report it.
+	SyncStats func(context.Context) (blobstore.Counts, error)
+	// Approvals answers a new device's request to join and revokes devices
+	// (approve.go, devices.go). Nil is a connection that cannot, and the
+	// screens are then absent.
+	Approvals Approvals
+	// Fleet counts this person's paired devices, which keeps the home card that
+	// offers another machine on screen until there are two
+	// (homeband_addmachine.go). Nil is a connection that cannot count, and the
+	// card is then absent.
+	Fleet Fleet
+	// NotShared reads how many of this computer's chats the other computers
+	// cannot list yet (notshared.go), and false while it is not known. Nil
+	// draws no sentence.
+	NotShared func() (NotShared, bool)
+	// Branches is what a branch row can do. A nil verb is absent from the row.
+	Branches BranchActions
+	// Notices is the desk a goroutine outside the surface puts a sentence on
+	// when the person has to read it at once: another machine took the chat
+	// over, the computer's clock is off (notices.go). Nil is a door that has
+	// none.
+	Notices *Notices
 	// Agent is the conversation this surface shows. Required.
 	Agent Agent
 	// EngineRoad says the conversation is in a daemon on this machine. It is
@@ -690,7 +809,7 @@ type Options struct {
 	// the door only has to point a config at it.
 	//
 	// The workspace is the project the cursor was on, or the person's home
-	// directory when it was on none (docs/AMBIENT.md Part 5).
+	// directory when it was on none.
 	//
 	// IT TAKES ONE STRUCT AND NOT FOUR ARGUMENTS. The composer layer settles
 	// three things before a sentence leaves it — where it runs, what the work
@@ -1178,6 +1297,12 @@ type Options struct {
 	// asked about. Only the --host door fills it (cmd/codeaf's chatv3_host.go).
 	Link LinkSeam
 
+	// Seal is what the door can tell this surface about the sealing of the
+	// conversation's calls: whether the last seal failed, and the sentences
+	// worth saying when that changes ([SealSeam]). The zero value is a surface
+	// whose calls are not sealed, which draws nothing.
+	Seal SealSeam
+
 	// Width and Height are the size a headless driver is pretending to be.
 	// A real terminal answers this itself and these stay zero; a pipe cannot
 	// be asked, and a renderer with no size draws nothing at all.
@@ -1270,6 +1395,8 @@ func Run(ctx context.Context, opts Options) error {
 	// a second surface in one process cannot inherit the first one's desk.
 	defer listenForNews(surface.news)()
 	defer surface.news.close()
+	defer surface.noticeBell.close()
+	defer func() { surface.useSeal(SealSeam{}) }()
 	defer surface.leaving.close()
 	// AND THE DOOR LINE ENDS WITH THE WINDOW, after what is already in it has
 	// been asked (offloop.go): a person's last keystroke before they close a

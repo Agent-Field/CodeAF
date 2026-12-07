@@ -151,7 +151,7 @@ func TestFlatAttachmentsReadCurrentFirstAndNewWritesNeverUseTheFormerDirectory(t
 	if err := os.RemoveAll(current); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeAttachment(session.Place{}, workspace, WireFile{Name: "new.txt", Bytes: []byte("new")}); err != nil {
+	if _, err := KeepAttachment(session.Place{}, workspace, WireFile{Name: "new.txt", Bytes: []byte("new")}); err != nil {
 		t.Fatal(err)
 	}
 	if entries, err := os.ReadDir(current); err != nil || len(entries) != 1 {

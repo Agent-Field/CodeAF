@@ -14,6 +14,25 @@ type SettingPresentation struct {
 	Activation  string
 }
 
+// THE RETIRED SPELLINGS THE SETTINGS SEARCH STILL ANSWERS TO, written in this one
+// place. A person who learned "continue here" or "sync storage" types the word
+// they remember into the search box and finds the row it named; the word is
+// matched and NEVER DRAWN, so no screen says it. internal/wordlaw reads this
+// file as its one exception to "no string a person reads says a retired
+// spelling", and every other file that wants one of these words names it
+// through this list.
+const (
+	// LegacyContinueHere is what carrying a chat from another computer to this
+	// one was called until 2026-11-23, when the act became "Move here".
+	LegacyContinueHere = "continue here"
+	// LegacySyncStorage is what the Devices row for the relay's storage was
+	// called until 2026-11-23, when it became "relay storage".
+	LegacySyncStorage = "sync storage"
+)
+
+// LegacyWords lists every retired spelling the search accepts, in one slice.
+var LegacyWords = []string{LegacyContinueHere, LegacySyncStorage}
+
 // ChatPresentation is a pure view of a setting, never a configuration migration.
 // Empty Label or Description lets a surface retain its existing wording. Timing
 // is stated only where the consumer establishes it; no blanket "applies now".
@@ -45,7 +64,7 @@ func (s Setting) ChatPresentation() SettingPresentation {
 		p.Hidden = true // Resident-only controls have no live chat consumer.
 	case KeyMemoryEnabled:
 		// The detail is the row's own Hint (settings.go), not a second copy.
-		p.Category, p.Label = "Memory", "notice things to remember"
+		p.Category, p.Label = "Memory", s.Label
 		p.Activation = "Applies from the next turn"
 	case KeyUpdateAuto:
 		p.Label = "automatic updates"
@@ -56,6 +75,18 @@ func (s Setting) ChatPresentation() SettingPresentation {
 		p.Description = "Collapsed keeps completed tool steps behind one summary. Expanded keeps those details visible."
 	case KeyIcons:
 		p.Label = "tool icons"
+	case KeyTeamsShare:
+		p.Scope = "This computer"
+		p.Activation = "Applies immediately"
+	case KeyRemoteControl:
+		// IT SITS ON THE DEVICES TAB, beside the computers it is about, and not on
+		// General with the other interface rows its registry category would give it.
+		p.Category, p.Label = "Devices", "remote control"
+		p.Scope = "This computer"
+		p.Activation = "Applies immediately"
+	case KeyAfiMailTriage:
+		p.Category, p.Label = "Privacy", s.Label
+		p.Activation = "Applies immediately"
 	case KeyTaskColumn:
 		p.Label = "task sidebar"
 	case KeyQuickSwitch:
@@ -63,8 +94,13 @@ func (s Setting) ChatPresentation() SettingPresentation {
 	case KeyHints:
 		p.Label = "show hints"
 		p.Description = "Show contextual tips while you work."
+	case KeyAttribution:
+		p.Label = "sign commits, pull requests and issues"
 	case KeyAttributionModel:
 		p.Label = "include model in commit attribution"
+	case KeyIdleHandoff:
+		p.Label = "idle handoff"
+		p.Activation = "Applies immediately"
 	case KeyHistoryEnabled:
 		p.Category, p.Label = "Privacy", "save input history"
 	case KeyDraftPersist:
@@ -73,7 +109,7 @@ func (s Setting) ChatPresentation() SettingPresentation {
 		p.Category, p.Label = "Privacy", "share anonymous usage reports"
 	case KeyModelPool:
 		p.Category, p.Label = "Privacy", "shared model recommendations"
-		p.Description = "Use and contribute receives model recommendations and shares text-free performance measurements. Use only sends nothing. Off does neither. Code, prompts and file paths are never included."
+		p.Description = "Off by default. Use and contribute receives model recommendations and shares text-free performance measurements. Use only sends nothing. Off does neither. Code, prompts and file paths are never included."
 	case KeyModelPoolPublicKey:
 		p.Category, p.Label, p.Advanced = "Privacy", "model pool signing key", true
 	case KeyToolApprovalMode:
@@ -87,6 +123,8 @@ func (s Setting) ChatPresentation() SettingPresentation {
 		p.Label, p.Advanced = "pause approval timer after", true
 	case KeyBashBackgroundAfter:
 		p.Category, p.Label, p.Advanced = "Tasks", "background shell commands after", true
+	case KeyFactoryCommandTimeout:
+		p.Category, p.Label, p.Advanced = "Tasks", "stop a factory step's command after", true
 	case KeyTaskAutoApprove:
 		p.Category, p.Label = "Permissions", "start proposed tasks after"
 	case KeyTaskSettle:
@@ -152,7 +190,7 @@ func (s Setting) ChatPresentation() SettingPresentation {
 		p.Label, p.Advanced = "working context limit", true
 	case KeyContextReuse:
 		p.Label, p.Advanced = "context reuse limit", true
-	case KeyRouting, KeyPromptProfile, KeyLaneGuard, KeyModelRoles, KeyTierReflexModel, KeyTierLowModel, KeyTierWorkerModel, KeyTierHighModel, KeyTierMastermindModel, KeyReplyGuard:
+	case KeyRouting, KeyPromptProfile, KeyLaneGuard, KeyKnowledgeModel, KeyModelRoles, KeyTierReflexModel, KeyTierLowModel, KeyTierWorkerModel, KeyTierHighModel, KeyTierMastermindModel, KeyReplyGuard:
 		p.Advanced = true
 	}
 	// Preserve the former navigation names as search aliases for people who
@@ -193,7 +231,7 @@ func (s Setting) ChatPresentation() SettingPresentation {
 	}
 	switch s.Key {
 	case KeyEffort, KeyModelFallbacks, KeyTaskAutoApprove, KeyBashBackgroundAfter,
-		KeyTaskModel, KeyTaskAudit, KeyAttributionModel, KeyReplyGuard,
+		KeyTaskModel, KeyTaskAudit, KeyAttribution, KeyAttributionModel, KeyReplyGuard,
 		KeyPromptProfile, KeyTaskSettle, KeyTaskRepairRounds, KeyTaskParallel,
 		KeyHistoryEnabled, KeyDraftPersist, KeyDocumentEngine, KeyTaskColumn,
 		KeyGoogleOAuthClient, KeyGoogleOAuthSecret, KeySlackOAuthClient,
@@ -223,6 +261,10 @@ func (s Setting) ChatPresentation() SettingPresentation {
 		p.Aliases = append(p.Aliases, "budget", "cost", "limit")
 	case KeyHistoryEnabled, KeyDraftPersist:
 		p.Aliases = append(p.Aliases, "privacy", "saved messages")
+	case KeyIdleHandoff:
+		p.Aliases = append(p.Aliases, "handoff", "idle release", "move here", LegacyContinueHere, "other computers", "sync")
+	case KeyRemoteControl:
+		p.Aliases = append(p.Aliases, "other computer", "type from another computer", "drive")
 	}
 	return p
 }

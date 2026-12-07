@@ -19,7 +19,7 @@ import (
 // yet; when the tasker attaches they append to this slice and nothing else
 // changes.
 //
-// There is deliberately no todo tool (docs/CHAT-V3.md Decision 11): a plan
+// There is deliberately no todo tool: a plan
 // the person can read beats state only the model can see, and work big enough
 // to decompose belongs to the workforce, not to a session-local list.
 //
@@ -114,7 +114,7 @@ func (a *Agent) resultCaps() bare.Caps { return bare.CapsFor(a.window()) }
 // briefed to do one piece of work, not to retune the product around it.
 //
 // AND ON THE EXPERIMENT BRANCH THERE IS A THIRD ANSWER: THE SIX FILE TOOLS
-// COME OFF ENTIRELY. spark/bash-task-loop hands a task worker ONE bash tool —
+// COME OFF ENTIRELY. The bash task belt hands a task worker ONE bash tool —
 // bare's, with the branch's head+tail+path cut and the session's background
 // argument — and the kept hands that cannot be a shell command, under a strict
 // one-action-per-response envelope (bashbelt.go, bashbelt_envelope.go). It is
@@ -143,6 +143,10 @@ func (a *Agent) resultCaps() bare.Caps { return bare.CapsFor(a.window()) }
 // is exactly what the conversation has, which is the point: it is the same
 // worker, working somewhere quieter.
 func (a *Agent) belt() []bare.Tool {
+	if a.config.automationReadOnlyBrief {
+		a.clearShelf()
+		return nil
+	}
 	// THE EXPERIMENT'S SECOND BELT, AND THE ONE DELEGATION THIS FUNCTION MAKES.
 	// A task worker built with CODEAF_TASK_BELT=bash reads a belt of one shell
 	// and the hands that cannot be a shell command, under a strict one-action
@@ -151,6 +155,51 @@ func (a *Agent) belt() []bare.Tool {
 	// [Config.mayBashBelt] is the predicate and it answers InTask first.
 	if a.config.mayBashBelt() {
 		return a.bashBelt()
+	}
+	// AN ORGANIZATION SERVER'S WORKSTREAM AGENT CARRIES ITS WORKSTREAM'S TOOLS
+	// AND THE WEB'S READING PAIR, NO OTHER, and no shelf a loader could reach
+	// (tools_workstream.go).
+	if a.config.mayWorkstream() {
+		a.clearShelf()
+		// Its tasks and files ride beside it when the door keeps them
+		// (tools_workstream_work.go); a door that does not leaves them absent.
+		belt := []bare.Tool{a.workstreamTool()}
+		if door := a.config.workstreamWorkDoor(); door != nil {
+			belt = append(belt, workstreamWorkBelt(door, a.guardDecisions)...)
+		}
+		// ws_remind drafts a reminder or a watch on the server, paused, in a
+		// private Afi conversation (workstream_remind.go).
+		belt = append(belt, a.wsRemindTools()...)
+		// The organization's Library rides beside them on a server that keeps
+		// one (tools_org_library.go); it only reads.
+		if door := a.config.orgLibraryDoor(); door != nil {
+			belt = append(belt, orgLibraryTool(door))
+		}
+		// The canvas rides beside them on a server that keeps canvases
+		// (tools_workstream_canvas.go), and is absent on one that does not.
+		if door := a.config.canvasDoor(); door != nil {
+			belt = append(belt, a.wsCanvasTool(door))
+		}
+		// AND THE WEB'S TWO READING HANDS, web_search and web_fetch
+		// (tools_search.go), on the condition they carry everywhere: a pair the
+		// surface wired. Research a workstream is asked for (venues, prices,
+		// opening hours) is answered from the web or not at all, and both only
+		// read: a search through the resolved back end, a page through a
+		// reader service, never a request from the server itself to an address
+		// the model chose. Nothing that writes, runs or signs in rides with
+		// them.
+		//
+		// ON A LEASH (tools_web_leash.go): web_fetch reads only an address
+		// that appeared in the person's or task's words or in one of this
+		// run's web_search results, so a page cannot steer the agent into
+		// carrying the workstream out in an address of its making.
+		return append(belt, a.leashedSearchTools()...)
+	}
+	// AN ORGANIZATION'S SETUP CONVERSATION CARRIES ITS ONE VERB AND NO OTHER
+	// (tools_org_setup.go): there is no workstream yet to read or write.
+	if a.config.mayOrgSetup() {
+		a.clearShelf()
+		return []bare.Tool{a.orgSetupTool()}
 	}
 	// A MODEL WITH NO TOOLS CARRIES NO BELT, and no shelf a loader could reach
 	// either: the catalog says it cannot call one (chatpage.go).
@@ -162,9 +211,13 @@ func (a *Agent) belt() []bare.Tool {
 	for index, tool := range tools {
 		switch tool.Name {
 		case "bash":
-			tools[index] = a.backgroundBash(tool)
+			tools[index] = a.skillScriptsGuardedBash(a.backgroundBash(a.publishingBash(tool)))
 		case "read":
 			tools[index] = a.pdfRead(tool)
+		case "edit":
+			if !a.config.InTask {
+				tools[index] = a.deliverableWrite(tool)
+			}
 		case "write":
 			// write is WRAPPED so a file can be continued rather than only
 			// replaced (tools_write.go): append:true is the one argument the
@@ -172,8 +225,20 @@ func (a *Agent) belt() []bare.Tool {
 			// for, and a belt that cannot append is a belt whose only answer
 			// to "the output limit cut your file in half" is to pay for the
 			// whole file again.
-			tools[index] = a.appendableWrite(tool)
+			tools[index] = a.deliverableWrite(a.appendableWrite(tool))
 		}
+	}
+	// A chat-owned reading carries only the readers that armed its hand-off.
+	// Filter this belt after its ordinary wrappers, so there is still one road
+	// that builds a read and no shelf that can put a writing hand back on it.
+	if a.config.readingTask() {
+		readers := tools[:0]
+		for _, tool := range tools {
+			if earlyTools[tool.Name] {
+				readers = append(readers, tool)
+			}
+		}
+		return readers
 	}
 	// AND THE THREE HANDS THAT CAN BE AIMED AT A FOLDER THIS CONVERSATION ONLY
 	// REFERS TO are wrapped once more, OUTERMOST (standingbelt.go): where you
@@ -196,6 +261,12 @@ func (a *Agent) belt() []bare.Tool {
 	}
 	tools = append(tools, a.documentTool(), a.jobsTool(), a.manualTool())
 	tools = append(tools, a.askTool())
+	// request_secret, only where a person can answer: headless, a credential
+	// question has nobody to type into it, and a verb that can only ever come
+	// back "nobody to ask" is a verb this belt does not carry.
+	if a.config.mayRequestSecret() {
+		tools = append(tools, a.requestSecretTool())
+	}
 	// watch, on the predicate the prompt's own `watch` sentence is composed
 	// from (beltfacts.go): a node has no conversation for a delta to arrive in.
 	if a.config.mayWatch() {
@@ -213,6 +284,7 @@ func (a *Agent) belt() []bare.Tool {
 	// (task_quick.go). The judge that decides between the two is written once, in
 	// its description.
 	tools = append(tools, a.quickTools()...)
+	tools = append(tools, a.startChatTools()...)
 	// use_skill rides on the same predicate as propose_task, plus a store to read
 	// the shelf from: a worker that may hand work out may also look up what this
 	// project already knows how to do (tools_skill.go). A floor node is handed no
@@ -247,6 +319,15 @@ func (a *Agent) belt() []bare.Tool {
 	// automation_report is the run's own door, on its belt alone.
 	tools = append(tools, a.automationTools()...)
 	tools = append(tools, a.automationReportTools()...)
+	// factory_add (tools_factory.go) is the chat's door onto the factory floor,
+	// and it is absent on the law that governs every conditional verb: no door
+	// behind it, no verb. It only ever raises a card, and nothing starts from it.
+	tools = append(tools, a.factoryTools()...)
+	// A factory stage's two verbs (tools_stage.go), absent unless this conversation is one.
+	tools = append(tools, a.stageTools()...)
+	// factory_floor (tools_floor.go) is the foreman's read of the whole floor
+	// and its marks, absent on the same law: no floor behind it, no verb.
+	tools = append(tools, a.floorTools()...)
 	tools = append(tools, a.harnessTools()...)
 	// The saved PROGRAMS, and the list that says which ones there are
 	// (tools_subharness.go). They are conditional on the same terms the three
@@ -254,7 +335,12 @@ func (a *Agent) belt() []bare.Tool {
 	// watching who can answer the card — because a model told it can run a saved
 	// program plans around that ability for the rest of the conversation.
 	tools = append(tools, a.subharnessTools()...)
+	// share_deliverable hands the person a file as a result (share_tool.go). It
+	// rides wherever a shared row has somewhere real to land — a conversation's
+	// index, or the sink a worker was built with — and is absent elsewhere.
+	tools = append(tools, a.shareTools()...)
 	tools = append(tools, a.memoryTools()...)
+	tools = append(tools, a.knowledgeTools()...)
 	// An owned conversation has no project until the person names one. The
 	// anchoring hand exists only in that state; after it succeeds the rebuilt
 	// belt omits it, because a capability whose job is already done is absent.
@@ -303,7 +389,7 @@ func (a *Agent) belt() []bare.Tool {
 	// (tools_capabilities.go). It removes no capability and adds none: a machine
 	// with no media models still has no media group, and a shelf with nothing on
 	// it puts no verb on this belt at all.
-	return a.shelveDeferred(tools)
+	return a.appendClientTools(a.shelveDeferred(tools))
 }
 
 // toolDefinitions builds the wire form of the belt, carrying each tool's

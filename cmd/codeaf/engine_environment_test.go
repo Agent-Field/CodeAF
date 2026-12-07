@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/env"
@@ -37,7 +39,7 @@ func TestEngineEnvironmentHostHelper(t *testing.T) {
 	}
 	// F1: Keep the grace unmistakably live without making a test wait for it.
 	remote.WatchFor = time.Hour
-	err := enginehost.Run(workspace, enginehost.Options{Boot: func(hello remote.Hello) (*remote.Engine, error) {
+	err := enginehost.Run(workspace, enginehost.Options{Cells: cell.Available(), Boot: func(hello remote.Hello) (*remote.Engine, error) {
 		file := hello.Session
 		if file == "" {
 			file = filepath.Join(workspace, "conversation.jsonl")
@@ -62,8 +64,13 @@ func environmentChild(t *testing.T, workspace, key string) *exec.Cmd {
 	// The test-binary state guard quarantines the root inherited at birth.
 	// Choose the real fixture after init, exactly as the in-process tests do.
 	cmd.Env = env.EnvironWithout("CODEAF_HOME")
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
+	// The child is a whole test binary, so its own "--- SKIP" and "PASS" lines
+	// would reach this binary's output as test results of their own, and the
+	// shard runner rightly refuses a package that reports results it never
+	// listed. Its output is kept and shown only when this test fails.
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +84,9 @@ func environmentChild(t *testing.T, workspace, key string) *exec.Cmd {
 		_ = cmd.Process.Kill()
 		select {
 		case <-done:
+			if t.Failed() {
+				t.Logf("child host output:\n%s", output.String())
+			}
 		case <-time.After(5 * time.Second):
 			t.Error("child host did not exit")
 		}
@@ -353,7 +363,9 @@ func TestOlderWindowJoinsNewerRealHostDespiteDifferentEnvironment(t *testing.T) 
 	old := environmentChild(t, workspace, os.Getenv(config.APIKeyEnv))
 	held := waitEnvironmentHost(t, workspace, func(self remote.HostSelf) bool { return !self.Busy })
 	t.Setenv(config.APIKeyEnv, "sk-or-v1-test-other-terminal")
-	note, err := clearStaleEngineHostAs(workspace, window("older-build", held.BuiltAt.Add(-time.Hour)))
+	me := window("older-build", held.BuiltAt.Add(-time.Hour))
+	me.Cells = held.Cells
+	note, err := clearStaleEngineHostAs(workspace, me)
 	if err != nil || note != "" {
 		t.Fatalf("older window disturbed newer host: %q, %v", note, err)
 	}
@@ -461,7 +473,7 @@ func TestEnvironmentStopCommandQuotesTheWorkspaceForTheShell(t *testing.T) {
 		t.Run(workspace, func(t *testing.T) {
 			note := differentEngineEnvironmentSentence(workspace)
 			_, command, ok := strings.Cut(note, "), run ")
-			if !ok || !strings.Contains(note, "after work finishes, close every window for this workspace and reopen") || !strings.Contains(note, "To stop now (interrupts active turns and tasks)") {
+			if !ok || !strings.Contains(note, "codeaf chat --no-host opens this window on its own") || !strings.Contains(note, "after work finishes, close every window for this workspace and reopen") || !strings.Contains(note, "To stop now (interrupts active turns and tasks)") {
 				t.Fatalf("busy note does not explain the recovery: %s", note)
 			}
 			// Keep the production command's complete shell argument text. Only

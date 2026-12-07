@@ -9,11 +9,17 @@ import (
 	"github.com/Agent-Field/codeaf/internal/plandb"
 )
 
-const completedRunReview = "the plan finished before the restart, but its final checks and landing were not recorded; inspect the saved working copy, then accept or refute it on the task page or ask this conversation to do so"
+const completedRunReview = "the plan finished before the restart, but its final checks and landing were not recorded; inspect the saved working copy, then accept it or say it is not right on the task page or ask this conversation to do so"
+
+// localRunConflict identifies a completed local landing whose retained copy
+// still needs the person's decision, independently of a live worker graph.
+func localRunConflict(notice TaskNotice) bool {
+	return notice.Remote == nil && notice.Program == "" && notice.Copy != nil && notice.Merge == mergeConflicted
+}
 
 // resolveCompletedRun is the existing explicit decision door for completed
-// work whose process disappeared before its landing. It never starts workers
-// and a completed store alone never supplies a successful check receipt.
+// work whose landing still needs a decision. It never starts workers, and a
+// completed store alone never supplies a successful check receipt.
 func (a *Agent) resolveCompletedRun(ctx context.Context, id uint64, resolution TaskResolution, why string, by TaskAskOwner) (string, bool, error) {
 	g, found := a.completedRunOwner(id)
 	if !found {
@@ -63,7 +69,7 @@ func (a *Agent) completedRunOwner(id uint64) (*TaskGraph, bool) {
 	if g == nil {
 		return nil, false
 	}
-	if kept, found := runRowOf(g, id); !found || !kept.RecoveredCompletion {
+	if kept, found := runRowOf(g, id); !found || (!kept.RecoveredCompletion && !localRunConflict(kept)) {
 		return nil, false
 	}
 	return g, true
@@ -88,10 +94,39 @@ func (a *Agent) completedRunPlan(id uint64) (string, *plandb.Task, error) {
 	return "", nil, fmt.Errorf("task %d has no completed plan in this conversation; its saved work has not been changed", id)
 }
 
+// acceptReferenceRun accepts a recovered run that only read its ground, with
+// the landing it would have had ([Agent.landReferenceRun]). Its folder is no
+// repository, so the git landing failed in it with `fatal: not a git
+// repository` and the run could never be accepted; there is no branch to
+// restore, commit or merge, and the homecoming is the one line.
+func (a *Agent) acceptReferenceRun(ctx context.Context, g *TaskGraph, kept TaskNotice, path string, root *plandb.Task, epoch uint64, why string, by TaskAskOwner, line string) (string, bool, error) {
+	if err := a.admitCompletedRunHomecoming(ctx, epoch); err != nil {
+		return "", true, err
+	}
+	kept.State = TaskDone
+	kept.Report = withReport(acceptedLine(strings.TrimSpace(why), by), withReport(root.Result, line))
+	return a.saveCompletedRunOutcome(g, kept, path, root.ID)
+}
+
 func (a *Agent) acceptCompletedRun(ctx context.Context, g *TaskGraph, kept TaskNotice, path string, root *plandb.Task, epoch uint64, why string, by TaskAskOwner) (string, bool, error) {
 	tree, err := runCopyTree(kept.Copy, a.config.Place)
 	if err != nil {
 		return "", true, err
+	}
+	if line := referenceLandingLine(tree); line != "" && kept.WorkspaceSet == nil {
+		return a.acceptReferenceRun(ctx, g, kept, path, root, epoch, why, by, line)
+	}
+	return a.acceptCompletedRunTree(ctx, g, kept, path, root, epoch, why, by, tree)
+}
+
+// acceptCompletedRunTree is the git landing of a recovered run's saved copy.
+func (a *Agent) acceptCompletedRunTree(ctx context.Context, g *TaskGraph, kept TaskNotice, path string, root *plandb.Task, epoch uint64, why string, by TaskAskOwner, tree taskTree) (string, bool, error) {
+	// A refused landing releases Git's registration while retaining its files.
+	// Restore that registration before checking or committing the saved branch.
+	if reopened, back, problem := tree.reopenReleased(); problem != "" {
+		return "", true, fmt.Errorf("task %d could not reopen its saved working copy: %s", kept.ID, problem)
+	} else if back {
+		tree = reopened
 	}
 	// A directory that now belongs to another branch is not the saved work.
 	// The ordinary landing also checks the recorded destination branch and head.
@@ -101,7 +136,10 @@ func (a *Agent) acceptCompletedRun(ctx context.Context, g *TaskGraph, kept TaskN
 	if err := ctx.Err(); err != nil {
 		return "", true, err
 	}
-	branch, changed, refused, err := LandRunTree(tree.dir, tree.checkBase, kept.Title, kept.Model)
+	// THE LANDING NAMES ONLY THE MODEL THE RUN RECORDED, as [LandRunTree] always
+	// has, and is left unsigned when the person turned attribution off.
+	sign := gitSignature{off: a.config.AttributionOff, named: kept.Model != "", model: kept.Model}
+	branch, changed, refused, err := landRunTreeWithSignature(tree.dir, tree.checkBase, kept.Title, sign)
 	if err != nil {
 		return "", true, err
 	}
@@ -112,8 +150,12 @@ func (a *Agent) acceptCompletedRun(ctx context.Context, g *TaskGraph, kept TaskN
 	if err := a.admitCompletedRunHomecoming(ctx, epoch); err != nil {
 		return "", true, err
 	}
-	merge, detail, _, _ := tree.comeHome(kept.Title, nil, a.signsGitWork())
+	if kept.GroundHeld {
+		tree = carryOnTheirWord(tree)
+	}
+	merge, detail, conflicts, refusal := tree.comeHome(kept.Title, nil, a.signsGitWork())
 	kept.Changed, kept.Branch, kept.Merge = changed, branch, merge
+	kept.Conflicts, kept.GroundHeld = conflicts, refusal == refusedByYourFiles
 	kept.Report = withReport(acceptedLine(strings.TrimSpace(why), by), withReport(root.Result, detail))
 	if commit != "" {
 		kept.Report = withReport(kept.Report, "work commit "+commit)
@@ -122,6 +164,7 @@ func (a *Agent) acceptCompletedRun(ctx context.Context, g *TaskGraph, kept TaskN
 		kept.State = TaskDone
 	} else {
 		kept.State = TaskUnverified
+		kept.Report = withYourCallLead(kept.StatusFacts(), kept.Report)
 	}
 	return a.saveCompletedRunOutcome(g, kept, path, root.ID)
 }

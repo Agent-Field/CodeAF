@@ -391,12 +391,9 @@ var errPersonCut = errors.New("let go of because you chose another model")
 // and can be twenty minutes long, and a person watching a step wait thirteen
 // minutes on a pace they cannot see is a person whose word did nothing.
 //
-// THE MEASURED FAILURE (2026-09-11, 14:40:10). A task step sat on `waiting ·
-// rate limited · 13m 37s`. The owner picked another model in the room and typed
-// `continue`; the room answered `its next turn takes it`, and the step was still
-// talking to the model they had moved off at 14:41:00. The pick was real and
-// landed on the agent — what was missing was anything to make the request in
-// flight let go of it.
+// THE MEASURED FAILURE (2026-09-11, 14:40:10). A task step sat on `waiting · rate limited
+// · 13m 37s`. The pick was real and landed on the agent — what was missing was anything to
+// make the request in flight let go of it.
 
 // ModelLanding is WHEN a model a person just named reaches the work, and it is
 // the only thing a surface has to know to say something true about the pick.
@@ -419,10 +416,7 @@ const (
 // the person, and let go of it when it has not, so the loop comes back to a
 // boundary and assembles the next request carrying what they said.
 //
-// ONE DOOR BECAUSE IT IS ONE RULE. A model, a `continue`, a `stop`: the product
-// rule the owner ruled on 2026-09-11 gives all three the same clock and the same
-// question, and a second reading of it somewhere else is how the model half came
-// to work while the direction half still waited out thirteen minutes.
+// ONE DOOR BECAUSE IT IS ONE RULE.
 //
 // THE CAUSE IS THE CALLER'S BECAUSE IT NAMES WHICH BOUNDARY THE WORD NEEDS, and
 // that is the one thing that genuinely differs between two words. A model
@@ -604,14 +598,60 @@ func steerMessage(steer *turnSteer) userMessage {
 // journals durable references; a steer that took attachments would be a second
 // copy of that assembly, and it is not cheap enough to carry along. A surface
 // with a picture to add sends it that way, and it lands at the same boundary.
+//
+// THE WORDS ARE NOT THE PERSON'S BY THIS DOOR. Engine and runner callers steer
+// through it too — a bash worker's belt note, a factory stage's delivery, a
+// once-run's steer file — so a steer by Steer never sets the words the
+// person-gated tools act on ([Agent.turnPersonWords]). The person's own doors
+// come by [Agent.SteerMessage], which does.
 func (a *Agent) Steer(words string) (<-chan Event, error) {
+	return a.steerMarked(words, nil, false)
+}
+
+// SteerMessage is [Agent.Steer] for a door that knows more about the
+// correction than its words, as [Agent.SubmitMessage] is [Agent.Submit]: the
+// model reads Text, and the record keeps the person's own words, attachments
+// and reads on the correction's own line — on its steer line when a boundary
+// carries it, on the message it becomes when it falls through. A mark that does
+// not fit refuses the correction whole, before anything is queued.
+//
+// It is THE PERSON'S door, marked or not: what it splices are the person's
+// words for the rest of the turn ([Agent.turnPersonWords]), and the message
+// it becomes on a fall-through is theirs too.
+func (a *Agent) SteerMessage(message Submission) (<-chan Event, error) {
+	// A correction that falls through becomes the message that opens a turn,
+	// so a creation context on it is proven like any other.
+	message.proven = a.provenCreation(message.Creation)
+	mark, err := message.mark()
+	if err != nil {
+		return nil, err
+	}
+	return a.steerMarked(message.Text, mark, true)
+}
+
+// steerMarked is Steer's body with the person's mark beside the words, nil for
+// a door that said nothing beyond them, and whether the words came by one of
+// the person's own doors.
+func (a *Agent) steerMarked(words string, person *messagePresentation, fromPerson bool) (<-chan Event, error) {
+	if statusOnlyPresentation(person, words) {
+		if reply, handled, err := a.ReadFactoryStatus(context.Background(), words); handled {
+			if err != nil {
+				return nil, err
+			}
+			return factoryStatusStream(reply), nil
+		}
+	}
+
 	words = strings.TrimSpace(words)
 	if words == "" {
 		return nil, errors.New("session: empty message")
 	}
+	if err := a.CheckWork(); err != nil {
+		return nil, err
+	}
 
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return nil, errors.New("session: agent is closed")
 	}
@@ -623,7 +663,18 @@ func (a *Agent) Steer(words string) (<-chan Event, error) {
 		note:   SteerNote{ID: a.nextSteerID(), Words: words, At: time.Now()},
 		stream: newEventStream(),
 	}
-	a.steering = append(a.steering, steerMessage(steer))
+	queued := steerMessage(steer)
+	queued.person = person
+	queued.fromPerson = fromPerson
+	a.mixCreationLocked(queued)
+	a.steering = append(a.steering, queued)
+	if fromPerson {
+		a.personWords = words
+	}
+	// A stage parked on a check must still answer a person or runner correction.
+	if a.config.mayStage() {
+		a.releaseTaskWaitLocked()
+	}
 	hub := a.hub
 	// A QUESTION THE PERSON TALKED PAST IS LET GO OF BEFORE ANYTHING ELSE IS
 	// DECIDED. `ask` parks the turn on the person, so a correction queued behind
@@ -636,7 +687,7 @@ func (a *Agent) Steer(words string) (<-chan Event, error) {
 	// stands — `a.generation` is nil and the first arm is unreachable — and the
 	// batch it holds is the one no bash can be running inside. The arm this
 	// really replaces is the last one, and that is where its landing is set.
-	retired := a.talkedPastQuestionsLocked()
+	retired := a.talkedPastQuestionsLocked(true)
 	if len(retired) > 0 {
 		// Outside the lock, with the announcements, for the reason they are:
 		// this is person-visible news and the claim above is not.
@@ -890,8 +941,13 @@ func (a *Agent) liftSteersLocked(hub *eventHub) {
 		// seam. [eventHub.drop] is the wrong door for this — it ends the reader —
 		// and it is the only other way off a hub.
 		hub.release(steer.stream)
+		// What the person said about the correction goes with it, or the
+		// message it becomes is kept without it.
+		follow := userText(steer.note.Words)
+		follow.person = message.person
+		follow.fromPerson = message.fromPerson
 		a.followups = append(a.followups, followUp{
-			message: userText(steer.note.Words),
+			message: follow,
 			stream:  steer.stream,
 		})
 	}

@@ -21,13 +21,14 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/relay"
+	"github.com/Agent-Field/codeaf/internal/syncwords"
 )
 
 // The three lines a pairing shows, kept here so that the code that prints them
 // and the manual page that quotes them cannot drift apart.
 
-// PairingWeight is what a person reads BEFORE they type a code. It is the whole
-// security posture of this feature in one sentence, in a person's words.
+// PairingWeight tells the approver what accepting a device permits, before the
+// decision. That permission belongs beside the choice that grants it.
 //
 // A PAIRED DEVICE IS A HAND ON THAT MACHINE'S TOOLS. Saying so at the moment of
 // the decision is not a disclaimer; it is the only moment at which the sentence
@@ -49,6 +50,12 @@ func PairedLine(name string) string {
 	return "paired. this device is now a key to " + name + "."
 }
 
+// WaitingLine is what the joining device shows while a person on the other one
+// decides: the words that screen should be showing.
+func WaitingLine(name, words string) string {
+	return "waiting for approval on " + name + "; it should show: " + words
+}
+
 // Reach is one attempt to open a connection to a named machine.
 type Reach struct {
 	// Name is what the person typed after --at.
@@ -66,6 +73,12 @@ type Reach struct {
 	AskCode func(name string) (string, error)
 	// Say is where the pairing's own lines go. Nil says nothing.
 	Say func(string)
+	// WeightOnApprover selects the terminal presentation whose approver explains
+	// the permission. Older callback consumers retain their original notice sequence.
+	WeightOnApprover bool
+	// Sync is the relay this device syncs through, used when nothing more
+	// particular names one; see [Relay].
+	Sync string
 	// Now is the clock, swapped by tests.
 	Now func() time.Time
 }
@@ -89,14 +102,17 @@ func (r Reach) say(line string) {
 // ways this fails that a person cannot tell apart by looking, and errors.go
 // keeps one sentence for each.
 func (r Reach) Open(ctx context.Context) (*Tunnel, error) {
-	if !relay.ValidName(r.Name) {
-		return nil, fmt.Errorf("%q is not the shape of a machine name — they look like otter-lamp-42, and `codeaf serve` prints the one for a machine", r.Name)
-	}
 	known, found, err := r.Machines.Machine(r.Name)
 	if err != nil {
 		return nil, err
 	}
-	service := RelayFor(known, found)
+	if found && known.Alias == r.Name {
+		r.Name = known.Name
+	}
+	if !relay.ValidName(r.Name) {
+		return nil, fmt.Errorf("%q is not the shape of a machine name — they look like otter-lamp-42, and `codeaf serve` prints the one for a machine", r.Name)
+	}
+	service := RelayFor(known, found, r.Sync)
 	if strings.TrimSpace(service) == "" {
 		return nil, NoRelay(r.Name)
 	}
@@ -121,10 +137,20 @@ func (r Reach) Open(ctx context.Context) (*Tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	withDeadline(stream, r.now().Add(HandshakeWithin))
+	// A status probe may cancel after dialing; the stream otherwise outlives its dial context.
+	stopClosing := context.AfterFunc(ctx, func() { _ = stream.Close() })
+	defer stopClosing()
+	deadline := r.now().Add(HandshakeWithin)
+	if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
+		deadline = until
+	}
+	withDeadline(stream, deadline)
 	tunnel, err := connectAsSurface(stream, machineKey, r.Device, r.Label)
 	if err != nil {
 		_ = stream.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if errors.Is(err, ErrNotThatMachine) {
 			return nil, NotThatMachine(r.Name)
 		}
@@ -146,7 +172,9 @@ func (r Reach) pair(ctx context.Context, service string) (Known, error) {
 	defer func() { _ = stream.Close() }()
 
 	r.say(PairingPreamble(r.Name))
-	r.say(PairingWeight)
+	if !r.WeightOnApprover {
+		r.say(PairingWeight)
+	}
 	typed, err := r.AskCode(r.Name)
 	if err != nil {
 		return Known{}, err
@@ -157,18 +185,35 @@ func (r Reach) pair(ctx context.Context, service string) (Known, error) {
 	}
 
 	withDeadline(stream, r.now().Add(HandshakeWithin))
-	learned, err := pairAsSurface(stream, service, r.Name, code, r.Label, r.Device, r.now())
+	learned, err := pairAsSurface(stream, service, r.Name, code, r.Label, r.Device, r.now(), r.waitForApproval(stream))
 	if err != nil {
-		if errors.Is(err, ErrWrongCode) {
-			return Known{}, WrongCode(r.Name)
-		}
-		return Known{}, err
+		return Known{}, r.phrase(err)
 	}
 	if err := r.Machines.Remember(learned); err != nil {
 		return Known{}, err
 	}
 	r.say(PairedLine(r.Name))
 	return learned, nil
+}
+
+// waitForApproval shows the join words and holds the connection's deadline open
+// for as long as the person on the machine is given to look.
+func (r Reach) waitForApproval(stream io.ReadWriteCloser) func(words string) {
+	return func(words string) {
+		withDeadline(stream, r.now().Add(ConfirmWithin+HandshakeWithin))
+		r.say(WaitingLine(r.Name, words))
+	}
+}
+
+// phrase turns what a pairing returned into the sentence a person reads.
+func (r Reach) phrase(err error) error {
+	switch {
+	case errors.Is(err, ErrWrongCode):
+		return WrongCode(r.Name)
+	case errors.Is(err, ErrRefused):
+		return fmt.Errorf("%s did not let this device in — it was refused there", r.Name)
+	}
+	return err
 }
 
 // dial reaches the relay and turns its facts into this package's sentences.
@@ -180,11 +225,13 @@ func (r Reach) dial(ctx context.Context, service string) (io.ReadWriteCloser, er
 	case errors.Is(err, relay.ErrNoMachine):
 		return nil, NotConnected(r.Name)
 	case errors.Is(err, relay.ErrUnreachable):
-		return nil, Unreachable(service)
+		return nil, syncwords.Explain(err, service)
+	case errors.Is(err, relay.ErrNoDoor):
+		return nil, NoDoor(service)
 	case errors.Is(err, relay.ErrTooMany):
 		return nil, Busy()
 	default:
-		return nil, err
+		return nil, syncwords.Explain(err, service)
 	}
 }
 

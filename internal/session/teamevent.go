@@ -71,6 +71,17 @@ type teamEvent struct {
 	state string
 	text  string
 	at    time.Time
+	// origin is the turn that caused the event, TAKEN WHEN IT WAS QUEUED. The
+	// writer runs later, on its own goroutine, possibly after the turn has ended
+	// and another has begun, so it reads this copy and nothing about the
+	// agent's current turn (turn_origin.go).
+	origin turnOrigin
+	// byPerson is the teams in which this ending is the person stopping work
+	// that team's manager had handed out ([Agent.teamStoppedByPerson]): there
+	// the text is [teams.StoppedByPerson] and the manager is woken.
+	byPerson map[string]bool
+	// only writes the event in the byPerson teams and no other.
+	only bool
 }
 
 // eventfulRoles reports whether roles make this conversation one whose events
@@ -85,14 +96,31 @@ func eventfulRoles(roles []teamRole) bool {
 }
 
 // teamEventOwed queues one event, and starts the writer when none is running.
-func (a *Agent) teamEventOwed(state, text string) {
+func (a *Agent) teamEventOwed(origin turnOrigin, state, text string) {
+	a.teamEventOwedFor(origin, state, text, nil)
+}
+
+// teamEventOwedFor is [Agent.teamEventOwed] for a stopped turn, with the teams
+// in which the stop is the person's stop of handed-out work.
+func (a *Agent) teamEventOwedFor(origin turnOrigin, state, text string, byPerson map[string]bool) {
+	a.teamEventQueued(teamEvent{state: state, text: text, origin: origin, byPerson: byPerson})
+}
+
+// teamEventOwedOnly is [Agent.teamEventOwedFor] written in those teams alone:
+// a stop that found no turn running ended nothing in the others.
+func (a *Agent) teamEventOwedOnly(origin turnOrigin, state, text string, byPerson map[string]bool) {
+	a.teamEventQueued(teamEvent{state: state, text: text, origin: origin, byPerson: byPerson, only: true})
+}
+
+func (a *Agent) teamEventQueued(event teamEvent) {
 	if !a.team.events.member.Load() || a.config.teamProfile() == "" {
 		return
 	}
+	event.text, event.at = cutRunesTeam(oneLineTeam(event.text), teamEventText), time.Now()
 	lane := &a.team.events
 	lane.mu.Lock()
 	defer lane.mu.Unlock()
-	lane.queue = append(lane.queue, teamEvent{state: state, text: cutRunesTeam(oneLineTeam(text), teamEventText), at: time.Now()})
+	lane.queue = append(lane.queue, event)
 	if lane.done == nil {
 		done := make(chan struct{})
 		lane.done = done
@@ -131,6 +159,13 @@ func (a *Agent) writeTeamEvent(event teamEvent) {
 		if !role.managed || role.manager || role.handle == "" {
 			continue
 		}
+		if event.only && !event.byPerson[role.id] {
+			continue
+		}
+		text := event.text
+		if event.byPerson[role.id] {
+			text = teams.StoppedByPerson
+		}
 		// The event answers what the member was last told by its manager, so
 		// the rail folds it into that thread's reply (internal/teams' thread.go).
 		err := teams.AppendTraffic(profile, role.id, teams.Entry{
@@ -139,24 +174,26 @@ func (a *Agent) writeTeamEvent(event teamEvent) {
 			From:    role.handle,
 			To:      teams.ToManager,
 			Member:  role.key,
-			Text:    event.text,
+			Text:    text,
 			State:   event.state,
 			Answers: a.teamAnswering(role.id),
+			// The run is the one that was current when the event was QUEUED;
+			// the conversation key is this conversation's name in this team.
+			Provenance: event.origin.provenance(role.key),
 		})
 		if err != nil || !role.wakes {
 			continue
 		}
-		switch event.state {
-		case teams.StateFinished, teams.StateFailed, teams.StateAsking:
+		if teamEventWakesManagerOf(role.root, event.state, text) {
 			// These wake the manager, so a manager nobody has open is opened
 			// (team_wakewatch.go).
-			a.rouseManager(profile, role)
+			a.rouseManager(profile, role, event.origin.provenance(role.key))
 		}
 	}
 }
 
 // rouseManager opens the manager of role's team if nothing holds it.
-func (a *Agent) rouseManager(profile string, role teamRole) {
+func (a *Agent) rouseManager(profile string, role teamRole, prov teams.Provenance) {
 	a.team.mu.Lock()
 	file := a.team.file
 	a.team.mu.Unlock()
@@ -168,7 +205,7 @@ func (a *Agent) rouseManager(profile string, role teamRole) {
 		return
 	}
 	if manager, ok := team.Member(team.Manager); ok {
-		a.teamRouse(profile, team, role.wakes, []teams.Member{manager}, "")
+		a.teamRouse(profile, team, role.wakes, []teams.Member{manager}, "", prov)
 	}
 }
 
@@ -190,19 +227,36 @@ func (a *Agent) settleTeamEvents() {
 // by the turn's own cleanup (agent.go) after the questions the turn raised are
 // retired, so a wait the turn ended inside is closed before the ending is said.
 func (a *Agent) teamTurnEnded(ctx context.Context, hub *eventHub) {
-	if !a.team.events.member.Load() {
+	if !a.team.events.member.Load() || a.config.Stage != nil {
 		return
 	}
 	a.dropOwedResume()
+	origin := turnOriginFrom(ctx)
 	if err := hub.turnError(); err != nil {
-		a.teamEventOwed(teams.StateFailed, "failed: "+firstLineTeam(err.Error()))
+		a.teamHandedCarried(origin)
+		a.teamEventOwed(origin, teams.StateFailed, "failed: "+firstLineTeam(err.Error()))
 		return
 	}
-	if ctx.Err() != nil {
-		a.teamEventOwed(teams.StateIdle, "stopped")
+	door, stopped := stopCause(ctx)
+	if stopped && (door == StopByPerson || door == StopByManager) {
+		// The handed work ends here: its manager is told, or stopped it itself.
+		a.teamEventOwedFor(origin, teams.StateIdle, "stopped", a.teamStoppedByPerson(door, a.teamHandedTake()))
 		return
 	}
-	a.teamEventOwed(teams.StateFinished, "finished")
+	if stopped && door == StopByPause {
+		// A PAUSE IS TEMPORARY: the handed work is not over, only waiting on
+		// the person (team_pause.go). Its ending is the plain "stopped", which
+		// wakes nobody, and Resume takes the work up again.
+		a.teamPauseCut(origin)
+		a.teamEventOwed(origin, teams.StateIdle, "stopped")
+		return
+	}
+	a.teamHandedCarried(origin)
+	if stopped {
+		a.teamEventOwed(origin, teams.StateIdle, "stopped")
+		return
+	}
+	a.teamEventOwed(origin, teams.StateFinished, "finished")
 }
 
 // dropOwedResume takes back a "no longer waiting" that has not been written
@@ -226,17 +280,22 @@ func (a *Agent) dropOwedResume() {
 // on the person" means: a permission prompt, an `ask`, a proposal the turn
 // waits for. The first one up is an event and the last one down is another;
 // the ones between are the same state and write nothing.
-func (a *Agent) teamAsking(q Question) func() {
+func (a *Agent) teamAsking(ctx context.Context, q Question) func() {
 	if !q.Blocking.Turn || !a.team.events.member.Load() {
 		return func() {}
 	}
+	// THE ORIGIN IS TAKEN HERE, from the context of the call that raised the
+	// question, and both the "asking" event and the "no longer waiting" one
+	// written when it comes down carry it. The second is written by whichever
+	// goroutine answers, perhaps in a later turn; it names the turn that asked.
+	origin := turnOriginFrom(ctx)
 	lane := &a.team.events
 	lane.mu.Lock()
 	lane.asking++
 	first := lane.asking == 1
 	lane.mu.Unlock()
 	if first {
-		a.teamEventOwed(teams.StateAsking, askingWords(q))
+		a.teamEventOwed(origin, teams.StateAsking, askingWords(q))
 	}
 	var once sync.Once
 	return func() {
@@ -246,7 +305,7 @@ func (a *Agent) teamAsking(q Question) func() {
 			last := lane.asking == 0
 			lane.mu.Unlock()
 			if last {
-				a.teamEventOwed(teams.StateRunning, "no longer waiting")
+				a.teamEventOwed(origin, teams.StateRunning, "no longer waiting")
 			}
 		})
 	}
@@ -356,7 +415,7 @@ func recentOf(log []teams.Entry) []teams.Entry {
 
 // teamBriefText is how many characters of a brief are delivered. A brief is
 // the whole assignment, so it is allowed more than a message.
-const teamBriefText = 12000
+const teamBriefText = teams.BriefTextMax
 
 // teamBriefLine is a [teams.KindStart] entry as the member it started is told
 // it: the manager's brief, marked as the manager's, on the new conversation's
@@ -364,19 +423,62 @@ const teamBriefText = 12000
 // manager wrote; every other reader is told nothing, because the interface
 // performs a start and the manager already knows what it asked for.
 func teamBriefLine(role teamRole, entry teams.Entry) string {
-	if role.manager || role.handle == "" || entry.From != teams.FromManager || entry.To != role.handle {
+	// The start that made this membership is its own by identity, whatever
+	// the member has been renamed to since; one written before that was kept
+	// is its own by the handle it was addressed to.
+	own := entry.To == role.handle || (role.startID != "" && entry.ID == role.startID)
+	if role.manager || role.handle == "" || entry.From != teams.FromManager || !own {
 		return ""
 	}
 	text := strings.TrimSpace(entry.Text)
 	if text == "" {
 		return ""
 	}
-	return teamBriefWord + teamNumber(entry) + ": " + indentAfterFirst(cutRunesTeam(text, teamBriefText))
+	word := teamBriefWord
+	if role.standby {
+		word = teamStandbyBriefWord
+	}
+	return word + teamNumber(entry) + ": " + indentAfterFirst(cutRunesTeam(text, teamBriefText))
 }
 
 // teamBriefWord opens the brief's line, beside "◆ from manager" and
 // "◆ directive from manager".
 const teamBriefWord = "◆ brief from manager"
+
+// teamStandbyBriefWord opens the start line of a member made on standby
+// ([teams.Member.Standby]). The same text that is an assignment to a started
+// member is a description of the role to this one, and a member told it under
+// "brief" began the work nobody had asked for yet, so the line says which it is.
+const teamStandbyBriefWord = "◆ your standing role from manager (what you are here for, not work to begin; work arrives as a directive)"
+
+// teamBriefChangedLine is a member's brief replaced in place (teams' brief.go),
+// told to that member only: "◆ brief changed by the person #12: …". It is the
+// whole new brief, which stands in place of the one it was started with.
+func teamBriefChangedLine(role teamRole, entry teams.Entry) string {
+	if role.manager || role.handle == "" || entry.To != role.handle {
+		return ""
+	}
+	text := strings.TrimSpace(entry.Text)
+	if text == "" {
+		return ""
+	}
+	return teamBriefChangedWord + teamBriefChanger(entry.From) + teamNumber(entry) + ": " + indentAfterFirst(cutRunesTeam(text, teamBriefText))
+}
+
+// teamBriefChangedWord opens a changed brief's line; teamBriefChanger names who.
+const teamBriefChangedWord = "◆ brief changed by "
+
+func teamBriefChanger(from string) string {
+	switch from {
+	case teams.FromYou:
+		return "the person"
+	case teams.FromManager:
+		return "manager"
+	case teams.FromSystem:
+		return "codeaf"
+	}
+	return "@" + strings.TrimPrefix(from, "@")
+}
 
 // teamCursorBefore is the cursor that reads id itself next: the id one below
 // it, zero-padded the way [teams.AppendTraffic] pads.

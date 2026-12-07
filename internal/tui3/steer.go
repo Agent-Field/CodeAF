@@ -127,6 +127,29 @@ type steerAgent interface {
 	Steer(words string) (<-chan session.Event, error)
 }
 
+// steerAsPerson splices words the person typed. Plain Steer is also the
+// engine's and runners' door and counts nobody, so a session in this process
+// is steered by the person's door ([session.Agent.SteerMessage]). A linked
+// engine's agent, and any wrapper around one, keeps plain Steer: its wire's
+// server takes a correction as the person's, and a wrapper's own Steer may
+// count the stream.
+func steerAsPerson(agent steerAgent, words string) (<-chan session.Event, error) {
+	if local, ok := agent.(*session.Agent); ok {
+		return local.SteerMessage(session.Submission{Text: words})
+	}
+	return agent.Steer(words)
+}
+
+// followUpAsPerson queues words the person typed, by the person's door
+// ([session.Agent.FollowUpMessage]) on a session in this process, for
+// [steerAsPerson]'s reasons.
+func followUpAsPerson(agent Agent, text string) (<-chan session.Event, error) {
+	if local, ok := agent.(*session.Agent); ok {
+		return local.FollowUpMessage(session.Submission{Text: text})
+	}
+	return agent.FollowUp(text)
+}
+
 // steerable reports whether this session has the verb at all.
 func (a *app) steerable() bool {
 	_, ok := a.agent.(steerAgent)
@@ -248,7 +271,14 @@ func (a *app) steerParkOffered() bool {
 // tool row opened, nothing at all ([app.bargeIn] reads the same signal for the
 // same reason).
 func (a *app) steerIn() tea.Cmd {
+	return a.steerInChecked(false)
+}
+
+func (a *app) steerInChecked(ownershipRead bool) tea.Cmd {
 	if !a.steerAvailable() {
+		if ownershipRead {
+			return a.enterCheckedLine(true)
+		}
 		// THE KEY IS ABSENT WHEREVER IT CANNOT WORK, and absent means it does
 		// nothing at all rather than saying it cannot (spellout.go's [app.spellKey]
 		// states it). Swallowing is safe because this chord carries no text —
@@ -256,13 +286,16 @@ func (a *app) steerIn() tea.Cmd {
 		// bottom of input.go's router would have done nothing with it anyway.
 		return nil
 	}
+	if !ownershipRead && a.needsOwnershipRead() {
+		return a.checkBeforeSendWith(func() tea.Cmd { return a.steerInChecked(true) })
+	}
 	a.noticeEvent(eventSteered)
 	waiting := len(a.parks)
 	// The mark is deliberately not passed, for [app.bargeIn]'s reason: ctrl+enter
 	// is the gesture that means "queue it for after this turn" and this one means
 	// "and also this" — a chord that did both would be one keystroke making two
 	// decisions (followup.go).
-	cmd := a.enterLine()
+	cmd := a.enterCheckedLine(ownershipRead)
 	if len(a.parks) == waiting {
 		// The road did something other than park. The turn is left alone and the
 		// words went wherever that road sends them, which is the guard above said
@@ -351,7 +384,7 @@ func (a *app) promoteParked(at int) tea.Cmd {
 	// carry is the message as it was parked (pastechip.go).
 	spoken := one.spoken()
 	return func() tea.Msg {
-		ch, err := agent.Steer(spoken)
+		ch, err := steerAsPerson(agent, spoken)
 		return steeredMsg{words: one.text, park: one, ch: ch, err: err}
 	}
 }
@@ -417,11 +450,8 @@ func (a *app) tookSteer(msg steeredMsg) tea.Cmd {
 // typingHint is the send half of the running-turn hint while there is something
 // in the box or on the tray.
 //
-// It teaches plain enter first, then the queue key where the terminal can send
-// it and there are words to queue. THE STOP-AND-SEND CHORD IS NOT NAMED HERE,
-// by the owner's call (2026-09-30): `ctrl+shift+enter` still stops and sends
-// (bargein.go) and the key sheet lists it, but the slot it held on this line
-// went to the queue key, which is pressed far more often.
+// It teaches plain enter first, then the queue key where the terminal can send it and
+// there are words to queue.
 //
 //	enter steers it in · ctrl+enter queue
 var steerShortHint = "enter " + steerSendWord
@@ -459,6 +489,9 @@ func (a *app) runSendOffered() bool {
 // the same predicate as its key, so a word in this line is a working gesture on
 // the frame that drew it.
 func (a *app) runHint() string {
+	if a.conversationOpening {
+		return "esc cancel opening"
+	}
 	if a.questionWriting() {
 		// WHILE THE BOX IS A QUESTION'S, THE QUESTION'S ROW IS THE HINT.
 		// `enter steers it in · esc interrupt` over a box whose enter answers
@@ -485,6 +518,16 @@ func (a *app) runHint() string {
 // Idle controls yield from the left to commands and home; running hints keep
 // their existing priority from the left. Every step removes at least one clause.
 func (a *app) hintShorter(slot string) string {
+	switch slot {
+	case recallKeysWord:
+		return "↑↓ history · esc draft"
+	case "↑↓ history · esc draft":
+		return "↑↓ history"
+	case copyKeysWord:
+		return "v select · enter copy · esc"
+	case "v select · enter copy · esc":
+		return "enter copy · esc"
+	}
 	// THE OFFER'S OWN CLAUSE SURVIVES THE TURN'S. It is appended to a running
 	// turn's keys, and the generic rule below cannot shorten a line that extends
 	// the run hint without deleting the whole row. So while the grace is open the

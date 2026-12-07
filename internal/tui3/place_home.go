@@ -13,7 +13,7 @@ import (
 
 // ── THE HOME PLACE ──────────────────────────────────────────────────────────
 //
-// THIS FILE IS HOME AS A PLACE (docs/design/home-rethink/ARCHITECTURE.md): the
+// THIS FILE IS HOME AS A PLACE: the
 // switcher it reads, the verbs its rows offer, and the card beside a typed
 // search. The reading is switcher.go's and is PURE; the frame
 // around it is the router's and knows no place by name; nothing here switches on
@@ -212,6 +212,13 @@ func (a *app) homeReadingVerbs(line homeLine, row switcherRow) []verb {
 
 		verbs = append(verbs, a.homeSwitchVerb(line, row, v))
 	}
+	// THE COPIES COME FROM THE DIRECTORY'S READING, NOT FROM THE SWITCHER'S ROW,
+	// so they are the one verb this function names itself: the reading of the
+	// row has no way to know them, and the cell that carries them is the same
+	// row the strip is about (homepanel_continue.go's [app.keptTurnsVerb]).
+	if v, ok := a.keptTurnsVerb(line); ok && row.kind == switcherConversation {
+		verbs = append(verbs, v)
+	}
 	return verbs
 }
 
@@ -367,10 +374,25 @@ func (placeHome) close(a *app)        { a.dropHome() }
 // body is home's own column, and the pane map beside it: two facts per row, so
 // the hit is a [homeMark] rather than a line number.
 func (placeHome) body(a *app, width, room int) []placeRow {
+	// A QUESTION ABOUT A CHAT ON ANOTHER MACHINE TAKES THE BODY when there is no
+	// column to draw its card in (homepanel_continue.go's [app.machineScreen]).
+	if screen := a.machineScreen(width); screen != nil {
+		rows := make([]placeRow, len(screen))
+		for i, text := range screen {
+			rows[i] = placeRow{text: text, hit: homeMark{line: -1, pane: -1}}
+		}
+		return rows
+	}
 	// AT REST THE BODY IS THE GRID (homegrid.go), and its shape is settled
 	// before it is drawn: the column count, the width and the room all decide
 	// which rows exist — a whisper wraps at its column's width — so any of them
 	// moving is a rebuild, and the lines are made again only when one moved.
+	_, stacked := a.homeStacked()
+	var strip []placeRow
+	if (!a.home.searching() || a.addMachine.open) && !a.home.phone && !stacked {
+		strip = a.standingStrip(width, room)
+	}
+	room -= len(strip)
 	if cols := homeGridCols(width); !a.home.searching() && !a.home.phone &&
 		(room != a.home.room || cols != a.home.cols || width != a.home.gridWidth) {
 		a.home.room, a.home.cols, a.home.gridWidth = room, cols, width
@@ -378,8 +400,8 @@ func (placeHome) body(a *app, width, room int) []placeRow {
 	}
 	// AN ERRAND HOLDING THE KEYBOARD STACKS OVER THE GRID, which has no pane
 	// column to draw it in ([app.homeStacked]); [app.homeBody] draws that shape.
-	if _, stacked := a.homeStacked(); a.home.gridOn() && !stacked {
-		return a.homeGridRows(width, room, a.pal)
+	if a.home.gridOn() && !stacked {
+		return append(a.homeGridRows(width, room, a.pal), strip...)
 	}
 	left, right := homeColumns(width)
 	// THE HEIGHT REACHES THE READING HERE AND NOWHERE ELSE. It is the same law
@@ -401,7 +423,7 @@ func (placeHome) body(a *app, width, room int) []placeRow {
 			hit:  homeMark{line: drawn.hit, pane: drawn.pane},
 		})
 	}
-	return rows
+	return append(rows, strip...)
 }
 
 // ownFrame is home's own, for two reasons and not one. Below sixty columns this
@@ -564,6 +586,10 @@ func (placeHome) key(a *app, msg tea.KeyPressMsg) tea.Cmd {
 // while the cursor is on that exchange's row, so walking away can never leave
 // the arrows moving a pane nobody is looking at ([app.settleExchangeFocus]).
 func (placeHome) owns(a *app, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if a.pair.open {
+		return a.pairKey(msg), true
+	}
+
 	if cmd, took := a.homeSheetKeyFirst(msg); took {
 		return cmd, true
 	}
@@ -576,6 +602,21 @@ func (placeHome) owns(a *app, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	// chord at all — there is no `alt` on a phone to press.
 	if cmd, took := a.placeTargetKey(msg); took {
 		return tea.Batch(cmd, a.syncHomeCompletion(true)), true
+	}
+	// AND THE ADD-MACHINE CARD'S CHORD, which is the router's to swallow unless
+	// it is claimed here: where the card is drawn, or to explain why moving
+	// chats is unavailable before the router quietly swallows the chord.
+	if msg.String() == addMachineKey && (a.addMachineWanted() || a.cellsUnavailable != "") {
+		return a.toggleAddMachine(), true
+	}
+	if cmd, took := a.addMachineInputKey(msg); took {
+		return cmd, true
+	}
+	if cmd, took := a.resumeKeyHandler(msg.String()); took {
+		return cmd, true
+	}
+	if msg.String() == deviceKey && a.devicesWanted() {
+		return a.bringWork(), true
 	}
 	a.settleExchangeFocus()
 	ex := a.paneExchange()
@@ -592,4 +633,17 @@ func (placeHome) owns(a *app, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	a.sweepExchanges()
 	a.touch()
 	return cmd, true
+}
+
+func (placeHome) caretRow(a *app, width int, rows []placeRow) (int, int, bool) {
+	if !a.addMachineWanted() || !a.addMachine.open || !a.addMachine.focused {
+		return -1, 0, false
+	}
+	for i, row := range rows {
+		if mark, ok := row.hit.(homeMark); ok && mark.addMachine == addMachineInput {
+			_, column := a.addMachineLine(width-homeGridMargin, a.pal)
+			return i, homeGridMargin + column, true
+		}
+	}
+	return -1, 0, true
 }

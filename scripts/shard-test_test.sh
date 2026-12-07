@@ -78,4 +78,63 @@ set -e
 [ "$status" -eq 2 ]
 case "$output" in *'-definitely-not-a-go-test-flag'*) ;; *) printf 'unsupported flag was not named: %s\n' "$output" >&2; exit 1 ;; esac
 
+# Listed tests and reported results differ: the run fails and names both sides,
+# whatever the locale, instead of exiting with no result line.
+set +e
+output="$(LC_ALL=en_US.UTF-8 SHARDS=2 SHARD_FIXTURE_MISMATCH=1 run_fixture -timeout 5s 2>&1)"
+status=$?
+set -e
+[ "$status" -eq 1 ]
+case "$output" in
+	*'missing: TestCharlieCanFail'*'extra: TestaGhost'*) ;;
+	*) printf 'a mismatch was not reported by name:\n%s\n' "$output" >&2; exit 1 ;;
+esac
+case "$output" in
+	*'FAIL  '*'failing: '*'TestCharlieCanFail'*) ;;
+	*) printf 'a mismatch left no failing summary:\n%s\n' "$output" >&2; exit 1 ;;
+esac
+
+# THE RUNNER TAKES ITS SHARDS' PROCESSES WITH IT WHEN IT ENDS. A test that
+# leaves a child behind, and a run interrupted mid-shard, both used to leave
+# processes running after the runner had gone.
+gone() {
+	local stat
+	stat="$(ps -o stat= -p "$1" 2>/dev/null || true)"
+	case "$stat" in '' | Z*) return 0 ;; *) return 1 ;; esac
+}
+all_gone_within() {
+	local seconds="$1" file="$2" pid tries=0
+	while [ "$tries" -lt $((seconds * 10)) ]; do
+		local alive=
+		while IFS= read -r pid; do
+			if ! gone "$pid"; then alive="$alive $pid"; fi
+		done <"$file"
+		if [ -z "$alive" ]; then return 0; fi
+		sleep 0.1
+		tries=$((tries + 1))
+	done
+	printf 'still alive after the runner ended:%s\n' "$alive" >&2
+	while IFS= read -r pid; do kill -9 "$pid" 2>/dev/null || true; done <"$file"
+	return 1
+}
+
+pids="$tmp/stray.pids"
+SHARDS=2 SHARD_FIXTURE_PIDS="$pids" run_fixture -timeout 5s >/dev/null
+[ "$(wc -l <"$pids" | tr -d ' ')" -eq 2 ]
+all_gone_within 5 "$pids"
+
+pids="$tmp/interrupted.pids"
+: >"$pids"
+(cd "$fixture" && SHARDS=2 SHARD_FIXTURE_PIDS="$pids" SHARD_FIXTURE_SLEEP=60s exec "$runner" -timeout 2m ./) >/dev/null 2>&1 &
+runner_pid=$!
+tries=0
+while [ "$(wc -l <"$pids" | tr -d ' ')" -lt 2 ]; do
+	tries=$((tries + 1))
+	if [ "$tries" -gt 600 ]; then printf 'the interrupted run never started its shards\n' >&2; exit 1; fi
+	sleep 0.1
+done
+kill -TERM "$runner_pid"
+wait "$runner_pid" || true
+all_gone_within 5 "$pids"
+
 printf 'shard-test acceptance: ok\n'

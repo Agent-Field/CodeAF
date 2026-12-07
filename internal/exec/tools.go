@@ -3,11 +3,9 @@ package exec
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -19,13 +17,17 @@ import (
 	"unicode/utf8"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/ctxbudget"
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/rtk"
+	commandshell "github.com/Agent-Field/codeaf/internal/shell"
 	"github.com/Agent-Field/codeaf/internal/store"
+	"github.com/Agent-Field/codeaf/internal/textfile"
 )
 
 // The base tool set is five tools, and the count is the design. Pull-only
@@ -119,7 +121,7 @@ const (
 // one-line JSON dump is the opposite — a single line of megabytes, inside any
 // line cap, which the byte cap is the only thing standing in front of.
 //
-// Two thousand is the number pi settled on independently, and it is where a
+// Two thousand lines is where a
 // listing stops being read and starts being searched: past it the right move is
 // never "read more", it is grep, and the notice says where to grep.
 const maxResultLines = 2000
@@ -292,20 +294,30 @@ func (c truncation) notice() string {
 // the window that was kept, so a model that keeps issuing it walks the file at
 // a pace its context can hold.
 func (c truncation) command() string {
+	// K3/I0: the notice is shell input. Native separators otherwise disappear
+	// as escapes, and a separate scratch folder may contain shell punctuation.
+	// Unix command bytes stay unchanged at this platform conversion door.
+	path := filepath.ToSlash(c.spill.path)
+	if filepath.IsAbs(c.spill.path) {
+		path = commandshell.ListPath(c.spill.path)
+	}
+	if path != c.spill.path || filepath.Separator == '\\' && strings.ContainsAny(path, " \t\r\n'\"`$;&|<>()[]{}*?!#~") {
+		path = "'" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'"
+	}
 	switch {
 	case c.keptLines == 0 && c.tail:
 		return fmt.Sprintf("read that line from the start with sh: sed -n '%dp' %s | head -c %d",
-			c.totalLines, c.spill.path, c.byteWindow)
+			c.totalLines, path, c.byteWindow)
 	case c.keptLines == 0:
 		return fmt.Sprintf("read on with sh: sed -n '1p' %s | cut -b %d-%d",
-			c.spill.path, len(c.kept)+1, len(c.kept)+c.byteWindow)
+			path, len(c.kept)+1, len(c.kept)+c.byteWindow)
 	case c.tail:
 		first := c.totalLines - c.keptLines + 1
 		window := min(c.lineWindow, first-1)
-		return fmt.Sprintf("read the start with sh: sed -n '1,%dp' %s", window, c.spill.path)
+		return fmt.Sprintf("read the start with sh: sed -n '1,%dp' %s", window, path)
 	default:
 		return fmt.Sprintf("continue with sh: sed -n '%d,%dp' %s",
-			c.keptLines+1, c.keptLines+c.lineWindow, c.spill.path)
+			c.keptLines+1, c.keptLines+c.lineWindow, path)
 	}
 }
 
@@ -807,6 +819,11 @@ func (t *Toolbox) Definitions() []ai.ToolDefinition {
 			"urls": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "page urls to fetch"},
 			"n":    prop("integer", "max search results, default 6"),
 		}),
+	}
+	// An unavailable shell has no schema; direct callers still get the shared
+	// installation remedy before a process or background job can be created.
+	if _, err := commandshell.Bash(); err != nil {
+		definitions = definitions[1:]
 	}
 	// Stratum 2: the door to the optional families. Its presence follows the
 	// machine's wiring and nothing else, so it is in the same slot on every turn
@@ -1376,7 +1393,7 @@ func (t *Toolbox) openSpill() (io.WriteCloser, string, bool) {
 	if err != nil {
 		return nil, "", false
 	}
-	return file, shown, true
+	return file, filepath.ToSlash(shown), true
 }
 
 // decaySpill preserves a decaying observation's full body under the
@@ -1401,7 +1418,7 @@ func (t *Toolbox) writeObs(name, content string) (string, bool) {
 	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
 		return "", false
 	}
-	return shown, true
+	return filepath.ToSlash(shown), true
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
@@ -1447,8 +1464,14 @@ func shellCommandOf(call ai.ToolCall) string {
 	if call.Function.Name != "sh" {
 		return ""
 	}
+	return ShellCommand(call.Function.Arguments)
+}
+
+// ShellCommand returns the command an sh call will run, in the same form used
+// by the toolbox, so a caller can check the line before dispatch.
+func ShellCommand(arguments string) string {
 	var args map[string]any
-	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
+	if err := json.Unmarshal([]byte(arguments), &args); err != nil {
 		return ""
 	}
 	return shellCommand(args)
@@ -1458,6 +1481,19 @@ func (t *Toolbox) sh(ctx context.Context, args map[string]any) Result {
 	command := shellCommand(args)
 	if command == "" {
 		return errorf("sh needs cmd")
+	}
+	// No person is asked in this loop, so a change of who may reach something
+	// is refused rather than run (internal/approval's access.go).
+	if rule, hit := approval.CommandChangesAccess(command); hit {
+		return errorf("%s", approval.AccessChangeRefusal(rule))
+	}
+	// Nor does it stop a process it did not start (processgroup's
+	// signalguard.go).
+	if why := processgroup.SignalRefusal(command, executor.AgentMarkers(ctx)); why != "" {
+		return errorf("%s", why)
+	}
+	if _, err := commandshell.Bash(); err != nil {
+		return errorf("%s", err)
 	}
 	if boolArg(args, "bg") {
 		// A background job is deliberately never compressed. Its output is
@@ -1510,6 +1546,9 @@ type shellRun struct {
 	// bounded says the body was cut as it streamed and already carries its own
 	// truncation notice naming the file the whole output went to.
 	bounded bool
+	// refused keeps discovery errors in the shared remedy's exact words, before
+	// any process has started or produced an exit status.
+	refused bool
 }
 
 // trustworthy asks whether a wrapped run may stand as the answer.
@@ -1537,6 +1576,9 @@ func (r shellRun) trustworthy(class rtk.Class) bool {
 // comes off the front. bounded rides along so the turn boundary does not cut an
 // already-cut body a second time.
 func (r shellRun) result(seconds int) Result {
+	if r.refused {
+		return Result{Content: r.err.Error(), IsError: true, shape: shapeCommand}
+	}
 	if r.timedOut {
 		out := errorf("command timed out after %ds. Partial output:\n%s", seconds, r.body)
 		out.shape, out.bounded, out.timedOut = shapeCommand, r.bounded, true
@@ -1565,18 +1607,21 @@ func (r shellRun) result(seconds int) Result {
 // resolved rtk when this is a wrapped run and empty otherwise; a rewritten line
 // calls rtk by bare name, so its shelf goes on PATH here.
 func (t *Toolbox) runShell(ctx context.Context, command string, seconds int, rtkBin string) shellRun {
+	bash, err := commandshell.Bash()
+	if err != nil {
+		return shellRun{err: err, exitCode: 127, refused: true}
+	}
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 	defer cancel()
 	var environment []string
-	// The login shell may rewrite inherited PATH while reading its profile.
-	// Export inside that shell so a shelf is added without changing the rest of
-	// the environment; the bare path still runs without a shelf.
+	// The Unix login shell may rewrite PATH while reading its profile. Export
+	// shelves inside that shell; Windows inherits PATH without a login profile.
 	if t.history != nil {
 		if bin, err := store.SkillsBinDir(); err == nil {
 			environment = os.Environ()
 			environment = replaceEnv(environment, "CODEAF_SKILLS_BIN", bin)
 			environment = replaceEnv(environment, env.Legacy("CODEAF_SKILLS_BIN"), bin)
-			command = "export PATH=\"${CODEAF_SKILLS_BIN:?}:$PATH\"\n" + command
+			command = commandshell.PathExport("CODEAF_SKILLS_BIN", bin) + command
 		}
 	}
 	if rtkBin != "" {
@@ -1585,7 +1630,7 @@ func (t *Toolbox) runShell(ctx context.Context, command string, seconds int, rtk
 		}
 		environment = replaceEnv(environment, "CODEAF_RTK_BIN", filepath.Dir(rtkBin))
 		environment = replaceEnv(environment, env.Legacy("CODEAF_RTK_BIN"), filepath.Dir(rtkBin))
-		command = "export PATH=\"${CODEAF_RTK_BIN:?}:$PATH\"\n" + command
+		command = commandshell.PathExport("CODEAF_RTK_BIN", filepath.Dir(rtkBin)) + command
 	}
 	// A COMMAND THE MODEL RUNS MUST NOT REACH THE TMUX SERVER HOSTING CODEAF,
 	// and here the bare path used to hand the child its parent's whole
@@ -1593,24 +1638,14 @@ func (t *Toolbox) runShell(ctx context.Context, command string, seconds int, rtk
 	// names a private socket directory even in that nil case (tools.go).
 	environment = JobShellEnv(environment)
 
-	cmd := exec.CommandContext(runCtx, "bash", "-lc", command)
-	cmd.Dir = t.workspace.Root()
-	cmd.Env = environment
 	// A command that leaves a background child sharing its stdout used to hang
 	// the whole run: killing bash at the timeout is not enough, because Wait
 	// blocks until every inherited pipe writer exits, and a scheduler goroutine
-	// stuck there wedges the graph silently and forever. The process group
-	// makes the timeout kill reach grandchildren, and WaitDelay force-closes
-	// the pipes shortly after bash itself is gone for anything that survives —
-	// a stuck tool call must cost its timeout, never the run.
-	processgroup.Configure(cmd)
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return os.ErrProcessDone
-		}
-		return processgroup.Kill(cmd.Process.Pid)
-	}
-	cmd.WaitDelay = 3 * time.Second
+	// stuck there wedges the graph silently and forever. The executor puts the
+	// command in its own process group so the timeout kill reaches grandchildren,
+	// and WaitDelay force-closes the pipes shortly after bash itself is gone for
+	// anything that survives — a stuck tool call must cost its timeout, never
+	// the run.
 	// Collected rather than read whole. A command inside a fifteen-minute call
 	// may print hundreds of megabytes and all but twelve kilobytes of them are
 	// discarded a line later; the collector keeps only the part that survives,
@@ -1628,31 +1663,38 @@ func (t *Toolbox) runShell(ctx context.Context, command string, seconds int, rtk
 	// than that. Everything past the first is teed to a file as it arrives, so
 	// the notice that ends up in context names a command that actually works.
 	collected := newCappedOutput(strip, t.budgets.spill, t.budgets.preview, t.openSpill)
-	cmd.Stdout, cmd.Stderr = collected, collected
-	err := cmd.Run()
+	res, err := executor.For(runCtx).In(t.workspace.Root()).Exec(runCtx, executor.ExecRequest{
+		Argv: append([]string{bash}, commandshell.ForegroundArgs(bash, command)...), Env: environment,
+		WaitDelay: 3 * time.Second, Combined: true, Stream: true,
+	}, func(c executor.Chunk) { _, _ = collected.Write(c.Data) })
+	if res.Status != "" {
+		err = res.Failure() // the process ran: its own status is the outcome
+	}
 	run := shellRun{body: collected.String(), bounded: collected.truncated(),
-		err: err, exitCode: exitCode(cmd, err)}
+		err: err, exitCode: exitCode(res, err)}
 	run.timedOut = runCtx.Err() == context.DeadlineExceeded
-	run.detached = errors.Is(err, exec.ErrWaitDelay)
+	run.detached = res.PipesForced
 	return run
 }
 
-func exitCode(cmd *exec.Cmd, err error) int {
-	if err == nil {
+func exitCode(res executor.ExecResult, err error) int {
+	switch {
+	case err == nil:
 		return 0
+	case res.Status == "":
+		return -1 // never started
 	}
-	if cmd.ProcessState != nil {
-		if code := cmd.ProcessState.ExitCode(); code >= 0 {
-			return code
-		}
-	}
-	return -1
+	return res.Exit
 }
 
 func (t *Toolbox) write(args map[string]any) Result {
-	path, text := stringArg(args, "path"), stringArg(args, "text")
+	path := stringArg(args, "path")
 	if path == "" {
 		return errorf("write needs path")
+	}
+	text, ok := args["text"].(string)
+	if !ok {
+		return errorf("write needs text as a string (use text, not content; an empty string is allowed)")
 	}
 	full, err := t.workspace.Resolve(path)
 	if err != nil {
@@ -1661,7 +1703,15 @@ func (t *Toolbox) write(args map[string]any) Result {
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return errorf("could not create directory: %v", err)
 	}
-	if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
+	original, err := textfile.ReadForWrite(full)
+	if err != nil && !os.IsNotExist(err) {
+		return errorf("could not read %s: %v", path, err)
+	}
+	content, err := textfile.WriteContent(original, text)
+	if err != nil {
+		return errorf("could not write %s: %v", path, err)
+	}
+	if err := os.WriteFile(full, content, 0o644); err != nil {
 		return errorf("could not write %s: %v", path, err)
 	}
 	t.workspace.Record(t.leaf, full)
@@ -1684,8 +1734,7 @@ type replacement struct {
 // model was remembering. Batched, it is one call, one read, one write, and one
 // sentence back.
 //
-// The semantics that make batching safe are the ones pi settled on and they are
-// all consequences of a single rule: every old is matched against the ORIGINAL
+// Batching is safe because of a single rule: every old is matched against the ORIGINAL
 // file, never against the file as the previous edits in this same call left it.
 // A model writing five edits is looking at one file — the one it read — and
 // matching against a moving target would mean the third edit had to be written
@@ -1716,7 +1765,18 @@ func (t *Toolbox) edit(args map[string]any) Result {
 	if err != nil {
 		return errorf("could not read %s: %v", path, err)
 	}
-	body := string(data)
+	body, encoding, err := textfile.Decode(data)
+	if err != nil {
+		return errorf("could not read %s: %v", path, err)
+	}
+	ending := textfile.DetectLineEnding(body)
+	if encoding.PreserveLineEndings() {
+		body = textfile.NormalizeToLF(body)
+		for i := range edits {
+			edits[i].old = textfile.NormalizeToLF(edits[i].old)
+			edits[i].new = textfile.NormalizeToLF(edits[i].new)
+		}
+	}
 	// Every span is located in the original before any of them is applied, which
 	// is what makes the edits independent and what lets an overlap be a refusal
 	// rather than a race between two Replace calls.
@@ -1751,7 +1811,11 @@ func (t *Toolbox) edit(args map[string]any) Result {
 		at = s.end
 	}
 	updated.WriteString(body[at:])
-	if err := os.WriteFile(full, []byte(updated.String()), 0o644); err != nil {
+	content := updated.String()
+	if encoding.PreserveLineEndings() {
+		content = textfile.RestoreLineEndings(content, ending)
+	}
+	if err := os.WriteFile(full, encoding.Encode(content), 0o644); err != nil {
 		return errorf("could not write %s: %v", path, err)
 	}
 	t.workspace.Record(t.leaf, full)
@@ -1949,6 +2013,10 @@ const AllowProviderKeysInShell = "CODEAF_ALLOW_PROVIDER_KEYS_IN_SHELL"
 // reads it without exporting it — so stripping the environment is the whole
 // fix; there is nothing there to leave behind.
 //
+// AND WHAT APPLIES TO A PROVIDER KEY APPLIES TO EVERY OTHER CREDENTIAL. The same
+// opt-in keeps them, for a machine whose only GitHub login is GH_TOKEN and whose
+// agent shells have to use it.
+//
 // A NIL SLICE IS THE PARENT'S ENVIRONMENT. runShell and the background-job
 // registry leave cmd.Env unset on the benchmarked bare path, which inherits
 // everything; the caller must now hand a real, stripped environment, so a nil
@@ -1961,8 +2029,30 @@ func JobShellEnv(environment []string) []string {
 	environment = replaceEnv(environment, "TMUX_TMPDIR", jobTmuxDir())
 	if env.Get(AllowProviderKeysInShell) == "" {
 		environment = withoutEnv(environment, config.ProviderKeyEnvNames()...)
+		environment = withoutSecretEnv(environment)
 	}
 	return environment
+}
+
+// withoutSecretEnv drops what is named like a credential, by the same reading the
+// credential floor uses (internal/approval's SecretEnvName).
+//
+// THE ENGINE KEEPS ITS OWN COPY. It reads GH_TOKEN and its siblings from its own
+// process and hands a token to one git call at a time, so its GitHub calls, pushes
+// and publishing are unaffected. A shell's `gh` signs in from its own store, and
+// ssh reaches its agent through SSH_AUTH_SOCK, which is not named like a secret.
+//
+// A SECRET THE PERSON PUT IN THE VAULT STILL ARRIVES. The executor adds those
+// after this ([executor.Local]), because keeping one there is a person saying this
+// project's commands may have it.
+func withoutSecretEnv(environment []string) []string {
+	kept := make([]string, 0, len(environment))
+	for _, entry := range environment {
+		if name, _, _ := strings.Cut(entry, "="); !approval.SecretEnvName(name) {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 // withoutEnv drops the named variables from an environment slice. It is

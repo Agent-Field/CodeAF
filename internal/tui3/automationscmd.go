@@ -72,6 +72,7 @@ func (a *app) automationsCommand(rest string) tea.Cmd {
 			Workspace: a.automationWorkspace(),
 			Schedule:  automation.Schedule{Zone: a.autos.Zone},
 			Origin:    automation.Origin{Transcript: a.file},
+			CreatedBy: automation.PersonCreator(),
 		}
 		now := a.now()
 		item, err := cmd.Apply(base, now)
@@ -209,7 +210,6 @@ func (a *app) confirmTypedAutomation(item automation.Automation, next time.Time,
 	question.Head = head
 	question.Reason = typedReason
 	question.Blocking = session.Blocking{}
-	question.Input = session.InputShape{}
 	question.Asked = now
 	a.raiseQuestion(questionShown{
 		question: question,

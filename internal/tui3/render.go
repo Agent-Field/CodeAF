@@ -237,7 +237,7 @@ func (a *app) visible(width int) []row {
 	return a.rows
 }
 
-// layout is THE SPACING LAW (docs/CHAT-V3.md D11), and it is a law because it
+// layout is THE SPACING LAW, and it is a law because it
 // is enforced in exactly one place. Every blank row on this surface is emitted
 // by the four rules below and by nothing else — no entry appends one, no
 // renderer leaves one behind (see [trimBlanks]):
@@ -305,7 +305,11 @@ func (a *app) layout(width int) []row {
 		if !ok {
 			line, ok = a.ellipsis()
 			if ok && !a.workFoldOpen(a.conversation(), a.turn) && !a.unfolded[a.turn] {
-				line = a.activityLine("  " + a.shimmer("Working"))
+				word := "Working"
+				if a.conversationOpening {
+					word = conversationOpeningState
+				}
+				line = a.activityLine("  " + a.shimmer(word))
 			}
 		}
 	}
@@ -406,17 +410,20 @@ func (a *app) deckRows(d deck, width int) ([]row, bool) {
 	if len(lives) > 0 {
 		showActivity = false
 	}
+	appendVirtualDisclosure := func(f workfold) {
+		if wasUser || wasBlock {
+			gap()
+		}
+		out = append(out, row{text: a.pal.dim(fit(a.workfoldLabel(d, f), max(0, width-workIndentCols(width)))), entry: -1, hit: hitWorkFold, turn: f.key})
+		if a.workFoldOpen(d, f.key) {
+			out = append(out, a.completionRows(f.completions, max(0, width-workIndentCols(width)))...)
+		}
+		wasCluster, wasBlock, wasUser, wasNote = true, false, false, false
+	}
 	for i := 0; i < len(es); i++ {
 		e := &es[i]
 		if f, ok := folds[i]; ok && f.virtual {
-			if wasUser || wasBlock {
-				gap()
-			}
-			out = append(out, row{text: a.pal.dim(fit(a.workfoldLabel(d, f), max(0, width-workIndentCols(width)))), entry: -1, hit: hitWorkFold, turn: f.key})
-			if a.workFoldOpen(d, f.key) {
-				out = append(out, a.completionRows(f.completions, max(0, width-workIndentCols(width)))...)
-			}
-			wasCluster, wasBlock, wasUser, wasNote = true, false, false, false
+			appendVirtualDisclosure(f)
 		}
 		if e.completion != nil {
 			continue
@@ -624,6 +631,13 @@ func (a *app) deckRows(d deck, width int) ([]row, bool) {
 			end := i + 1
 			for end < len(es) && es[end].kind == entryDone {
 				end++
+			}
+			// Later landings can own disclosures too, even when the whole
+			// batch suppresses their superseded decision cards.
+			for at := i + 1; at < end; at++ {
+				if f, ok := folds[at]; ok && f.virtual {
+					appendVirtualDisclosure(f)
+				}
 			}
 			if cards := a.doneCluster(d, nil, i, end, width); len(cards) > 0 {
 				gap()
@@ -2084,6 +2098,15 @@ const (
 	// a narrow frame gives up a number rather than the one segment saying that
 	// the session has stopped and is waiting for them.
 	segQuestions
+	// segFiles is `files arriving · 40 of 112 MB` while workspace files arrive in
+	// the background after the chat opens, or the plain-words failure and retry
+	// when they could not arrive (C2, C4).
+	segFiles
+	// segSeal is `not sealed`, drawn while the last seal of the conversation's
+	// calls failed and never otherwise (sealseam.go). It is not in
+	// [dropOrder]: a narrow frame gives up a number before the fact that there
+	// is nothing to rewind to.
+	segSeal
 	segState
 	segCount
 )
@@ -2447,24 +2470,22 @@ func (a *app) servedRiderAt(width int) string {
 // It never carries a rate. How fast the machine is writing is a claim about now
 // and stands beside the state word instead ([app.liveRiderAt]).
 //
-// IT IS WHOLE OR NOTHING, AND IT DOES NOT AGE OUT. Until 2026-09-17 it was
-// ` · via deepinfra`, said as `· deepinfra` on a tight line and gone ten
-// minutes after the last answer ([servedWindow]). The owner ruled that the
-// machine is written beside the model as one word — `deepseek-v4.1-flash
-// (baidu)` — and that the last machine to answer stays named until another
-// does: a conversation read half an hour later still ran on that machine.
-// The sheet's `served` row keeps the window, because the figures beside its
-// name are about one answer ([app.servedRiderAt]).
+// IT IS WHOLE OR NOTHING, AND IT DOES NOT AGE OUT. Until 2026-09-17 it was ` · via
+// deepinfra`, said as `· deepinfra` on a tight line and gone ten minutes after the last
+// answer ([servedWindow]). The machine is written beside the model as one word —
+// `deepseek-v4.1-flash (baidu)` — and that the last machine to answer stays named until
+// another does: a conversation read half an hour later still ran on that machine. The
+// sheet's `served` row keeps the window, because the figures beside its name are about one
+// answer ([app.servedRiderAt]).
 //
-// IT IS DRAWN WHOEVER SERVED, AND THAT IS THE OWNER'S OWN RULING (2026-09-09).
-// It used to go silent when the server's name was already inside the model id —
-// `z-ai/glm-5.3-flash` answered by z-ai — on the argument that the reader
-// already had the word. On this line they do not: the seam spells the model as
-// its BASENAME ([modelBase]), so the vendor half of the id is not on the screen
-// at all, and a rider that appeared for one endpoint and vanished for another
-// read as the sighting having been lost rather than as the vendor having served
-// its own model. The sheet's `served` row keeps the old rule, because the row
-// above it there is the model's WHOLE routing address (statusdeck.go).
+// IT IS DRAWN WHOEVER SERVED (2026-09-09). It used to go silent when the server's name was
+// already inside the model id — `z-ai/glm-5.3-flash` answered by z-ai — on the argument
+// that the reader already had the word. On this line they do not: the seam spells the
+// model as its BASENAME ([modelBase]), so the vendor half of the id is not on the screen
+// at all, and a rider that appeared for one endpoint and vanished for another read as the
+// sighting having been lost rather than as the vendor having served its own model. The
+// sheet's `served` row keeps the old rule, because the row above it there is the model's
+// WHOLE routing address (statusdeck.go).
 //
 // THE RULING WAS KEPT HERE AND BROKEN ONE CALL DOWN until 2026-09-10: the lane
 // layer's rider, which speaks first, still went silent for a vendor serving its
@@ -2503,15 +2524,13 @@ func (a *app) modelRiderAt(width int) string {
 // so it is drawn ONLY while it is being measured, and the line is empty the
 // moment it is not.
 //
-// TWO OTHER FIGURES WERE HERE AND BOTH WERE ABOUT THE PAST. The served
-// sighting's rate is what SOME answer within the last ten minutes averaged, and
-// it sat on an idle line as a live figure nobody was producing; the per-turn
-// burn ([app.burnSegment]) is a turn's whole output over a turn's whole wall
-// time, waits and tool calls included, which is a different quantity from "how
-// fast is this writing" and reads low by a factor of several on any turn that
-// ran a tool. The owner rejected both on 2026-09-09. The burn is still on
-// /status and the phone sheet under its own label, where it is not claiming to
-// be now.
+// TWO OTHER FIGURES WERE HERE AND BOTH WERE ABOUT THE PAST. The served sighting's rate is
+// what SOME answer within the last ten minutes averaged, and it sat on an idle line as a
+// live figure nobody was producing; the per-turn burn ([app.burnSegment]) is a turn's
+// whole output over a turn's whole wall time, waits and tool calls included, which is a
+// different quantity from "how fast is this writing" and reads low by a factor of several
+// on any turn that ran a tool. The burn is still on /status and the phone sheet under its
+// own label, where it is not claiming to be now.
 //
 // WHILE IT WRITES, THE RATE IS THE WHOLE SEGMENT. `writing · 4s · friendli 61
 // t/s` said three things a person already had: the state word two runs to the
@@ -2674,6 +2693,8 @@ func (a *app) telemetry(width int) []hudPart {
 	// link's own reason said one rung louder: the numbers are not moving, and
 	// this is the segment that says whose move it is (question.go).
 	add(segQuestions, a.questionSegment())
+	add(segFiles, a.filesSegment())
+	add(segSeal, a.sealSegment())
 	if word, painted := a.stateSegment(); word != "" {
 		parts = append(parts, hudPart{kind: segState, text: word, paint: painted})
 	}
@@ -2792,6 +2813,15 @@ func (a *app) paintPart(part hudPart) string {
 		// own argument at the one hue this surface reserves for a person being
 		// waited on (question.go, styles.go's [hueWarn]).
 		return a.pal.warn(part.text)
+	case segFiles:
+		if a.filesMoveFailed() {
+			return a.pal.warn(part.text)
+		}
+		return a.pal.dim(part.text)
+	case segSeal:
+		// LOUD FOR WHAT IT MEANS, [segYolo]'s argument: it is true for exactly as
+		// long as it is drawn, so its age says nothing.
+		return a.pal.bad(part.text)
 	case segYolo:
 		// The one segment that is loud because of what it MEANS rather than
 		// because of when it changed. It is a reading here and not a door: the
@@ -3236,12 +3266,14 @@ func (a *app) contextSegment() (string, bool) {
 // tiny, because "there is a cache and it is barely hitting" is a different fact
 // from the empty segment's "there is no cache accounting here at all".
 func (a *app) warmSegment() string {
+	if a.cacheSaved == 0 && len(a.cacheReadByModel) > 0 {
+		a.repriceCache()
+	}
 	share, ok := session.Usage{Input: a.inputTokens, CacheRead: a.cacheRead}.CachedShare()
 	if !ok {
 		return ""
 	}
-	// The word rides with the rate because the rate alone was the owner's own
-	// stumble: two percentages share this line, and the one that means "of the
+	// The word rides with the rate to distinguish the two readings: two percentages share this line, and the one that means "of the
 	// window" and the one that means "served from the cache" are told apart by
 	// a word, not by position. It is the same word the per-turn note spends on
 	// the same subject ("⟲ 9.8k cached"), so the running share and the turn
@@ -3282,6 +3314,9 @@ func (a *app) warmSegmentShort() string {
 // it is waiting for them. "your call" rather than "your answer" because it is
 // shorter and because it is what it is.
 func (a *app) stateWord() (string, string) {
+	if a.conversationOpening {
+		return conversationOpeningState, a.pal.accent(conversationOpeningState)
+	}
 	// COPY OUTRANKS EVERYTHING, because it is the only state on this line that is
 	// about the KEYBOARD rather than about the turn. While the viewport is frozen
 	// the keys do something else entirely (copymode.go), and a status line that
@@ -3936,7 +3971,7 @@ func (a *app) idleHint() string {
 // name a key that works.
 //
 // THE NOUN IS `chats` AND IT USED TO BE THE VERB `switch`. One word for one door
-// is the rule the audit-words pass was written to keep (docs/design/polish/
+// is the rule the audit-words pass was written to keep (the implementation
 // audit-words.md found `esc` spelled three ways across two panels), and this
 // door had picked up two: the tab row's own control said `Chats`, home's rule
 // says `alt+k chats`, and this line said `switch`. The noun is the one that
@@ -4050,6 +4085,8 @@ func (a *app) hintWord() string {
 		// of it nobody can guess, and it names the ones the ROW UNDER THE CURSOR
 		// actually has ([automationsPlace.hint]).
 		return a.autoPlace.hint(a)
+	case a.pair.open:
+		return a.pair.hint()
 	case a.crewUI.open:
 		// The crew panel prints its keys in its own bottom edge (crewpanel.go),
 		// and a slot repeating them would say the same thing twice on one screen.
@@ -4096,6 +4133,10 @@ func (a *app) hintWord() string {
 			return hint
 		}
 		return "↑↓ · enter · esc"
+	case a.approvals != nil && isPairLink(a.input.String()):
+		// A pair link in the box is not a message: enter opens the request it
+		// names (takePairLink), and nothing else in the slot says so.
+		return "enter opens the join request"
 	case a.shaping():
 		// The widening answer is part-way given and the block is on its second
 		// beat (question.go): the numbers bank a shape and esc puts the question
@@ -4130,6 +4171,8 @@ func (a *app) hintWord() string {
 		// room is open, esc leaves the page and does not touch the conversation's
 		// turn, so "esc interrupt" would be naming a key that is spoken for.
 		return a.roomHint()
+	case a.recalling():
+		return recallKeysWord
 	case a.state == stateWorking:
 		// ONE RUNNING STATE, ONE COMPOSED LINE (steer.go's [app.runHint]). Its
 		// clauses ask their keys' own guards and remain in one fixed order, so the

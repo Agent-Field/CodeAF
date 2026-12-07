@@ -10,7 +10,7 @@
 // AgentField node: a control plane carried its calls, a router key it held
 // paid for its models, and a coding-agent binary ran each of its reviewers.
 // Its Go port was copied into codeaf once, at the tag codeaf-absorb
-// (docs/design/pr-review/ABSORB.md); its algorithm — the intake, the review
+// ; its algorithm — the intake, the review
 // plan, the dimension reviewers, the evidence, challenge, cross-reference and
 // coverage passes, the prompts — is in the packages below this one and is its
 // own. What it runs on is codeaf's: the agent loop sec runs on too
@@ -69,6 +69,9 @@ var Program = delegate.Delegate{
 	// a few words that say little as a title.
 	Title:      title,
 	Unattended: Unattended,
+	// THE FILE THE PROGRAM WRITES FOR A LATER READ: the one name the engine will
+	// hand back byte for byte (delegate.ReadReport), kept beside reportJSON.
+	Reports: []string{reportJSON},
 	// THE OFFERS ARE THE PERSON'S TO TAKE. Posting is an outward-facing act on
 	// their pull request and mending is another program's work and more of
 	// their money, so the conversation offers both and waits.

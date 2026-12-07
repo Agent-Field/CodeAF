@@ -1,6 +1,6 @@
 # What codeaf is, and how you start it
 
-## What codeaf is
+## What codeaf is — how to start codeaf
 
 codeaf is a working colleague in a terminal. You talk to it in ordinary language,
 and it works in the directory you started it in — reading, writing, running
@@ -38,12 +38,13 @@ name that appeared in one early wordmark and never shipped a release.
 Three things you already have keep working, so nothing on your machine has to be
 moved by hand:
 
-- **Your state folder.** The first time the renamed build starts it renames
+- **Your state folder.** The first real start of the renamed build renames
   `~/.aforge` to `~/.codeaf` and tries to leave a link behind at the old path, so a
   `PATH` line pointing at `~/.aforge/bin`, a login item, a running daemon or a
   script of your own still resolves. It happens once, it never overwrites a
   `~/.codeaf` directory that is already there. If the move itself cannot be done,
-  it says so and carries on reading the old folder.
+  it says so and carries on reading the old folder. Asking for version, help
+  or the manual does not perform this adoption or create the link.
 - **Your environment variables.** A variable spelled `AFORGE_…` is still read
   wherever the `CODEAF_…` one is unset or empty — `AFORGE_HOME` still moves the state
   folder, for example. Set the new spelling when you next edit that file;
@@ -57,6 +58,11 @@ that is a different program and nothing here talks to it.
 
 ## Starting it — how do I start codeaf
 
+Opening a chat lets you read and draft while its first local save finishes.
+The next tool call and a move to another device still wait for saving; opening
+the screen does not mean the chat is ready to move. A saving failure is reported
+instead of silently discarding the pending work.
+
 | What you type | What you get |
 | --- | --- |
 | `codeaf` | the home screen, over this directory's most recent conversation |
@@ -66,8 +72,9 @@ that is a different program and nothing here talks to it.
 | `codeaf chat --host devbox` | the chat here, the work on another machine |
 
 **The very first launch on a machine with nothing configured** begins with **choose a
-model provider**. One flat list shows every built-in provider.
-On a short terminal the key hint yields before any provider row.
+model provider**. The chooser puts the built-in providers in one list.
+On a short terminal the key hint yields first, and the list scrolls as you move
+the selection.
 The chosen provider's connection screen follows, then the chat model and daily limit.
 Ollama asks for no key. OpenRouter and Codex say `enter connects in browser` on their
 connection screens and wait for Enter before opening sign-in. `alt+left` returns to provider choice; `esc` skips an idle setup
@@ -768,7 +775,7 @@ second terminal while codeaf is running.
 the screen.** That is on purpose: codeaf takes over the whole terminal, so a warning
 printed to it would land spliced into the middle of what you are typing and be gone with
 the next redraw. It holds internal warnings, recovered internal faults with their stacks,
-and notes about things codeaf fell back from — the kind of thing to send along if you are
+notes about things codeaf fell back from, and the cause of a save that failed at quit — the kind of thing to send along if you are
 reporting something odd. The redirect lasts exactly as long as the conversation is up, and
 ordinary output goes back to the terminal when you quit.
 
@@ -831,3 +838,30 @@ without printing it. A key saved by `codeaf connect openrouter` or `/settings`
 reaches a conversation when you next open it or switch models;
 `OPENROUTER_API_KEY` still wins. `your key was not accepted for this model` means
 the provider refused the key; doctor helps find the source to replace.
+
+## Chats on another computer and hosted relay storage
+
+Pairing and live `--at` access work while hosted relay storage is off. Hosted storage is off by default while its privacy terms are being finished, so chats are not stored on the relay until approval; they still move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). After pairing, request access in Settings → Devices → relay storage → enter. The panel shows the public request code and link as well as opening a browser. Sync starts by itself after a background reading sees approval; `/status` refreshes it without holding up the chat. A self-hosted `codeaf relay --store <directory>` needs no request.
+
+## Relay storage is off — a notice in an open chat
+
+A paired account with storage off sees one of two notices once when a chat first tries to sync. While blind pass-through carries your chats it says `chats move between your computers by blind pass-through while both run codeaf; keys, memories, teams and preferences wait for relay storage (request access in Settings under Devices)`, because the chats are not stuck and only what needs the relay's storage waits. When blind pass-through is off or unavailable (see *Turn off blind pass-through*), it says `relay storage is off for this account, so chats stay on this computer; request access in Settings under Devices`. If access is withdrawn after syncing starts, the chat shows it once again. This appears in the window showing the chat, including an already-open window. Your chats keep saving on this computer.
+
+## Starting after an upgrade — standing orders and rules from an earlier version
+
+Standing orders and rules stored by an earlier chat version were not carried over.
+If this home's `v3/standing/` contains old items, its first interactive launch
+shows a notice once on Home and in the conversation: `They were not carried over.`
+The notice says `Recreate schedules in /automations and rules with /remember.`
+
+The list is `<codeaf home>/v3/standing-upgrade-report.txt`, normally
+`~/.codeaf/v3/standing-upgrade-report.txt`. It gives each item's original words,
+instruction, workspace, schedule, status and source file. Paused and retired items
+are separate from active counts; unreadable and unknown-format files are named
+without guessing. The report is saved before the home remembers the notice. If
+saving fails, a later interactive launch tries again. Headless starts do not
+consume it. A remote home's notice and report belong to that remote home.
+
+The old `v3/standing/` is untouched. Recreate schedules in `/automations` and rules
+with `/remember`, checking their scope and limits. Nothing is imported or run
+from the report, and a home without old items has no notice.

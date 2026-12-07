@@ -46,21 +46,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/connect"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	"github.com/Agent-Field/codeaf/internal/googleroute"
 )
-
-// googleFamily is every tool the Google account brings, as a set.
-//
-// It is the INVERSE of [Agent.familyTools]'s first case and it is written here
-// rather than derived from it because the derivation would need an agent and a
-// status to build five closures for the sake of five names. A test walks one
-// against the other, so the two cannot drift.
-var googleFamily = map[string]bool{
-	"gmail_search":    true,
-	"gmail_read":      true,
-	"gmail_send":      true,
-	"calendar_list":   true,
-	"calendar_create": true,
-}
 
 // slackFamily is the inverse of [Agent.familyTools]'s Slack case, held by the
 // same test that keeps Google's inverse exact.
@@ -81,11 +68,14 @@ var slackFamily = map[string]bool{
 // reading that must never happen by accident.
 func toolService(tool string) string {
 	tool = strings.TrimSpace(tool)
-	if googleFamily[tool] {
+	if connect.IsGoogleTool(tool) {
 		return "google"
 	}
 	if slackFamily[tool] {
 		return "slack"
+	}
+	if id := allowanceFamily[tool]; id != "" {
+		return id
 	}
 	// A key account's tool is named after the account: stripe_request. The
 	// suffix comes from the package that matches on it, for
@@ -177,6 +167,9 @@ func (a *Agent) capabilityLive(service, tool string) bool {
 		return true
 	}
 	if record, served := a.servedRecord(tool); served {
+		if policy, ok := a.connect.(interface{ MCPToolAllowed(string, string) bool }); ok && !policy.MCPToolAllowed(service, record.tool) {
+			return false
+		}
 		return a.connect.CapabilityState(service, record.capability) != connect.StateOff
 	}
 	owner := a.connect.ToolCapability(service, tool)
@@ -251,6 +244,9 @@ func (a *Agent) livePhrases(service string) ([]string, int) {
 // is only when something has been taken away that the blurb becomes a promise
 // this build cannot keep, and then it is replaced by what is actually left.
 func (a *Agent) connectedFor(service connectStatus) string {
+	if service.ID == "google" && !a.googleCurrentSafe() {
+		return googleroute.ToolRefusal
+	}
 	live, declared := a.livePhrases(service.ID)
 	switch {
 	case declared == 0, len(live) == declared:
@@ -296,6 +292,9 @@ func (a *Agent) capabilityPhrase(service, capability string) string {
 // response is still streaming. A check written into the five tools would be a
 // check the sixth one, added later, would not have.
 func (a *Agent) capabilityRefusal(tool string, args json.RawMessage) string {
+	if line := a.googleToolRefusal(tool); line != "" {
+		return line
+	}
 	service := a.serviceOf(tool)
 	if a.connect == nil || service == "" {
 		return ""

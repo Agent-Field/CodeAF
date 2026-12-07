@@ -40,6 +40,10 @@ type NodeUsage struct {
 	CachedTokens     int     `json:"cached_tokens,omitempty"`
 	Cost             float64 `json:"cost"`
 	Model            string  `json:"model,omitempty"`
+	// ModelRequested is the id the call asked for when it differs from Model —
+	// a floating alias the provider resolved — and empty otherwise. It rides
+	// the journal event only; the usage view's model column stays the served id.
+	ModelRequested string `json:"model_requested,omitempty"`
 }
 
 // NodeSurprise is the prediction attached to one leaf when its profile record
@@ -642,9 +646,9 @@ type JobSpend struct {
 	Models []string
 }
 
-// SpendBetween sums recorded cost over an arbitrary window. A zero Until means
-// now; a zero Since means the beginning of the journal. Both bounds are
-// half-open the way every other range read here is: [since, until).
+// SpendBetween sums recorded cost over an arbitrary window. A zero Until includes
+// the current clock reading; a zero Since means the beginning of the journal.
+// Explicit bounds are half-open: [since, until).
 func (s *Store) SpendBetween(since, until time.Time) (SpendWindow, error) {
 	since, until = spendBounds(since, until)
 	window := SpendWindow{Since: since, Until: until}
@@ -1242,7 +1246,9 @@ func (s *Store) MeasuredCostPerRun() (float64, error) {
 
 func spendBounds(since, until time.Time) (time.Time, time.Time) {
 	if until.IsZero() {
-		until = time.Now()
+		// A coarse clock can still equal a completed call's timestamp. Include
+		// that reading without changing an explicitly requested upper boundary.
+		until = time.Now().Add(time.Nanosecond)
 	}
 	if since.After(until) {
 		since = until

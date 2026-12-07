@@ -35,6 +35,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/provider/pool"
 	"github.com/Agent-Field/codeaf/internal/resident"
 	"github.com/Agent-Field/codeaf/internal/revision"
+	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/router"
 	"github.com/Agent-Field/codeaf/internal/rtk"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -118,7 +119,7 @@ type brainOptions struct {
 	// the gate judging one was told the run had left nothing behind and refused
 	// a delivery whose files were on disk and in this registry the whole time
 	// (2026-08-29, bench/deepswe textual s5 and igel s5;
-	// docs/design/gate/SETTLEMENT.md §5).
+	// the implementation §5).
 	produced artifactRecord
 	// consent answers the price question for a desk with nobody at it. Nil is
 	// the ordinary desk: it asks, and the job waits.
@@ -174,7 +175,8 @@ func buildBrain(w *chatWindow, session string, opts brainOptions) (*chatBrain, e
 		BaseURL: settings.BaseURL, APIKey: settings.APIKey, Dir: settings.ProfileDir,
 	})
 	seatCrewRows(modelCatalog.ModelsNow)
-	wirePoolIndex(settings.ProfileDir)
+	held := wirePoolIndex(settings.ProfileDir)
+	brain.closing(func() { stopPoolErrands(held) })
 	if opts.seats != nil {
 		applySeats(&settings, *opts.seats)
 	} else {
@@ -954,6 +956,7 @@ func buildBrain(w *chatWindow, session string, opts brainOptions) (*chatBrain, e
 		// Every call this leaf makes, banked under its node as the provider
 		// answers. See leafBanker.
 		banker := newLeafBanker(graph, node.ID)
+		banker.receipts = &brain.background
 		var spent exec.Usage
 		// The same spend with its per-turn shape kept, accumulated across every
 		// attempt this node makes. See leafShape.
@@ -1810,7 +1813,7 @@ func buildBrain(w *chatWindow, session string, opts brainOptions) (*chatBrain, e
 						// summary, a missing explanation — which is the case
 						// Compose was built for and which writing really does
 						// fix. See revision.GroundedInTheWorld, and
-						// docs/design/gate/SETTLEMENT.md §8.
+						// the implementation §8.
 						evidence.PolishClosed = revision.RepairClosed(closed, unmet, reread, evidence.Unmoved)
 						outcome.Verdict = provider.ReadingSemanticFailure
 						revised = true
@@ -2123,8 +2126,10 @@ func (b *chatBrain) closeAll() {
 // construction never leaves a goroutine behind for a caller that decides not to
 // run what it built.
 func (b *chatBrain) start() {
-	ctx, cancel := context.WithCancel(context.Background())
-	runCtx, runCancel := context.WithCancel(context.Background())
+	// Resident work belongs to the host, including the housekeeping that can
+	// call tools. Each lifetime keeps that seat when cancellation diverges.
+	ctx, cancel := context.WithCancel(hostSeated(context.Background()))
+	runCtx, runCancel := context.WithCancel(hostSeated(context.Background()))
 	if b.wall > 0 {
 		// The deadline rides the RUN context — the loops that claim, execute
 		// and grow — and not the background one, which owns the housekeeping a
@@ -2670,10 +2675,14 @@ func atLeastZero(count int) int {
 // and a leaf whose calls were banked here is a leaf whose total is already on
 // disk (see resident.ExecResult.SpendBanked).
 type leafBanker struct {
-	graph  *store.Store
-	nodeID string
-	mutex  sync.Mutex
-	rows   int
+	usageLedger string
+	// Cancelled arms can still owe receipts after the worker lands. Join them
+	// within the brain's existing background stop bound before closing its store.
+	receipts *sync.WaitGroup
+	graph    *store.Store
+	nodeID   string
+	mutex    sync.Mutex
+	rows     int
 	// total is what this banker has actually written, so the landing can journal
 	// the REMAINDER rather than the whole — see leafSpend.
 	total exec.Usage
@@ -2684,7 +2693,7 @@ type leafBanker struct {
 }
 
 func newLeafBanker(graph *store.Store, nodeID string) *leafBanker {
-	return &leafBanker{graph: graph, nodeID: nodeID}
+	return &leafBanker{graph: graph, nodeID: nodeID, usageLedger: session.UsageLedgerPath()}
 }
 
 // bank writes one call's row. It is called from the provider's decode, which is
@@ -2701,6 +2710,7 @@ func (b *leafBanker) bank(billed provider.Billed) {
 		CachedTokens:     billed.CachedTokens,
 		Cost:             billed.Cost,
 		Model:            billed.Model,
+		ModelRequested:   billed.ResolvedFrom(),
 	})
 	b.mutex.Lock()
 	defer b.mutex.Unlock()
@@ -2726,7 +2736,7 @@ func (b *leafBanker) reconciled(receipt provider.Reconciled) {
 		return
 	}
 	if !receipt.Found {
-		session.RecordUnbilledCall(session.UsageLedgerPath(), session.UsageLine{Task: b.nodeID, Model: receipt.Model})
+		session.RecordUnbilledCall(b.usageLedger, session.UsageLine{Task: b.nodeID, Model: receipt.Model})
 		return
 	}
 	b.bank(receipt.Billed)
@@ -2753,6 +2763,12 @@ func armBilling(ctx context.Context, banker *leafBanker) context.Context {
 		return ctx
 	}
 	ctx = provider.WithCallNode(ctx, banker.nodeID)
+	if banker.receipts != nil {
+		ctx = provider.WithReceiptSettlement(ctx, func() func() {
+			banker.receipts.Add(1)
+			return banker.receipts.Done
+		})
+	}
 	ctx = provider.WithBilling(ctx, banker.bank)
 	return provider.WithReconcile(ctx, banker.reconciled)
 }
@@ -2783,7 +2799,7 @@ func leafShape(shape []exec.TurnUsage, outcome *exec.Outcome) []exec.TurnUsage {
 //
 // ONE RECORD. The settlement narrates this list under the deliverable and the
 // delivery gate is held to it, and for a while those were two different lists —
-// see brainOptions.produced and docs/design/gate/SETTLEMENT.md §5. An interface
+// see brainOptions.produced and the implementation §5. An interface
 // rather than the concrete registry so that chat.go, which every driver shares,
 // does not learn the errand's own type.
 type artifactRecord interface {
@@ -3216,7 +3232,7 @@ func gateEvidence(node store.Node, spec plan.Spec, outcome *exec.Outcome, artifa
 		// gate needs the rosters, not the failures: which checks exist is what
 		// answers whether anything exercises what the request asked for, and
 		// which checks stopped existing is what catches a worker deleting the
-		// test that was failing it. See docs/design/gate/ACCEPTANCE.md.
+		// test that was failing it. See the implementation.
 		evidence.Verification = outcome.Verification
 		// And the account of the work itself, when the worker kept one: the
 		// files it changed and the checks it ran. The gate that used to be
@@ -3334,9 +3350,7 @@ func withDocumentAttachmentBrief(brief string, paths []string) string {
 }
 
 // liveClient and messageClientPool are internal/provider/pool's Client and
-// Pool. The provider seam moved out of this file in the Wave 1 dissolution;
-// these names stay because they are what this package's own prose has always
-// called them, and an alias is the whole of the difference.
+// Pool. These aliases keep the local names consistent with the provider pool.
 type (
 	liveClient        = pool.Client
 	messageClientPool = pool.Pool
@@ -4771,15 +4785,25 @@ func (l *leafLife) longest() time.Duration {
 	return l.longestSpan
 }
 
-// quorumVerify runs two independent validator calls against a cheap model in
-// parallel and returns the number of ACCEPT verdicts plus any reject reasons.
+// quorumVerify runs two independent validator calls in parallel and returns
+// the number of ACCEPT verdicts plus any reject reasons. They sit the checker's
+// seat ([roles.RoleAuditor]) and resolve through the one roles ladder — its
+// pin, the checker row, then the run's own model — rather than the model id
+// this function used to name for everybody (`deepseek/deepseek-v4-flash`).
 // Each validator sees the original ask and the deliverable, and must reply
 // ACCEPT or REJECT with a reason. A provider error is fail-open (ACCEPT) so a
 // transient failure does not block a gate that already passed; a verifier that
 // FALLS is not the same thing and says no, because it never saw an answer to
 // be lenient about.
 func quorumVerify(ctx context.Context, settings config.Config, clients *messageClientPool, nodeID, ask, deliverable string) (accepts int, rejects string) {
-	client, err := clients.ForModel("deepseek/deepseek-v4-flash")
+	// A profile whose rows cannot be read still has the run's own model: the
+	// ladder's floor answers with a nil source.
+	source, _ := v3RolesSource(mustWorkspace(), settings.ProfileDir)
+	model, err := roles.Resolve(roles.Source(source), roles.RoleAuditor, settings.Model)
+	if err != nil {
+		return 2, "" // fail-open: both accept
+	}
+	client, err := clients.ForModel(model)
 	if err != nil || client == nil {
 		return 2, "" // fail-open: both accept
 	}
@@ -5124,7 +5148,7 @@ type owedPlanSpend struct {
 // two-to-eight character alphanumeric extension opening with a letter. The
 // extension's shape is what keeps prose out — "e.g.", "i.e.", "vs.", "1.5x" and
 // version numbers all fail it — and the stem's character class is what lets a
-// path through, because "docs/JOURNEY.md" names a file exactly as "report.md"
+// path through, because "the implementation" names a file exactly as "report.md"
 // does.
 var namedFileInAsk = regexp.MustCompile(`[\w.\-/]*\w\.[A-Za-z][A-Za-z0-9]{1,7}\b`)
 

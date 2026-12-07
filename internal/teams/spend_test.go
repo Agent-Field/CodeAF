@@ -4,8 +4,60 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sync"
 	"testing"
 )
+
+func TestTeamSpendSharesMembershipReadAndInvalidatesOnChanges(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	ledger := filepath.Join(dir, "usage.jsonl")
+	key := filepath.Join("/srv/sessions", "0123456789abcdef", "transcript.jsonl")
+	must(t, Save(dir, []Team{{ID: "aaaaaaaaaaaa", Members: []Member{{Key: key}}}, {ID: "bbbbbbbbbbbb"}}))
+	writeLedger(t, ledger, line("2026-09-24", 1, keySessionForTest(key), ""))
+	teamSpendResults.mu.Lock()
+	before := teamSpendResults.reads
+	teamSpendResults.mu.Unlock()
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := TeamSpendIn(dir, ledger, "aaaaaaaaaaaa", "2026-09-24"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	teamSpendResults.mu.Lock()
+	reads := teamSpendResults.reads - before
+	teamSpendResults.mu.Unlock()
+	if reads != 1 {
+		t.Fatalf("unchanged membership snapshot loaded %d times, want once", reads)
+	}
+	must(t, Save(dir, []Team{{ID: "aaaaaaaaaaaa"}, {ID: "bbbbbbbbbbbb", Members: []Member{{Key: key}}}}))
+	old, err := TeamSpendIn(dir, ledger, "aaaaaaaaaaaa", "2026-09-24")
+	must(t, err)
+	new, err := TeamSpendIn(dir, ledger, "bbbbbbbbbbbb", "2026-09-24")
+	must(t, err)
+	if old.USD != 0 || new.USD != 1 {
+		t.Fatalf("membership change kept stale spend: old=%g new=%g", old.USD, new.USD)
+	}
+	appendLedger(t, ledger, line("2026-09-24", 2, keySessionForTest(key), ""))
+	new, err = TeamSpendIn(dir, ledger, "bbbbbbbbbbbb", "2026-09-24")
+	must(t, err)
+	if new.USD != 3 {
+		t.Fatal("ledger append retained stale price", new.USD)
+	}
+	// A different profile must not inherit the previous profile's membership.
+	new, err = TeamSpendIn(other, ledger, "bbbbbbbbbbbb", "2026-09-24")
+	must(t, err)
+	if new.USD != 0 {
+		t.Fatal("membership snapshot crossed profile boundary")
+	}
+}
+
+func keySessionForTest(key string) string { return filepath.Base(filepath.Dir(key)) }
 
 // A TEAM'S DAY IS ITS SUBTREE'S LEDGER LINES, EACH ONCE. harbor holds one
 // conversation, dock under it another; a third is in neither. A task's line
@@ -83,4 +135,41 @@ func (m *spendMemory) bytes() int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.reads
+}
+
+func TestTeamSpendIsBitStableAcrossLedgerMapOrder(t *testing.T) {
+	pairs := []spendPair{{session: "a"}, {session: "b"}, {session: "c"}, {session: "d"}}
+	amounts := []float64{0.1, 0.2, 0.014895096, 1e-18}
+	ids := map[string]string{"a": "member", "b": "member", "c": "member", "d": "member"}
+	var first Spend
+	for n := 0; n < 256; n++ {
+		totals := map[spendPair]spendSum{}
+		for i := range pairs {
+			j := (i + n) % len(pairs)
+			totals[pairs[j]] = spendSum{usd: amounts[j], calls: 1}
+		}
+		var got Spend
+		sumTeamSpend(&got, ids, totals)
+		if n == 0 {
+			first = got
+		} else if !reflect.DeepEqual(first, got) {
+			t.Fatalf("quiet sum drifted: first=%+v got=%+v", first, got)
+		}
+	}
+}
+
+// A CELL SESSION IS A TEAM MEMBER LIKE ANY OTHER: its folder is a ULID, and its
+// ledger lines are attributed to the team that holds it.
+func TestTeamSpendAttributesACellSession(t *testing.T) {
+	dir := t.TempDir()
+	ulid := "01J8ZQ4W5M3T7N9B2C6D8F0GHK"
+	key := filepath.Join("/srv/cells", ulid, "transcript.jsonl")
+	must(t, Save(dir, []Team{{ID: "aaaaaaaaaaaa", Name: "harbor", Members: []Member{{Key: key}}}}))
+	ledger := filepath.Join(dir, "usage.jsonl")
+	writeLedger(t, ledger, line("2026-09-24", 1.50, ulid, ""), line("2026-09-24", 9.00, "01J8ZQ4W5M3T7N9B2C6D8F0GHM", ""))
+
+	got, err := TeamSpendIn(dir, ledger, "aaaaaaaaaaaa", "2026-09-24")
+	if err != nil || fmt.Sprintf("%.2f", got.USD) != "1.50" || got.Calls != 1 {
+		t.Fatalf("cell session spend: %+v, %v", got, err)
+	}
 }

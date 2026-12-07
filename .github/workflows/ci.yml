@@ -30,17 +30,33 @@ name: PR gate
 # only a person on a cluster could answer, and for a while the answer was no.
 # That is the same failure the note above records for #372, one level up: not a
 # filter nobody remembered, but a branch nobody listed.
+#
+# `santosh/work` is the integration line of the WorkAF wave (2026-11). Unlisted,
+# every pull request into it was proven by one serial laptop-side `pr-ready`
+# lock, which queued forty lanes deep; listing it hands that proof to the
+# concurrent touched legs below, the same bar `dev` gets.
+#
+# `org/main` is the feature line of the hosted organisation work (2026-11-24):
+# the org server, hosted chats and the self-hosting stack collect there and
+# stay out of `dev` until after the WorkAF release. It is listed for the same
+# reason `santosh/work` is — a line work lands on that nothing gates is a line
+# nobody can say is green.
 on:
   pull_request:
     branches:
       - dev
+      - app/v3
       - santos/dev2
+      - santosh/work
+      - org/main
   # Also on the push, because a merge of two individually-green branches can
   # still be red, and the merge is exactly the moment nobody is watching.
   push:
     branches:
       - dev
       - santos/dev2
+      - santosh/work
+      - org/main
   workflow_dispatch:
 
 permissions:
@@ -105,7 +121,7 @@ jobs:
         run: go build ./...
 
       - name: Vet
-        run: go vet ./...
+        run: make vet
 
       # A file gofmt would rewrite is a file the next editor's save rewrites,
       # and that diff lands in somebody else's pull request. Two files had
@@ -230,6 +246,57 @@ jobs:
           path: ${{ steps.cache-paths.outputs.modules }}
           key: ${{ steps.module-cache.outputs.cache-primary-key }}
 
+  # NATIVE WINDOWS, ADVISORY FOR NOW. Until November 2026 no test ever ran on
+  # Windows: the engine cross-built for it and nothing more, and shared code that
+  # assumed POSIX (rename over an open file, process groups, login shells, `/`
+  # paths) went unnoticed while the Windows desk failed every session. This job
+  # runs, on a real Windows runner, the named tests in
+  # .github/windows-native-tests.txt that pass there: process trees stopped as a
+  # whole, state files replaced while held, reminders, spending, native paths,
+  # UTF-16 and line endings. It is not yet part of `check`; once it has stayed
+  # green for a while it should be.
+  windows:
+    name: windows native tests
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Stage furrow for windows/amd64
+        run: go run ./internal/furrowbin/cmd/fetch -goos=windows -goarch=amd64
+      - name: Native tests
+        env:
+          CODEAF_TELEMETRY: "off"
+          DO_NOT_TRACK: "1"
+          CODEAF_NO_UPDATE_CHECK: "1"
+          CODEAF_MODEL_POOL: "off"
+          CODEAF_SYNC_URL: "off"
+        run: |
+          set -uo pipefail
+          # A home, profile and temp folder of the run's own, short enough for
+          # Windows paths, so no test reads the runner's real profile.
+          root="$RUNNER_TEMP/w"
+          mkdir -p "$root/home/AppData/Local" "$root/home/AppData/Roaming" "$root/codeaf" "$root/tmp"
+          export HOME="$root/home"
+          USERPROFILE="$(cygpath -w "$root/home")"; export USERPROFILE
+          LOCALAPPDATA="$(cygpath -w "$root/home/AppData/Local")"; export LOCALAPPDATA
+          APPDATA="$(cygpath -w "$root/home/AppData/Roaming")"; export APPDATA
+          CODEAF_HOME="$(cygpath -w "$root/codeaf")"; export CODEAF_HOME
+          TMP="$(cygpath -w "$root/tmp")"; TEMP="$TMP"; export TMP TEMP
+          failed=""
+          while read -r pkg pattern; do
+            case "$pkg" in ''|'#'*) continue ;; esac
+            echo "::group::$pkg"
+            go test -count=1 -p 2 -timeout 15m -run "$pattern" "./$pkg" || failed="$failed $pkg"
+            echo "::endgroup::"
+          done < .github/windows-native-tests.txt
+          if [ -n "$failed" ]; then echo "::error::failed on Windows:$failed"; exit 1; fi
+
   # The selector does no compilation unless module files changed. A docs-only
   # change creates no test runner; the light gate and the aggregate still run.
   select:
@@ -254,6 +321,7 @@ jobs:
         run: |
           set -euo pipefail
           case "${BASE:-}" in ''|0000000000000000000000000000000000000000) BASE="$(git rev-parse HEAD~1)";; esac
+          BASE="$(git merge-base "$BASE" HEAD)"
           export BASE
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           ./scripts/touched-packages.sh | python3 scripts/touched-matrix.py >> "$GITHUB_OUTPUT"
@@ -322,7 +390,7 @@ jobs:
           mkdir -p "$TMPDIR"
           # -p 2 permits concurrent compilation/testing in rest on the public
           # 4-vCPU / 16-GB runner, leaving headroom for the linker. tui3 and
-          # session use four shards; codeaf runs its suite without sharding.
+          # session and codeaf use four shards.
           ./scripts/touched-verdict.sh run --base "$BASE" --shards 4 --report "$TMPDIR/$LEG.json" $PACKAGES
       - uses: actions/upload-artifact@v4
         if: always()

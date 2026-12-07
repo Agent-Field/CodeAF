@@ -25,6 +25,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
 // ── the window ──────────────────────────────────────────────────────────────
@@ -443,10 +445,14 @@ func SpendShare(usd, budget float64) float64 {
 type ModelSpend struct {
 	// Model is the provider's own id, and empty where a line named none. A page
 	// makes the pretty name; this is the join key.
-	Model  string
-	Calls  int
-	Tokens int
-	USD    float64
+	Model string
+	// Requested is an id the rows asked for when the provider served them under
+	// Model (a floating alias it resolved), and empty when none said. A page
+	// that joins against the settings, which carry the asked id, reads it.
+	Requested string
+	Calls     int
+	Tokens    int
+	USD       float64
 }
 
 // UsageByModel groups by the MODEL, dearest first.
@@ -471,6 +477,9 @@ func UsageByModel(lines []UsageLine) []ModelSpend {
 		if row == nil {
 			row = &ModelSpend{Model: id}
 			totals[id] = row
+		}
+		if row.Requested == "" {
+			row.Requested = strings.TrimSpace(line.ModelRequested)
 		}
 		row.Calls += line.Calls
 		row.Tokens += line.Input + line.Output
@@ -698,6 +707,15 @@ type Receipt struct {
 	// Calls is the whole subtree's requests, on [Receipt.Folded]'s terms: the
 	// denominator the total is the sum over.
 	Calls int
+	// Input, Output and CacheRead are the whole subtree's token counts on the
+	// same terms as [Receipt.Calls], and CacheReads splits CacheRead by the
+	// model each ledger row named so cache savings stay priced at the model
+	// that served the call.
+	Input       int
+	Output      int
+	CacheRead   int
+	EmptyReflex int
+	CacheReads  map[string]int
 }
 
 // Folded is the whole subtree: the node and the work it started.
@@ -741,6 +759,18 @@ func UsageTree(lines []UsageLine, conversation string) Receipt {
 			receipt.Unbilled++
 		}
 		receipt.Calls += line.Calls
+		receipt.Input += line.Input
+		receipt.Output += line.Output
+		receipt.CacheRead += line.CacheRead
+		if line.CacheRead > 0 {
+			if receipt.CacheReads == nil {
+				receipt.CacheReads = make(map[string]int)
+			}
+			receipt.CacheReads[strings.TrimSpace(line.Model)] += line.CacheRead
+		}
+		if line.Empty && line.Role == string(roles.RoleReflex) {
+			receipt.EmptyReflex += max(line.Calls, 1)
+		}
 	}
 	return receipt
 }

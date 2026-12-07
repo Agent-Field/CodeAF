@@ -59,6 +59,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
@@ -84,9 +85,10 @@ const chatRefPrefix = "store:"
 // chatJournal posts this session's transcript into the store's thread and
 // remembers where each message landed.
 type chatJournal struct {
-	store     *store.Store
-	thread    string
-	workspace string
+	googleData *atomic.Bool
+	store      *store.Store
+	thread     string
+	workspace  string
 	// place is the DROPPINGS home ([Config.droppingsPlace]) and not necessarily
 	// this agent's own folder, because the only thing done with it is spilling an
 	// over-long message's bytes through [writeStub] — a dropping, which belongs
@@ -117,17 +119,18 @@ type chatJournal struct {
 // newChatJournal opens the floor, or answers nil when there is no store to
 // write into — the absent-rather-than-broken law, so every caller below is one
 // nil check and nothing else.
-func newChatJournal(brain *store.Store, thread, workspace string, place Place) *chatJournal {
+func newChatJournal(brain *store.Store, thread, workspace string, place Place, googleData *atomic.Bool) *chatJournal {
 	if brain == nil || strings.TrimSpace(thread) == "" {
 		return nil
 	}
 	journal := &chatJournal{
-		store:     brain,
-		thread:    strings.TrimSpace(thread),
-		workspace: strings.TrimSpace(workspace),
-		place:     place,
-		refs:      make(map[string]string, 64),
-		idle:      make(chan struct{}, 1),
+		googleData: googleData,
+		store:      brain,
+		thread:     strings.TrimSpace(thread),
+		workspace:  strings.TrimSpace(workspace),
+		place:      place,
+		refs:       make(map[string]string, 64),
+		idle:       make(chan struct{}, 1),
 	}
 	journal.cond = sync.NewCond(&journal.mu)
 	go journal.run()
@@ -137,7 +140,8 @@ func newChatJournal(brain *store.Store, thread, workspace string, place Place) *
 // post queues one message. It is called from under a.mu and does exactly one
 // append and one signal.
 func (j *chatJournal) post(message ai.Message) {
-	if j == nil {
+	// The profile index can be read from a different conversation.
+	if j == nil || j.googleData != nil && j.googleData.Load() {
 		return
 	}
 	j.mu.Lock()
@@ -279,6 +283,11 @@ func (j *chatJournal) write(message ai.Message) string {
 	if err != nil {
 		return ""
 	}
+	// AND WHICH TRANSCRIPT MESSAGE IT WAS POSTED FROM, so a search hit at this
+	// row names the entry a reader opens. Every transcript
+	// append is paired with one post under the agent's lock, in order, so the
+	// nth row under a fingerprint is the nth transcript message carrying it.
+	_ = j.store.NoteMessageRef(landed.Seq, j.thread, chatRefKey(message))
 	return fmt.Sprintf("%s%d", chatRefPrefix, landed.Seq)
 }
 
@@ -352,3 +361,8 @@ func chatRefKey(message ai.Message) string {
 		messageContentText(message) + "\x00" + chatToolCallLines(message)))
 	return hex.EncodeToString(sum[:12])
 }
+
+// MessageRefKey is the fingerprint the chat journal records beside each row it
+// posts ([store.Store.NoteMessageRef]): what a reader recomputes from a
+// transcript message to find the row it became.
+func MessageRefKey(message ai.Message) string { return chatRefKey(message) }

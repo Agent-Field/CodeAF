@@ -7,12 +7,10 @@
 > build installed) and the doctor rows that read them. A store an older build
 > wrote still opens and rebuilds — the journal keeps its events, which replay
 > passes over, and the `charters` table is left where it is, read only to name
-> an older build's work in a self receipt. What replaces all of it is
-> docs/design/automations/DESIGN.md. The rest of this page is history.
+> an older build's work in a self receipt. The rest of this page describes the earlier behavior.
 
 *This is the v1-era design doc, and it is the ANCESTOR rather than the account:
-what v3 built is docs/AMBIENT.md, and where the two disagree AMBIENT.md and the
-code are right. Three decisions below have been overtaken by what shipped and
+where this page and the code disagree, the code is authoritative. Three decisions below have been overtaken by what shipped and
 say so where they stand — the card's answers (Decision 2), the ambient rail
 (Decision 3), and probation (Decision 5). Everything else here still holds,
 which is why it is left as written.*
@@ -123,7 +121,7 @@ visible exactly when relevant, otherwise one quiet line.
   say it from: `ask here` on home opens a real exchange whose record is kept
   under the standing root, it OUTLIVES the screen it was asked on, several can
   be alive at once, and it is filed only once it has settled, been seen, and the
-  cursor has left it (AMBIENT.md Part 5).
+  cursor has left it.
 
 ## Decision 4 — The system may propose, through the same door
 
@@ -200,6 +198,15 @@ honest rather than decorative:
 `codeaf doctor` prints the same five rows this reasoning produces — brain,
 resident, standing watch, spend, standing work — and those rows are the
 grounding the head answers "who's keeping watch?" from.
+
+## Decision 8 — An order may belong to a workstream
+
+An order may carry a `workstream`: the workstream whose People and rules page
+switches it on (Keeps running) and whose task list its results land in, as a
+group named after the order. It is additive. An order with no workstream, which
+every order made before this is, runs exactly as before, and a scoped one runs
+on the same clock, ladder and limits; only where its results are filed changes.
+Before a person switches one on, the page shows what it will create.
 
 ## What this is not
 

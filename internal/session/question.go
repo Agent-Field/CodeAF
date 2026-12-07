@@ -54,7 +54,7 @@ package session
 //
 // ── THE LADDER, AND WHY THE GATE REFUSES RATHER THAN REPAIRS ──
 //
-// docs/design/questions/DESIGN.md states the ladder an asker climbs before it
+// the implementation states the ladder an asker climbs before it
 // puts a question to anybody: read the record, assume and say so, act then
 // ratify, show outcomes, offer structured input, and only then ask. [Question.Check]
 // is where the last rung is defended, and it REFUSES rather than filling
@@ -68,6 +68,7 @@ package session
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,7 +88,7 @@ import (
 
 // AskKind is what SHAPE of decision is being handed over. It decides how a
 // question is drawn, what a safe answer is, and whether anything but a person
-// may answer it (docs/design/questions/DESIGN.md's table of kinds and their
+// may answer it (the implementation's table of kinds and their
 // defaults).
 //
 // It is a string and not an iota for the reason [QuestionKind] is: these values
@@ -117,7 +118,7 @@ const (
 	// and the destructive answer never shares a key with a routine one.
 	AskConfirmation AskKind = "confirmation"
 	// AskLanding is a landed task's `your call` — work that finished and that
-	// nobody could check (docs/design/task-states/DESIGN.md's third tier). Its
+	// nobody could check. Its
 	// answers keep that design's keys exactly: `a` accept, `n` do not, `s` tell
 	// it something.
 	AskLanding AskKind = "landing"
@@ -210,7 +211,7 @@ var questionForms = []QuestionForm{FormLine, FormCard, FormRoom, FormSheet}
 type AskerKind string
 
 const (
-	// AskerModel is the model, through the `ask` tool (lane E2 owns that door).
+	// AskerModel is the model, through the `ask` tool.
 	AskerModel AskerKind = "model"
 	// AskerEngine is codeaf itself: the approval gate, the fuel gate, a merge
 	// conflict — questions no model chose to ask.
@@ -642,7 +643,7 @@ const (
 	// the surface that LEARNS of an answer rather than by the one that gave it
 	// — the giver knows perfectly well it was a person, and the value is there
 	// so the second window's receipt does not say `you` about a key somebody
-	// pressed on a different screen (docs/design/questions/DESIGN.md's FIRST
+	// pressed on a different screen (the implementation's FIRST
 	// ANSWER WINS).
 	DecidedByWindow DecidedBy = "window"
 )
@@ -660,6 +661,11 @@ type Withdrawal struct {
 	By AskerKind `json:"by,omitempty"`
 	// At is when.
 	At time.Time `json:"at,omitzero"`
+	// Started says the question's own clock took its pick and the work it
+	// asked about is starting: a proposal nobody answered in time. It rides on
+	// the withdrawal itself because a surface reads the questions and the tasks
+	// on two lanes, and the task's own update may reach it after this does.
+	Started bool `json:"started,omitempty"`
 }
 
 // Exchange is one round of asking back: a person's question about one of the
@@ -711,6 +717,12 @@ const (
 // forms are internal/tui3's, and two of them drawing the same value differently
 // is a surface question rather than a contract one.
 type Question struct {
+	// Outside names a saved rule that does not cover this permission call.
+	Outside string `json:"outside,omitempty"`
+	// ConsentScopes and AlwaysAsk carry the gate's offered persistent rules.
+	ConsentScopes []string `json:"consentScopes,omitempty"`
+	AlwaysAsk     string   `json:"alwaysAsk,omitempty"`
+
 	// ClarificationDepth orders prerequisites ahead of the question they explain.
 	ClarificationDepth int `json:"clarificationDepth,omitempty"`
 
@@ -750,6 +762,9 @@ type Question struct {
 	// engine would drop (taskpresence.go's law about the presence file's
 	// options, which is the same law one layer up).
 	Options []AnswerOption `json:"options,omitempty"`
+	// Questions are several separate questions asked at once, each with its
+	// own suggested answers (ask_questions.go). Empty on a single question.
+	Questions []AskItem `json:"questions,omitempty"`
 	// Input is what a person may give besides a pick.
 	Input InputShape `json:"input,omitzero"`
 	// Pick is the asker's own answer, or nil where it genuinely has none.
@@ -792,6 +807,10 @@ type Question struct {
 	Attach []Block `json:"attach,omitempty"`
 	// Asked is when it was put.
 	Asked time.Time `json:"asked,omitzero"`
+	// Keep is a keep-running card's whole proposal (keep_running.go), so a
+	// surface draws its command, folder and check from the card itself rather
+	// than from Head and Reason. Nil on every other question.
+	Keep *KeepNotice `json:"keep,omitempty"`
 	// Deadline is when a clock takes the question, and it is ZERO ON EVERY
 	// QUESTION THAT HAS NO CLOCK — which is all of them but the task proposal
 	// today. A WAIT THAT ENDED IS NOT A NO (consent.go): what a deadline does is
@@ -931,8 +950,11 @@ func (q Question) Check(records []DecisionRecord) error {
 		// the schema's word for a list of things to fill in is right there.
 		// The refusal names the move rather than making it, per the header.
 		return errQuestionChecklistWithoutOptions
-	case q.Ask.needsOptions() && len(q.Options) < 2:
+	case q.Ask.needsOptions() && len(q.Options) < 2 && len(q.Questions) == 0:
 		return errQuestionTooFewOptions
+	}
+	if err := checkAskItems(q.Questions); err != nil {
+		return err
 	}
 	for at, option := range q.Options {
 		if strings.TrimSpace(option.Label) == "" {
@@ -969,9 +991,13 @@ func (q Question) Check(records []DecisionRecord) error {
 // another, and a record keyed on the head alone would answer for every file a
 // session ever touched. A question with no subject at all matches only records
 // that had none either.
+//
+// AND A CREDENTIAL IS NEVER DECIDED. Asking for a token again is asking for a
+// new one — the first expired, or was wrong — and the record of the first
+// answer carries no value that could stand in for it (secret_request.go).
 func decidedAlready(records []DecisionRecord, q Question) (DecisionRecord, bool) {
 	head := questionFold(q.Head)
-	if head == "" {
+	if head == "" || q.SecretAnswer() {
 		return DecisionRecord{}, false
 	}
 	for at := len(records) - 1; at >= 0; at-- {
@@ -1061,7 +1087,7 @@ type DecisionRecord struct {
 	// with the same head and different answers is exactly what a person changing
 	// their mind leaves behind, and a reader — the model, the mark reader, the
 	// person three days later — cannot tell that from the program having asked
-	// the same thing twice and got two answers. Measured on the Spark,
+	// the same thing twice and got two answers. Measured in a test run,
 	// 2026-09-11: a side-call read the record, found "Hello" and a file saying
 	// "Hola", and set about "fixing" the file.
 	Was []string `json:"was,omitempty"`
@@ -1378,6 +1404,12 @@ func decisionRecordOf(q Question, answer Answer) DecisionRecord {
 			labels = append(labels, option.Label)
 		}
 	}
+	// Several questions are recorded one label each, as the asker read them.
+	for _, item := range q.Questions {
+		if value, ok := answer.Answers[item.ID]; ok {
+			labels = append(labels, item.ID+": "+value)
+		}
+	}
 	at := answer.At
 	if at.IsZero() {
 		at = time.Now()
@@ -1460,6 +1492,13 @@ func questionAsked(event Event) (string, bool) {
 		}
 		return questionToken(QuestionAutomation, strconv.FormatUint(event.Automation.ID, 10)), true
 
+	case EventKeepRunning:
+		// A restated card carries its answer and asks nothing ([KeepNotice]).
+		if event.Keep == nil || event.Keep.ID == 0 || event.Keep.Decided != "" || event.Keep.Withdrawn != "" {
+			return "", false
+		}
+		return questionToken(QuestionKeep, strconv.FormatUint(event.Keep.ID, 10)), true
+
 	case EventHarnessOffer:
 		if event.ID == 0 {
 			return "", false
@@ -1472,6 +1511,35 @@ func questionAsked(event Event) (string, bool) {
 			return "", false
 		}
 		return questionToken(QuestionConnect, id), true
+
+	case EventFactoryProposal:
+		if event.Factory == nil || strings.TrimSpace(event.Factory.ID) == "" {
+			return "", false
+		}
+		if event.Factory.Decided != nil || event.Factory.Withdrawn != "" {
+			// The settled card restates its outcome and asks nothing, as a
+			// settled task proposal does.
+			return "", false
+		}
+		return questionToken(QuestionFactory, strings.TrimSpace(event.Factory.ID)), true
+
+	case EventRecipeProposal:
+		if event.Recipe == nil || strings.TrimSpace(event.Recipe.ID) == "" {
+			return "", false
+		}
+		if event.Recipe.Decided != nil || event.Recipe.Withdrawn != "" {
+			return "", false
+		}
+		return questionToken(QuestionRecipe, strings.TrimSpace(event.Recipe.ID)), true
+
+	case EventItemProposal:
+		if event.FactoryItem == nil || strings.TrimSpace(event.FactoryItem.ID) == "" {
+			return "", false
+		}
+		if event.FactoryItem.Decided != nil || event.FactoryItem.Withdrawn != "" {
+			return "", false
+		}
+		return questionToken(QuestionItem, strings.TrimSpace(event.FactoryItem.ID)), true
 	}
 	return "", false
 }
@@ -1729,7 +1797,8 @@ func (a *Agent) AskQuestion(q Question) (func(), error) {
 	// were already standing — which is the opposite of what a question object is
 	// for. Observed: three `ask` calls waiting and home drawing the conversation
 	// as `working`.
-	return a.presenceAskingWhole(q, nil), nil
+	// A door with no turn behind it names none (turn_origin.go).
+	return a.presenceAskingWhole(context.Background(), q, nil), nil
 }
 
 // checkQuestion is [Question.Check] plus the one bound that belongs to the SET
@@ -1804,11 +1873,23 @@ func (a *Agent) WithdrawQuestion(kind QuestionKind, token, reason string) {
 // once that lock is down (steerquestion.go), and there must not be two spellings
 // of what a withdrawal looks like.
 func (a *Agent) sayWithdrawn(q Question, reason string) {
-	q.Withdrawn = &Withdrawal{
-		Reason: strings.TrimSpace(reason),
-		By:     q.Asker.Kind,
-		At:     time.Now(),
+	a.sayWithdrawal(q, Withdrawal{Reason: strings.TrimSpace(reason), By: q.Asker.Kind, At: time.Now()})
+}
+
+// withdrawStarted retires a proposal its clock has just started, saying so on
+// the withdrawal ([Withdrawal.Started]). It claims the words first, so the
+// lane's own letting-go finds nothing and says nothing a second time.
+func (a *Agent) withdrawStarted(q Question) {
+	claimed, said := a.claimQuestion(q.Kind, q.Token(), false)
+	if !said {
+		return
 	}
+	a.sayWithdrawal(claimed, Withdrawal{Reason: questionGoneReason(claimed), By: claimed.Asker.Kind, At: time.Now(), Started: true})
+}
+
+// sayWithdrawal says one withdrawal, whole, to every surface.
+func (a *Agent) sayWithdrawal(q Question, withdrawal Withdrawal) {
+	q.Withdrawn = &withdrawal
 	a.emitQuestion(EventQuestionWithdrawn, q, nil)
 	// AND EVERY OTHER WINDOW LEARNS AT ONCE, for the reason the raise does
 	// ([Agent.raiseQuestion]): a question that is no longer being asked must not
@@ -1872,6 +1953,12 @@ func questionGoneReason(q Question) string {
 		return "the work settled"
 	case QuestionFuel:
 		return "the run is no longer at its gate"
+	case QuestionFactory:
+		return factoryGoneReason
+	case QuestionRecipe:
+		return recipeGoneReason
+	case QuestionItem:
+		return itemGoneReason
 	}
 	// The model's own question and everything else: the turn that raised it
 	// has ended — interrupted, or finished around it — which is the one way a
@@ -1916,14 +2003,21 @@ var (
 // on a question no surface in this program could draw, let alone answer. They
 // are on this door now, so a surface has one thing to call.
 func (a *Agent) ResolveQuestion(answer Answer) error {
+	_, err := a.ResolveQuestionWithOutcome(answer)
+	return err
+}
+
+// ResolveQuestionWithOutcome returns the question when this call settled it.
+// An already-settled answer or a clarification has no question outcome.
+func (a *Agent) ResolveQuestionWithOutcome(answer Answer) (Question, error) {
 	if child, original, ok := a.discussionAnswer(answer); ok {
-		return child.ResolveQuestion(original)
+		return child.ResolveQuestionWithOutcome(original)
 	}
 	if answer.Clarify {
-		return a.clarifyQuestion(answer)
+		return Question{}, a.clarifyQuestion(answer)
 	}
 	if len(a.discussionQuestions()) > 0 {
-		return errors.New("answer the clarification's question first")
+		return Question{}, errors.New("answer the clarification's question first")
 	}
 	if answer.At.IsZero() {
 		answer.At = time.Now()
@@ -1939,6 +2033,12 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 	if strings.TrimSpace(answer.Key) == "" {
 		answer.Key = answer.FirstKey()
 	}
+	if err := a.refuseRemoteAnswer(answer); err != nil {
+		return Question{}, err
+	}
+	// Clear the transport stamp once the remote gate has passed so no
+	// persisted record or rendered message carries wire metadata.
+	answer.Remote = false
 	// A REVISION IS THE OTHER THING AN ANSWER CAN BE, and it takes its own road
 	// for one reason: every lane below is a resolver handing an answer to
 	// somebody WAITING for it, and a question that has been settled has nobody
@@ -1949,7 +2049,7 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 	if answer.Revises {
 		q, prior, err := a.reviseLane(answer)
 		if err != nil {
-			return err
+			return Question{}, err
 		}
 		record := decisionRecordOf(q, answer)
 		if prior != nil {
@@ -1957,7 +2057,7 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 		}
 		a.recordDecision(record)
 		a.emitQuestion(EventQuestionAnswered, q, &answer)
-		return nil
+		return q, nil
 	}
 	// THE WORDS ARE CLAIMED BEFORE THE LANE IS TOUCHED. The lane is about to
 	// return and let go of this question, and letting go of one nobody answered
@@ -1984,14 +2084,14 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 			// second record here is how the record and the windows came to show
 			// one answer while the model had been told the other. The question is
 			// NOT put back: it really is answered.
-			return nil
+			return Question{}, nil
 		}
 		// NOTHING WAS DECIDED, SO NOTHING IS FORGOTTEN. The question is still a
 		// question and still has to be drawn.
 		if said && resolvesQuestion(answer) {
 			a.putBackQuestion(q)
 		}
-		return err
+		return Question{}, err
 	}
 	// AND A SECRET'S WORDS GO NO FURTHER THAN THE LANE THAT ASKED FOR THEM,
 	// which has just had them on the line above. Everything below this point
@@ -2006,7 +2106,7 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 	// announce as answered — a lane event saying so would close the question in
 	// every window but this one, over a decision nobody has made yet.
 	if !resolvesQuestion(answer) {
-		return nil
+		return Question{}, nil
 	}
 	// THE RECORD IS WRITTEN FROM THE QUESTION AND THE ANSWER TOGETHER, and it is
 	// written after the lane took it: a decision recorded for work that was never
@@ -2022,7 +2122,12 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 	// The answered event still goes out: the window holding the card closes on
 	// the event, not on the record. Other lanes banked nothing and leave no
 	// record for the same law.
-	if said || (landingSaid && strings.TrimSpace(q.Head) != "") {
+	//
+	// A QUESTION PUT AWAY LEAVES NO RECORD, because nothing was decided: a line
+	// saying `deny · you` would sit in the model's context beside the real
+	// decisions and read as a standing refusal. The same law keeps the model's
+	// own dismissed question out of it ([Agent.DismissQuestion]).
+	if (said || (landingSaid && strings.TrimSpace(q.Head) != "")) && !(answer.Dismissed && answer.Kind == QuestionConsent) {
 		a.recordDecision(decisionRecordOf(q, answer))
 		// THE COMPLETION CHECK READS THIS, NOT THE TOOL RESULT. A digest clips
 		// results, and "nothing was set up" then reads as work still owed. The
@@ -2039,7 +2144,7 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 	// oldest complaint about this lane ([Agent.raiseQuestion] says the same for
 	// the raise).
 	a.nudgePresence()
-	return nil
+	return q, nil
 }
 
 // questionForLandingAnswer is the words a landing answer is ABOUT, captured
@@ -2071,7 +2176,7 @@ func answerToken(answer Answer) string {
 // resolvesQuestion reports whether this answer ENDS the question it was given
 // to.
 //
-// A STEER NEVER RESOLVES A TASK BY ITSELF (docs/design/task-states/DESIGN.md),
+// A STEER NEVER RESOLVES A TASK BY ITSELF,
 // and that is the whole of what this function is for: `tell it` sends words to
 // the work and the question stays exactly where it was, because "looks good"
 // typed on a card must not silently become accept.
@@ -2091,7 +2196,7 @@ func resolvesQuestion(answer Answer) bool { return AnswerResolves(answer) }
 // words are how you ask for something different rather than how you settle.
 //
 //   - `tell it` on a landed task steers the work and leaves the `your call`
-//     exactly where it was (docs/design/task-states/DESIGN.md).
+//     exactly where it was.
 //   - `change it` on a finished design hands the page back to the designer, which
 //     rewrites it and puts it in front of you again ([HarnessChangeKey]).
 func AnswerResolves(answer Answer) bool {
@@ -2170,6 +2275,7 @@ func (a *Agent) applyToLane(answer Answer) error {
 			// The answers are on the row with their keys; the box is words.
 			a.ResolveTask(answer.ID, TaskAnswer{
 				Approved: true, Redirect: words, Model: answer.Blanks[TaskModelBlank],
+				Computer: answer.Blanks[TaskComputerBlank],
 			})
 			return nil
 		}
@@ -2182,6 +2288,14 @@ func (a *Agent) applyToLane(answer Answer) error {
 		}
 		switch action.Kind {
 		case QuestionConsent:
+			// A PERMISSION PUT AWAY IS NOT A PERMISSION REFUSED. The Inbox's
+			// dismiss rides the one answer that changes nothing (`deny`), and
+			// the call parked on it must not read that as the person's no
+			// ([consentDismissed]).
+			if answer.Dismissed {
+				a.dismissConsent(answer.ID)
+				return nil
+			}
 			a.ResolveConsentRemember(answer.ID, action.Allow, ConsentScopeOf(action, answer))
 		case QuestionTask:
 			// AND THE HOLE IN THE SENTENCE IS PART OF THE YES. A proposal whose
@@ -2193,6 +2307,7 @@ func (a *Agent) applyToLane(answer Answer) error {
 			// option, which is what the card was showing.
 			task := action.Task
 			task.Model = answer.Blanks[TaskModelBlank]
+			task.Computer = answer.Blanks[TaskComputerBlank]
 			a.ResolveTask(answer.ID, task)
 		}
 		return nil
@@ -2220,6 +2335,65 @@ func (a *Agent) applyToLane(answer Answer) error {
 	case QuestionSubharness:
 		a.ResolveSubharness(answer.ID, key == "1", nil)
 		return nil
+	case QuestionFactory:
+		// WORDS ARE A CHANGE AND NEVER A YES (tools_factory.go). Words with no
+		// key are the whole answer; words beside `add it` still mean the card
+		// was not right as it stood, so they travel as the change and nothing
+		// is written. `not now` with words is still not now.
+		if key == "" {
+			if strings.TrimSpace(words) == "" {
+				return errAnswerEmpty
+			}
+			a.ResolveFactory(answer.Ref, FactoryAnswer{Change: words})
+			return nil
+		}
+		action, ok := AnswerFromKey(QuestionFactory, key)
+		if !ok {
+			return errAnswerEmpty
+		}
+		if action.Factory.Approved {
+			action.Factory.Change = strings.TrimSpace(words)
+		}
+		a.ResolveFactory(answer.Ref, action.Factory)
+		return nil
+	case QuestionRecipe:
+		// The factory card's reading, word for word: words are a change and
+		// never a yes, and words beside `bank it` still bank nothing.
+		if key == "" {
+			if strings.TrimSpace(words) == "" {
+				return errAnswerEmpty
+			}
+			a.ResolveRecipe(answer.Ref, RecipeAnswer{Change: words})
+			return nil
+		}
+		action, ok := AnswerFromKey(QuestionRecipe, key)
+		if !ok {
+			return errAnswerEmpty
+		}
+		if action.Recipe.Approved {
+			action.Recipe.Change = strings.TrimSpace(words)
+		}
+		a.ResolveRecipe(answer.Ref, action.Recipe)
+		return nil
+	case QuestionItem:
+		// The factory card's reading, word for word: words are a change and
+		// never a yes, and words beside `yes` still change nothing.
+		if key == "" {
+			if strings.TrimSpace(words) == "" {
+				return errAnswerEmpty
+			}
+			a.ResolveItem(answer.Ref, ItemAnswer{Change: words})
+			return nil
+		}
+		action, ok := AnswerFromKey(QuestionItem, key)
+		if !ok {
+			return errAnswerEmpty
+		}
+		if action.Item.Approved {
+			action.Item.Change = strings.TrimSpace(words)
+		}
+		a.ResolveItem(answer.Ref, action.Item)
+		return nil
 	case QuestionSubharnessAsk:
 		// A RUNNING SUB-HARNESS IS ANSWERED IN WORDS, not with a key: its
 		// question is its own and this engine never wrote answers for it. Taking
@@ -2231,6 +2405,14 @@ func (a *Agent) applyToLane(answer Answer) error {
 	case QuestionFuel:
 		_, err := a.ResolveOrchestrate(answer.Ref, fuelAnswer(key, words))
 		return err
+	case QuestionKeep:
+		// A KEEP-RUNNING CARD IS ANSWERED BY ITS KEY AND NOTHING ELSE: words are
+		// not a policy, and a person who wants something different says so in
+		// a message once the card is answered.
+		if !a.ResolveKeep(answer.ID, key) {
+			return errAnswerEmpty
+		}
+		return nil
 	}
 	return errAnswerUnknownLane
 }
@@ -2296,7 +2478,7 @@ func (a *Agent) applyLanding(answer Answer, key, words string) error {
 	// lanes part. `[a] resolve it` on a branch that would not fasten spends the
 	// merge round or the carry ([Agent.ResolveConflict]); accepting would offer
 	// the same branch to the same ground and be refused in the same words, which
-	// is what it did (docs/design/task-states/DESIGN.md's conflict row).
+	// is what it did.
 	if answer.Kind == QuestionConflict && key == LandingYesKey {
 		return a.ResolveConflict(answer.ID)
 	}
@@ -2401,10 +2583,32 @@ func (a *Agent) OpenQuestions() []Question {
 	for id := range a.automationAnswers {
 		automations = append(automations, id)
 	}
+	keeps := make([]KeepNotice, 0, len(a.keepAsks))
+	for _, ask := range a.keepAsks {
+		keeps = append(keeps, ask.notice)
+	}
 	proposals := make(map[uint64]TaskNotice, len(a.taskAnswers))
 	for id, proposal := range a.taskAnswers {
 		if proposal != nil {
 			proposals[id] = proposal.notice
+		}
+	}
+	factories := make([]factoryOffer, 0, len(a.factoryOffers))
+	for _, offer := range a.factoryOffers {
+		if offer != nil {
+			factories = append(factories, *offer)
+		}
+	}
+	recipes := make([]recipeOffer, 0, len(a.recipeOffers))
+	for _, offer := range a.recipeOffers {
+		if offer != nil {
+			recipes = append(recipes, *offer)
+		}
+	}
+	stageCards := make([]itemOffer, 0, len(a.itemOffers))
+	for _, offer := range a.itemOffers {
+		if offer != nil {
+			stageCards = append(stageCards, *offer)
 		}
 	}
 	offers := make(map[uint64]Event, len(a.subharnessOffers))
@@ -2436,6 +2640,9 @@ func (a *Agent) OpenQuestions() []Question {
 	for _, id := range consent {
 		open = append(open, a.consentQuestion(id))
 	}
+	for _, notice := range keeps {
+		open = append(open, KeepQuestion(notice))
+	}
 	for id, ask := range connects {
 		open = append(open, a.connectQuestion(id, ask))
 	}
@@ -2453,6 +2660,15 @@ func (a *Agent) OpenQuestions() []Question {
 	}
 	for id, ask := range askers {
 		open = append(open, a.subharnessAskQuestion(id, ask))
+	}
+	for _, offer := range factories {
+		open = append(open, a.factoryQuestion(offer.notice.ID, offer.notice, offer.asked))
+	}
+	for _, offer := range recipes {
+		open = append(open, a.recipeQuestion(offer.notice.ID, offer.notice, offer.asked))
+	}
+	for _, offer := range stageCards {
+		open = append(open, a.itemQuestion(offer.notice.ID, offer.notice, offer.asked))
 	}
 	for id, live := range runs {
 		if snap := live.run.Snapshot(); snap.Paused {
@@ -2526,7 +2742,9 @@ const ConsentFallbackReason = "it will not run this without your word"
 // to one of those is read as a decline (connect.go) and a chip that means no
 // while reading yes is worse than no chip.
 func (a *Agent) connectQuestion(id string, ask connectAsk) Question {
-	return a.said(QuestionConnect, id, ConnectQuestion(id, ask.name, ask.needsKey, "", ask.secret))
+	q := ConnectQuestion(id, ask.name, ask.needsKey, "", ask.secret)
+	q.Subject.Name = ask.service
+	return a.said(QuestionConnect, id, q)
 }
 
 // ConnectQuestion is that object, and it is ONE BUILDER for the two roads it
@@ -2781,6 +2999,10 @@ func (a *Agent) proposalQuestion(id uint64, notice TaskNotice) Question {
 // a choice somebody made and nothing acted on.
 const TaskModelBlank = "model"
 
+// TaskComputerBlank carries the card's placement choice through the ordinary
+// answer. Sharing the label keeps the surface and admission on the same choice.
+const TaskComputerBlank = "computer"
+
 // TaskModelPrompt is the sentence the hole sits in, with `{model}` where the
 // hole goes — so what a person reads is `run it on [ anthropic/claude-opus-5 ▾ ]`
 // rather than a form with a field name over it.
@@ -3017,7 +3239,7 @@ func (a *Agent) landingQuestion(pending PendingDecision) Question {
 // landingForm is which shape a landing asks to be drawn in, and it is decided
 // by HOW MUCH EVIDENCE THIS PARTICULAR LANDING CARRIES rather than by the kind.
 //
-// THE TASK-STATES ROW IS UNCHANGED (docs/design/questions/DESIGN.md's defaults
+// THE TASK-STATES ROW IS UNCHANGED (the implementation's defaults
 // table says exactly that beside this kind): `[a] <yes> · [n] <no> · [s] tell
 // it`, one row, the three columns in the one order — which is the line form,
 // because the card form spends a row per answer and never composes that row.
@@ -3042,7 +3264,7 @@ func landingForm(ask TaskAsk) QuestionForm {
 // landingReason is the row's own sentence, plus WHO IS DECIDING where that is
 // not the person.
 //
-// THE CARD MUST SAY SO ON THE REASON LINE (docs/design/task-states/DESIGN.md).
+// THE CARD MUST SAY SO ON THE REASON LINE.
 // Under `task.settle = auto`, and after somebody hands one card over, the model
 // is reading the work and will spend a verb on it — and a row that said nothing
 // about that is a person answering a question somebody else is already
@@ -3093,7 +3315,7 @@ func landingPolicy(owner TaskAskOwner) Policy {
 
 // landingOptions dresses one [TaskAsk] as the three answers the row draws:
 // `[a] <yes> · [n] <no> · [s] tell it`, always the same three columns in the
-// same order with the same keys (docs/design/task-states/DESIGN.md).
+// same order with the same keys.
 //
 // THE WORDS ARE THE ASK'S OWN and are never invented here — a row whose yes
 // reads `bring it home` on the card and `accept` on home would be two names for
