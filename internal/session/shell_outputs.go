@@ -181,7 +181,7 @@ func (a *Agent) publishingBash(inner bare.Tool) bare.Tool {
 		// THE COUNTERS ARE READ BEFORE THE SNAPSHOT: a sibling that finishes
 		// between the two reads must still have been counted.
 		startedAtSnapshot := a.toolsStarted.Load()
-		busy := a.toolsInFlight.Load() > 1 || a.otherProcessesRunning()
+		busy := a.toolsInFlight.Load() > alone(ctx) || a.otherProcessesRunning()
 		befores, refusal := a.snapshotShellOutputs(outputs)
 		if refusal != "" {
 			return rejectToolArguments(ctx, "Invalid arguments: "+refusal), true, nil
@@ -200,6 +200,15 @@ func (a *Agent) publishingBash(inner bare.Tool) bare.Tool {
 		return text + "\n\n" + a.publishShellOutputs(ctx, befores, busy), isError, nil
 	}
 	return wrapped
+}
+
+// alone is how many tool calls are in flight when this one runs by itself:
+// one, or two for a script's call, whose script is still in flight around it.
+func alone(ctx context.Context) int64 {
+	if inScript(ctx) {
+		return 2
+	}
+	return 1
 }
 
 // shellOutputsNote puts a note on a result. On a failed result the note goes
