@@ -954,7 +954,7 @@ func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Me
 		a.mergeStateCard(*found.State)
 	}
 	if !stateOnly {
-		a.keepNoticed(found, kept, usedContext, personAuthored)
+		a.keepFound(found, kept, usedContext, personAuthored)
 	}
 }
 
@@ -968,9 +968,9 @@ func (a *Agent) noticeScope(askMemory bool, kept []store.Memory) (bool, []store.
 	return askMemory, kept, false
 }
 
-// keepNoticed acts on what a reading found worth remembering. Google data can
+// keepFound acts on what a reading found worth remembering. Google data can
 // arrive while the reading is in flight, so the mark is read again here.
-func (a *Agent) keepNoticed(found reflex.NoticeResult, kept []store.Memory, usedContext store.MemoryContext, personAuthored bool) {
+func (a *Agent) keepFound(found reflex.NoticeResult, kept []store.Memory, usedContext store.MemoryContext, personAuthored bool) {
 	if a.hasGoogleData() {
 		return
 	}
