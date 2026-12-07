@@ -46,6 +46,18 @@ const (
 // ReasonHostedChatMade is [HostedChatMade]'s reason.
 const ReasonHostedChatMade = "chat_made"
 
+// ReasonHostedCreateUnconfirmed is [HostedCreateUnconfirmed]'s reason.
+const ReasonHostedCreateUnconfirmed = "create_unconfirmed"
+
+// HostedCreateUnconfirmed is the Detail of an agents.create with org that
+// made nothing because an earlier try under the same operation may already
+// have made the chat, on a server that keeps no create keys, and its list
+// shows a chat made since that try. Nothing is made until the caller looks:
+// a try with resend makes a new chat.
+type HostedCreateUnconfirmed struct {
+	Reason string `json:"reason"`
+}
+
 // HostedChatMade is the Detail of an agents.create with org that failed
 // after the organization's server made the chat: attaching to it or sending
 // its first message did not finish. The error's code and message are that
@@ -60,7 +72,9 @@ type HostedChatMade struct {
 	// Misplaced is a chat that is not in the project the create asked for
 	// (Workstream is where it is, "" for no project). Nothing was attached or
 	// sent. Sending again sends nothing until the chat is where it was asked
-	// to be: the person moves it, opens it, or starts another chat.
+	// to be: the person moves it, opens it, sends again to where it is now,
+	// or starts another chat. A Workstream equal to the one asked for is a
+	// chat moved somewhere its sender cannot see, which is never named.
 	Misplaced bool `json:"misplaced,omitempty"`
 	// Workstream is the project a Misplaced chat is in, "" for none.
 	Workstream string `json:"workstream,omitempty"`

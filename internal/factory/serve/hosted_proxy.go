@@ -110,6 +110,12 @@ type hostedState struct {
 	attach sync.Mutex
 	// Registry mutations exclude backfill so an earlier host reply cannot restore a deleted chat.
 	registry sync.RWMutex
+	// placements is the lock a chat's filing and its first message share
+	// (hosted_first_turn.go), so a message checked against where the chat is
+	// filed reaches it before any move.
+	placements hostedPlacementLocks
+	// createKeys is what each keyed create made (hosted_create_key.go).
+	createKeys hostedCreateKeys
 	// removals finishes, by itself, the deletion of a removed person's chats
 	// that the chats' host could not do when they were removed.
 	removals hostedRemovalRetry
@@ -520,11 +526,49 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := h.config.Store
+	person := v.Handle
+	hs := h.config.Hosted.state
+	project := strings.TrimSpace(r.URL.Query().Get("workstream"))
+	model := strings.TrimSpace(r.URL.Query().Get("model"))
+	// A KEYED CREATE MAKES ONE CHAT FOR ITS KEY (hosted_create_key.go): a
+	// repeat is answered with that chat, and the key's lock is held until
+	// this create has made its chat and kept the key, so a repeat sent at the
+	// same moment waits for it. A repeat is answered before the project is
+	// asked about again: the chat is made, and where it is now is its answer.
+	ctx := r.Context()
+	operation, okOperation := hostedCreateKeyWord(r.URL.Query().Get("operation"))
+	clientID, okClient := hostedCreateKeyWord(r.URL.Query().Get("client_id"))
+	if !okOperation || !okClient {
+		h.fail(w, http.StatusUnprocessableEntity, hostedCreateKeyBad)
+		return
+	}
+	var keySlot string
+	intent := hostedCreateIntent{Project: project, Model: model, ClientID: clientID}
+	if operation != "" {
+		keys := &hs.createKeys
+		keys.mu.Lock()
+		defer keys.mu.Unlock()
+		keys.loadLocked(h.hostedCreateKeyPath())
+		keys.pruneLocked(h.clock())
+		keySlot = hostedCreateKeySlot(v, operation)
+		if row, kept := keys.rows[keySlot]; kept {
+			if row.Intent != intent {
+				h.hostedCreateKeyRefused(w)
+				return
+			}
+			if h.hostedCreateRepeat(w, r, v, row.Chat) {
+				return
+			}
+			delete(keys.rows, keySlot)
+		}
+		// The chat is made to the end even when the caller hangs up halfway:
+		// its key is what lets the caller's next try find it.
+		ctx = context.WithoutCancel(ctx)
+	}
 	// A CHAT STARTED IN A PROJECT IS A CHAT FILED THERE. ?workstream= asks
 	// what filing asks (hostedProjectTarget) before anything is made, and
 	// writes the one record a filing writes (hosted_project.go), so the chat
 	// never exists unfiled and every reader finds it where it was started.
-	project := strings.TrimSpace(r.URL.Query().Get("workstream"))
 	if project != "" {
 		if st == nil {
 			h.fail(w, http.StatusServiceUnavailable, "This server keeps no projects, so a chat cannot start in one.")
@@ -536,8 +580,6 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		project = ws.ID
 	}
-	person := v.Handle
-	hs := h.config.Hosted.state
 	var raw [12]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		h.fail(w, http.StatusInternalServerError, hostedNotStarted)
@@ -582,11 +624,11 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := hs.credentialFields(token)
 	fields["id"] = id
-	if model := strings.TrimSpace(r.URL.Query().Get("model")); model != "" {
+	if model != "" {
 		fields["model"] = model
 	}
 	body, _ := json.Marshal(fields)
-	status, header, data, err := hs.call(r.Context(), http.MethodPost, "/v1/sessions", person, body)
+	status, header, data, err := hs.call(ctx, http.MethodPost, "/v1/sessions", person, body)
 	// A bearer for a chat that was not made is ended at once; there is
 	// nothing for it to belong to.
 	if err != nil || status/100 != 2 {
@@ -605,6 +647,11 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answer := hostedWithID(data, id)
+	if keySlot != "" {
+		keys := &hs.createKeys
+		keys.rows[keySlot] = hostedCreateKeyRow{Chat: id, Intent: intent, At: h.clock()}
+		keys.saveLocked(h.hostedCreateKeyPath())
+	}
 	if st != nil {
 		item := h.resourceItem(row, factory.OrgWorkstream{})
 		h.publishAccessEvent(row.Resource, person, h.audienceOf(item))
@@ -723,7 +770,10 @@ func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 		switch hostedWireClassFor(v, chat.item, chat.owner) {
 		case hostedWireOwner:
 			person = chat.owner
-			if r.URL.Query().Get("phone_receipts") == "1" {
+			// A wire whose first message is held to its project reads that
+			// message's frame, as a phone's wire reads its answers.
+			_, gated := hostedExpectedProject(r)
+			if r.URL.Query().Get("phone_receipts") == "1" || gated {
 				h.hostedFramedWire(w, r, chat.item, person, v, true)
 				return
 			}

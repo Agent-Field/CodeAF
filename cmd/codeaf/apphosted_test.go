@@ -80,6 +80,22 @@ type hostedTestServer struct {
 	// made, is the project the list files it in (nil: the list is f.list).
 	createWorkstream *string
 	madeIn           *string
+	// stored is where the chat is truly filed, which a wire that holds its
+	// first message checks (nil: madeIn); a project the list hides from its
+	// reader is stored here and listed as none. onWire runs as a wire opens,
+	// after the window's last read of the list: a move made then is one the
+	// window could not have seen.
+	stored *string
+	onWire func()
+	// keys are the create keys the server has made a chat for, keyed lists
+	// the create-key and first-turn words, dropCreate makes the chat and
+	// hangs up before answering, and commits counts the chats made. dedupe
+	// is a chat's computer that takes a client id once and shows each
+	// message it took in its transcript.
+	keys       map[string]bool
+	dropCreate bool
+	commits    int
+	dedupe     bool
 }
 
 func hostedTestProject(project string) *string { return &project }
@@ -149,11 +165,36 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 				if f.createWorkstream != nil {
 					filed = *f.createWorkstream
 				}
-				f.madeIn = &filed
+				op := r.URL.Query().Get("operation")
+				repeated := op != "" && f.keys[op]
+				if repeated && f.madeIn != nil {
+					filed = *f.madeIn
+				} else {
+					f.madeIn = &filed
+					f.commits++
+				}
+				if op != "" {
+					if f.keys == nil {
+						f.keys = map[string]bool{}
+					}
+					f.keys[op] = true
+				}
+				drop := f.dropCreate
 				f.mu.Unlock()
+				if drop {
+					// Made, and the answer lost on the way.
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err == nil {
+						_ = conn.Close()
+					}
+					return
+				}
 				row := map[string]any{"id": f.session, "state": "running", "verbs": made}
 				if filed != "" {
 					row["workstream"] = filed
+				}
+				if repeated {
+					row["repeated"] = true
 				}
 				_ = json.NewEncoder(w).Encode(row)
 			} else {
@@ -161,7 +202,7 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 				madeIn := f.madeIn
 				f.mu.Unlock()
 				if madeIn != nil && list == `{"sessions":[]}` {
-					row := map[string]any{"id": f.session, "state": "running", "verbs": made, "title": "Made chat"}
+					row := map[string]any{"id": f.session, "state": "running", "verbs": made, "title": "Made chat", "created": time.Now().UTC().Format(time.RFC3339Nano)}
 					if *madeIn != "" {
 						row["workstream"] = *madeIn
 					}
@@ -171,6 +212,12 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 				_, _ = io.WriteString(w, list)
 			}
 		case "/v1/hosted/sessions/" + f.session + "/wire":
+			f.mu.Lock()
+			onWire := f.onWire
+			f.mu.Unlock()
+			if onWire != nil {
+				onWire()
+			}
 			f.wire(t, w, r, guest)
 		default:
 			t.Errorf("unexpected organization request %s %s", r.Method, r.URL.Path)
@@ -196,6 +243,7 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 		f.closed <- struct{}{}
 	}()
 	decoder, encoder := json.NewDecoder(conn), json.NewEncoder(conn)
+	expect, held := r.URL.Query().Get("expect_project"), r.URL.Query().Has("expect_project")
 	send := func(kind string, id uint64, value any, refusal string) {
 		payload, _ := json.Marshal(value)
 		_ = encoder.Encode(remote.Frame{Kind: kind, ID: id, Payload: payload, Error: refusal})
@@ -238,6 +286,35 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 		case remote.MethodSubmit, remote.MethodFollowUp:
 			f.calls <- frame
 			f.mu.Lock()
+			if held {
+				// The organization's server holds the first message to its
+				// project and refuses it, unseen by the chat, once it moved.
+				filed := ""
+				if f.madeIn != nil {
+					filed = *f.madeIn
+				}
+				if f.stored != nil {
+					filed = *f.stored
+				}
+				held = false
+				if filed != expect {
+					held = true
+					f.mu.Unlock()
+					send("result", frame.ID, nil, api.HostedFirstTurnMoved)
+					continue
+				}
+			}
+			if f.dedupe {
+				var args remote.SubmitArgs
+				_ = json.Unmarshal(frame.Payload, &args)
+				if hostedRecordHas(session.Record{Entries: f.history}, args.ClientID) {
+					f.mu.Unlock()
+					send("result", frame.ID, remote.StreamRef{Stream: frame.ID}, "")
+					send("closed", frame.ID, nil, "")
+					continue
+				}
+				f.history = append(f.history, session.DisplayEntry{Role: "user", Text: args.Text, Person: &session.PersonMark{ClientID: args.ClientID}})
+			}
 			drop, refuse := f.dropOnSend, f.refuseSend
 			f.refuseSend = ""
 			if drop {
@@ -289,11 +366,23 @@ func hostedTestHome(t *testing.T) {
 
 func hostedTestBackend(t *testing.T, base, token string) (*actionWire, *appRecorder) {
 	t.Helper()
+	w, out, _ := hostedTestBackendAt(t, base, token, "")
+	return w, out
+}
+
+// hostedTestBackendAt is hostedTestBackend keeping its app file at state, so
+// a second backend on the same file is the same app after a restart; "" is a
+// file of its own.
+func hostedTestBackendAt(t *testing.T, base, token, state string) (*actionWire, *appRecorder, *appBackend) {
+	t.Helper()
 	out := newAppRecorder()
 	b := newFakeBackend(out, func(appOpenAsk) (*appConn, error) {
 		t.Error("hosted chat reached the local opener")
 		return nil, errors.New("unexpected local open")
 	})
+	if state != "" {
+		b.state = &appState{path: state}
+	}
 	t.Cleanup(func() {
 		_ = b.Close()
 		if token == "" {
@@ -323,7 +412,7 @@ func hostedTestBackend(t *testing.T, base, token string) (*actionWire, *appRecor
 	if token != "" {
 		h.hold(hostedTestOrg, token, time.Hour)
 	}
-	return newActionWire(t, b), out
+	return newActionWire(t, b), out, b
 }
 
 func hostedTestCall[T any](t *testing.T, w *actionWire, method string, input any) T {
@@ -413,7 +502,9 @@ func TestAppHostedV1CreateOnOrganizationServer(t *testing.T) {
 	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
 		t.Fatalf("the local workspace was touched: %v", err)
 	}
-	if want := []string{"POST /v1/hosted/sessions", "GET /v1/hosted/sessions/" + f.session + "/wire"}; !slices.Equal(want, f.requests()) {
+	// The server's features say whether it keeps create keys and holds a first
+	// message to its project; this one is older than the route and does neither.
+	if want := []string{"GET /v1/features", "POST /v1/hosted/sessions", "GET /v1/hosted/sessions/" + f.session + "/wire"}; !slices.Equal(want, f.requests()) {
 		t.Fatalf("requests = %v, want %v", f.requests(), want)
 	}
 }
@@ -426,7 +517,7 @@ func TestAppHostedModelChoice(t *testing.T) {
 	got := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", map[string]string{
 		"org": hostedTestOrg, "model": "example/second",
 	}).Agent
-	if requests := f.requests(); requests[0] != "POST /v1/hosted/sessions?model=example%2Fsecond" {
+	if requests := f.requests(); len(requests) < 2 || requests[1] != "POST /v1/hosted/sessions?model=example%2Fsecond" {
 		t.Fatalf("initial model did not reach the organization: %v", requests)
 	}
 	hostedTestNext(t, f.calls) // hello
@@ -973,7 +1064,7 @@ func hostedTestAccepted(f *hostedTestServer) int {
 
 // hostedTestWired is whether any request opened the chat's wire.
 func hostedTestWired(f *hostedTestServer) bool {
-	return slices.ContainsFunc(f.requests(), func(r string) bool { return strings.HasSuffix(r, "/wire") })
+	return slices.ContainsFunc(f.requests(), func(r string) bool { return strings.Contains(r, "/wire") })
 }
 
 // A CHAT STARTED IN A PROJECT IS MADE ONLY WHERE THE SERVER FILES IT AS IT

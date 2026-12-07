@@ -58,13 +58,15 @@ func TestAnOrganizationListsItsChatPayerAndHostedProjectWords(t *testing.T) {
 	if !slices.Contains(got.Features, api.FeatureOrgChatPayer) {
 		t.Errorf("an organization did not list %q: %v", api.FeatureOrgChatPayer, got.Features)
 	}
-	if slices.Contains(got.Features, api.FeatureOrgCodingChatProject) {
-		t.Errorf("a server that runs no chats listed %q", api.FeatureOrgCodingChatProject)
+	for _, word := range []string{api.FeatureOrgCodingChatProject, api.FeatureOrgHostedFirstTurnPlace, api.FeatureOrgHostedCreateKey} {
+		if slices.Contains(got.Features, word) {
+			t.Errorf("a server that runs no chats listed %q", word)
+		}
 	}
 	hosted := newHostedRig(t)
 	got = api.Features{}
 	hosted.do(t, "abir", http.MethodGet, "/v1/features", -1, nil, 200, &got)
-	for _, word := range []string{api.FeatureOrgChatPayer, api.FeatureOrgCodingChatProject} {
+	for _, word := range []string{api.FeatureOrgChatPayer, api.FeatureOrgCodingChatProject, api.FeatureOrgHostedFirstTurnPlace, api.FeatureOrgHostedCreateKey} {
 		if !slices.Contains(got.Features, word) {
 			t.Errorf("a server that runs chats did not list %q: %v", word, got.Features)
 		}

@@ -68,7 +68,9 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureOrgProfileAppearance, api.FeatureOrgChatPayer)
 		// A chat is filed in a project only where chats run on this server.
 		if h.config.Hosted != nil && h.config.Hosted.state != nil {
-			out.Features = append(out.Features, api.FeatureOrgCodingChatProject)
+			// A first message held to its project, and a create safe to send
+			// again, are both read on the same chats (hosted_first_turn.go).
+			out.Features = append(out.Features, api.FeatureOrgCodingChatProject, api.FeatureOrgHostedFirstTurnPlace, api.FeatureOrgHostedCreateKey)
 		}
 	}
 	if h.CanvasesServed() {

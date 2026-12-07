@@ -38,6 +38,21 @@ const (
 	// POST /v1/resources/session/{id}/move is filed the same way, and every
 	// hosted list row's workstream reads it.
 	FeatureOrgCodingChatProject = "org_coding_chat_project"
+	// FeatureOrgHostedFirstTurnPlace is a hosted chat's wire that holds its
+	// first message to the project it was asked for: GET
+	// /v1/hosted/sessions/{id}/wire?expect_project=<id> ("" for no project)
+	// checks where the chat is filed, under the lock every filing takes, as
+	// the first call that starts a turn passes, and refuses that call in the
+	// words of [HostedFirstTurnMoved] when the chat is filed anywhere else.
+	// The refusal never names where it is.
+	FeatureOrgHostedFirstTurnPlace = "org_hosted_first_turn_place"
+	// FeatureOrgHostedCreateKey is a hosted chat create that is safe to send
+	// again: POST /v1/hosted/sessions?operation=<key>&client_id=<id> makes
+	// one chat for each key of the signed-in caller, answers a repeat with
+	// that chat (marked "repeated"), and refuses the key for a create that
+	// asks for another project, model or first message
+	// ([HostedCreateKeyReused]). Keys are kept for seven days.
+	FeatureOrgHostedCreateKey = "org_hosted_create_key"
 	// FeatureOrgFactorySpend is the organization's Factory ledger: GET
 	// /v1/factory/spend, /spend/jobs/{job} and /spend/top
 	// (factory.org_factory_spend, factory.org_factory_spend_job,
@@ -45,3 +60,13 @@ const (
 	// Factory's model door is on, because the routes exist nowhere else.
 	FeatureOrgFactorySpend = "org_factory_spend"
 )
+
+// HostedFirstTurnMoved is the exact sentence a hosted chat's wire refuses a
+// first message with when the chat is no longer filed where the message was
+// asked to go (FeatureOrgHostedFirstTurnPlace). It never says where it is.
+const HostedFirstTurnMoved = "This chat was moved since this message was written. Nothing was sent to it."
+
+// HostedCreateKeyReused is the exact sentence a keyed hosted chat create is
+// refused with when its key already made a chat for another request
+// (FeatureOrgHostedCreateKey).
+const HostedCreateKeyReused = "This start already made a different chat. Start over to make a new one."

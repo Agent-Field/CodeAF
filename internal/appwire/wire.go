@@ -1404,7 +1404,21 @@ type CreateAsk struct {
 	// keeps no message ids and cannot say whether the earlier send arrived
 	// ([HostedChatMade.Unconfirmed]). Only a person's deliberate choice sets
 	// it, after the chat was opened to look.
-	Resend          bool                        `json:"resend,omitempty"`
+	Resend bool `json:"resend,omitempty"`
+	// Unconfirmed is the caller's own word, from an earlier failure's
+	// [HostedChatMade.Unconfirmed], that the first message may already have
+	// reached Chat. The engine then never sends it again on its own, after a
+	// restart as much as before one: only Resend does.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	// Operation names one logical start of a chat on Org's server across its
+	// tries (at most 200 printable characters); with none, ClientID names it.
+	// A try under the same name makes no second chat: it is given the chat an
+	// earlier try made, on a server that keeps create keys
+	// (api.FeatureOrgHostedCreateKey) or by this engine's own record, and on
+	// an older server a try whose earlier create may have been made is
+	// answered [HostedCreateUnconfirmed] rather than made again. With Resend
+	// and no Chat it makes a new chat all the same.
+	Operation       string                      `json:"operation,omitempty"`
 	Models          *session.ConversationModels `json:"models,omitempty"`
 	AutomaticModels *bool                       `json:"automatic_models,omitempty"`
 	Workspace       string                      `json:"workspace"`

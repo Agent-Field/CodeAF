@@ -1,0 +1,303 @@
+package main
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/session"
+)
+
+// hostedTestCommits is how many chats the server made.
+func hostedTestCommits(f *hostedTestServer) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.commits
+}
+
+// hostedTestHeldWires is the wires opened holding their first message, by the
+// project they held it to.
+func hostedTestHeldWires(f *hostedTestServer) []string {
+	var held []string
+	for _, request := range f.requests() {
+		if _, query, ok := strings.Cut(request, "/wire?"); ok {
+			held = append(held, query)
+		}
+	}
+	return held
+}
+
+// A FIRST MESSAGE IS HELD TO ITS PROJECT ON THE WIRE, not only checked
+// against the list before it. A chat moved after the retry read the list and
+// before the message went is sent nothing, and named as misplaced where it is
+// now; sending it there, once the person confirms, sends it once. An unfiled
+// chat moved into a project its sender cannot see is listed as unfiled: the
+// held message is refused all the same, and the chat is named misplaced in
+// the same place it was asked for, which names no project. A chat that stays
+// put takes its first message once.
+func TestAppHostedFirstMessageIsHeldToItsProjectOnTheWire(t *testing.T) {
+	held := []string{api.FeatureOrgCodingChatProject, api.FeatureOrgHostedFirstTurnPlace}
+
+	t.Run("moved after the retry's look and before the send", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles, f.features = true, held
+		f.refuseSend = "The session is still starting."
+		w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Fix checkout.", "workstream": "ws_checkout", "client_id": "draft-raced"}
+		_, err := w.call("agents.create", ask)
+		made := hostedTestMadeDetail(t, err)
+		if made.Misplaced || made.Unconfirmed {
+			t.Fatalf("a refused first message reads as %+v", made)
+		}
+		ask["chat"] = made.Agent
+		f.mu.Lock()
+		f.onWire = func() {
+			f.mu.Lock()
+			f.madeIn, f.onWire = hostedTestProject("ws_other"), nil
+			f.mu.Unlock()
+		}
+		f.mu.Unlock()
+		_, err = w.call("agents.create", ask)
+		moved := hostedTestMadeDetail(t, err)
+		if !moved.Misplaced || moved.Workstream != "ws_other" || err.Code != appwire.CodeConflict {
+			t.Fatalf("a chat moved before the send = %v %+v, want misplaced in ws_other", err, moved)
+		}
+		if hostedTestAccepted(f) != 0 {
+			t.Fatal("the first message ran in the project it was moved to")
+		}
+		// The person confirms the new place: the message goes there, once.
+		ask["workstream"] = "ws_other"
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if made, accepted := hostedTestMade(f), hostedTestAccepted(f); made != 1 || accepted != 1 {
+			t.Fatalf("chats made = %d, first turns = %d; want one of each", made, accepted)
+		}
+		if got := hostedTestHeldWires(f); !slices.Contains(got, "expect_project=ws_checkout") || !slices.Contains(got, "expect_project=ws_other") {
+			t.Fatalf("the wires held their message to %v", got)
+		}
+	})
+
+	t.Run("an unfiled chat moved into a project its sender cannot see", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles, f.features = true, held
+		f.refuseSend = "The session is still starting."
+		w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Fix checkout.", "client_id": "draft-hidden"}
+		_, err := w.call("agents.create", ask)
+		ask["chat"] = hostedTestMadeChat(t, err)
+		f.mu.Lock()
+		f.stored = hostedTestProject("ws_secret")
+		f.mu.Unlock()
+		_, err = w.call("agents.create", ask)
+		moved := hostedTestMadeDetail(t, err)
+		if !moved.Misplaced || moved.Workstream != "" {
+			t.Fatalf("a chat moved out of sight = %v %+v, want misplaced where it was asked", err, moved)
+		}
+		raw, _ := json.Marshal(err)
+		if strings.Contains(string(raw), "ws_secret") {
+			t.Fatalf("the refusal names the hidden project: %s", raw)
+		}
+		if hostedTestAccepted(f) != 0 {
+			t.Fatal("the first message ran in a project its sender cannot see")
+		}
+	})
+
+	t.Run("a chat that stays put takes its first message once", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles, f.features = true, held
+		w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", map[string]any{
+			"org": hostedTestOrg, "text": "Fix checkout.", "workstream": "ws_checkout", "client_id": "draft-stable"})
+		if made, accepted := hostedTestMade(f), hostedTestAccepted(f); made != 1 || accepted != 1 {
+			t.Fatalf("chats made = %d, first turns = %d; want one of each", made, accepted)
+		}
+		if got := hostedTestHeldWires(f); !slices.Equal(got, []string{"expect_project=ws_checkout"}) {
+			t.Fatalf("the wires held their message to %v", got)
+		}
+	})
+}
+
+// AN UNSURE FIRST MESSAGE OUTLASTS A RESTART. On a session host that keeps no
+// message ids, a first message that was taken, whose answer was lost and that
+// the chat's history does not show yet, is still unconfirmed to the app that
+// starts after this one: its retry sends nothing. The window's own word that
+// it may have gone holds for an app with no record of it at all. A send the
+// host refused outright is still sent again, and a deliberate resend sends
+// once.
+func TestAppHostedUnsureFirstMessageOutlastsARestart(t *testing.T) {
+	hostedTestHome(t)
+	f := newHostedTestServer(t)
+	f.history = []session.DisplayEntry{}
+	f.dropOnSend, f.dropUnrecorded = true, true
+	state := filepath.Join(t.TempDir(), "app.json")
+	w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+	ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-restart"}
+	_, err := w.call("agents.create", ask)
+	if made := hostedTestMadeDetail(t, err); !made.Unconfirmed {
+		t.Fatalf("a lost answer on a host without ids reads as %+v", made)
+	}
+	ask["chat"] = hostedTestMadeChat(t, err)
+	f.mu.Lock()
+	f.dropOnSend = false
+	f.mu.Unlock()
+	hostedTestSent(f)
+
+	// The app restarts: a new process on the same file, with nothing in memory.
+	again, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+	if _, err := again.call("agents.create", ask); err == nil || err.Code != appwire.CodeUncertain || !hostedTestMadeDetail(t, err).Unconfirmed {
+		t.Fatalf("a retry after a restart = %v, want unconfirmed", err)
+	}
+	// An app with no record, told by the window that the send may have gone.
+	fresh, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+	told := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-restart", "chat": ask["chat"], "unconfirmed": true}
+	if _, err := fresh.call("agents.create", told); err == nil || err.Code != appwire.CodeUncertain {
+		t.Fatalf("a retry the window says may have gone = %v, want unconfirmed", err)
+	}
+	if made, sent, accepted := hostedTestMade(f), hostedTestSent(f), hostedTestAccepted(f); made != 1 || sent != 0 || accepted != 1 {
+		t.Fatalf("chats made = %d, later sends = %d, turns = %d; want 1, 0, 1", made, sent, accepted)
+	}
+	// The person opened the chat, saw nothing, and chose to send it again.
+	ask["resend"] = true
+	hostedTestCall[struct{ Agent hostedTestRow }](t, again, "agents.create", ask)
+	if sent := hostedTestSent(f); sent != 1 {
+		t.Fatalf("a deliberate resend sent %d messages, want 1", sent)
+	}
+
+	t.Run("a send refused outright is sent again after a restart", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.history = []session.DisplayEntry{}
+		f.refuseSend = "The session is still starting."
+		state := filepath.Join(t.TempDir(), "app.json")
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-refused"}
+		_, err := w.call("agents.create", ask)
+		if made := hostedTestMadeDetail(t, err); made.Unconfirmed {
+			t.Fatalf("a refused send reads as %+v", made)
+		}
+		ask["chat"] = hostedTestMadeChat(t, err)
+		again, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		hostedTestCall[struct{ Agent hostedTestRow }](t, again, "agents.create", ask)
+		if made, accepted := hostedTestMade(f), hostedTestAccepted(f); made != 1 || accepted != 1 {
+			t.Fatalf("chats made = %d, turns = %d; want one of each", made, accepted)
+		}
+	})
+}
+
+// A HOSTED CHAT CREATE IS SAFE TO TRY AGAIN. A server that made the chat and
+// lost its answer is sent the same start again under the same key, answers
+// with the chat it made, and that chat takes its first message once, however
+// many tries arrive together. A new start is a new key. A server that keeps no
+// create keys is asked, by its list, whether the lost try made a chat: it did,
+// so nothing is made until the person chooses to start a new chat. And a chat
+// this app made whose answer the window lost is given to the next try from
+// this app's own record, after a restart too, with no second create.
+func TestAppHostedCreateIsSafeToTryAgain(t *testing.T) {
+	t.Run("a lost answer from a server that keeps keys", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles, f.dedupe = true, true
+		f.features = []string{api.FeatureOrgHostedCreateKey}
+		f.dropCreate = true
+		w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-lost-create"}
+		if _, err := w.call("agents.create", ask); err == nil || err.Detail != nil {
+			t.Fatalf("a create whose answer was lost = %v, want a plain failure", err)
+		}
+		f.mu.Lock()
+		f.dropCreate = false
+		f.mu.Unlock()
+		ids := make([]string, 4)
+		var wg sync.WaitGroup
+		for i := range ids {
+			wg.Go(func() {
+				raw, err := w.call("agents.create", ask)
+				if err != nil {
+					t.Errorf("try %d: %v", i, err)
+					return
+				}
+				var got struct{ Agent hostedTestRow }
+				_ = json.Unmarshal(raw, &got)
+				ids[i] = got.Agent.ID
+			})
+		}
+		wg.Wait()
+		for _, id := range ids {
+			if id != f.session+"_"+hostedTestOrg {
+				t.Fatalf("the tries answered %v", ids)
+			}
+		}
+		if commits, accepted := hostedTestCommits(f), hostedTestAccepted(f); commits != 1 || accepted != 1 {
+			t.Fatalf("chats made = %d, first turns = %d; want one of each", commits, accepted)
+		}
+		for _, request := range f.requests() {
+			if strings.HasPrefix(request, "POST ") && !strings.Contains(request, "operation=draft-lost-create") {
+				t.Fatalf("a try went without its key: %s", request)
+			}
+		}
+		// A new start is a new key, and a new chat.
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", map[string]any{"org": hostedTestOrg, "text": "Something else.", "client_id": "draft-new"})
+		if hostedTestCommits(f) != 2 {
+			t.Fatalf("a new start made %d chats in all, want 2", hostedTestCommits(f))
+		}
+	})
+
+	t.Run("a lost answer from a server that keeps no keys", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.dropCreate = true
+		state := filepath.Join(t.TempDir(), "app.json")
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-old-server"}
+		if _, err := w.call("agents.create", ask); err == nil {
+			t.Fatal("a create whose answer was lost succeeded")
+		}
+		f.mu.Lock()
+		f.dropCreate = false
+		f.mu.Unlock()
+		again, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		_, err := again.call("agents.create", ask)
+		raw, _ := json.Marshal(err)
+		if err == nil || err.Code != appwire.CodeUncertain || !strings.Contains(string(raw), appwire.ReasonHostedCreateUnconfirmed) {
+			t.Fatalf("a retry after a lost create = %v, want unconfirmed", err)
+		}
+		if hostedTestCommits(f) != 1 || hostedTestAccepted(f) != 0 {
+			t.Fatalf("chats made = %d, turns = %d; want 1, 0", hostedTestCommits(f), hostedTestAccepted(f))
+		}
+		ask["resend"] = true
+		hostedTestCall[struct{ Agent hostedTestRow }](t, again, "agents.create", ask)
+		if hostedTestCommits(f) != 2 || hostedTestAccepted(f) != 1 {
+			t.Fatalf("a chosen new start: chats made = %d, turns = %d; want 2, 1", hostedTestCommits(f), hostedTestAccepted(f))
+		}
+	})
+
+	t.Run("a chat this app made is given to the next try after a restart", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.refuseSend = "The session is still starting."
+		state := filepath.Join(t.TempDir(), "app.json")
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-adopt"}
+		if _, err := w.call("agents.create", ask); err == nil {
+			t.Fatal("a refused first message succeeded")
+		}
+		// The window lost the answer that named the chat, and the app restarted.
+		again, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		got := hostedTestCall[struct{ Agent hostedTestRow }](t, again, "agents.create", ask).Agent
+		if got.ID != f.session+"_"+hostedTestOrg || hostedTestMade(f) != 1 || hostedTestAccepted(f) != 1 {
+			t.Fatalf("the try = %+v, chats made = %d, turns = %d; want the made chat, 1, 1", got.Agent, hostedTestMade(f), hostedTestAccepted(f))
+		}
+		if _, err := again.call("agents.create", map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-adopt", "model": "model-b"}); err == nil || err.Code != appwire.CodeConflict {
+			t.Fatalf("the same start asking for another model = %v, want refused", err)
+		}
+	})
+}
