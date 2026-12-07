@@ -112,6 +112,15 @@ func (s stored) usable() bool {
 // same reason: what it was granted is unknown, and unknown is not enough.
 // Wanting nothing is covered by anything, which is what a plug that asks for no
 // permissions at all means.
+//
+// A WIDER PERMISSION COVERS THE NARROWER ONES IT CONTAINS ([supersedes]). The
+// service reports a grant back as the permission that was given, not as the
+// narrower ones it includes, so a person who signed in when this program asked
+// for gmail.modify is recorded as holding gmail.modify and nothing else. Read
+// literally, that would turn every such connection into one short of
+// gmail.readonly and gmail.send the day the ask narrowed to them, and put the
+// person back through a sign-in for the sake of a permission they already gave
+// in a stronger form.
 func (s stored) covers(wanted []string) bool {
 	if len(wanted) == 0 {
 		return true
@@ -120,6 +129,9 @@ func (s stored) covers(wanted []string) bool {
 	for _, scope := range s.Scopes {
 		if scope = strings.TrimSpace(scope); scope != "" {
 			held[scope] = true
+			for _, narrower := range supersedes[scope] {
+				held[narrower] = true
+			}
 		}
 	}
 	for _, want := range wanted {
@@ -128,6 +140,18 @@ func (s stored) covers(wanted []string) bool {
 		}
 	}
 	return true
+}
+
+// supersedes names, for a permission a service may report as granted, the
+// narrower permissions it carries with it. Only what the service's own
+// documentation says is here: Gmail's modify permission authorizes every call
+// that readonly or send authorizes, and it is the one this program asked for
+// before it asked for those two (google.go).
+var supersedes = map[string][]string{
+	"https://www.googleapis.com/auth/gmail.modify": {
+		"https://www.googleapis.com/auth/gmail.readonly",
+		"https://www.googleapis.com/auth/gmail.send",
+	},
 }
 
 // store is the file of connections: a JSON object keyed by service identifier.
