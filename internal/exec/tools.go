@@ -23,6 +23,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/rtk"
 	commandshell "github.com/Agent-Field/codeaf/internal/shell"
 	"github.com/Agent-Field/codeaf/internal/store"
@@ -1463,8 +1464,14 @@ func shellCommandOf(call ai.ToolCall) string {
 	if call.Function.Name != "sh" {
 		return ""
 	}
+	return ShellCommand(call.Function.Arguments)
+}
+
+// ShellCommand returns the command an sh call will run, in the same form used
+// by the toolbox, so a caller can check the line before dispatch.
+func ShellCommand(arguments string) string {
 	var args map[string]any
-	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
+	if err := json.Unmarshal([]byte(arguments), &args); err != nil {
 		return ""
 	}
 	return shellCommand(args)
@@ -1474,6 +1481,16 @@ func (t *Toolbox) sh(ctx context.Context, args map[string]any) Result {
 	command := shellCommand(args)
 	if command == "" {
 		return errorf("sh needs cmd")
+	}
+	// No person is asked in this loop, so a change of who may reach something
+	// is refused rather than run (internal/approval's access.go).
+	if rule, hit := approval.CommandChangesAccess(command); hit {
+		return errorf("%s", approval.AccessChangeRefusal(rule))
+	}
+	// Nor does it stop a process it did not start (processgroup's
+	// signalguard.go).
+	if why := processgroup.SignalRefusal(command, executor.AgentMarkers(ctx)); why != "" {
+		return errorf("%s", why)
 	}
 	if _, err := commandshell.Bash(); err != nil {
 		return errorf("%s", err)

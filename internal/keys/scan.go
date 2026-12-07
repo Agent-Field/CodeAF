@@ -32,10 +32,21 @@ const RuleUnreadable = "unreadable"
 type rule struct {
 	name string
 	hit  func(rel string, content []byte) bool
+	// pattern and leads are what a content rule searches for: the regular
+	// expression, and the literals of which every match holds one, searched
+	// first so a clean chunk never pays for the expression. A name rule has
+	// neither.
+	pattern string
+	leads   []string
+	// reaches says whether a chunk is one the expression must be run on: it
+	// holds a lead, and, when the expression opens with \b, a lead that the
+	// expression's own word boundary lets begin a match. hit is "reaches, then
+	// the expression"; a name rule has no reaches.
+	reaches func(content []byte) bool
 }
 
 func nameRule(name string, globs ...string) rule {
-	return rule{name, func(rel string, _ []byte) bool {
+	return rule{name: name, hit: func(rel string, _ []byte) bool {
 		base := path.Base(rel)
 		// K3: Windows names are case-insensitive, including secret-bearing suffixes.
 		if runtime.GOOS == "windows" {
@@ -50,15 +61,109 @@ func nameRule(name string, globs ...string) rule {
 	}}
 }
 
-// contentRule matches a pattern in file content. lead is a literal every
-// match contains; a file without it is rejected by a byte search before the
-// regular expression runs, which keeps a scan of many clean files cheap.
-func contentRule(name, lead, pattern string) rule {
+// contentRule matches a pattern in file content. Every match of the pattern
+// contains at least one of the leads, so a chunk that [rule.reaches] rejects is
+// rejected by a byte search before the regular expression runs, which keeps a
+// scan of many clean files cheap.
+//
+// A LEAD MUST BE A LITERAL THAT ORDINARY TEXT RARELY HOLDS. The github-token
+// rule's lead was once the two letters "gh", which sit in "high", "right" and
+// "through", so nearly every chunk of prose and source passed the byte search
+// and paid for the regular expression: 10.3 of the 12 seconds that a first
+// scan of a 1.1 GB folder took, and that scan is what a quit waits for when a
+// chat's first save is still screening the folder. The four-byte prefixes
+// every such token begins with reject the same chunks and leave the answer
+// exactly as it was.
+//
+// A LEAD THAT ORDINARY WORDS HOLD MUST ALSO BE AT A WORD BOUNDARY. "sk-" sits
+// inside "task-specific" and "risk-free", and the expression that wants it
+// opens with \b: a match cannot begin in the middle of a word, so an
+// occurrence preceded by a letter, a digit or an underscore (the bytes Go's \b
+// calls a word, ASCII only) is not one a match can start at, and a chunk whose
+// only occurrences are of that kind is rejected without the expression.
+// Leads that share a prefix of three bytes or more ("xoxb-" and "xoxp-" share
+// "xox", which "xoxo" has too) are searched for in one pass for that prefix,
+// and each occurrence is then held against the whole leads, so that a second
+// lead costs a comparison and not a second read of the chunk. Both are exact:
+// the expression still runs, unchanged, on every chunk they let through.
+func contentRule(name, pattern string, leads ...string) rule {
 	re := regexp.MustCompile(pattern)
-	leadB := []byte(lead)
+	leadB := make([][]byte, len(leads))
+	// The boundary test below is only the expression's own \b when the lead
+	// opens with a word byte, because \b between a non-word byte and a
+	// non-word byte is not a boundary at all.
+	bounded := strings.HasPrefix(pattern, `\b`)
+	for i, lead := range leads {
+		leadB[i] = []byte(lead)
+		if lead == "" {
+			panic("keys: rule " + name + " has an empty lead, which every chunk holds")
+		}
+		if bounded && !isWordByte(lead[0]) {
+			panic("keys: lead " + lead + " of rule " + name + " does not open with a word byte, so the expression's \\b cannot be used to reject it")
+		}
+	}
+	var passes [][]byte // what one read of a chunk searches for
+	if shared := commonPrefix(leadB); len(shared) >= 3 {
+		passes = [][]byte{shared}
+	} else {
+		passes = leadB
+	}
+	reaches := func(content []byte) bool {
+		for _, search := range passes {
+			if leadAt(content, search, leadB, bounded) {
+				return true
+			}
+		}
+		return false
+	}
 	return rule{name, func(_ string, content []byte) bool {
-		return bytes.Contains(content, leadB) && re.Match(content)
-	}}
+		return reaches(content) && re.Match(content)
+	}, pattern, leads, reaches}
+}
+
+// commonPrefix is the longest byte string every one of leads begins with.
+func commonPrefix(leads [][]byte) []byte {
+	if len(leads) == 0 {
+		return nil
+	}
+	prefix := leads[0]
+	for _, lead := range leads[1:] {
+		n := 0
+		for n < len(prefix) && n < len(lead) && prefix[n] == lead[n] {
+			n++
+		}
+		prefix = prefix[:n]
+	}
+	return prefix
+}
+
+// isWordByte is what Go's \b calls a word character: ASCII letters, digits and
+// underscore. Every other byte, a UTF-8 lead or continuation byte and a byte
+// that is no UTF-8 at all included, is not one.
+func isWordByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
+}
+
+// leadAt reports whether content holds search at a place where one of leads
+// begins and, when atBoundary, where a \b before it holds: at the start of
+// content, or after a byte that is not a word byte.
+func leadAt(content, search []byte, leads [][]byte, atBoundary bool) bool {
+	for from := 0; from <= len(content)-len(search); {
+		i := bytes.Index(content[from:], search)
+		if i < 0 {
+			return false
+		}
+		at := from + i
+		if !atBoundary || at == 0 || !isWordByte(content[at-1]) {
+			for _, lead := range leads {
+				if bytes.HasPrefix(content[at:], lead) {
+					return true
+				}
+			}
+		}
+		from = at + 1
+	}
+	return false
 }
 
 // nameRules judge a path alone; contentRules read the file.
@@ -71,12 +176,12 @@ var nameRules = []rule{
 }
 
 var contentRules = []rule{
-	contentRule("api-key-sk", "sk-", `\bsk-[A-Za-z0-9_-]{16,}`),
-	contentRule("github-token", "gh", `\bgh[pousr]_[A-Za-z0-9]{30,}`),
-	contentRule("slack-token", "xox", `\bxox[bp]-[A-Za-z0-9-]{10,}`),
-	contentRule("aws-access-key", "AKIA", `\bAKIA[0-9A-Z]{16}\b`),
-	contentRule("private-key-file", "-----BEGIN", `-----BEGIN [A-Z ]*PRIVATE KEY-----`),
-	contentRule("private-key-file", "PuTTY-User-Key-File-", `(?m)^PuTTY-User-Key-File-[23]:`),
+	contentRule("api-key-sk", `\bsk-[A-Za-z0-9_-]{16,}`, "sk-"),
+	contentRule("github-token", `\bgh[pousr]_[A-Za-z0-9]{30,}`, "ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+	contentRule("slack-token", `\bxox[bp]-[A-Za-z0-9-]{10,}`, "xoxb-", "xoxp-"),
+	contentRule("aws-access-key", `\bAKIA[0-9A-Z]{16}\b`, "AKIA"),
+	contentRule("private-key-file", `-----BEGIN [A-Z ]*PRIVATE KEY-----`, "-----BEGIN"),
+	contentRule("private-key-file", `(?m)^PuTTY-User-Key-File-[23]:`, "PuTTY-User-Key-File-"),
 }
 
 // ScanTree walks root and reports every file matching a secret rule, one

@@ -1628,11 +1628,13 @@ func (a *Agent) repairNode(ctx context.Context, node *TaskNode, tree taskTree, v
 	defer room.speaking(spoke)
 
 	wrote, stopped, runErr := runTaskChild(ctx, child, node, repairInstruction(node, tree, verdict, changed), tree.dir, a.taskLimits(node), room, log)
+	a.inheritGoogleData(child)
 	// AND THE ROUND'S OWN CHECK REPLACES THE LAST ONE'S. The auditor that judges
 	// after this round is judging the tree this worker left, so the evidence it is
 	// shown has to be this worker's ([lastToolReceipts]). It is taken before the
 	// deferred Close above runs, which is the only moment the transcript exists.
 	node.keepReceipts(lastToolReceipts(child, auditReceiptCount))
+	node.keepTestReceipts(lastTestReceipts(child))
 	switch {
 	case stopped != "":
 		fmt.Fprintf(log, "repair %d: %s\n", round, stopped)
@@ -3239,7 +3241,8 @@ func (a *Agent) newAuditAgent(dir string, node *TaskNode, door auditDoor, on str
 		pacing:      node.pacing,
 		RolesSource: parent.RolesSource,
 		// Beside the ladder it overrides, for task_run.go's reason.
-		OneModel: parent.OneModel,
+		OneModel:      parent.OneModel,
+		DefaultPinned: parent.DefaultPinned,
 	})
 	if err != nil {
 		return nil, err

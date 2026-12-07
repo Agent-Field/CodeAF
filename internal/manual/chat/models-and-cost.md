@@ -90,6 +90,9 @@ work owns that execution limit even when the two catalog caches differ.
 
 ## Desktop chat model picker: main and fallback models
 
+A chat that has used Gmail or Calendar can continue on OpenRouter or a local
+model. See [why Gmail or Calendar will not work with another model](accounts.md#why-gmail-or-calendar-will-not-work-with-deepseek-or-another-model).
+
 Each desktop conversation has its own Main and Fallback model. Both use the
 searchable model list in the same dropdown; Fallback can be None. The default
 pair comes from Settings → Models. Factory managers and steps start with the
@@ -143,18 +146,46 @@ that is no longer listed; existing requests finish on the model they started wit
 Remote sessions keep the engine's opening model; this laptop's catalog does not
 choose a default for another machine.
 
+## Default models without OpenRouter — ChatGPT only, Claude Code only, Ollama only
+
+codeaf's built-in defaults are OpenRouter models: the conversation model and
+the `fallback models` row. Each one is used only while a connected provider can
+send it, and lists it when that provider publishes a model list. Without an
+OpenRouter key, every default you have not chosen comes from the providers you
+did connect instead:
+
+- the conversation opens on the provider's preferred model; when the account does not
+  list it, on the first model the account lists, and on a provider that names none
+  (Ollama, a custom endpoint), on its strongest;
+- the fallback is a different strong model, on the same provider when it offers
+  one, else on another connected provider; with only one model, the fallback is
+  that model, so a failed reply stays on it rather than moving to a provider you
+  did not connect. A provider that publishes no model list offers its preferred
+  model and the model its connection check uses (Qwen's `qwen3.8-flash`), so the
+  fallback still has a second model.
+
+The **reflex**, **small work** and **knowledge** rows ship empty and follow the
+conversation model, so titles, routing, the memory pass and the Library run on
+whatever model the conversation opened on.
+
+Strength is read from the provider's published intelligence score or price,
+then from the model's name (mini, flash or haiku against pro, opus or max), its
+size (8b, 70b) and how many thinking levels it takes, each counted only when every
+model in the list has it. With several providers, every default follows the
+conversation model's provider: the one you chose, else a hosted provider before a
+local server. A model you chose yourself is never replaced.
+With an OpenRouter key, or with nothing connected at all, the built-in OpenRouter
+models stay exactly as they are.
+
 ## Sign in with ChatGPT and use my Codex plan — models, context window, price, limits and expiry
 
 Open `/connect`, choose **Codex**, and finish the browser sign-in. This signs in the way
 the Codex CLI does; OpenAI's terms for a ChatGPT plan apply to what runs on it. The
 service reads the model list belonging to that account, and a new connection moves this
-conversation to `codex/gpt-5.5`. Every model from it is qualified as `codex/<slug>`.
-
-While the browser sign-in is waiting, `esc` cancels it and closes the waiting listener;
-the conversation stays on its previous model and `enter` on Codex tries again.
-The Codex row in `/settings` uses the same cancellation: the first `esc` cancels
-the pending sign-in while keeping Settings open; later `esc` presses use the
-page's ordinary back-out behavior.
+conversation to `codex/gpt-5.5` when the account lists it, otherwise to the first model the
+account lists. Every model from it is qualified as `codex/<slug>`. Without an OpenRouter
+key a crew seat on the plan may use any model the account lists; with one, crew seats on
+the plan use `codex/gpt-5.5`.
 
 A Codex model's context window is the one that account's model list gives it — `272k` on
 every model it lists today — so the status line reads `…/272k` on `codex/gpt-5.5` and
@@ -169,7 +200,17 @@ conversation file's `call` lines name `Codex` as the endpoint that served each r
 A Codex call has no dollar price codeaf can know. The spend page therefore shows no
 invented `$0.00` or unknown-price label; when the backend reports usage, it still counts
 the prompt, completion, cached-prompt and reasoning tokens. The plan is paid for outside
-codeaf. When its allowance is exhausted, the turn says exactly:
+codeaf.
+
+## Codex sign-in — cancel while waiting, plan usage limit reached, sign-in expired
+
+While the browser sign-in is waiting, `esc` cancels it and closes the waiting listener;
+the conversation stays on its previous model and `enter` on Codex tries again.
+The Codex row in `/settings` uses the same cancellation: the first `esc` cancels
+the pending sign-in while keeping Settings open; later `esc` presses use the
+page's ordinary back-out behavior.
+
+When the ChatGPT plan's allowance is exhausted, the turn says exactly:
 
 ```
 codex reached your chatgpt plan's usage limit · it resets on its own
@@ -583,8 +624,14 @@ and only when nothing answers, the conversation model.
 
 ## The crew — which models a task runs on, and /crew
 
+When a conversation opens with a saved default model or `CODEAF_MODEL`,
+that choice pins its text calls, including the task worker, planner, checker
+and auxiliary calls. A saved default takes precedence over `CODEAF_MODEL`.
+Task and daily spending limits still apply.
+
 The crew is three seats: the **worker** that does the work, the **planner** that
-structures it, and the **checker** that reads the result. **By default all three are auto.**
+structures it, and the **checker** that reads the result. With no default model
+pin, all three start in Auto.
 codeaf picks each seat for each task: it reads what kind of work the task is — a
 **bugfix**, a **complex fix**, **open-ended** work, or **other** — and picks the model for
 each seat from what its catalog row says about it, weighed against what the model costs.
@@ -621,8 +668,9 @@ whenever one serves the model.
 
 The crew is three seats because those are the calls a task spends most of its money on.
 codeaf also makes smaller calls on your behalf — naming a session, the safety gate, memory
-— and those ride two rows of their own in `/settings` → Models, **reflex** and
-**small work**, which ship pointed at near-free models and are not part of the crew.
+— and those follow **the model you chose**. Two rows in `/settings` → Models, **reflex**
+and **small work**, let you point them at a cheaper model; both ship empty, and neither is
+part of the crew.
 
 **`/model` is untouched.** It is the model you talk to, and nothing about the crew moves
 it.
@@ -1149,29 +1197,28 @@ To choose the worker yourself:
 A model named in the ask wins over the `task model` row, and the row wins over a `/crew`
 pin. The task's crew line says which worker it got.
 
-## Is my code sent anywhere that logs it — where my prompts and code go, free routes
+## Is my code sent anywhere that logs it — OpenRouter data collection, training and free routes
 
-What you type, and the files and command output the chat or a task reads, go to the model
-provider serving each call: the model you talk to, and each task's worker, planner and
-checker on the providers you connected. Whether a provider keeps or trains on it is that
-provider's policy and your account's settings there. codeaf's own usage counts carry no
-content (`docs/TELEMETRY.md` in the repository lists every field they carry).
+Your prompts, files and command output go to the model provider serving the call.
+For every OpenRouter request, codeaf sets `data_collection` to `deny` and asks only
+for providers that do not collect or train on user data. This covers chat, tasks,
+memory, images, speech, transcription, video, music and document reading. The rule
+applies only to OpenRouter and is always on. A service you connected directly
+follows its own policy and your account settings there. codeaf's usage counts
+carry no content.
 
-**Free routes may log prompts.** A provider's free pool of a model (an OpenRouter `…:free`
-id) may log or train on what it is sent. The crew uses free routes only when you enable
-them — the `free routes` switch at the end of `/crew`'s providers list. A low balance,
-remembered payment refusal, or live payment refusal never enables that switch or
-sends a task to a free pool behind your back. Existing paid, subscription and local
-connections remain eligible. If none can serve the task, its work stays saved and
-its line explains how to continue: add credit or reconnect the provider. You can
-also explicitly enable free routes in `/crew` if their privacy tradeoff is acceptable.
+If no provider serving the model meets the rule, codeaf shows this message.
+`no provider serving this model promises not to keep or train on your data, and codeaf only uses providers that do. pick another model with /model`
 
-An explicit choice of a named `:free` model — in `/model`, a helper row, or a crew pin —
-permits that named route even with the automatic switch off. It does not permit
-other free fallback models. Disabling automatic free routes also excludes them from
-saved automatic fallback ladders. When free routes are enabled, a seat tries at
-most three pools per task, within your allowed models and spend limits, and the
-crew line says `free routes in use (may log prompts)`.
+Most OpenRouter `:free` routes are refused for the same reason. The `free routes`
+switch in `/crew` lets the crew try them when enabled, within your allowed models
+and spend limits, up to three pools per seat per task. A low balance or payment
+refusal leaves that switch off if it was off. Picking a named `:free` model in
+`/model`, a helper row or a crew pin permits just that route even with the switch
+off. Turning the switch off also takes free models out of automatic fallbacks.
+The OpenRouter rule still applies when the crew line says
+`free routes in use (may log prompts)`. If no configured connection can serve a
+task, its work stays saved and its line explains how to continue.
 
 ## Why does my OpenRouter activity say AgentField AI or codeaf dev — which app a request names
 
@@ -1247,6 +1294,10 @@ asks for high thinking separately.
   the one-shot role calls only, never the work inside a task. At a headless door —
   `codeaf do`, `exec`, `plan` or `run` — the pin fills a seat instead, and every request
   the seat sends carries its level.
+- **An Ollama tag is part of the model's name**, not a level: `ollama/flint:latest` and
+  `ollama/qwen3:0.6b` are taken as written, and a level goes after the tag
+  (`ollama/qwen3:0.6b:high`). A word that only means a level, such as `:off` or
+  `:max`, is still refused on an Ollama model.
 - **Any other suffix is refused**, in words: *"off" is not a thinking level. Add `low`, `medium`,
   `high` to a model id, or leave the level off*. It is a different request shape — it asks the
   provider to suppress thinking outright — and some endpoints refuse it. `:max`, `:none`,
@@ -1283,6 +1334,68 @@ One reading that is *not* an override: a model that cannot have its thinking swi
 sent the lowest level it offers instead of a switch-off it would refuse, so `off` becomes
 `low` on the wire and the row says `low` with no pin word beside it. That is the section
 *A model that cannot stop thinking*.
+
+## Which model names my chats, summarizes, and builds the Library — background work uses your model, so spending never shows one you did not pick
+
+Calls you did not type and no task asked for run in the background: the title a
+conversation gives itself, the reflex pass after every turn (the running summary and what to
+remember), task and job names, the step captions, the router that asks whether a message
+should have been a task and its second look (`routerconfirm`), suggested replies, the safety
+gate, the page AI, Afi mail triage (`afi`) when enabled, and the compiler that
+builds your Library. **Every one of them runs on the
+model you chose** — the one `/model` and the desktop's model setting name — and, on an
+organization's server, on the model the organization chose. codeaf ships no model of its own
+for any of them, so picking one model means paying for one model.
+Builds before 2026-11-16 ran some of them on models of their own (a gemini row for the
+reflex, an older deepseek for titles and the router); if Spending still shows those, the
+rows are from before, or from a small work, reflex or pin you wrote.
+
+You can still make them cheaper on purpose:
+
+- **small work** and **reflex** in `/settings` → Models (or Small jobs in the desktop's Task
+  Models) point those calls at a model you name. Both ship empty.
+- A role's own pin (`models.roles`, e.g. `title:vendor/model`) moves that one call;
+  `afi:vendor/model` moves every call Afi's brain makes, and the brain's status names it.
+- **knowledge** (`knowledge.model`) moves the Library compiler.
+
+What does **not** move them: the crew's worker, checker and planner. Those rows belong to
+tasks; a background call never reads them, even when the crew's router has picked a model
+there. With one model turned on, every background call uses that one model.
+
+Spending lists each background call by its role (`title`, `reflex`, `router`,
+`routerconfirm`, `reply_suggestion`, `knowledge`), so you can see what each one cost.
+
+## Which model sorts and summarizes Gmail — Afi mail triage and the afi role
+
+**Afi mail triage** is off until you turn it on in the desktop app's Settings.
+When it is on and Google is connected, Afi sends new mail's sender, recipients,
+subject and text to the `afi` role's model through OpenRouter or your local
+model to sort and summarize it. The brain's status names the model in use.
+
+## When does the Library build? Memory calls that keep running after I stop chatting — they wait until a chat goes quiet, and whose spending they are
+
+The Library is built in the background from your saved chats. A chat that is still
+being written in is **not compiled yet**: its new lines are read, but the compiler waits
+until that chat has had **no new writes for two minutes**. While another chat is still
+being written in, a chat that has gone quiet waits for it too, for **up to ten minutes**,
+so the chats of one sitting are compiled together in one pass and the Library's learning
+steps are paid for once. When the last of them is compiled, the Library makes no more
+calls until a chat changes again: an engine left running with nothing new costs nothing.
+Pressing **Build** on the Library compiles everything at once, busy chats included,
+because that is you asking rather than background work deciding.
+
+Before this, the compiler ran about every two seconds while any chat was growing, so a
+conversation was compiled in many small slices while you were still in it, and each
+slice paid again for the Library's learning steps. One measured session of twelve chats
+made 175 Library calls in 42 passes and was still compiling minutes after the last
+request. Then it was one compile per chat, after each chat went quiet; now it is one
+compile per sitting. A scripted replay of that session's shape went from 46 Library calls
+to 12, and then to 2, with none in the idle hour after.
+
+Each Library call is charged to a conversation: a pass that compiles one chat's lines
+puts every one of its calls, the learning steps included, on that chat's line in the
+spending ledger. A pass that compiles several chats at once (a Build) belongs to none of
+them, and the ledger files it under the Library alone.
 
 ## Why reflex has its own model class
 
@@ -1361,10 +1474,8 @@ then **the model you are talking to**.
 The page AI's roles add two rungs after their own pin. Every `insight_` override
 (`insight_notes`, `insight_ask`, `insight_themes`, `insight_pipeline`, `insight_views`,
 `insight_factory_read`, `insight_factory_scout`) reads **the `insight` pin** next, so one pin on `insight` moves every page.
-Then comes **codeaf's default for `insight`**: `deepseek/deepseek-v4.1-flash` on
-OpenRouter, while OpenRouter is connected and your allowed models admit it. That default is
-never written into `models.roles`; it stops applying the moment either condition does, and
-any pin you write outranks it. Without it the page AI follows the small work row.
+Then the page AI follows the small work row, and, when that is empty, the model you chose.
+codeaf has no model of its own for it.
 
 Two things worth knowing:
 
@@ -1481,8 +1592,9 @@ planner, checker and probe — whatever your crew rows say, and `CODEAF_CHECK_MO
 down too. Under this flag **nothing hops** — not on a refusal,
 not on a reply that keeps stalling, not on rate limiting that will not clear — because a
 run whose cost is being attributed to one model cannot have finished a single reply on
-another. That includes the catalog's own guess: with no `fallback models` row written, an
-ordinary run defaults to DeepSeek V4.1 Flash, and this flag withholds that too.
+another. That includes codeaf's default: with no `fallback models` row written, an
+ordinary run defaults to DeepSeek V4.1 Flash (with OpenRouter or nothing connected;
+otherwise a model your providers offer), and this flag withholds that too.
 
 **The two calls that ordinarily refuse the conversation's model ride it too.** The reader that
 decides whether a long answer is moved to a task, and the writer of the brief that task opens
@@ -1804,7 +1916,7 @@ the model · asking again · 2 of 3`, or `the model went quiet mid-reply · aski
 2 of 3`.
 
 **If all three attempts come back with nothing, codeaf finishes the reply on another
-model** — the next one in your `fallback models` row, or DeepSeek V4.1 Flash by default when you have written no row. It is said out loud before it happens, naming
+model** — the next one in your `fallback models` row, or codeaf's default when you have written no row: DeepSeek V4.1 Flash with OpenRouter or nothing connected, otherwise a model your providers offer. It is said out loud before it happens, naming
 where the rest of the answer is coming from:
 
 ```
@@ -2074,7 +2186,8 @@ while it is replying* above, and *I changed the model but my task is still on th
 
 Yes. **A model that will not take your request at all is given up on the same way a model
 that goes quiet is: codeaf finishes the reply on the next model in your `fallback models`
-row**, or on DeepSeek V4.1 Flash when you have written no row.
+row**, or on codeaf's default when you have written no row: DeepSeek V4.1 Flash with
+OpenRouter or nothing connected, otherwise a model your providers offer.
 
 This is what happens. A request that fails outright — a refusal from the machine serving
 your model, a `502`, a torn connection, a deadline — is asked again, with a dim line each
@@ -3335,8 +3448,8 @@ General · Models · Memory · Tasks · AI teams · Permissions · Spending · C
 ```
 
 Money is on **Spending** and nowhere else. The rows that used to share it are on the two
-tabs beside it: **Permissions** is what codeaf may do without asking you first (ask before
-running, tool exceptions, shell command rules, guardian, approval countdown, task
+tabs beside it: **Permissions** is what codeaf may do without asking you first (tool
+approvals, tool exceptions, shell command rules, guardian, approval countdown, task
 countdown, who settles work that needs a look), and **Tasks** is how work you can walk
 away from is run (starting a task, check task work, task repair rounds, tasks at once,
 busy machine, memory floor, task model).
@@ -3545,27 +3658,24 @@ With `routing: off` there is nothing measured, so there is no provider to choose
 
 ## "0 endpoints … guardrail restrictions and data policy" — paid model training violation, what it means and what codeaf does
 
-On the default service, this sentence means the providers your request was down to were all excluded by your
-OpenRouter account's privacy setting, because their providers may train on prompts. It
-does not mean the model disappeared or that your prompt was rejected. The request can be
-down to one provider because codeaf's price cap left only one, because it asked for one
-provider by name, or because its list of slow providers covered the rest.
+OpenRouter uses this sentence when its restrictions leave no eligible provider
+for the request. A price cap, a provider pin or the list of slow providers may
+have narrowed the choice first. OpenRouter may also name a separate restriction
+from your account, such as `Paid model training violation (account settings)`.
 
-codeaf answers it without ending your turn. A provider asked for by name is remembered as
-out of reach for your account — for every model, for a day, across restarts — and the
-answer moves to another provider. So is the one provider the price cap left, when the
-router's count and codeaf's list of providers agree on which it was. A price cap that only
-out-of-reach providers fit under is not sent at all, so the next turn is not refused. When there is nowhere left to move, codeaf relaxes the
-endpoint filter and lets the router choose, then drops the cap and asks again. The attempt
-lines say `relaxed the endpoint filter` and then `dropped the price ceiling`. A rescue
-request or a request pinned to one provider never carries the cap, because that provider has
-already passed codeaf's price choice. Once the price rung is reached, the cap stays off
-that model for the rest of this session.
+codeaf can move to another provider. It remembers a named provider that your
+account excludes for every model, for a day, across restarts. It can also remember
+the one provider left by the price cap when the router's count and codeaf's list
+agree on which one it was. A cap that only out-of-reach providers fit under is
+left off. When there is nowhere left to move, the attempt lines can say
+`relaxed the endpoint filter` and then `dropped the price ceiling`. Once it
+drops the cap, the cap stays off that model for the rest of the session. A rescue
+request or a request pinned to one provider already went through price selection
+and carries no cap.
 
-You can change the account policy at `https://openrouter.ai/settings/privacy`, choose
-another model, or pin a provider that serves this model. Pinning chooses the provider for this
-home — including terminal runs and background work; it does not change your OpenRouter
-privacy setting.
+If the request still has no eligible provider, use `/model` to pick another
+model. Account settings and provider pins leave codeaf's OpenRouter rule of
+`data_collection: deny` in effect, so changing them does not bring such a provider back.
 
 A direct service does not use OpenRouter's endpoint list, price cap, or data-policy
 negotiation. Its single provider sends directly to the service you connected.
@@ -4573,7 +4683,7 @@ These totals do not prove a complete bill. Repair the named
 record or explicitly set a valid limit, then retry. Per-task and per-role limits
 remain separate. Native media has no shared dispatch reservation. A monthly cap is not available yet. Provider charges already in
 flight can exceed a limit. If startup could not establish the limit, repair it
-and reopen the app before standing orders can start.
+and reopen the app before automations can start.
 
 ## Why is my conversation blocked
 
@@ -4652,8 +4762,13 @@ The app's **Settings → Models → Task models** page is the same crew `/crew` 
 words: the **worker**, **planner** and **checker** are the three seats, a role set to a model
 is a pin, and the allowed models are the same rule.
 
-- **Auto** (the default) picks each role per task from the models you allow, inside the
-  per-task and daily caps. A pinned role always runs its pin.
+- **The default** runs the worker, planner and checker all on your workspace default model,
+  the one new chats start on (Settings → Models → New chats and crews), and follows it when
+  you change it. The page shows it as **One model for every task** with that model. A profile
+  that already pinned a role, ticked allowed models or chose a one model before stays on Auto.
+- **Auto per role** is your choice, never the default: it picks each role per task from the
+  models you allow, inside the per-task and daily caps, and the option shows the price range
+  of the models it may pick. A pinned role always runs its pin.
 - **One model for every task** runs the worker, planner and checker all on the one model
   you choose, on the provider you choose, and picks nothing. Your pins and allowed models
   are kept, unchanged, for when you switch back. A one model that cannot be reached when a
@@ -4682,6 +4797,11 @@ checks the updated limit. A raise for today lasts until the next local midnight.
 The Agent panel shows a recorded or observed individual cap, never the current global default
 as a guess. If an older conversation has no saved individual limit and is not open, its cap
 can remain unknown until its engine answers. Changing the default is a separate Settings action.
+
+In desktop chat options, resetting a chat's budget clears its amount, any
+explicit Unlimited choice, and temporary raises. The open chat returns to the
+limit it inherited when it opened. When opened again it inherits the default
+then in effect.
 
 ## Desktop engine methods for crew model rules and the crew daily cap
 
@@ -4730,7 +4850,7 @@ a chain ends after ten requests rather than waiting forever.
 
 ## Do my crew settings follow me to my other computer?
 
-Shared settings wait for hosted sync storage approval (Settings → Devices → sync storage). A self-hosted sync service with `--store` needs no request.
+Shared settings wait for hosted relay storage approval (Settings → Devices → relay storage). A self-hosted relay with `--store` needs no request.
 
 After pairing, crew seat model pins, allowed-model choices, the crew daily cap,
 per-task cap and free-route choice follow synced preferences within a few seconds,
@@ -4822,3 +4942,11 @@ Model-only calls also keep a local receipt record until sealing succeeds. An
 older build can lose that receipt detail when it rewrites the call log. The
 pending usage journal remains the source for exact money recovery; downgrading
 can lose model-call receipt detail, never money already saved by this journal.
+
+## When the selected model is unavailable
+
+When a provider reports that the selected model is unavailable on its route,
+the desktop can show that result for the model and provider it observed.
+A send during that brief hold keeps your draft. Wait for the suggested retry
+time or deliberately pick a model you can use. A general connection error
+does not identify which model is unavailable.

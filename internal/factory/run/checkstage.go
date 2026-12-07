@@ -86,7 +86,15 @@ func runCheck(ctx context.Context, opts CheckOptions, job Job) (factory.StageRes
 	var buf bytes.Buffer
 	cmd := exec.CommandContext(runCtx, opts.Shell, "-c", command)
 	cmd.Dir = job.Dir
-	cmd.Env = checkEnv(os.Environ())
+	// EVERY PROCESS THE CHECK STARTS ENDS WITH IT, a server it left running
+	// in the background or in a session of its own included: each carries
+	// the step's marker, and the step's end reaps by it.
+	marker := processgroup.NewMarker()
+	defer processgroup.ReapMarked(processgroup.StepMarkerEnv, marker)
+	cmd.Env = append(checkEnv(os.Environ()), processgroup.StepMarkerEnv+"="+marker)
+	if job.ProcessMarker != "" {
+		cmd.Env = append(cmd.Env, processgroup.JobMarkerEnv+"="+job.ProcessMarker)
+	}
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 	processgroup.Configure(cmd)
@@ -96,7 +104,10 @@ func runCheck(ctx context.Context, opts CheckOptions, job Job) (factory.StageRes
 		if cmd.Process == nil {
 			return nil
 		}
-		return processgroup.Kill(cmd.Process.Pid)
+		tree := processgroup.CaptureMarked(processgroup.StepMarkerEnv, marker)
+		err := processgroup.Kill(cmd.Process.Pid)
+		tree.Reap()
+		return err
 	}
 	// A child that escaped the group may hold the pipe open; do not wait on it.
 	cmd.WaitDelay = 2 * time.Second
@@ -143,6 +154,7 @@ func runCheck(ctx context.Context, opts CheckOptions, job Job) (factory.StageRes
 	}
 	return factory.StageResult{
 		Tests:    testCounts(buf.String()),
+		Cases:    ReadTestCases(buf.String()),
 		Done:     exit == 0,
 		Findings: findings,
 		Exit:     exit,

@@ -1,0 +1,74 @@
+{
+ "catalog": [
+  {
+   "claim_count": 2,
+   "gist": [
+    "Every schema change to Ledger ships with a reversible down-migration.",
+    "Someone on the data team reviews every Ledger schema change before merge."
+   ],
+   "id": "N0",
+   "scope": "Ledger",
+   "title": "Ledger schema changes"
+  },
+  {
+   "claim_count": 2,
+   "gist": [
+    "The Ledger service is standardising on Postgres 16.",
+    "The old MySQL replica for Ledger is switched off after the March migration."
+   ],
+   "id": "N1",
+   "scope": "Ledger",
+   "title": "Ledger Postgres move"
+  },
+  {
+   "claim_count": 3,
+   "gist": [
+    "Ledger exports settlement files to the bank over SFTP every night at 01:00 UTC.",
+    "A failed export pages the payments on-call.",
+    "Export files are kept for 90 days."
+   ],
+   "id": "N2",
+   "scope": "Ledger",
+   "title": "Nightly bank export"
+  }
+ ],
+ "existing_catalog_searched": false,
+ "existing_subjects": [
+  {
+   "id": "P0",
+   "title": "Ledger database",
+   "scope": "Ledger",
+   "aliases": [
+    "Ledger DB"
+   ],
+   "folder": [
+    "Ledger"
+   ],
+   "purpose": "What database Ledger runs on and how its schema is changed.",
+   "headings": [
+    "Engine",
+    "Schema migrations"
+   ],
+   "claim_count": 7
+  },
+  {
+   "id": "P1",
+   "title": "Team onboarding",
+   "scope": "Platform team",
+   "aliases": [],
+   "folder": [
+    "Team"
+   ],
+   "purpose": "What a new engineer sets up in their first week.",
+   "headings": [
+    "Day one",
+    "Access"
+   ],
+   "claim_count": 5
+  }
+ ],
+ "reference_types": {
+  "existing_subject_id": "P references from existing_subjects.id, or empty for a new page",
+  "notes": "N references from catalog.id"
+ }
+}

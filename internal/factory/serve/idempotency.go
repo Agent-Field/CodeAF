@@ -34,7 +34,17 @@ type replayCache struct {
 func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request) {
 	key := r.Header.Get("Idempotency-Key")
 	// Access links establish a caller cookie; replaying a pre-sign-in response could give another opener that cookie.
-	if r.Method != http.MethodPost || key == "" || r.URL.Path == "/v1/factory-access" {
+	// A password door's answer carries a session credential and must never be
+	// written to a replay row, on disk or in memory.
+	// A preview reads the current audience on every request.
+	grantPreview := strings.HasPrefix(r.URL.Path, "/v1/resources/") && strings.HasSuffix(r.URL.Path, "/grants/preview")
+	// Bot minting returns a secret once, so it cannot use the reply cache.
+	botMint := r.URL.Path == botsPath || strings.HasPrefix(r.URL.Path, botsPath+"/")
+	// A bot must reach the item evaluator again even after it has made the same request.
+	// Team membership and its allowlist can change while the credential
+	// remains valid. The collection handler replays inside those checks.
+	teamCollection := strings.HasPrefix(r.URL.Path, "/v1/teams/") && strings.HasSuffix(r.URL.Path, "/collections")
+	if r.Method != http.MethodPost || key == "" || teamCollection || grantPreview || botMint || isBotCall(r) || r.URL.Path == "/v1/factory-access" || r.URL.Path == "/v1/auth/password" || r.URL.Path == "/v1/me/password" {
 		h.mux.ServeHTTP(w, r)
 		return
 	}

@@ -115,6 +115,9 @@ func MCPToolCapability(tool MCPTool) string {
 // answers yes for is armed from [Manager.MCPTools] and called with
 // [Manager.MCPCall]; one it answers no for is armed exactly as it is today.
 func (m *Manager) MCPService(service string) bool {
+	if strings.HasPrefix(service, customMCPPrefix) {
+		return m.Connected(service)
+	}
 	_, err := m.server(service)
 	return err == nil
 }
@@ -133,6 +136,9 @@ type toolServer struct {
 	// answers is the vendor's closed list for blank. A value outside it is
 	// refused here rather than turned into a host nobody published.
 	answers []string
+	// bearer says the service takes the machine's one GitHub token as it is,
+	// rather than keys from a sign-in this package ran (github.go).
+	bearer bool
 }
 
 func (s *toolServer) Service() Service                         { return s.service }

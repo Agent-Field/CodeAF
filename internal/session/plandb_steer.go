@@ -175,6 +175,10 @@ func (a *Agent) PlanPause(id string) error {
 // PlanResume releases the hold PlanPause set. A task that was not held is left
 // alone and answers no error, so a surface may resume without asking first.
 func (a *Agent) PlanResume(id string) error {
+	if !a.beginJournalWork() {
+		return errAgentClosed
+	}
+	defer a.endJournalWork()
 	return a.planSteer(id, func(store *plandb.Store, task *plandb.Task) error {
 		if task.ID == store.RootID() {
 			return errPlanRunNotHeld

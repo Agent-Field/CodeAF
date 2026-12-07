@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	cellstoretest "github.com/Agent-Field/codeaf/internal/cellstore/celltest"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -102,6 +103,8 @@ type localSetup struct {
 func useLocalHome(t *testing.T) (appHome, userHome, decoy string) {
 	t.Helper()
 	appHome, userHome, decoy = testHome(t), testHome(t), testHome(t)
+	// Saving helpers must exit before any of this test's folders are removed.
+	cellstoretest.EngineDir(t)
 	// The unix socket of a solo host is short-pathed; t.TempDir can be long.
 	t.Setenv(home.EnvVar, appHome)
 	t.Setenv("HOME", userHome)
@@ -479,6 +482,16 @@ func TestLocalFactoryElectsOneAuthorityAndQuitCleansUp(t *testing.T) {
 
 	// A second engine on the same machine joins the first; it serves nothing.
 	b := newFactoryWire(t, testFactoryHub(t))
+	var waiting appwire.FactoryLocalStatus
+	b.must("factory.local_status", map[string]any{"caller": "b"}, &waiting)
+	if waiting.State != appwire.LocalStopped || !waiting.LocalAvailable || waiting.Factory != "" {
+		t.Fatalf("live Factory should be discoverable before connecting: %+v", waiting)
+	}
+	var list appwire.FactoryList
+	b.must("factory.list", nil, &list)
+	if len(list.Factories) != 0 {
+		t.Fatalf("discovering the Factory must not connect it: %+v", list)
+	}
 	var second appwire.FactoryLocalStatus
 	b.must("factory.local_start", map[string]any{"caller": "b"}, &second)
 	if second.Authority != appwire.LocalAuthorityOther || second.URL != first.URL || b.backend.local.host != nil || b.backend.local.server != nil {

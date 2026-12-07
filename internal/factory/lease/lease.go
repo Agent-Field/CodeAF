@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -74,12 +76,16 @@ type Lease struct {
 	Machine string `json:"machine,omitempty"`
 	// ThreadOnly lends the manager to a reply without restarting job steps.
 	ThreadOnly bool `json:"thread_only,omitempty"`
+	StopOnly   bool `json:"stop_only,omitempty"`
 	Asleep     bool `json:"asleep,omitempty"`
 	// Publish keeps a collected approval recoverable if the publisher vanishes.
 	Publish string `json:"publish,omitempty"`
 	// Merge is the commit of a collected merge, kept the same way.
 	Merge  string `json:"merge,omitempty"`
 	Handle string `json:"handle"`
+	// Slot is the slot of its runner the holding worker is, one-based,
+	// recorded when the job is taken; zero when the worker never said.
+	Slot int `json:"slot,omitempty"`
 	// Since is when this hold began. HeartbeatAt is the last renewal. Both
 	// stay on the lease so a restart can still say who is working and when
 	// they were last heard, without a second presence file.
@@ -96,6 +102,7 @@ const EveryRepo = "*"
 // Worker carries authenticated identity and repository-specific consent.
 // TakesUnassigned never grants access to a job that already has a person.
 type Worker struct {
+	ModelQuote      bool `json:"-"`
 	ID              string
 	Machine         string
 	Handle          string
@@ -104,6 +111,27 @@ type Worker struct {
 	Team  bool
 	Solo  bool
 	Slots int
+	// Slot is which of its runner's slots this worker is, one-based; zero
+	// when the worker never said. A lease it takes records it.
+	Slot int
+	// Owners are every handle its person's registrations of this computer go
+	// by (one registered before GitHub and after it): ONE COMPUTER IS ONE CAP
+	// POOL, so the leases of all of them count against Slots. Empty is the
+	// worker's own handle alone.
+	Owners []string
+	// QuotedRetry is what this pull can enforce. Old workers leave it false.
+	QuotedRetry bool
+	// Server is the organization's own server runner ([factory.ServerRunnerHandle]),
+	// registered by the operator with its own service identity. It takes any
+	// member's job and never unassigned work, since a job runs as its member.
+	// Only the reserved handle counts: a person's worker that says Server is
+	// still that person's runner.
+	Server bool
+}
+
+// ServerRunner is whether worker is the organization's server runner.
+func ServerRunner(worker Worker) bool {
+	return worker.Server && factory.NormalizeHandle(worker.Handle) == factory.ServerRunnerHandle
 }
 
 // Options makes time deterministic in tests; a zero TTL uses DefaultTTL.
@@ -166,6 +194,23 @@ func (d *Desk) Live() ([]Lease, error) {
 		return false, nil
 	})
 	return live, err
+}
+
+// LiveReadOnly projects current holds from the atomic claims file. Expired
+// holds are omitted without reaping or changing the saved jobs.
+func (d *Desk) LiveReadOnly() ([]Lease, error) {
+	doc, err := d.read()
+	if err != nil {
+		return nil, err
+	}
+	now := d.now()
+	live := doc.Leases[:0]
+	for _, held := range doc.Leases {
+		if held.live(now) {
+			live = append(live, held)
+		}
+	}
+	return live, nil
 }
 
 // Unheld says no lease is held at all, read without reaping anything. With no
@@ -246,21 +291,62 @@ func runsBeforeRanked(a, b factory.Item, pa, pb int) bool {
 	return a.Created.Before(b.Created)
 }
 
+// QueuePositions returns the one-based scheduler order of saved queued jobs.
+// This is the shared order before worker-specific eligibility is applied.
+func QueuePositions(items []factory.Item) map[int]int {
+	type ranked struct {
+		item *factory.Item
+		rank int
+	}
+	queued := make([]ranked, 0)
+	for i := range items {
+		it := &items[i]
+		if factory.IsIssueJob(*it) && factory.JobState(*it) == "queued" && !paused(*it) {
+			queued = append(queued, ranked{it, factory.PriorityRank(*it)})
+		}
+	}
+	sort.Slice(queued, func(i, j int) bool {
+		a, b := queued[i], queued[j]
+		return runsBeforeRanked(*a.item, *b.item, a.rank, b.rank)
+	})
+	out := make(map[int]int, len(queued))
+	for i, row := range queued {
+		out[row.item.ID] = i + 1
+	}
+	return out
+}
+
 // Pull takes the first eligible queued item in [runsBefore]'s order. One worker holds one job; an
 // opt-in applies only to unassigned work in that exact repository. A computer
 // already running its Jobs at once takes only a job a person said to start now
 // ([factory.Item.OverLimit]), and never any other.
 func (d *Desk) Pull(worker Worker) (Lease, error) {
+	return d.PullAllowed(worker, nil)
+}
+
+// PullAllowed checks the caller's additional admission rule before reserving work.
+func (d *Desk) PullAllowed(worker Worker, allow func(factory.Item) bool) (Lease, error) {
+	return d.PullWithSpendAdmission(worker, true, allow)
+}
+
+// PullWithSpendAdmission keeps an organization-wide denial for all work
+// except a separately confined external stop.
+func (d *Desk) PullWithSpendAdmission(worker Worker, allowOrg bool, allow func(factory.Item) bool) (Lease, error) {
 	worker.Handle = factory.NormalizeHandle(worker.Handle)
 	worker.Machine = strings.TrimSpace(worker.Machine)
 	if strings.TrimSpace(worker.ID) == "" || worker.Handle == "" {
 		return Lease{}, errors.New("factory lease: a worker needs an id and handle")
 	}
+	d.store.RecoverQueuedWorkstreamJobs()
 	var taken Lease
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
+		pool := append([]string{worker.Handle}, worker.Owners...)
+		for i := range pool {
+			pool[i] = factory.NormalizeHandle(pool[i])
+		}
 		occupied := 0
 		for _, held := range doc.Leases {
-			if worker.Machine != "" && held.Machine == worker.Machine && held.Handle == worker.Handle {
+			if worker.Machine != "" && held.Machine == worker.Machine && slices.Contains(pool, factory.NormalizeHandle(held.Handle)) {
 				occupied++
 			}
 			if held.Worker == worker.ID {
@@ -278,12 +364,17 @@ func (d *Desk) Pull(worker Worker) (Lease, error) {
 			if !eligible(it, worker) || find(doc, it.ID) != nil || full && !overLimit(it) {
 				continue
 			}
+			stopOnly := owesStop(it)
+			writeOnly := approvedWriteOnly(it)
+			if !stopOnly && (!allowOrg || allow != nil && !writeOnly && !allow(it)) {
+				continue
+			}
 			var token [16]byte
 			if _, err := rand.Read(token[:]); err != nil {
 				return false, err
 			}
-			taken = Lease{ID: "lease_" + hex.EncodeToString(token[:]), Job: it.ID, Worker: worker.ID, Machine: worker.Machine, Handle: worker.Handle, Since: now, HeartbeatAt: now, ExpiresAt: now.Add(d.TTL()), ThreadOnly: factory.StoppedByPerson(it) || it.State != factory.StateQueued || paused(it)}
-			if err := d.reserve(doc, worker, &taken); errors.Is(err, ErrNoJob) {
+			taken = Lease{ID: "lease_" + hex.EncodeToString(token[:]), Job: it.ID, Worker: worker.ID, Machine: worker.Machine, Handle: worker.Handle, Slot: worker.Slot, Since: now, HeartbeatAt: now, ExpiresAt: now.Add(d.TTL()), ThreadOnly: factory.StoppedByPerson(it) || it.State != factory.StateQueued || paused(it)}
+			if err := d.reserve(doc, worker, &taken, factory.RepoOf(it), stopOnly, writeOnly); errors.Is(err, ErrNoJob) {
 				continue
 			} else {
 				return false, err
@@ -304,14 +395,33 @@ func (d *Desk) Pull(worker Worker) (Lease, error) {
 // may have changed it after List. THE LEASE IS DURABLE BEFORE RUNNING: a crash
 // between files leaves a reserved queued job that expiry can recover, never
 // running work without a lease that another worker could immediately take.
-func (d *Desk) reserve(doc *document, worker Worker, taken *Lease) error {
+func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo string, stopOnly, writeOnly bool) error {
 	blocked := false
+	stopRule := d.atBudgetStop()
 	err := d.store.Update(taken.Job, func(it *factory.Item) error {
 		if !eligible(*it, worker) {
 			return ErrNoJob
 		}
+		if err := d.store.CheckJobTeamExecution(*it, ""); err != nil {
+			if errors.Is(err, store.ErrOrgTeamResourceDenied) {
+				return ErrNoJob
+			}
+			return err
+		}
+		taken.StopOnly = owesStop(*it)
+		// The pre-reservation policy checks were for this repository and
+		// purpose. Never let a concurrent edit convert exempt work into
+		// execution or a manager reply.
+		if !taken.StopOnly && (stopOnly || writeOnly && !approvedWriteOnly(*it) ||
+			candidateRepo != factory.RepoOf(*it)) {
+			return ErrNoJob
+		}
+		if !taken.StopOnly && stopRule && stopAtJobBudget(it, d.now()) {
+			blocked = true
+			return nil
+		}
 		was := budgetHoldOf(*it)
-		if holdAtJobBudget(it, d.now()) {
+		if !taken.StopOnly && holdAtJobBudget(it, d.now()) {
 			// A JOB ALREADY HELD AT ITS BUDGET IS LEFT AS IT IS ON DISK. A
 			// job waiting on its budget with a reply pending stays eligible,
 			// and saving it unchanged made a fresh file every look; a fresh
@@ -376,6 +486,26 @@ func budgetHoldOf(it factory.Item) budgetHold {
 	return h
 }
 
+// atBudgetStop says whether the factory's rules say a job at its budget
+// stops rather than asks ([factory.AtBudgetStop]). Rules that cannot be read
+// say ask, as before the rule: a person is asked, nothing more is spent.
+func (d *Desk) atBudgetStop() bool {
+	house, err := d.store.HouseRules()
+	return err == nil && house.AtBudget == factory.AtBudgetStop
+}
+
+// stopAtJobBudget stops a job at its budget under the factory's rule
+// at_budget stop, where [holdAtJobBudget] would ask, and says whether it did.
+// A job a person already stopped, or whose recovery is held, is left to
+// holdAtJobBudget as before.
+func stopAtJobBudget(it *factory.Item, now time.Time) bool {
+	if it.Cap <= 0 || factory.JobLifetimeSpent(*it) < it.Cap || approvedWriteOnly(*it) ||
+		factory.RecoveryPaused(*it) || factory.StoppedByPerson(*it) {
+		return false
+	}
+	return run.StopAtBudget(it, now) == nil
+}
+
 // holdAtJobBudget uses the server's saved total while its item lock is held.
 func holdAtJobBudget(it *factory.Item, now time.Time) bool {
 	if it.Cap <= 0 || factory.JobLifetimeSpent(*it) < it.Cap || approvedWriteOnly(*it) {
@@ -416,6 +546,7 @@ func overLimit(it factory.Item) bool {
 func (d *Desk) OverLimit(worker Worker) (int, error) {
 	worker.Handle = factory.NormalizeHandle(worker.Handle)
 	worker.Machine = strings.TrimSpace(worker.Machine)
+	d.store.RecoverQueuedWorkstreamJobs()
 	n := 0
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
 		// The shared queue (queue.go), read and never written.
@@ -533,11 +664,21 @@ func (d *Desk) HandBack(id, worker string) error {
 }
 
 func eligible(it factory.Item, worker Worker) bool {
+	if !owesStop(it) && it.ModelQuote != nil && (!worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
+		return false
+	}
 	if factory.StoppedByPerson(it) && !pendingReply(it) && !owesStop(it) {
 		return false
 	}
 	if factory.JobState(it) == "done" {
 		return false
+	}
+	if !owesStop(it) && !worker.QuotedRetry && it.Stream != nil {
+		for _, ph := range it.Stream.Phases {
+			if ph.RetryModel != "" && (ph.State == factory.PhasePending || ph.State == factory.PhaseRunning || ph.State == factory.PhaseWaiting) {
+				return false
+			}
+		}
 	}
 	if it.Recovery != nil && it.Recovery.State == "waiting" {
 		return false
@@ -553,6 +694,12 @@ func eligible(it factory.Item, worker Worker) bool {
 	}
 	if worker.Solo {
 		return true
+	}
+	// THE ORGANIZATION'S SERVER RUNNER takes every member's job, and runs it
+	// as that member. A job with no member has nobody to run as and stays for
+	// the personal runners' consented rule below.
+	if ServerRunner(worker) {
+		return it.Person() != ""
 	}
 	if owner := it.Person(); owner != "" {
 		return owner == worker.Handle

@@ -35,6 +35,27 @@ const FeatureFactoryRoutes = "factory.routes"
 // matched job is run by, with no repository needed ([route.Action.RunOn]).
 const FeatureFactoryRouteRunOn = "factory.route_run_on"
 
+// FeatureFactoryRouteJiraProjects is announced beside [FeatureFactoryRoutes]
+// when a rule's when may name jira_projects, the Jira projects whose tickets
+// it holds for ([route.Match.JiraProjects]).
+const FeatureFactoryRouteJiraProjects = "factory.route_jira_projects"
+
+// FeatureFactoryRouteJiraJQL is announced beside [FeatureFactoryRoutes] when
+// a rule's when may name jira_jql, a JQL query whose tickets it holds for, as
+// the factory's Jira read recorded on the job ([route.Match.JiraJQL]).
+const FeatureFactoryRouteJiraJQL = "factory.route_jira_jql"
+
+// FeatureFactoryRouteTeam is announced beside [FeatureFactoryRoutes] when a
+// rule's then may name team: a verified ticket it matches becomes one request
+// in that team's intake and starts nothing ([route.Action.Team]).
+const FeatureFactoryRouteTeam = "factory.route_team"
+
+// FeatureFactoryRouteQuestionsWeek is announced beside [FeatureFactoryRoutes]
+// when factory.routes carries questions_week: per current rule, the AI
+// questions kept on readable jobs in the last seven days, how many said yes,
+// and what those whose cost is known cost ([route.Questions]).
+const FeatureFactoryRouteQuestionsWeek = "factory.route_questions_week"
+
 // FactoryRoutes is the read: the connection and the table as the factory
 // keeps it (`[]` when empty), with changed_by and changed_at when it was ever
 // written.
@@ -42,6 +63,10 @@ type FactoryRoutes struct {
 	Factory string       `json:"factory"`
 	Rules   []route.Rule `json:"rules"`
 	factory.RulesChange
+	// RecordedMatches counts readable stored jobs carrying each current
+	// rule's name, across rule revisions. It is a snapshot of saved
+	// assignments, not a lifetime count of trigger evaluations.
+	route.MatchCounts
 }
 
 // FactoryRoutesSetParams is the whole request. Rules is a pointer so that an
@@ -78,6 +103,8 @@ type FactoryRoutesTestParams struct {
 type FactoryRoutesTried struct {
 	Factory string        `json:"factory"`
 	Jobs    []route.Tried `json:"jobs"`
+	// TraceTruncated marks traces omitted to keep all the base rows readable.
+	TraceTruncated bool `json:"trace_truncated,omitempty"`
 }
 
 // FactoryRoutesTester is the engine's half of factory.routes_test.
@@ -109,10 +136,17 @@ func withFactoryRoutesFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
 		return hello
 	}
+	if _, ok := e.(factoryActivityOfKind); ok {
+		hello = withFeature(hello, FeatureFactoryActivityKind)
+	}
 	_, keeps := e.(FactoryRoutesKeeper)
 	if _, tests := e.(FactoryRoutesTester); keeps && tests {
 		hello = withFeature(hello, FeatureFactoryRoutes)
 		hello = withFeature(hello, FeatureFactoryRouteRunOn)
+		hello = withFeature(hello, FeatureFactoryRouteJiraProjects)
+		hello = withFeature(hello, FeatureFactoryRouteJiraJQL)
+		hello = withFeature(hello, FeatureFactoryRouteTeam)
+		hello = withFeature(hello, FeatureFactoryRouteQuestionsWeek)
 	}
 	return hello
 }

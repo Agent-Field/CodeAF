@@ -35,8 +35,13 @@ func TestPluginDescribeUsesCapabilityStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Capabilities) != 4 || len(d.ScopesWords) != 2 || len(d.Capabilities[0].Tools) != 2 {
+	if len(d.Capabilities) != 4 || len(d.Capabilities[0].Tools) != 2 {
 		t.Fatalf("describe: %+v", d)
+	}
+	// What a person is told they are granting is what the plug asks for:
+	// reading, sending, and the calendar, and nowhere the word "change".
+	if got, want := strings.Join(d.ScopesWords, " | "), "Read your Gmail | Send email as you | See and edit your calendar events"; got != want {
+		t.Fatalf("scopes words = %q, want %q", got, want)
 	}
 	if err = m.SetCapabilityState("google", "mail-read", StateOff); err != nil {
 		t.Fatal(err)

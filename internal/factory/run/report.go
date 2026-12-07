@@ -14,6 +14,34 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/publish"
 )
 
+// ApplyThreadModelQuote settles a paid reply without giving its lease
+// authority over job steps. A repeated quote receipt cannot book twice.
+func ApplyThreadModelQuote(it *factory.Item, settled *factory.JobModelQuote) error {
+	spent, err := acceptModelQuote(it, settled)
+	if err == nil {
+		factory.AddChatSpend(it, spent)
+	}
+	return err
+}
+
+func acceptModelQuote(it *factory.Item, settled *factory.JobModelQuote) (float64, error) {
+	q := it.ModelQuote
+	if q == nil || settled == nil || q.ID != settled.ID {
+		return 0, nil
+	}
+	if settled.ChargedUSD < 0 || math.IsNaN(settled.ChargedUSD) || math.IsInf(settled.ChargedUSD, 0) ||
+		(settled.Hold != "" && settled.Hold != factory.QuoteHoldOverrun && settled.Hold != factory.QuoteHoldUnconfirmed) {
+		return 0, fmt.Errorf("invalid model quote settlement")
+	}
+	updated := *q
+	updated.ChargedUSD = max(q.ChargedUSD, settled.ChargedUSD)
+	if q.Hold == "" || settled.Hold == factory.QuoteHoldOverrun {
+		updated.Hold = settled.Hold
+	}
+	it.ModelQuote = &updated
+	return updated.ChargedUSD - q.ChargedUSD, nil
+}
+
 // ApplyReport runs inside the store's existing Update path. The same fold,
 // claim merge and bounded log writes serve both local rounds and HTTP reports.
 func ApplyReport(it *factory.Item, report factory.RunReport, now time.Time) error {
@@ -44,6 +72,7 @@ func ApplyReport(it *factory.Item, report factory.RunReport, now time.Time) erro
 			if it.Stream != nil && candidate.Stream != nil {
 				it.Stream.Spent = candidate.Stream.Spent
 			}
+			it.ModelQuote = candidate.ModelQuote
 			return nil
 		}
 		if report.Publishing == nil || report.Publishing.State != "opened" {
@@ -60,6 +89,9 @@ func ApplyReport(it *factory.Item, report factory.RunReport, now time.Time) erro
 
 	if it.State != factory.StateRunning && it.State != factory.StateNeedsYou && it.State != factory.StateQueued {
 		return fmt.Errorf("job is no longer running")
+	}
+	if _, err := acceptModelQuote(it, report.ModelQuote); err != nil {
+		return err
 	}
 	if report.PR != nil && report.CommentURL != "" {
 		return fmt.Errorf("publish reports either a pr or a comment")
@@ -252,7 +284,7 @@ func ApplyReport(it *factory.Item, report factory.RunReport, now time.Time) erro
 	for _, line := range report.Log {
 		loopSay(it, now, line.Tone, line.Text)
 	}
-	mergeClaims(it, report.Claims)
+	mergeClaims(it, factory.WithoutUnheldCarries(*it, report.Claims))
 	if err := reportQuestion(it, report.Question, report.QuestionKind, now); err != nil {
 		return err
 	}
@@ -385,7 +417,13 @@ func applyPipeline(it *factory.Item, change *factory.PipelineChange) error {
 }
 
 func mergeClaims(it *factory.Item, claims []factory.Claim) {
+	// A report can reach a job with no run yet; its claims carry no round.
+	round := 0
+	if s := it.Stream; s != nil && s.Cur >= 0 && s.Cur < len(s.Phases) {
+		round = s.Phases[s.Cur].Round
+	}
 	for _, claim := range claims {
+		claim.Round = round
 		if claim.Medium == "policy" {
 			it.Policy = mergeClaim(it.Policy, claim)
 		} else {
@@ -546,20 +584,13 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		return fmt.Errorf("step round must not be negative")
 	}
 	ph := &it.Stream.Phases[i]
+	if err := applyRoundModelCosts(ph, step.RoundModelCosts); err != nil {
+		return err
+	}
 	if step.RoundCosts != nil {
-		for round, spent := range step.RoundCosts {
-			if round < 1 || math.IsNaN(spent) || math.IsInf(spent, 0) || spent < 0 {
-				return fmt.Errorf("round cost must have a positive round and finite nonnegative dollars")
-			}
+		if err := applyRoundCosts(it, ph, step.RoundCosts); err != nil {
+			return err
 		}
-		before := ph.StepCost()
-		if ph.RoundCosts == nil {
-			ph.RoundCosts = make(map[int]float64)
-		}
-		for round, spent := range step.RoundCosts {
-			ph.RoundCosts[round] = max(ph.RoundCosts[round], spent)
-		}
-		addCost(it, max(0, ph.StepCost()-before))
 	} else if step.Result != nil && ph.RoundCosts != nil {
 		// Cost already books this legacy receipt; retain it so later tables
 		// cannot charge the same round again.
@@ -567,6 +598,7 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		ph.RoundCosts[round] = max(ph.RoundCosts[round], step.Result.Spent)
 	}
 	newLoop := step.State == factory.PhasePending && step.Round > ph.Round
+	accepted := ph.Accepted
 	ph.Verification = nil
 	if step.Chat != "" {
 		ph.Chat = step.Chat
@@ -585,6 +617,12 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		ph.Started = step.Started
 	}
 	if step.Round > 0 {
+		if step.Round != ph.Round {
+			// A new round has handed out no copies yet.
+			ph.Copies = nil
+			// Nor ended any check.
+			ph.Checks = nil
+		}
 		ph.Round = step.Round
 	}
 	if step.RoundLimit > 0 {
@@ -606,10 +644,32 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		if step.Result.Edit != nil {
 			return fmt.Errorf("worker reports cannot change the pipeline")
 		}
-		foldResult(it, st, i, *step.Result, now)
+		// THE SERVER WORKS EVERY CARRY OUT ITSELF ([factory.CarryAccepted]):
+		// whatever the worker marked is dropped, and a claim is carried only
+		// on this report's own receipt of the exact check against the
+		// owner's acceptance on an earlier step. The worker's word, and the
+		// claim it reports, are never the evidence.
+		res := *step.Result
+		res.Claims = factory.CarryAccepted(*it, i, res)
+		foldResult(it, st, i, res, now)
 	}
+	// The acceptance is the one written where the answer arrived; a report
+	// keeps it on the step it finished, and writes none of its own.
+	factory.KeepAcceptance(ph, accepted)
+	// A step its own rule passed says so here too: a worker's copy keeps
+	// its pass, which no report carries.
+	factory.StampRulePass(it, i, st)
 	// This snapshot describes the current report, not the result folded above.
 	ph.Verification = step.Verification
+	if step.Copies != nil {
+		c := *step.Copies
+		ph.Copies = &c
+	}
+	if step.Checks != nil {
+		c := *step.Checks
+		c.Checks = append([]factory.CheckEnd(nil), c.Checks...)
+		ph.Checks = &c
+	}
 	if ph.State == factory.PhaseSkipped || ph.State == factory.PhaseDone || ph.State == factory.PhaseFailed || ph.State == factory.PhasePending {
 		ph.Verification = nil
 	}
@@ -647,6 +707,80 @@ func waitsElsewhere(it *factory.Item, i int) bool {
 		return false
 	}
 	return s.Phases[s.Cur].State == factory.PhaseWaiting
+}
+
+// ApplyReportAccounting settles an execution refusal without installing any
+// reported stage, round, result, or state transitions.
+func ApplyReportAccounting(it *factory.Item, report factory.RunReport) error {
+	if math.IsNaN(report.Cost) || math.IsInf(report.Cost, 0) || report.Cost < 0 {
+		return fmt.Errorf("cost must be a finite nonnegative dollar amount")
+	}
+	if _, err := acceptModelQuote(it, report.ModelQuote); err != nil {
+		return err
+	}
+	if it.Stream == nil {
+		it.Stream = &factory.Stream{}
+	}
+	for _, step := range report.Stages {
+		i := phaseIndex(it, step.Name)
+		if i >= 0 && len(step.RoundCosts) != 0 {
+			if err := applyRoundModelCosts(&it.Stream.Phases[i], step.RoundModelCosts); err != nil {
+				return err
+			}
+			if err := applyRoundCosts(it, &it.Stream.Phases[i], step.RoundCosts); err != nil {
+				return err
+			}
+		}
+	}
+	addCost(it, report.Cost)
+	applyModelUses(it, report.Models)
+	return nil
+}
+
+func applyRoundCosts(it *factory.Item, ph *factory.Phase, costs map[int]float64) error {
+	for round, spent := range costs {
+		if round < 1 || math.IsNaN(spent) || math.IsInf(spent, 0) || spent < 0 {
+			return fmt.Errorf("round cost must have a positive round and finite nonnegative dollars")
+		}
+	}
+	before := ph.StepCost()
+	if ph.RoundCosts == nil {
+		ph.RoundCosts = make(map[int]float64)
+	}
+	for round, spent := range costs {
+		ph.RoundCosts[round] = max(ph.RoundCosts[round], spent)
+	}
+	addCost(it, max(0, ph.StepCost()-before))
+	return nil
+}
+
+// applyRoundModelCosts keeps a worker's cumulative round costs by answering
+// model on the step ([factory.Phase.RoundModelCosts]), the larger of each
+// receipt, so a repeated report never books a model twice. They name the
+// models only: the dollars are booked once, through the round table. A row
+// that is not a named model's finite, nonnegative cost in a positive round
+// refuses the report before anything is kept.
+func applyRoundModelCosts(ph *factory.Phase, costs map[int]map[string]float64) error {
+	for round, models := range costs {
+		for model, spent := range models {
+			if round < 1 || strings.TrimSpace(model) == "" || math.IsNaN(spent) || math.IsInf(spent, 0) || spent < 0 {
+				return fmt.Errorf("round model cost must name a model in a positive round with finite nonnegative dollars")
+			}
+		}
+	}
+	for round, models := range costs {
+		for model, spent := range models {
+			if ph.RoundModelCosts == nil {
+				ph.RoundModelCosts = make(map[int]map[string]float64)
+			}
+			if ph.RoundModelCosts[round] == nil {
+				ph.RoundModelCosts[round] = make(map[string]float64)
+			}
+			model = strings.TrimSpace(model)
+			ph.RoundModelCosts[round][model] = max(ph.RoundModelCosts[round][model], spent)
+		}
+	}
+	return nil
 }
 
 func addCost(it *factory.Item, usd float64) { it.Stream.Spent += usd }
@@ -689,7 +823,7 @@ func foldResult(it *factory.Item, st factory.Stage, i int, res factory.StageResu
 	word, reason := factory.TryResult(st, res)
 	factory.NoteRound(ph, factory.RoundLinesMost, factory.RoundLine{
 		Rejected: !factory.Met(st, res) && res.ExecutionBlocked == "", Round: round, Summary: factory.RoundSummary(kept), At: now, Started: ph.Started, Chat: res.Chat,
-		Result: word, Reason: reason,
+		Result: word, Reason: reason, Tests: cloneTests(kept.Tests), Cases: factory.CloneTestCases(kept.Cases),
 	})
 	it.Stream.Findings = res.Findings
 	sheet := makesSheet(st)
@@ -763,8 +897,9 @@ func skipPhase(it *factory.Item, ph *factory.Phase, reason string, now time.Time
 func setPhaseState(ph *factory.Phase, state factory.PhaseState, now time.Time) {
 	ph.State = state
 	if state != factory.PhaseDone {
-		// Who passed an approve step is true only while it stays passed.
-		ph.Passed = nil
+		// Who passed an approve step, and an acceptance, are true only while
+		// the step stays done.
+		ph.Passed, ph.Accepted = nil, nil
 	}
 	if state != factory.PhaseSkipped {
 		ph.SkipReason = ""
@@ -786,6 +921,13 @@ func setPhaseState(ph *factory.Phase, state factory.PhaseState, now time.Time) {
 // A worker may report interruption or a question, but cannot approve proof.
 func FinishReport(it *factory.Item, state factory.State, now time.Time) error {
 	if it.State == factory.StateNew && it.Stream != nil && !it.Stream.Ended.IsZero() {
+		return nil
+	}
+	// A folder job already finished on its local branch ([LandInFolder]) stays
+	// finished: the worker that still held it when the person approved reports
+	// after the approval, and that report neither puts it back at the gate nor
+	// is refused, which would strand the worker's lease.
+	if factory.FolderOf(*it) != "" && it.State == factory.StateShipped && it.PullRequest == nil && it.Stream != nil && !it.Stream.Ended.IsZero() {
 		return nil
 	}
 	// A paused drive releases its lease without ending the saved run. A
@@ -843,7 +985,10 @@ func FinishReport(it *factory.Item, state factory.State, now time.Time) error {
 			it.Stream.Paused = false
 			return nil
 		}
-		if factory.NeedsPublishApproval(*it) || len(it.Proof) == 0 || !clean(*it) {
+		// A folder job's worker ships it locally ([finishInFolder]); there
+		// is no proof approval for the factory to hold it to, except in
+		// Manual, which holds every job there ([factory.FolderWaitsForApproval]).
+		if (factory.FolderOf(*it) == "" || factory.FolderWaitsForApproval(*it)) && (factory.NeedsPublishApproval(*it) || len(it.Proof) == 0 || !clean(*it)) {
 			return fmt.Errorf("job requires proof approval")
 		}
 		landItem(it, now)
@@ -862,10 +1007,67 @@ func FinishReport(it *factory.Item, state factory.State, now time.Time) error {
 	return nil
 }
 
+// finishInFolder ends a folder job on its local branch ([landItem]): done,
+// nothing asked of anyone, every step that was waiting passed.
+func finishInFolder(it *factory.Item, dir string, now time.Time) bool {
+	it.State = factory.StateShipped
+	it.Question, it.QKind = "", ""
+	it.Asking = nil
+	it.Approval = nil
+	it.DoneAt = now
+	it.Stream.Ended = now
+	it.Stream.Paused = false
+	if n := len(it.Stream.Phases); n > 0 {
+		it.Stream.Cur = n - 1
+	}
+	if g := factory.LandingGate(*it); g >= 0 && it.Stream.Phases[g].State != factory.PhaseDone {
+		setPhaseState(&it.Stream.Phases[g], factory.PhaseSkipped, now)
+		it.Stream.Phases[g].SkipReason = "nothing to publish from a folder on this computer"
+	}
+	loopSay(it, now, "ok", factory.FolderFinishedWords(JobBranch(*it), dir))
+	return true
+}
+
+// LandInFolder is the person's approval of a folder job held at its proof
+// gate ([factory.FolderWaitsForApproval]): the proof gate's own check and
+// mark ([approveStored]), then the job finished on its local branch. Nothing
+// is published.
+func LandInFolder(it *factory.Item, edited bool, now time.Time) error {
+	dir := factory.FolderOf(*it)
+	if dir == "" || it.PullRequest != nil {
+		return fmt.Errorf("%s is not a job on a folder of this computer", it.Ref())
+	}
+	if err := approveStored(it, edited, now); err != nil {
+		return err
+	}
+	finishInFolder(it, dir, now)
+	return nil
+}
+
+// JobBranch is the branch a job's work is on: the one its worktree recorded,
+// else the name it would be given.
+func JobBranch(it factory.Item) string {
+	if b := recordedWorkBranch(it); b != "" {
+		return b
+	}
+	return branchFor(it)
+}
+
 // logShippedHabit is the log's line for a job that shipped itself.
 const logShippedHabit = "shipped · habit · proof all green"
 
 func landItem(it *factory.Item, now time.Time) bool {
+	// A JOB ON A FOLDER OF THIS COMPUTER FINISHES WHERE IT LANDS (owner
+	// decision 2, 2026-11-17): nothing is published, so there is no approval
+	// to wait on. The work stays on the job's own branch in that folder with
+	// its proof beside it, and the job is done; a pull request is a separate,
+	// later choice ("Open a pull request", factory.FolderGitHub).
+	// Manual holds it at its proof approval as it holds every job
+	// ([factory.FolderWaitsForApproval]); the approval lands it on that
+	// branch ([LandInFolder]).
+	if dir := factory.FolderOf(*it); dir != "" && it.PullRequest == nil && !factory.FolderWaitsForApproval(*it) {
+		return finishInFolder(it, dir, now)
+	}
 	it.State = factory.StateLanded
 	if it.FollowUp != nil && (it.FollowUp.State == "queued" || it.FollowUp.State == "running") {
 		f := *it.FollowUp
@@ -1037,4 +1239,14 @@ func reportedAgentFieldRun(it *factory.Item, old *factory.AgentFieldRun, reporte
 		loopSay(it, now, "said", "the AgentField control plane did not take the answer: "+f.Words)
 	}
 	return &run
+}
+
+// cloneTests is a copy of t, nil for none, so a round line never shares the
+// result's counts.
+func cloneTests(t *factory.TestCounts) *factory.TestCounts {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	return &c
 }

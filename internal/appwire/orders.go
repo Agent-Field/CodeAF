@@ -3,6 +3,9 @@ package appwire
 import (
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/afiresult"
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // Wave 6: standing orders and reminders (PROTOCOL.md). An order IS an
@@ -11,6 +14,28 @@ import (
 // for what that store already does, plus the standing-order half the store
 // keeps beside it: the ratify step, the trust ladder and where results are
 // said.
+
+// FeatureOrderRunFeedback announces the optional run on a trust edit.
+const FeatureOrderRunFeedback = "order_run_feedback"
+
+// FeatureOrderRunElapsed announces recorded elapsed time on finished runs.
+const FeatureOrderRunElapsed = "order_run_elapsed"
+
+// FeatureOrderCreator announces recorded creator attribution on local orders.
+const FeatureOrderCreator = "order_creator"
+
+// FeatureOrderRunReferences announces references on a Morning brief run: the
+// Personal project's tasks its text names.
+const FeatureOrderRunReferences = "order_run_references"
+
+func withOrderFeatures(hello Hello, e Engine) Hello {
+	if _, ok := e.(Orderer); !ok {
+		return hello
+	}
+	hello = withFeature(withFeature(hello, FeatureOrderRunFeedback), FeatureOrderCreator)
+	hello = withFeature(hello, FeatureOrderRunReferences)
+	return withFeature(hello, FeatureOrderRunElapsed)
+}
 
 // The events of wave 6.
 const (
@@ -63,14 +88,23 @@ const (
 )
 
 // The answers to a run that asks first; not right is [VerdictNotRight], the
-// same word a task's verdict uses.
+// same word a task's verdict uses. VerdictAlways is "Go, and stop asking": the
+// run goes and the order is trusted from then on. An engine that takes it
+// says so in hello as [FeatureOrdersAlways].
 const (
-	VerdictGo   = "go"
-	VerdictSkip = "skip"
+	VerdictGo     = "go"
+	VerdictAlways = "always"
+	VerdictSkip   = "skip"
 )
 
+// FeatureOrdersAlways is the hello feature of an engine whose orders.run and
+// whose ask "order:<run>" take the verdict always. A surface draws "Go, and
+// stop asking" only against an engine that names it: an older engine would
+// refuse the word.
+const FeatureOrdersAlways = "orders.always"
+
 // OrderAskPrefix starts the id of a run's ask, "order:<run>", which asks.answer
-// also takes with the option go, skip or not_right.
+// also takes with the option go, always, skip or not_right.
 const OrderAskPrefix = "order:"
 
 // Order is one standing order or reminder.
@@ -85,9 +119,18 @@ type Order struct {
 	When      string `json:"when"`
 	WhenExact string `json:"when_exact,omitempty"`
 	// Does is the brief, or the reminder's line; Wont what it must never do.
-	Does      string `json:"does"`
+	Does string `json:"does"`
+	// Condition is a watch's sentence, checked against every look; absent on
+	// every other kind.
+	Condition string `json:"condition,omitempty"`
+	// LookAfi says a watch is a plain-words watch: Afi decides how to look,
+	// and each look is work that asks first until trusted.
+	LookAfi   bool   `json:"look_afi,omitempty"`
 	Wont      string `json:"wont,omitempty"`
 	AnswersIn string `json:"answers_in" enum:"chat,crew,everywhere,not_here"`
+	// Workstream is the workstream it keeps running for, absent for one that
+	// belongs to none: its results land there as a group named after it.
+	Workstream string `json:"workstream,omitempty"`
 	// Trust is the ladder's rung, ApprovedRuns how many go's it has had, and
 	// TrustAfter how many make it trusted.
 	Trust           string     `json:"trust" enum:"asks_first,earning,trusted"`
@@ -97,10 +140,17 @@ type Order struct {
 	TimePerRunS     int        `json:"time_per_run_s"`
 	State           string     `json:"state" enum:"proposed,active,paused,stopped,done"`
 	FiresAt         *time.Time `json:"fires_at,omitempty"`
-	LastRun         *OrderRun  `json:"last_run,omitempty"`
+	// NextRuns is when a repeating order would run next, up to
+	// [OrderNextRunsMost], whether or not it is switched on: the preview a
+	// workstream's People and rules sheet shows before the switch.
+	NextRuns []time.Time `json:"next_runs,omitempty"`
+	LastRun  *OrderRun   `json:"last_run,omitempty"`
 	// Asking is the run waiting for the person's go, when one is.
-	Asking    *OrderRun `json:"asking,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Asking     *OrderRun  `json:"asking,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	// CreatedBy is absent when the creator was never recorded.
+	CreatedBy *factory.PersonRef `json:"created_by,omitempty"`
 }
 
 // OrderRun is one run of an order.
@@ -113,12 +163,53 @@ type OrderRun struct {
 	At *time.Time `json:"at,omitempty"`
 	// Result is set once it is over; Late says it started late, after a slot
 	// missed while the Mac was asleep or codeaf was closed.
-	Result string  `json:"result,omitempty" enum:"ok,quiet,incomplete,skipped,not_right"`
-	Late   bool    `json:"late,omitempty"`
-	Line   string  `json:"line,omitempty"`
-	USD    float64 `json:"usd,omitempty"`
+	Result string `json:"result,omitempty" enum:"ok,quiet,incomplete,skipped,not_right"`
+	Late   bool   `json:"late,omitempty"`
+	Line   string `json:"line,omitempty"`
+	// ElapsedMS is known only when the store recorded both start and finish.
+	ElapsedMS *int64 `json:"elapsed_ms,omitempty"`
+	// Outcome is the run's own word once it is over: done, your-call,
+	// incomplete, stopped, skipped, quiet or unchecked. Result folds several of
+	// them into incomplete; a workstream task needs to tell "your call" (it
+	// needs its owner) and "stopped" apart from a run that did not finish.
+	Outcome string  `json:"outcome,omitempty"`
+	USD     float64 `json:"usd,omitempty"`
 	// Transcript is the folder of the conversation a piece of work ran in.
 	Transcript string `json:"transcript,omitempty"`
+	// A Morning brief carries its complete answer and the saved conversation
+	// that agents.open and agents.entries can read.
+	Detail         string `json:"detail,omitempty"`
+	ConversationID string `json:"conversation_id,omitempty"`
+	// References are the tasks of a Morning brief's Personal project that
+	// its Detail names by exact title or id, with the title and state the
+	// project holds now. Absent on every other run, and on a brief that
+	// names none.
+	References []OrderRunReference `json:"references,omitempty"`
+	// Anchors place what the run's sentences caused: Detail has the run's
+	// cause markers removed and each anchor's At is the UTF-16 offset in
+	// Detail where a caused sentence ends ([FeatureAfiResultAnchors]).
+	Anchors []afiresult.Anchor `json:"anchors,omitempty"`
+	// Results are the acting calls the run made, in order: each successful
+	// call that changed something, with the source items it acted on. A call
+	// that only read is not a result.
+	Results []OrderRunResult `json:"results,omitempty"`
+}
+
+// OrderRunResult is one acting call an automation run made. Action is the
+// tool's name; Causes is empty when the call names no source item.
+type OrderRunResult struct {
+	Call   string   `json:"call"`
+	Action string   `json:"action"`
+	Title  string   `json:"title,omitempty"`
+	Causes []string `json:"causes"`
+}
+
+// OrderRunReference is one task a Morning brief run names. Kind is "task".
+type OrderRunReference struct {
+	Kind  string `json:"kind" enum:"task"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"`
 }
 
 // OrderEdits is what orders.change changes; an absent field stays as it was.
@@ -132,6 +223,10 @@ type OrderEdits struct {
 	BudgetPerRunUSD *float64 `json:"budget_per_run_usd,omitempty"`
 	TimePerRunS     *int     `json:"time_per_run_s,omitempty"`
 	Trust           *string  `json:"trust,omitempty"`
+	// Run scopes an asks_first trust reset to a finished run of this order.
+	Run *int64 `json:"run,omitempty"`
+	// Workstream scopes it to a workstream, or "" to none.
+	Workstream *string `json:"workstream,omitempty"`
 }
 
 // OrderChanged is order.changed and order.missed.
@@ -148,6 +243,21 @@ type OrderRemoved struct {
 type OrderFired struct {
 	Order Order    `json:"order"`
 	Run   OrderRun `json:"run"`
+}
+
+// OrderAlwaysTaker is an engine whose [Orderer.OrderVerdict] takes
+// [VerdictAlways]. It is asserted apart from [Orderer], so an engine that only
+// keeps orders still serves them, and it is what hello's
+// [FeatureOrdersAlways] says.
+type OrderAlwaysTaker interface {
+	TakesOrderAlways()
+}
+
+func withOrdersAlwaysFeature(hello Hello, e Engine) Hello {
+	if _, ok := e.(OrderAlwaysTaker); ok {
+		return withFeature(hello, FeatureOrdersAlways)
+	}
+	return hello
 }
 
 // Orderer is an engine that keeps standing orders. It is asserted, as Crewer
@@ -270,6 +380,14 @@ var orderMethods = map[string]method{
 			return orderResult(o.RunOrderNow(p.ID))
 		case VerdictGo, VerdictSkip, VerdictNotRight:
 			return orderResult(o.OrderVerdict(p.ID, p.Run, p.Verdict))
+		case VerdictAlways:
+			if _, ok := o.(OrderAlwaysTaker); ok {
+				return orderResult(o.OrderVerdict(p.ID, p.Run, p.Verdict))
+			}
+			return nil, Errorf(CodeBadParams, "verdict is go, skip or not_right")
+		}
+		if _, ok := o.(OrderAlwaysTaker); ok {
+			return nil, Errorf(CodeBadParams, "verdict is go, always, skip or not_right")
 		}
 		return nil, Errorf(CodeBadParams, "verdict is go, skip or not_right")
 	}),

@@ -1,11 +1,11 @@
 # Commands you type in a terminal
 
-## codeaf cluster status when the sync service cannot be reached
+## codeaf cluster status when the relay cannot be reached
 
 If the service cannot be reached, `codeaf cluster status` exits with a failure
 status and uses the same sentence as `codeaf devices`:
-`the sync service at <address> cannot be reached from here — check this computer's network`.
-The address is your configured sync service. Check this computer's network
+`the relay at <address> cannot be reached from here — check this computer's network`.
+The address is your configured relay. Check this computer's network
 and that the service is running, then try the command again.
 
 ## Is there a newer version — update codeaf — update a dev build — keep a dev build up to date — latest dev — /update — why does it say this every time I start
@@ -33,7 +33,10 @@ ahead build gets nothing. Source and unstamped builds — `make build`, `go run`
 built from source · rebuild with make build, or install a release: curl -fsSL
 https://agentfield.ai/get/codeaf | bash`. A codeaf owned by Homebrew, Nix or the
 system package manager, or one in a folder this account cannot write, is never
-replaced in place: the launch names the manager and the curl line instead.
+replaced in place: the launch names the manager and the curl line instead. So is
+the codeaf inside a Mac application, such as the one the desktop app carries
+(`WorkAF.app/Contents/…`): that app updates it, and `codeaf update` and
+`/update` say so, although that engine is a source build.
 
 ## Does it update itself automatically — automatic updates — auto update on launch — restart on the new version — stop updating itself
 
@@ -100,8 +103,8 @@ the tag is the deliberate downgrade, and it is the ONLY road that rolls a file
 back — a bare `/update` you type while an offer is up installs what the offer is
 about and never steps the file backwards. An automatic or channel update never installs an older build than the one
 on disk, and a release already on disk is a quiet no-op. If the file is owned by
-Homebrew, Nix or the system package manager, or is in a folder this account
-cannot write, neither road replaces it in place. One install runs at a time per executable:
+Homebrew, Nix or the system package manager, or is inside a Mac application
+bundle, or is in a folder this account cannot write, neither road replaces it in place. One install runs at a time per executable:
 two terminals, or two profiles sharing one codeaf, cannot replace it at once, and
 a window that resolves a release another terminal has already superseded installs
 nothing.
@@ -345,6 +348,23 @@ closes. Neither draws anything or reads a key. **`codeaf tick`** and **`codeaf w
 kept out of it as well, because they do nothing any more (see *codeaf wake and codeaf
 tick* below).
 
+## The agent says gh or brew is command not found in the desktop app — PATH, Homebrew, zprofile
+
+The desktop app helps agents find Homebrew tools such as `gh` and `brew`
+automatically. When it starts the engine, it reads the `PATH` from your login
+shell with `$SHELL -l -c`. The probe has a 3-second limit and skips interactive
+startup files such as `~/.zshrc`. The engine appends missing folders in the
+order the login shell reported them and keeps its existing `PATH` in place.
+
+The engine then adds the usual Homebrew folders (`/opt/homebrew/bin`,
+`/opt/homebrew/sbin`, `/usr/local/bin` and `/home/linuxbrew/.linuxbrew/bin`) and
+`~/.local/bin` if they exist and are missing from `PATH`. If the probe fails,
+times out or returns no `PATH`, only these usual folders are
+considered. Windows keeps the `PATH` it started with.
+
+If you installed a tool elsewhere, add its folder to your login shell's `PATH`.
+For zsh, put that setting in `~/.zprofile` and restart the desktop app.
+
 ## The desktop app's command became a background process — its work log link
 
 When a command becomes a job, the desktop backend names that process on the
@@ -430,7 +450,11 @@ provider is checked the way `/connect` checks it: its model list, a one-token ca
 it has none, and for a provider with a coding plan each way of paying in turn, plan
 first. What the check found besides the key — the region, the plan the key opened, the
 address — is kept in the profile where the terminal reads it; the key is not. A provider
-that lists no models offers the model `/connect` would move a conversation onto.
+that has no model list offers the model `/connect` would move a conversation onto; one
+that answers with an empty list is turned away, at the check and again when the
+connection is saved. Another custom endpoint is added as its own connection, with its
+own saved address and id, rather than replacing the first (see "Add another custom
+endpoint or replace a connection").
 
 The ChatGPT sign-in is the one credential the app leaves in the profile, exactly where
 the terminal keeps it, because its tokens change on every refresh; the app keeps no key
@@ -512,9 +536,10 @@ Closing a crew does not stop its conversations.
 
 A few things exist only in the app and the terminal never shows them: a crew's
 goal and end date, linked jobs, issues and pull requests, roles (instructions
-and a model sent to a member as a message), a member's own budget, pausing a
-member (its own turns are stopped until you resume it), and an agent's
-proposal to bring in helpers.
+and a model sent to a member as a message), a member's own budget, the Pause
+and Resume controls for a member, and an agent's proposal to bring in helpers.
+A pause itself is the team's record: the terminal's manager is told a paused
+member did not start, and `team_status` shows it paused.
 
 ## Idle desktop chats, recovery checks and crew traffic
 
@@ -557,18 +582,27 @@ three pinned models (⌥⌘1–3) are the app's own. Permissions lists every
 always-allow rule, a tool's or a command pattern's, and removing one takes it
 out of the profile; Memory lists what codeaf remembers and forgets a line on
 request; Export writes a CSV of every billed call between two days into the
-app's exports folder. Signing in to GitHub is not in the app yet.
+app's exports folder. GitHub is connected on the Connectors page or in the
+Factory's first step, one connection for both (see "Connect GitHub").
 
-## Quitting the desktop app — agents pause and resume, processes stop
+## Quitting the desktop app mid-reply — Interrupted · Continue; a reopened app never resumes a chat or spends money unasked
 
-Quitting the desktop app does not fail the work in it. An agent in the middle
-of a reply is stopped where it stands and carries on by itself the next time
-the app opens, with "Resumed after quit" in front of it; a task it had running
-is picked up where its record stands. A process the model started is sent
-SIGTERM, then SIGKILL five seconds later, and the Processes list says "stopped
-by quit". Automations are not touched by a quit and fire again once the app is
-open. A conversation the app joined in a terminal window is that window's, and
-quitting the app only lets go of it.
+An agent in the middle of a reply is stopped where it stands, and it waits
+for you. When the app opens again that chat shows a dim
+"Interrupted" line where the turn stopped, with **Continue** beside it. Until
+you press it nothing in the chat runs or spends: the reply does not resume, its
+running tasks stay interrupted, and their background work does not wake the
+chat. Opening the chat to read it starts nothing either.
+
+Continue carries the reply on once, on the chat's own model, with "Resumed
+after quit" in front of it, and picks its tasks up where their records stand. A
+second press does nothing. Sending a message or answering a question in that
+chat also clears the mark, and its tasks carry on with you there.
+
+A process the model started is sent SIGTERM, then SIGKILL five seconds later,
+and the Processes list says "stopped by quit". Automations are not touched by a
+quit and fire again once the app is open. A conversation the app joined in a
+terminal window is that window's, and quitting the app only lets go of it.
 
 The app waits for local saving, publishes the newest saved turn and releases its
 hold so another computer can continue. Each saving boundary waits up to 30 seconds.
@@ -588,42 +622,34 @@ Closing the desktop's input pipe starts the same bounded shutdown as a first
 SIGTERM, including while the engine is waiting for a lock. A second SIGTERM
 ends the process immediately.
 
-## When the desktop app closes unexpectedly — a reply stuck working, carrying on after it closed
+## When the desktop app closes unexpectedly — a reply stuck working, Interrupted · Continue
 
-If the desktop app closes unexpectedly during a reply, opening it again carries
-the reply and its running tasks on from where their records stand.
-"Resumed after the app closed" appears before that reply. Finished steps are
-not repeated; the agent checks the result of an unfinished step before relying
-on it. Another window still working on the conversation is left alone. An idle
-conversation without a promised reply stays idle.
+If the desktop app closes unexpectedly during a reply, opening it again does
+not carry the reply on. Once the old window's working claim has run out, the
+chat reads "Interrupted" with **Continue** beside it, exactly as after a quit,
+and nothing in it — the reply, its running tasks, their background work —
+runs or spends until you press Continue. Opening the chat to look at it does
+not start anything. Another window still working on the conversation is left
+alone, an idle conversation stays idle, and a deleted conversation never
+carries on.
 
-If the app closes again before its promised reply begins, opening it again
-tries that reply with the same notice. Newer task activity keeps that promise's
-original notice and age. Another reply starting does not cancel
-that promise. A message, correction, queued message or answer from you cancels
-that promise, including a message sent in another window while the app was
-closed. A deleted conversation never carries on.
+Continue carries the reply on once, with "Resumed after the app closed" in
+front of it. Finished steps are not repeated; the agent checks the result of
+an unfinished step before relying on it. A message, correction, queued message
+or answer from you in that chat also clears the Interrupted mark and lets its
+tasks carry on. These lines stay in the conversation when you close and reopen
+the app.
 
-A conversation carries on automatically at most twice in a row. A reply that
-finishes normally, or a direction from you, resets that limit; the agent's own
-notes do not. Compacting or rewinding the conversation does not reset it.
-Retrying a promised reply uses an attempt too. On the third
-opening within ten minutes that finds unfinished replies, none carry on
-automatically. A reply last active more than an hour before opening is left
-for you to choose. For a promised reply that never began, the hour starts when
-that promise was first saved, even if its tasks worked again afterwards.
-
-When work is left for you, its chat says "The app closed while this was working · send a message to carry on".
-Send a message to continue. These lines, and "Resumed after quit" after a normal
-quit, stay in the conversation when you close and reopen the app.
+Earlier builds carried such a reply on unasked, up to twice in a row. That is
+gone: a chat that was mid-turn at a quit or crash waits for you.
 
 ## Reopening the app while the last one is still leaving — your factory isn't answering, another codeaf is still running this factory
 
 When the app closes, or its window is killed, the codeaf behind it leaves by
 itself: it never keeps working without the app. It lets go of this machine's
 factory first (a running job stops the way a quit stops it and goes back to the
-queue), then stops its replies and processes, which carry on when the app opens
-again. Leaving takes at most two minutes, including the final saving waits.
+queue), then stops its replies and processes; a stopped reply waits for your
+Continue when the app opens again. Leaving takes at most two minutes, including the final saving waits.
 A second SIGTERM or SIGINT ends it at once.
 
 If the app is opened again before the last one has let go, the factory on this
@@ -671,26 +697,31 @@ The five-second limit ends with the handshake; joined replies can run longer.
 A joined conversation keeps the rules of the window that opened it, because
 they are how it behaves for everyone: a proposed task's clock, a choice's
 clock, moving a running reply to a task, naming, and saving proposed reminders
-as standing orders follow the terminal. One thing changes while the app is
+as automations follow the terminal. One thing changes while the app is
 joined: a command's output streams as it arrives, in the app and in the
 terminal's row for that command. The app still says the agent is working
 whenever a turn runs, whoever started it.
 
-## Standing orders in the desktop app — agree to a reminder or routine before it runs, and how it earns trust
+## Automations in the desktop app — agree to an automation before it runs, and how it earns trust
 
 In the desktop app, a reminder or a piece of scheduled work an agent proposes
 is saved as proposed the moment its card appears, and NOTHING RUNS until you
-agree: Save on the card, or Ratify in the orders list, makes it active; Don't
+agree: Save on the card, or Ratify in Automations, makes it active; Don't
 save or Not now takes it away; a card left unanswered keeps it proposed. These
 are the same automations `/automations` lists in the terminal.
 
 Scheduled work proposed this way asks before each run: when it comes due it
-waits for your Go, Skip or Not right (showing its budget per run), and later
-times are passed over while it waits. Five Go's make it trusted, and it runs
-alone after that; one Not right puts it back to asking first. Run now counts as
-a Go. Reminders and watches never ask. Pause keeps the trust; Stop ends it for
-good and keeps its history. Each order says where its results go: this chat,
-the crew, everywhere, or not here.
+waits for your answer: Go, "Go, and stop asking", Skip this one or Not right
+(showing its budget per run). Only one run of an automation waits for you at a time: a time that
+comes while one is waiting is passed over, and a run that would wait beside it
+is folded into it ("folded into the run already waiting for you"), so you are
+never asked about the same work twice and a Go runs it once. A Go given hours
+late works on how things stand when you give it, not when the run came due: the
+work starts then, and a watch with work looks then. Five Go's make it trusted,
+and it runs alone after that; one Not right puts it back to asking first. Run
+now counts as a Go. Reminders and watches that only look never ask. Pause keeps
+the trust; Stop ends it for good and keeps its history. Each automation says where
+its results go: this chat, the crew, everywhere, or not here.
 
 The app keeps the clock running while it is open. Nothing runs while it is
 closed or the Mac sleeps; a time missed then runs once, late, and the app says
@@ -698,6 +729,27 @@ it was missed. A run waiting for your Go shows as queued in the terminal's
 list, and only the desktop app can answer it.
 A third, **`codeaf cell`**, is typed by hand but is not in the help text: it works
 by default on Linux and macOS on every build. Native Windows is supported too; a compatible furrow engine is required. Its verbs are described under "The cell verbs" below.
+
+## Stop an automation asking before every run — Go and stop asking, trust an order when you agree to it, trust it later
+
+Scheduled work asks for your Go before each run until it is trusted, and there
+are three ways to trust it sooner than five Go's. The question on a waiting run
+offers **Go, and stop asking** beside Go: that run goes ahead, counts as one Go,
+and the order is trusted from then on, so its next times run without asking.
+Agreeing to an order with its trust set to trusted saves it active and trusted,
+and its first run starts at its time with no question; leave the trust alone, or
+set it to asks first, and the first run asks, as every new order's does. Setting
+an order's trust to trusted later does the same from then on, and if a run is
+waiting for your Go at that moment it starts at once and its question goes away,
+because nobody is left being asked about an order that no longer asks. Trusting
+costs no Go: the count of Go's stays where it was. A paused order keeps its
+waiting run waiting until you answer it.
+
+To undo it, set the order's trust back to asks first, or say Not right on a run:
+it asks before every run again and counts its Go's from nothing. A reminder, or
+a watch that only looks, never asks, so there is nothing to stop. These answers
+are the desktop app's, and an engine too old to know "Go, and stop asking" offers
+only Go, Skip this one and Not right.
 
 ## codeaf pair — show a code, or use one, from the terminal
 
@@ -798,7 +850,7 @@ be read. A wrong passphrase and a damaged blob get the same refusal.
 computer you keep: a new root, every chat and your saved keys sealed again under it, and the
 old identity deleted by the relay after the grace period. It is how a lost computer is locked
 out for good. It asks first and says what it costs; `--abandon` stops a rotation that has not
-switched yet. With hosted sync storage off it still completes, without resealing uploads: chats stay on your computers and the old stored frames wait for grace-period erasure. With storage on, successor proof carries approval unless the new identity already has its own setting. Read *Locking out a lost computer for good*.
+switched yet. With hosted relay storage off it still completes, without resealing uploads: chats stay on your computers and the old stored frames wait for grace-period erasure. With storage on, successor proof carries approval unless the new identity already has its own setting. Read *Locking out a lost computer for good*.
 
 Each machine also has its own device key, made the first time and never exported. Your
 identity signs a small certificate for it, so two machines share one id but keep separate
@@ -814,10 +866,10 @@ each: id, title, device, where it runs (`working on <device>`, `held on <device>
 `<K> turns from <device>: discard`, or `-` for one held here or let go), and how
 long ago its last saved turn was. It needs no terminal UI, so it works over ssh. Without
 `--all` it prints the usage line. With sync off (`CODEAF_SYNC_URL=off`, or no relay to sync through) it prints
-`sync is off: set CODEAF_SYNC_URL to your sync service's address` and lists nothing. With a relay
+`sync is off: set CODEAF_SYNC_URL to your relay's address` and lists nothing. With a relay
 set but no identity on this machine it prints
 `this machine has no identity yet: codeaf identity import` and lists nothing, and when the
-other machines cannot be reached it starts with `the sync service is not answering`.
+other machines cannot be reached it starts with `the relay is not answering`.
 
 ## A different sync setting on an existing engine
 
@@ -829,7 +881,7 @@ Only a terminal that sets `CODEAF_SYNC_URL` itself is asking for a different rel
 
 ## Sync your chats between machines — what is CODEAF_SYNC_URL, and CODEAF_SYNC_INTERVAL_MS
 
-Hosted sync storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence and live `--at` still work. After pairing, press enter on **Settings → Devices → sync storage** to ask for approval. A self-hosted sync service with `--store` needs no request.
+Hosted relay storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence, remote control (once it is turned on) and live `--at` still work. After pairing, press enter on **Settings → Devices → relay storage** to ask for approval. A self-hosted relay with `--store` needs no request.
 
 Moving chats and pairing are available by default on Linux, macOS and native Windows on every build with a compatible engine. Pair both computers first.
 
@@ -838,7 +890,7 @@ Older chats move through an independent copy. Once paired, codeaf prepares chats
 These environment settings are not rows in `/settings`. `CODEAF_SYNC_URL=off` stops relay
 traffic; new chats still keep their local cells.
 
-## What is CODEAF_SYNC_URL — the sync service address or off
+## What is CODEAF_SYNC_URL — the relay address or off
 
 **`CODEAF_SYNC_URL`** is the relay's address, like `http://host:8787`, or the word `off`.
 Plain `http` is for trying it out inside an ssh tunnel; later the relay needs TLS. Unset, it
@@ -865,12 +917,12 @@ show your chats on the other machines once both machines share an identity and t
 
 ## Why did my tool call not run after I continued the chat on my laptop — closing the chat, the view-only window, kept branch and clock warning
 
-With sync on, the chat you are typing in sends each saved turn to your sync service, and by default (`idle handoff` is off by default; turn it on in **Settings → General → idle handoff** or with `CODEAF_IDLE_HANDOFF=1`) holds the chat for this machine while it is open. Closing the chat sends what is left and lets go of it, and with `idle handoff` on in two or more paired machines an idle chat also lets go of its hold about 2 seconds after it goes idle once everything is saved, so another machine can continue it (or with `idle handoff` on open it directly on Home or through `agents.open` with no Continue-here step). New work in the window that released it takes it back in place if nobody else took it; unpaired, sync-off, single-device and default (`idle handoff` off) homes keep their hold while open. If this machine sleeps or loses its connection while still holding the chat, presence stops answering; the other machines mark it offline after 25 seconds of silence, within 30 seconds. The lease itself expires after about ninety seconds (after which another paired machine still asks Continue here, including when the holder was working; a window whose hold merely lapsed admits nothing until you reopen or continue it).
+With sync on, the chat you are typing in sends each saved turn to your relay, and by default (`idle handoff` is off by default; turn it on in **Settings → General → idle handoff** or with `CODEAF_IDLE_HANDOFF=1`) holds the chat for this machine while it is open. Closing the chat sends what is left and lets go of it, and with `idle handoff` on in two or more paired machines an idle chat also lets go of its hold about 2 seconds after it goes idle once everything is saved, so another machine can continue it (or with `idle handoff` on open it directly on Home or through `agents.open` with no Move-here step). New work in the window that released it takes it back in place if nobody else took it; unpaired, sync-off, single-device and default (`idle handoff` off) homes keep their hold while open. If this machine sleeps or loses its connection while still holding the chat, presence stops answering; the other machines mark it offline after 25 seconds of silence, within 30 seconds. The lease itself expires after about ninety seconds (after which another paired machine still asks Move here, including when the holder was working; a window whose hold merely lapsed admits nothing until you reopen or continue it).
 You do not have to wait for expiry while a hold is still live: press enter on a chat that says `working on <device>`, `held on <device>` or `<device> offline` on another
-machine and choose **Move here** / **Continue here**, and it is taken at once (see "Continue a chat here that another
+machine and choose **Move here**, and it is taken at once (see "Move a chat here that another
 machine left" in home).
 
-When another machine does, this window says `<device> continued this chat. This copy is read-only and may be behind`,
+When another machine does, this window says `<device> moved this chat. This copy is read-only and may be behind`,
 with the name of the machine that took over (or the first digits of its id when it has no name). From then on
 this window now only shows it: a tool call the model tries here answers with that same line and does
 not run, so the two machines never both change the chat. Nothing on the other machine is overwritten.
@@ -895,7 +947,7 @@ Each time a conversation is synced to another machine, codeaf adds one line of c
 machine, `v3/sync/stats/<cell>.jsonl` in the codeaf home: how many turns, frames and objects that flush
 carried, how many bytes went up and came down, and how many put, get and has requests it made. Requests that
 no flush carries are counted too, in a line with a dash for its turn: what it cost to fetch a conversation
-when you continue it here, and what a publish that failed had already sent. Sending your secrets along with
+when you move it here, and what a publish that failed had already sent. Sending your secrets along with
 a conversation is counted apart, in `v3/sync/stats/vault.jsonl`, because it serves every conversation. A line holds
 counts only: no time, no file names, no titles and no content. The file never leaves the machine on its own.
 
@@ -948,9 +1000,10 @@ machine, the next line gives the tunnel to run before opening that address here:
 ssh -L 1455:localhost:1455 <that machine>
 ```
 
-If that sign-in chose port 1457 instead, the printed command uses 1457. DeepSeek and
-MiniMax take a key through the same checked connection as `/connect`; Ollama takes none.
-Z.ai, Moonshot and Qwen take a key and also need `--region intl` or `--region cn`. A key
+If that sign-in chose port 1457 instead, the printed command uses 1457. DeepSeek,
+MiniMax and OpenCode Go take a key through the same checked connection as `/connect`;
+Ollama takes none. Z.ai, Moonshot and Qwen take a key and also need `--region intl` or
+`--region cn`. A key
 is read from stdin when it is piped, or asked for without echo on a terminal. A new custom
 provider is created only in the chat: an unknown custom name says it is not a provider this
 profile knows. Once the chat has created one, `codeaf connect <its name>` can reconnect
@@ -990,6 +1043,23 @@ through the same code path the tool on the belt runs, so the two cannot drift:
 `patch` spends nothing, and so does `doc` on a plain file; `doc` on a scan, a search or a
 fetch on a keyed provider, and every `image` call the model and are billed like any
 other call.
+
+## A headless browser for a Factory step — codeaf browser
+
+**`codeaf browser`** runs this computer's Chrome, Chromium or Playwright Chromium
+headless, so a Factory step can prove a visual claim:
+
+- **`codeaf browser shot PAGE OUT.png`** saves a screenshot of the page.
+  `--size 1280x800` sets the viewport and `--wait 1s` how long the page draws first.
+- **`codeaf browser fps PAGE`** counts the frames per second the page draws, for
+  `--seconds 5`.
+- **`codeaf browser which`** prints the browser it found, or says none is installed.
+
+It opens only a file or a page served on this computer, keeps the browser's profile in
+the step's own temp folder, and stops the browser with its whole process group at its
+wall time (`--timeout`, 60 seconds) or memory limit (`--memory-mb`, 2 GB). A step's brief
+names it as `"$CODEAF_CLI" browser …` whenever a browser is installed. It makes no model
+call and spends nothing.
 
 ## What codeaf --help prints — the six groups, and where the environment table went
 
@@ -1320,7 +1390,7 @@ installed goes on running them until this version's first start removes it — a
 unknown command would exit 1, which the timer reports as a failure every five minutes.
 Neither is listed in `--help`, and neither takes, checks or refuses a flag.
 
-## What did that task actually do — see one piece of work's turn-by-turn record, with codeaf why
+## What did that task actually do — see one piece of work's turn-by-turn record, what one step of a headless run did, with codeaf why
 
 This prints one piece of work's whole record: every turn, what it said, every tool it
 called with its arguments, what came back, and how it ended.
@@ -1408,6 +1478,21 @@ file` from `why`, `open notebook: …`, `open competence map: …`, `open store:
 **A conversation's tasks are somewhere else entirely.** A task commissioned in the chat
 writes its transcript to a file beside the conversation, not into this store, and its room
 in the chat replays it. `why` is the reader for headless work.
+
+## Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch
+
+`codeaf exec` works in the folder `--dir` names (`-w` is the shorthand; the default is the
+current folder) and writes its own files there: the run's record under `.codeaf/trace/`, job
+logs under `.codeaf/jobs/`, and output too long to keep in the conversation under `.obs/`.
+The worker's own shell reads those files back, so they stay where they are.
+
+When that folder is inside a Git repository, `codeaf exec` adds those three folders to the
+repository's `info/exclude` before it starts, which hides those three scratch folders from
+`git status` when the rules take effect. That file lives inside `.git`, is never committed,
+and is shared by linked worktrees. It is best effort: nothing is added when the folder is
+not a repository or the file cannot be written; a `.gitignore` rule such as
+`!/.codeaf/trace/` still wins; files Git already tracks stay tracked; and your own other
+files under `.codeaf/`, such as `config.json`, still show.
 
 ## Continue a kept headless run — codeaf do --continue
 
@@ -1864,8 +1949,8 @@ leaves for the Model Pool after a task lands (*Model Pool* above).
 Connected services ask for streaming token counts with `stream_options.include_usage`.
 If a service explicitly refuses that option with HTTP 400 or 422, codeaf retries
 once without it and omits it on later calls to that endpoint. An unrelated error
-does not turn usage reporting off. The default router uses its existing usage
-request without the extra option.
+does not turn usage reporting off. Only the default router receives the
+`usage.include` opt-in.
 The usage-option repair can follow or precede an independent reasoning repair;
 each distinct repair is used once in that chain.
 
@@ -2173,13 +2258,16 @@ generation asks for reasoning to be off, or the lowest level the provider suppor
 Your chat's reasoning setting stays the same. The default
 is the smallest useful crew, usually one to three helpers. Separate teams are
 proposed only for separate streams of work that each need multiple people.
+Each helper's brief describes what it is responsible for, and an accepted crew
+joins on standby with nobody started.
 
 The final **Bring in helpers** ask still offers **Make the crew**, **Edit**, and
 **Keep it one agent**. If the stream stops after at least one helper, the ask
 keeps those helpers and says "Stopped after 2 helpers", with the actual count.
-An answer with no usable helpers leaves one quiet notice. Handles are limited to
-12 characters. Longer model-proposed handles are shortened at the last hyphen
-that fits, or to the first 12 characters, with numbering for clashes.
+An answer with no usable helpers leaves one quiet notice. Proposed handles are
+limited to 12 characters. Longer model-proposed handles are shortened at the last
+hyphen that fits, or to the first 12 characters, with numbering for clashes. A
+handle you type in the proposal's card may be up to 24 characters.
 
 Accepting a proposal keeps this conversation as manager and creates one flat
 crew. All helpers are seated under their approved handles before creation returns.

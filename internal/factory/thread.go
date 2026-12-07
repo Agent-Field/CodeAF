@@ -25,6 +25,9 @@ type Message struct {
 
 // Question keeps an open ask or its answered history in the same wire shape.
 type Question struct {
+	// ID is the ask's own id as the job showed it open (needs_you.question.id),
+	// kept on its answer so a later click names which question it answered.
+	ID       string  `json:"id,omitempty"`
 	Text     string  `json:"text"`
 	About    string  `json:"about,omitempty"`
 	FromStep string  `json:"from_step,omitempty"`

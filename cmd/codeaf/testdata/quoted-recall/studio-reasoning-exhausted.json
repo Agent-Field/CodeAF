@@ -1,0 +1,20 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash",
+  "choices": [
+    {
+      "message": {
+        "role": "assistant",
+        "content": ""
+      },
+      "finish_reason": "length"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 347,
+    "completion_tokens": 1024,
+    "cost": 0.001666125,
+    "completion_tokens_details": {
+      "reasoning_tokens": 1024
+    }
+  }
+}

@@ -99,3 +99,14 @@ func TestRoutesAnnounceRunOnAndCarryIt(t *testing.T) {
 		t.Fatalf("a bad run_on: %v", err)
 	}
 }
+
+func TestAgentFieldTriggerChangeIsAnOptionalFactoryMethod(t *testing.T) {
+	m, ok := methods["factory.agentfield_change_trigger"]
+	if !ok {
+		t.Fatal("factory.agentfield_change_trigger is missing")
+	}
+	_, err := m.call(&agentFieldTriggersEngine{}, json.RawMessage(`{"factory":"f","trigger":"t1","revision":"old"}`))
+	if wireCode(t, err) != CodeUnknownMethod {
+		t.Fatalf("engine without trigger changes: %v", err)
+	}
+}

@@ -66,18 +66,20 @@ var floorPresses = []string{
 	factory.DoActsApprove, factory.DoActsDecline, factory.DoMerge, factory.DoMarkReady,
 	factory.DoRetryPublish, factory.DoResume, factory.DoResumePipeline, factory.DoResumeAuto,
 	factory.DoRerunStep, factory.DoStart, factory.DoTask, factory.DoRaiseBudget,
-	factory.DoSpendAnswer, factory.DoPublishAnyway,
+	factory.DoSpendAnswer, factory.DoPublishAnyway, factory.DoReapprove,
 }
 
 // FloorPressElsewhere are the offers a press does not make: each is a choice
 // between two outcomes that the job page shows side by side.
-var FloorPressElsewhere = []string{factory.DoSpendAnswer, factory.DoPublishAnyway}
+// Re-approving a legacy acceptance writes the owner's own record, so only
+// the owner presses it there.
+var FloorPressElsewhere = []string{factory.DoSpendAnswer, factory.DoPublishAnyway, factory.DoReapprove}
 
 // floorPressList says the presses the door makes, for the description, and
 // floorPressElsewhere the sentence about the two it does not.
 var (
 	floorPressList      = strings.Join(floorPresses[:len(floorPresses)-len(FloorPressElsewhere)], ", ")
-	floorPressElsewhere = "The person does " + strings.Join(FloorPressElsewhere, " and ") + " on the job page; you cannot press them."
+	floorPressElsewhere = "The person does " + strings.Join(FloorPressElsewhere[:len(FloorPressElsewhere)-1], ", ") + " and " + FloorPressElsewhere[len(FloorPressElsewhere)-1] + " on the job page; you cannot press them."
 )
 
 // The refusals said here, once, so the tests and the manual quote the same

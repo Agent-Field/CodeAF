@@ -60,6 +60,9 @@ type Row struct {
 	Pending, OrphanTurns                  uint32
 	// Folder is the name of the folder the chat works in, "" when unknown.
 	Folder string
+	// Crew is the crew the holder said the chat belongs to (crew.go), zero
+	// when it said none or never said (an older holder or relay).
+	Crew Crew
 	// Size is the bytes a copy of the chat takes, from its record; 0 unknown.
 	Size uint64
 	// UploadSent of UploadTotal bytes is how far the holder's upload of its
@@ -83,6 +86,9 @@ type Row struct {
 	// HolderRemoved says the last holder was removed from the person's
 	// devices: its lease reads as released and it is never offered (#2072).
 	HolderRemoved bool
+	// HolderSeen is when the directory last heard from the device holding this
+	// row, or zero when unknown.
+	HolderSeen time.Time
 	// BranchRedundant reports that a branch row's saved head is already in its
 	// parent chat's turn history, so archiving the branch loses nothing.
 	BranchRedundant bool

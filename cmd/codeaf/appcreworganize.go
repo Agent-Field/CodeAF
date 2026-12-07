@@ -2,10 +2,18 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"math"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/session"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
@@ -31,6 +39,14 @@ func (b *appBackend) CrewsOrganize(ctx context.Context, ask appwire.OrganizeAsk)
 	if err != nil {
 		return nil, appEngineError(err)
 	}
+	// Equal timestamps occur when several conversations arrive in one batch.
+	// Their order must be stable between the estimate and approval.
+	sort.Slice(agents, func(i, j int) bool {
+		if agents[i].UpdatedAt.Equal(agents[j].UpdatedAt) {
+			return agents[i].ID < agents[j].ID
+		}
+		return agents[i].UpdatedAt.After(agents[j].UpdatedAt)
+	})
 	convs, teams := appOrganizeInputs(agents, file.Teams)
 	out := &appwire.OrganizeReply{New: []appwire.OrganizeNew{}, Additions: []appwire.OrganizeAddition{}}
 	if ask.Pass == "folders" {
@@ -49,11 +65,12 @@ func (b *appBackend) CrewsOrganize(ctx context.Context, ask appwire.OrganizeAsk)
 		}
 		defer endRead()
 	}
-	rows, res, err := session.OrganizeModel(ctx, proposer, convs, teams)
+	priced := &appPricedOrganize{app: b, proposer: proposer, approval: ask.Approval}
+	rows, res, err := session.OrganizeModel(ctx, priced, convs, teams)
 	if err != nil {
 		return nil, appOrganizeError(err)
 	}
-	out.CostUSD, out.Model = res.CostUSD, res.Model
+	out.Estimate, out.CostUSD, out.Model = priced.estimate, res.CostUSD, res.Model
 	for _, p := range rows {
 		if p.Team == "" {
 			out.New = append(out.New, appwire.OrganizeNew{Name: p.Name, Agents: p.Keys, Why: p.Reason})
@@ -64,9 +81,69 @@ func (b *appBackend) CrewsOrganize(ctx context.Context, ask appwire.OrganizeAsk)
 	return out, ctx.Err()
 }
 
+type appOrganizeQuote struct {
+	estimate appwire.OrganizeEstimate
+	input    [32]byte
+}
+
+type appPricedOrganize struct {
+	app      *appBackend
+	proposer session.TeamProposer
+	approval string
+	estimate *appwire.OrganizeEstimate
+}
+
+func (p *appPricedOrganize) ProposeTeams(ctx context.Context, in session.TeamProposalInput) (session.TeamProposal, error) {
+	if p.proposer == nil {
+		return session.TeamProposal{}, session.ErrNoNamingModel
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return session.TeamProposal{}, err
+	}
+	digest := sha256.Sum256(raw)
+	in.Priced = true
+	if p.approval != "" {
+		p.app.locked(func() {
+			if quote := p.app.organizeQuote; quote != nil && quote.estimate.Approval == p.approval &&
+				p.app.now().Before(quote.estimate.ExpiresAt) && quote.input == digest {
+				in.QuoteID = quote.estimate.Approval
+				in.ApprovedPrice = &session.TeamProposalPrice{Model: quote.estimate.Model, USD: quote.estimate.USD}
+				p.app.organizeQuote = nil
+			}
+		})
+		if in.ApprovedPrice == nil {
+			return session.TeamProposal{}, appwire.Errorf(appwire.CodeConflict, "this Organize estimate is no longer current; get a new one")
+		}
+		return p.proposer.ProposeTeams(ctx, in)
+	}
+	quoted, err := p.proposer.ProposeTeams(ctx, in)
+	if err != nil {
+		return session.TeamProposal{}, err
+	}
+	price := quoted.Price
+	if price == nil || price.Model == "" || price.USD < 0 || math.IsNaN(price.USD) || math.IsInf(price.USD, 0) {
+		return session.TeamProposal{}, errors.New("the naming engine did not return a price")
+	}
+	estimate := appwire.OrganizeEstimate{
+		Approval: rand.Text(), Model: price.Model, USD: price.USD, ExpiresAt: p.app.now().UTC().Add(2 * time.Minute),
+	}
+	p.app.locked(func() { p.app.organizeQuote = &appOrganizeQuote{estimate: estimate, input: digest} })
+	p.estimate = &estimate
+	return session.TeamProposal{}, nil
+}
+
 // appOrganizeError preserves the missing-role refusal across a hosted call,
 // whose existing error envelope carries a sentence rather than a Go sentinel.
 func appOrganizeError(err error) error {
+	var overrun *provider.QuoteOverrun
+	if errors.As(err, &overrun) {
+		return &appwire.Error{Code: appwire.CodeQuoteOverrun, Message: provider.ErrQuoteOverrun.Error(), Detail: overrun}
+	}
+	if provider.IsQuoteRefusal(err) {
+		return appwire.Errorf(appwire.CodeConflict, "%s", err)
+	}
+
 	if errors.Is(err, session.ErrNoNamingModel) || strings.Contains(err.Error(), session.ErrNoNamingModel.Error()) {
 		return appwire.Errorf(appwire.CodeNoNamingModel, "no naming model is set")
 	}
@@ -141,7 +218,9 @@ func (b *appBackend) organizeNamingDoor(c session.OrganizeConversation) (session
 	if err != nil {
 		return nil, nil, err
 	}
-	resolved, err := roles.Resolve(source, roles.RoleTitle, "")
+	// The floor is the model the person chose: naming is background work and
+	// nothing ships a model for it (internal/roles/background.go).
+	resolved, err := roles.Resolve(source, roles.RoleTitle, config.ChosenModelAt(b.crewProfile()))
 	if err != nil {
 		return nil, nil, session.ErrNoNamingModel
 	}

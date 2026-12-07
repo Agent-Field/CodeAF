@@ -34,6 +34,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/fsreplace"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/trace"
 )
@@ -60,7 +62,7 @@ const (
 	appFactoryProbe   = 5 * time.Second
 	// appFactoryBody is the most a read may be: a queue is the whole floor.
 	// appFactorySmall bounds every other answer.
-	appFactoryBody  = 8 << 20
+	appFactoryBody  = api.QueueReadMaxBytes
 	appFactorySmall = 1 << 20
 	// appFactoryFlowLife is how long an access-link flow with no news is kept.
 	appFactoryFlowLife = 10 * time.Minute
@@ -90,6 +92,7 @@ type appFactoryRow struct {
 	// row from a release that predates it carries none, so nothing resumes by
 	// inference.
 	Resume bool `json:"resume,omitempty"`
+	Hosted bool `json:"hosted,omitempty"`
 }
 
 type appFactoryFile struct {
@@ -149,7 +152,22 @@ type appFactoryHub struct {
 	// access_check_post. It holds no secret, expires with a flow's life and is
 	// bounded by appwire.MaxFactoryFlows.
 	checkCaps map[string]appFactoryCheckCap
-	seen      map[string]time.Time
+	// signInCaps remembers, per origin, how its /v1/about said a person signs
+	// in ("password", "github"), for one flow life; no secret, bounded like
+	// checkCaps (appfactory_password.go).
+	signInCaps map[string]appFactorySignInCap
+	// devices holds, per connection, the organization's trusted-device token
+	// for this machine (appfactory_sessions.go). It is a secret, kept like a
+	// session but outliving one: signing out keeps it.
+	devices map[string]string
+	// keeper is what the app's core last said through factory.sessions_store:
+	// whether it can keep a secret in the OS's secure store. Only then does a
+	// sign-in ask the factory for a device token; unsaid is false.
+	keeper bool
+	seen   map[string]time.Time
+	// trouble is each origin's failed attempts since it last answered
+	// (appfactory_trouble.go).
+	trouble appFactoryTroubles
 	// adminBusy marks a connection whose sign-out or revoke-all is in flight
 	// (appfactory_admin.go), so one press is one request.
 	adminBusy map[string]bool
@@ -165,9 +183,33 @@ type appFactoryHub struct {
 	keptChanged func()
 	// linkSt is the invitations the engine holds and the lists it owes
 	// (appfactory_links.go), made by the first use.
-	linkSt    *linkState
-	jobEvents *appFactoryJobEvents
-	closed    bool
+	linkSt *linkState
+	// passkeyFlows is the passkey ceremonies this engine started and the
+	// verifier each one is polled with (appfactory_passkey.go).
+	passkeyFlows map[string]*appPasskeyFlow
+	// orgFollow is each connection's organization event follower and
+	// orgChanged relays what it hears (appfactory_org_events.go); a hub with
+	// no orgChanged follows nothing. orgRetry is the first wait before a
+	// dropped stream is reopened (one second when zero).
+	orgFollow  map[string]*appOrgFollow
+	orgChanged func(appwire.FactoryOrgChanged)
+	// orgPresence relays who is on an organization item now; nil drops it.
+	orgPresence func(appwire.FactoryOrgPresence)
+	// orgAgent relays a line of an organization workstream's server agent,
+	// or what it is doing now; nil drops it.
+	orgAgent func(appwire.FactoryOrgWorkstreamAgent)
+	// orgTaskWork relays a line of a task's Working conversation on an
+	// organization's server, which everyone who can see the workstream reads.
+	orgTaskWork func(appwire.FactoryOrgTaskWork)
+	orgRetry    time.Duration
+	// docFollow is each followed live document, keyed by connection and
+	// document, and docEvent relays what they carry (appfactory_org_docs.go);
+	// a hub with no docEvent follows none.
+	docFollow        map[string]*appDocFollow
+	docEvent         func(name string, data any)
+	jobEvents        *appFactoryJobEvents
+	registeredRunner *appRegisteredRunner
+	closed           bool
 }
 
 // newAppFactoryHub is a registry whose HTTP client takes no ambient proxy,
@@ -180,7 +222,7 @@ func newAppFactoryHub() *appFactoryHub {
 	return &appFactoryHub{
 		dir: func() string { return filepath.Join(home.Dir(), "app") },
 		client: &http.Client{
-			Transport:     transport,
+			Transport:     appUserAgent{transport},
 			Timeout:       appFactoryTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
@@ -199,6 +241,11 @@ func (b *appBackend) factoryHub() *appFactoryHub {
 		b.factories = newAppFactoryHub()
 		b.factories.resume = b.resumeLocal
 		b.factories.keptChanged = func() { b.emit.Emit(appwire.EventFactorySessionsChanged, appwire.Empty{}) }
+		b.factories.orgChanged = func(e appwire.FactoryOrgChanged) { b.emit.Emit(appwire.EventFactoryOrgChanged, e) }
+		b.factories.orgPresence = func(e appwire.FactoryOrgPresence) { b.emit.Emit(appwire.EventFactoryOrgPresence, e) }
+		b.factories.orgAgent = func(e appwire.FactoryOrgWorkstreamAgent) { b.emit.Emit(appwire.EventFactoryOrgWorkstreamAgent, e) }
+		b.factories.orgTaskWork = func(e appwire.FactoryOrgTaskWork) { b.emit.Emit(appwire.EventFactoryOrgTaskWork, e) }
+		b.factories.docEvent = func(name string, data any) { b.emit.Emit(name, data) }
 	})
 	return b.factories
 }
@@ -214,6 +261,7 @@ func (b *appBackend) closeFactories() {
 func (h *appFactoryHub) close() {
 	h.stopJobEvents()
 	h.forgetAll()
+	h.stopRegisteredRunner()
 	h.client.CloseIdleConnections()
 }
 
@@ -223,10 +271,15 @@ func (h *appFactoryHub) forgetAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closed = true
+	for id, f := range h.passkeyFlows {
+		f.loopback.close()
+		delete(h.passkeyFlows, id)
+	}
 	h.sessions = map[string]appFactorySession{}
 	h.signIns = map[string]*appFactorySignIn{}
 	h.links = map[string]*appFactoryLink{}
 	h.runtimeOK = nil
+	h.stopAllOrgFollowLocked()
 	h.dropAllHeldLocked()
 }
 
@@ -359,7 +412,7 @@ func (h *appFactoryHub) load() error {
 			}
 			haveLocal, id = true, appLocalID
 		}
-		h.rows = append(h.rows, appFactoryRow{ID: id, URL: origin, Name: row.Name, Label: row.Label, Mode: row.Mode, Local: row.Local, Resume: row.Local && row.Resume})
+		h.rows = append(h.rows, appFactoryRow{ID: id, URL: origin, Name: row.Name, Label: row.Label, Mode: row.Mode, Local: row.Local, Resume: row.Local && row.Resume, Hosted: !row.Local && row.Hosted})
 	}
 	// A conflicting saved local marker must never discard an address the
 	// person attached. Keep the manual row; only our own local metadata may
@@ -444,6 +497,14 @@ func (h *appFactoryHub) tokenLocked(id string) string {
 	return s.token
 }
 
+// holdDevice is holdDeviceLocked for a caller that does not hold h.mu; the
+// holdAt that follows queues it.
+func (h *appFactoryHub) holdDevice(id, token string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.holdDeviceLocked(id, token)
+}
+
 // hold keeps a session in memory and tells the redactors it is a secret.
 func (h *appFactoryHub) hold(id, token string, lives time.Duration) { h.holdAt(id, "", token, lives) }
 
@@ -511,25 +572,48 @@ func (h *appFactoryHub) send(ctx context.Context, origin, token, method, path st
 	if err != nil {
 		// The Go error names the address; the person already knows it, and a
 		// proxy or a library may add more, so only the fact is passed on.
-		return appFactoryReply{}, appwire.Errorf(appwire.CodeUnreachable, "the factory is not answering")
+		const words = "the factory is not answering"
+		h.trouble.failed(ctx, origin, words, h.now())
+		return appFactoryReply{}, appwire.Errorf(appwire.CodeUnreachable, words)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return appFactoryReply{}, appwire.Errorf(appwire.CodeUnreachable, "the factory stopped answering")
+		const words = "the factory stopped answering"
+		h.trouble.failed(ctx, origin, words, h.now())
+		return appFactoryReply{}, appwire.Errorf(appwire.CodeUnreachable, words)
 	}
+	h.trouble.answered(origin)
 	if int64(len(raw)) > limit {
 		return appFactoryReply{}, appwire.Errorf(appwire.CodeTooLarge, "the factory's answer is too large to read")
 	}
 	return appFactoryReply{status: resp.StatusCode, header: resp.Header, body: raw}, nil
 }
 
+func appQuoteOverrunRefusal(r appFactoryReply) *appwire.Error {
+	if r.status != http.StatusConflict {
+		return nil
+	}
+	var body struct {
+		Reason  string                 `json:"reason"`
+		Overrun *provider.QuoteOverrun `json:"quote_overrun"`
+	}
+	if json.Unmarshal(r.body, &body) != nil || body.Reason != appwire.CodeQuoteOverrun || body.Overrun == nil {
+		return nil
+	}
+	return &appwire.Error{Code: appwire.CodeQuoteOverrun, Message: provider.ErrQuoteOverrun.Error(), Detail: body.Overrun}
+}
+
 // failure is the wire error for a factory's refusal. The factory's own
 // sentence is passed on, trimmed; its status code is not.
 func appFactoryFailure(r appFactoryReply) error {
+	if quote := appQuoteOverrunRefusal(r); quote != nil {
+		return quote
+	}
 	var body struct {
-		Error  string `json:"error"`
-		Reason string `json:"reason"`
+		Error  string            `json:"error"`
+		Reason string            `json:"reason"`
+		Action *api.StepUpAction `json:"action"`
 	}
 	_ = json.Unmarshal(bytes.TrimSpace(r.body), &body)
 	words := strings.TrimSpace(redact.Secrets(body.Error))
@@ -539,6 +623,16 @@ func appFactoryFailure(r appFactoryReply) error {
 	switch {
 	case r.status >= 300 && r.status < 400:
 		return appwire.Errorf(appwire.CodeUnreachable, "the factory redirected the request, and redirects are not followed")
+	case r.status == http.StatusForbidden && body.Reason == api.ReasonStepUp:
+		if words == "" {
+			words = "Confirm it's you first."
+		}
+		e := appwire.Errorf(appwire.CodeStepUp, "%s", words)
+		if body.Action != nil {
+			// The one action to confirm, so the client confirms that.
+			e.Detail = appwire.FactoryStepUpDetail{Action: body.Action.Kind, Passkey: body.Action.Passkey}
+		}
+		return e
 	case r.status == http.StatusUnauthorized && body.Reason == api.ReasonGitHubExpired:
 		return appwire.Errorf(appwire.CodeGitHubExpired, "GitHub access to this factory has expired; reconnect GitHub")
 	case r.status == http.StatusUnauthorized:
@@ -662,6 +756,11 @@ func (h *appFactoryHub) read(ctx context.Context, id, path string, limit int64, 
 	if err != nil {
 		return err
 	}
+	return h.readWithCredential(ctx, row, token, path, limit, out)
+}
+
+func (h *appFactoryHub) readWithCredential(ctx context.Context, row appFactoryRow, token, path string, limit int64, out any) error {
+	id := row.ID
 	r, err := h.send(ctx, row.URL, token, http.MethodGet, path, nil, limit, nil)
 	if err != nil {
 		return err
@@ -707,12 +806,15 @@ func (h *appFactoryHub) view(ctx context.Context, row appFactoryRow) (out appwir
 			out.Name = localFactoryName(handle)
 		}
 	}()
-	out = appwire.FactoryConnection{ID: row.ID, URL: row.URL, Name: row.Name, Mode: row.Mode, State: appwire.FactoryUnreachable}
+	out = appwire.FactoryConnection{ID: row.ID, URL: row.URL, Name: row.Name, Mode: row.Mode, Hosted: row.Hosted, State: appwire.FactoryUnreachable}
 	if out.Name == "" {
 		out.Name = "Factory"
 	}
 	ctx, cancel := context.WithTimeout(ctx, appFactoryProbe)
 	defer cancel()
+	if !(row.Local || row.ID == appLocalID) {
+		out.SignIn = h.signInFor(ctx, row.URL)
+	}
 	token := h.tokenFor(row.ID)
 	if token == "" {
 		if row.Local || row.ID == appLocalID {
@@ -730,6 +832,7 @@ func (h *appFactoryHub) view(ctx context.Context, row appFactoryRow) (out appwir
 		if t, ok := h.seen[row.ID]; ok {
 			out.LastSeen = &t
 		}
+		out.Trouble = h.trouble.of(row.URL)
 		return out
 	}
 	// A reply for a credential that has since changed describes the old caller:
@@ -836,6 +939,11 @@ func (b *appBackend) PipelineApproverEdits() {}
 // factory.pipeline_edit_pass.
 func (b *appBackend) PipelinePassEdits() {}
 
+// PipelineModelEdits marks this backend as one whose preview applies model
+// on a chat step, which is what lets hello announce
+// factory.pipeline_edit_model.
+func (b *appBackend) PipelineModelEdits() {}
+
 // PipelineAdaptKindEdits marks this backend as one whose preview applies
 // set_adapt for one pipeline and whose source carries each pipeline's word.
 func (b *appBackend) PipelineAdaptKindEdits() {}
@@ -855,6 +963,7 @@ func (b *appBackend) FactoryList(ctx context.Context) (appwire.FactoryList, erro
 	// THE LOCAL FACTORY IS BACK BEFORE IT IS LISTED, so its row carries this
 	// launch's address and the list probes the service that is actually there.
 	b.resumeLocal(ctx)
+	b.resumeHostedOrgs(ctx)
 	rows, err := h.snapshot()
 	if err != nil {
 		return appwire.FactoryList{}, err
@@ -1037,9 +1146,11 @@ func (b *appBackend) FactoryDetach(_ context.Context, id string) error {
 	}
 	h.rows = kept
 	delete(h.sessions, id)
-	h.forgetKeptLocked(id)
+	delete(h.devices, id)
+	h.forgetDeviceLocked(id)
 	delete(h.seen, id)
 	h.dropHeldLocked(id)
+	h.stopOrgFollowLocked(id)
 	for key, flow := range h.signIns {
 		if flow.factory == id {
 			delete(h.signIns, key)
@@ -1082,6 +1193,17 @@ func (b *appBackend) FactoryJob(ctx context.Context, id string, job int) (api.Jo
 }
 
 func (b *appBackend) FactoryRepos(ctx context.Context, id string) (appwire.FactoryRepos, error) {
+	return b.factoryRepos(ctx, id, "/v1/repos")
+}
+
+var _ appwire.FactoryReposRefresher = (*appBackend)(nil)
+
+func (b *appBackend) FactoryReposRefresh(ctx context.Context, id string) (appwire.FactoryRepos, error) {
+	// Older factories ignore the refresh query and return their ordinary list.
+	return b.factoryRepos(ctx, id, "/v1/repos?refresh=1")
+}
+
+func (b *appBackend) factoryRepos(ctx context.Context, id, path string) (appwire.FactoryRepos, error) {
 	var body struct {
 		AvailableReadAt time.Time   `json:"available_read_at"`
 		Factory         api.Factory `json:"factory"`
@@ -1094,10 +1216,11 @@ func (b *appBackend) FactoryRepos(ctx context.Context, id string) (appwire.Facto
 			Pushed  time.Time `json:"pushed"`
 			Open    int       `json:"open"`
 			// OpenIssues is believed only as a whole number from 0.
-			OpenIssues *int `json:"open_issues"`
+			OpenIssues *int   `json:"open_issues"`
+			Language   string `json:"language"`
 		} `json:"available"`
 	}
-	if err := b.factoryHub().read(ctx, id, "/v1/repos", appFactoryBody, &body); err != nil {
+	if err := b.factoryHub().read(ctx, id, path, appFactoryBody, &body); err != nil {
 		return appwire.FactoryRepos{}, err
 	}
 	out := appwire.FactoryRepos{AvailableReadAt: body.AvailableReadAt, Factory: body.Factory, Watched: body.Watched, Available: make([]appwire.FactoryRepo, len(body.Available))}
@@ -1105,7 +1228,7 @@ func (b *appBackend) FactoryRepos(ctx context.Context, id string) (appwire.Facto
 		out.Watched = []string{}
 	}
 	for i, r := range body.Available {
-		out.Available[i] = appwire.FactoryRepo{Full: r.Full, Name: r.Name, Owner: r.Owner, Private: r.Private, Pushed: r.Pushed, Open: r.Open}
+		out.Available[i] = appwire.FactoryRepo{Full: r.Full, Name: r.Name, Owner: r.Owner, Private: r.Private, Pushed: r.Pushed, Open: r.Open, Language: r.Language}
 		if r.OpenIssues != nil && *r.OpenIssues >= 0 {
 			out.Available[i].OpenIssues = r.OpenIssues
 		}
@@ -1130,7 +1253,24 @@ func (b *appBackend) FactoryPipeline(ctx context.Context, id, repo string) (appw
 func (b *appBackend) FactoryRunners(ctx context.Context, id string) (api.Runners, error) {
 	var out api.Runners
 	err := b.factoryHub().read(ctx, id, "/v1/runners", appFactoryBody, &out)
-	return out, err
+	if err != nil || id == appLocalID {
+		return out, err
+	}
+	// This computer is relative to the app reading the roster. Use the same
+	// machine identity that the local chat engine checks before every turn.
+	machine := b.OrgRunnerID()
+	for i := range out.Runners {
+		row := &out.Runners[i]
+		switch {
+		case machine != "" && row.ID == machine:
+			row.Kind = api.RunnerThisMac
+		case row.Kind == api.RunnerThisMac && row.OS == "darwin":
+			row.Kind = api.RunnerMac
+		case row.Kind == api.RunnerThisMac:
+			row.Kind = api.RunnerCI
+		}
+	}
+	return out, nil
 }
 
 func (b *appBackend) FactoryPeople(ctx context.Context, id string) (api.People, error) {
@@ -1140,9 +1280,21 @@ func (b *appBackend) FactoryPeople(ctx context.Context, id string) (api.People, 
 }
 
 func (b *appBackend) FactoryActivity(ctx context.Context, id string, since time.Time, limit int) (appwire.FactoryActivity, error) {
-	path := "/v1/activity"
+	return b.FactoryActivityOfKind(ctx, id, since, limit, "")
+}
+
+// FactoryActivityOfKind is the activity read with the server's kind filter.
+func (b *appBackend) FactoryActivityOfKind(ctx context.Context, id string, since time.Time, limit int, kind string) (appwire.FactoryActivity, error) {
+	query := url.Values{}
 	if !since.IsZero() {
-		path += "?since=" + url.QueryEscape(since.UTC().Format(time.RFC3339Nano))
+		query.Set("since", since.UTC().Format(time.RFC3339Nano))
+	}
+	if kind != "" {
+		query.Set("kind", kind)
+	}
+	path := "/v1/activity"
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	var body struct {
 		Factory api.Factory                      `json:"factory"`
@@ -1198,7 +1350,7 @@ func (b *appBackend) FactorySetup(ctx context.Context, id string) (api.FactorySe
 func appFactoryJoin(caller, link string) (origin, key string, err error) {
 	u, e := url.Parse(link)
 	if e != nil || u.Scheme != "codeaf" || u.Host != "factory" || u.Path != "/join" {
-		return "", "", appwire.Errorf(appwire.CodeBadParams, "use a factory access link")
+		return "", "", appwire.Errorf(appwire.CodeBadParams, "use an organization invite link")
 	}
 	origin, err = appFactoryOrigin(u.Query().Get("url"))
 	if err != nil {
@@ -1292,13 +1444,31 @@ func (b *appBackend) FactoryAccessCancel(ctx context.Context, caller, link strin
 // access is the factory's /v1/factory-access for one caller's link. verb ""
 // asks (and polls a started sign-in), sign_in starts one, cancel ends it.
 func (h *appFactoryHub) access(ctx context.Context, caller, link, verb string) (appwire.FactoryAccess, error) {
+	return h.accessWith(ctx, caller, link, api.FactoryAccessRequest{Verb: verb})
+}
+
+// accessWith is access with the request's other fields: sign_up's username,
+// password and name, reset's password (appfactory_password.go). A password
+// verb is sent with no bearer and no join cookie: it needs neither, and the
+// session it makes replaces whatever this connection held.
+func (h *appFactoryHub) accessWith(ctx context.Context, caller, link string, ask api.FactoryAccessRequest) (appwire.FactoryAccess, error) {
+	verb := ask.Verb
+	password := verb == "sign_up" || verb == "reset"
 	origin, key, err := appFactoryJoin(caller, link)
 	if err != nil {
 		return appwire.FactoryAccess{}, err
 	}
-	id, cookie, token, err := h.admitAccess(origin, key, verb)
+	admit := verb
+	if password {
+		// Making an account attaches the factory, as a sign-in does.
+		admit = "sign_in"
+	}
+	id, cookie, token, err := h.admitAccess(origin, key, admit)
 	if err != nil {
 		return appwire.FactoryAccess{}, err
+	}
+	if password {
+		cookie, token = nil, ""
 	}
 	release := func() { h.releaseLink(key) }
 
@@ -1317,14 +1487,22 @@ func (h *appFactoryHub) access(ctx context.Context, caller, link, verb string) (
 		}
 	}
 	if wire != "" {
-		method, path, in = http.MethodPost, "/v1/factory-access", api.FactoryAccessRequest{Link: link, Verb: wire}
+		ask.Link, ask.Verb = link, wire
+		method, path, in = http.MethodPost, "/v1/factory-access", ask
 	}
 	if err == nil {
-		r, err = h.send(ctx, origin, token, method, path, in, appFactorySmall, func(req *http.Request) {
+		decorate := func(req *http.Request) {
 			if cookie != nil {
 				req.AddCookie(cookie)
 			}
-		})
+		}
+		r, err = h.send(ctx, origin, token, method, path, in, appFactorySmall, decorate)
+		// An address attachment can hold an invitation secret or an expired
+		// session as its bearer. If the server refuses that bearer, the link
+		// itself is still proof for the invitation check.
+		if verb == "" && token != "" && err == nil && r.status == http.StatusUnauthorized {
+			r, err = h.send(ctx, origin, "", method, path, in, appFactorySmall, decorate)
+		}
 	}
 	var out api.FactoryAccess
 	switch {
@@ -1363,12 +1541,13 @@ func (h *appFactoryHub) access(ctx context.Context, caller, link, verb string) (
 	if l := h.links[key]; l != nil {
 		l.expires = h.now().Add(appFactoryFlowLife)
 	}
-	if verb == "cancel" {
+	if verb == "cancel" || verb == "decline" {
 		delete(h.links, key)
 	}
 	if joined && granted != "" {
 		redact.Register(granted)
 		trace.Secret(granted)
+		h.holdDeviceLocked(id, out.DeviceToken)
 		// An explicit completed sign-in changes the caller, including when a
 		// local authority was previously reached through its operator bearer.
 		h.sessions[id] = appFactorySession{token: granted}
@@ -1387,8 +1566,11 @@ func (h *appFactoryHub) access(ctx context.Context, caller, link, verb string) (
 	if out.Factory.Repos == nil {
 		out.Factory.Repos = []string{}
 	}
+	if out.Factory.SignIn != nil {
+		h.rememberSignInLocked(origin, out.Factory.SignIn)
+	}
 	return appwire.FactoryAccess{State: out.State, Factory: out.Factory, Detail: out.Detail, Message: out.Message,
-		Help: out.Help, SignInURL: out.SignInURL, UserCode: out.UserCode}, nil
+		Help: out.Help, SignInURL: out.SignInURL, UserCode: out.UserCode, Kind: out.Kind, Reason: out.Reason}, nil
 }
 
 // admitAccess is the admission of one access-link exchange: it refuses a
@@ -1641,4 +1823,28 @@ func (b *appBackend) FactorySignInCancel(ctx context.Context, caller, flow strin
 		_, _ = h.send(ctx, row.URL, f.bearer, http.MethodDelete, "/v1/auth/device", api.DevicePoll{DeviceCode: f.code}, appFactorySmall, nil)
 	}
 	return nil
+}
+
+// appUserAgent names the app and its operating system on every factory
+// request that names nothing else, so the factory's sign-in list can say
+// "macOS app" (deviceOS in internal/factory/serve).
+type appUserAgent struct{ next http.RoundTripper }
+
+func (a appUserAgent) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Header.Get("User-Agent") == "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("User-Agent", "codeaf-app ("+runtime.GOOS+")")
+	}
+	return a.next.RoundTrip(r)
+}
+
+// CloseIdleConnections passes the call on to the wrapped transport. An
+// http.Client reaches only a transport that spells this method itself, so
+// without it closing the hub left every idle keep-alive connection open, and a
+// connection to a factory that had gone away could be reused and fail with EOF
+// instead of a fresh dial failing as "unreachable".
+func (a appUserAgent) CloseIdleConnections() {
+	if c, ok := a.next.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
 }

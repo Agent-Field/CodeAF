@@ -13,6 +13,22 @@ import (
 // clearPhase, can never claim a refusal wrote nothing, so a new mutating route
 // is uncertain-on-failure to its clients until it is added deliberately.
 func markPreMutation(r *http.Request) bool {
+	// Organization access changes commit in SQLite before their change events are sent.
+	if r.Method == http.MethodPut && r.URL.Path == "/v1/org/policy" {
+		return true
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/resources" {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/v1/resources/"); ok {
+		parts := strings.Split(rest, "/")
+		if len(parts) >= 3 && parts[0] != "" && parts[1] != "" && parts[2] == "grants" {
+			if r.Method == http.MethodPost && len(parts) == 3 ||
+				r.Method == http.MethodDelete && len(parts) == 4 && parts[3] != "" {
+				return true
+			}
+		}
+	}
 	// The factory's own copy of one repository's steps, saved or stopped:
 	// exactly /v1/repos/{owner}/{repo}/pipeline/factory-copy.
 	if r.Method == http.MethodPut || r.Method == http.MethodDelete {
@@ -46,6 +62,10 @@ func markPreMutation(r *http.Request) bool {
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/v1/runners/"); ok {
 			return rest != "" && !strings.Contains(rest, "/")
 		}
+		// Whose one runner is: exactly /v1/org/runners/{runner}.
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/v1/org/runners/"); ok {
+			return rest != "" && !strings.Contains(rest, "/")
+		}
 		// One repository's power switch: exactly /v1/repos/{owner}/{repo}. The
 		// whole-list door (PUT /v1/repos) and anything deeper are not marked.
 		rest, ok := strings.CutPrefix(r.URL.Path, "/v1/repos/")
@@ -55,6 +75,12 @@ func markPreMutation(r *http.Request) bool {
 		rest, ok := strings.CutPrefix(r.URL.Path, "/v1/access/links/")
 		if ok && rest != "" && !strings.Contains(rest, "/") {
 			return true
+		}
+		// One repository removed from the factory: exactly /v1/repos/{owner}/{repo}.
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/v1/repos/"); ok {
+			if owner, repo, two := strings.Cut(rest, "/"); two && owner != "" && repo != "" && !strings.Contains(repo, "/") {
+				return true
+			}
 		}
 		rest, ok = strings.CutPrefix(r.URL.Path, "/v1/me/sessions/")
 		return ok && rest != "" && rest != "signout-others" && !strings.Contains(rest, "/")

@@ -38,6 +38,19 @@ type accessSession struct {
 	refreshExpires time.Time
 	githubExpired  bool
 	profile        *api.Profile
+	// network is the coarse network of the newest request ([coarseNetwork]).
+	network string
+	// credGen is the password account's generation the session was made
+	// under (tokens.Account.Gen); a password person's session dies when the
+	// account's generation moves past it. Zero for a GitHub session.
+	credGen int64
+	// via is how a password-account person signed in when it is not with a
+	// password: signInPasskey, or "" for a password (and for GitHub).
+	via string
+	// pendingGen is the generation a password change this session is making
+	// will move the account to; while it is set the session lives at either,
+	// so the change never signs out the very session that made it.
+	pendingGen int64
 }
 
 // accessSessions indexes sign-ins by credential hash, never the credential.
@@ -66,6 +79,9 @@ func (h *Handler) now() time.Time {
 }
 
 func (h *Handler) allowed(r *http.Request) bool {
+	if isBotCall(r) {
+		return true
+	}
 	if _, ok := h.credential(r); ok {
 		return true
 	}
@@ -81,11 +97,32 @@ func (h *Handler) allowed(r *http.Request) bool {
 
 // The app host token is the only person credential on its private listener.
 func (h *Handler) loopbackOwner(r *http.Request) bool {
-	return h.config.ServedBy != "app" && loopbackRequest(r)
+	return h.config.ServedBy != "app" && h.loopbackTrusted() && loopbackRequest(r)
+}
+
+func (h *Handler) loopbackTrusted() bool {
+	if h.config.LoopbackTrust != nil {
+		return *h.config.LoopbackTrust
+	}
+	return h.mode() == api.FactorySolo
 }
 
 // credential gives explicit credentials precedence over an open loopback peer.
 func (h *Handler) credential(r *http.Request) (accessSession, bool) {
+	if session, ok := r.Context().Value(phonePushSession{}).(accessSession); ok {
+		return session, true
+	}
+	if read := passiveReadOf(r); read != nil {
+		read.credentialOnce.Do(func() { read.session, read.authenticated = read.resolve(r) })
+		return read.session, read.authenticated
+	}
+	return h.resolveCredential(r)
+}
+
+func (h *Handler) resolveCredential(r *http.Request) (accessSession, bool) {
+	if isBotCall(r) {
+		return accessSession{}, false
+	}
 	if token := bearer(r); token != "" {
 		if id, ok := h.identifyToken(token); ok {
 			session := accessSession{tokenID: id, id: id}
@@ -104,7 +141,9 @@ func (h *Handler) credential(r *http.Request) (accessSession, bool) {
 				if found {
 					session.githubToken = linked.githubToken
 				}
-				h.viewer.see(*session.profile, time.Time{}, h.now(), "")
+				if passiveReadOf(r) == nil {
+					h.viewer.see(*session.profile, time.Time{}, h.now(), "")
+				}
 			}
 			return session, true
 		}
@@ -121,6 +160,10 @@ func (h *Handler) liveSession(r *http.Request, credential string) (accessSession
 }
 
 func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, bool) {
+	return h.readSessionHash(r, key, true)
+}
+
+func (h *Handler) readSessionHash(r *http.Request, key string, visit bool) (accessSession, bool) {
 	h.sessions.mu.Lock()
 	defer h.sessions.mu.Unlock()
 	if h.sessions.err != nil {
@@ -132,8 +175,17 @@ func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, b
 		h.setAuthError(r, errGitHubExpired)
 		return accessSession{}, false
 	}
+	if ok {
+		// An account file that cannot be read refuses this request and keeps
+		// the session: unknown is not gone.
+		if _, err := h.passwordSessionAlive(session); err != nil {
+			h.setAuthError(r, err)
+			return accessSession{}, false
+		}
+	}
+	passive := passiveReadOf(r) != nil
 	if !ok || !h.sessionUsable(session) {
-		if ok {
+		if ok && !passive {
 			delete(h.sessions.ids, key)
 			h.releaseToken(profileHandle(session))
 			h.setAuthError(r, h.saveSessions())
@@ -143,7 +195,12 @@ func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, b
 		}
 		return accessSession{}, false
 	}
-	if err := h.refreshSession(r, key, &session); err != nil {
+	if passive {
+		if !session.githubExpires.IsZero() && !h.now().Before(session.githubExpires) {
+			h.setAuthError(r, errGitHubExpired)
+			return accessSession{}, false
+		}
+	} else if err := h.refreshSession(r, key, &session); err != nil {
 		h.setAuthError(r, err)
 		return accessSession{}, false
 	}
@@ -157,9 +214,30 @@ func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, b
 			}
 		}
 	}
+	if passive || !visit {
+		if passive {
+			if state, ok := r.Context().Value(authErrorKey{}).(*authErrorState); ok {
+				state.hadSession = true
+			}
+		}
+		return session, true
+	}
 	// Every use of the session is the person being here.
 	previousSeen := session.lastSeen
 	session.lastSeen = h.now()
+	if network := coarseNetwork(clientOf(r).addr); network != "" {
+		session.network = network
+	}
+	// Use moves the idle end forward, never past the absolute one. It is
+	// written with lastSeen, so at most once a minute.
+	if next := session.lastSeen.Add(accessSessionTTL); next.After(session.expires) {
+		if !session.created.IsZero() && next.After(session.created.Add(accessSessionLife)) {
+			next = session.created.Add(accessSessionLife)
+		}
+		if next.After(session.expires) {
+			session.expires = next
+		}
+	}
 	h.sessions.ids[key] = session
 	// Persist activity at most once a minute; refreshing and revoking always
 	// save immediately, so painting a queue does not rewrite the file repeatedly.
@@ -239,7 +317,7 @@ func (h *Handler) sameSecret(secret string, got [sha256.Size]byte) bool {
 // floorToken is the host config secret. Other access-token rows do not get
 // this door: revoking every session stays with the host.
 func (h *Handler) floorToken(token string) bool {
-	if token == "" {
+	if token == "" || strings.HasPrefix(token, botTokenPrefix) {
 		return false
 	}
 	got := sha256.Sum256([]byte(token))
@@ -264,11 +342,27 @@ func (h *Handler) tokenRows() []tokens.Token {
 // sessionUsable is a cookie that has not reached its own expiry and, when it
 // was minted from a row, that row is still present and unexpired.
 func (h *Handler) sessionUsable(session accessSession) bool {
+	usable, _ := h.sessionUsability(session)
+	return usable
+}
+
+func (h *Handler) sessionUsability(session accessSession) (bool, error) {
 	if session.githubExpired || !h.now().Before(session.expires) {
-		return false
+		return false, nil
+	}
+	// A SESSION ENDS 90 DAYS AFTER IT WAS MADE however much it is used; its
+	// 30 days of idle life are moved forward by use in liveSessionHash.
+	if !session.created.IsZero() && !h.now().Before(session.created.Add(accessSessionLife)) {
+		return false, nil
+	}
+	// A password person's session lives only while their account does, at
+	// the password it was made with: an operator who removes them, a change
+	// and a reset each end it. A file that cannot be read is not usable now.
+	if alive, err := h.passwordSessionAlive(session); !alive || err != nil {
+		return false, err
 	}
 	if session.tokenID == "" {
-		return true
+		return true, nil
 	}
 	now := h.now()
 	for _, row := range h.tokenRows() {
@@ -281,13 +375,13 @@ func (h *Handler) sessionUsable(session accessSession) bool {
 		// Only while the row still counts the person: a use given back removes
 		// them, and a session of theirs left behind must not outlive it.
 		if row.Counted() {
-			return session.profile == nil || row.Has(session.profile.Handle)
+			return session.profile == nil || row.Has(session.profile.Handle), nil
 		}
 		if !row.Revoked && ((row.Operator && !row.Joined.IsZero()) || row.Expires.IsZero() || now.Before(row.Expires)) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // refuseToken answers 401 for a secret that was presented and refused.
@@ -330,7 +424,7 @@ func (h *Handler) refuseToken(w http.ResponseWriter, token string) {
 	}{h.factory, words, reason, invited, created, requestID()})
 }
 
-func (h *Handler) access(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) accessPage(w http.ResponseWriter, r *http.Request) {
 	// The one-time query must not travel to dashboard resources as a referrer.
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -413,7 +507,7 @@ func (h *Handler) revokeSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for handle := range handles {
-		if h.failed(w, h.revokePerson(r, handle)) {
+		if h.failed(w, h.revokePerson(handle, false)) {
 			return
 		}
 	}

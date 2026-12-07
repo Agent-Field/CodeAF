@@ -33,15 +33,17 @@ const actionTestCredential = "factory-actions-fixture-bearer-credential"
 // start a model or write to GitHub: Launch only queues, and the seam has no
 // door that opens an issue or a pull request.
 type actionFactory struct {
-	URL      string
-	clock    *factoryClock
-	github   *fakeGitHub
-	st       *store.Store
-	rec      *record.Record
-	launched atomic.Int64
-	sentBack atomic.Value // the words SendBack was handed
-	mu       sync.Mutex
-	posts    []string // every POST the factory received, "path"
+	URL               string
+	clock             *factoryClock
+	github            *fakeGitHub
+	st                *store.Store
+	rec               *record.Record
+	launched          atomic.Int64
+	sentBack          atomic.Value // the words SendBack was handed
+	mu                sync.Mutex
+	reads             []string
+	runnerAttachAfter time.Time
+	posts             []string // every POST the factory received, "path"
 	// insideDesk, when set, is asked every time the server's own lease desk
 	// reads its clock, which it does holding the desk's lock and before any
 	// job document is read under it; it is cleared the first time it answers
@@ -84,6 +86,7 @@ func startActionFactoryWith(t *testing.T, more func(*serve.Config)) *actionFacto
 		},
 		Launch: func(id int) error { f.launched.Add(1); return doors.Launch(id) },
 		Hold:   doors.Hold,
+		Repos:  func(context.Context) ([]string, []factory.RepoInfo, error) { return nil, nil, nil },
 		Stop:   doors.Stop, Answer: doors.Answer, SpendAnswer: doors.SpendAnswer, SignOff: doors.SignOff,
 		SendBack: func(id int, words string) error { f.sentBack.Store(words); return nil },
 		New: func(repo, words string) (int, error) {
@@ -102,10 +105,28 @@ func startActionFactoryWith(t *testing.T, more func(*serve.Config)) *actionFacto
 	}
 	h := serve.New(seam, config)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			f.mu.Lock()
+			f.reads = append(f.reads, r.URL.Path)
+			if r.Header.Get("Authorization") == "Bearer previous-worker-fixture" {
+				f.reads = append(f.reads, "used previous worker")
+			}
+			f.mu.Unlock()
+		}
 		if r.Method == http.MethodPost {
 			f.mu.Lock()
 			f.posts = append(f.posts, r.URL.Path)
+			attachAfter := f.runnerAttachAfter
 			f.mu.Unlock()
+			if r.URL.Path == "/v1/workers/attach" && !attachAfter.IsZero() {
+				timer := time.NewTimer(time.Until(attachAfter))
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-r.Context().Done():
+					return
+				}
+			}
 		}
 		r.Header.Set("X-Forwarded-For", "203.0.113.9")
 		h.ServeHTTP(w, r)
@@ -324,9 +345,14 @@ func TestAppFactoryJobActionsTwoPeopleAgainstTheRealServer(t *testing.T) {
 			t.Fatalf("4 refused writes made %d POSTs (a refusal was retried or skipped)", got)
 		}
 
-		// STALE: alice read the job, then bob changes its priority.
+		// STALE: alice read the job, then its priority changes under her.
 		old := alice.guard(t, n)
-		bob.act(t, "factory.job_set_priority", n, map[string]any{"priority": "urgent"})
+		// E5 (WAVE2 §1c hole 1): bob is not alice's job's person, edits no
+		// workstream it is in and is not the operator, so he cannot re-prioritise
+		// it; the change that makes alice's read stale is her own, from another
+		// window.
+		bob.refused(t, "factory.job_set_priority", bob.params(t, n, map[string]any{"priority": "urgent"}), appwire.CodeForbidden)
+		alice.act(t, "factory.job_set_priority", n, map[string]any{"priority": "urgent"})
 		posts = f.postCount()
 		msg, d := alice.refused(t, "factory.job_set_priority", map[string]any{"factory": alice.conn.ID, "job": n, "priority": "low", "expect": old}, appwire.CodeStale)
 		if d == nil || d.Reason != "stale" || d.NowState == "" || msg == "" {
@@ -362,9 +388,10 @@ func TestAppFactoryJobActionsTwoPeopleAgainstTheRealServer(t *testing.T) {
 
 	t.Run("budget and priority carry the factory's own limits", func(t *testing.T) {
 		posts := f.postCount()
-		alice.w.mustFail("factory.job_set_budget", alice.params(t, n, map[string]any{"budget": 7}), appwire.CodeBadParams)
+		// Any amount from $1 is a budget now (#2789); under it is refused here, before the factory.
+		alice.w.mustFail("factory.job_set_budget", alice.params(t, n, map[string]any{"budget": 0.5}), appwire.CodeBadParams)
 		if f.postCount() != posts {
-			t.Fatal("an off-list budget reached the factory")
+			t.Fatal("a budget under $1 reached the factory")
 		}
 		got := alice.act(t, "factory.job_set_budget", n, map[string]any{"budget": 10})
 		if got.Current == nil || got.Current.Budget != 10 {
@@ -398,8 +425,10 @@ func TestAppFactoryJobActionsTwoPeopleAgainstTheRealServer(t *testing.T) {
 		if alice.job(t, n).State != api.StateBacklog {
 			t.Fatal("a stopped job is not in Backlog")
 		}
-		// Undo is the stopper's alone.
-		bob.w.mustFail("factory.job_undo", bob.params(t, n, nil), appwire.CodeConflict)
+		// Undo is the stopper's and the job person's. E5 (WAVE2 §1c hole 1):
+		// bob is neither, edits no workstream the job is in and is not the
+		// operator, so he is refused at the door before Undo looks.
+		bob.w.mustFail("factory.job_undo", bob.params(t, n, nil), appwire.CodeForbidden)
 		undone := alice.act(t, "factory.job_undo", n, nil)
 		if undone.Current == nil || undone.Current.State != api.StateQueued {
 			t.Fatalf("undo: %+v", undone.Current)
@@ -444,7 +473,9 @@ func TestAppFactoryJobActionsTwoPeopleAgainstTheRealServer(t *testing.T) {
 			t.Fatal("approval ran before Undo")
 		}
 		// Only the approver can withdraw it, and it withdraws the whole thing.
-		bob.w.mustFail("factory.job_undo", bob.params(t, ask.ID, nil), appwire.CodeConflict)
+		// E5 (WAVE2 §1c hole 1): bob cannot change alice's job at all, so he is
+		// refused at the door before Undo looks.
+		bob.w.mustFail("factory.job_undo", bob.params(t, ask.ID, nil), appwire.CodeForbidden)
 		alice.act(t, "factory.job_undo", ask.ID, nil)
 		f.clock.advance(factory.ApprovalUndo)
 		alice.job(t, ask.ID)
@@ -628,10 +659,13 @@ func TestAppFactoryJobActionsAreSentOnceAndSayWhenTheyAreUncertain(t *testing.T)
 // A FACTORY THAT IS NOT THERE IS "unreachable", NOT "uncertain": nothing was sent.
 func TestAppFactoryJobActionOnAClosedFactoryIsUnreachable(t *testing.T) {
 	stub := startStub(t, func(w http.ResponseWriter, r *http.Request) {})
+	// Force a fresh dial: a pooled connection closed during shutdown can instead
+	// return EOF, which is correctly uncertain after a write might have left.
+	// CloseIdleConnections alone races the attach's connection on its way back
+	// to the pool, so the stub keeps no connection alive at all.
+	stub.srv.Config.SetKeepAlivesEnabled(false)
 	b, conn := attachStub(t, testFactoryHub(t), stub, actionTestCredential)
 	stub.srv.Close()
-	// Force a fresh dial: an idle connection closed during shutdown can instead
-	// return EOF, which is correctly uncertain after a write might have left.
 	b.factoryHub().client.CloseIdleConnections()
 	_, err := b.FactoryJobStart(context.Background(), appwire.FactoryJobStartParams{Factory: conn.ID, Job: 1, Expect: &api.Expect{Version: ptr(1)}})
 	if got := wireCodeOf(t, err); got != appwire.CodeUnreachable {

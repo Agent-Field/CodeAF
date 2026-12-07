@@ -23,6 +23,7 @@ const knowledgeSchema = `
  CREATE INDEX IF NOT EXISTS pending_lookup ON events(partition,status,arrived,id);
  CREATE TABLE IF NOT EXISTS publications(partition TEXT PRIMARY KEY,payload TEXT NOT NULL,revision INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,model TEXT NOT NULL,role TEXT NOT NULL,cost REAL NOT NULL DEFAULT 0,payload TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS collections(id TEXT PRIMARY KEY,title TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS overrides(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY,title TEXT NOT NULL,scope TEXT NOT NULL,payload TEXT NOT NULL);
  CREATE VIRTUAL TABLE IF NOT EXISTS page_fts USING fts5(id UNINDEXED,title,scope,body,tokenize='unicode61');
@@ -245,6 +246,12 @@ func (v *Vault) EnabledSince() time.Time {
 	at, _ := time.Parse(time.RFC3339Nano, textValue(value["created_at"]))
 	return at
 }
+
+// KindWorkstreamFile is the provenance of a workstream file a person added to
+// the Library. Its session is "workstream:<address>" and its id
+// "workstream-file:<address>/<file>@<hash>", which lead back to the file.
+const KindWorkstreamFile = "workstream_file"
+
 func (v *Vault) Capture(source Source) error {
 	if !v.Enabled() {
 		return nil
@@ -258,6 +265,12 @@ func (v *Vault) Capture(source Source) error {
 			source.Kind = "user_statement"
 		}
 	}
+	return v.capture(source)
+}
+
+// capture stores one validated source. [Vault.Capture] reaches it only with
+// learning on; [Vault.Admit] reaches it for a person's deliberate add.
+func (v *Vault) capture(source Source) error {
 	db, err := v.database()
 	if err != nil {
 		return err
@@ -287,6 +300,11 @@ func validateCapture(s Source) error {
 	if s.Role == "user" {
 		expected = "user_statement"
 	}
+	// A workstream file a person chose to keep is theirs to vouch for, whoever
+	// wrote it, so it is a user source with its own kind.
+	if s.Role == "user" && (s.Kind == KindWorkstreamFile || s.Kind == KindUpload) {
+		expected = s.Kind
+	}
 	if s.Kind != "" && s.Kind != expected {
 		return errors.New("knowledge source kind does not match role")
 	}
@@ -306,7 +324,14 @@ func (v *Vault) captureTx(tx *sql.Tx, s Source) error {
 				part.Kind = "user_statement"
 			}
 		}
-		source := document{"id": part.ID, "session": part.Session, "role": part.Role, "ts": part.TS, "text": part.Text, "provenance": document{"kind": part.Kind, "content_hash": identity(part.Text), "recorded_at": part.TS, "valid_at": part.TS, "locator": document{"session": part.Session, "message": part.ID, "project": part.Project}, "revision": nil, "independently_verified": false}}
+		locator := document{"session": part.Session, "message": part.ID, "project": part.Project}
+		if project := personalFileProject(part.ID, part.Session); part.Kind == KindWorkstreamFile && project != "" {
+			locator["project_id"], locator["project_space"] = project, "personal"
+		}
+		source := document{"id": part.ID, "session": part.Session, "role": part.Role, "ts": part.TS, "text": part.Text, "provenance": document{"kind": part.Kind, "content_hash": identity(part.Text), "recorded_at": part.TS, "valid_at": part.TS, "locator": locator, "revision": nil, "independently_verified": false}}
+		if part.Kind == KindWorkstreamFile && part.Name != "" {
+			source["name"] = part.Name
+		}
 		if part.Job {
 			source["job"] = true
 		}
@@ -316,6 +341,11 @@ func (v *Vault) captureTx(tx *sql.Tx, s Source) error {
 			var prior document
 			if json.Unmarshal([]byte(raw), &prior) != nil {
 				return errors.New("knowledge immutable source changed")
+			}
+			// Keeping the same words of the same file again is a no-op, not a
+			// changed source: only the moment it was kept differs.
+			if part.Kind == KindWorkstreamFile && textValue(prior["text"]) == part.Text {
+				continue
 			}
 			priorEvidence, evidence := clone(prior), clone(source)
 			delete(priorEvidence, "job")
@@ -375,14 +405,32 @@ func (v *Vault) status(db *sql.DB) (Snapshot, error) {
 	}
 	snapshot.Revision = textValue(revision["value"])
 	snapshot.Enabled = v.Enabled()
+	if hold, err := readHold(db); err == nil {
+		snapshot.HoldLearned = hold.On
+	}
 	snapshot.LastError = textValue(status["last_error"])
 	snapshot.NeedsUpdate = flag(status["needs_update"])
 	snapshot.CostUSD = number(status["cost_usd"])
-	snapshot.Model = knowledgeModel(v.profile)
+	snapshot.Model = v.model()
 	snapshot.Build = BuildStatus{Phase: BuildPhase(textValue(job["phase"])), Chats: int(number(job["chats"])), Imported: int(number(job["imported"])), Sources: totalSources, Problems: int(number(job["problems"])), Error: textValue(job["error"])}
+	if at, err := time.Parse(time.RFC3339Nano, textValue(job["finished_at"])); err == nil {
+		at = at.UTC()
+		snapshot.Build.FinishedAt = &at
+	}
+	if snapshot.Enabled {
+		snapshot.Build.NextRunAt = nextBuildRun(v.root)
+	}
+	if capUSD, ok := job["cap_usd"].(float64); ok {
+		var spent float64
+		if err = db.QueryRow("SELECT coalesce(sum(cost),0) FROM receipts").Scan(&spent); err != nil {
+			return snapshot, err
+		}
+		used := max(0, spent-number(job["cap_base_usd"]))
+		snapshot.Build.CapUSD, snapshot.Build.CapSpentUSD = &capUSD, &used
+	}
 	return snapshot, nil
 }
-func readPages(db *sql.DB) ([]Page, error) {
+func readPages(db libraryReader) ([]Page, error) {
 	rows, err := db.Query("SELECT payload FROM pages ORDER BY title,id")
 	if err != nil {
 		return nil, err
@@ -408,6 +456,9 @@ func (v *Vault) Snapshot() (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	defer db.Close()
+	if err = backfillCollectionProjects(db); err != nil {
+		return Snapshot{}, err
+	}
 	// A deferred read transaction pins the revision and pages to one WAL
 	// snapshot without acquiring the immediate write lock used by mutations.
 	if _, err = db.Exec("BEGIN DEFERRED"); err != nil {
@@ -419,6 +470,12 @@ func (v *Vault) Snapshot() (Snapshot, error) {
 		return snapshot, err
 	}
 	snapshot.Pages, err = readPages(db)
+	if err == nil {
+		for i := range snapshot.Pages {
+			snapshot.Pages[i].libraryFacts()
+		}
+		snapshot.Collections, err = readCollections(db, snapshot.Pages)
+	}
 	return snapshot, err
 }
 func (v *Vault) Read(id string) (Page, error) {
@@ -449,7 +506,7 @@ func (v *Vault) Search(query string, limit int) ([]Result, error) {
 	defer db.Close()
 	terms := compilerWords.FindAllString(query, -1)
 	args := []any{}
-	statement := "SELECT payload FROM pages ORDER BY title,id LIMIT ?"
+	statement := "SELECT payload FROM pages WHERE coalesce(json_extract(payload,'$.draft'),0)=0 AND coalesce(json_extract(payload,'$.held'),0)=0 ORDER BY title,id LIMIT ?"
 	if len(terms) > 0 {
 		match := []string{}
 		for _, term := range terms[:min(20, len(terms))] {
@@ -549,12 +606,14 @@ func storePages(tx *sql.Tx, pages []Page) error {
 		delete(indexed, prior.rowID)
 	}
 	liveRows := make(map[int64]bool, len(pages))
+	learnedNow := time.Now().UTC().Format(learnedAtLayout)
 	for _, p := range pages {
+		prior, present := existing[p.ID]
+		p.LearnedAt = learnedAt(p, prior.payload, present, learnedNow)
 		raw, err := json.Marshal(p)
 		if err != nil {
 			return err
 		}
-		prior, present := existing[p.ID]
 		rowID := prior.rowID
 		changed := !present || prior.payload != string(raw)
 		if changed {
@@ -564,6 +623,12 @@ func storePages(tx *sql.Tx, pages []Page) error {
 			}
 		}
 		liveRows[rowID] = true
+		if p.Draft || p.Held {
+			if _, err = tx.Exec("DELETE FROM page_fts WHERE rowid=?", rowID); err != nil {
+				return err
+			}
+			continue
+		}
 		if !changed && indexed[rowID] == p.ID {
 			continue
 		}
@@ -613,23 +678,7 @@ func (v *Vault) commitPublication(vault, learning, registry document, digest, re
 	if err != nil {
 		return err
 	}
-	effective := applyNativeOverrides(clone(vault), overrides)
-	linkCompilation(effective)
-	pages, err := materializePages(effective)
-	if err != nil {
-		return err
-	}
-	pages, err = applyPageOverrides(pages, overrides)
-	if err != nil {
-		return err
-	}
-	if err = storePages(tx, pages); err != nil {
-		return err
-	}
-	if err = saveState(tx, "revision", document{"value": identity(effective)}); err != nil {
-		return err
-	}
-	if err = saveState(tx, "published", effective); err != nil {
+	if err = publishPages(tx, clone(vault), overrides); err != nil {
 		return err
 	}
 	if err = storeQuestionWatches(tx, learning); err != nil {

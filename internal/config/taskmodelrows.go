@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Agent-Field/codeaf/internal/claudemodel"
+	"math"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/claudemodel"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -40,6 +41,11 @@ import (
 type ModelPrice struct {
 	InPerM  float64
 	OutPerM float64
+}
+
+type TaskModelPriceRange struct {
+	Min ModelPrice
+	Max ModelPrice
 }
 
 // TaskModelRow is one model on one connected provider's route.
@@ -88,15 +94,22 @@ type TaskModelProvider struct {
 	Reason    string
 	Models    int
 	Allowed   int
+	// Catalog is how many models of the shared catalogue this provider
+	// routes, including ones no task role can use (image, speech,
+	// embedding): the provider's offer, not what is listed for tasks.
+	Catalog int
 }
 
 // TaskModelRole is one role as configured.
 type TaskModelRole struct {
-	Pin      *CrewPin
-	Warning  string
-	Eligible int
+	Pin                *CrewPin
+	Warning            string
+	Eligible           int
+	EligiblePriceRange *TaskModelPriceRange
 	// Default is the model an unpinned role runs on because the engine chose
-	// it ([InsightDefault]); nil when it follows its tier.
+	// it. ALWAYS NIL SINCE 2026-11-16: no background seat has an engine-chosen
+	// model any more (internal/roles' background.go); the field stays so the
+	// wire keeps its shape for builds that still read it.
 	Default *CrewPin
 }
 
@@ -109,8 +122,12 @@ type TaskModelsState struct {
 	Revision   string
 	Mode       crewroute.Mode
 	One        *CrewPin
-	OneWarning string
-	Roles      map[crewroute.Seat]TaskModelRole
+	// FollowsDefault says One is the workspace default model, followed
+	// because nobody chose how tasks get models or the person chose Use
+	// default; false when they chose One or Auto.
+	FollowsDefault bool
+	OneWarning     string
+	Roles          map[crewroute.Seat]TaskModelRole
 	// Auxiliary is the small-jobs model ([TaskAuxiliaryPinAt]): no Pin while
 	// the build's own default answers.
 	Auxiliary TaskModelRole
@@ -160,12 +177,19 @@ func taskModelRowsWith(ctx context.Context, profileDir string, health crewHealth
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	return taskModelRowsFor(ctx, profileDir, health, taskModelCandidates(profileDir, health))
+}
+
+func taskModelCandidates(profileDir string, health crewHealth) []crewroute.Candidate {
+	facts := crewRouteFacts{free: CrewFreeRoutesAt(profileDir), health: health}
+	return CrewProvidersOffAt(profileDir).Candidates(crewCandidatesWith(CrewAllowedAt(profileDir), CrewProvidersAt(profileDir), facts))
+}
+
+func taskModelRowsFor(ctx context.Context, profileDir string, health crewHealth, candidates []crewroute.Candidate) ([]TaskModelRow, error) {
 	providers := CrewProvidersAt(profileDir)
 	rule := CrewAllowedAt(profileDir)
-	facts := crewRouteFacts{free: CrewFreeRoutesAt(profileDir), health: health}
-	off := CrewProvidersOffAt(profileDir)
 	eligible := map[string]bool{}
-	for _, c := range off.Candidates(crewCandidatesWith(rule, providers, facts)) {
+	for _, c := range candidates {
 		for _, r := range c.Routes {
 			eligible[crewroute.Lineage(c.Model.ID)+"\x00"+r.Provider] = true
 		}
@@ -332,10 +356,20 @@ func TaskModelProvidersAt(profileDir string, rows []TaskModelRow) []TaskModelPro
 // taskModelProviders is [TaskModelProvidersAt] under one health reading.
 func taskModelProviders(profileDir string, rows []TaskModelRow, health crewHealth) []TaskModelProvider {
 	connected := CrewProvidersAt(profileDir)
+	catalog := taskCatalogModels()
 	var out []TaskModelProvider
 	seen := map[string]bool{}
 	for _, p := range connected {
 		view := TaskModelProvider{ID: p.ID, Name: p.Name, Connected: true, Kind: p.Kind, State: ProviderStateConnected}
+		if p.ID == claudemodel.ID {
+			view.Catalog = len(claudemodel.Models())
+		} else {
+			for _, entry := range catalog {
+				if _, ok := p.route(entry.model.ID, entry.model, true); ok {
+					view.Catalog++
+				}
+			}
+		}
 		switch {
 		case health.disconnected[p.ID] && p.Kind == crewroute.Plan:
 			view.State, view.Reason = ProviderStateExpired, ProviderReasonSignedOut
@@ -451,25 +485,41 @@ func TaskModelsAt(ctx context.Context, profileDir string) (TaskModelsState, []Ta
 // taskModelsOnce is one try of [TaskModelsAt].
 func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModelsState, []TaskModelRow, error) {
 	health := crewHealthAt(profileDir)
-	rows, err := taskModelRowsWith(ctx, profileDir, health)
+	candidates := taskModelCandidates(profileDir, health)
+	rows, err := taskModelRowsFor(ctx, profileDir, health, candidates)
 	if err != nil {
 		return TaskModelsState{}, nil, err
 	}
-	state := TaskModelsState{Revision: revision, Mode: TaskModelsModeAt(profileDir), Roles: map[crewroute.Seat]TaskModelRole{}}
+	// The default reads as what it is, one model for every role: the
+	// workspace default ([TaskModelsDefaultAt]).
+	state := TaskModelsState{Revision: revision, Mode: crewroute.ModeAuto, Roles: map[crewroute.Seat]TaskModelRole{}}
 	providers := CrewProvidersAt(profileDir)
 	rule := CrewAllowedAt(profileDir)
-	if one, ok := TaskOneModelAt(profileDir); ok {
+	one, haveOne, oneMode := taskModelsOneAt(profileDir)
+	if oneMode {
+		state.Mode = crewroute.ModeOne
+	}
+	_, onDefault := TaskModelsDefaultAt(profileDir)
+	state.FollowsDefault = oneMode && haveOne && onDefault
+	if kept, ok := TaskOneModelAt(profileDir); ok && !state.FollowsDefault { // kept while Auto is on
+		one, haveOne = kept, true
+	}
+	if haveOne {
 		state.One = &one
 		state.OneWarning = taskPinWarning(providers, rows, one, nil, health)
 	}
 	saved := CrewPinsAt(profileDir)
 	for _, seat := range crewroute.Seats {
 		role := TaskModelRole{}
-		seen := map[string]bool{}
-		for _, row := range rows {
-			if row.AutoEligible && row.Seats[seat] && !seen[crewroute.Lineage(row.Model.ID)] {
-				seen[crewroute.Lineage(row.Model.ID)] = true
-				role.Eligible++
+		for _, candidate := range candidates {
+			if !crewroute.Seatable(seat, candidate) {
+				continue
+			}
+			role.Eligible++
+			for _, route := range candidate.Routes {
+				if route.Kind == crewroute.Metered && route.Price != nil {
+					role.addEligiblePrice(&ModelPrice{InPerM: route.Price.Prompt * 1e6, OutPerM: route.Price.Completion * 1e6})
+				}
 			}
 		}
 		if pin, ok := saved[seat]; ok {
@@ -487,10 +537,25 @@ func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModel
 	return state, rows, nil
 }
 
+func (role *TaskModelRole) addEligiblePrice(price *ModelPrice) {
+	if price == nil || !(price.InPerM >= 0 && price.InPerM < math.Inf(1) && price.OutPerM >= 0 && price.OutPerM < math.Inf(1)) {
+		return
+	}
+	if role.EligiblePriceRange == nil {
+		role.EligiblePriceRange = &TaskModelPriceRange{Min: *price, Max: *price}
+		return
+	}
+	rangeOf := role.EligiblePriceRange
+	rangeOf.Min.InPerM = min(rangeOf.Min.InPerM, price.InPerM)
+	rangeOf.Min.OutPerM = min(rangeOf.Min.OutPerM, price.OutPerM)
+	rangeOf.Max.InPerM = max(rangeOf.Max.InPerM, price.InPerM)
+	rangeOf.Max.OutPerM = max(rangeOf.Max.OutPerM, price.OutPerM)
+}
+
 // TaskAuxiliaryPinAt is the small-jobs model a person chose, read off the
 // small-work tier row, with the provider whose route it is sent through.
-// False while the row is unset or `auto`, when the build's own default
-// ([DefaultLowModel]) answers.
+// False while the row is unset or `auto`, when the small jobs follow the
+// model the person chose.
 func TaskAuxiliaryPinAt(profileDir string) (CrewPin, bool) {
 	written, held := persistedString(profileDir, KeyTierLowModel)
 	if !held {
@@ -594,9 +659,13 @@ type TaskModelsChange struct {
 	// the model, or nil for the build's own default.
 	AuxiliarySet bool
 	Auxiliary    *CrewPin
-	// RolePins holds a page-AI role ([InsightRoles]) only when the change
-	// names it; nil gives the role back to its family, or insight back to
-	// its default or tier.
+	// UseDefault drops a chosen one model and Auto both: every role follows
+	// the workspace default model ([TaskModelsModeDefault]). It goes with no
+	// mode and no one model.
+	UseDefault bool
+	// RolePins holds a page-AI role ([InsightRoles]) or Afi's brain
+	// ([roles.RoleAfi]) only when the change names it; nil gives the role
+	// back to its family, or to its tier.
 	RolePins map[roles.Role]*CrewPin
 }
 
@@ -676,7 +745,26 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 	if rule.String() != before.String() {
 		values[KeyCrewAllowed] = rule.String()
 	}
+	// The default's one model is the workspace default, not a row: choosing One
+	// on it writes it down, and so does any other change made on it, so a
+	// rule or a pin written there never turns the profile to Auto unasked
+	// ([taskModelsAutoSetUp]).
 	one, haveOne := TaskOneModelAt(profileDir)
+	_, oneWritten := persistedValue(profileDir, KeyTaskModelsOne)
+	onDefault := false
+	if !haveOne {
+		one, onDefault = TaskModelsDefaultAt(profileDir)
+		haveOne = onDefault
+	}
+	if change.UseDefault {
+		if change.Mode != nil || change.One != nil {
+			return nil, refuse("use default goes alone · send no mode and no one_model with it")
+		}
+		values[KeyTaskModelsMode] = TaskModelsModeDefault
+		if oneWritten {
+			values[KeyTaskModelsOne] = removeProfileKey
+		}
+	}
 	if change.One != nil {
 		pin, err := taskModelsPin(rows, providers, change.Served, *change.One, "the one model")
 		if err != nil {
@@ -699,8 +787,13 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 				return nil, refuse("%s is not reachable right now · choose another one model", one.Model)
 			}
 			values[KeyTaskModelsMode] = string(crewroute.ModeOne)
+			if _, named := values[KeyTaskModelsOne]; !named && !oneWritten {
+				values[KeyTaskModelsOne] = one.String()
+			}
 		case crewroute.ModeAuto:
-			values[KeyTaskModelsMode] = removeProfileKey
+			// Written down: Auto is the person's opt-in, and an absent row is
+			// the default ([TaskModelsDefaultAt]).
+			values[KeyTaskModelsMode] = string(crewroute.ModeAuto)
 		default:
 			return nil, refuse("mode is auto or one")
 		}
@@ -750,11 +843,17 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 		}
 	}
 	if len(change.RolePins) > 0 {
-		row, err := insightPinsRow(profileDir, rows, providers, change, rule)
+		row, err := rolePinsRow(profileDir, rows, providers, change, rule)
 		if err != nil {
 			return nil, err
 		}
 		values[KeyModelRoles] = row
+	}
+	if onDefault && change.Mode == nil && !change.UseDefault && !taskModelsUseDefault(profileDir) && len(values) > 0 {
+		values[KeyTaskModelsMode] = string(crewroute.ModeOne)
+		if _, named := values[KeyTaskModelsOne]; !named {
+			values[KeyTaskModelsOne] = one.String()
+		}
 	}
 	if pinned || values[KeyCrewAllowed] != nil {
 		// A profile carrying retired crew rows is migrated in the same write,

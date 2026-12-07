@@ -37,6 +37,10 @@ const FeatureFactory = "factory.remote"
 // FeatureFactoryPlanFilesAnswer announces structured plan files on step reads.
 const FeatureFactoryPlanFilesAnswer = "factory.plan_files_answer"
 
+// FeatureFactoryPipelineOutcomes announces merged, proved and median_proof_ms
+// on factory.queue's pipeline_performance rows.
+const FeatureFactoryPipelineOutcomes = "factory.pipeline_outcomes"
+
 // The states a connection is seen in.
 const (
 	FactoryOK            = "ok"
@@ -203,6 +207,7 @@ type FactoryCapabilities struct {
 // FactoryConnection is one attached factory. URL is an origin with no path,
 // query or credentials, and nothing here is a secret.
 type FactoryConnection struct {
+	Hosted   bool       `json:"hosted,omitempty"`
 	ID       string     `json:"id"`
 	URL      string     `json:"url"`
 	Name     string     `json:"name"`
@@ -215,6 +220,35 @@ type FactoryConnection struct {
 	// is set only on this machine's own factory while another live codeaf
 	// holds its election, so it cannot be served here yet.
 	Reason string `json:"reason,omitempty"`
+	// SignIn is how a person signs in to this factory, preferred first
+	// ("password", "github"), as its /v1/about says. Absent when it has not
+	// said, which a client reads as GitHub only.
+	SignIn []string `json:"sign_in,omitempty"`
+	// Trouble is this engine's own record of a factory that does not answer
+	// ([FeatureFactoryConnectionTrouble]); absent once it answers.
+	Trouble *FactoryConnectionTrouble `json:"trouble,omitempty"`
+}
+
+// FeatureFactoryConnectionTrouble is announced in hello when factory.list
+// carries a connection's trouble.
+const FeatureFactoryConnectionTrouble = "factory.connection_trouble"
+
+// FactoryConnectionTrouble is a factory that has not answered this engine:
+// Since is the first failed attempt since it last answered, Attempts how many
+// have failed since then, LastAt and LastError the newest one. Any answer,
+// a refusal included, ends it. It is kept in memory, so a relaunch starts
+// clean. The engine retries nothing by itself and claims no next attempt.
+type FactoryConnectionTrouble struct {
+	Since     time.Time `json:"since"`
+	Attempts  int       `json:"attempts"`
+	LastAt    time.Time `json:"last_at"`
+	LastError string    `json:"last_error"`
+}
+
+// FactoryConnectionTroubleKeeper is an engine whose factory.list says a
+// connection's trouble.
+type FactoryConnectionTroubleKeeper interface {
+	FactoryConnectionTroubleKept()
 }
 
 // FactoryCapabilitiesParams is factory.capabilities' request. Factory is
@@ -238,8 +272,19 @@ type FactoryList struct {
 }
 
 // FactoryRef names one attached factory, by the id factory.list gave.
+// Connection is the same id under the organization methods' word
+// (factory_org.go); a read takes either, and factory wins when both are sent.
 type FactoryRef struct {
-	Factory string `json:"factory"`
+	Factory    string `json:"factory"`
+	Connection string `json:"connection,omitempty"`
+}
+
+// ref is the connection id the request names, by either word.
+func (r FactoryRef) ref() string {
+	if id := strings.TrimSpace(r.Factory); id != "" {
+		return id
+	}
+	return strings.TrimSpace(r.Connection)
 }
 
 // FactoryAttachParams attaches a factory. Token is an access token the person
@@ -268,6 +313,18 @@ type FactoryActivityParams struct {
 	Factory string     `json:"factory"`
 	Since   *time.Time `json:"since,omitempty"`
 	Limit   int        `json:"limit,omitempty"`
+	// Kind keeps only events of that kind or verb ("routes_changed" is the
+	// routing rules' change log; hello factory.activity_kind).
+	Kind string `json:"kind,omitempty"`
+}
+
+// FeatureFactoryActivityKind advertises factory.activity's kind filter.
+const FeatureFactoryActivityKind = "factory.activity_kind"
+
+// factoryActivityOfKind is a Factory whose activity read filters by kind on
+// the server.
+type factoryActivityOfKind interface {
+	FactoryActivityOfKind(ctx context.Context, id string, since time.Time, limit int, kind string) (FactoryActivity, error)
 }
 
 // FactoryRepo is one repository the factory can see. The factory's own
@@ -284,6 +341,9 @@ type FactoryRepo struct {
 	// OpenIssues is open issues without pull requests, absent when the
 	// factory did not say (an older factory, or GitHub would not count them).
 	OpenIssues *int `json:"open_issues,omitempty"`
+	// Language is GitHub's primary language for it, absent when GitHub names
+	// none or the factory did not say. Hello factory.repo_language.
+	Language string `json:"language,omitempty"`
 }
 
 // FactoryRepos is factory.repos' answer.
@@ -318,13 +378,20 @@ type FactoryActivity struct {
 // sign-in earns (the engine keeps it) and the link itself (the caller has it).
 // Factory.ID is the id factory.list uses once the factory is joined.
 type FactoryAccess struct {
-	State     string            `json:"state" enum:"ready,waiting,joined,expired,revoked,used_up,no_access,unreachable,already_joined"`
+	State     string            `json:"state" enum:"ready,waiting,joined,expired,revoked,used_up,no_access,unreachable,already_joined,declined"`
 	Factory   api.AccessFactory `json:"factory"`
 	Detail    string            `json:"detail"`
 	Message   string            `json:"message,omitempty"`
 	Help      string            `json:"help,omitempty"`
 	SignInURL string            `json:"sign_in_url,omitempty"`
 	UserCode  string            `json:"user_code,omitempty"`
+	// Kind is "reset" for an operator's password reset link; absent for an
+	// invitation or an operator claim. Reason names the rule a refused
+	// sign-up or reset broke (username_taken, username_invalid,
+	// password_short, password_long, password_common,
+	// password_contains_username, name_invalid); Message says it in words.
+	Kind   string `json:"kind,omitempty" enum:"reset"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // FactoryAccessParams carries an access link and who is opening it.
@@ -390,24 +457,38 @@ type FactoryMe struct {
 	// older factory that says nothing reads as false.
 	GitHubSignInAvailable bool `json:"github_sign_in_available"`
 	InviteAvailable       bool `json:"invite_available"`
+	// Teams are the ids of the organization's teams this person is in, as
+	// the server's /v1/me says; [] from a server older than teams.
+	Teams []string `json:"teams"`
+	// SignInKind is how this person signed in: "password", "passkey" or
+	// "github"; absent for a key and from a server older than passwords. A
+	// "password" or "passkey" person has an account on the server and can set
+	// or change a password (factory.passkey_list's password says which).
+	SignInKind string `json:"sign_in_kind,omitempty" enum:"password,passkey,github"`
 }
 
 // NewFactoryMe narrows the factory's HTTP identity to the public view. Sign-in
-// is the factory's explicit github_signed_in attestation; a session id, handle,
-// name or operator flag never implies it, and an older server's omission is false.
+// is the factory's explicit attestation: github_signed_in for GitHub, or
+// sign_in_kind "password" or "passkey"; a session id, handle, name or operator flag never
+// implies it, and an older server's omission is false.
 func NewFactoryMe(me api.Me) FactoryMe {
+	person := me.GitHubSignedIn || me.SignInKind == "password" || me.SignInKind == "passkey"
 	out := FactoryMe{
 		Factory: me.Factory, CodeafVersion: me.CodeafVersion, Contract: me.Contract,
 		Profile: me.Profile, Mode: me.Mode, Operator: me.Operator, Access: me.Access,
 		GitHubSignedIn: me.GitHubSignedIn,
-		CanSignOut:     me.GitHubSignedIn && FactorySessionCanEnd(me.SessionID),
+		CanSignOut:     person && FactorySessionCanEnd(me.SessionID),
 
 		GitHubSignInAvailable: me.GitHubSignInAvailable,
-		InviteAvailable:       me.GitHubSignInAvailable && me.InviteAvailable,
+		// An invitation is redeemed with GitHub or with a password; an older
+		// server only said yes when it had GitHub.
+		InviteAvailable: me.InviteAvailable,
+		SignInKind:      me.SignInKind,
 	}
 	if out.Scopes == nil {
 		out.Scopes = []string{}
 	}
+	out.Teams = append([]string{}, me.Teams...)
 	return out
 }
 
@@ -438,9 +519,28 @@ type Factory interface {
 }
 
 func withFactoryFeature(hello Hello, e Engine) Hello {
+	if _, ok := e.(LocalOrganizationOwnerRecoverer); ok {
+		hello = withFeature(hello, FeatureOrgRecoverOwner)
+	}
+	if _, ok := e.(LocalOrganizationCreator); ok {
+		hello = withFeature(hello, FeatureOrgCreateLocal)
+	}
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactory)
 		hello = withFeature(hello, FeatureFactoryPlanFilesAnswer)
+		hello = withFeature(hello, FeatureFactoryPipelineOutcomes)
+		if _, ok := e.(FactoryReadinessReader); ok {
+			hello = withFeature(hello, FeatureFactorySetupReadiness)
+		}
+		if _, ok := e.(FactoryRunnerJoiner); ok {
+			hello = withFeature(hello, FeatureFactoryRunnerJoinCommand)
+		}
+		if _, ok := e.(FactoryRunnerRegistrar); ok {
+			hello = withFeature(hello, FeatureFactoryRunnerRegister)
+		}
+		if _, ok := e.(FactoryConnectionTroubleKeeper); ok {
+			hello = withFeature(hello, FeatureFactoryConnectionTrouble)
+		}
 	}
 	return hello
 }
@@ -500,7 +600,7 @@ func factoryRead[R any](name string, read func(Factory, context.Context, string)
 		if err != nil {
 			return nil, err
 		}
-		id, err := factoryID(p.Factory)
+		id, err := factoryID(p.ref())
 		if err != nil {
 			return nil, err
 		}
@@ -677,7 +777,15 @@ var factoryMethods = map[string]method{
 		}
 		ctx, cancel := factoryCall()
 		defer cancel()
-		out, err := f.FactoryActivity(ctx, id, since, limit)
+		var out FactoryActivity
+		if kinded, ok := f.(factoryActivityOfKind); ok && p.Kind != "" {
+			if len(p.Kind) > 64 {
+				return nil, Errorf(CodeBadParams, "kind is at most 64 characters")
+			}
+			out, err = kinded.FactoryActivityOfKind(ctx, id, since, limit, p.Kind)
+		} else {
+			out, err = f.FactoryActivity(ctx, id, since, limit)
+		}
 		if err != nil {
 			return nil, err
 		}

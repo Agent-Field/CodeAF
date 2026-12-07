@@ -78,6 +78,7 @@ type Runner interface {
 
 // Sight is what one look saw.
 type Sight struct {
+	GoogleData bool
 	// Text is the output, clipped to what a judgment can read.
 	Text string
 	// Memo is what the look wants back next time ([Automation.Memo]). It is
@@ -103,11 +104,20 @@ type Judgment struct {
 type Report struct {
 	// Outcome is done, incomplete or your call. A run that ends because its
 	// context ended is recorded by the clock, whatever it reports.
-	Outcome    Outcome
-	Line       string
-	Detail     string
-	USD        float64
-	Transcript string
+	Outcome        Outcome
+	Line           string
+	Detail         string
+	USD            float64
+	Transcript     string
+	ConversationID string
+	GoogleData     bool
+}
+
+type googleEvidenceKey struct{}
+
+// GoogleEvidence reports whether a follow-up receives data from a Google look.
+func GoogleEvidence(ctx context.Context) bool {
+	return ctx.Value(googleEvidenceKey{}) == true
 }
 
 // Clock runs automations while windows are open.
@@ -115,6 +125,8 @@ type Clock struct {
 	Store    *Store
 	Presence *Presence
 	Runner   Runner
+	// OnReady runs once the clock owns the store and has recovered abandoned runs.
+	OnReady func()
 	// Now is the clock's time. Nil is the wall clock.
 	Now func() time.Time
 	// Log receives one line for anything that went wrong outside a run — a
@@ -193,6 +205,9 @@ func (c *Clock) Run(ctx context.Context) error {
 	var empty time.Time
 	ticker := time.NewTicker(pollEvery)
 	defer ticker.Stop()
+	if c.OnReady != nil {
+		c.OnReady()
+	}
 	for {
 		now := c.now()
 		windows, err := c.Presence.Count()
@@ -321,6 +336,14 @@ func (c *Clock) pass(ctx context.Context, now time.Time) {
 	}
 	busy := c.busyAutomations()
 	for _, a := range due {
+		if a.OrgWorkstream() {
+			// Never here (Automation.OrgWorkstream): its slot passes with
+			// nothing queued, so nothing spends and nothing asks.
+			if err := c.skip(a, now); err != nil && !errors.Is(err, errChanged) {
+				c.log("could not move " + a.Title + " on: " + err.Error())
+			}
+			continue
+		}
 		if busy[a.ID] {
 			// ONE RUN AT A TIME PER AUTOMATION. A slot that comes while the
 			// last run is still going is passed over, not queued behind it: a
@@ -397,12 +420,10 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		c.mu.Unlock()
 		return
 	}
-	if err != nil {
+	if over, line := endsUnstarted(a, err); over {
 		c.mu.Unlock()
-		run.Outcome, run.Line = OutcomeStopped, lineDeleted
-		if errors.Is(err, ErrNotFound) {
-			_ = c.Store.Start(run.ID)
-			c.finish(run)
+		if line != "" {
+			c.finishUnstarted(run.ID, line)
 		}
 		return
 	}
@@ -415,7 +436,7 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		}
 		return
 	}
-	isWork := a.Action.Do != ""
+	isWork := a.Works()
 	switch {
 	case isWork && c.work >= MaxWork:
 		c.mu.Unlock()
@@ -433,8 +454,11 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		c.looks++
 	}
 	c.mu.Unlock()
-	if err := c.Store.Start(run.ID); err != nil {
+	if err := c.Store.startQueued(run.ID, a); err != nil {
+		cancel(err)
+		c.landed(run.ID)
 		c.log("could not start a run of " + a.Title + ": " + err.Error())
+		return
 	}
 	run.Started = c.now()
 	c.wg.Add(1)
@@ -443,6 +467,34 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		defer c.landed(run.ID)
 		c.execute(runCtx, a, run)
 	}()
+}
+
+func (c *Clock) finishUnstarted(id int64, line string) {
+	if err := c.Store.finishQueued(id, line); err != nil {
+		c.log(fmt.Sprintf("could not close queued run %d: %v", id, err))
+	}
+}
+
+// endsUnstarted says whether a queued run ends without starting, and the line
+// it ends with; an empty line leaves it queued untouched, for a store that
+// could not be read this time.
+//
+//   - Its automation was deleted: it is over, saying so.
+//   - AN ORGANIZATION'S ORDER IS NEVER RUN HERE (Automation.OrgWorkstream),
+//     however its run was queued, "run it now" included. It ends before it
+//     asks, so nobody is asked to say go to something that cannot go.
+func endsUnstarted(a Automation, err error) (bool, string) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return true, lineDeleted
+	case err != nil:
+		return true, ""
+	case a.OrgWorkstream():
+		return true, LineOrgWorkstream
+	case a.Status == StatusStopped:
+		return true, lineStopped
+	}
+	return false, ""
 }
 
 // landed takes a run out of hand.
@@ -515,7 +567,7 @@ func (c *Clock) execute(ctx context.Context, a Automation, run Run) {
 // action. A watch speaks on the CHANGE: while its condition stays true it is
 // quiet, and a "no" re-arms it so the next "yes" speaks again.
 func (c *Clock) watch(ctx context.Context, a Automation, run Run) Run {
-	sight, err := c.Runner.Look(ctx, a)
+	sight, err := c.look(ctx, a, run)
 	run.USD += sight.USD
 	if err != nil {
 		return c.ended(ctx, run, OutcomeUnchecked, "couldn't look: "+oneLine(err.Error()), OutcomeUnchecked)
@@ -550,8 +602,39 @@ func (c *Clock) watch(ctx context.Context, a Automation, run Run) Run {
 		}
 		return run
 	}
+	if sight.GoogleData {
+		ctx = context.WithValue(ctx, googleEvidenceKey{}, true)
+	}
 	report, err := c.Runner.Work(ctx, a, run, sight.Text)
 	return c.reported(ctx, run, report, err, a.Limits.Effective())
+}
+
+// look is one look for a watch. A plain-words watch's look is a work turn
+// ([Automation.AfiLooks]): Afi is handed the condition, decides how to look,
+// changes nothing, and says what it found, which is judged as any look is.
+func (c *Clock) look(ctx context.Context, a Automation, run Run) (Sight, error) {
+	if !a.AfiLooks() {
+		return c.Runner.Look(ctx, a)
+	}
+	brief := a
+	brief.Look, brief.Action = nil, Action{Do: AfiLookBrief(a.Look.Condition)}
+	report, err := c.Runner.Work(ctx, brief, run, "")
+	sight := Sight{Text: firstNonEmpty(strings.TrimSpace(report.Detail), strings.TrimSpace(report.Line)), USD: report.USD, GoogleData: report.GoogleData}
+	switch {
+	case err != nil:
+		return sight, err
+	case ctx.Err() != nil:
+		return sight, ctx.Err()
+	case sight.Text == "":
+		return sight, errors.New("the look found nothing to say")
+	}
+	return sight, nil
+}
+
+// AfiLookBrief is the brief a plain-words watch's look carries out.
+func AfiLookBrief(condition string) string {
+	return "Find out whether this is true now, looking however you judge best with the tools you have: " + strings.TrimSpace(condition) +
+		"\nOnly look: change nothing, send nothing, make nothing. Say what you found, with where you looked, in a few lines."
 }
 
 // reported turns a piece of work's report, or the reason it has none, into the
@@ -560,6 +643,7 @@ func (c *Clock) watch(ctx context.Context, a Automation, run Run) Run {
 func (c *Clock) reported(ctx context.Context, run Run, report Report, err error, limits Limits) Run {
 	run.USD += report.USD
 	run.Transcript = firstNonEmpty(report.Transcript, run.Transcript)
+	run.ConversationID = firstNonEmpty(report.ConversationID, run.ConversationID)
 	run.Detail = firstNonEmpty(report.Detail, run.Detail)
 	if ctx.Err() != nil {
 		ended := c.ended(ctx, run, "", "", OutcomeIncomplete)
@@ -615,9 +699,16 @@ func (c *Clock) finish(run Run) {
 		run.Outcome, run.Line = OutcomeIncomplete, firstNonEmpty(run.Line, "it ended without an outcome")
 	}
 	run.Line = clipRunes(oneLine(run.Line), 400)
-	run.Detail = clipRunes(run.Detail, 16*1024)
+	if run.ConversationID == "" {
+		run.Detail = clipRunes(run.Detail, 16*1024)
+	}
 	if err := c.Store.Finish(run); err != nil {
 		c.log(fmt.Sprintf("could not record run %d: %v", run.ID, err))
+		return
+	}
+	// Listeners hear the run as the store recorded it: over, with its end.
+	if recorded, err := c.Store.Run(run.ID); err == nil {
+		runDone(recorded)
 	}
 }
 

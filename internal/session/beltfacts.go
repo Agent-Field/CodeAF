@@ -167,11 +167,15 @@ func (c Config) hasConnect() bool { return !c.readingTask() && newConnectHub(c) 
 // the page must not be able to disagree about whether anything can be
 // scheduled from here.
 //
+// A conversation that belongs to a workstream has none either: a workstream's
+// standing work is set up in the workstream itself (People and rules › Keeps
+// running), never as an app-wide automation (workstream_mark.go).
+//
 // It is the sharpest absence on the belt — a model told it can leave something
 // behind will plan a whole reply around one — and it is the predicate the page's
 // automation paragraph is composed from.
 func (c Config) mayAutomate() bool {
-	return !c.readingTask() && c.automationStore() != nil && c.AutomationRun == nil && !c.InTask
+	return !c.readingTask() && c.automationStore() != nil && c.AutomationRun == nil && !c.InTask && !c.belongsToWorkstream()
 }
 
 // signsGitWork says whether the attribution law belongs on this belt: a reading
@@ -793,7 +797,22 @@ var automationFacts = []beltFact{{
 		"rhythm or a condition to watch behind you, so say so plainly rather than\n" +
 		"promising to check back later. Work already handed off is a different thing\n" +
 		"and is not affected.",
+	// A PERSONAL WORKSTREAM'S CONVERSATION has no `automation` and holds
+	// `ws_remind` in its place (workstream_remind.go), so its absent case is
+	// that verb's, and never the denial above.
+	fill: wsRemindFact,
 }}
+
+// wsRemindFact is the automation fact for a belt that holds `ws_remind`.
+func wsRemindFact(c Config, text string) string {
+	if c.mayAutomate() || !c.mayRemindInWorkstream() {
+		return text
+	}
+	return "A REMINDER OR A WATCH FOR THIS WORKSTREAM is `ws_remind`'s: \"remind me\n" +
+		"tomorrow at 9\", \"tell me when the venue answers\". PROPOSE IT, never do it\n" +
+		"instead. Work on a clock is not yours to set up here: it goes to People and\n" +
+		"rules."
+}
 
 // revisionFacts uses the same capability predicate as the tool and joins the
 // other conditional fragments, so the prompt contract can check both directions.

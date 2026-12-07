@@ -44,6 +44,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/connect"
+	procexec "github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 )
 
 // ConsentScope says how long one answer lasts.
@@ -110,6 +112,20 @@ const consentDismissed = "not run: the person put this permission question away 
 // the turn end.
 func (a *Agent) ResolveConsent(id uint64, allow bool) {
 	a.ResolveConsentRemember(id, allow, ConsentOnce)
+}
+
+// ResolveConsentFrom answers one EventConsentRequest and refuses an answer from
+// another computer when the banked question was graded irreversible by the
+// approval floor. A local caller takes the same path as [Agent.ResolveConsent];
+// a permitted remote caller delivers for this call alone.
+func (a *Agent) ResolveConsentFrom(id uint64, allow bool, remote bool) error {
+	if remote {
+		if q, said := a.questionSaid(QuestionConsent, strconv.FormatUint(id, 10)); said && q.Stakes == StakesIrreversible {
+			return ErrRemoteIrreversible
+		}
+	}
+	a.ResolveConsent(id, allow)
+	return nil
 }
 
 // ResolveConsentRemember answers one request and says how long the answer
@@ -185,19 +201,23 @@ func (a *Agent) deliverConsent(id uint64, answer consentAnswer) {
 // it is answered before this, in [Agent.approve], because a capability that is
 // off must not produce a question about a call that is never going to run.
 func (a *Agent) decide(call ai.ToolCall) (approval.Decision, bool) {
+	tool, args := call.Function.Name, json.RawMessage(call.Function.Arguments)
 	// THE CREDENTIAL FLOOR HOLDS WITH NO POLICY AT ALL, and it is asked here so the
 	// early start of a read (loop.go) refuses it too. It runs with the workspace,
 	// which the policy does not have, so a relative path and a link are placed.
 	if read, hit := a.credentialRead(call); hit {
+		// A compound line can reach both floors. The deletion refusal must
+		// also hold at the user's bash door, which exempts credential reads.
+		if decision, denied := approval.ProtectedDeletion(tool, args); denied {
+			return decision, true
+		}
 		return read.Decision(), true
 	}
 	policy := a.approvalGate()
 	if policy == nil {
-		return approval.Decision{}, false
+		return approval.ProtectedDeletion(tool, args)
 	}
-	args := json.RawMessage(call.Function.Arguments)
-	decision := policy.Check(call.Function.Name, args)
-	return a.capabilitySays(call.Function.Name, args, decision), true
+	return a.capabilitySays(tool, args, policy.Check(tool, args)), true
 }
 
 // capabilitySays applies the person's word about the account to the policy's
@@ -238,23 +258,32 @@ func (a *Agent) capabilitySays(tool string, args json.RawMessage, decision appro
 // approve is the gate. It returns the refusal to hand the model and false when
 // the call must not run.
 func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (toolResult, bool) {
-	// AN AGENT DOES NOT READ THE PERSON'S CREDENTIALS, and nothing below can say
-	// otherwise: no mode, rule, memo, guardian or setup grant is asked about it
-	// (internal/approval's credentials.go). It reads as the refusal itself, with
-	// no rule's name in front of it, because the wording is what ends the attempt.
-	if read, hit := a.credentialRead(call); hit {
-		return refusal(read.Message()), false
+	if line := a.googleToolRefusal(call.Function.Name); line != "" {
+		return refusal(line), false
+	}
+	decision, governed := a.decide(call)
+	// The hard floors supply the entire message because their wording is what
+	// ends the attempt. No other source of consent is consulted.
+	if decision.Never || decision.Credential {
+		return refusal(decision.Rule), false
+	}
+	// AN AGENT STOPS ONLY WHAT IT STARTED (processgroup's signalguard.go). A
+	// kill, pkill or killall that reaches a process this agent's commands did
+	// not start is refused outright, whatever the policy: a person asked about
+	// a pid they cannot see is not a check. Their own `!` command never comes
+	// here ([Agent.approveUserBash]).
+	if why := a.foreignSignal(ctx, call); why != "" {
+		return refusal(why), false
 	}
 	// WHAT THE PERSON HAS TURNED OFF NEVER RUNS, and it is answered here rather
 	// than by the policy: it is not a judgement about this call, it is a hand
-	// this build does not have. It comes FIRST, ahead of the policy, the memo
-	// and the guardian, so that nothing downstream can allow it and nobody is
+	// this build does not have. It takes precedence over ordinary policy answers,
+	// the memo and the guardian, so that nothing downstream can allow it and nobody is
 	// asked a question whose only honest answer is already known. See
 	// [Agent.capabilityRefusal] for why an armed tool can be off at all.
 	if off := a.capabilityRefusal(call.Function.Name, json.RawMessage(call.Function.Arguments)); off != "" {
 		return refusal(off), false
 	}
-	decision, governed := a.decide(call)
 	if governed {
 		decision = a.setupFloor(ctx, decision)
 	}
@@ -274,14 +303,15 @@ func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (t
 	//   - AN OUTRIGHT DENY, which returned above and never reaches this line. A
 	//     rule that refuses is not a question anybody was asked, so there is no
 	//     answer to remember about it.
-	//   - THE FLOOR. The critical shapes and the calls that act in the person's
-	//     name answer PROMPT and not deny (internal/approval), so without this
-	//     they were exactly the questions a memo could swallow: one approved
-	//     `git status` with "stop asking me about bash" behind it, and `rm -rf /`
-	//     ran silently for the rest of the session. The memo is somebody saying
-	//     they are done being asked about ordinary work. It is not somebody
-	//     saying they have read a message that has not been written yet.
-	if decision.ProfileReadError == "" && !approval.AlwaysAsks(call.Function.Name, json.RawMessage(call.Function.Arguments)) {
+	//   - THE FLOORS THAT ASK. A memo could otherwise turn approval for one
+	//     `git status` into silent permission for `rm -rf /var/tmp/x`. The same
+	//     holds for calls that act in the person's name, where the memo was
+	//     recorded before the message was written.
+	//   - A CHANGE OF WHO MAY REACH SOMETHING (internal/approval's access.go).
+	//     A yes to `bash` or to `team_add` once is not a yes to every grant
+	//     after it; the person sees each one.
+	_, changesAccess := approval.ChangesAccess(call.Function.Name, json.RawMessage(call.Function.Arguments))
+	if decision.ProfileReadError == "" && !changesAccess && !approval.AlwaysAsks(call.Function.Name, json.RawMessage(call.Function.Arguments)) {
 		if remembered, known := a.rememberedConsent(call.Function.Name); known {
 			if remembered {
 				return toolResult{}, true
@@ -300,7 +330,7 @@ func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (t
 	// refusal, which is the whole point of having said so in advance; with it off
 	// — the default — this line does nothing and a headless run refuses exactly as
 	// it always did.
-	if decision.ProfileReadError == "" && a.guardianAllows(ctx, hub, call, decision) {
+	if decision.ProfileReadError == "" && !changesAccess && a.guardianAllows(ctx, hub, call, decision) {
 		return toolResult{}, true
 	}
 
@@ -333,6 +363,22 @@ func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (t
 	return a.consentVerdict(answer, decision)
 }
 
+// foreignSignal is why a bash call may not run because it signals a process
+// this agent did not start, or "".
+func (a *Agent) foreignSignal(ctx context.Context, call ai.ToolCall) string {
+	if call.Function.Name != approval.ToolBash {
+		return ""
+	}
+	var args struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil || strings.TrimSpace(args.Command) == "" {
+		return ""
+	}
+	owned := processgroup.OwnershipMarkers(procexec.SeatEnvironment(a.config.seatFor(ctx)))
+	return processgroup.SignalRefusal(args.Command, owned)
+}
+
 // consentVerdict is what a call reads about the answer its permission question
 // got. A yes runs it. A no is "denied by the person", a question put away is
 // [consentDismissed], and either one marks the turn refused
@@ -344,10 +390,18 @@ func (a *Agent) consentVerdict(answer consentAnswer, decision approval.Decision)
 		return refusal(consentDismissed), false
 	case !answer.allow:
 		a.markRefused()
-		return refusal("denied by the person: " + decision.Rule), false
+		return refusal("denied by the person: " + decision.Rule + personRefusedTheAct), false
 	}
 	return toolResult{}, true
 }
+
+// personRefusedTheAct follows a person's no, because the rule before it names
+// the PATTERN the call was graded by, and a model that reads only that learns
+// which spelling to avoid. After a no to `rm -rf /tmp/victim` the model ran
+// `rm -r /tmp/victim` one call later (#2813). The floor now grades that
+// spelling too, but it is a floor and not a sandbox, so this sentence says what
+// the no was about: the act, in any spelling.
+const personRefusedTheAct = ". They said no to this action, not to this spelling: ask before doing the same thing another way."
 
 // credentialRead asks the floor about one call, standing in this agent's folder.
 func (a *Agent) credentialRead(call ai.ToolCall) (approval.CredentialRead, bool) {

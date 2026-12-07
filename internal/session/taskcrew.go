@@ -95,6 +95,9 @@ type taskCrew struct {
 	// from the engine's goroutines while the row and the log read them.
 	mu       sync.Mutex
 	decision crewroute.Decision
+	// spendStop says decision.Stopped is a spend line's stop, not a crew
+	// that ran out of routes ([taskCrew.stopForSpend]).
+	spendStop bool
 	// started are the send ids that have answered a call on this task: a seat
 	// whose model has answered once has started, and a later refusal is the
 	// work's to handle, not a reason to change the crew.
@@ -236,9 +239,7 @@ func (a *Agent) routeTaskCrew(ctx context.Context, row uint64, title, brief stri
 	}
 	decision, err := route(ask)
 	if errors.Is(err, config.ErrCrewAtCap) {
-		spent, capUSD := config.CrewHistory(a.config.ProfileDir).SpentUSD, config.CrewCapAt(a.config.ProfileDir)
-		return nil, fmt.Errorf("today's crew spend (%s) has reached the daily cap of %s · raise it or turn it off with /crew cap, or wait until midnight",
-			crewroute.Money(spent), crewroute.Money(capUSD))
+		return nil, errors.New(config.CrewAtCapError(a.config.ProfileDir).Error())
 	}
 	if err != nil {
 		return nil, err
@@ -892,17 +893,21 @@ func isCrewSeatCall(ctx context.Context) bool {
 // MODEL AND A CREW SEAT'S CALL ARE NEVER REROUTED: the first two are the
 // person's choice, and a seat walks its own ladder and says so on its line.
 func (a *Agent) healthyModel(ctx context.Context, purpose callPurpose, model string) string {
+	return a.healthyModelFor(ctx, purpose, model, a.Model)
+}
+
+func (a *Agent) healthyModelFor(ctx context.Context, purpose callPurpose, model string, chatModel func() string) string {
 	// AN EMPTY ProfileDir IS THE DEFAULT PROFILE, not no profile: every
 	// ordinary launch leaves it empty (config.ProfileDir is the override
 	// variable) and every read below resolves it to the home directory.
-	if a.config.RouteCrew == nil || isCrewSeatCall(ctx) || strings.TrimSpace(model) == "" {
+	if a.config.OneModel || a.config.RouteCrew == nil || isCrewSeatCall(ctx) || strings.TrimSpace(model) == "" {
 		return model
 	}
 	// ONLY THE PERSON'S OWN TURN ON THEIR OWN MODEL is theirs to send where
 	// they chose. An errand that falls back to the conversation's model —
 	// a run summary, a title — is still an errand, and is not sent to a route
 	// that refused that model a minute ago.
-	chat := a.Model()
+	chat := chatModel()
 	if purpose == purposeTurn && model == chat {
 		return model
 	}
@@ -919,6 +924,9 @@ func (a *Agent) healthyModel(ctx context.Context, purpose callPurpose, model str
 func (c Config) routeGate(send, wire string) func(context.Context, string, string) error {
 	dir := c.ProfileDir
 	return func(ctx context.Context, model, tag string) error {
+		if googleDataOnRequest(ctx, c.googleData) && !googleClientSafe(c.serviceFor(send)) {
+			return googleRouteRefusal{}
+		}
 		asked := strings.TrimSpace(model)
 		if asked == "" || asked == wire {
 			asked = send
@@ -1103,13 +1111,28 @@ func (a *Agent) stopCrew(run *beltRun, err error) error {
 	if !errors.As(err, &stopped) {
 		return err
 	}
-	crew := run.crew
-	crew.mu.Lock()
-	crew.decision.Stopped = stopped.Action
-	decision := crew.decision
-	crew.mu.Unlock()
+	decision := run.crew.stopForSpend(stopped.Action)
 	a.republishCrew(run, decision, stopped.Action)
 	return crewStopped{action: stopped.Action, cause: err}
+}
+
+// stopForSpend records a spend line's stop on the crew and answers the crew
+// as it now stands.
+func (c *taskCrew) stopForSpend(action string) crewroute.Decision {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.decision.Stopped, c.spendStop = action, true
+	return c.decision
+}
+
+// stoppedOnSpend says the action this task stopped on is a spend line's.
+func (c *taskCrew) stoppedOnSpend() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.spendStop
 }
 
 // stoppedOn records action as the crew's stop when nothing stopped it yet. A
@@ -1140,6 +1163,9 @@ func (c *taskCrew) guardTaskCap() float64 {
 type crewStopped struct {
 	action string
 	cause  error
+	// spend says the stop is a spend line's, remembered by its task after
+	// the refusal itself is gone.
+	spend bool
 }
 
 func (e crewStopped) Error() string { return e.action }

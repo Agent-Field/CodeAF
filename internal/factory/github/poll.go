@@ -171,11 +171,13 @@ func PollOnce(ctx context.Context, src factory.Source, st *store.Store, cursor s
 	meta.Tried = at
 	meta.Polling = false
 	meta.Reading, meta.Read, meta.Of, meta.Items = "", 0, 0, 0
-	if pollErr := errors.Join(readErr, mergeErr); pollErr == nil {
+	pollErr := errors.Join(readErr, mergeErr)
+	if pollErr == nil {
 		meta.Polled, meta.Trouble = at, ""
 	} else {
 		meta.Trouble = TroubleWords(pollErr)
 	}
+	meta.NoteRead(store.SourceRead{At: at, OK: pollErr == nil, Fetched: len(items), Filed: newlyFiled(before, items), Error: meta.Trouble})
 	_ = st.SetSourceMeta(src.Name(), meta)
 	// FOLLOW-UP IS ITS OWN READ. A merged or closed pull request is gone from
 	// the open list, so the list's error does not skip it, and a miss here
@@ -349,12 +351,21 @@ func Merge(st *store.Store, origin string, items []factory.Item) error {
 			continue
 		}
 		in.ID = 0
+		// AN ISSUE ALREADY OPEN WHEN ITS REPOSITORY WAS TURNED ON waits in
+		// Backlog for a person ([store.Store.OnSince]): its start labels were
+		// there before anyone said the factory may work here.
+		if in.Kind == factory.KindIssue && !in.Created.IsZero() {
+			if on, ok := st.OnSince(factory.RepoOf(in)); ok && in.Created.Before(on) {
+				in.SetupHeld = true
+			}
+		}
 		if in.Autonomy == "" {
 			in.Autonomy = factory.AutonomyAuto
 		}
 		in.State = factory.StateNew
 		if len(in.Stages) == 0 {
 			in.Stages = factory.CopyStages(factory.DefaultRecipe().For(in.Kind))
+			in.SelectedPipeline = "default"
 		}
 		if len(in.Places) == 0 && in.Repo != "" {
 			in.Places = []string{in.Repo}
@@ -470,11 +481,27 @@ func Facts(seam factory.Seam, st *store.Store, now func() time.Time) factory.Sea
 			return snap, err
 		}
 		if info, ok := SourceFacts(st, now()); ok {
+			if meta, err := st.SourceMeta(Name); err == nil {
+				info.Week = meta.WeekOf(Name, snap.Items, now())
+			}
 			snap.Sources = append(snap.Sources, info)
 		}
 		return snap, nil
 	}
 	return seam
+}
+
+// sourceReads is a source's read log as the floor says it.
+func sourceReads(reads []store.SourceRead) []factory.SourceRead {
+	if len(reads) == 0 {
+		return nil
+	}
+	out := make([]factory.SourceRead, 0, len(reads))
+	for _, r := range reads {
+		f := r.Filled()
+		out = append(out, factory.SourceRead{At: f.At, Count: f.Count, New: f.New, Trouble: f.Trouble})
+	}
+	return out
 }
 
 // SourceFacts is the github row of the floor's sources, and whether there is
@@ -490,6 +517,24 @@ func SourceFacts(st *store.Store, now time.Time) (factory.SourceInfo, bool) {
 	}
 	// Writes stays false: Write exists, but only a post stage would call it,
 	// and none runs yet, so the floor offers nothing that would post.
-	return factory.SourceInfo{Name: Name, Repos: repos, Polled: meta.Polled, Trouble: meta.Trouble, Polling: meta.Polling,
-		Reading: meta.Reading, Read: meta.Read, Of: meta.Of, Items: meta.Items}, true
+	return factory.SourceInfo{Name: Name, Repos: repos, Polled: meta.Polled, Tried: meta.Tried, Trouble: meta.Trouble, Polling: meta.Polling,
+		Reading: meta.Reading, Read: meta.Read, Of: meta.Of, Items: meta.Items, Reads: sourceReads(meta.Reads)}, true
+}
+
+// newlyFiled counts the issues in items that were not saved before the read:
+// the jobs this read filed.
+func newlyFiled(before, items []factory.Item) int {
+	have := map[string]bool{}
+	for _, it := range before {
+		if it.Num > 0 {
+			have[itemKey(it)] = true
+		}
+	}
+	n := 0
+	for _, in := range items {
+		if factory.IsIssueJob(in) && !have[itemKey(in)] {
+			n++
+		}
+	}
+	return n
 }

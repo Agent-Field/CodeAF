@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -39,6 +40,24 @@ func WithHouseRules(f File, house factory.HouseRules) File {
 	if house.StartOnItsOwn {
 		out.Start.Labels = unionFold(out.Start.Labels, house.StartLabels)
 	}
+	// A PERSON STEP THAT NAMES NOBODY waits on the factory's approver for it;
+	// one that names its own keeps it.
+	for _, names := range out.Pipeline {
+		for _, name := range names {
+			step := out.Steps[name]
+			if step.Who != "" || !factory.ApproveWord(name) && step.Kind != string(factory.StageGate) {
+				continue
+			}
+			who, ok := house.Approvers[name]
+			if !ok {
+				who = house.Approvers[factory.HouseApproversAll]
+			}
+			if who != "" {
+				step.Who = who
+				out.Steps[name] = step
+			}
+		}
+	}
 	out.House = factory.HouseRules{
 		Rules:    append([]string{}, house.Rules...),
 		AskFirst: append([]string{}, house.AskFirst...),
@@ -48,6 +67,12 @@ func WithHouseRules(f File, house factory.HouseRules) File {
 		// client can say where a start label came from.
 		StartOnItsOwn: house.StartOnItsOwn,
 		StartLabels:   append([]string(nil), house.StartLabels...),
+		// The approver and pass rule reach every approve step a job runs
+		// ([File.Resolve], [factory.WithHouseApprovals]).
+		Approver:  house.Approver,
+		Pass:      house.Pass,
+		StepPass:  maps.Clone(house.StepPass),
+		Approvers: maps.Clone(house.Approvers),
 	}
 	return out
 }

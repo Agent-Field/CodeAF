@@ -60,13 +60,17 @@ type Meta struct {
 	ReceivedAt     string `json:"received_at,omitempty"`
 }
 
-// Translation is what one event becomes. Exactly one of File, Nudge and
-// Ignored is set.
+// Translation is what one event becomes. Exactly one of File, Nudge, Proof
+// and Ignored is set.
 type Translation struct {
 	File *inbox.Entry
 	// Nudge is the repository (owner/name) a github event named; the node
 	// asks the GitHub read to read now when the factory watches it.
 	Nudge string
+	// Proof is an account link code posted from an outside account: it
+	// proves a member's pending link ([factory.IdentityLink]) and files no
+	// job.
+	Proof *IdentityProof
 	// Ignored says why the event files nothing.
 	Ignored string
 }
@@ -340,12 +344,28 @@ func fromSlack(meta Meta, event json.RawMessage) (Translation, error) {
 	if text == "" {
 		return Translation{Ignored: "a Slack message with no words"}, nil
 	}
+	// A LINK CODE IS PROOF, NEVER WORK: the sender's id is the one Slack
+	// signed for, and with the workspace it names exactly one account.
+	if code := factory.IdentityLinkCode.FindString(text); code != "" {
+		if env.TeamID == "" || ev.User == "" {
+			return Translation{Ignored: "an account link code from a Slack message that names no sender"}, nil
+		}
+		return Translation{Proof: &IdentityProof{Provider: "slack", Account: env.TeamID + ":" + ev.User, Code: code}}, nil
+	}
 	e := inbox.Entry{
 		ExternalID: ev.Channel + ":" + ev.TS,
 		Title:      oneLine(text, inbox.MaxTitle),
 		Body:       text,
 		Author:     ev.User,
 		Trust:      factory.TierCollab,
+	}
+	if env.TeamID != "" && ev.User != "" {
+		e.AuthorAccount = "slack:" + env.TeamID + ":" + ev.User
+	}
+	// A reply's thread is its parent's time; a message that starts none is
+	// its own.
+	if env.TeamID != "" && ev.Channel != "" && firstOf(ev.ThreadTS, ev.TS) != "" {
+		e.SourceThread = "slack:" + env.TeamID + ":" + ev.Channel + ":" + firstOf(ev.ThreadTS, ev.TS)
 	}
 	if ev.Channel == "" || ev.TS == "" {
 		e.ExternalID = ""
@@ -354,6 +374,14 @@ func fromSlack(meta Meta, event json.RawMessage) (Translation, error) {
 		e.Labels = append(e.Labels, "slack-channel:"+ev.Channel)
 	}
 	return Translation{File: &e}, nil
+}
+
+// IdentityProof is a link code and the account it was posted from, as the
+// provider's source verified the sender.
+type IdentityProof struct {
+	Provider string
+	Account  string
+	Code     string
 }
 
 // ── Everything else: the event already is an Entry ─────────────────────────

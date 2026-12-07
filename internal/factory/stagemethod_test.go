@@ -32,9 +32,12 @@ func TestStageMethodShippedAndPersonalAsks(t *testing.T) {
 		if regexp.MustCompile(`(?i)\b(go|golang|python|javascript|typescript|rust|npm|pytest|git|bash|plugin|skill)\b`).MatchString(method) {
 			t.Errorf("%s method names a language or tool", st.Name)
 		}
+		// A person's edit to a shipped step's ask keeps the step's method: the
+		// step is still that step, and the brief says the person's ask wins
+		// where the two differ.
 		st.Ask += " with my instructions"
-		if factory.StageMethod(st) != "" {
-			t.Errorf("%s edited ask inherited a method", st.Name)
+		if factory.StageMethod(st) != method {
+			t.Errorf("%s lost its method when its ask was edited", st.Name)
 		}
 	}
 	it := factory.Item{}

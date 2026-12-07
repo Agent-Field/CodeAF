@@ -30,7 +30,7 @@ when the countdown is off. Silence is never a no.
 and where it opens depends on how much the call can cost you. On an **ordinary
 call** it opens on `1 allow once`, so `enter` runs that one call and nothing
 else. On a **grave one** — a call codeaf will always stop you for, such as a
-critical command (`rm -rf /`, `rm -rf /*`, `rm -rf *`, `mkfs*`), a force-push,
+critical command (`rm -rf /var/tmp/x`, `rm -rf *`, `mkfs*`), a force-push,
 or anything sent out in your name — the pointer opens on `3 deny` instead,
 whether the model asked for the command or you typed it after `!`. So `enter`
 you have not aimed means "allow it once" when the call can be lived with and
@@ -313,7 +313,7 @@ rules' own words. It can read:
 - `default (unset)`
 - `tool "edit"`
 - `bash pattern "rm -rf *"`
-- `critical command "rm -rf /"`
+- `critical command "rm -rf /*"`
 - `<tool> acts in your name outside this machine`
 - `you said yes to "<phrase>"`
 - `"<phrase>" is set to ask first`
@@ -552,22 +552,23 @@ nothing.
 A stored glob is stored as a glob. `ls *.go` approved becomes `ls *.go` allowed,
 wildcard and all — the dialect has no escape for `*`.
 
-## The approval modes, and the default — does changing "ask before running" affect the conversation I am in
+## The approval modes, and the default — does changing "tool approvals" (once "ask before running") affect the conversation I am in
 
 `tools.approvalMode` decides what happens when the model asks to run a tool and
 nothing more specific applies. It is in `/settings`, under **Permissions**, on the row
-labelled **"ask before running"**.
+labelled **"tool approvals"** (it used to be called "ask before running"). The row shows
+three words, and the file keeps the three values beside them:
 
-| value | what it means |
-|---|---|
-| `prompt` | ask you |
-| `allow` | run it. **This is the interactive default, shown as YOLO.** |
-| `deny` | refuse it |
+| shown | stored | what it means |
+|---|---|---|
+| `ask by default` | `prompt` | ask you |
+| `allow by default` | `allow` | run it. **This is the interactive default, shown as YOLO.** |
+| `block by default` | `deny` | refuse it |
 
-The row's own hint reads: "what happens when the model asks to run a tool:
-prompt asks you, allow runs it, deny refuses it. Dangerous shell commands are
-asked about whichever way this is set. A change reaches this conversation
-straight away, unless the panel says it lands on the next session."
+The row's own description reads: "Allow by default runs tools without asking. Ask by
+default requests approval except for safe read-only calls and tools that ask for
+permission themselves. Block by default refuses tools. Tool exceptions override this
+choice; dangerous shell commands still require approval."
 
 **Cycling the row changes the gate you are already behind — or says it could
 not.** The rules are rebuilt from this row and the two under it on the same
@@ -657,7 +658,7 @@ bypass.
 ## Per-tool exceptions — how do I make it never touch a file, or never run a tool at all
 
 `tools.approval` overrides the blanket mode for named tools. It is the
-`/settings` row **"tool approvals"** — empty it reads `none`, filled it looks
+`/settings` row **"tool exceptions"** — empty it reads `none`, filled it looks
 like `read:allow, bash:prompt`. The consent card's always writes here one entry
 at a time.
 
@@ -718,8 +719,8 @@ posture is never invisible.
 It replaces **the default and nothing else**. If you wrote `bash:prompt`, you
 are still asked about bash, and your ordered shell command rules are untouched.
 
-And the row cannot close a gate the flag opened. Cycling "ask before running" to
-`prompt` in `/settings` writes the row for the next launch, while this run stays
+And the row cannot close a gate the flag opened. Cycling "tool approvals" to
+`ask by default` in `/settings` writes the row for the next launch, while this run stays
 on `allow` — so the badge stays up, because it reports the posture in force.
 
 `--yolo` cannot lift either of the two floors below.
@@ -733,16 +734,16 @@ inside a running conversation — see the next section — and `codeaf resume
 "Stop asking me for this chat" is one keystroke, and so is asking again. Every
 conversation has its own posture on the gate, moved from inside it. The
 legend above the message box names it after the thinking rung — `◇ asks`,
-`◇ guardian`, `◇ YOLO` or `◇ refuses` — and two controls move it:
+`◇ guardian`, `◇ YOLO` or `◇ blocks` — and two controls move it:
 
 - **`alt+a`** walks `asks → guardian → YOLO → asks`. It never lands on
-  `refuses`.
+  `blocks`.
 - **a press on the cell** is the same step.
 
 The change is **live** — the next tool call is decided under it — and
 **sticky**: it is written into this session's `meta.json` and is still in force
 after `/resume`. It changes **this conversation only**; every other conversation
-follows the "ask before running" and guardian rows on `/settings`' Permissions category.
+follows the "tool approvals" and guardian rows on `/settings`' Permissions category.
 
 What each posture is, in the gate's terms:
 
@@ -792,31 +793,49 @@ are asked, exactly as if it had said `ASK`.
 
 ## The floor nothing lifts: dangerous shell commands
 
-A short table of shell shapes is asked about **whichever way your settings are
-set**, including a `!` command you type. A blanket `allow` does not switch it off.
-`--yolo` does not switch it off. A pushed policy cannot widen it.
+These commands still ask under a blanket `allow` or `--yolo`, including as a
+`!` command you type. This includes `mkfs*`, `dd *of=/dev/*`, redirects onto
+`/dev/sd*`, `shutdown`, `reboot`, `halt`, `poweroff`, and the fork bomb
+reported as `:(){:|:&};:`.
 
-The entries, verbatim:
+**Recursive deletes of other absolute paths still ask.** For example,
+`rm -rf /var/tmp/x` asks under `allow` with the reason
+`critical command "rm -rf /*"`. This also covers a path inside your home
+folder, such as `~/projects/old` or `$HOME/.cache/x`. A bare `*` asks with the
+reason `critical command "rm -rf *"`. Relative cleanup such as `rm -rf build`
+or `rm -r ./tmp` follows your approval rules.
 
-`rm -rf /`, `rm -rf /*`, `rm -fr /`, `rm -fr /*`, `mkfs*`, `dd *of=/dev/*`,
-`*>/dev/sd*`, `shutdown`, `shutdown *`, `reboot`, `reboot *`, `halt`, `halt *`,
-`poweroff`, `poweroff *` — plus the fork bomb, matched with all whitespace
-removed and reported to you as `:(){:|:&};:`.
+The table changes an allowance to a prompt and preserves explicit rules that
+already ask or deny. Protected recursive deletions are refused outright, as
+described below.
 
-Before matching, the line is normalised: runs of whitespace collapse to one
-space, the gap after `>` closes (so `> /dev/sda` and `>/dev/sda` are the same
-thing), and a leading `sudo` or `doas` is dropped (so `sudo reboot` reads as
-`reboot`).
+## Can the agent run rm -rf / or delete my home folder — wipe the disk, approve a root delete, no Approve button
 
-The `/*` entries deliberately over-fire: they catch
-`rm -rf / --no-preserve-root`, and they also catch plain `rm -rf /var/tmp/x`.
+codeaf refuses a recursive `rm` aimed at the filesystem root, your home folder
+or a top-level system folder in every approval mode, including `--yolo`. This
+applies to model calls and to `!` commands you type. There is no Approve option.
 
-**The table is a floor under allow only.** It turns an allow into a **prompt**,
-with the rule `critical command "rm -rf /"`. It is never a refusal of its own:
-an explicit deny still denies, and an existing prompt still prompts.
+The protected targets are `/` and `/*`, and each of the following with an
+optional trailing `/` or `/*`.
 
-This is a floor, not a sandbox. It is not an attempt to enumerate every way a
-shell can ruin a machine.
+- `~`, `$HOME`, `${HOME}`, and your absolute home path, including the path it
+  resolves to if your home folder is a symlink.
+- `/home`, `/Users`, `/root`, `/etc`, `/usr`, `/var`, `/bin`, `/sbin`,
+  `/lib`, `/lib64`, `/opt`, `/boot`, `/System`, `/Library`, `/Applications`.
+
+The check treats absolute spellings such as `//`, `/./` and `/tmp/..` as `/`.
+It covers `rm -r`, `rm -R`, `rm --recursive` and its GNU abbreviations, including
+combined flags, quoted paths, `sudo` and commands joined with `&&`. It also
+refuses `rm --no-preserve-root` with any target and `find ... -delete` starting
+at a protected target.
+
+For example, codeaf says
+
+> Refused: "rm -rf /". codeaf never runs this command in any approval mode. There is no Approve option. Do not try another route: a script, find -delete, or another spelling is treated the same way. If this is really the work, stop and tell the person. They can run it themselves in their own terminal.
+
+`rm -rf /var/tmp/x` and other recursive deletes of deeper absolute paths
+still ask. Relative cleanup such as `rm -rf build` follows your approval rules
+and runs without a question under `--yolo`.
 
 ## The floor nothing lifts: anything acting in your name
 
@@ -842,6 +861,59 @@ tool**. `gmail_send:allow` in `tools.approval` runs it silently. So does a
 capability set to `yes`. So does a remembered "always" answer to this approval
 question. Nothing else lifts it.
 
+## The floor nothing lifts: an agent changing who can reach something — canvas editor, members, invites, grants, sharing
+
+An agent never adds itself or anyone else as an editor or member, sends an
+invite, or changes a grant or sharing on its own say. These calls ask you
+**every time**, whatever the approval mode, `--yolo`, a tool rule, a remembered
+"always", a setup grant or the guardian says:
+
+- `canvas members add …`, `canvas invite …` and `canvas rpc` in its shell;
+- a write (`-X POST/PUT/PATCH/DELETE`, `-d`, `--data`, `gh api -f`) by `curl`,
+  `wget`, `http`, `xh` or `gh` to a `/grants`, `/shares`, `/members`,
+  `/invites`, `/collaborators`, `/access/` or `/v1/org/policy` route;
+- `team_add` and `team_remove`.
+
+The rule on the question reads `changes who may reach …`. Where nobody can be
+asked — a task, a Factory step, a headless run, a senior-dev delegate — the call
+is refused with that reason, and the agent should tell you what access it needs.
+Reading who holds a role (`canvas members ID`, a plain `GET`) is not asked about.
+Your own `!` command is not held by this.
+
+## Why was the agent refused when it tried to kill a process — it may stop only what it started
+
+An agent's `kill`, `pkill` or `killall` may reach only processes its own
+commands started (or their children). Anything else — another conversation's
+server, a process from your terminal, another repository's install — is refused
+before the command runs, under every approval mode:
+
+> Refused: `kill 54713` would signal pid 54713 (npm exec playwright install
+> chromium), which this agent did not start. …
+
+`kill -1` is refused too. A pid the command only computes (`kill $PID`,
+`… | xargs kill`) is not judged. If something must stop, stop it yourself; your
+own `!` command is not held by this.
+
+## Can a task delete my repository's .git or its history? No, it is refused in its own copy
+
+The dangerous-command floor above asks before an absolute recursive delete, but it would not
+notice `rm -rf .git`, written relative to the folder the task stands in. So a task, and a
+`codeaf do --dir` worker, is separately refused any command that removes, moves, overwrites
+or rewrites the `.git` of the folder it was given: `rm -rf .git`, `mv .git …`,
+`cp -r … .git`, `echo … > .git/HEAD`, or removing the folder itself with `rm -rf .`. The
+refusal is the same one every write outside the task's folder gets:
+
+> replacing /Users/you/code/project/.git is outside your copy — this task works in
+> /Users/you/code/project; read anywhere, write only there. …
+
+This is not a question and no setting lifts it, because a task has nobody to ask. If every
+action the worker attempts is refused and it then claims `done`, a headless run exits
+**incomplete** (status 2) and its JSON receipt carries the refusal; a refusal followed by
+real work can still finish normally. Ordinary git work is untouched: `git commit`,
+`git checkout` and the rest write inside `.git` on the task's behalf and run as before, and
+reading `.git` is reading. A conversation you are sitting in is not held by it. The full
+list is on how-tasks-run.
+
 ## Neither floor can be swallowed by "stop asking me"
 
 Before any session memo is consulted, codeaf asks whether the call is one of the
@@ -850,7 +922,8 @@ call matching the critical-command table.
 
 Both bypass the memo entirely and put the question to you **every time**. One
 approved `git status` plus "stop asking me about bash" cannot quietly run
-`rm -rf /` for the rest of the session.
+`rm -rf /var/tmp/x` for the rest of the session. Protected deletions such as
+`rm -rf /` are refused before a memo or a question is considered.
 
 It is deliberately not the whole rule set asked over again — only those two. A
 bash call whose command cannot be read is not on this list, because the rules
@@ -926,7 +999,7 @@ is the approval mode, and you would have lost the gate without ever deciding to.
 The refusal names the row and points here:
 
 ```
-"ask before running" (tools.approvalMode) decides what I may do without asking you first, so it is not mine to change. Open /settings and change it yourself.
+"tool approvals" (tools.approvalMode) decides what I may do without asking you first, so it is not mine to change. Open /settings and change it yourself.
 ```
 
 The whole list, by settings key:
@@ -1202,7 +1275,7 @@ hang, and never the end of the turn. The exact sentences:
 
 - `denied by approval rule: <rule>`
 - `denied by approval rule: <rule> (remembered for this session)`
-- `denied by the person: <rule>`
+- `denied by the person: <rule>. They said no to this action, not to this spelling: ask before doing the same thing another way.`
 - `not approved: the question timed out`
 - `not approved: ended before an answer`
 - `needs approval but no resolver is attached: <rule>`
@@ -1232,8 +1305,8 @@ tool. Shell rules keep the order they were written in, because first match wins
 and reordering them would lie. Tool exceptions are sorted alphabetically.
 
 The dim right-hand tail carries only what the heading has not already said:
-nothing for a shell allow, `every call` for a tool row, `asks every time` for a
-`prompt` row, `refused` for a `deny` row.
+nothing for a shell allow, `every call` for a tool row, `ask` for a
+`prompt` row, `block` for a `deny` row — the settings sheet's own words.
 
 Keys: `↑`/`ctrl+p` and `↓`/`ctrl+n` move, `pgup`/`pgdown` page by 9, `enter` or
 `d` arms and then drops, `esc` un-arms first and closes second. Clicking a row
@@ -1337,7 +1410,7 @@ question has closed, the chosen option is not offered, or its conversation
 cannot be reached, the request returns the error immediately. Permission scopes,
 required options and budget payloads are checked before the hold too: raising an
 agent budget needs a positive amount, and Tell needs words and an idle agent.
-Service health answers must choose Restart or Stop, and standing order runs need
+Service health answers must choose Restart or Stop, and automation runs need
 one of the offered choices. A crew decision needs an option or answer text. A
 landed task needs one of its offered choices, and Tell needs words. Fuel top-ups need a positive dollar
 amount; finishing or stopping needs no amount. Text-only model answers and task
@@ -1357,3 +1430,8 @@ different from `3 deny`, which hands it `denied by the person: <rule>`. A dismis
 leaves no line in the conversation's decision record, and no turn in which a
 permission was denied, dismissed or left unanswered is read for memory, so neither
 becomes a remembered rule in this or another conversation.
+
+## When a permission answer was saved
+
+Settings can show the time a standing permission answer was saved when codeaf
+recorded it. An older answer with no saved time appears without a date.

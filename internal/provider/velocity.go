@@ -346,6 +346,9 @@ type providerPrefs struct {
 	AllowFallbacks    *bool     `json:"allow_fallbacks,omitempty"`
 	RequireParameters *bool     `json:"require_parameters,omitempty"`
 	MaxPrice          *maxPrice `json:"max_price,omitempty"`
+	// An empty string omits the policy on other hosts. The encoder sets it on
+	// a copy after routing, since hedges and retries can replace or drop prefs.
+	DataCollection string `json:"data_collection,omitempty"`
 }
 
 // maxPrice is the ceiling an endpoint's own tariff must sit under to serve this
@@ -364,8 +367,9 @@ type providerPrefs struct {
 // prompt ceiling that the same endpoint's tariff is derived from. That is a
 // real limit of the mechanism and not an omission here.
 type maxPrice struct {
-	Prompt     float64 `json:"prompt"`
-	Completion float64 `json:"completion"`
+	Request    *float64 `json:"request,omitempty"`
+	Prompt     float64  `json:"prompt"`
+	Completion float64  `json:"completion"`
 }
 
 // latencyPriceCeiling is how far above a model's own published list price an
@@ -460,7 +464,7 @@ func (c *Client) providerPreferences(model string, knobs callKnobs) *providerPre
 	strategy := c.routing()
 	// SIMPLE ROUTING SENDS THE PERSON'S OWN INSTRUCTION AND NOTHING ELSE.
 	// With no pin in force there is nothing to ask for: the request goes out
-	// with no provider object at all and the router's own default routing
+	// with no routing preferences and the router's own default routing
 	// answers, which is the whole of what the row promises. With a pin the
 	// one demand the choice carries is the whole object — `only` plus
 	// fallbacks off, applied by [Client.applyLaneChoice] — and the sort word,
@@ -549,6 +553,14 @@ func (c *Client) providerPreferences(model string, knobs callKnobs) *providerPre
 // request was offered no first rung and climbed every other one still pinned to
 // the machine that had refused it (issue #266).
 func (c *Client) wirePreferences(model string, knobs callKnobs) *providerPrefs {
+	if knobs.quotedPrice != nil {
+		fallback, required := false, true
+		return &providerPrefs{RequireParameters: &required, AllowFallbacks: &fallback, MaxPrice: knobs.quotedPrice}
+	}
+	if c.config.quotedTariff != nil {
+		fallback, required := false, true
+		return &providerPrefs{MaxPrice: c.config.quotedTariff, AllowFallbacks: &fallback, RequireParameters: &required}
+	}
 	if knobs.noProvider {
 		// THE ONE ENCODE THAT ASKS THE OPPOSITE QUESTION. See [callKnobs] —
 		// this is the widened retry that finds out whether a base's 400 was
@@ -556,6 +568,7 @@ func (c *Client) wirePreferences(model string, knobs callKnobs) *providerPrefs {
 		return nil
 	}
 	prefs := hedgePreference(c.providerPreferences(model, knobs), knobs)
+	prefs = c.withCallerOrder(prefs, knobs)
 	// AND THE LANES A RETRY OF THIS CALL ALREADY SAW FAIL (retryavoid.go) go in
 	// beside the hedge's demand, before the ladder and the set-servable law read
 	// the object — so a widened rung can still take the list off and the law can

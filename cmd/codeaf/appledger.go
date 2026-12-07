@@ -168,6 +168,7 @@ func appLedgerRow(entry session.UsageEntry, names *appLedgerNamer, zone *time.Lo
 		row.CostUSD = &usd
 	}
 	row.Name = names.of(entry)
+	row.Workstream = names.workstreamOf(entry)
 	return row
 }
 
@@ -229,6 +230,34 @@ type appLedgerNamer struct {
 	// automation reads one automation's title from the store.
 	automation  func(id string) string
 	automations map[string]string
+	// placed answers a held conversation's project mark; marks caches it.
+	placed func(conversation string) string
+	marks  map[string]string
+}
+
+// workstreamOf is the project the row's conversation is marked with, or "".
+func (n *appLedgerNamer) workstreamOf(entry session.UsageEntry) string {
+	conversation := ""
+	switch entry.Kind {
+	case session.SubjectConversation:
+		conversation = entry.Subject
+	case session.SubjectTask:
+		conversation = entry.Root
+	}
+	if conversation == "" || n.placed == nil {
+		return ""
+	}
+	if mark, known := n.marks[conversation]; known {
+		return mark
+	}
+	mark := n.placed(conversation)
+	if n.marks == nil {
+		n.marks = map[string]string{}
+	}
+	if len(n.marks) < appLedgerNameCache {
+		n.marks[conversation] = mark
+	}
+	return mark
 }
 
 // ledgerNamer is the namer over this backend's agents and automations.
@@ -256,6 +285,18 @@ func (b *appBackend) ledgerNamer() *appLedgerNamer {
 		},
 		automation:  func(string) string { return "" },
 		automations: map[string]string{},
+		placed: func(id string) string {
+			var transcript string
+			b.locked(func() {
+				if a := b.agents[id]; a != nil {
+					transcript = a.transcript
+				}
+			})
+			if strings.TrimSpace(transcript) == "" {
+				return ""
+			}
+			return session.WorkstreamAt(session.DirOf(transcript))
+		},
 	}
 	if b.orderStore != nil {
 		n.automation = func(id string) string {

@@ -345,6 +345,9 @@ func Merge(repo, personal File) (File, []Problem) {
 			out.Merge.Auto = personal.Merge.Auto
 		}
 	}
+	if personal.set.mergeRules {
+		probs = append(probs, Problem{Where: "merge.rules", Why: "ignored; a personal file cannot change the repository's merge rules"})
+	}
 	if personal.set.mergeMethod && !strings.EqualFold(personal.Merge.Method, repo.Merge.Method) {
 		probs = append(probs, Problem{Where: "merge.method", Why: "ignored; a personal file cannot change how the repository merges"})
 	}

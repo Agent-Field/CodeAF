@@ -49,6 +49,11 @@ import (
 // factory.pipeline lists every pipeline a job can run.
 const FeatureFactoryLibrary = "factory.library"
 
+// FeatureFactoryLibraryPipelineChanges is announced beside
+// [FeatureFactoryLibrary] when each pipeline of factory.library may carry
+// changed {changed_by, changed_at}: who last changed that pipeline and when.
+const FeatureFactoryLibraryPipelineChanges = "factory.library_pipeline_changes"
+
 // FactoryLibraryChoice is one pipeline: its name, its steps in order, where it
 // came from (repo, factory_copy, library or built_in) and every lower layer it
 // overrides.
@@ -63,6 +68,9 @@ type FactoryLibrary struct {
 	Version   int                    `json:"version"`
 	Pipelines []FactoryLibraryChoice `json:"pipelines"`
 	Can       FactoryLibraryCan      `json:"can"`
+	// Steps is every step the pipelines run, with its role and whether the
+	// library wrote it (hello factory.library_steps).
+	Steps []FactoryLibraryStep `json:"steps,omitempty"`
 	factory.RulesChange
 }
 
@@ -115,6 +123,9 @@ func withFactoryLibraryFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryLibraryKeeper); ok {
 		hello = withFeature(hello, FeatureFactoryLibrary)
+		hello = withFeature(hello, FeatureFactoryLibraryPipelineChanges)
+		hello = withFeature(hello, FeatureFactoryLibrarySteps)
+		hello = withFeature(hello, FeatureFactoryLibraryStepModel)
 	}
 	return hello
 }

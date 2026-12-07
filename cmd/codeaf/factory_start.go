@@ -40,7 +40,7 @@ const (
 	sayStartResumed   = "%s resumed"
 	sayStartContinued = "%s went past %s"
 	sayStartRunning   = "%s is already running"
-	sayStartQueued    = "%s is queued · waiting for an available execution slot. Change Jobs at once in Settings → Factory → Your computers."
+	sayStartQueued    = "%s is queued · waiting for an available execution slot. Change Jobs at once in Settings → Organizations → Your computers."
 	sayStartRuleHold  = "%s waits on the person · a rule asks first: %s. Only they can approve it, on the job"
 	sayStartApprover  = "%s waits on %s, whom the pipeline names to approve it. Only they can, on the job"
 )
@@ -110,6 +110,12 @@ func startItem(st *store.Store, workspace, profileDir string, it factory.Item) (
 	if err := seam.Launch(it.ID); err != nil {
 		return "", err
 	}
+	// The manager's start is kept on the job as the manager's; its chat does
+	// not name the person whose word it acted on.
+	_ = st.Update(it.ID, func(cur *factory.Item) error {
+		factory.StampStart(cur, "", factory.StartByManager, time.Now())
+		return nil
+	})
 	return fmt.Sprintf(sayStartLaunched, ref), nil
 }
 

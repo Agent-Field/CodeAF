@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/crewroute"
-	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
@@ -12,36 +11,15 @@ import (
 //
 // The page AI ([roles.RoleInsight] and its overrides) is pinned in the role
 // pins row ([KeyModelRoles]), the same row every other role's pin lives in, so
-// the task models add rows and no store. Its default is the engine's own and
-// is NEVER WRITTEN: a written default would be indistinguishable from a
-// person's choice, would survive the provider it needs being disconnected or
-// the model being unticked, and would be overwritten by nothing. Answered at
-// read time instead, it is there exactly while it can run and gone the moment
-// it cannot, and the first pin a person writes simply outranks it.
-
-// InsightDefault is the model every page AI runs on when nobody pinned one,
-// on the provider it is sent through.
-var InsightDefault = CrewPin{Model: "deepseek/deepseek-v4.1-flash", Provider: modelsource.DefaultID}
+// the task models add rows and no store. AN UNPINNED PAGE AI HAS NO MODEL OF
+// ITS OWN: it is a background seat, and follows its small-work row when the
+// person wrote one, then the model the person chose (internal/roles'
+// background.go). Until 2026-11-16 the engine answered `deepseek/deepseek-v4.1-flash`
+// here for everybody, which a person who chose another model never agreed to.
 
 // InsightRoles is the family first, then its overrides.
 func InsightRoles() []roles.Role {
 	return append([]roles.Role{roles.RoleInsight}, roles.InsightOverrides...)
-}
-
-// InsightDefaultAt is [InsightDefault] as this profile sends it, and false
-// while its provider is not connected or turned off, or the allowed models do
-// not admit it, when the page AI follows its tier instead.
-func InsightDefaultAt(profileDir string) (string, bool) {
-	route, ok := insightDefaultRoute(CrewProvidersAt(profileDir), CrewAllowedAt(profileDir))
-	return route.Send, ok
-}
-
-func insightDefaultRoute(providers []CrewProvider, rule crewroute.Allowed) (crewroute.Pin, bool) {
-	p, ok := crewProviderByID(providers, InsightDefault.Provider)
-	if !ok || !p.On || !crewPinAdmitted(rule, InsightDefault.Model, p.ID) {
-		return crewroute.Pin{}, false
-	}
-	return resolveCrewPin(InsightDefault, providers), true
 }
 
 // insightPinsAt is each page-AI role's pin as the role pins row holds it, with
@@ -75,18 +53,21 @@ func taskInsightRoles(profileDir string, providers []CrewProvider, rows []TaskMo
 		}
 		out[role] = taskErrandRole(pin, providers, rows, rule, health)
 	}
-	if route, ok := insightDefaultRoute(providers, *rule); ok {
-		family := out[roles.RoleInsight]
-		family.Default = &CrewPin{Model: InsightDefault.Model, Provider: route.Provider}
-		out[roles.RoleInsight] = family
-	}
 	return out
 }
 
-// insightPinsRow is the role pins row with the change's page-AI pins applied:
+// errandPinRoles are the roles the task models pin in the role pins row: the
+// page AI's, and Afi's brain ([roles.RoleAfi]).
+func errandPinRoles() []roles.Role { return append(InsightRoles(), roles.RoleAfi) }
+
+// quotedPinRole is a role whose every call is priced before it is sent, so
+// its pin must name a model with a published price: Afi's brain.
+func quotedPinRole(role roles.Role) bool { return role == roles.RoleAfi }
+
+// rolePinsRow is the role pins row with the change's errand pins applied:
 // every other entry kept exactly as the person wrote it, each named role's
 // entry taken out, and each new pin appended as the model it is sent as.
-func insightPinsRow(profileDir string, rows []TaskModelRow, providers []CrewProvider, change TaskModelsChange, rule crewroute.Allowed) (any, error) {
+func rolePinsRow(profileDir string, rows []TaskModelRow, providers []CrewProvider, change TaskModelsChange, rule crewroute.Allowed) (any, error) {
 	kept := []string{}
 	for _, item := range pairItems(ModelRolesAt(profileDir)) {
 		name, _, _ := strings.Cut(item, ":")
@@ -94,7 +75,7 @@ func insightPinsRow(profileDir string, rows []TaskModelRow, providers []CrewProv
 			kept = append(kept, item)
 		}
 	}
-	for _, role := range InsightRoles() {
+	for _, role := range errandPinRoles() {
 		ref := change.RolePins[role]
 		if ref == nil {
 			continue
@@ -106,6 +87,12 @@ func insightPinsRow(profileDir string, rows []TaskModelRow, providers []CrewProv
 		route := resolveCrewPin(pin, providers)
 		if !crewPinAdmitted(rule, pin.Model, route.Provider) {
 			return nil, refuse("%s is not allowed on %s · allow it before pinning it", pin.Model, taskProviderName(providers, route.Provider))
+		}
+		if quotedPinRole(role) {
+			if row, ok := taskRowFor(rows, pinBase(pin.Model), route.Provider); !ok || row.Price == nil || row.Price.OutPerM <= 0 {
+				return nil, refuse("%s has no published price on %s · the %s role prices every call before it is sent, so pin a priced model",
+					pin.Model, taskProviderName(providers, route.Provider), role)
+			}
 		}
 		kept = append(kept, string(role)+":"+route.Send)
 	}

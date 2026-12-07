@@ -71,6 +71,7 @@ const (
 // factory's answers differ by verb (a bare factory, an approval with its Undo
 // window, an event id, a new job's id), and every field is optional.
 type appFactoryAnswer struct {
+	ClientID  string            `json:"client_id"`
 	Factory   api.Factory       `json:"factory"`
 	ID        int               `json:"id"`
 	Event     string            `json:"event"`
@@ -126,7 +127,7 @@ func (h *appFactoryHub) sendWrite(ctx context.Context, client *http.Client, meth
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "codeaf-app")
-	setFactoryCreateKey(req)
+	setFactoryCreateHeaders(req)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -167,6 +168,7 @@ func appFactoryWriteError(err error) error {
 // factory may have acted before it failed.
 func appFactoryActionFailure(r appFactoryReply) error {
 	var body struct {
+		UnshownClaims []string   `json:"unshown_claims"`
 		Error         string     `json:"error"`
 		Reason        string     `json:"reason"`
 		By            string     `json:"by"`
@@ -197,6 +199,9 @@ func appFactoryActionFailure(r appFactoryReply) error {
 		ApprovedBy: clean(body.ApprovedBy), Event: clean(body.Event), Commit: clean(body.Commit),
 		CurrentCommit: clean(body.CurrentCommit), HeadCommit: clean(body.HeadCommit), RequestID: clean(body.RequestID),
 		Outcome: refusalOutcome(body.Outcome),
+	}
+	for _, claim := range body.UnshownClaims {
+		detail.UnshownClaims = append(detail.UnshownClaims, clean(claim))
 	}
 	words := clean(body.Error)
 	refused := func(code, fallback string) error {
@@ -449,8 +454,9 @@ func (b *appBackend) FactoryJobStepRerun(ctx context.Context, p appwire.FactoryJ
 		Expect *api.Expect `json:"expect,omitempty"`
 		Words  string      `json:"words,omitempty"`
 		Model  string      `json:"model,omitempty"`
-	}{p.Expect, p.Words, model})
-	if model != "" && unknownFactoryField(err, "model") {
+		From   string      `json:"from,omitempty"`
+	}{p.Expect, p.Words, model, p.From})
+	if (model != "" && unknownFactoryField(err, "model")) || (p.From != "" && unknownFactoryField(err, "from")) {
 		return appwire.FactoryJobActed{}, factoryTooOld()
 	}
 	return acted, err
@@ -473,12 +479,24 @@ func (b *appBackend) FactoryJobCreate(ctx context.Context, p appwire.FactoryJobC
 		// layer cannot name, so it is uncertain rather than a success.
 		return appwire.FactoryJobActed{}, appwire.Errorf(appwire.CodeUncertain, "the factory made a job but did not say which; read the queue before trying again")
 	}
+	if p.ClientID != "" {
+		if a.ClientID != p.ClientID {
+			return appwire.FactoryJobActed{}, appwire.Errorf(appwire.CodeUncertain, "the factory did not confirm this client_id")
+		}
+		return appwire.FactoryJobActed{Factory: a.Factory, Action: appwire.JobActCreate, Job: a.ID, ClientID: a.ClientID}, nil
+	}
 	return h.acted(ctx, p.Factory, appwire.JobActCreate, a.ID, a), nil
 }
 
 // FactoryJobPRReady marks the job's draft ready with the caller's credential.
 func (b *appBackend) FactoryJobPRReady(ctx context.Context, p appwire.FactoryJobActionParams) (appwire.FactoryJobActed, error) {
 	return b.jobWrite(ctx, p.Factory, appwire.JobActPRReady, p.Job, "pr-ready", guardBody{p.Expect})
+}
+
+// FactoryJobOpenPR opens a finished folder job's pull request with the
+// caller's GitHub connection.
+func (b *appBackend) FactoryJobOpenPR(ctx context.Context, p appwire.FactoryJobActionParams) (appwire.FactoryJobActed, error) {
+	return b.jobWrite(ctx, p.Factory, appwire.JobActOpenPR, p.Job, "open_pr", guardBody{p.Expect})
 }
 
 // FactoryJobRunAsNew starts a separate job and answers its new number.

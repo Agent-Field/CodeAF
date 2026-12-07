@@ -124,6 +124,13 @@ type Config struct {
 	// unknown.
 	ModelPrice func(model string) (prompt, completion float64, known bool)
 
+	// PricedID is the id whose endpoint listing publishes model's rates: a
+	// floating alias lists no endpoints of its own and is priced as its alias
+	// target ([catalog.Catalog.PricedID]). Nil, or an id it cannot resolve,
+	// prices the model as written. It must not block or perform I/O. Only the
+	// quote reads it; the request still names the model as configured.
+	PricedID func(model string) string
+
 	// Fallbacks are the models to try, in order, when no endpoint serving the
 	// configured one will accept the request's shape (endpoints.go). It is the
 	// operator's own list and it wins outright over any inference; empty is the
@@ -146,6 +153,19 @@ type Config struct {
 	// when an actual-attempt observer is installed (attemptobserver.go), because
 	// one counted Do could then be several paid sends.
 	SingleSendTransport bool
+
+	// These limits are set only by CompleteQuotedText.
+	quotedTariff *maxPrice
+	quotedTokens int
+}
+
+// PricedModel is the id whose endpoint listing prices model, through
+// [Config.PricedID] when one is set and as written otherwise.
+func (c Config) PricedModel(model string) string {
+	if c.PricedID == nil {
+		return model
+	}
+	return c.PricedID(model)
 }
 
 // Client is codeaf's model adapter. It satisfies the harness's LoopClient and
@@ -195,6 +215,12 @@ type Client struct {
 	// written from the same answers, and the two never disagree: a lane the
 	// velocity ledger refuses drops its pin rather than being asked for again.
 	pins *endpointPins
+	// sessionID is the fallback conversation identity for a service that
+	// requires one on every request (requiresGoPlanSession). The request's
+	// cache lineage is used when it has one, which is the ordinary session
+	// path; this keeps an auxiliary call from failing on a service whose
+	// listing and wire both refuse a request with no session.
+	sessionID string
 	// now is the clock those measurements are taken against, seamed like wait
 	// so a test can state a two-second first token without waiting two seconds.
 	now func() time.Time
@@ -238,6 +264,10 @@ type Client struct {
 // state to a person in its own words rather than matching a sentence.
 var ErrNoAPIKey = errors.New("no API key: this session has not been given one yet")
 
+// requestSessionSeq makes the fallback identity of two clients built in the
+// same nanosecond distinct.
+var requestSessionSeq atomic.Uint64
+
 // NewClient builds the adapter. It performs no network request.
 //
 // A CLIENT MAY BE BUILT WITHOUT A KEY. The chat surface opens on a profile with
@@ -264,14 +294,15 @@ func NewClient(config Config) (*Client, error) {
 	}
 	httpClient, streamClient = providerhttp.Clone(httpClient), providerhttp.Clone(streamClient)
 	client := &Client{
-		config:   config,
-		http:     httpClient,
-		stream:   streamClient,
-		wait:     waitContext,
-		receipts: make(chan receiptWork, receiptQueueDepth),
-		velocity: sharedVelocity,
-		pins:     sharedPins,
-		now:      time.Now,
+		config:    config,
+		http:      httpClient,
+		stream:    streamClient,
+		wait:      waitContext,
+		receipts:  make(chan receiptWork, receiptQueueDepth),
+		velocity:  sharedVelocity,
+		pins:      sharedPins,
+		sessionID: fmt.Sprintf("codeaf-%x-%x", time.Now().UnixNano(), requestSessionSeq.Add(1)),
+		now:       time.Now,
 	}
 	if err := client.SetAPIKey(config.APIKey); err != nil {
 		return nil, err
@@ -352,8 +383,10 @@ func (c *Client) ExecuteToolCallLoop(
 const maxResponseBytes = 64 << 20
 
 type callKnobs struct {
-	cacheKey string
-	effort   effortRequest
+	quotedPrice   *maxPrice
+	quotedAttempt *bool
+	cacheKey      string
+	effort        effortRequest
 	// affordable caps the one resend after a payment refusal. Zero is no cap.
 	affordable int
 	// role is WHO this call is being made for ([lane.Role]), resolved from the
@@ -390,8 +423,8 @@ type callKnobs struct {
 	// values because ai.Message has no reasoning fields of its own.
 	reasoning     []MessageReasoning
 	contextBudget ContextBudget
-	// noProvider takes the `provider` object OFF this one encode entirely, and
-	// it is set by exactly one caller: the single widened retry that asks
+	// noProvider removes the routing preferences from this encode. It is set
+	// by one caller: the single widened retry that asks
 	// whether a base's 400 was about the field at all (endpoints.go's
 	// [Client.widenPastTheUncarriedPreference], issue #433).
 	//
@@ -418,6 +451,9 @@ type callKnobs struct {
 	// streamed door had not stamped, which gave one call as many sets of machines
 	// as it had attempts (lanes.go's [Client.applyLaneChoice]).
 	laneChoice *lanes.Choice
+	// order is the caller's own ranking of a router's machines
+	// ([WithProviderOrder]); nil leaves the ranking to the ledger.
+	order *providerOrder
 	// refused is every machine that has already said no to THIS CALL, and it is
 	// what makes each attempt a different request rather than the same one
 	// (retry.go's [refusedHere]). It is a pointer for the reason trace is: the
@@ -447,6 +483,8 @@ type callKnobs struct {
 	// travel by value through the repair and relax chains, and the fact the
 	// completed record needs is the count across all of them.
 	trace *callTrace
+	// seed is the sampling seed the caller asked for ([WithSeed]); nil sends none.
+	seed *int64
 }
 
 // carriesTheDemand reports whether the body THIS attempt encodes still asks for
@@ -475,6 +513,8 @@ func knobsFrom(ctx context.Context) callKnobs {
 		refused:       &refusedHere{},
 		retryAvoid:    RetryAvoidFrom(ctx),
 		trace:         newCallTrace(),
+		seed:          seedFrom(ctx),
+		order:         providerOrderFrom(ctx),
 	}
 	// The choice this call was already made on, if it was. See
 	// [Client.withLaneChoice]: it is carried rather than recomputed because it
@@ -595,10 +635,13 @@ func (c *Client) sendRecovered(ctx context.Context, request *ai.Request, knobs c
 	// [hedgeRace.exhausted]). The request as it stands has already been refused
 	// by the arm that deferred it, so sending it again would pay the same 404 to
 	// learn nothing; what is owed is the climb.
-	if first, owed := ladderOwedFrom(ctx); owed {
+	if first, owed := ladderOwedFrom(ctx); owed && knobs.quotedPrice == nil {
 		return c.recoverFromRefusal(ctx, request, knobs, stream, first)
 	}
 	response, err := c.sendRepaired(ctx, request, knobs, stream)
+	if knobs.quotedPrice != nil {
+		return response, err
+	}
 	if err != nil {
 		// AND IT TRAVELS BACK WHOLE. A 429 the attempt loop ran out of patience
 		// on used to be answered here by walking the fallback models, silently,
@@ -796,6 +839,9 @@ func (c *Client) sendRepaired(ctx context.Context, request *ai.Request, knobs ca
 	}
 	began := logNow()
 	response, err := c.send(ctx, request, knobs, body, stream)
+	if knobs.quotedPrice != nil {
+		return response, err
+	}
 	// Each repair returns here so the next refusal can name a different field.
 	for {
 		if err == nil && response.StatusCode == http.StatusPaymentRequired && knobs.affordable == 0 && !repaired["affordable"] {
@@ -1035,6 +1081,13 @@ func (c *Client) newRequest(messages []ai.Message, options []ai.Option) (*ai.Req
 // and answers one whole JSON completion — and [Client.unstreamable] remembers it
 // from what actually happened, so the fallback is a memo rather than a guess.
 func (c *Client) CompleteWithMessages(ctx context.Context, messages []ai.Message, options ...ai.Option) (response *ai.Response, err error) {
+	if quote, ok := ctx.Value(quoteBudgetContextKey{}).(*QuoteBudget); ok {
+		request, err := c.newRequest(messages, options)
+		if err != nil {
+			return nil, err
+		}
+		return c.completeBudgetedRequest(ctx, quote, request)
+	}
 	// Every failed completion can teach the next encode, including the retry
 	// after an empty thinking-only answer.
 	defer func() {
@@ -1062,7 +1115,9 @@ func (c *Client) CompleteWithMessages(ctx context.Context, messages []ai.Message
 	//
 	// The reading is done inside the call so that the row it writes can SAY what
 	// the answer taught; the decision to do it twice is made here.
-	if relearned {
+	// A quoted call already spent its only admitted request. Preserve the
+	// response and its usage so the caller can settle that paid receipt.
+	if relearned && c.config.quotedTokens == 0 {
 		// Bank the superseded answer before another request can fail or be cut.
 		// Its usage must not be folded into the final answer's context size.
 		noteDiscardedUsage(ctx, response)
@@ -1156,6 +1211,10 @@ func (c *Client) completionInOnePiece(
 			began: logBegan, status: status, served: served, err: err,
 			response: &response, reasoningTokens: reasoningTokens, responseBody: payload,
 		})
+		if knobs.quotedPrice != nil && confirmedQuotedUsage(response.Usage) {
+			c.bill(ctx, c.modelFor(request), &response, knobs.trace)
+			return &response, false, err
+		}
 		c.settle(ctx, c.modelFor(request), &response, receiptRefusalReason, len(responseText(&response)), knobs.trace)
 		return nil, false, err
 	}
@@ -1211,6 +1270,9 @@ func (c *Client) completionInOnePiece(
 		// ([Client.billAnswered]). The bare door banks nothing without usage, so
 		// that charge reached no book at all.
 		c.billAnswered(ctx, c.modelFor(request), &response, len(responseText(&response)), knobs.trace)
+		if knobs.quotedPrice != nil {
+			return &response, false, cut
+		}
 		return nil, false, cut
 	}
 	reasonWord, servedWell := answerOutcome(&response)
@@ -2507,6 +2569,10 @@ func (c *Client) StreamComplete(ctx context.Context, prompt string, options ...a
 			}
 		}()
 
+		if ctx.Value(quoteBudgetContextKey{}) != nil {
+			errs <- ErrQuoteUnsupported
+			return
+		}
 		messages := []ai.Message{{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: prompt}}}}
 		request, err := c.newRequest(messages, append(append([]ai.Option(nil), options...), ai.WithStream()))
 		if err != nil {
@@ -2603,6 +2669,17 @@ func (c *Client) newHTTPRequest(ctx context.Context, request *ai.Request, body [
 }
 
 func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body []byte, stream bool, baseURL string) (*http.Request, error) {
+	if c.config.deniesDataCollection(baseURL) {
+		if baseURL == c.config.BaseURL {
+			body = ensureDataCollectionDeny(body)
+		} else {
+			// The original body can have a tool schema with the same field name.
+			body = rewriteDataCollection(body, true)
+		}
+	} else if baseURL != c.config.BaseURL && c.config.deniesDataCollection(c.config.BaseURL) {
+		// A plan overflow can reuse a body built for the original door.
+		body = rewriteDataCollection(body, false)
+	}
 	endpoint := strings.TrimSuffix(strings.TrimSpace(baseURL), "/") + "/chat/completions"
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
@@ -2618,6 +2695,9 @@ func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	c.applyRequestIdentity(httpRequest)
+	if err := openFactoryJob(httpRequest); err != nil {
+		return nil, err
+	}
 	if apiKey != "" {
 		httpRequest.Header.Set("Authorization", "Bearer "+apiKey)
 	}
@@ -2635,7 +2715,25 @@ func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body
 		// The old header remains for gateways that already consume it.
 		httpRequest.Header.Set("X-Session-Id", routingSessionID(key))
 	}
+	// The Go plan refuses a request without a conversation identity, even
+	// before it looks at the bearer. The cache lineage is that identity for a
+	// session or a leaf; an auxiliary call with no lineage still gets this
+	// client's own stable one rather than a 400.
+	if c.requiresGoPlanSession() {
+		session := CacheKeyFrom(ctx)
+		if session == "" {
+			session = c.sessionID
+		}
+		httpRequest.Header.Set("x-opencode-session", routingSessionID(session))
+	}
 	return httpRequest, nil
+}
+
+// requiresGoPlanSession reports whether this client talks to the Go plan
+// subscription. It is read from the configured source rather than guessed from
+// the address, because another service may share a host.
+func (c *Client) requiresGoPlanSession() bool {
+	return strings.EqualFold(strings.TrimSpace(c.config.SourceID), "opencode-go")
 }
 
 // applyRequestIdentity gives every request this client builds the product's
@@ -2648,6 +2746,7 @@ func (c *Client) applyRequestIdentity(request *http.Request) {
 		return
 	}
 	request.Header.Set("User-Agent", DirectUserAgent)
+	applyFactoryJob(request)
 	// THE HINT AND NOT THE PREFERENCE ANSWER. These headers are read by one
 	// machine's ranking page and by nothing else, so the question really is
 	// "is this that machine" (prefcarry.go says why every other site moved).
@@ -2796,6 +2895,10 @@ type APIError struct {
 	Payment         bool
 	PlanPaused      bool
 	PlanUnavailable bool
+	// OrgDoor says THE ORGANIZATION'S MODEL DOOR wrote this refusal, in its own
+	// sentence, for a person to read (orgdoor.go). It is read off the error
+	// envelope's [DoorKey] field, never off the sentence.
+	OrgDoor bool
 }
 
 // Error keeps the SDK's exact error phrasing, and names the upstream when the
@@ -2974,6 +3077,10 @@ type errorBody struct {
 	Error struct {
 		Message string          `json:"message"`
 		Code    json.RawMessage `json:"code,omitempty"`
+		// Door is who wrote this error when it was not a provider: the
+		// organization's model door writes [OrganizationDoor] here (orgdoor.go).
+		// A provider never sends it, so its absence is the ordinary case.
+		Door string `json:"door,omitempty"`
 		// Metadata is the router's own dialect and is decoded leniently, for
 		// [pacedProviderName]'s reason: a provider that shapes its errors
 		// differently simply leaves these empty and behaves exactly as it did
@@ -3027,6 +3134,7 @@ func apiError(status int, payload []byte) error {
 		failure.Provider = strings.TrimSpace(decoded.Error.Metadata.ProviderName)
 		failure.Raw = clipRaw(decoded.Error.Metadata.Raw)
 		failure.Code = envelopeCode(decoded.Error.Code)
+		failure.OrgDoor = decoded.Error.Door == OrganizationDoor
 	}
 	// THE ONE SHAPE THAT NEEDS NO DOOR. Every other structural fact on this error
 	// depends on what the CLIENT knows — whether this base routes, whether the

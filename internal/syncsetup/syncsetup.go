@@ -30,6 +30,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/dirwatch"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/identity"
+	"github.com/Agent-Field/codeaf/internal/livedoor"
 	"github.com/Agent-Field/codeaf/internal/pair"
 	"github.com/Agent-Field/codeaf/internal/reqsign"
 	"github.com/Agent-Field/codeaf/internal/rotate"
@@ -81,7 +82,10 @@ type Sync struct {
 	// offers, with the pass's lock released: a pass lasts as long as its
 	// uploads keep moving, and the caller counts (CountUnshared) and does its
 	// other sharing work between chats instead of after the whole backlog.
-	BetweenChats      func()
+	BetweenChats func()
+	// phoneBase, when set, is what the phone gate's client sends through instead of the
+	// default transport. A wire test sets it to a recorder; production never does.
+	phoneBase         http.RoundTripper
 	teamsCache        *teamIdentityCache // Guarded by stateMu across vault rounds.
 	teamsShared       bool               // Enabling sharing must restore an already-known vault.
 	removed           atomic.Bool
@@ -111,6 +115,8 @@ type Sync struct {
 	Interval   time.Duration // flush interval
 
 	stateCredentialRefresh uint64 // guarded by stateMu across vault rounds
+	liveBudgetOnce         sync.Once
+	liveBudget             *livedoor.Budget
 }
 
 // Open builds the clients for the relay Resolve names. It answers ok = false
@@ -279,6 +285,7 @@ func (s *Sync) RowsMailAt(ctx context.Context) ([]chatlist.Row, Mail, uint64, er
 			rows[i].AutoOpen = false
 		}
 	}
+	chatlist.WithCrews(rows, l, key)
 	return rows, MailOf(l, s.Device.ID(), key), l.Version, nil
 }
 

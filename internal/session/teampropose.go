@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
@@ -54,6 +57,10 @@ type TeamProposalTeam struct {
 type TeamProposalInput struct {
 	// RequireNaming is the desktop policy; terminal requests retain model fallback.
 	RequireNaming bool `json:",omitempty"`
+	// Priced requests either estimate without a call or use ApprovedPrice.
+	Priced        bool               `json:",omitempty"`
+	ApprovedPrice *TeamProposalPrice `json:",omitempty"`
+	QuoteID       string             `json:",omitempty"`
 	Conversations []TeamProposalConversation
 	Teams         []TeamProposalTeam
 }
@@ -74,10 +81,17 @@ type ProposedAddition struct {
 	Reason  string
 }
 
+// TeamProposalPrice names the priced model and its estimate in US dollars.
+type TeamProposalPrice struct {
+	Model string  `json:"model"`
+	USD   float64 `json:"usd"`
+}
+
 // TeamProposal is one validated answer. CostUSD is the charge reported by
 // usage, absent when the provider did not report it; PromptChars remains for
 // older remote clients.
 type TeamProposal struct {
+	Price       *TeamProposalPrice `json:",omitempty"`
 	New         []ProposedTeam
 	Additions   []ProposedAddition
 	Model       string
@@ -135,6 +149,10 @@ const (
 // it with ctx. An answer that is not the JSON asked for is an error, never an
 // empty proposal; an empty proposal is an answer.
 func (a *Agent) ProposeTeams(ctx context.Context, in TeamProposalInput) (TeamProposal, error) {
+	if !a.beginJournalWork() {
+		return TeamProposal{}, errAgentClosed
+	}
+	defer a.endJournalWork()
 	ask, refs := teamProposePrompt(in)
 	if !in.RequireNaming {
 		ask = strings.Replace(ask, "A conversation may appear in at most one suggestion.", "A conversation may be in several teams.", 1)
@@ -152,12 +170,49 @@ func (a *Agent) ProposeTeams(ctx context.Context, in TeamProposalInput) (TeamPro
 	if closed {
 		return TeamProposal{}, errors.New("the conversation is closed")
 	}
-	// Only a desktop ask requires an explicit naming role. Terminal asks keep
-	// the conversation floor, and one-model mode explicitly chooses that floor.
+	// Only a desktop ask requires a naming model. Naming is background work, so
+	// it floors on the conversation's own model like every other background
+	// seat (internal/roles/background.go): with nothing shipped for the title
+	// seat, an empty floor would refuse every person who never wrote a
+	// small-work row.
 	if in.RequireNaming {
-		if _, err := reader.Resolve(roles.RoleTitle, ""); err != nil {
+		if _, err := reader.Resolve(roles.RoleTitle, model); err != nil {
 			return TeamProposal{}, ErrNoNamingModel
 		}
+	}
+	messages := []ai.Message{textMessage("system", teamProposeSystem), textMessage("user", ask)}
+	var options []ai.Option
+	if in.Priced {
+		call, err := reader.ResolveCall(roles.RoleTitle, model)
+		if err != nil {
+			return TeamProposal{}, ErrNoNamingModel
+		}
+		prompt, completion, _, known := config.CrewCallPriceAt(a.config.ProfileDir)(call.Model)
+		// Use UTF-8 bytes as a conservative prompt estimate and pass the same
+		// output token bound to the approved call.
+		const outputTokens = 2048
+		count, err := provider.QuotedPromptTokenBound(messages)
+		if err != nil {
+			return TeamProposal{}, err
+		}
+		usd := float64(count)*prompt + outputTokens*completion
+		if !known || usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
+			return TeamProposal{}, errors.New("no published price for the naming model")
+		}
+		quote := TeamProposalPrice{Model: call.Model, USD: usd}
+		if in.ApprovedPrice == nil {
+			return TeamProposal{Price: &quote}, nil
+		}
+		if *in.ApprovedPrice != quote {
+			return TeamProposal{}, errors.New("the Organize price changed; request a new estimate")
+		}
+		// Only the quoted model may be charged, even if a fallback is configured.
+		ctx = withErrandPick(ctx, errandPick{model: call.Model, effort: call.Effort})
+		ctx = provider.WithQuoteBudget(ctx, &provider.QuoteBudget{
+			ID: in.QuoteID, Model: quote.Model, USD: quote.USD,
+			PromptPerMillion: prompt * 1e6, CompletionPerMillion: completion * 1e6,
+		})
+		options = append(options, ai.WithMaxTokens(outputTokens))
 	}
 	var cost float64
 	known := true
@@ -169,7 +224,7 @@ func (a *Agent) ProposeTeams(ctx context.Context, in TeamProposalInput) (TeamPro
 		cost += *response.Usage.Cost
 	}
 	response, named, err := a.callRoleChecked(withDetachedUsage(ctx), roles.RoleTitle, model,
-		[]ai.Message{textMessage("system", teamProposeSystem), textMessage("user", ask)},
+		messages,
 		func(response *ai.Response, named string) bool {
 			if _, ok := parseTeamProposal(response.Text(), in, refs); ok {
 				return true
@@ -177,7 +232,7 @@ func (a *Agent) ProposeTeams(ctx context.Context, in TeamProposalInput) (TeamPro
 			charge(response)
 			a.addDetachedUsageAs(response, named, 1, auxRoleTitle)
 			return false
-		})
+		}, options...)
 	if err != nil {
 		return TeamProposal{}, err
 	}

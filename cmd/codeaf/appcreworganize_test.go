@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
@@ -31,6 +33,9 @@ type appOrganizeFake struct {
 }
 
 func (f *appOrganizeFake) ProposeTeams(_ context.Context, in session.TeamProposalInput) (session.TeamProposal, error) {
+	if in.Priced && in.ApprovedPrice == nil {
+		return session.TeamProposal{Price: &session.TeamProposalPrice{Model: "cheap/namer", USD: 0.03}}, nil
+	}
 	f.calls++
 	f.in = in
 	return f.res, f.err
@@ -57,7 +62,11 @@ func TestCrewsOrganizeBothPassesLeaveTheTeamsFileAlone(t *testing.T) {
 	if fake.calls != 0 || *folders.AgentsUnassigned != 5 || *folders.CrewsOpen != 1 || len(folders.New) != 1 || folders.New[0].Folder != "/docs" || folders.New[0].Why != "from the folder" || len(*folders.Quiet) != 1 || (*folders.Quiet)[0].IdleDays != 9 || (*folders.Quiet)[0].Agents != 1 {
 		t.Fatalf("folders %+v; quiet %+v", folders, folders.Quiet)
 	}
-	model, err := b.CrewsOrganize(context.Background(), appwire.OrganizeAsk{Pass: "model"})
+	quote, err := b.CrewsOrganize(context.Background(), appwire.OrganizeAsk{Pass: "model"})
+	if err != nil || quote == nil || quote.Estimate == nil || quote.Estimate.USD != 0.03 || fake.calls != 0 {
+		t.Fatalf("first model request must price without spending: quote %+v, calls %d, err %v", quote, fake.calls, err)
+	}
+	model, err := b.CrewsOrganize(context.Background(), appwire.OrganizeAsk{Pass: "model", Approval: quote.Estimate.Approval})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,9 +79,12 @@ func TestCrewsOrganizeBothPassesLeaveTheTeamsFileAlone(t *testing.T) {
 	if b.crewRun != nil {
 		t.Fatal("organizing started the crew watch")
 	}
+	if _, err := b.CrewsOrganize(context.Background(), appwire.OrganizeAsk{Pass: "model", Approval: quote.Estimate.Approval}); appwireCode(err) != appwire.CodeConflict || fake.calls != 1 {
+		t.Fatalf("reusing approval made a call: %d, %v", fake.calls, err)
+	}
 	for _, failure := range []error{session.ErrNoNamingModel, context.DeadlineExceeded, errors.New("provider failed")} {
 		fake.err = failure
-		_, err = b.CrewsOrganize(context.Background(), appwire.OrganizeAsk{Pass: "model"})
+		_, err = approveOrganize(context.Background(), b)
 		var wire *appwire.Error
 		if !errors.As(err, &wire) {
 			t.Fatal(err)
@@ -96,12 +108,12 @@ func TestCrewsOrganizeProductionNamingLeavesRepairableStoreAlone(t *testing.T) {
 	}
 	teamstest.Write(t, profile, []byte(ovTeams(t, teamstore.Team{ID: "old", Name: "old", Members: []teamstore.Member{{Key: "/elsewhere/transcript.jsonl", Word: "missing handle"}}})))
 	body, stamp := teamstest.JSON(t, profile), teamstore.Stamp(profile)
-	out, err := b.CrewsOrganize(t.Context(), appwire.OrganizeAsk{Pass: "model"})
+	out, err := approveOrganize(t.Context(), b)
 	if after := teamstest.JSON(t, profile); string(after) != string(body) || teamstore.Stamp(profile) != stamp {
 		t.Fatalf("naming repaired the teams before Apply: %s", after)
 	}
-	if err != nil || out.Model == "" {
-		t.Fatalf("production naming: %+v (%v), workspace %s", out, err, workspace)
+	if appwireCode(err) != appwire.CodeConflict || !strings.Contains(err.Error(), provider.ErrQuoteUnsupported.Error()) {
+		t.Fatalf("uncapped route: %+v (%v), workspace %s", out, err, workspace)
 	}
 	if b.crewRun != nil {
 		t.Fatal("naming started a crew watch")
@@ -163,9 +175,9 @@ func TestCrewsOrganizeDiscoversInitiallyUnheldHostBeforeLocalNaming(t *testing.T
 	if b.held(id) {
 		t.Fatal("fixture already held")
 	}
-	out, err := b.CrewsOrganize(t.Context(), appwire.OrganizeAsk{Pass: "model"})
-	if err != nil || out.Model != "test/model" {
-		t.Fatalf("unheld hosted naming: %+v (%v)", out, err)
+	out, err := approveOrganize(t.Context(), b)
+	if appwireCode(err) != appwire.CodeConflict || !strings.Contains(err.Error(), provider.ErrQuoteUnsupported.Error()) {
+		t.Fatalf("hosted quote refusal: %+v (%v)", out, err)
 	}
 }
 
@@ -206,19 +218,36 @@ func organizeProductionBackend(t *testing.T) (*appBackend, string) {
 	b.Close()
 	b = newAppBackend(newAppRecorder(), appOpenInProcess)
 	t.Cleanup(func() { b.Close() })
+	previous := config.CrewCatalog
+	config.CrewCatalog = func() []catalog.Model {
+		return []catalog.Model{{ID: "test/model", PromptPrice: 0.000001, CompletionPrice: 0.000001}}
+	}
+	t.Cleanup(func() { config.CrewCatalog = previous })
 	return b, workspace
 }
 
-func TestCrewsOrganizeProductionRequiresNamingOnlyAtDesktopEntry(t *testing.T) {
+// A desktop organize with no naming row written names on the model the person
+// chose, as every background seat does (internal/roles/background.go). It used
+// to refuse with no_naming_model, which was every person who never opened Task
+// Models; the refusal is still the wire's answer where no model resolves at all.
+func TestCrewsOrganizeProductionNamesOnTheChosenModelWithNoNamingRow(t *testing.T) {
 	b, _ := organizeProductionBackend(t)
-	_, err := b.CrewsOrganize(t.Context(), appwire.OrganizeAsk{Pass: "model"})
+	_, err := approveOrganize(t.Context(), b)
 	var wire *appwire.Error
-	if !errors.As(err, &wire) || wire.Code != appwire.CodeNoNamingModel {
-		t.Fatalf("missing naming role: %v", err)
+	if errors.As(err, &wire) && wire.Code == appwire.CodeNoNamingModel {
+		t.Fatalf("an unwritten naming row refused organize instead of following the chosen model: %v", err)
 	}
 	for _, a := range b.agents {
 		if a.live != nil {
-			t.Fatal("missing naming role opened a conversation")
+			t.Fatal("the model pass opened a conversation")
 		}
 	}
+}
+
+func approveOrganize(ctx context.Context, b *appBackend) (*appwire.OrganizeReply, error) {
+	quoted, err := b.CrewsOrganize(ctx, appwire.OrganizeAsk{Pass: "model"})
+	if err != nil || quoted.Estimate == nil {
+		return quoted, err
+	}
+	return b.CrewsOrganize(ctx, appwire.OrganizeAsk{Pass: "model", Approval: quoted.Estimate.Approval})
 }

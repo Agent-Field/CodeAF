@@ -48,6 +48,10 @@ func TestFactoryTLSConfigRefusesInPlainWords(t *testing.T) {
 		{"domain with scheme", factoryHostConfig{Domain: "https://factory.example.com"}, "0.0.0.0:443", "", "domain must be a host name"},
 		{"domain with port", factoryHostConfig{Domain: "factory.example.com:443"}, "0.0.0.0:443", "", "domain must be a host name"},
 		{"auto for an address", factoryHostConfig{TLS: "auto", Domain: "192.0.2.1"}, "0.0.0.0:443", "", "will not issue one for an IP address"},
+		{"localhost with a certificate of its own", factoryHostConfig{TLS: "files", Domain: "localhost", CertFile: "c.pem", KeyFile: "k.pem"}, "127.0.0.1:8443", factoryTLSFiles, ""},
+		{"localhost with an implied certificate", factoryHostConfig{Domain: "localhost", CertFile: "c.pem", KeyFile: "k.pem"}, "127.0.0.1:8443", factoryTLSFiles, ""},
+		{"localhost with auto", factoryHostConfig{TLS: "auto", Domain: "localhost"}, "0.0.0.0:443", "", "domain: localhost needs tls: files"},
+		{"localhost behind a proxy", factoryHostConfig{TLS: "off", Domain: "localhost"}, "127.0.0.1:7420", "", "domain: localhost needs tls: files"},
 		{"files without files", factoryHostConfig{TLS: "files"}, "0.0.0.0:443", "", "tls: files needs cert_file and key_file"},
 		{"half a pair", factoryHostConfig{CertFile: "c.pem"}, "0.0.0.0:443", "", "cert_file and key_file go together"},
 		{"certificate with auto", factoryHostConfig{TLS: "auto", Domain: "factory.example.com", CertFile: "c", KeyFile: "k"}, "0.0.0.0:443", "", "read only when tls is files, and tls is auto"},
@@ -305,5 +309,49 @@ func TestFactoryHTTPDoorRedirectsToHTTPSExceptTheChallenge(t *testing.T) {
 	other.ServeHTTP(w, httptest.NewRequest("POST", "http://factory.example.com/access", nil))
 	if w.Header().Get("Location") != "https://factory.example.com:8443/access" {
 		t.Fatalf("redirect off 443 = %q", w.Header().Get("Location"))
+	}
+}
+
+// Contract item 6 of the overnight fixes: a server that serves plain HTTP on
+// every interface warns about it at start, unless the operator listed a proxy
+// that serves HTTPS in front of it. Both halves go through the host config and
+// the real start, so the words the operator writes are what is judged.
+func TestPlainHTTPWarningIsQuietOnlyBehindATrustedProxy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		proxies []string
+		warns   bool
+	}{
+		{"no proxy listed keeps the warning", nil, true},
+		{"a proxy listed as a range is quiet", []string{"172.16.0.0/12"}, false},
+		{"a proxy listed as one address is quiet", []string{"10.1.2.3"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(home.EnvVar, t.TempDir())
+			dir := t.TempDir()
+			st, err := store.Open(filepath.Join(dir, "store"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, err := net.Listen("tcp", "0.0.0.0:0")
+			if err != nil {
+				t.Skipf("no wildcard listener on this machine: %v", err)
+			}
+			cfg := factoryHostConfig{TLS: factoryTLSOff, TrustedProxies: tc.proxies}
+			secure, err := resolveFactoryTLS(cfg, l.Addr().String(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.secure = &secure
+			s, err := startFactoryService(context.Background(), st, factory.LocalSeam(st, time.Now()), l, "floor-secret", "", cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(s.close)
+			warned := slices.ContainsFunc(s.notes, func(n string) bool { return strings.Contains(n, "warning: serving plain HTTP on ") })
+			if warned != tc.warns {
+				t.Fatalf("warned = %v, want %v; notes: %q", warned, tc.warns, s.notes)
+			}
+		})
 	}
 }

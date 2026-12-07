@@ -482,8 +482,8 @@ model call; prompt tokens still follow your provider's cache pricing.
 The one model call is the pass after each turn you finish: it reads the exchange
 once, keeps the conversation's own running summary of where the work stands, and
 — when noticing is on — may keep one line. It runs on the **reflex** row in
-`/settings` → Models (`google/gemini-2.5-flash` by default; nothing set means the
-conversation's own model), sends no token ceiling or reasoning switch, and is
+`/settings` → Models (empty by default, which means the conversation's own
+model), sends no token ceiling or reasoning switch, and is
 charged to the session total, so `/cost` includes it. An answer it cannot read
 costs one repair. An empty or unavailable helper is skipped for that chat;
 recovery tries the configured **small work** model, then the current chat model,
@@ -661,7 +661,7 @@ one line on a failed row is the whole of what it says.
 
 ## Are my memories shared across computers? Does /remember work on my other computer — hand edited memories follow my paired computers, memory missing on the new laptop
 
-Shared memories wait for hosted sync storage approval (Settings → Devices → sync storage). A self-hosted sync service with `--store` needs no request. A chat's own memory history moves with the chat.
+Shared memories wait for hosted relay storage approval (Settings → Devices → relay storage). A self-hosted relay with `--store` needs no request. A chat's own memory history moves with the chat.
 
 Person and project memory follow your paired computers through the encrypted vault within one sync round, including hand-edited lines in the Memory place and lines written by older chats. No chat needs to be continued first. Concurrent edits of different lines both survive; for the same line the later edit wins, including forgetting a line. The service receives ciphertext only.
 
@@ -669,7 +669,7 @@ Machine-scoped memories describe one computer and stay there. An unpaired home s
 
 ## Memory in older local conversations and new moving chats
 
-On the hosted sync service, the memory that syncs through the encrypted vault waits for sync storage approval (Settings → Devices → sync storage); a chat's own memory history moves with the chat.
+On the hosted relay, the memory that syncs through the encrypted vault waits for relay storage approval (Settings → Devices → relay storage); a chat's own memory history moves with the chat.
 
 Memories use the local store on each computer. After pairing, an older conversation gets an independent movable copy with its earlier memory history sealed into `.cell/memories.jsonl`; the original is untouched. Person and project memory also sync independently through the encrypted vault.
 
@@ -677,9 +677,9 @@ Memories use the local store on each computer. After pairing, an older conversat
 
 The desktop's Library reads the same opt-in, profile-wide knowledge vault as
 Memory → Knowledge in the terminal. Saved memory remains separate. Starting a
-Library build enables knowledge capture. The default knowledge model is
-DeepSeek v4.1 Flash (`deepseek/deepseek-v4.1-flash`); a model chosen in
-Settings is kept across builds and is shared with the terminal. Library does not
+Library build enables knowledge capture. The Library is built with the model you
+chose to talk to; a knowledge model chosen in Settings overrides that, is kept
+across builds, and is shared with the terminal. Library does not
 change the model of an ordinary chat.
 
 Search reads the full-text index without a model call. Ask the Library uses the
@@ -697,16 +697,55 @@ Recall follows your choice across older notes that shared the claim. Changes
 keeps the replaced account’s source chat reachable.
 Deleting a guide suppresses it in later builds and does not delete its chats.
 
-Keep in Library admits a selected passage from a saved agent reply immediately;
-it still needs existing knowledge consent. Use in chat opens a draft with a
+Keep in Library admits a selected passage from a saved agent reply immediately,
+whether or not learning is on: it is your choice, so it never waits on learning.
+Use in chat opens a draft with a
 bounded excerpt and its Library address. The chat can also use
 `search_knowledge` and `read_knowledge` to consult the current guide.
+
+## Add a workstream file to the Library (keep a file, save a document to knowledge)
+
+In the desktop app, a document or text file in a workstream's Files has "Add to Library"
+in its right-click menu. It keeps the file's words in your
+Library, the same profile-wide vault the terminal's Knowledge reads, and they
+are written into its guides. A note shows for five seconds with Undo;
+nothing is kept if you press it.
+
+Add to Library never depends on **learn from chats and jobs**. With learning
+on, the Library's build writes the file in with everything else. With learning
+off, that one file is written in on its own, with your Library model and your
+key, and no chat is read. A file over 64000 characters
+is refused. Adding the same file again with the same words does nothing new;
+after you edit the file, adding it keeps the new words beside the old. A guide
+built from a file leads back to that file, not to a chat. Removing a file from
+Files does not take its words out of the Library; delete the guide for that.
+The Library can search kept files before learning has written a guide, and
+search their published citations once learning has processed them. Opening
+the original file uses the workstream’s usual access rules.
+The other way round, a Files shortcut can open a Library page: Copy Link on
+the page, then New › Shortcut to a File Elsewhere… in Files, and paste it.
+
+## From your chats — what the Library learned by itself, and removing it
+
+The Library fills two ways. What you add on purpose — Add to Library on a
+workstream file, Keep in Library on a passage — goes in whatever learning says.
+What **learn from chats and jobs** adds by itself, reading your saved chats, is
+marked **From your chats**: on the guide's row in its collection, and on the
+guide itself, where **Remove from Library** takes it out (the chats it came
+from stay). Delete Page… in the guide's ⋯ menu does the same for any guide.
+
+Learning is opt-in, and it never reads a workstream's conversations — its Afi
+or its chats. Their work belongs in that workstream's Files, so a suggestion
+you dropped there never reaches the Library; only Add to Library takes a
+workstream's words there.
 
 ## Library disagreements in Inbox and Later
 
 The desktop sidebar separates Home from To review. Collections start
 collapsed; opening a guide reveals its collection and topic. To review opens
 the review list without putting that queue above the collection tree.
+Learned collections named for a workspace path show the folder name, or `~`
+for your home directory. Each workspace keeps its own collection.
 
 A guide with two conflicting accounts also appears as a question in Inbox.
 Open it to compare the source chats and keep an account. Later keeps the question
@@ -717,10 +756,13 @@ either Library or the terminal removes its Inbox question.
 
 ## Home, Library questions, cross-links and numbered sources
 
-Home starts with “Ask anything about your Library…”: an explicit question uses
-the saved guides and your Library model, even while learning is paused. Answers
-include sources; Continue with an agent opens a draft with the question, answer
-and cited pages. An answer without enough saved evidence offers the agent handoff.
+Home starts with “Ask anything about your Library…”. A question searches saved
+guides and shows the model, how many pages it will read, and the maximum price.
+Choose **Approve and ask** within two minutes to run it. If the selected pages
+or price ceiling change, get a fresh estimate. Asking from a guide uses that
+guide. You can ask while learning is paused. Answers cite a page and section
+with an excerpt you can verify. Continue in a chat opens a draft with the
+question, answer and cited pages.
 
 Collections remain available for browsing. A collection groups guides by topic and lets you find
 a guide by its title or summary without a model call. The collection's saved
@@ -758,3 +800,10 @@ Use `/remember` to recreate the rules you still want at their intended scope;
 use `/automations` for schedules. No rules or schedules are imported automatically.
 A remote home has its own report and acknowledgement; headless work does not
 consume the notice. A home with no old items says nothing.
+
+## Add a memory note directly from Settings
+
+A desktop client that offers **Add a note** in Settings can save a line for you
+everywhere, without opening a chat. Your profile's `remember` permission must
+allow the write. The note appears under your saved memories and can be forgotten
+there. Writing it makes no model call.

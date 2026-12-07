@@ -96,6 +96,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/providerhttp"
 	"github.com/Agent-Field/codeaf/internal/redact"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/store"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
@@ -1379,7 +1380,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 			// the turn's (memory.go). Nobody is waiting for it and nothing it
 			// finds reaches this turn; a line it keeps is said on the standing
 			// lane, and a failure once per window.
-			a.learnFromTurn(user, answer)
+			a.learnFromTurnWithContext(ctx, user, answer)
 			return true
 		}
 
@@ -1510,7 +1511,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 		// order they finished: the pairing with tool_call_id is by id, but the
 		// transcript a later step reads is a narrative.
 		for index, call := range calls {
-			a.recordToolResult(ai.Message{
+			a.recordToolResult(call.Function.Name, ai.Message{
 				Role:       "tool",
 				ToolCallID: call.ID,
 				Content:    []ai.ContentPart{{Type: "text", Text: results[index].text}},
@@ -2244,6 +2245,9 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		belt, must := a.turnBelt()
 		response, err := a.completeWithModel(attemptCtx, purpose, messages, model, belt...)
 		cause := a.endGeneration(generation)
+		if isGoogleRouteRefusal(err) {
+			return nil, model, googleRouteRefusal{}
+		}
 		if errors.Is(cause, errSteerCut) {
 			return response, model, errSteerCut
 		}
@@ -2898,7 +2902,7 @@ func retryNews(model string, spent int, verdict taxonomy.Verdict, cut *provider.
 func (a *Agent) nextFallback(ctx context.Context, origin string, hopped []string) (string, bool) {
 	if pair, ok := requestConversationModels(ctx); ok {
 		fallback := strings.TrimSpace(pair.Fallback)
-		if a.config.OneModel || fallback == "" || fallback == origin || len(hopped) > 0 {
+		if a.fallbackRefused() || fallback == "" || fallback == origin || len(hopped) > 0 {
 			return "", false
 		}
 		return fallback, true
@@ -3166,6 +3170,9 @@ func transportWordsFor(verdict taxonomy.Verdict, keySource string) string {
 	return said
 }
 
+// dataPolicyEnding explains the routing restriction and names the next action.
+const dataPolicyEnding = "no provider serving this model promises not to keep or train on your data, and codeaf only uses providers that do. pick another model with /model"
+
 // terminalFailureWords preserves endings whose typed error carries
 // a more useful action than the generic transport taxonomy can. The service is
 // resolved by [Agent.failureServiceWord], from the same source set that built
@@ -3180,7 +3187,21 @@ func terminalFailureWords(err error, service string) (string, bool) {
 	if paused, ok := provider.PlanPauseFrom(err); ok {
 		return provider.PlanPauseSentence(paused.Reset, paused.OverflowDoor), true
 	}
+	if provider.DataPolicyRefusal(err) {
+		return dataPolicyEnding, true
+	}
 	refusal, ok := provider.RefusalFrom(err)
+	// THE ORGANIZATION'S OWN LIMIT IS NOT A SERVICE'S REFUSAL. A hosted chat that
+	// reached the limit the organization set is told so by the organization's
+	// model door in a finished sentence, and that sentence is the whole answer: put
+	// behind "<service> accepted the key but the account cannot pay" it blamed the
+	// vendor and the person's own account, and it needs no service at all
+	// (provider/orgdoor.go). It is read before the service check for that reason.
+	if ok {
+		if said, own := refusal.OrgLimitWords(); own {
+			return said, true
+		}
+	}
 	if !ok || !refusal.AccountCannotPay() || strings.TrimSpace(service) == "" {
 		return "", false
 	}
@@ -3800,6 +3821,7 @@ func (a *Agent) runToolsWarm(ctx context.Context, ep *episode, calls []ai.ToolCa
 		// there for a person who asks to see it anyway.
 		a.sendBeltStep(ctx, hub, Event{
 			Kind:         EventToolEnd,
+			References:   replyrefs.Read(call.Function.Name, results[index].text),
 			ToolInvoked:  results[index].invoked,
 			MediaAttempt: results[index].attempt,
 			ToolProcess:  results[index].process,
@@ -3916,7 +3938,7 @@ func (a *Agent) executeRecorded(ctx context.Context, tool bare.Tool, args json.R
 		// A COMMAND THE FENCE STOPPED SAYS SO, in the one sentence the model and
 		// the person both read, under the command's own error.
 		if isError && err == nil && a.config.fence() != nil {
-			text = procexec.WithFenceLine(text)
+			text = a.config.fence().WithNote(text)
 		}
 		return []byte(text), isError || err != nil
 	})
@@ -3931,6 +3953,16 @@ func (a *Agent) executeRecorded(ctx context.Context, tool bare.Tool, args json.R
 
 // dispatchTool is the dispatch itself: find the hand, ask the doors, run it.
 func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, call ai.ToolCall, rendered string) toolResult {
+	// A stale or invented tool name still reaches the same route refusal.
+	if line := a.googleToolRefusal(call.Function.Name); line != "" {
+		return toolResult{text: line, isError: true, harness: true}
+	}
+	switch call.Function.Name {
+	case "generate_image", "generate_video", "generate_music", "speak":
+		if err := a.googleMediaRefusal(); err != nil {
+			return toolResult{text: err.Error(), isError: true, harness: true}
+		}
+	}
 	if err := a.jobBudgetBlock(); err != nil {
 		return a.finishToolResult(ep, call, toolResult{text: err.Error(), isError: true, harness: true})
 	}
@@ -3964,6 +3996,9 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		// citizen's rewrite is what runs — and the TOOL is the one dispatch already
 		// found, because the name is what got us here.
 		args := json.RawMessage(running.Function.Arguments)
+		if line := a.googleToolRefusal(call.Function.Name); line != "" {
+			return toolResult{text: line, isError: true, harness: true}
+		}
 		// A read for bytes this conversation already has is answered from above,
 		// not from the disk (heldreads.go) — the gate above already judged it.
 		if pointer, held := a.heldClaim(call.Function.Name, args); held {
@@ -3976,7 +4011,7 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		// somehow, and the id on the row is the only handle it has (promote.go).
 		// It is set at this chokepoint rather than per tool, so the early warm
 		// start carries it exactly as the batch does.
-		callCtx := withCallID(ctx, call.ID)
+		callCtx := a.withMediaTask(withCallID(ctx, call.ID))
 		if hub != nil && (a.config.LiveToolOutput || a.liveOutputWanted.Load() > 0) {
 			callCtx = bare.WithBashOutput(callCtx, &shellOutput{hub: hub, id: call.ID, tool: call.Function.Name, bytes: liveToolOutputBytes, lines: liveToolOutputLines})
 		}
@@ -4194,6 +4229,8 @@ var glossField = map[string]string{
 	// A manager's look at one member, and the member a stop is aimed at.
 	"team_read": "handle",
 	"team_stop": "handle",
+	// A link is what was linked.
+	"team_link": "ref",
 }
 
 // glossFields is [glossField] for the calls where ONE argument is not enough to
@@ -4561,9 +4598,12 @@ type bankedCall struct {
 	remote *remoteUsage
 	used   Usage
 	model  string
-	role   string
-	lane   laneFacts
-	ledger bool
+	// requested is the id the call asked for, when it may differ from model
+	// (a floating alias the provider resolved); empty is nobody said.
+	requested string
+	role      string
+	lane      laneFacts
+	ledger    bool
 	// late says this money reached the books after the turn that spent it had
 	// already ended. It still belongs in the session and the machine ledger, but
 	// the RUNNING turn's share must not move for money spent by an earlier one.
@@ -4708,7 +4748,7 @@ func (a *Agent) reconciled(receipt provider.Reconciled) {
 		price = ""
 	}
 	a.bank(bankedCall{
-		used: used, model: receipt.Model, lane: lane, ledger: true,
+		used: used, model: receipt.Model, requested: receipt.Requested, lane: lane, ledger: true,
 		late: true, unpriced: receipt.PriceMissing, reconciled: !receipt.Interim, role: receipt.Tag, generationID: receipt.Ref,
 		billing: receipt.Billing, price: price,
 	})
@@ -4808,7 +4848,7 @@ func (a *Agent) addUsage(turn *Usage, response *ai.Response, model, served strin
 	if len(runIDs) > 0 {
 		run = runIDs[0]
 	}
-	a.bank(bankedCall{generationID: response.ID, used: call, model: answered, lane: lane, ledger: true, turn: true, context: context, role: string(a.config.crewRole), run: run, billing: billing, price: usagePriceProvider})
+	a.bank(bankedCall{generationID: response.ID, used: call, model: answered, requested: model, lane: lane, ledger: true, turn: true, context: context, role: string(a.config.crewRole), run: run, billing: billing, price: usagePriceProvider})
 
 	// AND THE TURN KEEPS THE SAME SHARE PER ANSWERING MODEL, under the very
 	// name the row above banks, so a turn that hopped seals one usage line per
@@ -5446,6 +5486,10 @@ func (a *Agent) compactWithPolicyResult(ctx context.Context, hub *eventHub, poli
 	belt := a.beltTokens()
 
 	a.mu.Lock()
+	if a.closed || a.journalClosing {
+		a.mu.Unlock()
+		return false, "", errAgentClosed
+	}
 	if a.compacting {
 		a.mu.Unlock()
 		return false, "", ErrCompactionInFlight
@@ -5498,6 +5542,15 @@ func (a *Agent) compactWithPolicyResult(ctx context.Context, hub *eventHub, poli
 	seq := a.passSeq + 1
 	if summaryWanted(policy, pass, a.transcriptTokensLocked()) {
 		plan, short, ok := a.planSummaryLocked(policy)
+		if ok && a.hasGoogleData() {
+			healthy := a.healthyModelFor(ctx, purposeSummary, plan.model, func() string { return a.model })
+			if googleClientSafe(a.googleServiceLocked(healthy)) {
+				plan.model = healthy
+				plan.address, plan.source = a.summaryEndpointLocked(healthy)
+			} else if !googleClientSafe(a.googleServiceLocked(plan.model)) {
+				ok = false
+			}
+		}
 		why = short
 		if ok {
 			attempted = true
@@ -6161,9 +6214,15 @@ func (a *Agent) addUsageAs(response *ai.Response, model string, calls int, role 
 	if noted {
 		price = usagePriceProvider
 	}
-	a.bank(bankedCall{generationID: response.ID, used: aux, model: model, role: role, ledger: ledger, late: len(detached) > 0 && detached[0], billing: billing, price: price})
+	// The row names the model that answered, as [Agent.addUsage]'s does, and
+	// keeps the one asked for beside it.
+	answered := strings.TrimSpace(response.Model)
+	if answered == "" {
+		answered = strings.TrimSpace(model)
+	}
+	a.bank(bankedCall{generationID: response.ID, used: aux, model: answered, requested: model, role: role, ledger: ledger, late: len(detached) > 0 && detached[0], billing: billing, price: price})
 	// The write is outside the lock for the reason [Agent.sealTurn]'s is: the
 	// file has its own, and holding the agent's across a disk write would put
 	// every reader of the session's totals behind it.
-	a.file.appendUsage(aux, model, true, role, !ledger)
+	a.file.appendUsage(aux, answered, true, role, !ledger)
 }

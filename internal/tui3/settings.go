@@ -157,7 +157,7 @@ var settingUI = map[string]settingMeta{
 	},
 	// ── Session ─────────────────────────────────────────────────────────────
 	config.KeyToolApprovalMode: {
-		tab: tabSafety, label: "ask before running", widget: widgetCycle,
+		tab: tabSafety, label: "tool approvals", widget: widgetCycle,
 		about: "what happens when the model asks to run a tool. Dangerous shell " +
 			"commands are asked about whichever way this is set.",
 	},
@@ -195,6 +195,10 @@ var settingUI = map[string]settingMeta{
 	config.KeyBashBackgroundAfter: {
 		tab: tabSafety, label: "background after", widget: widgetText,
 		about: config.BashBackgroundAfterHint,
+	},
+	config.KeyFactoryCommandTimeout: {
+		tab: tabSafety, label: "factory command limit", widget: widgetText,
+		about: config.FactoryCommandTimeoutHint,
 	},
 	// THE FOUR ssh ROWS ARE THE MACHINE'S AND NOT THE CONVERSATION'S, and that
 	// is a correction. They sat under Session for four waves on the argument
@@ -520,6 +524,14 @@ var settingUI = map[string]settingMeta{
 	config.KeyIdleHandoff: {
 		tab: tabWorkspace, label: "idle handoff", widget: widgetToggle,
 		about: config.IdleHandoffHint,
+	},
+	// REMOTE CONTROL SITS ON THE DEVICES TAB, below the computers it is about
+	// (settings_devices.go). It is a registry row like the ones above, so the
+	// toggle, the write and the "set by CODEAF_REMOTE_CONTROL" note are the code
+	// every other switch already runs.
+	config.KeyRemoteControl: {
+		tab: tabDevices, label: "remote control", widget: widgetToggle,
+		about: config.RemoteControlHint,
 	},
 	// The three rows Google and Slack connections are signed with. They belong on this tab
 	// and not under Providers because they are not about which model answers
@@ -1602,6 +1614,11 @@ func (s *sheet) build() {
 			if !ok || meta.tab != title || crewSeatKey(row.Key) {
 				continue
 			}
+			// THE SWITCH FOR REACHING OTHER COMPUTERS IS ABSENT WHEN THEY CANNOT BE
+			// REACHED, in a search as on the tab (settings_devices.go).
+			if row.Key == config.KeyRemoteControl && s.devicesUnavailable() != "" {
+				continue
+			}
 			score, hit, at, n := s.settingMatch(row, meta, title, terms)
 			if !hit {
 				continue
@@ -1908,8 +1925,15 @@ func (s *sheet) changed(item sheetItem) bool {
 		return false
 	}
 	value := item.row.Value()
-	if raw, ok := s.farTeamValue(item.row.Key); ok {
+	raw, far := s.farTeamValue(item.row.Key)
+	if far {
 		value = raw
+	}
+	// A row whose blank default follows the connected providers reads
+	// differently on this profile than on the untouched one, so it is changed
+	// only when the profile holds a value of its own.
+	if !far && config.FollowsProviders(item.row.Key) {
+		return config.WrittenAt(s.profileDir, item.row.Key)
 	}
 	was, known := s.defaults[item.row.Key]
 	return known && was != value
@@ -2321,7 +2345,7 @@ func (a *app) sheetKey(msg tea.KeyPressMsg) (cmd tea.Cmd, took bool) {
 	}
 	s := &a.sheet
 	defer a.touch()
-	if s.dev != nil && s.dev.removing != nil {
+	if s.dev != nil && s.dev.confirming() {
 		cmd, _ := s.dev.key(a, msg.String())
 		return cmd, true
 	}
@@ -2406,29 +2430,23 @@ func (a *app) sheetKey(msg tea.KeyPressMsg) (cmd tea.Cmd, took bool) {
 
 	case "enter":
 		return a.activate(), true
-	case "r":
+	case "r", "n", "w", "t", "a":
+		key := msg.String()
 		if s.onDevices() && !s.searching() && s.devicesUnavailable() == "" {
 			if s.dev != nil && s.dev.loaded {
 				s.syncDeviceCursor()
+				if key == "a" {
+					cmd, _ := s.dev.key(a, key)
+					return cmd, true
+				}
 				if item, ok := s.current(); ok && item.dev != nil && !item.dev.add && !item.dev.storage && !item.dev.unavailable {
-					return a.revoke(s.dev), true
+					cmd, _ := s.dev.key(a, key)
+					return cmd, true
 				}
 			}
 			return nil, true
 		}
-		s.query.insert("r")
-		s.build()
-	case "n":
-		if s.onDevices() && !s.searching() && s.devicesUnavailable() == "" {
-			if s.dev != nil && s.dev.loaded {
-				s.syncDeviceCursor()
-				if item, ok := s.current(); ok && item.dev != nil && !item.dev.add && !item.dev.storage && !item.dev.unavailable {
-					s.dev.startNaming()
-				}
-			}
-			return nil, true
-		}
-		s.query.insert("n")
+		s.query.insert(key)
 		s.build()
 	case " ", "space":
 		// A SPACE WHILE A SEARCH IS TYPED IS A WORD IN THE QUERY and not a

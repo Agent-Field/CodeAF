@@ -462,6 +462,9 @@ func (a *Agent) imageSense(ctx context.Context, memo *senseMemo, shown, absolute
 	if cached, ok := memo.get(key); ok {
 		return cached.note + piReadLaw(a.resultCaps(), cached.text, offset, limit), false, nil
 	}
+	if err := a.checkUnquotedSideCall(ctx); err != nil {
+		return err.Error(), true, nil
+	}
 
 	answer, err := a.senseOneShot(ctx, seer, senseDoing(senseImage, shown), senseImagePrompt,
 		ai.ContentPart{Type: "image_url", ImageURL: &ai.ImageURLData{URL: dataURL(entry.mediaType, data)}})
@@ -524,6 +527,9 @@ func (a *Agent) audioSense(ctx context.Context, memo *senseMemo, shown, absolute
 	if cached, ok := memo.get(key); ok {
 		return cached.note + piReadLaw(a.resultCaps(), cached.text, offset, limit), false, nil
 	}
+	if err := a.checkUnquotedSideCall(ctx); err != nil {
+		return err.Error(), true, nil
+	}
 
 	var failures []string
 	// thin is rung 1's answer when it was too little to be believed on its own.
@@ -532,6 +538,9 @@ func (a *Agent) audioSense(ctx context.Context, memo *senseMemo, shown, absolute
 	var thin senseReading
 
 	if scribe != "" {
+		if err := a.googleMediaRefusal(); err != nil {
+			return err.Error(), true, nil
+		}
 		response, err := a.config.Media.Transcribe(ctx, provider.TranscriptionRequest{
 			Model:    scribe,
 			Data:     data,
@@ -667,6 +676,9 @@ func (a *Agent) videoSense(ctx context.Context, memo *senseMemo, shown, absolute
 	key := senseKey(data, "video", watcher)
 	if cached, ok := memo.get(key); ok {
 		return cached.note + piReadLaw(a.resultCaps(), cached.text, offset, limit), false, nil
+	}
+	if err := a.checkUnquotedSideCall(ctx); err != nil {
+		return err.Error(), true, nil
 	}
 
 	answer, err := a.senseOneShot(ctx, watcher, senseDoing(senseVideo, shown), senseWatchPrompt,

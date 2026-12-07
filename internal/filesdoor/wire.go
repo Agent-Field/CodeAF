@@ -35,6 +35,7 @@ const (
 	typeGetFrame   byte = 4
 	typeSecrets    byte = 5 // a chat's secret files, one sealed page at a time (secrets.go)
 	typeChatTitles byte = 6
+	typeChatStart  byte = 7
 
 	// answerBit turns a request type into the type of its answer.
 	answerBit byte = 0x80

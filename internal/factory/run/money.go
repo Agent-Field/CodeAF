@@ -188,6 +188,9 @@ func ChatRefusal(it factory.Item) string {
 	if it.DoneHow == "closed_locally" {
 		return "job closed locally; Reopen to continue with its work and spending kept"
 	}
+	if q := it.ModelQuote; q != nil && q.Hold != "" {
+		return "model quote held; approve a fresh quote before continuing"
+	}
 	spent := factory.JobLifetimeSpent(it)
 	if it.Cap <= 0 || spent < it.Cap {
 		return ""

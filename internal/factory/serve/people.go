@@ -181,7 +181,7 @@ func (h *Handler) person(w http.ResponseWriter, r *http.Request) {
 		if factory.NormalizeHandle(member.Handle) != handle {
 			continue
 		}
-		known, p.Role = true, "member"
+		known = true
 		if p.Name == "" {
 			p.Name = member.Name
 		}
@@ -194,10 +194,16 @@ func (h *Handler) person(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The connected host is a member even when it has no device-flow session.
+	host := false
 	if h.seam.GitHub != nil {
 		if link, err := h.link(r); err == nil && factory.NormalizeHandle(link.Login) == handle {
-			known, p.Role = true, "member"
+			known, host = true, true
 		}
+	}
+	// A joined member's role is the operator's word (owner, admin or member);
+	// everyone outside the organization keeps "outside".
+	if known && (host || h.isMember(handle)) {
+		p.Role = h.roleOf(handle)
 	}
 	for repo, owners := range rules {
 		for _, owner := range owners {
@@ -235,7 +241,7 @@ func (h *Handler) person(w http.ResponseWriter, r *http.Request) {
 	// Another person's card keeps its job counts and status, never a machine.
 	var machines []api.Machine
 	if h.machineViewer(r) == handle {
-		if machines, err = h.viewerMachines(handle); h.failed(w, err) {
+		if machines, err = h.viewerMachines(h.machineOwners(r, handle)); h.failed(w, err) {
 			return
 		}
 	}

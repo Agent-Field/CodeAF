@@ -24,7 +24,7 @@ func StampSteps(it *factory.Item, f File) bool { return StampRecipe(it, f.Recipe
 // own, and the job then ran the built-in list with the edit, dropping the
 // repository's pipeline it was meant to run.
 func StampRecipe(it *factory.Item, recipe factory.Recipe) bool {
-	if it.FromJob > 0 || it.Stream != nil || len(it.Adapted) > 0 || !sameSteps(it.Stages, factory.DefaultRecipe().For(it.Kind)) {
+	if (it.SelectedPipeline != "" && it.SelectedPipeline != "default") || it.FromJob > 0 || it.Stream != nil || len(it.Adapted) > 0 || !sameSteps(it.Stages, factory.DefaultRecipe().For(it.Kind)) {
 		return false
 	}
 	want := recipe.For(it.Kind)
@@ -32,6 +32,7 @@ func StampRecipe(it *factory.Item, recipe factory.Recipe) bool {
 		return false
 	}
 	it.Stages = factory.CopyStages(want)
+	it.SelectedPipeline = "default"
 	return true
 }
 

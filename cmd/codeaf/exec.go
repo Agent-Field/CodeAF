@@ -158,6 +158,12 @@ func runExec(args []string) error {
 	if err != nil {
 		return err
 	}
+	// THE RUN'S MACHINERY LANDS IN --dir ON THIS DOOR, and in a git repository
+	// that is the person's own: the turn trace holds the commands and replies of
+	// the run, and an untracked folder of it is one `git add -A` from being
+	// published. The folders stay where the run and its receipts read them; the
+	// repository is told to leave them out of `git status`.
+	space.KeepScratchOutOfGit()
 	// AN EXEC RUN'S COMMANDS ARE FENCED to its workspace (fence.go). The seat
 	// replaces the host seat the context was opened with.
 	fence, err := unattendedFence(space.Root(), settings.ProfileDir)

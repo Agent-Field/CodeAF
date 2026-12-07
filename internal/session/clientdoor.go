@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -11,9 +12,11 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/claudemodel"
 	account "github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
 type modelAccount struct {
@@ -256,6 +259,17 @@ func (c Config) routingInForce() provider.RoutingStrategy {
 	return provider.RoutingNow()
 }
 
+// fallbacksNow is the fallback chain for a client built now:
+// [Config.ModelFallbacksNow] when the launch installed it, else the chain read
+// at launch. Every client a session builds reads it, the automation judge's
+// included, so a provider connected after launch reaches them all.
+func (c Config) fallbacksNow() []string {
+	if c.ModelFallbacksNow != nil {
+		return c.ModelFallbacksNow()
+	}
+	return c.ModelFallbacks
+}
+
 // newProviderClient is construction shared by New and a live cross-service
 // switch. The same routing and fallback seams must survive replacement; a
 // second, smaller constructor would silently change how the next turn runs.
@@ -266,7 +280,7 @@ func newProviderClient(config Config, model string) (*provider.Client, error) {
 	// installed, live, on every call ([Config.Routing] says why). A caller that
 	// really carries a row of its own still hands it down and still wins.
 	settings.Routing = provider.StaticRouting(config.Routing)
-	settings.Fallbacks = config.ModelFallbacks
+	settings.Fallbacks = config.fallbacksNow()
 	settings.NearestModels = config.NearestModels
 	client, err := provider.NewClient(settings)
 	if err != nil {
@@ -762,11 +776,56 @@ func (a *Agent) endpointPatience(model string) float64 {
 	return lanes.PatienceFor(service.Address, service.Source.ID)
 }
 
+// summaryPatience is the factor on one summary request's bound.
+//
+// CLAUDE CODE IS NOT A MODEL SERVER ON THE PERSON'S MACHINE. Its sentinel
+// address ends in `.local`, so under `auto` it reads as local and every bound
+// is stretched ten times ([lanes.LocalPatience]) — the allowance for a GPU box
+// prefilling a long prompt at a hundred tokens a second. A summary through it
+// is one `claude -p` to a hosted model, and the stretch made its two minutes
+// twenty: on 2026-11-25 a refused turn waited all twenty on a summary that
+// never came, while the app said "Still on it" and nothing else. The turn
+// loop waits on this call, so it gets the hosted bound. A number the person
+// wrote in `response.patience` still applies, as it does everywhere.
+func summaryPatience(address, source string) float64 {
+	if lanes.PatienceIsAuto() && strings.EqualFold(strings.TrimSpace(source), claudemodel.ID) {
+		return 1
+	}
+	return lanes.PatienceFor(address, source)
+}
+
+func (a *Agent) modelAfterHealth(ctx context.Context, purpose callPurpose, model string, googleData bool) string {
+	if _, paired := requestConversationModels(ctx); paired || a.foregroundModelCall(purpose) && !a.automaticModelsAllowed() {
+		return model
+	}
+	healthy := a.healthyModel(ctx, purpose, model)
+	if !googleData || purpose != purposeSummary || a.googleModelSafe(healthy) {
+		return healthy
+	}
+	return a.Model()
+}
+
 // completeWithNamedModel keeps the model that answered attached to the same
 // resolution that chose its account. Errand receipts need that identity when a
 // missing default-service key moved the call onto the live seat; asking the pool
 // a second time afterwards could observe a different model or source set.
 func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose, messages []ai.Message, model string, options ...ai.Option) (*ai.Response, string, error) {
+	googleData := googleDataOnRequest(ctx, a.config.googleData)
+	if googleData && ctx.Value(googleDataKey{}) != true {
+		// A shared adapter can belong to the parent, while the data belongs to this child.
+		ctx = context.WithValue(ctx, googleDataKey{}, true)
+	}
+	if googleData {
+		// Resolve substitutions before deciding which route can see the conversation.
+		model = a.modelAfterHealth(ctx, purpose, model, true)
+		if !a.googleModelSafe(model) {
+			return nil, model, googleRouteRefusal{}
+		}
+	}
+	ctx, quoteErr := a.withJobModelQuote(ctx)
+	if quoteErr != nil {
+		return nil, model, quoteErr
+	}
 	a.refreshResponsePatience()
 	// Job ownership also covers personal manager turns and reopened stages.
 	// Keep recovery on the call so shared clients retain ordinary refusals.
@@ -776,10 +835,15 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	if purpose == purposeTurn {
 		messages = a.jobAutonomyMessages(messages)
 	}
-	// AN AUXILIARY CALL NEVER ASKS A ROUTE HEALTH SAYS WILL NOT ANSWER
-	// (taskcrew.go's [Agent.healthyModel]).
-	if _, paired := requestConversationModels(ctx); !paired && (!a.foregroundModelCall(purpose) || a.automaticModelsAllowed()) {
-		model = a.healthyModel(ctx, purpose, model)
+	if !googleData {
+		model = a.modelAfterHealth(ctx, purpose, model, false)
+	}
+	var required string
+	if job, ok := a.jobBudgetOf().(interface{ QuotedRetryModel() string }); ok {
+		required = job.QuotedRetryModel()
+		if required != "" && model != required {
+			return nil, model, errors.New("the approved Factory retry model is unavailable")
+		}
 	}
 	if purpose != purposeTurn && !a.config.dailyModelExempt(model) {
 		if err := DailyLimitReached(a.config); err != nil {
@@ -805,7 +869,7 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 		if stopped := task.stoppedAction(); stopped != "" {
 			// A TASK THAT STOPPED ON ITS ACTION buys no more helpers: every
 			// route it could reach already said no.
-			return nil, model, crewStopped{action: stopped}
+			return nil, model, crewStopped{action: stopped, spend: task.stoppedOnSpend()}
 		}
 		helper = a.helperGuard(task)
 		var err error
@@ -822,6 +886,32 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	if err != nil {
 		return nil, called, err
 	}
+	if googleData || a.googleToolsArmed.Load() {
+		safe := false
+		if service.Source.ID == "" {
+			safe = a.googleModelSafe(called)
+		} else {
+			safe = googleClientSafe(service)
+		}
+		if !safe {
+			if googleData {
+				if helper != nil {
+					helper.after(ctx, model, nil, held, &reservation)
+				}
+				return nil, called, googleRouteRefusal{}
+			}
+			options = append(options, withoutGoogleTools)
+		}
+	}
+	if required != "" {
+		if called != required {
+			if helper != nil {
+				helper.after(ctx, model, nil, held, &reservation)
+			}
+			return nil, called, errors.New("the approved Factory retry model is unavailable")
+		}
+		ctx = provider.WithRequiredModel(ctx, wire)
+	}
 	if _, paired := requestConversationModels(ctx); a.foregroundModelCall(purpose) && (paired || !a.automaticModelsAllowed()) && called != model {
 		return nil, called, fmt.Errorf("fixed model %s is unavailable; refusing automatic substitution with %s", model, called)
 	}
@@ -835,6 +925,7 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	// internal/session that spells it, here and for the three roads that carry a
 	// client of their own.
 	ctx = withPurpose(ctx, purpose)
+	ctx = jobctx.With(ctx, a.factoryJobID())
 	// Factory calls bank returned answers at their callers. Failed attempts and
 	// unmetered answers need the final receipt instead, including after Stop.
 	if a.factoryJobName() != "" && provider.BillingSinkFrom(ctx) == nil {
@@ -874,7 +965,20 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	}
 	ctx, releaseProgress := a.withBudgetProgress(ctx, called)
 	defer releaseProgress()
+	if guard := a.config.ModelSpendGuard; guard != nil {
+		known := false
+		if guard.Price != nil {
+			_, _, _, known = guard.Price(wire)
+		}
+		if !known {
+			return nil, called, ErrSpendStopped{Action: "this model has no approved price", TaskLimit: true}
+		}
+		client = guard.Wrap(wire, client)
+	}
 	response, err := client.CompleteWithMessages(toldItsWindow(ctx), materializeImageRefs(messages), append(options, ai.WithModel(wire))...)
+	if isGoogleRouteRefusal(err) {
+		err = googleRouteRefusal{}
+	}
 	if response == nil {
 		// A call the daily stop cancelled carries the limit as its cause.
 		if why := context.Cause(ctx); IsDailyLimit(why) {
@@ -884,9 +988,18 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	if response != nil && response.Model != "" {
 		actual = response.Model
 	}
+	if purpose == purposeTurn && (err != nil || response != nil && actual == called) {
+		a.observeModelAvailability(called, service, err)
+	}
 	if helper != nil {
 		helper.after(ctx, model, response, held, &reservation)
 		crewTaskOf(ctx).addHelperSpend(response)
+	}
+	if err != nil && response != nil && provider.QuoteBudgetFrom(ctx) != nil {
+		if provider.BillingSinkFrom(ctx) == nil && response.Usage != nil {
+			a.addUsageAs(response, actual, 1, string(purpose), true, false, detachedUsageFrom(ctx))
+		}
+		return nil, called, err
 	}
 	return response, called, err
 }
@@ -940,6 +1053,9 @@ func (c Config) clientConfig(model string, timeout time.Duration) provider.Confi
 	if configured.ModelPrice == nil {
 		configured.ModelPrice = c.ModelPrice
 	}
+	if configured.PricedID == nil {
+		configured.PricedID = c.PricedID
+	}
 	configured.RouteGate = c.routeGate(model, configured.Model)
 	if strings.EqualFold(strings.TrimSpace(c.serviceFor(model).Source.ID), claudemodel.ID) {
 		// A TURN ON CLAUDE CODE IS CLAUDE CODE WORKING IN THIS FOLDER, so the
@@ -956,6 +1072,7 @@ func (c Config) clientConfig(model string, timeout time.Duration) provider.Confi
 // serviceFor resolves the service facts needed by refusal paths that do not
 // otherwise construct a client.
 func (c Config) serviceFor(model string) modelsource.Connected {
+	model, _ = roles.SplitEffort(model)
 	service, _ := c.Sources.OrDefault(c.APIKey, c.BaseURL).For(model)
 	return service
 }

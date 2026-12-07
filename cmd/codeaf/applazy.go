@@ -35,6 +35,10 @@ func (b *appBackend) recoveringAgents() map[string]bool {
 		for _, id := range f.ResumeAfterQuit {
 			recovering[id] = true
 		}
+		// A chat waiting for Continue is not the crews' to wake either.
+		for id := range f.Interrupted {
+			recovering[id] = true
+		}
 	})
 	return recovering
 }
@@ -178,7 +182,7 @@ func (b *appBackend) lazyCandidates(run *appCrewRun, read appCrewRead, first boo
 			if !a.lastLive.IsZero() && !now.After(a.lastLive.Add(appLazyHotWindow)) {
 				hot[id] = true
 			}
-			if a.live != nil || a.transcript == "" || recovering[id] {
+			if a.live != nil || a.transcript == "" || a.liveOnly() || recovering[id] {
 				continue
 			}
 			if a.listening.IsZero() {

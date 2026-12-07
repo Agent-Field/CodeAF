@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -758,6 +759,10 @@ var crewVendors = map[string][]string{
 	// missing from it is a model this connection no longer serves, not a claim
 	// that it never could.
 	"aiand": {"deepseek", "z-ai", "moonshotai", "qwen", "openai", "google"},
+	// The Go plan serves bare ids from many vendors. The catalog vendor words
+	// come from OpenRouter's spelling, not from the listing's canonical_id
+	// spelling, because the crew weighs catalog rows.
+	"opencode-go": {"anthropic", "deepseek", "google", "meituan", "minimax", "moonshotai", "openai", "qwen", "reflection", "stepfun", "tencent", "x-ai", "xiaomi", "z-ai"},
 }
 
 // crewVendorWire spells the catalog's vendor segment the way a connection's OWN
@@ -812,7 +817,7 @@ func CrewProvidersAt(profileDir string) []CrewProvider {
 			}
 		case strings.EqualFold(source.ID, "codex"):
 			p.Kind = crewroute.Plan
-			p.Serves = []string{source.Preferred}
+			p.Serves = codexServes(service, profileDir, openRouterConnected(set))
 		case strings.EqualFold(source.ID, "claude-code"):
 			p.Kind = crewroute.Plan
 		case strings.EqualFold(source.ID, "ollama"):
@@ -823,6 +828,14 @@ func CrewProvidersAt(profileDir string) []CrewProvider {
 		case service.Door.ID != "" && !service.Door.Metered:
 			p.Kind = crewroute.Plan
 			p.Serves = append([]string(nil), service.Door.Models...)
+			if p.ID == "opencode-go" && len(p.Serves) == 0 {
+				for _, model := range catalog.Recall(CatalogOptionsFor(service, profileDir)).ModelsNow() {
+					p.Serves = append(p.Serves, model.ID)
+				}
+				if len(p.Serves) == 0 {
+					p.Serves = []string{source.Preferred}
+				}
+			}
 		}
 		if !strings.EqualFold(source.ID, modelsource.DefaultID) && !modelsource.IsCustomID(source.ID) && !strings.EqualFold(source.ID, "ollama") {
 			p.vendors = append([]string{strings.ToLower(source.Written)}, crewVendors[strings.ToLower(source.ID)]...)
@@ -879,7 +892,13 @@ func (p CrewProvider) route(id string, model crewroute.Model, known bool) (crewr
 	if !served {
 		return crewroute.Route{}, false
 	}
-	if len(p.Serves) > 0 {
+	if p.ID == "opencode-go" {
+		// The Go plan needs the exact ID. Lineage can equate a listed
+		// snapshot with an alias the endpoint never listed.
+		if !slices.Contains(p.Serves, tail) {
+			return crewroute.Route{}, false
+		}
+	} else if len(p.Serves) > 0 {
 		ok := false
 		for _, s := range p.Serves {
 			if strings.EqualFold(crewroute.Lineage(s), crewroute.Lineage(tail)) {
@@ -892,6 +911,32 @@ func (p CrewProvider) route(id string, model crewroute.Model, known bool) (crewr
 		}
 	}
 	return crewroute.Route{Provider: p.ID, Send: p.send(vendor, tail), Kind: p.Kind}, true
+}
+
+// codexServes is the models a ChatGPT sign-in can be sent: the account's own
+// remembered listing, and the vendored preferred model only while nothing is
+// remembered. The preferred id alone was a model the account may not list — on
+// 2026-11-23 a ChatGPT account answered `gpt-5.5` with "not supported when
+// using Codex with a ChatGPT account", and the crew's second router look sent
+// it there anyway.
+//
+// With OpenRouter connected it stays the preferred id alone, as it always was:
+// that profile's crew is routed among OpenRouter's models, and widening what the
+// plan serves would move seats off OpenRouter.
+func codexServes(service modelsource.Connected, profileDir string, openRouter bool) []string {
+	if openRouter {
+		return []string{service.Source.Preferred}
+	}
+	var ids []string
+	for _, row := range recallCached(CatalogOptionsFor(service, profileDir)) {
+		if id := strings.TrimSpace(row.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 && strings.TrimSpace(service.Source.Preferred) != "" {
+		ids = []string{service.Source.Preferred}
+	}
+	return ids
 }
 
 // send is the id a call to this connection carries, which is not always its
@@ -1274,6 +1319,22 @@ type CrewAsk struct {
 // headless run refuses unless told `-yes-spend`.
 var ErrCrewAtCap = errors.New("today's crew spend has reached the daily cap")
 
+// CrewAtCapError is [ErrCrewAtCap] for profileDir in the person's words: the
+// day's crew spend, the cap, and how to raise it or turn it off. It is still
+// the cap ([errors.Is] answers ErrCrewAtCap).
+func CrewAtCapError(profileDir string) error {
+	return crewAtCap{fmt.Sprintf("today's crew spend (%s) has reached the daily cap of %s · raise it or turn it off with /crew cap, or wait until midnight",
+		crewroute.Money(CrewHistory(profileDir).SpentUSD), crewroute.Money(CrewCapAt(profileDir)))}
+}
+
+type crewAtCap struct{ words string }
+
+func (c crewAtCap) Error() string { return c.words }
+
+// Stated says the cap's sentence is written for a person (internal/stated).
+func (c crewAtCap) Stated() string { return c.words }
+func (crewAtCap) Unwrap() error    { return ErrCrewAtCap }
+
 // CrewHistory is how the router's log reaches crew routing: today's crew
 // spend and the learned offsets, read out of the profile's router-events log
 // (internal/router's crew.go). It is a variable so a test can hand a day of
@@ -1428,7 +1489,8 @@ func OffsetKey(repo string, class crewroute.Class) string {
 // the task's ADMISSION, and the decision it answers is what the task runs for
 // its whole life, whatever changes on the profile after.
 //
-// In one-model mode ([TaskModelsModeAt]) every seat is the one model and
+// In one-model mode ([TaskModelsModeAt], or the default, [TaskModelsDefaultAt])
+// every seat is the one model and
 // nothing is routed. Otherwise a saved pin the allowed models no longer admit is
 // set aside for this task — the seat is routed — and the decision's warnings say
 // so; the pin itself stays saved.
@@ -1439,13 +1501,13 @@ func OffsetKey(repo string, class crewroute.Class) string {
 // [ErrCrewAtCap]; a seat nothing allowed can sit is a [*crewroute.NoEligibleError],
 // and is never seated on a model the allowed models leave out.
 func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
-	oneMode := TaskModelsModeAt(profileDir) == crewroute.ModeOne
+	one, haveOne, oneMode := taskModelsOneAt(profileDir)
 	autoOverride := false
 	for _, seat := range crewroute.Seats {
 		autoOverride = autoOverride || ask.AutoSeats[seat]
 	}
 	if oneMode && !autoOverride {
-		return routeOneModel(profileDir, ask)
+		return routeOneModel(profileDir, ask, one, haveOne)
 	}
 	reading := crewroute.Classify(ask.Task)
 	providers := CrewProvidersAt(profileDir)
@@ -1458,7 +1520,6 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 		pins = map[crewroute.Seat]crewroute.Pin{}
 		warnings = nil
 		refused = map[crewroute.Seat]*crewroute.NoEligibleError{}
-		one, haveOne := TaskOneModelAt(profileDir)
 		for _, seat := range crewroute.Seats {
 			if ask.AutoSeats[seat] {
 				continue
@@ -1634,7 +1695,8 @@ func writeTierModel(profileDir, tier, raw string) error {
 	return writeProfileValue(profileDir, tierKeyFor(tier), raw)
 }
 
-// ValidateTierValue refuses every suffix except the three thinking levels. Tier
+// ValidateTierValue refuses every suffix except the three thinking levels and
+// the tag of an Ollama model (`ollama/flint:latest`). Tier
 // rows own the `:<level>` notation, so accepting an unknown suffix here would
 // silently turn a misspelling into a model id and defer a clear settings error
 // until a provider call much later.
@@ -1644,6 +1706,9 @@ func ValidateTierValue(value string) error {
 	if at <= 0 {
 		return nil
 	}
+	if isOllamaTag(value) {
+		return nil
+	}
 	suffix := strings.ToLower(strings.TrimSpace(value[at+1:]))
 	if roles.ValidEffort(suffix) {
 		return nil
@@ -1651,6 +1716,33 @@ func ValidateTierValue(value string) error {
 	return fmt.Errorf("%q is not a thinking level. Add %s to a model id, or leave the level off",
 		suffix, strings.Join(quoted(roles.Efforts), ", "))
 }
+
+// isOllamaTag reports whether the one colon in an Ollama model's name is the
+// tag Ollama itself writes there. A second colon is a level, and is checked.
+//
+// A WORD THAT ONLY EVER MEANS A LEVEL IS NOT A TAG. `ollama/qwen3:off` and its
+// kin are somebody reaching for a thinking level this notation does not have,
+// and the refusal they have always met ([ValidateTierValue]) is the useful
+// answer: no Ollama tag is spelled that way, so reading one as a tag would only
+// defer the failure to the first provider call.
+func isOllamaTag(value string) bool {
+	written, name, found := strings.Cut(value, "/")
+	if !found || !strings.EqualFold(written, "ollama") {
+		return false
+	}
+	name = name[strings.LastIndex(name, "/")+1:]
+	if strings.Count(name, ":") != 1 {
+		return false
+	}
+	_, tag, _ := strings.Cut(name, ":")
+	return !levelNearMisses[strings.ToLower(strings.TrimSpace(tag))]
+}
+
+// levelNearMisses are the words a person types after a model id meaning a
+// thinking level that is not one of [roles.Efforts]: the ones the manual names
+// as refused (`:off`, `:none`, `:max`, `:xhigh`) and the provider spelling of
+// the rung below low.
+var levelNearMisses = map[string]bool{"off": true, "none": true, "minimal": true, "xhigh": true, "max": true}
 
 // quoted spells a list of words the way a refusal reads them: `low`, `medium`,
 // `high` — in the list's own order, which is cheapest first.

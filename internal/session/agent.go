@@ -7,9 +7,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/cell"
 	preferences "github.com/Agent-Field/codeaf/internal/config"
@@ -21,6 +23,7 @@ import (
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/trace"
 )
@@ -53,6 +56,7 @@ const jobShutdownGrace = 2 * time.Second
 // network request: the client is constructed, the prompt rendered, and the
 // session file — if configured and present — replayed into the transcript.
 func New(config Config) (*Agent, error) {
+	config.googleData = &atomic.Bool{}
 	// The session keeps the service-qualified identity a person chose, with only
 	// the thinking level removed. The client keeps the bare wire slug. Folding
 	// both into settings.Model would make a later disconnect unable to tell
@@ -91,16 +95,18 @@ func New(config Config) (*Agent, error) {
 // parent's account-keyed pool and resolve their own model before their first
 // request, rather than inheriting whichever adapter the parent last used.
 func (a *Agent) newChildAgent(config Config) (*Agent, error) {
+	config.googleData = &atomic.Bool{}
 	config.ClientTools = nil
 	config.System = clientToolsWithoutSections(config.System)
 	if pair, ok := a.ConversationModelPair(); ok && config.ConversationModels == nil {
 		pair.Main = config.Model
-		if config.OneModel || pair.Fallback == pair.Main {
+		if (config.OneModel && !config.DefaultPinned) || pair.Fallback == pair.Main {
 			pair.Fallback = ""
 		}
 		config.ConversationModels = &pair
 	}
 	config.JobBudget = a.jobBudgetOf()
+	config.ModelSpendGuard = a.config.ModelSpendGuard
 	// THE CHILD ACTS FOR THE SAME AGENT. A task worker hangs its own fragment
 	// off the agent's DID (agent_identity.go); any other child acts as its
 	// builder does.
@@ -125,12 +131,16 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 	child.managedClient = managed
 	child.clientAccount = account
 	child.clientPool = pool
+	child.inheritGoogleData(a)
 	return child, nil
 }
 
 // newAgent is the seam New and the tests share: everything except which
 // Completer the turns run against.
 func newAgent(config Config, client Completer) (*Agent, error) {
+	if config.googleData == nil {
+		config.googleData = &atomic.Bool{}
+	}
 	// Accounting can outlive quit. Bind its destination before any producer
 	// starts, so a late receipt cannot follow a later change of home.
 	config.bindUsageLedger()
@@ -164,6 +174,7 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 	// What the page and the tasks description say about other windows follows
 	// the stored scope; a later change is taken at a turn's start (scope.go).
 	config.ownWork = config.readsOwnWorkOnly()
+	config.inWorkstream = config.belongsToWorkstream()
 	system, own := config.System, false
 	if strings.TrimSpace(system) == "" {
 		system, own = renderSystem(config), true
@@ -235,7 +246,13 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 	// slot. It is not a callable model or an explicit user choice. Migrate only
 	// that exact legacy value; saved valid pairs and explicit None are untouched.
 	if pair := agent.conversationModels; pair != nil && pair.Fallback == "nearest in the catalog" {
+		// codeaf's default fallback for this profile: the built-in OpenRouter
+		// model with OpenRouter connected or no profile, else a model the
+		// profile's providers can serve.
 		pair.Fallback = preferences.DefaultFallbackModel
+		if config.ProfileDir != "" {
+			pair.Fallback = preferences.DefaultFallbackAt(config.ProfileDir)
+		}
 		if pair.Fallback == pair.Main {
 			pair.Fallback = ""
 		}
@@ -308,6 +325,7 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 	agent.connect = newConnectHub(config)
 	agent.initKnowledge()
 	agent.ownWorkTold.Store(config.ownWork)
+	agent.workstreamTold.Store(config.inWorkstream)
 	agent.tools = agent.belt()
 	definitions, err := toolDefinitions(agent.tools)
 	if err != nil {
@@ -333,12 +351,24 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 		// the header repeats that name rather than minting a second one. A
 		// legacy flat session hands "" and the file names itself, exactly as it
 		// always did.
+		leaveAssembly, err := beginJournalAssembly(config.SessionFile, config.JournalHandoff)
+		if err != nil {
+			return nil, err
+		}
+		defer leaveAssembly()
 		file, replayed, err := openSessionFile(config.SessionFile, config.Workspace, config.Model, config.Place.ID())
 		if err != nil {
 			return nil, err
 		}
 		restored := replayed.messages
 		agent.file = file
+		if replayed.googleData {
+			if replayed.googleDataMarked {
+				config.googleData.Store(true)
+			} else {
+				agent.markGoogleDataLocked()
+			}
+		}
 		file.onWrite = func() { agent.tellWrote(); agent.wakeKnowledge() }
 		agent.presentation = file.presentation
 		agent.restoreProgramHold()
@@ -489,7 +519,7 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 	// store for every pre-split caller and its own store where a door opened
 	// one — so a memory store that would not open still leaves the
 	// conversation searchable (tools_conversations.go states the order).
-	agent.chatlog = newChatJournal(config.conversationIndexStore(), agent.threadID(), config.Workspace, config.droppingsPlace())
+	agent.chatlog = newChatJournal(config.conversationIndexStore(), agent.threadID(), config.Workspace, config.droppingsPlace(), config.googleData)
 	// And the state card is held before any turn has run, so that the note the
 	// first request carries already has it: a resumed conversation's card is what
 	// it knew yesterday, and a model that had to wait for the first post-turn
@@ -1197,22 +1227,26 @@ func (a *Agent) submitTextAnswer(ctx context.Context, text string, person *messa
 	// A @ team or chat in the words is a reference, and the model needs a
 	// bounded digest of it (mention.go). The journal keeps the words as typed.
 	said := text
-	if note := a.mentionNote(text); note != "" {
-		text = text + "\n\n" + note
-	}
-	// A PERSON'S TURN OPENS ON WHAT IS RUNNING, while anything is (plandigest.go
-	// states why it is pushed rather than asked for). The digest is read here,
-	// on the person's own door, and nowhere else: a wake note, a job's ending
-	// and a steer are not sentences that can change what a task should do, and
-	// the block is the empty string whenever no run is live, which is every turn
-	// of most conversations.
-	if digest := a.planDigest(); digest != "" {
-		user := planDigested(digest, text)
-		user.said = said
-		user.person = person
-		user.answer = answer
-		user.fromPerson = !answer
-		return a.submitUser(ctx, user)
+	// A read-only brief carries a fixed set of recorded facts. Treat mentions
+	// and skill names in those facts as data instead of expanding them.
+	if !a.config.automationReadOnlyBrief {
+		if note := a.mentionNote(text); note != "" {
+			text = text + "\n\n" + note
+		}
+		// A PERSON'S TURN OPENS ON WHAT IS RUNNING, while anything is (plandigest.go
+		// states why it is pushed rather than asked for). The digest is read here,
+		// on the person's own door, and nowhere else: a wake note, a job's ending
+		// and a steer are not sentences that can change what a task should do, and
+		// the block is the empty string whenever no run is live, which is every turn
+		// of most conversations.
+		if digest := a.planDigest(); digest != "" {
+			user := planDigested(digest, text)
+			user.said = said
+			user.person = person
+			user.answer = answer
+			user.fromPerson = !answer
+			return a.submitUser(ctx, user)
+		}
 	}
 	user := userText(text)
 	if text != said {
@@ -1241,7 +1275,7 @@ func (a *Agent) submitUser(ctx context.Context, user userMessage) (<-chan Event,
 	}
 	a.owedResumeNews(user)
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return nil, errors.New("session: agent is closed")
 	}
@@ -1255,7 +1289,7 @@ func (a *Agent) submitUser(ctx context.Context, user userMessage) (<-chan Event,
 	// message that arrives mid-turn is journaled like any other, and what the
 	// journal keeps is what the person said — the block rides the message the
 	// model reads and nothing else.
-	if user.bash == "" {
+	if user.bash == "" && !a.config.automationReadOnlyBrief {
 		a.attachTurnSkillsLocked(&user)
 	}
 	if a.running {
@@ -1342,7 +1376,7 @@ func (a *Agent) Attach() (events <-chan Event, running bool, stop func()) {
 	// it closes the hub, so a hub read here with running set cannot already be
 	// closed. Closed or nil is handled anyway, because Close does not run
 	// through the turn seam.
-	if a.closed || !a.running || a.hub == nil {
+	if a.closed || a.journalClosing || !a.running || a.hub == nil {
 		a.mu.Unlock()
 		return nil, false, func() {}
 	}
@@ -1394,7 +1428,7 @@ func (a *Agent) AttachReplay() (entries []DisplayEntry, events <-chan Event, sto
 }
 
 func (a *Agent) attachReplayLocked() (entries []DisplayEntry, events <-chan Event, stop func()) {
-	if a.closed || !a.running || a.hub == nil {
+	if a.closed || a.journalClosing || !a.running || a.hub == nil {
 		return shapeEntries(a.messages, a.file, a.presentation), nil, func() {}
 	}
 	// The hub cannot already be closed here: the turn's goroutine clears
@@ -1438,6 +1472,16 @@ func (a *Agent) attachReplayLocked() (entries []DisplayEntry, events <-chan Even
 // Everything the person types is one of these. A text-only message has no
 // references and journals exactly as it always did.
 type userMessage struct {
+	googleData bool
+	// cause is what kind of news a session's note carries, for the notes whose
+	// wake a standing hold may keep as a record instead (team_wakedecide.go's
+	// [wakeStanding]). Zero is a note no such hold binds.
+	cause wakeKind
+	// heldReceipt is the record its sender keeps in place of this note when a
+	// standing hold keeps it from starting a turn, given the sentence that says
+	// why. It is called once the queue's lock is let go, having been decided
+	// under it ([Agent.enqueueNote]). Nil keeps the note itself as the record.
+	heldReceipt func(why string)
 	// factoryWork marks a runtime manager turn, never the person's chat.
 	factoryWork bool
 	// runner marks words the factory's runner wrote ([runnerNote]): the turn
@@ -2096,6 +2140,8 @@ func (a *Agent) startTurnLocked(ctx context.Context, user userMessage, watcher *
 	a.rebindClientLocked(a.model)
 	a.stopJobWakeLocked()
 	a.running = true
+	a.teamStopHoldOver()
+	a.teamPauseOwedOver()
 	a.takeHeldNotesLocked()
 	a.factoryAutomaticTurn = user.factoryWork || user.wake && !user.answersPerson && !user.answer
 	a.runnerTurn = user.runner
@@ -2273,6 +2319,9 @@ func (a *Agent) startTurnLocked(ctx context.Context, user userMessage, watcher *
 			// A process the person declined to keep running ends with the turn
 			// that started it (keep_running.go).
 			a.endTurnJobs(seq)
+			// The pause the turn's end may hold news by is read now, off the
+			// lock ([Agent.turnEndHeldLocked]).
+			a.teamPauseFreshSeated()
 			a.mu.Lock()
 			// A DISOWNED TURN CLEANS UP NOTHING. [Agent.Abandon] has already done
 			// every act below — drained the queues, cleared running, closed the
@@ -2321,6 +2370,7 @@ func (a *Agent) startTurnLocked(ctx context.Context, user userMessage, watcher *
 			// is told as theirs. The cause is still the stop's: the turn's own
 			// cancel(nil) is deferred first, so it runs after this.
 			door, stopped := stopCause(turnCtx)
+			pauseCut := a.teamPauseCutLocked(door, stopped)
 			a.programOutcomeUnansweredLocked(hub, completed, stopped && door == StopByPerson)
 			// AND THE SECOND LOOK AT A YOUNG COMMAND IS LET GO OF WITH THE TURN
 			// IT WAS ARMED IN. It re-checks this turn's number before it touches
@@ -2348,7 +2398,10 @@ func (a *Agent) startTurnLocked(ctx context.Context, user userMessage, watcher *
 			// have the follow-up land behind it, out of the order the person
 			// typed them in.
 			var retired []Question
-			if next, ok := a.nextFollowUpLocked(completed); ok {
+			// A PAUSE IS NOT A STOP: a follow-up the person queued is their own
+			// words, which a pause never holds, so the turn it cut starts it
+			// (team_pause.go's [Agent.teamPauseCutLocked]).
+			if next, ok := a.nextFollowUpLocked(completed || pauseCut); ok {
 				// THE PERSON'S QUEUED WORDS ARE THEIR REPLY once their turn
 				// starts, as a sent message's are (said below, after the unlock).
 				retired = a.personClosesQuestionsLocked(next.message)
@@ -2358,7 +2411,7 @@ func (a *Agent) startTurnLocked(ctx context.Context, user userMessage, watcher *
 				// started. Interrupt and Close still reach it — both go through
 				// a.cancel, which this call replaces.
 				a.startTurnLocked(context.Background(), next.message, next.stream)
-			} else if completed && unanswered && a.wakeAnsweringLocked(drained.heard, drained.only, drained.answer) {
+			} else if completed && unanswered && !a.turnEndHeldLocked(drained) && a.wakeAnsweringLocked(drained.heard, drained.only, drained.answer) {
 				// SOMETHING LANDED IN THE LAST SECONDS OF THIS TURN. A task's
 				// note, or the person typing while the answer was still
 				// streaming: steering lands at a STEP boundary, and a turn whose
@@ -2481,7 +2534,7 @@ func (a *Agent) followUpMarked(text string, person *messagePresentation, mustCal
 	var retired []Question
 	defer func() { a.sayTheQuestionsCameDown(retired) }()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return nil, errors.New("session: agent is closed")
 	}
 	if a.workStopped {
@@ -2530,7 +2583,7 @@ func (a *Agent) nextFollowUpLocked(completed bool) (followUp, bool) {
 	if len(a.followups) == 0 {
 		return followUp{}, false
 	}
-	if !completed || a.closed {
+	if !completed || a.closed || a.journalClosing {
 		a.dropFollowUpsLocked()
 		return followUp{}, false
 	}
@@ -2639,8 +2692,14 @@ func (a *Agent) interruptNamed(door StopDoor, name string) {
 	a.interrupt.begin()
 	a.mu.Lock()
 	cancel := a.cancel
+	waiting, withdrew := a.teamStopHoldLocked(door)
 	cutPass := a.cutManualPassLocked()
-	a.dropFollowUpsLocked()
+	// THE PERSON'S PAUSE KEEPS WHAT THEY QUEUED. It is not a stop of their
+	// words, which a pause never holds: the cut turn's end starts the
+	// follow-up (team_pause.go's [Agent.teamPauseCutLocked]).
+	if door != StopByPause {
+		a.dropFollowUpsLocked()
+	}
 	// AND THE SECOND LOOK AT A YOUNG COMMAND IS RELEASED BEFORE THIS LOCK IS,
 	// not later by the turn's own cleanup. The cancel below is made with the
 	// lock let go of, so a watch left armed has a real interval in which the
@@ -2655,6 +2714,9 @@ func (a *Agent) interruptNamed(door StopDoor, name string) {
 	cutPass()
 	if cancel != nil {
 		cancel(stopAs(door, name))
+	}
+	if waiting {
+		a.teamStopHoldSaid(withdrew)
 	}
 }
 
@@ -2686,16 +2748,7 @@ func (a *Agent) Compact(ctx context.Context) error {
 // (internal/tui3), and a person who types the old form gets the pass they asked
 // for rather than an error about a machine that used to exist.
 func (a *Agent) CompactWithFocus(ctx context.Context, _ string) error {
-	a.settingsWrites.Add(1)
-	defer a.settingsWrites.Add(-1)
-	if err := a.CheckSettingsWork(); err != nil {
-		return err
-	}
-	_, skipped, err := a.compactWithPolicyResult(ctx, nil, a.requestedCompactPolicy())
-	if err == nil && skipped != "" {
-		return &SummarySkipped{Why: skipped}
-	}
-	return err
+	return a.CompactObserved(ctx, nil)
 }
 
 // sessionCompleter is the Completer every request goes through, and it does two
@@ -2852,11 +2905,12 @@ func (f sessionCompleter) FallbackModels(model string) []string {
 func (a *Agent) Close() (saveErr error) {
 	defer a.releaseSealsAfterClose()
 	defer func() { saveErr = SavingError(a.config.SessionFile, saveErr) }()
-	forgetLiveJournal(a)
 	// A pass a surface asked for outside any turn ends with the conversation.
 	a.mu.Lock()
+	a.journalClosing = true
 	cutPass := a.cutManualPassLocked()
 	a.mu.Unlock()
+	turnRunDoors.Delete(a)
 	cutPass()
 	// WHAT THE RECORD ALREADY HOLDS IS SETTLED BEFORE THE DOOR SHUTS, so an idle
 	// session that read a landing in its last turn does not re-tell it tomorrow.
@@ -3142,7 +3196,7 @@ func (a *Agent) Close() (saveErr error) {
 		default:
 			// A capture seat must see the stopped worker's final transcript.
 			// Other seats keep their existing deferred journal close.
-			if _, saves := a.config.seat().(procexec.Drainer); !saves {
+			if !procexec.Captures(a.config.seat()) {
 				a.finishCloseWhenStopped()
 				return nil
 			}
@@ -3204,6 +3258,9 @@ func (a *Agent) recordLocked(message ai.Message) {
 // must not write. Everything the model and the tools produce is text and goes
 // through recordLocked exactly as before.
 func (a *Agent) recordUserLocked(user userMessage) {
+	if user.googleData {
+		a.markGoogleDataLocked()
+	}
 	user = ensureUserIdentity(user)
 	if prior := a.presentation.of(user.message); user.person != nil && prior != nil {
 		// A new person's occurrence cannot reuse a runtime note's allocation:
@@ -3848,7 +3905,7 @@ func (a *Agent) drainSteering(hub *eventHub) int {
 	// turn's opening and at every step after it, which is what makes a line the
 	// manager sends mid-turn land mid-turn. A conversation in no team pays one
 	// stat, and one with no profile or a task node pays nothing.
-	if news := a.teamBoundary(); news != "" {
+	if news := a.teamBoundaryFor(a.team.person.opened.Load()); news != "" {
 		a.enqueueNote(userText(news))
 	}
 	sharing := a.config.teamProfile() != "" && a.teamsSharing()
@@ -4225,13 +4282,16 @@ func (a *Agent) enqueueSettleSteering(text string, ceiling int) {
 // as [jobRegistry.settleExit] composed it. The whole log remains available
 // through `jobs output` for anything past the tail.
 func (a *Agent) enqueueJobNote(text string) {
-	a.enqueueNote(jobNote(text))
+	note := jobNote(text)
+	note.cause = wakeCommand
+	a.enqueueNote(note)
 }
 
 // enqueueJobNoteUnowed carries the registry's unowed process ending to the
 // same queue, retaining the one fact the idle wake scheduler needs.
 func (a *Agent) enqueueJobNoteUnowed(text string) {
 	note := jobNote(text)
+	note.cause = wakeCommand
 	note.deferJobWake = true
 	a.enqueueNote(note)
 }
@@ -4239,14 +4299,38 @@ func (a *Agent) enqueueJobNoteUnowed(text string) {
 // enqueueJobNoteQuiet keeps each successful process ending as context without
 // waking the model. An idle chat journals it now so a handoff can carry it.
 func (a *Agent) enqueueJobNoteQuiet(text string) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return
-	}
-	note := userMessage{message: textMessage("user", text), batch: true, authored: true}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	a.quietNoteLocked(text)
+}
+
+// quietNoteLocked is [Agent.enqueueJobNoteQuiet] for a caller holding a.mu.
+func (a *Agent) quietNoteLocked(text string) {
+	a.keepNoteLocked(userMessage{message: textMessage("user", strings.TrimSpace(text)), batch: true, authored: true})
+}
+
+// heldNoteLocked keeps a note a standing hold kept from starting a turn as the
+// record it becomes, its text followed by why. The caller holds a.mu.
+//
+// IT KEEPS WHAT MAKES IT THE SAME NEWS. A task's result keeps its task's
+// identity and that it is a completion, so it is drawn and read as that task's
+// receipt, and every note keeps what settles its durable delivery, so a landing
+// held as a record is written down as announced when the record holds it.
+func (a *Agent) heldNoteLocked(note userMessage, text, why string) {
+	record := userMessage{
+		message: textMessage("user", strings.TrimSpace(text+"\n"+why)), batch: true, authored: true,
+		replyTags: note.replyTags, delivered: note.delivered,
+	}
+	if note.cause == wakeLanding {
+		record.completionOnly = note.completionOnly
+	}
+	a.keepNoteLocked(record)
+}
+
+// keepNoteLocked records a note that starts no turn: now in an idle open
+// conversation, and at the next turn's boundary otherwise. The caller holds a.mu.
+func (a *Agent) keepNoteLocked(note userMessage) {
+	if strings.TrimSpace(note.text()) == "" || a.closed {
 		return
 	}
 	if a.running || !a.opened {
@@ -4281,6 +4365,7 @@ func (a *Agent) enqueueJobNoteQuiet(text string) {
 func (a *Agent) enqueueWatchNote(name, text string, fired bool) {
 	if fired {
 		note := wakeNote(text)
+		note.cause = wakeWatch
 		note.otherResults = true
 		note.attention = true
 		a.enqueueNote(note)
@@ -4324,7 +4409,7 @@ func (a *Agent) enqueueNextTurnNote(text string) bool {
 	note.authored = true
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return false
 	}
 	if a.running {
@@ -4358,7 +4443,7 @@ func (a *Agent) enqueueAmbient(note userMessage) bool {
 	note.authored = true
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return false
 	}
 	a.ambient = append(a.ambient, note)
@@ -4402,10 +4487,49 @@ func (a *Agent) enqueueNote(note userMessage) bool {
 	if !note.steered {
 		note.authored = true
 	}
+	if wakeStanding[note.cause].pause {
+		// The pause this note may be held by is read now, off the lock: it is
+		// the person's word in a file another process writes (team_pause.go).
+		// Only a conversation with a role in a team can be paused, and every
+		// other one, a belt landing holding its run's delivery lock among them,
+		// pays nothing for it.
+		a.teamPauseFreshSeated()
+	}
+	taken, receipt, why := a.enqueueNoteLocked(note, text)
+	if receipt != nil {
+		receipt(why)
+	}
+	return taken
+}
+
+// enqueueNoteLocked is [Agent.enqueueNote] under the agent's lock, which it
+// takes and lets go. A note a standing hold keeps whose sender records its own
+// receipt answers that receipt, to be called once the lock is let go.
+func (a *Agent) enqueueNoteLocked(note userMessage, text string) (taken bool, receipt func(string), why string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || (note.closeKey != "" && a.running) {
-		return false
+	if a.closed || a.journalClosing || (note.closeKey != "" && a.running) {
+		return false, nil, ""
+	}
+	if held := a.standingHoldLocked(note.cause); held.verdict == wakeHolds {
+		// A STANDING HOLD KEEPS THE NEWS AS A RECORD AND STARTS NO TURN
+		// (team_stophold.go), and it is asked HERE, under the lock the note
+		// would be queued under. It was asked before the lock was taken, and a
+		// command that ended in the instant of a stop found no hold, waited
+		// for the stop to let the lock go and queued its ending as a wake. A
+		// worker parked on the command is released in the same step, as the
+		// waking note's own append releases it below.
+		//
+		// A SENDER THAT KEEPS ITS OWN RECEIPT WRITES IT once the lock is let
+		// go, because composing it takes this lock: a background task's landing
+		// ([Agent.admitBeltLanding]). Decided here, it is a record whenever it is
+		// written, and no stop can land between the decision and a wake.
+		a.releaseTaskWaitLocked()
+		if note.heldReceipt != nil {
+			return true, note.heldReceipt, held.why
+		}
+		a.heldNoteLocked(note, text, held.why)
+		return true, nil, ""
 	}
 	a.steering = append(a.steering, note)
 	if note.steered || note.ending {
@@ -4434,7 +4558,7 @@ func (a *Agent) enqueueNote(note userMessage) bool {
 			a.wakeAnsweringLocked(false, "", note.answer)
 		}
 	}
-	return true
+	return true, nil, ""
 }
 
 // holdSettledLocked keeps the acknowledgements this message earned until they
@@ -4602,7 +4726,7 @@ func (a *Agent) handOverTaskNews(settled func()) {
 func (a *Agent) resumeTurn(ctx context.Context) <-chan Event {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || a.running || !a.opened {
+	if a.closed || a.journalClosing || a.running || !a.opened {
 		return nil
 	}
 	return a.startTurnLocked(ctx, userMessage{}, nil)
@@ -4761,7 +4885,12 @@ func (a *Agent) wakeLocked() bool { return a.wakeAnsweringLocked(false, "", fals
 // whether what it just drained was a line THE PERSON TYPED: the woken turn's
 // opening then says so ([userMessage.answersPerson]).
 func (a *Agent) wakeAnsweringLocked(answersPerson bool, answersMessage string, answer bool) bool {
-	if why := a.automaticFactoryRefusal(); !answersPerson && !answer && why != "" {
+	switch gate, _ := a.wakeRefusalLocked(answersPerson, answer); gate {
+	case wakeGateOpen:
+	case wakeGateFactory:
+		// Automatic work a stopped job refuses is not kept for the person's
+		// next question to carry: they may still ask its manager something
+		// without granting it the work (factory_person_stop.go).
 		kept := a.steering[:0]
 		for _, note := range a.steering {
 			if !note.wake {
@@ -4770,23 +4899,7 @@ func (a *Agent) wakeAnsweringLocked(answersPerson bool, answersMessage string, a
 		}
 		a.steering = kept
 		return false
-	}
-	if !answer {
-		if err := a.CheckWork(); err != nil {
-			return false
-		}
-	}
-	// A WALL THAT HAS PASSED BUYS NO TURN NOBODY ASKED FOR. This is arithmetic
-	// on the Steward's own clock rather than a stopped flag: a stopped flag is a
-	// different decision in [Steward.Decide], while the wall's budget ending is
-	// the one stop allowed to win over work still moving. [wallIsUp] reads the
-	// Steward's own wall and clock without asking its spend closure while this
-	// function holds a.mu.
-	wallGone := wallIsUp(a.steward())
-	if a.stageSettled || a.running || a.closed || a.workStopped || wallGone || (a.config.InTask && !a.config.roomThread) || !a.opened {
-		return false
-	}
-	if err := a.railBlockLocked(); err != nil {
+	default:
 		return false
 	}
 
@@ -4835,6 +4948,87 @@ func (a *Agent) wakeAnsweringLocked(answersPerson bool, answersMessage string, a
 	}
 	a.startTurnLocked(ctx, userMessage{wake: true, answersPerson: answersPerson, answersMessage: answersMessage, answer: answer}, sink, watchers...)
 	return true
+}
+
+// wakeGate is which of the engine's own gates refuses a turn nobody typed.
+type wakeGate int
+
+const (
+	// wakeGateOpen is no gate refusing: the turn may start.
+	wakeGateOpen wakeGate = iota
+	// wakeGateFactory is a factory job refusing automatic work.
+	wakeGateFactory
+	// wakeGateSeat is a seat that may not work now ([Agent.CheckWork]).
+	wakeGateSeat
+	// wakeGateClosed is a closed session, whose queue nothing drains again.
+	wakeGateClosed
+	// wakeGateRunning is a turn in flight: the news is steering, not a second
+	// turn.
+	wakeGateRunning
+	// wakeGateStopped is work the person stopped.
+	wakeGateStopped
+	// wakeGateWall is a time limit that has passed.
+	wakeGateWall
+	// wakeGateElsewhere is a conversation whose turns are somebody else's to
+	// start: a task node's runner, a settled stage, one not open yet.
+	wakeGateElsewhere
+	// wakeGateRail is the spending limit.
+	wakeGateRail
+)
+
+// wakeRefusalLocked is the gate a turn nobody typed stops at, and why in the
+// words a team's traffic gives its manager; [wakeGateOpen] and "" when it may
+// start. A turn in flight has no reason: it is not a refusal, the news rides
+// that turn. The caller holds a.mu.
+//
+// THE GATE AND ITS REASON ARE ONE PIECE OF CODE. They were two: the wake
+// refused in one condition, and the team's wake then worked out afterwards
+// which part of it must have refused, in an order of its own
+// (team_wakewatch.go's ladder). A gate added to one was not added to the
+// other, and the traffic named a reason the gate had not used. Now the wake
+// asks here and the traffic says what this answered.
+//
+// ── WHAT REFUSES ──
+//
+//   - a factory job refusing automatic work, unless the turn answers the
+//     person or a question (factory_person_stop.go).
+//   - a seat that may not work now, unless the turn answers a question.
+//   - the session is closed: nothing drains after Close.
+//   - a turn is already running.
+//   - the person stopped the work.
+//   - A WALL THAT HAS PASSED BUYS NO TURN NOBODY ASKED FOR. This is arithmetic
+//     on the Steward's own clock rather than a stopped flag: a stopped flag is
+//     a different decision in [Steward.Decide], while the wall's budget ending
+//     is the one stop allowed to win over work still moving. [wallIsUp] reads
+//     the Steward's own wall and clock without asking its spend closure while
+//     this function holds a.mu.
+//   - the turns are somebody else's to start ([Agent.wakeLocked] says whose).
+//   - the spend rail, asked last because it is the one gate that reads.
+func (a *Agent) wakeRefusalLocked(answersPerson, answer bool) (wakeGate, string) {
+	if why := a.automaticFactoryRefusal(); !answersPerson && !answer && why != "" {
+		return wakeGateFactory, why
+	}
+	if !answer {
+		if err := a.CheckWork(); err != nil {
+			return wakeGateSeat, err.Error()
+		}
+	}
+	switch {
+	case a.closed || a.journalClosing:
+		return wakeGateClosed, "its conversation has closed"
+	case a.running:
+		return wakeGateRunning, ""
+	case a.workStopped:
+		return wakeGateStopped, "its work was stopped; it reads this at its next turn"
+	case wallIsUp(a.steward()):
+		return wakeGateWall, "its time limit has passed; it reads this at its next turn"
+	case a.stageSettled || (a.config.InTask && !a.config.roomThread) || !a.opened:
+		return wakeGateElsewhere, "it cannot start a turn on its own here; it reads this at its next turn"
+	}
+	if err := a.railBlockLocked(); err != nil {
+		return wakeGateRail, "its spending limit is reached; it reads this at its next turn"
+	}
+	return wakeGateOpen, ""
 }
 
 // wokenTurnContext is what a turn nobody submitted starts under: the plain
@@ -5432,6 +5626,12 @@ func (s *eventStream) pump() {
 // from this display shape even though the journal keeps it for model continuity;
 // nothing about the wire itself is shown to the person.
 type DisplayEntry struct {
+	// DisplayExtras holds the facts most entries never carry, behind one
+	// pointer so an entry without them costs eight bytes for all of them
+	// (TestMediaAttemptCostsDisplayEntryNoBytes). It is EMBEDDED so the JSON
+	// a remote surface reads keeps every field at the top level; nil is none,
+	// and the accessors below read it nil-safely.
+	*DisplayExtras
 	// RunID is the immutable producing turn, absent on legacy records.
 	RunID string
 	// Role is "user" | "assistant" | "tool" | "note" | "aside".
@@ -5452,8 +5652,6 @@ type DisplayEntry struct {
 	// Pass is a compaction pass a READER placed in a listing it built from a
 	// [Record] ([Record.Passes]); this package's own shaping never sets it.
 	Pass *CompactionFact
-	// CompletionTasks keeps the receipt's original task identities independently of the later answer's attribution.
-	CompletionTasks []TaskReplyTag
 	// RoutineCompletion is a delivery receipt whose full result belongs to
 	// its task or process. It is retained as data rather than another chat row.
 	RoutineCompletion bool
@@ -5631,6 +5829,86 @@ type DisplayEntry struct {
 	At time.Time
 }
 
+// DisplayExtras is what an entry carries only now and then. Read it through
+// [DisplayEntry]'s accessors; write it through the setters, which allocate it
+// only for a value that is set.
+type DisplayExtras struct {
+	// RefKey is the fingerprint of the transcript message this entry was told
+	// from, on that message's first entry only: the key its store row was
+	// posted under ([MessageRefKey]).
+	RefKey string
+	// ThinkingMS is how long the model thought before an assistant message,
+	// in milliseconds, as its journal line keeps it; zero where it did not
+	// think or the line predates the reading.
+	ThinkingMS int64
+	// CompletionTasks keeps the receipt's original task identities independently of the later answer's attribution.
+	CompletionTasks []TaskReplyTag
+}
+
+// newDisplayExtras is the extras a told entry starts with, nil when it has none.
+func newDisplayExtras(thinkingMS int64, completionTasks []TaskReplyTag) *DisplayExtras {
+	if thinkingMS == 0 && completionTasks == nil {
+		return nil
+	}
+	return &DisplayExtras{ThinkingMS: thinkingMS, CompletionTasks: completionTasks}
+}
+
+// RefKey is [DisplayExtras.RefKey], "" when the entry carries none.
+func (e DisplayEntry) RefKey() string {
+	if e.DisplayExtras == nil {
+		return ""
+	}
+	return e.DisplayExtras.RefKey
+}
+
+// ThinkingMS is [DisplayExtras.ThinkingMS], zero when the entry carries none.
+func (e DisplayEntry) ThinkingMS() int64 {
+	if e.DisplayExtras == nil {
+		return 0
+	}
+	return e.DisplayExtras.ThinkingMS
+}
+
+// CompletionTasks is [DisplayExtras.CompletionTasks], nil when the entry carries none.
+func (e DisplayEntry) CompletionTasks() []TaskReplyTag {
+	if e.DisplayExtras == nil {
+		return nil
+	}
+	return e.DisplayExtras.CompletionTasks
+}
+
+// extras is the entry's extras, allocated on first write.
+func (e *DisplayEntry) extras() *DisplayExtras {
+	if e.DisplayExtras == nil {
+		e.DisplayExtras = &DisplayExtras{}
+	}
+	return e.DisplayExtras
+}
+
+// SetRefKey sets [DisplayExtras.RefKey]; "" on an entry with none leaves it none.
+func (e *DisplayEntry) SetRefKey(key string) {
+	if key == "" && e.DisplayExtras == nil {
+		return
+	}
+	e.extras().RefKey = key
+}
+
+// SetThinkingMS sets [DisplayExtras.ThinkingMS]; zero on an entry with none leaves it none.
+func (e *DisplayEntry) SetThinkingMS(ms int64) {
+	if ms == 0 && e.DisplayExtras == nil {
+		return
+	}
+	e.extras().ThinkingMS = ms
+}
+
+// SetCompletionTasks sets [DisplayExtras.CompletionTasks]; nil on an entry with none leaves it none.
+func (e *DisplayEntry) SetCompletionTasks(tasks []TaskReplyTag) {
+	if tasks == nil && e.DisplayExtras == nil {
+		return
+	}
+	e.extras().CompletionTasks = tasks
+}
+
 // PersonMark is what a person's message carried beyond the words a reading
 // shows, as the door that sent it recorded it on the message's own line.
 type PersonMark struct {
@@ -5782,18 +6060,20 @@ func shapeEntries(messages []ai.Message, journal *sessionFile, indexes ...*prese
 	return shapeInto(messages, journal, nil, indexes...)
 }
 
-// shapeWithSteps is [shapeEntries] with each factory step line's mark
-// (its presentation's FactoryStep) by the index of its entry; nil when no line
-// has one. A record keeps the marks there ([Record.Progress]).
-func shapeWithSteps(messages []ai.Message, journal *sessionFile) ([]DisplayEntry, map[int]factory.StepProgress) {
-	var steps map[int]factory.StepProgress
-	entries := shapeInto(messages, journal, &steps)
-	return entries, steps
+// recordEntryFacts are sparse display facts, indexed by the shaped entry.
+type recordEntryFacts struct {
+	steps map[int]factory.StepProgress
+	refs  map[int][]replyrefs.Reference
 }
 
-// shapeInto is the shaping, putting each step line's mark into steps when it
-// is given.
-func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]factory.StepProgress, indexes ...*presentationIndex) []DisplayEntry {
+func shapeWithRecordFacts(messages []ai.Message, journal *sessionFile) ([]DisplayEntry, recordEntryFacts) {
+	var facts recordEntryFacts
+	entries := shapeInto(messages, journal, &facts)
+	return entries, facts
+}
+
+// shapeInto puts optional record facts beside the entries.
+func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFacts, indexes ...*presentationIndex) []DisplayEntry {
 	var presentation *presentationIndex
 	if journal != nil {
 		presentation = journal.presentation
@@ -5806,7 +6086,20 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 	// transcript full of tool batches is not grown a power of two at a time.
 	entries := make([]DisplayEntry, 0, countEntries(messages))
 	var replyTags []TaskReplyTag
+	var refs replyrefs.List
+	var refsRun string
+	// Each message's first entry carries the fingerprint its store row was
+	// posted under ([MessageRefKey]); the rest of a batch carry none.
+	refFrom, refKey := 0, ""
+	stampRef := func() {
+		if refKey != "" && len(entries) > refFrom {
+			entries[refFrom].SetRefKey(refKey)
+		}
+		refKey = ""
+	}
 	for _, msg := range messages {
+		stampRef()
+		refFrom, refKey = len(entries), MessageRefKey(msg)
 		// THE MODEL'S PRIVATE CONTEXT IS NOT CONVERSATION. Use the same rule
 		// as compaction's count so hidden guidance cannot move the history seam.
 		if entryRows(msg) == 0 {
@@ -5880,7 +6173,7 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 			Role:              role,
 			RunID:             run,
 			RoutineCompletion: routineCompletion,
-			CompletionTasks:   completionTaskTags(journal, msg, routineCompletion, presentation),
+			DisplayExtras:     newDisplayExtras(journal.thought(msg), completionTaskTags(journal, msg, routineCompletion, presentation)),
 			Answer:            role == "assistant" && !interrupted && (len(msg.ToolCalls) == 0 || update),
 			Addressed:         role == "aside" && attention || role == "assistant" && (update || interrupted && explicitlyHuman),
 			Interrupted:       interrupted,
@@ -5900,11 +6193,25 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 		})
 		// A STEP LINE'S MARK GOES BESIDE THE ENTRY, never on it: nearly no
 		// entry has one, and an entry is paid for on every line of every record.
-		if step != nil && steps != nil {
-			if *steps == nil {
-				*steps = map[int]factory.StepProgress{}
+		if facts != nil {
+			if step != nil {
+				if facts.steps == nil {
+					facts.steps = map[int]factory.StepProgress{}
+				}
+				facts.steps[len(entries)-1] = *step
 			}
-			(*steps)[len(entries)-1] = *step
+			if role == "user" || run != "" && refsRun != run {
+				refs, refsRun = nil, run
+			}
+			if role == "assistant" || interrupted && role == "aside" {
+				clean, _ := afiresult.ParseAnchors(displayText)
+				if named := refs.Match(clean); len(named) > 0 {
+					if facts.refs == nil {
+						facts.refs = map[int][]replyrefs.Reference{}
+					}
+					facts.refs[len(entries)-1] = named
+				}
+			}
 		}
 		var rejectionCounts map[string]int
 		for callIndex := range msg.ToolCalls {
@@ -5935,6 +6242,9 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 			// the anchor the narration was recorded against. Every call that is
 			// not a batch anchor answers empty and carries nothing.
 			told, family := journal.caption(call.ID)
+			if facts != nil && answered && !result.rejected && !result.refused {
+				refs.Add(replyrefs.Read(call.Function.Name, result.text))
+			}
 			entries = append(entries, DisplayEntry{
 				Role:   "tool",
 				RunID:  run,
@@ -5962,6 +6272,7 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 			})
 		}
 	}
+	stampRef()
 	return entries
 }
 

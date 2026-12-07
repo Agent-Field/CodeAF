@@ -125,6 +125,19 @@ func TestAppCrewDecisionIsAnAskAndAnsweringItDecides(t *testing.T) {
 	if len(asks) == 0 || asks[len(asks)-1].ID != opened.ID {
 		t.Fatalf("the agent's asks = %+v", asks)
 	}
+	changed := errors.New("revision changed")
+	err = backend.AnswerAskWith(agent.ID, opened.ID, appwire.AskAnswer{
+		Option: "fri", BatchItem: opened.ID,
+		BeforeCommit: func(asks []appwire.Ask) error {
+			if len(asks) != 1 || !reflect.DeepEqual(asks[0], opened) {
+				t.Fatalf("commit targets: %+v", asks)
+			}
+			return changed
+		},
+	})
+	if !errors.Is(err, changed) {
+		t.Fatalf("checked answer: got %v, want %v", err, changed)
+	}
 	if err := backend.AnswerAsk(agent.ID, opened.ID, "mon", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -316,6 +329,12 @@ func TestAppProposalIsReadFromTheAgentsAnswer(t *testing.T) {
 	p, ok := appParseProposal("Here it is:\n```json\n{\"name\": \"release\", \"goal\": \"ship\", \"helpers\": [{\"handle\": \"@Web\", \"role\": \"frontend\", \"brief\": \"fix the page\"}, {\"handle\": \"x\", \"brief\": \"too short\"}]}\n```")
 	if !ok || p.Name != "release" || len(p.Helpers) != 1 || p.Helpers[0].Handle != "web" || p.Helpers[0].Role != "frontend" {
 		t.Fatalf("the proposal = %+v, %v", p, ok)
+	}
+	// A model's handle stays within HandleWordMax here too, cut at its last hyphen.
+	// Two that shorten to the same word are numbered, so the proposal can still be accepted.
+	long, ok := appParseProposal(`{"name": "qa", "helpers": [{"handle": "review-and-testing", "brief": "review it"}, {"handle": "review-and-docs", "brief": "document it"}, {"handle": "review-and-docs", "brief": "a repeat"}]}`)
+	if !ok || len(long.Helpers) != 2 || long.Helpers[0].Handle != "review-and" || long.Helpers[1].Handle != "review-and2" {
+		t.Fatalf("long proposed handles = %+v, %v; want review-and and review-and2", long, ok)
 	}
 	if _, ok := appParseProposal("I would rather do it alone."); ok {
 		t.Fatal("words with no proposal were read as one")
@@ -727,7 +746,7 @@ func TestAppCrewStartRecordsTheStartLineAndTheBriefFollowsIt(t *testing.T) {
 	)
 	rec := newAppRecorder()
 	backend := newFakeBackend(rec, nil)
-	backend.mint = func(string) (string, error) {
+	backend.mint = func(string, ...func(string) error) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		minted++

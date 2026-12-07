@@ -62,6 +62,17 @@ const (
 	ToSeveral = "several"
 )
 
+// PausedStopText is the text of the stop line the person's Pause writes, from
+// you, beside the pause on the team's record ([File.SetPaused]).
+const PausedStopText = "paused"
+
+// PauseStop reports whether e is the stop line a Pause wrote. An interface
+// holding the member ends its turn through the pause's own door, which keeps
+// the work for Resume, and not through the person's Stop, which ends it.
+func (e Entry) PauseStop() bool {
+	return e.Kind == KindStop && e.From == FromYou && e.Text == PausedStopText
+}
+
 var kinds = map[string]bool{
 	KindEvent: true, KindNote: true, KindDirective: true, KindStop: true, KindStart: true, KindYou: true,
 	KindQuestion: true, KindAnswer: true, KindPacket: true, KindClose: true, KindReopen: true,
@@ -127,6 +138,12 @@ type Entry struct {
 	// omitted when empty, so an entry nobody stamped serialises byte for byte
 	// as it did before they existed.
 	Provenance
+	// AgentTurn is, on a [KindYou], the turn the person's words opened in
+	// Member's conversation: the same number as the turn on the person's
+	// entry there. Zero when the words waited in that conversation's queue, on
+	// every other kind, and on lines written before it existed: zero is
+	// unknown, and no reader may fill it in from time or order.
+	AgentTurn uint64 `json:"agent_turn,omitempty"`
 	// Model is the resolved model requested for this new conversation.
 	Model string `json:"model,omitempty"`
 }
@@ -260,6 +277,9 @@ func appendTrafficLifecycleLocked(profileDir, teamID string, e Entry, closing bo
 		e.At = time.Now()
 	}
 	e.Provenance = e.Provenance.normalized(e.Kind)
+	if e.Kind != KindYou {
+		e.AgentTurn = 0
+	}
 	path := TrafficPath(profileDir, teamID)
 	err := lockedAt(strings.TrimSuffix(path, ".jsonl")+".lock", lockWait, func() error {
 		last, err := lastTrafficID(path)

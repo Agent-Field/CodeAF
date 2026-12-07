@@ -18,7 +18,8 @@ not a hard word limit; the wording and length can vary with the model and the ta
 
 ## Is this only for programming — is codeaf only for code, or for any kind of work?
 
-Not only programming. Nothing else on this page is about code in particular:
+Not only programming. codeaf is not only a programming tool or only for writing software, and
+nothing else on this page is about code in particular:
 files, shell commands, the web, pictures, audio and video, your connected
 accounts, your own settings. A folder of contracts, a pile of recordings to
 transcribe and a repository are the same material to codeaf — whatever is in the
@@ -916,9 +917,10 @@ image and **20MB** for all the images on one message.
   `session: shot.tiff is not an image this surface can send — png, jpeg, webp and gif are`
 - Unreadable: `session: could not read <path>`
 
-When the model you are on **cannot** see, codeaf does not simply refuse. It
-sends the picture and your words to a vision model in one shot and that answer
-becomes the reply, prefixed so you always know who spoke:
+When the model you are on **cannot** see and you have set a **looking** model
+(the looking row in settings, or a `vision` pin), codeaf does not simply refuse.
+It sends the picture and your words to that looking model in one shot and that
+answer becomes the reply, prefixed so you always know who spoke:
 
 ```
 [vision: <model>]
@@ -929,7 +931,9 @@ transcript, no tools. The conversation afterwards keeps text only, with a marker
 line like `[attached image: shot.png]`, because the model you are talking to is
 blind by construction.
 
-If no vision model can be reached at all:
+With no looking model set and a model that cannot see, nothing is chosen for
+you — codeaf never quietly sends your picture to another vendor's model — and the
+message is refused:
 `session: <model> cannot read images — switch to a model with vision, or describe what the picture shows`
 
 If a turn is already running:
@@ -978,8 +982,29 @@ fails.
 **One model does all the looking.** The looking slot in the settings sheet is
 the single answer to "what can see here": the fallback above, `read_document`'s
 image rung, and the `view_image` tool below all use that one model. Change it
-once and all three change. Leave it alone and codeaf picks the best model that
-publishes vision, so looking works on a machine that has never opened settings.
+once and all three change. Leave it on `automatic` and codeaf looks with the
+model you chose, when that model can see. **It never picks another model to look
+for you**: when the model you chose cannot read pictures and the looking row is
+empty, nothing looks — `view_image` is not offered, `read` on a picture says it
+cannot look, and an attached picture is refused by name. Set the looking row (or
+pick a model that can see) to turn looking on.
+
+## Why can't codeaf look at the picture — my model cannot see images, view_image is missing
+
+Looking follows the model you chose. If that model takes no images — many fast
+text models do not — and the **looking** row in the Models settings is empty,
+codeaf has no way to look and says so, instead of switching to a different
+model or vendor you never picked and billing you for it. `view_image` is then off
+the belt entirely, so the agent cannot check a screenshot or a canvas render; it
+tells you it cannot see the picture.
+
+To turn looking on, either:
+
+- set the **looking** row (or `CODEAF_VISION_MODEL`) to a model that can see —
+  every look then uses it and the answer names it; or
+- talk to a model that can see images, which then looks itself.
+
+A `vision` role pin works the same way as the looking row.
 
 ## Can you join videos, cut a longer video together, or add music to a video?
 
@@ -1078,8 +1103,11 @@ Which back end answers is decided top-down: a pin in the `search.provider`
 setting wins; otherwise the first keyed service you have a key for (`exa` needs
 an Exa key, `jina-search` needs a Jina key); otherwise the zero-key default,
 which is Firecrawl: keyless, with a free monthly allowance and no key needed.
-DuckDuckGo remains available as an explicit pin. So keys change *which* engine
-answers or raise its ceiling, never *whether* the web is reachable.
+DuckDuckGo remains available as an explicit pin, and so does Keenable
+(`keenable`), which answers keyless through its public endpoint. Keenable logs
+the queries it receives, with or without a key, so pin it only for searches you
+are content to send it. So keys change *which* engine answers or raise its
+ceiling, never *whether* the web is reachable.
 
 This matters more generally: codeaf leaves a tool **off the list entirely** when
 there is nothing behind it, rather than offering it and then refusing. If a
@@ -1397,6 +1425,9 @@ sharing records the new version; content hashes decide, not timestamps.
 - **The file must be inside this conversation's folders** — the project, or the
   conversation's own work and artifacts folders. A file outside them, a folder, or a file
   reached through a link is refused and nothing is recorded.
+- **A local task worker can share its result directly.** The deliverable records
+  the task and the publication step. A previewable file carries those same
+  details in its media source.
 - **A task's file is copied** into the conversation's own artifacts folder when it lives
   only in the task's tree, so it can still be opened after that tree is gone. The original
   is never changed or moved, and the record names it as the original.

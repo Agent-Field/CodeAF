@@ -18,6 +18,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -30,8 +31,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -561,7 +564,7 @@ func (b *appBackend) sendQueued(a *appAgent, live *appLive) {
 			return
 		}
 		live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: appwire.Entry{
-			ID: "qx" + next.id, Agent: agent, Kind: appwire.EntryError, At: b.now(), Text: "the queued message was not sent: " + err.Error(),
+			ID: "qx" + next.id, Agent: agent, ClientID: next.clientID, Kind: appwire.EntryError, At: b.now(), Text: "the queued message was not sent: " + err.Error(),
 		}})
 	}
 }
@@ -632,6 +635,39 @@ func appAskBlocking(q session.Question) *bool {
 	return nil
 }
 
+// approvalBatchItem uses the engine's conservative read-only classifier and
+// the question's stakes. Presentation stays separate from the approval gate.
+func approvalBatchItem(id string, q session.Question, call appConsentCall) appwire.BatchItem {
+	if call.Tool == "" {
+		call.Tool = q.Subject.Name
+	}
+	text := tui3.ToolTitle(call.Tool, call.Args, "")
+	if text == "" {
+		text = q.Head
+	}
+
+	p := appwire.ApprovalPresentation{Effect: "unknown", Words: "Tool action"}
+	kind := "other"
+	switch {
+	case approval.ReadOnly(call.Tool, json.RawMessage(call.Args)):
+		p.Effect, p.Words = "read_only", "Read information"
+	case call.Tool == approval.ToolBash:
+		p.Effect, p.Words, kind = "runs_command", "Run a shell command", "command"
+	case call.Tool == "tasks":
+		p.Effect, p.Words, kind = "changes_task", "Change a task", "task_change"
+	case call.Tool == "write" || call.Tool == "edit" || call.Tool == "apply_patch":
+		p.Effect, p.Words, kind = "changes_files", "Change files", "file_change"
+	}
+	if q.Stakes == session.StakesIrreversible {
+		p.Irreversible = true
+		p.Effect = "irreversible"
+	}
+	// The operation label uses only engine-authored text. Tool arguments can
+	// carry arbitrary secrets even when they do not match a known key pattern.
+	p.Details = &appwire.ApprovalDetails{Kind: kind, Operation: p.Words}
+	return appwire.BatchItem{ID: id, Text: redact.Secrets(text), Presentation: &p}
+}
+
 // batchLocked is the calls asked about together with q, open and answered,
 // and the open asks of the batch. Callers hold b.mu.
 func (b *appBackend) batchLocked(live *appLive, q session.Question) ([]appwire.BatchItem, []string) {
@@ -645,12 +681,7 @@ func (b *appBackend) batchLocked(live *appLive, q session.Question) ([]appwire.B
 		if !ok || sibling.Batch != q.Batch || sibling.Kind != session.QuestionConsent {
 			continue
 		}
-		call := live.consents[sibling.ID]
-		text := tui3.ToolTitle(call.Tool, call.Args, "")
-		if text == "" {
-			text = sibling.Head
-		}
-		items = append(items, appwire.BatchItem{ID: ask.ID, Text: redact.Secrets(text)})
+		items = append(items, approvalBatchItem(ask.ID, sibling, live.consents[sibling.ID]))
 		open = append(open, ask.ID)
 	}
 	for _, done := range live.batchDone[q.Batch] {
@@ -679,6 +710,7 @@ func (b *appBackend) restateBatch(live *appLive, q session.Question) {
 			for i := range live.asks {
 				if live.asks[i].ID == id {
 					live.asks[i].Batch = items
+					live.asks[i].BatchRev = live.approvalBatchRevision(q.Batch)
 					asks = append(asks, live.asks[i])
 				}
 			}
@@ -693,9 +725,19 @@ func (b *appBackend) restateBatch(live *appLive, q session.Question) {
 // them, one call of a batch or all of them, putting it aside for later, or
 // handing the choice back to the agent's own suggestion.
 func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) error {
+	if _, org, hosted := appwire.ParseHostedAgentID(agent); hosted {
+		if answer.Later || answer.BatchItem != "" || answer.YouDecide || len(answer.Answers) > 0 {
+			return b.RefuseHostedAction(org)
+		}
+		words := strings.TrimSpace(strings.TrimSpace(answer.Text) + "\n" + strings.TrimSpace(answer.Why))
+		return b.answerHostedAsk(agent, id, answer.Option, words, answer.Scope, false)
+	}
 	b.resetCloseResumes(agent)
 	if handled, err := b.answerOrderAsk(id, answer.Option); handled {
 		return err
+	}
+	if packet, ok := strings.CutPrefix(id, appCrewAskPrefix); ok && (answer.BeforeResolve != nil || answer.BeforeCommit != nil) {
+		return b.answerCrewDecisionChecked(agent, packet, answer)
 	}
 	if handled, err := b.answerCrewAsk(agent, id, answer.Option, answer.Text, answer.Why); handled {
 		return err
@@ -729,6 +771,9 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 		return nil
 	}
 	text := strings.TrimSpace(strings.TrimSpace(answer.Text) + "\n" + strings.TrimSpace(answer.Why))
+	if len(answer.Answers) > 0 || (answer.YouDecide && open && len(q.Questions) > 0) {
+		return b.answerSeveral(a, live, id, answer, text)
+	}
 	if answer.YouDecide {
 		a.gate.Lock()
 		defer a.gate.Unlock()
@@ -743,6 +788,9 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 			if option.Key == q.Pick.Key {
 				label = option.Label
 			}
+		}
+		if err := b.checkAnswerTargets(live, []string{id}, answer.BeforeResolve); err != nil {
+			return err
 		}
 		b.locked(func() { live.answered[id] = appAnsweredMark + appDecideMark + label })
 		resolved := session.Answer{Kind: q.Kind, ID: q.ID, Ref: q.Ref, Ask: q.Ask, Key: q.Pick.Key, Picked: []string{q.Pick.Key}, Change: text}
@@ -762,19 +810,21 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 			}
 		})
 	}
+	if err := b.checkAnswerTargets(live, targets, answer.BeforeResolve); err != nil {
+		return err
+	}
 	// A saved scope answers the selected call alone; siblings have their own scopes.
 	if answer.Option == appwire.OptionAlways {
-		return b.answerAskScope(agent, targets[0], answer.Option, text, answer.Scope)
+		return b.answerAskThroughChecked(agent, targets[0], answer.Option, text, answer.Scope, false, answer.BeforeCommit)
 	}
 	for _, target := range targets {
 		var sibling session.Question
-		var callText string
+		var item appwire.BatchItem
 		b.locked(func() {
 			sibling = live.questions[target]
-			call := live.consents[sibling.ID]
-			callText = redact.Secrets(tui3.ToolTitle(call.Tool, call.Args, ""))
+			item = approvalBatchItem(target, sibling, live.consents[sibling.ID])
 		})
-		if err := b.answerAskScope(agent, target, answer.Option, text, answer.Scope); err != nil {
+		if err := b.answerAskThroughChecked(agent, target, answer.Option, text, answer.Scope, false, answer.BeforeCommit); err != nil {
 			return err
 		}
 		if sibling.Batch != "" {
@@ -786,7 +836,8 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 				if live.batchDone == nil {
 					live.batchDone = map[string][]appwire.BatchItem{}
 				}
-				live.batchDone[sibling.Batch] = append(live.batchDone[sibling.Batch], appwire.BatchItem{ID: target, Text: callText, State: state})
+				item.State = state
+				live.batchDone[sibling.Batch] = append(live.batchDone[sibling.Batch], item)
 			})
 		}
 	}
@@ -794,6 +845,74 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 		b.restateBatch(live, q)
 	}
 	return nil
+}
+
+// answerSeveral answers an ask's several questions at once: the person's
+// answers by question id, or, handed back, every recommended answer. Whatever
+// is left goes to the agent by name ([session.Question.ResolveAnswers]).
+func (b *appBackend) answerSeveral(a *appAgent, live *appLive, id string, answer appwire.AskAnswer, text string) error {
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	var q session.Question
+	open := false
+	b.locked(func() { q, open = live.questions[id] })
+	if !open || live.answered[id] != "" {
+		return appwire.Errorf(appwire.CodeNotFound, "the ask %s is not open", id)
+	}
+	if len(q.Questions) == 0 {
+		return appwire.Errorf(appwire.CodeBadParams, "the ask %s is one question; answer it with an option or words", id)
+	}
+	var answers map[string]string
+	var left []string
+	mark := appAnsweredMark
+	if answer.YouDecide {
+		answers, left = q.RecommendedAnswers()
+		var chose []string
+		for _, item := range q.Questions {
+			if value, ok := answers[item.ID]; ok {
+				chose = append(chose, value)
+			}
+		}
+		mark += appDecideMark + strings.Join(chose, ", ")
+	} else {
+		var err error
+		if answers, left, err = q.ResolveAnswers(answer.Answers); err != nil {
+			return appwire.Errorf(appwire.CodeBadParams, "the ask %s: %v", id, err)
+		}
+	}
+	if err := b.checkAnswerTargets(live, []string{id}, answer.BeforeResolve); err != nil {
+		return err
+	}
+	b.locked(func() { live.answered[id] = mark })
+	resolved := session.Answer{Kind: q.Kind, ID: q.ID, Ref: q.Ref, Ask: q.Ask, Answers: answers, LeftToAgent: left, Change: text}
+	if err := live.conn.Conv.ResolveQuestion(resolved); err != nil {
+		b.locked(func() { delete(live.answered, id) })
+		return appEngineError(err)
+	}
+	return nil
+}
+
+// checkAnswerTargets authorizes the same fixed ids AnswerAskWith will deliver,
+// after batch selection rather than against a pre-claim snapshot of the batch.
+func (b *appBackend) checkAnswerTargets(live *appLive, targets []string, check func([]appwire.Ask) error) error {
+	if check == nil {
+		return nil
+	}
+	var asks []appwire.Ask
+	b.locked(func() {
+		for _, id := range targets {
+			for _, ask := range live.asks {
+				if ask.ID == id {
+					asks = append(asks, ask)
+					break
+				}
+			}
+		}
+	})
+	if len(asks) != len(targets) {
+		return appwire.Errorf(appwire.CodeNotFound, "the answer target is no longer open")
+	}
+	return check(asks)
 }
 
 // appDecideMark marks an ask the person handed back to the agent's own pick.
@@ -1438,6 +1557,10 @@ func (b *appBackend) sendMessage(agent string, message appwire.AgentMessage) (ui
 // sendMessageFor is [appBackend.sendMessage] stating creation, the context the
 // accepting door knows, on the submission it builds. It is never inferred.
 func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, creation *session.CreationContext) (uint64, *appSending, error) {
+	if _, _, hosted := appwire.ParseHostedAgentID(agent); hosted {
+		turn, err := b.sendHosted(agent, message)
+		return turn, nil, err
+	}
 	b.resetCloseResumes(agent)
 	ids := message.Attachments
 	if err := appwire.CheckAttachIDs(ids); err != nil {
@@ -1523,6 +1646,7 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 // appSending is the words and attachments of a message whose entry shows
 // them instead of the words the engine was given.
 type appSending struct {
+	firstQuote  *provider.QuoteBudget
 	text        string
 	attachments []appwire.Attachment
 	// mediaNoted travels with the same accepted message through in-process retries.

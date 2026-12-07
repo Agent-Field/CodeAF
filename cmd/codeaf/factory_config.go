@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,7 @@ import (
 
 type factoryHostConfig struct {
 	Mode           string   `yaml:"mode,omitempty"`
+	LoopbackTrust  *bool    `yaml:"loopback_trust,omitempty"`
 	OperatorLogin  string   `yaml:"operator_login,omitempty"`
 	Name           string   `yaml:"name,omitempty"`
 	Listen         string   `yaml:"listen"`
@@ -25,6 +28,9 @@ type factoryHostConfig struct {
 	Repos          []string `yaml:"repos"`
 	GitHubClientID string   `yaml:"github_client_id,omitempty"`
 	Team           []string `yaml:"team,omitempty"`
+	// RelayURL is the address of the relay the organization runs for its members' computers, with its scheme
+	// (https://relay.example.com). The server tells it to every signed-in person (GET /v1/org) and uses it for nothing else.
+	RelayURL string `yaml:"relay_url,omitempty"`
 	// TLS is auto, files or off; empty is auto off loopback and off on it
 	// ([resolveFactoryTLS] decides once the listen address is final).
 	TLS      string `yaml:"tls,omitempty"`
@@ -35,12 +41,16 @@ type factoryHostConfig struct {
 	// TrustedProxies are addresses or CIDR ranges whose forwarding headers
 	// the service believes.
 	TrustedProxies []string `yaml:"trusted_proxies,omitempty"`
+	// HSTSIncludeSubdomains opts the HSTS header into includeSubDomains,
+	// for an operator who owns the domain and serves all of it over HTTPS.
+	HSTSIncludeSubdomains bool `yaml:"hsts_include_subdomains,omitempty"`
 
 	// secure is the HTTPS keys resolved against the final listen address by
 	// `factory serve`; nil serves plain HTTP the way a window does.
 	secure           *factoryTLS
 	operatorLinks    bool
 	operatorRecovery bool
+	appHosted        bool
 	// githubLimit is the team server's view of GitHub's rate limit; nil elsewhere.
 	githubLimit *githubLimit
 }
@@ -52,6 +62,9 @@ func (cfg factoryHostConfig) MarshalYAML() (any, error) {
 	if cfg.Mode != "" {
 		doc["mode"] = cfg.Mode
 	}
+	if cfg.LoopbackTrust != nil {
+		doc["loopback_trust"] = *cfg.LoopbackTrust
+	}
 	if cfg.OperatorLogin != "" {
 		doc["operator_login"] = cfg.OperatorLogin
 	}
@@ -60,6 +73,9 @@ func (cfg factoryHostConfig) MarshalYAML() (any, error) {
 	}
 	if cfg.GitHubClientID != "" {
 		doc["github_client_id"] = cfg.GitHubClientID
+	}
+	if cfg.RelayURL != "" {
+		doc["relay_url"] = cfg.RelayURL
 	}
 	if len(cfg.Team) > 0 {
 		doc["team"] = cfg.Team
@@ -76,6 +92,9 @@ func (cfg factoryHostConfig) MarshalYAML() (any, error) {
 	}
 	if len(cfg.TrustedProxies) > 0 {
 		doc["trusted_proxies"] = cfg.TrustedProxies
+	}
+	if cfg.HSTSIncludeSubdomains {
+		doc["hsts_include_subdomains"] = true
 	}
 	return doc, nil
 }
@@ -180,7 +199,26 @@ func readFactoryHostConfig(path string) (factoryHostConfig, error) {
 	if err := checkFactoryTLSConfig(cfg); err != nil {
 		return cfg, fmt.Errorf("factory config %s: %w", path, err)
 	}
+	if cfg.RelayURL, err = checkFactoryRelayURL(cfg.RelayURL); err != nil {
+		return cfg, fmt.Errorf("factory config %s: %w", path, err)
+	}
 	return cfg, nil
+}
+
+// checkFactoryRelayURL is the relay address an organization advertises: an http or https address with a host, no sign-in in it,
+// and nothing after the path. It is handed to every member, so an address with a password in it is refused rather than passed on.
+// Empty is no relay, and the trailing slash is dropped because clients join paths themselves.
+func checkFactoryRelayURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		// The address is not repeated: one with a password in it must not reach a log.
+		return "", errors.New("relay_url must be a web address such as https://relay.example.com, with no sign-in or query in it")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
 }
 
 // factoryHandleOK is a GitHub login after NormalizeHandle: letters, digits

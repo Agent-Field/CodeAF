@@ -259,6 +259,20 @@ func (h *appFactoryHub) held(id, ref, token string) (secret string, entry appwir
 	return string(l.secret), l.entry, l.until, true
 }
 
+// heldLinkRef locates a still-held copy by the listed invitation ID.
+func (h *appFactoryHub) heldLinkRef(factory, id, token string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sweepHeldLocked()
+	if h.closed || h.linkSt == nil || h.tokenLocked(factory) != token {
+		return ""
+	}
+	if held := h.linkSt.held[factory]; held != nil && held.linkID == id && held.digest == bearerDigest(token) {
+		return held.ref
+	}
+	return ""
+}
+
 func (h *appFactoryHub) forgetHeldLink(id, linkID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -493,7 +507,8 @@ func humanLinkRow(l api.AccessLink) bool {
 
 func linkEntry(l api.AccessLink) appwire.FactoryLink {
 	out := appwire.FactoryLink{
-		ID: l.ID, Name: cleanLinkText(l.Name, appwire.LinkNameMax), Login: cleanLinkText(l.Login, 39),
+		Kind: map[bool]string{true: "reset"}[l.Kind == "reset"],
+		ID:   l.ID, Name: cleanLinkText(l.Name, appwire.LinkNameMax), Login: cleanLinkText(l.Login, 39),
 		CreatedAt: l.CreatedAt, CreatedBy: cleanLinkText(l.CreatedBy, 80),
 		MaxUses: l.MaxUses, Used: l.Used, Remaining: l.Remaining, Status: l.Status,
 		UsedBy: []string{}, Counted: l.Counted,
@@ -592,6 +607,8 @@ func (b *appBackend) FactoryLinkList(ctx context.Context, p appwire.FactoryLinkP
 // linkCreateBody is the request. A field the person did not choose is absent,
 // so the factory's own defaults (one person, seven days) apply.
 type linkCreateBody struct {
+	Kind      string     `json:"kind,omitempty"`
+	Person    string     `json:"person,omitempty"`
 	MaxUses   int        `json:"max_uses,omitempty"`
 	Login     string     `json:"login,omitempty"`
 	Name      string     `json:"name,omitempty"`
@@ -705,8 +722,10 @@ func (b *appBackend) FactoryLinkCreate(ctx context.Context, p appwire.FactoryLin
 	}
 	// THE FACTORY MUST HAVE SAID it can sign an invitee in. Silence from an
 	// older factory is not a yes, and a role or a mode is not evidence.
-	if !who.me.GitHubSignInAvailable || !who.me.InviteAvailable {
-		return appwire.FactoryLinkMade{}, appwire.Errorf(appwire.CodeConflict, "this factory has not said it can sign invited people in with GitHub")
+	// An invitation is redeemed with GitHub or a password; a reset link needs
+	// a server that keeps passwords, which is one that can say how.
+	if !who.me.InviteAvailable {
+		return appwire.FactoryLinkMade{}, appwire.Errorf(appwire.CodeConflict, "this factory has not said it can sign invited people in")
 	}
 	// No clipboard, no invitation: one that cannot be handed over is not made.
 	if !b.copier().Available() {
@@ -716,8 +735,11 @@ func (b *appBackend) FactoryLinkCreate(ctx context.Context, p appwire.FactoryLin
 		return appwire.FactoryLinkMade{}, appwire.Errorf(appwire.CodeConflict, "check the list of invitations before making another")
 	}
 	now := h.now()
-	body := linkCreateBody{Login: p.Login, Name: p.Name}
+	body := linkCreateBody{Login: p.Login, Name: p.Name, Kind: p.Kind, Person: p.Person}
 	until := now.Add(tokens.HumanLinkTTL)
+	if p.Kind == "reset" {
+		until = now.Add(tokens.ResetLinkTTL)
+	}
 	if p.MaxUses != nil {
 		body.MaxUses = *p.MaxUses
 	}
@@ -820,6 +842,15 @@ func madeMatches(e appwire.FactoryLink, asked linkCreateBody, now, until time.Ti
 	if e.MaxUses != wantUses || e.Used != 0 || e.Status != "open" {
 		return false
 	}
+	if asked.Kind == "reset" {
+		// A reset link is for the one person asked, for one use, for an hour.
+		return e.Kind == "reset" && e.Login == factory.NormalizeHandle(asked.Person) && e.ExpiresAt != nil &&
+			!e.CreatedAt.IsZero() && e.ExpiresAt.After(now) && !e.ExpiresAt.After(e.CreatedAt.Add(tokens.ResetLinkTTL)) &&
+			!e.ExpiresAt.After(until.Add(appFactoryLinkSlack))
+	}
+	if e.Kind != "" {
+		return false
+	}
 	if e.Login != factory.NormalizeHandle(asked.Login) {
 		return false
 	}
@@ -874,7 +905,7 @@ func (b *appBackend) holdMade(h *appFactoryHub, id string, who adminWho, made ma
 // no write to the factory and no new invitation.
 func (b *appBackend) FactoryLinkCopy(ctx context.Context, p appwire.FactoryLinkCopyParams) (appwire.FactoryLinkMade, error) {
 	h := b.factoryHub()
-	if !appwire.CheckLinkRef(p.Ref) {
+	if p.ID == "" && !appwire.CheckLinkRef(p.Ref) || p.ID != "" && (p.Ref != "" || !appwire.CheckLinkID(p.ID)) {
 		return appwire.FactoryLinkMade{}, appwire.Errorf(appwire.CodeBadParams, "ref is not one this engine made")
 	}
 	release, err := h.claimAdmin(p.Factory)
@@ -888,17 +919,22 @@ func (b *appBackend) FactoryLinkCopy(ctx context.Context, p appwire.FactoryLinkC
 		return appwire.FactoryLinkMade{}, err
 	}
 	gone := appwire.Errorf(appwire.CodeNotFound, "that invitation is no longer held; revoke it and make a new one")
-	secret, entry, until, ok := h.held(p.Factory, p.Ref, who.token)
-	if !ok {
-		return appwire.FactoryLinkMade{}, gone
-	}
-	if !b.copier().Available() {
-		return appwire.FactoryLinkMade{}, appwire.Errorf(appwire.CodeConflict, "this machine cannot copy for you")
+	listed := p.ID != ""
+	heldID := p.ID
+	if listed {
+		p.Ref = h.heldLinkRef(p.Factory, p.ID, who.token)
+	} else {
+		_, entry, _, ok := h.held(p.Factory, p.Ref, who.token)
+		if !ok {
+			return appwire.FactoryLinkMade{}, gone
+		}
+		heldID = entry.ID
+		if !b.copier().Available() {
+			return appwire.FactoryLinkMade{}, appwire.Errorf(appwire.CodeConflict, "this machine cannot copy for you")
+		}
 	}
 	// The invitation may have been ended some other way since; copying a dead
 	// one would be a lie. The list is read once, and a failed read copies nothing.
-	heldID := entry.ID
-	secret = "" // not used again: the list may take a while, and the caller may change in it
 	rows, err := h.readLinks(ctx, who)
 	if err != nil {
 		return appwire.FactoryLinkMade{}, err
@@ -908,18 +944,29 @@ func (b *appBackend) FactoryLinkCopy(ctx context.Context, p appwire.FactoryLinkC
 	if err := h.staleCredential(p.Factory, who.token); err != nil {
 		return appwire.FactoryLinkMade{}, err
 	}
-	secret, again, until, ok := h.held(p.Factory, p.Ref, who.token)
-	if !ok || again.ID != heldID {
-		return appwire.FactoryLinkMade{}, gone
-	}
-	live := false
+	var entry appwire.FactoryLink
 	for _, l := range rows {
 		if l.ID == heldID {
-			live, entry = l.Status == "open", linkEntry(l)
+			entry = linkEntry(l)
+			break
 		}
 	}
-	if !live {
+	if entry.ID == "" {
 		h.forgetHeldLink(p.Factory, heldID)
+		return appwire.FactoryLinkMade{}, gone
+	}
+	if entry.Status != "open" {
+		h.forgetHeldLink(p.Factory, heldID)
+		if listed {
+			return listedLinkNotCopied(p.Factory, entry, h.earlierUnknown(p.Factory)), nil
+		}
+		return appwire.FactoryLinkMade{}, gone
+	}
+	secret, again, until, ok := h.held(p.Factory, p.Ref, who.token)
+	if !ok || again.ID != heldID || !b.copier().Available() {
+		if listed {
+			return listedLinkNotCopied(p.Factory, entry, h.earlierUnknown(p.Factory)), nil
+		}
 		return appwire.FactoryLinkMade{}, gone
 	}
 	outcome := b.copyOutcome(ctx, secret)
@@ -936,6 +983,19 @@ func (b *appBackend) FactoryLinkCopy(ctx context.Context, p appwire.FactoryLinkC
 	out.EarlierUnconfirmed = h.earlierUnknown(p.Factory)
 	h.touch(p.Factory)
 	return out, nil
+}
+
+// listedLinkNotCopied returns the public state and the choices for a separate
+// create. Password reset links go through their existing reset flow.
+func listedLinkNotCopied(factory string, entry appwire.FactoryLink, earlierUnknown bool) appwire.FactoryLinkMade {
+	out := appwire.FactoryLinkMade{Factory: factory, Entry: entry, Outcome: appwire.LinkNotCopied, EarlierUnconfirmed: earlierUnknown}
+	if entry.Kind != "reset" {
+		out.Replacement = &appwire.FactoryLinkReplacement{Name: entry.Name, Login: entry.Login, MaxUses: entry.MaxUses}
+		if entry.ExpiresAt != nil && !entry.CreatedAt.IsZero() && entry.ExpiresAt.After(entry.CreatedAt) {
+			out.Replacement.DurationSeconds = int64(entry.ExpiresAt.Sub(entry.CreatedAt) / time.Second)
+		}
+	}
+	return out
 }
 
 // ── revoke ─────────────────────────────────────────────────────────────────

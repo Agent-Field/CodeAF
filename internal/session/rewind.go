@@ -172,8 +172,8 @@ func (a *Agent) RewindAt(index int) ([]DisplayEntry, error) {
 // rewindReadyLocked is the one set of refusals every cut answers to, held in one
 // place so a new door cannot be opened that forgets one of them.
 func (a *Agent) rewindReadyLocked() error {
-	if a.closed {
-		return errors.New("session: agent is closed")
+	if a.closed || a.journalClosing {
+		return errAgentClosed
 	}
 	// compacting is checked beside running for the same reason it is refused
 	// at all: the surface's /compact runs a pass with no turn around it, and
@@ -418,6 +418,9 @@ func (a *Agent) UndoRewind(token string) error {
 		if a.file != nil {
 			a.file.presentation.remember(m, u.marks[i])
 			a.file.rememberStamp(m, u.instants[i])
+			if i < len(u.reasoning) {
+				a.file.rememberThought(m, u.reasoning[i].ThinkingMS)
+			}
 		}
 	}
 	if a.file != nil {

@@ -32,6 +32,11 @@ func RuntimeKeysIn(text string) bool {
 		if key == "adapt" && resolveAlias(root.Content[i+1]).Kind == yaml.MappingNode {
 			return true
 		}
+		// SO ARE MERGE RULES: a reader older than them finds a problem where
+		// they were and auto-merges without the narrowing they ask for.
+		if key == "merge" && mappingSpells(resolveAlias(root.Content[i+1]), "rules") {
+			return true
+		}
 		if key != "steps" {
 			continue
 		}
@@ -43,6 +48,19 @@ func RuntimeKeysIn(text string) bool {
 			if stepSpellsRuntimeKey(resolveAlias(steps.Content[j])) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// mappingSpells is whether n is a mapping with key among its keys.
+func mappingSpells(n *yaml.Node, key string) bool {
+	if n.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Kind == yaml.ScalarNode && strings.TrimSpace(n.Content[i].Value) == key {
+			return true
 		}
 	}
 	return false
@@ -64,7 +82,7 @@ func stepSpellsRuntimeKey(n *yaml.Node) bool {
 			continue
 		}
 		switch strings.TrimSpace(n.Content[i].Value) {
-		case "kind", "when", "effort", "fanout", "who", "pass", "target", "input":
+		case "kind", "when", "effort", "model", "fanout", "who", "who_paths", "pass", "target", "input":
 			return true
 		}
 	}

@@ -9,6 +9,7 @@ contributor rules and historical records serve different readers.
 | --- | --- |
 | Install and start using codeaf | [Guide](GUIDE.md) |
 | Find the exact behavior codeaf explains about itself | [Shipped manual map](../internal/manual/README.md) — separate chat and resident corpora |
+| Host an organization for a team, or join one | [Organizations](organizations.md), then [the operator's walkthrough](../deploy/org/README.md) |
 | Learn the current chat's features | [Chat manual](../internal/manual/chat/what-i-can-do.md), [getting started](../internal/manual/chat/getting-started.md) |
 | Understand Memory and knowledge from saved chats | [Memory](../internal/manual/chat/what-i-remember.md), [knowledge from saved chats](../internal/manual/chat/places.md#knowledge-from-saved-chats-inside-memory) |
 
@@ -30,6 +31,7 @@ explains task folders, cooperating layouts, multi-root transfer, and result appl
 | Design rationale | [Visual design language](DESIGN-LANGUAGE.md), [home layout](HOME-BRIDGE.md), [thread UX](THREAD-UX.md), [background jobs](JOBS.md), [services](SERVICES.md), [multimodal](MULTIMODAL.md), [stored subharness design](SUBHARNESS.md) |
 | Feature catalog | [Capabilities](FEATURES.md) |
 | Performance | [Performance rules and size budget](../PERF.md), [diagnostic CPU and heap profiles](DIAGNOSTIC-PROFILE.md) |
+| Benchmark results | [DeepSWE comparison](benchmarks/deepswe/README.md): results, tested versions, [`arms.csv`](benchmarks/deepswe/arms.csv) and [`versions.csv`](benchmarks/deepswe/versions.csv) |
 
 A contract describes an interface that other code relies on. Design rationale
 explains a decision and may include proposals or earlier revisions. Check scope

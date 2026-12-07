@@ -356,7 +356,7 @@ func (a *Agent) SubmitRunnerNoteThrough(ctx context.Context, text string, door R
 	user.factoryWork = door != nil
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return nil, errors.New("session: agent is closed")
 	}
 	if a.running {

@@ -40,6 +40,7 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/cell/celltest"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
@@ -59,6 +60,14 @@ func runTests(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "session tests: %v\n", err)
 		return 1
 	}
+	// A DIRECTIVE'S ANSWER WAITS TO SEE ITS MEMBERS START (team_sendoutcome.go),
+	// four seconds as shipped. Most tests that send one have no member that
+	// could start and assert nothing about the outcome, so the package waits a
+	// quarter of a second; the tests that do read the outcome take their own
+	// wait ([fastTeamWake]).
+	teamWatchClockMu.Lock()
+	teamSendSettle, teamSendLook = 250*time.Millisecond, 5*time.Millisecond
+	teamWatchClockMu.Unlock()
 	// The guard watches wherever this machine actually keeps its state: the real
 	// home, or the CODEAF_HOME a developer had already pointed somewhere else.
 	// It asks [home.InheritedDir] rather than [home.Dir] because Dir hands a
@@ -140,6 +149,10 @@ func runTests(m *testing.M) int {
 	// the machine's temporary folder (programcopy.go), so a test that leaves a
 	// run's copy unfinished leaves it where the rest of this run's files go.
 	programCopyRoot = func() string { return filepath.Join(root, "worktrees") }
+	programCopyShared = func() string { return filepath.Join(root, "worktrees") }
+
+	// The real plandb CLI is built once for the run, beside its other files.
+	planE2EBuildDir = filepath.Join(root, "plandb-cli")
 
 	code := m.Run()
 	cellstore.StopSpawned() // no engine daemon outlives the run
@@ -225,6 +238,14 @@ func keepModuleCache() {
 	}
 	if base != "" {
 		_ = os.Setenv("GOMODCACHE", filepath.Join(base, "pkg", "mod"))
+	}
+	// AND GO'S BUILD CACHE, for the same reason: unset, it follows HOME too, so
+	// every go build a test runs (the real plandb CLI) compiled the whole module
+	// cold into the throwaway home, ten seconds a build under load.
+	if os.Getenv("GOCACHE") == "" {
+		if dir, err := os.UserCacheDir(); err == nil {
+			_ = os.Setenv("GOCACHE", filepath.Join(dir, "go-build"))
+		}
 	}
 }
 

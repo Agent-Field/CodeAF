@@ -3,6 +3,7 @@ package api
 import (
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
 )
 
@@ -160,10 +161,16 @@ type PipelineEditStep struct {
 	Kind   string `json:"kind,omitempty"`
 	When   string `json:"when,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// Model is the model id the file pins on a chat step, absent when none.
+	Model  string `json:"model,omitempty"`
 	Fanout string `json:"fanout,omitempty"`
 	// Who is who a person step waits on ("@handle" or operator); absent for
 	// the job's person.
 	Who string `json:"who,omitempty"`
+	// WhoPaths are the step's per-path approvers, [{path, who}]: the most
+	// specific path a job's files touch names who it waits on, and who is the
+	// default (hello factory.approver_paths). Absent when it names none.
+	WhoPaths []factory.PathApprover `json:"who_paths,omitempty"`
 	// Pass is who may pass a person step (person, manager, or `manager when
 	// <condition>`); absent when the file does not say, which reads as a
 	// person or the manager.
@@ -219,6 +226,6 @@ func (s *PipelineEditSource) SetParsed(src pipeline.Source) {
 	}
 	for _, st := range src.Steps {
 		s.Steps = append(s.Steps, PipelineEditStep{Name: st.Name, Label: st.Label, Gate: st.Gate, Prompt: st.Prompt, Until: st.Until,
-			Max: st.Max, Kind: st.Kind, When: st.When, Effort: st.Effort, Fanout: st.Fanout, Who: st.Who, Pass: st.Pass, Locked: st.Locked, InFile: st.InFile})
+			Max: st.Max, Kind: st.Kind, When: st.When, Effort: st.Effort, Model: st.Model, Fanout: st.Fanout, Who: st.Who, WhoPaths: st.WhoPaths, Pass: st.Pass, Locked: st.Locked, InFile: st.InFile})
 	}
 }

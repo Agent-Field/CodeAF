@@ -1069,6 +1069,7 @@ func (a *Agent) runQuickNode(ctx context.Context, node *TaskNode, listed *job) T
 		brief += "\n\n" + node.finding
 	}
 	wrote, stopped, runErr := runTaskChild(ctx, child, node, brief, a.config.Workspace, a.taskLimits(node), room, log)
+	a.inheritGoogleData(child)
 	// The answer itself, whole, kept before the transcript is closed — this is
 	// the last moment anybody can read it, and everything downstream that wants
 	// the work rather than the card reads the node (task_result.go).

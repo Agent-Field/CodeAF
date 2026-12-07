@@ -56,7 +56,7 @@ func validateShareRows(r ShareReceipt) error {
 }
 
 func validateShareProvenance(p ShareProvenance) error {
-	for _, value := range []string{p.Run, p.Turn, p.Call} {
+	for _, value := range []string{p.Run, p.Turn, p.Call, p.Task, p.Step} {
 		if value != "" && ValidateShareOperationID(value) != nil {
 			return ErrShareOpInvalid
 		}

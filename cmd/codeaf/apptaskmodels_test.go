@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/competence"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -51,7 +55,9 @@ func TestAppTaskModelsGetIsHeadersOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Mode != appwire.TaskModelsAuto || got.OneModel != nil || got.ReadAt.IsZero() || got.Revision == "" {
+	// An untouched profile is on the default, one model for every role: the
+	// workspace default (dogfood t-9iie); Auto is the person's opt-in.
+	if got.Mode != appwire.TaskModelsOne || got.OneModel == nil || got.OneModel.ID != config.ChatDefaultAt(config.ProfileDir()) || got.ReadAt.IsZero() || got.Revision == "" {
 		t.Fatalf("got %+v", got)
 	}
 	or := got.Providers[0]
@@ -269,8 +275,8 @@ func TestAppTaskModelsAuxiliaryPinReadsSetsAndClears(t *testing.T) {
 	if err != nil || cleared.Roles.Auxiliary == nil || cleared.Roles.Auxiliary.Pin != nil {
 		t.Fatalf("after clearing %+v, %v", cleared.Roles.Auxiliary, err)
 	}
-	if model := config.TierModelAt(config.ProfileDir(), config.ModelTierLow); model != config.DefaultLowModel {
-		t.Fatalf("a cleared small-jobs model answers %q, want the build's default %q", model, config.DefaultLowModel)
+	if model := config.TierModelAt(config.ProfileDir(), config.ModelTierLow); model != "" {
+		t.Fatalf("a cleared small-jobs model answers %q, want it to follow the chosen model", model)
 	}
 }
 
@@ -298,11 +304,12 @@ func insightResolves(t *testing.T, role roles.Role) string {
 	return model
 }
 
-// THE PAGE AI's DEFAULT IS THE ENGINE'S, NEVER A WRITTEN PIN. With OpenRouter
-// connected and the model allowed, insight reads no pin and a default of
-// deepseek/deepseek-v4.1-flash on openrouter, the overrides follow insight, and
-// an errand of any of them resolves to that default. Nothing is written.
-func TestAppTaskModelsInsightDefaultIsSeededNotWritten(t *testing.T) {
+// THE PAGE AI HAS NO MODEL OF ITS OWN. It is a background seat
+// (internal/roles' background.go): with OpenRouter connected and the model it
+// used to default to listed and allowed, insight reads no pin and no default,
+// the overrides follow insight, and an errand of any of them resolves to the
+// model the person chose — the floor. Nothing is written.
+func TestAppTaskModelsPageAIFollowsTheChosenModel(t *testing.T) {
 	backend, _ := taskModelsBackend(t)
 	insightModelListed(t)
 	got, err := backend.TaskModels()
@@ -310,8 +317,7 @@ func TestAppTaskModelsInsightDefaultIsSeededNotWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	insight := got.Roles.Insight
-	want := appwire.ModelRef{ID: "deepseek/deepseek-v4.1-flash", Provider: "openrouter"}
-	if insight == nil || insight.Pin != nil || insight.Default == nil || *insight.Default != want || insight.Follows != "" || insight.EligibleCount == 0 || insight.Label != "Page AI" {
+	if insight == nil || insight.Pin != nil || insight.Default != nil || insight.Follows != "" || insight.EligibleCount == 0 || insight.Label != "Page AI" {
 		t.Fatalf("roles.insight = %+v", insight)
 	}
 	if got.Roles.InsightPipeline == nil || got.Roles.InsightPipeline.Label != "Build with AI" || got.Roles.InsightFactoryScout.Label != "Factory scout" {
@@ -327,17 +333,13 @@ func TestAppTaskModelsInsightDefaultIsSeededNotWritten(t *testing.T) {
 		}
 	}
 	if config.ModelRolesAt(config.ProfileDir()) != "" {
-		t.Fatalf("the default was written as a pin: %q", config.ModelRolesAt(config.ProfileDir()))
+		t.Fatalf("a pin was written: %q", config.ModelRolesAt(config.ProfileDir()))
 	}
 	for _, role := range []roles.Role{roles.RoleInsight, roles.RoleInsightNotes, roles.RoleInsightAsk, roles.RoleInsightThemes,
-		roles.RoleInsightPipeline, roles.RoleInsightViews, roles.RoleInsightFactoryRead, roles.RoleInsightFactoryScout} {
-		if model := insightResolves(t, role); model != want.ID {
-			t.Errorf("%s resolves to %q, want the default %q", role, model, want.ID)
+		roles.RoleInsightPipeline, roles.RoleInsightViews, roles.RoleInsightFactoryRead, roles.RoleInsightFactoryScout, roles.RoleTitle} {
+		if model := insightResolves(t, role); model != "floor/model" {
+			t.Errorf("%s resolves to %q, want the chosen model", role, model)
 		}
-	}
-	// The default never reaches a role outside the family.
-	if model := insightResolves(t, roles.RoleTitle); model == want.ID {
-		t.Errorf("title took the page AI's default")
 	}
 }
 
@@ -353,8 +355,8 @@ func TestAppTaskModelsInsightFollowsItsTierWhenTheDefaultIsNotAllowed(t *testing
 	if got.Roles.Insight == nil || got.Roles.Insight.Default != nil || got.Roles.Insight.Pin != nil {
 		t.Fatalf("roles.insight = %+v", got.Roles.Insight)
 	}
-	if model := insightResolves(t, roles.RoleInsightNotes); model != config.TierModelAt(config.ProfileDir(), config.ModelTierLow) {
-		t.Fatalf("insight_notes resolves to %q, want the small-work tier", model)
+	if model := insightResolves(t, roles.RoleInsightNotes); model != "floor/model" {
+		t.Fatalf("insight_notes resolves to %q, want the chosen model", model)
 	}
 }
 
@@ -426,10 +428,108 @@ func TestAppTaskModelsInsightPinsReadSetAndClear(t *testing.T) {
 		t.Errorf("an insight pin to nothing listed: %v", err)
 	}
 	cleared, err := backend.SetTaskModels(appwire.TaskModelsPatch{Pins: map[string]*appwire.ModelRef{appwire.RoleInsight: nil, appwire.RoleInsightNotes: nil, appwire.RoleInsightFactoryScout: nil}})
-	if err != nil || cleared.Roles.Insight.Pin != nil || cleared.Roles.InsightNotes.Pin != nil || cleared.Roles.Insight.Default == nil {
+	if err != nil || cleared.Roles.Insight.Pin != nil || cleared.Roles.InsightNotes.Pin != nil || cleared.Roles.Insight.Default != nil {
 		t.Fatalf("after clearing insight=%+v notes=%+v %v", cleared.Roles.Insight, cleared.Roles.InsightNotes, err)
 	}
 	if row := config.ModelRolesAt(config.ProfileDir()); row != "title:z-ai/glm-5.3-flash" {
 		t.Fatalf("the pins row after clearing = %q", row)
+	}
+}
+
+func TestTaskModelsGetReportsOnlyAttributedChecksAndEligiblePrices(t *testing.T) {
+	backend, _ := taskModelsBackend(t)
+	at := time.Now().Add(-time.Minute)
+	appendCheck := func(id string, outcome competence.Outcome) {
+		t.Helper()
+		record := competence.Record{
+			Kind: competence.KindResult, ID: id, At: at, Model: "z-ai/glm-5.3-flash",
+			Place: t.TempDir(), PlaceKind: "folder", Work: "tests", Title: "Check the changes",
+			Source: competence.Source{Kind: competence.SourceTask, Agent: "agent", Task: id},
+			Checks: []competence.CheckRun{{Command: "go test", Outcome: outcome}},
+		}
+		if err := competence.Append(competence.LedgerPath(), record); err != nil {
+			t.Fatal(err)
+		}
+		if id == "undone" {
+			record.Kind, record.At = competence.KindUndo, at.Add(time.Second)
+			if err := competence.Append(competence.LedgerPath(), record); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	appendCheck("passed", competence.Passed)
+	appendCheck("failed", competence.Failed)
+	appendCheck("undone", competence.Passed)
+	catalogRows := config.CrewCatalog()
+	config.CrewCatalog = func() []catalog.Model {
+		rows := slices.Clone(catalogRows)
+		dated := rows[0]
+		dated.ID += "-20260101"
+		rows[0].PriceUnknown = true
+		rows = append(rows, dated)
+		return append(rows, catalog.Model{
+			ID: "z-ai/planner-short", OpenWeights: true, PromptPrice: 7e-7, CompletionPrice: 2e-6,
+			IntelligenceIndex: 48, CodingIndex: 76, AgenticIndex: 58, ContextLength: 48000,
+			Parameters: []string{"tools"},
+		})
+	}
+
+	if err := config.SetCrewAllowed(config.ProfileDir(), "z-ai/glm-5.3-flash z-ai/glm-next z-ai/planner-short"); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := appwire.Call(backend, "settings.models.get", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(reply)
+	type checked struct{ Passed, Sample int }
+	type priceRange struct{ Min, Max appwire.TaskModelPrice }
+	var result struct {
+		TaskModels struct {
+			Roles map[string]struct {
+				Checked    *checked    `json:"checked_results"`
+				PriceRange *priceRange `json:"eligible_price_range"`
+			}
+		} `json:"task_models"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	worker := result.TaskModels.Roles["worker"]
+	if worker.Checked == nil || *worker.Checked != (checked{Passed: 1, Sample: 2}) {
+		t.Errorf("worker checked = %+v", worker.Checked)
+	}
+	exact := appwire.TaskModelPrice{InPerM: 0.15, OutPerM: 0.5}
+	if worker.PriceRange == nil || *worker.PriceRange != (priceRange{Min: exact, Max: exact}) {
+		t.Errorf("worker price range = %+v", worker.PriceRange)
+	}
+	planner := result.TaskModels.Roles["planner"]
+	if want := (priceRange{Min: exact, Max: appwire.TaskModelPrice{InPerM: 0.7, OutPerM: 2}}); planner.PriceRange == nil || *planner.PriceRange != want {
+		t.Errorf("planner price range = %+v, want %+v", planner.PriceRange, want)
+	}
+	for _, name := range []string{"planner", "checker", "auxiliary"} {
+		if row := result.TaskModels.Roles[name]; row.Checked != nil && row.Checked.Sample != 0 {
+			t.Errorf("%s counted work-seat results: %+v", name, row.Checked)
+		}
+	}
+}
+
+func TestTaskModelsDoesNotRenewBudgetForOptionalEvidence(t *testing.T) {
+	backend, _ := taskModelsBackend(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	read := func(got context.Context, _ string) (config.TaskModelsState, []config.TaskModelRow, error) {
+		if got != ctx {
+			t.Fatal("configuration received a different request context")
+		}
+		cancel()
+		return config.TaskModelsState{Revision: "saved-config"}, nil, nil
+	}
+	got, err := backend.taskModelsWithReads(ctx, read, func(context.Context) (competence.Counts, error) {
+		t.Fatal("evidence started after the request budget expired")
+		return competence.Counts{}, nil
+	})
+	if err != nil || got.Revision != "saved-config" || got.Roles.Worker.CheckedResults != nil {
+		t.Fatalf("settings after deadline = %+v, %v", got, err)
 	}
 }

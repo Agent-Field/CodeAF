@@ -745,7 +745,7 @@ func (m Submission) composedMark(composed *ComposedMark) (*messagePresentation, 
 func (a *Agent) admissible() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return errors.New("session: agent is closed")
 	}
 	if a.running {

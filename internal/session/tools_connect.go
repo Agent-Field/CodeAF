@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/connect"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	"github.com/Agent-Field/codeaf/internal/googleroute"
 )
 
 // The hands that reach a person's own accounts: see what they have, pick one
@@ -159,9 +161,16 @@ func renderServices(services []connectStatus, filter string, describe func(conne
 
 	var connected []string
 	var available []string
+	var blocked string
 	for _, service := range services {
 		if filter != "" && !strings.Contains(strings.ToLower(service.ID+" "+service.Name), filter) {
 			continue
+		}
+		if service.ID == "google" && describe != nil {
+			if line := describe(service); line == googleroute.ToolRefusal {
+				blocked = line
+				continue
+			}
 		}
 		if service.Connected {
 			line := service.ID + " — " + service.Name + ", connected"
@@ -182,6 +191,9 @@ func renderServices(services []connectStatus, filter string, describe func(conne
 	}
 
 	if len(connected) == 0 && len(available) == 0 {
+		if blocked != "" {
+			return blocked
+		}
 		return "No account here matches " + strconv.Quote(filter) +
 			". Call services with no filter to see what is connected, or with a shorter one."
 	}
@@ -193,6 +205,9 @@ func renderServices(services []connectStatus, filter string, describe func(conne
 	if len(available) > 0 {
 		heading := "Not connected yet (" + strconv.Itoa(len(available)) + "), by id:"
 		blocks = append(blocks, heading+"\n"+wrapList(available, servicesLineWidth))
+	}
+	if blocked != "" {
+		blocks = append(blocks, blocked)
 	}
 	trailer := "Call use_service with one of these ids to pick up its tools.\n" +
 		"An account that is not connected yet is connected by the person, when you ask for it."
@@ -264,6 +279,9 @@ func (a *Agent) useServiceTool() bare.Tool {
 // model is handed the list to choose from. It is ignored by every account whose
 // tools this build wrote.
 func (a *Agent) useService(ctx context.Context, id, want string) (string, bool, error) {
+	if id == "google" && !a.googleCurrentSafe() {
+		return googleroute.ToolRefusal, true, nil
+	}
 	if a.connect == nil {
 		// Unreachable from the belt — the tool is not on it without a hub — and
 		// written anyway, so that a call site added later cannot turn the nil law
@@ -335,12 +353,12 @@ func (a *Agent) connectService(ctx context.Context, service connectStatus) (acco
 		return status.Account, ""
 	}
 
-	url, wait, err := a.connect.BeginAuth(ctx, service.ID, answer.key)
+	url, code, wait, err := a.connect.BeginAuth(ctx, service.ID, answer.key)
 	if err != nil {
 		a.sendConnect(Event{Kind: EventConnectDone, Service: service.ID, Failed: true})
 		return "", "Connecting " + service.Name + " did not work: " + connect.SignInFailureReason(err)
 	}
-	a.sendConnect(Event{Kind: EventConnectAuth, Service: service.ID, AuthURL: url})
+	a.sendConnect(Event{Kind: EventConnectAuth, Service: service.ID, AuthURL: url, AuthCode: code})
 
 	// The ceiling is on a context of this call's own, so the wait ends on the
 	// turn being interrupted OR on the person never finishing — and the two are
@@ -383,6 +401,9 @@ func connectAnswerFailure(service string, answer connectAnswer) string {
 // that calls gmail_search in the same request gets an unknown-tool error for
 // its trouble.
 func (a *Agent) armService(ctx context.Context, service connectStatus, account, want string) string {
+	if service.ID == "google" && !a.googleCurrentSafe() {
+		return googleroute.ToolRefusal
+	}
 	connected := connectedLine(service.Name, account)
 	// AN ACCOUNT THIS BUILD HAS NO FAMILY FOR IS ASKED WHAT IT BRINGS, and that
 	// question is the whole of served.go. It is asked of the accounts that are
@@ -473,7 +494,13 @@ func (a *Agent) familyTools(service connectStatus) []bare.Tool {
 		}
 	}
 	if service.keyed() {
-		return []bare.Tool{a.serviceRequestTool(service)}
+		tools := []bare.Tool{a.serviceRequestTool(service)}
+		// A read the key PROVED arms its own read-only tool beside the raw
+		// call. Unproved, it is not on the belt (key_allowance.go).
+		if strings.EqualFold(service.ID, "stripe") && service.allows(connect.AllowanceInvoices) {
+			tools = append(tools, a.stripeListInvoicesTool(service))
+		}
+		return tools
 	}
 	return nil
 }
@@ -909,6 +936,16 @@ func (a *Agent) serviceClient(ctx context.Context, id, name string) (*http.Clien
 // hand the model when it could not be put right, and with NOTHING when the
 // account is ready — see [Agent.serviceClient] for the law it holds.
 func (a *Agent) serviceStanding(ctx context.Context, id, name string) string {
+	failed := a.serviceStandingCheck(ctx, id, name)
+	if failed == "" {
+		if noter, ok := a.connect.(useNoter); ok {
+			_ = noter.NoteUse(id, a.id, a.config.Workspace, time.Now())
+		}
+	}
+	return failed
+}
+
+func (a *Agent) serviceStandingCheck(ctx context.Context, id, name string) string {
 	if a.connect == nil {
 		return name + " is not reachable from this conversation."
 	}

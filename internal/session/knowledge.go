@@ -35,6 +35,26 @@ const knowledgeSafetyTick = 5 * time.Second
 // moving one batch a second and the timer stops once a look finds nothing new.
 const knowledgeCatchUp = time.Second
 
+// knowledgeClock carries one agent's capture intervals; a zero field is the
+// product's constant.
+type knowledgeClock struct {
+	safety, catchUp time.Duration
+}
+
+func (c knowledgeClock) safetyTick() time.Duration {
+	if c.safety > 0 {
+		return c.safety
+	}
+	return knowledgeSafetyTick
+}
+
+func (c knowledgeClock) catchUpDelay() time.Duration {
+	if c.catchUp > 0 {
+		return c.catchUp
+	}
+	return knowledgeCatchUp
+}
+
 // knowledgeWroteConsentAge is how old the shared consent answer may be for a
 // look a write woke: a turn written just after consent changed elsewhere is
 // captured on the trailing look, a second later, not at the next safety tick.
@@ -99,7 +119,7 @@ func (a *Agent) initKnowledge() {
 	if strings.TrimSpace(a.config.transcriptPath()) == "" || a.config.InTask || a.config.taskID != 0 {
 		return
 	}
-	a.knowledgeVault = knowledge.Open(config.ProfilePath(a.config.ProfileDir, "")).WithCalls(a.knowledgeCallContext)
+	a.knowledgeVault = a.libraryModel(knowledge.Open(config.ProfilePath(a.config.ProfileDir, "")).WithCalls(a.knowledgeCallContext))
 }
 
 // wakeKnowledge is called by the journal writer's hook. It never blocks or
@@ -139,11 +159,12 @@ func (a *Agent) startKnowledge() {
 		close(j.done)
 		return
 	}
+	clock := a.config.knowledgeClock
 	go func() {
 		defer close(j.done)
-		safety := time.NewTicker(knowledgeSafetyTick)
+		safety := time.NewTicker(clock.safetyTick())
 		defer safety.Stop()
-		catchUpTimer := time.NewTimer(knowledgeCatchUp)
+		catchUpTimer := time.NewTimer(clock.catchUpDelay())
 		catchUpTimer.Stop()
 		defer catchUpTimer.Stop()
 		var catchUp <-chan time.Time
@@ -160,7 +181,7 @@ func (a *Agent) startKnowledge() {
 		}
 		// trail asks for one more look knowledgeCatchUp from now.
 		trail := func() {
-			catchUpTimer.Reset(knowledgeCatchUp)
+			catchUpTimer.Reset(clock.catchUpDelay())
 			catchUp = catchUpTimer.C
 		}
 		// A resumed chat may already have durable lines waiting for capture,
@@ -206,7 +227,7 @@ func (a *Agent) rebindKnowledgeLocked(project string) {
 		old.cancel()
 		a.knowledgeRetired = append(a.knowledgeRetired, old)
 	}
-	a.knowledgeVault = knowledge.Open(config.ProfilePath(a.config.ProfileDir, "")).WithCalls(a.knowledgeCallContext)
+	a.knowledgeVault = a.libraryModel(knowledge.Open(config.ProfilePath(a.config.ProfileDir, "")).WithCalls(a.knowledgeCallContext))
 	a.knowledgeJournal = nil
 	a.knowledgeMu.Unlock()
 	a.startKnowledge()
@@ -262,6 +283,9 @@ func (a *Agent) stopKnowledge() {
 // compaction windows are skipped, so stubs and summaries never become new
 // claims. IDs survive reopen/retry and do not conflate equal human messages.
 func (a *Agent) scanKnowledge(ctx context.Context, j *knowledgeJournal, path, sessionID string, wrote bool) (err error) {
+	if a.hasGoogleData() {
+		return nil
+	}
 	if hook := knowledgeScanHook.Load(); hook != nil && *hook != nil {
 		(*hook)(path)
 	}
@@ -325,7 +349,14 @@ func (a *Agent) scanKnowledge(ctx context.Context, j *knowledgeJournal, path, se
 				return fmt.Errorf("knowledge: missing opt-in timestamp")
 			}
 		}
+		// A CONVERSATION IN A WORKSTREAM IS NEVER CAPTURED INTO THE LIBRARY
+		// (workstream_mark.go): its sources are read past, so the cursor still
+		// moves and nothing it said is filed on the app's shelf.
+		member := len(batch.Sources) > 0 && a.config.belongsToWorkstream()
 		for _, source := range batch.Sources {
+			if member || a.hasGoogleData() {
+				break
+			}
 			if e = ctx.Err(); e != nil {
 				return e
 			}
@@ -351,4 +382,13 @@ func (a *Agent) scanKnowledge(ctx context.Context, j *knowledgeJournal, path, se
 		}
 	}
 	return nil
+}
+
+// libraryModel tells vault the model it compiles on: the session's own, and
+// under [Config.OneModel] that model as a pin no knowledge row overrides.
+func (a *Agent) libraryModel(vault *knowledge.Vault) *knowledge.Vault {
+	if a.config.OneModel {
+		return vault.WithPinnedModel(a.Model)
+	}
+	return vault.WithChosenModel(a.Model)
 }

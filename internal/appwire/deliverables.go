@@ -87,6 +87,7 @@ type Deliverable struct {
 	// recording seam knew it: an attribution, never an idempotency key.
 	Call    string   `json:"call,omitempty"`
 	Task    string   `json:"task,omitempty"`
+	Step    string   `json:"step,omitempty"`
 	From    []string `json:"from,omitempty"`
 	Profile string   `json:"profile,omitempty"`
 	// Authored says a writer saw this file created.

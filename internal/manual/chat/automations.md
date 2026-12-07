@@ -256,6 +256,17 @@ catches up for the paused time; a one-time reminder resumed after its moment run
 late. A finished one offers no pause. The foot names the row's verbs:
 `enter its history · → verbs: run now, pause, edit, delete, open where it was asked · tab next place · esc`.
 
+## Delete a standing order
+
+A standing order is an automation. Open `/automations`, select its row, press `→`,
+then `d`. The first press asks `d again deletes it and its history · esc keeps it`;
+press `d` again to remove the order and its whole history. There is no Undo. A run
+in progress is stopped; worktrees its work left stay for you to review.
+
+Removing just one task from a run leaves the schedule on. Future runs still make
+their own tasks; the workstream task's Delete and short Undo are on the workstream
+tasks page.
+
 ## Change an automation — move my reminder to 5pm, reschedule it, edit its time, what it does or where it runs
 
 **Ask me.** "Move my water reminder to 5pm", "make the weekly update Tuesdays", "have the
@@ -674,11 +685,11 @@ version removes them, whoever installed them, on every start.
 
 ## Where did my standing orders go — the earlier version's upgrade notice and list
 
-Standing orders and rules from an earlier version of codeaf were not carried over.
+Automations and rules from an earlier version of codeaf were not carried over.
 On the first interactive launch for a home containing those items, Home and the
 conversation show a notice once, for example:
 
-`Found 1 standing order and 1 rule from an earlier version of codeaf. They were not carried over. Recreate schedules in /automations and rules with /remember. Your list is in ~/.codeaf/v3/standing-upgrade-report.txt.`
+`Found 1 automation and 1 rule from an earlier version of codeaf. They were not carried over. Use /automations to recreate automations and /remember to recreate rules. Your list is in ~/.codeaf/v3/standing-upgrade-report.txt.`
 
 The report lists each item's words, instruction, workspace, schedule, status and
 source file. Paused and retired items are counted separately; unreadable or unknown
@@ -713,3 +724,10 @@ scope and limits before saving. Nothing from the report runs automatically.
 On Automations, press `→`, then `e`, change the moment in the command and press
 `enter`. The `save this change?` card has exactly `1 Save` and `0 Don't save`.
 It does not offer `something else…`. Nothing changes until you save.
+
+## Preview and archive a standing order on desktop
+
+Open the standing order's archive preview to see the run in progress, any runs
+waiting for a slot, and any run waiting for your approval. Confirming Archive
+asks the current run to stop and skips unstarted runs. The archived order
+retains its history, and tasks created by its runs keep their existing owners.

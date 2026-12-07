@@ -370,16 +370,16 @@ func (h *fakeHub) rawCalls() []string {
 	return append([]string(nil), h.calls...)
 }
 
-func (h *fakeHub) BeginAuth(ctx context.Context, id, answer string) (string, func(context.Context) (connectStatus, error), error) {
+func (h *fakeHub) BeginAuth(ctx context.Context, id, answer string) (string, string, func(context.Context) (connectStatus, error), error) {
 	h.mu.Lock()
 	h.begins++
 	h.beginAnswer = answer
 	begin, wait, hold := h.beginErr, h.waitErr, h.waitFor
 	h.mu.Unlock()
 	if begin != nil {
-		return "", nil, begin
+		return "", "", nil, begin
 	}
-	return "https://example.test/say-yes", func(ctx context.Context) (connectStatus, error) {
+	return "https://example.test/say-yes", "", func(ctx context.Context) (connectStatus, error) {
 		if hold != nil {
 			select {
 			case <-hold:
@@ -441,6 +441,7 @@ func connectAgent(t *testing.T, completer Completer, hub *fakeHub, watched bool)
 	t.Helper()
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.AskConsent = watched
 	})
 	return agent
@@ -662,6 +663,7 @@ func TestAConnectedAccountCarriesOnInTheSameTurn(t *testing.T) {
 	}}
 	agent, _ := newTestAgent(t, recorder, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.AskConsent = true
 		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionPrompt}
 	})
@@ -1210,6 +1212,7 @@ func TestSendingMailWithoutApprovalDoesNotHappen(t *testing.T) {
 	completer := &scriptedCompleter{steps: sendTurn()}
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionAllow}
 		config.AskConsent = false
 	})
@@ -1237,6 +1240,7 @@ func TestTheSendQuestionSaysWhatIsAboutToLeave(t *testing.T) {
 	completer := &scriptedCompleter{steps: sendTurn()}
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionAllow}
 		config.AskConsent = true
 	})
@@ -1277,6 +1281,7 @@ func TestTheCalendarQuestionSaysWhatIsAboutToHappen(t *testing.T) {
 	}}
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
 		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionAllow}
 		config.AskConsent = true
 	})

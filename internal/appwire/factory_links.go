@@ -94,17 +94,23 @@ type FactoryLinkParams struct {
 // [LinkMaxUses]; Login admits that one GitHub login and so needs MaxUses of 1
 // or none; ExpiresAt, when given, is in the future and within seven days.
 type FactoryLinkCreateParams struct {
-	Factory   string     `json:"factory"`
+	Factory string `json:"factory"`
+	// Kind "reset" makes the operator's one-time password reset link for
+	// Person, a password person: one use, one hour, no other choice.
+	Kind      string     `json:"kind,omitempty" enum:"invite,reset"`
+	Person    string     `json:"person,omitempty"`
 	Name      string     `json:"name,omitempty"`
 	Login     string     `json:"login,omitempty"`
 	MaxUses   *int       `json:"max_uses,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
-// FactoryLinkCopyParams names the held invitation to copy again.
+// FactoryLinkCopyParams names a listed invitation by ID, or a held copy by Ref.
+// The by-ID form reports the row even when the engine has no copy to offer.
 type FactoryLinkCopyParams struct {
 	Factory string `json:"factory"`
-	Ref     string `json:"ref"`
+	Ref     string `json:"ref,omitempty"`
+	ID      string `json:"id,omitempty"`
 }
 
 // FactoryLinkRevokeParams names the invitation to end, by the id a list gave.
@@ -117,6 +123,8 @@ type FactoryLinkRevokeParams struct {
 // factory did not say; true means revoking it leaves the people who joined
 // signed in, false means revoking it ends their sessions as well.
 type FactoryLink struct {
+	// Kind is "reset" for a password reset link, whose Login is its person.
+	Kind      string     `json:"kind,omitempty" enum:"reset"`
 	ID        string     `json:"id"`
 	Name      string     `json:"name,omitempty"`
 	Login     string     `json:"login,omitempty"`
@@ -142,18 +150,29 @@ type FactoryLinkList struct {
 	EarlierUnconfirmed bool          `json:"earlier_unconfirmed"`
 }
 
+// FactoryLinkReplacement carries the original invite choices without the old
+// expiry. DurationSeconds, when known, is measured from its recorded creation
+// to expiry. A new invite uses a new expiry and goes through link_create.
+type FactoryLinkReplacement struct {
+	Name            string `json:"name,omitempty"`
+	MaxUses         int    `json:"max_uses"`
+	Login           string `json:"login,omitempty"`
+	DurationSeconds int64  `json:"duration_seconds,omitempty"`
+}
+
 // FactoryLinkMade answers a create or a retried copy. Entry is the
 // invitation's row. Ref and HoldsUntil are present exactly when the engine is
 // holding the invitation for another try at the copy. EarlierUnconfirmed is
 // true when a previous create on this factory was never confirmed and could
 // still be live.
 type FactoryLinkMade struct {
-	Factory            string      `json:"factory"`
-	Entry              FactoryLink `json:"entry"`
-	Outcome            string      `json:"outcome" enum:"copied,not_copied,unconfirmed"`
-	Ref                string      `json:"ref,omitempty"`
-	HoldsUntil         *time.Time  `json:"holds_until,omitempty"`
-	EarlierUnconfirmed bool        `json:"earlier_unconfirmed"`
+	Factory            string                  `json:"factory"`
+	Entry              FactoryLink             `json:"entry"`
+	Outcome            string                  `json:"outcome" enum:"copied,not_copied,unconfirmed"`
+	Ref                string                  `json:"ref,omitempty"`
+	HoldsUntil         *time.Time              `json:"holds_until,omitempty"`
+	EarlierUnconfirmed bool                    `json:"earlier_unconfirmed"`
+	Replacement        *FactoryLinkReplacement `json:"replacement,omitempty"`
 }
 
 // FactoryLinkRevoked is what the factory confirmed.
@@ -235,6 +254,22 @@ func CheckLinkCreate(p FactoryLinkCreateParams) (FactoryLinkCreateParams, error)
 	if p.Login, err = CheckLinkLogin(p.Login); err != nil {
 		return p, err
 	}
+	switch p.Kind {
+	case "", "invite":
+		p.Kind = ""
+		if strings.TrimSpace(p.Person) != "" {
+			return p, Errorf(CodeBadParams, "only a reset link names a person")
+		}
+	case "reset":
+		if p.Login != "" || p.Name != "" || p.MaxUses != nil || p.ExpiresAt != nil {
+			return p, Errorf(CodeBadParams, "a reset link takes only the person; it is one use for one hour")
+		}
+		if p.Person, err = CheckLinkLogin(p.Person); err != nil || p.Person == "" {
+			return p, Errorf(CodeBadParams, "person is the handle of a person who signs in with a password")
+		}
+	default:
+		return p, Errorf(CodeBadParams, `kind is "invite" or "reset"`)
+	}
 	if p.MaxUses != nil {
 		if *p.MaxUses < 1 || *p.MaxUses > LinkMaxUses {
 			return p, Errorf(CodeBadParams, "max_uses is a whole number from 1 to %d", LinkMaxUses)
@@ -288,7 +323,12 @@ func init() {
 			if p.Factory, err = factoryID(strings.TrimSpace(p.Factory)); err != nil {
 				return p, err
 			}
-			if p.Ref = strings.TrimSpace(p.Ref); !CheckLinkRef(p.Ref) {
+			p.Ref, p.ID = strings.TrimSpace(p.Ref), strings.TrimSpace(p.ID)
+			if p.ID != "" {
+				if p.Ref != "" || !CheckLinkID(p.ID) {
+					return p, Errorf(CodeBadParams, "send either a listed id or a held ref")
+				}
+			} else if !CheckLinkRef(p.Ref) {
 				return p, Errorf(CodeBadParams, "ref is not one this engine made")
 			}
 			return p, nil

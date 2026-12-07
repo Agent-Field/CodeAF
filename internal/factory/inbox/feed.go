@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -86,16 +87,30 @@ func PollOnce(ctx context.Context, f Feed, st *store.Store, cursor string, now f
 
 	entries, next, fetchErr := f.Fetch(ctx, cursor)
 	var errs []error
+	var refused []store.SourceRefusal
+	filed := 0
 	for _, e := range entries {
 		if e.Source == "" {
 			e.Source = name
 		}
 		if e.Source != name {
-			errs = append(errs, fmt.Errorf("%s handed over an entry from %q", name, e.Source))
+			why := fmt.Errorf("%s handed over an entry from %q", name, e.Source)
+			errs = append(errs, why)
+			refused = append(refused, refusal(e, why, now()))
 			continue
 		}
-		if _, err := Add(ctx, st, e, now(), opts...); err != nil {
+		// A refusal is the entry's own fault, which [Validate] names; a store
+		// that could not be written refused nothing.
+		if _, err := Validate(e); err != nil {
 			errs = append(errs, fmt.Errorf("%s %s: %w", name, e.ExternalID, err))
+			refused = append(refused, refusal(e, err, now()))
+			continue
+		}
+		res, err := Add(ctx, st, e, now(), opts...)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s %s: %w", name, e.ExternalID, err))
+		} else if res.Created {
+			filed++
 		}
 	}
 	if fetchErr != nil {
@@ -113,6 +128,9 @@ func PollOnce(ctx context.Context, f Feed, st *store.Store, cursor string, now f
 	if err != nil {
 		meta.Trouble = redact.Secrets(err.Error())
 	}
+	meta.Reads = store.WithRead(meta.Reads, store.SourceRead{At: at, OK: fetchErr == nil, Fetched: len(entries), Filed: filed, Error: meta.Trouble})
+	slices.Reverse(refused)
+	meta.Refused = store.WithRefused(meta.Refused, refused...)
 	return next, errors.Join(err, st.SetSourceMeta(name, meta))
 }
 

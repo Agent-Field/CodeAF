@@ -419,7 +419,7 @@ func (b *appBackend) agentFieldClient(id string) (*agentfield.Client, agentfield
 	if err != nil {
 		return nil, agentfield.Settings{}, err
 	}
-	client, settings, ok := host.agentFieldNode().Conn.Client()
+	client, settings, ok := host.agentFieldNode().Client()
 	if !ok {
 		return nil, agentfield.Settings{}, appwire.Errorf(appwire.CodeConflict, "this organization is not connected to AgentField; connect it first")
 	}
@@ -457,6 +457,7 @@ func agentFieldWireTrigger(s agentfield.Settings, t agentfield.Trigger, sources 
 	out := appwire.FactoryAgentFieldTrigger{ID: t.ID, Source: t.SourceName, Reasoner: t.TargetReasoner, EventTypes: t.EventTypes, Enabled: t.Enabled, ManagedBy: t.ManagedBy, SecretEnvVar: t.SecretEnvVar,
 		IngestURL: ingest, Events24h: t.EventCount24h, Failed24h: t.Failed24h, LastEventAt: t.LastEventAt,
 		EntrySource: agentfield.SourceName(t.SourceName), Label: agentfield.SourceLabel(t.SourceName), WebhookURL: ingest, CreatedAt: t.CreatedAt}
+	out.Revision = agentFieldTriggerRevision(s, t)
 	if src, ok := agentFieldSourceNamed(sources, t.SourceName); ok && src.Kind == "loop" {
 		out.WebhookURL = ""
 	}

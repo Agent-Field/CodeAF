@@ -41,6 +41,8 @@ type knowledgeHistoryRecord struct {
 	ID        string `json:"id"`
 	Cwd       string `json:"cwd"`
 	Workspace string `json:"workspace"`
+	// Workstream is the conversation's workstream mark (workstream_mark.go).
+	Workstream string `json:"workstream"`
 }
 
 // KnowledgeHistory reads every saved conversation under the named places root,
@@ -270,6 +272,16 @@ func (h knowledgeHistory) Inventory(ctx context.Context) ([]knowledge.Journal, e
 				journals = append(journals, knowledge.Journal{ID: place.Transcript(), Session: place.ID(), Error: metaErr.Error()})
 				continue
 			}
+			// A CONVERSATION IN A WORKSTREAM IS NEVER READ INTO THE LIBRARY,
+			// by the build any more than by the turn (workstream_mark.go). Its
+			// words and its tasks' reports belong to the workstream's Files,
+			// and a suggestion a person dropped there must never come back as
+			// something the Library learned (E3 F4). Like a deleted
+			// conversation, its tasks in the sibling roots are passed over too.
+			if strings.TrimSpace(meta.Workstream) != "" {
+				deletedOwners[place.ID()] = true
+				continue
+			}
 			if err = add(place.Transcript(), place.ID(), meta.Workspace, false); err != nil {
 				return nil, err
 			}
@@ -356,6 +368,12 @@ func (h knowledgeHistory) Read(ctx context.Context, journal knowledge.Journal, c
 	if info.Size() < cursor.Offset {
 		return result, errors.New("knowledge source journal was truncated")
 	}
+	// The cursor's skip count is normally the remaining compaction window.
+	// A negative count permanently excludes the rest of this journal.
+	if cursor.Skip < 0 {
+		result.Cursor.Offset = info.Size()
+		return result, nil
+	}
 	prefixHash := func(length int64) (string, error) {
 		bytes := make([]byte, min(length, 4096))
 		_, err := file.ReadAt(bytes, 0)
@@ -410,7 +428,8 @@ func (h knowledgeHistory) Read(ctx context.Context, journal knowledge.Journal, c
 	reader := bufio.NewReaderSize(file, 64*1024)
 	sessionID := journal.Session
 	task := strings.HasPrefix(sessionID, "task:")
-	for lines := 0; lines < 256 && len(result.Sources) < 64; lines++ {
+	var googleCalls map[string]bool
+	for lines := 0; (lines < 256 && len(result.Sources) < 64) || (len(googleCalls) != 0 && lines < 512); lines++ {
 		if err = ctx.Err(); err != nil {
 			return result, err
 		}
@@ -426,6 +445,12 @@ func (h knowledgeHistory) Read(ctx context.Context, journal knowledge.Journal, c
 		var entry sessionEntry
 		if err = json.Unmarshal(line, &entry); err != nil {
 			return result, fmt.Errorf("knowledge journal offset %d: invalid record", offset)
+		}
+		if entry.Type == googleDataRecord || entry.Type == "message" && replayGoogleResult(entry, &googleCalls) {
+			result.Sources = nil
+			result.Cursor.Offset = max(result.Cursor.Offset, info.Size())
+			result.Cursor.Skip = -1
+			return result, nil
 		}
 		switch entry.Type {
 		case "session":

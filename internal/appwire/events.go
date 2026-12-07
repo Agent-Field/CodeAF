@@ -1,6 +1,10 @@
 package appwire
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/Agent-Field/codeaf/internal/session"
+)
 
 // eventShapes is the type each event's data is. An event emitted with any
 // other type is a contract break; the test recorders check every event they
@@ -16,6 +20,7 @@ var eventShapes = map[string]reflect.Type{
 	EventTurnStarted:       reflect.TypeFor[TurnStarted](),
 	EventTurnDelta:         reflect.TypeFor[TurnDelta](),
 	EventTurnTool:          reflect.TypeFor[TurnTool](),
+	EventModelAvailability: reflect.TypeFor[session.ModelAvailability](),
 	EventTurnDone:          reflect.TypeFor[TurnDone](),
 	EventTurnThinking:      reflect.TypeFor[TurnThinking](),
 	EventTurnThinkingDone:  reflect.TypeFor[TurnThinkingDone](),
@@ -36,6 +41,7 @@ var eventShapes = map[string]reflect.Type{
 	EventCrewChanged:       reflect.TypeFor[CrewChanged](),
 	EventCrewRemoved:       reflect.TypeFor[CrewRemoved](),
 	EventCrewLog:           reflect.TypeFor[CrewLogEvent](),
+	EventCrewItem:          reflect.TypeFor[CrewItemEvent](),
 	EventMemberChanged:     reflect.TypeFor[MemberChanged](),
 	EventDecisionOpened:    reflect.TypeFor[DecisionEvent](),
 	EventDecisionChanged:   reflect.TypeFor[DecisionEvent](),

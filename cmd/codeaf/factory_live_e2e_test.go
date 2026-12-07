@@ -22,6 +22,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // THE LIVE FACTORY STAGE LANE. One bounded run of the real factory runner: a
@@ -65,6 +66,7 @@ func liveFactoryProfileDir() string {
 
 // liveRecorder is an HTTP forwarding recorder for /chat/completions.
 type liveRecorder struct {
+	model    string
 	budget   float64
 	maxCalls int
 	client   *http.Client
@@ -80,8 +82,30 @@ type liveRecorder struct {
 
 func newLiveRecorder(t *testing.T, upstream string) *liveRecorder {
 	t.Helper()
-	r := &liveRecorder{budget: liveFactoryBudget, maxCalls: liveFactoryMaxHit, client: &http.Client{}, requests: map[string]int{}, replies: map[string]int{}, statuses: map[int]int{}}
+	return newLiveRecorderForModel(t, upstream, liveFactoryModel)
+}
+
+func newLiveRecorderForModel(t *testing.T, upstream, model string) *liveRecorder {
+	t.Helper()
+	r := &liveRecorder{model: model, budget: liveFactoryBudget, maxCalls: liveFactoryMaxHit, client: &http.Client{}, requests: map[string]int{}, replies: map[string]int{}, statuses: map[int]int{}}
 	r.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/models") {
+			out, err := http.NewRequestWithContext(req.Context(), http.MethodGet, upstream+"/models", nil)
+			if err != nil {
+				http.Error(w, "bad upstream", http.StatusInternalServerError)
+				return
+			}
+			resp, err := r.client.Do(out)
+			if err != nil {
+				http.Error(w, "catalog unavailable", http.StatusBadGateway)
+				return
+			}
+			defer resp.Body.Close()
+			w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+			w.WriteHeader(resp.StatusCode)
+			_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
+			return
+		}
 		if req.Method != http.MethodPost || !strings.HasSuffix(req.URL.Path, "/chat/completions") {
 			http.Error(w, "the live lane forwards chat completions only", http.StatusServiceUnavailable)
 			return
@@ -101,8 +125,8 @@ func newLiveRecorder(t *testing.T, upstream string) *liveRecorder {
 		r.requests[asked]++
 		over := ""
 		switch {
-		case asked != liveFactoryModel:
-			over = "request model " + asked + " is not " + liveFactoryModel
+		case asked != model:
+			over = "request model " + asked + " is not " + model
 		case body["models"] != nil:
 			over = "request carries a models fallback list"
 		case r.cost >= r.budget:
@@ -202,8 +226,8 @@ func (r *liveRecorder) read(chunk []byte) {
 	defer r.mu.Unlock()
 	if m.Model != "" {
 		r.replies[m.Model]++
-		if m.Model != liveFactoryModel {
-			r.problems = append(r.problems, "response model "+m.Model+" is not "+liveFactoryModel)
+		if m.Model != r.model {
+			r.problems = append(r.problems, "response model "+m.Model+" is not "+r.model)
 		}
 	}
 	r.cost += m.Usage.Cost
@@ -213,6 +237,21 @@ func (r *liveRecorder) read(chunk []byte) {
 // re-rooted profile, every model call through a [liveRecorder], and a local
 // seam over the real runner and stage maker pinned to [liveFactoryModel].
 func liveFactoryRig(t *testing.T) (runRig, *liveRecorder, factory.Seam) {
+	needWholeFence(t)
+	t.Helper()
+	g, recorder, launch := liveFactoryLaunch(t)
+	maker := factoryStageMaker(g.st, g.workspace, "", launch)
+	r := buildFactoryRunner(g.st, g.st, g.workspace, "", maker, nil)
+	stopAll(t, g.st, r)
+	return g, recorder, factory.LocalSeam(g.st, time.Now(), factory.WithRunner(r))
+}
+
+func liveFactoryLaunch(t *testing.T) (runRig, *liveRecorder, session.Config) {
+	t.Helper()
+	return liveFactoryLaunchModel(t, liveFactoryModel, true)
+}
+
+func liveFactoryLaunchModel(t *testing.T, model string, record bool) (runRig, *liveRecorder, session.Config) {
 	t.Helper()
 	if os.Getenv(liveFactoryOptIn) != "1" {
 		t.Skipf("opt-in live lane: set %s=1 (spends a few cents on OpenRouter)", liveFactoryOptIn)
@@ -232,8 +271,14 @@ func liveFactoryRig(t *testing.T) (runRig, *liveRecorder, factory.Seam) {
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv(factoryPostureEnv, "")
 
-	recorder := newLiveRecorder(t, config.DefaultBaseURL)
-	t.Setenv("CODEAF_BASE_URL", recorder.server.URL)
+	var recorder *liveRecorder
+	if record {
+		recorder = newLiveRecorderForModel(t, config.DefaultBaseURL, model)
+		t.Setenv("CODEAF_BASE_URL", recorder.server.URL)
+	} else {
+		// The quote meter requires the production OpenRouter endpoint.
+		t.Setenv("CODEAF_BASE_URL", config.DefaultBaseURL)
+	}
 
 	g := newRunRig(t)
 	proc, err := openV3Process("chat")
@@ -241,18 +286,15 @@ func liveFactoryRig(t *testing.T) (runRig, *liveRecorder, factory.Seam) {
 		t.Fatal(err)
 	}
 	t.Cleanup(proc.closeAll)
-	launch, err := openV3Launch(proc, v3Options{Model: liveFactoryModel, OneModel: true, Workspace: g.workspace})
+	launch, err := openV3Launch(proc, v3Options{Model: model, OneModel: true, Workspace: g.workspace})
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertFactoryPin(t, launch.Config, liveFactoryModel)
+	assertFactoryPin(t, launch.Config, model)
 
 	stageSettle = 300 * time.Millisecond
 	t.Cleanup(func() { stageSettle = unattendedRunSettleTick })
-	maker := factoryStageMaker(g.st, g.workspace, "", launch.Config)
-	r := buildFactoryRunner(g.st, g.st, g.workspace, "", maker, nil)
-	stopAll(t, g.st, r)
-	return g, recorder, factory.LocalSeam(g.st, time.Now(), factory.WithRunner(r))
+	return g, recorder, launch.Config
 }
 
 func TestLiveFactoryStageDrivesARealModelToTheApproveGate(t *testing.T) {
@@ -346,11 +388,11 @@ func assertLiveRecorder(t *testing.T, recorder *liveRecorder) {
 	if len(recorder.problems) > 0 {
 		t.Fatalf("model policy violations: %v", recorder.problems)
 	}
-	if recorder.requests[liveFactoryModel] != recorder.calls {
-		t.Fatalf("requested models %v do not all equal %s", recorder.requests, liveFactoryModel)
+	if recorder.requests[recorder.model] != recorder.calls {
+		t.Fatalf("requested models %v do not all equal %s", recorder.requests, recorder.model)
 	}
-	if len(recorder.replies) != 1 || recorder.replies[liveFactoryModel] == 0 {
-		t.Fatalf("recorded response models %v are not exactly {%s}", recorder.replies, liveFactoryModel)
+	if len(recorder.replies) != 1 || recorder.replies[recorder.model] == 0 {
+		t.Fatalf("recorded response models %v are not exactly {%s}", recorder.replies, recorder.model)
 	}
 	if recorder.cost > liveFactoryBudget {
 		t.Fatalf("cost $%.4f exceeds the $%.2f budget", recorder.cost, liveFactoryBudget)

@@ -233,6 +233,10 @@ func (m *Manager) ConnectKey(ctx context.Context, id string, key string) (Status
 		return Status{}, err
 	}
 	service := plug.Service()
+	if service.ID == GitHubID && m.offered(service) {
+		// GitHub takes a pasted token beside its browser sign-in (github.go).
+		return m.connectGitHubKey(ctx, key)
+	}
 	holder, ok := plug.(keyService)
 	if !ok {
 		return Status{}, fmt.Errorf("%s is connected in a browser, not with a key", service.Name)
@@ -270,12 +274,13 @@ func (m *Manager) ConnectKey(ctx context.Context, id string, key string) (Status
 		secret, _ := entry.secret(service.Name)
 		return Status{}, keyFailure("refused", fmt.Errorf("%s did not accept that key: %w", service.Name, err), secret)
 	}
+	entry.Allowances = probeAllowances(ctx, client, service.ID, address)
 	if err := m.store.putConnected(ctx, service.ID, entry, nil); err != nil {
 		return Status{}, fmt.Errorf("connect %s: %w", service.Name, err)
 	}
 	service.Address = address
 	// Account stays empty. See [keyPlug.Account].
-	return Status{Service: service, Connected: true, KeyEnv: entry.KeyEnv, Checked: checked}, nil
+	return Status{Service: service, Connected: true, KeyEnv: entry.KeyEnv, Checked: checked, Allowances: entry.Allowances}, nil
 }
 
 // keyClient is the account-bearing client for one key entry.

@@ -13,6 +13,15 @@ import (
 // here and an older factory simply does not hear it.
 const LiveCapacityHeader = "X-Codeaf-Live-Capacity"
 
+// WorkerCoresHeader carries the worker machine's logical CPU count on attach,
+// in a header so a factory that predates it ignores it.
+const WorkerCoresHeader = "X-Codeaf-Worker-Cores"
+
+// WorkerSlotHeader carries which of its runner's slots a worker is
+// ([WorkerAttach.Slot]) on attach, in a header so a factory that predates it
+// ignores it rather than refusing the whole attach.
+const WorkerSlotHeader = "X-Codeaf-Worker-Slot"
+
 // LiveCapacityHeaderValue is the only value that attests; anything else is silence.
 const LiveCapacityHeaderValue = "1"
 
@@ -40,23 +49,54 @@ const LeaseStoppedHeader = "X-Codeaf-Lease-Stopped"
 // signals; an older factory ignores the header and still receives an empty body.
 const SignalAcksHeader = "X-Codeaf-Signal-Acks"
 
+// QuotedRetryHeader attests that the pulling worker can enforce a retry model.
+const QuotedRetryHeader = "X-Codeaf-Quoted-Retry"
+
+// WorkerBindSessionHeader limits a registration to the life of its parent sign-in.
+const WorkerBindSessionHeader = "X-Codeaf-Worker-Bind-Session"
+
+// RunnerSessionPath is the passive liveness read for an app runner's parent.
+const RunnerSessionPath = "/v1/runner/session"
+
+// RunnerSession confirms the device session without recording activity.
+type RunnerSession struct {
+	Factory   Factory `json:"factory"`
+	SessionID string  `json:"session_id"`
+}
+
 // WorkerAttach names the machine and its person; consent to unassigned work
 // is explicit and applies only to each named repository.
 type WorkerAttach struct {
-	Runner string `json:"runner,omitempty"`
-	Owner  string `json:"owner,omitempty"`
-	Kind   string `json:"kind,omitempty"`
-	Slots  int    `json:"slots,omitempty"`
+	BindSession bool   `json:"-"`
+	Runner      string `json:"runner,omitempty"`
+	Owner       string `json:"owner,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Slots       int    `json:"slots,omitempty"`
+	// Slot is which of its runner's slots this worker is, one-based, so a
+	// job it holds can say "slot 3". Zero is a worker that does not say
+	// (an older one); above [MaxRunnerSlots] is refused. WorkerClient.Attach
+	// sends it in [WorkerSlotHeader]; the server still reads it from the body
+	// for direct callers.
+	Slot int `json:"slot,omitempty"`
 	// LiveCapacity attests that this worker re-reads its saved capacity and
 	// changes its running slots to match. WorkerClient.Attach never writes it
 	// into the body (see LiveCapacityHeader); the server still reads it from
 	// the body for direct callers. Older workers never attest.
-	LiveCapacity    bool            `json:"live_capacity,omitempty"`
-	Checkouts       []Checkout      `json:"checkouts,omitempty"`
-	Machine         string          `json:"machine,omitempty"`
-	Name            string          `json:"name"`
-	Handle          string          `json:"handle"`
-	OS              string          `json:"os,omitempty"`
+	LiveCapacity bool       `json:"live_capacity,omitempty"`
+	Checkouts    []Checkout `json:"checkouts,omitempty"`
+	Machine      string     `json:"machine,omitempty"`
+	Name         string     `json:"name"`
+	Handle       string     `json:"handle"`
+	OS           string     `json:"os,omitempty"`
+	// Cores is how many CPU cores the worker's machine has (hello
+	// factory.runner_machine); zero is a worker that does not say. More than
+	// [MaxRunnerCores] is refused.
+	Cores int `json:"cores,omitempty"`
+	// Model is the one model this worker runs every factory step on when its
+	// person's Task models policy pins one (hello factory.runner_model);
+	// empty when it routes each role itself. One line, at most
+	// [MaxRunnerModel] bytes.
+	Model           string          `json:"model,omitempty"`
 	CodeafVersion   string          `json:"codeaf_version,omitempty"`
 	TakesUnassigned map[string]bool `json:"takes_unassigned,omitempty"`
 	// Needs is a runner state word naming what this worker lacks before it
@@ -78,17 +118,21 @@ type WorkerAttached struct {
 	Slots int `json:"slots,omitempty"`
 }
 
+// WorkerModelQuoteHeader advertises a worker's ability to enforce an approved job quote.
+const WorkerModelQuoteHeader = "X-CodeAF-Worker-Model-Quote"
+
 // WorkerReport carries incremental results. For table-bearing steps, Cost is
 // newly incurred spending outside their tables. Legacy reports carry all newly
 // incurred dollars in Cost; their result costs remain descriptive.
 type WorkerReport struct {
-	FollowUp   *factory.PRFollowUp `json:"follow_up,omitempty"`
-	Change     *factory.Change     `json:"change,omitempty"`
-	ChangeBase string              `json:"change_base,omitempty"`
-	HeadCommit string              `json:"head_commit,omitempty"`
-	Publishing *factory.Publishing `json:"publishing,omitempty"`
-	Thread     []Message           `json:"thread,omitempty"`
-	Delivered  []string            `json:"delivered,omitempty"`
+	ModelQuote *factory.JobModelQuote `json:"model_quote,omitempty"`
+	FollowUp   *factory.PRFollowUp    `json:"follow_up,omitempty"`
+	Change     *factory.Change        `json:"change,omitempty"`
+	ChangeBase string                 `json:"change_base,omitempty"`
+	HeadCommit string                 `json:"head_commit,omitempty"`
+	Publishing *factory.Publishing    `json:"publishing,omitempty"`
+	Thread     []Message              `json:"thread,omitempty"`
+	Delivered  []string               `json:"delivered,omitempty"`
 	// Pipeline is the job's steps after the worker's runner reshaped them;
 	// absent is no change. Only an approve step's presence is checked.
 	Pipeline   []Step       `json:"pipeline,omitempty"`
@@ -105,6 +149,15 @@ type WorkerReport struct {
 	Room       string       `json:"room,omitempty"`  // desk: the item team's id (Stream.Room), write-once
 	// Merge is what the runner's merge did: merging, merged or failed.
 	Merge *WorkerMerge `json:"merge,omitempty"`
+	// StepConversations are finished rounds' step conversations
+	// ([factory.StepConversation]), at most [factory.StepConversationsPerReport]
+	// a report, sent only to a factory that admits them
+	// ([ReportAdmits.StepConversations]).
+	StepConversations []factory.StepConversation `json:"step_conversations,omitempty"`
+	// StepMessages says which step messages the runner gave to their step's
+	// conversation and which it could not ([factory.StepMessageReceipt]),
+	// sent only to a factory that admits them ([ReportAdmits.StepMessages]).
+	StepMessages []factory.StepMessageReceipt `json:"step_messages,omitempty"`
 	// AgentField is a run_on job's AgentField run as the runner recorded it.
 	AgentField *factory.AgentFieldRun `json:"agentfield,omitempty"`
 	// AgentFieldSteps are the runs behind the job's agentfield steps, by step.
@@ -125,21 +178,32 @@ type WorkerMerge struct {
 // StepReport carries the last round's full result without exposing Go names.
 // rounds is every finished try. failure is set when this step errored.
 type StepReport struct {
-	SkipReason   string                    `json:"skip_reason,omitempty"`
-	RoundCosts   map[int]float64           `json:"round_costs,omitempty"`
-	RoundLimit   int                       `json:"round_limit,omitempty"`
-	Verification *factory.StepVerification `json:"verification,omitempty"`
-	Chat         string                    `json:"chat,omitempty"`
-	Name         string                    `json:"name"`
-	Model        string                    `json:"model,omitempty"`
-	State        string                    `json:"state,omitempty"`
-	Round        int                       `json:"round,omitempty"`
+	SkipReason string          `json:"skip_reason,omitempty"`
+	RoundCosts map[int]float64 `json:"round_costs,omitempty"`
+	// RoundModelCosts is each round's dollars by answering model
+	// ([factory.Phase.RoundModelCosts]), sent only to a factory that admits
+	// them ([ReportAdmits.RoundModelCosts]).
+	RoundModelCosts map[int]map[string]float64 `json:"round_model_costs,omitempty"`
+	RoundLimit      int                        `json:"round_limit,omitempty"`
+	Verification    *factory.StepVerification  `json:"verification,omitempty"`
+	Chat            string                     `json:"chat,omitempty"`
+	Name            string                     `json:"name"`
+	Model           string                     `json:"model,omitempty"`
+	State           string                     `json:"state,omitempty"`
+	Round           int                        `json:"round,omitempty"`
 	// StartedAt is when the step's latest round began on the worker; absent
 	// leaves the factory's as it is.
 	StartedAt *time.Time  `json:"started_at,omitempty"`
 	Result    *StepResult `json:"result,omitempty"`
 	Rounds    []RoundLine `json:"rounds,omitempty"`
 	Failure   *Failure    `json:"failure,omitempty"`
+
+	// Copies is a fanned-out step's copies ([factory.StepCopies]), sent only
+	// to a factory that admits them ([ReportAdmits.StepCopies]).
+	Copies *factory.StepCopies `json:"copies,omitempty"`
+	// Checks is the checks the step ended this round ([factory.StepChecks]),
+	// sent only to a factory that admits them ([ReportAdmits.StepChecks]).
+	Checks *factory.StepChecks `json:"check_results,omitempty"`
 }
 
 // StepResult preserves the evidence that later steps need after a restart.
@@ -157,6 +221,10 @@ type StepResult struct {
 	Notes                  []string                `json:"notes,omitempty"`
 	Cost                   float64                 `json:"cost,omitempty"`
 	Chat                   string                  `json:"chat,omitempty"`
+
+	// Cases is each test the step's command named ([factory.TestCase]), sent
+	// only to a factory that admits them ([ReportAdmits.TestCases]).
+	Cases []factory.TestCase `json:"cases,omitempty"`
 }
 
 // stepResultWire is one step's report in the wire's words, both ways a
@@ -171,13 +239,13 @@ type StepResult struct {
 // ([ReportAdmits.FailureSummaries]). A field added here is
 // one a factory older than it refuses a worker's whole report for.
 func stepResultWire(r factory.StageResult) *StepResult {
-	return &StepResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Tests: r.Tests, Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, fromClaim),
+	return &StepResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, fromClaim),
 		Output: r.Output, Exit: r.Exit, Notes: r.Notes, Cost: r.Spent, Chat: r.Chat}
 }
 
 // stageResultItem is [stepResultWire] read back.
 func stageResultItem(r StepResult) factory.StageResult {
-	return factory.StageResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Tests: r.Tests, Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, toClaim),
+	return factory.StageResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, toClaim),
 		Output: r.Output, Exit: r.Exit, Notes: r.Notes, Spent: r.Cost, Chat: r.Chat}
 }
 
@@ -195,12 +263,21 @@ func stageResultItem(r StepResult) factory.StageResult {
 // only the lease holder may read (serve's withholdChats).
 func WorkerJob(it factory.Item) Job {
 	j := FromItem(it)
-	j.RoundCostTables, j.FailureSummaries = true, true
+	j.RoundCostTables, j.FailureSummaries, j.RoundSentBackBy, j.StepCopies = true, true, true, true
+	j.StepChecks, j.TestCases, j.StepConversations = true, true, true
+	j.StepMessages = true
+	j.ClaimFiles = true
+	j.RoundModelCosts = true
+	j.CopyTests = true
+	// The scopes are a reader's; a runner never reruns a step itself.
+	j.RerunFrom = nil
 	for i := range j.Context {
 		j.Context[i].Markdown = it.Context[i].Markdown
 	}
 	// The runner runs the file the job carries, so it is sent whole here.
 	j.PipelineCopy = it.PipelineCopy.Clone()
+	// The runner makes the job's branch, so it is told how that starts.
+	j.BranchPrefix = it.BranchPrefix
 	// The read written before work is what every step is told the issue
 	// asks, so the runner that holds the job is sent it.
 	if v, ok := factory.FirstReadOf(it); ok {
@@ -218,8 +295,14 @@ func WorkerJob(it factory.Item) Job {
 		}
 		if k < len(it.Stream.Phases) {
 			j.Steps[i].RoundCosts = maps.Clone(it.Stream.Phases[k].RoundCosts)
+			j.Steps[i].RoundModelCosts = factory.CloneRoundModelCosts(it.Stream.Phases[k].RoundModelCosts)
+			j.Steps[i].RetryModel = it.Stream.Phases[k].RetryModel
 			if r := it.Stream.Phases[k].Result; r != nil && it.Stream.Phases[k].State != factory.PhaseSkipped {
 				j.Steps[i].Report = stepResultWire(*r)
+			}
+			if a := it.Stream.Phases[k].Accepted; a != nil {
+				rec := *a
+				j.Steps[i].Accepted = &rec
 			}
 		}
 		k++
@@ -236,13 +319,13 @@ type WorkerDone struct {
 
 // ToWorkerReport is the single vocabulary boundary for worker writes.
 func ToWorkerReport(r WorkerReport) factory.RunReport {
-	out := factory.RunReport{FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, toClaim), Talk: r.Talk, Notes: r.Notes, Publish: r.Publish, CommentURL: r.CommentURL, Room: r.Room, Models: r.Models, AgentField: r.AgentField, AgentFieldSteps: r.AgentFieldSteps}
+	out := factory.RunReport{ModelQuote: r.ModelQuote, FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, toClaim), Talk: r.Talk, Notes: r.Notes, Publish: r.Publish, CommentURL: r.CommentURL, Room: r.Room, Models: r.Models, AgentField: r.AgentField, AgentFieldSteps: r.AgentFieldSteps, Conversations: r.StepConversations, StepMessages: r.StepMessages}
 	if r.Pipeline != nil {
 		stages, stream := unsteps(Job{Steps: r.Pipeline, Desk: &JobDesk{Run: &Run{}}})
 		out.Pipeline = &factory.PipelineChange{Stages: stages, Phases: stream.Phases}
 	}
 	for _, s := range r.Steps {
-		stage := factory.StageReport{RoundCosts: maps.Clone(s.RoundCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: factory.PhaseState(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, Failure: failureItem(s.Failure), Rounds: roundsItem(s.Rounds)}
+		stage := factory.StageReport{RoundCosts: maps.Clone(s.RoundCosts), RoundModelCosts: factory.CloneRoundModelCosts(s.RoundModelCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: factory.PhaseState(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, Failure: failureItem(s.Failure), Rounds: roundsItem(s.Rounds), Copies: s.Copies, Checks: s.Checks}
 		if s.StartedAt != nil {
 			stage.Started = *s.StartedAt
 		}
@@ -279,11 +362,32 @@ type ReportAdmits struct {
 	RoundCostTables bool
 	// FailureSummaries is [Job.FailureSummaries]: a failure's one-line summary.
 	FailureSummaries bool
+	// SentBackBy is [Job.RoundSentBackBy]: which step sent a try back.
+	SentBackBy bool
+	// StepCopies is [Job.StepCopies]: a fanned-out step's copies.
+	StepCopies bool
+	// CopyTests is [Job.CopyTests]: each copy's row in a step's copies.
+	CopyTests bool
+	// StepChecks is [Job.StepChecks]: the checks a step ended this round.
+	StepChecks bool
+	// TestCases is [Job.TestCases]: a step result's test cases.
+	TestCases bool
+	// StepConversations is [Job.StepConversations]: finished rounds' step
+	// conversations.
+	StepConversations bool
+	// StepMessages is [Job.StepMessages]: receipts for step messages.
+	StepMessages bool
+	// RoundModelCosts is [Job.RoundModelCosts]: a step's round costs by
+	// answering model.
+	RoundModelCosts bool
+	// ClaimFiles is [Job.ClaimFiles]: claims' evidence files, whose bytes
+	// the worker hands over before the report that names them.
+	ClaimFiles bool
 }
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts, StepMessages: j.StepMessages, CopyTests: j.CopyTests, ClaimFiles: j.ClaimFiles}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -297,7 +401,7 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		admit = admits[0]
 	}
 	acceptsTables := admit.RoundCostTables
-	out := WorkerReport{FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, fromClaim), Talk: r.Talk, Notes: r.Notes,
+	out := WorkerReport{ModelQuote: r.ModelQuote, FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, fromClaim), Talk: r.Talk, Notes: r.Notes,
 		Log: mapList(r.Log, fromLog), Publish: r.Publish, CommentURL: r.CommentURL, Room: r.Room, Models: r.Models, AgentField: r.AgentField, AgentFieldSteps: r.AgentFieldSteps}
 	// Keep the existing log vocabulary on the worker wire.
 	for i := range out.Log {
@@ -310,10 +414,13 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		out.Pipeline = steps(factory.Item{Stages: p.Stages, Stream: &factory.Stream{Phases: p.Phases}})
 	}
 	for _, s := range r.Stages {
-		step := StepReport{RoundCosts: maps.Clone(s.RoundCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: string(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, StartedAt: timeOrNil(s.Started), Failure: failureWireOrNil(s.Failure), Rounds: roundsWire(s.Rounds)}
+		step := StepReport{RoundCosts: maps.Clone(s.RoundCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: string(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, StartedAt: timeOrNil(s.Started), Failure: failureWireOrNil(s.Failure), Rounds: roundsWire(s.Rounds), Copies: s.Copies, Checks: s.Checks}
 		if res := s.Result; res != nil {
 			step.Result = stepResultWire(*res)
 			step.Model = res.Model
+		}
+		if acceptsTables && admit.RoundModelCosts {
+			step.RoundModelCosts = factory.CloneRoundModelCosts(s.RoundModelCosts)
 		}
 		if !acceptsTables {
 			// Keep the established body for strict older factories.
@@ -325,6 +432,71 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		out.Steps = append(out.Steps, step)
 	}
 	withoutTryResults(out.Pipeline, out.Steps)
+	if !admit.SentBackBy {
+		// Keep the established round lines for strict older factories.
+		for i := range out.Pipeline {
+			clearSentBackBy(out.Pipeline[i].Rounds)
+		}
+		for i := range out.Steps {
+			clearSentBackBy(out.Steps[i].Rounds)
+		}
+	}
+	if admit.StepConversations && len(r.Conversations) > 0 {
+		out.StepConversations = r.Conversations
+	}
+	if admit.StepMessages && len(r.StepMessages) > 0 {
+		out.StepMessages = r.StepMessages
+	}
+	if !admit.ClaimFiles {
+		// Keep the established evidence body for strict older factories.
+		withoutClaimFiles(out.Claims)
+		for i := range out.Steps {
+			if res := out.Steps[i].Result; res != nil {
+				withoutClaimFiles(res.Claims)
+			}
+		}
+		for i := range out.Pipeline {
+			if res := out.Pipeline[i].Report; res != nil {
+				withoutClaimFiles(res.Claims)
+			}
+		}
+	}
+	if !admit.TestCases {
+		// Keep the established result body for strict older factories.
+		for i := range out.Steps {
+			if res := out.Steps[i].Result; res != nil {
+				res.Cases = nil
+			}
+		}
+	}
+	if !admit.StepChecks {
+		// Keep the established step body for strict older factories.
+		for i := range out.Pipeline {
+			out.Pipeline[i].CheckResults = nil
+		}
+		for i := range out.Steps {
+			out.Steps[i].Checks = nil
+		}
+	}
+	if !admit.StepCopies {
+		// Keep the established step body for strict older factories.
+		for i := range out.Pipeline {
+			out.Pipeline[i].Copies = nil
+		}
+		for i := range out.Steps {
+			out.Steps[i].Copies = nil
+		}
+	}
+	if !admit.CopyTests {
+		// Keep the established copies body for strict older factories. The
+		// copies are copied first: the report's steps share them with the run.
+		for i := range out.Pipeline {
+			out.Pipeline[i].Copies = withoutCopyRows(out.Pipeline[i].Copies)
+		}
+		for i := range out.Steps {
+			out.Steps[i].Copies = withoutCopyRows(out.Steps[i].Copies)
+		}
+	}
 	if !admit.FailureSummaries {
 		// Keep the established failure body for strict older factories.
 		for i := range out.Pipeline {
@@ -338,8 +510,10 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		out.Question = &Question{FromStep: q.Stage, Text: q.Question, Options: q.Options, Pick: q.Pick, Why: q.Why, Kind: r.QuestionKind, At: timeOrNil(q.At)}
 	}
 	out.PR = fromPR(r.PR)
+	withoutReadPRFacts(out.PR)
 	if m := r.Merge; m != nil {
 		out.Merge = &WorkerMerge{State: m.State, SHA: m.SHA, Why: m.Why, PR: fromPR(m.PR)}
+		withoutReadPRFacts(out.Merge.PR)
 	}
 	return out
 }
@@ -398,12 +572,15 @@ type WorkerSignal struct {
 	Execution string `json:"execution,omitempty"`
 	Decision  string `json:"decision,omitempty"`
 	By        string `json:"by,omitempty"`
+	// Step is the step a step_message signal is for ([factory.StepMessage]).
+	Step string `json:"step,omitempty"`
 }
 
 type WorkerLease struct {
 	Runner     string    `json:"runner,omitempty"`
 	Owner      string    `json:"owner,omitempty"`
 	ThreadOnly bool      `json:"thread_only,omitempty"`
+	StopOnly   bool      `json:"stop_only,omitempty"`
 	ID         string    `json:"id"`
 	Job        int       `json:"job"`
 	Worker     string    `json:"worker"`
@@ -421,4 +598,25 @@ func withoutSummary(f *Failure) *Failure {
 	c := *f
 	c.Summary = ""
 	return &c
+}
+
+// withoutCopyRows is c without each copy's row, a copy so the step it came
+// from keeps its rows.
+func withoutCopyRows(c *factory.StepCopies) *factory.StepCopies {
+	if c == nil || c.Each == nil {
+		return c
+	}
+	out := *c
+	out.Each = nil
+	return &out
+}
+
+// withoutClaimFiles takes the files out of wire claims. Each claim's evidence
+// is the wire's own ([fromClaim]), so nothing of the run's is written through.
+func withoutClaimFiles(claims []Claim) {
+	for i := range claims {
+		if e := claims[i].Evidence; e != nil {
+			e.Files = nil
+		}
+	}
 }

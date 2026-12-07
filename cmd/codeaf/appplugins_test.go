@@ -63,7 +63,7 @@ func TestAppPluginsListKeyShapeAndProviderPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Plugins) != len(v3Connect(b.profileDir).Services()) || len(list.Featured) != 4 || list.FeaturedWords["slack"].What != "Channels, threads and DMs" {
+	if len(list.Plugins) != len(v3Connect(b.profileDir).Services()) || len(list.Featured) != 5 || list.Featured[0] != connect.GitHubID || list.FeaturedWords["slack"].What != "Channels, threads and DMs" {
 		t.Fatalf("list: %+v", list)
 	}
 	answer, err := b.ConnectPluginKey(appwire.PluginKeyParams{ID: "stripe", Key: "two keys"})
@@ -99,7 +99,9 @@ func TestAppPluginsListKeyCheckability(t *testing.T) {
 	}
 	keys, checkable := 0, 0
 	for _, plugin := range list.Plugins {
-		if plugin.Kind != "key" {
+		// GitHub is checked with GitHub itself, not a catalog probe, and its
+		// own test says so (TestAppPluginsGitHubIsTheFactorysGitHub).
+		if plugin.Kind != "key" || plugin.ID == connect.GitHubID {
 			continue
 		}
 		keys++
@@ -127,7 +129,7 @@ func TestAppPluginsKeyResultReportsOnlyPassedProbes(t *testing.T) {
 		status, calls          int
 		checked                bool
 	}{
-		{name: "unchecked", id: "stripe", key: "fixture-key"},
+		{name: "unchecked", id: "sendGrid", key: "fixture-key"},
 		{name: "checked", id: "breezy", key: "fixture-key", status: 200, calls: 1, checked: true},
 		{name: "refused", id: "breezy", key: "fixture-key", status: 401, calls: 1, failure: "refused"},
 		{name: "no answer", id: "breezy", key: "fixture-key", calls: 1, failure: "no_answer"},
@@ -389,7 +391,9 @@ func TestAppPluginsAskIDsAreUniqueAcrossAgents(t *testing.T) {
 	})
 	defer b.Close()
 	b.state = &appState{path: filepath.Join(t.TempDir(), appStateName)}
-	b.mint = func(work string) (string, error) { return filepath.Join(work, "transcript.jsonl"), nil }
+	b.mint = func(work string, _ ...func(string) error) (string, error) {
+		return filepath.Join(work, "transcript.jsonl"), nil
+	}
 	first, err := mustCreate(t, b, appwire.CreateAsk{Workspace: work1})
 	if err != nil {
 		t.Fatal(err)
@@ -441,5 +445,61 @@ func TestAppPluginsAskIDsAreUniqueAcrossAgents(t *testing.T) {
 			done, ok := data.(appwire.PluginsNeededDone)
 			return ok && done.AskID == askIDs[i]
 		})
+	}
+}
+
+// TestAppPluginsGitHubIsTheFactorysGitHub pins the one-token law at the door
+// the app reaches: a token the factory kept shows GitHub connected on the
+// Connectors page, and disconnecting it there takes it from the factory too.
+func TestAppPluginsGitHubIsTheFactorysGitHub(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	b := newFakeBackend(newAppRecorder(), nil)
+	defer b.Close()
+	b.profileDir = t.TempDir()
+	if v3Connect(b.profileDir).Connected(connect.GitHubID) {
+		t.Fatal("GitHub reads connected on an empty profile")
+	}
+	if err := config.WriteGitHubToken(b.profileDir, "factory-kept-token"); err != nil {
+		t.Fatal(err)
+	}
+	if !v3Connect(b.profileDir).Connected(connect.GitHubID) {
+		t.Fatal("a token the factory kept does not show GitHub connected")
+	}
+	answer, err := b.ConnectPluginKey(appwire.PluginKeyParams{ID: connect.GitHubID, Key: "two words"})
+	if err != nil || answer.Error != "shape" {
+		t.Fatalf("token shape: %+v %v", answer, err)
+	}
+	if config.GitHubTokenAt(b.profileDir) != "factory-kept-token" {
+		t.Fatal("a refused paste replaced the factory's token")
+	}
+	if err := b.DisconnectPlugin(appwire.PluginDisconnectParams{ID: connect.GitHubID}); err != nil {
+		t.Fatal(err)
+	}
+	if config.GitHubTokenAt(b.profileDir) != "" || v3Connect(b.profileDir).Connected(connect.GitHubID) {
+		t.Fatal("disconnecting GitHub left the factory's token")
+	}
+}
+
+func TestSavedMCPServersKeepSeparateAccessAcrossAppRestarts(t *testing.T) {
+	dir := t.TempDir()
+	b := newFakeBackend(newAppRecorder(), nil)
+	b.profileDir = dir
+	t.Cleanup(func() { _ = b.Close() })
+	wire := wireOver(t, b)
+	var first, second map[string]any
+	wire.must("plugins.mcp_add", map[string]any{"name": "Docs", "address": "https://docs.example/mcp", "access": "ask"}, &first)
+	wire.must("plugins.mcp_add", map[string]any{"name": "Work", "address": "https://work.example/mcp", "access": "off"}, &second)
+	var updated map[string]any
+	wire.must("plugins.mcp_update", map[string]any{"id": first["id"], "rev": first["rev"], "name": "Docs", "address": "https://docs.example/mcp", "access": "yes"}, &updated)
+	wire.mustFail("plugins.mcp_update", map[string]any{"id": first["id"], "rev": first["rev"], "name": "Docs", "address": "https://docs.example/mcp", "access": "off"}, appwire.CodeConflict)
+	wire.mustFail("plugins.mcp_add", map[string]any{"name": "Wrong", "address": "file:///tmp/private", "access": "yes"}, appwire.CodeBadParams)
+	reopened := newFakeBackend(newAppRecorder(), nil)
+	reopened.profileDir = dir
+	t.Cleanup(func() { _ = reopened.Close() })
+	var result struct{ Servers []map[string]any }
+	wireOver(t, reopened).must("plugins.mcp_list", map[string]any{}, &result)
+	if len(result.Servers) != 2 || result.Servers[0]["access"] != "yes" || result.Servers[1]["access"] != "off" {
+		t.Fatalf("saved servers = %+v", result.Servers)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/agentdid"
@@ -58,11 +59,12 @@ import (
 // CODEAF_TASK_BELT names the older belt, so on that road not one byte of any
 // prompt, belt or landing changes — nothing constructs this worker.
 type BashWorker struct {
-	profileDir   string
-	store        *plandb.Store
-	workspace    string
-	model        string
-	conversation string
+	profileDir     string
+	store          *plandb.Store
+	workspace      string
+	model          string
+	conversation   string
+	configureShare func(*session.Config, string, func() int)
 	// always is the memory section over this place — every line kept for the
 	// person, this machine and this project — rendered by the door
 	// ([session.MemoryWorld]) and closed on by the worker's brief. It is the
@@ -184,7 +186,10 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 			return Report{}, fmt.Errorf("stamp the trajectory opening line: %w", err)
 		}
 	}
-	agent, err := session.NewBeltWorker(session.Config{
+	// The belt waits for each recorded end before executing the next call.
+	// A publication inside the tool can therefore name that next trajectory row.
+	var nextStep atomic.Int64
+	cfg := session.Config{
 		Effort:           w.taskEffort,
 		ApprovalGate:     session.BeltWorkerApprovalGate(w.profileDir),
 		Workspace:        w.workspace,
@@ -205,7 +210,11 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 		WorkerDID:           workerDID(w.store, task, w.agentDID),
 		AttributionOff:      w.attributionOff,
 		AttributionModelOff: w.attributionModelOff,
-	}, w.completer, &task, w.store.Path(), w.store.RootID(), w.conversation)
+	}
+	if w.configureShare != nil {
+		w.configureShare(&cfg, task.ID, func() int { return int(nextStep.Load()) })
+	}
+	agent, err := session.NewBeltWorker(cfg, w.completer, &task, w.store.Path(), w.store.RootID(), w.conversation)
 	if err != nil {
 		return Report{}, err
 	}
@@ -227,6 +236,8 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 		stepNumber = past[len(past)-1].Step
 	}
 
+	nextStep.Store(int64(stepNumber + 1))
+
 	// THE BRIEF IS SAID ONCE, on the first round. Every round after it goes out
 	// on the harness's own note, because a round only begins again when the last
 	// one ended on words with no action.
@@ -245,6 +256,7 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 	// running total is the one account that moves per paid call, so it is read
 	// as each event comes by and told to the run whenever it has risen.
 	banked := 0.0
+	refused, executed, lastRefusal := attemptedWork(past)
 	// sameStep is the law below, held for the whole turn: the identity of the
 	// last finished step, how many identical ones have come back in a row, and
 	// the moment the store was last read. The words a worker says between its
@@ -355,6 +367,7 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 					_ = appendTrajectory(storeDir, task.ID, Step{Kind: trajectoryEndKind, ExitsRecorded: true, Reason: "the record failed: " + err.Error()})
 					return Report{Steps: steps}, err
 				}
+				nextStep.Store(int64(stepNumber + 1))
 				// THE STEP IS NO LONGER RUNNING, so its live reading goes with it: the
 				// end-of-step append clears the live step the begin event published.
 				w.clearLiveStep(task.ID)
@@ -476,6 +489,14 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 					// not end the task.
 					_ = appendTrajectory(storeDir, task.ID, Step{Kind: trajectoryNotesKind, Notes: had})
 				}
+				if event.HarnessMade {
+					if event.Refused {
+						refused = true
+						lastRefusal = event.Output
+					}
+				} else if !onlyPlanFinish(stepCommand(event)) {
+					executed = true
+				}
 				// A PERSON'S HOLD STOPS THE WORK AT THIS STEP, not only the parts
 				// not yet started: the worker waits here, between actions, until
 				// the hold is released or the run is cut ([holdWhileHeld]).
@@ -522,6 +543,16 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 		}
 		switch {
 		case ending.kind == endingDone:
+			if refused && !executed {
+				reason := "the worker could not finish: every attempted action was refused"
+				if lastRefusal = strings.TrimSpace(lastRefusal); lastRefusal != "" {
+					reason += " · " + lastRefusal
+				}
+				if err := appendTrajectory(storeDir, task.ID, Step{Kind: trajectoryEndKind, ExitsRecorded: true, Steps: steps, Reason: reason}); err != nil {
+					return Report{Steps: steps}, err
+				}
+				return Report{Steps: steps}, refusedOnlyCompletionError{reason: reason}
+			}
 			if err := appendTrajectory(storeDir, task.ID, Step{Kind: trajectoryEndKind, ExitsRecorded: true, Steps: steps, Result: ending.result, Reason: "finished in the store"}); err != nil {
 				return Report{Steps: steps}, err
 			}
@@ -893,6 +924,41 @@ type storeEnding struct {
 	// says beside its "waiting" what the worker was doing, so a person reading
 	// the record asks no second question.
 	reason string
+}
+
+// attemptedWork reads whether a task has met a door refusal, whether anything
+// other than a bare finish really ran, and the newest refusal's words. It is
+// one function for a resumed trajectory and the live worker's same booleans:
+// their truth must not change when a worker is relaunched.
+func attemptedWork(steps []Step) (refused, executed bool, lastRefusal string) {
+	for _, step := range steps {
+		if step.Refused {
+			refused = true
+			lastRefusal = step.Observation
+		}
+		if !step.NotRun && !onlyPlanFinish(step.Command) {
+			executed = true
+		}
+	}
+	return refused, executed, lastRefusal
+}
+
+// refusedOnlyCompletionError is a worker claiming completion after every
+// action it attempted was refused and nothing else ran. It is typed so the
+// supervisor can keep that false completion from winning merely because
+// `plandb done` reached the store before the worker returned (#1351). Other
+// errors after a stored completion keep the review behavior they already have.
+type refusedOnlyCompletionError struct{ reason string }
+
+func (e refusedOnlyCompletionError) Error() string { return e.reason }
+
+// onlyPlanFinish says a command's only act is the store's `plandb done`. A bare
+// finish is valid for read-only or already-complete work when no door refused
+// anything, but it is not executed recovery after a refusal. Any compound shell
+// command is conservatively a real action: this parser does not claim to prove
+// the other segment had no effect.
+func onlyPlanFinish(command string) bool {
+	return session.BashCommandIsOnly(command, "plandb", "done")
 }
 
 // storeEnding reads the task's row and answers the ending it carries, if any.

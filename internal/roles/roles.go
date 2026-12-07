@@ -260,6 +260,17 @@ const (
 	// cmd/codeaf/appfactory_brief_writer.go, which owns the call.
 	RoleBrief Role = "brief"
 
+	// RoleDraft writes one saved-role draft after the person approves its estimate.
+	RoleDraft Role = "role_draft"
+
+	// RoleAfi is Afi's brain: the calls that read what arrives for the person
+	// (mail, calendar, chats, tasks, jobs) and decide what is worth their
+	// attention. It is a background seat on the small-work tier: its pin
+	// (`afi:<model>` in models.roles), then a small-work row the person wrote,
+	// then the person's model.
+	// Registered from cmd/codeaf/afibrain_completer.go, which owns the call.
+	RoleAfi Role = "afi"
+
 	// RoleDivision reviews a DIVISION as a plan. A worker halfway through its
 	// own work has named the parts it wants to hand out, and this is the one
 	// call that reads them TOGETHER — the evidence, the parent's own brief, and
@@ -580,12 +591,12 @@ func Known(name string) bool {
 }
 
 var vocabulary = []Role{
-	RoleAuditor, RoleBrief, RoleCaption, RoleCareful, RoleConsolidate,
+	RoleAfi, RoleAuditor, RoleBrief, RoleCaption, RoleCareful, RoleConsolidate,
 	RoleDesigner, RoleDivision, RoleGuardian, RoleHandoff,
 	RoleImageGen, RoleInsight, RoleInsightAsk, RoleInsightFactoryRead,
 	RoleInsightFactoryScout, RoleInsightNotes, RoleInsightPipeline,
 	RoleInsightThemes, RoleInsightViews, RoleIntake, RoleJobName, RoleMarkReader,
-	RolePlanner, RoleReflex, RoleRepair, RoleRouter,
+	RolePlanner, RoleReflex, RoleRepair, RoleDraft, RoleRouter,
 	RoleRouterConfirm, RoleSentinel, RoleShaper, RoleSpeech,
 	RoleSpellOut, RoleTaskName, RoleTitle, RoleVideo,
 	RoleVision, RoleWorker,
@@ -719,7 +730,9 @@ func Ladder(src Source, role Role, sessionDefault string) ([]Call, error) {
 			}
 		}
 	}
-	if value, ok := read(src, TierKey(tier)); ok {
+	// A BACKGROUND ROLE ON A CREW TIER SKIPS THE TIER ([readsTier]): that row is
+	// the crew router's, and a background seat follows the person's model.
+	if value, ok := read(src, TierKey(tier)); ok && readsTier(role, tier) {
 		add(call(value))
 	}
 	// THE SESSION MODEL IS NOT SPLIT. It is the id a running conversation is on,

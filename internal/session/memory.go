@@ -619,7 +619,7 @@ func (a *Agent) keepLine(text, scope, origin string, replaced *store.Memory, unb
 }
 
 func (a *Agent) keepDurable(text, scope, origin string, replaced *store.Memory, unbounded bool, durability string) (store.Memory, string, bool, error) {
-	if !a.memoryWritable() {
+	if !a.memoryWritable() || a.hasGoogleData() {
 		return store.Memory{}, "", false, errors.New("this conversation keeps no memory")
 	}
 	if durability == "ephemeral" {
@@ -627,7 +627,7 @@ func (a *Agent) keepDurable(text, scope, origin string, replaced *store.Memory, 
 	}
 	// EVERY DOOR REDACTS. A person pasting a token beside what they want kept
 	// must not have it stored and rendered in front of every later turn.
-	text = redact.Secrets(strings.Join(strings.Fields(text), " "))
+	text = memoryNoteText(text)
 	if text == "" {
 		return store.Memory{}, "", false, errors.New("there is nothing to keep")
 	}
@@ -662,6 +662,24 @@ func (a *Agent) keepDurable(text, scope, origin string, replaced *store.Memory, 
 		return result.Memory, reach, false, nil
 	}
 	return result.Memory, reach, true, nil
+}
+
+// RememberPersonalNote is the profile owner's explicit note from Settings.
+// Like /always everywhere, the note belongs to the person and uses the same
+// redaction, type and duplicate checks as a chat remember.
+func RememberPersonalNote(s *store.Store, text string) (store.Memory, error) {
+	text = memoryNoteText(text)
+	if text == "" {
+		return store.Memory{}, errors.New("there is nothing to keep")
+	}
+	result, err := s.Write(store.WriteRequest{
+		Owner: store.OwnerUser, Text: text, Type: memoryTypeOf(text), Origin: store.OriginPerson,
+	})
+	return result.Memory, err
+}
+
+func memoryNoteText(text string) string {
+	return redact.Secrets(strings.Join(strings.Fields(text), " "))
 }
 
 // ── forgetting ──────────────────────────────────────────────────────────────
@@ -876,6 +894,10 @@ func memoryLines(found []store.Memory) []MemoryLine {
 // ([userMessage.authored]); a line kept from one of those would be a line about
 // the person that the person never said.
 func (a *Agent) learnFromTurn(user userMessage, answer string) {
+	a.learnFromTurnWithContext(context.Background(), user, answer)
+}
+
+func (a *Agent) learnFromTurnWithContext(ctx context.Context, user userMessage, answer string) {
 	if !a.memoryWritable() {
 		return
 	}
@@ -898,10 +920,15 @@ func (a *Agent) learnFromTurn(user userMessage, answer string) {
 	kept := append([]store.Memory(nil), a.memory.selected...)
 	usedContext := a.memory.selectionContext
 	a.memory.mu.Unlock()
+	// The reflex runs on a separate ledger and lifetime. Keep local imports
+	// while skipping the paid request when the turn is covered by a quote.
+	mayNotice := a.checkUnquotedSideCall(ctx) == nil
 	go func() {
 		defer a.memoryJobs.Done()
 		a.importMemoryFile()
-		a.noticeTurn(words, answer, askMemory, kept, usedContext, personTyped(user))
+		if mayNotice {
+			a.noticeTurn(words, answer, askMemory, kept, usedContext, personTyped(user))
+		}
 	}()
 }
 
@@ -909,6 +936,7 @@ func (a *Agent) learnFromTurn(user userMessage, answer string) {
 // numbered so the reading can say one is corrected, the one call, and the
 // state card it always answers.
 func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Memory, usedContext store.MemoryContext, personAuthored bool) {
+	askMemory, kept, stateOnly := a.noticeScope(askMemory, kept)
 	client := a.reflexClient()
 	if client == nil {
 		return
@@ -924,6 +952,27 @@ func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Me
 	}
 	if found.State != nil {
 		a.mergeStateCard(*found.State)
+	}
+	if !stateOnly {
+		a.keepFound(found, kept, usedContext, personAuthored)
+	}
+}
+
+// noticeScope narrows a reading of a chat that holds Google data to its state
+// card: what the noticer keeps outlives the chat and joins other chats whose
+// routes are unknown, so nothing is asked about memory and none is kept.
+func (a *Agent) noticeScope(askMemory bool, kept []store.Memory) (bool, []store.Memory, bool) {
+	if a.hasGoogleData() {
+		return false, nil, true
+	}
+	return askMemory, kept, false
+}
+
+// keepFound acts on what a reading found worth remembering. Google data can
+// arrive while the reading is in flight, so the mark is read again here.
+func (a *Agent) keepFound(found reflex.NoticeResult, kept []store.Memory, usedContext store.MemoryContext, personAuthored bool) {
+	if a.hasGoogleData() {
+		return
 	}
 	for _, index := range found.Used {
 		if index > 0 && index <= len(kept) && !memoryFeedbackContradicts(found, index) {
@@ -946,9 +995,9 @@ func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Me
 	a.keepNoticedDurable(found.Keep, found.Scope, replaced, found.Durability)
 }
 
-// reportNoticeFailure excludes deliberate chat shutdown from provider failures.
+// reportNoticeFailure records provider failures while memory work is admitted.
 func (a *Agent) reportNoticeFailure(err error) {
-	if a.memoryCtx.Err() == nil {
+	if a.memoryCtx.Err() == nil && !provider.IsQuoteRefusal(err) && !isGoogleRouteRefusal(err) {
 		a.journalMemoryFailure("notice", err)
 	}
 }
@@ -1021,6 +1070,9 @@ func (a *Agent) reflexClient() reflex.Completer {
 	if err != nil {
 		return nil
 	}
+	if a.hasGoogleData() && !a.googleModelSafe(named) {
+		return nil
+	}
 	fallback := reflex.FallbackModel(reader.Source(), model)
 	routed := a.routedCompleter()
 	if routed == nil {
@@ -1038,6 +1090,10 @@ type billedCompleter struct {
 }
 
 func (b billedCompleter) CompleteWithMessages(ctx context.Context, messages []ai.Message, options ...ai.Option) (*ai.Response, error) {
+	// A Factory quote may become active while a reflex job is queued.
+	if err := b.agent.checkUnquotedSideCall(ctx); err != nil {
+		return nil, err
+	}
 	// EVERY REFLEX CALL IS A MEMORY CALL, and the role is what keeps it off
 	// the status line: it runs beside an answer somebody is reading.
 	if !provider.RoleFrom(ctx).Known() {
@@ -1310,7 +1366,7 @@ func appendMemoryFailureLog(path, via, reason, storeErr string) {
 func (a *Agent) startMemoryJob() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || a.workStopped || a.memoryCtx == nil {
+	if a.closed || a.journalClosing || a.workStopped || a.memoryCtx == nil {
 		return false
 	}
 	a.memoryJobs.Add(1)

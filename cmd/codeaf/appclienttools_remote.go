@@ -24,7 +24,7 @@ func (b *appBackend) clientToolRemoteAgent(a *appAgent) *remote.Agent {
 		if a.view.Location != nil && !a.view.Location.Here {
 			return
 		}
-		if a.live != nil && !a.live.conn.Assembled && !a.live.conn.Lent {
+		if a.live != nil && !a.live.conn.Assembled && !a.live.conn.Lent && !a.live.conn.Remote {
 			agent, _ = a.live.conn.Conv.(*remote.Agent)
 		}
 	})
@@ -45,7 +45,7 @@ func (b *appBackend) setRemoteClientTools(a *appAgent, agent *remote.Agent, p ap
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), clientToolRemoteWait)
 	defer cancel()
-	if _, err := agent.SetClientTools(ctx, state.sets); err != nil {
+	if _, err := agent.SetClientTools(ctx, withAppCrewTools(state.sets)); err != nil {
 		var refusal *remote.ClientToolsRefusal
 		if errors.As(err, &refusal) {
 			return result, appwire.Errorf(appwire.CodeBadParams, "%s", refusal.Reason)
@@ -138,14 +138,16 @@ func (b *appBackend) callRemoteClientTool(ctx context.Context, door *appClientTo
 }
 
 func (b *appBackend) holdClientTools(a *appAgent, live *appLive) {
-	if live.conn.Assembled || live.conn.Lent {
+	// A live view of another computer's chat never gives that computer's chat
+	// this computer's client tools: the holder would run them for the guest.
+	if live.conn.Assembled || live.conn.Lent || live.conn.Remote {
 		return
 	}
 	agent, ok := live.conn.Conv.(*remote.Agent)
 	if !ok || !agent.SupportsClientTools() {
 		return
 	}
-	door := &appClientToolDoor{backend: b, agent: a.view.ID}
+	door := &appClientToolDoor{backend: b, agent: a.view.ID, crew: true}
 	agent.SetClientToolHandler(func(ctx context.Context, call session.ClientToolCall) (session.ClientToolAnswer, error) {
 		return b.callRemoteClientTool(ctx, door, call)
 	})

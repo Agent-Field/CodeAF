@@ -231,7 +231,8 @@ the selected row.
 ## Desktop conversation names, short tab names, vague first messages and personal renames
 
 The desktop asks the configured `title` model for a name in 2–4 words and at most
-24 characters. It asks for sentence case with proper nouns kept, as in
+24 characters, in the language you wrote in; the terminal asks for the same kind of
+name. It asks for sentence case with proper nouns kept, as in
 "Release review" and "Why is CI slow?". It puts the distinguishing word first,
 using your own words and names, and reads up to 20 other currently open conversation
 names at each naming call to avoid repeats. Renamed, closed and archived tabs
@@ -439,7 +440,7 @@ that live view ends; reopen the chat after reconnecting to recover its current
 record and live output. This does not promise that a hidden tab’s status stays
 live across a broken connection.
 
-## Starting a new chat with Ctrl+T or the `+` plus button beside the tabs
+## Starting a new chat with Ctrl+T or the `+` plus button beside the tabs — and how do I get out of the new chat page
 
 **`ctrl+t` or `+` at the tab strip opens a start page. It does not create anything.** No session, no
 agent, no file, nothing on the switcher — pressing it three times and escaping three times
@@ -2035,7 +2036,7 @@ field gets no link.
 ## Click a file path to open it — open a file from the chat, why is this file path not clickable?
 
 **Every file path on this screen that names a file that really exists is a real
-hyperlink.** Click it and the file opens the way your desktop would open it. In most
+hyperlink.** Click it and the file opens the way your desktop would open it: that is how you open a file from the chat. In most
 terminals that is **cmd+click** on a Mac and **ctrl+click** on Linux; a few open on a
 plain click, and most will offer it on the right-click menu as well.
 
@@ -4390,7 +4391,8 @@ separate closed `worked` chip. Expanding that chip still reveals its details.
 
 ## Strange control tokens in a conversation title
 
-A generated title containing model control tokens is rejected. The initial
+A generated title containing model control tokens, including leaked reasoning
+tags such as `<think>` or `</think>`, is rejected. The initial
 prompt remains the provisional name until a usable title is generated. Old
 saved titles containing these tokens are also ignored when read; the conversation
 and its messages remain intact.

@@ -77,7 +77,7 @@ func stepControl(it *factory.Item, name string, rerun bool, words, model string,
 			p := s.Phases[i]
 			// An extra task that waits after the step keeps its instructions (task.go).
 			s.Phases[i] = factory.Phase{Name: p.Name, Kind: p.Kind, Note: p.Note, State: factory.PhasePending,
-				RoundCosts: p.RoundCosts, Result: p.Result, Task: p.Task}
+				RoundCosts: p.RoundCosts, RoundModelCosts: p.RoundModelCosts, Result: p.Result, Task: p.Task}
 			if len(p.RoundCosts) > 0 {
 				s.Phases[i].Round = p.Round + 1
 			}
@@ -86,6 +86,8 @@ func stepControl(it *factory.Item, name string, rerun bool, words, model string,
 		// round marks the stream begun, even when retrying the first step, so
 		// worker admission revives it without erasing spend or earlier results.
 		target := &s.Phases[index]
+		// An automatic recovery of this step still rides the quoted model.
+		target.RetryModel = previous.RetryModel
 		if previous.Result != nil && refusedCheckout(*previous.Result) != nil {
 			target.Result = previous.Result
 		}
@@ -206,6 +208,21 @@ func lastBegun(it *factory.Item) int {
 // Model), so a check, an approval or a fixed step refuses one, and a refusal
 // moves nothing.
 func StepRerun(it *factory.Item, name, words, model string, now time.Time) error {
+	return StepRerunFrom(it, name, words, model, factory.RerunFromRound, now)
+}
+
+// StepRerunFrom is [StepRerun] with the person's scope for it
+// ([factory.RerunFromRound], the default, or [factory.RerunFromStart]).
+// BOTH KEEP THE EARLIER STEPS, THEIR SPEND AND THE STEP'S OWN HISTORY: every
+// earlier try stays in the step's round lines and the new try's number is
+// the next one, never round 1 again (a try's receipts are kept by its
+// number). From round 1 the new try carries nothing the step's earlier tries
+// left for it: no last result and no open conversation, as on the step's
+// first round.
+func StepRerunFrom(it *factory.Item, name, words, model, from string, now time.Time) error {
+	if !factory.RerunFromKnown(from) {
+		return StepControlRefusal(factory.ErrRerunFrom.Error())
+	}
 	model = strings.TrimSpace(model)
 	i := factory.StageIndex(it.Stages, name)
 	if model != "" {
@@ -226,9 +243,102 @@ func StepRerun(it *factory.Item, name, words, model string, now time.Time) error
 	if err := stepControl(it, name, true, words, model, now); err != nil {
 		return err
 	}
+	if from == factory.RerunFromStart {
+		freshStart(it, name)
+	}
 	if model != "" {
 		st := &it.Stages[i]
 		st.Model, st.By, st.Why = model, factory.ByYou, oneLine(words)
 	}
 	return nil
+}
+
+// freshStart takes off the rerun step what its earlier tries left for the
+// next one: its last result (a checkout the factory refused is kept, since
+// that refusal stands) and a conversation carried for an unfinished plan
+// report, so the try runs as the step's first round did.
+func freshStart(it *factory.Item, name string) {
+	for i := range it.Stream.Phases {
+		p := &it.Stream.Phases[i]
+		if p.Name != name {
+			continue
+		}
+		if p.Result != nil && refusedCheckout(*p.Result) == nil {
+			p.Result = nil
+		}
+		if p.Chat != "" {
+			p.Chat, p.Carry = "", nil
+			p.State = factory.PhasePending
+		}
+		return
+	}
+}
+
+// RetryFailedStep prepares an approved retry on a local conversation step.
+// The estimate exercises these same rules on a disposable job snapshot.
+func RetryFailedStep(it *factory.Item, model string, capUSD float64, now time.Time) error {
+	if it.Failure == nil || it.Failure.Step == "" || factory.UnderWay(*it) || factory.RecoveryPaused(*it) {
+		return StepControlRefusal("retry needs a settled failed step")
+	}
+	step := it.Failure.Step
+	at := factory.StageIndex(it.Stages, step)
+	if at < 0 || kindOf(it.Stages[at]) != factory.StageChat {
+		return StepControlRefusal("a quoted model retry needs a failed conversation step")
+	}
+	left := factory.JobLifetimeSpent(*it) + capUSD
+	if it.Cap > 0 && left > it.Cap {
+		return StepControlRefusal("the retry cap exceeds the remaining job budget")
+	}
+	factory.ClearPersonStop(it)
+	it.Cap, it.CapChosen = left, true
+	if err := StepRerun(it, step, "", model, now); err != nil {
+		return err
+	}
+	p := &it.Stream.Phases[it.Stream.Cur]
+	p.RetryModel = model
+	// A new approval starts its own conversation even if the chosen model
+	// matches the one that previously failed to save a plan's report.
+	p.Chat, p.Carry, p.State = "", nil, factory.PhasePending
+	return nil
+}
+
+// QuotedProofSendBack queues a new prove round under the approved model. The
+// job's existing budget and any remaining earlier quote still bound the action.
+func QuotedProofSendBack(it *factory.Item, model, words string, capUSD float64, now time.Time) error {
+	left, err := ProofSendBackBudget(*it)
+	if err != nil {
+		return err
+	}
+	if capUSD > left {
+		return StepControlRefusal("the proof cap exceeds the remaining approved spend")
+	}
+	if err := SendBackItem(it, words, now); err != nil {
+		return StepControlRefusal(err.Error())
+	}
+	it.Stream.Phases[it.Stream.Cur].RetryModel = model
+	return nil
+}
+
+// ProofSendBackBudget is the remaining job and quote budget available for a
+// new prove round, or the reason the proof cannot be sent back.
+func ProofSendBackBudget(it factory.Item) (float64, error) {
+	if it.State != factory.StateLanded || it.Publishing || factory.RecoveryPaused(it) ||
+		it.Stream == nil || len(it.Stream.Phases) == 0 {
+		return 0, StepControlRefusal("proof send-back needs a landed proof")
+	}
+	if approval := factory.JobApproval(it); approval != nil && approval.State != "waiting" {
+		return 0, StepControlRefusal("this proof already has a decision")
+	}
+	spent := factory.JobLifetimeSpent(it)
+	left := it.Cap - spent
+	if q := it.ModelQuote; q != nil {
+		if q.Hold != "" {
+			return 0, StepControlRefusal("the current proof quote is held")
+		}
+		left = min(left, q.USD-max(q.ChargedUSD, spent-q.BeforeUSD))
+	}
+	if !(left > 0) {
+		return 0, StepControlRefusal("the proof has no remaining approved spend")
+	}
+	return left, nil
 }

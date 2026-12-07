@@ -13,7 +13,7 @@ import (
 
 // Source is the name every entry from Jira carries, and the name its
 // [Replier] is registered under.
-const Source = "jira"
+const Source = factory.JiraSource
 
 // ProjectLabel prefixes the label every entry carries naming its Jira
 // project, so a routing rule can send one project's tickets to one
@@ -69,6 +69,10 @@ type Feed struct {
 	// earlier, because a JQL date read in a zone behind UTC would otherwise
 	// skip the hours between them.
 	Zone *time.Location
+	// RuleQueries are the routing rules' JQL queries, run over each read's
+	// tickets so a job records which find it ([factory.Item.JiraJQLMatched]).
+	// Nil runs none.
+	RuleQueries func() ([]string, error)
 }
 
 var _ inbox.Feed = (*Feed)(nil)
@@ -113,6 +117,9 @@ func (f *Feed) Fetch(ctx context.Context, cursor string) ([]inbox.Entry, string,
 		if page.IsLast || token == "" {
 			break
 		}
+	}
+	if err := f.markRuleQueries(ctx, entries); err != nil {
+		return nil, cursor, err
 	}
 	return entries, nextCursor(cursor, newest, f.Zone), nil
 }
@@ -199,12 +206,7 @@ func EntryOf(site string, is Issue) inbox.Entry {
 }
 
 // ProjectOf is the project key of a ticket key: ENG of ENG-142.
-func ProjectOf(key string) string {
-	if i := strings.LastIndex(key, "-"); i > 0 {
-		return key[:i]
-	}
-	return key
-}
+func ProjectOf(key string) string { return factory.JiraProjectOf(key) }
 
 // trust is how far a reporter's words are trusted. A JIRA REPORTER IS NEVER
 // THE OPERATOR, so the best a ticket gets is collaborator: it runs, but an

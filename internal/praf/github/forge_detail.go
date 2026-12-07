@@ -43,6 +43,11 @@ type CheckRun struct {
 	Status     string
 	Conclusion string
 	URL        string
+	// StartedAt and CompletedAt are when GitHub says a check run began and
+	// finished; zero when GitHub gave none (a commit status, or a run that
+	// has not started or finished yet).
+	StartedAt   time.Time
+	CompletedAt time.Time
 }
 
 // FilesMost is how many of a pull request's files are kept, the most changed
@@ -267,10 +272,12 @@ func (c *client) CheckRuns(ctx context.Context, owner, repo, sha string) (CheckS
 		App struct {
 			ID int `json:"id"`
 		} `json:"app"`
-		Name       string `json:"name"`
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		HTMLURL    string `json:"html_url"`
+		Name        string     `json:"name"`
+		Status      string     `json:"status"`
+		Conclusion  string     `json:"conclusion"`
+		HTMLURL     string     `json:"html_url"`
+		StartedAt   *time.Time `json:"started_at"`
+		CompletedAt *time.Time `json:"completed_at"`
 	}
 	var checkRuns []run
 	runTotal := 0
@@ -312,7 +319,14 @@ func (c *client) CheckRuns(ctx context.Context, owner, repo, sha string) (CheckS
 		out = append(out, CheckRun{Source: "status", Name: s.Context, Status: status, Conclusion: conclusion, URL: s.URL})
 	}
 	for _, r := range checkRuns {
-		out = append(out, CheckRun{Source: "check_run", AppID: r.App.ID, Name: r.Name, Status: r.Status, Conclusion: r.Conclusion, URL: r.HTMLURL})
+		c := CheckRun{Source: "check_run", AppID: r.App.ID, Name: r.Name, Status: r.Status, Conclusion: r.Conclusion, URL: r.HTMLURL}
+		if r.StartedAt != nil {
+			c.StartedAt = r.StartedAt.UTC()
+		}
+		if r.CompletedAt != nil {
+			c.CompletedAt = r.CompletedAt.UTC()
+		}
+		out = append(out, c)
 		if r.Status != "completed" {
 			running = true
 			continue

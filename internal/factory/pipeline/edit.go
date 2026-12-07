@@ -130,13 +130,15 @@ type EditOp struct {
 	Kind     *string
 	When     *string
 	Effort   *string
-	Fanout   *string
-	Label    *string
-	Until    *string
-	Max      *int
-	Value    *float64
-	List     string
-	Lines    []string
+	// Model is a chat step's pinned model id ([Step.Model]); "" clears it.
+	Model  *string
+	Fanout *string
+	Label  *string
+	Until  *string
+	Max    *int
+	Value  *float64
+	List   string
+	Lines  []string
 	// Adapt belongs to set_adapt, Fixed (with Name) to set_fixed, and MaxSize
 	// and MaxCost to set_start (edit_settings.go).
 	Adapt   *string
@@ -146,6 +148,11 @@ type EditOp struct {
 	// Who belongs to set_approver, with Name, and to an add_step of kind
 	// gate: who the added person waits on.
 	Who *string
+	// Path belongs to set_approver, with Name, and to an add_step of kind
+	// gate: the per-path approver Who names is for this path
+	// ([factory.PathApprover]), not the step's default. On set_approver a
+	// path with no who takes that path's approver off.
+	Path *string
 	// Pass belongs to set_pass, with Name, and to an add_step of kind gate:
 	// who may pass the person step ([factory.PassWord]). A gate added with no
 	// pass says person ([factory.PassForNewApprove]).
@@ -174,12 +181,15 @@ type StepView struct {
 	Gate  bool
 	// Who is who a person step waits on; "" the job's person.
 	Who string
+	// WhoPaths are the step's per-path approvers ([factory.PathApprover]).
+	WhoPaths []factory.PathApprover
 	// Pass is who may pass a person step ([factory.PassWord]); "" as before.
 	Pass   string
 	Prompt string
 	Kind   string
 	When   string
 	Effort string
+	Model  string
 	Fanout string
 	Until  string
 	Max    int
@@ -409,12 +419,12 @@ func lockedStep(f File, name string) bool {
 
 func stepView(f File, name string) StepView {
 	if factory.ApproveWord(name) {
-		return StepView{Name: name, Label: f.Steps[name].Label, Gate: true, Locked: true, InFile: true, Who: f.Steps[name].Who, Pass: f.Steps[name].Pass}
+		return StepView{Name: name, Label: f.Steps[name].Label, Gate: true, Locked: true, InFile: true, Who: f.Steps[name].Who, WhoPaths: slices.Clone(f.Steps[name].WhoPaths), Pass: f.Steps[name].Pass}
 	}
 	s := f.Steps[name]
-	return StepView{Name: name, Label: s.Label, Prompt: s.Prompt, Kind: s.Kind, When: s.When, Effort: s.Effort, Fanout: s.Fanout, Who: s.Who, Pass: s.Pass,
+	return StepView{Name: name, Label: s.Label, Prompt: s.Prompt, Kind: s.Kind, When: s.When, Effort: s.Effort, Model: s.Model, Fanout: s.Fanout, Who: s.Who, WhoPaths: slices.Clone(s.WhoPaths), Pass: s.Pass,
 		Until: s.Until, Max: s.Max, Locked: lockedStep(f, name),
-		InFile: s.Label != "" || s.wrotePrompt || s.wroteUntil || s.wroteMax || s.Kind != "" || s.When != "" || s.Effort != "" || s.Fanout != ""}
+		InFile: s.Label != "" || s.wrotePrompt || s.wroteUntil || s.wroteMax || s.Kind != "" || s.When != "" || s.Effort != "" || s.Model != "" || s.Fanout != ""}
 }
 
 func describe(f File) Source {
@@ -485,6 +495,12 @@ func sortedKinds(f File) []string {
 // a changed answer is the whole file the pull request creates. Only "" means
 // that; a base of blanks is a blank file, and is refused as it always was.
 func ApplyEdits(base string, ops []EditOp) (Edited, error) {
+	return applyEdits(base, ops, false)
+}
+
+// applyEdits is [ApplyEdits]; library says the base is a pipeline library,
+// whose step definitions stand on their own ([editState.library]).
+func applyEdits(base string, ops []EditOp, library bool) (Edited, error) {
 	f, bad := baseFile(base)
 	if bad != nil {
 		return Edited{}, refuseEdit(EditBaseInvalid, -1, "%s", bad.problems[0])
@@ -512,6 +528,7 @@ func ApplyEdits(base string, ops []EditOp) (Edited, error) {
 		return Edited{}, bad
 	}
 	st := newEditState(f)
+	st.library = library
 	for i, op := range checked {
 		if bad := st.apply(i, op); bad != nil {
 			return Edited{}, bad
@@ -528,6 +545,9 @@ func ApplyEdits(base string, ops []EditOp) (Edited, error) {
 // what the edits have already named, so a second edit of the same thing is
 // refused rather than silently winning.
 type editState struct {
+	// library is a pipeline library's edit: a step it defines is its own even
+	// when no pipeline of it runs the step yet, so rename_step renames it.
+	library    bool
 	base       File
 	out        File
 	inPipeline map[string]bool
@@ -657,6 +677,9 @@ func setStepWords(s *Step, op EditOp) {
 	if op.Effort != nil {
 		s.Effort = *op.Effort
 	}
+	if op.Model != nil {
+		s.Model = *op.Model
+	}
 	if op.Fanout != nil {
 		s.Fanout = *op.Fanout
 	}
@@ -737,7 +760,7 @@ func stepChanges(before Source, out File, renamed map[string]string) []StepChang
 			diff bool
 		}{
 			{"label", a.Label != b.Label}, {"prompt", a.Prompt != b.Prompt}, {"kind", a.Kind != b.Kind}, {"when", a.When != b.When},
-			{"effort", a.Effort != b.Effort}, {"fanout", a.Fanout != b.Fanout}, {"until", a.Until != b.Until}, {"max", a.Max != b.Max},
+			{"effort", a.Effort != b.Effort}, {"model", a.Model != b.Model}, {"fanout", a.Fanout != b.Fanout}, {"until", a.Until != b.Until}, {"max", a.Max != b.Max},
 		} {
 			if c.diff {
 				fields = append(fields, c.name)
@@ -761,6 +784,16 @@ func CheckEdit(i int, op EditOp) (EditOp, *EditError) {
 	}
 	if op.Op != OpSetList && (op.List != "" || op.Lines != nil) {
 		return op, refuseEdit(EditBadOp, i, "%s takes no list and no lines", op.Op)
+	}
+	if op.Path != nil {
+		if op.Op != OpSetApprover && !(op.Op == OpAddStep && addsGate(op)) {
+			return op, refuseEdit(EditBadOp, i, "only set_approver and an add_step of kind gate take a path")
+		}
+		if bad := WhoPathProblem(*op.Path); bad != "" {
+			return op, refuseEdit(EditBadValue, i, "%s", bad)
+		}
+		p := strings.TrimSpace(*op.Path)
+		op.Path = &p
 	}
 	if pipelineOp(op.Op) {
 		if settingFieldsNamed(op) || op.Who != nil || op.Pass != nil {
@@ -884,6 +917,13 @@ func checkStepFields(i int, op EditOp) (EditOp, *EditError) {
 		}
 		*w.got = &word
 	}
+	if op.Model != nil {
+		m := strings.TrimSpace(*op.Model)
+		if !factory.ModelID(m) {
+			return op, refuseEdit(EditBadValue, i, "model is one model id with no spaces, at most %d characters, or empty for the job's model", factory.ModelIDMost)
+		}
+		op.Model = &m
+	}
 	if op.Until != nil {
 		u, why := cleanUntil(*op.Until)
 		if why != "" {
@@ -931,7 +971,7 @@ func stepsDiffer(back, want File) string {
 			continue
 		}
 		got := back.Steps[name]
-		if got.Prompt != s.Prompt || got.Kind != s.Kind || got.When != s.When || got.Effort != s.Effort ||
+		if got.Prompt != s.Prompt || got.Kind != s.Kind || got.When != s.When || got.Effort != s.Effort || got.Model != s.Model ||
 			got.Label != s.Label || got.Fanout != s.Fanout || got.Until != s.Until || got.Max != s.Max {
 			return fmt.Sprintf("the file format cannot hold that change to %s", name)
 		}

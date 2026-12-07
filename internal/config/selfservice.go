@@ -84,6 +84,7 @@ var selfServiceGuards = map[string]string{
 	KeyGuardian:         guardConsent,
 	KeyConsentTimeout:   guardConsent,
 	KeyTaskAutoApprove:  guardConsent,
+	KeyAfiMailTriage:    "decides whether Afi can read your mail in the background",
 
 	// The rails on money, coarse to fine: the day, the ask-first threshold, one
 	// conversation, one node's retries, and the two caps on how much context a
@@ -96,11 +97,12 @@ var selfServiceGuards = map[string]string{
 	KeyContextReuse:     guardSpending,
 
 	// The machine's own ceilings.
-	KeyTaskParallel:        guardPressure,
-	KeyTaskMaxLoad:         guardPressure,
-	KeyTaskMinFreeMB:       guardPressure,
-	KeyCellBudget:          guardPressure,
-	KeyBashBackgroundAfter: guardPressure,
+	KeyTaskParallel:          guardPressure,
+	KeyTaskMaxLoad:           guardPressure,
+	KeyTaskMinFreeMB:         guardPressure,
+	KeyCellBudget:            guardPressure,
+	KeyBashBackgroundAfter:   guardPressure,
+	KeyFactoryCommandTimeout: guardPressure,
 
 	// The team defaults: a team's day and the share a sub-team is handed are
 	// money; how deep a manager may build teams is how much unattended work it
@@ -150,6 +152,9 @@ func (s Setting) SelfServiceRefusal() string {
 	why, guarded := s.guarded()
 	if !guarded {
 		return ""
+	}
+	if s.Key == KeyAfiMailTriage {
+		return fmt.Sprintf("%q (%s) %s. Change it yourself in the desktop app's Settings.", s.Label, s.Key, why)
 	}
 	return fmt.Sprintf("%q (%s) %s, so it is not mine to change. Open /settings and change it yourself.", s.Label, s.Key, why)
 }

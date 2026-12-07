@@ -24,6 +24,8 @@ func (h *Handler) verbs() {
 	h.postJob("run", s.Launch != nil, h.guarded("run", h.onlyOwner(h.startJob)))
 	h.postJob("stop", s.Stop != nil, h.guarded("stop", h.stop))
 	h.postJob("pause", s.Hold != nil, h.pauseJob)
+	h.route("/v1/jobs/pause-all", map[string]http.HandlerFunc{http.MethodPost: h.pauseAllJobs})
+	h.route("/v1/jobs/resume-all", map[string]http.HandlerFunc{http.MethodPost: h.resumeAllJobs})
 	h.postJob("resume", s.Hold != nil, h.guarded("resume", h.holdVerb(false)))
 	h.postJob("drop", h.config.Store != nil || s.Dismiss != nil, h.onlyOwner(h.drop))
 	h.postJob("answer", s.Answer != nil, h.notRunAnswer(h.answer))
@@ -37,6 +39,7 @@ func (h *Handler) verbs() {
 	h.postJob("retry_publish", h.config.Store != nil && h.seam.SignOff != nil, h.guarded("retry_publish", h.onlyOwner(h.retryPublish)))
 	h.postJob("merge", h.config.Store != nil, h.onlyOwner(h.mergeJob))
 	h.postJob("pr-ready", h.config.Store != nil, h.onlyOwner(h.prReady))
+	h.postJob("open_pr", h.folderDoor(), h.onlyOwner(h.openFolderPR))
 	h.postJob("request_changes", true, h.agentFieldAnswer(agentfield.DecisionRequestChanges, h.recordedWords(s.SendBack, record.RequestChanges), s.SendBack != nil))
 	h.postJob("recheck", s.Reverify != nil, h.guarded("recheck", h.idVerb(s.Reverify)))
 	// Take and release are the lease desk's own doors, not seam fields. The
@@ -45,7 +48,10 @@ func (h *Handler) verbs() {
 	h.postJob("release", true, h.release)
 	h.postJob("prioritize", s.Mark != nil, h.prioritize)
 	h.postJob("reply", h.config.Store != nil || s.Say != nil, h.reply)
+	h.postJob(StepMessageVerb, h.config.Store != nil, h.stepMessage)
 	h.route("/v1/jobs", map[string]http.HandlerFunc{http.MethodPost: h.newJob})
+	h.route(api.ChatHandoffQuotePath, map[string]http.HandlerFunc{http.MethodPost: h.newJob})
+	h.read("/v1/jobs/create-status", h.jobCreateStatus)
 	h.route("/v1/github/connect", map[string]http.HandlerFunc{http.MethodPost: h.connectGitHub})
 }
 
@@ -53,38 +59,52 @@ type jobAction func(http.ResponseWriter, *http.Request, factory.Item)
 
 func (h *Handler) postJob(verb string, exists bool, action jobAction) {
 	h.route("/v1/jobs/{id}/"+verb, map[string]http.HandlerFunc{
-		http.MethodPost: func(w http.ResponseWriter, r *http.Request) {
-			if verb == "pause" || verb == "publish_anyway" || verb == ResumeAutoVerb || verb == "sync" || verb == "approve" || verb == "retry_publish" || verb == "merge" || verb == "pr-ready" || verb == "answer" || verb == "spend_answer" || verb == "reject_plan" || verb == "undo" || verb == "assign_to_me" || verb == "change_assignee" || verb == "assignee" || verb == "unassign" || actVerb(verb) {
-				unlock, err := h.lockConsent()
-				if h.failed(w, err) {
-					return
-				}
-				defer unlock()
-			}
-			if !h.requireVerb(w, exists) {
-				return
-			}
-			it, ok := h.findJob(w, r)
-			if !ok {
-				return
-			}
-			if it.DoneHow == "closed_locally" && verb != "reopen" && verb != "close" && verb != "run-as-new" {
-				h.refuse(w, 409, "Job closed locally; Reopen keeps its work and spending.", "conflict", "", nil, "done")
-				return
-			}
-			// THE ONE PLACE A PERSON'S DOOR MEETS A REPOSITORY THAT IS OFF:
-			// every door that would work on the job is refused here, before
-			// the door reads its body or writes anything (repo_off.go).
-			if offVerbs[verb] && h.refuseOff(w, factory.RepoOf(it), factory.JobState(it)) {
-				return
-			}
-			if decisionAction(verb) && factory.RecoveryPaused(it) {
-				h.finish(w, run.StepControlRefusal(factory.DecisionPauseDetail(it)))
-				return
-			}
-			action(w, r, it)
-		},
+		http.MethodPost: h.jobPost(verb, exists, action),
 	})
+}
+
+// jobPost is the single-job path used by both direct and batch actions.
+func (h *Handler) jobPost(verb string, exists bool, action jobAction) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_, phoneDecision := r.Context().Value(phoneDecisionContext{}).(phoneDecisionRequest)
+		if phoneDecision || verb == "pause" || verb == "publish_anyway" || verb == ResumeAutoVerb || verb == "sync" || verb == "approve" || verb == "retry_publish" || verb == "merge" || verb == "pr-ready" || verb == "open_pr" || verb == "answer" || verb == "spend_answer" || verb == "reject_plan" || verb == "proof/send-back" || verb == "undo" || verb == "assign_to_me" || verb == "change_assignee" || verb == "assignee" || verb == "unassign" || actVerb(verb) {
+			unlock, err := h.lockConsent()
+			if h.failed(w, err) {
+				return
+			}
+			defer unlock()
+		}
+		if !h.requireVerb(w, exists) {
+			return
+		}
+		it, ok := h.findJob(w, r)
+		if !ok {
+			return
+		}
+		if it.DoneHow == "closed_locally" && verb != "reopen" && verb != "close" && verb != "run-as-new" {
+			h.refuse(w, 409, "Job closed locally; Reopen keeps its work and spending.", "conflict", "", nil, "done")
+			return
+		}
+		// THE ONE PLACE A PERSON'S DOOR MEETS A REPOSITORY THAT IS OFF:
+		// every door that would work on the job is refused here, before
+		// the door reads its body or writes anything (repo_off.go).
+		if offVerbs[verb] && h.refuseOff(w, factory.RepoOf(it), factory.JobState(it)) {
+			return
+		}
+		// THE ONE PLACE A JOB'S DOOR MEETS ITS WORKSTREAM: its person, an
+		// editor of its workstream or the operator (job_access.go).
+		if !h.mayChangeJob(w, r, it, verb) {
+			return
+		}
+		if !h.phoneJobFresh(w, r, it) {
+			return
+		}
+		if decisionAction(verb) && factory.RecoveryPaused(it) {
+			h.finish(w, run.StepControlRefusal(factory.DecisionPauseDetail(it)))
+			return
+		}
+		action(w, r, it)
+	}
 }
 
 // These actions decide the gate or grant new execution authority. Manager
@@ -280,8 +300,35 @@ func (h *Handler) holdVerb(on bool) jobAction {
 				return
 			}
 		}
-		h.finish(w, h.recordAction(r, it, kind, "", func() error { return h.seam.Hold(it.ID, on) }))
+		h.finish(w, h.recordAction(r, it, kind, "", func() error {
+			if err := h.seam.Hold(it.ID, on); err != nil {
+				return err
+			}
+			if on && it.State == factory.StateQueued {
+				h.markQueueHold(r, it.ID)
+			}
+			return nil
+		}))
 	}
+}
+
+// markQueueHold records who held a queued job, once the hold is written. A
+// holder that cannot be named or written leaves the job held with no name:
+// the hold stands either way, and a reader shows no holder rather than a
+// guessed one.
+func (h *Handler) markQueueHold(r *http.Request, id int) {
+	if h.config.Store == nil {
+		return
+	}
+	handle, err := h.callerHandle(r)
+	if err != nil || handle == "" {
+		return
+	}
+	now := h.clock()
+	_ = h.config.Store.Update(id, func(cur *factory.Item) error {
+		factory.MarkQueueHold(cur, handle, now)
+		return nil
+	})
 }
 
 func (h *Handler) wordsVerb(verb string, door func(int, string) error) jobAction {
@@ -302,14 +349,36 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, it factory.Item
 		Reason     string      `json:"reason"`
 		Expect     *api.Expect `json:"expect,omitempty"`
 	}
-	if !h.decode(w, r, &body, false) || h.questionCollision(w, r, it, body.QuestionID, body.Expect) || !h.fresh(w, r, it, "answer", body.Expect) {
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	verb := "answer"
+	accept := strings.EqualFold(strings.TrimSpace(body.Choice), factory.ChoiceAccept)
+	if accept && it.Question != "" {
+		// A version-only Accept on an open question is a stale control, not a
+		// reply to whichever earlier question happened to be answered last.
+		if body.QuestionID != "" {
+			if h.questionCollision(w, r, it, body.QuestionID, body.Expect) {
+				return
+			}
+			if body.QuestionID != api.QuestionID(it) {
+				h.moved(w, r, it, h.withVersion(api.FromItem(it)), "answer")
+				return
+			}
+			verb = "accept_step"
+		}
+	} else if h.questionCollision(w, r, it, body.QuestionID, body.Expect) {
+		return
+	}
+	if !h.fresh(w, r, it, verb, body.Expect) {
 		return
 	}
 	yes, words, ok := h.applyChoice(w, body.Yes, body.Words, body.Choice, body.Reason)
 	if !ok {
 		return
 	}
-	if it.QKind == factory.QKindOutOfAttempts && factory.OutOfAttemptsChoice(yes, words) == factory.ChoiceAccept && !factory.OffersAccept(it) {
+	if (accept ||
+		(it.QKind == factory.QKindOutOfAttempts && factory.OutOfAttemptsChoice(yes, words) == factory.ChoiceAccept)) && !factory.OffersAccept(it) {
 		h.refuse(w, http.StatusConflict, run.AcceptRefusal().Error(), "conflict", "", nil, factory.JobState(it))
 		return
 	}
@@ -323,6 +392,10 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, it factory.Item
 		return
 	}
 	if !h.mayAnswer(w, r, it) {
+		return
+	}
+	if it.QKind == factory.QKindGitHubAccess && h.config.Store != nil {
+		h.answerGitHubAccess(w, r, it, factory.IsContinue(yes, words))
 		return
 	}
 	if factory.IsContinue(yes, words) && it.QKind == "cap" && h.config.Store != nil {
@@ -420,7 +493,7 @@ func (h *Handler) applyChoice(w http.ResponseWriter, yes *bool, words, choice, r
 // mayAnswer refuses a job-person kind when the caller is not that person.
 // A job with no person yet, and a free question, are not this check.
 func (h *Handler) mayAnswer(w http.ResponseWriter, r *http.Request, it factory.Item) bool {
-	if it.QKind == factory.QKindSpendStopped {
+	if it.QKind == factory.QKindSpendStopped || it.QKind == factory.QKindSpendCap || it.QKind == factory.QKindGitHubAccess {
 		return h.owns(w, r, it)
 	}
 	if h.mode() == api.FactorySolo {
@@ -520,7 +593,7 @@ func (h *Handler) commitApproval(w http.ResponseWriter, r *http.Request, it fact
 			return
 		}
 		if err := run.ApprovalRefused(&it, body.Edited); err != nil {
-			h.refuse(w, http.StatusConflict, err.Error(), "conflict", "", nil, h.withVersion(api.FromItem(it)).State)
+			h.refuseApproval(w, err, h.withVersion(api.FromItem(it)).State)
 			return
 		}
 		// A PUBLISH THAT FAILED KEEPS THE APPROVAL ALREADY RECORDED. Retry
@@ -732,6 +805,17 @@ func (h *Handler) throwAway(it factory.Item, lead string) {
 			h.noteKept(it.ID, lead+" · the local branch and folder were kept: "+err.Error())
 		}
 	}
+	if h.config.Store != nil {
+		// The steps' conversations a worker sent are the job's too, kept in
+		// the factory's own store rather than named on the job.
+		if err := h.config.Store.DeleteStepConversations(it.ID); err != nil {
+			h.noteKept(it.ID, lead+" · its steps' conversations were not deleted: "+err.Error())
+		}
+		// So are the files its claims named.
+		if err := h.config.Store.DeleteClaimFiles(it.ID); err != nil {
+			h.noteKept(it.ID, lead+" · its claims' files were not deleted: "+err.Error())
+		}
+	}
 	if h.config.DeleteChats == nil || h.config.Store == nil {
 		return
 	}
@@ -821,6 +905,10 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	if !h.checkNewJobExtras(w, r, &body) {
 		return
 	}
+	folder := strings.TrimSpace(body.Folder) != ""
+	if folder && !h.folderJob(w, r, &body) {
+		return
+	}
 	if strings.TrimSpace(body.Repo) == "" || strings.TrimSpace(body.Title) == "" {
 		h.fail(w, http.StatusUnprocessableEntity, "new job requires repo and title")
 		return
@@ -862,16 +950,20 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	visible := h.repoVisible(r, body.Repo)
-	if h.authFailed(w, r) {
-		return
-	}
-	if !visible {
-		if h.githubVisibilityLimited(w, r) {
+	// A FOLDER ON THIS COMPUTER IS NO REPOSITORY GITHUB COULD SHOW OR HIDE:
+	// the factory read it itself ([Handler.folderJob]).
+	if !folder {
+		visible := h.repoVisible(r, body.Repo)
+		if h.authFailed(w, r) {
 			return
 		}
-		h.fail(w, http.StatusNotFound, "repository not found")
-		return
+		if !visible {
+			if h.githubVisibilityLimited(w, r) {
+				return
+			}
+			h.fail(w, http.StatusNotFound, "repository not found")
+			return
+		}
 	}
 	// A JOB IS NEVER MADE ON A REPOSITORY THAT IS OFF: it would leave the
 	// queue the moment it was made, and its start would be refused after
@@ -879,7 +971,19 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	if h.refuseOff(w, body.Repo, "") {
 		return
 	}
-	if body.Autostart && !h.requireVerb(w, h.seam.Launch != nil) {
+	// A JOB IS MADE IN A WORKSTREAM ITS MAKER CAN EDIT when it names one, and
+	// MUST name one when its maker reads the repository only because the
+	// organization turned it on (org_repos.go): a view-only member makes none.
+	home, homeViewer, ok := h.newJobWorkstream(w, r, body)
+	if !ok || h.jobFromTaskRefused(w, body, home, homeViewer) {
+		return
+	}
+	pipelineName := firstNonEmpty(body.Pipeline, "default")
+	if home.ID != "" && h.teamResourceRefused(w, h.config.Store.CheckProjectTeamExecution(home, body.Repo, pipelineName, "")) {
+		return
+	}
+	if body.Autostart && (!h.requireVerb(w, h.seam.Launch != nil) || h.orgSpendRefused(w) || h.factoryPeriodRefused(w, body.Repo) ||
+		home.ID != "" && h.projectSpendRefused(w, h.checkProjectMonthlyCap(home.ID, 0))) {
 		return
 	}
 	// NOR IS ONE MADE TO START THAT COULD NOT: a new job started at once on a
@@ -923,6 +1027,19 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	preview := r.URL.Path == api.ChatHandoffQuotePath
+	// The desktop's quoted handoff always has a recoverable client id.
+	// Earlier HTTP callers use the existing Idempotency-Key start flow.
+	quotedStart := body.Source == "hand-off" && body.Autostart && r.Header.Get(api.JobCreateClientIDHeader) != ""
+	if preview || body.HandoffQuote != "" || quotedStart {
+		if body.Start != "now" || body.Source != "hand-off" || body.Issue || body.Assignee == nil || *body.Assignee == "" ||
+			body.Group != "" || body.Milestone != "" || body.SplitFrom != nil || body.Budget != nil {
+			h.fail(w, http.StatusUnprocessableEntity, "a Start now handoff requires a named assignee and the chat handoff fields")
+			return
+		}
+		h.queuedChatHandoff(w, r, body, home, selected, copied, decided, preview)
+		return
+	}
 	var issue api.Issue
 	if body.Issue {
 		if !h.requireVerb(w, h.config.Store != nil) {
@@ -942,10 +1059,15 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	var id int
 	var err error
 	literal := body.Source == factory.AskApp || body.Source == "hand-off" || body.Text != ""
-	if literal && h.seam.NewJob != nil {
+	marker, _ := r.Context().Value(jobCreateMarkerKey{}).(string)
+	switch {
+	case marker != "" && literal && h.seam.NewJobTracked != nil:
+		clearPhase(w)
+		id, err = h.seam.NewJobTracked(body.Repo, body.Title, body.Text, marker)
+	case literal && h.seam.NewJob != nil:
 		clearPhase(w)
 		id, err = h.seam.NewJob(body.Repo, body.Title, body.Text)
-	} else {
+	default:
 		if !h.requireVerb(w, h.seam.New != nil) {
 			return
 		}
@@ -965,17 +1087,59 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, h.stampNewJobExtras(r, id, body)) {
 		return
 	}
-	if selected != nil && h.failed(w, h.config.Store.Update(id, func(it *factory.Item) error {
-		it.Stages = factory.CopyStages(selected)
-		if decided {
-			it.DecidePipeline(copied, h.clock())
+	if home.ID != "" || selected != nil {
+		if h.failed(w, h.config.Store.Update(id, func(it *factory.Item) error {
+			it.SelectedPipeline = pipelineName
+			if selected != nil {
+				it.Stages = factory.CopyStages(selected)
+			}
+			if decided {
+				it.DecidePipeline(copied, h.clock())
+			}
+			return nil
+		})) {
+			return
 		}
-		return nil
-	})) {
-		return
 	}
 	if body.Issue && h.failed(w, h.keepIssue(id, issue)) {
 		return
+	}
+	// The job joins its workstream before anything starts it, so the
+	// workstream's sight already covers it when it runs. The job exists
+	// either way; a join refused in between says so in the workstream's words.
+	if home.ID != "" {
+		if _, err := h.joinWorkstreamJob(r, home, homeViewer, id); h.partRefused(w, err) {
+			return
+		}
+		// THE TASK IT WAS MADE FROM GIVES WAY TO IT once it is in the
+		// workstream ([Handler.handTaskToJob]).
+		if from := strings.TrimSpace(body.FromTask); from != "" {
+			if err := h.handTaskToJob(r, home, homeViewer, from, id); h.handRefused(w, err) {
+				return
+			}
+		}
+	}
+	// AN ASK THAT SAYS TO CHANGE NOTHING waits for its person before its
+	// write step ([factory.HoldReadOnlyAsk]), and is not started.
+	if h.config.Store != nil {
+		it, err := h.config.Store.Get(id)
+		if h.failed(w, err) {
+			return
+		}
+		// Decided on the stages the job now has: a selected pipeline with no
+		// write step lets go of a hold made on the default ones.
+		held := factory.ReadOnlyHeld(it)
+		if probe := it; factory.DecideReadOnlyHold(&probe) != held {
+			if h.failed(w, h.config.Store.Update(id, func(cur *factory.Item) error {
+				held = factory.DecideReadOnlyHold(cur)
+				return nil
+			})) {
+				return
+			}
+		}
+		if held {
+			body.Autostart = false
+		}
 	}
 	if body.Autostart && h.config.Store != nil {
 		it, err := h.config.Store.Get(id)
@@ -983,13 +1147,99 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if body.Autostart && h.failed(w, h.recordAction(r, factory.Item{ID: id}, record.AutoStarted, "", func() error { return h.seam.Launch(id) })) {
+	if body.Autostart && h.failed(w, h.recordAction(r, factory.Item{ID: id}, record.AutoStarted, "", func() error {
+		if err := h.seam.Launch(id); err != nil {
+			return err
+		}
+		who, _ := h.callerHandle(r)
+		h.stampStart(id, who, factory.StartByHand)
+		return nil
+	})) {
 		return
 	}
 	h.write(w, http.StatusCreated, struct {
 		Factory api.Factory `json:"factory"`
 		ID      int         `json:"id"`
 	}{h.factory, id})
+}
+
+// NewJobNeedsWorkstream is the refusal of a job named in no workstream on a
+// repository its maker reads only through the organization, said to someone
+// who can edit a workstream: the New job sheet's Workstream field offers them.
+const NewJobNeedsWorkstream = "Choose a workstream you can edit for this job: this repository is the organization's."
+
+// NewJobNoWorkstream is the same refusal to someone who can edit no workstream
+// at all. It names the two ways that exist, never a workstream they cannot have
+// (Factory film D22, where the old wording sent a member to a Jobs tab that is gone).
+const NewJobNoWorkstream = "Ask someone to give you edit on a workstream, or ask the operator to make this job."
+
+// newJobWorkstream is the workstream a new job is made in, read and checked
+// before the job exists; a zero workstream when it names none and needs none.
+// ok is false with the refusal written.
+func (h *Handler) newJobWorkstream(w http.ResponseWriter, r *http.Request, body api.NewJob) (factory.OrgWorkstream, wsViewer, bool) {
+	id := strings.TrimSpace(body.Workstream)
+	if h.mode() == api.FactorySolo {
+		// A solo factory keeps no organization workstreams to make a job in.
+		return factory.OrgWorkstream{}, h.viewerOf(""), true
+	}
+	if id == "" {
+		if h.repoOnlyThroughOrg(r, body.Repo) {
+			refusal, err := h.newJobWithoutWorkstream(r)
+			if h.failed(w, err) {
+				return factory.OrgWorkstream{}, wsViewer{}, false
+			}
+			h.fail(w, http.StatusForbidden, refusal)
+			return factory.OrgWorkstream{}, wsViewer{}, false
+		}
+		return factory.OrgWorkstream{}, h.viewerOf(""), true
+	}
+	if !h.requireVerb(w, h.config.Store != nil) {
+		return factory.OrgWorkstream{}, wsViewer{}, false
+	}
+	v, err := h.wsViewer(r)
+	if h.failed(w, err) {
+		return factory.OrgWorkstream{}, v, false
+	}
+	ws, found, err := h.config.Store.Workstream(id)
+	if h.failed(w, err) {
+		return factory.OrgWorkstream{}, v, false
+	}
+	if !found || !v.canSee(ws) {
+		h.fail(w, http.StatusNotFound, errWorkstreamGone.Error())
+		return factory.OrgWorkstream{}, v, false
+	}
+	if !v.canWrite(ws) {
+		h.fail(w, http.StatusForbidden, errWorkstreamNoWrite.Error())
+		return factory.OrgWorkstream{}, v, false
+	}
+	if ws.ArchivedAt != nil {
+		h.fail(w, http.StatusConflict, errWorkstreamArchived.Error())
+		return factory.OrgWorkstream{}, v, false
+	}
+	return ws, v, true
+}
+
+// newJobWithoutWorkstream is the refusal of a job on an organization's
+// repository that names no workstream: which one depends on whether the caller
+// can edit any workstream that is not archived.
+func (h *Handler) newJobWithoutWorkstream(r *http.Request) (string, error) {
+	if h.config.Store == nil {
+		return NewJobNoWorkstream, nil
+	}
+	v, err := h.wsViewer(r)
+	if err != nil {
+		return "", err
+	}
+	all, err := h.config.Store.Workstreams()
+	if err != nil {
+		return "", err
+	}
+	for _, ws := range all {
+		if ws.ArchivedAt == nil && !ws.Space && v.canWrite(ws) {
+			return NewJobNeedsWorkstream, nil
+		}
+	}
+	return NewJobNoWorkstream, nil
 }
 
 // stampAsk records the app's ask on a job this factory's store holds.

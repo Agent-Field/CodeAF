@@ -344,6 +344,9 @@ func renderSystemAt(config Config, now time.Time) string {
 	// AND WHAT IT SAYS ABOUT OTHER WINDOWS FOLLOWS THE CONVERSATION'S SCOPE
 	// (scope.go); a project page is unchanged byte for byte.
 	page = config.scopedElsewhereFact(page)
+	// AND A CONVERSATION IN A WORKSTREAM IS TOLD WHERE WHAT IT MAKES GOES
+	// (workstream_mark.go); every other page is unchanged byte for byte.
+	page = config.workstreamFact(page)
 	if _, err := shell.Bash(); err != nil {
 		// Unix keeps its exact prompt bytes. On Windows an absent command
 		// tool cannot inherit instructions that promise shell execution.
@@ -408,8 +411,12 @@ func renderSystemAt(config Config, now time.Time) string {
 	}
 
 	out.WriteString(workerFooter(config, now))
-	out.WriteString(clientToolsSection(config))
-	return out.String()
+	// AN APP THAT BRINGS ITS OWN TOOLS NAMES THE ASSISTANT ITSELF
+	// (client_tools.go), so its conversation's page opens without the engine's
+	// own name; a page with no app set is unchanged byte for byte.
+	_, sets := config.clientToolSets()
+	out.WriteString(clientToolsSectionOf(sets))
+	return withAppOpening(out.String(), sets)
 }
 
 // ── the bash worker's page ──────────────────────────────────────────────────
@@ -486,7 +493,7 @@ func workerFooter(config Config, now time.Time) string {
 		if instructions == "" {
 			continue
 		}
-		fmt.Fprintf(&out, "\n# %s\n\nThe project's own instructions, from %s at the workspace root. They rank above your defaults and below what the person says now.\n\n",
+		fmt.Fprintf(&out, "\n# %s\n\nThe project's own instructions, from %s at the root of the project. They rank above your defaults and below what the person says now.\n\n",
 			instructionFile, instructionFile)
 		fence := fenceFor(instructions)
 		out.WriteString(fence + "markdown\n")
@@ -618,6 +625,7 @@ func (a *Agent) liveModelConfigLocked() Config {
 	}
 	// The page names the scope the tasks description was given (scope.go).
 	config.ownWork = a.ownWorkTold.Load()
+	config.inWorkstream = a.workstreamTold.Load()
 	return config
 }
 

@@ -48,6 +48,7 @@ func usagePrice(usd float64, price string) string {
 // writes nothing for a fact nobody stated — so the row stays exactly as wide as
 // it was, and "absent" keeps meaning "nobody said".
 func withUsageBilling(line UsageLine, fact provider.BillingFact) UsageLine {
+	line.Provider = fact.Provider
 	if !fact.Known() {
 		return line
 	}

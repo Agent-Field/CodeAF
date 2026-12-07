@@ -115,7 +115,7 @@ func (h *Handler) fresh(w http.ResponseWriter, r *http.Request, it factory.Item,
 // Approval, publication and plan revision always require the exact version.
 func bookkeepingAction(verb string) bool {
 	switch verb {
-	case "control", "step_rerun", "step_stop", "stop", "request_changes":
+	case "control", "step_rerun", "step_stop", "stop", "request_changes", "accept_step":
 		return true
 	default:
 		return false
@@ -197,6 +197,7 @@ func (h *Handler) latestApproval(ctx context.Context, id int) (handle, eventID, 
 }
 
 type refusalBody struct {
+	UnshownClaims []string    `json:"unshown_claims,omitempty"`
 	Factory       api.Factory `json:"factory"`
 	Error         string      `json:"error"`
 	Reason        string      `json:"reason,omitempty"`
@@ -211,6 +212,8 @@ type refusalBody struct {
 	CurrentCommit string      `json:"current_commit,omitempty"`
 	HeadCommit    string      `json:"head_commit,omitempty"`
 	JobPerson     string      `json:"job_person,omitempty"`
+	// Action is the one action a step_up_required refusal wants confirmed.
+	Action *api.StepUpAction `json:"action,omitempty"`
 	// Outcome is set only by the issue comment route ([api.CommentRefused]).
 	Outcome   string `json:"outcome,omitempty"`
 	RequestID string `json:"request_id"`
@@ -218,6 +221,17 @@ type refusalBody struct {
 
 func (h *Handler) refuse(w http.ResponseWriter, status int, words, reason, by string, at *time.Time, nowState string) {
 	h.writeRefusal(w, status, refusalBody{Error: words, Reason: reason, By: by, At: at, NowState: nowState})
+}
+
+func (h *Handler) refuseApproval(w http.ResponseWriter, err error, state string) {
+	body := refusalBody{Error: err.Error(), Reason: "conflict", NowState: state}
+	var claims *run.UnshownClaimsError
+	if errors.As(err, &claims) {
+		for _, claim := range claims.Claims {
+			body.UnshownClaims = append(body.UnshownClaims, claim.Text)
+		}
+	}
+	h.writeRefusal(w, http.StatusConflict, body)
 }
 
 func (h *Handler) writeRefusal(w http.ResponseWriter, status int, body refusalBody) {
@@ -356,6 +370,12 @@ func classify(err error) (int, string) {
 	// A start whose repository cannot be checked out here is a refusal with
 	// its own reason wherever it surfaces (startJob asks first; a Launch
 	// another door reaches says the same).
+	// A member's read refused for want of their own GitHub access is the
+	// github_access ask in words, never the server's connection missing.
+	var noAccess factory.NeedsGitHubAccess
+	if errors.As(err, &noAccess) {
+		return http.StatusConflict, api.ReasonGitHubAccess
+	}
 	var needs factory.NeedsCheckout
 	if errors.As(err, &needs) {
 		return http.StatusConflict, api.ReasonNeedsCheckout
@@ -363,7 +383,7 @@ func classify(err error) (int, string) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, store.ErrNotFound):
 		return http.StatusNotFound, "not_found"
-	case errors.Is(err, fs.ErrPermission):
+	case errors.Is(err, fs.ErrPermission), errors.Is(err, store.ErrOrgTeamResourceDenied):
 		return http.StatusForbidden, "not_allowed"
 	case errors.Is(err, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout, ""

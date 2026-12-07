@@ -1,5 +1,11 @@
 # How work on its own actually runs
 
+## How tasks run
+
+Ordinary tasks run in their own working folder. Workers do the work, checks read
+what they left, and tasks land as done, incomplete or your call. Quick tasks run
+in your current folder; the tasks page describes their limits.
+
 ## What happens when I type /task — the forming line is stuck, the task spinner is not moving, nothing happens after /task
 
 `/task <brief>` raises no forming block: nothing is waited for in front of it. The task
@@ -76,7 +82,9 @@ rung asks, in the two names you already know. An explicit existing `ground` stil
 every other rung, even when it is a third folder not offered by that question; the receipt
 says where in words, `It works in <folder>, the folder this proposal gave as its ground.`,
 so a wrong choice is visible immediately. A stand read from the brief is said the same way:
-`It works in <folder>, the one folder its brief names the work in.`
+`It works in <folder>, the one folder its brief names the work in.` A task that only reads
+its ground is the exception: its receipt says `It reads <folder> and writes only in a folder
+of its own` instead (see **A task built my project somewhere else**).
 
 **How it stands on that ground is not asked either — it follows from the work.** A
 repository the task writes in gets a working copy of its own, on a branch cut **from that
@@ -104,6 +112,36 @@ something the evidence did not — though nothing ever overrides a path you name
 
 The check runs where the work stood, cut from the same ground; the card and the `/history`
 row carry the ground and how the task stood on it.
+
+## A task built my project somewhere else — it only read my repository, nothing changed in my folder, where is what the task made
+
+A task whose whole contract names no file to make or change is treated as reading its
+repository when something chose that repository for it: the proposal's `ground`, its brief,
+a place the conversation remembered, or the files the conversation has been working with.
+It gets an empty folder of its own and the repository is left alone, even when the
+conversation was opened there. A task nothing placed, which simply takes the repository
+the conversation stands in, gets a working copy on a branch instead.
+
+Naming a project in words is not naming a file, so "build the app in the MacStats repo"
+with `~/MacStats` as its `ground` reads this way. So does a relative path such as
+`Sources/App/main.swift` when neither the file nor its folder is there yet.
+
+Such a task says so wherever there is somebody to tell. One the conversation's model
+proposes says it in its receipt: `It reads <folder> and writes only in a folder of its own,
+so nothing in <folder> changes`, and to stop it and propose it again naming the files it
+makes or changes by their full path under that folder. A task you type with `/task` has no
+such receipt. Every such task tells its worker the folder is to read, not to change, and
+never to report the work as being there. A task run as a run ends its landing `it changed
+nothing in <folder>: what it made is in <its own folder>`; the older single-task road lands
+without that line.
+
+A proposed task that joins a run already underway is told what is true of that run
+instead. Joining one that only reads the folder, its receipt says `nothing in <folder>
+changes while it is part of that run`, whatever files it named, and to propose the work
+once that run has ended.
+
+To have the work done in the repository, name a file under it by full path in the brief, in
+what to produce or in the done-when, such as `~/MacStats/Sources/App/main.swift`.
 
 ## Does a task touch my working copy? — where does my task work, what the card calls the task's directory
 
@@ -692,9 +730,10 @@ outside them with `No task "…" among the pieces you handed out.` Its brief is 
 whole world; the project's history is not its to read. The tasks page of this manual has the whole of it,
 under *When a task splits its own work*.
 
-Approval inside a task is allow-everything, with the critical floor still under it (things
-like `rm -rf /`, `mkfs`, redirecting onto a raw disk, shutdown). When a call hits that
-floor there is nobody to ask, so the task reads the refusal
+Approval inside a task is allow-everything for ordinary calls. Recursive deletes of
+`/`, the home folder or a top-level system folder are refused outright. A critical command
+such as `rm -rf /var/tmp/x`, `mkfs`, redirecting onto a raw disk or shutdown would
+still ask in chat. Inside a task there is nobody to ask, so the task reads the refusal
 `refused in a task: <rule> — nobody to ask` and keeps working. `use_service` cannot
 connect a new account inside a task.
 
@@ -889,6 +928,36 @@ The wording it reads names **both the path and the directory it may write in**:
 
 **The machine's scratch is not yours.** `/tmp`, the temp directory and `/dev/null` are
 written freely — that is where a command line puts what it is about to read back.
+
+**A task may not replace its own copy's git history either.** The table above is about
+writing somewhere else; this is the one thing inside the task's own copy that is refused.
+A command that removes, moves, overwrites or rewrites the copy's `.git` is turned back with
+the same sentence, naming that `.git`:
+
+| Refused inside its own copy | What it looks like |
+| --- | --- |
+| deleting the history | `rm -rf .git`, `rm -rf <copy>/.git`, `rm .git/HEAD`, `rm -rf .git/objects` |
+| moving or replacing it | `mv .git ../kept`, `cp -r other/.git .git`, `rsync --delete … .git/` |
+| rewriting it in place | `sed -i … .git/HEAD`, `echo … > .git/HEAD` |
+| removing the copy itself | `rm -rf .`, `rm -rf <copy>` |
+
+> replacing /Users/you/code/project/.git is outside your copy — this task works in
+> /Users/you/code/project; read anywhere, write only there. …
+
+Everything a task does with git stays allowed: `git commit`, `git checkout`, `git reset`
+and every other git command write inside `.git` on the task's behalf and are answered by
+the git rules as before. So are reading it (`cat .git/HEAD`, `git log`), editing a
+`.gitignore`, and every ordinary write in the copy, including copying or moving a file into
+`.`. A folder that is not a repository has no history to protect, so nothing changes there.
+This holds for `codeaf do --dir` as much as for a chat task: the folder you hand it is the
+copy. If every attempted action was refused and the worker then claims `done`, `codeaf do`
+exits incomplete (status 2) and its JSON receipt includes the refusal. A worker that reads a
+refusal and then performs real work may still finish normally.
+
+It exists because a `codeaf do --dir <repo>` worker once ran `rm -rf <repo>/.git`, then
+`git init` and `git commit` in the folder above. The last two were already refused, since
+the folder above is outside the copy. But `.git` sits inside the copy, so deleting it passed
+as ordinary work and the repository's history was gone.
 
 **What it cannot see.** It reads the paths a command *names*. `cd elsewhere && python
 fix.py`, where the script writes what it likes, is not caught, and neither is a path built
@@ -3617,3 +3686,13 @@ configuration stays unchanged, and your own git commands still run automatic
 maintenance as usual. codeaf does not schedule or explicitly run garbage
 collection or maintenance. Its private copies can therefore retain loose objects
 until the copies are removed.
+
+## Rerun one worker or checker part and keep sibling results
+
+For a finished local run with a retained repository and plan, you can quote
+one finished worker or checker part and approve a cap for a separate attempt.
+The estimate lasts two minutes. It includes a revision for the saved source
+and the sibling results that remain on the original run.
+
+The new attempt works in its own copy and keeps any changes on its branch.
+It runs only the selected part and requires a new approval after interruption.

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -60,6 +61,10 @@ type appClientTools struct {
 type appClientToolDoor struct {
 	backend *appBackend
 	agent   string
+	// crew: the door a conversation reads also carries the engine's own crew
+	// set (appcrewseat.go) while an app is connected. The registry's view
+	// (crew false) is the app's sets alone.
+	crew bool
 }
 
 var _ appwire.ClientTooler = (*appBackend)(nil)
@@ -103,7 +108,7 @@ func appClientToolsDoor(sessionFile string) session.ClientToolDoor {
 	if b == nil {
 		return nil
 	}
-	return &appClientToolDoor{backend: b, agent: appAgentID(sessionFile)}
+	return &appClientToolDoor{backend: b, agent: appAgentID(sessionFile), crew: true}
 }
 
 // Root builders share launch settings, but each opening needs its own conversation door.
@@ -256,7 +261,10 @@ func (d *appClientToolDoor) ClientToolSets() (uint64, []session.ClientToolSet) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	state := r.agents[d.agent]
-	return state.version, state.sets
+	if r.closed || !d.crew {
+		return state.version, state.sets
+	}
+	return state.version, withAppCrewTools(state.sets)
 }
 
 // clientToolCallID names one model call to the app as `ct_` and 64 hex digits.
@@ -292,6 +300,9 @@ func clientToolCallID(agent string, call session.ClientToolCall) string {
 func (d *appClientToolDoor) CallClientTool(ctx context.Context, call session.ClientToolCall) (session.ClientToolAnswer, error) {
 	if err := ctx.Err(); err != nil {
 		return clientToolContextEnded(ctx, call.Name), nil
+	}
+	if call.Set == appCrewToolSet && call.Name == appCrewToolName {
+		return d.backend.callAppCrewTool(ctx, d.agent, call), nil
 	}
 	var object map[string]json.RawMessage
 	if json.Unmarshal(call.Args, &object) != nil || object == nil {
@@ -407,6 +418,13 @@ func (r *appClientTools) attachedLocked(agent, setID, name string) (int, bool) {
 			if tool.Name == name {
 				return set.DeadlineMS, true
 			}
+		}
+		// A verb a guard sends is answered without being registered, so the
+		// model never holds it ([session.ClientToolUnregistered]).
+		if session.ClientToolUnregistered(name, func(n string) bool {
+			return slices.ContainsFunc(set.Tools, func(t session.ClientTool) bool { return t.Name == n })
+		}) {
+			return set.DeadlineMS, true
 		}
 	}
 	return 0, false

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
+	"github.com/Agent-Field/codeaf/internal/phonepush"
 	"io"
 	"net"
 	"net/http"
@@ -18,8 +19,10 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/canvasrpc"
 	"github.com/Agent-Field/codeaf/internal/factory/intake"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
@@ -186,13 +189,17 @@ func serveFactory(ctx context.Context, configPath, listen string, out io.Writer,
 	startFactoryTriage(ctx, st, func(st *store.Store) *intake.Intake { return factoryIntakeOwned(st, operator) })
 	// A GO-AHEAD ON A TEAM SERVER IS FOLLOWED BY THE SERVER ITSELF, after every
 	// poll tick, so the jobs it covers start with no app attached.
+	// A NEW ISSUE A WORKSTREAM'S FACTORY SWITCH TAKES joins that workstream
+	// first ([serve.Handler.ClaimFactoryJobs]), so the go-ahead pass starts it
+	// within the workstream's "start without asking" rule.
 	stopPoll := startFactoryServerPoll(ctx, st, factoryTokensPath(configPath), limit, func(ctx context.Context) error {
-		return factoryIntakeOwned(st, operator).GoAheads(ctx)
+		return errors.Join(service.handler.ClaimFactoryJobs(ctx), factoryIntakeOwned(st, operator).GoAheads(ctx))
 	})
 	defer stopPoll()
 	server, done := service.server, service.done
 	// READY MEANS USABLE: the operator link's row is written before the
-	// address is printed; only naming its GitHub login waits on GitHub.
+	// address is printed. A server that takes passwords never names it for a
+	// GitHub login (film D14), so only a server that takes none waits on GitHub.
 	operatorRow, err := service.handler.MintOperatorLink(cfg.operatorRecovery)
 	if err != nil {
 		return err
@@ -287,24 +294,78 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 	}
 	public := secure.publicURL(listener.Addr().String())
 	jobWrites := factorygithub.JobWrites{Token: func(ctx context.Context) string { t, _ := factorygithub.TokenAt(ctx, home.Dir()); return t }}
+	// Hosted chats are an organization server's opt-in: they are read only
+	// for the explicit server, never for a window serving in-process, and a
+	// setting that is half written stops the start with a sentence instead of
+	// running chats on a secret nobody checked.
+	var hosted *serve.HostedConfig
+	if servedBy == "factory" && !host.appHosted {
+		hosted, err = serve.ParseHostedConfig(env.Get("CODEAF_HOSTED_URL"), env.Get("CODEAF_HOSTED_SECRET"),
+			env.Get("CODEAF_HOSTED_MODEL_URL"), env.Get("CODEAF_HOSTED_MODEL_UPSTREAM"), env.Get("CODEAF_HOSTED_MODEL_KEY"), true)
+		if err != nil {
+			return nil, err
+		}
+		if hosted != nil {
+			if err := hostedFactorySettings(hosted, st, env.Get); err != nil {
+				return nil, err
+			}
+		}
+	}
+	// The Factory's model door is the organization server's too: on when the
+	// operator gave the Factory services their accesses (factory_meter_settings.go).
+	var factoryMeter *serve.FactoryMeterConfig
+	if servedBy == "factory" && !host.appHosted {
+		if factoryMeter, err = factoryMeterSettings(env.Get, os.Getenv(config.APIKeyEnv), home.Dir()); err != nil {
+			return nil, err
+		}
+	}
 	handlerConfig := serve.Config{
-		GitHubToken: jobWrites.Token,
+		Push:          phonepush.FromEnvironment(),
+		FactoryMeter:  factoryMeter,
+		GitHubToken:   jobWrites.Token,
+		LoopbackTrust: host.LoopbackTrust,
 
 		ProfileDir:     home.Dir(),
 		ChangeAssignee: jobWrites.Assign,
 		// A read, not a write: a person's start checks the one item is still
 		// open on GitHub, so the team server keeps it too.
-		Recheck: factorygithub.Rechecker(jobWrites.Token),
+		// On an organization's server a member's start rechecks as that
+		// member, never through the server's connection
+		// (factory_member_github.go).
+		Recheck: factorygithub.Rechecker(factoryMemberToken(jobWrites.Token)),
 		// A drop deletes the job's local branch and folder on this machine,
 		// and the conversations and crew kept on this machine, never anything
 		// on GitHub, so the team server does it too.
-		Folders: newFactoryJobFolders(st), DeleteChats: factoryDeleteJobChats(config.ProfileDir(), st), Mode: mode, OperatorLogin: host.OperatorLogin, TrustedProxies: secure.proxies, Name: host.Name, GitHubClientID: host.GitHubClientID, Team: host.Team, Address: public, AccessToken: token, TokensPath: tokensPath, Store: st, Root: st.Root(), Record: history,
+		Folders: newFactoryJobFolders(st), DeleteChats: factoryDeleteJobChats(config.ProfileDir(), st), Mode: mode, OperatorLogin: host.OperatorLogin, TrustedProxies: secure.proxies, Hosted: hosted, HSTSSubdomains: host.HSTSIncludeSubdomains, Name: host.Name, GitHubClientID: host.GitHubClientID, RelayURL: host.RelayURL, Team: host.Team, Address: public, AccessToken: token, TokensPath: tokensPath, Store: st, Root: st.Root(), Record: history,
 		ServedBy: servedBy, PollingEvery: poll, GitHubLimit: host.githubLimit.resets,
 		Scout: factoryScoutLook(st, config.Load), Read: factoryClickRead(st, config.Load),
+		// The organization's workstream agents, when the operator runs them
+		// on this server with the organization's own key.
+		WorkstreamAgent:       factoryWorkstreamAgent(st, config.Load),
+		TaskCommentEstimate:   factoryTaskCommentEstimate(home.Dir()),
+		AfiPlanningEstimate:   factoryAfiPlanningEstimate(home.Dir()),
+		AfiBriefModel:         func() string { return factoryWorkstreamAgentModel(st, config.Load, home.Dir()) },
+		WorkstreamAgentModel:  func(profile string) string { return factoryWorkstreamAgentModel(st, config.Load, profile) },
+		AfiBriefPrice:         factoryAfiPrice(home.Dir()),
+		AfiBriefRun:           factoryAfiComplete,
+		AfiAskContextRun:      factoryAfiAskContext,
+		AfiBriefPreviewRun:    factoryAfiPreview,
+		OrgLearnRun:           factoryOrgLearnComplete,
+		OrganizeSuggestRun:    factoryOrganizeSuggest,
+		FollowSummaryEstimate: factoryFollowSummaryEstimate(home.Dir()),
+		TextModel:             factoryOneModel,
+		FollowSummary: func(ctx context.Context, key, model, text string, ceiling float64) (string, string, float64, error) {
+			return factoryFollowSummary(ctx, home.Dir(), key, model, text, ceiling)
+		},
+		OrgRecallModel: factoryOrgRecallModel(st, home.Dir()),
+		AfiSources: serve.AfiSourceConfig{Key: env.Get("CODEAF_AFI_SOURCE_KEY"),
+			RedirectOrigin: env.Get("CODEAF_AFI_REDIRECT_ORIGIN"),
+			GoogleID:       env.Get("CODEAF_AFI_GOOGLE_CLIENT_ID"), GoogleSecret: env.Get("CODEAF_AFI_GOOGLE_CLIENT_SECRET"),
+			SlackID: env.Get("CODEAF_AFI_SLACK_CLIENT_ID"), SlackSecret: env.Get("CODEAF_AFI_SLACK_CLIENT_SECRET")},
 		// A `manager when …` approval's condition is judged by the floor's AI
 		// filter, as a routing rule's question is.
 		PassJudge:     factoryJudge(st, config.Load),
-		PersonProfile: factoryPeople().Profile, PersonKnown: factoryPeople().Known, CodeOwners: factoryPeople().Owners,
+		PersonProfile: factoryMemberProfile(factoryPeople), PersonKnown: factoryPeople().Known, CodeOwners: factoryMemberOwners(factoryPeople),
 		Pipeline: func(ctx context.Context, repo, dir string) (pipeline.File, error) {
 			return factoryPipelineRead(ctx, st, repo, dir)
 		},
@@ -312,9 +373,27 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 			return factoryJobRead(ctx, st, it, dir)
 		},
 	}
+	// An organization's canvases are kept by canvas-core, run as the
+	// `canvas` program beside this one (canvasrpc.Find). A server without it
+	// keeps none and says so once; the routes are left off rather than
+	// failing every request.
+	if bin := canvasrpc.Find(); bin != "" {
+		handlerConfig.Canvas = canvasrpc.New(bin, st.CanvasRoot())
+	} else if servedBy == "factory" {
+		fmt.Fprintf(os.Stderr, "codeaf factory serve: no `canvas` program beside codeaf, on PATH or in $%s; this organization keeps no canvases\n", canvasrpc.BinEnv)
+	}
 	if servedBy == "factory" && mode == api.FactoryTeam {
 		// THE TEAM SERVER NEVER WRITES TO GITHUB, even with a host override.
 		handlerConfig.ChangeAssignee = nil
+	}
+	// An organization's server mails its invites only when told how to send
+	// mail; without it an invite is a link to copy, and People says so.
+	if servedBy == "factory" && mode == api.FactoryTeam && !host.appHosted {
+		send, err := serve.SMTPMailer(env.Get("CODEAF_SMTP_URL"), env.Get("CODEAF_SMTP_FROM"))
+		if err != nil {
+			return nil, fmt.Errorf("CODEAF_SMTP_URL: %w", err)
+		}
+		handlerConfig.SendMail = send
 	}
 	handler := serve.New(seam, handlerConfig)
 	server := &http.Server{
@@ -334,7 +413,11 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 			return nil, err
 		}
 		served, s.notes = local, notes
-	} else if !factoryLoopbackListen(listener.Addr().String()) && host.secure != nil {
+	} else if !factoryLoopbackListen(listener.Addr().String()) && host.secure != nil && len(secure.proxies) == 0 {
+		// A LISTED PROXY IS THE OPERATOR SAYING HTTPS ENDS IN FRONT OF THIS
+		// PROCESS, so the warning would only tell them what they set up on
+		// purpose, at every start of a Compose or Railway stack. With none
+		// listed the plain socket is the only way in and the warning stands.
 		s.notes = append(s.notes, "warning: serving plain HTTP on "+listener.Addr().String()+
 			"; access tokens and sign-in sessions cross the network unencrypted. Serve HTTPS with tls: auto and a domain, "+
 			"or put a reverse proxy that serves HTTPS in front and list it in trusted_proxies (the manual: hosting a team factory over HTTPS)")
@@ -345,6 +428,10 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		s.running.Store(false)
 		s.done <- err
 	})
+	if host.appHosted {
+		s.discovery = ""
+		return s, nil
+	}
 	body, err := json.Marshal(factoryDiscovery{URL: s.url, PID: os.Getpid(), Token: token})
 	if err == nil {
 		err = writeFactoryPrivate(s.discovery, append(body, '\n'))
@@ -354,6 +441,19 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		return nil, err
 	}
 	return s, nil
+}
+
+// The hosted settings are checked before the organization server starts accepting connections.
+func hostedFactorySettings(hosted *serve.HostedConfig, st *store.Store, get func(string) string) error {
+	hosted.Heartbeat = serve.DefaultHostedHeartbeat
+	if raw := strings.TrimSpace(get("CODEAF_HOSTED_HEARTBEAT")); raw != "" {
+		interval, err := time.ParseDuration(raw)
+		if err != nil || interval < time.Second || interval > time.Minute {
+			return errors.New("CODEAF_HOSTED_HEARTBEAT must be a duration from 1s to 1m, such as 5s")
+		}
+		hosted.Heartbeat = interval
+	}
+	return hostedP1Settings(hosted, st, get)
 }
 
 // serveTLS serves HTTPS on the public listener, and answers the plain-HTTP
@@ -401,13 +501,17 @@ func (s *factoryService) serveTLS(ctx context.Context, secure factoryTLS, listen
 // service that is gone.
 func (s *factoryService) close() {
 	s.running.Store(false)
-	_ = os.Remove(s.discovery)
+	if s.discovery != "" {
+		_ = os.Remove(s.discovery)
+	}
 	_ = s.server.Close()
 	if s.door != nil {
 		_ = s.door.Close()
 	}
 	s.handler.Close()
-	stopFactoryLoaders("")
+	if s.discovery != "" {
+		stopFactoryLoaders("")
+	}
 }
 
 // factoryFileLock coordinates service discovery and token writes across

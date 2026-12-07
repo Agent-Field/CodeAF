@@ -3,7 +3,7 @@ package appwire
 import (
 	"context"
 	"encoding/json"
-	"math"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -65,8 +65,10 @@ type FactoryPipelineStarter interface {
 // old expect on an active job or its current running step.
 const FeatureFactoryStopAnyVersion = "factory.stop_any_version"
 
-// FactoryBudgetSteps are the standard limits factory.job_set_budget accepts,
-// in US dollars. Larger amounts must equal the job's next cap. The job owner can choose either direction, never below recorded spending.
+// FactoryBudgetSteps are the suggested limits a budget picker offers, in US
+// dollars. factory.job_set_budget and factory.job_create accept any amount from
+// factory.MinJobBudget up, to the cent; the job owner can choose either
+// direction, never below recorded spending.
 var FactoryBudgetSteps = factory.JobBudgetSteps()
 
 // The priorities factory.job_set_priority takes, as the factory spells them.
@@ -161,8 +163,8 @@ type FactoryJobPriorityParams struct {
 	Expect   *api.Expect `json:"expect"`
 }
 
-// FactoryJobBudgetParams changes a job's limit to one of [FactoryBudgetSteps]
-// or its next cap above those steps, as validated by the factory.
+// FactoryJobBudgetParams changes a job's limit to any amount from
+// factory.MinJobBudget ($1) up, to the cent; [FactoryBudgetSteps] are suggestions.
 // An increase above spend resumes a cap wait; a smaller increase keeps the
 // question. A decrease below recorded spending is refused.
 type FactoryJobBudgetParams struct {
@@ -237,6 +239,28 @@ type FactoryJobStepParams struct {
 	// step's own. Sent only where [FeatureFactoryJobStepRerunModel] is
 	// announced. A step stop takes none.
 	Model string `json:"model,omitempty"`
+	// From is, on a rerun, its scope: "round" (This round, the default) or
+	// "start" (From round 1: the step's next try carries nothing its earlier
+	// tries left for it). Both keep the earlier steps and their spend. Sent
+	// only where [FeatureFactoryJobStepRerunFrom] is announced and the job
+	// read lists the scope in rerun_from. A step stop takes none.
+	From string `json:"from,omitempty"`
+}
+
+// FeatureFactoryJobStepRerunFrom is announced when factory.job_step_rerun
+// carries `from` ("round" | "start"). A factory serving the scopes lists them
+// on each job it reads (`rerun_from`); one that lists none is older and
+// takes no scope.
+const FeatureFactoryJobStepRerunFrom = "factory.job_step_rerun_from"
+
+func withFactoryJobStepRerunFromFeature(hello Hello, e Engine) Hello {
+	if _, ok := e.(Factory); !ok {
+		return hello
+	}
+	if _, ok := e.(FactoryActor); ok {
+		hello = withFeature(hello, FeatureFactoryJobStepRerunFrom)
+	}
+	return hello
 }
 
 // FeatureFactoryJobStepRerunModel is announced beside
@@ -264,12 +288,15 @@ func withFactoryJobStepRerunModelFeature(hello Hello, e Engine) Hello {
 // Assignee to be present ("" for no one; a team factory refuses that). Assignee
 // left out leaves the factory's rule in charge; "" leaves the job unassigned.
 type FactoryJobCreateParams struct {
-	Factory  string  `json:"factory"`
-	Repo     string  `json:"repo"`
-	Title    string  `json:"title"`
-	Text     string  `json:"text,omitempty"`
-	Assignee *string `json:"assignee,omitempty"`
-	Start    string  `json:"start,omitempty" enum:"backlog,now"`
+	// Handoff comes from the engine's conversation read.
+	Handoff      *factory.SourceRef `json:"-"`
+	HandoffQuote string             `json:"-"`
+	Factory      string             `json:"factory"`
+	Repo         string             `json:"repo"`
+	Title        string             `json:"title"`
+	Text         string             `json:"text,omitempty"`
+	Assignee     *string            `json:"assignee,omitempty"`
+	Start        string             `json:"start,omitempty" enum:"backlog,now"`
 	// Pipeline (feature factory.start_pipeline) is the kind whose pipeline the
 	// new job runs, as [FactoryJobStartParams] says; "" for the issue steps.
 	Pipeline string `json:"pipeline,omitempty"`
@@ -279,12 +306,28 @@ type FactoryJobCreateParams struct {
 	Group string `json:"group,omitempty"`
 	// Milestone is a second label with the same bounds as Group.
 	Milestone string `json:"milestone,omitempty"`
-	// Budget sets the job's initial cap to one of FactoryBudgetSteps.
+	// Budget sets the job's initial cap: any amount from factory.MinJobBudget
+	// ($1) up, to the cent; FactoryBudgetSteps are suggestions.
 	Budget *float64 `json:"budget,omitempty"`
 	// Key is carried as Idempotency-Key on this create request alone.
-	Key string `json:"key,omitempty"`
+	Key      string `json:"key,omitempty"`
+	ClientID string `json:"client_id,omitempty"`
 	// SplitFrom is a visible job number on the same Factory, at least 1.
 	SplitFrom *int `json:"split_from,omitempty"`
+	// Workstream is the organization workstream the job is made in (ws_…):
+	// the factory checks the caller can edit it and the job joins it in the
+	// same write. A job on a repository the caller reads only because the
+	// organization turned it on is refused without one.
+	Workstream string `json:"workstream,omitempty"`
+	// FromTask is a task of Workstream the job takes the place of (hello
+	// factory.job_from_task): its owner, waits, due date, heading and thread
+	// move to the job's task. Needs Workstream.
+	FromTask string `json:"from_task,omitempty"`
+	// Folder is a folder on the factory's own computer that holds a git
+	// repository, sent in place of Repo: the job works in its own worktree
+	// off it and finishes on a local branch. Only a Personal factory takes
+	// it, one whose factory.features lists local_folder.
+	Folder string `json:"folder,omitempty"`
 }
 
 func (p *FactoryJobCreateParams) pickedPipeline() string { return p.Pipeline }
@@ -309,8 +352,9 @@ type FactoryApprovalReceipt struct {
 // failed, which says nothing about the action. The next write on this job must
 // carry Current.Version, not the one before.
 type FactoryJobActed struct {
-	Factory api.Factory `json:"factory"`
-	Action  string      `json:"action"`
+	ClientID string      `json:"client_id,omitempty"`
+	Factory  api.Factory `json:"factory"`
+	Action   string      `json:"action"`
 	// Job is the job acted on, or the new job's number for create.
 	Job int `json:"job"`
 	// Approval and UndoUntil are set by approve when the factory holds the
@@ -327,6 +371,7 @@ type FactoryJobActed struct {
 // account of who and what the refusal is about. It holds handles, states,
 // commit ids and times, never a credential.
 type FactoryRefusal struct {
+	UnshownClaims []string `json:"unshown_claims,omitempty"`
 	// Reason is the factory's word: stale, not_job_person, not_allowed,
 	// conflict, already_answered, changed_since_opened or factory_too_old.
 	Reason string `json:"reason,omitempty"`
@@ -426,6 +471,14 @@ func factoryActorOf(e Engine, name string) (FactoryActor, error) {
 }
 
 // factoryLogin is a GitHub login with an optional leading @.
+// factoryWorkstreamID is an organization workstream's id as the factory
+// mints it: ws_ and a cell id. It is checked here only for shape; the factory
+// decides whether the caller may make a job in it.
+var factoryWorkstreamID = regexp.MustCompile(`^ws_[A-Za-z0-9]{1,64}$`)
+
+// factoryTaskID is a workstream task's id as the factory makes it.
+var factoryTaskID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
 var factoryLogin = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
 
 var factoryCommit = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
@@ -570,17 +623,14 @@ func prepBudget(p *FactoryJobBudgetParams) error {
 	if err := checkJob(&p.Factory, p.Job, p.Expect); err != nil {
 		return err
 	}
-	// The factory validates larger amounts against the job's current next cap.
-	if p.Budget > FactoryBudgetSteps[len(FactoryBudgetSteps)-1] {
-		return nil
+	// Any amount from factory.MinJobBudget up, to the cent; the factory still
+	// refuses one below the job's recorded spending.
+	budget, err := factory.CheckJobBudget(p.Budget)
+	if err != nil {
+		return Errorf(CodeBadParams, "%s", err.Error())
 	}
-	for _, step := range FactoryBudgetSteps {
-		if math.Abs(p.Budget-step) < 1e-9 {
-			p.Budget = step
-			return nil
-		}
-	}
-	return Errorf(CodeBadParams, "budget must be 5, 10, 20, 30 US dollars or the job's next cap")
+	p.Budget = budget
+	return nil
 }
 
 func prepApprove(p *FactoryJobApproveParams) error {
@@ -640,17 +690,21 @@ func prepStepRerun(p *FactoryJobStepParams) error {
 	if !factory.ModelID(model) {
 		return Errorf(CodeBadParams, "%s", factory.ErrModelID.Error())
 	}
-	p.Words, p.Model = "", ""
+	from := strings.TrimSpace(p.From)
+	if !factory.RerunFromKnown(from) {
+		return Errorf(CodeBadParams, "%s", factory.ErrRerunFrom.Error())
+	}
+	p.Words, p.Model, p.From = "", "", ""
 	if err := prepStep(p); err != nil {
 		return err
 	}
-	p.Words, p.Model = words, model
+	p.Words, p.Model, p.From = words, model, from
 	return nil
 }
 
 func prepStep(p *FactoryJobStepParams) error {
-	if strings.TrimSpace(p.Words) != "" || strings.TrimSpace(p.Model) != "" {
-		return Errorf(CodeBadParams, "only a rerun takes words or a model")
+	if strings.TrimSpace(p.Words) != "" || strings.TrimSpace(p.Model) != "" || strings.TrimSpace(p.From) != "" {
+		return Errorf(CodeBadParams, "only a rerun takes words, a model or a scope")
 	}
 	if err := checkStop(&p.Factory, p.Job, p.Expect); err != nil {
 		return err
@@ -666,6 +720,9 @@ func prepStep(p *FactoryJobStepParams) error {
 }
 
 func prepCreate(p *FactoryJobCreateParams) error {
+	if p.ClientID != "" && (!api.ValidJobCreateClientID(p.ClientID) || p.Key != "") {
+		return Errorf(CodeBadParams, "client_id must be a UUID and cannot be combined with key")
+	}
 	if err := checkCreateExtras(p); err != nil {
 		return err
 	}
@@ -674,7 +731,12 @@ func prepCreate(p *FactoryJobCreateParams) error {
 		return err
 	}
 	p.Factory = id
-	if p.Repo, err = FactoryRepoName(p.Repo); err != nil {
+	if p.Folder, err = factoryFolder(p.Folder, p.Repo); err != nil {
+		return err
+	}
+	if p.Folder != "" {
+		p.Repo = ""
+	} else if p.Repo, err = FactoryRepoName(p.Repo); err != nil {
 		return err
 	}
 	if err := checkPipelinePick(&p.Pipeline); err != nil {
@@ -685,6 +747,12 @@ func prepCreate(p *FactoryJobCreateParams) error {
 	}
 	if _, err = words("text", p.Text, MaxFactoryJobText, false); err != nil {
 		return err
+	}
+	if p.Workstream = strings.TrimSpace(p.Workstream); p.Workstream != "" && !factoryWorkstreamID.MatchString(p.Workstream) {
+		return Errorf(CodeBadParams, "workstream must be a workstream id")
+	}
+	if p.FromTask = strings.TrimSpace(p.FromTask); p.FromTask != "" && (p.Workstream == "" || !factoryTaskID.MatchString(p.FromTask)) {
+		return Errorf(CodeBadParams, "from_task must be a task id of the job's workstream")
 	}
 	if p.Assignee != nil {
 		login := strings.TrimPrefix(strings.TrimSpace(*p.Assignee), "@")
@@ -737,3 +805,21 @@ func init() {
 
 // factoryActionMethods is the table of factory.job_*, for the tests that walk it.
 var factoryActionMethods = map[string]method{}
+
+// factoryFolder is a create's folder, checked for shape only: a full path,
+// one line, at most 4096 bytes, and never beside a repository. "" is no
+// folder. Whether it holds a repository is the factory's to say, since only
+// it can look at its own disk.
+func factoryFolder(folder, repo string) (string, error) {
+	folder = strings.TrimSpace(folder)
+	if folder == "" {
+		return "", nil
+	}
+	if strings.TrimSpace(repo) != "" {
+		return "", Errorf(CodeBadParams, "send a repo or a folder, not both")
+	}
+	if len(folder) > 4096 || !filepath.IsAbs(folder) || strings.ContainsFunc(folder, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+		return "", Errorf(CodeBadParams, "folder must be a full path on the factory's computer")
+	}
+	return folder, nil
+}

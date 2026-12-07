@@ -46,6 +46,10 @@ const (
 	// These notices explain work left unfinished by an unexpected app close.
 	FooterResumedAfterClose = "resumed_after_close"
 	FooterStoppedByClose    = "stopped_by_close"
+	// FooterInterrupted is where a turn the app's quit or close stopped waits
+	// for the person: the window offers Continue beside it while the agent
+	// reads Interrupted, and nothing carries on before that press.
+	FooterInterrupted = "interrupted"
 )
 
 // CodeSent refuses an edit to a queued message that has already been sent.
@@ -73,9 +77,26 @@ type AskChoice struct {
 
 // BatchItem is one call of several asked about together.
 type BatchItem struct {
-	ID    string `json:"id"`
-	Text  string `json:"text"`
-	State string `json:"state,omitempty"`
+	ID           string                `json:"id"`
+	Text         string                `json:"text"`
+	State        string                `json:"state,omitempty"`
+	Presentation *ApprovalPresentation `json:"presentation,omitempty"`
+}
+
+// FeatureApprovalBatchDetails advertises structured permission rows on asks.
+const FeatureApprovalBatchDetails = "asks.batch_details"
+
+type ApprovalPresentation struct {
+	Words           string           `json:"words"`
+	Effect          string           `json:"effect"`
+	SafeToPreselect bool             `json:"safe_to_preselect"`
+	Irreversible    bool             `json:"irreversible"`
+	Details         *ApprovalDetails `json:"details,omitempty"`
+}
+
+type ApprovalDetails struct {
+	Kind      string `json:"kind"`
+	Operation string `json:"operation"`
 }
 
 // Attachment is a file, a link or a long paste that rides on a message.
@@ -167,6 +188,19 @@ func CheckMessageFrom(from string) (string, error) {
 type MessageSender interface {
 	SendMessage(agent string, message AgentMessage) (uint64, error)
 }
+
+// FeatureTurnClientID is hello's word for an engine whose turn.done names the
+// client_id of the message that started the turn ([TurnDone.ClientID]).
+const FeatureTurnClientID = "turns.client_id"
+
+// FeatureTaskWaiting is hello's word for an engine whose tasks say why a held
+// task waits ([Task.Waiting]) on tasks.list, tasks.get and task.changed.
+const FeatureTaskWaiting = "tasks.waiting"
+
+// FeatureTaskRetriedAs is hello's word for an engine whose retried tasks name
+// the task that took their work on ([Task.RetriedAs]) on tasks.list, tasks.get
+// and task.changed, which agree on it and on retryable.
+const FeatureTaskRetriedAs = "tasks.retried_as"
 
 // FeatureMessageReads is hello's word for an engine that is a [MessageSender]:
 // agents.send and crews.message keep said and reads on the person's message.
@@ -365,6 +399,12 @@ type FileStat struct {
 // AskAnswer is the whole of an asks.answer: the option, the words, a reason,
 // which call of a batch, or putting it aside or handing it back.
 type AskAnswer struct {
+	// BeforeResolve checks the exact fixed target set before any answer is
+	// delivered. It is an in-process authorization hook, never wire data.
+	BeforeResolve func([]Ask) error
+	// BeforeCommit rechecks the single target under the ordinary answer gate.
+	BeforeCommit func([]Ask) error
+
 	Scope     string
 	Option    string
 	Text      string
@@ -372,6 +412,9 @@ type AskAnswer struct {
 	BatchItem string
 	Later     bool
 	YouDecide bool
+	// Answers answer an ask's several questions: question id to an option
+	// id or the person's own words ([Ask.Questions]).
+	Answers map[string]string
 }
 
 // The data of this wave's events.

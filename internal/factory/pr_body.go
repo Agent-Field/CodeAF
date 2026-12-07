@@ -97,6 +97,13 @@ func PublishBody(it Item, trailer string) string {
 	b.WriteString("\n## Validation\n\n")
 	b.WriteString(SkippedValidation(it))
 	b.WriteString(AcceptedValidation(it))
+	acceptedClaims := make(map[string]bool)
+	for _, claim := range it.Proof {
+		if text, by := publicationSentence(claim.Text), findingAcceptedBy(it, OverrideProof, claim); text != "" && !acceptedClaims[text] && by != "" {
+			acceptedClaims[text] = true
+			fmt.Fprintf(&b, "- Unproven claim accepted by the %s: %s\n", by, text)
+		}
+	}
 	seen := map[string]bool{}
 	for _, cmd := range commands {
 		if seen[cmd] || lastOutcome[cmd] != "passed" {

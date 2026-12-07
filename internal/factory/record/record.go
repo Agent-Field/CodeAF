@@ -36,9 +36,12 @@ const (
 	BudgetRaised         = "budget_raised"
 	BudgetChanged        = "budget_changed"
 	StopAfterStepChanged = "stop_after_step_changed"
-	Undone               = "undone"
-	Started              = "started"
-	RunAsNew             = "run_as_new"
+	// StepReapproved is the owner accepting again a step the job landed
+	// with an acceptance that named nobody (factory.ReapproveStep).
+	StepReapproved = "step_reapproved"
+	Undone         = "undone"
+	Started        = "started"
+	RunAsNew       = "run_as_new"
 	// Held is a person keeping a queued job from starting; Resumed is the
 	// same person, or another owner, letting it go on.
 	Held        = "held"
@@ -104,10 +107,93 @@ const (
 	SessionsRevoked = "sessions_revoked"
 	OperatorClaimed = "operator_claimed"
 	GitHubGranted   = "github_granted"
+	// AccountChanged is a password account's life: signed up, signed in, a
+	// run of refused sign-ins, a changed password, a reset link made or used,
+	// a passkey added or removed, a passkey counter that went backwards.
+	// Its Object is "person:<handle>"; its Detail never carries a secret.
+	AccountChanged = "account_changed"
+	// The organization's own changes, each with Job 0 and an Object naming
+	// what changed: "team:<id>", "workstream:<id>", "policy:<group>", or
+	// "factory" for the factory-wide rules, routes, spending and settings.
+	// The verb is chosen by the writer from [OrgVerbs]; the actor is always
+	// the signed-in person the server resolved, never a field a client sent.
+	TeamChanged           = "team_changed"
+	WorkstreamChanged     = "workstream_changed"
+	PolicyChanged         = "policy_changed"
+	RulesChanged          = "rules_changed"
+	RoutesChanged         = "routes_changed"
+	SpendingChanged       = "spending_changed"
+	SettingsChanged       = "settings_changed"
+	OrgPolicyChanged      = "org_policy_changed"
+	ResourceAccessChanged = "resource_access_changed"
+	// AgentChanged is an agent's place on the organization's list (factory
+	// org_agent.go). Its Object is "agent:<id>" and it never names the agent:
+	// every member reads the record.
+	AgentChanged = "agent_changed"
+	// LibraryChanged is a page of the organization's Library added, changed
+	// or removed (factory org_library.go). Its Object is "library:<id>".
+	LibraryChanged = "library_changed"
+	// PipelinesChanged is the operator replacing the factory's pipeline
+	// library (serve library.go). Its Object is "factory" and its Detail
+	// names the pipelines added and removed: "added a, b; removed c".
+	PipelinesChanged = "pipelines_changed"
 )
+
+// orgKinds are the organization change kinds; none of them names a job.
+var orgKinds = map[string]bool{TeamChanged: true, WorkstreamChanged: true, PolicyChanged: true,
+	RulesChanged: true, RoutesChanged: true, SpendingChanged: true, SettingsChanged: true, AgentChanged: true, LibraryChanged: true, OrgPolicyChanged: true, ResourceAccessChanged: true,
+	PipelinesChanged: true}
+
+// OrgVerbs are the words an organization change may read as, by kind. They
+// are what a person reads in an activity list, so each is plain words.
+var OrgVerbs = map[string][]string{
+	TeamChanged: {"created team", "renamed team", "deleted team", "added to team", "removed from team", "set team lead", "set team intake", "changed team details"},
+	WorkstreamChanged: {"created workstream", "imported workstream", "changed workstream", "archived workstream",
+		"unarchived workstream", "deleted workstream", "changed owner", "changed sharing",
+		"added page", "changed page", "removed page", "restored page", "changed plan",
+		"renamed page", "moved page", "added job", "removed job", "added wake", "changed wake",
+		"added suggestion", "changed suggestion", "set budget", "posted spend",
+		"added agent", "removed agent",
+		"undid automation creation", "undid project creation", "undid external creation", "undid document creation",
+		"changed agent read scope", "paused project agent", "resumed project agent",
+		"set monthly spending cap", "applied project template", "model quote overrun",
+		"kept decision", "withdrew decision", "changed decision", "added a view",
+		"folded workstream", "undid folding workstream",
+		"set Factory merge policy", "set Factory proof recipients",
+		"added automation", "edited automation", "changed automation trust",
+		"switched off automation", "switched on automation", "removed automation", "automation ran",
+		"paused automation after failed or turned-down runs in a row",
+		"added file", "changed file", "renamed file", "moved files", "moved files out", "received files",
+		"deleted file", "restored file",
+		"added task", "changed task", "started tasks", "answered task"},
+	PolicyChanged:   {"changed go-aheads"},
+	RulesChanged:    {"changed rules"},
+	RoutesChanged:   {"changed routing"},
+	SpendingChanged: {"changed spending defaults", "set space limit", "set organization monthly cap"},
+	SettingsChanged: {"changed settings", "set model key", "removed model key",
+		"set the organization up", "set the organization up by hand", "named the organization",
+		"described the organization", "Afi set-up spend"},
+	OrgPolicyChanged:      {"org policy changed"},
+	ResourceAccessChanged: {"shared", "removed access", "moved"},
+	AgentChanged:          {"asked for org agent", "approved org agent", "declined org agent", "added org agent", "removed org agent"},
+	LibraryChanged:        {"added library page", "changed library page", "removed library page"},
+	PipelinesChanged:      {"changed pipelines"},
+}
+
+// IsOrgKind is whether kind is one of the organization's own changes.
+// Activity from older versions still has the original wording on disk.
+var legacyAutomationVerb = strings.NewReplacer("standing order", "automation", "undid order creation", "undid automation creation")
+
+func IsOrgKind(kind string) bool { return orgKinds[kind] }
 
 // Event is the persisted and wire shape; approval receipts use these exact ids.
 // Actor identifies the source of an event independently of its display name.
+// ActorComputer marks an approval made by the person at a Personal
+// factory's own computer while no forge is connected: a Manual folder job's
+// proof approval, the one approval that names no forge login. It lands that
+// job on its local branch, and no publish door accepts it.
+const ActorComputer = "computer"
+
 type Actor struct {
 	Kind     string `json:"kind"`
 	Name     string `json:"name,omitempty"`
@@ -160,8 +246,19 @@ func (r *Record) Root() string {
 // Append mints identity and time here, never from an agent's reported fields.
 // SYNC BEFORE CONSENT: a returned receipt must already be on disk.
 func (r *Record) Append(ctx context.Context, event Event) (Event, error) {
+	return r.append(ctx, event, false)
+}
+
+// AppendOnce records a uniquely identified action whose caller may recover.
+// Only use it where the event's kind, verb, job, object, actor handle and
+// detail identify one action for the life of the record.
+func (r *Record) AppendOnce(ctx context.Context, event Event) (Event, error) {
+	return r.append(ctx, event, true)
+}
+
+func (r *Record) append(ctx context.Context, event Event, once bool) (Event, error) {
 	// An approval without a handle must explicitly name the factory as actor.
-	if event.Kind == Approved && factory.NormalizeHandle(event.Handle) == "" && event.Actor.Kind != "factory" {
+	if event.Kind == Approved && factory.NormalizeHandle(event.Handle) == "" && event.Actor.Kind != "factory" && event.Actor.Kind != ActorComputer {
 		return Event{}, errors.New("factory record: approval requires a forge handle")
 	}
 	enrich(&event)
@@ -173,6 +270,15 @@ func (r *Record) Append(ctx context.Context, event Event) (Event, error) {
 		events, err := r.read(ctx)
 		if err != nil {
 			return err
+		}
+		if once {
+			for _, old := range events {
+				if old.Kind == event.Kind && old.Verb == event.Verb && old.Job == event.Job &&
+					old.Object == event.Object && old.Handle == event.Handle && old.Detail == event.Detail {
+					event = old
+					return nil
+				}
+			}
 		}
 		event.ID, err = mint(events)
 		if err != nil {
@@ -197,6 +303,10 @@ func (r *Record) Append(ctx context.Context, event Event) (Event, error) {
 		if err := f.Close(); err != nil {
 			return err
 		}
+		// The policy route publishes one batch after the policy is saved.
+		if event.Kind == OrgPolicyChanged {
+			return nil
+		}
 		// Accepted decisions reach open pages even when they do not rewrite a job.
 		kind := ""
 		switch event.Kind {
@@ -220,22 +330,31 @@ func (r *Record) Append(ctx context.Context, event Event) (Event, error) {
 }
 
 func validate(e Event) error {
+	if orgKinds[e.Kind] {
+		return validateOrg(e)
+	}
 	switch e.Kind {
 	case ContextSet:
 	case Tasked:
-	case RunAsNew, StopAfterStepChanged, StepEdited, StepStopped, StepRerun, HandOffNotNow, Dismissed, Assigned, Unassigned, Nudged, PriorityChanged, BudgetRaised, BudgetChanged, Undone, Started, Held, Resumed, Stopped, AutoStarted, AskedFirst, Routed, RepoSet, Approved, Answered, Posted, Took, Dropped, ClosedLocally, Restored, Released, RequestChanges, PRMerged, PRClosed, SourceClosed, MergeAsked, MergeQueued, MergeRefused, StepFailed, RunnerAdded, RunnerChanged, ReposChanged, LinkCreated, LinkRevoked, SessionsRevoked, OperatorClaimed, GitHubGranted, PRReady, PRActed, ActsApproved, ActsDeclined:
+	case RunAsNew, StopAfterStepChanged, StepReapproved, StepEdited, StepStopped, StepRerun, HandOffNotNow, Dismissed, Assigned, Unassigned, Nudged, PriorityChanged, BudgetRaised, BudgetChanged, Undone, Started, Held, Resumed, Stopped, AutoStarted, AskedFirst, Routed, RepoSet, Approved, Answered, Posted, Took, Dropped, ClosedLocally, Restored, Released, RequestChanges, PRMerged, PRClosed, SourceClosed, MergeAsked, MergeQueued, MergeRefused, StepFailed, RunnerAdded, RunnerChanged, ReposChanged, LinkCreated, LinkRevoked, SessionsRevoked, OperatorClaimed, GitHubGranted, AccountChanged, PRReady, PRActed, ActsApproved, ActsDeclined:
 	default:
 		return fmt.Errorf("factory record: unknown event kind %q", e.Kind)
 	}
 	switch e.Actor.Kind {
 	case "person", "agent", "factory":
+	case ActorComputer:
+		// THIS COMPUTER ONLY APPROVES, AND NAMES NOBODY: it is the mark that
+		// keeps the approval off every publish door, so it carries no login.
+		if e.Kind != Approved || factory.NormalizeHandle(e.Handle) != "" {
+			return errors.New("factory record: only an approval names this computer, and it names no forge login")
+		}
 	default:
-		return errors.New("factory record: actor must be person, agent or factory")
+		return errors.New("factory record: actor must be person, agent, factory or computer")
 	}
 	switch e.Verb {
 	case "set context":
 	case "sent a task":
-	case "ran as new", "edited steps", "reran step", "put away hand-off", "started", "held", "resumed", "stopped", "asked", "approved", "answered", "published", "assigned", "dropped", "brought back", "unassigned", "requested changes", "merged", "closed", "closed locally", "pressed merge", "sent merge", "refused merge", "failed", "added runner", "changed runner", "connected repo", "disconnected repo", "created access link", "revoked access link", "revoked sessions", "dismissed", "nudged", "changed priority", "raised budget", "changed budget", "changed spending stop", "undone", "claimed factory", "granted GitHub read access", "marked ready for review", "routed", "set repository",
+	case "ran as new", "edited steps", "reran step", "put away hand-off", "started", "held", "resumed", "stopped", "asked", "approved", "answered", "published", "assigned", "dropped", "brought back", "unassigned", "requested changes", "merged", "closed", "closed locally", "pressed merge", "sent merge", "refused merge", "failed", "added runner", "changed runner", "connected repo", "disconnected repo", "created access link", "revoked access link", "revoked sessions", "dismissed", "nudged", "changed priority", "raised budget", "changed budget", "changed spending stop", "approved an acceptance again", "undone", "claimed factory", "granted GitHub read access", "signed up", "signed in", "refused sign-ins", "changed password", "made password reset link", "reset password", "changed role", "added passkey", "removed passkey", "passkey counter went backwards", "marked ready for review", "routed", "set repository",
 		"edited pull request", "changed base", "replied", "commented", "resolved review thread", "asked for review", "reran checks", "approved public acts", "declined public acts":
 	default:
 		return errors.New("factory record: unknown Activity verb")
@@ -243,17 +362,41 @@ func validate(e Event) error {
 	if e.Commit != "" && !publish.ValidCommit(e.Commit) {
 		return errors.New("factory record: approval requires a full commit SHA")
 	}
-	if e.Job <= 0 && e.Kind != RunnerAdded && e.Kind != RunnerChanged && e.Kind != ReposChanged && e.Kind != LinkCreated && e.Kind != LinkRevoked && e.Kind != SessionsRevoked && e.Kind != OperatorClaimed && e.Kind != GitHubGranted {
+	if e.Job <= 0 && e.Kind != RunnerAdded && e.Kind != RunnerChanged && e.Kind != ReposChanged && e.Kind != LinkCreated && e.Kind != LinkRevoked && e.Kind != SessionsRevoked && e.Kind != OperatorClaimed && e.Kind != GitHubGranted && e.Kind != AccountChanged {
 		return errors.New("factory record: job must be positive")
 	}
 	if e.Cost < 0 {
 		return errors.New("factory record: cost must not be negative")
 	}
 	handle := factory.NormalizeHandle(e.Handle)
-	if e.Kind == Approved && handle == "" && e.Actor.Kind != "factory" {
+	if e.Kind == Approved && handle == "" && e.Actor.Kind != "factory" && e.Actor.Kind != ActorComputer {
 		return errors.New("factory record: approval requires a forge handle")
 	}
 	for _, c := range handle {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return errors.New("factory record: invalid forge handle")
+		}
+	}
+	return nil
+}
+
+// validateOrg checks an organization change: a known verb for its kind, an
+// object, no job, and a person who made it.
+func validateOrg(e Event) error {
+	known := false
+	for _, v := range OrgVerbs[e.Kind] {
+		known = known || v == e.Verb
+	}
+	if !known {
+		return fmt.Errorf("factory record: %q is not a verb of %s", e.Verb, e.Kind)
+	}
+	if e.Job != 0 || e.Object == "" {
+		return errors.New("factory record: an organization change names an object and no job")
+	}
+	if e.Actor.Kind != "person" {
+		return errors.New("factory record: an organization change is made by a person")
+	}
+	for _, c := range factory.NormalizeHandle(e.Handle) {
 		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
 			return errors.New("factory record: invalid forge handle")
 		}
@@ -288,6 +431,7 @@ func (r *Record) Since(ctx context.Context, since time.Time) ([]Event, error) {
 		}
 		for _, event := range events {
 			if since.IsZero() || event.At.After(since) {
+				event.Verb = legacyAutomationVerb.Replace(event.Verb)
 				out = append(out, event)
 			}
 		}
@@ -339,8 +483,11 @@ func (r *Record) TrailerFor(ctx context.Context, id int, commit string) (string,
 				return "", publish.ErrCommitChanged
 			}
 			actor := "@" + factory.NormalizeHandle(e.Handle)
-			if e.Actor.Kind == "factory" {
+			switch e.Actor.Kind {
+			case "factory":
 				actor = "factory"
+			case ActorComputer:
+				actor = ActorComputer
 			}
 			trailer := "Factory-Approval: " + e.ID + " " + actor
 			if e.Commit != "" {

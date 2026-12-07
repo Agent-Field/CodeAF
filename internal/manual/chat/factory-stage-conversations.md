@@ -133,6 +133,33 @@ and a proof that says done with no claims
 `not reported: you reported done with no claims: add each claim with what shows it, or report done: false`;
 an honest shortfall, `done: false` or a claim marked not ok, is never refused.
 
+## a claim's screenshots and files — the proof step attaches its screenshot, log or recording, see the image when you approve the proof
+
+A claim in `stage_result` may list `files`: the files its evidence produced, such as a
+screenshot, a log or a recording. A claim shown by a screenshot lists the screenshot. A path is
+relative to the step's checkout, or absolute inside the step's scratch folder. A claim carries
+at most 6 files, each at most 8 MB.
+
+When the step reports, the factory reads each file and keeps a copy with the job, so it outlives
+the checkout. The file's type comes from its bytes, never from its name, and an image keeps its
+width and height. The job's claim then shows each file with its name, type and size. A
+screenshot opens full size from the proof, and any other file opens as a file. This works for a
+runner on another machine too: the runner sends each file's bytes to the factory before the
+report that names it. A file the factory never received is left off the claim, so every file
+shown opens.
+
+A file the step cannot hand over refuses the whole report in the same turn, with
+`not reported:` and what to fix:
+- a path outside the checkout and scratch folder, including through a link:
+  `… is outside this step's checkout and scratch folder; save evidence there and name that file`
+- a missing file: `there is no file at …`
+- a file over 8 MB: `… is over the 8 MB limit for a claim's file`
+- a claim with more than 6 files: `… a claim carries at most 6 files`
+
+A report the factory writes for a step that never reported lists no files. Dropping a job
+deletes its claims' files. The desktop app reads a file with method `factory.claim_file`
+(route `GET /v1/jobs/{id}/files/{file}`), under the same rule as reading the job.
+
 ## a second round — the review found the same thing again, fix then check, how many rounds
 
 A step that falls short goes round again, in a fresh conversation, until its rounds run out.
@@ -266,10 +293,11 @@ tests, `git`) there without asking anyone. Your own approval settings
 (the tool approval mode, the tool rules, the command rules) do not narrow it: a rule that says
 "ask me" would only ever be refused there, because nobody is at its keyboard to answer.
 
-Two limits still apply, as they do under `--yolo`: a critical command such as `rm -rf /`,
-`mkfs` or `shutdown`, and a call that acts in your name such as `gmail_send`, would ask, and in a
-stage that ask is refused with `needs approval but no resolver is attached: <rule>`. Nothing in a
-stage ever waits on you.
+As under `--yolo`, a recursive delete of `/`, the home folder or a top-level system folder
+is refused outright. A critical command such as `rm -rf /var/tmp/x`, `mkfs` or `shutdown`,
+or a call that acts in your name such as `gmail_send`, would still ask in chat. In a stage,
+that call is refused with `needs approval but no resolver is attached: <rule>`. Nothing in
+a stage ever waits on you.
 
 A stage cannot post to its team either: its brief says `You have no team_post tool; report
 through stage_result only.`
@@ -285,6 +313,21 @@ step's conversation), so a `go test` or `npm test` it runs is measured wherever 
 sign-ins such as `~/.ssh`, or use docker. A blocked command reads `codeaf blocked this: …`.
 `"jail.allow"` in the repository's `.codeaf/config.json` allows more. "What an unattended run may
 touch" has the whole list.
+
+## a step's command that hangs — Timed out after 10 min, the factory command limit
+
+Every foreground command a step runs has a hard limit: `factory.command_timeout_seconds`,
+shown in settings as the factory command limit, default 600 seconds. A hung command, such as a
+headless browser taking a screenshot that never answers, is stopped there. codeaf sends SIGTERM
+to the command and everything it started, waits one second, then sends SIGKILL. That includes a
+child that left the command's process group (`setsid`, a re-parented daemon, a browser's
+launcher), on Linux and macOS.
+
+The call's first line is `Timed out after 10 min` (the limit in minutes, or `Timed out after N s`
+for a limit that is not whole minutes). It is the first line of that call's result in the step's
+conversation. The step goes on: it can try again with a smaller budget or report the claim as not
+shown. A model's own shorter timeout ends the command with `Command timed out after N seconds`.
+A command started with `background:true` has no such limit and ends with the step.
 
 ## what the manager hears — the progress lines in the item's chat
 
@@ -443,8 +486,10 @@ from the job's budget like the job's steps: everything done for the job spends f
   Pressing Stop yourself does not add a budget notice. Calls already sent can still report charges afterward;
   stopping work cannot reverse a provider charge already incurred. Approved publication
   and merge writes can finish at the cap; they make no model calls. Stop remains available.
-- **Change Budget** by clicking its sidebar value or through Actions. Both menus offer $5,
-  $10, $20 and $30 and share the confirmed value. Decreasing $10 back to $5 is allowed when
+- **Change Budget** by clicking its sidebar value, the Spend fact in the job's header, or
+  through Actions. Each menu offers the $5, $10, $20 and $30 presets and **Other…**, which
+  takes any amount from $1 up, to the cent ($2, $7.50); under $1 it says "A job's budget is
+  at least $1." and sends nothing. They share the confirmed value. Decreasing $10 back to $5 is allowed when
   recorded spend is at most $5. The server rechecks spend while writing the new cap.
   Raising the cap above recorded spend answers a budget question and resumes the interrupted
   step in Auto or Manual, on this computer or a leased worker. Manual still asks before
@@ -834,12 +879,12 @@ Each Follow PR round posts a brief ordinary assistant message naming its observe
 trigger: failing CI checks, review feedback, conflicts, or the final readiness
 review. The worker is asked to give one or two sentences when its investigation,
 repair approach or verification changes, roughly once a minute during lengthy
-work. Complete model messages are relayed at journal boundaries; reasoning, tool
-output, abandoned streams and partial replies are not relayed.
+work. Complete model messages are passed on at journal boundaries; reasoning, tool
+output, abandoned streams and partial replies are not passed on.
 
 The same job conversation receives these messages below the running Follow PR
 frame, without another card or requiring the person to open the worker chat.
-Only the first paragraph is relayed, capped at the existing 400-character stage
+Only the first paragraph is passed on, capped at the existing 400-character stage
 summary size; the complete text remains in the worker chat. Duplicate updates
 are suppressed, and model updates are at least 30 seconds apart per round. This
 adds no periodic model calls and does not promise a timed heartbeat when a model
@@ -884,10 +929,10 @@ history, but is not an unresolved failure after that check passes on the repair.
 Unknown compound commands and skipped branches remain blocking; a passing subset
 does not erase a different failed check.
 
-Factory shell calls look for an installed Cargo executable before fitting their
-check wrapper. Existing PATH selection wins; otherwise they use `CARGO_HOME/bin`,
-or `~/.cargo/bin` when CARGO_HOME is unset. They do not install anything, source
-shell profiles or change the engine's own PATH.
+Factory shell calls look for Cargo before wrapping a check. Cargo lookup uses
+`PATH` first, then `CARGO_HOME/bin` or `~/.cargo/bin` when `CARGO_HOME` is unset.
+The lookup leaves the engine's PATH alone and runs without installing tools or
+loading shell profiles.
 
 After a repair claims completion and verification rejects it, the agent can
 correct the check in the same conversation. Three completion reports repeating
@@ -1215,3 +1260,14 @@ A question the manager sends on comes to you the same way, with the manager's re
 
 No. A message sent while a step runs is kept on the job's notes as well as handed to the step. If the step ends before it reads it, every later step's brief carries it, so it reaches the run either way. A message sent once the job is no longer running is refused in words: `#12 is not running`.
 
+
+## Estimate and retry a failed Factory step
+
+On a compatible organization server, the job's owner can request a quote
+for the failed step with a model and a USD cap. The quote uses the job's
+current revision and expires after two minutes. A fresh quote is needed if
+the job changes before approval.
+
+Retry keeps the job, earlier finished steps, and earlier rounds. It queues
+a fresh round on the chosen model, with the approved cap limiting the job's
+remaining spend. Later steps and approvals follow the pipeline from there.

@@ -86,6 +86,13 @@ func TestAConnectionThatDoesNotCoverTheAskIsNotConnected(t *testing.T) {
 		{"exactly what is asked for", whole, true},
 		{"more than what is asked for", append(append([]string(nil), whole...), "https://example.test/auth/extra"), true},
 		{"one permission short", whole[:1], false},
+		// THE GRANT AN EARLIER BUILD RECORDED. Before the ask was narrowed to
+		// reading and sending, a sign-in was granted gmail.modify, and Google
+		// reports that as the one permission it is, never as the narrower ones
+		// inside it. Those connections must go on working without a new
+		// sign-in.
+		{"the grant from before the ask narrowed", legacyGrant(), true},
+		{"that grant without the calendar", legacyGrant()[:1], false},
 		{"a different permission entirely", []string{"https://example.test/auth/something-else"}, false},
 	}
 	for _, c := range cases {
@@ -153,7 +160,7 @@ func TestServicesReportsAccountAndConnection(t *testing.T) {
 	if !got.Connected || got.Account != "me@example.com" || got.ID != "google" || got.Name != "Google" {
 		t.Errorf("Services(): got %+v", got)
 	}
-	if len(got.Scopes) != 2 {
+	if len(got.Scopes) != 3 {
 		t.Errorf("the menu entry must carry the permissions it asks for, got %v", got.Scopes)
 	}
 }

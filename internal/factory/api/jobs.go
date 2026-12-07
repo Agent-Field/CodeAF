@@ -1,6 +1,10 @@
 package api
 
-import "github.com/Agent-Field/codeaf/internal/factory"
+import (
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
 
 // ForViewer adds facts that depend on the authenticated caller, never on UI state.
 func ForViewer(job *Job, it factory.Item, viewer string) {
@@ -14,21 +18,49 @@ func ForViewer(job *Job, it factory.Item, viewer string) {
 
 // NewJob keeps hand-off metadata in the binary; the app sends no store shape.
 type NewJob struct {
-	Repo      string             `json:"repo"`
-	Title     string             `json:"title"`
-	Text      string             `json:"text"`
-	Source    string             `json:"source,omitempty"`
-	FromRef   *factory.SourceRef `json:"from_ref,omitempty"`
-	Assignee  *string            `json:"assignee,omitempty"`
-	Start     string             `json:"start,omitempty"`
-	Pipeline  string             `json:"pipeline,omitempty"`
-	Issue     bool               `json:"issue,omitempty"`
-	Autostart bool               `json:"autostart,omitempty"`
+	Repo         string             `json:"repo"`
+	Title        string             `json:"title"`
+	Text         string             `json:"text"`
+	Source       string             `json:"source,omitempty"`
+	FromRef      *factory.SourceRef `json:"from_ref,omitempty"`
+	Assignee     *string            `json:"assignee,omitempty"`
+	Start        string             `json:"start,omitempty"`
+	Pipeline     string             `json:"pipeline,omitempty"`
+	Issue        bool               `json:"issue,omitempty"`
+	Autostart    bool               `json:"autostart,omitempty"`
+	HandoffQuote string             `json:"handoff_quote,omitempty"`
 
 	Group     string   `json:"group,omitempty"`
 	Milestone string   `json:"milestone,omitempty"`
 	Budget    *float64 `json:"budget,omitempty"`
 	SplitFrom *int     `json:"split_from,omitempty"`
+	// Workstream is the organization workstream the new job is made in: the
+	// caller must be able to edit it, and the job joins it in the same
+	// request. A job on a repository the caller reads only because the
+	// organization turned it on must name one.
+	Workstream string `json:"workstream,omitempty"`
+	// FromTask names a task of Workstream this job takes the place of
+	// (hello factory.job_from_task): the job's task keeps the task's owner,
+	// waits, due date, heading and thread, and what waited on the task waits
+	// on the job. Only someone who may change who does the task hands it, and
+	// never one that runs or is done; it is refused before the job is made.
+	FromTask string `json:"from_task,omitempty"`
+	// Folder is a folder on the factory's own computer that holds a git
+	// repository, in place of Repo: the job works in its own worktree off it
+	// and finishes on a local branch ([factory.FolderOf]). Only a Personal
+	// factory, one that lists [factory.FeatureLocalFolder], takes it.
+	Folder string `json:"folder,omitempty"`
+}
+
+const (
+	FeatureChatHandoffStart = "factory.chat_handoff.start_now"
+	ChatHandoffQuotePath    = "/v1/jobs/handoff-quote"
+)
+
+type ChatHandoffQuote struct {
+	ID        string    `json:"quote_id"`
+	CapUSD    float64   `json:"cap_usd"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // JobAction carries the read a person acted on so mutations can reject stale pages.
@@ -195,8 +227,9 @@ type JobRead struct {
 }
 
 type JobCreated struct {
-	Factory Factory `json:"factory"`
-	ID      int     `json:"id"`
+	ClientID string  `json:"client_id,omitempty"`
+	Factory  Factory `json:"factory"`
+	ID       int     `json:"id"`
 }
 
 type ActionResult struct {
@@ -269,6 +302,7 @@ var ServiceRoutes = []ServiceRoute{
 	{"POST", "/v1/jobs/{id}/" + ActsApproveVerb, ActsApproveRequest{}, ActsAnswer{}},
 	{"POST", "/v1/jobs/{id}/" + ActsDeclineVerb, ActsDeclineRequest{}, ActsAnswer{}},
 	{"GET", "/v1/repos/{owner}/{repo}/pipeline/edit-source", nil, PipelineEditSource{}},
+	{"GET", "/v1/repos/{owner}/{repo}/pipeline/last-change", nil, PipelineLastChange{}},
 	{"GET", "/v1/repos/{owner}/{repo}/read", nil, RepoRead{}},
 	{"GET", "/v1/repos/{owner}/{repo}/pipeline/prs", nil, PipelinePRs{}},
 	{"POST", "/v1/repos/{owner}/{repo}/pipeline/open-pr", PipelinePRRequest{}, PipelinePRResponse{}},
@@ -296,6 +330,7 @@ type JobBrief struct {
 	Status           string               `json:"status"`
 	Failure          string               `json:"failure,omitempty"`
 	FailureKind      string               `json:"failure_kind,omitempty"`
+	FailureDetail    string               `json:"failure_detail,omitempty"`
 	FailedAfter      string               `json:"failed_after,omitempty"`
 	Since            int                  `json:"since,omitempty"`
 	Brief            factory.BriefVersion `json:"brief"`
@@ -339,6 +374,9 @@ type BriefKeepRequest struct {
 	CostUSD float64 `json:"cost_usd,omitempty"`
 	Draft   string  `json:"draft,omitempty"`
 	Failure string  `json:"failure,omitempty"`
+	// FailureDetail are the failure's safe words for a person, kept apart
+	// from its code ([internal/stated]); never an upstream body.
+	FailureDetail string `json:"failure_detail,omitempty"`
 }
 
 // BriefKept is the job's brief after a write ended: Kept says a new version

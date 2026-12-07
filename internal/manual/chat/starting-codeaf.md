@@ -1,6 +1,6 @@
 # What codeaf is, and how you start it
 
-## What codeaf is
+## What codeaf is — how to start codeaf
 
 codeaf is a working colleague in a terminal. You talk to it in ordinary language,
 and it works in the directory you started it in — reading, writing, running
@@ -72,8 +72,9 @@ instead of silently discarding the pending work.
 | `codeaf chat --host devbox` | the chat here, the work on another machine |
 
 **The very first launch on a machine with nothing configured** begins with **choose a
-model provider**. One flat list shows every built-in provider.
-On a short terminal the key hint yields before any provider row.
+model provider**. The chooser puts the built-in providers in one list.
+On a short terminal the key hint yields first, and the list scrolls as you move
+the selection.
 The chosen provider's connection screen follows, then the chat model and daily limit.
 Ollama asks for no key. OpenRouter and Codex say `enter connects in browser` on their
 connection screens and wait for Enter before opening sign-in. `alt+left` returns to provider choice; `esc` skips an idle setup
@@ -774,7 +775,7 @@ second terminal while codeaf is running.
 the screen.** That is on purpose: codeaf takes over the whole terminal, so a warning
 printed to it would land spliced into the middle of what you are typing and be gone with
 the next redraw. It holds internal warnings, recovered internal faults with their stacks,
-and notes about things codeaf fell back from — the kind of thing to send along if you are
+notes about things codeaf fell back from, and the cause of a save that failed at quit — the kind of thing to send along if you are
 reporting something odd. The redirect lasts exactly as long as the conversation is up, and
 ordinary output goes back to the terminal when you quit.
 
@@ -838,13 +839,13 @@ reaches a conversation when you next open it or switch models;
 `OPENROUTER_API_KEY` still wins. `your key was not accepted for this model` means
 the provider refused the key; doctor helps find the source to replace.
 
-## Chats on another computer and hosted sync storage
+## Chats on another computer and hosted relay storage
 
-Pairing and live `--at` access work while hosted sync storage is off. Hosted storage is off by default while its privacy terms are being finished, so chats are not stored on the sync service until approval; they still move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). After pairing, request access in Settings → Devices → sync storage → enter. The panel shows the public request code and link as well as opening a browser. Sync starts by itself after a background reading sees approval; `/status` refreshes it without holding up the chat. A self-hosted `codeaf relay --store <directory>` needs no request.
+Pairing and live `--at` access work while hosted relay storage is off. Hosted storage is off by default while its privacy terms are being finished, so chats are not stored on the relay until approval; they still move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). After pairing, request access in Settings → Devices → relay storage → enter. The panel shows the public request code and link as well as opening a browser. Sync starts by itself after a background reading sees approval; `/status` refreshes it without holding up the chat. A self-hosted `codeaf relay --store <directory>` needs no request.
 
-## Sync storage is off — a notice in an open chat
+## Relay storage is off — a notice in an open chat
 
-A paired account with storage off sees one of two notices once when a chat first tries to sync. While blind pass-through carries your chats it says `chats move between your computers by blind pass-through while both run codeaf; keys, memories, teams and preferences wait for sync storage (request access in Settings under Devices)`, because the chats are not stuck and only what needs the sync service's storage waits. When blind pass-through is off or unavailable (see *Turn off blind pass-through*), it says `sync storage is off for this account, so chats stay on this computer; request access in Settings under Devices`. If access is withdrawn after syncing starts, the chat shows it once again. This appears in the window showing the chat, including an already-open window. Your chats keep saving on this computer.
+A paired account with storage off sees one of two notices once when a chat first tries to sync. While blind pass-through carries your chats it says `chats move between your computers by blind pass-through while both run codeaf; keys, memories, teams and preferences wait for relay storage (request access in Settings under Devices)`, because the chats are not stuck and only what needs the relay's storage waits. When blind pass-through is off or unavailable (see *Turn off blind pass-through*), it says `relay storage is off for this account, so chats stay on this computer; request access in Settings under Devices`. If access is withdrawn after syncing starts, the chat shows it once again. This appears in the window showing the chat, including an already-open window. Your chats keep saving on this computer.
 
 ## Starting after an upgrade — standing orders and rules from an earlier version
 

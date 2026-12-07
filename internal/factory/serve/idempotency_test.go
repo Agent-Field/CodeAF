@@ -100,3 +100,17 @@ func TestIdempotencySurvivesRestartSerializesServersAndExpiresAt24Hours(t *testi
 		t.Fatalf("key did not expire: %d %s", r.Code, r.Body)
 	}
 }
+
+// keyedRequestFrom is keyedRequest sent from peer, with an Authorization
+// header when one is given.
+func keyedRequestFrom(h http.Handler, peer, path, body, key string, authorization ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", path, strings.NewReader(body)).WithContext(context.WithValue(context.Background(), verbContextKey{}, "request"))
+	r.RemoteAddr = peer
+	r.Header.Set("Idempotency-Key", key)
+	for _, value := range authorization {
+		r.Header.Set("Authorization", value)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,6 +74,24 @@ func TestSpendByRepoPlacesEachJobOnItsRunsStartDayForWhatTheCallerCanSee(t *test
 	for _, bad := range []string{"", "?from=2026-10-01", "?to=2026-10-31", "?from=2026-10-31&to=2026-10-01", "?from=2025-11-01&to=2026-11-02", "?from=10/01/2026&to=2026-10-31"} {
 		read("floor-secret", bad, 422)
 	}
+	for _, tc := range []struct {
+		token string
+		total float64
+	}{{"floor-secret", 3}, {priya, 0}} {
+		w := identityRequest(h, "GET", "/v1/phone/spend/today", "", tc.token, nil)
+		var today struct {
+			TodayUSD float64  `json:"today_usd"`
+			Currency string   `json:"currency"`
+			Day      string   `json:"day"`
+			Limit    string   `json:"limit"`
+			Cap      *float64 `json:"cap_usd"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &today) != nil ||
+			today.TodayUSD != tc.total || today.Currency != "USD" || today.Day != "2026-11-01" ||
+			today.Limit != "none" || today.Cap != nil {
+			t.Fatalf("phone daily spend: %d %s", w.Code, w.Body)
+		}
+	}
 	// A clock in the process's Local zone names the zone it was read from;
 	// a name nothing can resolve is left off rather than answered as "Local".
 	h.config.Now = func() time.Time { return time.Now().In(time.Local) }
@@ -88,5 +107,53 @@ func TestSpendByRepoPlacesEachJobOnItsRunsStartDayForWhatTheCallerCanSee(t *test
 	}
 	if w := identityRequest(h, "POST", "/v1/spend/repos"+october, "", "floor-secret", nil); w.Code != 405 {
 		t.Fatalf("POST = %d", w.Code)
+	}
+}
+
+// A PERSONAL JOB ON A FOLDER ON THIS COMPUTER IS SPEND LIKE ANY OTHER: its
+// receipt counts in the repository and the model split under the folder's
+// name, never its absolute path, and a viewer who cannot see the folder's job
+// sees neither its dollars nor its name.
+func TestSpendCountsAFolderJobUnderTheFoldersName(t *testing.T) {
+	h, clock, g := visibilityFloor(t, map[string]map[string]bool{"priya": {"acme/api": true}})
+	priya := signViewer(t, h, g, clock, "priya")
+	h.config.Now = func() time.Time { return time.Date(2026, time.November, 1, 9, 0, 0, 0, time.UTC) }
+	day := time.Date(2026, time.October, 3, 10, 0, 0, 0, time.UTC)
+	flash := []factory.ModelUse{{Model: "deepseek/deepseek-v4.1-flash", USD: .12, Calls: 61, Input: 1000, Output: 200}}
+	snapshot := factory.Snapshot{Repos: []factory.Repo{{Name: "acme/api"}}, Items: []factory.Item{
+		{ID: 1, Repo: "acme/api", State: factory.StateShipped, Stream: &factory.Stream{Started: day, Spent: .5}},
+		{ID: 2, Repo: "/home/someone/src/compass", State: factory.StateShipped, Stream: &factory.Stream{Started: day, Spent: .12, Models: flash}},
+	}}
+	h.seam.Load = func() (factory.Snapshot, error) { return snapshot, nil }
+	get := func(token, path string, out any) string {
+		t.Helper()
+		w := identityRequest(h, "GET", path+"?from=2026-10-01&to=2026-10-31", "", token, nil)
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatalf("GET %s = %d %s", path, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	var repos api.SpendByRepo
+	body := get("floor-secret", "/v1/spend/repos", &repos)
+	want := []api.RepoSpend{{Repo: "acme/api", SpentUSD: .5, Jobs: 1}, {Repo: "compass", SpentUSD: .12, Jobs: 1}}
+	if !reflect.DeepEqual(repos.Repos, want) || repos.TotalUSD != .62 {
+		t.Fatalf("owner's repos = %+v, want %+v totalling 0.62", repos, want)
+	}
+	var models api.SpendByModel
+	body += get("floor-secret", "/v1/spend/models", &models)
+	if len(models.Models) != 1 || models.Models[0].Model != "deepseek/deepseek-v4.1-flash" || models.Models[0].CostUSD != .12 || models.Models[0].Jobs != 1 || models.Models[0].Calls != 61 {
+		t.Fatalf("owner's models = %+v, want the folder job's flash calls", models)
+	}
+	if models.UnknownUSD != .5 {
+		t.Fatalf("unknown = %g, want the repo job's unrecorded 0.5", models.UnknownUSD)
+	}
+	repos, models = api.SpendByRepo{}, api.SpendByModel{}
+	body += get(priya, "/v1/spend/repos", &repos)
+	body += get(priya, "/v1/spend/models", &models)
+	if repos.TotalUSD != .5 || len(models.Models) != 0 {
+		t.Fatalf("priya sees the folder job: repos %+v models %+v", repos, models)
+	}
+	if strings.Contains(body, "/home/") {
+		t.Fatalf("spend answered a folder's path: %s", body)
 	}
 }

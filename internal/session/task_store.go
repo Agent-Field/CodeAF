@@ -82,6 +82,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/effort"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/fsreplace"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
@@ -271,6 +272,10 @@ type taskRecord struct {
 	// siblings ever saw. Additive: a checkpoint written before it existed decodes
 	// without it and seals exactly as it always did.
 	Frozen string `json:"groundFrozen,omitempty"`
+	// Tests is the node's last worker's test receipts ([TaskNode.tests]), so a
+	// resumed copy still says what its tests said. Absent on a checkpoint
+	// written before they were recorded.
+	Tests []factory.TestCounts `json:"tests,omitempty"`
 	// Family is the checks this node owns for the family it handed out
 	// ([TaskNode.Family]). It is here because the parent's own check is made
 	// after every part is home, which can be a different process from the one
@@ -782,7 +787,11 @@ type runRecord struct {
 	Unreachable         bool              `json:"unreachable,omitempty"`
 	RanElsewhere        bool              `json:"ran_elsewhere,omitempty"`
 	RecoveredCompletion bool              `json:"recoveredCompletion,omitempty"`
-	CrewState           *TaskCrewRecord   `json:"crewState,omitempty"`
+	RetriedAs           uint64            `json:"retriedAs,omitempty"`
+	// Brief is the instructions the run was given, kept so a row that failed
+	// or stopped can be retried, and says so, after a reopen ([runRowOffersRetry]).
+	Brief     string          `json:"brief,omitempty"`
+	CrewState *TaskCrewRecord `json:"crewState,omitempty"`
 
 	ID     uint64 `json:"id"`
 	Run    string `json:"run,omitempty"`
@@ -827,6 +836,12 @@ type runRecord struct {
 	WorkspaceSet *WorkspaceSet     `json:"workspaceSet,omitempty"`
 	Copy         *TaskCopyRecord   `json:"copy,omitempty"`
 	PendingRun   *PendingRunRecord `json:"pendingRun,omitempty"`
+	// Waiting and WaitingWhy are a queued row's hold as it was last said, so
+	// the saved row of a task that sat queued says why. They are written and
+	// not read back: a row that was queued when its process went away comes
+	// back interrupted ([runRowNotice]), and the hold it had is over.
+	Waiting    string `json:"waiting,omitempty"`
+	WaitingWhy string `json:"waitingWhy,omitempty"`
 	// Park is A HAND-OFF WAITING ON A MODEL (taskrouting.go): why no role
 	// could be seated and what starting it again needs. A queued row that
 	// carries it comes back waiting, its Ask standing, rather than interrupted;
@@ -1260,6 +1275,8 @@ func runRowRecord(notice TaskNotice) runRecord {
 		Copy:                notice.Copy,
 		WorkspaceSet:        cloneWorkspaceSet(notice.WorkspaceSet),
 		PendingRun:          notice.PendingRun,
+		Waiting:             notice.Waiting,
+		WaitingWhy:          notice.WaitingWhy,
 		Park:                notice.park.bounded(),
 		Ending:              notice.Ending,
 		Branch:              notice.Branch,
@@ -1270,6 +1287,8 @@ func runRowRecord(notice TaskNotice) runRecord {
 		GroundHeld:          notice.GroundHeld,
 		PlanTask:            notice.PlanTask,
 		RecoveredCompletion: notice.RecoveredCompletion,
+		RetriedAs:           notice.RetriedAs,
+		Brief:               notice.Brief,
 	}
 }
 
@@ -1324,6 +1343,8 @@ func runRowNotice(record runRecord) TaskNotice {
 		GroundHeld:          record.GroundHeld,
 		PlanTask:            record.PlanTask,
 		RecoveredCompletion: record.RecoveredCompletion,
+		RetriedAs:           record.RetriedAs,
+		Brief:               record.Brief,
 	}
 	if record.CrewState != nil && record.CrewState.Routed {
 		decision := record.CrewState.Decision
@@ -1426,6 +1447,7 @@ func (n *TaskNode) recordLocked() taskRecord {
 		CheckBase:      n.CheckBase,
 		Universe:       n.Universe,
 		Frozen:         n.Frozen,
+		Tests:          append([]factory.TestCounts(nil), n.tests...),
 		Family:         n.Family,
 		Checks:         n.Checks,
 		FamilyDeclared: n.FamilyDeclared,
@@ -1513,15 +1535,23 @@ func loadTaskCheckpoint(path string) (taskDocument, bool) {
 		}
 		return taskDocument{}, false
 	}
-	document, err := decodeTasks(content)
+	document, err := decodeTaskCheckpoint(path, content)
 	if err != nil {
 		log.Printf("session: ignoring corrupt task checkpoint %s: %v", path, err)
 		return taskDocument{}, false
 	}
+	return filterDeletedDocument(document, taskDeletions(filepath.Join(filepath.Dir(path), placeTranscript))), true
+}
+
+func decodeTaskCheckpoint(path string, content []byte) (taskDocument, error) {
+	document, err := decodeTasks(content)
+	if err != nil {
+		return taskDocument{}, err
+	}
 	if codec, sealed := checkpointCodec(path); sealed {
 		document = document.mapPaths(codec.resolve)
 	}
-	return filterDeletedDocument(document, taskDeletions(filepath.Join(filepath.Dir(path), placeTranscript))), true
+	return document, nil
 }
 
 // recordOwesAcceptance reports whether a node record is one this file should
@@ -1973,8 +2003,11 @@ func (a *Agent) recoverTasks() {
 	}
 	// CONTINUE — the same frontier every other transition turns. A queued node
 	// whose prerequisites are done starts now; one whose prerequisite was
-	// interrupted fails through the cascade that already exists.
-	graph.runFrontier()
+	// interrupted fails through the cascade that already exists. A held open
+	// leaves the frontier still until the person's Continue (resume_quit.go).
+	if !a.holdRecovered(heldFrontier) {
+		graph.runFrontier()
+	}
 	// A saved naming failure is not an earned name. Retry only those rows from
 	// their saved briefs; reopening never renames valid work or reruns a task.
 	for _, record := range document.Nodes {
@@ -2382,6 +2415,7 @@ func restoreNode(graph *TaskGraph, record taskRecord) *TaskNode {
 		CheckBase:      record.CheckBase,
 		Universe:       record.Universe,
 		Frozen:         record.Frozen,
+		tests:          record.Tests,
 		Family:         record.Family,
 		Checks:         record.Checks,
 		FamilyDeclared: record.FamilyDeclared,

@@ -106,7 +106,7 @@ func features(hello map[string]any) []any {
 // engine without collections answers its methods unknown_method.
 func TestCollectionsFeatureFollowsTheEngine(t *testing.T) {
 	w, _ := startCollectorWire(t)
-	if got := features(w.next()); len(got) != 3 || got[0] != "x" || got[1] != FeatureAgentEffortRungs || got[2] != FeatureCollections {
+	if got := features(w.next()); len(got) != 4 || got[0] != "x" || got[1] != FeatureHelloMethods || got[2] != FeatureAgentEffortRungs || got[3] != FeatureCollections {
 		t.Fatalf("features = %v", got)
 	}
 	plain := startWire(t, &fakeEngine{})

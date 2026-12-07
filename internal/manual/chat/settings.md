@@ -82,7 +82,7 @@ positive: on shows contextual tips, off hides them. Keyboard instructions and
 setting explanations stay visible either way. **Completed tool details** offers
 **collapsed** or **expanded** without changing the meaning of an existing profile.
 
-**Settings → General → share teams** is on by default for paired computers. On the hosted sync service sharing needs sync storage approval (Settings → Devices → sync storage). It
+**Settings → General → share teams** is on by default for paired computers. On the hosted relay sharing needs relay storage approval (Settings → Devices → relay storage). It
 shares teams, their members and settings, and recent Traffic as read-only history.
 The choice stays on each computer. Turning it off on either computer stops sharing
 between them: that computer stops sending and receiving teams and Traffic. What
@@ -91,7 +91,7 @@ history is hidden while sharing is off and is kept for when it is turned back
 on. Unpaired computers are unaffected. A missing or empty choice reads on; a
 damaged configuration or invalid value reads off, as shown in Settings.
 
-**Settings → General → idle handoff** (`idle_handoff`, environment `CODEAF_IDLE_HANDOFF`) is **off by default**. While off, open idle chats keep renewing their hold and released remote chats use **Continue here**. Turn it on in Settings or with `CODEAF_IDLE_HANDOFF=1` so paired idle chats release their hold about 2 seconds after upload and released shared chats open directly on Home and through `agents.open` (`can_open`).
+**Settings → General → idle handoff** (`idle_handoff`, environment `CODEAF_IDLE_HANDOFF`) is **off by default**. While off, open idle chats keep renewing their hold and released remote chats use **Move here**. Turn it on in Settings or with `CODEAF_IDLE_HANDOFF=1` so paired idle chats release their hold about 2 seconds after upload and released shared chats open directly on Home and through `agents.open` (`can_open`).
 
 ## AI teams settings versus an individual AI team
 
@@ -212,12 +212,23 @@ receipts replace estimates only for the token components they actually report.
 There is no practice limit any more: codeaf no longer practises on its own, and
 `/budget practice` answers with exactly that.
 
+## Afi mail triage in desktop Settings — turn background Gmail reading on or off
+
+**Afi mail triage** (`afi.mail_triage`) is off by default. Turning it on lets Afi
+check your connected Google Calendar and read new Gmail in the background. Afi
+sends the sender, recipients, subject and text to its `afi` model through
+OpenRouter or your local model to sort and summarize the mail. The switch takes
+effect without a restart. Turning it off stops new reading and keeps saved
+threads and memory. Change this switch yourself in the desktop app's Settings.
+`CODEAF_AFI_BRAIN=1` pins triage on for the run.
+`CODEAF_AFI_BRAIN=0` pins it off and disables the whole Afi brain for the run.
+
 ## Knowledge model for background learning
 
 Settings → Models has a **knowledge** model choice (`knowledge.model`).
-It controls the OpenRouter model used to extract, organize and review project
-knowledge, separately from your conversation and task models. The default is
-`deepseek/deepseek-v4.1-flash`. Clearing the choice restores that default.
+It controls the model used to extract, organize and review project
+knowledge. Left empty — the default — it follows the model you chose to talk
+to. Clearing the choice goes back to following it.
 
 A saved change applies to the next compilation without restarting your chats.
 A compilation already running finishes with its original model. The compiler
@@ -247,14 +258,36 @@ malformed JSON still reports an error. Spending-limit reads and settings writes
 continue to refuse unreadable files unless an explicit daily-limit override supplies
 the spending authority.
 
-## Devices — sync storage, off or on, and request access
+## Devices — relay storage (it used to be called sync storage), off or on, and request access
 
-Hosted sync storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence and live `--at` still work. After pairing, press enter on **Settings → Devices → sync storage** to ask for approval. A self-hosted sync service with `--store` needs no request.
+Hosted relay storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence, remote control (once it is turned on) and live `--at` still work. After pairing, press enter on **Settings → Devices → relay storage** to ask for approval. A self-hosted relay with `--store` needs no request.
 
-A paired account whose service reports storage permission has a **sync storage** row showing **on** or **off**. While **off**, press Enter (`enter request access`) to open a pre-filled GitHub issue. The panel also shows the public request code and link if no browser opens. The code is your identity id (`id_` and 32 hex digits), safe to post and granting nothing by itself. Choosing this row in Settings search clears the search and opens Devices. While **off**, Enter also requests access. While **on**, it opens Devices without offering or making a request. The row is absent with sync off, before pairing, or when the service answers without storage permission. A window already open when you pair checks for the answer within about a minute; an open Settings page then updates its row automatically. The first `/status` after pairing shows the cached dim line `sync storage  off` while storage is off.
+A paired account whose service reports storage permission has a **relay storage** row showing **on** or **off**. While **off**, press Enter (`enter request access`) to open a pre-filled GitHub issue. The panel also shows the public request code and link if no browser opens. The code is your identity id (`id_` and 32 hex digits), safe to post and granting nothing by itself. Choosing this row in Settings search clears the search and opens Devices. While **off**, Enter also requests access. While **on**, it opens Devices without offering or making a request. The row is absent with sync off, before pairing, or when the service answers without storage permission. A window already open when you pair checks for the answer within about a minute; an open Settings page then updates its row automatically. The first `/status` after pairing shows the cached dim line `relay storage  off` while storage is off.
+
+**Settings → Devices → remote control** (`remote_control`, environment `CODEAF_REMOTE_CONTROL`) stands below the computers and the add row, and is **off by default**. It lets another computer of yours open this computer's running chats and, if you allow it, type into them; Enter turns it on or off, and it applies at once. `CODEAF_REMOTE_CONTROL=1` turns it on for a launch and wins over the row. The row appears once the computer list has loaded and is absent when devices cannot work here. The page *Remote control* has the rest.
 
 ## Why Settings says held by an environment variable
 
 A row controlled at launch says `held by <variable> — unset it to change this here`.
 The name is the spelling that supplied the value. Unset that variable and start again
 to change the row in Settings. See Starting codeaf, “The old name”, for older spellings.
+
+## Save an MCP server's address and access
+
+In Connections, a desktop client can save an MCP server by name and address.
+Access is saved for that server as Yes, Ask first or Off. Saving the settings
+does not contact the server or start its tools.
+
+## Connect a custom MCP server on desktop
+
+Save a server with an HTTP endpoint or choose stdio for a local command. The
+connection takes headers for HTTP or a command, arguments and environment
+variables for stdio. The desktop keeps the connection values in the profile's
+private credential store. Open the server to fetch its current tool list, then
+enable the individual tools you want to use. The server's access setting governs
+those tools. Off prevents tool discovery and use. Removing the server also
+clears its stored connection.
+
+## Add, edit or forget a personal Memory note in Settings
+
+In Settings → Memory, Add a note saves your words as a personal note. Edit and Forget apply to the revision you read. If another change has moved that revision, reopen the note before saving. Adding and editing use your profile's remember permission. These actions do not call a model.

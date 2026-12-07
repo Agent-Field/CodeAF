@@ -171,6 +171,38 @@ func TestAvoidingGrantsEverythingBesideTheAvoidedPath(t *testing.T) {
 	}
 }
 
+// A folder on the way to the avoided path that can be passed through but not
+// listed must not end the walk: the grants BELOW it are still the chat's own
+// files, and losing them made a hosted chat's commands unable to read its own
+// git settings (P1 item 0, found on the first run of the hosted smoke).
+func TestAvoidingKeepsGrantingBelowAFolderItCannotList(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root lists every folder")
+	}
+	root := canon(t, t.TempDir())
+	for _, d := range []string{"people/p/chat/home/keep", "people/p/chat/home/secret"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "people", "p", "chat", "home", "settings"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "people"), 0o711); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "people"), 0o700) })
+	var got []string
+	for p := range avoiding(root, []string{filepath.Join(root, "people", "p", "chat", "home", "secret")}) {
+		rel, _ := filepath.Rel(root, p)
+		got = append(got, rel)
+	}
+	sort.Strings(got)
+	if strings.Join(got, " ") != "people/p/chat/home/keep people/p/chat/home/settings" {
+		t.Fatalf("grants %q", got)
+	}
+}
+
 func TestTheSeatbeltFenceProfileRefusesWhatTheFenceRefuses(t *testing.T) {
 	f, home, main, work := fenceFixture(t, FenceAllow{})
 	profile := fenceProfile(f)
@@ -207,5 +239,100 @@ func TestTheRefusalIsOneSentenceAddedOnce(t *testing.T) {
 		if strings.Contains(strings.ToLower(FenceLine+FencePartialLine+FenceDegradedLine), banned) {
 			t.Errorf("a person-facing line says %q", banned)
 		}
+	}
+}
+
+// A run whose state is in one codeaf folder can still be started by a person
+// whose own codeaf folder holds the command line's keys; that folder's secrets
+// are hidden from the run too, and its ordinary files are not.
+func TestAFenceHidesAnotherCodeafHomesSecretsToo(t *testing.T) {
+	base := t.TempDir()
+	home, mine, theirs := filepath.Join(base, "home"), filepath.Join(base, "app-state"), filepath.Join(base, "home", ".codeaf")
+	work := filepath.Join(base, "work")
+	for _, d := range []string{home, mine, theirs, work} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(mine, "config.json"), filepath.Join(theirs, "config.json"),
+		filepath.Join(theirs, "credentials.json"), filepath.Join(theirs, "chat.log"),
+	} {
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := NewFence(FenceOptions{Root: work, Home: home, CodeafHome: mine, OtherCodeafHomes: []string{theirs, ""}, StateDir: filepath.Join(base, "state")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{filepath.Join(mine, "config.json"), filepath.Join(theirs, "config.json"), filepath.Join(theirs, "credentials.json")} {
+		if !contains(f.Hidden, canon(t, want)) {
+			t.Errorf("%s is not hidden: %q", want, f.Hidden)
+		}
+	}
+	if contains(f.Hidden, canon(t, filepath.Join(theirs, "chat.log"))) {
+		t.Error("an ordinary file in the other codeaf folder is hidden")
+	}
+}
+
+// A CLOSED STORE IS CLOSED ON A MAC TOO (integrator review): the profile
+// denies the store by its path, then opens its job areas, and then lets the
+// step write its own checkout and receipts there, in that order, since the
+// last rule that matches wins.
+func TestTheSeatbeltProfileClosesTheStoreAndReopensItsJobAreas(t *testing.T) {
+	store := "/Users/p/.codeaf/v3/factory"
+	f := &Fence{Root: store + "/work/7", Tmp: "/s/tmp", Cache: "/s/cache", Writable: []string{store + "/runs/7.jsonl.checks"},
+		Hidden: []string{store}, Closed: []string{store}, Reopened: []string{store + "/work", store + "/repos", store + "/runs/7.jsonl.checks"}}
+	profile := fenceProfile(f)
+	deny := strings.Index(profile, "(deny file-read* file-write*\n    (subpath \""+store+"\")")
+	reopen := strings.Index(profile, "(allow file-read*\n    (subpath \""+store+"/work\")")
+	write := strings.LastIndex(profile, "(subpath \""+store+"/work/7\")")
+	if deny < 0 || reopen < deny || write < reopen {
+		t.Fatalf("deny %d, reopen %d, write %d in:\n%s", deny, reopen, write, profile)
+	}
+}
+
+// A WRITE GRANT INSIDE THE STORE DOES NOT REOPEN IT (integrator review): on
+// macOS the closed store's writable paths are granted again after its deny,
+// so only one the store leaves open may be; any other stays closed.
+func TestTheSeatbeltProfileWritesOnlyTheStoresOpenEntries(t *testing.T) {
+	store := "/Users/p/.codeaf/v3/factory"
+	f := &Fence{Root: store + "/work/7", Tmp: "/s/tmp", Cache: "/s/cache", Writable: []string{store + "/runs/7.jsonl.checks", store + "/ledger"},
+		Hidden: []string{store}, Closed: []string{store}, Reopened: []string{store + "/work", store + "/runs/7.jsonl.checks"}}
+	profile := fenceProfile(f)
+	deny := strings.Index(profile, "(deny file-read* file-write*\n    (subpath \""+store+"\")")
+	if deny < 0 || strings.Contains(profile[deny:], `(subpath "`+store+`/ledger")`) {
+		t.Fatalf("a write grant reopened the store's ledger:\n%s", profile)
+	}
+}
+
+// t-fif7: a factory step's fence lets a headless browser start, which needs
+// its one Mach rendezvous service and its own children's process info, and
+// widens nothing else: no other service may be registered, no process outside
+// the sandbox read, and the keychain, the hidden folders and the container
+// sockets stay refused as before.
+func TestTheSeatbeltFenceLetsAHeadlessBrowserStartAndNothingMore(t *testing.T) {
+	f, home, _, _ := fenceFixture(t, FenceAllow{})
+	profile := fenceProfile(f)
+	for _, want := range []string{
+		`(allow mach-register
+    (global-name-regex #"\.MachPortRendezvousServer\.[0-9]+$"))`,
+		"(allow process-info* (target same-sandbox))",
+		`(global-name "com.apple.SecurityServer")`,
+		quote(canon(t, filepath.Join(home, ".ssh"))),
+		`(remote unix-socket (path-literal "/var/run/docker.sock"))`,
+	} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("profile lacks %s", want)
+		}
+	}
+	for _, wider := range []string{"(allow mach-register)", "(allow process-info*)", "(allow mach-register\n    (global-name-regex #\".*\"))", "(allow default)"} {
+		if strings.Contains(profile, wider) {
+			t.Errorf("profile grants %s", wider)
+		}
+	}
+	if strings.Count(profile, "(allow file-write*") != 1 || strings.Count(profile, "(allow network") != 1 {
+		t.Errorf("the browser's rules changed what the step may write or reach:\n%s", profile)
 	}
 }

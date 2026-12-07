@@ -15,6 +15,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/shell"
 )
 
+const desktopHomebrewQuestion = "the agent says gh or brew is command not found in the desktop app, why is Homebrew missing from PATH"
+
 // RETRIEVAL IS THE FEATURE, NOT THE PAGES.
 //
 // The chat manual is only worth having if a question asked in a person's own
@@ -34,6 +36,187 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		page     string
 	}{
 		{"how do I give you my API key safely", "giving-a-password-or-token"},
+		{"what is My space", "my-space"},
+		{"is there a private place for me inside the organization", "my-space"},
+		{"can the org admin see what is in my space", "my-space"},
+		{"who pays for my chats in the organization", "my-space"},
+		{"my space chat says this month's limit is reached", "my-space"},
+		{"does a chat in the organization keep going if I close my laptop", "my-space"},
+		{"can I make a task in My space", "my-space"},
+		{"how do I move a document from my space into a workstream", "my-space"},
+		{"undo moving a file out of my space into a workstream", "my-space"},
+		{"how do I make my own agent in the organization", "organization-agents"},
+		{"share my agent into a workstream so the team can use it", "organization-agents"},
+		{"can the operator see my agents", "organization-agents"},
+		{"can my shared agent do a task in the workstream", "organization-agents"},
+		{"is there a shared library in my organization", "organization-library"},
+		{"how do I add a document to the org library", "organization-library"},
+		{"can everyone in the organization read the library pages", "organization-library"},
+		{"can the chat look things up in the organization library", "organization-library"},
+		{"remove a page from the organization library", "organization-library"},
+		{"upload our brand voice file to the organization library", "organization-library"},
+		{"how does an agent get on the organization's list", "organization-agents"},
+		{"does the factory prove to AgentField that a run is its own", "factory-agentfield"},
+		{"my job says AgentField did not accept this factory's proof that the run is its own", "factory-agentfield"},
+		{"AgentField needs this factory to show the run is its own and the link is not up", "factory-agentfield"},
+		{"the proof that the run is its own had run out, what do I do", "factory-agentfield"},
+		{"approve an agent for everyone in the organization", "organization-agents"},
+		{"chat with my Copywriter agent instead of Afi", "organization-agents"},
+		{"which agents can a task in this workstream be given to", "organization-agents"},
+		{"run the workstream agent on the organization's server instead of a laptop", "organization-workstream-agent"},
+		{"does the server's Afi know what today's date is in my time zone", "organization-workstream-agent"},
+		{"where do I put the organization's model key for the server", "organization-workstream-agent"},
+		{"what can't the agent do on the driver's laptop", "organization-workstream-agent"},
+		{"can Afi draw a canvas in an organization workstream", "organization-workstream-agent"},
+		{"ask the server's Afi for a social launch card set on a canvas", "organization-workstream-agent"},
+		{"where does a canvas Afi made in the organization show up", "organization-workstream-agent"},
+		{"who can change a workstream's people and rules", "workstream-people-and-rules"},
+		{"how do I start a new workstream", "workstream-new-setup"},
+		{"Afi proposed a card for my workstream, what does Create workstream do", "workstream-new-setup"},
+		{"can I set up a workstream myself without Afi", "workstream-new-setup"},
+		{"who is told when I create a workstream", "workstream-new-setup"},
+		{"do workstream tasks start automatically when what they depend on is done", "organization-workstream-tasks"},
+		{"hold a workstream task for my Start instead of starting automatically", "organization-workstream-tasks"},
+		{"I answered the question on a task that still waits on other work, why did it not start", "organization-workstream-tasks"},
+		{"how do I invite someone to my organization by email", "inviting-people"},
+		{"how do I start a new organization", "organization-start"},
+		{"can Afi set up my whole organization for me", "organization-start"},
+		{"the set-up button failed halfway, what now", "organization-start"},
+		{"I want to set up the organization by hand without Afi", "organization-start"},
+		{"what is still to set up on Work", "organization-start"},
+		{"what does org_propose_setup do", "organization-start"},
+		{"can I give a task to someone who hasn't joined yet", "inviting-people"},
+		{"the invite link expired, how do I send it again", "inviting-people"},
+		{"does the server send the invite email", "inviting-people"},
+		{"what happens to someone's tasks when I remove them from the organization", "inviting-people"},
+		{"I invited someone and they never joined, what happens to their task", "inviting-people"},
+		{"who answers my questions when I'm on holiday", "workstream-people-and-rules"},
+		{"how do I get fewer asks, can Afi stop asking me about wording", "workstream-people-and-rules"},
+		{"Afi suggests loosening the rule, what does Not now do", "workstream-people-and-rules"},
+		{"who is doing this task, Afi or an agent?", "organization-workstream-tasks"},
+		{"delete a workstream task and undo it", "organization-workstream-tasks"},
+		{"do files stay when I delete a workstream task", "organization-workstream-tasks"},
+		{"how do I change who does a task", "organization-workstream-tasks"},
+		{"afi gave marco's review to me instead of him", "organization-workstream-tasks"},
+		{"give a task to afi and take it back", "organization-workstream-tasks"},
+		{"what does Your chat mean on a task", "organization-workstream-tasks"},
+		{"why does Afi's task say asks you and not running", "organization-workstream-tasks"},
+		{"control click to select several tasks with the Afi pane open", "organization-workstream-tasks"},
+		{"hand a task from Afi to Lena", "organization-workstream-tasks"},
+		{"what does for Marco mean on a task row", "organization-workstream-tasks"},
+		{"can Afi see my chats in a workstream", "workstream-chats-and-tools"},
+		{"does leaving a chat stop what it is doing", "workstream-chats-and-tools"},
+		{"can I start a chat in my organization's workstream", "workstream-chats-and-tools"},
+		{"can I put a workstream inside another workstream", "workstream-people-and-rules"},
+		{"how much can an agent spend before it asks me in a workstream", "workstream-people-and-rules"},
+		{"what happens to someone's tasks when I remove them from a workstream", "workstream-people-and-rules"},
+		{"what does the orange dot with a number next to a workstream mean", "workstream-people-and-rules"},
+		{"how many things are waiting on me in each workstream", "workstream-people-and-rules"},
+		{"add an automation to my workstream every Monday", "workstream-people-and-rules"},
+		{"why does this workstream task say it came from an automation", "workstream-people-and-rules"},
+		{"can a workstream automation run when a release ships", "workstream-people-and-rules"},
+		{"does my organization automation run on my laptop with a shell", "workstream-people-and-rules"},
+		{"can my teammates see the automations in our organization workstream", "workstream-people-and-rules"},
+		{"what happens to running tasks when I archive a workstream", "workstream-people-and-rules"},
+		{"keep files in the parent when I archive a workstream inside it", "workstream-people-and-rules"},
+		{"my mac went to sleep, is my workstream work lost", "workstream-people-and-rules"},
+		{"can the server's workstream agent run commands or change the repository", "organization-workstream-agent"},
+		{"where did my workstream pages and sources go", "workstream-files"},
+		{"how do I restore a file I deleted from a workstream", "workstream-files"},
+		{"can Afi edit my document directly or only suggest", "workstream-files"},
+		{"who can see my chats inside a workstream", "workstream-chats-and-tools"},
+		{"can my teammates see the name of my chat in the workstream", "workstream-chats-and-tools"},
+		{"why did the agent not do what the comment asked", "workstream-chats-and-tools"},
+		{"does every chat in a workstream turn into a task", "workstream-chats-and-tools"},
+		{"why did Afi make so many tiny tasks", "workstream-chats-and-tools"},
+		{"how many tasks does Afi break big work into", "workstream-chats-and-tools"},
+		{"where do the steps of a task go", "workstream-chats-and-tools"},
+		{"how do I steer the agent on a workstream task", "organization-workstream-tasks"},
+		{"where did the Tell Afi box under Working go", "organization-workstream-tasks"},
+		{"how do I switch the task box from comment to tell afi", "organization-workstream-tasks"},
+		{"Afi proposed tasks as cards, how do I add them", "organization-workstream-agent"},
+		{"nothing happened after Afi planned the tasks, where are they", "organization-workstream-agent"},
+		{"who is told when I add Afi's tasks", "organization-workstream-agent"},
+		{"how do I change a task afi already finished without reopening it", "organization-workstream-tasks"},
+		{"what does Revise with this do", "organization-workstream-tasks"},
+		{"will afi make a chat to coordinate the plan on the org server", "organization-workstream-tasks"},
+		{"see what the agent is doing on a task in my workstream", "organization-workstream-tasks"},
+		{"who can see the working conversation of a task", "organization-workstream-tasks"},
+		{"what does a good task brief need goal deliverable acceptance", "organization-workstream-tasks"},
+		{"does the next agent get the release notes the earlier task wrote", "organization-workstream-tasks"},
+		{"what is the hand-off note when a task is done", "organization-workstream-tasks"},
+		{"the agent can't do the task because it has no web access", "organization-workstream-tasks"},
+		{"which tasks will ask me before they post or send something", "workstream-people-and-rules"},
+		{"how do I let Afi publish without asking me", "workstream-people-and-rules"},
+		{"what does asks first mean on a plan", "workstream-people-and-rules"},
+		{"what was the result checked against, how many decisions", "organization-workstream-tasks"},
+		{"why did my task ask me to paste their text instead of failing", "organization-workstream-tasks"},
+		{"open a workstream chat as its own tab", "workstream-chats-and-tools"},
+		{"did Afi save the brief to my Library", "workstream-chats-and-tools"},
+		{"where is the Decisions panel", "workstream-chats-and-tools"},
+		{"why does Afi show me a task id", "workstream-chats-and-tools"},
+		{"I told Afi you coordinate it, where did the work go", "workstream-chats-and-tools"},
+		{"what does Change the plan do on a batch of tasks", "workstream-chats-and-tools"},
+		{"who decides an Ask on a task", "workstream-asks-and-decisions"},
+		{"add my view to Marco's question", "workstream-asks-and-decisions"},
+		{"how do I ask Marco a question on a task", "workstream-asks-and-decisions"},
+		{"accept Afi's answer on all the quick asks", "inbox"},
+		{"take a task back from the agent running it", "inbox"},
+		{"hand an ask to someone else to decide", "inbox"},
+		{"what does can be undone mean on an ask", "workstream-asks-and-decisions"},
+		{"ask a teammate to decide something before the task goes on", "workstream-asks-and-decisions"},
+		{"Priya asked me something, can I answer in my own words", "workstream-asks-and-decisions"},
+		{"where is the list of decisions", "workstream-asks-and-decisions"},
+		{"withdraw a decision I made", "workstream-asks-and-decisions"},
+		{"why was my task paused against a decision", "workstream-asks-and-decisions"},
+		{"what did the agent decide without asking", "workstream-asks-and-decisions"},
+		{"the agent is still answering someone else, how do I stop it", "organization-workstream-agent"},
+		{"can my colleagues read what I ask Afi in our organization workstream", "organization-workstream-agent"},
+		{"Afi on the server wrote pages titled Task instead of making tasks", "organization-workstream-agent"},
+		{"who can answer a task's question in a workstream", "organization-workstream-tasks"},
+		{"someone left the workstream, who gets their tasks", "organization-workstream-tasks"},
+		{"a file changed while my task was running", "organization-workstream-tasks"},
+		{"my task says interrupted after codeaf restarted", "organization-workstream-tasks"},
+		{"my task is stuck on running after the server restarted", "organization-workstream-tasks"},
+		{"my task says queued 2nd, why is it not running", "organization-workstream-tasks"},
+		{"how many tasks can run at once in a workstream", "organization-workstream-tasks"},
+		{"Afi paused my task and asks whether to continue", "organization-workstream-tasks"},
+		{"is there a spending cap on a task Afi runs", "organization-workstream-tasks"},
+		{"pressed start on a running task and nothing happened", "organization-workstream-tasks"},
+		{"I pressed Start but the chat was busy", "organization-workstream-tasks"},
+		{"how do I attach a file to a task", "organization-workstream-tasks"},
+		{"drag a file onto a task", "organization-workstream-tasks"},
+		{"which files does this task use", "organization-workstream-tasks"},
+		{"open a canvas inside the task", "organization-workstream-tasks"},
+		{"can a task have a checklist", "organization-workstream-tasks"},
+		{"how do I add sub-tasks to a task", "organization-workstream-tasks"},
+		{"does Afi attach the files it reads to the task", "organization-workstream-tasks"},
+		{"attach a file to a comment on a task", "organization-workstream-tasks"},
+		{"save what Afi wrote to the task", "organization-workstream-tasks"},
+		{"what are the acceptance criteria of this task", "organization-workstream-tasks"},
+		{"Afi said press keep on the decision but there is no keep button", "workstream-files"},
+		{"can I get an earlier version of my document back", "workstream-files"},
+		{"undo a change to my canvas and restore how it was yesterday", "workstream-files"},
+		{"does add to library work when learning from chats is off", "workstream-files"},
+		{"what does From your chats mean on a Library guide", "what-i-remember"},
+		{"remove something the Library learned by itself from my chats", "what-i-remember"},
+		{"why can't I stop someone else's task", "organization-workstream-tasks"},
+		{"the task's owner is Everyone, who decides", "organization-workstream-tasks"},
+		{"how do I tick a person task and what happens to tasks waiting on it", "organization-workstream-tasks"},
+		{"how do I mention someone in a comment so they see it", "organization-workstream-tasks"},
+		{"who handed this task to me", "organization-workstream-tasks"},
+		{"ask another team's workstream to do something for me", "organization-workstream-tasks"},
+		{"hand a task to someone else or move it to another workstream", "organization-workstream-tasks"},
+		{"is a factory job a task in the workstream", "organization-workstream-tasks"},
+		{"what does Start all do", "organization-workstream-tasks"},
+		{"how do I go back to the task list after opening a task", "organization-workstream-tasks"},
+		{"open a task in its own tab", "organization-workstream-tasks"},
+		{"select several tasks with shift click and give them to Afi", "organization-workstream-tasks"},
+		{"read tasks side by side with the arrow keys", "organization-workstream-tasks"},
+		{"I sent a task back, what happens to the tasks waiting on it", "organization-workstream-tasks"},
+		{"can afi act on my comment on a task", "organization-workstream-tasks"},
+		{"where is the result of a task, can I read it without opening it", "organization-workstream-tasks"},
+		{"what does checked against the request and 2 decisions mean", "organization-workstream-tasks"},
 		{"can Claude Code make a canvas", "claude-code-provider"},
 		{"does Claude Code see my codeaf skills", "claude-code-provider"},
 		{"Claude Code's edits don't show as rows in the chat", "claude-code-provider"},
@@ -41,10 +224,30 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"use my Claude plan with no API key", "claude-code-provider"},
 		{"where is the token I pasted kept and for how long", "giving-a-password-or-token"},
 		{"can the model see my password", "giving-a-password-or-token"},
+		{"how do I sign in to the organization with Touch ID", "factory"},
+		{"can I join the org with a passkey instead of a password", "factory"},
+		{"how do I join an organization", "factory"},
+		{"how do I join a factory from the desktop app", "factory"},
+		{"where did Settings Factory go", "factory"},
+		{"remove a passkey from my account", "factory"},
+		{"can I make a job without a GitHub account", "factory"},
+		{"can a factory job work on a repo on my laptop that isn't on GitHub", "factory"},
+		{"how do I open a pull request from a job that ran on a local folder", "factory"},
+		{"why does my local folder job wait in the queue without GitHub", "factory"},
+		{"can the factory run a job on a folder without connecting GitHub", "factory"},
+		{"I can't add a job to Backlog on the organization's repository", "factory"},
+		{"which workstream does my new factory job go in", "factory"},
+		{"what does Ask someone to give you edit on a workstream mean", "factory"},
+		{"why is there no repository to pick when I add a job", "factory"},
 		{"can I send a message to the chat running on my other computer", "desktop-sync"},
 		{"queue a message for my other computer while its turn is working", "desktop-sync"},
 		{"my message to the other computer was never delivered because it is offline", "desktop-sync"},
 		{"message to my other computer didn't send, can't reach relay", "desktop-sync"},
+		{"can my laptop watch or type into a chat that is running on my desktop", "desktop-sync"},
+		{"does someone watching my chat from another computer stop it being closed when it goes idle", "desktop-sync"},
+		{"I closed a chat on this desktop and my other computer says it closed", "desktop-sync"},
+		{"my crew from the other computer shows as loose chats in the desktop", "desktop-sync"},
+		{"can I continue a crew made on another computer here", "desktop-sync"},
 		// C9: Windows shell questions must reach the self-contained Git Bash section.
 		{"are factory steps sandboxed", "unattended-run-limits"},
 		{"why did brew install fail in a factory step", "unattended-run-limits"},
@@ -107,6 +310,21 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"can my phone lead", "coordination-and-workers"},
 		{"can my phone be the leader", "coordination-and-workers"},
 		{"can my phone coordinate my computers", "coordination-and-workers"},
+		// Your phone (internal/manual/chat/your-phone.md): connecting a phone,
+		// starting a chat remotely, capabilities/limits, and lost/stolen removal.
+		{"can I use codeaf on my phone", "your-phone"},
+		{"start a chat on my other computer from my phone", "your-phone"},
+		{"my phone was stolen", "your-phone"},
+		{"what can my phone do", "your-phone"},
+		{"how do I add a phone", "your-phone"},
+		{"two phones have the same name how do I remove them all", "your-phone"},
+		{"my phone no longer lists a chat after I restarted my computer", "your-phone"},
+		{"a new chat with nothing typed is missing from my phone", "your-phone"},
+		{"if I add my phone will my chats be shared between my computers", "your-phone"},
+		{"does pairing a phone make my computer start syncing", "your-phone"},
+		{"can I still start a chat from my phone when relay storage is off", "your-phone"},
+		{"my phone cannot start a chat because relay storage is off", "your-phone"},
+		{"why won't the app open while phone serve is running", "your-phone#Why won't the app open while phone serve is running"},
 		{"what is cluster lead", "coordination-and-workers"},
 		{"what does codeaf cluster lead do", "coordination-and-workers"},
 		{"make this computer the leader", "coordination-and-workers"},
@@ -116,6 +334,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"what can a worker do", "coordination-and-workers"},
 		{"can a worker approve pairing", "coordination-and-workers"},
 		{"can a worker read all my chats", "coordination-and-workers"},
+		// X11c: a chat stopped mid-turn by a quit waits for Continue; the page
+		// that says so must be what these questions reach.
+		{"my chat resumed by itself after I reopened the app and spent money", "running-from-the-terminal"},
+		{"what does Interrupted Continue mean in a chat after quitting the app", "running-from-the-terminal"},
+		{"the app closed unexpectedly mid reply, does it carry on", "running-from-the-terminal"},
 		// R25/R29 keep older-client refusals and failed quit saves reachable.
 		{"why can an older computer list chats but not continue a chat that is still running", "continuing-a-chat-on-another-computer"},
 		{"what happens if the final save fails during quit", "continuing-a-chat-on-another-computer"},
@@ -458,6 +681,12 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"is my code sent anywhere that logs it?", "models-and-cost"},
 		{"why does my openrouter activity say codeaf dev instead of agentfield ai", "models-and-cost"},
 		{"which model are you using and what does a task cost?", "models-and-cost"},
+		// F-20 (workstreams-v5 live run): background seats follow the chosen
+		// model, and a person billed for models they never picked asks this.
+		{"which model names my chats and builds the library in the background?", "models-and-cost"},
+		{"why do memory calls keep running after I stop chatting?", "models-and-cost"},
+		{"when does the library build from my chats?", "models-and-cost"},
+		{"why is my spending showing gemini when I picked deepseek", "models-and-cost"},
 		{"how do I say no to a task it wants to start", "tasks"},
 		{"I typed no to the task and it started anyway", "tasks"},
 		{"where did the model chips on the proposal go", "tasks"},
@@ -899,6 +1128,9 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"how do I connect my google account", "accounts"},
 		{"how do I connect my Slack workspace", "accounts"},
 		{"which services can you connect to", "accounts"},
+		{"how do I give my agents GitHub tools", "accounts"},
+		{"connect github as a connector for agents", "accounts"},
+		{"does disconnecting GitHub on the connectors page stop the factory", "accounts"},
 		{"can I run this on my dev box over ssh", "running-on-another-machine"},
 		{"can I make a hosted conversation think harder", "running-on-another-machine"},
 		{"why is the task roster empty over host", "running-on-another-machine"},
@@ -1530,6 +1762,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"where is a job's log path", "tasks"},
 		{"stop a job from its page", "tasks"},
 		{"do you ask before running rm", "permissions"},
+		{"can the agent run rm -rf / or delete my home folder with no Approve button", "permissions"},
 		{"why did it say denied by the person when I did not deny", "permissions"},
 		{"does git status need approval", "permissions"},
 		{"what is yolo mode", "permissions"},
@@ -3362,6 +3595,12 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// gate that would have caught the omission is
 		// TestTheChatManualMentionsEveryVerbTheCommandLineAnswersTo.
 		{"can I run this without the chat", "running-from-the-terminal"},
+		{desktopHomebrewQuestion, "running-from-the-terminal"},
+		{"how do I stop an automation asking before every run", "running-from-the-terminal"},
+		{"what does Go, and stop asking do on a standing order", "running-from-the-terminal"},
+		{"trust my standing order when I agree to it so its first run does not ask", "running-from-the-terminal"},
+		{"my hourly order has a run waiting for my go, will it ask again every hour", "running-from-the-terminal"},
+		{"I trusted an order while a run was waiting for my go, what happens to that run", "running-from-the-terminal"},
 		{"how do I list my chats on every machine from the terminal", "running-from-the-terminal"},
 		{"codeaf cell list --all", "running-from-the-terminal"},
 		{"a chat is running on my other computer how does home show it", "home"},
@@ -3596,6 +3835,10 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"send Jira tickets to a repository with a routing rule", "factory"},
 		{"route inbox work to a pipeline and start it by itself", "factory"},
 		{"make a new pipeline for docs jobs", "factory"},
+		// Contract P4: These questions must find the factory's pipeline guidance.
+		{"my factory.yaml pipeline is ignored", "factory"},
+		{"jobs run the built-in steps instead of my pipeline", "factory"},
+		{"what is the issues key in factory.yaml", "factory"},
 		{"reuse a pipeline across repos", "factory"},
 		{"where are my pipelines kept", "factory"},
 		{"which pipeline wins, the repo's or the library's", "factory"},
@@ -3629,6 +3872,12 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"the factory says my repository isn't checked out on this machine", "factory"},
 		{"does the factory clone a private repository it has no checkout of", "factory"},
 		{"factory start refused, not checked out, connect GitHub so the factory can clone it", "factory"},
+		// A HOLD SAYS ITS REASON, and the runner without GitHub says what waits.
+		{"why is my agent-ready issue held and not starting", "factory"},
+		{"what does Held at import mean on an issue", "factory"},
+		{"the issue says Held: pick-up is off", "factory"},
+		{"the Computers page says GitHub isn't connected", "factory"},
+		{"does the runner work before I connect GitHub", "factory"},
 		// WHAT A STEP FOUND REACHES THE STEPS AFTER IT: the plan whole, the
 		// files it names, every claim so far.
 		// JIRA TICKETS ARE WORK: connected with an API token and a JQL, polled,
@@ -3700,6 +3949,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"does the factory write step see the whole plan", "factory-stage-conversations"},
 		{"does the proof step know what earlier steps claimed", "factory-stage-conversations"},
 		{"ask the manager for changes to a waiting plan", "factory-stage-conversations"},
+		{"how do I search my tasks or filter them by state", "organization-workstream-tasks"},
+		{"where did Add a step go on a task", "organization-workstream-tasks"},
+		{"what is in a task's more menu", "organization-workstream-tasks"},
+		{"how do I add a task by hand in a workstream", "organization-workstream-tasks"},
+		{"Afi's draft came out as one line with Open instead of a comment", "organization-workstream-tasks"},
 		// BLIND PASS-THROUGH: with hosted sync storage off a chat still moves between
 		// paired computers while both are running codeaf. The words are the wish
 		// (move it without storage), the worry (does the other one have to be on),
@@ -3733,8 +3987,135 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"does the sync service see my chat title or folder name when I move a chat without sync storage", "relay-what-it-stores-and-sees"},
 		{"why can't I message a chat on another computer while sync storage is off", "desktop-sync"},
 		{"Sync storage is off for this account, so a message can't wait for another computer", "desktop-sync"},
+		// The organization's own relay (organization-relay.md): the team stack runs
+		// one, `codeaf pair --org` looks it up, and a relay named outright still wins.
+		{"does my organization run its own relay", "organization-relay"},
+		{"what is a self-hosted team relay", "organization-relay"},
+		{"how do I pair my computers through my company's relay", "organization-relay"},
+		{"what does codeaf pair --org do", "organization-relay"},
+		{"pair --org says my organization does not run a relay for my computers", "organization-relay"},
+		{"how do I make my team's hosted stack run a relay for everyone in it", "organization-relay"},
+		{"what is CODEAF_ORG_RELAY_URL", "organization-relay"},
+		{"does my organization's relay keep my chats", "organization-relay"},
+		{"can a stranger use my team's relay", "organization-relay"},
+		{"can I still use my own relay if my organization has one", "organization-relay"},
+		// Remote control (internal/manual/chat/remote-control.md): working in a chat
+		// another of the person's computers is running, without moving it.
+		{"how do I see my chat from my other computer", "remote-control"},
+		{"can I drive a chat on my desktop from my laptop without moving it", "remote-control"},
+		{"open a chat that is running on another computer live", "remote-control"},
+		{"why can't I type in a chat that is running on my other computer", "remote-control"},
+		{"what does watch only mean", "remote-control"},
+		{"who has the keyboard when two computers have the same chat open", "remote-control"},
+		{"my desktop went offline while I was looking at its chat", "remote-control"},
+		{"my live view says my desktop turned remote control off", "remote-control"},
+		{"does remote control work when relay storage is off", "remote-control"},
+		{"how do I stop my laptop from controlling my desktop's chats", "remote-control"},
+		{"can the relay read what I type on my other computer", "remote-control"},
+		{"why was I disconnected after ten minutes", "remote-control"},
+		{"it says daily limit and watch only", "remote-control"},
+		{"how do I turn remote control on", "remote-control"},
+		{"what is the difference between remote control and move here", "remote-control"},
+		{"can my laptop answer a question that is waiting on my desktop", "remote-control"},
+		{"remote control says restart codeaf on the other computer", "remote-control"},
+		{"do I need to restart codeaf after I turn remote control on", "remote-control"},
+		{"I turned remote control on in settings but enter still asks to move the chat", "remote-control"},
+		{"does remote control work for the chats in my organization", "remote-control"},
+		{"my organization's chat is open on two of my computers and I cannot tell which one has the keyboard", "remote-control"},
+		{"my codeaf chat --org window lost its connection when my laptop went to sleep", "organization-hosted-sessions"},
+		{"in a shared hosted chat who is typing right now", "organization-hosted-sessions"},
+		{"after I open a chat live from my other computer Home's project is a folder that does not exist on this computer", "remote-control"},
+		{"does opening a chat live change the project on home", "remote-control"},
+		{"is remote control the same as codeaf serve and --at", "remote-control"},
+		// The direct road (the same page): two computers on one network connect
+		// without the relay, what /status says, and the switches that govern it.
+		{"does my remote view go through the relay", "remote-control"},
+		{"can my two computers connect directly", "remote-control"},
+		{"how do I see if remote control is direct", "remote-control"},
+		{"make remote control only use the relay", "remote-control"},
+		{"what is STUN and does codeaf contact Google", "remote-control"},
+		{"why does status say live direct", "remote-control"},
+		{"does remote control work on a network that blocks UDP", "remote-control"},
+		// The desktop's own switch (desktop-sync.md): where it is and why it says restart.
+		{"how do I turn on remote control in the desktop app", "desktop-sync"},
+		{"the Remote control switch in the desktop settings says restart", "desktop-sync"},
+		{"Remote control is set by CODEAF_REMOTE_CONTROL and the switch is greyed out", "desktop-sync"},
+		// The keyboard of a chat the desktop runs (desktop-sync.md): who is typing, and Type here.
+		{"my desktop chat says Typing from another computer now and I can't type", "desktop-sync"},
+		{"how do I take the keyboard back in the desktop app from my other computer", "desktop-sync"},
+		{"what does the Type here button do in the desktop", "desktop-sync"},
+		// A new chat on another computer's Home (remote-control.md): when the row first appears.
+		{"my new chat does not show on my other computer while its first message is still running", "remote-control"},
+		{"when does a chat appear on my other computer's Home with remote control on", "remote-control"},
+		// Sharing and moving inside an organization: roles, grants, the
+		// operator's policy, a shared chat read-only, move against share, an
+		// expiry, and Afi's pane and a task's conversation as sessions.
+		{"can I share a chat with a teammate so they can read it", "organization-sharing"},
+		{"what is the difference between the view comment edit and full roles", "organization-sharing"},
+		{"who can change the organization's sharing rules", "organization-sharing"},
+		{"does the operator see a chat I shared with only one person", "organization-sharing"},
+		{"can the person I shared my chat with type into it", "organization-sharing"},
+		{"is moving a chat the same as sharing it", "organization-sharing"},
+		{"move my chat from my space into a workstream", "organization-sharing"},
+		{"why can't I move a chat that is answering me", "organization-sharing"},
+		{"can someone I shared my chat with move it to another workstream", "organization-sharing"},
+		{"how do I let people with manage permission move chats in the organization policy", "organization-sharing"},
+		{"can I give someone access until a date, and what happens when it ends", "organization-sharing"},
+		{"can I share my Afi pane with someone in the organization", "organization-sharing"},
+		{"what is a grant on a workstream and who may add one", "organization-sharing"},
+		{"are my chats private by default in a shared workstream", "organization-sharing"},
+		{"can other people in the workstream see the title of my chat", "organization-sharing"},
+		{"how do I make a bot token for a script that calls the organization server", "organization-sharing"},
+		{"can a bot do more than the person who made it", "organization-sharing"},
+		{"what happens to a bot when its creator is removed from the organization", "organization-sharing"},
+		{"does a request from the server's own computer have to sign in on a team factory", "factory"},
+		{"what does loopback_trust do", "factory"},
+		{"is a request through a reverse proxy on the same machine treated as local", "factory"},
+		{"can a runner on the same machine as my team server attach without a token", "factory"},
+		{"my new repository is not in Add repos, I created it on GitHub just now", "factory"}, // Contract M1.
+		// Joining, living in and hosting an organization, in the words of the
+		// person who joins one and of the person who runs one.
+		{"can my admin read my chats", "organization-hosted-sessions"},
+		{"can a hosted chat reach the cloud metadata address", "organization-hosted-sessions"},
+		{"can a chat on the organization's server connect to other services on my network", "organization-hosted-sessions"},
+		{"can a hosted chat reach other machines on my company network", "organization-hosted-sessions"},
+		{"is there a disk or memory limit for each hosted chat", "organization-hosted-sessions"},
+		{"why can't my hosted chat run pytest or pip install", "organization-hosted-sessions"},
+		{"what tools does a hosted chat have installed", "organization-hosted-sessions"},
+		{"does a factory job count toward the organization's spending limit", "organization-hosted-sessions"},
+		{"why is the spend table lower than my openrouter bill", "organization-hosted-sessions"},
+		{"what happens to the shares someone holds when I remove them from the organization", "inviting-people"},
+		{"what happens to a person's chats when I remove them while the chat machine is down", "organization-hosted-sessions"},
+		{"why does my chat say it is already making as many requests as it may at once", "organization-hosted-sessions"},
+		{"can a bot with view scope start a hosted chat", "organization-hosted-sessions"},
+		{"can my company's IT see my conversations in the organization", "organization-hosted-sessions"},
+		{"who pays for a shared chat", "organization-hosted-sessions"},
+		{"who pays for a chat I shared with a teammate", "organization-hosted-sessions"},
+		{"how do I join my company's codeaf", "organization-start"},
+		{"I got an invite link from my company, what do I do with it", "organization-start"},
+		{"how do I switch between my personal account and my company's organization", "organization-hosted-sessions"},
+		{"does a chat I start in the organization's window run on my laptop", "organization-hosted-sessions"},
+		{"what happens to my chat if the organization's server is down", "organization-hosted-sessions"},
+		{"can the organization see the chats in my personal account", "organization-hosted-sessions"},
+		{"how do I host my own codeaf organization with docker compose", "organization-start"},
+		{"can I run the organization's server on Railway", "organization-start"},
+		{"where is the operator's guide for running an organization", "organization-start"},
+		{"how do I give a teammate read-only access to my hosted chat", "organization-hosted-sessions"},
+		{"can a teammate send messages in my chat while I am using it", "organization-hosted-sessions"},
+		{"what is the sandbox around a hosted chat", "organization-hosted-sessions"},
+		{"can I add my own API key to the organization's chats", "organization-hosted-sessions"},
+		// The Compose walk as a stranger: a person with no desktop app, and an operator with no domain.
+		{"how do I join an organization from the terminal without the desktop app", "organization-hosted-sessions"},
+		{"where do I get the sign-in token for codeaf chat --org", "organization-hosted-sessions"},
+		{"how do I sign in again to my organization from the command line", "organization-hosted-sessions"},
+		{"can I try an organization on one machine without a domain name", "organization-start"},
+
+		// codeaf exec's scratch folders and a person's git status (#1758).
+		{"codeaf exec left .codeaf/trace and .obs as untracked files in my git repository", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
+		{"why does git status show .codeaf after codeaf exec", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
 	}
 	for _, ask := range asked {
+		page, title, _ := strings.Cut(ask.page, "#")
 		found := Chat().Search(ask.question, DefaultResults)
 		if len(found) == 0 {
 			t.Errorf("%q reaches nothing in the chat manual", ask.question)
@@ -3742,7 +4123,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		}
 		var reached bool
 		for _, section := range found {
-			if section.Page == ask.page {
+			if section.Page == page && (title == "" || section.Title == title) {
 				reached = true
 				break
 			}
@@ -3750,11 +4131,132 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		if !reached {
 			pages := make([]string, 0, len(found))
 			for _, section := range found {
-				pages = append(pages, section.Page)
+				name := section.Page
+				if title != "" {
+					name += "#" + section.Title
+				}
+				pages = append(pages, name)
 			}
 			t.Errorf("%q should reach %s; it reached %v", ask.question, ask.page, pages)
 		}
 	}
+}
+
+// Contract M1: The exact question reaches the recovery steps, and the refresh
+// section explains how a picker request fits with the ordinary cache interval.
+func TestNewRepositoryInAddReposHelp(t *testing.T) {
+	chat := Chat()
+	for _, tc := range []struct {
+		question string
+		heading  string
+		facts    []string
+	}{
+		{
+			"my new repository is not in Add repos, I created it on GitHub just now",
+			"my new repository is not in Add repos",
+			[]string{"restarted", "repository not found"},
+		},
+		{
+			"when does the factory repository list refresh available_read_at",
+			"factory repository list refresh",
+			[]string{"five minutes", "30 seconds", "factory.repos_refresh"},
+		},
+	} {
+		found := false
+		for _, section := range chat.Search(tc.question, DefaultResults) {
+			if section.Page != "factory" || !strings.HasPrefix(section.Title, tc.heading) {
+				continue
+			}
+			found = true
+			for _, fact := range tc.facts {
+				if !strings.Contains(section.Body, fact) {
+					t.Errorf("%q omits %q", section.Title, fact)
+				}
+			}
+			break
+		}
+		if !found {
+			t.Errorf("%q did not reach %q", tc.question, tc.heading)
+		}
+	}
+}
+
+// Contract M1: The Homebrew question reaches the section that explains the login PATH probe.
+func TestTheDesktopAppHomebrewQuestionReachesLoginPathGuidance(t *testing.T) {
+	for _, section := range Chat().Search(desktopHomebrewQuestion, DefaultResults) {
+		if section.Page == "running-from-the-terminal" && strings.Contains(section.Body, "$SHELL -l -c") {
+			return
+		}
+	}
+	t.Errorf("%q did not reach the desktop login PATH guidance", desktopHomebrewQuestion)
+}
+
+// #1351: a worker given a repository deleted its `.git` and the folder guard let
+// it, because `.git` is inside the folder it was given. The guard now refuses
+// replacing the folder's own git metadata, and the questions a person asks
+// after seeing that, or before trusting `--dir`, must reach the sections that
+// say so: in their words, with the refusal quoted and the shapes named.
+func TestTheGitMetadataQuestionsReachTheSectionsThatRefuseIt(t *testing.T) {
+	asked := []struct {
+		question string
+		page     string
+		title    string
+		says     []string
+	}{
+		{
+			question: "can a task delete my repository's .git",
+			page:     "permissions",
+			title:    "Can a task delete my repository's .git or its history",
+			says:     []string{"is outside your copy", "rm -rf .git", "codeaf do --dir", "git commit", "exits\n**incomplete** (status 2)"},
+		},
+		{
+			question: "can work in a folder delete its .git history",
+			page:     "choosing-a-folder",
+			title:    "Can work in a folder delete its .git",
+			says:     []string{"is outside your copy", "codeaf do --dir", "rm -rf ."},
+		},
+	}
+	for _, ask := range asked {
+		reached := false
+		for _, section := range Chat().Search(ask.question, DefaultResults) {
+			if section.Page != ask.page || !strings.Contains(section.Title, ask.title) {
+				continue
+			}
+			reached = true
+			for _, needle := range ask.says {
+				if !strings.Contains(section.Body, needle) {
+					t.Errorf("%q reached %q but its body omits %q", ask.question, section.Title, needle)
+				}
+			}
+		}
+		if !reached {
+			found := Chat().Search(ask.question, DefaultResults)
+			where := make([]string, 0, len(found))
+			for _, section := range found {
+				where = append(where, section.Page+" · "+section.Title)
+			}
+			t.Errorf("%q does not reach %s · %q; it reached %v", ask.question, ask.page, ask.title, where)
+		}
+	}
+}
+
+// Contract C7: The question about wiping a protected folder reaches the
+// section that explains the hard refusal and the approval of other removals.
+func TestProtectedDeletionQuestionReachesItsPermissionsSection(t *testing.T) {
+	question := "can the agent run rm -rf / or delete my home folder with no Approve button"
+	for _, section := range Chat().Search(question, DefaultResults) {
+		if section.Page != "permissions" || !strings.HasPrefix(section.Title, "Can the agent run rm -rf / or delete my home folder") {
+			continue
+		}
+		for _, phrase := range []string{"every approval mode", "`--yolo`", "`!` commands", "There is no Approve option.",
+			"`rm --no-preserve-root`", "`find ... -delete`", "`rm -rf /var/tmp/x`", "`rm -rf build`"} {
+			if !strings.Contains(section.Body, phrase) {
+				t.Errorf("the protected-deletion section omits %q", phrase)
+			}
+		}
+		return
+	}
+	t.Fatalf("%q did not reach the protected-deletion section", question)
 }
 
 func TestMemoryTabNameAndMemoriesQuestions(t *testing.T) {
@@ -4366,12 +4868,14 @@ func TestNoChatPageSaysAPlaceCanRefuseToOpen(t *testing.T) {
 
 // THE FRESH-INSTALL QUESTIONS REACH THE SECTION THAT ANSWERS THEM, not only
 // the right page: the worker question has to meet `/crew pin worker`, the
-// privacy question the crew's fall onto free routes that may log prompts, and
+// privacy question the OpenRouter data collection policy, and
 // the model-and-cost question the crew picked per task and its estimate.
 func TestTheFreshInstallQuestionsReachTheirAnswers(t *testing.T) {
 	for _, probe := range []struct{ asked, says string }{
 		{"how do I change the model the task worker uses?", "/crew pin worker"},
 		{"is my code sent anywhere that logs it?", "free routes in use (may log prompts)"},
+		{"is my code sent anywhere that logs it?", "sets `data_collection` to `deny`"},
+		{"does OpenRouter train on my prompts", "pick another model with /model"},
 		{"which model are you using and what does a task cost?", "picked for each task"},
 	} {
 		found := false
@@ -4712,6 +5216,38 @@ func TestFactoryNoSizeQuestionsReachTheHowBigIsAJobSection(t *testing.T) {
 	}
 }
 
+// Contract P4: The questions reach the section that explains the fallback
+// and quotes the job record lines.
+func TestFactoryIssuePipelineQuestionsReachTheFallbackSection(t *testing.T) {
+	for _, asked := range []string{
+		"my factory.yaml pipeline is ignored",
+		"jobs run the built-in steps instead of my pipeline",
+		"what is the issues key in factory.yaml",
+	} {
+		found := false
+		for _, section := range Chat().Search(asked, DefaultResults) {
+			if section.Page != "factory" || !strings.HasPrefix(section.Title, "my factory.yaml pipeline is ignored") {
+				continue
+			}
+			found = true
+			for _, want := range []string{
+				"pipeline:\n  issue: [plan, write]",
+				"`issues:`", "`size.issue`", "`model`", "`label`", "library",
+				"This repository has no .codeaf/factory.yaml on its main branch, so this job runs the built-in steps.",
+				".codeaf/factory.yaml has no pipeline: issue: list, so this job runs the built-in steps.",
+			} {
+				if !strings.Contains(section.Body, want) {
+					t.Errorf("section reached by %q is missing %q", asked, want)
+				}
+			}
+			break
+		}
+		if !found {
+			t.Errorf("%q does not reach the issue pipeline fallback section", asked)
+		}
+	}
+}
+
 func TestFactoryRecipeHeldWriteQuestionReachesFactory(t *testing.T) {
 	for _, asked := range []string{"factory_recipe bank it refused held folder", "factory recipe cannot write while a program holds the folder"} {
 		found := false
@@ -4861,8 +5397,8 @@ func TestTheDeviceQuestionsReachTheirPages(t *testing.T) {
 	const add, cont, naming = "add-or-remove-a-computer", "continuing-a-chat-on-another-computer", "naming-a-device"
 	for _, probe := range []struct{ asked, page, says string }{
 		{"why can't I type in this chat", cont, "Your words stay in the box"},
-		{"my message did not send and home opened with a question", cont, "Continue this chat here?"},
-		{"continue on this machine", cont, "Continue tower's latest chat here?"},
+		{"my message did not send and home opened with a question", cont, "Move this chat here?"},
+		{"continue on this machine", cont, "Move tower's latest chat here?"},
 		{"what does running on tower mean", cont, "Move here"},
 		{"what does moved from tower in 3.2s mean", cont, "Everything as you left it."},
 		{"what is the card that says set this machine up", cont, "set up"},
@@ -4946,7 +5482,7 @@ func TestTheCrossComputerQuestionsReachTheFactThatAnswersThem(t *testing.T) {
 		{"is the task history carried to the other computer", "continuing-a-chat-on-another-computer", "rebuilt from the chat's own record"},
 		{"does /remember work on my other computer", "what-i-remember", "within one sync round"},
 		{"how do I take a chat back from my other computer", "continuing-a-chat-on-another-computer", "Nothing has to be returned or switched off first."},
-		{"what happens if two computers continue the same chat at once", "continuing-a-chat-on-another-computer", "The slower one sees `another device continued this chat first`"},
+		{"what happens if two computers continue the same chat at once", "continuing-a-chat-on-another-computer", "The slower one sees `another device moved this chat first`"},
 		{"where does sync go by default", "relay-hosted-or-your-own", "https://codeaf.agentfield.ai/fabric"},
 		{"which relay does a dev build or staging build use", "relay-hosted-or-your-own", "https://caf-fabric-dev.instrument-santosh.workers.dev"},
 		{"do dev and stable builds sync with each other", "relay-hosted-or-your-own", "Channels do not sync with each other"},
@@ -5120,7 +5656,7 @@ func TestStorageOptInSettingsAndTeamsQuestions(t *testing.T) {
 		t.Run(probe.question, func(t *testing.T) {
 			for _, section := range Chat().Search(probe.question, DefaultResults) {
 				if section.Page == probe.page && strings.HasPrefix(section.Title, probe.heading) {
-					if !strings.Contains(section.Body, "sync storage approval") {
+					if !strings.Contains(section.Body, "relay storage approval") {
 						t.Fatalf("approval missing: %s", section.Body)
 					}
 					return

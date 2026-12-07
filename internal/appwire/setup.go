@@ -2,9 +2,10 @@ package appwire
 
 import (
 	"encoding/json"
-	"github.com/Agent-Field/codeaf/internal/config"
 	"math"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/config"
 )
 
 // The methods of setup, keys, settings and money (PROTOCOL.md, Wave 2). They
@@ -14,6 +15,23 @@ func init() {
 	for name, m := range setupMethods {
 		methods[name] = m
 	}
+}
+
+// FeatureProviderInstances gates add-versus-replace semantics on older clients.
+const FeatureProviderInstances = "providers.instances"
+
+// ProviderInstances opts an engine into explicit custom instance identity.
+// ProviderConnector alone predates mode and cannot promise safe adds.
+type ProviderInstances interface {
+	ProviderConnector
+	ProviderInstances() bool
+}
+
+func withProviderInstancesFeature(hello Hello, e Engine) Hello {
+	if capable, ok := e.(ProviderInstances); ok && capable.ProviderInstances() {
+		return withFeature(hello, FeatureProviderInstances)
+	}
+	return hello
 }
 
 type ProviderSignInCanceler interface{ CancelSignIn(string, string) error }
@@ -142,6 +160,19 @@ var setupMethods = map[string]method{
 		if err != nil {
 			return nil, err
 		}
+		if patch.RemoteControl != nil {
+			// An engine that does not serve the switch says what an older one
+			// said of any field it lacked, so a window that checked the hello
+			// and one that did not get the same answer.
+			if _, ok := e.(RemoteControlSettingsServer); !ok {
+				return nil, Errorf(CodeBadParams, "settings has no field remote_control")
+			}
+		}
+		if patch.AfiMailTriage != nil {
+			if _, ok := e.(AfiMailTriageSettingsServer); !ok {
+				return nil, Errorf(CodeBadParams, "settings has no field afi_mail_triage")
+			}
+		}
 		settings, err := e.SetSettings(patch)
 		if err != nil {
 			return nil, err
@@ -176,6 +207,9 @@ var setupMethods = map[string]method{
 // back to keys.set so the provider is kept as it was proved. The key may be
 // empty for a provider that takes none ([ProviderConnector]).
 type KeyParams struct {
+	// Mode is add for a new custom endpoint or replace for an existing row.
+	// Omitted mode preserves the original client behavior.
+	Mode       string      `json:"mode,omitempty" enum:"add,replace"`
 	Provider   string      `json:"provider"`
 	Key        string      `json:"key"`
 	Region     string      `json:"region,omitempty"`
@@ -202,6 +236,8 @@ type SettingsPatchWire struct {
 	KnowledgeModel     *string           `json:"knowledge_model,omitempty"`
 	WhenPlanPaused     map[string]string `json:"when_plan_paused,omitempty"`
 	MemoryEnabled      *bool             `json:"memory_enabled,omitempty"`
+	RemoteControl      *bool             `json:"remote_control,omitempty"`
+	AfiMailTriage      *bool             `json:"afi_mail_triage,omitempty"`
 	DefaultModel       *string           `json:"default_model,omitempty"`
 	AsksBefore         *string           `json:"asks_before,omitempty"`
 	WorkFolder         *string           `json:"work_folder,omitempty"`
@@ -215,6 +251,7 @@ type SettingsPatchWire struct {
 	TextSize           *string           `json:"text_size,omitempty" enum:"small,medium,large"`
 	OpenAtLogin        *bool             `json:"open_at_login,omitempty"`
 	DockBadge          *bool             `json:"dock_badge,omitempty"`
+	FollowFocus        *bool             `json:"follow_focus,omitempty"`
 	ChecksModel        *string           `json:"checks_model,omitempty"`
 	PlannerModel       *string           `json:"planner_model,omitempty"`
 	FallbackModel      *string           `json:"fallback_model,omitempty"`
@@ -239,6 +276,9 @@ func decodeKey(raw json.RawMessage, name string, keyless bool) (KeyParams, error
 		return KeyParams{}, Errorf(CodeBadParams, "%s needs a provider and a key, both strings", name)
 	}
 	p.Provider, p.Key = strings.ToLower(strings.TrimSpace(p.Provider)), strings.TrimSpace(p.Key)
+	if p.Mode != "" && p.Mode != "add" && p.Mode != "replace" {
+		return KeyParams{}, Errorf(CodeBadParams, "mode is add or replace")
+	}
 	p.Region, p.Address = strings.TrimSpace(p.Region), strings.TrimSpace(p.Address)
 	if p.Provider == "" || p.Key == "" && !keyless {
 		return KeyParams{}, Errorf(CodeBadParams, "%s needs a provider and a key", name)
@@ -281,6 +321,12 @@ func decodeSettingsPatch(raw json.RawMessage) (SettingsPatch, error) {
 		}
 		*into = &b
 		return nil
+	}
+	strictFlag := func(name string, into **bool) error {
+		if strings.TrimSpace(string(fields[name])) == "null" {
+			return Errorf(CodeBadParams, "%s must be true or false", name)
+		}
+		return flag(name, into)
 	}
 	oneOf := func(name string, into **string, allowed ...string) error {
 		if err := text(name, into); err != nil {
@@ -344,13 +390,15 @@ func decodeSettingsPatch(raw json.RawMessage) (SettingsPatch, error) {
 		case "open_at_login":
 			err = flag(name, &patch.OpenAtLogin)
 		case "memory_enabled":
-			if strings.TrimSpace(string(fields[name])) == "null" {
-				err = Errorf(CodeBadParams, "memory_enabled must be true or false")
-			} else {
-				err = flag(name, &patch.MemoryEnabled)
-			}
+			err = strictFlag(name, &patch.MemoryEnabled)
+		case "remote_control":
+			err = strictFlag(name, &patch.RemoteControl)
+		case "afi_mail_triage":
+			err = strictFlag(name, &patch.AfiMailTriage)
 		case "dock_badge":
 			err = flag(name, &patch.DockBadge)
+		case "follow_focus":
+			err = flag(name, &patch.FollowFocus)
 		case "checks_model":
 			err = text(name, &patch.ChecksModel)
 		case "planner_model":

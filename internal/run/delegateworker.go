@@ -710,7 +710,7 @@ func (m *delegateMeter) bank(charge modelapi.Charge) {
 		m.unstored(charge, err)
 	}
 	line := m.stamp(session.UsageLine{
-		Model: charge.Model, Calls: 1, Input: charge.TokensIn, Output: charge.TokensOut, USD: charge.CostUSD,
+		Model: charge.Model, ModelRequested: charge.Requested, Calls: 1, Input: charge.TokensIn, Output: charge.TokensOut, USD: charge.CostUSD,
 		Reconciled: charge.Late,
 	})
 	session.RecordUsage(m.ledgerPath(), session.TagUsage(line, roles.RoleWorker, session.SeatWorker))

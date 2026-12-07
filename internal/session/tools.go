@@ -143,6 +143,10 @@ func (a *Agent) resultCaps() bare.Caps { return bare.CapsFor(a.window()) }
 // is exactly what the conversation has, which is the point: it is the same
 // worker, working somewhere quieter.
 func (a *Agent) belt() []bare.Tool {
+	if a.config.automationReadOnlyBrief {
+		a.clearShelf()
+		return nil
+	}
 	// THE EXPERIMENT'S SECOND BELT, AND THE ONE DELEGATION THIS FUNCTION MAKES.
 	// A task worker built with CODEAF_TASK_BELT=bash reads a belt of one shell
 	// and the hands that cannot be a shell command, under a strict one-action
@@ -151,6 +155,51 @@ func (a *Agent) belt() []bare.Tool {
 	// [Config.mayBashBelt] is the predicate and it answers InTask first.
 	if a.config.mayBashBelt() {
 		return a.bashBelt()
+	}
+	// AN ORGANIZATION SERVER'S WORKSTREAM AGENT CARRIES ITS WORKSTREAM'S TOOLS
+	// AND THE WEB'S READING PAIR, NO OTHER, and no shelf a loader could reach
+	// (tools_workstream.go).
+	if a.config.mayWorkstream() {
+		a.clearShelf()
+		// Its tasks and files ride beside it when the door keeps them
+		// (tools_workstream_work.go); a door that does not leaves them absent.
+		belt := []bare.Tool{a.workstreamTool()}
+		if door := a.config.workstreamWorkDoor(); door != nil {
+			belt = append(belt, workstreamWorkBelt(door, a.guardDecisions)...)
+		}
+		// ws_remind drafts a reminder or a watch on the server, paused, in a
+		// private Afi conversation (workstream_remind.go).
+		belt = append(belt, a.wsRemindTools()...)
+		// The organization's Library rides beside them on a server that keeps
+		// one (tools_org_library.go); it only reads.
+		if door := a.config.orgLibraryDoor(); door != nil {
+			belt = append(belt, orgLibraryTool(door))
+		}
+		// The canvas rides beside them on a server that keeps canvases
+		// (tools_workstream_canvas.go), and is absent on one that does not.
+		if door := a.config.canvasDoor(); door != nil {
+			belt = append(belt, a.wsCanvasTool(door))
+		}
+		// AND THE WEB'S TWO READING HANDS, web_search and web_fetch
+		// (tools_search.go), on the condition they carry everywhere: a pair the
+		// surface wired. Research a workstream is asked for (venues, prices,
+		// opening hours) is answered from the web or not at all, and both only
+		// read: a search through the resolved back end, a page through a
+		// reader service, never a request from the server itself to an address
+		// the model chose. Nothing that writes, runs or signs in rides with
+		// them.
+		//
+		// ON A LEASH (tools_web_leash.go): web_fetch reads only an address
+		// that appeared in the person's or task's words or in one of this
+		// run's web_search results, so a page cannot steer the agent into
+		// carrying the workstream out in an address of its making.
+		return append(belt, a.leashedSearchTools()...)
+	}
+	// AN ORGANIZATION'S SETUP CONVERSATION CARRIES ITS ONE VERB AND NO OTHER
+	// (tools_org_setup.go): there is no workstream yet to read or write.
+	if a.config.mayOrgSetup() {
+		a.clearShelf()
+		return []bare.Tool{a.orgSetupTool()}
 	}
 	// A MODEL WITH NO TOOLS CARRIES NO BELT, and no shelf a loader could reach
 	// either: the catalog says it cannot call one (chatpage.go).
@@ -162,7 +211,7 @@ func (a *Agent) belt() []bare.Tool {
 	for index, tool := range tools {
 		switch tool.Name {
 		case "bash":
-			tools[index] = a.backgroundBash(a.publishingBash(tool))
+			tools[index] = a.skillScriptsGuardedBash(a.backgroundBash(a.publishingBash(tool)))
 		case "read":
 			tools[index] = a.pdfRead(tool)
 		case "edit":

@@ -14,7 +14,9 @@ enough: the node dials the control plane's **link** and needs no address of
 its own, so a laptop behind NAT works. Optional: `base_url` (an address the
 control plane can reach this factory on, such as `http://10.0.0.5:8765`) and
 the control plane's `internal_token`, for a control plane that offers no
-link; a node id (default `codeaf-factory`); the address to listen on
+link; a node id (default `codeaf-factory`, or `CODEAF_FACTORY_NODE_ID` when
+that is set, so two computers on one control plane each keep their own
+node); the address to listen on
 (default: base_url's port); a trust ceiling (default `collaborator`).
 With no base_url the factory binds no port at all for AgentField.
 
@@ -99,6 +101,20 @@ control plane's internal token as `Authorization: Bearer`; anything else is
 refused 401. The old `<base_url>/n/<secret>` path is still answered for one
 release when an old secret is kept; a fresh connect registers a plain
 base_url.
+
+## AgentField wants proof the run is this factory's — "did not accept this factory's proof", a control plane that checks who owns a run
+
+A newer AgentField can check that whoever claims a run really is the node that owns it. The factory answers that by itself, over its link: it asks the link for a short-lived proof and sends it with the calls that start a run, read its transcript, acknowledge it, steer it or answer its question. You do nothing and nothing shows while it works.
+
+An AgentField that does not know about the proof never answers the request. The factory waits a few seconds, once for each connection, says in its log that this control plane gives no proof, and then every call goes out exactly as it always did. A factory with no link (an address only, or a link that is down) sends no proof.
+
+When an AgentField that does require the proof refuses it, the step stops with one of three sentences, and none of them blames the API key:
+
+- "AgentField needs this factory to show that the run is its own, which only the factory's link to AgentField can do, and that link is not up. Reconnect AgentField and try again": the link was down, or the control plane offers none.
+- "AgentField says this factory's proof that the run is its own had run out. The next try asks the link for a new one".
+- "AgentField did not accept this factory's proof that the run is its own. The next try asks the link for a new one".
+
+Before it shows either of the last two the factory has already tried once more with a fresh proof. "AgentField did not accept that API key" is kept for a key that really was refused.
 
 ## trigger from Linear / Sentry / Slack — what each event becomes
 
@@ -190,6 +206,18 @@ connected answers "this organization is not connected to AgentField; connect
 it first". A config is sent to the control plane and nowhere else, and no
 refusal quotes it. (`factory.agentfield_sources` and
 `factory.agentfield_trigger_add` are the older pair of the same calls.)
+
+## edit or remove an AgentField trigger with Afi
+
+Ask Afi to change which events an existing trigger accepts, turn it on or off,
+or remove it. The signed-in Factory operator sees a card with the change and
+presses Save trigger or Remove trigger. Removal stops that trigger from
+filing new jobs. Existing jobs stay in the Factory.
+
+Only triggers set up through the UI and aimed at this Factory's intake can
+be changed here. A trigger declared in agent code is maintained there. If
+the trigger or operator changes before approval, read it again and ask for a
+fresh card.
 
 ## the AgentField execution — progress, the pull request link and stuck jobs
 
@@ -418,7 +446,7 @@ list, over these fields.
 
 A step that ran the codeaf harness has a chat like any step this factory runs:
 open it from the job's rail and it shows the same entries — words, thinking,
-tool cards, diffs — streamed as the node works, because the node relays the
+tool cards, diffs — streamed as the node works, because the node passes on the
 run's own conversation record line by line and the factory keeps it as an
 ordinary conversation on this machine. The factory is the record: the control
 plane holds a line only until the factory has kept it, and a factory that was
@@ -783,12 +811,11 @@ does every question of a job in Manual.
 
 - Only the factory on this machine connects; a team factory (`codeaf factory
   serve`) does not run the node.
-- The runner still needs GitHub, even when every job comes from AgentField.
-  Turning it on without a GitHub sign-in is refused with "connect GitHub
-  before turning the runner on: the factory needs to know whose jobs these
-  are": every job the runner takes is held under a person's GitHub login.
-  AgentField entries are still filed while the runner is off, and are routed
-  and started once it is on.
+- The runner on this machine starts without GitHub, as `this-computer`, but
+  what needs GitHub waits: reading issues, cloning a repository it has no
+  checkout of and opening a pull request (see "the runner without GitHub"). A
+  runner of a team factory still runs as a named person. AgentField entries are
+  still filed while the runner is off, and are routed and started once it is on.
 - No DID or verifiable-credential signing: the node does not sign or check
   AgentField DIDs; the link's key and the HTTP bearer are its protection, and
   both are the control plane's global values, not one per node.
@@ -801,8 +828,10 @@ does every question of a job in Manual.
 - A note to a step reaches it at its next turn boundary, not mid-sentence.
 - A harness step on a node is not sandboxed. It runs codeaf with every tool
   allowed, the same gate a factory step has by default, so its shell can
-  install software or pull images on the node's machine; only codeaf's
-  built-in floor of critical commands is refused, with nobody there to ask.
+  install software or pull images on the node's machine. Recursive deletes of
+  `/`, the home folder or a top-level system folder are refused outright.
+  Other critical commands, such as `rm -rf /var/tmp/x`, would ask in chat
+  and are refused on the node because nobody is there to answer.
   Confine the node's machine itself if that matters.
 - Jira is not an AgentField source; it has its own connector (see "connect
   Jira").

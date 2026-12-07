@@ -124,6 +124,10 @@ func (in *Intake) Once(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	governed, err := in.workstreamGoverned()
+	if err != nil {
+		return err
+	}
 	var errs []error
 	for _, it := range items {
 		if err := ctx.Err(); err != nil {
@@ -133,7 +137,7 @@ func (in *Intake) Once(ctx context.Context) error {
 		if err != nil {
 			errs = append(errs, err)
 		}
-		if !ok {
+		if !ok || (routed == nil && governed(it)) {
 			continue
 		}
 		if err := in.decide(ctx, it, book, routed); err != nil {
@@ -179,6 +183,11 @@ func (in *Intake) admit(ctx context.Context, it factory.Item, rules []route.Rule
 	if err != nil {
 		return nil, false, err
 	}
+	// A RULE THAT SENDS TO A TEAM needs no repository: the ticket becomes a
+	// request in the team's intake, once.
+	if routed != nil && routed.rule.Then.Team != "" {
+		return routed, it.TeamRequest == nil, nil
+	}
 	target := routedTo(it, routed)
 	switch {
 	case routed == nil && it.Route != "":
@@ -193,6 +202,31 @@ func (in *Intake) admit(ctx context.Context, it factory.Item, rules []route.Rule
 		return nil, false, nil
 	}
 	return routed, true, nil
+}
+
+// workstreamGoverned says whether a job's start is its workstream's to make:
+// it is in an organization's workstream, or the Factory switch of one takes
+// it in ([factory.FactoryWorkstreamFor]). SUCH A JOB IS NEVER STARTED BY ITS
+// LABELS; a routing rule a person wrote still applies to it. The workstream's "start without asking" rule
+// starts it through the go-ahead pass, within that limit, or it waits for its
+// owner; a label start would run it under the repository's own budget
+// instead. A floor that keeps no workstreams governs nothing.
+func (in *Intake) workstreamGoverned() (func(factory.Item) bool, error) {
+	member, err := in.st.JobWorkstreams()
+	if err != nil {
+		return nil, err
+	}
+	all, err := in.st.Workstreams()
+	if err != nil {
+		return nil, err
+	}
+	return func(it factory.Item) bool {
+		if _, ok := member[it.ID]; ok {
+			return true
+		}
+		_, ok := factory.FactoryWorkstreamFor(all, it)
+		return ok
+	}, nil
 }
 
 // labelsStart is [Options.LabelStarts], on when it is not set.
@@ -236,6 +270,9 @@ func Cost(book estimate.Book, it factory.Item) pipeline.Measured {
 // nil when no rule matched; everything that changes goes through the routing
 // seam (route.go).
 func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Book, routed *routing) error {
+	if routed != nil && routed.rule.Then.Team != "" {
+		return in.sendToTeam(ctx, it, routed)
+	}
 	f, err := in.load(routedTo(it, routed))
 	if err != nil {
 		return err
@@ -281,6 +318,10 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 		}
 	}
 	kind, reason := record.AutoStarted, startReason(routed)
+	var pick string
+	if routed != nil {
+		pick = routed.rule.Then.Pipeline
+	}
 	var staged []factory.Stage
 	if decision.Ask {
 		kind, reason = record.AskedFirst, strings.Join(decision.Reasons, "; ")
@@ -293,7 +334,7 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 			}
 			staged = cur.Stages
 			cur.StartRules, cur.RuleHold = pipeline.StartRulesOf(f), ""
-			cur.DecidePipeline(f.Copy, time.Now())
+			f.DecideJobPipeline(cur, time.Now(), pick)
 			if cur.Cap <= 0 {
 				cur.Cap = f.DefaultBudget
 			}
@@ -313,11 +354,14 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 			if err := stage(cur, f, routed); err != nil {
 				return err
 			}
+			if err := in.st.CheckJobTeamExecution(*cur, ""); err != nil {
+				return err
+			}
 			staged = cur.Stages
 			cur.StartRules, cur.RuleHold = pipeline.StartRulesOf(f), ""
 			// THE JOB'S FILE IS DECIDED WITH ITS STEPS: the launch just below
 			// reads this one, not a copy saved in between.
-			cur.DecidePipeline(f.Copy, time.Now())
+			f.DecideJobPipeline(cur, time.Now(), pick)
 			own(cur)
 			cur.SetStartCheck(factory.CheckPassed)
 			if cur.Cap <= 0 {
@@ -347,6 +391,13 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 	handle := it.Person()
 	if handle == "" {
 		handle = owner
+	}
+	if !decision.Ask {
+		how := factory.StartByRule
+		if routed != nil {
+			how = factory.StartByRouting
+		}
+		in.stampStart(it.ID, handle, how, in.now())
 	}
 	_, err = in.opts.Record.Append(ctx, record.Event{Kind: kind, Job: it.ID, Handle: handle, Detail: reason})
 	return err

@@ -23,13 +23,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/client"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/verification"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
@@ -98,15 +103,20 @@ type floorLoop struct {
 
 // loopCtl is one item's controls, reached by the doors.
 type loopCtl struct {
-	id     int
-	ctx    context.Context
-	cancel context.CancelFunc
+	processMarker string
+	// workDir is the job's own worktree once a round ran in it, read under
+	// the loop's lock; it is never the person's checkout.
+	workDir string
+	id      int
+	ctx     context.Context
+	cancel  context.CancelFunc
 	// cause cancels ctx with why; a person's Stop cancels it with
 	// [factory.ErrPersonStopped] first ([StoppedHere]), and every other end
 	// (a withdrawn lease, the engine closing) with none.
 	cause           context.CancelCauseFunc
 	spending        sync.WaitGroup
 	steer           chan string
+	stepMessages    chan StepMessageRequest // made on first use, never buffered ([floorLoop.stepMessagesOf])
 	modelSelections chan ModelSelection
 	modelMu         sync.Mutex
 	answers         chan loopAnswer
@@ -192,6 +202,9 @@ func (r *Runner) Launch(id int) error {
 	if err != nil {
 		return err
 	}
+	if err := st.CheckJobTeamExecution(it, ""); err != nil {
+		return err
+	}
 	if err := factory.CheckPersonStop(it); err != nil {
 		return err
 	}
@@ -223,12 +236,13 @@ func (r *Runner) Launch(id int) error {
 		}
 		return err
 	}
+	lp.awaitEnding(id)
 	lp.mu.Lock()
 	if lp.ctls[id] != nil {
 		lp.mu.Unlock()
 		return AlreadyRunning(it.Ref())
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	lp.ctls[id] = c
 	lp.results[id] = map[int]factory.StageResult{}
@@ -281,6 +295,7 @@ func (r *Runner) Launch(id int) error {
 			// be made into a phase with its stock words, and a run step of the
 			// same name (`plan`) would wear them.
 			it.Stages, it.Stream.Phases, it.AgentField = nil, nil, nil
+			it.SelectedPipeline = ""
 		}
 		loopSay(it, now, "said", "queued")
 		loopSay(it, now, "fail", unmade)
@@ -357,6 +372,9 @@ func strangerWrites(it factory.Item) error {
 
 func (lp *floorLoop) allowRound(c *loopCtl, st factory.Stage) bool {
 	it, err := lp.r.opts.Store.Get(c.id)
+	if err == nil {
+		err = lp.r.opts.Store.CheckJobTeamExecution(it, "")
+	}
 	if err == nil {
 		err = lp.r.allowWrite(c.ctx, it, st)
 	}
@@ -510,6 +528,33 @@ func (lp *floorLoop) forget(c *loopCtl) {
 	lp.release(c)
 }
 
+// awaitEnding waits, up to endingWait, for a control of id that is already
+// cancelled to let go. AN ENDING CONTROL IS NOT A RUN: drive keeps it while
+// it reaps the processes the job started ([processgroup.ReapMarked]), after
+// the stop is already stored, and a Start or a second Stop then must read the
+// stored job, not the control on its way out.
+func (lp *floorLoop) awaitEnding(id int) {
+	lp.mu.Lock()
+	c := lp.ctls[id]
+	if c == nil || c.released || c.ctx.Err() == nil {
+		lp.mu.Unlock()
+		return
+	}
+	if c.releasedDone == nil {
+		c.releasedDone = make(chan struct{})
+	}
+	done := c.releasedDone
+	lp.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(endingWait):
+	}
+}
+
+// endingWait bounds [floorLoop.awaitEnding]: the reap's own grace and kill
+// passes end well inside it.
+const endingWait = 10 * time.Second
+
 func (lp *floorLoop) ctl(id int) *loopCtl {
 	lp.mu.Lock()
 	defer lp.mu.Unlock()
@@ -581,20 +626,49 @@ func (lp *floorLoop) say(c *loopCtl, tone, text string) {
 	})
 }
 
+// admitBench checks the live policy when a queued job actually takes a bench.
+// An already accepted recheck uses this same admission, without taking a bench.
+func (lp *floorLoop) admitBench(c *loopCtl) bool {
+	var refused error
+	err := lp.write(c, func(it *factory.Item) error {
+		refused = lp.r.opts.Store.CheckJobTeamExecution(*it, "")
+		if refused != nil {
+			if c.reverify {
+				it.State = factory.StateLanded
+				loopSay(it, lp.r.now(), "fail", refused.Error())
+			}
+			return nil
+		}
+		if !c.reverify {
+			it.State = factory.StateRunning
+			it.Stream.Bench = c.benchNo
+		}
+		return nil
+	})
+	if err == nil && refused != nil && !c.reverify {
+		lp.failStop(c, "", refused)
+	}
+	return err == nil && refused == nil
+}
+
 // drive is the item's goroutine: it takes the bench, runs each phase in
 // order, and lands the item.
 func (lp *floorLoop) drive(c *loopCtl) {
 	defer lp.release(c)
 	defer c.settleSpend()
-	if c.reverify {
-		lp.reverifyRun(c)
+	if !lp.admitBench(c) {
 		return
 	}
-	if err := lp.write(c, func(it *factory.Item) error {
-		it.State = factory.StateRunning
-		it.Stream.Bench = c.benchNo
-		return nil
-	}); err != nil {
+	c.processMarker = processgroup.NewMarker()
+	// EVERY PROCESS THE JOB STARTED ENDS WITH THIS DRIVE, however it ends:
+	// Done, a person's Stop, a cancel, a failure. The job marker ends what
+	// carries it; the job's own worktree ends what was started there without
+	// one (t-r4vq). Deferred first, so it runs after the marker sweep and
+	// before the bench is free.
+	defer lp.reapJobFolder(c)
+	defer processgroup.ReapMarked(processgroup.JobMarkerEnv, c.processMarker)
+	if c.reverify {
+		lp.reverifyRun(c)
 		return
 	}
 	// A JOB RUN BY AN AGENTFIELD REASONER is handed to that run whole: its
@@ -643,6 +717,27 @@ func (lp *floorLoop) drive(c *loopCtl) {
 			return
 		}
 	}
+}
+
+// reapJobFolder ends what is still running in the job's own worktree and its
+// scratch folder ([ScratchDir]) when its drive ends (processgroup.ReapUnder). A job that ran in the person's own
+// checkout has no worktree of its own, and nothing there is touched.
+func (lp *floorLoop) reapJobFolder(c *loopCtl) {
+	lp.mu.Lock()
+	dir := c.workDir
+	lp.mu.Unlock()
+	if dir == "" {
+		return
+	}
+	if lp.r.opts.RepoDir != nil {
+		if it, err := lp.r.opts.Store.Get(c.id); err == nil && samePath(lp.r.opts.RepoDir(it.Repo)) == samePath(dir) {
+			return
+		}
+	}
+	processgroup.ReapUnder(dir)
+	// The job's scratch folder is the job's too: a step told to keep its
+	// experiments there starts its servers there, outside the worktree.
+	processgroup.ReapUnder(ScratchDir(dir))
 }
 
 // nextPhase is the first phase not yet finished, or -1. A phase left failed
@@ -944,6 +1039,8 @@ func rewindToStep(it *factory.Item, i, prev int, words string, now time.Time) st
 		it.Stream.Phases[k].Left = 0
 	}
 	ph := &it.Stream.Phases[prev]
+	// The try that goes back says which step sent it.
+	factory.MarkSentBack(ph, max(ph.Round, 1), it.Stream.Phases[i].Name)
 	ph.Round = max(ph.Round, 1) + 1
 	grantFreshLoop(it, ph)
 	it.Stream.Cur = prev
@@ -1006,7 +1103,7 @@ func (lp *floorLoop) finish(c *loopCtl, i int, name, note string) bool {
 // accept finishes phase i as it stands, on the person's word: what fell
 // short is kept on the step's result as accepted ([factory.AcceptStep]), where
 // later steps' guards, their briefs and the pull request read it.
-func (lp *floorLoop) accept(c *loopCtl, i int, name, why string) bool {
+func (lp *floorLoop) accept(c *loopCtl, i int, name, why, by string) bool {
 	now := lp.r.now()
 	line := ""
 	var kept *factory.StageResult
@@ -1014,7 +1111,7 @@ func (lp *floorLoop) accept(c *loopCtl, i int, name, why string) bool {
 		if it.Stream == nil || i >= len(it.Stream.Phases) {
 			return errors.New("the accepted step is gone")
 		}
-		line = acceptStored(it, i, why, now)
+		line = acceptStored(it, i, why, by, now)
 		if r := it.Stream.Phases[i].Result; r != nil {
 			copied := *r
 			copied.Notes = append([]string(nil), r.Notes...)
@@ -1193,6 +1290,12 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			ph.Round = round
 			ph.RoundLimit = limit
 			ph.Verification = nil
+			if before.Round != round {
+				// A new round has handed out no copies yet.
+				ph.Copies = nil
+				// Nor ended any check.
+				ph.Checks = nil
+			}
 			// A ROUND BEGINS WHERE ITS CHAT DOES: a fresh chat is a fresh start,
 			// and a round carrying on in the chat a pause cut short keeps the
 			// start it had (one that never recorded one takes this one).
@@ -1251,6 +1354,12 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 		if job.Progress != nil {
 			job.Progress(followProgressStart(job))
 		}
+		// A PROOF ROUND KNOWS WHAT IT STARTED FROM, so one that changed
+		// nothing and got no further is not run again ([factory.ProofStall]).
+		startKey := ""
+		if factory.ProofLoops(st) && round > 1 {
+			startKey = lp.checkoutNow(job.Item)
+		}
 		var res factory.StageResult
 		var again bool
 		var err error
@@ -1263,6 +1372,27 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			return false
 		}
 		if again {
+			continue
+		}
+		if errors.Is(err, client.ErrLeaseGone) {
+			// A LEASE THE FACTORY TOOK BACK IS THE JOB LEAVING THIS RUNNER,
+			// NOT ITS STEP FAILING. A person's Stop reaches the worker through
+			// its lease (client.ErrLeaseStopped) a moment before it cancels
+			// this loop, and on a busy machine that moment is wide: the stop
+			// was written down as a failure, and the job's manager was paid to
+			// explain a failure nobody had. The factory that revoked the lease
+			// owns what the job reads now, as stopSpending already says.
+			c.cancel()
+			return false
+		}
+		var capStop factory.SpendCapStop
+		if errors.As(err, &capStop) {
+			// A REPO, TEAM OR ORGANIZATION CAP PAUSES THE JOB AND ASKS, as its
+			// own budget does: yes runs the round again once the cap is
+			// raised, no stops the job.
+			if !lp.askSpendCap(c, i, capStop) {
+				return false
+			}
 			continue
 		}
 		if err != nil {
@@ -1316,6 +1446,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			}
 		}
 		res = unchangedWrite(st, job, res)
+		res.Claims = factory.CarryAccepted(job.Item, i, res)
 		lp.fold(c, it, st, i, res)
 		// Completed work is recorded before the next step asks for admission.
 		// Optional memory charges cannot turn this phase back into waiting.
@@ -1434,7 +1565,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 		// WHERE THE PERSON READS A STEP BEFORE THE RUN GOES ON IS AN APPROVE
 		// STEP after it, never a question the step asks of itself.
 		if factory.Met(st, res) {
-			return lp.finish(c, i, name, "")
+			return lp.finishByRule(c, i, name, st)
 		}
 		sameFailedChecks := !factory.IsCIRepairStage(st) && res.VerificationFailureKey != "" && before.Result != nil && res.VerificationFailureKey == before.Result.VerificationFailureKey
 		if reason := verificationReason(res); reason != "" {
@@ -1464,7 +1595,14 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			c.carry = res.Chat
 			lp.mu.Unlock()
 		}
-		if round >= limit || sameFailedChecks {
+		// ANOTHER AUTOMATIC ROUND IS SPENT ONLY WHERE IT CAN GET FURTHER AND
+		// THE JOB'S BUDGET HOLDS IT (t-c14c): otherwise the person is asked
+		// now, the question the end of the rounds asks, with why it came early.
+		stall := ""
+		if round < limit && !sameFailedChecks && verificationReason(res) == "" {
+			stall = lp.rerunStall(c, st, i, round, before, res, startKey)
+		}
+		if round >= limit || sameFailedChecks || stall != "" {
 			back := false
 			if cur, getErr := lp.r.opts.Store.Get(c.id); getErr == nil && cur.Stream != nil {
 				back = factory.PreviousWork(cur.Stream.Phases, i) >= 0
@@ -1472,6 +1610,9 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			note, why := stepShort(name, st, round, res)
 			if sameFailedChecks {
 				note, why = name+" is waiting because the same checks failed on the unchanged checkout", "see the step results for the failed checks"
+			}
+			if stall != "" {
+				why = strings.TrimPrefix(why+"; "+stall, "; ")
 			}
 			q := note
 			if why != "" {
@@ -1504,7 +1645,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			}
 			switch factory.OutOfAttemptsChoice(a.yes, a.words) {
 			case factory.ChoiceAccept:
-				return lp.accept(c, i, name, factory.StuckReason(q))
+				return lp.accept(c, i, name, factory.StuckReason(q), factory.AcceptedByOf(a.words))
 			case factory.ChoiceSendBack:
 				cur, getErr := lp.r.opts.Store.Get(c.id)
 				if getErr != nil || cur.Stream == nil {
@@ -1535,9 +1676,63 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 				return lp.checkBack(c, i, prev, round, checkFailure(st, res))
 			}
 		}
-		lp.say(c, "fail", fmt.Sprintf("%s %d/%d: %s · going again", name, round, limit, shortfall(res)))
+		lp.say(c, "fail", fmt.Sprintf("%s %d/%d: %s · going again", name, round, limit, shortfall(res))+lp.rerunPrice(c, i))
 		round++
 	}
+}
+
+// rerunStall is why a proof step's next automatic round is not run but asked
+// about, "" when it runs: the round could not get further
+// ([factory.ProofStall]), or its price, the round just ended's
+// ([factory.RerunQuote]), would take the job past its budget.
+func (lp *floorLoop) rerunStall(c *loopCtl, st factory.Stage, i, round int, before factory.Phase, res factory.StageResult, startKey string) string {
+	if !factory.ProofLoops(st) {
+		return ""
+	}
+	var prev *factory.StageResult
+	if round > 1 {
+		prev = before.Result
+	}
+	it := lp.itemNow(c)
+	unchanged := startKey != "" && startKey == lp.checkoutNow(it)
+	if why := factory.ProofStall(st, prev, res, unchanged); why != "" {
+		return why
+	}
+	if usd, _, ok := nextRoundQuote(it, i); ok && it.Cap > 0 && factory.JobLifetimeSpent(it)+usd > it.Cap {
+		return "another round ≈ " + loopUSD(usd) + " would pass the " + loopUSD(it.Cap) + " budget"
+	}
+	return ""
+}
+
+// rerunPrice is the price of the step's next round as the going-again line
+// says it before that round runs, ` ≈ $0.05, up to 2 more`; "" when its last
+// round was not priced.
+func (lp *floorLoop) rerunPrice(c *loopCtl, i int) string {
+	usd, left, ok := nextRoundQuote(lp.itemNow(c), i)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf(" ≈ %s, up to %d more", loopUSD(usd), left)
+}
+
+// nextRoundQuote is [factory.RerunQuote] for step i of it at the moment its
+// round has ended: the phase still says running, and the quote is for the
+// round after the one it names.
+func nextRoundQuote(it factory.Item, i int) (usd float64, left int, ok bool) {
+	if it.Stream == nil || i < 0 || i >= len(it.Stream.Phases) {
+		return 0, 0, false
+	}
+	ph := it.Stream.Phases[i]
+	ph.State = factory.PhaseWaiting
+	usd, _, left, ok = factory.RerunQuote(ph)
+	return usd, left, ok
+}
+
+// itemNow is the job as the store holds it now; the zero item when it cannot
+// be read.
+func (lp *floorLoop) itemNow(c *loopCtl) factory.Item {
+	it, _ := lp.r.opts.Store.Get(c.id)
+	return it
 }
 
 // chatBefore is the finished conversation step a failing check at i sends
@@ -1621,13 +1816,21 @@ func stepShort(name string, st factory.Stage, round int, res factory.StageResult
 		}
 		return note, shortfall(res)
 	}
+	why = personShortfall(res)
+	// A PROOF THAT FELL SHORT NAMES WHAT IT DID NOT SHOW (t-487o): "6 of 7
+	// claims shown" left the person reading the job's JSON for the seventh.
+	if until == factory.UntilProven {
+		if unshown := factory.NotShownWords(res.Claims); unshown != "" {
+			why += ". " + unshown
+		}
+	}
 	if st.Max > 1 {
-		return fmt.Sprintf("%s is not %s after %s", name, until, roundsWord(round)), personShortfall(res)
+		return fmt.Sprintf("%s is not %s after %s", name, until, roundsWord(round)), why
 	}
 	if until == factory.UntilDone && !res.Done {
 		return name + " did not finish", firstLine(res.Output)
 	}
-	return name + " is not " + until, personShortfall(res)
+	return name + " is not " + until, why
 }
 
 // personShortfall is [shortfall] as the person's question says it. A CHECK
@@ -1648,7 +1851,83 @@ func personShortfall(res factory.StageResult) string {
 	case n > 1:
 		return strconv.Itoa(n) + " checks it ran were not confirmed to pass"
 	}
+	if !res.Done && res.Exit == 0 && res.Findings == 0 {
+		// A ROUND THAT SAID WHY IT IS NOT DONE is asked about in its own words,
+		// never as "no result": a write that changed nothing is told to answer
+		// done: false with why none is needed ([sayWriteUnchanged]).
+		if why := statedReason(res.Output); why != "" {
+			return why
+		}
+	}
 	return shortfall(res)
+}
+
+// statedReason is the first sentence of what a round said ([firstLine] bounds
+// it), for a person's question, or "" when it said nothing or that sentence is
+// not plain words: one that names a command, a flag, a file or a path stays on
+// the step's own record.
+func statedReason(output string) string {
+	line := strings.TrimSpace(firstLine(output))
+	if end := strings.Index(line, ". "); end >= 0 {
+		line = line[:end]
+	}
+	line = strings.TrimSpace(strings.TrimSuffix(line, "."))
+	if first, _ := utf8.DecodeRuneInString(line); !unicode.IsUpper(first) {
+		return ""
+	}
+	for _, token := range strings.Fields(line) {
+		if !plainWord(token) {
+			return ""
+		}
+	}
+	return line
+}
+
+// plainWord reports whether a token of a sentence is a word a person writes:
+// letters and digits, joined only by an apostrophe or a hyphen, with the
+// sentence's own punctuation around it, or a dash on its own. A flag, a file
+// name, an identifier or a command word is not one.
+func plainWord(token string) bool {
+	switch token {
+	case "-", "\u2013", "\u2014":
+		return true
+	}
+	if strings.HasPrefix(token, "-") {
+		return false
+	}
+	word := strings.Trim(token, ",.;:!?\"'()\u2018\u2019\u201c\u201d")
+	if word == "" || commandWords[strings.ToLower(word)] {
+		return false
+	}
+	for i, r := range word {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+		case (r == '\'' || r == '-' || r == '\u2019') && i > 0 && i < len(word)-1:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// commandWords are the programs and build tools a round names when it says
+// what it ran, matched in any case: a sentence naming one is about a command,
+// not a reason a person can answer. Only names that are rarely plain English
+// are listed, besides the few the list always held (go, make, cat, diff, echo,
+// cd): a reason that says "could not find the schema" or "the node is down"
+// is a person's reason and stays one.
+var commandWords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`go gofmt golangci-lint git gh make cmake bazel npm npx yarn pnpm deno
+		tsc eslint prettier jest vitest playwright cypress webpack vite cargo rustc rustup clippy
+		pytest python python3 pip pip3 pipx uv ruff mypy flake8 pylint tox nox
+		java javac mvn gradle kotlinc dotnet swiftc xcodebuild gcc clang rspec
+		phpunit perl docker kubectl terraform ansible
+		bash sh zsh ls cat grep rg sed awk cd echo diff curl wget ssh scp rsync tar unzip
+		xargs chmod chown rm cp mv mkdir wc jq sudo`) {
+		commandWords[w] = true
+	}
 }
 
 // stepShortChoices is the end of that question: what the person may do, with
@@ -1711,6 +1990,9 @@ func (lp *floorLoop) held(c *loopCtl) bool {
 // again, in the same chat when it had one (c.carry).
 func (lp *floorLoop) round(c *loopCtl, exec Executor, job Job, before factory.Phase) (res factory.StageResult, again bool, err error) {
 	it, err := lp.r.opts.Store.Get(c.id)
+	if err == nil {
+		err = lp.r.opts.Store.CheckJobTeamExecution(it, "")
+	}
 	if err == nil {
 		err = lp.r.allowWrite(c.ctx, it, job.Stage)
 	}
@@ -1871,6 +2153,11 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 	if kindOf(st) != factory.StageAgentField {
 		dir, dirErr = lp.jobDir(it)
 	}
+	if dirErr == nil && dir != "" && lp.r.opts.Workdir != nil {
+		lp.mu.Lock()
+		c.workDir = dir
+		lp.mu.Unlock()
+	}
 	if dirErr == nil {
 		it = lp.settleRules(c, it)
 	}
@@ -1885,10 +2172,7 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		dirErr = lp.reconcilePR(it, dir)
 	}
 	if dirErr == nil && it.FollowUp != nil && it.FollowUp.Kind == "readiness" && it.FollowUp.Readiness != nil {
-		g := lp.r.opts.Git
-		if g == nil {
-			g = ExecGit{}
-		}
+		g := lp.r.gitFor(it)
 		head, e := g.Run(dir, "rev-parse", "HEAD")
 		dirErr = e
 		if dirErr == nil && strings.TrimSpace(head) != it.FollowUp.Readiness.Head {
@@ -1922,21 +2206,26 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		}
 	}
 	return Job{
-		BeforeWrite:     func(ctx context.Context) error { return lp.r.publishBoundary(ctx, c.id) },
-		Lifetime:        c.ctx,
-		PendingSpend:    c.pendingSpend,
-		Item:            it,
-		Stage:           st,
-		Index:           index,
-		Round:           round,
-		Notes:           notes,
-		Prior:           prior,
-		PriorNames:      priorNames,
-		Last:            last,
-		Dir:             dir,
+		BeforeWrite:   func(ctx context.Context) error { return lp.r.publishBoundary(ctx, c.id) },
+		Lifetime:      c.ctx,
+		ProcessMarker: c.processMarker,
+		PendingSpend:  c.pendingSpend,
+		Item:          it,
+		Stage:         st,
+		Index:         index,
+		Round:         round,
+		Notes:         notes,
+		Prior:         prior,
+		PriorNames:    priorNames,
+		Last:          last,
+		Dir:           dir,
+		KeepClaimFile: func(id string, data []byte) error {
+			return lp.r.opts.Store.PutClaimFile(c.id, id, data)
+		},
 		Rules:           JobRules(lp.r.opts.Recipe, it),
 		dirErr:          dirErr,
 		Steer:           c.steer,
+		StepMessages:    lp.stepMessagesOf(c),
 		ModelSelections: c.modelSelections,
 		Log: func(line string) {
 			tone := "thought"
@@ -1948,9 +2237,15 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		Progress:     lp.followProgress(c, st, i, round),
 		SyncPRBase:   lp.baseSyncAction(c, it, st, dir),
 		Verification: lp.verificationProgress(c, i, round),
+		Copies:       lp.copiesProgress(c, st, i, round),
+		Checks:       lp.checksProgress(c, i, round),
 		Spend:        lp.spender(c, st.Name, round),
 		Ask: func(ctx context.Context, q factory.Asked) (string, error) {
-			return lp.inbox(ctx, c, i, stageLabel(st), q)
+			said, err := lp.inbox(ctx, c, i, stageLabel(st), q)
+			if err != nil {
+				return said, err
+			}
+			return lp.answerActs(c, it, dir, said), nil
 		},
 	}
 }
@@ -2016,6 +2311,14 @@ func (lp *floorLoop) capCheck(c *loopCtl, i int, name string, memoryBefore float
 	}
 	if !reached {
 		return true
+	}
+	// THE FACTORY'S RULE MAY SAY STOP (HouseRules.AtBudget): the job stops
+	// where it would have asked, spending nothing more, and is back in Backlog
+	// for a person to start again with a raised budget.
+	if house, err := lp.r.opts.Store.HouseRules(); err == nil && house.AtBudget == factory.AtBudgetStop {
+		lp.say(c, "fail", AtBudgetStopLine(it))
+		lp.stop(c)
+		return false
 	}
 	a, ok := lp.ask(c, i, "cap", kind, q, factory.PhaseWaiting, "", fmt.Sprintf(sayCapAsk, loopUSD(it.Cap)))
 	if !ok {
@@ -2148,7 +2451,7 @@ func (lp *floorLoop) summarizeFailure(id int, given string) {
 	}
 	failure := *it.Failure
 	guard.Go("factory/failure-summary", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), lp.shapeWait())
+		ctx, cancel := context.WithTimeout(jobctx.With(context.Background(), it.ID), lp.shapeWait())
 		defer cancel()
 		line, err := write(ctx, it, failure)
 		if err != nil {
@@ -2336,10 +2639,7 @@ func (lp *floorLoop) land(c *loopCtl) {
 					lp.failStop(c, "land", readErr)
 					return
 				}
-				git := lp.r.opts.Git
-				if git == nil {
-					git = ExecGit{}
-				}
+				git := lp.r.gitFor(it)
 				if _, err := git.Run(dir, "rev-parse", "HEAD"); err == nil {
 					if err := commitApproved(git, dir, it, ""); err != nil {
 						_ = lp.write(c, func(saved *factory.Item) error {
@@ -2376,7 +2676,11 @@ func (lp *floorLoop) land(c *loopCtl) {
 	})
 	if err == nil && shipped {
 		lp.emit(c.id, "", EventShipped, "shipped")
-		lp.tell(c.id, sayShipped)
+		if done, e := lp.r.opts.Store.Get(c.id); e == nil && factory.FolderOf(done) != "" {
+			lp.tell(c.id, factory.FolderFinishedWords(JobBranch(done), factory.FolderOf(done)))
+		} else {
+			lp.tell(c.id, sayShipped)
+		}
 	} else if err == nil {
 		if it, e := lp.r.opts.Store.Get(c.id); e == nil && it.FollowUp != nil && it.FollowUp.State == "waiting_approval" {
 			if factory.Automatic(it) {
@@ -2479,6 +2783,7 @@ func (r *Runner) Withdraw(id int) {
 // Stop ends a stream and keeps its branch; the item returns to new.
 func (r *Runner) Stop(id int) error {
 	lp := r.loop()
+	lp.awaitEnding(id)
 	if c := lp.ctl(id); c != nil {
 		if err := r.opts.Store.Update(id, func(it *factory.Item) error {
 			factory.MarkPersonStopped(it)
@@ -2728,6 +3033,11 @@ func (r *Runner) setPaused(c *loopCtl, want func(was bool) bool) error {
 	}
 	now := r.now()
 	if err := lp.write(c, func(it *factory.Item) error {
+		if !paused {
+			if err := r.opts.Store.CheckJobTeamExecution(*it, ""); err != nil {
+				return err
+			}
+		}
 		it.Stream.Paused = paused
 		loopSay(it, now, "said", word)
 		return nil
@@ -2780,6 +3090,9 @@ func (r *Runner) resumePaused(it factory.Item) (done bool, err error) {
 // it paused) a control again and puts it back on a bench. It goes on at the
 // phase and round it stopped in, and the phase's chat is carried on.
 func (r *Runner) revive(it factory.Item) error {
+	if err := r.opts.Store.CheckJobTeamExecution(it, ""); err != nil {
+		return err
+	}
 	if err := factory.CheckPersonStop(it); err != nil {
 		return err
 	}
@@ -2790,12 +3103,13 @@ func (r *Runner) revive(it factory.Item) error {
 			return fmt.Errorf("the day rail is %s and today's spend has reached it", loopUSD(rail))
 		}
 	}
+	lp.awaitEnding(id)
 	lp.mu.Lock()
 	if lp.ctls[id] != nil {
 		lp.mu.Unlock()
 		return AlreadyRunning(it.Ref())
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	if i := nextPhase(it.Stream.Phases); i >= 0 && it.Stream.Phases[i].State == factory.PhaseRunning {
 		c.carry = strings.TrimSpace(it.Stream.Phases[i].Chat)
@@ -3015,7 +3329,12 @@ func (r *Runner) SignOff(id int, edited bool) (bool, error) {
 	lp := r.loop()
 	now := r.now()
 	var repo string
+	folder := false
 	err := r.opts.Store.Update(id, func(it *factory.Item) error {
+		if factory.FolderWaitsForApproval(*it) {
+			folder = true
+			return LandInFolder(it, edited, now)
+		}
 		if err := approveStored(it, edited, now); err != nil {
 			return err
 		}
@@ -3028,6 +3347,12 @@ func (r *Runner) SignOff(id int, edited bool) (bool, error) {
 		return false, err
 	}
 	lp.emit(id, "", EventShipped, "shipped")
+	if folder {
+		if done, e := r.opts.Store.Get(id); e == nil {
+			lp.tell(id, factory.FolderFinishedWords(JobBranch(done), factory.FolderOf(done)))
+		}
+		return false, nil
+	}
 	lp.tell(id, sayShipped)
 	if edited {
 		return false, nil
@@ -3070,14 +3395,23 @@ func ApprovalRefused(it *factory.Item, edited bool) error {
 	}
 	// A failing finding the person overrode is theirs to have passed
 	// (factory's override.go); every other one still refuses.
-	bad := len(factory.FailingFindings(*it))
-	if bad == 1 {
-		return fmt.Errorf("%s has a claim not shown", it.Ref())
-	}
-	if bad > 1 {
-		return fmt.Errorf("%s has %d claims not shown", it.Ref(), bad)
+	if findings := factory.FailingFindings(*it); len(findings) > 0 {
+		return &UnshownClaimsError{ref: it.Ref(), Claims: findings}
 	}
 	return nil
+}
+
+// UnshownClaimsError names the findings preventing proof approval.
+type UnshownClaimsError struct {
+	ref    string
+	Claims []factory.CheckOverride
+}
+
+func (e *UnshownClaimsError) Error() string {
+	if len(e.Claims) == 1 {
+		return fmt.Sprintf("%s has a claim not shown", e.ref)
+	}
+	return fmt.Sprintf("%s has %d claims not shown", e.ref, len(e.Claims))
 }
 
 // approveStored is the proof gate's own check and mark, on the stored item: a
@@ -3164,7 +3498,7 @@ func (r *Runner) SendBack(id int, words string) error {
 		lp.release(previous)
 		previous.wmu.Unlock()
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	lp.ctls[id] = c
 	lp.mu.Unlock()
@@ -3202,6 +3536,10 @@ func sendBackStored(it *factory.Item, words string, now time.Time) (string, erro
 	name := "prove"
 	for k := 2; phaseNamed(s.Phases, name) || factory.StageIndex(it.Stages, name) >= 0; k++ {
 		name = "prove" + strconv.Itoa(k) // one word, as every stage name is
+	}
+	// A landing gate has to wait again on the new evidence.
+	if g := factory.LandingGate(*it); g >= 0 && s.Phases[g].State == factory.PhaseWaiting {
+		s.Phases[g].State = factory.PhasePending
 	}
 	// An extra task on a landed job takes the same road (task.go).
 	requeueLanded(it, factory.Phase{Name: name, Kind: factory.StageChat, State: factory.PhasePending, Note: words})
@@ -3254,7 +3592,7 @@ func (r *Runner) Reverify(id int) error {
 		lp.release(previous)
 		previous.wmu.Unlock()
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), reverify: true, phase: -1}
 	lp.ctls[id] = c
 	lp.mu.Unlock()
@@ -3262,6 +3600,9 @@ func (r *Runner) Reverify(id int) error {
 	err := lp.write(c, func(it *factory.Item) error {
 		if it.State != factory.StateLanded || len(it.Stream.Phases) == 0 {
 			return fmt.Errorf("%s has not landed", it.Ref())
+		}
+		if err := r.opts.Store.CheckJobTeamExecution(*it, ""); err != nil {
+			return err
 		}
 		it.State = factory.StateRunning
 		loopSay(it, now, "test", "checking again")
@@ -3317,9 +3658,10 @@ func (lp *floorLoop) reverifyRun(c *loopCtl) {
 			lp.say(c, "fail", ph.Name+" did not finish: "+loopFirstLine(err.Error()))
 			continue
 		}
+		res.Claims = factory.CarryAccepted(job.Item, i, res)
 		lp.fold(c, it, st, i, res)
 		if factory.Met(st, res) {
-			lp.finish(c, i, ph.Name, "")
+			lp.finishByRule(c, i, ph.Name, st)
 		} else {
 			lp.emit(c.id, ph.Name, EventFailed, shortfall(res))
 		}
@@ -3480,12 +3822,69 @@ func (lp *floorLoop) shipAgentField(c *loopCtl) {
 	lp.emit(c.id, "", EventLanded, "done")
 }
 
+// askSpendCap asks the job's person about a repo, team or organization cap
+// that paused it, and answers true when the step should run again. A YES RUNS
+// IT AGAIN ONLY WHEN THE CAP NOW ALLOWS THE REFUSED QUOTE: while a cap is still
+// in the way the job stays paused and asks again with that cap's sentence. No
+// stops the job.
+func (lp *floorLoop) askSpendCap(c *loopCtl, i int, stop factory.SpendCapStop) bool {
+	said := ""
+	for {
+		a, ok := lp.ask(c, i, factory.QKindSpendCap, factory.QKindSpendCap, stop.Words+factory.SpendCapAsk, factory.PhaseWaiting, "", said)
+		if !ok {
+			return false
+		}
+		if !factory.IsContinue(a.yes, a.words) {
+			lp.stop(c)
+			return false
+		}
+		capClear := lp.r.opts.SpendCapClear
+		if capClear == nil {
+			return true
+		}
+		// The answered question leaves needs_you while the door is asked, so
+		// a re-ask is a new wait with its own question id, even in the same
+		// words, and a second answer to the first is not taken for it.
+		if lp.write(c, func(it *factory.Item) error {
+			it.State = factory.StateRunning
+			it.Question, it.QKind = "", ""
+			return nil
+		}) != nil {
+			return false
+		}
+		still, err := capClear(c.ctx, c.id, stop)
+		if err != nil || still.Words == "" {
+			return true
+		}
+		stop, said = still, factory.SpendCapStill+still.Words
+	}
+}
+
 func (lp *floorLoop) driveRemote(c *loopCtl) {
 	if lp.r.opts.Remote == nil {
 		lp.failStop(c, "agentfield", errors.New(NoRemoteWords))
 		return
 	}
 	err := lp.r.opts.Remote(c.ctx, c.id)
+	for {
+		var capStop factory.SpendCapStop
+		if c.ctx.Err() != nil || !errors.As(err, &capStop) {
+			break
+		}
+		// A REPO, TEAM OR ORGANIZATION CAP PAUSES THE JOB AND ASKS, as at a
+		// step: yes starts its run again, no stops the job.
+		if !lp.askSpendCap(c, -1, capStop) {
+			return
+		}
+		if lp.write(c, func(it *factory.Item) error {
+			it.State = factory.StateRunning
+			it.Question, it.QKind = "", ""
+			return nil
+		}) != nil {
+			return
+		}
+		err = lp.r.opts.Remote(c.ctx, c.id)
+	}
 	if c.ctx.Err() != nil {
 		return
 	}

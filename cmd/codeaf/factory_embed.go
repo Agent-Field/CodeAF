@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -28,7 +27,7 @@ import (
 // the journal again, a conversation of the window's own that can be carried
 // on from its box.
 //
-// THE OTHER DIRECTION HOLDS TOO ([stageTakeJournal]): a step's chat the
+// THE OTHER DIRECTION HOLDS TOO ([session.ReleaseIdleJournal]): a step's chat the
 // window opened from its journal while the step stood paused is let go of
 // when the runner resumes that step in the same chat, so the run never meets
 // a lock held by a view.
@@ -62,19 +61,4 @@ func liveConversation(workspace, transcript string) (tui3.Conversation, bool) {
 		Workspace:   strings.TrimSpace(workspace),
 		Resumed:     true,
 	}, true
-}
-
-// stageTakeJournal makes a step's chat free for the runner to reopen: a
-// conversation this process holds on it with no turn in flight (a window's
-// view of the paused step) is closed, and one mid-turn is a refusal that says
-// why. Nothing held is nothing done.
-func stageTakeJournal(transcript string) error {
-	agent, ok := session.LiveAgentFor(transcript)
-	if !ok {
-		return nil
-	}
-	if agent.TurnRunning() {
-		return errors.New("this step's chat is answering in a window; run it again when that turn ends")
-	}
-	return agent.Close()
 }

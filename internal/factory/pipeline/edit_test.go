@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -152,7 +153,7 @@ func TestEditAStepChangesOnlyThatStep(t *testing.T) {
 		if !b.InFile {
 			b.InFile = a.InFile
 		}
-		if a != b {
+		if !reflect.DeepEqual(a, b) {
 			t.Fatalf("an unrelated step moved: %+v -> %+v", b, a)
 		}
 	}
