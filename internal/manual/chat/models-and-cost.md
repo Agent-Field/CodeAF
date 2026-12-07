@@ -1291,6 +1291,10 @@ asks for high thinking separately.
   the one-shot role calls only, never the work inside a task. At a headless door —
   `codeaf do`, `exec`, `plan` or `run` — the pin fills a seat instead, and every request
   the seat sends carries its level.
+- **An Ollama tag is part of the model's name**, not a level: `ollama/flint:latest` and
+  `ollama/qwen3:0.6b` are taken as written, and a level goes after the tag
+  (`ollama/qwen3:0.6b:high`). A word that only means a level, such as `:off` or
+  `:max`, is still refused on an Ollama model.
 - **Any other suffix is refused**, in words: *"off" is not a thinking level. Add `low`, `medium`,
   `high` to a model id, or leave the level off*. It is a different request shape — it asks the
   provider to suppress thinking outright — and some endpoints refuse it. `:max`, `:none`,
@@ -1334,7 +1338,7 @@ Calls you did not type and no task asked for run in the background: the title a
 conversation gives itself, the reflex pass after every turn (the running summary and what to
 remember), task and job names, the step captions, the router that asks whether a message
 should have been a task and its second look (`routerconfirm`), suggested replies, the safety
-gate, the page AI, Afi's reading of what arrives for you (`afi`), and the compiler that
+gate, the page AI, Afi mail triage (`afi`) when enabled, and the compiler that
 builds your Library. **Every one of them runs on the
 model you chose** — the one `/model` and the desktop's model setting name — and, on an
 organization's server, on the model the organization chose. codeaf ships no model of its own
@@ -1357,6 +1361,13 @@ there. With one model turned on, every background call uses that one model.
 
 Spending lists each background call by its role (`title`, `reflex`, `router`,
 `routerconfirm`, `reply_suggestion`, `knowledge`), so you can see what each one cost.
+
+## Which model sorts and summarizes Gmail — Afi mail triage and the afi role
+
+**Afi mail triage** is off until you turn it on in the desktop app's Settings.
+When it is on and Google is connected, Afi sends new mail's sender, recipients,
+subject and text to the `afi` role's model through OpenRouter or your local
+model to sort and summarize it. The brain's status names the model in use.
 
 ## When does the Library build? Memory calls that keep running after I stop chatting — they wait until a chat goes quiet, and whose spending they are
 

@@ -27,6 +27,9 @@ type StatusError struct {
 func (e *StatusError) Error() string { return fmt.Sprintf("%s: HTTP %d", e.What, e.Status) }
 
 func getJSON(ctx context.Context, client *http.Client, address, what string, into any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if client == nil {
 		return fmt.Errorf("%s: no connected account", what)
 	}

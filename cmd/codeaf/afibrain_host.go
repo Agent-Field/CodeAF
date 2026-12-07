@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
 )
@@ -43,7 +44,9 @@ import (
 // runs and hello omits afi.topics. A nil newAfiRunner hosts the brain with no
 // clock.
 //
-// SWITCHES. CODEAF_AFI_BRAIN=0 (or off, false) turns all of it off.
+// SWITCHES. Live Google polling is off until Afi mail triage is enabled.
+// CODEAF_AFI_BRAIN=1 pins polling on. CODEAF_AFI_BRAIN=0 (or off, false, no)
+// turns the whole host off.
 // CODEAF_AFI_REPLAY=<jsonl> with CODEAF_AFI_CASSETTE=<file> replaces the live
 // sources: the host builds none, hands both paths to the runner factory in
 // AfiDeps, and runs the fixture's own virtual clock (afibrain_replayclock.go,
@@ -54,9 +57,9 @@ import (
 // the fixture's recorded answers.
 //
 // CODEAF_AFI_SHADOW=1 is shadow mode (AFI-EVAL §5, the owner's opt-in): the
-// brain reads and decides on the real sources, but a ping is only a
-// would-have-pinged row, agent channels are off, and each finished day
-// leaves one line of counts in shadow.log beside the store (0600).
+// brain reads and decides on the real sources when mail triage is enabled.
+// A ping is only a would-have-pinged row, agent channels are off, and each
+// finished day leaves one line of counts in shadow.log beside the store (0600).
 //
 // The clock logs counts only, never a subject, a body, a prompt or a key.
 
@@ -71,8 +74,7 @@ var (
 type AfiDeps struct {
 	Store     *store.Store
 	Completer wire.Completer
-	// Sources are the connected live sources; empty in replay or when
-	// nothing is connected.
+	// Sources are the connected live sources while mail triage is on.
 	Sources []ab.Source
 	// Agents is nil until newAfiAgents is wired.
 	Agents wire.AgentJobs
@@ -106,7 +108,6 @@ type AfiDeps struct {
 }
 
 const (
-	afiBrainEnv    = "CODEAF_AFI_BRAIN"
 	afiReplayEnv   = "CODEAF_AFI_REPLAY"
 	afiCassetteEnv = "CODEAF_AFI_CASSETTE"
 	afiShadowEnv   = "CODEAF_AFI_SHADOW"
@@ -130,6 +131,8 @@ func afiRoot() string { return home.Join("v3", "afibrain") }
 type afiHostOptions struct {
 	Root   string
 	Getenv func(string) string
+	// Watching resolves the current live mail triage setting.
+	Watching func() bool
 	// Google is the connected Google account's client and address, or an
 	// error when it is not connected.
 	Google func(context.Context) (*http.Client, string, error)
@@ -152,17 +155,18 @@ type afiHostOptions struct {
 
 // afiHost is a running brain.
 type afiHost struct {
-	store   *store.Store
-	brain   wire.Brain
-	cancel  context.CancelFunc
-	started chan struct{}
-	closed  atomic.Bool
-	once    sync.Once
+	store  *store.Store
+	brain  wire.Brain
+	cancel context.CancelFunc
+	done   chan struct{}
+	closed atomic.Bool
+	once   sync.Once
 
-	mu        sync.Mutex
-	runner    wire.Runner
-	meter     wire.Meter
-	stopClock func()
+	watching func() bool
+	refresh  chan struct{}
+
+	mu           sync.Mutex
+	stopWatching context.CancelFunc
 	// closers are what the factories registered (AfiDeps.OnClose), run
 	// after the clock stops, last first.
 	closers []func()
@@ -174,7 +178,7 @@ type afiHost struct {
 
 // afiOff reads the off switch.
 func afiOff(getenv func(string) string) bool {
-	switch strings.ToLower(strings.TrimSpace(getenv(afiBrainEnv))) {
+	switch strings.ToLower(strings.TrimSpace(getenv(config.AfiMailTriageEnv))) {
 	case "0", "off", "false", "no":
 		return true
 	}
@@ -204,6 +208,12 @@ func startAfiHost(o afiHostOptions) (*afiHost, error) {
 	if newAfiBrain == nil || afiOff(o.Getenv) {
 		return nil, nil
 	}
+	if o.Watching == nil {
+		o.Watching = config.AfiMailTriageOn
+	}
+	if afiSwitchOn(o.Getenv(config.AfiMailTriageEnv)) {
+		o.Watching = func() bool { return true }
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -231,7 +241,11 @@ func startAfiHost(o afiHostOptions) (*afiHost, error) {
 	// One clock for the whole brain: a replay's virtual time reaches the
 	// store's own writes (asks, posts, the home chat) as well as the steps.
 	st.SetClock(o.Now)
-	h := &afiHost{store: st, started: make(chan struct{}), modelNow: o.ModelNow}
+	h := &afiHost{store: st, done: make(chan struct{}), modelNow: o.ModelNow}
+	if replay == "" {
+		h.watching = o.Watching
+		h.refresh = make(chan struct{}, 1)
+	}
 	if o.ModelNow != nil {
 		o.Model = o.ModelNow()
 	}
@@ -249,6 +263,8 @@ func startAfiHost(o afiHostOptions) (*afiHost, error) {
 		deps.Orders = o.Orders()
 	}
 	if deps.ReplayPath == "" && o.Google != nil {
+		// Standing orders look up their connections when the person asks to
+		// use them. This lookup is independent of the background mail clock.
 		google := o.Google
 		deps.Connected = func(ctx context.Context) []string {
 			if client, _, err := google(ctx); err == nil && client != nil {
@@ -269,32 +285,130 @@ func startAfiHost(o afiHostOptions) (*afiHost, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.brain, h.cancel = brain, cancel
 	guard.Go("app/afi-start", func() {
-		defer close(h.started)
+		defer close(h.done)
 		h.startRunner(ctx, o, deps, writer, replayClock)
 	})
 	return h, nil
 }
 
-// startRunner builds the live sources (none in replay), the runner and its
-// clock. The clock runs only when there is something to step: a connected
-// source, or a replay.
+// startRunner keeps a replay on its own clock and hands live polling to the
+// settings-controlled loop.
 func (h *afiHost) startRunner(ctx context.Context, o afiHostOptions, deps AfiDeps, writer wire.HomeWriter, replay *afiReplayClock) {
 	if newAfiRunner == nil {
 		return
 	}
-	if deps.ReplayPath == "" && o.Google != nil {
-		deps.Sources = afiGoogleSources(ctx, o)
-	}
-	if ctx.Err() != nil {
+	if deps.ReplayPath == "" {
+		h.runLive(ctx, o, deps, writer)
 		return
 	}
-	runner, meter := newAfiRunner(deps, writer)
+	runner, _ := newAfiRunner(deps, writer)
+	if runner == nil || ctx.Err() != nil {
+		return
+	}
+	clock := newAfiClock(o)
+	clock.Step = func(ctx context.Context, now time.Time) (wire.StepResult, error) {
+		return runner.Step(ctx, ab.ScopePersonal, now)
+	}
+	var stop func()
+	if replay != nil {
+		stop = startAfiReplayClock(replay, clock)
+	} else {
+		stop = startAfiClock(clock)
+	}
+	<-ctx.Done()
+	stop()
+}
+
+// Refresh wakes live polling after a settings write. Cancellation reaches a
+// step in hand before Refresh returns, and the runner drains in the background.
+func (h *afiHost) Refresh() {
+	if h == nil || h.watching == nil {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.runner, h.meter = runner, meter
-	if runner == nil || ctx.Err() != nil || (deps.ReplayPath == "" && len(deps.Sources) == 0) {
+	if h.closed.Load() {
 		return
 	}
+	if !h.watching() && h.stopWatching != nil {
+		h.stopWatching()
+	}
+	select {
+	case h.refresh <- struct{}{}:
+	default:
+	}
+}
+
+// watchContext serializes the start decision with Refresh so turning the
+// setting off cannot miss a clock that's about to start.
+func (h *afiHost) watchContext(ctx context.Context) context.Context {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed.Load() || !h.watching() {
+		return nil
+	}
+	watch, cancel := context.WithCancel(ctx)
+	h.stopWatching = cancel
+	return watch
+}
+
+func (h *afiHost) runLive(ctx context.Context, o afiHostOptions, deps AfiDeps, writer wire.HomeWriter) {
+	// The no-source runner binds the status meter even before mail triage
+	// is enabled or Google is connected.
+	newAfiRunner(deps, writer)
+	if o.Google == nil {
+		return
+	}
+	for ctx.Err() == nil {
+		watch := h.watchContext(ctx)
+		if watch == nil {
+			select {
+			case <-h.refresh:
+			case <-ctx.Done():
+			}
+			continue
+		}
+		hadSources := h.runLiveClock(watch, o, deps, writer)
+		h.endWatch()
+		if hadSources && ctx.Err() == nil {
+			newAfiRunner(deps, writer)
+		}
+	}
+}
+
+// endWatch releases the live clock's context once its clock has stopped.
+func (h *afiHost) endWatch() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stopWatching()
+	h.stopWatching = nil
+}
+
+func (h *afiHost) runLiveClock(watch context.Context, o afiHostOptions, deps AfiDeps, writer wire.HomeWriter) bool {
+	var runner wire.Runner
+	clock := newAfiClock(o)
+	clock.Step = func(ctx context.Context, now time.Time) (wire.StepResult, error) {
+		if ctx.Err() != nil || !h.watching() {
+			return wire.StepResult{}, nil
+		}
+		if len(deps.Sources) == 0 {
+			live := afiGoogleSources(watch, o)
+			if len(live) == 0 || ctx.Err() != nil || !h.watching() {
+				return wire.StepResult{}, nil
+			}
+			deps.Sources = live
+			runner, _ = newAfiRunner(deps, writer)
+		}
+		if runner == nil || ctx.Err() != nil || !h.watching() {
+			return wire.StepResult{}, nil
+		}
+		return runner.Step(ctx, ab.ScopePersonal, now)
+	}
+	clock.run(watch)
+	return len(deps.Sources) > 0
+}
+
+func newAfiClock(o afiHostOptions) afiClock {
 	every := o.Every
 	if every <= 0 {
 		every = afiStepEvery
@@ -303,26 +417,19 @@ func (h *afiHost) startRunner(ctx context.Context, o afiHostOptions, deps AfiDep
 	if jitter == nil {
 		jitter = func() time.Duration { return rand.N(afiStepJitter) }
 	}
-	clock := afiClock{
-		Step: func(ctx context.Context, now time.Time) (wire.StepResult, error) {
-			return runner.Step(ctx, ab.ScopePersonal, now)
-		},
-		Every: every, Jitter: jitter, Now: o.Now, Logf: o.Logf,
-	}
-	if replay != nil {
-		h.stopClock = startAfiReplayClock(replay, clock)
-		return
-	}
-	h.stopClock = startAfiClock(clock)
+	return afiClock{Every: every, Jitter: jitter, Now: o.Now, Logf: o.Logf}
 }
 
 // afiGoogleSources is Gmail and Calendar on the connected Google account,
 // or nothing when there is none.
 func afiGoogleSources(ctx context.Context, o afiHostOptions) []ab.Source {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+	if ctx.Err() != nil {
+		return nil
+	}
+	// The client's token source retains this context for renewals between
+	// steps, for as long as this live clock has permission to poll.
 	client, account, err := o.Google(ctx)
-	if err != nil || client == nil {
+	if err != nil || client == nil || ctx.Err() != nil {
 		return nil
 	}
 	return []ab.Source{
@@ -379,15 +486,7 @@ func (h *afiHost) Close() {
 	h.once.Do(func() {
 		h.closed.Store(true)
 		h.cancel()
-		<-h.started
-		stop := func() func() {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			return h.stopClock
-		}()
-		if stop != nil {
-			stop()
-		}
+		<-h.done
 		h.runClosers()
 		_ = h.store.Close()
 	})
@@ -499,24 +598,27 @@ func startAfiClock(c afiClock) (stop func()) {
 	done := make(chan struct{})
 	guard.Go("app/afi-clock", func() {
 		defer close(done)
-		for {
-			c.step(ctx)
-			wait := c.Every
-			if c.Jitter != nil {
-				wait += c.Jitter()
-			}
-			timer := time.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
-		}
+		c.run(ctx)
 	})
 	return func() {
 		cancel()
 		<-done
+	}
+}
+
+func (c afiClock) run(ctx context.Context) {
+	for ctx.Err() == nil {
+		c.step(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		wait := c.Every
+		if c.Jitter != nil {
+			wait += c.Jitter()
+		}
+		if !afiSleep(ctx, wait) {
+			return
+		}
 	}
 }
 

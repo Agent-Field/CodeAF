@@ -1695,7 +1695,8 @@ func writeTierModel(profileDir, tier, raw string) error {
 	return writeProfileValue(profileDir, tierKeyFor(tier), raw)
 }
 
-// ValidateTierValue refuses every suffix except the three thinking levels. Tier
+// ValidateTierValue refuses every suffix except the three thinking levels and
+// the tag of an Ollama model (`ollama/flint:latest`). Tier
 // rows own the `:<level>` notation, so accepting an unknown suffix here would
 // silently turn a misspelling into a model id and defer a clear settings error
 // until a provider call much later.
@@ -1705,6 +1706,9 @@ func ValidateTierValue(value string) error {
 	if at <= 0 {
 		return nil
 	}
+	if isOllamaTag(value) {
+		return nil
+	}
 	suffix := strings.ToLower(strings.TrimSpace(value[at+1:]))
 	if roles.ValidEffort(suffix) {
 		return nil
@@ -1712,6 +1716,33 @@ func ValidateTierValue(value string) error {
 	return fmt.Errorf("%q is not a thinking level. Add %s to a model id, or leave the level off",
 		suffix, strings.Join(quoted(roles.Efforts), ", "))
 }
+
+// isOllamaTag reports whether the one colon in an Ollama model's name is the
+// tag Ollama itself writes there. A second colon is a level, and is checked.
+//
+// A WORD THAT ONLY EVER MEANS A LEVEL IS NOT A TAG. `ollama/qwen3:off` and its
+// kin are somebody reaching for a thinking level this notation does not have,
+// and the refusal they have always met ([ValidateTierValue]) is the useful
+// answer: no Ollama tag is spelled that way, so reading one as a tag would only
+// defer the failure to the first provider call.
+func isOllamaTag(value string) bool {
+	written, name, found := strings.Cut(value, "/")
+	if !found || !strings.EqualFold(written, "ollama") {
+		return false
+	}
+	name = name[strings.LastIndex(name, "/")+1:]
+	if strings.Count(name, ":") != 1 {
+		return false
+	}
+	_, tag, _ := strings.Cut(name, ":")
+	return !levelNearMisses[strings.ToLower(strings.TrimSpace(tag))]
+}
+
+// levelNearMisses are the words a person types after a model id meaning a
+// thinking level that is not one of [roles.Efforts]: the ones the manual names
+// as refused (`:off`, `:none`, `:max`, `:xhigh`) and the provider spelling of
+// the rung below low.
+var levelNearMisses = map[string]bool{"off": true, "none": true, "minimal": true, "xhigh": true, "max": true}
 
 // quoted spells a list of words the way a refusal reads them: `low`, `medium`,
 // `high` — in the list's own order, which is cheapest first.

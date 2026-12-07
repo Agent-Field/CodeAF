@@ -273,6 +273,7 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	hello = withAfiTopicsFeature(hello, engine)
 	hello = withAfiMessagesFeature(hello, engine)
 	hello = withRemoteControlSettingsFeature(hello, engine)
+	hello = withAfiMailTriageSettingsFeature(hello, engine)
 	hello = withYouSettingsFeature(hello, engine)
 	if _, ok := engine.(SpendReporter); ok {
 		hello = withFeature(hello, FeatureSpendReportProvider)
