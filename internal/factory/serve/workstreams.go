@@ -66,6 +66,7 @@ var (
 func (h *Handler) workstreamRoutes() {
 	h.projectTemplateRoutes()
 	h.route("/v1/profile/activity", map[string]http.HandlerFunc{http.MethodGet: h.activityFeed, http.MethodPost: h.updateActivity})
+	h.route("/v1/profile/inbox-marks", map[string]http.HandlerFunc{http.MethodGet: h.inboxMarks, http.MethodPost: h.setInboxMarks})
 	h.route("/v1/work", map[string]http.HandlerFunc{http.MethodGet: h.workHome})
 	h.route("/v1/workstreams/{id}/overview", map[string]http.HandlerFunc{http.MethodGet: h.workOverview})
 	h.route("/v1/workstreams", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreams, http.MethodPost: h.createWorkstream})

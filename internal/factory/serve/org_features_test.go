@@ -19,7 +19,7 @@ func TestAnOrganizationListsItsActivityAppearanceAndCanvasCommandWords(t *testin
 	org := newWSOrg(t)
 	var got api.Features
 	org.do(t, "abir", http.MethodGet, "/v1/features", -1, nil, 200, &got)
-	for _, word := range []string{api.FeatureOrgActivity, api.FeatureOrgProfileAppearance} {
+	for _, word := range []string{api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance} {
 		if !slices.Contains(got.Features, word) {
 			t.Errorf("an organization did not list %q: %v", word, got.Features)
 		}
@@ -41,7 +41,7 @@ func TestAnOrganizationListsItsActivityAppearanceAndCanvasCommandWords(t *testin
 	solo := peopleV2Setup(t, api.FactorySolo)
 	got = api.Features{}
 	solo.request(t, http.MethodGet, "/v1/features", "operator-secret", nil, 200, &got)
-	for _, word := range []string{api.FeatureOrgActivity, api.FeatureOrgProfileAppearance, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply} {
+	for _, word := range []string{api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply} {
 		if slices.Contains(got.Features, word) {
 			t.Errorf("a Factory on one computer listed %q: %v", word, got.Features)
 		}

@@ -67,11 +67,11 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		out.Features = append(out.Features, api.FeatureOrgAccessBatch, api.FeatureOrgAccessExact,
 			api.FeatureOrgAccessBatchLarge, api.FeatureOrgSharesExpect)
 	}
-	// A person's activity history and profile appearance are an
+	// A person's activity history, For you's marks and profile appearance are an
 	// organization's (api/org_features.go), and a canvas command line needs
 	// canvas-core beside the store.
 	if h.spacesServed() {
-		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureOrgProfileAppearance, api.FeatureOrgChatPayer)
+		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance, api.FeatureOrgChatPayer)
 		// A chat is filed in a project only where chats run on this server.
 		if h.config.Hosted != nil && h.config.Hosted.state != nil {
 			// A first message held to its project, and a create safe to send

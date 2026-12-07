@@ -836,6 +836,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_setup_feed` | `in.OrgSetupFeedParams` | `OrgSetupFeed` |
 | `factory.org_activity` | `{connection, before?, before_id?}` | `ActivityFeed` |
 | `factory.org_activity_update` | `{connection, notices?, read?}` | `Empty` |
+| `factory.org_inbox_marks` | `{connection, since?}` | `InboxMarks` |
+| `factory.org_inbox_marks_set` | `{connection, marks}` | `InboxMarks` |
+| `factory.inbox_marks` | `{since?}` | `InboxMarks` |
+| `factory.inbox_marks_set` | `{marks}` | `InboxMarks` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -3214,6 +3218,24 @@ and writes only what the history does not hold yet. Its cost follows the number 
 workstreams the reader can see, not their tasks, and of each workstream's threads it
 reads only what was said within those 90 days.
 
+For you's marks (hello `inbox_marks`) are one state per person per item: `{key, read?, done?,
+snooze_until?, at}`, where `read` and `done` are the item revisions the person read and
+cleared (opaque to the engine), `snooze_until` is when Remind me later ends (ms), and `at`
+is the keeper's clock at the last write (ms). In an organization they are kept by its
+server per signed-in person: `factory.org_inbox_marks {connection, since?}` is `GET
+/v1/profile/inbox-marks?since=` and `factory.org_inbox_marks_set {connection, marks}` is
+`POST /v1/profile/inbox-marks`. In Personal this engine keeps them in
+`<home>/v3/inbox_marks.db`: `factory.inbox_marks {since?}` and `factory.inbox_marks_set
+{marks}`. All four answer `{marks, at}`: a read the marks written at or after `since`
+(every one when it is 0 or absent), a write the marks as kept; `at` is the keeper's clock,
+which the next read passes as `since`. A written mark is `{key, read?, done?,
+snooze_until?}`: an omitted field is left as it is, `""` (or `0`) clears it, and last write
+wins. A key is 1 to 300 bytes, `read` and `done` at most 200, and one write at most 500
+marks; anything else is `bad_params` (the server answers 400) and nothing of it is kept.
+A mark nobody wrote for 90 days is forgotten with the activity notices of that age.
+Events `inbox_marks.changed` `{connection?, at}` after every write that succeeded through
+this engine, to every window; `connection` is absent for Personal.
+
 `factory.org_profile_appearance` (hello `org_profile_appearance`) reads the signed-in
 person's own appearance from `GET /v1/profile/appearance`: `{handle, name, avatar_url?,
 operator, screen_name?, badge_hue?}`. `factory.org_profile_appearance_set {screen_name,
@@ -3223,7 +3245,7 @@ hue is one the server offers. Each person the server lists then carries `screen_
 and `badge_hue`.
 
 Both the engine hello and an organization's feature list (`factory.features`, `GET
-/v1/features`) advertise `org_activity`, `org_profile_appearance`,
+/v1/features`) advertise `org_activity`, `inbox_marks`, `org_profile_appearance`,
 `org_canvas_command`, `org_canvas_reply`, `org_chat_payer`,
 `org_coding_chat_project` and `org_factory_spend`, each when it serves those methods and routes. A client offers one
 on a connection when both say the word, because an engine may be attached to an older
@@ -6148,6 +6170,7 @@ before the engine kept it.
 | `chat.removed` | `ChatRemoved` |
 | `pair.changed` | `PairResult` |
 | `collection.changed` | `CollectionChanged` |
+| `inbox_marks.changed` | `InboxMarksChanged` |
 | `compaction.ended` | `CompactionEnded` |
 | `credentials.changed` | `Empty` |
 | `crew.changed` | `CrewChanged` |

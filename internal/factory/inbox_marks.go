@@ -1,0 +1,76 @@
+package factory
+
+import (
+	"errors"
+	"fmt"
+)
+
+// ── FOR YOU'S MARKS: ONE STATE PER PERSON PER ITEM ─────────────────────────
+//
+// A mark is what one person did with one For you item: the item's revision
+// they read, the revision they cleared (Done), and until when they asked to
+// be reminded later. It is kept where the work lives (an organization's
+// server for an organization, this computer's engine for Personal), so every
+// window and every computer agrees. The revisions are the desk's and opaque
+// here. LAST WRITE WINS, and At is the keeper's clock at the last write, so a
+// reader asks for what changed since the At it last heard.
+
+// InboxMark is one person's mark on one item, as kept. An empty Read or Done
+// and a zero SnoozeUntil are absent: that part was never set or was cleared.
+type InboxMark struct {
+	Key         string `json:"key"`
+	Read        string `json:"read,omitempty"`
+	Done        string `json:"done,omitempty"`
+	SnoozeUntil int64  `json:"snooze_until,omitempty"`
+	At          int64  `json:"at"`
+}
+
+// InboxMarkWrite is one change to one mark. An omitted field leaves that part
+// as it is; an empty Read or Done, or a SnoozeUntil of 0, clears it.
+type InboxMarkWrite struct {
+	Key         string  `json:"key"`
+	Read        *string `json:"read,omitempty"`
+	Done        *string `json:"done,omitempty"`
+	SnoozeUntil *int64  `json:"snooze_until,omitempty"`
+}
+
+// InboxMarks is a read's or a write's answer: the marks, and the keeper's
+// clock when it answered, which the next read passes as since.
+type InboxMarks struct {
+	Marks []InboxMark `json:"marks"`
+	At    int64       `json:"at"`
+}
+
+// InboxMarksWrite is one batch of changes, applied in order as one write.
+type InboxMarksWrite struct {
+	Marks []InboxMarkWrite `json:"marks"`
+}
+
+// The bounds of a mark and of one write.
+const (
+	InboxMarkKeyMax    = 300
+	InboxMarkRevMax    = 200
+	InboxMarksWriteMax = 500
+)
+
+// ErrInboxMarks is every refusal [CheckInboxMarks] answers.
+var ErrInboxMarks = errors.New("inbox marks")
+
+// CheckInboxMarks refuses a batch outside the bounds: too many marks, a key
+// empty or too long, a revision too long, or a moment before 1970.
+func CheckInboxMarks(marks []InboxMarkWrite) error {
+	if len(marks) > InboxMarksWriteMax {
+		return fmt.Errorf("%w: at most %d marks in one write", ErrInboxMarks, InboxMarksWriteMax)
+	}
+	for _, m := range marks {
+		switch {
+		case m.Key == "" || len(m.Key) > InboxMarkKeyMax:
+			return fmt.Errorf("%w: a key is 1 to %d bytes", ErrInboxMarks, InboxMarkKeyMax)
+		case m.Read != nil && len(*m.Read) > InboxMarkRevMax, m.Done != nil && len(*m.Done) > InboxMarkRevMax:
+			return fmt.Errorf("%w: read and done are at most %d bytes", ErrInboxMarks, InboxMarkRevMax)
+		case m.SnoozeUntil != nil && *m.SnoozeUntil < 0:
+			return fmt.Errorf("%w: snooze_until is milliseconds since 1970, or 0 to clear it", ErrInboxMarks)
+		}
+	}
+	return nil
+}

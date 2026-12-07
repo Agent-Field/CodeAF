@@ -63,6 +63,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	factorystore "github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
@@ -1034,6 +1035,13 @@ type appBackend struct {
 	collections       *workspace.Store
 	collectionsClosed bool
 	collectionsPath   string
+	// inboxMarks is Personal's For you marks (appinbox_marks.go), made by the
+	// first call and closed with the backend; inboxMarksPath replaces where
+	// they are kept in a test.
+	inboxMarksMu     sync.Mutex
+	inboxMarks       *factorystore.InboxMarksFile
+	inboxMarksClosed bool
+	inboxMarksPath   string
 	// services is the app's one supervisor of kept-running processes
 	// (appservices.go); nil is the capability absent.
 	services *appServices
@@ -5741,6 +5749,7 @@ func (b *appBackend) Close() error {
 		b.reapBlank(a)
 	}
 	b.closeCollections()
+	b.closeInboxMarks()
 	lap("references")
 	// Kept-running processes stay up through a quit; services.stop_all is
 	// how a quit stops them (appservices.go).

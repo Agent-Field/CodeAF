@@ -437,6 +437,7 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	hello = withFactoryOrgMySpaceFeature(hello, engine)
 	hello = withFactoryOrgAccessFeature(hello, engine)
 	hello = withFactoryOrgActivityFeature(hello, engine)
+	hello = withInboxMarksFeature(hello, engine)
 	hello = withFactoryOrgProfileAppearanceFeature(hello, engine)
 	hello = withFactoryOrgBotsFeature(hello, engine)
 	hello = withFactoryOrgAgentsFeature(hello, engine)

@@ -12,6 +12,12 @@ const (
 	// kept on the server: GET and POST /v1/profile/activity
 	// (factory.org_activity, factory.org_activity_update).
 	FeatureOrgActivity = "org_activity"
+	// FeatureInboxMarks is For you's marks, one per signed-in person per
+	// item, kept on the server: GET and POST /v1/profile/inbox-marks
+	// (factory.org_inbox_marks, factory.org_inbox_marks_set). In an engine's
+	// hello it also says the engine keeps Personal's marks itself
+	// (factory.inbox_marks, factory.inbox_marks_set).
+	FeatureInboxMarks = "inbox_marks"
 	// FeatureOrgProfileAppearance is a person's own screen name and badge
 	// colour: GET and PUT /v1/profile/appearance
 	// (factory.org_profile_appearance, factory.org_profile_appearance_set),
