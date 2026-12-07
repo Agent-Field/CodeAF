@@ -104,6 +104,10 @@ func RouteFailureOf(err error) (RouteFailure, time.Time) {
 		return RouteUnavailable, time.Time{}
 	case refusal.Status == http.StatusForbidden || refusal.PlanUnavailable || holdsAny(said, forbiddenPhrases):
 		return RouteForbidden, time.Time{}
+	// OpenRouter rejects an unknown model slug with 400 rather than 404.
+	// Match its model-specific refusal, never a generic malformed request.
+	case refusal.Status == http.StatusBadRequest && (strings.Contains(strings.ToLower(refusal.Message), "is not a valid model id") || strings.EqualFold(refusal.Code, "model_not_found")):
+		return RouteUnavailable, time.Time{}
 	case refusal.Status == http.StatusNotFound:
 		return RouteUnavailable, time.Time{}
 	case refusal.Status >= http.StatusInternalServerError:
@@ -130,6 +134,14 @@ func parseReset(raw string) time.Time {
 		return time.Time{}
 	}
 	if at, err := time.Parse(time.RFC3339, raw); err == nil {
+		return at
+	}
+	if clock, err := time.Parse("15:04 UTC", raw); err == nil {
+		now := time.Now().UTC()
+		at := time.Date(now.Year(), now.Month(), now.Day(), clock.Hour(), clock.Minute(), 0, 0, time.UTC)
+		if at.Before(now) {
+			at = at.Add(24 * time.Hour)
+		}
 		return at
 	}
 	for _, layout := range []string{"15:04", "3:04pm", "3pm"} {

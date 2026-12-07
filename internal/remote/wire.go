@@ -17,8 +17,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 )
 
 // Version is the protocol's version. The hello and the welcome both carry it,
@@ -256,7 +257,7 @@ import (
 // only the door can tell those two builds apart.
 // VERSION 14 CARRIES THE QUESTIONS LANE, and it is the last of the standing
 // lanes to cross. A question is one decision handed to a person with its
-// evidence attached (docs/design/questions/DESIGN.md), and internal/session
+// evidence attached, and internal/session
 // speaks every one of them on a subscription of its own that outlives the turn
 // — [session.Agent.WatchQuestions], which replays everything still open the
 // moment a surface attaches. That subscription had no frame here, so a hosted
@@ -289,7 +290,7 @@ import (
 // permanently dark, with nothing on the screen saying why. Refused at the door,
 // a person is told their engine is an older codeaf; accepted, they would be told
 // nothing at all and their turn would simply stop. NEVER TO SILENCE.
-// VERSION 15 IS AN ANSWER THAT IS A MESSAGE (docs/design/questions/DESIGN.md).
+// VERSION 15 IS AN ANSWER THAT IS A MESSAGE.
 // A question the model asks no longer exists only for as long as the call that
 // asked is parked on it: the answer is delivered to the conversation, which is
 // what lets the model carry on while somebody decides, lets a clock take the
@@ -362,7 +363,52 @@ import (
 // and the person is never told their word did nothing. NEVER TO SILENCE.
 // Version 20 adds the explicit human shell door and streamed shell output.
 // Older peers must refuse rather than treat a shell command as model input.
-const Version = 20
+//
+// VERSION 21 CARRIES THE AUTOMATIONS DOORS AND [Hello.Window]
+// (wire_automations.go). A window over --host or --at shows the FAR machine's
+// automations — its conversation proposes into that machine's store and that
+// machine's clock runs them — and the far clock runs only while a window is
+// open over there. So the delta is thirteen calls onto that machine's store,
+// one per function of the surface's automations seam, and one field on the
+// hello that makes the connection a window open on the far machine for as long
+// as it is attached.
+//
+// THE DOORS ALONE COULD HAVE RIDDEN VERSION 20 behind [Welcome.Automations],
+// the way the teams doors did: an engine without them says nothing at the door
+// and the window draws no automations. [Hello.Window] could not, because what it
+// carries is not a reading but whether the far clock runs at all. It is an
+// omitempty boolean — exactly the shape an older decoder drops without a word —
+// and a version-20 engine that already runs automations (the build just before
+// this one) would drop it and count no window for a person sitting in front of
+// a conversation there, while a version-20 surface would never say it. Either
+// way that machine's clock stops half a minute after its last local window
+// closes, with somebody watching, and a run in progress is recorded as codeaf
+// closing. So the number moves, and the door refuses the pair before either
+// half can be believed. NEVER TO SILENCE.
+//
+// VERSION 22 IS MEMORY WITH ONE STRENGTH (internal/session's memory.go). The
+// rule flag's door (`Memory.SetAlways`) and the flat list (`Memory.List`) are
+// gone, so is the `/forget` command's `Memory.ForgetQuery` (a person forgets a
+// line on the Memories tab, by its id), `Memory.Update` carries only the words,
+// the commands answer whole receipts, and `Memory.Move` and `Memory.Project`
+// are new. The number moves because a version-21 engine would answer the
+// place's move as "no such method" — a key that did nothing, and a person told
+// so in words that were not true.
+//
+// ClientTools.Set and ClientTool.Answer ride version 22 behind Welcome.ClientTools.
+// Like the other welcome capabilities, absence preserves the existing wire.
+const Version = 22
+
+// DefaultMaxLine is the largest serialised frame line, after decompression, that
+// a remote viewer connection may send or accept. Keeping every line within a
+// fixed ceiling prevents a single oversized tool output or update from pinning a
+// guest link or exhausting viewer memory.
+const DefaultMaxLine = 256 << 10
+
+// GuestWriteDeadline is the longest a remote viewer connection may take to
+// accept one outbound frame before the holder drops it as lagging. It is a
+// variable so tests can exercise a stalled viewer without waiting two seconds.
+var GuestWriteDeadline = 2 * time.Second
 
 // AND THE NEWS FRAMES RIDE THAT SAME NUMBER, for the reason the places methods
 // rode version 5's: neither half can be surprised by them. "phase" and "lane"
@@ -382,11 +428,19 @@ const Version = 20
 // ([provider.AnswerOffer] says so). A person on an old engine presses `y` and
 // nothing happens, which is exactly what happened before the door existed.
 
+// AnsweredAsk identifies the question settled by this ResolveQuestion call.
+type AnsweredAsk struct {
+	ID      uint64    `json:"id"`
+	Subject string    `json:"subject"`
+	Asked   time.Time `json:"asked,omitzero"`
+}
+
 // Frame is one line on the wire, either direction.
 type Frame struct {
 	// Kind says what this frame is: "hello", "welcome", "call", "result",
-	// "event", "closed", "facts", "task", "design", "question", "phase", "lane",
-	// "turn", "driver", "moved", "fatal".
+	// "event", "gap", "closed", "facts", "task", "design", "question", "phase", "lane",
+	// "turn", "driver", "moved", "fatal", "sideAskDelta", "clientToolCall",
+	// "clientToolEnded". The two client-tool kinds answer nothing.
 	//
 	// "facts", "task", "design", "question", "phase" and "lane" are the KINDS
 	// THAT ANSWER NOTHING. The third and fourth are version 11's harness lane
@@ -407,7 +461,7 @@ type Frame struct {
 	// opened its stream. The client mints call ids; the server mints stream ids
 	// and names the stream in the call's result.
 	ID uint64 `json:"id,omitempty"`
-	// Method is the call's name, on "call" frames only — a [Method] constant.
+	// Method names a call, or identifies a ResolveQuestion result carrying an AnsweredAsk.
 	Method string `json:"method,omitempty"`
 	// Payload is the frame's body, shaped by Kind and Method.
 	Payload json.RawMessage `json:"payload,omitempty"`
@@ -420,6 +474,17 @@ type Frame struct {
 	// Error is a call that failed, on "result" frames, and the reason on
 	// "fatal" frames.
 	Error string `json:"error,omitempty"`
+	// WorkRefusal preserves ownership facts beside the unchanged error sentence.
+	WorkRefusal *executor.WorkRefusal `json:"workRefusal,omitempty"`
+	// LocalSaved confirms a completed local close on a saving reply.
+	LocalSaved bool `json:"localSaved,omitempty"`
+	// SyncPending distinguishes an upload failure after the local close succeeded.
+	SyncPending bool `json:"syncPending,omitempty"`
+	StorageOff  bool `json:"storageOff,omitempty"`
+	// SavingNotices arrive with closing and session-swap replies after live delivery ends.
+	SavingNotices []string `json:"savingNotices,omitempty"`
+	// UnsavedTranscript preserves a recovery location on a failed saving reply.
+	UnsavedTranscript string `json:"unsavedTranscript,omitempty"`
 
 	// Seq is this event's position in its stream, counting from 1, on "event"
 	// and "closed" frames only.
@@ -446,6 +511,7 @@ const (
 	// Agent — payloads are the method's own argument struct below; results are
 	// the return values likewise.
 	MethodSubmitBash  = "SubmitBash"  // SubmitArgs → StreamRef, then shell output events
+	MethodSubmitSetup = "SubmitSetup" // nothing → StreamRef, then the setup turn's "event" frames
 	MethodSubmit      = "Submit"      // SubmitArgs → StreamRef, then "event" frames
 	MethodSubmitImage = "SubmitImage" // SubmitImageArgs → StreamRef, then "event" frames
 	MethodSubmitFiles = "SubmitFiles" // SubmitFilesArgs → StreamRef, then "event" frames
@@ -482,22 +548,25 @@ const (
 	// the surface drops the answer it was never waiting for, and what is lost is
 	// a pre-warm nobody can see. Nothing goes dark, so nothing is refused at the
 	// door.
-	MethodTyping          = "Typing"                 // nothing → nothing, and nothing waits
-	MethodStopWork        = "StopWork"               // nothing → nothing; stop this conversation, retaining history
-	MethodInterrupt       = "Interrupt"              // InterruptArgs, or nothing → nothing
-	MethodCompact         = "Compact"                // nothing → nothing (error carries the failure)
-	MethodClose           = "Close"                  // nothing → nothing
-	MethodModel           = "Model"                  // nothing → string
-	MethodSetModel        = "SetModel"               // string → nothing
-	MethodSetSpendRail    = "SetSpendRail"           // dollars → nothing
-	MethodSetContext      = "SetContextWindow"       // legacy version-5 hint; current remote surfaces do not send it
-	MethodReasoningFor    = "ReasoningFor"           // string → string
-	MethodSetReasoningFor = "SetReasoningFor"        // ReasoningArgs → nothing
-	MethodConsent         = "ResolveConsent"         // ConsentArgs → nothing
-	MethodConsentRemember = "ResolveConsentRemember" // ConsentArgs → nothing
-	MethodStandingResolve = "ResolveStanding"        // StandingArgs → nothing
+	MethodTyping                = "Typing"    // nothing → nothing, and nothing waits
+	MethodStopWork              = "StopWork"  // nothing → nothing; stop this conversation, retaining history
+	MethodInterrupt             = "Interrupt" // InterruptArgs, or nothing → nothing
+	MethodCompact               = "Compact"   // nothing → nothing (error carries the failure)
+	MethodClose                 = "Close"     // nothing → nothing
+	MethodModel                 = "Model"     // nothing → string
+	MethodSetAutomaticModels    = "SetAutomaticModels"
+	MethodSetConversationModels = "SetConversationModels"
+	MethodSetModel              = "SetModel"               // string → nothing
+	MethodResetSpendRail        = "ResetSpendRail"         // nothing → nothing; inherit the session default
+	MethodSetSpendRail          = "SetSpendRail"           // dollars → nothing
+	MethodSpendRail             = "SpendRail"              // nothing → dollars, zero for none; an older engine answers "no such method"
+	MethodSetContext            = "SetContextWindow"       // legacy version-5 hint; current remote surfaces do not send it
+	MethodReasoningFor          = "ReasoningFor"           // string → string
+	MethodSetReasoningFor       = "SetReasoningFor"        // ReasoningArgs → nothing
+	MethodConsent               = "ResolveConsent"         // ConsentArgs → nothing
+	MethodConsentRemember       = "ResolveConsentRemember" // ConsentArgs → nothing
 	// MethodQuestionResolve is the ONE door for an answer to any question, over
-	// the wire (docs/design/questions/DESIGN.md). It carries
+	// the wire. It carries
 	// [session.Answer] whole — the lane, the token, the keys, the words beside
 	// them, the notes on parts, the exchanges, the blanks, the dial, the scope —
 	// and the engine reads the lane off it and applies it through that lane's own
@@ -507,7 +576,9 @@ const (
 	// which lane it belongs to. The per-lane frames above stay exactly as they
 	// are: they are what an older window on the other end of this wire sends, and
 	// this one is what a window that has the whole object sends.
-	MethodQuestionResolve = "ResolveQuestion" // QuestionArgs → nothing (or a refusal)
+	// MethodClaimChatStart grants one terminal an issued chat launch.
+	MethodClaimChatStart  = "ClaimChatStart"  // string request ID → bool
+	MethodQuestionResolve = "ResolveQuestion" // QuestionArgs → optional AnsweredAsk (or a refusal)
 	// MethodQuestionHold is the OTHER thing a key on a question can mean: stop
 	// the clock, do not answer. A question with a deadline takes the asker's own
 	// pick when it runs out ([session.PolicyRecommendThenAuto]), and a person
@@ -520,6 +591,24 @@ const (
 	// says the question again with its deadline gone, so every window stops
 	// counting from the same frame rather than from its own guess.
 	MethodQuestionHold = "Question.Hold" // QuestionHoldArgs → nothing
+	// MethodQuestionClock is a surface saying it has NOT shown a question yet,
+	// or that it now has: the first stops the question's clock until the
+	// second starts it for the policy's whole length from then
+	// (internal/session's askclock.go). It is not a hold — it is undone, and
+	// the engine undoes it itself after its own bound.
+	//
+	// IT ANSWERS, unlike [MethodQuestionHold], because the surface asking it
+	// is about to draw the countdown and must draw the engine's deadline and
+	// not its own guess. An engine without it says no such method, and a
+	// surface that is told so shows the question at once rather than holding
+	// it on a clock it cannot stop.
+	MethodQuestionClock = "Question.Clock" // QuestionClockArgs → QuestionClockReply
+	// MethodQuestionDismiss takes one of the model's own questions down because
+	// the person dismissed it from the Inbox: nothing is decided and the model
+	// is told ([session.Agent.DismissQuestion]). It names the question the way
+	// [MethodQuestionHold] does, and it answers, because a refusal — the
+	// question was answered first — must reach the person who pressed it.
+	MethodQuestionDismiss = "Question.Dismiss" // QuestionHoldArgs → nothing (or a refusal)
 	// MethodQuestionWatch is the surface saying it draws questions, and it buys
 	// exactly what [MethodTaskWatch] and [MethodDesignWatch] buy: "question"
 	// frames from here on, including everything already open replayed the
@@ -545,18 +634,19 @@ const (
 	// project it was in. `/autonomy` printed that sentence on a machine with the
 	// rules sitting in `.codeaf/autonomy.json`, and the settings rows that read
 	// the same door drew nothing at all.
-	MethodAutonomy      = "Autonomy"          // nothing → map[AskKind]Policy
-	MethodHarness       = "ResolveHarness"    // HarnessArgs → nothing
-	MethodConnect       = "ResolveConnect"    // ConnectArgs → nothing
-	MethodConnectKey    = "ResolveConnectKey" // ConnectArgs → nothing
-	MethodNoteConnected = "NoteConnected"     // ConnectedArgs → nothing
-	MethodTitle         = "Title"             // nothing → string
-	MethodUsage         = "Usage"             // nothing → session.Usage
-	MethodContextTokens = "ContextTokens"     // nothing → int
-	MethodTranscript    = "Transcript"        // nothing → []session.DisplayEntry
-	MethodEarlier       = "EarlierHistory"    // nothing → session.EarlierHistory
-	MethodRewindPoints  = "RewindPoints"      // nothing → []session.RewindPoint
-	MethodRewindAt      = "RewindAt"          // int → []session.DisplayEntry
+	MethodAutonomy       = "Autonomy"          // nothing → map[AskKind]Policy
+	MethodHarness        = "ResolveHarness"    // HarnessArgs → nothing
+	MethodConnect        = "ResolveConnect"    // ConnectArgs → nothing
+	MethodConnectKey     = "ResolveConnectKey" // ConnectArgs → nothing
+	MethodNoteConnected  = "NoteConnected"     // ConnectedArgs → nothing
+	MethodTitle          = "Title"             // nothing → string
+	MethodUsage          = "Usage"             // nothing → session.Usage
+	MethodContextTokens  = "ContextTokens"     // nothing → int
+	MethodTranscript     = "Transcript"        // nothing → []session.DisplayEntry
+	MethodTranscriptPage = "Transcript.Page"   // TranscriptPageArgs → Page
+	MethodEarlier        = "EarlierHistory"    // nothing → session.EarlierHistory
+	MethodRewindPoints   = "RewindPoints"      // nothing → []session.RewindPoint
+	MethodRewindAt       = "RewindAt"          // int → []session.DisplayEntry
 	// MethodPlanSpend CARRIES THE RUN'S SPEND-BY-SEAT ACROSS THE WIRE, and it
 	// is the spend page's other reading beside the machine's own ledger above.
 	// A conversation that seeded a plan writes its workers' calls into the plan
@@ -578,6 +668,7 @@ const (
 	// [MethodPlanSpend]'s reason — an engine that does not know it answers
 	// "no such method", and the tab draws the absence sentence it already
 	// drew for an engine with no door.
+	MethodOpenPlanTaskWork  = "OpenPlanTaskWork"  // PlanTaskArgs → PlanTaskWorkResult; explicit storage reopen
 	MethodPlanTaskWork      = "PlanTaskWork"      // PlanTaskArgs → PlanTaskWorkResult
 	MethodPlanNote          = "PlanNote"          // PlanTextArgs → nothing
 	MethodPlanPause         = "PlanPause"         // PlanTaskArgs → nothing
@@ -609,7 +700,17 @@ const (
 	MethodDetachSkill    = "DetachSkill"    // string → bool (whether it was on)
 	MethodAttachedSkills = "AttachedSkills" // nothing → []string
 	MethodClearSkills    = "ClearSkills"    // nothing → int (how many were on)
+	MethodSkillFolders   = "SkillFolders"   // no args → []skills.Skill from this engine’s folders
 	MethodSkillShelf     = "SkillShelf"     // SkillShelfArgs → []store.Fact
+
+	// The three memory commands cross the wire under their Memory.* names
+	// (wire_places.go, and memory.go here), each taking the text or query the
+	// person typed.
+	// This machine's preflight for the conversation (internal/session's
+	// setup.go), read where the tools run: the engine's device, which over a
+	// connection is the host and not the viewer. The setup turn it plans is
+	// [MethodSubmitSetup] above.
+	MethodSetupPlan = "SetupPlan" // nothing → SetupPlanReply
 
 	// The conversation's own posture on the tool gate (internal/session's
 	// approvalposture.go), the dial above one door over: the resolved posture
@@ -642,18 +743,8 @@ const (
 	MethodSessionNew     = "Session.New"     // nothing → Welcome (the engine swaps to a fresh session)
 	MethodSessionOpen    = "Session.Open"    // string (path) → Welcome (the engine swaps to that session)
 
-	// Standing doors. They are in the Session group and not the Agent one
-	// because they are about the ENGINE MACHINE'S STORE rather than about the
-	// conversation: a local surface opens internal/standing on its own disk and
-	// a remote one cannot, which is the same reason Sessions.Recent exists. The
-	// items belong to the machine that runs them, so a session swap leaves them
-	// exactly where they were.
-	MethodStandingItems = "Standing.Items" // string (workspace) → []standing.Item
-	MethodStandingSave  = "Standing.Save"  // standing.Item → nothing (the error carries a refused write)
-	MethodStandingWatch = "Standing.Watch" // nothing → StandingWatchResult
-
 	// The PLACES doors, and they are in the Session group for the reason
-	// Sessions.Recent and Standing.Items are: each one is a reading of THE
+	// Sessions.Recent is: each one is a reading of THE
 	// ENGINE MACHINE'S DISK rather than of the conversation. A local surface
 	// walks its own state root and reads its own ledger; a remote one has no
 	// way to, and every screen it drew off this laptop's copy was a confident
@@ -667,17 +758,18 @@ const (
 
 	// MethodPlacesWorld is the walk of the engine machine's places root: every
 	// project, every conversation in it, and the work each of those ran
-	// ([session.ReadWorld]). It is the reading FIVE of the surface's seven
-	// places are built from — home lists it, tasks reads the task rows inside
-	// it, standing walks its projects to ask what else keeps an eye on that
-	// machine, spend joins its titles onto the ledger's ids, and search opens
-	// the conversation behind a hit out of it — so one door answers all five.
+	// ([session.ReadWorld]). It is the reading FOUR of the surface's places are
+	// built from — home lists it, tasks reads the task rows inside it, spend
+	// joins its titles onto the ledger's ids, and search opens the conversation
+	// behind a hit out of it — so one door answers all four.
 	MethodPlacesWorld = "Places.World" // nothing → session.World
 	// MethodPing is one empty frame out and one empty frame back. The surface
 	// times that round trip on its own machine; a timestamp carried between two
 	// machines would mix clocks that need not agree and would not measure the
 	// path the person is actually waiting on.
 	MethodPing = "Ping" // nothing → nothing
+	// MethodCheckWork reads the existing ownership gate before an app claims an action.
+	MethodCheckWork = "CheckWork" // nothing → nothing (or the viewer refusal)
 
 	// MethodPlacesTask is ONE ROW of that record, read deeper than the walk
 	// reads it: the last thing that piece of work said, out of the journal it
@@ -791,6 +883,39 @@ const (
 // how a surface tells "the engine built what I asked for" from "I joined
 // somebody else's conversation".
 type LaunchShape struct {
+	// IntentNames names the conversation from what the person opened it with —
+	// their own words and the names of the files they attached — by the model
+	// they configured for titles ([session.Config.IntentNames]); the desktop app
+	// sets it.
+	IntentNames bool `json:"intentNames,omitempty"`
+	// DeterministicNames retains legacy first-word naming without a model call.
+	// It is independent of IntentNames, including when old and new clients share a host.
+	DeterministicNames bool `json:"deterministicNames,omitempty"`
+	// HandOverOnAsk keeps a running reply in the conversation until the person
+	// moves it to a task ([session.Config.HandOverOnAsk]); the desktop app sets it.
+	HandOverOnAsk bool `json:"handOverOnAsk,omitempty"`
+	// TeamListeningSince carries the app's subscribe-before-check boundary.
+	TeamListeningSince time.Time `json:"teamListeningSince,omitzero"`
+	// ProposalClockS, when set, is how many seconds a proposed task waits before
+	// it starts on its own ([session.Config.TaskAutoApproveSeconds]).
+	ProposalClockS *int `json:"proposalClockS,omitempty"`
+	// ChoiceClockS, when above zero, is how many seconds a choice with a
+	// suggested answer waits before taking it ([session.Config.ChoiceClockSeconds]).
+	ChoiceClockS int `json:"choiceClockS,omitempty"`
+	// QuitGraceS, when above zero, is how many seconds the conversation's running
+	// processes get between SIGTERM and SIGKILL when it closes
+	// ([session.Config.JobQuitGrace]).
+	QuitGraceS int `json:"quitGraceS,omitempty"`
+	// StandingOrders saves what the `automation` tool proposes before the card
+	// is up, as proposed and not yet running ([session.Config.StandingOrders]);
+	// the desktop app sets it.
+	StandingOrders bool `json:"standingOrders,omitempty"`
+	// QuickTasks keeps quick tasks offered beside runs ([session.Config.QuickTasks]).
+	QuickTasks bool `json:"quickTasks,omitempty"`
+	// LiveToolOutput sends a model's shell output as it arrives
+	// ([session.Config.LiveToolOutput]); the desktop app sets it.
+	LiveToolOutput bool `json:"liveToolOutput,omitempty"`
+
 	Yolo      bool    `json:"yolo,omitempty"`
 	NoCompact bool    `json:"noCompact,omitempty"`
 	OneModel  bool    `json:"oneModel,omitempty"`
@@ -816,16 +941,21 @@ func (l *LaunchShape) Same(other *LaunchShape) bool {
 	return mine == theirs
 }
 
-// StandingWatchResult keeps "not installed" distinct from "could not read".
-type StandingWatchResult struct {
-	Status standing.WatchStatus `json:"status"`
-	Known  bool                 `json:"known"`
+// DetachArgs lets a coordinating terminal join its idle chat releases before
+// stopping its member. Ordinary windows retain their asynchronous departure.
+type DetachArgs struct {
+	WaitRelease bool `json:"wait_release,omitempty"`
 }
 
 // Hello is the client's first frame ("hello"). Workspace is the path AS TYPED
 // after the colon — empty means the engine's own home — and the engine answers
 // with the path it resolved.
 type Hello struct {
+	// SyncNoticeWords requests the current sync-notice vocabulary; absence keeps
+	// the sentences older surfaces recognize for outage and removal recovery.
+	SyncNoticeWords bool `json:"syncNoticeWords,omitempty"`
+	// LocalSavingReceipts permits an optional acknowledgment before remote upload waits.
+	LocalSavingReceipts bool `json:"localSavingReceipts,omitempty"`
 	// SessionInstance scopes Resume cursors to the live owner that issued them.
 	SessionInstance string `json:"sessionInstance,omitempty"`
 
@@ -856,6 +986,13 @@ type Hello struct {
 	// runs on, and cmd/codeaf refuses them over --host and --at by name.
 	Launch *LaunchShape `json:"launch,omitempty"`
 
+	// HoldInterruptedWork opens the conversation without carrying on the work
+	// the last process left in the middle ([session.Config.HoldInterruptedWork]).
+	// It is not part of [LaunchShape] because it is a fact about this one open,
+	// not about how the conversation is built: a window joining it later must
+	// not read the difference as another shape.
+	HoldInterruptedWork bool `json:"holdInterruptedWork,omitempty"`
+
 	// Encodings are the optional frame payload encodings this surface can read.
 	// They are negotiated INSIDE one protocol version because absence means the
 	// old JSON payload and every added field is omitempty: an older engine
@@ -876,12 +1013,12 @@ type Hello struct {
 
 	// ── version 4 ───────────────────────────────────────────────────────────
 
-	// Surface is this machine's short name — `macbook`, `spark` — as
+	// Surface is this machine's short name — `macbook`, `laptop` — as
 	// [MachineName] reads it off os.Hostname.
 	//
 	// IT EXISTS SO A SCREEN CAN NAME THE WINDOW THAT HAS THE KEYBOARD. "somebody
-	// else is typing" is a sentence that makes a person hunt; "typing from spark
-	// now" is one they can act on, because they know where spark is. Two windows
+	// else is typing" is a sentence that makes a person hunt; "typing from laptop
+	// now" is one they can act on, because they know where laptop is. Two windows
 	// on ONE machine send the same name, which is how the engine can tell the
 	// far desk from the forgotten terminal behind this one.
 	//
@@ -967,6 +1104,44 @@ type Hello struct {
 	// who drives (driver.go) — and a watcher that tries to type anyway is refused
 	// with a sentence rather than dropped.
 	Watch bool `json:"watch,omitempty"`
+
+	// ── version 21 ──────────────────────────────────────────────────────────
+
+	// Window says this connection is A PERSON'S WINDOW OPEN ON THE ENGINE'S
+	// MACHINE, and the engine holds that machine's automations presence for it
+	// until the connection closes, however it closes (wire_automations.go).
+	//
+	// IT EXISTS BECAUSE THE FAR CLOCK COUNTS WINDOWS AND THIS ONE IS ELSEWHERE.
+	// Automations run only while a codeaf window is open on the machine they
+	// belong to, and every window on that machine says so with a lock file of
+	// its own (internal/automation's presence.go). A window over --host or --at
+	// is a process on another machine entirely: no file on the far disk could
+	// name it, so without this the far clock would stop half a minute after a
+	// person sat down in front of its automations.
+	//
+	// ONLY THE TWO DOORS TO ANOTHER MACHINE SAY IT, AND ONLY ON THE CONNECTION
+	// THAT LIVES AS LONG AS THE WINDOW. The local engine road is a window on this
+	// same machine that already holds its own presence, and saying it there
+	// would count one window twice; a conversation opened beside the first one
+	// is another connection of the SAME window, and the boot connection is never
+	// retired while the window is open (cmd/codeaf's chatv3_beside.go). A
+	// headless `--once` is a script and not a window, and says nothing.
+	Window bool `json:"window,omitempty"`
+
+	// Remote carries the peer identity and permissions stamped by the door that
+	// accepted the connection, never trusted from a surface directly.
+	Remote *RemoteViewer `json:"remote,omitempty"`
+}
+
+// RemoteViewer describes a paired remote computer viewing or driving a chat held
+// on this host. It is stamped by the door that carried the connection and is
+// never trusted from a surface.
+type RemoteViewer struct {
+	Device string `json:"device,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Watch  bool   `json:"watch,omitempty"`
+	Drive  bool   `json:"drive,omitempty"`
+	Road   string `json:"road,omitempty"`
 }
 
 // StreamCursor is one "I have seen this stream through here".
@@ -975,9 +1150,65 @@ type StreamCursor struct {
 	Seq    uint64 `json:"seq"`
 }
 
+// Gap reports that a running stream's replay ring evicted events older than
+// First before a surface resuming from Have reattached. It rides a "gap" frame
+// ahead of the retained events so a surface that knows the kind can re-read the
+// transcript tail while an older reader ignores the unknown frame kind.
+type Gap struct {
+	Stream uint64 `json:"stream"`
+	Have   uint64 `json:"have"`
+	First  uint64 `json:"first"`
+}
+
 // Welcome is the server's answer ("welcome"): the facts a surface needs before
 // its first frame, which are the same facts newApp reads off a local agent.
 type Welcome struct {
+	// ClientTools says this holder forwards connection-owned client tools.
+	ClientTools bool `json:"clientTools,omitempty"`
+	// WorkAdmission says this engine exposes the session's ownership gate.
+	WorkAdmission bool `json:"workAdmission,omitempty"`
+	// UserMessages is counted from the engine's replay, so an attaching app
+	// need not parse the journal again just to allocate visible message IDs.
+	UserMessages *int `json:"userMessages,omitempty"`
+
+	// MessageMarks says this engine records a submission's authored words,
+	// attachments and reference-read facts together. Absence is an older
+	// engine: a marked submission must be refused before any words are sent.
+	MessageMarks bool `json:"messageMarks,omitempty"`
+	// SteerMarks and FollowUpMarks say the same of Steer and FollowUp: the
+	// engine keeps a correction's or a follow-up's mark on the line the words
+	// land on. Each is its own fact — an engine that keeps a Submit's mark need
+	// not keep a Steer's — and absence refuses a marked call before it is sent.
+	SteerMarks    bool `json:"steerMarks,omitempty"`
+	FollowUpMarks bool `json:"followUpMarks,omitempty"`
+	// ComposedMessages says this engine takes a Submit that carries pictures and
+	// an annotation and answers its receipt. Absence is an older engine: such a
+	// Submit is refused before anything is sent.
+	ComposedMessages bool `json:"composedMessages,omitempty"`
+	// MessageReceipts also acknowledges ordinary text with an engine-minted ID.
+	MessageReceipts bool `json:"messageReceipts,omitempty"`
+	// MessageClientIDs says this engine keeps a submission's ClientID on the
+	// person's own line ([session.Submission.ClientID]). Absence is an older
+	// engine, which would drop the field unread: a call carrying one is refused
+	// before it is sent rather than run without the correlation it asked for.
+	MessageClientIDs bool `json:"messageClientIds,omitempty"`
+	// MessageFrom says this engine keeps a submission's From on the person's
+	// own line ([session.Submission.From]); a call carrying one is refused
+	// before it is sent to an engine that has not said so.
+	MessageFrom bool `json:"messageFrom,omitempty"`
+	// HarnessRequests says this engine exposes the picked-harness turn door.
+	HarnessRequests bool `json:"harnessRequests,omitempty"`
+	// AttachmentSources says this engine keeps [session.MessageAttachment.Source],
+	// the recorded audio or video span a file attachment was kept for. Absence is
+	// an older engine, which would drop it unread: a call carrying one is refused
+	// before it is sent.
+	AttachmentSources bool `json:"attachmentSources,omitempty"`
+	// LocalSavingReceipts acknowledges the surface's optional saving capability.
+	LocalSavingReceipts bool `json:"localSavingReceipts,omitempty"`
+	// SyncService names the service that saves this chat across computers.
+	SyncService string `json:"syncService,omitempty"`
+	// Machine supplies the serving computer's chosen name for the remote window bar.
+	Machine string `json:"machine,omitempty"`
 	// SessionInstance identifies this live conversation owner, not its durable
 	// transcript. A replaced engine can reopen the same file with stream IDs
 	// starting over, so a returning surface must forget the previous owner IDs.
@@ -995,6 +1226,9 @@ type Welcome struct {
 	// Note is a sentence worth showing once — "session open elsewhere, started
 	// a new one" travels here.
 	Note string `json:"note,omitempty"`
+	// Interrupted keeps the per-command opening warnings typed. They also
+	// remain in Note for terminal surfaces that predate this field.
+	Interrupted []string `json:"interrupted,omitempty"`
 	// ApprovalMode is the engine machine's own answer to "does a tool run
 	// without asking" (internal/config's ToolApprovalModeAt) — "allow" or
 	// empty. A REMOTE YOLO BADGE MUST NAME THE ENGINE'S POSTURE, NOT THIS
@@ -1031,6 +1265,9 @@ type Welcome struct {
 	// under a project on the laptop. Empty is an engine that answers no world,
 	// which is version 3 and every build before it.
 	PlacesRoot string `json:"placesRoot,omitempty"`
+	// ConversationDelete advertises the permanent deletion door.
+	ConversationDelete bool `json:"conversationDelete,omitempty"`
+	TaskDelete         bool `json:"taskDelete,omitempty"`
 
 	// ── version 2 ───────────────────────────────────────────────────────────
 
@@ -1118,6 +1355,36 @@ type Welcome struct {
 	// the one that corrects a worker twice.
 	SteerRepeat bool `json:"steerRepeat,omitempty"`
 
+	// MessageRepeat says this holder RECOGNISES A REMOTE SEND IT HAS ALREADY
+	// TAKEN: a Submit, FollowUp or Steer arriving again under the same
+	// `(Remote.Device, SubmitArgs.ClientID)` answers the original [StreamRef]
+	// (or an empty [StreamRef] after a holder restart when the id is already in
+	// the persisted transcript tail) and delivers nothing to the engine.
+	//
+	// IT IS CARRIED FOR [Welcome.SteerRepeat]'S REASON: a roaming client holding
+	// an unanswered send after a dropped link must know, before it resends on
+	// the new pipe, whether repeating the call could deliver the person's words
+	// twice.
+	//
+	// ABSENCE IS false AND false IS THE SAFE READING: an older holder ignores
+	// the identity for deduplication, so the client fails the in-flight send
+	// rather than asking a second time.
+	MessageRepeat bool `json:"messageRepeat,omitempty"`
+	// QueuedMarks says this engine keeps a Submit's queued mark
+	// ([SubmitArgs.Queued]) on the message's line. ABSENCE IS AN ENGINE THAT
+	// WOULD DROP IT: the surface then sends the words without the mark and
+	// says nothing about where the message came from, rather than showing a
+	// fact the record will not hold.
+	QueuedMarks bool `json:"queuedMarks,omitempty"`
+	// AppTaskReceipt advertises typed outcomes on [MethodAppTaskAction] when
+	// its receipt flag is set. It does not attribute any particular error:
+	// every untyped error remains unknown regardless of this flag. Only an
+	// explicit typed refused receipt establishes refusal. A panic inside the
+	// door is a typed unknown ([appTaskReceiptGuarded]).
+	// An older engine may flatten a failure after delivery into error text;
+	// that text must never invite sending the same words again.
+	AppTaskReceipt bool `json:"appTaskReceipt,omitempty"`
+
 	// SteerOwner says this engine CHECKS THE CONVERSATION A SEND WAS WRITTEN FOR
 	// ([TaskSteerArgs.Session]) against the one it actually has open, and refuses
 	// rather than delivering to the task with that number over here.
@@ -1132,8 +1399,12 @@ type Welcome struct {
 	SteerOwner bool `json:"steerOwner,omitempty"`
 	// TaskSetup advertises task-scoped model and thinking controls.
 	// TaskRetry advertises retrying incomplete tasks in place.
-	TaskRetry bool `json:"taskRetry,omitempty"`
-	TaskSetup bool `json:"taskSetup,omitempty"`
+	TaskRetry     bool `json:"taskRetry,omitempty"`
+	TaskWorkspace bool `json:"taskWorkspace,omitempty"`
+	TaskSetup     bool `json:"taskSetup,omitempty"`
+	// TaskComputers enables named starts, proposal choices and local recovery.
+	// Absence keeps these controls off a window attached to an older engine.
+	TaskComputers bool `json:"taskComputers,omitempty"`
 	// TaskSettle says this engine can be ASKED TO DECIDE A LANDING — accept, not
 	// right, one more merge round, the hand-over and the take-back
 	// ([MethodTaskSettle]).
@@ -1204,9 +1475,11 @@ type Welcome struct {
 	// would open a picker whose every row ends in an error.
 	Folders bool `json:"folders,omitempty"`
 
-	// Memory says the conversation's engine has its memory row enabled. It is
-	// carried once so a surface can distinguish an empty store from memory off
-	// without asking from its paint loop.
+	// Memory says the conversation's engine has its memory store open. It is
+	// carried once so a surface can distinguish an empty store from one that
+	// could not be opened without asking from its paint loop. (The memory row no
+	// longer governs this: it decides only whether the engine notices things to
+	// keep on its own.)
 	Memory bool `json:"memory,omitempty"`
 
 	// Teams says this engine ANSWERS THE TEAMS DOORS ([MethodTeamsRead],
@@ -1219,6 +1492,8 @@ type Welcome struct {
 	// with the sentence the window has always said; it never sends the window
 	// back to the laptop's own teams file, which the far session cannot see.
 	Teams bool `json:"teams,omitempty"`
+	// Membership writes require both halves to preserve reporting and delivery boundaries.
+	TeamMembershipVersion int `json:"team_membership_version,omitempty"`
 
 	// Delegation says this engine ANSWERS THE DELEGATION DOORS
 	// ([MethodTeamsDefaults], [MethodTeamsPackets], [MethodTeamsRaise],
@@ -1259,7 +1534,11 @@ type Welcome struct {
 	// false, and false is refused at this end before anything is written, which
 	// the wall reads as it reads any failed ask: the word it already holds, and
 	// Organize's folder pass alone.
-	TeamAsk bool `json:"teamAsk,omitempty"`
+	TeamAsk          bool `json:"teamAsk,omitempty"`
+	TeamQuoteCeiling bool `json:"teamQuoteCeiling,omitempty"`
+	ReplySuggestion  bool `json:"replySuggestion,omitempty"`
+	// Errand says this engine runs [methodErrand] for the agent it has open.
+	Errand bool `json:"errand,omitempty"`
 
 	// News says this engine SENDS THE STATUS LINE'S NEWS — the "phase" and
 	// "lane" frames the live rate and the `via <machine>` rider are drawn from
@@ -1292,6 +1571,49 @@ type Welcome struct {
 	// false keeps the picker's own sentence for a conversation that cannot
 	// carry attached skills rather than a list whose every choice goes nowhere.
 	Skills bool `json:"skills,omitempty"`
+	// SkillFolders says discovery runs on this engine rather than the client.
+	SkillFolders bool `json:"skill_folders,omitempty"`
+
+	// ── version 21 ──────────────────────────────────────────────────────────
+
+	// Automations says this engine ANSWERS THE AUTOMATIONS DOORS from its own
+	// machine's store (wire_automations.go), and AutomationsZone is the zone a
+	// rhythm typed in an attached window is read in: THIS machine's, because
+	// the clock that reads the rhythm is here. Empty is a machine that could not
+	// name its zone, which the store reads as the machine's own.
+	//
+	// IT IS CARRIED FOR [Welcome.Teams]' REASON: the window decides at the door
+	// whether it has automations over this connection, before anything is
+	// drawn. ABSENCE IS false, and false leaves the window's seam zero, which
+	// the surface reads as no automations over this connection — never as this
+	// laptop's own store, whose automations run on a different machine beside
+	// conversations this one cannot see.
+	Automations     bool   `json:"automations,omitempty"`
+	AutomationsZone string `json:"automationsZone,omitempty"`
+
+	// SideAsk says this engine ANSWERS [MethodSideAsk]: its agent can be asked
+	// one question about its conversation outside it, with nothing written
+	// into the conversation (internal/session's sideask.go).
+	//
+	// IT IS CARRIED FOR [Welcome.TeamAsk]'S REASON: a *remote.Agent always has
+	// SideAsk on it, so a surface's type assertion says nothing about the far
+	// machine. It is additive to this version, as the teams doors were: an
+	// engine from before it sends no field, and ABSENCE IS false, which is
+	// refused at this end before anything is written — never answered by
+	// sending the question as a turn instead.
+	SideAsk bool `json:"sideAsk,omitempty"`
+	// SideAskStream adds ephemeral text deltas to the side ask.
+	SideAskStream bool `json:"sideAskStream,omitempty"`
+	// Setup says this engine's conversation answers [MethodSetupPlan] and
+	// [MethodSubmitSetup] (setup.go), for [Welcome.Folders]'s reason: a
+	// *remote.Agent always has the methods. ABSENCE IS false, and the surface
+	// then says it has no machine to set up rather than showing a plan nobody
+	// can act on.
+	Setup bool `json:"setup,omitempty"`
+
+	// Remote echoes the peer identity and permissions stamped on Hello.Remote by
+	// the door that carried this connection. Absent on local connections.
+	Remote *RemoteViewer `json:"remote,omitempty"`
 }
 
 // SkillShelfArgs asks for one reading of the conversation's skill shelf, on
@@ -1307,7 +1629,7 @@ type SkillShelfArgs struct {
 // rather than one broadcast fact. "The driver is macbook" means two different
 // sentences depending on who hears it: to the window sitting on macbook beside
 // it, the honest word is the one codeaf already uses at home — `another window`
-// — and to a surface on spark it is the machine's name. Only the engine knows
+// — and to a surface on laptop it is the machine's name. Only the engine knows
 // both names, so only the engine can answer that; and the SURFACE still owns
 // the words, because the rest of the line it goes in is about keys on this
 // keyboard (Decision 6: the engine machine is the authority, the surface owns
@@ -1357,22 +1679,85 @@ type Moved struct {
 // AN EMPTY DOOR IS A PERSON'S OWN STOP, which is what an older surface that
 // sends no arguments at all means and what it always meant. That is the one
 // direction this may fail in that costs nothing: a stop is still a stop.
+//
+// WITHIN IS THE STOP'S BOUND, IN MILLISECONDS, for a surface that cannot keep
+// the deadline itself: a turn that has not let go by then is abandoned by the
+// engine ([session.Agent.InterruptWithin]). It is honoured on the person's
+// door and on their Pause ([session.StopByPause]), and on no other. Zero is
+// the plain stop every surface sent before the field existed, and an engine
+// too old to read it stops as it always did, with no second stage: the field
+// can only add one.
 type InterruptArgs struct {
-	Door string `json:"door,omitempty"`
+	Door   string `json:"door,omitempty"`
+	Within int64  `json:"within,omitempty"`
 }
 
 type SubmitArgs struct {
-	Text string `json:"text"`
-	// Standing says the person MARKED this draft as something to keep true
-	// (internal/session's standing_mark.go), so the engine opens the turn
-	// through SubmitStanding rather than Submit.
-	//
-	// IT IS A FIELD RATHER THAN A METHOD OF ITS OWN because the two differ in
-	// what the engine puts in front of the sentence and in nothing a wire can
-	// see: same argument, same StreamRef, same event frames. An older engine
-	// that does not read it runs the ordinary turn, which is the one direction
-	// this may fail in that leaves the person's words intact.
-	Standing bool `json:"standing,omitempty"`
+	// WantReceipt is used only when the welcome advertised MessageReceipts.
+	WantReceipt bool   `json:"wantReceipt,omitempty"`
+	Text        string `json:"text"`
+	// Said, Attachments and Reads are what a door that knows more than the
+	// words said about a person's message (internal/session's
+	// [session.Submission]), on Submit alone. All are absent from every other
+	// call, and an engine built before them reads the words and nothing else —
+	// the message still runs, it is only kept without its mark.
+	Said        *string                     `json:"said,omitempty"`
+	Attachments []session.MessageAttachment `json:"attachments,omitempty"`
+	Reads       []session.MessageRead       `json:"reads,omitempty"`
+	// Media and Annotation are the pictures a message carries as real image
+	// parts and what the person marked on them ([session.Agent.SubmitComposed]),
+	// on Submit alone. Their paths mean something on the ENGINE's machine, which
+	// is where the files are read. An engine built before them would run the
+	// words and drop the pictures, so a surface asks the welcome's
+	// ComposedMessages first.
+	Media      []session.SubmissionMedia `json:"media,omitempty"`
+	Annotation *session.Annotation       `json:"annotation,omitempty"`
+	Queued     bool                      `json:"queued,omitempty"`
+	// ClientID is the door's opaque name for the message
+	// ([session.Submission.ClientID]). On a remote viewer connection
+	// ([Hello.Remote]) the holder deduplicates sends by `(Remote.Device,
+	// ClientID)` so a resent message after a dropped link is never applied
+	// twice.
+	ClientID string `json:"clientId,omitempty"`
+	// From names who sent the message on the person's behalf
+	// ([session.Submission.From]).
+	From string `json:"from,omitempty"`
+	// Creation is the creation context the door stated for this accepted
+	// message ([session.Submission.Creation]): absent is UNKNOWN, {} an explicit
+	// none, {"team":id} the exact team. An engine built before it ignores the
+	// field and records no team, which is unknown and so true; it is therefore
+	// NOT a mark ([SubmitArgs.marked]) an engine must keep or refuse.
+	Creation *session.CreationContext `json:"creation,omitempty"`
+}
+
+// marked is whether the call carries a mark beside its words. Submit, Steer
+// and FollowUp each take one; a marked call is kept with its mark or refused
+// whole, and never run as its words alone.
+func (a SubmitArgs) marked() bool {
+	return a.Queued || a.ClientID != "" || a.From != "" || a.Said != nil || len(a.Attachments) > 0 || len(a.Reads) > 0 || a.composed()
+}
+
+// composed is whether the call carries pictures or an annotation, which only a
+// Submit can.
+func (a SubmitArgs) composed() bool { return len(a.Media) > 0 || a.Annotation != nil }
+
+// submission is the call as the agent's own door for a mark takes it.
+func (a SubmitArgs) submission() session.Submission {
+	return session.Submission{Text: a.Text, Said: a.Said, Attachments: a.Attachments, Reads: a.Reads, Media: a.Media, Annotation: a.Annotation, Queued: a.Queued, ClientID: a.ClientID, From: a.From, Creation: creationCopy(a.Creation)}
+}
+
+// argsOf is a submission as the wire carries it.
+func argsOf(message session.Submission) SubmitArgs {
+	return SubmitArgs{Text: message.Text, Said: message.Said, Attachments: message.Attachments, Reads: message.Reads, Media: message.Media, Annotation: message.Annotation, Queued: message.Queued, ClientID: message.ClientID, From: message.From, Creation: creationCopy(message.Creation)}
+}
+
+// creationCopy is a creation context that shares nothing with c, nil for nil:
+// absence stays absence across the wire and back.
+func creationCopy(c *session.CreationContext) *session.CreationContext {
+	if c == nil {
+		return nil
+	}
+	return &session.CreationContext{Team: c.Team}
 }
 
 // UnqueueArgs names the queued follow-up a surface wants taken back out: the
@@ -1584,8 +1969,8 @@ type PathFact struct {
 // So this carries the raw event and the identity needed to answer it, and the
 // surface replays it through the same door a live one goes through.
 type HeldQuestion struct {
-	// Kind is which resolve-door answers this: "consent", "standing",
-	// "harness", "connect". It is a string rather than an enum because the
+	// Kind is which resolve-door answers this: "consent", "harness" or
+	// "connect" (held.go). It is a string rather than an enum because the
 	// envelope is the contract and a newer engine holding a kind this build
 	// does not draw must not be a broken conversation — an unknown kind is
 	// SKIPPED by the surface, which leaves the question waiting for a build
@@ -1790,6 +2175,9 @@ type LaneWire struct {
 
 type StreamRef struct {
 	Stream uint64 `json:"stream"`
+	// Receipt answers a composed Submit: the message's durable id and how its
+	// pictures reached a model. Absent on every other stream.
+	Receipt *session.SubmissionReceipt `json:"receipt,omitempty"`
 }
 
 type ReasoningArgs struct {
@@ -1801,22 +2189,6 @@ type ConsentArgs struct {
 	ID    uint64               `json:"id"`
 	Allow bool                 `json:"allow"`
 	Scope session.ConsentScope `json:"scope,omitempty"`
-}
-
-// StandingArgs carries ResolveStanding: which card, and what the person said to
-// it. It is the standing lane's ConsentArgs — one id and one answer — and the
-// answer travels WHOLE rather than field by field, because
-// [session.StandingAnswer] is the engine's own type and a field added there must
-// arrive without a wire change (this file's header states that bargain).
-//
-// KEEPWATCH'S THIRD STATE IS LOAD-BEARING AND SURVIVES BECAUSE IT IS A POINTER.
-// The field answers a question that is only ever ASKED of a person's first
-// standing item, so nil means nobody was asked, and encoding/json writes a nil
-// pointer as null and reads null back as nil. A bool would have turned "never
-// asked" into "said no" on the far machine.
-type StandingArgs struct {
-	ID     uint64                 `json:"id"`
-	Answer session.StandingAnswer `json:"answer"`
 }
 
 // AutonomyArgs is one shape of question and what may answer it from now on.
@@ -1839,6 +2211,23 @@ type QuestionArgs struct {
 type QuestionHoldArgs struct {
 	Kind  session.QuestionKind `json:"kind"`
 	Token string               `json:"token"`
+}
+
+// QuestionClockArgs names one question the way [QuestionHoldArgs] does, and
+// says which way its clock goes: Start false defers it, Start true starts it.
+type QuestionClockArgs struct {
+	Kind  session.QuestionKind `json:"kind"`
+	Token string               `json:"token"`
+	Start bool                 `json:"start,omitempty"`
+}
+
+// QuestionClockReply is what the clock did: Changed is false for a question
+// the call could not move (answered, held by a person, never clocked, or
+// already that way), and Deadline is the clock's end after the call, zero
+// while it is deferred or has none.
+type QuestionClockReply struct {
+	Changed  bool      `json:"changed"`
+	Deadline time.Time `json:"deadline,omitempty"`
 }
 
 type HarnessArgs struct {
@@ -1874,7 +2263,8 @@ type PlanSpendArgs struct {
 // wire; [EventWire.Event] restores the one field that needs restoring.
 type EventWire struct {
 	session.Event
-	Err string `json:"Err,omitempty"`
+	Err          string                 `json:"Err,omitempty"`
+	QuoteOverrun *provider.QuoteOverrun `json:"quote_overrun,omitempty"`
 }
 
 // WireEvent wraps an event for sending.
@@ -1882,6 +2272,14 @@ func WireEvent(ev session.Event) EventWire {
 	w := EventWire{Event: ev}
 	if ev.Err != nil {
 		w.Err = ev.Err.Error()
+		if ev.Kind == session.EventError {
+			_ = errors.As(ev.Err, &w.QuoteOverrun)
+		}
+		// The typed cause does not survive JSON, so its sorting rides beside
+		// the sentence for a surface that has to tell a refusal from a stop.
+		if ev.Kind == session.EventError && w.Event.ErrKind == "" {
+			w.Event.ErrKind, w.Event.ErrStatus, w.Event.ErrWords = session.ClassifyTurnError(ev.Err)
+		}
 	}
 	w.Event.Err = nil
 	return w
@@ -1890,7 +2288,9 @@ func WireEvent(ev session.Event) EventWire {
 // Unwire unwraps a received event.
 func (w EventWire) Unwire() session.Event {
 	ev := w.Event
-	if w.Err != "" {
+	if w.QuoteOverrun != nil {
+		ev.Err = w.QuoteOverrun
+	} else if w.Err != "" {
 		ev.Err = errors.New(w.Err)
 	}
 	return ev
@@ -1951,3 +2351,37 @@ type PlanRunSummaryResult struct {
 	Summary session.RunPlanSummary `json:"summary"`
 	OK      bool                   `json:"ok"`
 }
+
+// TranscriptPageArgs asks for one bounded page of the conversation's transcript
+// ending before the absolute entry index Before (zero for the tail).
+type TranscriptPageArgs struct {
+	Before   int `json:"before,omitempty"`
+	Limit    int `json:"limit,omitempty"`
+	MaxBytes int `json:"maxBytes,omitempty"`
+}
+
+// Page is one slice of the transcript returned by [MethodTranscriptPage], with
+// the absolute index of its first entry, the transcript's total entry count,
+// and whether older entries remain before Base.
+type Page struct {
+	Entries []session.DisplayEntry `json:"entries,omitempty"`
+	Base    int                    `json:"base,omitempty"`
+	Total   int                    `json:"total,omitempty"`
+	More    bool                   `json:"more,omitempty"`
+}
+
+const (
+	// defaultTranscriptPageLimit is the entry count [MethodTranscriptPage] serves
+	// when the caller leaves [TranscriptPageArgs.Limit] unset, matching the two
+	// screens of scrollback the surface draws per helping.
+	defaultTranscriptPageLimit = 40
+	// maxTranscriptPageLimit caps the number of entries a single transcript page
+	// may return so one read never materialises an unbounded batch over a live link.
+	maxTranscriptPageLimit = 200
+	// maxTranscriptPageBytes caps the byte weight of a single transcript page so
+	// its result frame stays comfortably below [DefaultMaxLine].
+	maxTranscriptPageBytes = 192 << 10
+	// transcriptShortenedMarker is appended to the text of a single transcript
+	// entry that had to be shortened to fit [maxTranscriptPageBytes].
+	transcriptShortenedMarker = " … [shortened for remote control]"
+)

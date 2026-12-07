@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/plandb"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // The outcome words are the exit ladder's own (cmd/codeaf/envelope.go, the
@@ -105,6 +106,7 @@ type Supervisor struct {
 	factory   WorkerFactory
 	gate      AdmissionGate
 	onHold    func([]string)
+	onWorker  func(string, bool)
 	held      map[string]bool
 	passHeld  map[string]bool
 	blocked   bool
@@ -184,9 +186,12 @@ type Supervisor struct {
 	// elapsed signal in Run, the spend counters in countLiveSpend and
 	// settleSpend), so the ending can name the limit that caused it rather
 	// than the one sentence both share.
-	limitHit       Limit
-	dispatchedRoot bool
-	cancels        map[string]context.CancelFunc
+	limitHit Limit
+	// taskSpendStopped preserves a task-wide pre-call refusal over tree
+	// completion without changing existing cost or elapsed-limit precedence.
+	taskSpendStopped bool
+	dispatchedRoot   bool
+	cancels          map[string]context.CancelFunc
 	// cut is every task whose worker came home with the run's own ending as its
 	// error (a context the run ended: its elapsed wall, its spend ceiling, or a
 	// person's stop), by store id. It is the typed fact that says which rows the
@@ -293,6 +298,7 @@ func (s *Supervisor) Run(ctx context.Context) Outcome {
 	s.rootFailed = false
 	s.rootCut = false
 	s.limitHit = ""
+	s.taskSpendStopped = false
 	s.cut = make(map[string]bool)
 	s.dispatchedRoot = false
 	s.inFlight = 0
@@ -415,7 +421,7 @@ func (s *Supervisor) pass(ctx context.Context, rootID string) Outcome {
 	// process's own touch and is left alone.
 	s.touchClaims()
 	s.releaseStale()
-	if terminalStatus(root.Status) {
+	if terminalStatus(root.Status) && !s.taskSpendStopped {
 		// A ROOT WORKER CAN WRITE DONE BEFORE ITS GOROUTINE RETURNS. Its return
 		// is what seats the review, so do not accept the stored ending first.
 		// Other in-flight workers may be remnants of an already completed tree;
@@ -468,7 +474,7 @@ func (s *Supervisor) pass(ctx context.Context, rootID string) Outcome {
 		}
 		return OutcomeIncomplete
 	}
-	if !s.full() && !s.dispatchedRoot && s.mayStart(rootID) {
+	if s.limitHit == "" && !s.full() && !s.dispatchedRoot && s.mayStart(rootID) {
 		// The root is the first worker of the run. It is claimed by the runtime
 		// in the store, so it needs no claim here — only a seat.
 		s.dispatchedRoot = true
@@ -517,9 +523,20 @@ func (s *Supervisor) pass(ctx context.Context, rootID string) Outcome {
 // step cap and, when wake is not empty, the resume clause a woken parent opens
 // with. The goroutine reports back on the channel and ends.
 func (s *Supervisor) launch(ctx context.Context, task plandb.Task, wake string) {
+	// Reserve the lifetime before factory work can create any task records.
+	if s.onWorker != nil {
+		s.onWorker(task.ID, true)
+	}
+	current := s.store.Task(task.ID)
+	if current == nil || terminalStatus(current.Status) {
+		if s.onWorker != nil {
+			s.onWorker(task.ID, false)
+		}
+		return
+	}
 	// The factory can panic before a worker exists. A machine lane belongs only
 	// to a worker that can return it, so take the lane after the factory succeeds.
-	worker := s.factory(task)
+	worker := s.makeTrackedWorker(task)
 	if s.gate != nil {
 		s.gate.Started()
 	}
@@ -602,6 +619,11 @@ func (s *Supervisor) drain() {
 		ret := <-s.finished
 		s.inFlight--
 		s.returned()
+		// Work kept for a later run has no worker now. Release only this
+		// supervisor's remaining claim so it reads queued, not running.
+		if task := s.store.Task(ret.task.ID); task != nil && task.ClaimedBy == ret.task.ID && task.Owner == s.Owner {
+			_, _ = s.store.Release(task.ID, ret.task.ID)
+		}
 		// THE ENDING IS DROPPED, BUT THE FACT OF WHO IT CUT IS NOT: a worker
 		// that came home with the run's own ending as its error was taken down
 		// by that ending, and the run records it where it knows ([Summary.Cut]).
@@ -611,6 +633,9 @@ func (s *Supervisor) drain() {
 			s.cut[ret.task.ID] = true
 		}
 		s.settleSpend(ret)
+		if s.onWorker != nil {
+			s.onWorker(ret.task.ID, false)
+		}
 	}
 	s.workers.Wait()
 }
@@ -815,6 +840,19 @@ func (s *Supervisor) absorbQueued() {
 // that stays open would stall the whole run: nothing else can make it
 // terminal, and the run would wait on it forever.
 func (s *Supervisor) absorb(ret workerReturn) {
+	var stopped session.ErrSpendStopped
+	if errors.As(ret.err, &stopped) && stopped.TaskLimit {
+		s.taskSpendStopped = true
+		if s.limitHit == "" {
+			s.limitHit = LimitCost
+		}
+		for _, cancel := range s.cancels {
+			cancel()
+		}
+	}
+	if s.onWorker != nil {
+		defer s.onWorker(ret.task.ID, false)
+	}
 	s.returned()
 	// A RETURN FOR A TASK THE STORE ALREADY ENDED is written as nothing. The
 	// ending the store carries — a cancellation that landed while the worker
@@ -875,7 +913,17 @@ func (s *Supervisor) absorb(ret workerReturn) {
 		// stops the run from ever completing, not a row.
 		if ret.err != nil {
 			root := s.store.Task(ret.task.ID)
-			if root.Status == plandb.StatusDone {
+			var refusedOnly refusedOnlyCompletionError
+			if errors.As(ret.err, &refusedOnly) {
+				// A WORKER CANNOT TURN REFUSED-ONLY WORK INTO DONE BY WRITING
+				// `plandb done` before it returns. The store mutation arrives first,
+				// but the trajectory fact arrives with the return and outranks that
+				// false completion: the run's outcome is incomplete, carries the
+				// boundary's refusal, and no review is seated for work that did not
+				// run (#1351). A successful recovery never returns this typed error.
+				s.rootFailed = true
+				s.rootFailure = refusedOnly.Error()
+			} else if root.Status == plandb.StatusDone {
 				// FINISHED WORK GETS A REVIEW ROUND BEFORE THE RUN MAY ANSWER
 				// DONE. The store's ending stands even when its worker later
 				// returns an error, including the result the review must read.
@@ -1229,7 +1277,7 @@ func descriptionWithChecks(base string, checks []string) string {
 // reported. A root whose own worker failed stays open — the run cannot
 // complete itself, and a later pass may pick it up.
 func (s *Supervisor) completeTree() {
-	if s.rootFailed {
+	if s.rootFailed || s.taskSpendStopped {
 		return
 	}
 	// THE ROOT IS NOT COMPLETED WHILE A WAKE IS STILL OWED IT: its children
@@ -1731,16 +1779,27 @@ func (s *Supervisor) cutIDs() []string {
 
 // wakeClause is the resume clause a woken parent's worker opens with: what every
 // child it dispatched reported, verbatim, and the instruction to integrate and
-// verify the combined result. It is the same sentence for the root and for every
-// other parent — the law does not turn on who owns the run.
+// verify the combined result. Engine-added work is reported separately so the
+// worker never treats another assignment as one of its own dispatches.
 func wakeClause(tasks []*plandb.Task, task plandb.Task) string {
 	var b strings.Builder
 	b.WriteString("every child you dispatched has landed. Integrate their results, verify the combined result in the workspace, add more children if something is missing, and report.")
 	for _, child := range tasks {
-		if child.ParentID != task.ID {
+		if child.ParentID != task.ID || child.AddedByTask != task.ID {
 			continue
 		}
 		fmt.Fprintf(&b, "\n- child %s %q is %s: %s", child.ID, child.Title, child.Status, resultOrNoResult(child.Result))
+	}
+	other := false
+	for _, child := range tasks {
+		if child.ParentID != task.ID || child.AddedByTask == task.ID {
+			continue
+		}
+		if !other {
+			b.WriteString("\nOther work you did not dispatch; do not redo it:")
+			other = true
+		}
+		fmt.Fprintf(&b, "\n- task %s %q is %s: %s", child.ID, child.Title, child.Status, resultOrNoResult(child.Result))
 	}
 	return b.String()
 }
@@ -1877,6 +1936,8 @@ type Spec struct {
 	Gate AdmissionGate
 	// OnHold announces the ids refused on a pass when their set changes.
 	OnHold func([]string)
+	// OnWorker tracks the lifetime through the last store write for one worker.
+	OnWorker func(string, bool)
 	// OnSpend observes the reconciled cumulative run spend whenever it rises.
 	OnSpend func(float64)
 }
@@ -2006,6 +2067,7 @@ func Start(ctx context.Context, spec Spec) (Outcome, Summary) {
 	supervisor.onSpend = spec.OnSpend
 	supervisor.gate = spec.Gate
 	supervisor.onHold = spec.OnHold
+	supervisor.onWorker = spec.OnWorker
 	outcome := supervisor.Run(ctx)
 	endRootOn(ctx, store, outcome)
 	result := supervisor.rootResult
@@ -2028,4 +2090,17 @@ func Start(ctx context.Context, spec Spec) (Outcome, Summary) {
 		TokensOut: supervisor.tokensOut,
 		Seconds:   time.Since(started).Seconds(),
 	}
+}
+
+// A factory failure releases its reservation before unwinding the run.
+func (s *Supervisor) makeTrackedWorker(task plandb.Task) Worker {
+	defer func() {
+		if r := recover(); r != nil {
+			if s.onWorker != nil {
+				s.onWorker(task.ID, false)
+			}
+			panic(r)
+		}
+	}()
+	return s.factory(task)
 }

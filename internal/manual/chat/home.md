@@ -31,11 +31,11 @@ answering one question you would ask walking up to a colleague's desk:
    Benchmark the Sieve                       1h
 
  since you left · 12h
-   Spark Fleet Ssh Audit · 2 hosts up, 1 not
+   Server connection check · 2 hosts up, 1 not
    made apartments-minto-street.md
 
- standing
-   the 6am repo watch
+ automations
+   weekly update
 ```
 
 Everything with rows in it is on the **left**, in the fixed order of the seven panels.
@@ -59,7 +59,7 @@ There is no argument form. The screen is how you name what you want; a command t
 project name would be asking you to type out the very thing home exists to show you.
 
 Home is the **first place on the top line**, right after the `codeaf` wordmark:
-`home  teams  chats  sessions  spend  settings`.
+`home  chats  AI teams  activity  memory  automations  spend  settings`.
 The **teams page**, right after it, is where your teams and their managers live.
 It still does nothing on its own: no notifications and no alerts. You open it, you see where
 things stand, and you either act on something or leave.
@@ -78,8 +78,8 @@ height is the same on every machine on every day. A blank row separates that pai
 panels below them, which are in the rail only because they are quiet today.
 
 **The rank never moves, only the side.** Within the field and within the rail the order is
-always `sessions`, question rows, `projects`, `since you left`, `spend`,
-`standing` — so two panels that both fill never swap places.
+always `activity`, question rows, `projects`, `since you left`, `spend`,
+`automations` — so two panels that both fill never swap places.
 
 One column under 110 cells, where every panel is in that one order and there is no rail;
 two columns from 110; three from 170, where the rail is the third and the field fills the
@@ -92,10 +92,10 @@ from home stands there as a card. Nothing else stands in it.
 | Panel | What a row is | `enter` on a row | Dim line when it holds nothing |
 | --- | --- | --- | --- |
 | `projects` | a folder with conversations | no keyboard stop; click selects the next message’s project | never empty — the folder this window opened in is always a row |
-| `sessions` | one of the fifteen most recent conversations | opens the conversation | `your recent conversations appear here` |
-| `since you left` | what landed while you were away | opens the record, the file or the place | `what watches and tasks did while the terminal was shut` |
+| `activity` | one of the fifteen most recent conversations | opens the conversation | `your recent conversations appear here` |
+| `since you left` | what landed while you were away | opens the record, the file or the place | `what happened while you were away` |
 | `spend` | today, the fortnight, who it went to | nothing — its lines are read, never stood on or pressed; the heading opens the spend place | `every chat and task is priced here` |
-| `standing` | a standing order — reminder, routine, watch or rule — soonest first | opens the standing place | `reminders, routines, watches and rules · "remind me at 6" or "every morning at 9"` |
+| `automations` | an automation that will run again — a reminder, scheduled work or a watch — soonest first | opens the automations place | `reminders, scheduled work and watches · "remind me at 6" or "every morning at 9"` |
 
 **An empty headed panel keeps its heading and that one dim line** — it names what arrives there and
 the one thing that puts it there, and it never says the panel is empty. On a narrow column
@@ -115,12 +115,11 @@ The selected row's description shows the question and its available answers. The
 same digit keys answer it. Once the question is resolved and Home refreshes, the
 question mark disappears. Questions belonging to items outside the visible lists
 remain reachable as unheaded rows; they are not dropped because their owner is absent.
-Standing items that need an answer also keep an unheaded question row.
 
 **Every description opens with the thread the row belongs to**, as a title line of its
 own — `thread: Searching for Apartments Near Minto`, spelled exactly as the conversation list spells
 that conversation — then a blank line, and then the rest: the question, or a landing's
-files and sentence, with the answers at the right. A watch made from home's own box belongs
+files and sentence, with the answers at the right. A row of the `automations` panel belongs
 to no thread and has no title line. On a frame with no description column the read row
 grows three lines under itself for this; a terminal too short to keep those lines free
 keeps one, and while such a row is read the rows under it move down two for the moment.
@@ -153,8 +152,8 @@ landing is the one still in your head.
 
 **A landing is one line at rest**: its name and how long ago it landed. **The right margin
 of every row of the field is a time** — how long a question has waited, how long ago a
-landing landed, when you last spoke in a conversation, how long a task has run, when an
-order is due — and nothing else stands there.
+landing landed, when you last spoke in a conversation, how long a task has run — and nothing
+else stands there; an `automations` row has nothing at its right at all.
 
 **The row under the pointer or the cursor grows its description** — the thread's title
 line, a blank, then how many files it wrote, the first sentence of what the work came to,
@@ -181,14 +180,14 @@ work has already finished.
 
 **Only a landing ages.** A `your call` is a row for two days after it landed; after that the
 panel's last line counts it with the rest it hides — `3 more` — and `enter` there opens the
-place, where every one of them still is. A question a conversation is stopped on, and a
-watch that needs somebody, never age off home.
+place, where every one of them still is. A question a conversation is stopped on never
+ages off home.
 
 **A landing on `unread` is not repeated by `since you left`.** It goes back to that panel
 as an ordinary line once it has been answered or has aged out of the group.
 
 **On a short frame the whole group folds to one line before any question gives way** —
-`8 unread`. `enter` expands that group; the `sessions` heading opens the sessions place.
+`8 unread`. `enter` expands that group; the `activity` heading opens the activity page.
 
 ## Answer from home — a digit answers the question that is drawing its answers
 
@@ -245,7 +244,7 @@ A conversation another terminal is holding is not refused: `enter` brings it her
 Work that landed as `your call` **waits until you decide about it**, however many days that
 is: nothing more happens to that work until somebody answers it. Only its row on home ages —
 two days after it landed it leaves `needs you` for the count on the panel's last line,
-`3 more`, and the sessions place still lists it; `enter` on that line opens the panel and shows
+`3 more`, and the activity page still lists it; `enter` on that line opens the panel and shows
 it again.
 
 Three ways to settle it, and they are the same door:
@@ -269,40 +268,310 @@ Accepting merges the task's branch and unblocks everything queued behind it. The
 has the whole of it under *Why is the task waiting for me*. **Home is where you find it,
 not where it is settled.**
 
-## Sessions — the fifteen most recent conversations on Home and what is running on this machine right now
+## Activity — recent conversations and sessions, the fifteen most recent conversations on Home and what is running on this machine right now
 
-The **sessions** section replaces the old list of individual tasks. It shows up to
+The conversation list under activity replaces the old list of individual tasks. It shows up to
 fifteen conversations across projects, newest conversation activity first, regardless
 of whether they have tasks. Closed conversations remain in history with dim titles.
 Each row uses the full conversation title, truncated to fit, and its age. Selecting a
 row opens that conversation; `→` offers the usual conversation actions.
 
-Click **sessions** to open the **sessions** tab (formerly tasks), which holds the full
+Click **activity** to open the **activity** tab (formerly tasks), which holds the full
 conversation trees under running and completed. The running section shows work in
 flight across projects. Short frames show fewer rows with a
 fold for the remainder of these fifteen. The heading leads to the full history.
 
-There is exactly one conversation list on Home, under **sessions**. Open tabs,
+There is exactly one conversation list on Home, under **activity**. Open tabs,
 recently closed conversations and saved history are combined by conversation identity
 before choosing the fifteen most recent, so each conversation appears once.
-The `opt+k` chats menu still lists open tabs; closing or reopening a conversation
+The `opt+k` chats menu still lists open tabs; dismissing or reopening a tab
 updates the tab and the row in Sessions together.
+
+## A chat is running on my other computer — how does home show it, chats on my other machines, "held on tower", "tower offline", why does it say held on build-box offline, merge / discard
+
+Moving chats and pairing are available by default on Linux, macOS and native Windows on every build with a compatible engine. Pair both computers first.
+
+Older chats move through an independent copy. Once paired, codeaf prepares chats active in the last 30 days in the background, one at a time; opening another older chat prepares its copy then. This build shows and writes to the copy. The original files stay untouched and remain usable in older codeaf builds.
+
+When this machine can reach your other machines, a chat that lives on one of them is a
+row under **sessions**, beside the local ones and ordered by when its last saved turn
+happened. The row says where the chat is only where that tells you something:
+
+| The chat is | The row says |
+| --- | --- |
+| running a turn on another machine | `working on <device>` |
+| held open on another machine | `held on <device>` |
+| on a machine that went off or to sleep without letting go | `<device> offline` |
+| a branch left by a takeover | `<K> turns from <device>: discard` (this build has no merge) |
+| held by this machine, or let go by everyone | nothing |
+
+## Why a chat says held on build-box or build-box offline
+
+For a chat on another paired computer, read the words apart: `working on build-box` says a turn is running on that computer right now, `held on build-box` says that computer still holds the chat with nothing running right now (by default while `idle handoff` is off, before idle release when `idle handoff` is on, or while an older build is idle), and `build-box offline` says that computer has not answered for 25 seconds (it is switched off, asleep, frozen or offline; the word appears within 30 seconds, and goes at once when it answers again) and has not let the chat go, so the chat's last saved turns are what you would get. The name is only the device's. A live hold on a computer that says `working on`, `held on` or `offline` still asks before **Move here**; the card says how many turns may still be there. (With remote control on, enter on a `working on` or `held on` row of an online computer opens the chat live instead, and **Move here** is `alt+m`.) Offline alone does not make the chat free. By default (`idle handoff` is off by default; turn it on in **Settings → General → idle handoff** or with `CODEAF_IDLE_HANDOFF=1`), a released chat asks **Move here**; on paired computers with `idle handoff` on, a released chat opens here directly with its latest saved copy and no Move-here card, including when its older viewer tab is already open. A lapsed hold on another computer still asks, including when its holder was working. A count of one reads `1 turn`, never `1 turns`. The device is the name you gave that machine. A chat whose name will not open shows
+`untitled`, and a machine whose name will not open shows the first eight characters of
+its id. On a narrow frame a branch's sentence shortens to `<K> turns · <device>`, and where
+even that will not fit the sentence gives way whole before the chat's name is cut, so a
+row may show only the name and its age. These rows are stops for the cursor: enter runs
+what the row offers, described in the next two sections.
+
+## How fast do chats on other machines update — live changes and polling
+
+On a native relay with persistent storage, an open paired home joins as a learner.
+Home follows its local copy of the committed directory, and its list, roster and safety
+refresh read that same local hint. A caught-up idle home sends no recurring directory
+requests or peer keepalives. A committed change wakes delivery; a change made on another
+machine normally shows within a second or two. Continuing a chat and every ownership
+decision still require fresh majority reads.
+
+On the hosted relay, home keeps a live connection when one is offered. While the follower
+is healthy, the list has a five-minute safety refresh; opening home or returning to the
+window refreshes at once. Without a live connection, home asks for the list only while it
+is on screen and the terminal has your attention (its focus, or a key pressed in the last
+ten minutes). It asks every few seconds while the list is changing and about once a minute
+while it is not. Each row's age is counted from its last saved turn, so it keeps growing
+between refreshes.
+
+a read still waiting at five seconds keeps the last list and says `waiting for <host>; still checking`. it continues for up to 25 seconds. a deadline says `<host> did not answer in 25s; still trying`; a failed connection says `<host> is unreachable; still trying`. background retries continue, and a successful answer clears the line. With no connection set up at all (sync off, see "Sync your chats between machines" in running-from-the-terminal), nothing
+extra is drawn and the panel is exactly the local list. `codeaf cell list --all` prints the
+same rows in a terminal (see "The cell verbs" in running-from-the-terminal).
+
+## Move a chat here that another machine left — "tower offline", takeover, "move here", the chat is running on another computer
+
+While hosted relay storage is off, a chat on a computer where codeaf is not running cannot be taken until codeaf runs there again; see *Move here says the computer that has this chat is not on*.
+
+Moving chats and pairing are available by default on Linux, macOS and native Windows on every build with a compatible engine. Pair both computers first.
+
+Older chats move through an independent copy. Once paired, codeaf prepares chats active in the last 30 days in the background, one at a time; opening another older chat prepares its copy then. This build shows and writes to the copy. The original files stay untouched and remain usable in older codeaf builds.
+
+By default (`idle handoff` is off by default; turn it on in **Settings → General → idle handoff** or with `CODEAF_IDLE_HANDOFF=1`), selecting a released remote chat asks **Move this chat here?**, while on paired computers with `idle handoff` on a released chat opens directly with its latest saved copy. If the row has a live hold or a lapsed hold on another computer (or is released while `idle handoff` is off), whether it says `working on <device>`, `held on <device>` or `<device> offline`, press enter and Home asks **Move this chat here?**
+with the cursor on `move here`, because pressing enter on the row already said you want it; `esc` or `2` leaves it there. With remote control on, a chat another computer is running and that computer is online opens live on enter instead (the page *Remote control*), and the card comes with `alt+m` or `alt+c`.
+The card says how fresh the copy is: `last saved turn <N> ago; up to <K> turns may still
+be on <device>`. The `up to` clause is left out when nothing is waiting there. On a
+`held on <device>` row the card starts with that: `held on <device>; last saved turn
+<N> ago`. When that device is not online, the card leaves `held on` out and says `last saved turn <N> ago`. Press enter to continue: the chat is fetched, this machine takes it
+over at once and it opens. You do not wait for the other machine to go quiet: a chat that is
+running there stops taking new turns there the moment you take it, and its window says
+`<device> moved this chat. This copy is read-only and may be behind`. Anything it had not yet sent
+is kept as a branch, `<K> turns from <device>: open separately / discard`; opening it continues it separately, and discard archives it. On a narrow frame the same
+question takes the whole screen, with the sentence wrapped.
+
+## Move here with unsaved edits, another device continuing first, or an unreachable computer
+
+When continuing a chat from another paired computer:
+
+- If you had unsaved edits to that chat here, they are not overwritten. They are kept as a
+  branch and the chat says `your unsaved edits here were kept as <K> turns from <device>`.
+- If another machine took an `offline` chat first, the row goes back to `held on <device>` with a card saying `another device moved this chat first`, `1 retry` and `2 leave it there`. if the same computer picked it up again, the card instead says `<holder> picked this chat up again; press enter to move it here` and asks for fresh confirmation.
+- if the service cannot be reached, enter names its host and says it is still trying, and asks
+  nothing: no chat can be taken without them.
+- With no way to continue set up, an offline row has no `move here`: enter says its sentence.
+
+## Is my project folder changed when I move a chat here — what comes with a continued chat, the files, binary files, file modes, the executable bit, the .env, where the copy lives, no git needed
+
+Continuing a chat brings all of it: the whole conversation, and every file the chat worked
+on, byte for byte: text and binary files, files that were never in a git repository, the
+executable bit, links. Git history, branches and settings travel too, sealed to your paired
+devices even when an old commit holds a key. A working file the guard withholds travels on its
+own road instead: the vault when relay storage is approved, and the chat's own blind pass-through
+when it is off. Rebuildable install folders such as `node_modules` stay out of the
+workspace copy and are listed on the arrival card (see "What a moved chat left behind"). Nothing is fetched from git and no git login or remote is needed on
+the machine that continues; everything comes from your relay. The copy lives in a folder of
+its own under this machine's chats, and the chat works in a `work` folder inside it. Your
+project folder on the other machine is not touched. If this machine already has the chat and
+it works in one of your project folders, the chat is restored into that very folder: it is
+never renamed or replaced, so an editor or git that holds it open keeps working, and it shows
+the other machine's work.
+
+## Do secret files and .env come with a continued chat
+
+**Secret working files travel on their own road, never in the chat's file capture.** A `.env`, at any depth, and any other working file the guard recognises as holding a
+secret is kept out of the chat's file capture. With relay storage approved it is kept whole in your key vault instead, and the vault
+travels with your chats. With relay storage off, the same files move with the chat by blind pass-through while both computers run codeaf
+(*Do my .env files and secrets move to my other computer without relay storage*, in *Continuing a chat that one of your machines holds*).
+When you continue, each of those files is put back at the same
+path in the chat's work folder, with the same bytes and the same permissions: comments, order
+and quoting are as you wrote them. Each file is carried on its own, so two machines that edited
+different files keep both. When both edited the same file, the one saved last wins as a whole
+file, never line by line. Through the vault a file you delete on one machine is deleted on the other;
+by blind pass-through it is never removed. With no identity on this machine, no secrets are fetched and no file is written.
+
+## Do saved provider keys and credentials follow me to another computer
+
+On the hosted relay, saved keys wait for relay storage approval (Settings → Devices → relay storage).
+
+Moving chats and pairing are available by default on Linux, macOS and native Windows on every build with a compatible engine. Pair both computers first.
+
+Older chats move through an independent copy. Once paired, codeaf prepares chats active in the last 30 days in the background, one at a time; opening another older chat prepares its copy then. This build shows and writes to the copy. The original files stay untouched and remain usable in older codeaf builds.
+
+**Your keys travel too, through the same encrypted vault.** Two things are sealed in the
+vault with your identity key and sent when they change, so a machine you continue on does not
+ask you to enter keys again. One is `credentials.json`, the keys of every account you
+connected. The other is the model keys stored in your profile's `config.json`: the model key,
+the search keys, the app secret and the key of any model service that keeps its key in the
+file. Each key is sent on its own: when two machines both changed the same key the one changed last
+wins, changing a budget or any other setting never makes a key look newer, and removing a key on
+one machine removes it on the other. A key that comes from an environment variable such as
+`OPENROUTER_API_KEY` is never sent. A damaged `credentials.json` or `config.json` is never
+sent and never replaces a good copy; when a good `credentials.json` arrives, the damaged file
+is kept beside it as `credentials.json.damaged`.
+
+## Do budgets, settings and model choices move between computers
+
+On the hosted relay, shared settings wait for relay storage approval (Settings → Devices → relay storage).
+
+Your stored model picks, display and approval defaults, and spending-limit values follow your paired computers through the encrypted vault. Each setting merges independently; the later edit wins. Spending counted against a limit stays **per computer**, so a daily limit is not a combined fleet allowance. Local paths, caches, service addresses, automations and operator environment pins stay on their computer.
+
+Person and project memories also follow within a sync round, including lines edited by hand and memories from older chats. Concurrent edits of different lines survive; the later edit of the same line wins. Machine-scoped memories stay local.
+
+## Unsaved local edits when moving a chat here — the kept branch
+
+If you continue a chat on a machine that already has it, the chat as it was left replaces
+what is there. Anything you had changed and never saved is kept first, as a branch, saying `your unsaved edits here were kept as <K> turns from <device>`; nothing is thrown away. If another machine takes the
+chat while you are still fetching it, this machine keeps exactly what it had.
+
+## Is my git history sent — secrets in my repo, .git, committed keys, branches
+
+Yes. When you continue a chat on your own paired device, the repository's `.git` travels as it is, including its history, branches, settings and any keys in old commits. Task commits travel too. Git history is sealed end to end between your devices; the relay sees only ciphertext. codeaf does not screen, remove or rewrite committed secrets.
+
+The working-tree guard is separate: a `.env` or source file it recognises as holding a secret is excluded from the chat's file capture and sent on its own road, sealed: the encrypted vault, or blind pass-through while relay storage is off. The scanner reads the whole file, including keys past its first MiB. If the secret was committed, its Git copy still travels with the history. An untracked secret file with no committed copy arrives only by that separate road.
+
+## What a move carries and what it leaves behind — job logs, task history, kept branches, do spend and usage numbers sync between computers, memory, withheld folders
+
+A chat that moves to another computer brings, from the relay and sealed on the way:
+
+- the whole conversation, and every file in its folder;
+- the files beside the chat that its messages name: a job's log (`logs/jobs/<n>.log`) and a cut-short tool result's full output. A log or output file over 1 MiB, or past 16 MiB together, or one that looks like a secret, stays behind and is named under `not brought along:`. Each task's journal is not among them: it travels whole inside the chat, with no size limit. The job itself is not carried: `was running there:` lists it and codeaf never restarts it;
+- the chat's dials (effort, approval), the folders it refers to and which tasks were put away;
+- a task's unlanded working copy and its branch (see "Tasks that had not landed when a chat moved"), and a finished task's kept branch (see the same section);
+- what the chat spent: the chat's share of the usage and spend figures is read again from its sealed record on the new computer, so its cost shows there and a rewind never drops it;
+- the memories that chat wrote, kept in the chat's own ledger and read back into the new computer's memory.
+
+## What stays on this computer when a chat moves — does the task history come with the chat to another computer, install folders, secrets and spending limits
+
+The project's task history (the list of finished tasks) and the git bookkeeping inside a task's working copy are not carried: they are made again on the other computer from the chat's own record.
+
+It leaves behind, and lists on the card under `not brought along:`: install folders a lockfile rebuilds (`node_modules`, `.venv`, `target`, `vendor`, `Pods`), files this computer cannot read, and one of two names that differ only in letter case or accent. A read-only folder arrives read-only. A secret file (`.env`) is not in the chat's files: it travels on its own, in the key vault or by blind pass-through while relay storage is off. Stored limit values, model picks and personal memory follow separately through the encrypted vault. Spending against limits remains per computer; machine-scoped memory and local paths stay local.
+
+## Does dist or other gitignored output move — ignored files and secret files
+
+Untracked Git-ignored output stays on the computer that made it and is named on the arrival card with `(git ignores them)`. It is neither captured locally nor uploaded. Tracked files still move. A wholly ignored directory is not walked or screened; an ignored secret file in an ordinary directory, such as `.env` or `config/.env.local`, is screened and still travels to paired computers on its own road, the key vault or blind pass-through.
+
+## What a moved chat left behind — set this machine up, why is node_modules missing, my dev server is not running after I moved, not brought along, rebuilt from the lockfile
+
+A chat that moves brings its conversation and every file it worked on, except an install
+folder that a lockfile rebuilds: `node_modules` (with a `package-lock.json`,
+`npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock` or `bun.lockb`), `.venv` or
+`venv` (with `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`, or a `requirements.txt`
+that pins every version with `==`), `target` (with a `Cargo.lock` beside its `Cargo.toml`),
+`vendor` (with a `composer.lock` or `Gemfile.lock`) and `Pods` (with a `Podfile.lock`). A
+folder is left out only when its lockfile travels too, git tracks nothing inside it, and your
+own `.furrowpolicy` does not already exclude it. A folder with no lockfile, build output such
+as `.next` or `dist`, and data folders always travel. Rebuilding from the lock gives the same
+packages, and a `node_modules` made on a Mac holds Mac programs that would be wrong on Linux.
+A copy of the folder that a machine already has is never deleted: taking a chat back, or
+rewinding, leaves it alone.
+
+A command that was running on the other machine, such as a dev server, is not running here.
+The arrival card lists `was running there:` the commands that were running, with a server's
+port, so you can start them again; codeaf never restarts one by itself.
+
+## Does set up run npm ci without asking again — the arrival card and not now
+
+Continuing a chat that needs setup raises one card, **Set this machine up like <device> had it?**, with
+`set up` and `not now` (the cursor starts on `not now`). It lists `not brought along:` the
+folders, each with the command that brings it back, `was running there:` the commands that
+were running (a dev server, with its port), and `also needed:` the tools this machine lacks.
+A line is left out when it has nothing to say. When there is only an arrival summary,
+the card says `Moved from <device>. Here is where it stands.` and offers `got it`,
+which runs nothing. With no arrival facts to show, there is no card.
+
+`set up` starts the same setup turn as `/setup now`, opened with exactly those facts, and is
+consent for exactly the commands the card lists: the agent runs them without asking again,
+and any other command asks first unless approvals are open. This setup approval floor also applies to new chats, whose ordinary commands already have the network and this computer's usual access.
+`not now` and esc run nothing; the same facts reach the agent once, at its next step, as news
+that asks for nothing, and `/setup` lists what is missing later. codeaf never restarts a
+command by itself, and database rows or container data do not travel. A secret in a recorded
+command is shown as `…`. Limits: there is no way to force a folder to travel, and what was
+running is known only from the moment of the move.
+
+## A file that cannot be read, two files with the same name in different case — odd files and a moved chat, not brought along, read-only folder, hard links
+
+One odd file never stops a chat from saving or moving. A file that this machine cannot read
+(mode `0000`, or owned by another user) is kept out of the saved history: the chat says
+`<file> cannot be read here, so it is left out of the saved history until its permissions
+allow it`, the card lists it under `not brought along:` with the same reason, and everything
+else saves as usual. Once the file can be read, the next save carries it. Two files whose
+names differ only in letter case (`Readme.md` and `README.md`), or only in how an accent is
+spelled, cannot both live on a Mac's default disk. The move brings one, the name that sorts
+first (`README.md` before `Readme.md`), keeps the other out and lists it on the card as
+`<file>: not brought along; same name as <other> here`. Taking the chat back leaves both
+files on the machine that had them. A folder marked read-only moves like any other and
+arrives read-only. Two paths that are one file (a hard link) arrive as one file again; where
+the disk refuses links they arrive as two files with the same bytes.
+
+## Tasks that had not landed when a chat moved — does my task branch come with me, working copy, uncommitted task edits, unmerged task branch, kept branch, worktree
+
+A task works in a
+copy of your repository on its own branch. When the chat moves, each copy still at work comes
+along: its branch and commits arrive with the project, and the files the task had changed but
+not yet committed (edited, added, and the ones it deleted) are carried beside them and laid back
+over a fresh copy on the same branch, in this machine's own folder for that chat. Home says
+`the working copy of a task came along: <task>`, or `working copies of tasks came along:
+<task>, <task>` for several. A task that has finished has no copy, but the branch it kept is put back in your project on this machine at the same commit, so it does come.
+What the repository's own `.gitignore` names (build output, a `.env`) and any file that looks
+like it holds a secret stay behind, and so does a task's own installed `node_modules`, which the
+card in "What a moved chat left behind" lists as `trees/<task>/…`. Copies the other machine registered in the repository are
+forgotten here, so `git worktree list` shows only what this machine has. If a copy cannot be set
+up again (say its branch is checked out somewhere else), the sentence `a task's working copy
+could not be set up again here` names why, and the task's files are still in its folder under
+the chat's `trees` folder.
+
+## Open separately or discard the turns of a branch — "2 turns from tower", kept turns, archive a branch, can I merge
+
+A chat that was moved to another machine while another machine still held unsent turns leaves those turns
+as a branch, and so does a move onto a computer that held unsaved edits to the chat
+(`your unsaved edits here were kept as <K> turns from <device>`). Both ask **What should happen to these
+turns?** and answer `1 open separately`, `2 discard`, or `3 leave them`, then enter; the cursor starts on `leave
+them`. Opening separately opens its own chat and workspace copy, with the kept turns and
+their files; the main chat stays as it is. **Discard archives** the branch: it leaves this list
+and is not deleted. **Merge is
+not offered on this build**. The card says
+`<K> turns from <device>: open separately / discard`. If the service cannot be reached, the key names its host and says it is still trying, and does nothing.
+
+**Where the branch is depends on its chat.** A branch whose chat is not on this list stands on a row of its own,
+and enter on that row raises the card. A branch of a chat that is on this list, which is what the kept turns of
+a move always are, is folded onto that chat's row as the dim note `1 copy` and has no row of its own, because enter
+on the chat's row opens the chat. Press `→` on the chat's row and then `k`: the strip names `k kept turns` only
+while the row has copies and this build can open or discard them, and `k` does nothing on a chat with none.
+With several copies each press shows the next copy's card, ending `(copy 2 of 3)`, and after the last it starts
+again; the note's count is the number of cards. A copy whose every turn is already in the chat still offers
+`2 discard`, and its card ends `already in this chat, so discarding loses nothing`. A chat another computer holds
+shows its copies as the count only: move it here first, and the key is on its row.
+
+## Why do I see the same chat twice on Home — the same chat twice on Home, one row per chat id and collapsed branch copies
+
+Home keys every conversation row by the chat's id rather than its transcript path, both directly on this computer and over `codeaf chat --host`. A chat known both locally on disk and through sync appears once on Home instead of twice. Under `codeaf chat --host`, `move here` is not offered and a chat the remote host already holds never appears a second time as held elsewhere.
+
+When a chat also has kept branch copies, Home collapses those copies into the main chat's row instead of listing separate duplicate rows for the same chat. The row and its move card count the copies, say what a copy is, and state whether discarding loses anything. To open or discard a copy, press `→` on the chat's row and then `k` (*Open separately or discard the turns of a branch*):
+
+- `1 copy (unsent turns set aside; already in this chat, so discarding loses nothing)` — or `1 copy · unsent, loses nothing` in a narrow column — when every turn in the copy is already in the main chat.
+- `2 copies (unsent turns set aside; discarding archives 3 turns not in this chat)` — or `2 copies · unsent, 3 turns not here` in a narrow column — when a copy holds turns that are not in the main chat.
 
 ## Why does home show a session id for an untitled chat, untitled conversation, new conversation
 
-**A conversation nothing has named yet reads `new conversation`** on home's sessions
-list, the same word the sessions place uses. It never reads as its session id, including
+**A conversation nothing has named yet reads `new conversation`** on home's activity
+list, the same word the activity page uses. It never reads as its session id, including
 the id with its first letter raised (`D53cceead3f99593`). A conversation that has a title
 keeps that title.
 
 ## Close or put away a task from home — task row options, new in project, open folder, copy project
 
-**`→` offers task options just as it does for threads:** `x close`,
+**`→` offers task options just as it does for threads:** `x delete`,
 `n new in project`, `o open folder`, and `p copy project` when the corresponding local
 folder and action are available. On a wide home these appear beneath the description
 in the middle column. Putting a task away hides that task from home and the unfiltered
 Sessions list; it does not stop it, delete its record, or put away its conversation.
-Find it again by typing its name in Sessions, then use `→` and `x reopen`.
+Find it again by typing its name in Sessions, then use `→` and `x delete`.
 The choice survives closing the app. Folder actions use the task's conversation project.
 
 ## Why does only one row spin — the one spinner on home
@@ -323,17 +592,17 @@ Two reasons, and they are the same reason:
 Home wears two marks and only two: the amber `?` on a row waiting for a person, and that
 spinner. In screen-reader (linear) mode nothing turns at all.
 
-## What did it do while I was away — the since you left panel, what happened while the terminal was shut
+## What did it do while I was away — the since you left panel, what landed while the terminal was shut
 
-**What happened on its own while you were not looking**, under `sessions` — in the field
+**What happened on its own while you were not looking**, under `activity` — in the field
 when it holds anything and in the rail when it does not — headed with how long you were
 away:
 
 ```
  since you left · 12h
-   Spark Fleet Ssh Audit · 2 hosts up, 1 not                                  $0.42
-   made apartments-minto.md                                            Pricing Site
-   fired at 6am — nothing had changed
+   weekly update · done · drafted it                                           1h
+   Server connection check · 2 hosts up, 1 not                                   3h
+   made apartments-minto.md                                                    5h
 ```
 
 Four kinds of line, newest first, four of them — eight in a tall window — then
@@ -345,21 +614,23 @@ Four kinds of line, newest first, four of them — eight in a tall window — th
   `went in circles`, `out of steps`;
 - **a file a conversation made** — `made <name>`, with how long ago at the right and that
   conversation's name under the cursor;
-- **a standing item that fired** — its own last-look line, in its own words; a one-off that
-  fired and stood down reads `fired 3 minutes ago — it told you`;
-- **what memory learned or let go** — `learned 2 things, let go of 1`.
+- **an automation's run** — the line its own conversation got,
+  `weekly update · done · drafted it`: the last run of each automation, when it ended
+  while you were away and is news. A watch's `nothing new` is never a line;
+- **what memory kept or let go** — `learned 2 things, let go of 1`: lines kept (by you, the
+  model or noticing) and lines forgotten or replaced since you last closed home.
 
 **Every line is a door.** `enter` on a task opens that task's record, on a file opens the
-file, on a firing opens standing and on memory's line opens memory.
+file, on an automation's run opens the automations place (`/automations`) and on memory's
+line opens memory.
 
 It is measured from when you last **closed** home; the very first look has no "since" and
-the panel keeps its heading and `what watches and tasks did while the terminal was shut`.
-The memory line is not wired yet: its figures read zero on this surface, and a zero draws
-nothing.
+the panel keeps its heading and `what happened while you were away`.
+With nothing kept or let go since then, the memory line draws nothing.
 
 ## Threads, open conversations and recently closed chats — the Home list
 
-Home has **one bulleted conversation list under sessions**. It combines this window's
+Home has **one bulleted conversation list under activity**. It combines this window's
 open tabs and saved history, deduplicates them, and shows the fifteen most recent
 conversations, newest first. Bullets show running work and unread replies. The current
 conversation is bold; its description can say `here` and show the last thing you wrote.
@@ -370,16 +641,15 @@ rows that do not fit behind `N more`. The Sessions heading opens the full Sessio
 typing into the box searches older history. The `alt+k chats` menu (`opt+k` on macOS)
 continues to list open tabs only.
 
-Closing with `→`, then `x close`, or `ctrl+e`, removes the same conversation from
-Home's open rows, the tab strip and the default chats menu immediately. It keeps
-running work and drafts. A waiting conversation carries a `?`;
-the question remains reachable even when its tab is closed.
+Permanent deletion with `→`, then `x delete`, or `ctrl+e`, asks before removing the
+transcript, stopping work and ending every membership. Team exchanges and decisions remain
+in history. Cancel keeps the chat and its draft.
 
 **On `space` `space` the cursor is already on the chat you were in before this one**, so a
 switch back is two keys — `space` `space`, then `enter` — and `esc` still goes back to the
 conversation behind home.
 
-## Choose a project for the next message — click a project name or use alt+p
+## Start a chat in another folder — choose a project for the next message, click a project name or use alt+p
 
 **Click a project name under `projects` to select it for the next message.** The
 `project: <path>` label above the message box changes immediately, exactly as if
@@ -401,7 +671,8 @@ use `alt+p`. To start a chat from a conversation row's folder, use `ctrl+t`.
 A row is the folder's path, how many conversations are in it and how many are running, and
 where its repository stands — the branch and the dirty count as one clause. **This window's
 folder is always the first row**, even before anyone has spoken in it, which is why the
-panel is never empty. **Paths are absolute and truncate on the right**: `/tmp/landing-test`
+panel is never empty. A live view of a chat on another computer does not change it: that chat's
+folder is on the other computer (*Home's project after a live view*). **Paths are absolute and truncate on the right**: `/tmp/landing-test`
 stays `/tmp/landing-test` while it fits, and a longer path becomes `/tmp/landing-te…`
 when space runs out. Only paths inside your home directory use `~/`; home itself is `~`.
 A similarly named sibling directory does not get that abbreviation. Counts and repository
@@ -423,8 +694,9 @@ no right side at all on the resting screen.
 
 Where to go for the whole figure instead:
 
-- **`→` then `its chats`** on the row lists every conversation in the project as a search;
-- **the sessions place** for the work a project has run, which is the record rather than a
+- **typing the project's name** into the box lists every conversation in it as a search
+  (a project's row is not a stop, so `→` has nothing to open there);
+- **the activity page** for the work a project has run, which is the record rather than a
   count;
 - **the spend place** for what it has cost.
 
@@ -453,7 +725,7 @@ each of those is a panel of its own now.
 | It used to be | It is now |
 | --- | --- |
 | `?` beside a conversation or task | an unanswered question on that row |
-| `◐` rows under them | the `sessions` panel |
+| `◐` rows under them | the `activity` panel |
 | the quiet rows and `▸ 15 more, quiet since 6d` | the conversation list, then `N more` |
 | project headings, `alt+g` | the `projects` panel |
 | the `since you left` ledger above the list | the `since you left` panel |
@@ -471,10 +743,10 @@ every conversation in it, and `ctrl+t` on one of them starts a new one there.
 ## How do I hide the quiet chats — alt+q hide the quiet ones
 
 **You cannot any more, and `alt+q` does nothing.** The panels already keep the quiet
-ones out of the way: `needs you` and `sessions` hold what wants you or is moving, and
+ones out of the way: `needs you` and `activity` hold what wants you or is moving, and
 the conversation list shows the fifteen most recent conversations, with closed ones dimmed. A short frame folds what does not fit behind `N more`. Typing finds any conversation on the machine.
 
-## Which column am I in — move between the columns on home: ↑↓ walk a panel, ←→ cross columns
+## Which column am I in — move between the columns on home: ↑↓ walk the field, ←→ open a row's verbs
 
 **`↑` and `↓` walk the field**, from one panel into the next at its ends, and stop at
 both ends: `↑` off the top row stays on it and does not climb onto the tab bar. **`←` and
@@ -483,16 +755,18 @@ Arrow keys skip the rail. Project names there can be clicked to select the next 
 folder; the spend figures and empty-panel hints have no click action.
 
 **The panel the cursor is in marks its heading** with the cursor's ground; the words stay
-where they were. A headed panel such as `sessions` lights its heading when the cursor is
+where they were. A headed panel such as `activity` lights its heading when the cursor is
 inside it. The conversation and question rows have no heading. The row you are on
 wears the same ground and its title goes bold; the row under your mouse pointer wears it too
 while the pointer is on it.
 
-**`→` opens a row's verbs, on every row and at every width**, and the chords work without
-the strip: `ctrl+o` opens a conversation's workspace, the workspace a standing order stands
-over, or the conversation a `since you left` line happened in; `ctrl+y` copies the path,
-`ctrl+e` puts away or pauses, `ctrl+x` stops. The foot does not change from row to row and
-names none of them; `alt+.` draws the map when you want the rest.
+**`→` opens a row's verbs, on every row that has any and at every width** — an
+`automations` row has none, and on an `ask here` row it hands the errand's pane the
+keyboard instead — and the chords work without the strip: `ctrl+o` opens a conversation's
+workspace, the folder an automation runs in, or the folder of the conversation a
+`since you left` line happened in; `ctrl+y` copies the path, `ctrl+e` asks to delete a
+conversation, `ctrl+x` asks to stop a task this window runs. The foot does not change from
+row to row and names none of them; `alt+.` draws the map when you want the rest.
 
 A digit answers the question row drawing its answers, wherever you are standing. `enter` acts on
 the row under the cursor. `alt+.` draws the map.
@@ -501,7 +775,7 @@ the row under the cursor. `alt+.` draws the map.
 
 **Because the cursor is in that panel.** The heading of the panel holding the cursor wears
 the cursor's ground — one heading per frame, following the keyboard, and never the mouse.
-Walk into `sessions` and `sessions` is the heading that is marked.
+Walk into `activity` and `activity` is the heading that is marked.
 
 No project is ever drawn darker than another on its own. If one row looks different, it is
 one of two things: the **row under the cursor or the pointer**, which wears the ground and a
@@ -518,7 +792,7 @@ own tab stack — so going back is `enter`. A window that has held only one conv
 **On a launch** — home greeting you — the cursor is on the conversation this window is
 holding, the row `esc` drops back into.
 
-**`↑` off the top row of home stays on it.** The tab bar, the row of six words, is
+**`↑` off the top row of home stays on it.** The tab bar, the row of seven words, is
 reached by clicking a word, by `tab`, or by a place's own chord (`alt+4` and the rest); on
 every other place `↑` off the top row still walks up onto it. On the bar `←`
 and `→` walk along the words without opening anything, `enter` or `↓` goes into the one under the
@@ -534,7 +808,7 @@ put would move you onto something else between two glances.
 **It is not empty; the panels are waiting for their first rows.** On a machine that has
 done nothing yet, every panel but one keeps its heading and one dim line naming what
 arrives there — `questions from any chat or task land here · a digit answers them` under
-`needs you`, `work you send off with /task runs here on its own` under `sessions`, and so on
+`needs you`, `work you send off with /task runs here on its own` under `activity`, and so on
 (*See everything at once*). `projects` always has the folder this window opened in, and
 the conversation list has this conversation from its first minute.
 
@@ -542,7 +816,7 @@ the conversation list has this conversation from its first minute.
 says what would put something there. It goes the moment the first row arrives.
 
 A quiet morning on a busy machine is the same screen with fewer rows: `needs you` whispering,
-`sessions` whispering, the conversation list full, `since you left` holding what fired overnight.
+`activity` whispering, the conversation list full, `since you left` holding what ran overnight.
 There is no accent anywhere when nothing is waiting on you.
 
 Typing works exactly as it does anywhere: `? ask here: "…"` and `+ start a new
@@ -561,20 +835,20 @@ squeezed to their floors in the order below — and the line reads `N fewer`. `e
 folds it. One panel is open at a time; opening a second folds the first. An open panel
 taller than the window shows what fits and its line still counts the rest — `3 fewer · 40
 more` — and names no place, because `enter` on it folds rather than opens. The way to
-those rows is the panel's **heading**: `sessions` opens sessions, `since you left` opens memory,
-and `standing` opens standing. Conversations and extra question rows have no heading;
+those rows is the panel's **heading**: `activity` opens sessions, `since you left` opens memory,
+and `automations` opens automations. Conversations and extra question rows have no heading;
 `projects` opens nothing. The foot under a fold says
 which way it will go: `enter shows the rest`, then `enter folds them`. Opening lasts as long
 as the window; a relaunch starts folded. The fold wears no mark: home spends its two marks
 on the amber `?` and the one moving cell.
 
 **A tall terminal grows the panels**, once every panel has what it naturally shows:
-additional question rows, `since you left` and `projects` to eight rows; `sessions` keeps at most fifteen recent conversations; `standing` from three to five. `spend` never grows. What is left over is air
+additional question rows, `since you left` and `projects` to eight rows; `activity` keeps at most fifteen recent conversations; `automations` from three to five. `spend` never grows. What is left over is air
 under the shorter column.
 
-**A short terminal squeezes them in a fixed order**: `standing` gives way first, then `spend`,
-then `since you left`, then `sessions`, then `projects`; the conversation list and additional question rows
-shrink last. A squeezed panel keeps its heading, the rows that fit and its `N more` line;
+**A short terminal squeezes them in a fixed order**: `automations` gives way first, then
+`spend`, then `since you left`, then `projects`; the conversation list, the additional
+question rows and `activity` shrink last. A squeezed panel keeps its heading, the rows that fit and its `N more` line;
 only when every panel is down to that is a panel dropped — and the panels that are only
 whispering go before any panel with rows, whatever their rank, so a very short window
 (fourteen rows) still shows a conversation you can open rather than a sentence about what
@@ -591,9 +865,10 @@ panels, and `enter` again folds it. The box at the foot still searches every con
 the machine as you type — a project's name, a folder's name or a word from what a task came
 to all find them — whether or not a panel is drawing the row.
 
-Every panel's fold works the same way: `N more` under `sessions`, `since you left`, `standing`
-and `projects` opens that panel. The places themselves — tasks, standing, spend — are on the
-tab bar and their slash commands, not behind the folds.
+Every panel's fold works the same way: `N more` under `activity`, `since you left`,
+`automations` and `projects` opens that panel. The places themselves — activity, spend,
+automations — open from a panel's heading, their `alt+` keys and their slash commands, not
+from the folds.
 
 Per-project folds — `▸ 13 more, quiet since 1d` under a project's own heading — belong only
 to the **phone shape**, under 60 columns, where home is still an inbox with the projects
@@ -609,11 +884,11 @@ there is no strip. The rule and a blank come next, three rows, and the page star
 row higher. **Inside a chat** and on every place but home the top line reads:
 
 ```
- >● codeaf   home  teams  chats  sessions  spend  settings   2 want you · 4 moving · $0.55 / $500 · tue 1:11pm
+ >● codeaf   home  chats  AI teams  activity  memory  automations  spend  settings   2 want you · 4 moving · $0.55 / $500 · tue 1:11pm
 ```
 
 **On home it drops the two counts** and keeps the budget and the clock, because the
-`needs you` and `sessions` panels are those counts, row by row.
+`needs you` and `activity` panels are those counts, row by row.
 
 **On a narrow window the right end gives way first**: the clock, then `4 moving`, then
 the words of `2 want you`, which becomes `2 ?` in the same amber, then the allowance
@@ -623,13 +898,12 @@ every width, because it is the one number you must not have to go looking for. T
 this manual has the whole order and the `more ▾` menu.
 
 - `2 want you` — how many things have **stopped on you**: a conversation waiting for an
-  answer, a standing order that will not fire until you say so, an errand holding a
-  question. It is drawn in **amber**, which means one thing only: someone is waiting for a
-  person.
+  answer, work that landed as your call, an errand holding a question. It is drawn in
+  **amber**, which means one thing only: someone is waiting for a person.
 - `4 moving` — how many things this machine has **in flight right now**: task nodes out,
-  conversations mid-turn in another window, an `ask here` errand answering, a standing
-  order firing. A conversation with three tasks out counts as three. It is drawn in
-  **cyan**, shows from one, and disappears at nothing.
+  conversations mid-turn in another window, an `ask here` errand answering. A conversation
+  with three tasks out counts as three; an automation's run is not counted (`/status` has
+  it). It is drawn in **cyan**, shows from one, and disappears at nothing.
 - `$0.55 / $500` — every model call written down **since midnight**, against the day's
   allowance, in **green**, the money colour. A machine with no allowance draws the figure
   alone.
@@ -643,17 +917,25 @@ another window asks can take up to ten seconds to reach a chat's top line.
 **The money on this line is the money on the spend place and the `spend` panel**, to the
 cent — one reading of one file, wherever you are standing.
 
-## Where did standing and memory go: the six words on the tab bar
+## Where did standing and memory go on the tab bar — automations is alt+7, Memory alt+8, and the eight words
 
-The top line reads `home  teams  chats  sessions  spend  settings`. `alt+1` through
-`alt+6` go to each; `chats` (`alt+3`) returns to your conversation.
+The top line reads `home  chats  AI teams  activity  memory  automations  spend  settings`. Each place
+has a digit of its own: `alt+1` home, `alt+2` AI teams, `alt+3` chats (back to your
+conversation), `alt+4` activity, `alt+5` spend, `alt+6` settings, `alt+7` automations and
+`alt+8` Memory. **The numbers are not the bar's order**: each place kept the number it had
+before the bar was regrouped, so Memory, the fifth word, is `alt+8`.
 
-- `/standing` (or `/orders`) and `alt+7` open Standing.
-- `/memory` (or `/memories`) and `alt+8` open Memory.
+- **Standing is gone, and automations replaced it.** `/automations` and `alt+7` open the
+  automations place, and its word is always on the bar, between `memory` and `spend`. On a
+  frame under 86 columns the bar has no room for all eight words, and `spend` and
+  `settings` fold behind `more ▾`. `/standing` and `/orders` are not commands any more — `/standing` answers
+  `there is no command called /standing · / lists them`.
+- **Memory is on the bar**, the fifth word, always — on a fresh machine too. `/memory`
+  (or `/memories`) and `alt+8` open it.
 
-Their words appear after the six while open. `tab` returns to Home; `alt+.` shows
-all eight numbered destinations. Search is on Home: type into its box to find a
-conversation. There is no separate Search tab or `/search` command.
+`tab` returns to Home; `alt+.` shows all eight numbered destinations. Search is on Home:
+type into its box to find a conversation. There is no separate Search tab or `/search`
+command.
 
 ## Why did a dashboard open when I started codeaf — home greets you
 
@@ -699,21 +981,17 @@ Not being greeted is not the same as being out of reach. Once you are in a conve
 `/home` — or `space` twice on an empty box — opens the screen whenever you want it, on a
 machine with one conversation and on one with none (see *Why is the home screen empty*).
 
-## Close or archive a conversation — put junk away and clean up home
+## Permanently deleting a conversation from Home
 
-Select a conversation, press `→`, then **`x close`**. `ctrl+e` does the same.
-Its tab closes and it leaves the default `alt+k chats` list immediately. Home keeps closed conversations dimmed in the same Sessions list while they are
-among the fifteen most recent. The
-foot says `closed · type its name to find it again`.
+Select a conversation, press `→`, then **`x delete`**. `ctrl+e` opens the same confirmation.
+Cancel keeps the conversation and its draft. Confirmation stops its work and permanently
+removes its transcript and all team memberships. Files and copied team history survive.
+A manager requires explicit replacement or recursive disbanding choices for its active teams.
+Long affected-team details scroll with `pgup` and `pgdown`.
 
-Nothing is deleted: its transcript, tasks, running work and draft remain. Closing
-from Home also saves its archived status, so the bounded closed list can find it
-after a restart. Closing a tab with `ctrl+w` retains it in this window's close stack
-without archiving it on disk.
-
-**Enter on a dimmed row reopens the conversation and its tab.** `→`, then `x reopen`,
-or `ctrl+e`, does the same. Older closed conversations remain searchable by name.
-On a phone-width terminal, Enter first opens the row's sheet; use its open action.
+A deleted conversation cannot be reopened. Legacy archived conversations remain searchable
+and Enter still opens them; their row also offers permanent deletion. Ordinary tab dismissal
+in All still keeps work and saved history. See the `/delete` section in sessions and rewind.
 
 ## Why did the list jump to the bottom when I typed — home's two shapes
 
@@ -739,13 +1017,14 @@ goes empty on the `start a new conversation` row, which is a chat that does not 
 
 ## Switch between sessions — enter on home
 
-`↑`/`↓` (or `ctrl+p`/`ctrl+n`) walk a column and `←`/`→` cross between columns.
+`↑`/`↓` (or `ctrl+p`/`ctrl+n`) walk the rows; `←`/`→` never cross to another column — `→`
+opens the row's verbs and `←` closes them, and with something typed they move the caret.
 
 **One click is `enter`.** A click on a row opens it, and a click on a fold that names a
 place opens that place. A `projects` row is the one exception: a click on it picks that
 folder for the next message and opens nothing. A click on a panel's **heading** opens the place the heading names:
-`sessions` opens sessions, `since you left` opens memory, `spend` opens spend, and
-`standing` opens standing. There is no `needs you` heading. The conversation list has no heading. The `projects` heading opens nothing
+`activity` opens sessions, `since you left` opens memory, `spend` opens spend, and
+`automations` opens automations. There is no `needs you` heading. The conversation list has no heading. The `projects` heading opens nothing
 and stays dim. **A heading that opens somewhere underlines on mouse-over.** The
 pointer on a heading moves neither the cursor nor the marked heading.
 A click on a `/` command, `ask here` or the new-conversation row only selects it;
@@ -1033,20 +1312,16 @@ because there is nowhere to continue it.
 refresh (home re-checks every three seconds); or start a new conversation in a project that
 exists — `ctrl+t` on one of its rows.
 
-## Why does it say elsewhere — on a standing item, and nowhere else
+## Why does it say elsewhere — not on a conversation, and not on an automation
 
 **Almost never, and never on a conversation.** Every project but the one this window
 launched in used to carry a dim `elsewhere`, and `enter` on one of its rows opened nothing.
 That is gone: `enter` opens any conversation on home, in any project.
 
-**Home never says it on a standing item either, any more.** Pressing `enter` on a
-**standing item** — a reminder, a watch, a rule — opens the conversation that set it up,
-whichever project it belongs to; it used to refuse with `elsewhere · <the item's workspace>`
-at the foot when that project was not this window's, and that refusal is gone. An item that
-was set up from home and never became a conversation opens the **standing place with the
-cursor on that item** — its own page is the honest answer to "show me this thing". The one
-place the sentence `made from home — no conversation to open` is still said is the standing
-place itself, when `enter` there asks for the conversation behind such an item.
+**Nor on an automation.** Standing items used to refuse with
+`elsewhere · <the item's workspace>` when their project was not this window's; standing
+items are gone, and a row of the `automations` panel opens the automations place whichever
+project it runs in.
 
 A second project is a second **conversation**, built the way the first one was, on its own
 workspace, with its own gate. A conversation still never moves between projects — though it
@@ -1119,7 +1394,7 @@ nothing is reopened and nothing is replayed from cold that does not have to be.
 
 **Yes, it is still running.** A conversation you are not looking at is **not paused**: its
 turn finishes into its own transcript, its tasks run, its background jobs run, its lock is
-held and it keeps writing itself to disk. Its conversation remains available in home's `sessions`
+held and it keeps writing itself to disk. Its conversation remains available in home's `activity`
 panel while they run. A desktop notification tells you when it finishes a turn or stops on
 a question — even while the terminal is focused, because a focused terminal is no longer
 evidence that anybody is looking at *that* conversation.
@@ -1296,7 +1571,7 @@ as commands. The folder notice may remain, but the path stays in the box.
 
 **Yes. A line that begins with `/` is a command, and `enter` runs it rather than sending
 it.** Typing `/settings` on home and pressing `enter` opens the settings panel; it does not
-start a conversation whose first message is the word `/settings`.
+start a conversation whose first message is the word `/settings`. `/devices` and `/pair` also open over Home without starting a conversation. A pasted pairing link shows its approval in the Add another device card, and either decision stays on Home.
 
 **The screen says which `enter` you are about to press, before you press it.** With a command
 in the box the action row reads `+ run /settings` in place of `+ start a new conversation:
@@ -1334,13 +1609,13 @@ one behind your back. This is every fate, in the words the drop-up draws them in
 | --- | --- | --- |
 | **`pins the next conversation's model`** | `/model` · `/model <slug>` | The list opens in home's own body; the pinned model appears on the rule above the box. Nothing behind home is touched. |
 | **`next conversation's folder`** | `/project` · `/project <path>` | Bare, opens the folder browser **aimed at the next conversation**; picking a folder pins it, with no duplicate footer message. With a path, pins that folder at once, opens nothing and says nothing. Either way `project: ~/src/parser` at the right of the keys row shows the selection, and neither road writes a second sentence over the keys. |
-| **`opens the page`** | `/settings` `/set` `/config` · `/home` · `/spend` · `/standing` · `/memory` `/memories` · `/history` · `/task` (bare) | A place replaces a place, exactly as before. |
+| **`opens the page`** | `/settings` `/set` `/config` · `/home` · `/spend` · `/memory` `/memories` · `/history` · `/task` (bare) | A place replaces a place, exactly as before. |
 | **`this list is /resume`** | `/resume` `/sessions` | Says `this list is /resume · enter opens a row` — home *is* that list. |
 | **`onto home's tray`** | `/attach <path>` | The file — or picture — rides on home's own tray into the conversation you open next. Home says `attached · notes.md · rides with the next conversation`. A bare `/attach` opens the browser aimed at the next conversation's folder, and a file chosen there lands on the tray. |
-| **`opens a conversation here first`** | `/files` · `/folder` `/place` `/dir` · `/manual` · `/permissions` `/perms` · `/connect` · `/harness` · `/subharness` · `/skill` `/skills` · `/copy` · `/select` · `/rewind` `/undo` `/back` · `/compact` · `/export` `/save` · `/standing <words>` · `/task <brief>` | Opens a conversation at the target — the folder at the right of the keys row and the model on the rule above the box — then runs there. Home closes, exactly as `enter` closes it. `/manual` is on this road since 2026-09-22: it is a question put to the model, so it needs a conversation to be asked in. `/folder` joined it the same day — it gives THIS conversation a folder, and home has no this; the pin it used to be here is `/project`. |
-| **`answers here`** | `/help` · `/status` · `/cost` · `/cache` · `/budget` · `/debug` · `/stop` · `/remember` · `/forget` · a word nobody defined | Answers with a note, and the first line of that note is put on home's own line under the box. `there is no command called /pricing · / lists them` is now something you can read. |
+| **`opens a conversation here first`** | `/files` · `/folder` `/place` `/dir` · `/manual` · `/permissions` `/perms` · `/connect` · `/harness` · `/subharness` · `/skill` `/skills` · `/copy` · `/select` · `/rewind` `/undo` `/back` · `/compact` · `/export` `/save` · `/task <brief>` | Opens a conversation at the target — the folder at the right of the keys row and the model on the rule above the box — then runs there. Home closes, exactly as `enter` closes it. `/manual` is on this road since 2026-09-22: it is a question put to the model, so it needs a conversation to be asked in. `/folder` joined it the same day — it gives THIS conversation a folder, and home has no this; the pin it used to be here is `/project`. |
+| **`answers here`** | `/help` · `/status` · `/cost` · `/cache` · `/budget` · `/debug` · `/stop` · `/remember` · `/always` · `/always <text>` · `/helpers` · a word nobody defined | Answers with a note, and the first line of that note is put on home's own line under the box. `there is no command called /pricing · / lists them` is now something you can read. `/helpers` asks the team a conversation manages for helpers, and home has none in front, so it says `/helpers asks the team a conversation manages for helpers · open that conversation first`. |
 | **`opens the crew panel`** | `/crew` and every `/crew` shortcut | Home steps aside and the crew panel opens over the conversation behind it; `esc` on the panel brings you back to home. A shortcut opens it with a tick on the row it changed. |
-| **`runs on the conversation behind home`** | `/land` · `/land <folder>` · `/workspace <path>` | Acts on the conversation this window is holding behind the screen — not on the one `enter` would open — and its answer is echoed onto home's line. |
+| **`runs on the conversation behind home`** | `/land` · `/land <folder>` · `/workspace <path>` · `/delete` | `/delete` asks to permanently delete the conversation behind Home; it opens its confirmation here and never starts a new conversation. The other commands act on the conversation this window is holding behind the screen — not on the one `enter` would open — and its answer is echoed onto home's line. |
 | **`a fresh conversation behind home`** | `/new` `/clear` `/clean` `/reset` | Replaces the conversation behind the screen and says `started a fresh conversation behind home`. It is not the same act as `enter`, which opens a conversation at the target. |
 | **`closes the conversation behind home`** | `/quit` `/exit` `/q` | Closes it and says `closed · <its name>`. When it was the last conversation this terminal was holding, codeaf leaves. |
 
@@ -1351,6 +1626,24 @@ another project's engine is still running.
 
 **The fate is never the half that gets cut.** On a narrow window the command's own
 description gives way first, whole, and what `enter` will do stays on the row.
+
+## Typing /automations on home — open the list, or add a reminder from the home screen
+
+**`/automations` has no fate on its rows of the `/` list yet** — they carry only their own
+description — so this is what `enter` does with it on home:
+
+- **bare**, it opens the automations place, as `alt+7` does;
+- **`/automations add …`** and **`/automations edit …`** close home and raise their
+  `save this automation?` or `save this change?` card in the conversation behind home.
+  A typed add runs in that conversation's project unless it names a `folder`;
+- **`run`, `pause`, `resume` and `delete`** with an id act at once, with no card, and their
+  receipt — `paused · weekly update` — is written in the conversation behind home.
+
+A line that cannot be read says why on home's own line and saves nothing.
+
+To set one up from home without leaving it, type the sentence and use `ask here` instead:
+its card is answered in home's own pane (*Ask here — a reminder or a watch without opening
+a conversation*). `/standing` is not a command any more; *Automations* has the typed forms.
 
 ## Attach a file before starting — /attach on home, the tray rides into the new conversation
 
@@ -1425,8 +1718,7 @@ selected project. A new window starts with its own default.
 
 **`alt+p` is the same gesture for the folder** — press it, or press the path at the right of
 the keys row, and
-the target walks through the projects in the panel's order, including projects with only
-standing work, and wraps after the last. Clicking a project name in the panel selects it directly. All three controls share one
+the target walks through the projects in the panel's order and wraps after the last. Clicking a project name in the panel selects it directly. All three controls share one
 selection, shown only as `project: <path>` at the right of the keys row. If `/project` selected a destination outside the panel,
 the next cycle starts at its first project. With just one destination already selected,
 `alt+p project` is absent.
@@ -1435,14 +1727,14 @@ the next cycle starts at its first project. With just one destination already se
 is how hard the next conversation will think — with nothing pinned, the `thinking` row in
 `/settings` folded with any level set on the model — and `alt+e`, or a press on the cell,
 walks it one rung: home says `thinking · high · for the next conversation you start here`.
-`◇ asks` is what it will run without asking — with nothing pinned, the `ask before running`
+`◇ asks` is what it will run without asking — with nothing pinned, the `tool approvals`
 row, or `YOLO` under `--yolo` — and `alt+a`, or a press, walks asks → guardian → YOLO →
-asks, never onto `refuses`: home says `approvals · YOLO · tools run without asking, including overwrites ·
+asks, never onto `blocks`: home says `approvals · YOLO · tools run without asking, including overwrites ·
 critical commands still ask · for the next conversation you start here`, and the cell
 wears the warning hue while the gate is open. Both are carried onto the conversation
 `enter` opens. **The rung lasts as long as this window does, like the model; the gate is
-spent** — after the conversation opens, Home's approvals cell returns to the
-standing choice. The selected project remains pinned. Neither cell is drawn on a window whose session has no dial for it, and over
+spent** — after the conversation opens, Home's approvals cell returns to its
+unpinned choice. The selected project remains pinned. Neither cell is drawn on a window whose session has no dial for it, and over
 `--host` the far machine's rows decide.
 
 **Home and conversations share the model, effort and approvals controls.**
@@ -1559,7 +1851,7 @@ and opens home. So a space you actually wanted is never eaten: space then `x` le
 lines, from a `ctrl+j` or an `alt+enter` you did not mean. It also includes the other
 places: the same two spaces, typed into a place's own empty box — the tasks roster's filter,
 the memory filter — open home from there. Places without a box,
-such as spend and standing, count the two spaces directly. The door still
+such as spend and automations, count the two spaces directly. The door still
 loses to a space that already means something where you are standing: on the settings panel
 space is the row's `activate` verb, inside a task's record `space` pages the card, and on
 home itself two spaces type into home's own box.
@@ -1585,7 +1877,7 @@ advertised. (Until 2026-09-17 these words were the right end of the rule above t
 **It stays when a tip is showing.** A conversation's tip covers the project at the keys
 row's right end, never the keys. Until 2026-09-24 a tip took the whole row and the
 door went with it. One of the tips is about the door itself:
-`space space takes you back to home`.
+`space space brings you back to home`.
 
 **You can click it.** A press on the words `space space home` opens home; a press on the
 rule beside them is a press on a rule.
@@ -1631,9 +1923,10 @@ this folder as the first row of `projects`.
 
 ## Is there a key for home?
 
-Three of them. **`alt+1`** goes straight there from anywhere — home is the first of the
-six words on the tab bar, and each answers to its own position, `alt+1` through `alt+6`
-(standing and memory, the two places off the bar, answer `alt+7` and `alt+8`).
+Three of them. **`alt+1`** goes straight there from anywhere — home is the first word on
+the tab bar, and every place answers to a digit of its own, `alt+1` through `alt+8`
+(automations is `alt+7` and memories `alt+8`, though they stand in the other order on the
+bar).
 **Space twice on an empty box** goes there from inside a conversation, and **`tab`** walks to
 it from any other place. `/home` opens it too.
 
@@ -1644,18 +1937,19 @@ reports that it can send one, and there `ctrl+1` … `ctrl+8` are a second spell
 map's own line names while it is live.
 
 Beyond that alias there is no `ctrl+` chord for home: the plain ones are all taken (`ctrl+.` is the
-sessions place, `/history`).
+activity page, `/history`).
 
 ## What landed while I was away — since you left, and the look stamp
 
 Home remembers when you last **closed** it, and the `since you left` panel says what
 finished after that — a line per task that landed, a line per file a conversation made, the
-watches that fired and what memory learned (*What did it do while I was away*).
+automations whose runs were news and what memory learned (*What did it do while I was away*).
 
 That is the whole mechanism **on home**: no badge, no list of unread things, and no mark of
 its own on a row. (A session's own window does send a desktop notification when its turn
 finishes or it stops on a question while you are looking elsewhere — see "Why a session says
-it needs you" below. Home itself never does.)
+it needs you" below — and an automation's run raises one of its own (*Automations*, *Where
+does the news arrive*). Home itself adds none.)
 
 Looking at the screen is what counts as seeing, so nothing is marked seen the instant it
 appears. The panel holds while the screen is open — a refresh does not silently unmark the
@@ -1688,9 +1982,14 @@ longest wait at the top of the panel.
 A session that gave no words for what it is waiting on shows no line at all rather than a
 placeholder.
 
-This is read out of a small file each live session keeps in its own folder, refreshed
-every five seconds and believed for fifteen. So a window that was killed, or a laptop that
-closed, stops claiming to need you within a glance.
+This is read out of a small file each live session keeps in its own folder, written the
+moment its contents change. While a session is working, waiting on you or has work out, the
+file is refreshed every seven seconds and believed for fifteen seconds after its last
+refresh, so a window that was killed, or a laptop that closed, stops claiming to need you
+within a glance. An idle session — nothing running, nothing asked — leaves its file alone
+and refreshes it once a minute, and its file is believed for three minutes, so an idle window
+that was killed can still be listed as open for up to three minutes. An older codeaf
+believes every file for fifteen seconds only, so it drops idle sessions between refreshes.
 
 `enter` on the row opens it. **For the ordinary questions you do not have to go at all** —
 see the next section.
@@ -1709,13 +2008,12 @@ The chips are the ones the question has:
 
 - It is **waiting for permission to run something**: `1 allow once  2 always  3 deny`.
 - It is **asking whether to start a task**: `1 yes  2 no`.
-- It is **asking whether to keep something going**. The chips are that card's own
-  words: a repeating check is `1 Set it up · <cadence>`, `3 Only now, don't repeat`,
-  `0 Don't set it up`. A one-off reminder has no once, and its no is `Don't remind me`.
-  A watch's no is `Don't watch`. A rule's no is `Don't keep it`. **`0` is how you say
-  no from home**: nothing is set up, nothing is run, and the card settles as `not set up`.
-  There is no change chip here, on purpose: that answer is a request for a text box. Open
-  the conversation to say a different time or place.
+- It is **asking whether to save an automation** — a reminder, scheduled work or a watch:
+  `1 Save  2 Save and run it now  0 Don't save`, with `2 Save and check it now` on a watch
+  and no `2` on a reminder or on work kept in a separate worktree. **`0` is how you say no
+  from home**: nothing is saved and nothing runs, and the card settles as
+  `weekly update · not saved`. There is no change chip here, on purpose: `o Change…` asks
+  for words. Open the conversation to say a different time or place.
 
 `2 always` means what it means in the window: **that session stops asking about that
 tool** for the rest of its life. It does not write a permission rule into your settings. The
@@ -1728,7 +2026,8 @@ into the box, which is a search and a new conversation at the same time.
 **A question raised by _this_ window closes home on its way in**, so the card is on the
 screen you are looking at rather than behind it. Home then says `answered · deny` at the
 foot and the row reads `answered · waiting for it to pick that up` until the other session
-picks it up, on its next heartbeat. **An answer that arrives too late is ignored**, and a
+picks it up — at once, since the session watches its own folder for answers, or on its next
+five-second beat when that watch cannot be kept. **An answer that arrives too late is ignored**, and a
 window that has stopped refreshing for fifteen seconds cannot be answered from here: its
 chips are not drawn.
 
@@ -1745,7 +2044,7 @@ rows on disk that say `running` forever.
 Home never repeats that claim. **It asks the session itself.** A live session says out
 loud, every few seconds, which task nodes it currently has out; the task details show it as running only while the session still names that node.
 Every other live-looking row is **work that was under way when the window went**, and it is
-on no panel: the sessions place and the card beside a search say `incomplete` against it.
+on no panel: the activity page and the card beside a search say `incomplete` against it.
 
 A session too old to keep that file, but whose journal a window is holding, falls back to
 the older answer: the lock is asked, and its rows are believed. That is the same rule with
@@ -1776,8 +2075,8 @@ about somebody else's disk.
 Yes, every few seconds, by reading the folders again. A task landing in another window,
 work somebody starts in a second terminal, or a session stopping to ask a question all
 show up without you doing anything. There is no file watcher: home reads, and closing the
-screen stops the reading. (Standing items — reminders, watches, rules — are a different
-mechanism and do keep going; see the keeping-an-eye page.)
+screen stops the reading. (Automations are a different mechanism: the clock runs them while
+any codeaf window is open, whether home is up or not — see *Automations*.)
 
 The resting screen does not animate, except the one spinner on the first working conversation row
 (*Why does only one row spin*); the ages simply change on the next reading. In screen-reader
@@ -1787,191 +2086,106 @@ The cursor stays on the row it was on rather than on the line number — the ord
 changes when work starts or finishes, and a cursor that stayed put would move you onto
 something else between two glances.
 
-## What is the ◦ row on home — the little circle, and when does a standing order go off?
+## The little circle on home, and when does a standing order go off now — the automations panel
 
-**A standing thing — a reminder, a watch, a rule, an overnight job — is on home's panels
-three ways:**
+**The `◦` rows went with standing orders.** In their place home has the `automations`
+panel, the last of the seven: one row for each automation that will run again — a
+reminder, scheduled work or a watch — soonest first, each its title with nothing at its
+right.
 
-- **while it is asking you something**, it is a row of `needs you`, with the amber `?` and
-  what it is asking under it;
-- **while it is firing**, it is a row of `standing` like any other order — it is not a
-  task and has no row on `sessions`. It is still the item — `ctrl+e` pauses it, `ctrl+x` stops
-  it, and `alt+e` raises how hard it thinks;
-- **while it is simply waiting for its time**, it is a row of `standing`, soonest first.
-  Home does not show when a waiting order will next go off. Press `enter` on the row, or
-  open the standing place with `alt+7` or `/standing`, to read when it is due.
-
-`enter` on a question row opens the conversation that asked for it; on a `sessions` row it
-opens the conversation; on a `standing` row it opens the standing place.
-
-The `◦` mark itself belongs to the standing place and to a conversation's own lines —
-`◦ leave for the train · in 4m`. `∙` is a paused item there, and `◆` means the thing went off
-after the last time you spoke in the conversation behind it. The standing place (`alt+7`,
-`/standing`) is every promise this machine has made, with how much rope each has.
-
-**Retired items are nowhere on home.** Something that fired once and finished, or that you
-stopped, is a thing that happened — the `since you left` panel says so the morning after.
-
-**Typing does not find them.** The box at the foot searches conversations, and a standing
-row riding along under a query would be a row the query never considered; the standing
-place is where every one of them is.
-
-## How do I pause a reminder from home — the → strip, and ctrl+e / ctrl+x
-
-Put the cursor on the item's row (or point at it). **`ctrl+e` pauses it** and **`ctrl+x`
-stops it for good**, from any column, with no strip (on a `sessions` row this window holds,
-`ctrl+x` asks to stop that task instead). **`→`** shows the row's options, including
-`p pause it` or `r resume it` for a paused item. They appear below its description in the
-middle column on a wide home, or under the row on a narrower layout. While they are
-drawn those letters are the verbs. `esc` or `←` closes them.
-
-A third chord, **`alt+e`**, raises how hard that item thinks — see "Make a reminder think
-harder" below. Home says `paused · <your words>` or `stopped · <your words>` at the foot and
-redraws the row from the store, so what you see is what is on disk rather than what the
-keypress hoped for.
-
-Home's box takes every letter, always, so a `p` is a `p` in your sentence wherever the
-cursor rests — *unless the strip is on screen*. That visible strip is what buys the two bare
-letters, and it is the only state on this surface where a printable key is not a character.
-
-A window whose build cannot write to the store says `this window cannot change
-it` rather than pretending.
-
-`enter` on the row **opens the conversation that asked for it** — that is the answer to
-"why did I get this?", whatever project it belongs to. Something you set up from home that
-never became a conversation opens the standing place with the cursor on it instead.
-
-## Make a reminder think harder — how hard a standing item thinks, and alt+e on its row
-
-The machine's **thinking** row does not reach a standing firing at all. An install
-dialled to `max` still does not turn every check on the machine into a deep pass,
-and an item nobody has dialled asks for nothing.
-
-**`alt+e` on an item's row is how you raise the one that deserves it.** Put the cursor on
-the standing item — on home at rest it has a row under `standing`, or under `needs you`
-while it is asking you something — and press it: the rung climbs one step each
-press — `low`, `medium`, `high`, `xhigh`, `max`, then back to `low` — and home says
-`thinking high · <your words>` at the foot. The item's sheet on a phone then carries a dim
-`thinking high`, read straight back from the item's own document.
-
-An item nobody has dialled says **nothing** at all about it, which is not the same as
-`low`: it means nobody chose and no rung is sent. The rung is kept with the item, so it
-survives closing codeaf, and it is what that item's firings **and** its checks ask for
-from then on.
-
-`alt+e` does nothing on a conversation's row: that rung belongs to the window that
-conversation is open in, and the machine's own default is the `thinking` row of `/settings`.
-A window that cannot write to the store says `this window cannot change it`.
-
-## Keeping an eye on — the status line, and /status
-
-When the project this window is in has something standing, the status row at the
-foot of the frame grows one dim segment:
+**When it goes off is in the row's description**, under the cursor or the pointer:
+the sentence `/automations` draws, which says when it goes off next — its kind, its
+schedule, where it is now and how its last run went. Under the cursor `weekly update` reads
 
 ```
-◦ keeping an eye on 2
+scheduled work · every Monday at 09:00 · next Mon 12 Oct at 09:00 · last done
 ```
 
-**Nothing at all when there is nothing** — a line that permanently read
-`keeping an eye on 0` would be a permanent reminder of the absence of a thing.
-The glyph **breathes** — it becomes the same spinner every running thing here
-wears — only while one of them is actually firing. The rest of the time it is
-still.
+and a one-time reminder reads `reminder · today at 18:00`. A rhythm says `next …`; a
+one-time automation's schedule is its moment; a run in hand reads `running now` or
+`about to run`. `enter` on the row, or a click on the `automations` heading, opens
+`/automations` (`alt+7`), which also keeps the paused and finished ones.
 
-`/status` adds one line under the same heading:
+The `◦` lines in a conversation went too: a run now leaves one dim line in the conversation
+that made it, `weekly update · done · drafted it`, and home's `since you left` lists it
+(*Automations*, *Where does the news arrive*). Typing on home searches conversations, not
+automations; typing `aut` offers the automations place itself.
 
-```
-keeping watch   installed · last check 4m
-keeping watch   while a window is open · last check 4m
-keeping watch   nothing is checking · say "remind me…" to start
-keeping watch   nothing is checking · background checks are off · /settings
-```
+## How do I pause a reminder from home — not on home itself: /automations, then → and p
 
-It says **`installed`** when the machine's own timer is set up, so the checking
-happens with no terminal open at all. It says **`while a window is open`** when
-there is no timer but this window is running the pass itself, every five
-minutes. When neither is true it says **`nothing is checking`** — nothing was
-switched off, and the items are still there and still due; there is simply
-nothing running the checks right now. The tail says which way it got there:
-`say "remind me…" to start`, because setting up the first standing thing is what
-installs the timer, or `background checks are off · /settings`, because something
-has stood here before — so the timer went on once — and it is not on now.
+**Home's `automations` rows have no verbs of their own.** `→` opens no strip on them, and
+`ctrl+e` and `ctrl+x` do nothing there; `ctrl+o` opens the folder the automation runs in.
+Pausing, running and deleting belong to the automations place:
 
-The `last check` half is dropped when nothing has ever run. A window with no
-ambient side at all — `--host`, a build without it — prints **no line**, and so
-does one whose timer could not be read: an absent answer is left absent rather
-than reported as "off".
+1. `enter` on the row — or a click on the `automations` heading, `alt+7`, or
+   `/automations` — opens the automations place;
+2. on the automation's row there, `→` then `p` pauses it and says `paused · <title>`; `p`
+   again resumes it, `going again · <title>`.
 
-## Why did a card appear asking me about a reminder — saying yes to something standing
+The same strip has `r` to run it now, `s` to stop a run in hand, `e` to edit it and `d` to
+delete it (*Automations*, *Pause, resume, run now, stop a run that is going, or delete an
+automation*). You can also say it in any conversation — "pause the CI watch" — or type
+`/automations pause <id>`.
 
-When you say something that would keep working after this window closes — "remind
-me at 6 to leave", "tell me when CI on main goes red", "every Monday post the
-standup note" — a card appears in the conversation and **nothing is set up until
-you answer it**:
+A paused automation leaves home's panel, because it is no longer coming up; `/automations`
+still lists it, marked `paused`.
 
-```
-╭─ ? wants to set up a repeating check ──────────────────────────────────────
-│ every Monday at 9, post the standup note from the git log
-│ Mondays at 9am · about $0.02 a run, at most once a day
-│ where · for this project
-╰────────────────────────────────────────────────────────────────────────────
-```
+## How hard does a reminder think, and can I make one think harder — no rung of its own
 
-The head says what kind of thing it is. The next line is what it does. The line
-after that is when, and what one time costs. **`where ·`** is how far it reaches.
-A watch that has to look at something adds `checked every 5 minutes` on that
-cost line. If it made the timing up rather than reading it off what you said,
-the line asks instead of stating:
-`Mondays at 9am. You didn't say, so that's my guess. Right?`
+**An automation has no thinking rung of its own, and nothing on home raises one.** `alt+e`
+on home walks how hard **the next conversation you start here** thinks, whichever row the
+cursor is on, and says `thinking · high · for the next conversation you start here`. It
+used to raise a standing item's own rung; that went with standing orders.
 
-**The answers**, by key, by `←`/`→` and `enter`, or by clicking one:
+What each kind thinks with:
 
-- `1` sets it up. On a repeating check the button reads `Set it up · <cadence>`.
-- `o Change…` turns the box into a place to say the time or the place you want
-  instead: "make it 8", "only in this project", "everywhere". Nothing is set up
-  until a new card comes with them in it. On a rule the button reads `Change where…`.
-- `3` does it now and leaves nothing behind. On a check it reads `Only now, don't repeat`.
-  This used to say `just once`.
-- `0` sets nothing up. The button's words depend on the kind: `Don't set it up`,
-  `Don't remind me`, `Don't watch`, or `Don't keep it`. The row settles as `not set up`.
+- **a reminder** calls no model at all — it only says its line;
+- **scheduled work** is put together the way your own conversations are, so it thinks as
+  hard as an untouched conversation of yours: the `thinking` row of `/settings`, or a level
+  set on the model it runs on;
+- **a watch** has every look judged by a low-tier model, and any work it then runs is
+  scheduled work.
 
-**The line under the answers says what the one you are on will actually do**, written
-out of this card's own facts. A **one-off reminder's card draws no `3`**: "do it now" for
-a line meant for six o'clock is the wrong thing at the wrong moment. The `0` is on every
-one of them.
+There is no way to make one automation think harder than the others. Moving the `thinking`
+row moves every conversation that has not chosen for itself, and every run of work with
+them.
 
-**There is no clock on this one**: no countdown, and no moment where it answers on your
-behalf. If the turn ends with the card still up it says `ended · nothing was set up`. An
-answered card settles in place, grey, with the answer and what it came to on its bottom
-edge — in a conversation and in home's `ask here` pane alike.
+## Is the ambient side off — keeping an eye on 2 and keeping watch are gone; what runs on the clock now
 
-**The first time you ever set one up** the machine's own timer goes on, and one dim line
-says so, once, ever:
-`checks every 5 minutes, window or not · background checks under /settings`.
+**They went with standing orders.** The `◦ keeping an eye on 2` segment at the foot of the
+frame, `/status`'s `keeping watch` row, the `background checks` setting and the background
+timer the machine used to install are all gone. Nothing is installed on the operating
+system any more, and codeaf removes the old timer on every start.
 
-## What does a ◦ line in the middle of my conversation mean — news from something standing
+What runs on a clock now is an **automation**, and **only while a codeaf window is open**:
+one small process per codeaf home, `codeaf clock`, runs them for every window. There is
+nothing to switch on: with a window open they run; with none open nothing runs, and what
+fell due runs once, marked `late`, when one is. A window started with
+`CODEAF_NO_AUTOMATIONS` set starts no clock of its own (*Automations*, *Does it run when
+codeaf is closed*).
 
-Once something is set up it writes **one line and never more** into a
-conversation you have open — the one that asked for it when that is open, and
-otherwise whichever one of that project you are sitting in (the keeping-an-eye
-page has the whole order):
+**`/status` says what is on the clock**, in one line while anything is:
 
 ```
-◦ every Monday at 9 · set up
-◦ every Monday at 9 · said: the standup note is in notes/standup.md
-? keep main green · your call: the fix touches migrations
-∙ remind me at 6 to leave · stopped
+automations   3 on the clock · next weekly update Mon 12 Oct at 09:00 · 1 running
 ```
 
-**When the line appears.** If the chat is open when the thing fires, the line is
-drawn **at once**, the moment the firing arrives. If the chat was **shut** when it
-fired, the same line is drawn when you open it: one row for each thing that was
-waiting, oldest first, above the first thing you type.
+With nothing on the clock there is no line at all. Home's `automations` panel lists the
+same automations, soonest first, and `/automations` (`alt+7`) has every one.
 
-That is the whole of it. **A check that found nothing writes nothing** — a watch
-that ran faithfully for thirty mornings and found nothing leaves your
-conversation exactly as quiet as it was, and home's `since you left` panel is where
-you go to confirm it really did look.
+## How do I say no to a reminder from home — 0 Don't save, from the conversation's row
+
+**Nothing is saved until somebody answers.** A reminder, scheduled work or a watch is
+proposed under `wants to remind you`, `wants to schedule work` or
+`wants to watch for something`, and a conversation waiting on one is a row with the amber
+`?` on home. Its answers are in the row's description — `1 Save  0 Don't save` on a
+reminder; scheduled work adds `2 Save and run it now` (except when it is kept in a separate
+worktree), and a watch `2 Save and check it now` — and **`0` answers it `Don't save` from
+home**: nothing is saved and nothing runs, and it settles as `weekly update · not saved`.
+
+`o Change…` asks for words, so home offers only the digits; open the conversation to say a
+different time or place. One that `ask here` raised is answered in home's own pane with the
+same keys. *Automations* (*The card*) has every line one can show.
 
 ## Ask here — a reminder or a watch without opening a conversation
 
@@ -2000,6 +2214,11 @@ another conversation; the row is still here, still waiting, when home opens agai
 filed only once it is over, you have seen what it came to, and you have moved off its row —
 or when you quit.
 
+**A reminder, scheduled work or a watch asked for here arrives as its card in the pane**:
+`1`, `2` and `0` answer it as they do in a conversation, and `o` opens the pane's own box
+for a correction. Once it is saved the pane says `saved · /automations lists it`, and the
+row's tail reads `saved`.
+
 The whole of it — where the record goes, how the card is answered, how to turn the exchange
 into an ordinary conversation — is on its own page: *Asking from home*.
 
@@ -2007,7 +2226,7 @@ into an ordinary conversation — is on its own page: *Asking from home*.
 
 **The resting home has no card and no right-hand preview at any width.** The columns are
 panels now, and every fact the card carried has a row of its own: what a conversation is
-stopped on is its `needs you` row, what is in flight is its `sessions` rows, what it made is
+stopped on is its `needs you` row, what is in flight is its `activity` rows, what it made is
 a `made <file>` line in `since you left`, and where you left off is the line under the
 `here` row. The facts line is gone — a number is on the row where it is not zero.
 
@@ -2024,8 +2243,9 @@ search*). Under 60 columns a row opens a full-frame sheet instead (*Opening a ro
 phone*).
 
 **The machine's own card is gone too.** `↑` off the top of the column stays on the top row,
-and each thing that card said has a place: `keeping an eye on` is the standing place
-(`alt+7`), `today` is the `spend` panel and the pulse line, `agents` is the pulse's
+and each thing that card said has a place: `keeping an eye on` went with standing orders,
+and what runs on a clock is the `automations` panel and `/automations` (`alt+7`), `today` is
+the `spend` panel and the pulse line, `agents` is the pulse's
 `4 moving`, and `thinking` is the `thinking` row of `/settings`.
 
 ## The card beside a search — the preview on the right while you type
@@ -2044,21 +2264,22 @@ drawn only when it has something to say:
 4. **the work** — each task and what it came to, three of them, then `▸ N more tasks`;
 5. **the files it made**, as links;
 6. **where you left off**, the last exchange;
-7. **what is scheduled** and **news since you last looked**;
-8. a dim line of **facts** — `touched 12 files · spent $1.25 · 34k tokens · last active
+7. a dim line of **facts** — `touched 12 files · spent $1.25 · 34k tokens · last active
    12m`;
-9. one dim line naming the strip: `→ verbs: close, copy name, new in project,
+8. one dim line naming the strip: `→ verbs: delete, copy name, new in project,
    open folder`.
 
 It never moves while the list lifts under your typing, and it goes empty on the
 `start a new conversation` row, because that chat does not exist yet. A frame too short for
 all of it drops bands from the bottom and never touches the name. Nothing that is zero is
-drawn.
+drawn. The **what is scheduled** and **news since you last looked** bands went with
+standing orders; what is coming up is home's `automations` panel.
 
 ## Copy a conversation name from Home
 
 Select a conversation and press `→` to show its options. The four ordinary actions are
-`x close`, `c copy name`, `n new in project`, and `o open folder`, in that order.
+`x delete`, `c copy name`, `n new in project`, and `o open folder`, in that order; a chat
+that has kept copies (the dim `N copy` note) adds `k kept turns` after them.
 `c` copies the full current conversation name, even when the screen shortens it. It
 also works on remote conversations and when the project folder is missing. Without
 an existing local folder, the folder actions are absent. `ctrl+y` still copies the
@@ -2067,7 +2288,7 @@ project path. Task rows keep their separate `p copy project` action.
 ## What do the keys on a home card do — open, new chat, folder, and copy path
 
 **The card beside a search does not list letters.** Its last dim line names the strip and
-the words instead — `→ verbs: close, copy name, new in project, open folder` — because
+the words instead — `→ verbs: delete, copy name, new in project, open folder` — because
 a letter is a verb only while the strip naming it is on screen.
 
 **The chords work on any conversation row, card or no card**, and each acts on the row you
@@ -2078,9 +2299,9 @@ are looking at: the row under your pointer when there is one, the cursor's row o
 | `ctrl+t` | a fresh conversation **in that row's own folder** — the one you were in keeps running |
 | `ctrl+o` | asks the machine to open that conversation's workspace folder |
 | `ctrl+y` | copies the workspace path |
-| `ctrl+e` | puts the conversation away, or pauses a standing item |
-| `ctrl+x` | stops a standing item for good |
-| `alt+e` | raises how hard a standing item thinks; nothing on a conversation row |
+| `ctrl+e` | confirms conversation deletion |
+| `ctrl+x` | on a task this window runs, asks to stop it; nothing on a conversation row |
+| `alt+e` | walks how hard the next conversation you start here thinks, whatever the row |
 
 `y` and `n` are a question's own first two answers on the `→` strip — `y let it send`,
 `n not this time` — and exist only while that strip is drawn.
@@ -2098,7 +2319,7 @@ that column, they appear directly under the selected row. **While the options ar
 those letters are the verbs and the box is asleep**:
 
 ```
-1 let it send   2 not this time   x close   n new in project
+1 let it send   2 not this time   x delete   n new in project
 esc or ← to leave · enter opens it instead
 ```
 
@@ -2107,11 +2328,11 @@ In the middle column the options leave the list in place. In the narrow layout t
 pushes the rows under it down. The options are shown only while their shortcuts are active.
 
 **The verbs are the row's own:** a question's first two option words on its own answer keys; a
-conversation's `x close`, `c copy name`, then, where it has a folder, `n new in project`
-and `o open folder`; a standing item's `p pause it` or `r resume it`; a task this
-window runs, `s stop`.
+conversation's `x delete`, `c copy name`, then, where it has a folder, `n new in project`
+and `o open folder`, and `k kept turns` when it has kept copies; a task this window runs, `s stop`. A row of the `automations` panel
+has none: `enter` opens `/automations`, where its verbs are.
 
-**`→` opens the strip on every row of the field, at every width** — the arrows never
+**`→` opens the strip on every row of the field that has verbs, at every width** — the arrows never
 leave the field (owner, 2026-09-17) — and a conversation's verbs are on their chords too:
 `ctrl+e`, `ctrl+o`, `ctrl+y`, `ctrl+t`. The foot names none of them and says the same
 sentence on every row. A project's row has no strip: clicking it selects the next message's project.
@@ -2140,18 +2361,18 @@ Fix the nil-map                          3h
 `■ stopped · <what it came to>`, and `✕ incomplete · a fault: <what broke>` — only that
 last one coloured bad. **The word `failed` is nowhere on home.**
 
-On the resting panels, `sessions` names the conversation that owns the work.
+On the resting panels, `activity` names the conversation that owns the work.
 Completed work can also appear under `since you left`.
 
 ## How do I see more tasks on the right — ▸ …5 more tasks
 
-**On the card beside a search, `▸ N more tasks` names the sessions place** out at the right
+**On the card beside a search, `▸ N more tasks` names the activity page** out at the right
 margin rather than unfolding, because a card is not the place that holds them; `ctrl+.`, or
-`tab` onto `sessions`, is the way there. A band of files or folders with more behind it says
+`tab` onto `activity`, is the way there. A band of files or folders with more behind it says
 `▸ …3 more files`, and a click on that line — or `→` with the strip closed — opens it, and
 `▾ …3 fewer` folds it back. The fold always cuts between tasks, never through one.
 
-**On the resting panels, `sessions` folds as `N more`**, and `enter` on that line opens the
+**On the resting panels, `activity` folds as `N more`**, and `enter` on that line opens the
 panel. The phone sheet folds its work band by family and counts all the
 tasks hidden behind its fold.
 
@@ -2162,7 +2383,7 @@ the task's **record** opens: what it was asked to do, what it came to, the files
 and the tail of its own output. It is the same card `enter` opens on a row of the tasks
 place, so `esc` comes back one layer at a time.
 
-On the resting panels, `enter` on a `sessions` row opens its conversation.
+On the resting panels, `enter` on a `activity` row opens its conversation.
 A pending task decision keeps its answer controls, and a landed line under
 `since you left` opens the task record.
 
@@ -2211,7 +2432,7 @@ time, news text, task file count or cost, and answer chip remain visible. A sing
 wider than the card is still clipped. The card's place line clips from the left so the
 path's basename remains visible.
 
-**The verbs line breaks the same way** — `→ verbs: close, copy name, new in project,` /
+**The verbs line breaks the same way** — `→ verbs: delete, copy name, new in project,` /
 `         open folder` — keeping the comma on the row it ends and hanging the
 second row under the first word.
 
@@ -2222,14 +2443,18 @@ until the title would be down to twelve cells.
 ## What happened in this conversation while I was away — news since I last looked
 
 **On the resting home, the `since you left` panel is where that lives** — one line per task
-that landed, per file made, per watch that fired, each a door (*What did it do while I was
-away*).
+that landed, per file made, per automation whose run was news, each a door (*What did it do
+while I was away*).
 
-A conversation's own **news band** — `◆ N things since you left`, with each item underneath
-reading `<age> · <words> · <text>`, for example `4m · keep main green · the tests passed` —
-is drawn on the **phone sheet** under 60 columns and on the **card beside a search**. It
-shows three items, then a `▸ …N more things` door. An absent or empty inbox draws no news
-band at all, and looking at the band does not consume the news.
+**Inside the conversation**, a run of an automation it set up leaves one dim line —
+`weekly update · done · drafted it` — and a run that ended while the conversation was shut
+is drawn when a codeaf window next starts with it in front, not when you switch to it in a
+window already open (*Automations*, *Where does the news arrive*). Its tasks
+say what they came to on their own rows.
+
+There is no news band on a conversation's card any more: `◆ N things since you left`, on the
+card beside a search and the phone sheet, carried what its standing orders had left, and it
+went with them.
 
 ## Where are the files it produced — deliverables on a conversation
 
@@ -2268,49 +2493,38 @@ timed-out Git check draws nothing. The reading arrives a moment after home opens
 that is no longer on this disk says `that folder is gone` in place of the branch it cannot
 have.
 
-## Standing on home — what is scheduled, reminders, routines, watches and rules, what is next up and when
+## Automations on home — reminders, scheduled work and watches, what is scheduled, what is next up and when
 
-**The `standing` panel, last of the seven**: every standing order this machine will act
-on, from every project, **soonest first**, with the rules that simply hold at the end.
-Four kinds of order stand on it — a **reminder** (`remind me at 6`), a **routine** (`every
-morning at nine`), a **watch** (`tell me when CI goes red`, `when go.sum changes`) and a
-**rule** (`never change the public API without telling me`). Each row is your own words
-and **nothing at its right**:
+**The `automations` panel, last of the seven**: every automation on this machine that will
+run again, from every project, **soonest first** — a **reminder** ("remind me at 6"),
+**scheduled work** ("every morning at 9, draft the standup note") or a **watch** ("tell me
+when CI goes red"). Each row is the automation's title and **nothing at its right**:
 
 ```
- standing
-   the 6am repo watch
-   top movers before the open
-   tell me when CI goes red on master
-   never change the public API without telling me first
+ automations
+   leave
+   weekly update
+   ci on main
 ```
 
-**When it happens is said once, in the row's description under the cursor, and each kind
-says it one way** — a fixed sentence you learn once, the kind word first. It is there at
-every width: beside the row in the middle column from 170 cells, and as the line under the
-cursor's row on a narrower frame.
+**When it happens is said once, in the row's description under the cursor** — beside the
+row in the middle column from 170 cells, and as the line under the row on a narrower frame.
+It is the sentence `/automations` draws: the kind, the schedule, where it is now and how its
+last run went — `scheduled work · every Monday at 09:00 · next Mon 12 Oct at 09:00 · last done`,
+`watch · every 15 minutes · running now · last nothing new`, `reminder · today at 18:00`.
+Moments read `today at 18:00`, `tomorrow at 09:00` or `Mon 12 Oct at 09:00`.
 
-- a reminder: `reminder · goes off tomorrow 9:00am`
-- a routine: `routine · every morning at nine · next tomorrow 9:00am · last: done, two branches landed`
-- a watch: `watch · every five minutes · last looked 3m ago · found: the last five runs are green`
-  — or `found nothing`, which for a watch is the commonest finding and a real one
-- a rule: `rule · always`
+Paused and finished automations are not on it; `/automations` keeps them. Three rows show,
+five in a tall window, then `N more`, which `enter` unfolds. **Every row opens the
+automations place** (`/automations`, `alt+7`), and so does a click on the heading: that is
+where one is run, paused, changed or deleted, because the row itself has no verbs. `ctrl+o`
+on a row opens the folder it runs in.
 
-Moments read `today 6:00pm`, `tomorrow 9:00am`, a weekday inside the week (`mon 9:00am`),
-a date beyond it (`21 sep 9:00am`), and `now` once they have arrived. A routine that has
-never fired has no `last:`; a watch that has never looked has no `last looked`. An order in
-the middle of a pass says what the pass is doing instead of its clock.
-
-**An order stopped on you is not on `standing`** — it is a row of `needs you`, with its
-question, and comes back here the moment you answer. Paused, stopped and retired orders are
-not on it either.
-
-Three rows show, five in a tall window, then `N more`, which `enter` opens. **Every row is a
-door into the standing place**, where the orders are kept and changed.
-
-With nothing standing it keeps its heading and
-`reminders, routines, watches and rules · "remind me at 6" or "every morning at 9"` — the
-words that set one up. On a short terminal `standing` is the first panel to give way.
+With nothing on the clock the panel keeps its heading and
+`reminders, scheduled work and watches · "remind me at 6" or "every morning at 9"` — the
+words that set one up. On a short terminal `automations` is the first panel to give way.
+The card beside a search and the phone sheet no longer carry a `next up` band; this panel is
+what is next up (*Automations*, *Automations on home*).
 
 ## How much did today cost — the spend panel on home
 
@@ -2339,7 +2553,7 @@ and `every chat and task is priced here`. `spend` never grows in a tall window, 
 second panel to give way on a short one. The money is the pulse line's and the spend place's
 to the cent.
 
-## What has this conversation cost — the spend band on the card beside a search
+## What has this home conversation spent — what this chat cost, the spend band on the card beside a search
 
 **A single conversation's bill is on the card beside a search**, on its dim facts line:
 `touched 12 files · spent $1.25 · 34k tokens · last active 12m`. Each clause is independent:
@@ -2349,9 +2563,11 @@ not drawn. The resting panels do not carry it — `spend` is the whole machine's
 **It counts the talking and the work the talking started, in one figure, and each dollar
 once.** The session keeps one set of books: your messages, the answers, the small calls
 beside them, and every task and senior-dev run this conversation started, folded in as each
-one finishes. It writes that total to the session folder at the end of every turn and again
-when a task or run finishes, so home can read it without opening the transcript. The
-project's task index also carries each task's and run's own bill. `spent $1.25` is the larger
+one finishes. It writes that total to the session folder at the end of every turn, when
+a task or run finishes, and when a small call bills after its turn ended. Once that
+write settles, the card includes that late bill just as `/cost` does, including a
+provider receipt recovered after the turn ended or a late task charge, without opening
+the transcript. The project's task index also carries each task's and run's own bill. `spent $1.25` is the larger
 of those two figures, never their sum: the books already hold every finished task and run, so
 adding the index on top would count them twice. While work is still running the index can be
 ahead, and then its figure is the one shown.
@@ -2370,14 +2586,15 @@ phone-width frame is walked one row at a time rather than scanned.
 
 Top to bottom:
 
-1. `sessions`: the fifteen most recent conversations, combining open tabs and saved history without duplicates.
-2. Additional question rows, without a heading — conversations not already listed above,
-   standing items that need a look, and ask-here panes holding a card, from **any** project.
+1. `activity`: the fifteen most recent conversations, combining open tabs and saved history without duplicates.
+2. Additional question rows, without a heading — conversations not already listed above
+   and ask-here panes holding a card, from **any** project.
 3. Home ask exchanges retain their own answer rows.
-4. `since you left` — what landed while you were not in the room.
+4. `since you left` — what landed while you were not in the room, the runs of automations
+   among it. There is no `automations` section at this width; `/automations` lists them.
 5. **The projects.** This window's own project is drawn open with its remaining rows; every
-   other project is one folded line — `▸ wisp   6 · 2d` — that `enter` or a tap opens in
-   place.
+   other project is one folded line — `▸ wisp   6 · 2d` — that `enter`, `→` or a tap opens
+   in place, and `←` folds back.
 
 Each section shows **three rows** and folds the rest into `▸ …N more`; `enter` or a tap on
 that line opens it in place. A section with nothing in it is not drawn at all. **A row
@@ -2402,10 +2619,9 @@ There is no second column under 60 columns, so `enter` — or a **tap**, in one 
 rather than two — opens the row's card over the **whole frame**. The top row reads
 `‹ back`, the title and the place are under it, and everything below is the card's bands.
 
-The order is what you can act on first: the answers, then the state, then
-`since you left`, then the work, then what is next, then where it left off, then the
-files it produced. The repository, the keys and the spend are behind one `▸ more` at the
-foot; `→` or `m`, or a tap on that line, opens it.
+The order is what you can act on first: the answers, then the state, then the work, then
+where it left off, then the files it produced. The repository, the keys and the spend are
+behind one `▸ more` at the foot; `→` or `m`, or a tap on that line, opens it.
 
 Keys on the sheet:
 
@@ -2416,12 +2632,14 @@ Keys on the sheet:
 | `↑` `↓` `PgUp` `PgDn` `g` `G` | scroll the card |
 | a digit | answer the question the card is showing |
 | `→` or `m` | open everything behind `▸ more` |
-| `→` then `p` / `s`, or `ctrl+e` / `ctrl+x` | on a standing item: pause it, stop it |
 
-A standing item's sheet carries your words, where it is, when it goes off, what it has
-done, `4 runs · spent $0.08`, `ran 3 times this week · $0.04`, and how hard it thinks when
-you have said. A frame too short for all the bands **drops them from the bottom** — never
-the title and never the answers.
+An `ask here` errand's row opens a sheet too — the exchange and its box — and it also opens
+by itself whenever the errand takes the keyboard: `ask here`, its chord, `→` on the row. Its
+keys are the pane's own: `tab` or `esc` back to the inbox, and `enter` sends what you typed
+(*Asking from home*).
+
+A frame too short for all the bands **drops them from the bottom** — never the title and
+never the answers.
 
 **Rotating the phone costs nothing.** Crossing 60 columns swaps the inbox for the panels
 and back, and the cursor, what you typed and any errands are all still there.
@@ -2446,7 +2664,7 @@ Tap one, or press the key it names. Below width **24** the plain hint line is dr
 ## Main chat versus subtasks — why is the work nested on Home?
 
 A row of the conversation list is the **main conversation**; opening it returns to its chat. The
-conversation also appears in `sessions` while it is among the fifteen most recent.
+conversation also appears in `activity` while it is among the fifteen most recent.
 Its tasks are nested under it in the Sessions tab, and completed work can appear under
 `since you left`.
 
@@ -2454,11 +2672,11 @@ On the card beside a search and on the phone sheet, a conversation's tasks form 
 their actual parents. Clicking a task opens that task's record. A child needing a person
 brings its family forward; work still moving comes before settled work. The compact preview
 keeps three task names in parent-first order, so it never shows a child without its visible
-ancestry, and `N more tasks` names the sessions place, which holds the full conversation tree.
+ancestry, and `N more tasks` names the activity page, which holds the full conversation tree.
 
 ## What home cannot do yet — stop another window's task, and a something is wrong panel
 
-**Stop a task another window is running.** A `sessions` row held by another terminal says
+**Stop a task another window is running.** A `activity` row held by another terminal says
 `another window` and offers no stop at all — the stop is a door into this window's own
 engine, and a verb that would end the wrong work or fail is left off rather than drawn.
 `enter` brings the conversation here, where `s stop` on its row, or `/stop`, ends it.
@@ -2469,6 +2687,9 @@ are said where they happen: in the conversation that met them, and on `/status`.
 
 **Group by project or hide the quiet chats.** `alt+g` and `alt+q` are unbound; the
 `projects` panel and the panels themselves do those jobs.
+
+**Pause, run or change an automation.** A row of the `automations` panel has no verbs;
+`enter` opens `/automations`, where `→` on its row has them.
 
 **Show a preview card at rest.** The card is only beside a search, on a wide frame.
 
@@ -2509,6 +2730,8 @@ No. Home’s Sessions list and the chats menu keep one row for the conversation,
 
 A run the task-belt switch (`CODEAF_TASK_BELT=bash`) drives also has a tab of its own on the strip beside its conversation’s, named after the task the run is working on, for as long as the run works. It is a view inside that conversation: while it is open it is the one tab drawn selected, and a press on the conversation’s tab, a press on the `home` tab, or `esc` leaves it.
 
+The run tab’s close button hides that task view without stopping its work or closing the conversation. `ctrl+w` does the same while that task tab is selected. Opening the task again from its row restores the tab. Closing the main conversation selects another open conversation, or Home when it was the last one; a task view never becomes a substitute conversation.
+
 A task handed to a program such as senior-dev has no tab. It opens inside the conversation’s own tab, as any task does, and `esc`, the conversation’s tab and the `home` tab leave it.
 
 ## Why does a closed conversation say another window
@@ -2518,3 +2741,39 @@ stop its work or release an agent still held by this window. Such a conversation
 remains in Home history and can reopen here; it must not claim another window
 holds it. The other-window label is reserved for a conversation actually held
 elsewhere.
+
+## Home opens immediately while its readings refresh
+
+`space` twice and `/home` show the last completed Home reading immediately.
+Conversations, memory changes, spending, deliverables and folder availability
+refresh in the background. The first visit can show the page before its rows
+arrive. Typing and navigation remain available during that refresh; a reading
+from a previous visit cannot replace the current visit's selection or draft.
+
+## I quit on my laptop and opened my desktop — straight back into the chat
+
+While hosted relay storage is off, `idle handoff` does not run, and a laptop where codeaf has quit cannot hand the chat over: the desktop can take it only while codeaf is running on the laptop. See *Blind pass-through*.
+
+After a clean quit lets a paired computer's chat go (or, when **Settings → General → idle handoff** / `CODEAF_IDLE_HANDOFF=1` is turned on — off by default — about 2 seconds after an idle paired chat goes idle once saved to the relay), bare `codeaf` on another paired computer continues that released chat automatically within 24 hours, and with `idle handoff` on Enter on Home opens a released chat directly (with `idle handoff` off, Home rows ask **Move here**). A lapsed hold on another computer still asks Move here, including when its holder was working. You arrive with the `Moved from` banner and the usual `not brought along:` facts; `esc` goes Home.
+
+If the laptop went to sleep or lost its connection while still holding the chat, Home offers its latest chat while the hold is live and `alt+c` continues immediately (once the hold lapses, Enter on its Home row still asks Move here). When local unsaved edits need to be kept as a branch, the continuation card asks first. Nothing moves automatically while the other computer is running that chat, for a named chat or `--host`/`--at`/`--session`, when another local window holds a chat, or when local unsaved edits need a choice. If the move fails, Home stays open and says why.
+
+## my chosen chat opens while a startup chat is still arriving
+
+if bare startup is already continuing a released chat, confirming a different Home row or using `alt+c` chooses the chat that opens next. Home says `moving <Y> next; <X> is still on its way here`, using the same chat titles as the cards. the automatic move settles and is let go before your confirmed move begins. its files and kept work remain intact, and it never opens over your selection. `esc` cancels the waiting choice; the automatic chat still settles and is let go.
+
+confirming the arriving chat itself joins the existing move. opening another local chat or starting a new chat also takes precedence over the automatic arrival. moving the cursor, opening Home or inspecting and declining another card does not choose a different chat. input before the startup safety check answers still cancels that automatic choice. a move you explicitly started retains the busy sentence `a chat is already moving here; wait for it to open` for another explicit pick.
+
+## Empty untitled chats from your other devices — rows before the first saved turn
+
+An empty new chat on one of your other devices stays off Home until it has a saved turn. Opening a window there does not add an `untitled` row here, even while that window remains open and running. Its startup save alone does not make it a conversation you can continue. Once that chat has its first saved turn, it appears with the other chats you can continue.
+
+## Sync off and my chats are gone — CODEAF_SYNC_URL=off keeps every chat on this computer
+
+Turning sync off with `CODEAF_SYNC_URL=off` (or leaving sync off before pairing) means "do not talk to the relay", never "forget my chats". Home still lists every chat on this computer — chats this version saved and chats from older versions alike — each once, and each opens and can be written.
+
+When an older chat was already copied into this version's store, Home lists and opens that copy even while sync is off, and the untouched original stays on disk beside it. Saved sync hold receipts from an earlier session stay dormant while sync is off, so sending a message in any local chat works without asking the relay.
+
+## Why are chats and files still on this computer after pairing — relay storage
+
+Hosted relay storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence, remote control (once it is turned on) and live `--at` still work. After pairing, press enter on **Settings → Devices → relay storage** to ask for approval. A self-hosted relay with `--store` needs no request. Home can list paired devices while uploads wait; an offline computer cannot supply new turns that never reached the service.

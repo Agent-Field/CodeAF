@@ -37,12 +37,12 @@ type Role string
 const (
 	// RoleTitle names a session from its opening exchange.
 	RoleTitle Role = "title"
-	// RoleConsolidate is the dreaming pass over what a session has remembered:
-	// one call over fifty short lines whose whole instruction is "merge the
-	// duplicates and drop what is superseded" (internal/session's
-	// memory_consolidate.go, which owns the call and registers it). Low — the
-	// archetypal cheap call, made while nobody is waiting, over a file the next
-	// idle minute passes over again.
+	// RoleConsolidate was the chat's dreaming pass over what a session had
+	// remembered, registered by internal/session's memory_consolidate.go. That
+	// tidy-up is gone (2026-10-14): a memory now changes only when somebody says
+	// so, and the conversation tells them. NOTHING REGISTERS THE ROLE ANY MORE;
+	// it stays in the vocabulary so a `models.roles.consolidate` pin written by
+	// an older build still parses rather than reading as a typo.
 	RoleConsolidate Role = "consolidate"
 	// RoleGuardian answers "is this specific tool call safe to run without
 	// asking the person?" — a cheap binary classification, so it sits low.
@@ -95,12 +95,12 @@ const (
 	// mistakes nobody downstream can see to correct. Registered from
 	// internal/session/task_audit.go, which owns the call.
 	RoleAuditor Role = "auditor"
-	// RoleReflex is the per-turn pair: the pre-turn router that reads the
-	// message you just typed and answers which remembered lines belong in this
-	// turn, and the post-turn extractor that reads the exchange and answers
-	// whether anything in it is worth keeping. Both answer in a few words of
-	// JSON, both run every single turn, and neither is allowed to think — which
-	// is why they are their own tier rather than the low one. Registered here
+	// RoleReflex is the post-turn reading: one call after each finished turn
+	// that updates the conversation's state card and, on a turn the person
+	// typed, answers whether they said anything that should hold in every
+	// conversation (internal/reflex's Notice). It answers in a few words of JSON
+	// and runs every single turn — which is why it is its own tier rather than
+	// the low one. Registered here
 	// with the built-ins because the tier IS the role's whole design, and a
 	// reflex role assigned anywhere else would be the same mistake as putting
 	// the reflex model on the high tier.
@@ -148,7 +148,7 @@ const (
 	// WAS NOT AN ANSWER. Asked mid-turn, the running chat model emitted a tool call
 	// instead of answering between 17% and 53% of the time, depending on the
 	// phrasing; the mastermind left 0% to 7% unanswered on the same transcripts
-	// (bench/oneroad/replay/RESULTS.md). A reader that goes silent under tool
+	//. A reader that goes silent under tool
 	// momentum is silent on exactly the turns this is for. What it costs is bounded
 	// hard: at most three calls, and only on a turn that has already run ten rounds
 	// of tools, which most turns never do.
@@ -203,7 +203,7 @@ const (
 	RoleShaper Role = "shaper"
 
 	// RoleIntake fills a subharness's input form from what the conversation has
-	// already said (docs/SUBHARNESS-PRD.md §4: infer, then confirm — never
+	// already said (the implementation §4: infer, then confirm — never
 	// interrogate). It sits LOW for the title's reason rather than the shaper's:
 	// its answer lands on a card the person is looking at and about to confirm,
 	// so a wrong guess costs one correction rather than a whole run's spend, and
@@ -221,14 +221,15 @@ const (
 	// call.
 	RoleRepair Role = "repair"
 
-	// RoleSentinel is one standing item's cheap yes-or-no: is what this check
-	// found worth telling the person about.
+	// RoleSentinel is an automation watch's cheap yes-or-no: does what its look
+	// saw meet the condition the person asked to be told about.
 	//
 	// IT SITS LOW for the guardian's reason — it reads a few kilobytes and
-	// answers one binary question, and a wrong no costs a check that said nothing
+	// answers one binary question, and a wrong no costs a look that said nothing
 	// rather than money. It is also the call this build makes most often with
-	// nobody in front of it, once per check of every item forever. Registered
-	// from internal/session/standing_run.go, which owns the call.
+	// nobody in front of it, once per look of every watch. Registered from
+	// internal/session/livesessions.go; internal/session/automation_run.go owns
+	// the call.
 	RoleSentinel Role = "sentinel"
 
 	// RoleSpellOut expands a half-written request into what it obviously meant,
@@ -251,6 +252,24 @@ const (
 	// auxiliary a person sits and watches. A role declared anywhere else is a role
 	// that is invisible to everything that reads roles.
 	RoleSpellOut Role = "spellout"
+
+	// RoleBrief writes a factory job's brief: the verdict and the blocks of
+	// the job's state in one screen, from the job's own records. It is a small
+	// call a person reads but does not wait on, so it sits on the small-work
+	// tier, the one the app's small-jobs model pins. Registered from
+	// cmd/codeaf/appfactory_brief_writer.go, which owns the call.
+	RoleBrief Role = "brief"
+
+	// RoleDraft writes one saved-role draft after the person approves its estimate.
+	RoleDraft Role = "role_draft"
+
+	// RoleAfi is Afi's brain: the calls that read what arrives for the person
+	// (mail, calendar, chats, tasks, jobs) and decide what is worth their
+	// attention. It is a background seat on the small-work tier: its pin
+	// (`afi:<model>` in models.roles), then a small-work row the person wrote,
+	// then the person's model.
+	// Registered from cmd/codeaf/afibrain_completer.go, which owns the call.
+	RoleAfi Role = "afi"
 
 	// RoleDivision reviews a DIVISION as a plan. A worker halfway through its
 	// own work has named the parts it wants to hand out, and this is the one
@@ -279,6 +298,28 @@ const (
 	// yet", this one for parts whose failure is quiet wrongness. Registered from
 	// internal/session/task_divide.go, which owns the field that reaches it.
 	RoleCareful Role = "careful"
+)
+
+// The page-AI roles: the calls an app makes on an agent's errand door to write
+// about what is on a page (a repository's notes, an answer to a question about
+// it, the themes in its backlog, a pipeline built with AI, a factory's topic
+// views, and a factory's arrival read and closer look). They are one FAMILY: `insight` is the model
+// every page AI runs on, and each override is one page feature a person may
+// point somewhere else. An override nobody pinned is the family's choice, so a
+// person who sets `insight` once has set every page.
+const (
+	RoleInsight       Role = "insight"
+	RoleInsightNotes  Role = "insight_notes"
+	RoleInsightAsk    Role = "insight_ask"
+	RoleInsightThemes Role = "insight_themes"
+	// RoleInsightPipeline is a pipeline's steps written with AI.
+	RoleInsightPipeline Role = "insight_pipeline"
+	// RoleInsightViews is a factory's topic views.
+	RoleInsightViews Role = "insight_views"
+	// RoleInsightFactoryRead is the read of what arrived in a factory, and
+	// RoleInsightFactoryScout is the closer look a person asks for after it.
+	RoleInsightFactoryRead  Role = "insight_factory_read"
+	RoleInsightFactoryScout Role = "insight_factory_scout"
 )
 
 // Tier is a class of model the person configures once. Roles are open; tiers
@@ -433,7 +474,7 @@ var roleDescriptions = map[Role]string{
 	RoleHandoff:       "the instruction a handed-over turn gives whoever finishes it",
 	RoleDivision:      "the parts a worker hands its own work out in",
 	RoleCareful:       "a part of a task that needs judgement",
-	RoleReflex:        "reads every turn for memory — routing and keeping",
+	RoleReflex:        "reads each finished turn — what to remember, and where the work stands",
 	RoleVision:        "reads images for a model that cannot see them",
 	RoleShaper:        "the brief a task you started yourself is given",
 	RoleTaskName:      "the two or three words a task is called",
@@ -550,14 +591,26 @@ func Known(name string) bool {
 }
 
 var vocabulary = []Role{
-	RoleAuditor, RoleCaption, RoleCareful, RoleConsolidate,
+	RoleAfi, RoleAuditor, RoleBrief, RoleCaption, RoleCareful, RoleConsolidate,
 	RoleDesigner, RoleDivision, RoleGuardian, RoleHandoff,
-	RoleImageGen, RoleIntake, RoleJobName, RoleMarkReader,
-	RolePlanner, RoleReflex, RoleRepair, RoleRouter,
+	RoleImageGen, RoleInsight, RoleInsightAsk, RoleInsightFactoryRead,
+	RoleInsightFactoryScout, RoleInsightNotes, RoleInsightPipeline,
+	RoleInsightThemes, RoleInsightViews, RoleIntake, RoleJobName, RoleMarkReader,
+	RolePlanner, RoleReflex, RoleRepair, RoleDraft, RoleRouter,
 	RoleRouterConfirm, RoleSentinel, RoleShaper, RoleSpeech,
 	RoleSpellOut, RoleTaskName, RoleTitle, RoleVideo,
 	RoleVision, RoleWorker,
 }
+
+// mediaRoles are the roles a model is chosen for by what it can DO — see,
+// draw, speak, film — rather than by a text tier.
+var mediaRoles = map[Role]bool{RoleVision: true, RoleImageGen: true, RoleSpeech: true, RoleVideo: true}
+
+// IsMedia reports whether a role is capability-qualified media. A one-model
+// conversation still rides its one model for every OTHER role; a media role
+// keeps its own capability-checked resolver, because a text model handed an
+// image or an audio endpoint is the wrong answer delivered confidently.
+func IsMedia(role Role) bool { return mediaRoles[role] }
 
 // RoleKey is how a role name written by a person is compared: trimmed and
 // lower-cased.
@@ -593,7 +646,9 @@ func TierOf(role Role) (Tier, bool) {
 // The ladder is exact, most specific first:
 //
 //  1. the role's own pin, settings key "roles.<role>" — one call, one model,
-//     set deliberately;
+//     set deliberately; a role registered under a family ([RegisterUnder]) then reads the
+//     family's pin; then the role's own default and its family's
+//     ([DefaultKey]), which an engine supplies and never writes;
 //  2. the model on the role's tier, key "tiers.<tier>" — the setting a person
 //     actually maintains;
 //  3. sessionDefault — the model the session is already talking to.
@@ -665,10 +720,19 @@ func Ladder(src Source, role Role, sessionDefault string) ([]Call, error) {
 		seen[model] = true
 		rungs = append(rungs, candidate)
 	}
-	if value, ok := read(src, PinKey(role)); ok {
-		add(call(value))
+	// The pins of the role and its family, then their defaults: a person's
+	// choice anywhere in the family outranks a default the engine supplies.
+	chain := lineage(role)
+	for _, key := range []func(Role) string{PinKey, DefaultKey} {
+		for _, member := range chain {
+			if value, ok := read(src, key(member)); ok {
+				add(call(value))
+			}
+		}
 	}
-	if value, ok := read(src, TierKey(tier)); ok {
+	// A BACKGROUND ROLE ON A CREW TIER SKIPS THE TIER ([readsTier]): that row is
+	// the crew router's, and a background seat follows the person's model.
+	if value, ok := read(src, TierKey(tier)); ok && readsTier(role, tier) {
 		add(call(value))
 	}
 	// THE SESSION MODEL IS NOT SPLIT. It is the id a running conversation is on,

@@ -11,10 +11,8 @@ import (
 
 // ── THE DOCK: EVERY OPEN CONVERSATION, UNDER THE BOX ────────────────────────
 //
-// The wall's door used to be a `⊞` at the right end of the tab strip, which is
-// the far end of the frame from where a person's hands are. The owner asked for
-// it to come down to where people type, so the row under the box ends in a
-// small map of every conversation this window has open:
+// The wall's door used to be a `⊞` at the right end of the tab strip, which is the far end
+// of the frame from where a person's hands are.
 //
 //	› say what you want done
 //	  alt+k chats · / commands                              ▦ All ▪▪▣▪
@@ -63,18 +61,14 @@ const dockFloor = 2
 const dockLabel = tabWallWord
 
 // dockWallWord is what the hint slot says while the pointer rests on the
-// strip's own door to the wall (`▦ All`), and the dock's `▦ All` says
-// [dockChatsWord], which is the same sentence: they are the same door.
+// strip's and dock's `▦ All` buttons, which share the current tab scope.
 //
-// IT SAYS GRID AND TABS, NOT "EVERY CONVERSATION", because the nav's `chats`
-// sits right over it on every page and is the place for every conversation
-// (topnav.go). Two doors a row apart that both said "every conversation"
-// would be one door drawn twice; this one is the tabs open here, side by side.
-const dockWallWord = "The grid of your open tabs, and your teams" + hintSegment + wallOpenKey
+// The hint names conversations open here because saved sessions belong to
+// Home and Sessions, while this button shows this window's tiles side by side.
+const dockWallWord = "The grid of tabs in this view"
 
-// dockChatsWord is what the hint slot says while the pointer rests on the
-// dock's `▦ All`.
-const dockChatsWord = dockWallWord
+// dockChatsWord names the broader conversation library in navigation hints.
+const dockChatsWord = "The grid of all your conversations"
 
 // dockCell is one conversation's cell as it was drawn: its column and its tab.
 type dockCell struct {
@@ -113,13 +107,13 @@ func (a *app) dockTabs() []chatTab {
 	// the front), so with nothing held and at most one on it there cannot be two. That is
 	// most frames, scrolling included, and the list is allocations the scroll's
 	// own law counts (inputsmooth_test.go).
-	if len(a.behind) == 0 && len(a.prev) < 2 {
+	if a.wall.activeID == "" && len(a.behind) == 0 && len(a.prev) < 2 {
 		a.dockList = a.dockList[:0]
 		return a.dockList
 	}
 	out := a.dockList[:0]
-	for _, tab := range a.tabList() {
-		if tab.start || tab.work {
+	for _, tab := range a.teamStripTabs(a.tabList()) {
+		if tab.start || tab.work || tab.slot {
 			continue
 		}
 		out = append(out, tab)
@@ -302,8 +296,8 @@ func dockCellHint(tab chatTab) string {
 }
 
 // dockHoverWords is what the hint slot says while the pointer rests on the
-// dock, and "" when it rests anywhere else: `The grid of your open tabs, and
-// your teams · alt+v` over `▦ All`, and [dockCellHint] over a cell. The strip's own door
+// dock, and "" when it rests anywhere else: [dockWallWord] over `▦ All`, and
+// [dockCellHint] over a cell. The strip's own door
 // to the wall (chattabs.go) is explained here too, in its own sentence.
 func (a *app) dockHoverWords() string {
 	// THE TEAM'S OWN DOORS EXPLAIN THEMSELVES HERE TOO: the manager's place on
@@ -322,7 +316,7 @@ func (a *app) dockHoverWords() string {
 		}
 	case hoverDockLabel, hoverDockWall:
 		if (a.hot.kind == hoverDockLabel && a.dock.label.pressable()) || (a.hot.kind == hoverDockWall && a.dock.wall.pressable()) {
-			return dockChatsWord
+			return dockWallWord
 		}
 	case hoverDockCell:
 		for _, cell := range a.dock.cells {
@@ -406,7 +400,7 @@ func (a *app) dockPress(x, y int) (tea.Cmd, bool) {
 		return nil, false
 	}
 	if a.dock.label.holds(x) || a.dock.wall.holds(x) {
-		return a.openWall(), true
+		return a.openTabsWall(), true
 	}
 	for _, cell := range a.dock.cells {
 		if !cell.span.holds(x) {

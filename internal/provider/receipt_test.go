@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,12 +31,19 @@ func receiptTestClient(t *testing.T, server *httptest.Server) *Client {
 	return client
 }
 
+// receiptResultCeiling bounds how long a test waits for the receipt worker to
+// say what became of a call. It is a hang detector, not a pace: a passing test
+// returns the moment the worker reports. Five seconds was exceeded on a shared
+// box running other suites at a load average of twenty, twice, so the ceiling
+// is set where only a worker that never reports can reach it.
+const receiptResultCeiling = 30 * time.Second
+
 func receiptResult(t *testing.T, results <-chan Reconciled) Reconciled {
 	t.Helper()
 	select {
 	case result := <-results:
 		return result
-	case <-time.After(5 * time.Second):
+	case <-time.After(receiptResultCeiling):
 		t.Fatal("the receipt worker did not report what became of the call")
 		return Reconciled{}
 	}
@@ -716,6 +724,12 @@ func TestAQueuedReceiptIsOwedUntilItsSinkHasBankedIt(t *testing.T) {
 	// Neither of these queues a receipt, so neither is owed.
 	cost := 0.01
 	client.settle(ctx, "sim/model", &ai.Response{Usage: &ai.Usage{PromptTokens: 1, Cost: &cost}}, "stalled", 0)
+	if result := receiptResult(t, results); !result.Found || !result.Interim || result.Cost != cost {
+		t.Fatalf("measured interim usage = %+v", result)
+	}
+	mu.Lock()
+	order = nil
+	mu.Unlock()
 	client.settle(ctx, "sim/model", &ai.Response{}, "stalled", 0)
 	mu.Lock()
 	if owed != 0 {
@@ -938,4 +952,36 @@ func TestAReceiptIsAnsweredWithinReceiptWaitOfBeingQueued(t *testing.T) {
 	if answered := time.Since(late.queued); answered > ReceiptWait+2*time.Second {
 		t.Fatalf("the receipt was answered %v after it was queued, past ReceiptWait %v", answered, ReceiptWait)
 	}
+}
+
+// The actual receipt wire door retains both response and caller-context bounds
+// when recovery selects the route of an overflow attempt.
+func TestActualReceiptWireDoorKeepsResponseAndDeadlineBounds(t *testing.T) {
+	t.Run("response size", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, strings.Repeat(" ", maxReceiptBytes)+`{"data":{"tokens_prompt":10,"tokens_completion":3}}`)
+		}))
+		t.Cleanup(server.Close)
+		client := receiptTestClient(t, server)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if _, found, _ := client.fetchReceiptAt(ctx, "oversized", server.URL); found {
+			t.Fatal("receipt read beyond maxReceiptBytes")
+		}
+	})
+	t.Run("caller deadline", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+		t.Cleanup(server.Close)
+		client := receiptTestClient(t, server)
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		began := time.Now()
+		if _, found, _ := client.fetchReceiptAt(ctx, "waiting", server.URL); found {
+			t.Fatal("expired receipt was reported found")
+		}
+		if time.Since(began) > time.Second {
+			t.Fatal("receipt wire door ignored caller deadline")
+		}
+	})
 }

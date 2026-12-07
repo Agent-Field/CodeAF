@@ -90,6 +90,7 @@ func (backend *modelAPIBackend) runEngine(
 	tasks := newSeniorDevCompactionController(
 		store, seniorDevSummaryClient{owner: client}, models, request.Workspace,
 		backend, system, request.Tools, request.CompactionDecisions, sessionID,
+		providerID, modelID,
 	)
 	loop := steploop.Loop{
 		Store: store, Client: client, Models: models,
@@ -169,7 +170,8 @@ func turnSystemContext(ctx context.Context, workspace string) systemprompt.Conte
 		}
 	}
 	if vcs == "" && directory != "" {
-		command := exec.CommandContext(ctx, "git", "-C", directory, "rev-parse", "--is-inside-work-tree")
+		//codeaf:plumbing git probe of the workspace
+		command := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", directory, "rev-parse", "--is-inside-work-tree")
 		if output, err := command.Output(); err == nil && strings.TrimSpace(string(output)) == "true" {
 			vcs = "git"
 		}

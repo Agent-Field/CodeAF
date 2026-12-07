@@ -29,6 +29,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/knowledge"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -123,6 +124,9 @@ func (l *localLink) dial() (io.ReadWriteCloser, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A staleHost refusal is passed through UNTOUCHED: openChatV3Local reads it
+	// back out of the dial's error to decide that this launch may not fall back
+	// to a conversation in this process.
 	note, err := clearStaleEngineHost(l.workspace)
 	if err != nil {
 		return nil, err
@@ -148,6 +152,16 @@ func (h *hostShapeTaken) Error() string { return h.sentence }
 type hostUnreachable struct{ reason string }
 
 func (h *hostUnreachable) Error() string { return h.reason }
+
+// hostRefusal is an engine on this machine that holds the workspace and will not
+// give it up: a busy one on another wire, one holding work, or one too old to be
+// asked. It is deliberately NOT [hostUnreachable], because the floor is not
+// available here — that engine holds the conversation's journal, so opening the
+// conversation in this process would be a second writer beside it. The launch
+// refuses in the host's own words instead (openChatV3Local states the whole of it).
+type hostRefusal struct{ sentence string }
+
+func (h *hostRefusal) Error() string { return h.sentence }
 
 // hostFallbackReason is the clause a person reads after "this conversation
 // opened in this terminal instead, and ends with it: ". The two host failures
@@ -206,9 +220,19 @@ func openChatV3Local(launch localLaunch) error {
 		client, err = remote.Roam("", hello, remote.Roaming{Dial: link.dial})
 	}
 	if err != nil {
+		// AN ENGINE THAT HOLDS THE WORKSPACE IS NOT AN UNREACHABLE ONE. The
+		// in-process floor is right for a machine where no host could be
+		// reached or started — and wrong here, because this host holds the
+		// conversation's journal: opening it in this process as well would be a
+		// second writer beside it. So the sentence is the whole answer and the
+		// launch refuses (staleHost is the takeover rule's own refusal).
+		var stale *staleHost
+		if errors.As(err, &stale) {
+			return &hostRefusal{sentence: stale.reason}
+		}
 		// A host that cannot be reached or started is not the end of the
 		// launch: the in-process door is the floor, and the reason travels with
-		// the fallback so a stale host's own sentence is still read.
+		// the fallback so nothing is swallowed.
 		return &hostUnreachable{reason: hostFallbackReason(err)}
 	}
 	closeClient := func() { _ = client.Close() }
@@ -288,7 +312,7 @@ func openChatV3Local(launch localLaunch) error {
 	options.Notice = joinNotice(options.Notice, link.said())
 	// AND HOME CAN ASK SOMETHING WITHOUT OPENING A CONVERSATION. `ask here` is
 	// the second action row on home, and it is answered by an agent this process
-	// builds against a folder under the standing root ([localErrandDoor],
+	// builds against a folder under the errands root ([localErrandDoor],
 	// chatv3_exchange.go) — so before this line, every launch that took the
 	// engine road met `this window cannot ask from home`, which since #653 made
 	// this road the ordinary one was every ordinary launch.
@@ -296,16 +320,21 @@ func openChatV3Local(launch localLaunch) error {
 	// IT IS BOUND ON THIS ROAD AND NO OTHER, like [tui3.Options.EngineAnswers]
 	// above it, and for the same fact: the engine here is a process on THIS
 	// machine, so a session opened in this terminal writes to the disk the
-	// errand's own folder and standing store live on. Over --host the folder
-	// would be made on the laptop and the work would run against the wrong
-	// machine, so there the seam stays absent and home says so once.
+	// errand's own folder and the automations store live on. Over --host the
+	// folder would be made on the laptop and the work would run against the
+	// wrong machine, so there the seam stays absent and home says so once.
 	errand, closeErrands := localErrandDoor(launch, welcome)
 	// AND WHATEVER IT OPENED IS CLOSED HOWEVER THIS SURFACE RETURNS, beside the
 	// fleet's own close above: an errand is a real session with a real journal,
 	// and a Run that leaves by any other road than /quit still owes it a flush.
 	defer closeErrands()
 	options.Errand = errand
-	options.StandingRoot = v3StandingRoot()
+	options.ErrandsRoot = v3ErrandsRoot()
+	// AND THE AUTOMATIONS ARE THIS MACHINE'S, read straight off their store:
+	// the engine here is a process on this machine, and the store it proposes
+	// into is the one this window reads (chatv3_clock.go). Over --host the
+	// seam goes over the connection instead ([hostOptions]).
+	options.Automations = v3AutomationsSeam()
 	// AND A QUESTION IN ANOTHER WINDOW CAN BE ANSWERED FROM HOME. The answer is
 	// left in that session's OWN FOLDER and the session picks it up on its
 	// presence heartbeat (internal/session's answers.go), and home draws the chips
@@ -336,14 +365,16 @@ func openChatV3Local(launch localLaunch) error {
 	// door has no engine to ask about. Both keep the road they had
 	// ([tui3.Options.EngineAnswers]).
 	options.EngineAnswers = v3HostAnswers
-	// The draft this terminal has half-typed is keyed by the workspace and NOT
-	// by a machine, because there is no machine: a person who takes the host
-	// road today and the in-process door tomorrow is in the same place both
-	// times, and a key with an empty machine glued to the front of it would
-	// hide their own unsent words from them.
+	// The local engine and the in-process door share the same chat identity,
+	// so changing how the chat opens cannot hide its unsent words.
 	if dir, err := v3Dir(); err == nil {
-		options.DraftFile = tui3.DraftFile(dir, welcome.Workspace)
+		options.DraftFile = tui3.ChatDraftFile(dir, "", welcome.Workspace, welcome.SessionFile)
 	}
+	// THIS IS A WINDOW ON THIS MACHINE, whose automations it shows: it holds
+	// its own presence here rather than asking the engine to, because the
+	// engine is a process of this machine and would count the same window
+	// twice (chatv3_clock.go).
+	defer keepAutomationsWindow("window")()
 	return runSurface(context.Background(), options)
 }
 
@@ -369,6 +400,17 @@ func localDoors(options *tui3.Options, welcome remote.Welcome, settings config.C
 		profileDir = settings.ProfileDir
 	}
 	options.ProfileDir = profileDir
+	options.Knowledge = knowledge.Open(config.ProfilePath(profileDir, ""))
+	// Home decides its greeting once, before the first frame. This engine's
+	// files are here, so its still-unknown wire cache must not turn fifty saved
+	// chats into an empty conversation for the rest of the window's lifetime.
+	// This is the same direct world reading as the in-process local door.
+	root := strings.TrimSpace(welcome.PlacesRoot)
+	if root == "" {
+		root = session.PlacesRoot()
+	}
+	options.WorldRoot = root
+	options.World = localWorldFirst(root, options.World)
 	if options.Teams.Load != nil {
 		// The linked-local engine keeps its profile on this machine, so its closed
 		// teams' packets can be read here without borrowing the --host wire.
@@ -377,6 +419,7 @@ func localDoors(options *tui3.Options, welcome remote.Welcome, settings config.C
 		}
 	}
 	options.EngineRoad = true
+	options.RequireListedModel = true
 	options.ReadCredits = v3LocalCreditReader(settings)
 	options.Connections = v3Connections(v3Connect(profileDir))
 	options.Harnesses = subharness.Default()
@@ -409,16 +452,38 @@ func localDoors(options *tui3.Options, welcome remote.Welcome, settings config.C
 	}
 	if options.Agent != nil {
 		// THE ENGINE RESOLVES THE PROFILE. A connected service is already on
-		// disk when this callback runs; setting the current model through the
-		// existing wire door makes the engine re-read that disk without sending
-		// a key or address through a second protocol.
+		// disk when this callback runs. Reapplying the run-only model makes the
+		// engine re-read that disk without saving an automatic replacement or
+		// sending a key or address through the wire.
 		stock := options.ApplyModelSources
 		options.ApplyModelSources = func(sources modelsource.Set) {
 			if stock != nil {
 				stock(sources)
 			}
-			options.Agent.SetModel(options.Agent.Model())
+			if door, ok := options.Agent.(interface{ UseModelForNow(string) error }); ok {
+				_ = door.UseModelForNow(options.Agent.Model())
+			} else {
+				options.Agent.SetModel(options.Agent.Model())
+			}
 		}
+	}
+}
+
+// localWorldFirst seeds the one-time landing from this machine's files, then
+// keeps the engine's ordinary cache for subsequent frames and fresh readings.
+// A named launch pays for no walk until it actually opens a place.
+func localWorldFirst(root string, wire func() (session.World, bool)) func() (session.World, bool) {
+	var once sync.Once
+	var held session.World
+	return func() (session.World, bool) {
+		first := false
+		once.Do(func() { held, first = session.ReadWorld(root), true })
+		if !first && wire != nil {
+			if world, known := wire(); known {
+				return world, true
+			}
+		}
+		return held, true
 	}
 }
 
@@ -428,9 +493,9 @@ func localDoors(options *tui3.Options, welcome remote.Welcome, settings config.C
 // point at.
 //
 // The three launches that do not: one the engine answered (err is nil), one it
-// refused for any other reason — unreachable, a wrong wire version, a stale
-// host, all of which are the in-process door's own floor — and `--once`, which
-// has no screen to land an offer on and says the sentence instead
+// refused for any other reason — unreachable, a wrong wire version, and a stale
+// host, which is a refusal rather than a fallback — and `--once`, which has no
+// screen to land an offer on and says the sentence instead
 // ([sessionHeldElsewhereSentence]).
 func localAskAgainAfterRefusal(launch localLaunch, err error) (string, bool) {
 	if err == nil || launch.once != "" || !hostHeldRefusal(err) {
@@ -677,12 +742,6 @@ func localErrandDoor(launch localLaunch, welcome remote.Welcome) (func(tui3.Erra
 				Interactive: true,
 				Workspace:   welcome.Workspace,
 				Session:     welcome.SessionFile,
-				// AND THIS PROCESS DOES NOT KEEP TIME. The engine on the other end
-				// of the socket holds this project's conversations, so it is the
-				// one whose pass can put a firing into the conversation somebody is
-				// sitting in rather than into the project's inbox
-				// ([v3Options.NoStandingTicks] carries the whole of why).
-				NoStandingTicks: true,
 			})
 			if err != nil {
 				fault = err
@@ -695,9 +754,10 @@ func localErrandDoor(launch localLaunch, welcome remote.Welcome) (func(tui3.Erra
 			// program (chatv3_lanes.go's [v3LanesHere]), and the gate may ASK,
 			// because there is a surface and it answers — chatv3.go states both
 			// beside the same pair of lines. Without the second the errand's
-			// `stand` refused every proposal with `nobody is here to say yes —
-			// this can only be set up in a conversation`, which is the honest
-			// answer for a headless run and a lie about a card on somebody's home.
+			// `automation` refuses every proposal with `nobody is here to say yes
+			// — an automation can only be set up in a conversation somebody is
+			// in`, which is the honest answer for a headless run and a lie about
+			// a card on somebody's home.
 			cfg, _ := v3Shape(boot.Config, v3LanesHere())
 			cfg.AskConsent = true
 			open = v3Errand(cfg, welcome.Workspace, boot.Settings.ProfileDir, launch.shape != nil && launch.shape.Yolo)

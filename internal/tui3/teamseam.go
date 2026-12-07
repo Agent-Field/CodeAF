@@ -37,9 +37,12 @@ import (
 // off with [teamHostedWord] (host.go's honesty table).
 
 // TeamsSeam is the teams file and the Traffic logs of the machine the session
-// runs on, as functions (the reason [StandingSeam] gives). The zero value is
+// runs on, as functions (the reason [LinkSeam] gives). The zero value is
 // this machine's own profile, which is every local launch.
 type TeamsSeam struct {
+	// Sharing reads the engine's effective sharing off-loop when team data
+	// comes over remote. Local seams use the window's pairing gate instead.
+	Sharing func() (bool, error)
 	// Load is the teams as held, coloured around reserved, and the file's stamp
 	// (internal/teams' stamp.go). It is asked on the loop, at an opening, and
 	// must NOT block. known false says nothing is held yet: the window asks
@@ -60,6 +63,9 @@ type TeamsSeam struct {
 	// ask from the same cursor is answered with nothing from a stat. It may
 	// block.
 	Traffic func(team, after string, limit int) ([]teamstore.Entry, error)
+	// DisplayTraffic is optional for older remote engines. Its cursor is local
+	// even when a mirror change replaces the entire time-ordered display tail.
+	DisplayTraffic func(team, after, version string, limit int) ([]teamstore.Entry, string, string, bool, error)
 
 	// ── DELEGATION (DESIGN.md section 8) ──
 	//
@@ -95,6 +101,8 @@ type TeamsSeam struct {
 	// answers the ids forgotten. The window reads the list again after it
 	// (ReadSince), because the file moved.
 	Delete func(team string) ([]string, error)
+	// DeleteChecked enforces the exact descendants named in the confirmation.
+	DeleteChecked func(team string, expected []string) ([]string, error)
 
 	// ── THE TEAMS PAGE (place_teams.go) ──
 	//
@@ -139,7 +147,7 @@ func (s TeamsSeam) delegation() bool {
 
 // localTeams is the seam onto internal/teams in dir, the profile of this
 // machine. watch is the window's stat-before-read memory of the logs.
-func localTeams(dir string, watch *teamstore.Watch) TeamsSeam {
+func localTeams(dir string, watch *teamstore.Watch, paired func() bool) TeamsSeam {
 	return TeamsSeam{
 		Load: func(reserved []float64) ([]teamstore.Team, string, bool) {
 			stamp := teamstore.Stamp(dir)
@@ -149,8 +157,12 @@ func localTeams(dir string, watch *teamstore.Watch) TeamsSeam {
 				// empty is the only way the person can go on making teams, but
 				// the next write would then replace a file that may hold every
 				// team they made; renamed to teams.json.unreadable-<nanos> it
-				// survives for a person to recover.
-				_, _ = teamstore.SetAside(dir)
+				// survives for a person to recover. A store it refuses to move
+				// (a newer build's) is not held as known and empty: it is read
+				// off the loop, whose refusal the window says.
+				if _, aside := teamstore.SetAside(dir); aside != nil {
+					return nil, "", false
+				}
 				return nil, teamstore.Stamp(dir), true
 			}
 			return f.Teams, stamp, true
@@ -160,10 +172,17 @@ func localTeams(dir string, watch *teamstore.Watch) TeamsSeam {
 			if since != "" && since == stamp {
 				return nil, stamp, true, nil
 			}
-			f, err := teamstore.LoadHued(dir, reserved)
+			var f *teamstore.File
+			var err error
+			if config.TeamsSharingAt(dir, paired) {
+				f, err = teamstore.Snapshot(dir)
+			} else {
+				f, err = teamstore.LoadHued(dir, reserved)
+			}
 			if err != nil {
 				return nil, stamp, false, err
 			}
+			f.Colour(reserved)
 			return f.Teams, stamp, false, nil
 		},
 		Update: func(change func(*teamstore.File) error) ([]teamstore.Team, string, error) {
@@ -176,6 +195,9 @@ func localTeams(dir string, watch *teamstore.Watch) TeamsSeam {
 		Traffic: func(team, after string, limit int) ([]teamstore.Entry, error) {
 			entries, _, err := watch.Traffic(dir, team, after, limit)
 			return entries, err
+		},
+		DisplayTraffic: func(team, after, version string, limit int) ([]teamstore.Entry, string, string, bool, error) {
+			return watch.History(dir, team, after, version, limit, config.TeamsSharingAt(dir, paired))
 		},
 		Defaults: func() (teamstore.Defaults, error) { return teamstore.DefaultsAt(dir), nil },
 		ApplyDefault: func(key, raw string) (teamstore.Defaults, error) {
@@ -210,7 +232,8 @@ func localTeams(dir string, watch *teamstore.Watch) TeamsSeam {
 			spend, err := teamstore.TeamSpend(dir, team, day)
 			return spend, stamp, false, err
 		},
-		Delete: func(team string) ([]string, error) { return teamstore.Delete(dir, team) },
+		Delete:        func(team string) ([]string, error) { return teamstore.Delete(dir, team) },
+		DeleteChecked: func(team string, expected []string) ([]string, error) { return teamstore.Delete(dir, team, expected) },
 		History: func(team string) ([]teamstore.Packet, error) {
 			return teamstore.Packets(dir, team)
 		},
@@ -235,6 +258,8 @@ func teamsAcceptClosingLocal(dir, id string) (bool, error) {
 // teamsDisk is the window's side of the seam: the door, the queue of edits
 // not yet written, and the read asked for when nothing was held.
 type teamsDisk struct {
+	// The file refresh also runs when no team has a held manager.
+	refreshing bool
 	// door is [Options.Teams]; its zero value is the local seam.
 	door TeamsSeam
 	// watch is the local seam's stat-before-read memory of the logs.
@@ -244,9 +269,10 @@ type teamsDisk struct {
 	// number: seq counts every edit this window has made, so a notice that
 	// says an edit happened can ask whether the store took THAT edit
 	// ([app.teamsWriteSettled]).
-	queue    []func(*teamstore.File) error
-	queueSeq []int
-	seq      int
+	queue         []func(*teamstore.File) error
+	queueSeq      []int
+	seq           int
+	managerStarts map[int]string
 	// fetch says an opening found nothing held ([TeamsSeam.Load]'s known
 	// false) and a read is wanted; fetching says it is out.
 	fetch, fetching bool
@@ -262,7 +288,7 @@ func (a *app) teamsSeam() TeamsSeam {
 	if a.teamsDisk.door.present() {
 		return a.teamsDisk.door
 	}
-	return localTeams(a.profileDir, &a.teamsDisk.watch)
+	return localTeams(a.profileDir, &a.teamsDisk.watch, a.teamsPaired)
 }
 
 // THE FRAME ASKS WHICH DOORS THERE ARE, NEVER FOR THE SEAM. Binding the local
@@ -369,7 +395,8 @@ func (a *app) teamsWrite() tea.Cmd {
 			teams, stamp, err := seam.Update(func(f *teamstore.File) error {
 				refused, refusedBy = nil, map[int]error{}
 				for i, change := range changes {
-					mine := &teamstore.File{Version: f.Version, Teams: teamsClone(f.Teams)}
+					mine := f.ManagementSnapshot()
+					mine.Teams = teamsClone(f.Teams)
 					if err := change(mine); err != nil {
 						if refused == nil {
 							refused = err
@@ -396,11 +423,22 @@ func (a *app) teamsWrite() tea.Cmd {
 			}
 			return func(bool) tea.Cmd {
 				a.teamsTake(teamsWrote{teams: teams, stamp: stamp, err: err, covers: covers, seqs: seqs, refused: refusedBy})
-				return nil
+				// A team the Teams row made is said made, and a /helpers held for it
+				// sent, now that this write carried it (helpers.go).
+				return a.helpersSettled()
 			}
 		}))
 	}
 	return tea.Batch(cmds...)
+}
+
+// Manager creation keeps the new conversation ordinary if another writer took
+// leadership first. A rejected assignment must also discard its optimistic role.
+func (a *app) teamsWatchManagerStart(key string) {
+	if a.teamsDisk.managerStarts == nil {
+		a.teamsDisk.managerStarts = map[int]string{}
+	}
+	a.teamsDisk.managerStarts[a.teamsDisk.seq] = key
 }
 
 // teamsTake folds one write or the opening's read in, on the loop.
@@ -418,8 +456,30 @@ func (a *app) teamsTake(w teamsWrote) {
 		a.traffic.wrote = w.covers
 		a.teamsWriteSettled(w)
 	}
+	managerRefused := false
+	for _, seq := range w.seqs {
+		if key, watched := a.teamsDisk.managerStarts[seq]; watched {
+			delete(a.teamsDisk.managerStarts, seq)
+			if w.refused[seq] != nil {
+				managerRefused = true
+				if key == a.frontTabKey() {
+					a.teamViewSet("")
+				}
+			}
+		}
+	}
+	if managerRefused && w.covers == a.traffic.edits && w.stamp != "" {
+		a.teamAdopt(teamsClone(w.teams))
+		a.traffic.stamp = w.stamp
+		a.touch()
+	}
 	if w.err != nil {
-		if !w.read {
+		switch {
+		case w.read:
+			a.note("the teams could not be read: " + w.err.Error())
+		case managerRefused:
+			a.note("Could not assign manager: " + w.err.Error())
+		default:
 			a.note("the teams are kept for this window, but " + w.err.Error())
 		}
 		return

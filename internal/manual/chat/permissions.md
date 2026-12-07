@@ -29,12 +29,14 @@ when the countdown is off. Silence is never a no.
 **What happens if you just press `enter`?** The pointer is what `enter` takes,
 and where it opens depends on how much the call can cost you. On an **ordinary
 call** it opens on `1 allow once`, so `enter` runs that one call and nothing
-else. On a **grave one** — a call codeaf will always stop you for, such as
-`rm -rf *`, a force-push, or anything sent out in your name — the pointer opens
-on `3 deny` instead. So `enter` you have not aimed means "allow it once" when the
-call can be lived with and "no" when it cannot be taken back. On a grave call the
-pointer never opens on the act: allowing is a key you choose — `1`, or `↑` onto
-it and then `enter` — and refusing is the one that is already under your hand.
+else. On a **grave one** — a call codeaf will always stop you for, such as a
+critical command (`rm -rf /var/tmp/x`, `rm -rf *`, `mkfs*`), a force-push,
+or anything sent out in your name — the pointer opens on `3 deny` instead,
+whether the model asked for the command or you typed it after `!`. So `enter`
+you have not aimed means "allow it once" when the call can be lived with and
+"no" when it cannot be taken back. On a grave call the pointer never opens on
+the act: allowing is a key you choose — `1`, or `↑` onto it and then `enter` —
+and refusing is the one that is already under your hand.
 
 Nothing on a permission is painted in the question's amber except the marks —
 the `?`, the pointer and the recommendation — because the command is the thing
@@ -81,8 +83,8 @@ still require aiming at the question. A draft you are already typing keeps its
 letters. `1`, `2` and `3` always take the corresponding answers.
 
 `[2]` is only drawn, and only acts, when the question is one that can bank an
-answer. Every approval question is about a TOOL and can, so every one of them
-offers it.
+answer. Every ordinary approval question is about a TOOL and can, so it offers
+`2`; a grave call asks every time and leaves `2` off.
 
 **It does not have to be answered in this window.** A conversation stopped on
 this question says so on **home**, with the same three answers on the row —
@@ -298,7 +300,7 @@ chip for as long as anything is open:
 ```
 
 `alt+y` raises the newest open question from **any page** — home, a room, the
-sessions place — and takes you back to the conversation it belongs to. The count
+activity page — and takes you back to the conversation it belongs to. The count
 includes the ones you folded: `esc` is later and not cancelled, so a question you
 put off is still a question the work is waiting on.
 
@@ -311,7 +313,7 @@ rules' own words. It can read:
 - `default (unset)`
 - `tool "edit"`
 - `bash pattern "rm -rf *"`
-- `critical command "rm -rf /"`
+- `critical command "rm -rf /*"`
 - `<tool> acts in your name outside this machine`
 - `you said yes to "<phrase>"`
 - `"<phrase>" is set to ask first`
@@ -550,22 +552,23 @@ nothing.
 A stored glob is stored as a glob. `ls *.go` approved becomes `ls *.go` allowed,
 wildcard and all — the dialect has no escape for `*`.
 
-## The approval modes, and the default — does changing "ask before running" affect the conversation I am in
+## The approval modes, and the default — does changing "tool approvals" (once "ask before running") affect the conversation I am in
 
 `tools.approvalMode` decides what happens when the model asks to run a tool and
-nothing more specific applies. It is in `/settings`, under **Safety**, on the row
-labelled **"ask before running"**.
+nothing more specific applies. It is in `/settings`, under **Permissions**, on the row
+labelled **"tool approvals"** (it used to be called "ask before running"). The row shows
+three words, and the file keeps the three values beside them:
 
-| value | what it means |
-|---|---|
-| `prompt` | ask you |
-| `allow` | run it. **This is the interactive default, shown as YOLO.** |
-| `deny` | refuse it |
+| shown | stored | what it means |
+|---|---|---|
+| `ask by default` | `prompt` | ask you |
+| `allow by default` | `allow` | run it. **This is the interactive default, shown as YOLO.** |
+| `block by default` | `deny` | refuse it |
 
-The row's own hint reads: "what happens when the model asks to run a tool:
-prompt asks you, allow runs it, deny refuses it. Dangerous shell commands are
-asked about whichever way this is set. A change reaches this conversation
-straight away, unless the panel says it lands on the next session."
+The row's own description reads: "Allow by default runs tools without asking. Ask by
+default requests approval except for safe read-only calls and tools that ask for
+permission themselves. Block by default refuses tools. Tool exceptions override this
+choice; dangerous shell commands still require approval."
 
 **Cycling the row changes the gate you are already behind — or says it could
 not.** The rules are rebuilt from this row and the two under it on the same
@@ -584,12 +587,47 @@ says, under the list:
 saved · from the next session
 ```
 
-and this conversation keeps the gate it has, badge included: the badge follows
-the gate in force, never the file. That is the answer on a plain launch, where
-this machine's engine holds the conversation and there is no take-back door to
-its gate — the same answer `/permissions` gives when it drops a rule.
-`--no-host` lands the change at once; over `--host` the gate is the far
-machine's.
+This receipt reports that the panel could not push a gate immediately. An
+engine reading the same settings still picks up the saved rules before its
+next tool decision. Over `--host`, the gate follows the engine machine's rows.
+
+## Changing Permissions in a running session — the next tool call follows current settings
+
+Changing `tools.approvalMode` from `allow` to `prompt` starts asking; changing
+it from `prompt` to `allow` stops asking. This includes commands later in a turn
+that is already running and Settings changes made in the desktop app or another
+window. No relaunch is needed. The next tool decision reads current settings,
+including tool exceptions and shell command rules.
+Concurrent refreshes wait their turn; each decision uses the policy built from
+the settings it read. A stalled settings read does not block interrupting or
+stopping work, answering an existing consent question, or closing the session.
+
+A question already waiting for your answer keeps waiting. Project rules,
+conversation postures, `--yolo` and dangerous-command floors keep their
+precedence when the profile can be read. Over `--host`, change the engine
+machine's settings; a local profile cannot replace a remote machine's rules.
+
+## Unreadable profile config.json — why every call asks for approval
+
+If the profile's `config.json` cannot be read, the conversation still opens, but every call asks you, including reads,
+whatever posture or `--yolo` you selected. The prompt names the file and explains
+that saved approval rules could not be read. Remembered approvals and the guardian
+cannot answer these questions for you. A headless call with nobody to ask returns
+an error naming the file. Once the file is readable, its rules apply again.
+Malformed JSON still fails ordinary policy construction; the readable default-stage
+bypass below also applies to malformed JSON.
+
+Factory stages and work started by tasks get the same protection: every call
+needs a person, and with nobody to ask it is refused. Workers, repair rounds and
+checkers see a parent's current read failure even after they start. Standalone
+run workers check the profile before each call. A refused Factory job keeps the
+failed-read reason and config filename in its result, without report retries.
+This includes a daily-limit check that refuses the first turn because the
+profile cannot be read; no model request is made.
+
+**Readable default-stage bypass:** with a readable file, a default Factory stage
+runs on its own allow posture and does not apply your saved rules. This named
+limit also covers readable malformed JSON.
 
 ## Default YOLO in interactive conversations and headless runs
 
@@ -620,13 +658,14 @@ bypass.
 ## Per-tool exceptions — how do I make it never touch a file, or never run a tool at all
 
 `tools.approval` overrides the blanket mode for named tools. It is the
-`/settings` row **"tool approvals"** — empty it reads `none`, filled it looks
+`/settings` row **"tool exceptions"** — empty it reads `none`, filled it looks
 like `read:allow, bash:prompt`. The consent card's always writes here one entry
 at a time.
 
 Editing the row in the panel takes the same road as the mode above it: the rules
 are rebuilt for the conversation you are in on the keystroke, or the panel says
-`saved · from the next session` and this session keeps the gate it has.
+`saved · from the next session`. A running engine reading these settings still
+picks up the saved rules before its next tool decision.
 
 A rule about a tool beats the default for that tool.
 
@@ -665,6 +704,10 @@ goes through the ordinary shell-command rules, including prompts and denials.
 
 ## `--yolo` — how do I let it run things without asking
 
+If the profile's `config.json` cannot be read, `--yolo` still asks for every call
+because saved denials cannot be known. Prompts explain the failed read and name
+the file; headless calls refuse with an error naming it.
+
 `codeaf chat --yolo` and `codeaf resume --yolo` stop the asking about ordinary
 work. The flag's own help reads: "run every tool without asking: the approval
 default becomes allow".
@@ -676,8 +719,8 @@ posture is never invisible.
 It replaces **the default and nothing else**. If you wrote `bash:prompt`, you
 are still asked about bash, and your ordered shell command rules are untouched.
 
-And the row cannot close a gate the flag opened. Cycling "ask before running" to
-`prompt` in `/settings` writes the row for the next launch, while this run stays
+And the row cannot close a gate the flag opened. Cycling "tool approvals" to
+`ask by default` in `/settings` writes the row for the next launch, while this run stays
 on `allow` — so the badge stays up, because it reports the posture in force.
 
 `--yolo` cannot lift either of the two floors below.
@@ -691,16 +734,16 @@ inside a running conversation — see the next section — and `codeaf resume
 "Stop asking me for this chat" is one keystroke, and so is asking again. Every
 conversation has its own posture on the gate, moved from inside it. The
 legend above the message box names it after the thinking rung — `◇ asks`,
-`◇ guardian`, `◇ YOLO` or `◇ refuses` — and two controls move it:
+`◇ guardian`, `◇ YOLO` or `◇ blocks` — and two controls move it:
 
 - **`alt+a`** walks `asks → guardian → YOLO → asks`. It never lands on
-  `refuses`.
+  `blocks`.
 - **a press on the cell** is the same step.
 
 The change is **live** — the next tool call is decided under it — and
 **sticky**: it is written into this session's `meta.json` and is still in force
 after `/resume`. It changes **this conversation only**; every other conversation
-follows the "ask before running" and guardian rows on `/settings`' Safety tab.
+follows the "tool approvals" and guardian rows on `/settings`' Permissions category.
 
 What each posture is, in the gate's terms:
 
@@ -740,8 +783,8 @@ in for you on a call that acts in your name. It does not run on the early-start
 path.
 
 **It is the one thing codeaf asks that really does hold the work up**, and it says
-so while it does. Everything else a turn asks on your behalf — the memory lookup,
-the judges, the reader of a long answer — runs beside your answer and can never
+so while it does. Everything else a turn asks on your behalf — the judges, the
+reader of a long answer, the noticing pass after it — runs beside your answer and can never
 delay it (*Screen*). This one decides whether the command runs at all, so there is
 nothing for it to run alongside. It answers in **ten seconds or not at all**, and
 for the whole of that the status line reads
@@ -750,31 +793,49 @@ are asked, exactly as if it had said `ASK`.
 
 ## The floor nothing lifts: dangerous shell commands
 
-A short table of shell shapes is asked about **whichever way your settings are
-set**, including a `!` command you type. A blanket `allow` does not switch it off.
-`--yolo` does not switch it off. A pushed policy cannot widen it.
+These commands still ask under a blanket `allow` or `--yolo`, including as a
+`!` command you type. This includes `mkfs*`, `dd *of=/dev/*`, redirects onto
+`/dev/sd*`, `shutdown`, `reboot`, `halt`, `poweroff`, and the fork bomb
+reported as `:(){:|:&};:`.
 
-The entries, verbatim:
+**Recursive deletes of other absolute paths still ask.** For example,
+`rm -rf /var/tmp/x` asks under `allow` with the reason
+`critical command "rm -rf /*"`. This also covers a path inside your home
+folder, such as `~/projects/old` or `$HOME/.cache/x`. A bare `*` asks with the
+reason `critical command "rm -rf *"`. Relative cleanup such as `rm -rf build`
+or `rm -r ./tmp` follows your approval rules.
 
-`rm -rf /`, `rm -rf /*`, `rm -fr /`, `rm -fr /*`, `mkfs*`, `dd *of=/dev/*`,
-`*>/dev/sd*`, `shutdown`, `shutdown *`, `reboot`, `reboot *`, `halt`, `halt *`,
-`poweroff`, `poweroff *` — plus the fork bomb, matched with all whitespace
-removed and reported to you as `:(){:|:&};:`.
+The table changes an allowance to a prompt and preserves explicit rules that
+already ask or deny. Protected recursive deletions are refused outright, as
+described below.
 
-Before matching, the line is normalised: runs of whitespace collapse to one
-space, the gap after `>` closes (so `> /dev/sda` and `>/dev/sda` are the same
-thing), and a leading `sudo` or `doas` is dropped (so `sudo reboot` reads as
-`reboot`).
+## Can the agent run rm -rf / or delete my home folder — wipe the disk, approve a root delete, no Approve button
 
-The `/*` entries deliberately over-fire: they catch
-`rm -rf / --no-preserve-root`, and they also catch plain `rm -rf /var/tmp/x`.
+codeaf refuses a recursive `rm` aimed at the filesystem root, your home folder
+or a top-level system folder in every approval mode, including `--yolo`. This
+applies to model calls and to `!` commands you type. There is no Approve option.
 
-**The table is a floor under allow only.** It turns an allow into a **prompt**,
-with the rule `critical command "rm -rf /"`. It is never a refusal of its own:
-an explicit deny still denies, and an existing prompt still prompts.
+The protected targets are `/` and `/*`, and each of the following with an
+optional trailing `/` or `/*`.
 
-This is a floor, not a sandbox. It is not an attempt to enumerate every way a
-shell can ruin a machine.
+- `~`, `$HOME`, `${HOME}`, and your absolute home path, including the path it
+  resolves to if your home folder is a symlink.
+- `/home`, `/Users`, `/root`, `/etc`, `/usr`, `/var`, `/bin`, `/sbin`,
+  `/lib`, `/lib64`, `/opt`, `/boot`, `/System`, `/Library`, `/Applications`.
+
+The check treats absolute spellings such as `//`, `/./` and `/tmp/..` as `/`.
+It covers `rm -r`, `rm -R`, `rm --recursive` and its GNU abbreviations, including
+combined flags, quoted paths, `sudo` and commands joined with `&&`. It also
+refuses `rm --no-preserve-root` with any target and `find ... -delete` starting
+at a protected target.
+
+For example, codeaf says
+
+> Refused: "rm -rf /". codeaf never runs this command in any approval mode. There is no Approve option. Do not try another route: a script, find -delete, or another spelling is treated the same way. If this is really the work, stop and tell the person. They can run it themselves in their own terminal.
+
+`rm -rf /var/tmp/x` and other recursive deletes of deeper absolute paths
+still ask. Relative cleanup such as `rm -rf build` follows your approval rules
+and runs without a question under `--yolo`.
 
 ## The floor nothing lifts: anything acting in your name
 
@@ -797,8 +858,61 @@ A blanket allow — the settings row set to `allow`, or `--yolo` — becomes a
 
 The floor holds under the **default**, and it yields to a rule that **names the
 tool**. `gmail_send:allow` in `tools.approval` runs it silently. So does a
-capability set to `yes`. So does a remembered "always" answer. Nothing else
-lifts it.
+capability set to `yes`. So does a remembered "always" answer to this approval
+question. Nothing else lifts it.
+
+## The floor nothing lifts: an agent changing who can reach something — canvas editor, members, invites, grants, sharing
+
+An agent never adds itself or anyone else as an editor or member, sends an
+invite, or changes a grant or sharing on its own say. These calls ask you
+**every time**, whatever the approval mode, `--yolo`, a tool rule, a remembered
+"always", a setup grant or the guardian says:
+
+- `canvas members add …`, `canvas invite …` and `canvas rpc` in its shell;
+- a write (`-X POST/PUT/PATCH/DELETE`, `-d`, `--data`, `gh api -f`) by `curl`,
+  `wget`, `http`, `xh` or `gh` to a `/grants`, `/shares`, `/members`,
+  `/invites`, `/collaborators`, `/access/` or `/v1/org/policy` route;
+- `team_add` and `team_remove`.
+
+The rule on the question reads `changes who may reach …`. Where nobody can be
+asked — a task, a Factory step, a headless run, a senior-dev delegate — the call
+is refused with that reason, and the agent should tell you what access it needs.
+Reading who holds a role (`canvas members ID`, a plain `GET`) is not asked about.
+Your own `!` command is not held by this.
+
+## Why was the agent refused when it tried to kill a process — it may stop only what it started
+
+An agent's `kill`, `pkill` or `killall` may reach only processes its own
+commands started (or their children). Anything else — another conversation's
+server, a process from your terminal, another repository's install — is refused
+before the command runs, under every approval mode:
+
+> Refused: `kill 54713` would signal pid 54713 (npm exec playwright install
+> chromium), which this agent did not start. …
+
+`kill -1` is refused too. A pid the command only computes (`kill $PID`,
+`… | xargs kill`) is not judged. If something must stop, stop it yourself; your
+own `!` command is not held by this.
+
+## Can a task delete my repository's .git or its history? No, it is refused in its own copy
+
+The dangerous-command floor above asks before an absolute recursive delete, but it would not
+notice `rm -rf .git`, written relative to the folder the task stands in. So a task, and a
+`codeaf do --dir` worker, is separately refused any command that removes, moves, overwrites
+or rewrites the `.git` of the folder it was given: `rm -rf .git`, `mv .git …`,
+`cp -r … .git`, `echo … > .git/HEAD`, or removing the folder itself with `rm -rf .`. The
+refusal is the same one every write outside the task's folder gets:
+
+> replacing /Users/you/code/project/.git is outside your copy — this task works in
+> /Users/you/code/project; read anywhere, write only there. …
+
+This is not a question and no setting lifts it, because a task has nobody to ask. If every
+action the worker attempts is refused and it then claims `done`, a headless run exits
+**incomplete** (status 2) and its JSON receipt carries the refusal; a refusal followed by
+real work can still finish normally. Ordinary git work is untouched: `git commit`,
+`git checkout` and the rest write inside `.git` on the task's behalf and run as before, and
+reading `.git` is reading. A conversation you are sitting in is not held by it. The full
+list is on how-tasks-run.
 
 ## Neither floor can be swallowed by "stop asking me"
 
@@ -808,7 +922,8 @@ call matching the critical-command table.
 
 Both bypass the memo entirely and put the question to you **every time**. One
 approved `git status` plus "stop asking me about bash" cannot quietly run
-`rm -rf /` for the rest of the session.
+`rm -rf /var/tmp/x` for the rest of the session. Protected deletions such as
+`rm -rf /` are refused before a memo or a question is considered.
 
 It is deliberately not the whole rule set asked over again — only those two. A
 bash call whose command cannot be read is not on this list, because the rules
@@ -842,8 +957,11 @@ underneath whatever you wrote:
 - **Reads of this machine** — `read`, `grep`, `find`, `ls`.
 - **`jobs`**, whose list and output are reads of processes you already started.
   Its kill is **not** on the floor; that inherits the blanket mode.
-- **The agent's own bookkeeping** — `remember`, `track` and `recall`. These
-  write to and read from the working state codeaf keeps for itself.
+- **The agent's own bookkeeping** — `track` and `recall`, which write to and read
+  from the working state codeaf keeps for itself, and `remember` and `forget`,
+  which keep or forget one of your memory lines. Neither memory verb is silent:
+  the conversation says `remembered · …` or `forgot · …`, and the Memory tab
+  takes it straight back.
 - **`manual`**, which reads pages compiled into this binary and touches no disk
   at all. Asking you to approve codeaf looking up its own documentation would be
   asking about the wrong thing.
@@ -881,7 +999,7 @@ is the approval mode, and you would have lost the gate without ever deciding to.
 The refusal names the row and points here:
 
 ```
-"ask before running" (tools.approvalMode) decides what I may do without asking you first, so it is not mine to change. Open /settings and change it yourself.
+"tool approvals" (tools.approvalMode) decides what I may do without asking you first, so it is not mine to change. Open /settings and change it yourself.
 ```
 
 The whole list, by settings key:
@@ -892,18 +1010,19 @@ The whole list, by settings key:
   rows, the model that answers in your place, the reminder that pauses rather
   than answering no, and the task clock that starts work if you say nothing.
 - **What may be spent without asking you** — `daily_budget_usd`,
-  `plan_consent_usd`, `practice_budget_usd`, `session.spendRailUSD`,
+  `plan_consent_usd`, `session.spendRailUSD`,
   `task.repair_rounds`, `working_set_tokens`, `context_reuse_pct`. The last three
   are rails too: each is a number that multiplies what one piece of unattended
   work costs.
 - **How hard this machine may be worked** — `task.parallel`, `task.max_load`,
   `task.min_free_mb`, `bash.background_after_seconds`. The last is labelled
-  **background after** on `/settings`' Safety tab and arms both the engine's handoff
+  **background after** on `/settings`' Permissions category and arms both the engine's handoff
   clock and the countdown for the next session.
 - **Whether codeaf's own work is checked** — `task.audit`. A session that can
   switch off the check can call anything done.
-- **How work that leaves this machine is signed** — `attribution.model`, whether
-  the `Assisted-by` line names the model. The signature itself has no row.
+- **How work that leaves this machine is signed** — `attribution` (whether codeaf
+  signs commits, pull requests, issues and comments at all) and `attribution.model`
+  (whether the `Assisted-by` line names the model).
 - **Your credentials** — `search.exaKey`, `search.firecrawlKey`, `search.jinaKey`,
   `google_oauth_secret`, and `google_oauth_client`, which is useless without the
   secret beside it. These restrain nothing; they are refused because a key
@@ -925,7 +1044,7 @@ conversation's own model (`model.talk`) is changed with `/model`, and the other
 role slots — `model.plan`, `model.work`, `model.verify`, `model.scribe` — are
 bindings the running session holds rather than values in your profile, so
 neither `change_setting` nor the panel can write them. To send codeaf's own
-auxiliary calls somewhere, set the reflex or small work row on the Providers tab, pin a
+auxiliary calls somewhere, set the reflex or small work row on the Models category, pin a
 crew seat — worker, checker or planner — with `/crew pin` or on the `/crew` panel that the
 tab's one **seats** row opens, or pin one role in `models.roles`.
 
@@ -934,9 +1053,10 @@ A row your environment has pinned refuses like it does everywhere else:
 
 ## Does codeaf sign my commits — why is there a co-author on my commit, who is agentfield-bot, how do I turn the trailer off
 
-codeaf signs commits it writes, and its worker harness signs the commits its
-workers make. The commit mark cannot be turned off unless the repository's
-CONTRIBUTING policy forbids AI trailers.
+By default codeaf signs commits it writes, and its worker harness signs the
+commits its workers make. You can turn all attribution off with the
+**attribution** row (`attribution`) in `/settings` or `CODEAF_ATTRIBUTION=off`,
+and a repository's CONTRIBUTING policy can also forbid AI trailers.
 
 **A commit** ends with one blank line and two trailer lines, `Assisted-by`
 first and the co-author last, and nothing after them:
@@ -966,12 +1086,15 @@ co-author to that account and show its avatar. The marks record provenance.
 
 ## Does the task sign the commits it makes itself — when are worker commits left unsigned
 
-The worker harness signs its workers' commits when the run ends,
-before its work comes home, and signs a landing commit for leftover edits.
-It uses the bare `Assisted-by: CodeAF` line and the codeaf co-author once.
-`codeaf do` signs its workers' commits in your folder when its run ends, even
-when the repository had no commits before the run. It makes no landing commit
-of its own. A commit you make in that folder during the run may be signed too.
+When attribution is on (the default), the worker harness signs its workers'
+commits when the run ends, before its work comes home, and signs a landing
+commit for leftover edits. It uses the bare `Assisted-by: CodeAF` line and the
+codeaf co-author once. `codeaf do` signs its workers' commits in your folder
+when its run ends, even when the repository had no commits before the run. It
+makes no landing commit of its own. A commit you make in that folder during the
+run may be signed too. Turning **attribution** off (`attribution` in `/settings`,
+or `CODEAF_ATTRIBUTION=off`) skips all of this signing and leaves existing
+commits at their original hashes.
 An already signed commit gets no duplicate lines. codeaf keeps the commit's
 author, committer, tree and message body, and leaves your repository's hooks
 alone. A commit your git signed with GPG or SSH keeps what the worker wrote:
@@ -1037,35 +1160,37 @@ copy, so your own commits are outside its signing range. `codeaf do` works in
 your folder, where a commit you make during its run cannot be distinguished
 from a worker commit and may be signed at the end.
 
-## I turned signing off before — why are my commits signed again, can I turn attribution off
+## Turn attribution off — remove Co-Authored-By and Assisted-by from commits, drop the drafted with CodeAF footer, stop codeaf signing my commits, what does CODEAF_ATTRIBUTION do
 
-**Signing is on by default, and there is no switch that turns it off.** Until
-2026-09-23 the `attribution` row, or `CODEAF_ATTRIBUTION`, took the marks off.
-Both are gone. A profile that still holds an `attribution` key — `false`
-included — or a shell that still sets `CODEAF_ATTRIBUTION` is not obeyed, and
-it is not ignored in silence either: the chat says this once, as a note in the
-conversation, and a headless command such as `codeaf do` prints it on stderr,
-after `codeaf: `, every time it starts while the key is still there:
+**Signing is on by default, and you can turn it off completely.** Toggle the
+**attribution** row (`attribution`, labelled **sign commits, pull requests and
+issues** on the General category of `/settings`), or set `CODEAF_ATTRIBUTION=off`
+(`0` and `false` work too). The variable overrides the saved row; a value
+codeaf cannot read as on or off counts as on. A profile that still holds
+`"attribution": false` from an older build is obeyed.
 
-```
-the attribution row and CODEAF_ATTRIBUTION are gone: codeaf always signs the commits, pull requests, issues and comments it writes. The one part you can turn off is the model's name in the Assisted-by line, with the attribution.model row.
-```
+**What turning it off removes.** codeaf adds no marks anywhere: its own commits
+(task landings, kept work, `senior-dev` finishing commits, and the end-of-run
+signing of worker commits in `codeaf do` and `codeaf run`) carry no
+`Assisted-by` or `Co-Authored-By` trailer, and the model is told to add no
+`Assisted-by`, `Co-Authored-By`, "drafted with" or other AI attribution line to
+commits, pull requests, issues or comments. It never strips a line a person or
+a model already wrote.
 
-Delete the key from your profile's `config.json`, or unset the variable, and
-the note stops.
+**Who can change it, and when.** codeaf cannot change `attribution` or
+`attribution.model` for you — ask it to and `change_setting` refuses and points
+you at `/settings`. A change applies to the next piece of work handed off and
+the next `codeaf` you start; restart to apply it to chats already open.
 
-**What you can still turn off is the model's name.** The **model in commits**
-row (`attribution.model`, on the Workspace tab of `/settings`), or
-`CODEAF_ATTRIBUTION_MODEL=0`, leaves `Assisted-by: CodeAF` with no brackets. A
-landing on the worker harness, the default belt, carries that bare line either way.
-codeaf cannot change the row for you — ask it to and it says so and points you
-at `/settings`. A change lands on the next piece of work handed off, and on
-the next codeaf you start.
+**To hide only the model's name**, keep attribution on and turn off **model in
+commits** (`attribution.model`, or `CODEAF_ATTRIBUTION_MODEL=0`): the first line
+becomes `Assisted-by: CodeAF` with no brackets and the co-author line stays.
 
-**A repository policy can forbid the marks.** When a CONTRIBUTING file in the
-repository's top level, `.github/` or `docs/` forbids AI trailers, codeaf's
-own commits and its signing of worker commits add none. Tell the model about
-any further policy for pull requests, issues or comments.
+**A repository policy can also forbid the marks.** When a CONTRIBUTING file in
+the repository's top level, `.github/` or `docs/` forbids AI trailers, codeaf's
+own commits and its signing of worker commits add none even with attribution
+on. Tell the model about any further policy for pull requests, issues or
+comments.
 
 ## A timeout is not a deny — why it said "denied by the person" when nobody said no
 
@@ -1089,10 +1214,59 @@ needs approval but no resolver is attached: <rule>
 ```
 
 Inside a task node the refusal reads
-`refused in a task: <rule> — nobody to ask`. A wait that ends without an answer
+`refused in a task: <rule> — nobody to ask`. An automation's scheduled work runs
+under your own rules with nobody to ask, so the first call they would ask about is
+refused and stops the run as `your call`, naming it —
+`needed your ok to run bash git push`; an `always` you give in a conversation lets
+later runs through (*Automations*). A wait that ends without an answer
 is never worded as a person's no. A timed-out question refuses with
 `not approved: the question timed out`. A turn (or the agent) that ends first
 refuses with `not approved: ended before an answer`.
+
+## Agents cannot read your credentials — gh auth token, keychain, ~/.ssh keys, config.json, Blocked: this call reaches for a credential
+
+An agent cannot read your credentials, in any approval mode. This holds under allow,
+`--yolo`, a rule you wrote, a remembered answer and the guardian. It is a refusal and not a
+question, because a crew running on its own has nobody to ask. The agent reads back
+`Blocked: this call reaches for a credential (a login, key or token): <what>.`, is told not to try another
+route, and is told what to do instead.
+
+**Commands that are refused:** the read commands of `security`, `secret-tool`, `pass`,
+`keyctl`, `cmdkey` and `vaultcmd`; `gh auth token`; `gh auth status --show-token`;
+`git credential fill` and the credential helpers; `gcloud auth print-access-token`,
+`aws configure export-credentials`, `az account get-access-token` and
+`kubectl config view --raw`; and printing a secret from the environment, such as
+`echo $GH_TOKEN`. Putting one inside `sh -c`, `python -c`, `eval`, a pipe into a shell or
+base64 is read the same way.
+
+**Files that are refused, by every tool:** private keys in `~/.ssh`; `~/.aws/credentials`;
+`~/.config/gh/hosts.yml`; `.netrc`; your home `~/.npmrc` and `~/.pypirc`; Docker, kube, gcloud
+and Azure logins; browser password stores; `/proc/<pid>/environ`; and codeaf's own
+`config.json`, `credentials.json`, `identity.json`, `device.json` and vault files in your
+profile, with their backups. A search of a folder that holds them leaves those files out and
+says so; `grep -r`, `tar` and `cp -r` on such a folder are refused.
+
+**What still works.** `git push` and `git fetch`, over HTTPS or SSH. `gh pr list` and every other
+ordinary `gh` command, which sign themselves in. `ssh -i ~/.ssh/key`, because ssh uses a key
+without showing it. `~/.ssh/config`, `known_hosts` and `*.pub`. Listing a folder. A project's
+own `.codeaf/config.json`, `.npmrc` and `.env`. codeaf's own GitHub calls, pushes and publishing.
+
+**Your own `!` commands are not refused.** `! gh auth token` is you, not the agent, and it is
+the way to use one credential on purpose. Tokens it prints are still masked before the model
+reads the result.
+
+**Agent shells do not inherit credentials.** Anything named like one, such as `GH_TOKEN`,
+`AWS_SECRET_ACCESS_KEY` or `NPM_TOKEN`, is removed from the environment of the commands an agent
+runs, along with provider keys. A key in your vault for this project is still given to them. If
+`GH_TOKEN` is your only GitHub login, `gh` and HTTPS `git` in an agent's shell, and in your own
+`!` commands, say you are not signed in: run `gh auth login`, or set
+`CODEAF_ALLOW_PROVIDER_KEYS_IN_SHELL=1` for that launch. A key from your vault is visible to a
+plain `env`, which is not refused.
+
+**This is not a sandbox.** It reads a command before the shell runs it. A compiled program, a
+script reached through a Makefile, or a path built at run time can still reach what your user
+account can reach. Treat it as stopping an agent from taking the obvious routes, and do not
+run an agent you do not trust on a machine holding credentials you care about.
 
 ## What a refused call looks like to the model
 
@@ -1101,7 +1275,7 @@ hang, and never the end of the turn. The exact sentences:
 
 - `denied by approval rule: <rule>`
 - `denied by approval rule: <rule> (remembered for this session)`
-- `denied by the person: <rule>`
+- `denied by the person: <rule>. They said no to this action, not to this spelling: ask before doing the same thing another way.`
 - `not approved: the question timed out`
 - `not approved: ended before an answer`
 - `needs approval but no resolver is attached: <rule>`
@@ -1131,8 +1305,8 @@ tool. Shell rules keep the order they were written in, because first match wins
 and reordering them would lie. Tool exceptions are sorted alphabetically.
 
 The dim right-hand tail carries only what the heading has not already said:
-nothing for a shell allow, `every call` for a tool row, `asks every time` for a
-`prompt` row, `refused` for a `deny` row.
+nothing for a shell allow, `every call` for a tool row, `ask` for a
+`prompt` row, `block` for a `deny` row — the settings sheet's own words.
 
 Keys: `↑`/`ctrl+p` and `↓`/`ctrl+n` move, `pgup`/`pgdown` page by 9, `enter` or
 `d` arms and then drops, `esc` un-arms first and closes second. Clicking a row
@@ -1160,12 +1334,18 @@ and their order is your own priority statement. A tool row is removed by name,
 leaving the others in the order they were written. After the drop the list is
 re-read and the cursor holds its place, not its row.
 
-The receipt in the transcript is `dropped · <name>`.
+The receipt in the transcript is `dropped · <name>` when the panel pushed
+the running gate immediately (such as under `--no-host`), and
+`dropped · <name> · from the next session` when the panel could not push the
+gate immediately (such as a plain launch through this machine's engine, or when
+a push seam is absent or refused).
 
-Under `--no-host`, a drop is live on the very next call. On a plain launch
-through this machine's engine there is no take-back door to the running gate,
-so the receipt is `dropped · <name> · from the next session`. The panel never
-claims an effect it did not deliver.
+Under `--no-host`, a drop is live on the very next call. A plain launch through
+this machine's engine also reads the changed rules from disk and drops any
+remembered session allow for that tool before its next tool decision, in that
+conversation and in any other conversation on the same engine, even when the
+panel's receipt reads `dropped · <name> · from the next session`. Project and
+conversation overrides retain their precedence.
 
 `/new` and `/resume` open on the rules as they stand right now, not the ones the
 session launched with.
@@ -1199,3 +1379,59 @@ repository's file; both write to your profile only.
 
 Session memos — "stop asking me about this tool for now" — are held in memory
 and written nowhere at all.
+
+## Desktop Always allow scopes and automatic permission receipts
+
+In the desktop permission dock, Always offers the shell command's shapes in the
+same order as the terminal: for `git status --short`, `git status*`, `git *`,
+then `git status --short`. Other tools offer their tool name. There is no Always
+for a compound shell command, a critical command, or a call that acts as you.
+
+Choosing a scope saves exactly that rule in your profile settings, shared by
+agents on this machine. The receipt says `Always allowed · <scope> · you · <HH:MM>`
+and links to Settings › Permissions. A later matching call leaves
+`Allowed automatically · <call> · you always allow <scope>`; its explanation is
+`Matches your rule <scope> in Settings › Permissions`.
+Both receipts stay in the conversation after reopening, with the same placement,
+settings link and explanation. Choosing Always for one item in a batch saves
+that item's scope and releases only that call. Inbox Always answers use the same
+offered scopes and saving path after the undo hold. A missing or unoffered scope
+returns `bad_scope` before the hold starts, leaving the item waiting.
+Saving `git status*` allows `git status --porcelain` automatically; `git push`
+still asks, with the closest saved rule it falls outside (the longest rule for
+the same program). Non-shell calls and commands with no same-program rule have
+no outside-rule explanation. If saving fails, the question stays open and the desktop gets an
+error. Nothing is silently widened to all bash commands.
+
+## Desktop Inbox — invalid answers and the five-second Undo hold
+
+An Inbox answer is checked before its five-second Undo hold starts. If the
+question has closed, the chosen option is not offered, or its conversation
+cannot be reached, the request returns the error immediately. Permission scopes,
+required options and budget payloads are checked before the hold too: raising an
+agent budget needs a positive amount, and Tell needs words and an idle agent.
+Service health answers must choose Restart or Stop, and automation runs need
+one of the offered choices. A crew decision needs an option or answer text. A
+landed task needs one of its offered choices, and Tell needs words. Fuel top-ups need a positive dollar
+amount; finishing or stopping needs no amount. Text-only model answers and task
+redirects remain supported. A valid answer waits five seconds; Undo during that
+hold leaves the question waiting and sends nothing.
+
+A question can close or its conversation can fail during those five seconds.
+The eventual send still checks it again; the app protocol does not publish a
+separate deferred-send failure event.
+
+## Desktop Inbox — dismissing a permission question is not denying it
+
+Dismiss puts a permission question away without answering it. The call does not
+run, and the model is told `not run: the person put this permission question away
+without answering it`, that nothing was decided, and that it may ask again. That is
+different from `3 deny`, which hands it `denied by the person: <rule>`. A dismissal
+leaves no line in the conversation's decision record, and no turn in which a
+permission was denied, dismissed or left unanswered is read for memory, so neither
+becomes a remembered rule in this or another conversation.
+
+## When a permission answer was saved
+
+Settings can show the time a standing permission answer was saved when codeaf
+recorded it. An older answer with no saved time appears without a date.

@@ -50,7 +50,17 @@ any of the three drift apart.
 | usage_delta | mode | chat or task |
 | usage_delta | input_tokens | provider-reported input tokens since the preceding usage event |
 | usage_delta | output_tokens | provider-reported output tokens since the preceding usage event |
-| usage_delta | total_tokens | the sum of this event's input and output tokens |
+| usage_delta | total_tokens | the sum of this event's measured components, or the provider total with no split for total_only |
+| usage_delta | routing_provider | openrouter, openai, anthropic, google, bedrock, azure, ollama, other, or unknown |
+| usage_delta | model_family | deepseek, claude, gpt, gemini, llama, qwen, kimi, glm, other, or unknown |
+| usage_delta | usage_status | reported, total_only, mixed, estimated, partial, or missing |
+| usage_delta | accounting_source | provider or engine |
+| usage_delta | estimated_input_tokens | estimated input tokens for a missing provider count |
+| usage_delta | estimated_output_tokens | estimated observed output tokens for a missing provider count |
+| usage_delta | estimated_total_tokens | the sum of this event's estimated input and output tokens |
+| usage_delta | estimate_method | utf8_bytes_4_v1 |
+| usage_delta | estimate_scope | text_only, observed_partial, multimodal_input, or unknown |
+| usage_delta | usage_receipt | sha256 of the session and local receipt identity; groups estimates with later provider receipts |
 | session_ended | mode | chat or task |
 | session_ended | duration | a band: under 1m, 1-5m, 5-30m, 30m-2h, 2h or more |
 | session_ended | turns | a count band |
@@ -67,8 +77,14 @@ any of the three drift apart.
 
 Count bands are 0, 1, 2-5, 6-20, 21-100 and 100+. Dollar bands are 0, under
 0.01, 0.01-0.1, 0.1-1, 1-10 and 10+.
-Each numeric usage delta is written when provider accounting arrives, including
-tokens read from cache once. Missing usage contributes no event. Deltas, rather
+Streaming requests ask compatible APIs for token usage with `stream_options.include_usage`.
+Connected Ollama services are classified as `ollama`, including remote runners;
+other local or custom APIs remain `other`. Counts depend on the API returning
+a usage block. Missing counts may carry separately labeled byte-based estimates;
+these never replace provider-reported fields or enter billing.
+
+Each provider usage receipt is appended locally before provider accounting returns, including
+tokens read from cache once. Missing token components carry `estimated_*` fields when text observations permit an estimate, otherwise remain absent. `usage_status` distinguishes reported, total-only, mixed, estimated, partial, and missing. A missing receipt never invents a measured zero total. Routing categories follow the actual attempt, including an explicitly authorized billing-door switch and any later generation receipt. Bounded routing and model-family categories describe reported usage without sending exact model names or endpoint addresses. Hosted engines currently report aggregate turn deltas with unknown routing and family, labelled `accounting_source = engine`; those aggregates are not per-call receipts and can be lost before a turn ends. Deltas, rather
 than repeated session totals, make the stream safe to sum while a run is open.
 
 first_run carries only the every-event properties and is sent once per
@@ -82,7 +98,7 @@ ids never leave this machine.
 
 Prompts, model replies, code, file names, paths, repo or directory names, git
 remotes, hostnames, usernames, IP addresses, environment values, API keys,
-email addresses, model names, error text, panic messages. A test builds every
+email addresses, exact model names, custom model names, error text, panic messages. Public model-family categories are sent as described above. A test builds every
 event from inputs stuffed with exactly these and fails if any of them reach
 the marshalled output.
 
@@ -93,7 +109,7 @@ per request, every 30 seconds while a session is open and once more when it
 ends. Nothing older than 7 days is sent and at most 1000 lines are kept. An
 event whose version is unknown is dropped at send time and never leaves the
 machine. The spool is plain JSON lines, so what has not left yet can be read
-with any editor.
+with any editor. A local warning reports storage failures or counts discarded by the age/size limits; it contains no event contents. These warnings do not establish how many tokens were lost.
 
 ## Turning it off
 
@@ -117,7 +133,7 @@ and neither does a test binary.
 ## The Model Pool is a second stream, under its own switch
 
 The usage counts are not the only thing this binary sends to AgentField. With
-`model_pool` set to `on` — the default — a judge scores each crew seat after a
+`model_pool` explicitly set to `on` — it defaults to `off` — a judge scores each crew seat after a
 task lands, and one row per seat leaves for
 `https://codeaf.agentfield.ai/pool/v1/rows`: the model slug that held the
 seat, the judge's slug, the seat (the worker, checker or planner, spelled on the wire as `worker`,
@@ -135,16 +151,32 @@ judge at all). `codeaf pool status` says how many rows wait to leave for the
 pool; this page describes both streams, so "what is collected" is answered
 for everything the binary sends.
 
-## Download counts
+## Estimates and recovered receipts
 
-The download numbers this repository reports come from public GitHub release
-data: the GitHub API publishes a cumulative download count for every asset on
-a release, and a daily scheduled workflow reads those counts and sends one
-event per binary asset to PostHog (`codeaf:release_downloads`). No code in
-the binary is involved, nothing is collected from the person downloading, and
-the only facts in the event are the release tag, the asset's platform, and
-the count GitHub already shows on the release page. Sidecar files such as
-`checksums.txt` are not counted. The workflow lives in
-`.github/workflows/release-downloads.yml`; the script behind it is
-`scripts/release_downloads.py`, and running it with `--dry-run` prints the
-batch it would send.
+See [Model usage accounting](model-usage-accounting.md) for the estimator,
+limitations, privacy fields, receipt-aware PostHog query and deployment order.
+A later provider receipt supersedes each measured component's earlier estimate by `usage_receipt`;
+raw estimates and recovered measurements must not be added together. Estimates
+never change billing, response usage or token limits.
+The receipt key includes the physical attempt's identity so separate answers
+stay separate even when a compatible service reuses a generation id.
+Generation ids are trimmed before both observations and recovery. A one-sided
+recovery leaves the other component unknown; a cost-only receipt adds no token
+event. Invalid or unsafe counts and sums are omitted, and estimates require a
+receipt identity. The final status describes the components actually emitted.
+
+Native `input_tokens`/`output_tokens` aliases now supply measured counts where
+they previously stayed zero. Native cache reads and writes are included in
+prompt tokens, matching the canonical cache-inclusive prompt convention.
+Provider cost is banked unchanged; the provider billing boundary does not
+calculate a token price when cost is absent. Estimates never supply a price.
+Unmetered answers from a direct service retain the prior no-lookup behavior,
+including overflow answers; their telemetry still follows the actual attempt.
+
+Connected services request streaming usage with `stream_options.include_usage`.
+An explicit unsupported-option response on HTTP 400 or 422 retries once without
+that option; later calls to that endpoint omit it. Unrelated errors do not turn
+the option off. The default router road keeps its existing `usage.include`
+request and sends no `stream_options`.
+Independent reasoning or parameter repairs can compose with this fallback;
+each distinct repair is used at most once in the repair chain.

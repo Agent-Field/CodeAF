@@ -9,12 +9,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 )
 
 // ── THE HOME PLACE ──────────────────────────────────────────────────────────
 //
-// THIS FILE IS HOME AS A PLACE (docs/design/home-rethink/ARCHITECTURE.md): the
+// THIS FILE IS HOME AS A PLACE: the
 // switcher it reads, the verbs its rows offer, and the card beside a typed
 // search. The reading is switcher.go's and is PURE; the frame
 // around it is the router's and knows no place by name; nothing here switches on
@@ -64,12 +63,12 @@ import (
 // reading twice.
 //
 // THE READING IS switcher.go's AND THIS FILE OWNS ONLY THE WIRING. [readSwitcher]
-// is pure — a world, the standing bands, a look stamp and a clock in, a list of
-// lines out — and everything this file does is turn those lines into lines of
-// home's own column so that every door, card, digit and key that already worked
-// on a conversation or a standing item goes on working on it untouched. A
-// switcher row for a conversation IS a [homeSession] row; a switcher row for a
-// watch IS a [homeItem] row, painted from the panel cell it wears (homegrid.go).
+// is pure — a world, the automations the watcher last read, a look stamp and a
+// clock in, a list of lines out — and everything this file does is turn those
+// lines into lines of home's own column so that every door, card, digit and key
+// that already worked on a conversation goes on working on it untouched. A
+// switcher row for a conversation IS a [homeSession] row, painted from the
+// panel cell it wears (homegrid.go).
 //
 // AND TYPING IS UNTOUCHED. The moment there is something in the box the column
 // is [homeView.buildWorld]'s drop-up again, ranked by [homeRank], with `ask
@@ -126,7 +125,7 @@ func (h *homeView) switchExchanges() []homeLine {
 // this screen is taken.
 //
 // ON HOME'S OWN BEAT AND NEVER ON A DRAW. There is SQLite behind that seam
-// (place_memory.go's [memoryStore]), and the law every home reader is held to is
+// (place_memories.go's [memoryStore]), and the law every home reader is held to is
 // that a draw never touches a disk (tui3.go). A window with no store, or a store
 // that could not be read, answers nothing — and the ledger then draws no memory
 // line at all, which is the emptiness law rather than a gap.
@@ -190,18 +189,7 @@ func (a *app) homeRowVerbs() []verb {
 	if line.cell != nil && line.cell.row != nil {
 		return a.homeReadingVerbs(line, *line.cell.row)
 	}
-	// A ROW THE TYPED SURFACE BUILT, WHICH THE READING NEVER SAW. Under a query
-	// the column is [homeRank]'s drop-up and a standing item's row is the one
-	// thing on it with verbs — the two actions home has been ADVERTISING on such
-	// a row without binding (`homeItemActions`, homestanding.go), bound to ctrl+e
-	// and ctrl+x, which the line never named, and whose bare `p` and `s` typed.
-	if !line.standsForItem() {
-		return nil
-	}
-	return []verb{
-		{key: 'p', word: homeItemPauseWord, do: func() tea.Cmd { return a.homeItemWrite(line, standing.StatusPaused) }},
-		{key: 's', word: homeItemStopWord, do: func() tea.Cmd { return a.homeItemWrite(line, standing.StatusRetired) }},
-	}
+	return nil
 }
 
 // homeReadingVerbs is [switcherVerbsFor]'s verbs for one row, less the ones
@@ -221,10 +209,15 @@ func (a *app) homeReadingVerbs(line homeLine, row switcherRow) []verb {
 		if row.gone && v.answer == "" && (v.key == 'n' || v.key == 'o') {
 			continue
 		}
-		if v.key == 'x' && row.kind == switcherConversation && (row.session.Archived || line.cell != nil && line.cell.closed) {
-			v.word = "reopen"
-		}
+
 		verbs = append(verbs, a.homeSwitchVerb(line, row, v))
+	}
+	// THE COPIES COME FROM THE DIRECTORY'S READING, NOT FROM THE SWITCHER'S ROW,
+	// so they are the one verb this function names itself: the reading of the
+	// row has no way to know them, and the cell that carries them is the same
+	// row the strip is about (homepanel_continue.go's [app.keptTurnsVerb]).
+	if v, ok := a.keptTurnsVerb(line); ok && row.kind == switcherConversation {
+		verbs = append(verbs, v)
 	}
 	return verbs
 }
@@ -248,23 +241,25 @@ func (a *app) homeSwitchVerb(line homeLine, row switcherRow, v switcherVerb) ver
 			return cmd
 		}
 	case v.key == 'x':
-		do = func() tea.Cmd { return a.homeArchiveRow(row.session) }
+		do = func() tea.Cmd { return a.conversationDeleteOpen(row.session.Transcript, homeName(row.session)) }
 	case v.key == 'n':
 		do = func() tea.Cmd { return a.homeStartInProject(homeWhere(line)) }
 	case v.key == 'o':
 		do = func() tea.Cmd { return a.homeOpenFolder(row.session) }
 	case v.key == 'c' && row.kind == switcherConversation:
 		do = func() tea.Cmd { return a.homeCopyName(row.session) }
-	case v.key == 'p':
-		do = func() tea.Cmd { return a.homeItemWrite(line, standing.StatusPaused) }
-	case v.key == 'r':
-		do = func() tea.Cmd { return a.homeItemWrite(line, standing.StatusActive) }
 	}
 	return verb{key: v.key, word: v.word, do: do}
 }
 
 // homeArchiveRow closes the same tab the row names, keeping its work and draft.
 // Reopening returns through the normal conversation door, restoring the tab too.
+//
+// NO KEY REACHES IT ANY MORE. `ctrl+e` and the strip's `x` on a conversation's
+// row became the delete confirmation (#1750, [app.conversationDeleteOpen]), and
+// home has had no archive key since. It stays because the tests make their
+// closed rows with it — a closed row is still a state home draws, dimmed, and
+// still reopens on `enter` ([app.homeOpenLine]).
 func (a *app) homeArchiveRow(row session.SessionRow) tea.Cmd {
 	if a.homeConversationClosed(row) {
 		return a.homeOpenLine(homeLine{kind: homeSession, row: row})
@@ -379,10 +374,25 @@ func (placeHome) close(a *app)        { a.dropHome() }
 // body is home's own column, and the pane map beside it: two facts per row, so
 // the hit is a [homeMark] rather than a line number.
 func (placeHome) body(a *app, width, room int) []placeRow {
+	// A QUESTION ABOUT A CHAT ON ANOTHER MACHINE TAKES THE BODY when there is no
+	// column to draw its card in (homepanel_continue.go's [app.machineScreen]).
+	if screen := a.machineScreen(width); screen != nil {
+		rows := make([]placeRow, len(screen))
+		for i, text := range screen {
+			rows[i] = placeRow{text: text, hit: homeMark{line: -1, pane: -1}}
+		}
+		return rows
+	}
 	// AT REST THE BODY IS THE GRID (homegrid.go), and its shape is settled
 	// before it is drawn: the column count, the width and the room all decide
 	// which rows exist — a whisper wraps at its column's width — so any of them
 	// moving is a rebuild, and the lines are made again only when one moved.
+	_, stacked := a.homeStacked()
+	var strip []placeRow
+	if (!a.home.searching() || a.addMachine.open) && !a.home.phone && !stacked {
+		strip = a.standingStrip(width, room)
+	}
+	room -= len(strip)
 	if cols := homeGridCols(width); !a.home.searching() && !a.home.phone &&
 		(room != a.home.room || cols != a.home.cols || width != a.home.gridWidth) {
 		a.home.room, a.home.cols, a.home.gridWidth = room, cols, width
@@ -390,8 +400,8 @@ func (placeHome) body(a *app, width, room int) []placeRow {
 	}
 	// AN ERRAND HOLDING THE KEYBOARD STACKS OVER THE GRID, which has no pane
 	// column to draw it in ([app.homeStacked]); [app.homeBody] draws that shape.
-	if _, stacked := a.homeStacked(); a.home.gridOn() && !stacked {
-		return a.homeGridRows(width, room, a.pal)
+	if a.home.gridOn() && !stacked {
+		return append(a.homeGridRows(width, room, a.pal), strip...)
 	}
 	left, right := homeColumns(width)
 	// THE HEIGHT REACHES THE READING HERE AND NOWHERE ELSE. It is the same law
@@ -413,7 +423,7 @@ func (placeHome) body(a *app, width, room int) []placeRow {
 			hit:  homeMark{line: drawn.hit, pane: drawn.pane},
 		})
 	}
-	return rows
+	return append(rows, strip...)
 }
 
 // ownFrame is home's own, for two reasons and not one. Below sixty columns this
@@ -497,7 +507,7 @@ func (placeHome) rowID(a *app) string {
 	if !ok {
 		return ""
 	}
-	parts := []string{strconv.Itoa(int(line.kind)), line.project, line.dir, line.row.Transcript, line.item.ID}
+	parts := []string{strconv.Itoa(int(line.kind)), line.project, line.dir, line.row.Transcript}
 	if line.ex != nil {
 		parts = append(parts, line.ex.id)
 	}
@@ -523,6 +533,11 @@ func (placeHome) box(a *app) *editor {
 func (placeHome) about() string { return "what wants you and what is running" }
 
 func (placeHome) hint(a *app) string { return a.homeHint() }
+
+// showsOffer is YES: home draws the offer's own keys row where it is up, in
+// place of the resting hint ([app.homeFootLine], hometip.go), so a release
+// waiting on an answer is answerable from home as it is from a conversation.
+func (placeHome) showsOffer(a *app) bool { return true }
 
 // changed is ZERO AND THAT IS THE DESIGN. Home is where the "since you left"
 // ledger is DRAWN, in sentences that say what happened and open the place it
@@ -571,6 +586,10 @@ func (placeHome) key(a *app, msg tea.KeyPressMsg) tea.Cmd {
 // while the cursor is on that exchange's row, so walking away can never leave
 // the arrows moving a pane nobody is looking at ([app.settleExchangeFocus]).
 func (placeHome) owns(a *app, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if a.pair.open {
+		return a.pairKey(msg), true
+	}
+
 	if cmd, took := a.homeSheetKeyFirst(msg); took {
 		return cmd, true
 	}
@@ -583,6 +602,21 @@ func (placeHome) owns(a *app, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	// chord at all — there is no `alt` on a phone to press.
 	if cmd, took := a.placeTargetKey(msg); took {
 		return tea.Batch(cmd, a.syncHomeCompletion(true)), true
+	}
+	// AND THE ADD-MACHINE CARD'S CHORD, which is the router's to swallow unless
+	// it is claimed here: where the card is drawn, or to explain why moving
+	// chats is unavailable before the router quietly swallows the chord.
+	if msg.String() == addMachineKey && (a.addMachineWanted() || a.cellsUnavailable != "") {
+		return a.toggleAddMachine(), true
+	}
+	if cmd, took := a.addMachineInputKey(msg); took {
+		return cmd, true
+	}
+	if cmd, took := a.resumeKeyHandler(msg.String()); took {
+		return cmd, true
+	}
+	if msg.String() == deviceKey && a.devicesWanted() {
+		return a.bringWork(), true
 	}
 	a.settleExchangeFocus()
 	ex := a.paneExchange()
@@ -599,4 +633,17 @@ func (placeHome) owns(a *app, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	a.sweepExchanges()
 	a.touch()
 	return cmd, true
+}
+
+func (placeHome) caretRow(a *app, width int, rows []placeRow) (int, int, bool) {
+	if !a.addMachineWanted() || !a.addMachine.open || !a.addMachine.focused {
+		return -1, 0, false
+	}
+	for i, row := range rows {
+		if mark, ok := row.hit.(homeMark); ok && mark.addMachine == addMachineInput {
+			_, column := a.addMachineLine(width-homeGridMargin, a.pal)
+			return i, homeGridMargin + column, true
+		}
+	}
+	return -1, 0, true
 }

@@ -2,6 +2,7 @@ package tui3
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,12 +31,9 @@ import (
 // window. `behind` describes a position on a screen nobody can see, which makes
 // it furniture; `open` describes what is true.
 
-// NO DOOR ONTO A CONVERSATION IS EVER REFUSED FOR HOW MANY ARE ALREADY OPEN.
-// There was a cap — eight — and its own comment said that a cap hit in practice
-// by somebody who was not testing it is evidence the number is wrong. It was hit
-// in a day of ordinary use, and the owner's ruling on 2026-08-31 was to remove
-// the limit rather than to raise it: "that is pointless". That ruling stands, and
-// nothing below is a limit: the fiftieth `/new` opens exactly like the first.
+// NO DOOR ONTO A CONVERSATION IS REFUSED FOR HOW MANY ARE ALREADY OPEN.
+// Quiet conversations can be released to bound resources without imposing a
+// limit on the number of conversations a person can start.
 //
 // WHAT ONE OPEN CONVERSATION COSTS is what it always was — a few goroutines, its
 // transcript, one file descriptor, a five-second presence tick and its
@@ -99,7 +97,8 @@ type kept struct {
 // since been closed finds nothing in the map and does nothing at all — the same
 // shape a stale generation has, needing no new rule.
 type behindStirMsg struct {
-	key string
+	key       string
+	chatStart *session.ChatStart
 	// quiet is a stir that is ONLY a redraw: the conversation said something
 	// that changes what it is CALLED and nothing about what it is doing. It is a
 	// separate bit rather than a second lane because the banner rules
@@ -250,9 +249,61 @@ type behindWatch struct {
 	// cancellation snapshot. Painting reads only the atomic working flag.
 	live map[uint64]struct{}
 	// The surface snapshots only this conversation’s replayed cancellation IDs.
-	workMu  sync.Mutex
-	jobs    map[int]struct{}
-	jobbing atomic.Bool
+	workMu      sync.Mutex
+	jobs        map[int]struct{}
+	completions []heldCompletion
+	jobbing     atomic.Bool
+	// notices are the lines this conversation said to the person while it was
+	// out of sight that NO RECORD CARRIES — memory's notices
+	// ([session.Event.Unrecorded]). A turn's events and the transcript are
+	// redrawn when the person comes back; these are not, so this watcher keeps
+	// them and the surface files them with the conversation's parked receipts
+	// ([app.keepHeldNotices]). A turn's own lines are held apart in turnNotices
+	// until that turn ends, because a person who comes back while it is still
+	// running is shown them again by the turn's own replay.
+	noticeMu    sync.Mutex
+	notices     []string
+	turnNotices []string
+}
+
+// holdNotice keeps one unrecorded line said while nobody is looking. The same
+// words held twice are one line: an adopted stream replays its turn.
+func (w *behindWatch) holdNotice(text string) {
+	w.noticeMu.Lock()
+	defer w.noticeMu.Unlock()
+	if !slices.Contains(w.notices, text) {
+		w.notices = append(w.notices, text)
+	}
+}
+
+// holdTurnNotice keeps one unrecorded line a turn said, until that turn ends.
+func (w *behindWatch) holdTurnNotice(text string) {
+	w.noticeMu.Lock()
+	defer w.noticeMu.Unlock()
+	w.turnNotices = append(w.turnNotices, text)
+}
+
+// turnNoticesLanded moves an ended turn's lines in with the rest.
+func (w *behindWatch) turnNoticesLanded() {
+	w.noticeMu.Lock()
+	landed := w.turnNotices
+	w.turnNotices = nil
+	w.noticeMu.Unlock()
+	for _, text := range landed {
+		w.holdNotice(text)
+	}
+}
+
+// takeNotices hands the held lines to the surface, once.
+func (w *behindWatch) takeNotices() []string {
+	if w == nil {
+		return nil
+	}
+	w.noticeMu.Lock()
+	defer w.noticeMu.Unlock()
+	taken := w.notices
+	w.notices = nil
+	return taken
 }
 
 // noteTask folds one task notice into [behindWatch.tasking], and reports whether
@@ -275,6 +326,11 @@ func (w *behindWatch) noteTask(notice *session.TaskNotice) bool {
 	}
 	w.workMu.Lock()
 	defer w.workMu.Unlock()
+	_, wasLive := w.live[notice.ID]
+	completed := wasLive && taskCompletionState(notice.State) && notice.Parent == 0
+	if completed && (notice.Crew == nil || strings.TrimSpace(notice.Crew.Stopped) == "") {
+		w.completions = append(w.completions, heldCompletion{task: notice.ID, incomplete: notice.State == session.TaskFailed})
+	}
 	switch notice.State {
 	case session.TaskRunning, session.TaskQueued:
 		if w.live == nil {
@@ -286,7 +342,7 @@ func (w *behindWatch) noteTask(notice *session.TaskNotice) bool {
 	default:
 		return false
 	}
-	return w.tasking.Swap(len(w.live) > 0) != (len(w.live) > 0)
+	return w.tasking.Swap(len(w.live) > 0) != (len(w.live) > 0) || completed
 }
 
 // stir asks the surface to look, unless it has already been asked.
@@ -504,6 +560,7 @@ func (w *behindWatch) run() {
 		if turnStop != nil {
 			turnStop()
 		}
+		w.turnNoticesLanded()
 		turn, turnStop = next, stop
 		// A TURN STARTING IS THE ONE SIGNAL EDGE WITH NO CLOSE BEHIND IT: the
 		// end of a stream stirs below, but the opening of one reached here
@@ -555,6 +612,11 @@ func (w *behindWatch) run() {
 			if w.noteTask(ev.Task) || w.noteJob(ev.Job) {
 				w.stir()
 			}
+			// AND A LINE NO RECORD CARRIES is kept for the person's return.
+			if ev.Kind == session.EventNotice && ev.Unrecorded && ev.Text != "" {
+				w.holdNotice(ev.Text)
+				w.stirName()
+			}
 		case _, ok := <-titles:
 			if !ok {
 				titles = nil
@@ -580,13 +642,24 @@ func (w *behindWatch) run() {
 			// another turn is still being drained replaces it, which is the
 			// session's own arrangement: a wake is handed over between turns.
 			replaceTurn(stream, nil)
-		case _, ok := <-turn:
+		case ev, ok := <-turn:
+			if ok && ev.Kind == session.EventChatStart && ev.ChatStart != nil {
+				select {
+				case w.out <- behindStirMsg{key: w.key, chatStart: ev.ChatStart}:
+				case <-w.quit:
+					return
+				}
+			}
+			if ok && ev.Kind == session.EventNotice && ev.Unrecorded && ev.Text != "" {
+				w.holdTurnNotice(ev.Text)
+			}
 			if !ok {
 				turn = nil
 				if turnStop != nil {
 					turnStop()
 					turnStop = nil
 				}
+				w.turnNoticesLanded()
 				// A TURN FINISHED IN A CONVERSATION NOBODY IS LOOKING AT. It
 				// landed in its own journal and moved nothing on screen; the
 				// banner is the whole of what tells the person.
@@ -645,9 +718,16 @@ func (a *app) stirLane() tea.Cmd {
 func (a *app) behindStir(note behindStirMsg) tea.Cmd {
 	next := waitStir(a.stirs)
 	held := a.behind[note.key]
+	if note.chatStart != nil && note.key == a.frontTabKey() {
+		return tea.Batch(next, a.startRequestedChat(note.chatStart, a.agent))
+	}
 	if held == nil {
 		return next
 	}
+	if note.chatStart != nil {
+		return tea.Batch(next, a.startRequestedChat(note.chatStart, held.conv.Agent))
+	}
+	a.keepHeldNotices(held)
 	// A CONVERSATION THAT HAS JUST NAMED ITSELF IS A REDRAW AND NOTHING ELSE.
 	// The tab reads the name off the agent on the frame ([hopRawTitle]), so the
 	// frame IS the whole of the refresh; every line below is about work landing,
@@ -675,6 +755,15 @@ func (a *app) behindStir(note behindStirMsg) tea.Cmd {
 		return tea.Batch(next, a.takeOverKept(note.key, held))
 	}
 	landed := held.watch.took()
+	requiresPerson := needsPerson(held.conv.Agent)
+	for _, completion := range held.watch.takeCompletions() {
+		if !requiresPerson {
+			a.queueCompletionToast(held.conv.SessionFile, 0, completion.task, completion.process, completion.incomplete)
+		}
+	}
+	if requiresPerson && a.completionToast.file == held.conv.SessionFile {
+		a.dismissCompletionToast()
+	}
 	var parked tea.Cmd
 	continued := false
 	if landed && held.side != nil && len(held.side.parks) > 0 {
@@ -689,14 +778,18 @@ func (a *app) behindStir(note behindStirMsg) tea.Cmd {
 	a.touch()
 	var banner tea.Cmd
 	switch {
-	case needsPerson(held.conv.Agent):
+	case requiresPerson:
 		// A QUESTION IN A CONVERSATION NOBODY IS LOOKING AT. The presence file
 		// says `waiting on you` to every other window on the machine and to
 		// home; this is what says it to the person sitting here, who is looking
 		// at a different conversation in the same terminal.
 		banner = a.notifyBehind(held, notifyAskWord)
 	case landed && !continued:
-		banner = a.notifyBehind(held, notifyDoneWord)
+		if a.focused {
+			a.queueReplyToast(held.conv.SessionFile)
+		} else {
+			banner = a.notifyBehind(held, notifyDoneWord)
+		}
 	}
 	// NO FINISHED BANNER FOR AN ANSWER THAT IMMEDIATELY CONTINUES. The finished
 	// counter still advances because the tab truthfully reports how many turns
@@ -1037,6 +1130,9 @@ func (a *app) holding(file string) bool {
 // conversation in the keeper is not something to open. It is something to look
 // at again.
 func (a *app) bringForward(file string) (cmd tea.Cmd, owned bool) {
+	if !a.homeTakeOpening {
+		a.abandonAutomaticTake()
+	}
 	if a.startingChat() {
 		back := a.parkChatStart()
 		defer func() { cmd = tea.Batch(back, cmd) }()
@@ -1057,6 +1153,7 @@ func (a *app) bringForward(file string) (cmd tea.Cmd, owned bool) {
 	}
 	delete(a.behind, key)
 	held.watch.stop()
+	a.keepHeldNotices(held)
 	// THE SIGNAL OF THE CONVERSATION BEING HELD is read here, while it is still
 	// the front — the detach forgets it a line later. See [app.stowHeld].
 	turnInFlight := a.state == stateWorking
@@ -1065,6 +1162,19 @@ func (a *app) bringForward(file string) (cmd tea.Cmd, owned bool) {
 	cmd = tea.Batch(parked, a.attachConversation(held.conv, held.side))
 	a.rememberOpen(key)
 	return cmd, true
+}
+
+// keepHeldNotices files the lines a held conversation said while it was out of
+// sight ([behindWatch.takeNotices]) with its parked receipts, which are drawn
+// in that conversation when the person brings it back ([app.attachConversation])
+// rather than in whichever one is on screen now. It is said on every stir and
+// once more as the watcher stops on the way forward, so a line that arrived
+// between the two is not lost.
+func (a *app) keepHeldNotices(held *kept) {
+	if held == nil || held.side == nil {
+		return
+	}
+	held.side.parkNotes = append(held.side.parkNotes, held.watch.takeNotices()...)
 }
 
 // openBeside opens a transcript in ITS OWN workspace and puts the conversation
@@ -1128,6 +1238,7 @@ func (a *app) startBeside(workspace string) (tea.Cmd, string) {
 // takeBeside is the two lines both doors above end in: the conversation on
 // screen steps aside and goes on running, and the new one takes the surface.
 func (a *app) takeBeside(conv Conversation) tea.Cmd {
+	a.moveTakeDraft(conv)
 	// The name of what is being left, read while it is still in front, and said
 	// afterwards on a door that could not keep it (below). Notes are cleared by
 	// the detach, so this is remembered rather than written now.
@@ -1151,14 +1262,11 @@ func (a *app) takeBeside(conv Conversation) tea.Cmd {
 		}
 	}
 	cmd := tea.Batch(parked, a.attachConversation(conv, nil))
-	if a.shared {
-		a.restoreDraft()
-	}
 	if key := a.convKey(conv.SessionFile); key != "" {
 		a.rememberOpen(key)
 	}
 	if conv.Notice != "" {
-		a.note(conv.Notice)
+		eachLine(conv.Notice, a.note)
 	}
 	// AND A DOOR THAT DID NOT ACTUALLY OPEN ONE BESIDE SAYS SO. Every caller of
 	// this function promises the conversation on screen goes on running; over a
@@ -1195,6 +1303,7 @@ func (a *app) lastConversation() tea.Cmd {
 	if !ok {
 		return nil
 	}
+	a.teamViewSet("")
 	cmd, _ := a.bringForward(a.behind[key].conv.SessionFile)
 	return cmd
 }
@@ -1213,7 +1322,27 @@ func (a *app) closeFront() (tea.Cmd, bool) {
 // arrived, and "you closed this conversation" and "another window took it" are
 // two different sentences to be owed (internal/session's stopcause.go).
 func (a *app) closeFrontFor(door session.StopDoor) (tea.Cmd, bool) {
-	return a.leaveFront(func(agent Agent) { a.endAgentFor(agent, door) }, true)
+	address := a.syncService
+	name := a.sessionName()
+	if name == "" {
+		name = a.place
+	}
+	var leaving Agent
+	cmd, more := a.leaveFront(func(agent Agent) { leaving = agent }, true)
+	if !more || leaving == nil {
+		return cmd, more
+	}
+	a.conversationClosing = true
+	a.retainSavingDurability([]Agent{leaving})
+	desk := a.outsideDesk
+	return tea.Batch(cmd, closeConversationLater(leaving, door, a.saveFailure, a.closingStarted, func(err error) {
+		desk.Say(name + ": " + closeSaveWords(err, false, address))
+	}, address, func(lines []string) {
+		for i, line := range lines {
+			lines[i] = name + ": " + line
+		}
+		desk.saving(lines)
+	})), true
 }
 
 // stepBackFront is the same act for a window that is NOT ending anything: another
@@ -1243,8 +1372,7 @@ func (a *app) endAgent(agent Agent) { a.endAgentFor(agent, session.StopByLeaving
 // CONVERSATION to go, not for the reply to be thrown away — so the engine owes
 // them a sentence about the answer that never came.
 func (a *app) endAgentFor(agent Agent, door session.StopDoor) {
-	agent.InterruptFor(door)
-	if err := agent.Close(); err != nil {
+	if err := leaveAgentFor(agent, door); err != nil {
 		a.note("close failed: " + err.Error())
 	}
 }
@@ -1264,6 +1392,7 @@ func (a *app) leaveFront(let func(Agent), say bool) (tea.Cmd, bool) {
 	held := a.behind[next]
 	delete(a.behind, next)
 	held.watch.stop()
+	a.keepHeldNotices(held)
 	leaving, file := a.agent, a.file
 	a.forget(a.convKey(file))
 	// AND THE CORRECTIONS IT WAS STILL WAITING ON GO WITH IT, BEFORE ITS RECORD IS
@@ -1318,6 +1447,17 @@ func (a *app) leaveFront(let func(Agent), say bool) (tea.Cmd, bool) {
 // serial quit would get slower the more of them somebody had open; this one
 // does not.
 func (a *app) leaveEverything() {
+	a.leavingWork()()
+}
+
+// leavingWork captures surface state before any engine work leaves the loop.
+// The returned work owns only the captured agents and thread-safe callbacks.
+func (a *app) leavingWork() func() {
+	a.outsideDesk.finishSaving(a.savingNotices)
+	if a.stopSealNotice != nil {
+		a.stopSealNotice()
+		a.stopSealNotice = nil
+	}
 	agents := make([]Agent, 0, len(a.behind)+1)
 	if a.agent != nil {
 		agents = append(agents, a.agent)
@@ -1330,26 +1470,94 @@ func (a *app) leaveEverything() {
 		delete(a.behind, key)
 	}
 	a.prev = nil
-	var wg sync.WaitGroup
-	for _, agent := range agents {
-		wg.Add(1)
-		go func(agent Agent) {
-			defer wg.Done()
-			leaveAgent(agent)
-		}(agent)
+	type errandClose struct {
+		agent   Agent
+		working bool
 	}
-	wg.Wait()
+	var errands []errandClose
+	for _, ex := range a.exchanges {
+		if ex != nil && !ex.filed {
+			ex.filed = true
+			errands = append(errands, errandClose{agent: ex.agent, working: ex.working})
+		}
+	}
+	departures := a.retainSavingDurability(agents)
+	errandsDone := make([][]func(error), len(errands))
+	for i, ex := range errands {
+		errandsDone[i] = a.retainSavingDurability([]Agent{ex.agent})
+	}
+	a.exchanges, a.home.exchanges = nil, nil
+	waitForRelease, report, savingNotices := a.waitForRelease, a.saveFailure, a.savingNotices
+	return func() {
+		waitRelease := waitForRelease != nil && waitForRelease()
+		var wg sync.WaitGroup
+		for i, agent := range agents {
+			wg.Add(1)
+			go func(agent Agent) {
+				complete := func(err error) {
+					if savingNotices != nil {
+						savingNotices(takeSavingNotices(agent))
+					}
+					if len(departures) > i {
+						departures[i](err)
+					}
+				}
+				defer wg.Done()
+				if waitRelease {
+					if hosted, ok := agent.(interface{ DetachAndWait() error }); ok {
+						err := hosted.DetachAndWait()
+						complete(err)
+						if err != nil && report != nil {
+							report(err)
+						}
+						return
+					}
+				}
+				err := leaveAgentError(agent)
+				complete(err)
+				if err != nil && report != nil {
+					report(err)
+				}
+			}(agent)
+		}
+		for i, ex := range errands {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if ex.working {
+					ex.agent.InterruptFor(session.StopByLeaving)
+				}
+				err := ex.agent.Close()
+				if len(errandsDone[i]) > 0 {
+					errandsDone[i][0](err)
+				}
+				if err != nil && report != nil {
+					report(err)
+				}
+			}()
+		}
+		wg.Wait()
+	}
 }
 
 // leaveAgent takes this terminal off one conversation: a detach where the work
 // outlives the window, and the ordinary interrupt-and-close where it does not.
 func leaveAgent(agent Agent) {
+	_ = leaveAgentError(agent)
+}
+
+func leaveAgentError(agent Agent) error {
 	if hosted, ok := agent.(detachable); ok {
-		_ = hosted.Detach()
-		return
+		return hosted.Detach()
 	}
 	agent.InterruptFor(session.StopByLeaving)
-	_ = agent.Close()
+	return finishAgentSaving(agent, agent.Close())
+}
+
+// Permanent deletion closes the owner rather than detaching its view.
+func leaveAgentFor(agent Agent, door session.StopDoor) error {
+	agent.InterruptFor(door)
+	return finishAgentSaving(agent, agent.Close())
 }
 
 // leaveOffFrame is [leaveAgent] started away from the caller. Detach and
@@ -1625,4 +1833,32 @@ func (a *app) keptQuiet(held *kept, now time.Time) bool {
 	// And it has to have been left alone for long enough that letting go of it is
 	// not a surprise. An undated sidecar is not evidence of age, so it waits.
 	return !side.since.IsZero() && now.Sub(side.since) >= keptIdleGrace
+}
+
+// retainSavingDurability captures only thread-safe receipt readers, before the
+// update loop forgets the conversations whose closing work remains pending.
+func (a *app) retainSavingDurability(agents []Agent) []func(error) {
+	if a.savingCompatibility != nil {
+		for _, agent := range agents {
+			if receipts, ok := agent.(interface{ SavingReceipts() bool }); ok {
+				a.savingCompatibility(receipts.SavingReceipts)
+			}
+		}
+	}
+	if a.savingDurability == nil {
+		return nil
+	}
+	completed := make([]func(error), 0, len(agents))
+	for _, agent := range agents {
+		// A successful detach is this chat's completed departure, even when
+		// its work stays hosted and no local close receipt is expected.
+		var departed atomic.Bool
+		local := func() bool { return false }
+		if receipt, ok := agent.(interface{ LocalDurable() bool }); ok {
+			local = receipt.LocalDurable
+		}
+		a.savingDurability(func() bool { return departed.Load() || local() })
+		completed = append(completed, func(err error) { departed.Store(err == nil) })
+	}
+	return completed
 }

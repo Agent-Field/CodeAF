@@ -85,7 +85,7 @@ func TestTheTaskPageOpensOnItsKeyAndTakesTheWholeFrame(t *testing.T) {
 	// title row, `history … esc close`, across its head; the router draws the
 	// seven places above the rule and the shared hint line says how to leave, so
 	// a title here would be the frame naming itself twice (pages.go).
-	if !strings.Contains(plain(frame), pageTasks.word()) {
+	if !strings.Contains(plain(frame), navLabel(pageTasks)) {
 		t.Fatalf("the frame is not the tasks place:\n%s", plain(frame))
 	}
 	// The conversation is not drawn under it, and neither is the box a person
@@ -231,7 +231,7 @@ func TestTheTaskPageCommandIsHistoryAndNothingSpellsItTasks(t *testing.T) {
 	// the manual both call it. The COMMAND keeps its own older word — /history
 	// still opens this, and [taskSheetWord] is still what that command is called
 	// — which is why the two are checked apart.
-	if text := taskSheetText(a); !strings.Contains(text, pageTasks.word()) {
+	if text := taskSheetText(a); !strings.Contains(text, navLabel(pageTasks)) {
 		t.Fatalf("the place does not say what it is:\n%s", text)
 	}
 }
@@ -791,7 +791,7 @@ func TestSidebarHeaderStaysWhileRunningWorkScrolls(t *testing.T) {
 	a, _, _ := taskApp(t)
 	a.taskUpdate(update(1, "Ship the port", session.TaskRunning, session.TaskNotice{}))
 	for i := 2; i <= 60; i++ {
-		a.taskUpdate(update(uint64(i), "landed "+itoa(i), session.TaskDone,
+		a.taskUpdate(update(uint64(i), "running "+itoa(i), session.TaskRunning,
 			session.TaskNotice{Merge: mergeWordMerged}))
 	}
 	railOpenAll(a)
@@ -1071,8 +1071,11 @@ func TestTheRostersCursorStopsAtTheLastTaskOfThisConversation(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		drive(t, a, key("down"))
 	}
-	if a.railWhere.id != 2 {
-		t.Fatalf("the walk did not clamp on this conversation's last task: %+v", a.railWhere)
+	if a.railWhere.id != 1 {
+		t.Fatalf("the walk did not clamp on this conversation's last active task: %+v", a.railWhere)
+	}
+	if card := a.doneCardAt(a.doneEntryFor(2)); card == nil || card.status.State != session.TaskDone {
+		t.Fatal("completed result lost while removed from sidebar")
 	}
 	// AND enter DOWN THERE IS STILL A ROOM'S DOOR AND NEVER A RECORD CARD'S. Every
 	// row of this column is a node this conversation holds, so there is no row for
@@ -1082,7 +1085,7 @@ func TestTheRostersCursorStopsAtTheLastTaskOfThisConversation(t *testing.T) {
 	if a.taskSheet.detailOn {
 		t.Fatal("a row of this conversation's work opened a record card")
 	}
-	if a.railWhere.id != 2 {
+	if a.railWhere.id != 1 {
 		t.Fatalf("enter moved the cursor off this conversation's work: %+v", a.railWhere)
 	}
 }

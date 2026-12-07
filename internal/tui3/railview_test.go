@@ -7,7 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 )
 
 // ── WHAT A COLUMN OWES SOMEBODY GLANCING AT IT ──────────────────────────────
@@ -79,18 +78,15 @@ func railLanded(a *app, n int) {
 func TestALandedRowSpendsOneLineOnTheColumn(t *testing.T) {
 	a, _, _ := taskApp(t)
 	railLanded(a, 13)
-
 	text := strings.Join(railText(a, 20), "\n")
 	for i := 1; i <= 13; i++ {
-		if !strings.Contains(text, railBuild(i)) {
-			t.Fatalf("landed job %d is off a twenty-row column:\n%s", i, text)
+		if strings.Contains(text, railBuild(i)) {
+			t.Fatalf("completed task occupies sidebar: %s", text)
 		}
-	}
-	// AND THE HISTORY UNDER THEM IS NOT DRAWN. The log path is what a settled job
-	// used to spend its second row on; it is the hint line's now (see below), and
-	// a column that still drew it would not have fitted the thirteen rows above.
-	if strings.Contains(text, railReportOf(1)) {
-		t.Fatalf("a landed row still spends a line on its own history:\n%s", text)
+		card := a.doneCardAt(a.doneEntryFor(uint64(i)))
+		if card == nil || card.cost != railCostOf(i) {
+			t.Fatalf("result facts lost for %d", i)
+		}
 	}
 }
 
@@ -135,106 +131,28 @@ func TestAQueuedRowStillSaysWhatItWaitsOn(t *testing.T) {
 func TestALandedRowGivesItsBlockToTheHintLine(t *testing.T) {
 	a, _, _ := taskApp(t)
 	railLanded(a, 3)
-	hint := railHint(a, 2)
-	if !strings.Contains(hint, dollars(railCostOf(2))) {
-		t.Fatalf("the hint over a landed row does not say what it cost: %q", hint)
+	if _, ok := railRowFor(a, 20, railBuild(2)); ok {
+		t.Fatal("completed task remains on sidebar")
 	}
-	if strings.Contains(hint, dollars(railCostOf(1))) || strings.Contains(hint, dollars(railCostOf(3))) {
-		t.Fatalf("one row's hint carried its neighbours': %q", hint)
-	}
-	// AND THE POINTER READS THE SAME HINT, on the row the pointer is on.
-	_, y := marginLine(t, a, func(l railLine) bool {
-		return strings.Contains(plain(l.text), railBuild(2))
-	})
-	drive(t, a, tea.MouseMotionMsg{X: a.railLeft() + 3, Y: y})
-	if a.hot.kind != hoverRail || a.hot.id != 2 {
-		t.Fatalf("the pointer on the row resolved to %+v", a.hot)
-	}
-	if got := a.sideHoverWords(); got != hint {
-		t.Fatalf("the pointer's hint %q is not the row's %q", got, hint)
+	card := a.doneCardAt(a.doneEntryFor(2))
+	if card == nil || card.cost != railCostOf(2) || card.merge != mergeWordMerged {
+		t.Fatalf("completed task details lost: %+v", card)
 	}
 }
 
 // ── 2. the sections do not fight for space ──────────────────────────────────
 
-// THE STANDING SECTION KEEPS ITS ROWS UNDER A ROSTER OF ANY LENGTH. This is the
-// screenshot's second defect: the orders that govern the conversation were
-// reachable only by scrolling past every landed job in the session.
-func TestTheStandingSectionIsNotStarvedByALongRoster(t *testing.T) {
-	a, _ := marginApp(t,
-		standOrder("p1", "keep the tests green", standing.AltitudeProject),
-		standOrder("p2", "draft the weekly update", standing.AltitudeProject),
-	)
-	railLanded(a, 40)
-
-	rail := marginRail(a)
-	for _, want := range []string{
-		marginDoorWord(marginTaskType),
-		marginStandWord, "keep the tests green", "draft the weekly update",
-		marginDoorWord(marginStandType),
-	} {
-		if !strings.Contains(rail, want) {
-			t.Fatalf("forty landed rows squeezed %q off the column:\n%s", want, rail)
-		}
-	}
-	// AND THE ROSTER STILL HAS THE COLUMN. The block is reserved, not
-	// bottom-anchored: what is left over is the work's, and the work is what a
-	// person opened the column for.
-	shown := 0
-	for i := 1; i <= 40; i++ {
-		if strings.Contains(rail, railBuild(i)) {
-			shown++
-		}
-	}
-	if shown < railWorkFloor {
-		t.Fatalf("the reserved block left the roster %d rows:\n%s", shown, rail)
-	}
-}
-
 // THE HEADER STAYS WHILE THE TASKS SCROLL, and the first row of the list is
 // right under it with no spacer between.
 func TestTheHeaderStaysWhileTheRosterScrolls(t *testing.T) {
 	a, _, _ := taskApp(t)
-	railLanded(a, 40)
+	railActive(a, 40)
 	a.railScroll(12)
 
 	rows := railText(a, 20)
-	if len(rows) < 2 || !strings.Contains(rows[0], sideTasksWord+" 40") ||
+	if len(rows) < 2 || !strings.Contains(rows[0], sideTasksWord) ||
 		strings.TrimSpace(strings.TrimPrefix(rows[1], "│")) == "" {
 		t.Fatalf("the header moved while scrolling:\n%s", strings.Join(rows, "\n"))
-	}
-}
-
-// PAST A HANDFUL THE ORDERS ARE COUNTED RATHER THAN DRAWN, and the count is on
-// the label — the same shape the tasks label already carries its own count in.
-func TestTheStandingLabelCountsTheOrdersItCouldNotDraw(t *testing.T) {
-	orders := make([]standing.Item, 0, marginStandMax+3)
-	for i := 0; i < marginStandMax+3; i++ {
-		orders = append(orders, standOrder("p"+itoa(i), "order number "+itoa(i), standing.AltitudeProject))
-	}
-	a, _ := marginApp(t, orders...)
-
-	rail := marginRail(a)
-	drawn := 0
-	for i := 0; i < marginStandMax+3; i++ {
-		if strings.Contains(rail, "order number "+itoa(i)) {
-			drawn++
-		}
-	}
-	if drawn != marginStandMax {
-		t.Fatalf("the column drew %d orders, want %d:\n%s", drawn, marginStandMax, rail)
-	}
-	if !strings.Contains(rail, marginStandWord+" · 3 "+marginStandMoreWord) {
-		t.Fatalf("the label does not count what it is not showing:\n%s", rail)
-	}
-}
-
-// AND A SECTION SHOWING EVERYTHING IT HAS SAYS NOTHING ABOUT WHAT IT IS NOT
-// HIDING — the emptiness law, applied to a count.
-func TestTheStandingLabelIsBareWhenEveryOrderIsDrawn(t *testing.T) {
-	a, _ := marginApp(t, standOrder("p1", "keep the tests green", standing.AltitudeProject))
-	if rail := marginRail(a); strings.Contains(rail, marginStandMoreWord) {
-		t.Fatalf("a section showing all it has reported on what it is not hiding:\n%s", rail)
 	}
 }
 
@@ -244,7 +162,7 @@ func TestTheStandingLabelIsBareWhenEveryOrderIsDrawn(t *testing.T) {
 // beside it, which is the pointer landing on one list and acting on another.
 func TestTheWheelOverTheColumnScrollsTheColumn(t *testing.T) {
 	a, _, _ := taskApp(t)
-	railLanded(a, 60)
+	railActive(a, 60)
 	drive(t, a, frameMsg{})
 	was, wasOffset := a.railTop, a.offset
 
@@ -270,7 +188,7 @@ func TestTheWheelOverTheColumnScrollsTheColumn(t *testing.T) {
 // whole frame's wheel would have replaced one wrong answer with another.
 func TestTheWheelBesideTheColumnStillScrollsTheConversation(t *testing.T) {
 	a, _, _ := taskApp(t)
-	railLanded(a, 60)
+	railActive(a, 60)
 	for i := 0; i < 30; i++ {
 		typeLine(t, a, "line "+itoa(i))
 	}
@@ -291,12 +209,18 @@ func TestTheWheelBesideTheColumnStillScrollsTheConversation(t *testing.T) {
 // an offset nudged out from under it would be undone by the next layout.
 func TestTheWheelWalksTheCursorWhileTheColumnHoldsTheKeyboard(t *testing.T) {
 	a, _, _ := taskApp(t)
-	railLanded(a, 60)
+	railActive(a, 60)
 	a.railTake(true)
 	was := a.railWhere.id
 
 	drive(t, a, tea.MouseWheelMsg{X: a.railLeft() + 3, Y: a.topHeight() + 3, Button: tea.MouseWheelDown})
 	if a.railWhere.id == was {
 		t.Fatalf("the wheel left the cursor on node %d", was)
+	}
+}
+
+func railActive(a *app, n int) {
+	for i := 1; i <= n; i++ {
+		a.taskUpdate(update(uint64(i), railBuild(i), session.TaskRunning, session.TaskNotice{}))
 	}
 }

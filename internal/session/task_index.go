@@ -60,17 +60,22 @@ package session
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/delegate"
+	"github.com/Agent-Field/codeaf/internal/filememo"
 	"github.com/Agent-Field/codeaf/internal/plandb"
+	"github.com/Agent-Field/codeaf/internal/reportline"
 )
 
 // taskIndexName is the file, in the session directory. One name, shared by
@@ -113,6 +118,9 @@ const (
 // and the cost, because those are the three questions asked about work that is
 // already over.
 type TaskIndexEntry struct {
+	Computer     string `json:"computer,omitempty"`
+	Unreachable  bool   `json:"unreachable,omitempty"`
+	RanElsewhere bool   `json:"ran_elsewhere,omitempty"`
 	// ID is the node's id inside the session that ran it, decimal. It is NOT
 	// unique across the file — ids restart with every conversation — which is
 	// why SessionID sits beside it and why the pair is what identifies a row.
@@ -262,6 +270,8 @@ type TaskIndexEntry struct {
 	// checkpoint and in the node journal's header too, and a row without it made
 	// re-pricing a landed task a three-file join.
 	Model string `json:"model,omitempty"`
+	// Crew keeps the accepted seats and estimate with the task result rather than in a separate chat receipt.
+	Crew *crewroute.Decision `json:"crew,omitempty"`
 	// RepairedOn is the model a REPAIR ROUND ran on, and it is here only when
 	// that was not the model beside it: work the checker sent back is handed to
 	// the careful tier (internal/session's repair_role.go), and this is the one
@@ -425,8 +435,8 @@ func TaskIndexPath(sessionFile string) string {
 	if directory == "" || directory == "." {
 		return ""
 	}
-	if filepath.Base(sessionFile) == placeTranscript {
-		bucket := filepath.Dir(directory)
+	if _, ok := FolderOf(sessionFile); ok {
+		bucket := BucketOf(sessionFile)
 		if bucket == "" || bucket == "." {
 			return ""
 		}
@@ -467,21 +477,18 @@ func appendTaskIndex(path string, entry TaskIndexEntry) {
 	if err != nil {
 		return
 	}
-	taskIndexMu.Lock()
-	defer taskIndexMu.Unlock()
-	if directory := filepath.Dir(path); directory != "" && directory != "." {
-		if err := os.MkdirAll(directory, 0o700); err != nil {
-			return
+	_ = withTaskIndexLock(path, func() error {
+		if taskIndexDeleted(path, entry) {
+			return nil
 		}
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return
-	}
-	defer file.Close()
-	// ONE write, so O_APPEND's atomic offset covers the whole row: a line
-	// assembled by two writes is a line another process may split.
-	_, _ = file.Write(append(line, '\n'))
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		_, err = file.Write(append(line, '\n'))
+		return err
+	})
 }
 
 // ReadTaskIndex reads the rows at path, NEWEST FIRST, and tolerates everything.
@@ -490,43 +497,65 @@ func appendTaskIndex(path string, entry TaskIndexEntry) {
 // and answers nil. A line that does not parse, or that parses into a row with
 // no title, is skipped: see this file's header for why that is a rule and not a
 // defect.
-func ReadTaskIndex(path string) []TaskIndexEntry {
+func ReadTaskIndex(path string) []TaskIndexEntry { return readTaskIndex(path, taskIndexRows) }
+
+func readTaskIndex(path string, limit int) []TaskIndexEntry {
+	return readTaskIndexRows(path, limit, true)
+}
+
+func readTaskIndexRows(path string, limit int, filter bool) []TaskIndexEntry {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	file, err := os.Open(path)
-	if err != nil {
+	rows, ok := taskIndexParsed.read(path)
+	if !ok {
 		return nil
 	}
-	defer file.Close()
-
-	var rows []TaskIndexEntry
-	scanner := bufio.NewScanner(file)
-	// A row is small by construction, but an outcome plus two URIs plus a title
-	// can pass the scanner's default line budget on a pathological title.
-	scanner.Buffer(make([]byte, 0, 4<<10), 256<<10)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var entry TaskIndexEntry
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			continue
-		}
-		if strings.TrimSpace(entry.Title) == "" {
-			continue
-		}
-		rows = append(rows, entry)
-	}
-	// scanner.Err() is deliberately unread: a truncated tail is the same
-	// tolerated case as an unparseable line, and the rows before it are good.
 	rows = lastPerNode(rows)
-	sortTaskIndex(rows)
-	if len(rows) > taskIndexRows {
-		rows = rows[:taskIndexRows]
+	if filter {
+		rows = filterDeletedTaskIndex(path, rows)
 	}
-	return rows
+	sortTaskIndex(rows)
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit:limit]
+	}
+	for i := range rows {
+		rows[i] = cloneTaskIndexEntry(rows[i])
+	}
+	return rows[:len(rows):len(rows)]
+}
+
+// cloneTaskIndexEntry gives callers ownership of every mutable part of a row.
+func cloneTaskIndexEntry(row TaskIndexEntry) TaskIndexEntry {
+	row.Files = slices.Clone(row.Files)
+	if row.Crew != nil {
+		crew := *row.Crew
+		clonePicks := func(picks []crewroute.Pick) []crewroute.Pick {
+			picks = slices.Clone(picks)
+			for i := range picks {
+				picks[i].Price = clonePrice(picks[i].Price)
+			}
+			return picks
+		}
+		crew.Crew = clonePicks(crew.Crew)
+		if crew.Ladder != nil {
+			crew.Ladder = make(map[crewroute.Seat][]crewroute.Pick, len(row.Crew.Ladder))
+			for seat, picks := range row.Crew.Ladder {
+				crew.Ladder[seat] = clonePicks(picks)
+			}
+		}
+		crew.Retried = slices.Clone(crew.Retried)
+		crew.Rungs = slices.Clone(crew.Rungs)
+		crew.Warnings = slices.Clone(crew.Warnings)
+		row.Crew = &crew
+	}
+	if row.VerdictBasis != nil {
+		basis := *row.VerdictBasis
+		basis.Runs = slices.Clone(basis.Runs)
+		basis.Unobserved = slices.Clone(basis.Unobserved)
+		row.VerdictBasis = &basis
+	}
+	return row
 }
 
 // lastPerNode keeps ONE row per node: the last thing the file says about it.
@@ -552,7 +581,7 @@ func lastPerNode(rows []TaskIndexEntry) []TaskIndexEntry {
 		}
 		last[row.SessionID+"\x00"+id] = index
 	}
-	kept := rows[:0]
+	kept := make([]TaskIndexEntry, 0, len(rows))
 	for index, row := range rows {
 		id := strings.TrimSpace(row.ID)
 		if id == "" {
@@ -609,7 +638,7 @@ func (a *Agent) TaskIndex() []TaskIndexEntry {
 	rows := ReadTaskIndex(a.config.taskIndexFile())
 	live := a.liveTaskRows()
 	if len(live) == 0 {
-		return rows
+		return rows[:len(rows):len(rows)]
 	}
 	// A live row REPLACES the file's row for the same node: a node that landed
 	// and was recorded, and is somehow still in the graph, is described more
@@ -627,7 +656,7 @@ func (a *Agent) TaskIndex() []TaskIndexEntry {
 		merged = append(merged, entry)
 	}
 	sortTaskIndex(merged)
-	return merged
+	return merged[:len(merged):len(merged)]
 }
 
 // liveTaskRows is this session's graph as index rows. It reads the graph
@@ -651,7 +680,7 @@ func (a *Agent) liveTaskRows() []TaskIndexEntry {
 		}
 		rows = append(rows, node.indexEntryLocked(session))
 	}
-	return rows
+	return rows[:len(rows):len(rows)]
 }
 
 // recordTaskIndex writes one landed node into the project's index. It is called
@@ -681,6 +710,13 @@ func (a *Agent) recordTaskIndex(node *TaskNode) {
 // regular task reaches it through [Agent.recordTaskIndex]; an adaptive run has
 // no TaskNode, so its completion seam supplies the same citation directly.
 func (a *Agent) recordTaskIndexEntry(entry TaskIndexEntry) {
+	select {
+	case <-a.closeDone:
+		// A goroutine that outlived Close must not create index or lock files
+		// after the session has handed its directories back to the caller.
+		return
+	default:
+	}
 	path := a.config.taskIndexFile()
 	if path == "" || strings.TrimSpace(entry.Title) == "" {
 		return
@@ -988,10 +1024,16 @@ func taskURI(path string) string {
 	return ""
 }
 
-// taskOutcome is the report's first sentence, capped. The whole report is in
-// the transcript this row points at.
+// taskOutcome is the report's first prose sentence, capped. It reads through
+// reportline.FirstProse (#931), the same reading internal/tui3's landed card
+// takes, so a report that opens with a fenced block — a diff, a command's output,
+// a JSON result — writes its first real line into this row rather than the three
+// backticks around the answer. The whole report is in the transcript this row
+// points at. The surfaces this feeds (the tasks table, the home panels, the task
+// record) can no longer recover the sentence once the fence has been written here,
+// which is why the reading belongs at this source and not downstream.
 func taskOutcome(report string) string {
-	line := strings.TrimSpace(firstLine(report))
+	line := reportline.FirstProse(report)
 	if len(line) > taskOutcomeLimit {
 		line = strings.TrimSpace(line[:taskOutcomeLimit]) + "…"
 	}
@@ -1059,9 +1101,9 @@ func SearchTaskIndex(rows []TaskIndexEntry, query string, limit int) []TaskIndex
 	needle := strings.ToLower(strings.TrimSpace(query))
 	if needle == "" {
 		if len(rows) > limit {
-			return rows[:limit]
+			return rows[:limit:limit]
 		}
-		return rows
+		return rows[:len(rows):len(rows)]
 	}
 	type ranked struct {
 		entry TaskIndexEntry
@@ -1300,4 +1342,107 @@ func LookupTask(rows []TaskIndexEntry, token string) (TaskIndexEntry, bool) {
 		}
 	}
 	return TaskIndexEntry{}, false
+}
+
+// parseTaskIndex decodes every row of the index at path in file order, and
+// whether the file could be opened at all.
+func parseTaskIndex(path string) ([]TaskIndexEntry, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+
+	var rows []TaskIndexEntry
+	scanner := bufio.NewScanner(file)
+	// A row is small by construction, but an outcome plus two URIs plus a title
+	// can pass the scanner's default line budget on a pathological title.
+	scanner.Buffer(make([]byte, 0, 4<<10), 256<<10)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var entry TaskIndexEntry
+		if err := json.Unmarshal(line, &entry); err != nil {
+			continue
+		}
+		if strings.TrimSpace(entry.Title) == "" {
+			continue
+		}
+		rows = append(rows, entry)
+	}
+	// scanner.Err() is deliberately unread: a truncated tail is the same
+	// tolerated case as an unparseable line, and the rows before it are good.
+	return rows, true
+}
+
+// A PROJECT'S INDEX IS READ BY EVERY CONVERSATION IN IT, and a view of a
+// hundred conversations used to decode the same file a hundred times. The
+// decoded rows of the last few indexes are kept for as long as the file has
+// the stamp they were read under; an append moves its size and time, and the
+// next reading decodes it again. The kept rows are shared and never written:
+// [lastPerNode] builds the slice every caller then orders and thins.
+const (
+	taskIndexKeptPaths = 4
+	// taskIndexKeptBytes is the largest file whose decoding is kept, the
+	// decoded rows being several times the file.
+	taskIndexKeptBytes = 4 << 20
+)
+
+type taskIndexKept struct {
+	path  string
+	stamp recordStamp
+	rows  []TaskIndexEntry
+}
+
+type taskIndexCache struct {
+	now  func() time.Time
+	mu   sync.Mutex
+	kept []taskIndexKept // most recently read last
+}
+
+var taskIndexParsed taskIndexCache
+
+func (c *taskIndexCache) read(path string) ([]TaskIndexEntry, bool) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return parseTaskIndex(path)
+	}
+	now := time.Now()
+	if c.now != nil {
+		now = c.now()
+	}
+	stamp, stamped := recordStampOf(info)
+	if !stamped || info.Size() > taskIndexKeptBytes || !filememo.TimestampsSettled(now, info.ModTime(), time.Unix(0, stamp.ctime), recordCacheSettle) {
+		return parseTaskIndex(path)
+	}
+	c.mu.Lock()
+	for i, entry := range c.kept {
+		if entry.path == path && entry.stamp == stamp {
+			c.kept = append(append(c.kept[:i:i], c.kept[i+1:]...), entry)
+			c.mu.Unlock()
+			return entry.rows, true
+		}
+	}
+	c.mu.Unlock()
+	rows, ok := parseTaskIndex(path)
+	if !ok {
+		return nil, false
+	}
+	// A FILE THAT CHANGED WHILE IT WAS READ IS NOT KEPT: the stamp taken
+	// before the reading must still be the file's after it.
+	if after, err := os.Stat(path); err != nil || !sameStamp(after, stamp) {
+		return rows, true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.kept = slices.DeleteFunc(c.kept, func(entry taskIndexKept) bool { return entry.path == path })
+	c.kept = append(c.kept, taskIndexKept{path: path, stamp: stamp, rows: rows})
+	if len(c.kept) > taskIndexKeptPaths {
+		discard := len(c.kept) - taskIndexKeptPaths
+		clear(c.kept[:discard])
+		c.kept = c.kept[discard:]
+	}
+	return rows, true
 }

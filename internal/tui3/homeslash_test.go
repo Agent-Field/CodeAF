@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // HOME'S COMPOSER ANSWERS A "/" THE WAY CHAT'S DOES: a ranked menu while typing
@@ -199,6 +197,8 @@ func TestHomeSlashSmokeWalks(t *testing.T) {
 	lab := newHomeLab(t)
 	mine := lab.session("-tmp-alpha", "aaaa000000000001", "porting the resume picker", "/tmp/alpha", time.Now())
 	a := lab.app(mine)
+	// The picker needs a listed model; a cold catalog offers no guesses.
+	a.models = func() []Model { return pickerCatalog }
 	a.openHome()
 	runCmd(a.openHome())
 
@@ -225,9 +225,13 @@ func TestHomeSlashSmokeWalks(t *testing.T) {
 			t.Fatalf("the foot on a model row does not name %q: %q", want, a.targetPickFoot())
 		}
 	}
-	runCmd(a.key(key("esc")))
-	if a.target.pick.open {
-		t.Fatal("esc through the router did not close the model list")
+	chosen, ok := a.target.pick.choice()
+	if !ok {
+		t.Fatal("the home model list offered no selectable model")
+	}
+	runCmd(a.key(key("enter")))
+	if a.target.pick.open || !a.at(pageHome) || a.targetModel() != chosen.ID {
+		t.Fatal("enter must choose the draft's model and return to home")
 	}
 
 	// /help answers with a note, and the note is READ where it was typed.
@@ -396,11 +400,10 @@ func TestModelAtHomePinsTheDraftAndSaysSo(t *testing.T) {
 	if a.model != "zhipu/glm-5.3-flash" {
 		t.Fatalf("/model at home re-modelled the conversation behind the screen: %q", a.model)
 	}
-	// AND IT SAYS NOTHING ON THE LINE UNDER THE BOX. That line used to read `model
-	// · glm-5.3 · for the next conversation you start here`, and the question it
-	// was answering is answered by the RULE below instead — which carries the
-	// pinned model for as long as the pin lasts rather than until the next note
-	// replaces it (the owner's ruling).
+	// AND IT SAYS NOTHING ON THE LINE UNDER THE BOX. That line used to read `model · glm-5.3
+	// · for the next conversation you start here`, and the question it was answering is
+	// answered by the RULE below instead — which carries the pinned model for as long as the
+	// pin lasts rather than until the next note replaces it.
 	if a.home.msg != "" {
 		t.Fatalf("home's line reads %q, want nothing — the rule says it instead", a.home.msg)
 	}
@@ -408,7 +411,7 @@ func TestModelAtHomePinsTheDraftAndSaysSo(t *testing.T) {
 	if text := homeText(a); !strings.Contains(text, modelBase("zhipu/glm-5.3")) {
 		t.Fatalf("the rule does not say the pinned model:\n%s", text)
 	}
-	// AND IT SURVIVES LEAVING HOME AND COMING BACK (the owner's ruling).
+	// AND IT SURVIVES LEAVING HOME AND COMING BACK.
 	a.closeHome()
 	runCmd(a.showPage(pageHome))
 	if a.target.model != "zhipu/glm-5.3" {
@@ -506,8 +509,8 @@ func TestAltWCyclesWhereTheNextConversationOpens(t *testing.T) {
 	a.workspace = paths[0]
 	openHomeOn(a, mine)
 	runCmd(a.openHome())
-	// Standing-only projects are visible too, even without a conversation.
-	a.home.bare = append(a.home.bare, homeBare{project: session.Project{Path: paths[3], Dir: "/buckets/delta"}})
+	lab.session("-tmp-delta", "dddd000000000001", "the deploy", paths[3], now.Add(-3*time.Hour))
+	a.refreshHome()
 	in := a.home.gridInput()
 	rows := (projectsPanel{}).rows(&in).lines
 	if len(rows) != len(paths) {

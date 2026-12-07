@@ -4,9 +4,7 @@ package tui3
 // it on a screen that is not a conversation, read off the row BEFORE the key is
 // pressed, and done by the same table that drew it (homeslash.go's [homeFate]).
 //
-// The owner's ask, in their words: "see what other slash commands need clear
-// indication like that even if it's not usable". So the two claims under test
-// are that every command has a fate, and that the fate on the row is the road
+// The two claims under test are that every command has a fate, and that the fate on the row is the road
 // the dispatch actually takes.
 
 import (
@@ -67,8 +65,10 @@ func TestTheFateReadsTheArgumentWhereItChangesTheAnswer(t *testing.T) {
 	for _, want := range []struct {
 		word, rest, fate string
 	}{
-		{"standing", "", fatePlace},
-		{"standing", "keep the tests green", fateNeedsChat},
+		{"automations", "", fatePlace},
+		{"automations", "add leave at 18:00 say \"time to leave\"", fateNeedsChat},
+		{"automations", "pause 3f2a", fateAnswers},
+		{"standing", "", ""},
 		{"crew", "", fateCrew},
 		{"crew", "cap 5", fateCrew},
 		{"redo", "stronger", fateNeedsChat},
@@ -95,10 +95,8 @@ func TestTheFateReadsTheArgumentWhereItChangesTheAnswer(t *testing.T) {
 
 // ── /project: the pin, and the browser behind it ────────────────────────────
 
-// BARE /project OPENS THE ONE BROWSER, AIMED AT THE TARGET, and a folder
-// confirmed there PINS THE NEXT CONVERSATION'S FOLDER rather than moving the
-// conversation behind home. Home comes back under it with the rule already
-// saying the new folder, which is the whole of what the owner asked to see.
+// BARE /project OPENS THE ONE BROWSER, AIMED AT THE TARGET, and a folder confirmed there
+// PINS THE NEXT CONVERSATION'S FOLDER rather than moving the conversation behind home.
 func TestProjectAtHomeBrowsesForTheTargetAndPinsIt(t *testing.T) {
 	a, _, root := mixedLab(t)
 	runCmd(a.openHome())
@@ -418,5 +416,14 @@ func TestNewAtHomeSaysItWasTheConversationBehindHome(t *testing.T) {
 	}
 	if a.home.msg != homeFreshBehindWord {
 		t.Fatalf("/new said %q, want %q", a.home.msg, homeFreshBehindWord)
+	}
+}
+
+// Process logs are conversation-owned, so home must not inspect a hidden chat.
+func TestProcessesAtHomeNeedsTheTargetConversation(t *testing.T) {
+	for _, arg := range []string{"", "7"} {
+		if got := homeFate("processes", arg); got != fateNeedsChat {
+			t.Fatalf("/processes %s targets hidden conversation: %q", arg, got)
+		}
 	}
 }

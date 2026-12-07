@@ -188,14 +188,14 @@ func TestDrawingAProgramsBadgeReadsNothingFromTheAgent(t *testing.T) {
 	// AN OLDER ENGINE'S ROW, naming no program: the badge is read off the held
 	// plan row.
 	drive(t, a, streamEventMsg{gen: a.gen, ev: update(7, row.Title, session.TaskRunning, session.TaskNotice{StartedAt: programRunBegan})})
-	rows, pages := counted.rows, counted.pages
+	rows, pages := counted.rows.Load(), counted.pages.Load()
 	if drawn := plain(strings.Join(a.railRows(a.viewHeight()), "\n")); !strings.Contains(drawn, "[sd]") {
 		t.Fatalf("a node named only by its held plan row wears no badge:\n%s", drawn)
 	}
 	a.stripRow(90)
 	a.taskSheetOwnRows()
-	if counted.rows != rows || counted.pages != pages {
-		t.Fatalf("drawing the badge read the agent: rows %d→%d, pages %d→%d", rows, counted.rows, pages, counted.pages)
+	if counted.rows.Load() != rows || counted.pages.Load() != pages {
+		t.Fatalf("drawing the badge read the agent: rows %d→%d, pages %d→%d", rows, counted.rows.Load(), pages, counted.pages.Load())
 	}
 }
 
@@ -279,13 +279,10 @@ func TestTheRoomPanelAndItsTitleWearTheBadge(t *testing.T) {
 	}
 }
 
-// A PAGE ONTO ANOTHER CONVERSATION'S WORK WEARS THAT WORK'S BADGE, AND NEVER THE
-// ONE A LOCAL TASK OF THE SAME NUMBER WEARS. Task ids restart with every
-// conversation, so the page onto their task 7 stands beside this window's own
-// task 7 — here a senior-dev run, whose plan row the surface holds. The page's
-// header used to fall through to that row by the bare number and draw
-// `[senior-dev]` over work no program had; and when the owner said its own work
-// was a program's, the page dropped it.
+// A PAGE ONTO ANOTHER CONVERSATION'S WORK WEARS THAT WORK'S BADGE, AND NEVER THE ONE A
+// LOCAL TASK OF THE SAME NUMBER WEARS. Task ids restart with every conversation, so the
+// page onto their task 7 stands beside this window's own task 7 — here a senior-dev run,
+// whose plan row the surface holds.
 func TestAGuestPageWearsItsOwnWorksBadgeAndNeverTheLocalTasks(t *testing.T) {
 	a, _ := planAppWith(t, []session.PlanTaskRow{programRow()}, nil)
 	a.width, a.height = 120, 30
@@ -649,7 +646,7 @@ func TestAProgramsLandedCardSaysWhatItCost(t *testing.T) {
 	}
 	done := a.entries[at].done
 	done.open = true
-	card := plain(strings.Join(a.doneRows(done, 120, false), "\n"))
+	card := retainedLandingText(t, a, 7)
 	if !strings.Contains(card, "$2.30") {
 		t.Fatalf("the program's landed card names no price:\n%s", card)
 	}

@@ -77,7 +77,7 @@ func trafficReadNow(t *testing.T, a *app) {
 
 // THE COLUMN IS THE CACHE, BESIDE THE MANAGER, AND IT OPENS ON THE TRAFFIC.
 // With the manager in front on a wide frame the right of the body is the side
-// column, its header `Tasks 0 · Traffic N` with the Traffic in front; the
+// column, its header `Tasks · Traffic N` with the Traffic in front; the
 // directive is a row of work, the note that answers nothing is General's; the
 // person's own lines are not drawn; the conversation is narrowed by exactly
 // the column; the composer says the words go to the manager; and a handle
@@ -107,7 +107,7 @@ func TestTrafficColumnBesideTheManager(t *testing.T) {
 	if cols != sideColsFor(a.width) || a.bodyWidth() != a.width-cols {
 		t.Fatalf("the column takes %d columns and leaves the body %d of %d", cols, a.bodyWidth(), a.width)
 	}
-	head := railRowOf(rows, sideTasksWord+" 0"+sideWordSep+sideTrafficWord)
+	head := railRowOf(rows, sideTasksWord+sideWordSep+sideTrafficWord)
 	general := railRowOf(rows, "General")
 	work := railRowOf(rows, "take the scope")
 	note := railRowOf(rows, "@"+price+" → ")
@@ -160,7 +160,7 @@ func TestTrafficColumnBesideTheManager(t *testing.T) {
 		t.Fatalf("the member's Traffic is not its own messages only:\n%s", joined)
 	}
 	// A member of a managed team is told where its words go too.
-	if got := a.trafficHint(); got != "to @"+price {
+	if got := a.trafficHint(); got != "to @"+price+" of harbor" {
 		t.Fatalf("a member's composer says %q", got)
 	}
 }
@@ -196,7 +196,7 @@ func TestTrafficColumnStandsAt110(t *testing.T) {
 		t.Fatal("the column does not stand at 110")
 	}
 	rows := railLines(t, a)
-	if railRowOf(rows, sideTasksWord+" 0"+sideWordSep+sideTrafficWord) < 0 {
+	if railRowOf(rows, sideTasksWord+sideWordSep+sideTrafficWord) < 0 {
 		t.Fatalf("the header does not carry both words:\n%s", strings.Join(rows, "\n"))
 	}
 }
@@ -391,7 +391,7 @@ func TestTrafficStopAndStartAreDoneOnceAndNeverReplayed(t *testing.T) {
 	}
 	teamsFlush(t, a)
 	disk, _ := loadTeams(a.profileDir, nil)
-	if got, ok := disk[0].ByHandle("lexer"); !ok || got.Key != m.Key {
+	if got, ok := disk[0].ByHandle("lexer"); !ok || got.Key != m.Key || got.StartID != a.traffic.rows[harbor][1].ID || got.StartID == "" {
 		t.Fatalf("the new member did not reach the disk: %+v", disk[0].Members)
 	}
 	// The column says what the stop and the start were for, under General.
@@ -584,5 +584,44 @@ func TestTrafficStartRefusesFailedApprovalInheritance(t *testing.T) {
 	}
 	if _, ok := mustTeam(t, a, harbor).ByHandle("worker"); ok {
 		t.Fatal("failed child joined team")
+	}
+}
+
+// A MEMBER THE TERMINAL STARTS KEEPS THE ID OF ITS START LINE: the same durable
+// identity the desktop app records, so the brief is found by the line and the
+// member's key, never by a handle a person can change or a later member take.
+func TestTrafficStartedRecordsTheStartLineOnTheMembership(t *testing.T) {
+	a, harbor, _, _ := trafficApp(t)
+	first, err := teamstore.AppendTrafficID(a.profileDir, harbor, teamstore.Entry{Kind: teamstore.KindStart, From: teamstore.FromManager, To: "scribe", Text: "write the changelog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "scribe.jsonl")
+	conv := Conversation{Agent: &fakeAgent{model: "m"}, SessionFile: file, Workspace: "/tmp/lab"}
+	spend(t, a, a.trafficStarted(harbor, "scribe", first, conv, nil))
+	teamsFlush(t, a)
+	tm := mustTeam(t, a, harbor)
+	m, ok := tm.ByHandle("scribe")
+	if !ok || m.StartEntry != first {
+		t.Fatalf("membership = %+v", m)
+	}
+	got, ok, err := teamstore.StartFor(a.profileDir, tm, m)
+	if err != nil || !ok || got.Text != "write the changelog" || got.ID != first {
+		t.Fatalf("StartFor = %+v %v %v", got, ok, err)
+	}
+}
+
+// A PAUSE'S STOP LINE ENDS THE TURN THROUGH THE PAUSE'S DOOR. The desktop app's
+// Pause writes a stop line from you saying "paused"; a window holding the member
+// ends its turn as a pause, which keeps the work for Resume, and not as the
+// person's Stop, which would end it and tell its manager so.
+func TestTrafficPauseStopEndsTheTurnAsAPause(t *testing.T) {
+	a, harbor, older, _ := trafficApp(t)
+	price, _ := trafficHandle(t, a, harbor, "openrouter")
+	trafficReadNow(t, a)
+	trafficAppend(t, a, harbor, teamstore.Entry{Kind: teamstore.KindStop, From: teamstore.FromYou, To: price, Text: teamstore.PausedStopText})
+	trafficReadNow(t, a)
+	if older.stops != 1 || older.stopDoor != session.StopByPause {
+		t.Fatalf("the pause stopped the member %d times through %q, want once through %q", older.stops, older.stopDoor, session.StopByPause)
 	}
 }

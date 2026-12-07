@@ -260,12 +260,33 @@ func roleOf(tag string) lane.Role {
 var callSiteRoles = map[string]lane.Role{
 	// internal/session/loop.go's laneRole: a conversation's own turn is talk.
 	"turn": lane.RoleTalk,
+	// An approved private planning reply belongs to the conversation.
+	"afi_planning": lane.RoleTalk,
 	// internal/session/checkpoint.go's draft rung: the model that has just spent
 	// the turn, asked on the turn's own transcript for the document a worker will
 	// finish from. It is made with lane.RoleAuxiliary and billed to the turn, and
 	// it reached the log with NO TAG AT ALL until #996 — which made the dearest
 	// side-call on the ceiling road invisible to every reading of this file.
 	"handoff-draft": lane.RoleAuxiliary,
+	// cmd/codeaf/factory_triage.go: the factory's read of one new issue, on the
+	// low seat. Nobody is waiting on it and nobody reads its stream, so it is
+	// the same patient background errand as the draft above.
+	"factory triage": lane.RoleAuxiliary,
+	// cmd/codeaf/factory_scout.go: a look closer\'s turns, on the same low
+	// seat as the read. Nobody reads its stream; the answer arrives whole.
+	"factory scout": lane.RoleAuxiliary,
+	// A project chat or task waits for the crew helper before the manager works.
+	"crew_helper": lane.RoleAuxiliary,
+	// The caller waits for one summary paragraph.
+	"follow_summary": lane.RoleAuxiliary,
+	// cmd/codeaf/factory_judge.go: an AI filter's one yes/no question about
+	// one arriving item, on the read's model unless the factory names one.
+	"factory filter": lane.RoleAuxiliary,
+	// cmd/codeaf/appfactory_ai_search.go: the job search bar's Ask AI, a
+	// screen read over a batch of items or the judge's question about one,
+	// on the factory's default model. The person waits on the whole answer,
+	// never on a stream.
+	"factory search": lane.RoleAuxiliary,
 	// internal/session/subharness_env.go: one AI step of a saved program, which
 	// runs on the program's own model rather than on any role's. Nobody is
 	// reading its stream and nobody is waiting on its first word.
@@ -279,12 +300,19 @@ var callSiteRoles = map[string]lane.Role{
 	// `consolidate`, already had a row below because internal/roles has that
 	// word: the tidy-up and the role are the same errand and the same reading.
 	//
-	// internal/session/standing_run.go: one standing item's yes-or-no, on every
-	// check of every item forever. It is spelled `standing-check` and NOT
-	// `sentinel`, which is already the resident's own quorum errand above and is
-	// judged: this one sets lane.RoleStanding on its own context, and pricing it
-	// as a judge would put a wait nobody is having into the table.
+	// The retired standing check: one standing item's yes-or-no, made by
+	// internal/session's standing_run.go (now gone) on every check of every
+	// item. It was spelled `standing-check` and NOT `sentinel`, which is already
+	// the resident's own quorum errand above and is judged: it set
+	// lane.RoleStanding on its own context, and pricing it as a judge would put
+	// a wait nobody is having into the table.
 	"standing-check": lane.RoleStanding,
+	// internal/session/automation_run.go: one watch's yes-or-no on what it
+	// looked at, the errand that replaced the standing check above and is
+	// priced the same way for the same reason — nobody is waiting on it, and
+	// it sets lane.RoleStanding on its own context. The older tag stays so a
+	// log written before the change still reads.
+	"automation-check": lane.RoleStanding,
 	// internal/session/tools_doc.go: the model's own eyes on a document the
 	// `read` tool cannot open as text. A TOOL CALL INSIDE A TURN, so somebody IS
 	// waiting — the one of the three whose seconds are a person's.
@@ -367,10 +395,45 @@ var callSiteRoles = map[string]lane.Role{
 	"taskname": lane.RoleAuxiliary,
 	"jobname":  lane.RoleAuxiliary,
 	"caption":  lane.RoleAuxiliary,
-	"shaper":   lane.RoleAuxiliary,
-	"intake":   lane.RoleAuxiliary,
-	"careful":  lane.RoleAuxiliary,
-	"distill":  lane.RoleAuxiliary,
+	// cmd/codeaf/appfactory_brief_writer.go writes a factory job's brief as an
+	// errand nobody waits on: the page keeps the previous version meanwhile.
+	"brief":     lane.RoleAuxiliary,
+	"afi_brief": lane.RoleAuxiliary,
+	// cmd/codeaf/factory_afi.go's other quoted one-shot calls: a brief preview,
+	// an organize suggestion, an org learning and an ask's Catch me up. Each is
+	// one answer held to a quote; nobody reads a stream.
+	"afi_brief_preview": lane.RoleAuxiliary,
+	"organize_suggest":  lane.RoleAuxiliary,
+	"org_learning":      lane.RoleAuxiliary,
+	"afi_ask_context":   lane.RoleAuxiliary,
+	// Afi's brain: cmd/codeaf/afibrain_completer.go and
+	// internal/afibrain/triage/provider.go both declare lane.RoleAuxiliary on
+	// their own context, and the roles word "afi" (internal/roles RoleAfi)
+	// names the same background seat.
+	"afi":              lane.RoleAuxiliary,
+	"afi_brain":        lane.RoleAuxiliary,
+	"afi_brain_triage": lane.RoleAuxiliary,
+	"role_draft":       lane.RoleAuxiliary,
+	"shaper":           lane.RoleAuxiliary,
+	"intake":           lane.RoleAuxiliary,
+	"careful":          lane.RoleAuxiliary,
+	"distill":          lane.RoleAuxiliary,
+	// internal/session/errand_insight.go registers the page-AI family, and
+	// errandRole answers auxiliary for every one of them, so these rows are that
+	// file's own reading.
+	"insight":               lane.RoleAuxiliary,
+	"insight_notes":         lane.RoleAuxiliary,
+	"insight_ask":           lane.RoleAuxiliary,
+	"insight_themes":        lane.RoleAuxiliary,
+	"insight_pipeline":      lane.RoleAuxiliary,
+	"insight_views":         lane.RoleAuxiliary,
+	"insight_factory_read":  lane.RoleAuxiliary,
+	"insight_factory_scout": lane.RoleAuxiliary,
+	// cmd/afieval's layer-C judge and its plain baseline: offline eval errands
+	// on synthetic scenarios that nobody waits on, each made with
+	// lane.RoleAuxiliary on its own context (cmd/afieval/judge.go).
+	"afi_eval_judge":    lane.RoleAuxiliary,
+	"afi_eval_baseline": lane.RoleAuxiliary,
 }
 
 // requestOf turns a replayed request into the one a chooser is asked.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -23,6 +24,13 @@ import (
 type teamAskDoor interface {
 	NameTeam(ctx context.Context, titles []string) (string, error)
 	ProposeTeams(ctx context.Context, in session.TeamProposalInput) (session.TeamProposal, error)
+}
+
+// teamAskWordsDoor is the naming ask with a word limit, which the engine
+// answers when a request carries one ([TeamNameArgs.Words]). An agent without
+// it is asked the group's question, as before.
+type teamAskWordsDoor interface {
+	NameTeamWords(ctx context.Context, titles []string, words int) (string, error)
 }
 
 // teamAskKnown is [Welcome.TeamAsk]: whether the agent this engine has open
@@ -46,12 +54,20 @@ func teamAskWithin(budget time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), budget)
 }
 
+type pricedTeamProposal struct {
+	session.TeamProposal
+	QuoteFailure string                 `json:",omitempty"`
+	Overrun      *provider.QuoteOverrun `json:",omitempty"`
+}
+
+var quoteTeamFailures = []error{provider.ErrQuotePrompt, provider.ErrQuoteUnconfirmed, provider.ErrQuoteUnsupported}
+
 // teamAskCall answers the two asks from agent, and says whether the method was
 // one of them at all. A false hands the call on to the refusal an engine from
 // before these doors answers.
 func teamAskCall(agent WrappedAgent, call Frame) (json.RawMessage, bool, error) {
 	switch call.Method {
-	case MethodTeamsName, MethodTeamsPropose:
+	case MethodTeamsName, MethodTeamsPropose, MethodTeamsProposePriced:
 	default:
 		return nil, false, nil
 	}
@@ -69,7 +85,12 @@ func teamAskCall(agent WrappedAgent, call Frame) (json.RawMessage, bool, error) 
 		}
 		ctx, cancel := teamAskWithin(args.Budget)
 		defer cancel()
-		name, err := door.NameTeam(ctx, args.Titles)
+		var name string
+		if worded, ok := agent.(teamAskWordsDoor); ok && args.Words > 0 {
+			name, err = worded.NameTeamWords(ctx, args.Titles, args.Words)
+		} else {
+			name, err = door.NameTeam(ctx, args.Titles)
+		}
 		if err != nil {
 			return nil, true, err
 		}
@@ -83,9 +104,25 @@ func teamAskCall(agent WrappedAgent, call Frame) (json.RawMessage, bool, error) 
 	if args.Budget < 0 {
 		return nil, true, context.DeadlineExceeded
 	}
+	if call.Method == MethodTeamsProposePriced && !args.In.Priced {
+		return nil, true, errors.New("an Organize price request is required")
+	}
 	ctx, cancel := teamAskWithin(args.Budget)
 	defer cancel()
 	proposal, err := door.ProposeTeams(ctx, args.In)
+	if call.Method == MethodTeamsProposePriced && err != nil {
+		var overrun *provider.QuoteOverrun
+		if errors.As(err, &overrun) {
+			payload, encodeErr := json.Marshal(pricedTeamProposal{Overrun: overrun})
+			return payload, true, encodeErr
+		}
+		for _, refusal := range quoteTeamFailures {
+			if errors.Is(err, refusal) {
+				payload, encodeErr := json.Marshal(pricedTeamProposal{QuoteFailure: refusal.Error()})
+				return payload, true, encodeErr
+			}
+		}
+	}
 	if err != nil {
 		return nil, true, err
 	}
@@ -131,24 +168,65 @@ func (a *Agent) NameTeam(ctx context.Context, titles []string) (string, error) {
 	return name, nil
 }
 
+// NameTeamWords is [Agent.NameTeam] for a name of at most words words. The
+// limit rides the request; an engine from before it answers the group's
+// question, and the caller cuts that answer to the words it asked for.
+func (a *Agent) NameTeamWords(ctx context.Context, titles []string, words int) (string, error) {
+	if !a.c.Welcome().TeamAsk {
+		return "", errors.New(teamAskOffWord)
+	}
+	budget, ok := teamAskBudget(ctx)
+	if !ok {
+		return "", context.DeadlineExceeded
+	}
+	payload, err := a.c.call(ctx, MethodTeamsName, TeamNameArgs{Titles: titles, Budget: budget, Words: words})
+	if err != nil {
+		return "", err
+	}
+	var name string
+	if err := json.Unmarshal(payload, &name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
 // ProposeTeams asks the engine's naming role which teams the conversations in
 // in could form: the wall's teamProposer door, over the wire, refused here for
 // an engine without it as [Agent.NameTeam] is.
 func (a *Agent) ProposeTeams(ctx context.Context, in session.TeamProposalInput) (session.TeamProposal, error) {
-	if !a.c.Welcome().TeamAsk {
+	welcome := a.c.Welcome()
+	if !welcome.TeamAsk {
 		return session.TeamProposal{}, errors.New(teamAskOffWord)
+	}
+	if in.Priced && in.ApprovedPrice != nil && !welcome.TeamQuoteCeiling {
+		return session.TeamProposal{}, provider.ErrQuoteUnsupported
 	}
 	budget, ok := teamAskBudget(ctx)
 	if !ok {
 		return session.TeamProposal{}, context.DeadlineExceeded
 	}
-	payload, err := a.c.call(ctx, MethodTeamsPropose, TeamProposeArgs{In: in, Budget: budget})
+	method := MethodTeamsPropose
+	if in.Priced {
+		method = MethodTeamsProposePriced
+	}
+	payload, err := a.c.call(ctx, method, TeamProposeArgs{In: in, Budget: budget})
 	if err != nil {
 		return session.TeamProposal{}, err
 	}
-	var out session.TeamProposal
+	var out pricedTeamProposal
 	if err := json.Unmarshal(payload, &out); err != nil {
 		return session.TeamProposal{}, err
 	}
-	return out, nil
+	if out.Overrun != nil {
+		return session.TeamProposal{}, out.Overrun
+	}
+	if out.QuoteFailure != "" {
+		for _, refusal := range quoteTeamFailures {
+			if out.QuoteFailure == refusal.Error() {
+				return session.TeamProposal{}, refusal
+			}
+		}
+		return session.TeamProposal{}, errors.New(out.QuoteFailure)
+	}
+	return out.TeamProposal, nil
 }

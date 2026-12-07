@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/cas"
+	"github.com/Agent-Field/codeaf/internal/sqlitefile"
 	_ "modernc.org/sqlite"
 )
 
@@ -160,22 +161,6 @@ const (
 	EventAgentQuestionSurfaced EventKind = "agent_question_surfaced"
 	EventAgentQuestionResolved EventKind = "agent_question_resolved"
 
-	// Standing-watch policy is global to this brain file. Offered is the
-	// durable never-ask-twice gate; enabled and declined are the user's final
-	// decision; pass is one completed headless wake observation.
-	EventStandingWatchOffered  EventKind = "standing_watch_offered"
-	EventStandingWatchEnabled  EventKind = "standing_watch_enabled"
-	EventStandingWatchDeclined EventKind = "standing_watch_declined"
-	// EventStandingWatchStoodDown is the reverse gear. Enabled and declined
-	// used to be terminal by construction, which made an unattended-presence
-	// consent one the product accepted and structurally refused to give back —
-	// while the timer repaired itself against the user's own hands every five
-	// minutes. Standing down is a fifth state rather than a rewrite of the
-	// fourth because the journal is append-only and the fact that the user once
-	// said yes is part of the history.
-	EventStandingWatchStoodDown EventKind = "standing_watch_stood_down"
-	EventStandingWatchPass      EventKind = "standing_watch_pass"
-
 	// Usage and surprise are journaled separately because a planned leaf's
 	// prediction becomes known when the complete plan lands, after its spend.
 	EventUsageRecorded    EventKind = "usage_recorded"
@@ -264,24 +249,6 @@ const (
 	// EventParameterChanged is the sole bounded self-tuning mutation surface.
 	EventParameterChanged EventKind = "parameter_changed"
 
-	// Charter events keep standing intent and every watch decision in the same
-	// append-only policy record as the work a firing creates.
-	EventCharterCreated          EventKind = "charter_created"
-	EventCharterRevised          EventKind = "charter_revised"
-	EventCharterStatusChanged    EventKind = "charter_status_changed"
-	EventCharterWatchAdvanced    EventKind = "charter_watch_advanced"
-	EventCharterWoken            EventKind = "charter_woken"
-	EventSentinelChecked         EventKind = "sentinel_checked"
-	EventCharterFired            EventKind = "charter_fired"
-	EventCharterFiringBlocked    EventKind = "charter_firing_blocked"
-	EventCharterFiringDeferred   EventKind = "charter_firing_deferred"
-	EventCharterProposalDeclined EventKind = "charter_proposal_declined"
-	EventCharterFiringProposed   EventKind = "charter_firing_proposed"
-	EventCharterFiringDeclined   EventKind = "charter_firing_declined"
-	EventCharterFiringReviewed   EventKind = "charter_firing_reviewed"
-	EventCharterPromoted         EventKind = "charter_promoted"
-	EventCharterDemoted          EventKind = "charter_demoted"
-
 	// Service events are the durable ownership record for processes promoted
 	// out of a leaf's background-job registry.
 	EventServicePromoted  EventKind = "service_promoted"
@@ -323,6 +290,12 @@ type Provenance struct {
 	Intent    string `json:"intent"`
 	// CharterID points work back to the standing responsibility whose firing or
 	// self-maintenance inquiry admitted it. It is empty for ordinary user work.
+	//
+	// NOTHING SETS IT ANY MORE. The v1 resident's charters went with its
+	// scheduler, but the field is part of
+	// every splice event a store already holds and the nodes column replay
+	// writes it into, so it stays: dropping it would need a migration to say
+	// nothing new, and an old journal must still replay byte for byte.
 	CharterID string `json:"charter_id,omitempty"`
 	// Attachments are user-supplied image paths kept separate from visible
 	// intent text so every leaf can receive them as multimodal content.
@@ -517,6 +490,9 @@ type Store struct {
 	// statements holds the parsed form of the reads taken often enough that the
 	// driver's own re-parse is most of what they cost (prepared.go).
 	statements statementCache
+	// ledger keeps a second, sealed copy of every memory event (memory_ledger.go);
+	// nil when the opener installed none.
+	ledger MemoryLedger
 }
 
 const schema = `
@@ -593,6 +569,10 @@ CREATE INDEX IF NOT EXISTS nodes_session ON nodes (session_id);
 CREATE INDEX IF NOT EXISTS edges_to_kind ON edges (to_id, kind);
 CREATE INDEX IF NOT EXISTS events_node_seq ON events (node_id, seq);
 CREATE INDEX IF NOT EXISTS events_kind_ts ON events (kind, ts);
+-- The suppression/provenance scan is per-owner and per-kind and must not be an
+-- O(journal) json_extract walk for every candidate: this covers the (node_id,
+-- kind) prefix that the scan and the bounded attempt window both seek.
+CREATE INDEX IF NOT EXISTS events_node_kind_seq ON events (node_id, kind, seq);
 
 CREATE TRIGGER IF NOT EXISTS events_no_update
 BEFORE UPDATE ON events
@@ -669,7 +649,7 @@ func probeOpen(path string) error {
 
 // pathReason strips an operating-system error down to its reason alone.
 // [openFailure] has already named the path, and `could not open ~/.codeaf/graph.db:
-// open /home/you/.codeaf/graph.db: permission denied` says it twice.
+// open /workspace/.codeaf/graph.db: permission denied` says it twice.
 func pathReason(err error) error {
 	var failure *fs.PathError
 	if errors.As(err, &failure) && failure.Err != nil {
@@ -721,8 +701,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("could not open %s: %w", storePathForPerson(absolute), pathReason(err))
 	}
 
-	u := url.URL{Scheme: "file", Path: absolute}
-	query := u.Query()
+	query := make(url.Values)
 	// busy_timeout is SQLite's own patience and nothing else's: no caller waits
 	// it out any more, because every write goes through [Store.beginWrite] and
 	// gives up on its own clock first (writelock.go).
@@ -730,9 +709,8 @@ func Open(path string) (*Store, error) {
 	query.Add("_pragma", "foreign_keys(1)")
 	query.Add("_pragma", "synchronous(NORMAL)")
 	query.Set("_txlock", "immediate")
-	u.RawQuery = query.Encode()
 
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sql.Open("sqlite", sqlitefile.URI(absolute, query.Encode()))
 	if err != nil {
 		return nil, openFailure(absolute, err)
 	}
@@ -758,6 +736,9 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(threadSchema); err != nil {
 		return closeOnError(fmt.Errorf("initialize thread schema: %w", err))
 	}
+	if _, err := db.Exec(messageRefSchema); err != nil {
+		return closeOnError(fmt.Errorf("initialize message refs: %w", err))
+	}
 	if err := migrateThreadSchema(db); err != nil {
 		return closeOnError(fmt.Errorf("migrate thread schema: %w", err))
 	}
@@ -765,6 +746,9 @@ func Open(path string) (*Store, error) {
 	// message view, and the view's shape is what that migration settles.
 	if err := migrateMessagesFTS(db); err != nil {
 		return closeOnError(fmt.Errorf("migrate conversation index: %w", err))
+	}
+	if err := migrateConversationFTS(db); err != nil {
+		return closeOnError(fmt.Errorf("migrate readable conversation index: %w", err))
 	}
 	// Sessions come after messages for the same reason, twice over: the table
 	// indexes the message view, and its backfill reads it.
@@ -807,9 +791,6 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(selfReceiptSchema); err != nil {
 		return closeOnError(fmt.Errorf("initialize self receipt schema: %w", err))
 	}
-	if _, err := db.Exec(charterSchema); err != nil {
-		return closeOnError(fmt.Errorf("initialize charter schema: %w", err))
-	}
 	if _, err := db.Exec(serviceSchema); err != nil {
 		return closeOnError(fmt.Errorf("initialize service schema: %w", err))
 	}
@@ -819,15 +800,26 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(scopeAliasesSchema); err != nil {
 		return closeOnError(fmt.Errorf("initialize scope aliases schema: %w", err))
 	}
-	// Memories and their index are created together, and both with IF NOT
-	// EXISTS: there is no backfill to do because there is no older shape of
-	// this table to read from, and a store opened before the feature existed
-	// simply has no memories yet.
+	// The memories table is created with IF NOT EXISTS and then brought up to
+	// this build's shape by the two migrations below, which is what lets a store
+	// written by any earlier build open.
 	if _, err := db.Exec(memoriesSchema); err != nil {
 		return closeOnError(fmt.Errorf("initialize memories schema: %w", err))
 	}
 	if err := migrateMemoriesSchema(db); err != nil {
 		return closeOnError(fmt.Errorf("migrate memories schema: %w", err))
+	}
+	// THE OWNER COLUMN IS THE PERMISSION MODEL, so the backfill runs beside the
+	// schema migration it extends. It is idempotent and empty on a store that
+	// has just been created.
+	if err := migrateMemoriesOwner(db); err != nil {
+		return closeOnError(fmt.Errorf("migrate memory owners: %w", err))
+	}
+	if err := initMemoryActivation(db); err != nil {
+		return closeOnError(fmt.Errorf("initialize memory activation: %w", err))
+	}
+	if err := initMemoryV2(db); err != nil {
+		return closeOnError(fmt.Errorf("initialize memory v2: %w", err))
 	}
 	if _, err := db.Exec(retrospectiveSchema); err != nil {
 		return closeOnError(fmt.Errorf("initialize retrospective schema: %w", err))
@@ -963,16 +955,22 @@ func appendEvent(tx *sql.Tx, nodeID string, kind EventKind, payload any) (int64,
 		return 0, time.Time{}, fmt.Errorf("encode %s event: %w", kind, err)
 	}
 	at := time.Now().UTC()
+	seq, err := insertEvent(tx, at, nodeID, kind, encoded)
+	return seq, at, err
+}
+
+// insertEvent journals an already-encoded event at the instant given.
+func insertEvent(tx *sql.Tx, at time.Time, nodeID string, kind EventKind, encoded []byte) (int64, error) {
 	result, err := tx.Exec(`INSERT INTO events (ts, node_id, kind, payload) VALUES (?, ?, ?, ?)`,
 		formatTime(at), nodeID, kind, string(encoded))
 	if err != nil {
-		return 0, time.Time{}, fmt.Errorf("append %s event: %w", kind, err)
+		return 0, fmt.Errorf("append %s event: %w", kind, err)
 	}
 	seq, err := result.LastInsertId()
 	if err != nil {
-		return 0, time.Time{}, fmt.Errorf("read %s sequence: %w", kind, err)
+		return 0, fmt.Errorf("read %s sequence: %w", kind, err)
 	}
-	return seq, at, nil
+	return seq, nil
 }
 
 // journalTime is RFC 3339 with a fixed-width nanosecond field. The width is

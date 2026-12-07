@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+
+	"github.com/Agent-Field/codeaf/internal/providerhttp"
 )
 
 const (
@@ -29,6 +31,55 @@ const (
 
 var ErrVideoTimeout = errors.New("video generation timed out")
 
+// ErrMediaTooLarge is what a response over its byte ceiling is refused with.
+// A body is NEVER cut at the ceiling and handed on: a truncated video or clip
+// is a file that looks saved and does not play.
+var ErrMediaTooLarge = errors.New("media response is over the size limit")
+
+// readMediaBody reads one media response body whole, under a hard ceiling.
+//
+// THE CEILING IS CHECKED ONE BYTE PAST ITSELF. io.LimitReader(body, limit)
+// alone cannot tell a body of exactly limit bytes from a longer one cut off at
+// limit, so an oversize reply used to come back as a "successful" truncated
+// artifact. Reading limit+1 and refusing on the extra byte is the whole fix,
+// and a declared Content-Length over the limit is refused before a byte is
+// read, so the usual oversize reply allocates nothing.
+//
+// An error status is read through the small error peek instead: its body is
+// diagnosis text, truncating it is harmless, and a hostile 4xx must not be
+// able to make the client buffer the ceiling. Every failure is reported to the
+// call log here, so callers return the error as it comes.
+func readMediaBody(response *http.Response, limit int64, what string) ([]byte, error) {
+	payload, err := readBoundedMediaBody(response, limit, what)
+	if err != nil {
+		finishMediaResponse(response, response.StatusCode, err, nil)
+		return nil, err
+	}
+	return payload, nil
+}
+
+func readBoundedMediaBody(response *http.Response, limit int64, what string) ([]byte, error) {
+	failed := response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices
+	if failed {
+		limit = maxErrorPeek
+	} else if response.ContentLength > limit {
+		err := fmt.Errorf("%s is %d MB, over the %d MB limit: %w", what, response.ContentLength>>20, limit>>20, ErrMediaTooLarge)
+		return nil, err
+	}
+	payload, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return payload[:min(int64(len(payload)), limit)], fmt.Errorf("read %s: %w", what, err)
+	}
+	if int64(len(payload)) > limit {
+		if failed {
+			return payload[:limit], nil
+		}
+		err := fmt.Errorf("%s is over the %d MB limit and was discarded: %w", what, limit>>20, ErrMediaTooLarge)
+		return payload[:limit], err
+	}
+	return payload, nil
+}
+
 // ImageRequest is OpenRouter's non-streaming image generation request.
 //
 // InputReferences carries the SAME envelope the video endpoint takes and not a
@@ -37,13 +88,22 @@ var ErrVideoTimeout = errors.New("video generation timed out")
 // with the whole render refused. One reference type for both endpoints, so the
 // shape cannot drift out of step in one of them again.
 type ImageRequest struct {
+	ChatLimit       ChatImageLimit   `json:"-"`
+	Provider        *providerPrefs   `json:"provider,omitempty"`
 	Model           string           `json:"model"`
 	Prompt          string           `json:"prompt"`
 	N               int              `json:"n,omitempty"`
 	Size            string           `json:"size,omitempty"`
+	Resolution      string           `json:"resolution,omitempty"`
 	AspectRatio     string           `json:"aspect_ratio,omitempty"`
-	OutputFormat    string           `json:"output_format"`
+	OutputFormat    string           `json:"output_format,omitempty"`
 	InputReferences []ImageReference `json:"input_references,omitempty"`
+}
+
+// PinMaker sends an image only to the endpoint whose terms were quoted.
+func (r *ImageRequest) PinMaker(endpoint string) {
+	no, yes := false, true
+	r.Provider = &providerPrefs{Only: []string{endpoint}, AllowFallbacks: &no, RequireParameters: &yes}
 }
 
 type GeneratedImage struct {
@@ -84,6 +144,8 @@ type ImageResponse struct {
 	Data  []GeneratedImage `json:"data"`
 	Usage *ai.Usage        `json:"usage,omitempty"`
 }
+
+func (r *ImageResponse) keepMediaUsage(usage *ai.Usage) { r.Usage = usage }
 
 type SpeechRequest struct {
 	Model          string `json:"model"`
@@ -172,8 +234,9 @@ func NewMediaClient(config Config) (*MediaClient, error) {
 	}
 	client := config.HTTPClient
 	if client == nil {
-		client = &http.Client{Transport: SharedTransport(), Timeout: config.Timeout}
+		client = &http.Client{Transport: SharedTransport(), Timeout: config.Timeout, CheckRedirect: providerhttp.CheckRedirect}
 	}
+	client = providerhttp.Clone(client)
 	return &MediaClient{
 		config: config, http: client, videoNow: time.Now, videoWait: waitContext,
 		connection:       &Client{http: client, wait: waitContext},
@@ -182,17 +245,81 @@ func NewMediaClient(config Config) (*MediaClient, error) {
 	}, nil
 }
 
+// ImageQuote binds one request to the endpoint and billable image count that
+// were priced at approval. The Images API does not accept a dollar cap.
+type ImageQuote struct {
+	Budget                  *QuoteBudget
+	Endpoint, Size, Aspect  string
+	OutputCount, InputCount int
+	used                    bool
+}
+
+type imageQuoteContextKey struct{}
+
+func WithImageQuote(ctx context.Context, quote *ImageQuote) context.Context {
+	return context.WithValue(ctx, imageQuoteContextKey{}, quote)
+}
+
 func (c *MediaClient) GenerateImage(ctx context.Context, request ImageRequest) (*ImageResponse, error) {
-	if strings.TrimSpace(request.OutputFormat) == "" {
+	if ctx.Value(quoteBudgetContextKey{}) != nil {
+		return nil, ErrQuoteUnsupported
+	}
+	if quote, ok := ctx.Value(imageQuoteContextKey{}).(*ImageQuote); ok {
+		size := request.Size
+		if request.Resolution != "" {
+			size = request.Resolution
+		}
+		budget := quote.Budget
+		if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" ||
+			budget == nil || budget.ID == "" || budget.Model != request.Model ||
+			!finiteNonnegative(budget.USD*(1+QuoteOverrunMargin)) || quote.Endpoint == "" ||
+			request.N <= 0 || request.N != quote.OutputCount || len(request.InputReferences) != quote.InputCount ||
+			!strings.EqualFold(quote.Size, size) || quote.Aspect != request.AspectRatio {
+			return nil, ErrQuoteUnsupported
+		}
+		if request.ChatLimit.MaxTokens != 0 &&
+			(request.ChatLimit.Provider != quote.Endpoint || request.ChatLimit.USD != budget.USD) {
+			return nil, ErrQuoteUnsupported
+		}
+		budget.mu.Lock()
+		defer budget.mu.Unlock()
+		if budget.held != nil {
+			return nil, budget.held
+		}
+		if quote.used {
+			return nil, ErrQuoteUnsupported
+		}
+		quote.used = true
+		no := false
+		request.Provider = &providerPrefs{Only: []string{quote.Endpoint}, AllowFallbacks: &no}
+		generate := c.generateImage
+		if request.ChatLimit.MaxTokens != 0 {
+			generate = c.generateBoundedChatImage
+		}
+		reply, err := generate(ctx, request)
+		var usage *ai.Usage
+		if reply != nil {
+			usage = reply.Usage
+		}
+		return reply, budget.settle(ctx, request.Model, usage, err)
+	}
+	if request.ChatLimit.MaxTokens != 0 {
+		return nil, ErrQuoteUnsupported
+	}
+	return c.generateImage(ctx, request)
+}
+
+func (c *MediaClient) generateImage(ctx context.Context, request ImageRequest) (*ImageResponse, error) {
+	if request.Provider == nil && strings.TrimSpace(request.OutputFormat) == "" {
 		request.OutputFormat = "png"
 	}
 	var response ImageResponse
 	headers, err := c.postJSON(ctx, "/images", request, &response, request.Model)
-	if err != nil {
+	response.Usage = mediaUsageWithHeaders(response.Usage, headers)
+	if err != nil && response.Usage == nil {
 		return nil, err
 	}
-	response.Usage = mediaUsageWithHeaders(response.Usage, headers)
-	return &response, nil
+	return &response, err
 }
 
 func (c *MediaClient) Speak(ctx context.Context, request SpeechRequest) (*SpeechResponse, error) {
@@ -208,10 +335,9 @@ func (c *MediaClient) Speak(ctx context.Context, request SpeechRequest) (*Speech
 		return nil, err
 	}
 	defer response.Body.Close()
-	payload, err := io.ReadAll(io.LimitReader(response.Body, maxMediaResponseBytes))
+	payload, err := readMediaBody(response, maxMediaResponseBytes, "speech response")
 	if err != nil {
-		finishMediaResponse(response, response.StatusCode, err, nil)
-		return nil, fmt.Errorf("read speech response: %w", err)
+		return nil, err
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		err := apiError(response.StatusCode, payload)
@@ -282,7 +408,7 @@ func (c *MediaClient) generateVideo(ctx context.Context, request VideoRequest) (
 		}
 
 		if err := c.getJSON(ctx, pollingURL, &job, request.Model); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("video polling at %s failed: %w", pollingHost(pollingURL), err)
 		}
 		switch strings.ToLower(strings.TrimSpace(job.Status)) {
 		case "pending", "in_progress":
@@ -329,10 +455,9 @@ func (c *MediaClient) downloadVideo(ctx context.Context, job videoJob, model str
 		return nil, err
 	}
 	defer response.Body.Close()
-	payload, err := io.ReadAll(io.LimitReader(response.Body, maxVideoResponseBytes))
+	payload, err := readMediaBody(response, maxVideoResponseBytes, "video response")
 	if err != nil {
-		finishMediaResponse(response, response.StatusCode, err, nil)
-		return nil, fmt.Errorf("read video response: %w", err)
+		return nil, err
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		err := apiError(response.StatusCode, payload)
@@ -358,25 +483,47 @@ func (c *MediaClient) postJSON(ctx context.Context, path string, request any, ta
 		return nil, err
 	}
 	defer response.Body.Close()
-	payload, err := io.ReadAll(io.LimitReader(response.Body, maxMediaResponseBytes))
-	if err != nil {
-		finishMediaResponse(response, response.StatusCode, err, nil)
-		return nil, fmt.Errorf("read media response: %w", err)
+	image, _ := target.(interface{ keepMediaUsage(*ai.Usage) })
+	if ctx.Value(imageQuoteContextKey{}) == nil {
+		image = nil
 	}
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		err := apiError(response.StatusCode, payload)
-		finishMediaResponse(response, response.StatusCode, err, nil)
-		return nil, err
-	}
+	payload, err := readBoundedMediaBody(response, maxMediaResponseBytes, "media response")
 	var envelope struct {
 		Usage *ai.Usage `json:"usage"`
 	}
+	if err == nil && (response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices) {
+		err = apiError(response.StatusCode, payload)
+	}
+	if err != nil {
+		var usage *ai.Usage
+		if image != nil {
+			_ = json.Unmarshal(payload, &envelope)
+			usage = mediaUsageWithHeaders(envelope.Usage, response.Header)
+			if path == boundedChatImagePath && !confirmedQuotedUsage(usage) {
+				usage = readChatImageUsage(payload)
+			}
+			image.keepMediaUsage(usage)
+		}
+		finishMediaResponse(response, response.StatusCode, err, usage)
+		return nil, err
+	}
 	if err := json.Unmarshal(payload, &envelope); err != nil {
-		finishMediaResponse(response, response.StatusCode, err, nil)
+		var usage *ai.Usage
+		if image != nil {
+			usage = mediaUsageWithHeaders(envelope.Usage, response.Header)
+			if path == boundedChatImagePath && !confirmedQuotedUsage(usage) {
+				usage = readChatImageUsage(payload)
+			}
+			image.keepMediaUsage(usage)
+		}
+		finishMediaResponse(response, response.StatusCode, err, usage)
 		return nil, fmt.Errorf("decode media response: %w", err)
 	}
 	envelope.Usage = mediaUsageWithHeaders(envelope.Usage, response.Header)
 	if err := json.Unmarshal(payload, target); err != nil {
+		if image != nil {
+			image.keepMediaUsage(envelope.Usage)
+		}
 		finishMediaResponse(response, response.StatusCode, err, envelope.Usage)
 		return nil, fmt.Errorf("decode media response: %w", err)
 	}
@@ -385,15 +532,14 @@ func (c *MediaClient) postJSON(ctx context.Context, path string, request any, ta
 }
 
 func (c *MediaClient) getJSON(ctx context.Context, endpoint string, target any, model string) error {
-	response, err := c.doEndpoint(ctx, http.MethodGet, endpoint, nil, true, model)
+	response, err := c.doEndpoint(ctx, http.MethodGet, endpoint, nil, c.sameHostAsBase(endpoint), model)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
-	payload, err := io.ReadAll(io.LimitReader(response.Body, maxMediaResponseBytes))
+	payload, err := readMediaBody(response, maxMediaResponseBytes, "media response")
 	if err != nil {
-		finishMediaResponse(response, response.StatusCode, err, nil)
-		return fmt.Errorf("read media response: %w", err)
+		return err
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		err := apiError(response.StatusCode, payload)
@@ -422,7 +568,25 @@ func (c *MediaClient) getJSON(ctx context.Context, endpoint string, target any, 
 }
 
 func (c *MediaClient) do(ctx context.Context, path string, body []byte, model string) (*http.Response, error) {
+	if c.config.deniesDataCollection(c.config.BaseURL) {
+		body = ensureDataCollectionDeny(body)
+	}
 	return c.doEndpoint(ctx, http.MethodPost, c.mediaEndpoint(path), body, true, model)
+}
+
+// quotedMediaTransport makes redirects terminal before net/http can parse
+// Location or discard a rejected response that carries a charge.
+type quotedMediaTransport struct{ http.RoundTripper }
+
+func (t quotedMediaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	response, err := t.RoundTripper.RoundTrip(req)
+	if err == nil && response != nil && response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest {
+		terminal := *response
+		terminal.Header = response.Header.Clone()
+		terminal.Header.Del("Location")
+		return &terminal, nil
+	}
+	return response, err
 }
 
 // doEndpoint sends one media request and, on a failure that came BEFORE the
@@ -434,6 +598,10 @@ func (c *MediaClient) do(ctx context.Context, path string, body []byte, model st
 // belongs to nobody, and internal/tui3's PostPhaseNews drops it — which is how
 // a picture whose connection had gone drew nothing at all while it waited.
 func (c *MediaClient) doEndpoint(ctx context.Context, method, endpoint string, body []byte, authenticated bool, model string) (*http.Response, error) {
+	// Every media adapter shares this door, including music and transcription.
+	if err := refuseObserved(ctx, SurfaceMedia); err != nil {
+		return nil, err
+	}
 	ctx = beginMediaCall(ctx, model)
 	var recovery connectionRetry
 	defer recovery.release()
@@ -463,9 +631,20 @@ func (c *MediaClient) doEndpoint(ctx context.Context, method, endpoint string, b
 			// is inert anywhere it is not read.
 			ApplyAttribution(request.Header)
 		}
-		response, err := c.http.Do(request)
+		client := c.http
+		quoted := ctx.Value(imageQuoteContextKey{}) != nil
+		if quoted {
+			fixed := *client
+			if fixed.Transport == nil {
+				fixed.Transport = http.DefaultTransport
+			}
+			fixed.Transport = quotedMediaTransport{fixed.Transport}
+			client = &fixed
+			request.GetBody = nil
+		}
+		response, err := providerhttp.Do(client, request)
 		if err != nil {
-			if authenticated && c.connection != nil && connectionFailure(err) && !sent.Load() && ctx.Err() == nil {
+			if !quoted && authenticated && c.connection != nil && connectionFailure(err) && !sent.Load() && ctx.Err() == nil {
 				if err := c.connection.recoverBeforeSend(ctx, &recovery, model, endpoint); err != nil {
 					finishMediaCall(ctx, 0, err, nil)
 					return nil, err
@@ -487,14 +666,9 @@ func (c *MediaClient) mediaEndpoint(path string) string {
 	return strings.TrimSuffix(strings.TrimSpace(c.config.BaseURL), "/") + path
 }
 
-// sameHostAsBase reports whether an absolute URL points at the very host this
-// client was configured with. It is the whole test behind [downloadVideo]'s
-// credential decision, and it compares HOSTS — scheme and port included via
-// url.Host — rather than prefixes: a prefix check would hand the key to
-// `openrouter.ai.evil.example` for a base of `openrouter.ai`.
-//
-// A URL that will not parse answers false. An unreadable download URL is not a
-// reason to guess in the direction that leaks a credential.
+// sameHostAsBase scopes polling and download credentials to the configured
+// origin: scheme, case-insensitive hostname and effective port. Unreadable URLs
+// and URLs carrying their own userinfo never receive the provider bearer.
 func (c *MediaClient) sameHostAsBase(endpoint string) bool {
 	target, err := url.Parse(strings.TrimSpace(endpoint))
 	if err != nil {
@@ -504,21 +678,24 @@ func (c *MediaClient) sameHostAsBase(endpoint string) bool {
 	if err != nil {
 		return false
 	}
-	return target.Host != "" && strings.EqualFold(target.Host, base.Host)
+	return providerhttp.SameOrigin(target, base) && target.User == nil
 }
 
 func (c *MediaClient) resolveEndpoint(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	reference, err := url.Parse(raw)
 	if err != nil {
-		return "", err
+		return "", invalidMediaEndpoint(raw)
+	}
+	if _, err := url.QueryUnescape(reference.RawQuery); err != nil {
+		return "", invalidMediaEndpoint(raw)
 	}
 	if reference.IsAbs() {
 		return reference.String(), nil
 	}
 	base, err := url.Parse(strings.TrimSuffix(strings.TrimSpace(c.config.BaseURL), "/") + "/")
 	if err != nil {
-		return "", err
+		return "", invalidMediaEndpoint(c.config.BaseURL)
 	}
 	if strings.HasPrefix(raw, "/") {
 		base.Path = "/"
@@ -572,13 +749,14 @@ func videoErrorDetail(raw json.RawMessage) string {
 // comes through a header. An explicit body cost remains the authority, so two
 // ways of reporting one price cannot replace or charge it twice.
 func mediaUsageWithHeaders(usage *ai.Usage, headers http.Header) *ai.Usage {
-	if usage != nil && usage.Cost != nil {
+	if confirmedQuotedUsage(usage) {
 		return usage
 	}
 	header := usageFromHeaders(headers)
 	if usage == nil {
 		return header
 	}
+	usage.Cost = nil
 	if header != nil {
 		usage.Cost = header.Cost
 	}
@@ -592,9 +770,30 @@ func usageFromHeaders(headers http.Header) *ai.Usage {
 			continue
 		}
 		cost, err := strconv.ParseFloat(raw, 64)
-		if err == nil && cost >= 0 {
+		if err == nil && finiteNonnegative(cost) {
 			return &ai.Usage{Cost: &cost}
 		}
 	}
 	return nil
+}
+
+func pollingHost(endpoint string) string { u, _ := url.Parse(endpoint); return providerhttp.Host(u) }
+
+// Even an invalid signed URL may contain credentials in its query or path.
+// Parse only its authority for diagnostics; never wrap net/url's raw error.
+func invalidMediaEndpoint(raw string) error {
+	host := "unknown host"
+	_, authority, absolute := strings.Cut(raw, "://")
+	if !absolute && strings.HasPrefix(raw, "//") {
+		authority, absolute = strings.TrimPrefix(raw, "//"), true
+	}
+	if absolute {
+		if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+			authority = authority[:end]
+		}
+		if endpoint, err := url.Parse("//" + authority); err == nil {
+			host = providerhttp.Host(endpoint)
+		}
+	}
+	return fmt.Errorf("invalid media URL at %s; check the provider's job address", host)
 }

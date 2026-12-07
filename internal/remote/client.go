@@ -1,12 +1,16 @@
 package remote
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/syncwords"
+	"github.com/Agent-Field/codeaf/internal/wireauth"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,8 +20,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/chatlist"
+	"github.com/Agent-Field/codeaf/internal/devname"
+	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 	"github.com/Agent-Field/codeaf/internal/store"
 )
 
@@ -79,24 +85,34 @@ var fallbackClientID atomic.Uint64
 // surface asks Model() on frames it repaints, so a measurement there would have
 // doubled the cost of drawing a status line.
 
-// callDeadline is how long any one call waits for its result. See the law above.
+// callDeadline bounds ordinary calls. Compact and taskWorkspaceCall are
+// explicit bounded exceptions for off-reader work that outlives this window.
 const callDeadline = 10 * time.Second
 
 // Client is one connection to one engine. It is safe for concurrent use, which
 // it has to be: the surface asks synchronous getters from its update loop while
 // a turn's events are arriving on the reader.
 type Client struct {
-	// host is the ssh destination as the person typed it, and it exists for one
-	// purpose: the sentence a broken connection says names the machine they were
-	// working on. A person with three windows open needs to know WHICH.
+	settingError atomic.Pointer[settingResult]
+	clientTools  clientToolLink
+
+	savingNotices []string
+
+	// host keeps the typed destination as the fallback until the window chooses
+	// its displayed name. Keeping the two apart preserves the connection route.
 	host string
+	// displayName is atomic because diagnostics can run with mu already held.
+	displayName atomic.Pointer[string]
 	// conn is the pipe pair, and closing it is what ends the ssh process. A
 	// roaming client replaces it with the next one rather than dying with it, so
 	// it is read under mu and never cached by anything that outlives a frame.
 	conn io.ReadWriteCloser
 	// lines is the decoder over the read half, owned by the reader goroutine
-	// after the handshake and touched by nothing else.
-	lines *json.Decoder
+	// after the handshake and touched by nothing else. When maxLine is set,
+	// bounded replaces it with a line-capped buffered reader.
+	lines   *json.Decoder
+	bounded *bufio.Reader
+	maxLine int
 
 	// welcome is what the engine said at the door, and what the door in
 	// cmd/codeaf reads its Options out of.
@@ -122,10 +138,17 @@ type Client struct {
 	// which is the whole of what [Client.LinkNote] reports and the reason a call
 	// made in that gap is refused rather than written onto a dead pipe.
 	reconnecting bool
+	// noteAt is the first moment [Client.LinkNote] may say `reconnecting` for the
+	// redial in progress. Zero says it at once; a planned road swap sets it a
+	// moment ahead so that a swap which takes milliseconds says nothing.
+	noteAt time.Time
 	// notice is one sentence the surface should show once — the two facts a
 	// redial can discover that a person must not be left to guess at. See
 	// [Client.TakeNotice].
 	notice string
+	// Live saving sentences keep their own queue so either the surface or the
+	// closing report can claim them without consuming unrelated redial news.
+	liveSavingNotices []string
 	// stop is closed by Close, and it is what takes a roaming client out of its
 	// backoff without waiting for the timer it is sitting on.
 	stop     chan struct{}
@@ -160,7 +183,9 @@ type Client struct {
 	// calls is every call waiting for its result, and streams every open turn.
 	// Both are guarded by mu. Observers are independent view subscriptions;
 	// their ids belong to this connection and never enter turn replay cursors.
+	sideAsks     map[uint64]func(string)
 	calls        map[uint64]chan result
+	pendingSends map[uint64]Frame
 	streams      map[uint64]*stream
 	observers    map[uint64]*stream
 	replayCursor session.ReplayCursor
@@ -181,7 +206,9 @@ type Client struct {
 	// the ONLY thing on this side that answers the question — a client that
 	// worked it out for itself would be a second authority on a fact that can
 	// only have one (driver.go).
-	driver Driver
+	driver        Driver
+	localSaved    bool
+	localSavingID uint64
 	// driverWake is closed and replaced whenever [Client.driver] changes, which
 	// is how a surface drawing on a frame clock learns that an answer arrived
 	// on the wire with no keystroke behind it. It is a channel rather than a
@@ -223,13 +250,17 @@ type Client struct {
 	// want it — the events themselves are queued on the stream regardless, and
 	// the transcript is the authority on a turn that ended.
 	following chan Following
+	// passes is the compaction passes asked for outside any turn (passes.go).
+	passes chan session.Event
 
 	// dead is the reason this connection stopped, or nil while it is alive.
 	// Every method reads it first, so a surface driving a corpse gets an error
 	// per call rather than a hang per call. done is closed at the same moment,
 	// which is what wakes the calls that were already waiting.
 	dead error
-	done chan struct{}
+	// deadCause lets a name chosen after a broken welcome retain the engine's reason.
+	deadCause error
+	done      chan struct{}
 	// closing says Close was called here, so the EOF the reader is about to see
 	// is expected and not worth a sentence about a lost connection.
 	closing bool
@@ -250,6 +281,33 @@ type result struct {
 	answered bool
 }
 
+// ClientOption configures optional client reader behavior before attaching.
+type ClientOption func(*Client)
+
+// WithMaxLine caps each inbound newline-delimited frame line to max bytes.
+// Zero keeps the default unbounded decoder used for local pipes and sockets.
+func WithMaxLine(max int) ClientOption {
+	return func(c *Client) {
+		c.maxLine = max
+	}
+}
+
+// SetMaxLine sets the inbound frame line ceiling on c before or across dials.
+func (c *Client) SetMaxLine(max int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.maxLine = max
+	if c.conn != nil {
+		if max > 0 {
+			c.bounded = bufio.NewReaderSize(c.conn, max+1)
+			c.lines = nil
+		} else {
+			c.lines = json.NewDecoder(c.conn)
+			c.bounded = nil
+		}
+	}
+}
+
 // Dial performs the handshake on an already-open pipe pair and returns the live
 // client. It is separate from spawning ssh on purpose: the spawning belongs to
 // the door (cmd/codeaf, which owns processes and flags), and a test drives this
@@ -259,8 +317,8 @@ type result struct {
 // order the door runs things in: the handshake happens while the terminal is
 // still the person's, so ssh's own passphrase and host-key questions, and the
 // sentence below about a version mismatch, are plain text on a plain screen.
-func Dial(conn io.ReadWriteCloser, host string, hello Hello) (*Client, error) {
-	c := newClient(host, hello)
+func Dial(conn io.ReadWriteCloser, host string, hello Hello, opts ...ClientOption) (*Client, error) {
+	c := newClient(host, hello, opts...)
 	if _, err := c.attach(conn); err != nil {
 		return nil, err
 	}
@@ -270,8 +328,10 @@ func Dial(conn io.ReadWriteCloser, host string, hello Hello) (*Client, error) {
 
 // newClient is the empty client both doors build — [Dial] and [Roam] — before
 // anything has been said on a pipe.
-func newClient(host string, hello Hello) *Client {
+func newClient(host string, hello Hello, opts ...ClientOption) *Client {
 	hello.Version = Version
+	hello.LocalSavingReceipts = true
+	hello.SyncNoticeWords = true
 	// THIS MACHINE'S NAME IS FILLED IN HERE AND NOT AT THE DOOR, so that no
 	// door can forget it: --host, --at and every test all reach this one
 	// constructor, and a hello without a name is a screen on the far side
@@ -284,18 +344,28 @@ func newClient(host string, hello Hello) *Client {
 		hello.ClientID = newClientID()
 	}
 	hello.Encodings = []string{frameEncodingGzip}
-	return &Client{
-		host:    strings.TrimSpace(host),
-		hello:   hello,
-		calls:   map[uint64]chan result{},
-		streams: map[uint64]*stream{},
-		done:    make(chan struct{}),
-		stop:    make(chan struct{}),
+	c := &Client{
+		clientTools: clientToolLink{owner: rand.Text()},
+
+		host:         strings.TrimSpace(host),
+		hello:        hello,
+		calls:        map[uint64]chan result{},
+		pendingSends: map[uint64]Frame{},
+		streams:      map[uint64]*stream{},
+		done:         make(chan struct{}),
+		stop:         make(chan struct{}),
 
 		driver:     Driver{Yours: true},
 		driverWake: make(chan struct{}),
 		following:  make(chan Following, followingRoom),
+		passes:     make(chan session.Event, passRoom),
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(c)
+		}
+	}
+	return c
 }
 
 // newClientID gives one surface a stable identity to carry through every
@@ -325,19 +395,22 @@ func (c *Client) attach(conn io.ReadWriteCloser) (Welcome, error) {
 	if err != nil {
 		return Welcome{}, err
 	}
-	lines := json.NewDecoder(conn)
 	c.mu.Lock()
-	c.conn, c.lines = conn, lines
+	c.conn = conn
+	if c.maxLine > 0 {
+		c.bounded = bufio.NewReaderSize(conn, c.maxLine+1)
+		c.lines = nil
+	} else {
+		c.lines = json.NewDecoder(conn)
+		c.bounded = nil
+	}
 	c.mu.Unlock()
 
 	if err := c.write(Frame{Kind: "hello", Payload: payload}); err != nil {
 		return Welcome{}, c.gone(err)
 	}
 	var frame Frame
-	if err := lines.Decode(&frame); err != nil {
-		return Welcome{}, c.gone(err)
-	}
-	if err := expandFrame(&frame); err != nil {
+	if err := c.readFrame(&frame); err != nil {
 		return Welcome{}, c.gone(err)
 	}
 	switch frame.Kind {
@@ -347,7 +420,7 @@ func (c *Client) attach(conn io.ReadWriteCloser) (Welcome, error) {
 		// [spokenError] is for: the door prints the reason unchanged, and a
 		// redial that meets it stops trying rather than spending its whole
 		// window rediscovering the same no (redial.go).
-		return Welcome{}, spokenError{reason: strings.TrimSpace(frame.Error)}
+		return Welcome{}, spokenError{reason: callingProgramMismatch(strings.TrimSpace(frame.Error))}
 	default:
 		return Welcome{}, fmt.Errorf("%s answered with a %q where a welcome belongs", c.where(), frame.Kind)
 	}
@@ -360,7 +433,7 @@ func (c *Client) attach(conn io.ReadWriteCloser) (Welcome, error) {
 	// turns into a conversation, and the sentence names the fix — one machine
 	// has an older codeaf on it, and the person knows which machine is which.
 	if welcome.Version != Version {
-		return Welcome{}, spokenError{reason: fmt.Sprintf("%s runs a different version of codeaf than this machine does — update the older one so both ends speak the same protocol", c.where())}
+		return Welcome{}, spokenError{reason: wireMismatchSentence(c.where(), welcome.Version, Version, welcome.Build)}
 	}
 	if welcome.Encoding != "" && welcome.Encoding != frameEncodingGzip {
 		return Welcome{}, spokenError{reason: fmt.Sprintf("%s selected a frame encoding this build cannot read", c.where())}
@@ -479,6 +552,17 @@ func (c *Client) Welcome() Welcome {
 
 // Host is the ssh destination this client dialled.
 func (c *Client) Host() string { return c.host }
+
+// SetDisplayName keeps connection messages on the name selected for the window.
+func (c *Client) SetDisplayName(name string) {
+	name = devname.Shown(name)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.displayName.Store(&name)
+	if c.dead != nil && !c.closing {
+		c.dead = c.gone(c.deadCause)
+	}
+}
 
 // Attached is how many OTHER surfaces are on this session, as the engine
 // counted them at the door.
@@ -664,7 +748,7 @@ func (c *Client) Ping() (time.Duration, error) {
 func (c *Client) LinkNote() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.dead != nil || !c.reconnecting {
+	if c.dead != nil || !c.reconnecting || time.Now().Before(c.noteAt) {
 		return ""
 	}
 	return c.roamingNote()
@@ -675,15 +759,18 @@ func (c *Client) LinkNote() string {
 // news about something that just happened to this connection, not a condition
 // that stays true, so a second reading answers nothing.
 //
-// Only a redial writes one, and only for the two things a redial can discover
-// that a person must not be left to work out from the screen: the engine did not
-// keep the turn, and the engine came back with a different conversation open.
+// Redial news and live saving sentences share this display door. Taking a live
+// sentence here removes it from the closing report's ownership at the same time.
 func (c *Client) TakeNotice() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	said := c.notice
+	lines := c.liveSavingNotices
+	if c.notice != "" {
+		lines = append([]string{c.notice}, lines...)
+	}
 	c.notice = ""
-	return said
+	c.liveSavingNotices = nil
+	return strings.Join(lines, " — ")
 }
 
 // note puts one sentence where [Client.TakeNotice] will find it. Two notices
@@ -699,6 +786,12 @@ func (c *Client) note(sentence string) {
 	c.notice += " — " + sentence
 }
 
+func (c *Client) noteSaving(sentence string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.liveSavingNotices = append(c.liveSavingNotices, sentence)
+}
+
 // Close ends the connection, which ends the ssh process. It is NOT what the
 // surface's /new and /resume call — see [Agent.Close], which flushes the remote
 // session file and leaves the connection standing.
@@ -711,6 +804,7 @@ func (c *Client) Close() error {
 	c.closing = true
 	conn := c.conn
 	c.mu.Unlock()
+	c.endClientToolCalls()
 	// A CLOSE ENDS THE ROAMING TOO, and it has to end it now rather than at the
 	// end of whatever backoff the redial loop is sitting in: the person quit,
 	// and a client that went on dialling a machine nobody is watching would be
@@ -740,13 +834,34 @@ func (c *Client) Err() error {
 	return c.dead
 }
 
-// where names the far end the way a sentence about it should: the destination
-// the person typed, or "the engine" when they typed nothing nameable.
+// where uses the window's selected name, falling back to its destination
+// until the serving computer has supplied a name.
 func (c *Client) where() string {
+	if name := c.displayName.Load(); name != nil && *name != "" {
+		return *name
+	}
 	if c.host == "" {
 		return "the engine"
 	}
 	return c.host
+}
+
+// SendRefusal reports only an already known broken link, without a wire call.
+// The composer asks before spending a draft, so a refused Enter keeps its words.
+func (c *Client) SendRefusal() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dead != nil {
+		name := c.where()
+		if c.welcome.Machine != "" {
+			name = devname.Shown(c.welcome.Machine)
+		}
+		return fmt.Sprintf("not sent — the connection to %s is gone; your words are still in the box. Run the same command to pick the conversation back up", name)
+	}
+	if c.reconnecting {
+		return fmt.Sprintf("not sent — still reconnecting to %s; enter sends it once the link is back", c.where())
+	}
+	return ""
 }
 
 // gone is THE HONEST SENTENCE, and it is one sentence in one place so that
@@ -760,6 +875,12 @@ func (c *Client) where() string {
 // again. A sentence that only reported the failure would leave a person
 // wondering whether their work survived.
 func (c *Client) gone(cause error) error {
+	// A view the far end ended on purpose already has its one true sentence,
+	// and "run the same command" would be wrong advice for it: the same command
+	// asks the same computer, which has just said no.
+	if reason, ended := endedByFarEnd(cause); ended {
+		return errors.New(chatlist.LiveSaid(reason, c.where()))
+	}
 	sentence := fmt.Sprintf("the connection to %s is gone — run the same command to pick the conversation back up", c.where())
 	// A cause worth repeating is one the FAR END chose to say (a "fatal" frame's
 	// reason). Transport errors are not: "read |0: file already closed" tells a
@@ -777,6 +898,15 @@ func (c *Client) gone(cause error) error {
 type spokenError struct{ reason string }
 
 func (e spokenError) Error() string { return e.reason }
+
+// RefusalSentence gives a handshake's spoken refusal without transport details.
+func RefusalSentence(err error) (string, bool) {
+	var refused spokenError
+	if errors.As(err, &refused) {
+		return refused.reason, true
+	}
+	return "", false
+}
 
 // write puts one frame on the wire, whole, under the writer's lock. The pipe is
 // read fresh every time because a roaming client replaces it, and a writer
@@ -802,15 +932,91 @@ func (c *Client) write(frame Frame) error {
 	return flushFrame(conn)
 }
 
+// readFrame decodes and expands one inbound frame from the active link. When
+// maxLine is zero it uses the unbounded json.Decoder; when maxLine is positive
+// it reads a single newline-delimited line from the bounded bufio.Reader so an
+// oversized line never allocates past maxLine+1 bytes.
+func (c *Client) readFrame(frame *Frame) error {
+	c.mu.Lock()
+	lines := c.lines
+	bounded := c.bounded
+	maxLine := c.maxLine
+	c.mu.Unlock()
+
+	if maxLine <= 0 {
+		if err := lines.Decode(frame); err != nil {
+			return err
+		}
+		if err := expandFrame(frame); err != nil {
+			return buriedError{err}
+		}
+		return nil
+	}
+
+	raw, err := bounded.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return c.tooLargeError()
+	}
+	if err != nil {
+		if errors.Is(err, io.EOF) && len(raw) > 0 {
+			if len(raw) > maxLine {
+				return c.tooLargeError()
+			}
+		} else {
+			return err
+		}
+	}
+	raw = bytes.TrimSuffix(raw, []byte{'\n'})
+	raw = bytes.TrimSuffix(raw, []byte{'\r'})
+	if len(raw) > maxLine {
+		return c.tooLargeError()
+	}
+	if err := json.Unmarshal(raw, frame); err != nil {
+		return err
+	}
+	if err := expandFrameCap(frame, maxLine); err != nil {
+		if errors.Is(err, errExpandedFrameTooLarge) {
+			return c.tooLargeError()
+		}
+		return buriedError{err}
+	}
+	return nil
+}
+
+// buriedError marks a frame that arrived whole but could not be expanded. The
+// link is fine and the stream is not, so the client is buried with the cause
+// rather than treated as a dropped link that a roaming client would redial.
+type buriedError struct{ err error }
+
+func (e buriedError) Error() string { return e.err.Error() }
+func (e buriedError) Unwrap() error { return e.err }
+
+func (c *Client) tooLargeError() error {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	return spokenError{reason: fmt.Sprintf("%s sent a message too large to read", c.where())}
+}
+
 // read is the reader goroutine: the only thing that decodes frames, and the
 // only thing that writes to the routing maps.
 func (c *Client) read() {
 	for {
-		c.mu.Lock()
-		lines := c.lines
-		c.mu.Unlock()
 		var frame Frame
-		if err := lines.Decode(&frame); err != nil {
+		if err := c.readFrame(&frame); err != nil {
+			var spoken spokenError
+			if errors.As(err, &spoken) {
+				c.bury(err)
+				return
+			}
+			var buried buriedError
+			if errors.As(err, &buried) {
+				c.bury(buried.err)
+				return
+			}
 			// The link under this reader stopped. On a roaming client that is a
 			// pause and not an ending, so [Client.lost] is what decides which of
 			// the two this was, and it comes back true holding a live pipe.
@@ -819,17 +1025,25 @@ func (c *Client) read() {
 			}
 			return
 		}
-		if err := expandFrame(&frame); err != nil {
-			c.bury(err)
-			return
-		}
 		switch frame.Kind {
+		case clientToolCallKind, clientToolEndedKind:
+			c.clientToolFrame(frame)
 		case "observed", "observerClosed":
 			c.observerFrame(frame)
+		case "sideAskDelta":
+			c.sideAskDelta(frame)
+		case "localSaved":
+			c.mu.Lock()
+			if c.welcome.LocalSavingReceipts && frame.ID == c.localSavingID {
+				c.localSaved = true
+			}
+			c.mu.Unlock()
 		case "result":
 			c.deliver(frame)
 		case "event":
 			c.stream(frame.ID).push(frame.Seq, frame.Payload)
+		case "gap":
+			c.gapFrame(frame)
 		case "closed":
 			c.stream(frame.ID).finish()
 		case "turn":
@@ -885,11 +1099,19 @@ func (c *Client) read() {
 			// /status are drawn from, and neither had anything to draw from on
 			// a conversation whose engine is another process (news.go).
 			c.laneNewsFrame(frame.Payload)
+		case passFrameKind:
+			// A pass somebody asked for outside any turn (passes.go).
+			c.passFrame(frame.Payload)
 		case "facts":
 			// The engine stating something nobody asked for. It is taken on the
 			// reader goroutine before the surface is notified of a changed name.
 			// Reading the replica never waits for the update loop to catch up.
 			c.factsFrame(frame.Payload)
+		case "notice":
+			var line string
+			if json.Unmarshal(frame.Payload, &line) == nil && line != "" {
+				c.noteSaving(line)
+			}
 		case "fatal":
 			c.bury(spokenError{reason: frame.Error})
 			return
@@ -904,9 +1126,18 @@ func (c *Client) read() {
 
 // deliver routes one result to the call waiting for it.
 func (c *Client) deliver(frame Frame) {
+	if frame.LocalSaved {
+		c.mu.Lock()
+		if c.welcome.LocalSavingReceipts && frame.ID == c.localSavingID {
+			c.localSaved = true
+		}
+		c.mu.Unlock()
+	}
+
 	c.mu.Lock()
 	waiting, ok := c.calls[frame.ID]
 	delete(c.calls, frame.ID)
+	delete(c.pendingSends, frame.ID)
 	c.mu.Unlock()
 	if !ok {
 		// A result for a call that has already given up (its deadline passed).
@@ -917,8 +1148,33 @@ func (c *Client) deliver(frame Frame) {
 		// has gone ([Client.late]).
 		return
 	}
+	if len(frame.SavingNotices) > 0 {
+		c.keepSavingNotices(frame.SavingNotices)
+	}
 	if frame.Error != "" {
-		waiting <- result{err: errors.New(frame.Error), answered: true}
+		var err error = errors.New(frame.Error)
+		// Resident context errors can arrive before the caller's own context
+		// ends. Restore their identity before applying typed refusals or saving errors.
+		switch frame.Error {
+		case context.DeadlineExceeded.Error():
+			err = context.DeadlineExceeded
+		case context.Canceled.Error():
+			err = context.Canceled
+		}
+		if frame.WorkRefusal != nil {
+			frame.WorkRefusal.Line = frame.Error
+			err = frame.WorkRefusal
+		}
+		if c.Welcome().LocalSavingReceipts && frame.SyncPending && frame.LocalSaved {
+			if frame.StorageOff {
+				err = errors.Join(wireauth.ErrStorageOff, err)
+			}
+			err = syncwords.UploadFailure(err)
+		}
+		if frame.UnsavedTranscript != "" {
+			err = session.SavingError(frame.UnsavedTranscript, err)
+		}
+		waiting <- result{err: err, answered: true}
 		return
 	}
 	waiting <- result{payload: frame.Payload, answered: true}
@@ -952,12 +1208,14 @@ func (c *Client) streamLocked(id uint64) *stream {
 // a channel left open would leave the surface spinning on a turn nobody is
 // running.
 func (c *Client) bury(cause error) {
+	c.endClientToolCalls()
 	c.closeObservers()
 	c.mu.Lock()
 	if c.dead != nil {
 		c.mu.Unlock()
 		return
 	}
+	c.deadCause = cause
 	if c.closing {
 		// We closed the pipe ourselves, so the EOF is the sound of the door
 		// shutting. It is still a dead client — nothing may be called on it —
@@ -970,6 +1228,7 @@ func (c *Client) bury(cause error) {
 	dead := c.dead
 	calls, streams := c.calls, c.streams
 	c.calls, c.streams = map[uint64]chan result{}, map[uint64]*stream{}
+	c.pendingSends = map[uint64]Frame{}
 	// AND THE TAKE-BACK'S RECEIPTS GO WITH THEM: a stream id from the
 	// connection that just died names nothing on the one that follows, and a
 	// stale receipt would match a queued message it was never handed
@@ -1026,15 +1285,13 @@ func (c *Client) call(ctx context.Context, method string, args any) (json.RawMes
 // today — somebody is writing, which is true whether the engine acts on it or
 // not — and a door that needs to know it was heard must use [Client.call].
 //
-// AND IT NEVER BLOCKS THE CALLER, WHICH IS A LAW AND NOT AN ASPIRATION.
-// [Client.write] holds the writer's lock across a `Write` and a flush, and over
-// `--host` that pipe is an ssh process's stdin — so writing here would put a
-// blocking socket write on whatever goroutine sent the hint. The one caller is
-// a keystroke, on internal/tui3's update loop, which is the goroutine that
-// draws: a wedged-but-not-dead link would stop the terminal echoing what the
-// person types. That is the defect family this wave exists to remove, and it is
-// not being reintroduced one layer down (the owner's ruling: the only wait a
-// person feels is the main model generating).
+// AND IT NEVER BLOCKS THE CALLER, WHICH IS A LAW AND NOT AN ASPIRATION. [Client.write]
+// holds the writer's lock across a `Write` and a flush, and over `--host` that pipe is an
+// ssh process's stdin — so writing here would put a blocking socket write on whatever
+// goroutine sent the hint. The one caller is a keystroke, on internal/tui3's update loop,
+// which is the goroutine that draws: a wedged-but-not-dead link would stop the terminal
+// echoing what the person types. That is the defect family this wave exists to remove, and
+// it is not being reintroduced one layer down.
 //
 // SO THE WRITE HAPPENS ON A GOROUTINE, AND AT MOST ONE IS EVER IN FLIGHT. A
 // hint is free to lose — the person will send another with their next character
@@ -1097,6 +1354,12 @@ func (c *Client) callAnswered(ctx context.Context, method string, args any, dead
 		payload = encoded
 	}
 	id := c.seq.Add(1)
+	if method == MethodClose || method == MethodDetach {
+		c.mu.Lock()
+		c.localSavingID = id
+		c.localSaved = false
+		c.mu.Unlock()
+	}
 	waiting := make(chan result, 1)
 
 	c.mu.Lock()
@@ -1119,11 +1382,19 @@ func (c *Client) callAnswered(ctx context.Context, method string, args any, dead
 		return nil, true, errors.New(c.roamingRefusal())
 	}
 	c.calls[id] = waiting
+	frame := Frame{Kind: "call", ID: id, Method: method, Payload: payload}
+	if hasRepeatClientID(method, payload) {
+		if c.pendingSends == nil {
+			c.pendingSends = map[uint64]Frame{}
+		}
+		c.pendingSends[id] = frame
+	}
 	c.mu.Unlock()
 
-	if err := c.write(Frame{Kind: "call", ID: id, Method: method, Payload: payload}); err != nil {
+	if err := c.write(frame); err != nil {
 		c.mu.Lock()
 		delete(c.calls, id)
+		delete(c.pendingSends, id)
 		roaming := c.roam != nil && !c.closing
 		c.mu.Unlock()
 		// A WRITE THAT FAILED IS NOT A CALL THAT DID NOT HAPPEN. The frame may
@@ -1146,20 +1417,26 @@ func (c *Client) callAnswered(ctx context.Context, method string, args any, dead
 	}
 	timer := time.NewTimer(deadline)
 	defer timer.Stop()
-	select {
-	case answer := <-waiting:
-		return answer.payload, answer.answered, answer.err
-	case <-ctx.Done():
-		// The caller walked away from a call that is still out there.
-		c.forget(id)
-		return nil, false, ctx.Err()
-	case <-timer.C:
-		// AND THE DEADLINE IS THE UNKNOWN ITSELF. The engine may be working on
-		// this call right now; what ran out is this end's patience. A live
-		// connection is not declared gone for that — [Client.late] is the
-		// honest sentence, and the rest of the room stays up.
-		c.forget(id)
-		return nil, false, c.late()
+	for {
+		select {
+		case answer := <-waiting:
+			return answer.payload, answer.answered, answer.err
+		case <-ctx.Done():
+			// The caller walked away from a call that is still out there.
+			c.forget(id)
+			return nil, false, ctx.Err()
+		case <-timer.C:
+			if c.isHeldForResend(id) {
+				timer.Reset(deadline)
+				continue
+			}
+			// AND THE DEADLINE IS THE UNKNOWN ITSELF. The engine may be working on
+			// this call right now; what ran out is this end's patience. A live
+			// connection is not declared gone for that — [Client.late] is the
+			// honest sentence, and the rest of the room stays up.
+			c.forget(id)
+			return nil, false, c.late()
+		}
 	}
 }
 
@@ -1200,7 +1477,67 @@ func (e lateError) Is(target error) bool { return target == ErrLate }
 func (c *Client) forget(id uint64) {
 	c.mu.Lock()
 	delete(c.calls, id)
+	delete(c.pendingSends, id)
 	c.mu.Unlock()
+}
+
+func (c *Client) isHeldForResend(id uint64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.pendingSends[id]
+	return c.reconnecting && ok
+}
+
+func (c *Client) resendUnanswered() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.roam != nil && c.roam.ResendUnanswered
+}
+
+func newSendClientID() string {
+	return "rc-" + newClientID()
+}
+
+func hasRepeatClientID(method string, payload json.RawMessage) bool {
+	switch method {
+	case MethodSubmit, MethodFollowUp, MethodSteer:
+	default:
+		return false
+	}
+	if len(payload) == 0 {
+		return false
+	}
+	var args struct {
+		ClientID string `json:"clientId"`
+	}
+	return json.Unmarshal(payload, &args) == nil && args.ClientID != ""
+}
+
+func (c *Client) gapFrame(frame Frame) {
+	var gap Gap
+	if err := json.Unmarshal(frame.Payload, &gap); err != nil {
+		return
+	}
+	if gap.Stream == 0 {
+		gap.Stream = frame.ID
+	}
+	c.mu.Lock()
+	s := c.streams[gap.Stream]
+	var onGap func(Gap)
+	if c.roam != nil {
+		onGap = c.roam.OnGap
+	}
+	c.mu.Unlock()
+	if s != nil && gap.First > 1 {
+		s.mu.Lock()
+		if s.seen < gap.First-1 {
+			s.seen = gap.First - 1
+		}
+		s.mu.Unlock()
+	}
+	if onGap != nil {
+		onGap(gap)
+	}
 }
 
 // ── the typed doors ─────────────────────────────────────────────────────────
@@ -1240,19 +1577,9 @@ func (c *Client) OpenSession(path string) (Welcome, error) {
 	return c.swap(MethodSessionOpen, path)
 }
 
-// StandingItems is the engine machine's standing items for one workspace: the
-// far half of what a local surface reads straight off its own disk
-// (cmd/codeaf's [v3StandingSeam]).
-//
-// IT ANSWERS AN ERROR RATHER THAN AN EMPTY LIST, which is the one place it
-// differs from [Client.Recent], and the difference is what the caller does with
-// it: this list is asked for again and again on a beat, so a caller that keeps
-// the last good answer must be able to tell "there is nothing here" from "the
-// round trip failed" — a fault redrawn as an empty band would be the screen
-// saying the person's watches had gone away.
 // World is the engine machine's places root, walked: what home lists, what the
-// tasks place reads its rows out of, and what the standing, spend and search
-// places each take one fact from ([MethodPlacesWorld]).
+// tasks place reads its rows out of, and what the spend and search places each
+// take one fact from ([MethodPlacesWorld]).
 //
 // THE ERROR IS ANSWERED AND NOT SWALLOWED, unlike [Client.Recent] next door,
 // and the difference matters: a recent-sessions list that came back empty is a
@@ -1340,17 +1667,8 @@ func (c *Client) ChangedSince(at time.Time) (int, int, error) {
 	return out.Learned, out.LetGo, nil
 }
 
-func (c *Client) ListMemories(scope string, limit int) ([]store.Memory, error) {
-	var out []store.Memory
-	payload, err := c.call(nil, MethodMemoryList, MemoryListArgs{Scope: scope, Limit: limit})
-	if err == nil {
-		err = json.Unmarshal(payload, &out)
-	}
-	return out, err
-}
-
-func (c *Client) UpdateMemory(id, title, text string, tags []string) error {
-	_, err := c.call(nil, MethodMemoryUpdate, MemoryUpdateArgs{ID: id, Title: title, Text: text, Tags: tags})
+func (c *Client) UpdateMemory(id, text string) error {
+	_, err := c.call(nil, MethodMemoryUpdate, MemoryUpdateArgs{ID: id, Text: text})
 	return err
 }
 func (c *Client) ForgetMemory(id string) error {
@@ -1373,24 +1691,58 @@ func (c *Client) MemoryProvenance(id string) (string, string, time.Time, error) 
 	return out.Session, out.Title, out.At, nil
 }
 
-func (c *Client) Remember(text string) (string, error) {
-	payload, err := c.call(nil, MethodMemoryRemember, text)
+// RememberAlways is /always through the conversation's own engine, answering
+// the receipt that engine wrote — it is the one that knows where the rule holds.
+func (c *Client) RememberAlways(text string, everywhere bool) (string, error) {
+	payload, err := c.call(nil, MethodMemoryRememberAlways, MemoryAlwaysArgs{Text: text, Everywhere: everywhere})
 	if err != nil {
 		return "", err
 	}
-	var title string
-	err = json.Unmarshal(payload, &title)
-	return title, err
+	var receipt string
+	err = json.Unmarshal(payload, &receipt)
+	return receipt, err
 }
 
-func (c *Client) ForgetQuery(query string) (string, error) {
-	payload, err := c.call(nil, MethodMemoryForgetQuery, query)
+// AlwaysMemories is the bare /always: the rules in force for the conversation
+// on the engine machine.
+func (c *Client) AlwaysMemories(everywhere bool) ([]session.MemoryLine, error) {
+	payload, err := c.call(nil, MethodMemoryAlways, MemoryAlwaysArgs{Everywhere: everywhere})
+	if err != nil {
+		return nil, err
+	}
+	var lines []session.MemoryLine
+	err = json.Unmarshal(payload, &lines)
+	return lines, err
+}
+
+// Remember and MoveMemory each answer the receipt the engine's
+// conversation wrote: it is the one that knows where a line holds.
+func (c *Client) Remember(text string) (string, error) {
+	return c.receipt(MethodMemoryRemember, text)
+}
+
+func (c *Client) MoveMemory(id, scope string) (string, error) {
+	return c.receipt(MethodMemoryMove, MemoryMoveArgs{ID: id, Scope: scope})
+}
+
+// MemoryProject is the owner the engine's conversation keeps project lines
+// under, or "" when it has none or the engine could not say.
+// MemoryProject asks the engine's conversation which owner its project lines
+// land in. A wire that did not answer is an error and NOT "no project": a tab
+// that read it as no project would draw this project's lines as another's and
+// offer moves that land somewhere the person did not mean.
+func (c *Client) MemoryProject() (string, error) {
+	return c.receipt(MethodMemoryProject, nil)
+}
+
+func (c *Client) receipt(method string, args any) (string, error) {
+	payload, err := c.call(nil, method, args)
 	if err != nil {
 		return "", err
 	}
-	var title string
-	err = json.Unmarshal(payload, &title)
-	return title, err
+	var receipt string
+	err = json.Unmarshal(payload, &receipt)
+	return receipt, err
 }
 
 func (c *Client) Memories(query string) ([]session.MemoryLine, error) {
@@ -1403,44 +1755,6 @@ func (c *Client) Memories(query string) ([]session.MemoryLine, error) {
 	return lines, err
 }
 
-func (c *Client) StandingItems(workspace string) ([]standing.Item, error) {
-	payload, err := c.call(nil, MethodStandingItems, workspace)
-	if err != nil {
-		return nil, err
-	}
-	var items []standing.Item
-	if err := json.Unmarshal(payload, &items); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-// SaveStanding writes one item back to the engine machine's store — the pause
-// and the stop keys, and nothing else on this surface.
-//
-// THE REFUSAL TRAVELS. internal/tui3's StandingSeam.Save returns the write's
-// error and home prints it rather than swallowing it, because a row that redrew
-// as paused over a store that refused the write would be the screen lying about
-// somebody else's disk. So the engine's error comes back as this call's error
-// and nothing is invented here.
-func (c *Client) SaveStanding(item standing.Item) error {
-	_, err := c.call(nil, MethodStandingSave, item)
-	return err
-}
-
-// StandingWatch reads the scheduler on the engine machine.
-func (c *Client) StandingWatch() (standing.WatchStatus, bool) {
-	payload, err := c.call(nil, MethodStandingWatch, nil)
-	if err != nil {
-		return standing.WatchStatus{}, false
-	}
-	var result StandingWatchResult
-	if json.Unmarshal(payload, &result) != nil {
-		return standing.WatchStatus{}, false
-	}
-	return result.Status, result.Known
-}
-
 // HeldQuestions is what this session asked while nobody was attached, asked for
 // over the wire rather than read off the welcome.
 //
@@ -1450,9 +1764,8 @@ func (c *Client) StandingWatch() (standing.WatchStatus, bool) {
 // has answered one, after a session swap, or when it has been sitting attached
 // for a while and something was raised on another surface's watch.
 //
-// AN ERROR IS AN ERROR HERE and not an empty list, for [Client.StandingItems]'
-// reason: "nothing is waiting" and "the far end did not answer" are different
-// facts, and a surface that drew the second as the first would be quietly
+// AN ERROR IS AN ERROR HERE and not an empty list: "nothing is waiting" and
+// "the far end did not answer" are different facts, and a surface that drew the second as the first would be quietly
 // telling a person there is nothing to answer.
 func (c *Client) HeldQuestions() ([]HeldQuestion, error) {
 	payload, err := c.call(nil, MethodHeldQuestions, nil)
@@ -1497,6 +1810,20 @@ func (c *Client) swap(method string, args any) (Welcome, error) {
 // whichever session the engine currently has open, which is why /new and
 // /resume keep using the same one.
 type Agent struct{ c *Client }
+
+// CheckWork reads the session's own gate. An older engine has no new call.
+func (a *Agent) CheckWork() error {
+	return a.CheckWorkContext(context.Background())
+}
+
+// CheckWorkContext bounds an ownership check made before a surface sends.
+func (a *Agent) CheckWorkContext(ctx context.Context) error {
+	if !a.c.Welcome().WorkAdmission {
+		return nil
+	}
+	_, err := a.c.call(ctx, MethodCheckWork, nil)
+	return err
+}
 
 // TaskRoom reads the bounded tail of a node whose record URI may not exist yet.
 func (a *Agent) TaskRoom(id uint64, tail int) (session.TaskRecord, error) {
@@ -1752,22 +2079,170 @@ func (a *Agent) Client() *Client { return a.c }
 // nothing a person can press is lost — but a caller reading this method's
 // signature should know which of the two it is holding.
 func (a *Agent) Submit(ctx context.Context, text string) (<-chan session.Event, error) {
-	return a.open(ctx, MethodSubmit, SubmitArgs{Text: text})
+	args := SubmitArgs{Text: text}
+	if a.c.resendUnanswered() {
+		args.ClientID = newSendClientID()
+	}
+	return a.open(ctx, MethodSubmit, args)
 }
+
+// SubmitMessage is Submit with what the door knows about the message beyond its
+// words ([session.Agent.SubmitMessage]): it travels on the same call, so the
+// engine records the words and the mark on one line or neither.
+//
+// A queued mark goes only to an engine that said it keeps one
+// ([Welcome.QueuedMarks]); to any other the words go without it, so the record
+// reads "not known to be queued" rather than carrying a fact it dropped.
+func (a *Agent) SubmitMessage(ctx context.Context, message session.Submission) (<-chan session.Event, error) {
+	if err := a.refuseUnkeptMarks(message); err != nil {
+		return nil, err
+	}
+	message.Queued = message.Queued && a.QueuedMarksKnown()
+	if argsOf(message).composed() {
+		_, events, err := a.SubmitComposed(ctx, message)
+		return events, err
+	}
+	mark := argsOf(message)
+	mark.Queued = false
+	if a.MessageRepeatKnown() {
+		mark.ClientID = ""
+	}
+	if mark.marked() && !a.MessageMarksKnown() {
+		return nil, errors.New("engine: this engine cannot keep a message's description; update it before sending")
+	}
+	args := argsOf(message)
+	if args.ClientID == "" && a.c.resendUnanswered() {
+		args.ClientID = newSendClientID()
+	}
+	return a.open(ctx, MethodSubmit, args)
+}
+
+// SubmitComposed is Submit for a message that carries pictures and what the
+// person marked on them ([session.Agent.SubmitComposed]). The engine reads the
+// files, on ITS machine, so the paths must mean something there; an engine that
+// has not said it takes them is refused BEFORE ANYTHING IS SENT, because run as
+// its words alone the pictures would be silently dropped.
+func (a *Agent) SubmitComposed(ctx context.Context, message session.Submission) (session.SubmissionReceipt, <-chan session.Event, error) {
+	if !a.ComposedKnown() {
+		return session.SubmissionReceipt{}, nil, errors.New("engine: this engine cannot take pictures with a message; update it before sending")
+	}
+	if err := a.refuseUnkeptMarks(message); err != nil {
+		return session.SubmissionReceipt{}, nil, err
+	}
+	args := argsOf(message)
+	if !args.composed() && !a.MessageReceiptsKnown() {
+		return session.SubmissionReceipt{}, nil, errors.New("engine: this host cannot acknowledge an ordinary message identity; update it before requesting a receipt")
+	}
+	args.WantReceipt = true
+	payload, err := a.c.call(ctx, MethodSubmit, args)
+	if err != nil {
+		return session.SubmissionReceipt{}, nil, err
+	}
+	var ref StreamRef
+	if err := json.Unmarshal(payload, &ref); err != nil {
+		return session.SubmissionReceipt{}, nil, err
+	}
+	if ref.Receipt == nil {
+		return session.SubmissionReceipt{}, nil, errors.New("engine: the engine took the message without saying how")
+	}
+	return *ref.Receipt, a.c.stream(ref.Stream).events(), nil
+}
+
+// ComposedKnown is what the engine said in its welcome about taking a message
+// that carries pictures.
+func (a *Agent) ComposedKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.ComposedMessages })
+}
+
+// SteerMessage is Steer with what the door knows about the correction beyond
+// its words ([session.Agent.SteerMessage]). An engine that has not said it keeps
+// a correction's mark is refused BEFORE ANYTHING IS SENT: run as its words
+// alone it would lose what the person read, and the correction would already be
+// in the turn. A submission with no mark is Steer.
+func (a *Agent) SteerMessage(message session.Submission) (<-chan session.Event, error) {
+	if err := a.refuseUnkeptMarks(message); err != nil {
+		return nil, err
+	}
+	if argsOf(message).composed() {
+		return nil, errors.New("engine: a correction carries no pictures; send them as a message")
+	}
+	mark := argsOf(message)
+	if a.MessageRepeatKnown() {
+		mark.ClientID = ""
+	}
+	if !mark.marked() {
+		if message.ClientID != "" {
+			return a.open(nil, MethodSteer, argsOf(message))
+		}
+		return a.Steer(message.Text)
+	}
+	if !a.SteerMarksKnown() {
+		return nil, errors.New("engine: this engine cannot keep a correction's description; update it before sending")
+	}
+	args := argsOf(message)
+	if args.ClientID == "" && a.c.resendUnanswered() {
+		args.ClientID = newSendClientID()
+	}
+	return a.open(nil, MethodSteer, args)
+}
+
+// FollowUpMessage is FollowUp with what the door knows about the message beyond
+// its words ([session.Agent.FollowUpMessage]), refused before anything is sent
+// to an engine that has not said it keeps a follow-up's mark. Its stream is
+// remembered for the take-back exactly as a plain follow-up's is.
+func (a *Agent) FollowUpMessage(message session.Submission) (<-chan session.Event, error) {
+	if err := a.refuseUnkeptMarks(message); err != nil {
+		return nil, err
+	}
+	if argsOf(message).composed() {
+		return nil, errors.New("engine: a queued message carries no pictures; send them as a message")
+	}
+	mark := argsOf(message)
+	if a.MessageRepeatKnown() {
+		mark.ClientID = ""
+	}
+	if !mark.marked() {
+		// A creation context alone goes to an engine that keeps marks, and is
+		// left behind by one that does not: the team is then unknown there.
+		if (message.Creation != nil && a.FollowUpMarksKnown()) || message.ClientID != "" {
+			return a.followUp(argsOf(message))
+		}
+		return a.FollowUp(message.Text)
+	}
+	if !a.FollowUpMarksKnown() {
+		return nil, errors.New("engine: this engine cannot keep a follow-up's description; update it before sending")
+	}
+	return a.followUp(argsOf(message))
+}
+
+// MessageMarksKnown, SteerMarksKnown and FollowUpMarksKnown are what the
+// engine said in its welcome about keeping a mark on Submit, Steer and
+// FollowUp, so a surface can refuse a marked message before it queues it.
+func (a *Agent) MessageMarksKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.MessageMarks })
+}
+
+func (a *Agent) SteerMarksKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.SteerMarks })
+}
+
+func (a *Agent) FollowUpMarksKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.FollowUpMarks })
+}
+
+func (a *Agent) welcomeSays(fact func(Welcome) bool) bool {
+	a.c.mu.Lock()
+	defer a.c.mu.Unlock()
+	return fact(a.c.welcome)
+}
+
+// QueuedMarksKnown is whether the engine keeps a queued mark ([Welcome.QueuedMarks]).
+func (a *Agent) QueuedMarksKnown() bool { return a.c.Welcome().QueuedMarks }
 
 // SubmitBash explicitly runs the person's command; ordinary Submit never
 // interprets message content as executable shell syntax.
 func (a *Agent) SubmitBash(ctx context.Context, text string) (<-chan session.Event, error) {
 	return a.open(ctx, MethodSubmitBash, SubmitArgs{Text: text})
-}
-
-// SubmitStanding is Submit for a draft the person marked as something to keep
-// true. It rides the same method as an ordinary send with one flag on it, for
-// the reason [SubmitArgs.Standing] states: the two turns differ only in what the
-// ENGINE puts in front of the sentence, which is not a thing a wire can carry
-// halfway.
-func (a *Agent) SubmitStanding(ctx context.Context, text string) (<-chan session.Event, error) {
-	return a.open(ctx, MethodSubmit, SubmitArgs{Text: text, Standing: true})
 }
 
 // SubmitImage is Submit with pictures. THE BYTES ARE READ HERE, on the machine
@@ -1790,13 +2265,26 @@ func (a *Agent) SubmitImage(ctx context.Context, text string, images []session.I
 // because the take-back ([Agent.UnqueueFollowUp]) names the stream and the wire
 // needs the id that channel stands for.
 func (a *Agent) FollowUp(text string) (<-chan session.Event, error) {
-	payload, err := a.c.call(nil, MethodFollowUp, SubmitArgs{Text: text})
+	return a.followUp(SubmitArgs{Text: text})
+}
+
+// followUp is the FollowUp call's one body, plain or marked.
+func (a *Agent) followUp(args SubmitArgs) (<-chan session.Event, error) {
+	if args.ClientID == "" && a.c.resendUnanswered() {
+		args.ClientID = newSendClientID()
+	}
+	payload, err := a.c.call(nil, MethodFollowUp, args)
 	if err != nil {
 		return nil, err
 	}
 	var ref StreamRef
 	if err := json.Unmarshal(payload, &ref); err != nil {
 		return nil, err
+	}
+	if ref.Stream == 0 {
+		done := make(chan session.Event)
+		close(done)
+		return done, nil
 	}
 	s := a.c.stream(ref.Stream)
 	s.keepFollowRef(&a.c.followRefs, ref.Stream)
@@ -1880,7 +2368,11 @@ func (f *followRefs) forget() {
 // one; making the far end infer which was meant would erase the person's
 // intent at the wire.
 func (a *Agent) Steer(text string) (<-chan session.Event, error) {
-	return a.open(nil, MethodSteer, SubmitArgs{Text: text})
+	args := SubmitArgs{Text: text}
+	if a.c.resendUnanswered() {
+		args.ClientID = newSendClientID()
+	}
+	return a.open(nil, MethodSteer, args)
 }
 
 // open is the stream-opening calls' one body: the call, the [StreamRef] it
@@ -1893,6 +2385,11 @@ func (a *Agent) open(ctx context.Context, method string, args any) (<-chan sessi
 	var ref StreamRef
 	if err := json.Unmarshal(payload, &ref); err != nil {
 		return nil, err
+	}
+	if ref.Stream == 0 {
+		done := make(chan session.Event)
+		close(done)
+		return done, nil
 	}
 	return a.c.stream(ref.Stream).events(), nil
 }
@@ -1908,6 +2405,24 @@ func (a *Agent) Interrupt() { a.InterruptFor(session.StopByPerson) }
 // always saw.
 func (a *Agent) InterruptFor(door session.StopDoor) {
 	_, _ = a.c.call(nil, MethodInterrupt, InterruptArgs{Door: string(door)})
+}
+
+// InterruptWithin is a person's stop with its bound on it: the engine abandons
+// a turn that has not let go by then ([InterruptArgs]). Like every stop it
+// does not wait and reports nothing.
+func (a *Agent) InterruptWithin(grace time.Duration) { _ = a.InterruptWithinErr(grace) }
+
+// InterruptWithinErr carries back the engine's refusal when the caller needs to show it.
+func (a *Agent) InterruptWithinErr(grace time.Duration) error {
+	_, err := a.c.call(nil, MethodInterrupt, InterruptArgs{Door: string(session.StopByPerson), Within: grace.Milliseconds()})
+	return err
+}
+
+// InterruptWithinFor is [Agent.InterruptWithin] through a named door. The
+// engine bounds the person's Pause as it bounds their Stop; an engine built
+// before that reads the door and stops the turn unbounded.
+func (a *Agent) InterruptWithinFor(door session.StopDoor, grace time.Duration) {
+	_, _ = a.c.call(nil, MethodInterrupt, InterruptArgs{Door: string(door), Within: grace.Milliseconds()})
 }
 
 // AnswerLaneOffer answers the question a stalled PINNED lane raises: the
@@ -1969,8 +2484,22 @@ func (a *Agent) Compact(ctx context.Context) error {
 // conversation impossible. The connection is the DOOR; the session is what is
 // behind it, and only cmd/codeaf shuts the door.
 func (a *Agent) Close() error {
-	_, err := a.c.call(nil, MethodClose, nil)
-	return err
+	return a.finishSaving(MethodClose, nil)
+}
+
+// finishSaving gives departures their saving budget and distinguishes a missing reply from a refusal.
+func (a *Agent) finishSaving(method string, args any) error {
+	a.c.mu.Lock()
+	a.c.localSaved = false
+	a.c.mu.Unlock()
+	_, answered, err := a.c.callAnswered(nil, method, args, executor.DrainWithin)
+	if err != nil && !answered {
+		err = errors.Join(session.ErrSavingUnanswered, err)
+		if a.LocalDurable() {
+			err = syncwords.UploadFailure(err)
+		}
+	}
+	return session.SavingError(a.c.Welcome().SessionFile, err)
 }
 
 // WorkOutlivesExit says whether this conversation keeps working once the view
@@ -1983,21 +2512,27 @@ func (a *Agent) WorkOutlivesExit() bool { return a.c.Welcome().Persistent }
 // Detach lets go of this VIEW of the conversation, which is what a terminal
 // closing means: the window is gone and the work need not be.
 //
-// Against a session host it sends [MethodDetach] — nothing interrupted, nothing
-// closed, the connection ended by the far side's reader loop with the turn left
-// to finish — because [MethodClose] would end a running task on behalf of
-// somebody who only shut a window. Against a one-shot engine, whose whole life
-// is this pipe, leaving IS ending, so the interrupt and the flush stand.
+// Running work stays on its host. A paired writer with no remaining work
+// finishes saving before acknowledging departure, so its final failure still
+// reaches the terminal. A one-shot engine ends with its connection and always
+// interrupts and flushes before leaving.
 //
-// Every call below is bounded ([Client.call] carries callDeadline) and safe on a
-// dead connection, so this cannot hold a quit open.
+// Every request is bounded, and the surface restores while slow saving finishes.
 func (a *Agent) Detach() error {
 	if a.WorkOutlivesExit() {
-		_, err := a.c.call(nil, MethodDetach, nil)
-		return err
+		return a.finishSaving(MethodDetach, nil)
 	}
 	a.Interrupt()
 	return a.Close()
+}
+
+// DetachAndWait joins an idle chat's closing release before acknowledging
+// departure, so its terminal can safely stop coordinating afterwards.
+func (a *Agent) DetachAndWait() error {
+	if !a.WorkOutlivesExit() {
+		return a.Detach()
+	}
+	return a.finishSaving(MethodDetach, DetachArgs{WaitRelease: true})
 }
 
 // Model is the model the next request will use.
@@ -2007,6 +2542,33 @@ func (a *Agent) Detach() error {
 // PERF.md pins it: a View over --host issues zero far calls).
 func (a *Agent) Model() string { return a.c.facts.read().Model }
 
+// SetConversationModels is an acknowledged, non-interrupting conversation pick.
+func (a *Agent) SetConversationModels(pair session.ConversationModels) ([]session.ModelSwitch, error) {
+	raw, err := a.c.call(nil, MethodSetConversationModels, pair)
+	if err != nil {
+		return nil, err
+	}
+	var notes []session.ModelSwitch
+	if err := json.Unmarshal(raw, &notes); err != nil {
+		return nil, err
+	}
+	return notes, nil
+}
+
+func (a *Agent) SetAutomaticModels(enabled bool) error {
+	_, err := a.c.call(nil, MethodSetAutomaticModels, enabled)
+	return err
+}
+
+func (a *Agent) LastModel() string { return a.ModelIdentity().Last }
+
+func (a *Agent) ModelIdentity() session.ModelIdentity {
+	if state := a.c.facts.read().ModelIdentity; state != nil {
+		return *state
+	}
+	return session.ModelIdentity{Selected: a.Model()}
+}
+
 // SetModel swaps it, and the surface's own copy moves with it.
 //
 // THE LOCAL WRITE IS NOT A SECOND AUTHORITY. The engine announces the change to
@@ -2014,8 +2576,31 @@ func (a *Agent) Model() string { return a.c.facts.read().Model }
 // what is assumed here; the assumption only covers the round trip, which is the
 // gap in which a person who pressed a key is looking at the row it changed.
 func (a *Agent) SetModel(model string) {
+	a.c.settingError.Store(&settingResult{err: a.SetModelChecked(model)})
+}
+
+// SetModelChecked reports this call's ownership refusal with the ordinary RPC policy.
+func (a *Agent) SetModelChecked(model string) error {
+	previous := a.Model()
 	a.c.facts.setModel(model)
-	_, _ = a.c.call(nil, MethodSetModel, model)
+	_, err := a.c.call(nil, MethodSetModel, model)
+	var refusal *executor.WorkRefusal
+	if !errors.As(err, &refusal) {
+		err = nil
+	} else {
+		a.c.facts.setModel(previous)
+	}
+	return err
+}
+
+type settingResult struct{ err error }
+
+// SettingError reads the last ownership refusal without crossing the wire.
+func (a *Agent) SettingError() error {
+	if result := a.c.settingError.Load(); result != nil {
+		return result.err
+	}
+	return nil
 }
 
 // SetSpendRail waits for the engine to bind the new conversation limit before
@@ -2023,6 +2608,30 @@ func (a *Agent) SetModel(model string) {
 func (a *Agent) SetSpendRail(usd float64) error {
 	_, err := a.c.call(nil, MethodSetSpendRail, usd)
 	return err
+}
+
+// ResetSpendRail restores what this conversation inherited when it opened.
+func (a *Agent) ResetSpendRail() error {
+	_, err := a.c.call(nil, MethodResetSpendRail, nil)
+	return err
+}
+
+// SpendRail reads the conversation limit the engine checks its next turn
+// against, zero for none. An engine too old to say answers an error, which a
+// caller reports as not knowing rather than as no limit.
+func (a *Agent) SpendRail() (float64, error) {
+	raw, err := a.c.call(nil, MethodSpendRail, nil)
+	if err != nil {
+		return 0, err
+	}
+	var usd *float64
+	if err := json.Unmarshal(raw, &usd); err != nil {
+		return 0, err
+	}
+	if usd == nil || *usd < 0 {
+		return 0, errors.New("conversation limit response is not a non-negative amount")
+	}
+	return *usd, nil
 }
 
 // SetContextWindow is deliberately a no-op here. The surface's catalog belongs
@@ -2081,25 +2690,12 @@ func (a *Agent) ResolveConsentRemember(id uint64, allow bool, scope session.Cons
 	_, _ = a.c.call(nil, MethodConsentRemember, ConsentArgs{ID: id, Allow: allow, Scope: scope})
 }
 
-// ResolveStanding answers one standing card: set it up, set it up once, or a
-// correction in the person's own words.
-//
-// IT IS THE METHOD THAT MAKES A STANDING CARD ANSWERABLE OVER A CONNECTION.
-// internal/tui3's standing.go asserts an OPTIONAL interface on whatever agent it
-// is holding ([standingAgent]) and draws no chips at all for one that does not
-// implement it, so a remote handle without this would have shown the person a
-// proposal they could look at and could not answer. Adding it here is the whole
-// of the difference.
-func (a *Agent) ResolveStanding(id uint64, answer session.StandingAnswer) {
-	_, _ = a.c.call(nil, MethodStandingResolve, StandingArgs{ID: id, Answer: answer})
-}
-
 // ResolveQuestion answers ONE QUESTION OF ANY LANE, whole, over the wire.
 //
-// IT IS THE METHOD THAT MAKES A QUESTION ANSWERABLE FROM A SURFACE AT ALL, and
-// [Agent.ResolveStanding]'s note above says why in the older case: internal/tui3
-// asserts an OPTIONAL interface on whatever agent it is holding and draws a page
-// that can be READ and not answered for one that does not implement it. Every
+// IT IS THE METHOD THAT MAKES A QUESTION ANSWERABLE FROM A SURFACE AT ALL:
+// internal/tui3 asserts an OPTIONAL interface on whatever agent it is holding
+// and draws a page that can be READ and not answered for one that does not
+// implement it. Every
 // local chat surface holds this type — the engine runs in its own process even
 // on this machine — so without this the question page was a page nobody could
 // answer anywhere.
@@ -2109,6 +2705,19 @@ func (a *Agent) ResolveStanding(id uint64, answer session.StandingAnswer) {
 // already gone. A question CAN be refused with something a person needs to read
 // — the work it was about finished, somebody else answered it first — and the
 // page draws exactly that sentence where its foot was.
+// ClaimChatStart keeps launch ownership on the engine shared by all windows.
+func (a *Agent) ClaimChatStart(id string) (bool, error) {
+	raw, err := a.c.call(nil, MethodClaimChatStart, id)
+	if err != nil {
+		return false, err
+	}
+	var claimed bool
+	if err := json.Unmarshal(raw, &claimed); err != nil {
+		return false, err
+	}
+	return claimed, nil
+}
+
 func (a *Agent) ResolveQuestion(answer session.Answer) error {
 	_, err := a.c.call(nil, MethodQuestionResolve, QuestionArgs{Answer: answer})
 	return err
@@ -2189,6 +2798,25 @@ func (a *Agent) Transcript() []session.DisplayEntry {
 	return a.entries(MethodTranscript, nil)
 }
 
+// TranscriptPage reads one bounded page of the conversation's transcript ending
+// before the absolute entry index before (zero for the tail). An older engine
+// without the door answers "no such method", which comes back unchanged so the
+// caller can fall back to the whole-transcript read.
+func (a *Agent) TranscriptPage(ctx context.Context, before, limit int) (Page, error) {
+	payload, err := a.c.call(ctx, MethodTranscriptPage, TranscriptPageArgs{
+		Before: before,
+		Limit:  limit,
+	})
+	if err != nil {
+		return Page{}, err
+	}
+	var page Page
+	if err := json.Unmarshal(payload, &page); err != nil {
+		return Page{}, err
+	}
+	return page, nil
+}
+
 // EarlierHistory is the conversation above the session's latest compaction and
 // where the pass's rewritten copy of it ends, which is what the surface scrolls
 // back into. Empty for a session that has never been compacted, and empty for a
@@ -2203,6 +2831,27 @@ func (a *Agent) EarlierHistory() session.EarlierHistory {
 	var history session.EarlierHistory
 	_ = json.Unmarshal(payload, &history)
 	return history
+}
+
+// ReadHistory reads the display record and preserves any refusal from the server.
+func (a *Agent) ReadHistory() (session.Record, error) {
+	var earlier session.EarlierHistory
+	if err := a.readHistoryPart(MethodEarlier, &earlier); err != nil {
+		return session.Record{}, err
+	}
+	var entries []session.DisplayEntry
+	if err := a.readHistoryPart(MethodTranscript, &entries); err != nil {
+		return session.Record{}, err
+	}
+	return session.Record{Earlier: earlier.Entries, Floor: earlier.Floor, Entries: entries}, nil
+}
+
+func (a *Agent) readHistoryPart(method string, out any) error {
+	payload, err := a.c.call(nil, method, nil)
+	if err != nil || len(payload) == 0 {
+		return err
+	}
+	return json.Unmarshal(payload, out)
 }
 
 // RewindPoints is every place the conversation can be cut. It is half of the
@@ -2285,6 +2934,23 @@ func (a *Agent) PlanTaskWork(id string) (session.PlanTaskWork, bool) {
 	var result PlanTaskWorkResult
 	if json.Unmarshal(payload, &result) != nil {
 		return session.PlanTaskWork{}, false
+	}
+	return result.Work, result.OK
+}
+
+// OpenPlanTaskWork is an explicit storage reopen, never a background query.
+// An older engine retains its original work tab through the read-only fallback.
+func (a *Agent) OpenPlanTaskWork(id string) (session.PlanTaskWork, bool) {
+	payload, err := a.c.call(nil, MethodOpenPlanTaskWork, PlanTaskArgs{ID: id})
+	if err != nil {
+		if strings.Contains(err.Error(), "no such method") {
+			return a.PlanTaskWork(id)
+		}
+		return session.PlanTaskWork{Error: err.Error()}, true
+	}
+	var result PlanTaskWorkResult
+	if err := json.Unmarshal(payload, &result); err != nil {
+		return session.PlanTaskWork{Error: "could not read the saved working copy response"}, true
 	}
 	return result.Work, result.OK
 }
@@ -2651,7 +3317,111 @@ func oversizeImage(path string) error {
 // NeedsPerson reads the pushed conversation state without a round trip.
 func (a *Agent) NeedsPerson() bool { return a.c.facts.read().NeedsPerson }
 
+// SealFailing answers for THE MACHINE AT THE OTHER END, off the last fact set it
+// stated: the seal watch lives with that machine's seat, so this is a memory
+// read of what it said and never a frame on the wire.
+func (a *Agent) SealFailing() bool { return a.c.facts.read().Unsealed }
+
+// RenewalStatus reads the far writer's last health update without a network call.
+func (a *Agent) RenewalStatus() (time.Time, time.Duration, bool) {
+	if state := a.c.facts.read().Renewal; state != nil {
+		return state.Since, state.Period, state.Held
+	}
+	return time.Time{}, 0, false
+}
+
 // ReplaceQuestion starts a revised request after retiring the pending turn.
 func (a *Agent) ReplaceQuestion(ctx context.Context, answer session.Answer) (<-chan session.Event, error) {
 	return a.open(ctx, MethodQuestionReplace, QuestionArgs{Answer: answer})
+}
+
+// DeleteConversation runs the engine's checked permanent deletion operation.
+func (c *Client) DeleteConversation(file string, choices map[string]string, affected map[string][]string) error {
+	_, err := c.call(nil, MethodPlacesDelete, ConversationDeleteArgs{File: file, Choices: choices, Affected: affected})
+	return err
+}
+
+// DeleteTask deletes one saved task subtree on its owning engine.
+func (c *Client) DeleteTask(file, id string) error {
+	_, err := c.call(nil, MethodPlacesTaskDelete, TaskDeleteArgs{File: file, ID: id})
+	return err
+}
+
+// MessageReceiptsKnown distinguishes hosts that can acknowledge plain text
+// from earlier composed-image-only hosts. A client checks before sending.
+func (a *Agent) MessageReceiptsKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.MessageReceipts })
+}
+
+// MessageClientIDsKnown is whether the engine keeps a message's ClientID on its
+// own line ([Welcome.MessageClientIDs]). A call that carries one is refused
+// before it is sent to an engine that has not said so, because that engine
+// would run the words and drop the id without a word.
+func (a *Agent) MessageClientIDsKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.MessageClientIDs })
+}
+
+// MessageRepeatKnown is whether the holder deduplicates remote sends by device
+// and ClientID ([Welcome.MessageRepeat]).
+func (a *Agent) MessageRepeatKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.MessageRepeat })
+}
+
+// MessageFromKnown is whether the engine keeps who sent a message on the
+// person's behalf ([Welcome.MessageFrom]).
+func (a *Agent) MessageFromKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.MessageFrom })
+}
+
+// refuseUnkeptMarks is the refusal for a message carrying a client id, a
+// sender or an attachment source this engine cannot keep, and nil for one that
+// carries none or whose engine can.
+func (a *Agent) refuseUnkeptMarks(message session.Submission) error {
+	if message.ClientID != "" && !a.MessageClientIDsKnown() && !a.MessageRepeatKnown() {
+		return errors.New("engine: this engine cannot keep a message's client id; update it before sending")
+	}
+	if message.From != "" && !a.MessageFromKnown() {
+		return errors.New("engine: this engine cannot keep who sent a message; update it before sending")
+	}
+	for _, attachment := range message.Attachments {
+		if attachment.Source != nil && !a.AttachmentSourcesKnown() {
+			return errors.New("engine: this engine cannot keep an attachment's recorded source; update it before sending")
+		}
+	}
+	return nil
+}
+
+// AttachmentSourcesKnown is whether the engine keeps an attachment's recorded
+// source ([Welcome.AttachmentSources]). A call that carries one is refused
+// before it is sent to an engine that has not said so.
+func (a *Agent) AttachmentSourcesKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.AttachmentSources })
+}
+
+// WriterChanges lets an off-loop send wait for the writer's next pushed state.
+// It uses existing facts and adds neither a request nor a wire field.
+func (a *Agent) WriterChanges() <-chan struct{} { return a.c.facts.changes() }
+
+// LocalDurable is a receipt from the engine after its local close succeeded.
+func (a *Agent) LocalDurable() bool { a.c.mu.Lock(); defer a.c.mu.Unlock(); return a.c.localSaved }
+
+// SavingReceipts reports the two-way capability agreed in this connection's hello.
+func (a *Agent) SavingReceipts() bool { return a.c.Welcome().LocalSavingReceipts }
+
+// TakeSavingNotices also claims live sentences the window has not displayed.
+// The wire reader queues them before the closing reply, so they cannot arrive
+// after a successful close has handed this report to the restored terminal.
+func (a *Agent) TakeSavingNotices() []string {
+	a.c.mu.Lock()
+	defer a.c.mu.Unlock()
+	lines := append(a.c.liveSavingNotices, a.c.savingNotices...)
+	a.c.liveSavingNotices = nil
+	a.c.savingNotices = nil
+	return lines
+}
+
+func (c *Client) keepSavingNotices(lines []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.savingNotices = append(c.savingNotices, lines...)
 }

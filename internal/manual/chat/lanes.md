@@ -20,7 +20,7 @@ has ever timed — and it tells you which one served you, in the status line:
 via cloudflare · 0.6s · 61 t/s
 ```
 
-## Why a model name starts with ~ — the tilde or squiggle in front of a model name, and whether it is a typo
+## Why a model name starts with ~ — why does this model start with a tilde, the squiggle in front of a model name, and whether it is a typo
 
 Some rows on the model list are prefixed with `~`. The model codeaf ships with is spelled
 `~deepseek/deepseek-v4-flash-latest`, and that is the name on the model picker and on the
@@ -299,7 +299,7 @@ somewhere else because it thinks it knows better.
 
 **The pin belongs to your home, not to one conversation.** Every door reads the same
 profile row when it opens: `codeaf do`, `codeaf exec`, `codeaf plan`, `codeaf run` and
-the background pass all honour the host you picked, just as the chat does. A run from a
+an automation's run all honour the host you picked, just as the chat does. A run from a
 terminal and a task running overnight therefore ask for your pinned host too.
 
 ## A model with no hosts measured yet — the model picker says no machine has been measured for this model, and no host list opens
@@ -334,7 +334,7 @@ What that means, exactly:
 - **the line stays in the conversation.** It is not one of the dim retry notes
   the work chip collapses when an answer lands, so it is still on the screen
   after the turn finishes;
-- **your settings row is not touched.** The `host` row on the Providers tab still reads
+- **your settings row is not touched.** The `host` row on the Models category still reads
   `pinned: coreweave`, exactly as you wrote it. What changes is everything that names the
   host **requests are going to**: the `@coreweave` comes off the model's name, the tail
   on the `your model` row reads `auto (coreweave cannot serve this model)`, and the fold's
@@ -380,10 +380,10 @@ writing, `y` is a `y`. And it does **not** change your pin. Saying yes rescues
 *this* answer; the next request goes to the host you pinned, because that is
 what pinning means.
 
-With nobody watching — a task running unattended, a standing order firing
-overnight — there is nobody to ask, so a pinned host that has gone quiet
-past the patience for that kind of work borrows another one for that answer and
-says so in the log. An instruction whose author cannot be reached is honoured by
+With nobody watching — a task running unattended, an automation's scheduled
+work — there is nobody to ask, so a pinned host that has gone quiet past the
+patience for that kind of work borrows another one for that answer and says so
+in the log. An instruction whose author cannot be reached is honoured by
 getting them their answer.
 
 ## Waiting on a model that is thinking
@@ -410,8 +410,8 @@ just picked.
 reasoning is writing, so the clock the ceiling runs on is the time since the
 host last sent anything at all — readable or not. A thought that has been
 arriving steadily for two minutes has never been silent for one second of it,
-and nothing acts on it. The moment the deltas stop, the ceiling starts from
-there and fires exactly where it always did.
+and nothing acts on it. The moment the deltas stop, the configured silence
+limit starts from there.
 
 Keepalives buy nothing. A router that holds the connection open by saying
 nothing in a well-formed way is proof about the path and about nothing else, so
@@ -435,11 +435,15 @@ blank. So `connecting`, `first word`, `thinking`, `paced`, `waiting for
 connection` — one of those is on the status line the whole time, with the clock
 counting up under it.
 
-**The second is action, and it is ten seconds.** Ten seconds of nothing arriving
-is when codeaf stops waiting and does something about it: a second request to
-another host, and the line changes to `switching`. That is a ceiling, not a
-target — a host codeaf has timed is acted on at its own measured pace, which
-for a fast one is a second or two.
+**The second is action.** With hosted defaults, ten seconds of nothing arriving
+is when codeaf stops waiting and can send a second request to another host.
+The line then changes to `switching`. That is a ceiling, not a target — a host codeaf has timed is
+acted on at its own measured pace, which for a fast one is a second or two.
+Under `auto`, a local endpoint gets ten times the hosted wait. codeaf sends a
+rescue while that request is in flight only if the gateway has advertised
+multiple providers for the model. Without them the deadline cuts nothing
+either: a second request would reach the same machine and start reading the
+prompt again, so a silent local request is left to the first-token limit.
 
 Ten seconds is measured, not chosen. Across ten days of real calls the first
 word of a conversation turn arrives in 1.6 seconds at the middle, 8.4 seconds
@@ -450,12 +454,12 @@ progress. Of the calls still silent at ten seconds, more than three quarters
 answer perfectly well.
 
 **Work nobody is watching waits longer, on purpose.** A task node gets thirty
-seconds and a standing pass sixty, because nobody is sitting in front of them
-and a second request costs money. They are never silent either — the same
-sentence is on their row.
+seconds and a watch's judgment of what it saw sixty, because nobody is sitting in
+front of them and a second request costs money. A task's row is never silent
+either — the same sentence is on it.
 
-**Ten seconds always does something, even when a second request is too
-expensive.** A second request to another host costs real money, so every
+**The action deadline still matters when a second request is too expensive.**
+A second request to another host costs real money, so every
 rescue is priced before it goes out — against what THIS call may spend, which is
 how long it is allowed to keep trying converted into money at what a second of
 your waiting is worth. A rescue costing a couple of cents against a minute and a
@@ -479,12 +483,14 @@ quota said no on behalf of requests that had already finished. What bounds a
 rescue now is this call's own budget and how many requests one question may have
 running at once, which is four.
 
-**A conversation turn gives up after ninety seconds** of not reaching any model
-at all, and tells you so in one line. It is the point where every model in the
-chain has had one fair try with a move between them: of the calls that recovered
-in ten days of logs, two thirds had landed by then, and the ones that took
+**A conversation turn gives up after ninety seconds** of not reaching a hosted
+model with default settings. If the turn cannot reach any model, it tells you
+so in one line. It is the point where every model in the chain has had one fair
+try with a move between them: of the calls that recovered in ten days of logs,
+two thirds had landed by then, and the ones that took
 longer were spending the time asking the same host again — which codeaf no
-longer does.
+longer does. A local endpoint gets ten times the hosted figure by default,
+so the ninety-second wait becomes fifteen minutes.
 
 **And that one number is the whole of how long a failed call goes on trying.**
 There is no separate allowance for how many times to ask, how long to wait out a
@@ -493,11 +499,14 @@ request — each of those was its own number until 2026-09-11, and together they
 came to a total nobody could have told you. Now there is a clock, it scales with
 who the work is for, and it is the same clock for every kind of failure:
 
-| whose work | gives up after |
+These are the hosted figures with default settings. A local endpoint gets ten
+times as long by default.
+
+| whose work | hosted give-up with default settings |
 | --- | --- |
 | a turn you are watching, or a task node with its room open | 90 seconds |
-| a task node nobody is watching, a memory pass, a side errand | 4 minutes 30 |
-| a standing order, a check, a design pass | 9 minutes |
+| a task node nobody is watching, an automation's scheduled work, a memory pass, a side errand | 4 minutes 30 |
+| a watch's judgment, a check, a design pass | 9 minutes |
 | the one-token measurement behind the model list | 45 seconds |
 
 While it is trying, the status row counts the hosts rather than the tries:
@@ -505,14 +514,18 @@ While it is trying, the status row counts the hosts rather than the tries:
 codeaf cannot tell how many there are it shows no number instead of a made-up
 one.
 
-## How long codeaf keeps trying, and the one setting that changes it
+## How long codeaf keeps trying — give-up time and silence limits
 
-The table above is the whole answer, and **`response.attempts` is the one thing
-you can turn about it**. It is a multiplier on those times, not a number of
-requests: `3` means three times as long — four and a half minutes on a turn you
-are watching instead of ninety seconds — and the default is `1`, which is exactly
-the table. Set it on the **Providers** tab of `/settings`, or with
-`CODEAF_RESPONSE_ATTEMPTS`.
+**`response.attempts` multiplies only the give-up times in the table above.**
+With default patience on a hosted endpoint, `3` gives a turn you are watching
+four and a half minutes instead of ninety seconds. The default is `1`. Set it
+on the **Models** tab of `/settings`, or with `CODEAF_RESPONSE_ATTEMPTS`.
+
+**`response.patience` multiplies the silence bounds and the give-up clock.**
+Its default, `auto`, uses the hosted figures and gives a local endpoint ten
+times as long. A number uses the same multiplier and rescue policy for every
+endpoint. Set `1` to get the old behaviour exactly. The give-up time uses the
+product of both multipliers. See [slow local model timeout and patience](services.md#my-local-model-keeps-timing-out--ollama-gives-up-after-2-minutes-how-do-i-make-codeaf-wait-longer-slow-local-model-timeout-and-patience).
 
 ```
 response.attempts: 3      # every give-up above, three times as long
@@ -525,8 +538,9 @@ anyway. The intent behind the setting was always "try harder before you tell me
 you could not", and trying harder is time: more hosts walked, more shapes of
 the request tried, longer waited out of a busy pool. **What it will never buy is
 the same bytes sent to the same host again.** If you had written a number into
-this row when it meant sends, it now means that many times the patience — a `3`
-you set to get three tries is three times ninety seconds.
+this row when it meant sends, it now means that many times the give-up time — a
+`3` you set to get three tries is three times the hosted default of ninety
+seconds when patience is `auto`.
 
 **Nothing else in codeaf counts attempts.** Not the turn, not a task's worker,
 not the naming errand, not the side calls that write a title or judge a route.
@@ -542,11 +556,9 @@ with no countdown, because nothing in codeaf knows which of the calls ahead of i
 will finish first, and a countdown to a moment nobody can name is worse than
 none.
 
-**A reply that is arriving is never cut for taking a long time.** The clocks
-above are all clocks on SILENCE. A model writing steadily is left alone however
-long the answer is; the only bound on a reply that is still arriving is twenty
-minutes, which no healthy reply in ten days of logs has come close to — the
-longest was twelve minutes.
+**A reply that keeps pace can run up to twenty minutes with hosted `auto`.**
+`response.patience` scales that limit too. No healthy reply in ten days of logs
+came close to the hosted limit — the longest was twelve minutes.
 
 ## Why is it writing one word at a time — it never stopped, it just crawled
 
@@ -577,7 +589,7 @@ enough to reach the ordinary ceiling can then trigger action.
 Every kind of call this build makes says how long it is willing to wait before
 something is done about a silence: ten seconds for a chat turn, for a step of a
 task you are watching, and for the quick lookups behind a keypress; thirty for
-work running in the background; a minute for a standing pass; five seconds for
+work running in the background; a minute for a watch's judgment; five seconds for
 the one-token checks codeaf makes of a host itself. That number is not only a
 stopwatch. It is also what decides which hosts the
 request is allowed to go to at all.
@@ -596,7 +608,7 @@ things follow from that, and both are deliberate:
 
 - **The same host is refused for one kind of call and used for another.** A
   host that takes twenty seconds is out of the question for something in
-  front of your typing and perfectly fine for a standing pass.
+  front of your typing and perfectly fine for a watch's judgment.
 - **Nothing is ever refused when there is nothing better.** If every host
   serving a model is beyond the limit, none of them is refused — the request
   goes to the best of them rather than nowhere.
@@ -805,7 +817,7 @@ its own.
   eight sends to one host over ninety seconds while six other hosts on the
   same model were answering in under five.
 
-## What all hosts have been ignored means — a refusal from nobody
+## Why did every provider get ignored — what all hosts have been ignored means
 
 When the router answers `All
 hosts have been ignored`, no host was ever asked: a list had removed the
@@ -893,7 +905,8 @@ address is inspected; a router is recognised by what it answers.
 
 A base with **no endpoints page at all** — it answers with a not-found page
 rather than the router's own error message, the way a plain proxy does — is
-remembered as having none for five minutes, then asked again in the background.
+remembered as having none for at least five minutes, then asked again in the
+background when routing is active. An idle engine waits until routing resumes.
 A router that has the page but **does not publish that one model** says so in
 its own words, about the model, and nothing is remembered about the base. A 500,
 a timeout or a rate limit is a bad afternoon rather than an answer.
@@ -917,6 +930,10 @@ which host served — so it tells you, sends later requests bare, and the proxy
 then routes your model however it likes. Your work still goes out; your pin is
 not honoured there, and you know rather than guess.
 
+If that base later serves an endpoints page, a background refresh can restore
+host preferences. A real model request wakes that recheck even after earlier
+answers named no host, once the five-minute backoff has passed.
+
 Neither question costs an extra call of its own, and pointing `CODEAF_BASE_URL`
 somewhere else asks the new address afresh about both.
 
@@ -926,7 +943,7 @@ model id is already the whole route.
 
 ## How do I stop codeaf choosing the host itself — the simple routing mode, OpenRouter's default routing, and what my pinned host still sends
 
-The `routing` row (`/settings` → **Providers**) has a fourth answer, **`simple`**,
+The `routing` row (`/settings` → **Models**) has a fourth answer, **`simple`**,
 for exactly this. Under it codeaf keeps no opinion of its own about the hosts
 behind your model, and sends none:
 

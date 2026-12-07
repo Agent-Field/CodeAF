@@ -278,10 +278,10 @@ func (a *app) removeChip(i int) {
 // path the person typed is a sentence they can act on and "could not attach"
 // is not.
 //
-// /image WAS THE OTHER WORD FOR THIS AND IS GONE (2026-09-22). It took only a
-// picture and refused everything else, which made two commands out of one
-// gesture; the owner ruled that one word puts a thing on the tray and the
-// tray tells a picture from a file, which the paragraph below already did.
+// /image WAS THE OTHER WORD FOR THIS AND IS GONE (2026-09-22). It took only a picture and
+// refused everything else, which made two commands out of one gesture; one word puts a
+// thing on the tray and the tray tells a picture from a file, which the paragraph below
+// already did.
 //
 // A PICTURE HANDED TO /attach IS STILL A PICTURE. Somebody who has learned one
 // word for putting a thing into a message should not have to learn that this
@@ -364,14 +364,24 @@ func (a *app) attachFilePath(raw string) {
 // far side. Joining "shot.png" onto the far machine's workspace would name a
 // path that exists on neither machine.
 func (a *app) resolvePath(path string) string {
+	return resolvePathAt(path, a.pathRoot(), a.wsl)
+}
+
+// resolvePathAt is [app.resolvePath] with the root handed in rather than read
+// off a window. It is the ONE reading of a typed path — `~` is home, a relative
+// name hangs off root, an absolute path is left alone — and it is apart so
+// codeaf app's path completion ([CompletePath]) resolves a typed `@~/code/`
+// exactly the way this surface does, rather than by a second rule that could
+// drift from it.
+func resolvePathAt(path, root string, wsl wslPaths) string {
 	path = unquotePath(path)
 	if path == "~" || strings.HasPrefix(path, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
 			path = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(path, "~"), "/"))
 		}
 	}
-	path = windowsPathHere(path, a.wsl)
-	if root := a.pathRoot(); !filepath.IsAbs(path) && root != "" {
+	path = windowsPathHere(path, wsl)
+	if !filepath.IsAbs(path) && root != "" {
 		path = filepath.Join(root, path)
 	}
 	return path
@@ -381,14 +391,14 @@ func (a *app) resolvePath(path string) string {
 // they copied it from would read it: a path wrapped in matching quotes loses
 // them, and a backslash before a space is the space. A macOS Finder copy and
 // a terminal drop both arrive in one of those shapes, and until 2026-09-22
-// `/attach '/Users/me/Screenshot 2026-09-18 at 1.35.20 PM.png'` was answered
+// `/attach '/workspace/Screenshot 2026-09-18 at 1.35.20 PM.png'` was answered
 // with `no such file` about a file that was there. The paste reader already
 // knows both shapes ([pastedWords]); a run that reads as ONE word is taken as
 // that word, and anything else is left exactly as typed.
 func unquotePath(path string) string {
 	path = strings.TrimSpace(path)
 	// ONLY A PATH THAT IS SPELLED THE SHELL'S WAY IS READ THE SHELL'S WAY: one
-	// that opens with a quote, or carries a backslash escape. `owner's
+	// that opens with a quote, or carries a backslash escape. `example's
 	// report.log` typed plainly has an apostrophe in its NAME, and reading that
 	// as an open quote swallowed it (the drop road had already unquoted the
 	// terminal's spelling before this was asked, dropkeys_test.go).
@@ -949,7 +959,7 @@ func (a *app) submitImagesShown(text, shown string, plain []segment) tea.Cmd {
 	a.touch()
 	return tea.Batch(func() tea.Msg {
 		ch, err := start()
-		return submittedMsg{ch: ch, err: err, echo: mark}
+		return submittedMsg{ch: ch, err: err, echo: mark, refused: text}
 	}, a.wake())
 }
 
@@ -988,6 +998,9 @@ func attachmentStart(agent Agent, ctx context.Context, hosted bool, text, shown 
 	}
 	display = shown
 	start = func() (<-chan session.Event, error) {
+		if err := waitModelSelection(ctx, agent); err != nil {
+			return nil, err
+		}
 		images, err := readAttachments(pictures)
 		if err != nil {
 			return nil, err

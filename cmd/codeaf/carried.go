@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/delegate"
 	"github.com/Agent-Field/codeaf/internal/delegate/builtin"
@@ -110,7 +111,7 @@ func runCarried(program delegate.Delegate, args []string) error {
 // to its jobs as it exits — is ignored rather than allowed to kill that
 // finishing halfway.
 func carriedSignals() (context.Context, context.CancelFunc) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := signal.NotifyContext(hostSeated(context.Background()), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	context.AfterFunc(ctx, func() {
 		signal.Ignore(syscall.SIGHUP)
 		stop()
@@ -122,6 +123,8 @@ func carriedSignals() (context.Context, context.CancelFunc) {
 // model goes out through, whether this person's services can take a call on a
 // model, and the work seat a call nothing here can serve is answered on.
 type carriedRoad struct {
+	close func()
+
 	completerFor  func(model string) modelapi.Completer
 	authKeySource func(model string) string
 	serves        func(model string) bool
@@ -129,13 +132,22 @@ type carriedRoad struct {
 	modelPrice    func(model string) (input, output float64, known bool)
 	seat          string
 	defaultSeat   func() (string, error)
+	unsigned      bool
 	signNamed     bool
+	// warmCatalog waits, within ctx, for the named models' service catalogs
+	// to be resolved and written down. Nil for a road with no catalog.
+	warmCatalog func(ctx context.Context, models []string) bool
 }
 
 // carriedModels resolves a shell run's road. It is the person's own profile,
 // read the way `codeaf exec` reads it; a variable so a test can hand a
 // scripted road instead of a profile and a key.
 var carriedModels = profileRoad
+
+// carriedCatalogWarm bounds how long a senior-dev shell run waits for the
+// profile's model catalog to be written before it starts: the catalog's own
+// fetch timeout, so the wait is never longer than one fetch.
+const carriedCatalogWarm = catalog.FetchTimeout
 
 // profileRoad is the road through the person's profile: config.Load's
 // services and keys — so a machine with no key at all is answered with the
@@ -147,11 +159,19 @@ func profileRoad() (carriedRoad, error) {
 	if err != nil {
 		return carriedRoad{}, err
 	}
-	useAutoSeats(settings)
+	held := useAutoSeats(settings)
 	settings.Models = sharedCatalog(settings)
 	adapters := &carriedAdapters{settings: settings, built: map[string]modelapi.Completer{}}
 	sources := settings.Sources.OrDefault(settings.APIKey, settings.BaseURL)
+	opened := &roadCatalogs{}
 	return carriedRoad{
+		close: func() {
+			settings.Models.Close()
+			for _, c := range opened.take() {
+				c.Close()
+			}
+			stopPoolErrands(held)
+		},
 		completerFor:  adapters.forModel,
 		authKeySource: func(model string) string { return config.APIKeySourceForModel(settings.ProfileDir, sources, model) },
 		serves:        func(model string) bool { return session.ServesModel(sources, model) },
@@ -162,7 +182,7 @@ func profileRoad() (carriedRoad, error) {
 			settings.Models.Warmed(context.Background())
 			return session.ResolveProgramShellModels(word, v3TaskModels(settings.Models)(), sources)
 		},
-		modelPrice: settings.Models.PriceNow,
+		modelPrice: func(model string) (float64, float64, bool) { return carriedModelPrice(settings, model) },
 		defaultSeat: func() (string, error) {
 			// A shell run needs the profile's work seat only when nobody pinned
 			// a model for this invocation. A fresh profile can still use --high.
@@ -172,8 +192,85 @@ func profileRoad() (carriedRoad, error) {
 			}
 			return seats.Work.Model, nil
 		},
+		unsigned:  !config.AttributionAt(settings.ProfileDir),
 		signNamed: config.AttributionModelAt(settings.ProfileDir),
+		warmCatalog: func(ctx context.Context, models []string) bool {
+			// The child reads each service's own cache without provider keys.
+			// Waiting only for the default cache leaves a fresh custom service's
+			// known window invisible to senior-dev.
+			catalogs := map[string]*catalog.Catalog{}
+			for _, model := range models {
+				model = strings.TrimPrefix(strings.TrimSpace(model), modelsource.DefaultID+"/")
+				if model == "" {
+					continue
+				}
+				service, _ := sources.For(model)
+				if service.Source.ID == modelsource.DefaultID {
+					catalogs[modelsource.DefaultID] = settings.Models
+					continue
+				}
+				options := config.CatalogOptionsFor(service, settings.ProfileDir)
+				key := catalog.CacheKey(options.Source, options.BaseURL)
+				catalogs[key] = opened.forKey(key, options)
+			}
+			ready := true
+			for _, models := range catalogs {
+				ready = models.Warmed(ctx) && ready
+			}
+			return ready
+		},
 	}, nil
+}
+
+// roadCatalogs holds the per-service catalogs a profile road opened. THEY
+// LIVE AS LONG AS THE ROAD, NOT AS LONG AS ONE READINESS WAIT: a stale cache's
+// background refresh keeps running after the wait answers, and the road's close
+// is what cancels and joins it. A second wait reuses the catalog already open
+// for a cache key rather than opening another.
+type roadCatalogs struct {
+	mu   sync.Mutex
+	open map[string]*catalog.Catalog
+}
+
+// forKey answers the catalog open for key, opening it on first use.
+func (r *roadCatalogs) forKey(key string, options catalog.Options) *catalog.Catalog {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c := r.open[key]; c != nil {
+		return c
+	}
+	if r.open == nil {
+		r.open = map[string]*catalog.Catalog{}
+	}
+	c := catalog.LoadLazy(context.Background(), options)
+	r.open[key] = c
+	return c
+}
+
+// take hands over every catalog the road opened and forgets them, so the
+// caller closes each exactly once.
+func (r *roadCatalogs) take() []*catalog.Catalog {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]*catalog.Catalog, 0, len(r.open))
+	for _, c := range r.open {
+		out = append(out, c)
+	}
+	r.open = nil
+	return out
+}
+
+// carriedModelPrice prices the same service and bare id the adapter calls.
+// A connection qualifier is not a vendor prefix; only the selected default
+// service owns the shared catalog. Other services keep the unpriced bound
+// rather than borrowing an OpenRouter tariff for a coincidentally equal id.
+func carriedModelPrice(settings config.Config, model string) (float64, float64, bool) {
+	model, _ = roles.SplitEffort(model)
+	service, bare := settings.Sources.OrDefault(settings.APIKey, settings.BaseURL).For(model)
+	if !strings.EqualFold(strings.TrimSpace(service.Source.ID), modelsource.DefaultID) {
+		return 0, 0, false
+	}
+	return settings.Models.PriceNow(bare)
 }
 
 // carriedAdapters is one adapter per model a shell run's program asks for,
@@ -236,18 +333,33 @@ func runCarriedHost(ctx context.Context, inv *delegate.Invocation) error {
 			strings.Join(foldSynopsis("codeaf "+inv.Program.Name+" "+carriedSynopsis), "\n"), inv.Program.Name)
 		return exitCannotRun
 	}
+	// THE PROGRAM SAYS WHICH OF ITS FLAGS NAMES ITS MODELS
+	// ([delegate.Delegate.ModelFlag]); codeaf resolves what was typed there.
+	modelFlag := strings.TrimSpace(inv.Program.ModelFlag)
+	asked := ""
+	if modelFlag != "" {
+		asked = strings.TrimSpace(inv.ExplicitFlags[modelFlag])
+	}
 	road, err := carriedModels()
 	if err != nil {
-		if word := strings.TrimSpace(inv.ExplicitFlags["high"]); word != "" && errors.Is(err, config.ErrNoAPIKey) {
+		if word := asked; word != "" && errors.Is(err, config.ErrNoAPIKey) {
 			return session.ProgramShellModelRefusal(word)
 		}
 		return err
 	}
-	if word := strings.TrimSpace(inv.ExplicitFlags["high"]); word != "" && road.resolveModel != nil {
+	if road.close != nil {
+		defer road.close()
+	}
+	var modelsToWarm []string
+	if asked != "" {
+		modelsToWarm = strings.Split(asked, ",")
+	}
+	if word := asked; word != "" && road.resolveModel != nil {
 		resolved, err := road.resolveModel(word)
 		if err != nil {
 			return err
 		}
+		modelsToWarm = strings.Split(resolved, ",")
 		if inv.Program.Name == "senior-dev" {
 			// Its pool is addressed through the loopback API's OpenRouter
 			// dialect, just as the chat road's crewFlags spells every seat.
@@ -259,13 +371,33 @@ func runCarriedHost(ctx context.Context, inv *delegate.Invocation) error {
 			}
 			resolved = strings.Join(models, ",")
 		}
-		inv.Line = carriedResolvedHigh(inv.Line, resolved)
+		inv.Line = carriedResolvedModel(inv.Line, modelFlag, resolved)
 	}
-	if strings.TrimSpace(inv.ExplicitFlags["high"]) == "" && road.defaultSeat != nil {
+	// AN AUXILIARY MODEL IS RESOLVED BY THE SAME DOOR. Leaving a light
+	// model as typed sent an unmarked floating alias where the main model
+	// had already been replaced by its catalog spelling.
+	for _, flag := range inv.Program.AuxiliaryModelFlags {
+		flag = strings.TrimSpace(flag)
+		word := strings.TrimSpace(inv.ExplicitFlags[flag])
+		if word == "" {
+			continue
+		}
+		resolved := word
+		if road.resolveModel != nil {
+			resolved, err = road.resolveModel(word)
+			if err != nil {
+				return err
+			}
+		}
+		inv.Line = carriedResolvedModel(inv.Line, flag, resolved)
+		modelsToWarm = append(modelsToWarm, strings.Split(resolved, ",")...)
+	}
+	if asked == "" && road.defaultSeat != nil {
 		road.seat, err = road.defaultSeat()
 		if err != nil {
 			return err
 		}
+		modelsToWarm = append(modelsToWarm, road.seat)
 		// AND THE SEAT IS WHAT THE PROGRAM WORKS ON, as a conversation's crew is
 		// ([carriedSeatedLine]): a shell run and a chat run of one program on
 		// one profile route on the same model.
@@ -283,7 +415,7 @@ func runCarriedHost(ctx context.Context, inv *delegate.Invocation) error {
 	// refusal — another program's run in a plain folder — before a cent is
 	// spent. A plain folder is no longer the program's first-line failure:
 	// codeaf says so on the program's line.
-	folder, err := carriedFolder(inv, record)
+	folder, err := carriedFolder(inv, record, road.unsigned)
 	if err != nil {
 		fmt.Fprintln(carriedStderr, "error:", err)
 		return exitCannotRun
@@ -317,6 +449,24 @@ func runCarriedHost(ctx context.Context, inv *delegate.Invocation) error {
 		})
 		defer clock.Stop()
 	}
+	// SENIOR-DEV SIZES ITS MODELS FROM THE CATALOG THIS PROFILE KEEPS ON DISK
+	// whenever models.dev cannot answer (internal/config's
+	// CachedContextWindow), and it cannot fetch that catalog itself: it runs
+	// with no provider key. On a profile that has never listed its models the
+	// file is written by the catalog's first resolution, so the run waits for
+	// it, at most one catalog fetch's length. A profile that already holds the
+	// list answers at once, and a fetch that cannot land leaves the run to say
+	// it guessed.
+	if inv.Program.Name == "senior-dev" && road.warmCatalog != nil {
+		warmCtx, warmed := context.WithTimeout(runCtx, carriedCatalogWarm)
+		for _, flag := range []string{"low", "frontier"} {
+			if pool := strings.TrimSpace(inv.ExplicitFlags[flag]); pool != "" {
+				modelsToWarm = append(modelsToWarm, strings.Split(pool, ",")...)
+			}
+		}
+		road.warmCatalog(warmCtx, modelsToWarm)
+		warmed()
+	}
 	ledger := session.UsageLedgerPath()
 	// A SHELL RUN'S ROWS NAME THE RUN. There is no conversation and no task
 	// behind them, and a row that named nothing was money the spending page
@@ -325,6 +475,7 @@ func runCarriedHost(ctx context.Context, inv *delegate.Invocation) error {
 	subject := filepath.Base(record)
 	api, err := modelapi.Open(modelapi.Config{
 		TaskDir:       record,
+		Launch:        view.launch,
 		CompleterFor:  road.completerFor,
 		AuthKeySource: road.authKeySource,
 		Serves:        road.serves,
@@ -335,7 +486,7 @@ func runCarriedHost(ctx context.Context, inv *delegate.Invocation) error {
 			// THE MACHINE'S SPENDING LEDGER, one row per call, written here and
 			// nowhere else: nothing else in this process meters these calls.
 			line := session.UsageLine{
-				Model: charge.Model, Calls: 1, Input: charge.TokensIn, Output: charge.TokensOut, USD: charge.CostUSD,
+				Model: charge.Model, ModelRequested: charge.Requested, Calls: 1, Input: charge.TokensIn, Output: charge.TokensOut, USD: charge.CostUSD,
 				Reconciled: charge.Late, Workspace: inv.Workspace, Task: subject,
 			}
 			session.RecordUsage(ledger, session.TagUsage(line, roles.RoleWorker, session.SeatWorker))
@@ -390,12 +541,13 @@ func runCarriedHost(ctx context.Context, inv *delegate.Invocation) error {
 		Args: carriedInFolder(carriedChildLine(inv), inv, folder),
 		// NO PROVIDER KEY IS INHERITED BY THE PROGRAM (delegate.ChildEnv): the engine
 		// gets the loopback token it needs, and model commands lose that token.
-		Env: append(delegate.ChildEnv(api.API()), "SENIOR_DEV_IGNORED_AT_START="+folder.IgnoredFile(),
-			gitidentity.InputsEnv+"="+folder.InputsFile()),
+		Env: append(append(delegate.ChildEnv(api.API()), "SENIOR_DEV_IGNORED_AT_START="+folder.IgnoredFile(),
+			gitidentity.InputsEnv+"="+folder.InputsFile()), delegate.RecordsEnv(record)...),
 		Dir:        here,
 		StderrPath: filepath.Join(record, carriedStderrName),
 		Grace:      grace,
 		Hold:       folder.Hold(),
+		Marker:     view.launch,
 	}, view)
 	// THE INSTANT THE PROCESS WAS GONE, not the instant its stdout drained, for
 	// both the last line and the record's end: a helper the program left holding
@@ -432,14 +584,15 @@ var carriedAPIClose = (*modelapi.Server).Close
 // carriedFolder readies the folder a shell run's program works in
 // (internal/session's PrepareProgramFolder); nil for a program that edits no
 // files, which reads the folder where it is.
-func carriedFolder(inv *delegate.Invocation, record string) (*session.ProgramFolder, error) {
+func carriedFolder(inv *delegate.Invocation, record string, unsigned bool) (*session.ProgramFolder, error) {
 	if !inv.Program.LandsTree() {
 		return nil, nil
 	}
 	return session.PrepareProgramFolder(session.ProgramFolderOrder{
 		Program: inv.Program, Dir: inv.Workspace, Brief: inv.Brief(),
 		Holder: "a run started at a shell", Keep: record,
-		Instead: "run it in the project's folder, or name that folder with --dir",
+		Instead:  "run it in the project's folder, or name that folder with --dir",
+		Unsigned: unsigned,
 	})
 }
 
@@ -562,23 +715,23 @@ func carriedSeatedLine(inv *delegate.Invocation, seat string) []string {
 	return append(line, inv.Line[at:]...)
 }
 
-// carriedResolvedHigh replaces only the model flag's value on the person's
+// carriedResolvedModel replaces only the model flag's value on the person's
 // line. Every other program flag and every word of the brief stays as typed.
-func carriedResolvedHigh(line []string, model string) []string {
+func carriedResolvedModel(line []string, flag, model string) []string {
 	resolved := append([]string(nil), line...)
 	for i, word := range resolved {
 		if word == "--" {
 			break
 		}
 		switch {
-		case word == "--high" || word == "-high":
+		case word == "--"+flag || word == "-"+flag:
 			if i+1 < len(resolved) {
 				resolved[i+1] = model
 			}
-		case strings.HasPrefix(word, "--high="):
-			resolved[i] = "--high=" + model
-		case strings.HasPrefix(word, "-high="):
-			resolved[i] = "-high=" + model
+		case strings.HasPrefix(word, "--"+flag+"="):
+			resolved[i] = "--" + flag + "=" + model
+		case strings.HasPrefix(word, "-"+flag+"="):
+			resolved[i] = "-" + flag + "=" + model
 		}
 	}
 	return resolved
@@ -698,6 +851,10 @@ type carriedView struct {
 	// the record folder each time it learns something: its start, its hello,
 	// its end.
 	program delegate.ProgramRecord
+	// launch is this run's launch identity (delegate.NewLaunch), drawn with
+	// the view and never changed: the record, every kept line, every turn and
+	// the process's descendants carry it.
+	launch string
 	// folder is the folder the run was readied in, and leftFolder is how the
 	// run left it (internal/session's ProgramFolderEnd.Sentence); nil and
 	// empty for a program that edits no files.
@@ -706,7 +863,7 @@ type carriedView struct {
 }
 
 func newCarriedView(out io.Writer, inv *delegate.Invocation, record string) *carriedView {
-	view := &carriedView{out: out, inv: inv, record: record}
+	view := &carriedView{out: out, inv: inv, record: record, launch: delegate.NewLaunch()}
 	if inv.JSON {
 		view.records = delegate.NewEmitter(out)
 	}
@@ -718,7 +875,11 @@ func (v *carriedView) begin() {
 	if v.records != nil {
 		return
 	}
-	v.say("%s · working in %s · %s", v.inv.Program.Name, v.where(), v.inv.Ceilings.Summary())
+	if ceilings := v.inv.Ceilings.Summary(); ceilings != "" {
+		v.say("%s · working in %s · %s", v.inv.Program.Name, v.where(), ceilings)
+	} else {
+		v.say("%s · working in %s", v.inv.Program.Name, v.where())
+	}
 	// A COPY IS CUT FROM A COMMIT, so what the person had not committed is not
 	// in it, and a person at a shell is told so before the run spends a cent on
 	// work that needed it — as a conversation's receipt tells them.
@@ -819,7 +980,13 @@ func (v *carriedView) Hello(h delegate.Hello) {
 func (v *carriedView) opened(at time.Time) {
 	v.remember(func(record *delegate.ProgramRecord) {
 		record.Name, record.CeilingUSD, record.StartedAt = v.inv.Program.Name, v.inv.Ceilings.CostUSD, at
+		record.Launch = v.launch
 	})
+	// THE LAUNCH'S FIRST LINE, before its process is started
+	// (delegate.ActionStart).
+	if v.launch != "" {
+		v.kept(delegate.StartAction(at, v.launch))
+	}
 }
 
 // heard writes the models the program says it runs on onto its record, when a
@@ -863,6 +1030,7 @@ func (v *carriedView) kept(action delegate.Action) {
 	if strings.TrimSpace(v.record) == "" {
 		return
 	}
+	action.Launch = v.launch
 	_ = delegate.AppendAction(v.record, action)
 }
 
@@ -1008,6 +1176,23 @@ func (v *carriedView) end(result delegate.Result, runErr error, limited bool, sp
 			line += "; its last stage was " + result.Reading.LastStage
 		}
 		v.say("%s", line)
+	case !v.inv.Program.LandsTree():
+		// A PROGRAM THAT ANSWERS IS READ FOR ITS ANSWER. Its ending's first
+		// line is what it came to, and the answer under it is the report the
+		// person ran it for — the account a conversation is handed — rather
+		// than what a program that edits code claimed and checked.
+		v.say("%s", carriedEnding(name, *terminal))
+		if answer := strings.TrimSpace(terminal.Deliverable()); answer != "" && answer != strings.TrimSpace(terminal.Message) {
+			v.say("")
+			for _, line := range strings.Split(answer, "\n") {
+				if line = strings.TrimRight(line, " "); line == "" {
+					v.say("")
+					continue
+				}
+				v.say("  %s", line)
+			}
+			v.say("")
+		}
 	default:
 		v.say("%s", carriedEnding(name, *terminal))
 		if claim := terminal.Claim(); claim != "" {

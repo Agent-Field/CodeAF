@@ -1,7 +1,6 @@
 package tui3
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +22,7 @@ import (
 // the one door the roster's column has onto here.
 //
 // The methods on [tasksPlace] are shaped for the `place` contract the switcher is
-// settling into (docs/design/home-rethink/ARCHITECTURE.md): close, body, stops,
+// settling into: close, body, stops,
 // enter, window, note, hint, changed. Where the rest of the surface already
 // spells one of them under an older name, that name survives beside it as a
 // one-line call — the seam the refactor lane deletes when the interface lands,
@@ -37,6 +36,9 @@ import (
 // cursor is a line of that walk rather than a count of items the frame would
 // have to re-derive.
 type tasksPlace struct {
+	// paint is shared only while this body's immutable snapshot is being drawn.
+	// It is discarded before any input, fold, filter, or engine update can run.
+	paint *tasksReading
 	// actionNote reports the last explicit row action, including write failures.
 	actionNote string
 	cursor     int
@@ -341,6 +343,46 @@ func (p *tasksPlace) lineOf(a *app, want tasksKey) (int, bool) {
 // place is holding at this instant.
 func (p *tasksPlace) filtered(a *app) tasksReading {
 	r := p.reading
+	undeletedItems := r.items
+	if len(a.deletedSessionRows) > 0 {
+		for i, item := range r.items {
+			if a.deletedSessionRows[tasksKeyOf(item.entry)] || a.deletedSessionRows[tasksChatKey(item.row.ID)] {
+				if len(undeletedItems) == len(r.items) {
+					undeletedItems = make([]tasksItem, 0, len(r.items)-1)
+					undeletedItems = append(undeletedItems, r.items[:i]...)
+				}
+				continue
+			}
+			if len(undeletedItems) != len(r.items) {
+				undeletedItems = append(undeletedItems, item)
+			}
+		}
+	}
+	r.items = undeletedItems
+	undeletedChats := r.chats
+	if len(a.deletedSessionRows) > 0 {
+		for i, row := range r.chats {
+			if a.deletedSessionRows[tasksChatKey(row.ID)] {
+				if len(undeletedChats) == len(r.chats) {
+					undeletedChats = make([]session.SessionRow, 0, len(r.chats)-1)
+					undeletedChats = append(undeletedChats, r.chats[:i]...)
+				}
+				continue
+			}
+			if len(undeletedChats) != len(r.chats) {
+				undeletedChats = append(undeletedChats, row)
+			}
+		}
+	}
+	r.chats = undeletedChats
+	if len(undeletedItems) != len(p.reading.items) || len(undeletedChats) != len(p.reading.chats) {
+		tree := tasksTreeOf(undeletedItems, r.now, r.order, undeletedChats...)
+		r.shape = &tree
+		r.whole, r.wholeChats, r.wholeCost = len(undeletedItems), len(tree.groups), 0
+		for _, item := range undeletedItems {
+			r.wholeCost += item.entry.Cost
+		}
+	}
 	r.chatViews = make(map[string]tasksChatView)
 	for _, tab := range a.tabList() {
 		if tab.work {
@@ -488,9 +530,7 @@ func (a *app) taskSheetSelfRow() session.SessionRow {
 		Model:      a.model,
 		Workspace:  a.workspace,
 	}
-	if file := row.Transcript; file != "" {
-		row.ID = filepath.Base(filepath.Dir(file))
-	}
+	row.ID = taskSessionOf(row.Transcript)
 	row.Open, row.Live = true, true
 	row.Presence.State = a.taskSheetSelfState()
 	return row
@@ -519,8 +559,7 @@ func (a *app) taskSheetSelfState() session.PresenceState {
 // the bug this whole reading exists to stop telling.
 //
 // A NODE THE INDEX ALREADY CARRIES IS LEFT TO THE INDEX. The file's row is the
-// richer of the two — it has the outcome, the branch, the transcript and the
-// files, none of which the graph keeps — and [session.Agent.TaskIndex] has
+// richer of the two — it also has the saved transcript — and [session.Agent.TaskIndex] has
 // already merged this session's live state over it, so it is no staler either.
 // What the graph contributes is the work no row anywhere names yet.
 // AND A WINDOW THAT CANNOT NAME ITSELF LEAVES ITS OWN NODES TO THE GRAPH. The
@@ -559,7 +598,8 @@ func (a *app) taskSheetOwnRows() []session.TaskIndexEntry {
 		if label == "" {
 			label = node.title
 		}
-		rows = append(rows, session.TaskIndexEntry{
+		rows = append(rows, a.currentTaskEntry(session.TaskIndexEntry{
+			Computer: node.computer, Unreachable: node.unreachable, RanElsewhere: node.ranElsewhere,
 			ID:        strconv.FormatUint(node.id, 10),
 			Parent:    node.parent,
 			Label:     label,
@@ -575,7 +615,7 @@ func (a *app) taskSheetOwnRows() []session.TaskIndexEntry {
 			// The program the node's work was handed to, so the row drawn off it
 			// wears the badge the node's own row does (programbadge.go).
 			Program: a.nodeProgram(node),
-		})
+		}))
 	}
 	return rows
 }
@@ -698,6 +738,9 @@ func (a *app) taskSheetFiltering() bool { return a.taskSheetFilter() != "" }
 // remember is asking about the whole of the machine's work — and a section a
 // query empties is not drawn at all ([tasksReading.lay] states that half).
 func (a *app) tasksFiltered() tasksReading {
+	if a.taskSheet.paint != nil {
+		return *a.taskSheet.paint
+	}
 	// IT IS THE ONE DOOR ONTO THE READING, so the freshness check hangs here:
 	// every path that draws, counts, moves the cursor or answers a key comes
 	// through this function, and a check on one of them would be the page fresh
@@ -920,6 +963,14 @@ func (a *app) taskSheetKeyPress(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		a.taskSheetTyped()
 		return nil, true
 	}
+	if key == "x" && a.taskSheet.query.String() == "" {
+		if chat, ok := a.taskSheetChat(); ok {
+			return a.conversationDeleteOpen(chat.row.Transcript, chat.title), true
+		}
+		if item, ok := a.taskSheetCurrent(); ok {
+			return a.taskDeleteOpen(item.row, item.entry), true
+		}
+	}
 	// A PLAN ROW'S OWN KEYS, the cancel and the hold, read over an EMPTY box the
 	// way the roster reads its bare letters (stop.go's own law). It is ahead of
 	// the switch because a plan row's `x` and `p` are verbs rather than filter
@@ -1104,6 +1155,10 @@ func (p *tasksPlace) enter(a *app) tea.Cmd {
 	}
 	entry := item.entry
 	node := a.taskSheetNodeFor(&entry)
+	if node != nil && node.crew != nil && node.state != session.TaskRunning && node.state != session.TaskQueued {
+		entry = a.currentTaskEntry(entry)
+		return a.taskSheetInside(&entry)
+	}
 	if node == nil {
 		return a.taskSheetInside(&entry)
 	}
@@ -1196,8 +1251,7 @@ func (p *tasksPlace) window(a *app, key string) bool {
 // always answered on the first press.
 func (a *app) taskSheetPress(x, y int) tea.Cmd {
 	if a.taskSheet.detailOn {
-		a.taskCardPress(x, y)
-		return nil
+		return a.taskCardPress(x, y)
 	}
 	// THE FRAME IS BUILT ONCE AND BOTH HALVES OF THE HIT MAP COME OUT OF IT. A
 	// press used to lay the whole place out twice — once for the pane's verbs and
@@ -1517,11 +1571,10 @@ func tasksTop(lines []tasksLine, cursor, top, room int) int {
 // note is the one line the place says on its rule, and it says ONE THING: that
 // the query has emptied the page.
 //
-// THE COUNT IS OFF THE RULE. It used to read `9 finished today · 191 earlier`
-// there, and the body already says every one of those numbers on its section
-// headings — the same partition, a few rows up, on a page a person is looking
-// at (the owner's ruling, 2026-09-17). A figure said twice on one frame is the
-// defect the model's colon suffix made once (effortchip.go).
+// THE COUNT IS OFF THE RULE. It used to read `9 finished today · 191 earlier` there, and
+// the body already says every one of those numbers on its section headings — the same
+// partition, a few rows up, on a page a person is looking at. A figure said twice on one
+// frame is the defect the model's colon suffix made once (effortchip.go).
 //
 // THE FILTER IS NOT SAID BACK HERE EITHER. This line used to carry `filter ·
 // zzz` because the box a person was typing into was invisible, so the only
@@ -1606,6 +1659,9 @@ func (p *tasksPlace) hint(a *app) string {
 	// AND A PLAN ROW'S OWN KEYS, beside the door its enter takes: the cancel and
 	// the one key that holds the task, named where a person reads what a row can
 	// do ([app.tasksPlanKeyWords] says why they are `x` and `p`).
+	if ok && (a.deleteTask != nil || !a.hosted()) {
+		parts = append(parts, "x delete")
+	}
 	if ok && item.plan != nil {
 		parts = append(parts, a.tasksPlanKeyWords(*item.plan)...)
 	}
@@ -1648,6 +1704,9 @@ func (a *app) taskSheetKeysLine() string { return a.taskSheet.hint(a) }
 //     absent, not broken — so the verb is not named here, and the foot does not
 //     promise it.
 func (p *tasksPlace) verbs(a *app) []verb {
+	if chat, ok := a.taskSheetChat(); ok && chat.row.Transcript != "" {
+		return []verb{{key: 'x', word: "delete", do: func() tea.Cmd { return a.conversationDeleteOpen(chat.row.Transcript, chat.title) }}}
+	}
 	item, ok := a.taskSheetCurrent()
 	if !ok {
 		return nil
@@ -1830,7 +1889,7 @@ func (placeTasks) window(a *app, key string) (bool, tea.Cmd) {
 	return a.taskSheet.window(a, key), nil
 }
 func (placeTasks) note(a *app, width int) []string { return a.taskSheet.note(a, width) }
-func (placeTasks) about() string                   { return "every session and task this machine ran" }
+func (placeTasks) about() string                   { return "work across your chats and delegated tasks" }
 
 func (placeTasks) hint(a *app) string                  { return a.taskSheet.hint(a) }
 func (placeTasks) changed(a *app, since time.Time) int { return a.taskSheet.changed(a, since) }
@@ -1981,16 +2040,19 @@ func (placeTasks) key(a *app, msg tea.KeyPressMsg) tea.Cmd {
 // placeFold is the grammar's one door onto a place's tree: `→` opens the thing
 // under the cursor and `←` shuts it, on whichever place has one.
 //
-// TODAY EXACTLY ONE PLACE ANSWERS IT. That is a fact about the places and not a
-// shortcut — home's fold is a single line at the foot of a list rather than a
-// tree, and the other five have flat bodies — and the router asks through this
-// one name so a second place growing a tree is one arm here rather than another
-// claim on an arrow key in placekeys.go.
+// TWO PLACES ANSWER IT: the Activity tab's families and the Memories tab's
+// groups, drawn and folded the same way. Home's fold is a single line at the
+// foot of a list rather than a tree, and the other places have flat bodies;
+// the router asks through this one name so a place growing a tree is one arm
+// here rather than another claim on an arrow key in placekeys.go.
 func (a *app) placeFold(open bool) bool {
-	if !a.at(pageTasks) {
-		return false
+	switch {
+	case a.at(pageTasks):
+		return a.taskSheetFold(open)
+	case a.at(pageMemory):
+		return placeMemory{}.fold(a, open)
 	}
-	return a.taskSheetFold(open)
+	return false
 }
 
 // taskSheetFoldWord is what the foot says about the family under the cursor, and

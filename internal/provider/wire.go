@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 )
 
 // reasoningKnob is OpenRouter's unified reasoning control. Three of its fields
@@ -61,6 +63,43 @@ func reasoningFor(level Effort, budget int) *reasoningKnob {
 			return &reasoningKnob{MaxTokens: budget}
 		}
 		return &reasoningKnob{Effort: level}
+	}
+}
+
+// reasoningEffortFor is the other dialect of the same decision: the level the
+// unified object would have carried, spelled as the one top-level word an
+// endpoint declaring [modelsource.ReasoningEffortLowHighMax] reads. Empty sends
+// nothing, which is what an unset level sent before and still sends.
+//
+// THE WORD IS CHOSEN FROM THE RUNG, NOT FROM THE BUDGET THAT TRAVELLED. The two
+// rungs above high are the only requests that state a budget of their own
+// (effortladder.go's [effortRequestFor]), and they are what `max` is for; a
+// budget a wall derived for a high pass is a ceiling on that pass, not a
+// request for a deeper one, so stated is the rung's own budget and nothing
+// else.
+//
+// There is no word for medium, so it rounds up to high — DeepSeek's own default
+// — rather than down, because a person who asked for medium asked for more than
+// the least. There is no word for off either, and the object a disable rides in
+// is the object this endpoint ignores, so off travels as low: the nearest
+// request it honours, and the same answer the unstoppable-model path gives.
+func reasoningEffortFor(level Effort, stated bool) string {
+	switch level {
+	case EffortNone:
+		return ""
+	case EffortOff, EffortMinimal, EffortLow:
+		return "low"
+	case EffortMedium, EffortHigh:
+		if stated {
+			return "max"
+		}
+		return "high"
+	case "xhigh", "max":
+		// A level the catalog or the running-effort floor named above high
+		// reaches here only as a word, and the endpoint's top word is max.
+		return "max"
+	default:
+		return "high"
 	}
 }
 
@@ -175,6 +214,28 @@ func ReasoningBudgetRefused(model string) bool { return reasoningBudgetRefused(m
 
 func reasoningBudgetRefused(model string) bool { return quirks.knowsNoReasoningBudget(model) }
 
+// refusesReasoning recognizes a model's refusal of the entire reasoning knob.
+// Budget and disabled-reasoning refusals have narrower, independent repairs.
+func refusesReasoning(payload []byte) bool {
+	text := strings.ToLower(string(payload))
+	for _, refusal := range []string{
+		"does not support thinking", "does not support reasoning",
+		"thinking is not supported", "reasoning is not supported",
+		"thinking is unsupported", "reasoning is unsupported",
+	} {
+		if strings.Contains(text, refusal) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReasoningUnsupported identifies the permanent capability refusal after the
+// adapter's one repair, including errors carried over the app's remote wire.
+func ReasoningUnsupported(status int, message string) bool {
+	return status == 400 && refusesReasoning([]byte(message))
+}
+
 // refusesReasoningBudget reads a 400 body for the second complaint this adapter
 // can repair by itself: the thinking budget is not a field this endpoint takes.
 //
@@ -261,7 +322,7 @@ func refusesDisabledReasoning(payload []byte) bool {
 
 // wireRequest is the serialized body. It shadows the SDK's max_tokens so the
 // adapter, not the SDK, decides which output-limit field a given endpoint gets,
-// and adds the three fields the SDK's Request type has no home for.
+// and adds fields the SDK's Request type has no home for.
 type wireRequest struct {
 	*requestAlias
 
@@ -279,6 +340,10 @@ type wireRequest struct {
 	Messages []json.RawMessage `json:"messages"`
 	Tools    []json.RawMessage `json:"tools,omitempty"`
 
+	// StreamOptions asks compatible servers for their terminal token receipt.
+	// OpenRouter's usage.include alone does not opt local APIs into this frame.
+	StreamOptions *streamOptions `json:"stream_options,omitempty"`
+
 	MaxTokens           *int `json:"max_tokens,omitempty"`
 	MaxCompletionTokens *int `json:"max_completion_tokens,omitempty"`
 
@@ -295,11 +360,25 @@ type wireRequest struct {
 	// every optional economy is a worse failure than a model thinking too hard.
 	Reasoning *reasoningKnob `json:"reasoning,omitempty"`
 
+	// ReasoningEffort is the same level in the dialect an endpoint that ignores
+	// the unified object reads instead ([reasoningEffortFor]). AT MOST ONE OF
+	// THE TWO IS EVER SET: the client's declared dialect picks which, and an
+	// empty string is omitted, so a router-bound body carries no trace of it.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+
 	// Provider is the routing preference object: how to choose among the
 	// endpoints serving this model, and which of them this process has already
 	// measured as slow (velocity.go). Nil on every non-router endpoint and
 	// whenever the routing row is off.
 	Provider *providerPrefs `json:"provider,omitempty"`
+
+	// Seed is the sampling seed the caller asked for ([WithSeed]), omitted
+	// when it asked for none.
+	Seed *int64 `json:"seed,omitempty"`
+}
+
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }
 
 type requestAlias ai.Request
@@ -344,8 +423,11 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 
 	// OpenRouter only reports cache reads, cache writes, and native cost when
 	// the request opts into usage accounting. Without it the single largest
-	// lever on a long run's bill is invisible, so it is never optional here.
-	if scrubbed.Usage == nil {
+	// lever on a long run's bill is invisible. Direct services use the
+	// streaming opt-in below and may reject the router field.
+	if c.directUsageEndpoint(knobs) {
+		scrubbed.Usage = nil
+	} else if scrubbed.Usage == nil {
 		scrubbed.Usage = &ai.RequestUsage{Include: true}
 	}
 
@@ -384,6 +466,10 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 		Messages:       messages,
 		Tools:          tools,
 		PromptCacheKey: knobs.cacheKey,
+		Seed:           knobs.seed,
+	}
+	if scrubbed.Stream && c.streamUsageSupported(knobs) {
+		wire.StreamOptions = &streamOptions{IncludeUsage: true}
 	}
 	// The knob is decided here and written after the context budget below,
 	// which may shrink the thinking budget to what the window leaves.
@@ -408,18 +494,44 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	// of it for a while, could not see the demand a rescue adds, and offered a
 	// pinned request no first rung at all (issue #266).
 	wire.Provider = c.wirePreferences(model, knobs)
+	ceiling, hasCeiling, thinking, err = c.budgetWire(&scrubbed, knobs, messages, tools, &wire.Provider, ceiling, hasCeiling, thinking)
+	if err != nil {
+		return nil, err
+	}
+	// AND THE DEMANDED SET THAT TRAVELLED IS KEPT FOR THE ROW. `provider.only`
+	// as it was just composed is this attempt's real demand - narrowed by a
+	// rescue to one arm, by a refusal to the machines that have not refused - and
+	// not the set the call was decided on. The row records it from here so a
+	// rescue's row does not claim the whole original set (calllog.go's
+	// [demandedLanes]). It is cleared when no preference went out so a widened
+	// retry does not inherit the last attempt's demand.
+	if knobs.trace != nil {
+		if wire.Provider != nil && len(wire.Provider.Only) > 0 {
+			knobs.trace.demandedOnly = append([]string(nil), wire.Provider.Only...)
+		} else {
+			knobs.trace.demandedOnly = nil
+		}
+	}
 	// AND WHETHER THE ASK WAS REALLY MADE IS RECORDED WHERE IT IS REALLY
 	// WRITTEN. A base answers the #433 question with what comes back from a
 	// request that carried a preference, and the widened retry that follows a
 	// refusal carries none — so this is set at the one line that puts the
 	// object on the bytes, true or false, and nowhere earlier (prefcarry.go).
 	c.prefWentOut(wire.Provider != nil)
-	ceiling, hasCeiling, thinking, err = c.budgetWire(&scrubbed, knobs, messages, tools, wire.Provider, ceiling, hasCeiling, thinking)
-	if err != nil {
-		return nil, err
+	// A privacy restriction tells us nothing about whether the router honors lane preferences.
+	if c.config.deniesDataCollection(c.config.BaseURL) {
+		wire.Provider = withDeniedDataCollection(wire.Provider)
 	}
 	if !knobs.relaxed.has(relaxReasoning) {
-		wire.Reasoning = reasoningFor(sentEffort, thinking)
+		if c.config.ReasoningDialect == modelsource.ReasoningEffortLowHighMax {
+			// The endpoint reads its own word and drops the object unread, so
+			// the object is not sent beside it: a field the endpoint ignores is
+			// a level the person chose and never got.
+			stated := c.effortAsked(knobs.effort).budget > 0
+			wire.ReasoningEffort = reasoningEffortFor(sentEffort, stated)
+		} else {
+			wire.Reasoning = reasoningFor(sentEffort, thinking)
+		}
 	}
 	if hasCeiling {
 		if needsMaxCompletionTokens(model) && isVouchedRewriteEndpoint(c.config.BaseURL) {
@@ -428,7 +540,13 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 			wire.MaxTokens = &ceiling
 		}
 	}
-	return json.Marshal(wire)
+	encoded, err := json.Marshal(wire)
+	if err == nil && knobs.trace != nil {
+		// The next attempt's input count is taken from the encoded messages and
+		// tools, after repairs and cache annotations, without retaining the body.
+		knobs.trace.usageObservation.inputBytes, knobs.trace.usageObservation.inputTextOnly = usageInputBytes(messages, tools, scrubbed.Messages)
+	}
+	return encoded, err
 }
 
 // effortAsked is what this call really asks for after the client's own pinned
@@ -449,6 +567,16 @@ func (c *Client) effortAsked(requested effortRequest) effortRequest {
 
 // resolveEffort decides whether the knob may travel, and in what shape.
 func (c *Client) resolveEffort(model string, requested effortRequest) Effort {
+	if c.config.DropRefusedEffort || requested.dropRefused {
+		if _, refused := c.refusedEffort.Load(normalizeModel(model)); refused {
+			return EffortNone
+		}
+	}
+	if c.config.SupportsParameter != nil {
+		if supported, known := c.config.SupportsParameter(model, "reasoning"); known && !supported {
+			return EffortNone
+		}
+	}
 	requested = c.effortAsked(requested)
 	effort := c.requestedEffort(model, requested)
 	// A model that reasons unconditionally answers the disable with a 400, and
@@ -457,7 +585,13 @@ func (c *Client) resolveEffort(model string, requested effortRequest) Effort {
 	// nothing leaves the model at its published default, which can be the top
 	// of its ladder, and a caller who asked for off is then paying for the
 	// longest pass the model has.
-	if effort == EffortOff && c.reasoningUnstoppable(model) {
+	//
+	// A REQUIRED off is the exception where the only evidence is a remembered
+	// ignored disable: that memo is the model's, learned from whichever endpoint
+	// served one call, and a caller whose small answer cap is its correctness
+	// gains nothing from "low" but a pass that eats the answer. Only a model
+	// that refuses the disable outright still gets its lowest effort.
+	if effort == EffortOff && c.reasoningUnstoppable(model) && !(requested.required && !c.reasoningRefusesDisable(model)) {
 		return c.lowestEffort(model)
 	}
 	// A WALL THAT SPEAKS NEEDS A LEVEL TO RIDE ON, and the level is the one the

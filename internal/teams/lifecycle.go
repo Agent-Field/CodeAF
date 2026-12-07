@@ -10,33 +10,9 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 )
 
-// ── A TEAM IS OPEN OR CLOSED, AND ONLY A CLOSED ONE CAN BE DELETED ──────────
-//
-// The ruling (c-9): a team the work is done with is CLOSED, not deleted. It
-// keeps its members, its Traffic, its packets and its closing report, it is
-// drawn folded under `Closed · N`, and it can be reopened. Deleting forgets
-// the grouping, its Traffic and its packets, and is offered only from Closed,
-// so nothing that is running is ever one keystroke from gone. The
-// conversations are never deleted; they stay in history.
-//
-// WHAT CLOSED MEANS TO THE REST OF THIS PACKAGE. A closed team is outside
-// every walk: it is never anybody's home and its manager is found by no walk
-// (home.go), it is never the team that decides between parties ([File.LCA]),
-// its overrides are skipped by a team under it ([File.Effective]) and its own
-// effective cap is none, because a closed team spends nothing. tidy re-runs
-// the home rule on the same write that closes a team, so a conversation whose
-// home closed reports to its next manager, or to nobody, from that write on.
-//
-// CLOSING CASCADES DOWN AND ONLY DOWN. Closing a team closes every open team
-// under it and records which close closed them ([Team.ClosedWith]), so
-// reopening the team reopens exactly those and not a sub-team the person had
-// closed on its own before. A sub-team may close alone; its parent stays open.
-// A team under a closed parent cannot be reopened until the parent is.
-//
-// THE SESSION'S WRAP-UP IS NOT HERE. What a manager does before a close (tell
-// members to finish, answer what it can, write the closing report as a
-// [KindClosing] packet) is internal/session's; stopping member turns and
-// closing tabs is the interface's. This file is the record those two write.
+// Disbanding ends coordination recursively and preserves history. The persisted
+// closed state remains compatible with earlier builds; it is read-only history
+// in the current surface. Conversations and their current work survive.
 
 // Team states.
 const (
@@ -44,8 +20,15 @@ const (
 	TeamClosed = "closed"
 )
 
+// ErrClosed refuses new coordination in a team's preserved history.
+var ErrClosed = errors.New("teams: this team has been disbanded; its history is read-only")
+
 // ErrOpen is [Delete] asked to delete a team that is not closed.
 var ErrOpen = errors.New("teams: only a closed team can be deleted; close it first")
+
+// ErrNotClosed is [File.Archive] asked to archive a team that is not closed.
+// Archiving puts a closed team away; it never closes one.
+var ErrNotClosed = errors.New("teams: only a closed team can be archived; close it first")
 
 // ErrParentClosed is [File.Reopen] asked to reopen a team whose parent is
 // closed.
@@ -53,6 +36,9 @@ var ErrParentClosed = errors.New("teams: its parent team is closed; reopen that 
 
 // Closed reports whether the team is closed.
 func (t Team) Closed() bool { return t.State == TeamClosed }
+
+// Archived reports whether the team is closed and put away.
+func (t Team) Archived() bool { return t.Closed() && !t.ArchivedAt.IsZero() }
 
 // Descendants is every team under id, at any depth, parents before children.
 func (f *File) Descendants(id string) []Team {
@@ -74,10 +60,10 @@ func (f *File) Descendants(id string) []Team {
 	return out
 }
 
-// Close closes team id at at, with report the id of its closing report packet
-// ("" for none), and every open team under it. A team already closed is left
-// as it was, and so is a sub-team already closed on its own.
-func (f *File) Close(id string, at time.Time, report string) error {
+// Disband releases the selected team's coordination and every descendant's.
+// Historical rosters stay with their records, while no closed membership can
+// confer authority. Losing a reporting manager never assigns another by itself.
+func (f *File) Disband(id string, at time.Time, report string) error {
 	i, err := f.at(id)
 	if err != nil {
 		return err
@@ -85,26 +71,85 @@ func (f *File) Close(id string, at time.Time, report string) error {
 	if f.Teams[i].Root {
 		return ErrRoot
 	}
-	if f.Teams[i].Closed() {
-		return nil
+	if at.IsZero() {
+		at = time.Now()
+	}
+	ids := map[string]bool{id: true}
+	for _, d := range f.Descendants(id) {
+		ids[d.ID] = true
+	}
+	independent := map[string]bool{}
+	// Read reporting before closing any team, once for the whole roster.
+	homes := f.Homes()
+	for _, t := range f.Teams {
+		for _, m := range t.Members {
+			if home, ok := homes[m.Key]; m.Key != "" && ok && (ids[home.Via] || ids[home.Team]) {
+				independent[m.Key] = true
+			}
+		}
+	}
+	for j := range f.Teams {
+		t := &f.Teams[j]
+		if ids[t.ID] && !t.Closed() {
+			t.State, t.ClosedAt, t.ClosedWith, t.Wrap, t.JobEnded = TeamClosed, at, id, nil, false
+			if t.ID == id {
+				t.Report = report
+			}
+		}
+		for k := range t.Members {
+			if independent[t.Members[k].Key] {
+				t.Members[k].Home, t.Members[k].Independent = false, true
+			}
+		}
+	}
+	return nil
+}
+
+// Close preserves the old store door for closing reports and older callers.
+// Its behavior follows disbanding: no session is stopped or implicitly reassigned.
+func (f *File) Close(id string, at time.Time, report string) error { return f.Disband(id, at, report) }
+
+// CloseForJob closes team id, and the teams under it, quietly, because the
+// factory job it is the room of ended. It is not a disband: there is no
+// report, and nobody's reporting is changed, so no member is made independent
+// and the room's managers stay where they were. The teams are marked
+// [Team.JobEnded], so that the job coming back opens them again
+// ([File.ReopenForJob]) with their reporting as it was, and nothing else does.
+// While the room is closed a member's home is in no open team, as it is for
+// any closed team; reopened, [tidy] gives it its home there again.
+func (f *File) CloseForJob(id string, at time.Time) error {
+	i, err := f.at(id)
+	if err != nil {
+		return err
+	}
+	if f.Teams[i].Root {
+		return ErrRoot
 	}
 	if at.IsZero() {
 		at = time.Now()
 	}
-	t := &f.Teams[i]
-	t.State, t.ClosedAt, t.ClosedWith, t.Report = TeamClosed, at, id, report
-	// A closed team has no wrap-up left to resume.
-	t.Wrap = nil
+	ids := map[string]bool{id: true}
 	for _, d := range f.Descendants(id) {
-		j := Index(f.Teams, d.ID)
-		if f.Teams[j].Closed() {
-			continue
+		ids[d.ID] = true
+	}
+	for j := range f.Teams {
+		if t := &f.Teams[j]; ids[t.ID] && !t.Closed() {
+			t.State, t.ClosedAt, t.ClosedWith, t.Wrap, t.JobEnded = TeamClosed, at, id, nil, true
 		}
-		c := &f.Teams[j]
-		c.State, c.ClosedAt, c.ClosedWith = TeamClosed, at, id
-		c.Wrap = nil
 	}
 	return nil
+}
+
+// ReopenForJob opens team id again because its factory job came back, when
+// that job's end is what closed it ([File.CloseForJob]) and nobody put it away
+// since. A team a person closed, or archived, stays as they left it, and so
+// does one closed for any other reason; none of those is an error.
+func (f *File) ReopenForJob(id string) error {
+	t, ok := f.Team(id)
+	if !ok || !t.Closed() || !t.JobEnded || t.Archived() {
+		return nil
+	}
+	return f.Reopen(id)
 }
 
 // Reopen opens team id again, and every team under it that its own close
@@ -125,7 +170,7 @@ func (f *File) Reopen(id string) error {
 	}
 	reopen := func(j int) {
 		t := &f.Teams[j]
-		t.State, t.ClosedAt, t.ClosedWith = "", time.Time{}, ""
+		t.State, t.ClosedAt, t.ClosedWith, t.ArchivedAt, t.JobEnded = "", time.Time{}, "", time.Time{}, false
 	}
 	for _, d := range f.Descendants(id) {
 		if d.Closed() && d.ClosedWith == id {
@@ -134,6 +179,50 @@ func (f *File) Reopen(id string) error {
 	}
 	reopen(i)
 	return nil
+}
+
+// Archive puts the closed team id away: it leaves the closed list and is read
+// only when archived teams are asked for. It marks that one team. The teams
+// under it, closed with it or not, are not touched, and nothing is closed,
+// stopped or deleted: the roster, Traffic and packets stay as they were and
+// [File.Reopen] brings the team back. A team that is open, or the root, is
+// refused; one already archived keeps its first time.
+func (f *File) Archive(id string, at time.Time) error {
+	i, err := f.at(id)
+	if err != nil {
+		return err
+	}
+	t := &f.Teams[i]
+	if t.Root {
+		return ErrRoot
+	}
+	if !t.Closed() {
+		return ErrNotClosed
+	}
+	if at.IsZero() {
+		at = time.Now()
+	}
+	if t.ArchivedAt.IsZero() {
+		t.ArchivedAt = at
+	}
+	return nil
+}
+
+// ArchivedTeams is the closed teams that were put away, most recently
+// archived first.
+func (f *File) ArchivedTeams() []Team {
+	var out []Team
+	for _, t := range f.Teams {
+		if t.Archived() {
+			out = append(out, t)
+		}
+	}
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].ArchivedAt.After(out[j-1].ArchivedAt); j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
 }
 
 // Open is the teams that are open, in stored order.
@@ -147,8 +236,8 @@ func (f *File) Open() []Team {
 	return out
 }
 
-// ClosedTeams is the teams that are closed, most recently closed first, for
-// the folded `Closed · N` section.
+// ClosedTeams is the teams that are closed, archived ones included, most
+// recently closed first, for the folded `Closed · N` section.
 func (f *File) ClosedTeams() []Team {
 	var out []Team
 	for _, t := range f.Teams {
@@ -170,30 +259,30 @@ func TeamDir(profileDir, teamID string) string {
 	return config.ProfilePath(profileDir, filepath.Join("teams", teamID))
 }
 
-// Delete forgets closed team id and every team under it (closed with it, by
-// the cascade): their entries in the teams file, then their Traffic and packet
-// files. It answers the ids it deleted. A team that is open is [ErrOpen] and
-// nothing is changed; so is one with an open team under it, which only a
-// hand-edited file can have. The conversations are not touched.
-//
-// THE FILE IS WRITTEN FIRST. A crash between the two leaves directories no
-// team names, which cost a few kilobytes and are harmless; the other order
-// could leave a team whose Traffic was gone.
-func Delete(profileDir, id string) ([]string, error) {
+// Delete disbands and forgets a selected team and its descendants. The reviewed
+// scope is checked under the store lock before any mutation. Conversations survive.
+// Records are removed before their history directories so a cleanup failure cannot
+// leave an active team whose exchanges have vanished.
+func Delete(profileDir, id string, expected ...[]string) ([]string, error) {
 	var gone []string
 	err := Update(profileDir, func(f *File) error {
 		t, ok := f.Team(id)
 		if !ok {
 			return fmt.Errorf("no team %s", id)
 		}
-		if !t.Closed() {
-			return ErrOpen
+		if t.Root {
+			return ErrRoot
+		}
+		if len(expected) > 0 {
+			if err := f.CheckAffected(id, expected[0]); err != nil {
+				return err
+			}
+		}
+		if err := f.Disband(id, time.Now(), ""); err != nil {
+			return err
 		}
 		gone = []string{id}
 		for _, d := range f.Descendants(id) {
-			if !d.Closed() {
-				return ErrOpen
-			}
 			gone = append(gone, d.ID)
 		}
 		drop := map[string]bool{}
@@ -214,7 +303,9 @@ func Delete(profileDir, id string) ([]string, error) {
 	}
 	for _, g := range gone {
 		if safeTeamID(g) == nil {
-			_ = os.RemoveAll(TeamDir(profileDir, g))
+			if err := os.RemoveAll(TeamDir(profileDir, g)); err != nil {
+				return gone, err
+			}
 		}
 	}
 	forgetPackets(profileDir)
@@ -232,6 +323,23 @@ const QuietAfter = 7 * 24 * time.Hour
 // packet fold per team and stats each member's transcript, so it is asked off
 // the loop, when Organize is.
 func Quiet(profileDir string, f *File, now time.Time, idle time.Duration) ([]string, error) {
+	rows, err := QuietDetails(profileDir, f, now, idle)
+	var ids []string
+	for _, row := range rows {
+		ids = append(ids, row.Crew)
+	}
+	return ids, err
+}
+
+// QuietCrew is a proposed closure's activity age and direct member count.
+type QuietCrew struct {
+	Crew     string `json:"crew"`
+	IdleDays int    `json:"idle_days"`
+	Agents   int    `json:"agents"`
+}
+
+// QuietDetails reads the same quiet evidence as Quiet and exposes its measured age.
+func QuietDetails(profileDir string, f *File, now time.Time, idle time.Duration) ([]QuietCrew, error) {
 	waiting := map[string]bool{}
 	open, _, err := OpenPackets(profileDir, ScopeAll)
 	if err != nil {
@@ -241,15 +349,22 @@ func Quiet(profileDir string, f *File, now time.Time, idle time.Duration) ([]str
 		waiting[p.Team], waiting[p.Origin] = true, true
 	}
 	cut := now.Add(-idle)
-	var out []string
+	var out []QuietCrew
 	for _, t := range f.Teams {
 		if t.Closed() || t.Root || waiting[t.ID] {
 			continue
 		}
-		if last := lastActivity(profileDir, t); last.After(cut) {
+		last := lastActivity(profileDir, t)
+		if last.After(cut) {
 			continue
 		}
-		out = append(out, t.ID)
+		seen := map[string]bool{}
+		for _, m := range t.Members {
+			if m.Key != "" {
+				seen[m.Key] = true
+			}
+		}
+		out = append(out, QuietCrew{Crew: t.ID, IdleDays: int(now.Sub(last) / (24 * time.Hour)), Agents: len(seen)})
 	}
 	return out, nil
 }
@@ -276,4 +391,22 @@ func lastActivity(profileDir string, t Team) time.Time {
 		later(modTime(m.Key))
 	}
 	return last
+}
+
+// CheckAffected keeps a confirmation about exactly the teams it named, even
+// when another writer adds or moves descendants while the card is open.
+func (f *File) CheckAffected(id string, expected []string) error {
+	actual := map[string]bool{id: true}
+	for _, t := range f.Descendants(id) {
+		actual[t.ID] = true
+	}
+	if len(actual) != len(expected) {
+		return errors.New("the affected teams changed; review the confirmation again")
+	}
+	for _, id := range expected {
+		if !actual[id] {
+			return errors.New("the affected teams changed; review the confirmation again")
+		}
+	}
+	return nil
 }

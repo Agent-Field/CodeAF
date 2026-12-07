@@ -18,7 +18,7 @@ import (
 // their headings, and the rows inside one of them have three different prices so
 // that descending is distinguishable from arriving.
 func tasksTableFixture() (session.World, session.UsageWindow, time.Time) {
-	loc := time.FixedZone("fixture", -4*60*60)
+	loc := time.Local // #1808: the window buckets in local time, so a fixed foreign offset would shift the dates by $TZ
 	now := time.Date(2026, time.September, 11, 12, 0, 0, 0, loc)
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	work := func(room, id, label, status string, ended time.Time, files int, cost float64) session.TaskIndexEntry {
@@ -151,7 +151,7 @@ func TestEveryRowOfOneFramePutsItsColumnsInTheSameCells(t *testing.T) {
 			case tasksLineTask:
 				want = rowTail([]rowField{tasksStateField(line)}, stateCells)
 			case tasksLineChat:
-				want = rowTail([]rowField{tasksChatStateField(line.chat)}, stateCells)
+				want = rowTail([]rowField{tasksChatStateField(*line.chat)}, stateCells)
 			default:
 				continue
 			}
@@ -189,7 +189,7 @@ func TestEveryRowOfWorkSaysWhatItIs(t *testing.T) {
 		if line.kind != tasksLineChat {
 			continue
 		}
-		got := rowTail([]rowField{tasksChatStateField(line.chat)}, tasksStateCells)
+		got := rowTail([]rowField{tasksChatStateField(*line.chat)}, tasksStateCells)
 		if strings.TrimSpace(got) == "" {
 			t.Fatalf("the conversation %q drew nothing in the state column", line.chat.title)
 		}
@@ -335,10 +335,10 @@ func TestTheTasksFootNamesThePagesKeysOverAConversationToo(t *testing.T) {
 
 // ── the folds ───────────────────────────────────────────────────────────────
 
-// EVERY CONVERSATION AND EVERY FAMILY OPENS SHUT (owner, 2026-09-11), `→` opens
-// one, and A TYPED FILTER OPENS EVERY CONVERSATION WITH A MATCHING ROW — then
-// gives the person their own folds back when it clears. A row that matched and
-// is sitting behind a fold is a row the query appears not to have found.
+// EVERY CONVERSATION AND EVERY FAMILY OPENS SHUT, `→` opens one, and A TYPED FILTER OPENS
+// EVERY CONVERSATION WITH A MATCHING ROW — then gives the person their own folds back when
+// it clears. A row that matched and is sitting behind a fold is a row the query appears
+// not to have found.
 func TestTasksOpenAllLevelsAndFilterRestoresExplicitFolds(t *testing.T) {
 	a := tasksTableApp(t)
 	width, _ := a.size()

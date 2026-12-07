@@ -13,28 +13,59 @@ terminal* page, under *How do I install or update codeaf*.
 
 ## Getting started — first time setup, what happens the first time I run codeaf
 
-The first time `codeaf` opens a new local conversation on a profile with nothing in it,
-setup appears in the chat instead of an empty prompt and a provider error. When the
-default provider needs a key and no daily limit is configured, it has **two screens** — under a minute,
-nothing else on the frame:
+The first time `codeaf` opens a new local conversation with no provider connected,
+setup begins with **choose a model provider**. The chooser puts the built-in providers
+in one list. On a short terminal the key hint yields first, and the list scrolls to
+keep the selected provider visible. Use the arrow keys or mouse wheel to move the
+selection and `home` or `end` to jump to either end. Press `enter` or click a row to
+choose it. No key is collected on the chooser.
 
-1. **connect openrouter** — the default provider; `enter` signs in in your browser, and pasting an existing key also works
-2. **Basic settings** — one screen with two controls on it, **Daily limit** and
-   **Chat model**, each already showing the value that is in force
+Choosing a provider opens its connection screen, followed by **Basic settings**:
 
-**With a key already found, there is no setup screen.** When a provider key is saved in
-the profile or set in the environment, such as `OPENROUTER_API_KEY`, a plain launch skips
-the connection screen and **Basic settings**. With nothing elsewhere to show, it
-opens the chat's greeting, `What would you like to work on?`; when other conversations
-are available, it opens home. `/budget` sets a daily limit
-later. A `--no-host` launch on such a profile skips only the connection screen,
-and still opens **Basic settings** while no daily limit is set. A resumed conversation,
-or one on another machine, never opens first-run setup.
+1. **Connect the chosen provider** — OpenRouter offers browser sign-in or an existing
+   key; Codex signs in to a ChatGPT plan in your browser. Both connection screens
+   say `enter connects in browser` and wait for Enter before opening sign-in; Ollama checks the local server
+   and loads its installed models without asking for a key. Other providers use their
+   existing region and key flow. Custom API asks for an address and name, then a key
+   only if that server requires one. Keys are masked on screen.
+2. **Basic settings** — **Daily limit** and **Chat model**, each showing its current value.
+
+**With a key already found**, a plain launch skips the chooser and **Basic settings**.
+With nothing elsewhere to show it opens `What would you like to work on?`; with other
+conversations it opens home. `/budget` sets a daily limit later. `--no-host` still shows
+**Basic settings** when the daily limit is unset. A working direct connection also
+bypasses provider selection.
+
+## Back to provider selection and existing connections
+
+`alt+left` returns from a connection screen to provider selection. **Back** is also
+clickable on the direct-provider forms. Leaving an unfinished connection cancels it;
+a late browser response cannot switch the model or advance setup. Provider connection
+checks use the same checks as `/connect`; some direct services need a small model probe
+when they do not expose a model listing. Ollama's setup only lists models.
+
 
 The second screen's way out is **`Start a conversation`**. Every control on it opens on
 the value you already have, so pressing `enter` there agrees to exactly what is on the
 screen. Its heading is `Basic settings`, one line, with the keys line directly under it
 (until 2026-10-01 it was `Models and spending` over `Keep these choices or change them.`).
+
+## I already use codeaf on a second computer — the code field on the first screen
+
+Hosted relay storage is off by default while its privacy terms are being finished. Pairing alone does not enable it: saved keys, preferences, shared memories, teams, idle handoff and task copies wait. Chats and their files do not wait: they move by blind pass-through between your paired computers while both are running codeaf (*Blind pass-through*). Pairing, device presence, remote control (once it is turned on) and live `--at` still work. After pairing, press enter on **Settings → Devices → relay storage** to ask for approval. A self-hosted relay with `--store` needs no request.
+
+Moving chats and pairing are available by default on Linux, macOS and native Windows on every build with a compatible engine. Pair both computers first.
+
+Older chats move through an independent copy. Once paired, codeaf prepares chats active in the last 30 days in the background, one at a time; opening another older chat prepares its copy then. This build shows and writes to the copy. The original files stay untouched and remain usable in older codeaf builds.
+
+The first screen has one field for you if your chats are on another computer:
+
+```
+have a code from another device?
+use your own relay: codeaf pair <code> --via <url>
+```
+
+On the computer that has your chats, type `/pair` to show a code like `42-715-302`. Type that code in the field. Compare the three words on both screens. The other computer asks `y / n`. On `y`, this computer has your identity; chats copy here when relay storage is enabled, and move by blind pass-through while both computers are running codeaf when it is off. Read *Pairing your chats with a second computer* for the rest.
 
 ## Skipping setup and reading its header
 
@@ -48,14 +79,15 @@ returns on the next local interactive launch because that model cannot work with
 conversation on a connected direct provider's model does not owe OpenRouter a key, so that
 step stays away.
 
-Codex is deliberately not another first-run step. After setup, its browser sign-in is
-available from the Codex row in `/connect`, or from `codeaf connect codex` without
-opening the chat.
+Codex is offered on the provider chooser. You can also add it later through `/connect`
+or `codeaf connect codex`. There is no separate More providers or Skip for now row.
+`esc` skips setup on the provider list or an idle connection screen. While a browser
+sign-in or provider check is running, `esc` cancels it; a second `esc` skips setup.
 
-The header reads `codeaf`, with `setting up · 1 of 2` under the wordmark on the first of two
-steps. With only one step it reads `setting up`, without a count. The foot names the keys that work on the row you
-are standing on — `tab` walks the rows, `?` opens a control's detail — and on a narrow
-window it is cut by whole clauses rather than mid-word.
+The chooser reads `setting up` without a count. After a provider is chosen, the
+connection screen retains `setting up · 1 of 2` when both connection and controls are
+needed; a connection-only flow reads `setting up`. Existing working connections bypass
+the provider chooser, including while their model catalog is loading.
 
 **On a window too short for the whole screen the explanations are what go**, a whole
 sentence at a time and never half of one. The two values, `Start a conversation` and
@@ -64,7 +96,7 @@ can answer and leave.
 
 ## Set up my api key — the default provider's openrouter key step, and what happens with no key
 
-On a local interactive launch using codeaf's built-in default model provider, the first step reads
+On a local interactive launch using codeaf's built-in default model provider, choose **OpenRouter** on the provider chooser to open
 *connect openrouter*. Press `enter`: codeaf opens OpenRouter in your browser, waits on a
 random return address bound only to `127.0.0.1`, and uses an S256 proof key for the trip.
 After you sign in and approve it, OpenRouter makes a user-controlled API key for the default provider in this
@@ -72,9 +104,19 @@ profile and sends the browser back to codeaf. The browser says it is connected, 
 continues, and the running conversation can use the key immediately. No prompt is sent and
 no model is called during the connection.
 
-The address is also written on the waiting screen. If the browser cannot be opened, select
-or click that address yourself. `esc` while waiting cancels the return listener and leaves
+The waiting screen shows **open sign-in page**, a short hyperlink whose target is the
+complete authorization URL. If the browser cannot be opened, follow that link or press
+`ctrl+y` to copy the whole URL and paste it in your browser. `esc` while waiting cancels the return listener and leaves
 you on the default provider's OpenRouter step; another `enter` tries again.
+
+## Opening or copying a browser sign-in link — long authorization URLs
+
+OpenRouter and Codex setup show **open sign-in page** as one clickable line. The full
+URL, including every sign-in parameter, is the hyperlink target; it is not split across
+visible rows. `ctrl+y` copies that complete URL while waiting and says `sign-in link copied`.
+This also works when the terminal does not support clickable hyperlinks. `esc` cancels
+the sign-in; `alt+left` returns to the provider list. Outside setup, browser sign-in cards
+also use **open sign-in page** and a click on the waiting card copies its full URL.
 
 ## What the setup screen says when something goes wrong
 
@@ -98,7 +140,7 @@ can act on.
 
 ## Paste an existing OpenRouter API key for the default provider instead of connecting in the browser
 
-Already have a key? Paste it on the same first screen instead of pressing `enter` on an
+Already have a key? Choose **OpenRouter** and paste it on the connection screen instead of pressing `enter` on an
 empty box. The key is masked while it is typed, and the manual-key address remains on the
 screen: `https://openrouter.ai/settings/keys`. A pasted key is checked for **shape only** —
 it has to start with `sk-`, be at least 20 characters long, and hold no spaces. Nothing is
@@ -109,16 +151,15 @@ leaves this line under the box and stays on the step:
 
 What it writes for the default provider: the `api_key` field of your profile's `config.json` (under `~/.codeaf`),
 owner-readable only. That is the same field the **openrouter key** row on the settings
-panel's Providers tab writes, and the one every later launch reads. The running
+panel's Connections category writes, and the one every later launch reads. The running
 conversation takes it at once — the next message rides it, no restart.
 
 ## Skip the default OpenRouter provider, retry later, and keep the message I typed
 
 `esc` on the idle step skips setup. When the conversation is using the default provider, it
 then says one dim line:
-`openrouter is not connected · enter on your message connects in a browser, or export
-OPENROUTER_API_KEY`. Your draft is not sacrificed to a provider error: type it normally and
-press `enter`, and the one-step connection opens over the conversation before the draft is
+`no model provider is connected · enter on your message chooses a provider, or use /connect`. Your draft is not sacrificed to a provider error: type it normally and
+press `enter`, and the provider chooser opens over the conversation before the draft is
 cleared. Connect, then press `enter` again to send those same words.
 
 When the conversation is on a connected direct provider's model, pressing `enter` sends
@@ -132,11 +173,14 @@ provider for the conversation's model, and neither the shell nor the profile hol
 A connected direct provider carrying the conversation, a custom `CODEAF_BASE_URL`, a
 `--host` session, and a headless `--once` run are not offered an OpenRouter browser trip.
 For a headless run using the default provider, start bare `codeaf` once to connect in a terminal, or export
-`OPENROUTER_API_KEY` (or `OPENAI_API_KEY`) before running it.
+`OPENROUTER_API_KEY` before running it.
 
 **If the default provider's `OPENROUTER_API_KEY` is already set in your shell, this step is not shown at all.**
-The environment outranks the file, always; the setup only asks for what nothing else has
-answered.
+That variable outranks the profile. On OpenRouter the profile key comes next, then
+`OPENAI_API_KEY` only when it starts with `sk-or-`; an unrelated OpenAI key does not
+skip setup. Custom `CODEAF_BASE_URL` endpoints use `OPENROUTER_API_KEY`, then
+`OPENAI_API_KEY` of any shape, then the profile key. The setup only asks for what
+nothing else has answered. `codeaf doctor` names the key source without printing it.
 
 ## The daily limit on the setup screen — what may codeaf spend in a day
 
@@ -302,9 +346,9 @@ closes — finished or skipped — `setup_seen_at` is written into `config.json`
 and no later launch asks those preference questions again. Skipping with `esc` counts as
 shown.
 
-The **OpenRouter connection is a prerequisite, not a preference**, and is not suppressed by
-that marker. It returns as a one-step screen on a later eligible launch while the key is
-still missing. It can also return in the same launch when an unsent model message reaches
+The **provider connection is a prerequisite, not a preference**, and is not suppressed by
+that marker. The provider chooser returns on a later eligible launch while the conversation
+has no usable provider. It can also return in the same launch when an unsent model message reaches
 `enter`; the draft stays in the box.
 
 That prerequisite is only for the default provider during first run. A second provider is
@@ -334,7 +378,7 @@ Every answer went through a settings row, so every answer has a door:
 
 | What you answered | Where to change it later |
 | --- | --- |
-| the default provider's openrouter key | clear or remove it and the next local interactive launch offers **connect openrouter** again; `/settings`, Providers tab, the **openrouter key** row still accepts a pasted replacement |
+| the default provider's openrouter key | clear or remove it and the next local interactive launch offers the provider chooser again; `/settings`, Connections category, the **openrouter key** row still accepts a pasted replacement |
 | the crew | nothing was asked — it is auto. `/crew` shows it, and `/crew pin <seat> <model>` pins a seat |
 | the daily limit | `/budget` (also `/limits`), or `/settings` → **Spending**. `CODEAF_DAILY_BUDGET` in your shell outranks the row |
 | the model you talk to | `/model`, or the **Chat model** row on the setup screen — the same settings row either way |
@@ -346,7 +390,7 @@ starts on the new pin, and the rail is checked against the new ceiling.
 
 ## Which settings the setup does not ask about
 
-**The setup asks about two things and no more.** Memory stays on, tool approvals keep
+**The setup asks about two things and no more.** Noticing things to remember stays on, tool approvals keep
 prompting, and a proposed task keeps its 15-second countdown — none of them becomes a
 question there, because none can be answered usefully before you have seen codeaf do
 anything. They are taught where they happen: the countdown is on the task card, and the
@@ -368,8 +412,10 @@ asked about at the moment they matter rather than before you have started.
 
 A first run opens on this build's default unless you picked something else on the setup
 screen's **Chat model** row, and `/model` is the door that moves it afterwards. If that first prompt's provider
-goes quiet before a word arrives, codeaf does not sit silent until the ninety-second
-cut: it tries another provider and says so, naming the door —
+goes quiet before a word arrives, codeaf can try another provider before the
+give-up time. That time is ninety seconds for a hosted endpoint with default
+settings. A local endpoint gets ten times as long by default. When another
+provider can answer, codeaf says so, naming the door —
 
 ```
 still no answer — trying another provider · /model switches

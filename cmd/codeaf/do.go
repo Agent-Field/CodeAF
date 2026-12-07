@@ -1,14 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
-	"github.com/Agent-Field/codeaf/internal/crewroute"
-	"github.com/Agent-Field/codeaf/internal/router"
 	"io"
 	"log"
 	"os"
@@ -24,18 +24,25 @@ import (
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/calllog"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/ctxbudget"
+	"github.com/Agent-Field/codeaf/internal/devname"
+	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/exec"
 	"github.com/Agent-Field/codeaf/internal/head"
 	homepkg "github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/lease"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/resident"
 	"github.com/Agent-Field/codeaf/internal/revision"
+	"github.com/Agent-Field/codeaf/internal/router"
 	runengine "github.com/Agent-Field/codeaf/internal/run"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/store"
+	"github.com/Agent-Field/codeaf/internal/taskdoor"
 	"github.com/Agent-Field/codeaf/internal/trace"
 )
 
@@ -324,6 +331,9 @@ func runDo(args []string) error {
 		"(older engine only; the run engine refuses it)")
 	keep := flags.Bool("keep", false, "keep the run's store instead of deleting it on the way out, "+
 		"and say where it is")
+	// This private flag is the task door's process boundary, hidden from help
+	// and the manual because only serve supplies an owned attempt directory.
+	runStore := flags.String(taskdoor.TaskStoreFlag, "", hiddenShorthand+taskdoor.TaskStoreFlag)
 	workspace := flags.String("dir", "", "the directory to work in, edited in place (default: the current directory)")
 	shorthandFlag(flags, "w", "dir")
 	wall := wallFlag{wall: defaultDoWall}
@@ -355,9 +365,14 @@ func runDo(args []string) error {
 	slotsRaw := flags.String("slots", "",
 		"how many workers may run at once for this run; 0 is no limit "+
 			"(default: your task.parallel setting, which is no limit)")
+	continueID := flags.String("continue", "", "carry on a run that did not finish (or was kept with --keep): "+
+		"its id is on the `record kept at` line; any words after it are this round's finding")
 	debug := flags.Bool("debug", false, debugFlagHelp())
 	if err := parseCommandFlags(flags, reorder(flags, args)); err != nil {
 		return err
+	}
+	if err := waitTaskLaunch(*runStore); err != nil {
+		return refuseDoBeforeRun(*asJSON, "", err)
 	}
 	noteRenamedFlags(flags)
 	slots, err := parseSlots(*slotsRaw)
@@ -379,7 +394,7 @@ func runDo(args []string) error {
 	// the model-call log carries, and a second reading could name a different
 	// run in a process that had opened two.
 	run := trace.RunFrom(ctx)
-	task, err := readText(flags.Name(), flags.Args())
+	next, err := errandTask(flags, *continueID)
 	if err != nil {
 		return refuseDoBeforeRun(*asJSON, run, err)
 	}
@@ -395,7 +410,7 @@ func runDo(args []string) error {
 	}
 	return doErrand(doRequest{
 		effort: effort, pins: pins.pins,
-		task: task, run: run, database: *database, keep: *keep, workspace: *workspace,
+		task: next.brief, assignment: next.assignment, cellRoot: next.cellRoot, run: run, database: *database, keep: *keep, workspace: *workspace, runStore: *runStore,
 		timeout: wall.wall, asJSON: *asJSON,
 		yesSpend: *yesSpend, model: *model, planModel: *planModel, checkModel: *checkModel,
 		contextFill: *contextFill, completionReserve: *completionReserve, slots: slots,
@@ -422,12 +437,19 @@ func refuseDoBeforeRun(asJSON bool, run string, err error) error {
 // whole command rather than a piece of it.
 type doRequest struct {
 	task string
+	// assignment is what the person first asked for, when task is a
+	// continuation of it. It names the run; empty is a fresh run, named by task.
+	assignment string
+	// cellRoot is the cell a continuation goes on working in; empty mints one
+	// when a compatible engine is available, or runs on the host.
+	cellRoot string
 	// run is the id this invocation minted at the door ([trace.Begin]). It goes
 	// out on the `--json` envelope, where it is the join to the model-call log
 	// and to the debug record's folder, both of which are named by it.
 	run        string
 	database   string
 	keep       bool
+	runStore   string
 	workspace  string
 	timeout    time.Duration
 	asJSON     bool
@@ -476,11 +498,50 @@ type doRequest struct {
 	newBeltCompleter func(model string) session.Completer
 }
 
+// headline is what names this run: the assignment it carries on, or its task.
+func (r doRequest) headline() string {
+	return cmp.Or(r.assignment, r.task)
+}
+
+// errandTask is the task text of this invocation and, on a continuation, the
+// assignment it carries on. The words after --continue are the finding.
+func errandTask(flags *flag.FlagSet, continueID string) (continuation, error) {
+	if continueID == "" {
+		task, err := readText(flags.Name(), flags.Args())
+		return continuation{brief: task}, err
+	}
+	if err := continuesOnRunRoad(); err != nil {
+		return continuation{}, err
+	}
+	return continuedBrief(continueID, strings.Join(flags.Args(), " "))
+}
+
+// sayRecordKept names a kept record on stderr, and how to carry it on. The
+// path stays the last line, which is where callers read it.
+func sayRecordKept(w io.Writer, folder string) {
+	fmt.Fprintln(w, continueHint(folder))
+	fmt.Fprintf(w, "record kept at %s\n", folder)
+}
+
 func (r doRequest) residentWaitOrDefault() time.Duration {
 	if r.residentWait > 0 {
 		return r.residentWait
 	}
 	return defaultResidentWait
+}
+
+// context is the base context for this invocation: the host seat, and the run
+// id the door minted when it opened one ([trace.WithRun]). Carrying the run id
+// on the context rather than leaving it to the process fallback is what keeps
+// the run engine's session workers — whose turns call [trace.ConversationRun]
+// and mint a fresh id when the context carries none — filing their model-call
+// rows under this invocation's own run id (#2684).
+func (r doRequest) context() context.Context {
+	ctx := hostSeated(context.Background())
+	if run := strings.TrimSpace(r.run); run != "" {
+		ctx = trace.WithRun(ctx, run)
+	}
+	return ctx
 }
 
 // applyContextLaw puts this run's two window dials where the law reads them.
@@ -525,6 +586,8 @@ func applyContextLaw(fillPercent, completionReserve int) error {
 // to main, which says it on stderr — an ordinary run has no object to put it in
 // and never wanted one.
 func doErrand(request doRequest) error {
+	// Producers stop before the process-owned usage writers are joined.
+	defer session.CloseUsage()
 	started := time.Now()
 	// The two seats, resolved before anything is opened or built, so the run
 	// says which models it is about to use and on whose authority — and says it
@@ -546,7 +609,8 @@ func doErrand(request doRequest) error {
 		settings, err = config.LoadKeyless()
 	}
 	if err == nil {
-		useAutoSeats(settings)
+		held := useAutoSeats(settings)
+		defer stopPoolErrands(held)
 	}
 	profileDir := config.ProfileDir()
 	// A PROFILE WRITTEN BEFORE CREWS WERE ROUTED IS MIGRATED ONCE, and the one
@@ -597,16 +661,16 @@ func doErrand(request doRequest) error {
 	fmt.Fprintln(request.stderr, seats.Report())
 	call := router.CrewCallID(request.run)
 	if seats.Crew != nil {
-		config.LogCrewDecision(profileDir, call, *seats.Crew, repo, crewTitle(request.task))
+		config.LogCrewDecision(profileDir, call, *seats.Crew, repo, crewTitle(request.headline()))
 	}
 	outcome, err := errandRun(request, seats, started)
 	if err != nil {
 		if !request.asJSON {
 			if outcome.recordKept != "" {
-				fmt.Fprintf(request.stderr, "record kept at %s\n", outcome.recordKept)
+				sayRecordKept(request.stderr, outcome.recordKept)
 			}
 			if seats.Crew != nil {
-				config.LogCrewOutcome(profileDir, call, *seats.Crew, repo, crewTitle(request.task), router.CrewNotKept, 0)
+				config.LogCrewOutcome(profileDir, call, *seats.Crew, repo, crewTitle(request.headline()), router.CrewNotKept, 0)
 			}
 			return err
 		}
@@ -623,7 +687,7 @@ func doErrand(request doRequest) error {
 		if outcome.resolvedStop() == stopDone {
 			settled = router.CrewAccepted
 		}
-		config.LogCrewOutcome(profileDir, call, *seats.Crew, repo, crewTitle(request.task), settled, outcome.Spend)
+		config.LogCrewOutcome(profileDir, call, *seats.Crew, repo, crewTitle(request.headline()), settled, outcome.Spend)
 		fmt.Fprintln(request.stderr, "crew: "+seats.Crew.Line("", outcome.Spend))
 	}
 	// THE RUN NAMES ITSELF ON EVERY PATH, including the one where nothing
@@ -732,6 +796,9 @@ func errandRun(request doRequest, seats config.Seats, started time.Time) (outcom
 	// with it set not one byte of that road moves.
 	if session.BashBeltAsked() {
 		return runErrand(request, seats)
+	}
+	if request.runStore != "" {
+		return headlessOutcome{}, errors.New("this computer's task belt cannot take tasks from another computer")
 	}
 	path, home, ephemeral, err := headlessStore(request.database)
 	if err != nil {
@@ -872,7 +939,7 @@ func errandRun(request doRequest, seats config.Seats, started time.Time) (outcom
 	// during the unwind kills the process the way it always did. SIGKILL is
 	// outside all of this and stays correct by accident: no defer runs, so
 	// nothing deletes the store either.
-	signalled, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signalled, stopSignals := signal.NotifyContext(request.context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	// The person's own ending of the run is the one fact the usage counts
 	// keep about how it ended: the interrupt word, not a failure word.
@@ -1252,9 +1319,11 @@ func sameStore(left, right string) bool {
 	return leftErr == nil && rightErr == nil && os.SameFile(leftInfo, rightInfo)
 }
 
+// residentHost names the computer that holds the store, spelled as every other
+// screen spells a computer ([devname.Shown]): the holder recorded its raw host name.
 func residentHost(holder *lease.Resident) string {
 	if host := strings.TrimSpace(holder.Host); host != "" {
-		return host
+		return devname.Shown(host)
 	}
 	return "unknown host"
 }
@@ -1643,8 +1712,8 @@ func (w *settlementWatch) moved() (bool, error) {
 // check answers the only question the watcher has: is this errand over?
 //
 // A command that was rejected is over immediately — the compiler asked
-// something, or drafted a charter, and neither has an answer coming in a
-// process with no one at the keyboard. Otherwise the errand is over when every
+// something, and no answer is coming in a process with no one at the
+// keyboard. Otherwise the errand is over when every
 // node this session owns has stopped. Extensions are covered without a special
 // case: a gate that buys another round splices before the node it is extending
 // lands, so there is no instant at which the graph looks finished and is not.
@@ -1713,8 +1782,8 @@ func (w *settlementWatch) check() (headlessOutcome, bool, error) {
 }
 
 // refusalWords is what a rejected command has to say for itself. The receipt
-// the reconciler posted is the real answer — a compiler question, a charter
-// awaiting ratification — and the command's own result is the summary of it.
+// the reconciler posted is the real answer — a compiler question, say — and
+// the command's own result is the summary of it.
 //
 // Whatever it is, it goes through [plainWords] on the way out. A refusal that
 // happened deep in the stack arrives here as everything that wrapped it, and
@@ -2892,12 +2961,12 @@ func (w *settlementWatch) checklistFor(nodeID string, wrote []string) (rows []re
 // The measured cost of collapsing those into one field is the whole DeepSWE
 // sweep: seven of eight graded runs exited 0 — "delivered whole" — with reward
 // 0, each of them after its own review had named the missing work and been
-// refused on provenance (2026-08-28, bench/deepswe/AUTOPSY.md; the reasoning is
-// docs/design/gate/SETTLEMENT.md §2). Before that, one run shipped "Deliverable
+// refused on provenance (2026-08-28, the implementation; the reasoning is
+// the implementation §2). Before that, one run shipped "Deliverable
 // is empty - contains no implementation" over exit 0 for want of the Unclosed
 // field, and another produced no file at all and reported settled, done, success
 // under a note explaining that the review had overreached
-// (2026-08-28, meta/muse-spark-1.1). Exit 2, partial, is the honest code for a
+// (2026-08-28, a model response). Exit 2, partial, is the honest code for a
 // job that delivered less than it promised.
 //
 // THE READING IS store.DeliveryGate.Whole AND IT IS NOT REPEATED HERE. This
@@ -3423,7 +3492,7 @@ func reportErrand(request doRequest, outcome headlessOutcome) error {
 		fmt.Fprintln(request.stderr, "error: "+outcome.Error)
 	}
 	if outcome.recordKept != "" && request.stderr != nil {
-		fmt.Fprintf(request.stderr, "record kept at %s\n", outcome.recordKept)
+		sayRecordKept(request.stderr, outcome.recordKept)
 	}
 	if request.asJSON {
 		encoded, err := json.MarshalIndent(errandEnvelope(outcome), "", "  ")
@@ -3600,6 +3669,16 @@ func parseSlots(raw string) (*int, error) {
 // door was handed is the whole assignment, which is the same verbatim contract
 // the resident road keeps.
 func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, runErr error) {
+	if request.runStore != "" {
+		defer runengine.RecordTaskTrajectoryOrder()()
+		// The task door reads per-call ledger rows after this process exits;
+		// queued final charges must reach disk before its receipt is printed.
+		defer session.CloseUsage()
+	}
+	remote, rung, err := doTaskControls(request.runStore)
+	if err != nil {
+		return headlessOutcome{}, err
+	}
 	// A FLAG THIS ROAD CANNOT HONOUR IS REFUSED IN WORDS, NEVER DROPPED. `--db`
 	// names a store the older engine works in; a run keeps its plan in its own
 	// private folder instead, and a run that quietly worked somewhere
@@ -3619,6 +3698,9 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 	bound, err := runSpendBound(request, settings.ProfileDir, time.Now())
 	if err != nil {
 		return headlessOutcome{}, err
+	}
+	if remote.Limits.USD > 0 && (bound.usd <= 0 || remote.Limits.USD < bound.usd) {
+		bound.usd, bound.stop, bound.words = remote.Limits.USD, stopBudget, "the task reached the spending limit set on the other computer"
 	}
 	if bound.refused {
 		// A CEILING OF NOTHING IS A RUN THAT MAY SPEND NOTHING. Refused here,
@@ -3657,9 +3739,9 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 	// are the ones IT changed — the person's own uncommitted edits and untracked
 	// files were there first, still hold what they held, and are none of the
 	// run's business ([session.RunTreeSnapshot]).
-	before := session.SnapshotRunTree(workspace)
-	title := topicTitle(request.task)
-	_, recordDir, _, err := headlessStore("")
+	before := session.SnapshotRunTree(workspace).WithAttribution(config.AttributionAt(settings.ProfileDir))
+	title := topicTitle(request.headline())
+	recordDir, err := doRunStore(request.runStore)
 	if err != nil {
 		return headlessOutcome{}, err
 	}
@@ -3667,6 +3749,10 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 	// The record is private and unique per invocation. The existing headless
 	// home owns both its location and the rule for when it survives a run.
 	defer func() {
+		if request.runStore != "" {
+			outcome.recordKept = recordDir
+			return
+		}
 		if !admitted {
 			_ = os.RemoveAll(recordDir)
 			return
@@ -3677,6 +3763,13 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 		}
 		outcome.recordKept = recordDir
 	}()
+	inCell, err := openErrandCell(workspace, request.cellRoot)
+	if err == nil {
+		err = inCell.pointFrom(recordDir)
+	}
+	if err != nil {
+		return headlessOutcome{}, err
+	}
 	store, err := session.OpenRunPlanAt(filepath.Join(recordDir, "plandb.db"), title, request.task)
 	if err != nil {
 		return headlessOutcome{}, err
@@ -3690,6 +3783,22 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 		if newClient == nil {
 			newClient = newLiveClient
 		}
+		if request.runStore != "" {
+			// Placement opts this child into chat's published capability rules.
+			// Only existing rows are read: another service's cache cannot answer
+			// for this model, and a task must not wait for catalog discovery.
+			build := newClient
+			newClient = func(settings config.Config, model string) (*liveClient, error) {
+				settings.DropRefusedEffort = true
+				service, _ := settings.Sources.OrDefault(settings.APIKey, settings.BaseURL).For(model)
+				if strings.EqualFold(service.Source.ID, modelsource.DefaultID) {
+					settings.Models = sharedCatalog(settings).SnapshotNow()
+				} else {
+					settings.Models = catalog.Recall(config.CatalogOptionsFor(service, settings.ProfileDir))
+				}
+				return build(settings, model)
+			}
+		}
 		completerFor = crewCompleters(settings, newClient)
 	}
 	// EVERY SEAT CALL IS PRICED BEFORE IT IS MADE (internal/session's
@@ -3702,11 +3811,20 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 	// THE REVIEW ROUND IS ON for every `do` run: a leaf that lands done is
 	// checked against its acceptance, and a check that does not hold becomes a
 	// fix task under the leaf's parent the run waits on.
-	limits := runengine.Limits{ReviewRound: true, CostUSD: bound.usd}
+	limits := runengine.Limits{ReviewRound: true, CostUSD: bound.usd, StepsPerTask: remote.MaxSteps}
+	workerOptions := inCell.workerOptions()
+	if rung != effort.None || remote.NoProgress > 0 {
+		workerOptions = append(workerOptions, runengine.WithTaskControls(rung, remote.NoProgress))
+	}
 	// AN INTERRUPT MUST LAND THE RUN, NOT VANISH IT, the same way it must on the
 	// resident road: routed through the context, the supervisor stops launching,
 	// drains what is in flight, and what it reached is composed and printed.
-	signalled, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// THE MEMORY SECTION IS READ BEFORE THE RUN'S CLOCK STARTS. It is a birth
+	// fact of the run, and opening the store to read it is setup, not work:
+	// under a short --timeout the open alone could spend the whole deadline
+	// before a single node had started.
+	memorySection := doMemory(workspace)
+	signalled, stopSignals := signal.NotifyContext(request.context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	ctx, cancel := context.WithTimeout(signalled, request.timeout)
 	defer cancel()
@@ -3727,11 +3845,11 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 		Slots:     request.slotsFor(settings.ProfileDir),
 		Limits:    limits,
 		Gate:      hold.runGate(),
-		Factory: runengine.CrewFactory(store, workspace, settings.ProfileDir, runengine.Seats{
+		Factory: runengine.CrewFactoryWithWorkers(store, workspace, settings.ProfileDir, runengine.Seats{
 			Work:  seats.Work.Model,
 			Plan:  seats.Plan.Model,
 			Check: seats.Check.Model,
-		}, doStanding(workspace), completerFor, settings.Sources),
+		}, memorySection, spendPreauthorized(request.yesSpend, env.Value), completerFor, workerOptions, settings.Sources),
 	})
 	errand := runErrandOutcome(summary, workspace, bound)
 	// THE RUN'S OWN CLOCK, read off the context because the summary's word is
@@ -3973,7 +4091,11 @@ func runSpendBound(request doRequest, profileDir string, now time.Time) (runSpen
 				"rerun with --yes-spend to let it go past that", consent)}
 	}
 	if daily > 0 {
-		left := daily - spentToday(now)
+		spent, err := session.DailySpendUSD(session.UsageLedgerPath(), now)
+		if err != nil {
+			return runSpend{}, fmt.Errorf("daily spending could not be verified: %w", err)
+		}
+		left := daily - spent
 		if left <= 0 {
 			return runSpend{refused: true, stop: stopBudget, words: fmt.Sprintf(
 				"today's spending limit of $%.2f is spent, so nothing was started; "+
@@ -3986,18 +4108,6 @@ func runSpendBound(request doRequest, profileDir string, now time.Time) (runSpen
 		}
 	}
 	return bound, nil
-}
-
-// spentToday is what today has cost on this machine, read off the usage ledger
-// every conversation and every run worker writes ([session.SpendToday]). A
-// ledger that cannot be read is a day that has spent nothing as far as this
-// door can tell; the plan-price rung still bounds the run.
-func spentToday(now time.Time) float64 {
-	lines, err := session.ReadUsage(session.UsageLedgerPath(), now.Add(-48*time.Hour))
-	if err != nil {
-		return 0
-	}
-	return session.SpendToday(lines, now)
 }
 
 // crewCompleters turns the run road's provider seam into the per-model

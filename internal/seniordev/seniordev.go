@@ -72,18 +72,16 @@ var Program = delegate.Delegate{
 	// folder is codeaf's to choose and to read: a plain one is handed over
 	// with PlainFolder on the line, so the guide says nothing about git.
 	//
-	// IT CLAIMS THE HARD CODING WORK, BECAUSE THAT IS WHAT IT IS FOR. It said
-	// "one large code change worth an hour", a price no piece of work seems to
-	// clear before it is opened: an issue in a mature project whose cause runs
-	// through several files reads, from its report, as a few edits the chat
-	// could make itself. The owner asked on 2026-09-24 that codeaf reach for
-	// senior-dev by itself on complicated, many-sided coding work, the kind a
-	// hard software-engineering benchmark is made of, so the guide names that
-	// work, and the paragraph it is printed under says codeaf prefers a program
-	// for whatever its guide claims (internal/session/delegate_door.go). THE
-	// BRIEF CARRIES THE ISSUE IN FULL: a summary of a bug report is the one
-	// thing senior-dev cannot check against, since there is nobody it can ask
-	// what the report said.
+	// IT CLAIMS THE HARD CODING WORK, BECAUSE THAT IS WHAT IT IS FOR. It said "one large code
+	// change worth an hour", a price no piece of work seems to clear before it is opened: an
+	// issue in a mature project whose cause runs through several files reads, from its
+	// report, as a few edits the chat could make itself. codeaf reaches for senior-dev by
+	// itself on complicated, many-sided coding work, the kind a hard software-engineering
+	// benchmark is made of, so the guide names that work, and the paragraph it is printed
+	// under says codeaf prefers a program for whatever its guide claims
+	// (internal/session/delegate_door.go). THE BRIEF CARRIES THE ISSUE IN FULL: a summary of
+	// a bug report is the one thing senior-dev cannot check against, since there is nobody it
+	// can ask what the report said.
 	Guide: programguide.SeniorDev,
 	Lands: delegate.LandsTree,
 	// Its recorder is git unless it is told --in-place, which keeps its
@@ -92,13 +90,22 @@ var Program = delegate.Delegate{
 	// the home folder — because the recorder's own reading climbs to any
 	// repository around the folder.
 	PlainFolder: []string{"--in-place"},
-	// Where it keeps its records in the folder it works in: the brief, the
-	// checklist, the pinned command, its session database and its model
-	// conversation (app's seniorDevDataDirectory, which git never sees).
+	// Where it keeps the files it and its model work from in the folder it
+	// works in: the brief, the checklist, the pinned command, the messages it
+	// was handed and the output it set aside (app's seniorDevDataDirectory,
+	// which git never sees). Its session database and model conversation are
+	// not here: they go in the run's record folder (CODEAF_RECORDS), or in
+	// --state-dir's directory, and here only when codeaf names no record
+	// folder (app's stateDirectory).
 	Notes: ".senior-dev",
 	// IT LISTENS: the person's words from its page and the conversation's
 	// `say` reach its model between steps until it hands in (app/steering.go).
-	Listens:   true,
+	Listens: true,
+	// An hour-long change nobody may be watching stops on its own at $10 and
+	// three hours, or sooner where the conversation has less left.
+	Unattended: delegate.SeniorDevCeilings,
+	// --high is the pool its coder routes on: the model a shell run names.
+	ModelFlag: "high",
 	CrewFlags: crewFlags,
 	// What a person reads for its stages, one plain word per phase: getting
 	// ready, doing the work (every inner stage of a model turn included),
@@ -181,16 +188,27 @@ func bindRun(fs *flag.FlagSet) delegate.Body {
 	frontier := fs.String("frontier", "", "models for the frontier tier (no call uses it)")
 	crew := fs.Bool("crew", false, "the models came from codeaf's crew: skip any it cannot size")
 	asked := fs.Bool("asked", false, "the --high models were asked for by name; none is skipped")
+	// The project's own check, named by whoever started the run, for a project
+	// whose build or test discovery cannot find (fullverification/declared.go).
+	verifyBuild := fs.String("verify-build", "", "build command on the frozen tree; replaces discovery")
+	verifyTest := fs.String("verify-test", "", "test command on the frozen tree; replaces discovery")
+	// Where the session store lives when the folder's own .senior-dev is not
+	// safe to keep it in: a rig that resets the folder, or one that collects the
+	// store after the run (app/state_dir.go).
+	stateDir := fs.String("state-dir", "", "session store path (see manual for defaults)")
 	return func(ctx context.Context, host delegate.Host, args []string) error {
 		run(ctx, host, app.Options{
-			Goal:     strings.Join(args, " "),
-			High:     *high,
-			Low:      *low,
-			Frontier: *frontier,
-			Variant:  *variant,
-			InPlace:  *inPlace,
-			Crew:     *crew,
-			Asked:    *asked,
+			Goal:        strings.Join(args, " "),
+			High:        *high,
+			Low:         *low,
+			Frontier:    *frontier,
+			Variant:     *variant,
+			InPlace:     *inPlace,
+			VerifyBuild: *verifyBuild,
+			VerifyTest:  *verifyTest,
+			StateDir:    *stateDir,
+			Crew:        *crew,
+			Asked:       *asked,
 		}, os.Stderr)
 		return nil
 	}

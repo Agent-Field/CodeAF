@@ -3,6 +3,7 @@ package tui3
 import (
 	"context"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/claudemodel"
 	"net/url"
 	"sort"
 	"strings"
@@ -36,6 +37,7 @@ const (
 // on the Providers tab. The profile is not touched until every answer is here
 // and internal/config has accepted the service.
 type modelConnectDraft struct {
+	setupAttempt  *setupProviderAttempt
 	source        modelsource.Source
 	row           config.PersistedSource
 	step          modelConnectStep
@@ -97,9 +99,9 @@ func (a *app) modelsForConnectedService(service modelsource.Connected) []Model {
 		return nil
 	}
 	if a.modelsForService != nil {
-		if models := cleanModels(a.modelsForService(service)); len(models) > 0 {
-			return models
-		}
+		// THE SHELF OWNS THIS PROVIDER'S ANSWER. Falling through an empty
+		// current list would resurrect models from an older surface cache.
+		return cleanModels(a.modelsForService(service))
 	}
 	if models := cleanModels(a.sourceModels[service.Source.ID]); len(models) > 0 {
 		return models
@@ -149,9 +151,7 @@ func (a *app) connectionRows() []connect.Status {
 func (a *app) modelConnectionRows() []connect.Status {
 	connected := make(map[string]modelsource.Connected)
 	for _, service := range a.sources.All() {
-		if !strings.EqualFold(service.Source.ID, modelsource.DefaultID) {
-			connected[strings.ToLower(service.Source.ID)] = service
-		}
+		connected[strings.ToLower(service.Source.ID)] = service
 	}
 	rows := make([]connect.Status, 0, len(a.modelCatalog)+len(connected))
 	seen := make(map[string]bool)
@@ -165,10 +165,12 @@ func (a *app) modelConnectionRows() []connect.Status {
 		if held {
 			source = service.Source
 		}
-		rows = append(rows, modelConnectionStatus(source, held))
+		rows = append(rows, modelConnectionStatus(source, held && service.HasCredentials()))
 	}
-	for _, source := range a.modelCatalog {
-		appendSource(source)
+	if len(a.modelCatalog) > 0 || !a.sources.Empty() {
+		for _, source := range providerCatalog(a.modelCatalog) {
+			appendSource(source)
+		}
 	}
 	for _, service := range a.sources.All() {
 		if !strings.EqualFold(service.Source.ID, modelsource.DefaultID) {
@@ -209,8 +211,13 @@ func modelConnectionStatus(source modelsource.Source, held bool) connect.Status 
 	switch {
 	case source.ID == "ollama":
 		need = ""
-	case source.ID == "codex":
+	case source.ID == "codex" || source.ID == modelsource.DefaultID:
 		need = "browser"
+		if source.ID == modelsource.DefaultID {
+			need = "browser · key"
+		}
+	case source.ID == claudemodel.ID:
+		need = "your Claude Code sign-in · no key"
 	case modelsource.IsCustomID(source.ID):
 		need = "address · key"
 	case len(source.Regions) > 0:
@@ -233,9 +240,9 @@ func modelConnectionStatus(source modelsource.Source, held bool) connect.Status 
 		ID: modelConnectionID(source.ID), Name: name, Blurb: need,
 		Auth: connect.AuthKey, Category: "models",
 	}
-	if source.ID == "ollama" {
+	if source.ID == "ollama" || source.ID == claudemodel.ID {
 		service.Auth = "none"
-	} else if source.ID == "codex" {
+	} else if source.ID == "codex" || source.ID == modelsource.DefaultID {
 		service.Auth = connect.AuthBrowser
 	}
 	return connect.Status{Service: service, Connected: held, Account: source.Written, KeyEnv: source.KeyEnv}
@@ -273,6 +280,9 @@ func (a *app) startModelConnect(row connect.Status, fromSheet bool) tea.Cmd {
 	if !ok {
 		return nil
 	}
+	if id == modelsource.DefaultID {
+		return a.openDefaultProviderConnection()
+	}
 	persisted := config.PersistedSource{ID: source.ID, Written: source.Written, Order: a.nextModelServiceOrder()}
 	editing := false
 	for _, existing := range config.PersistedSources(a.profileDir) {
@@ -292,6 +302,9 @@ func (a *app) startModelConnect(row connect.Status, fromSheet bool) tea.Cmd {
 	}
 	if !editing {
 		draft.renamedFrom = ""
+	}
+	if a.setup.open && a.setup.step() == setupKey && a.setup.provider == source.ID {
+		draft.setupAttempt = a.setup.providerAttempt
 	}
 	a.modelDraft = draft
 	switch {
@@ -315,6 +328,11 @@ func (a *app) startModelConnect(row connect.Status, fromSheet bool) tea.Cmd {
 			a.connPanel.close()
 		}
 		return a.beginCodexConnect(*draft)
+	case source.ID == claudemodel.ID:
+		// NO KEY IS ASKED FOR: codeaf never holds the `claude` program's
+		// sign-in, so connecting is checking it is here and signed in.
+		a.modelDraft = nil
+		return a.beginClaudeCodeConnect(*draft)
 	default:
 		draft.step = modelConnectKey
 		a.showModelEntry(newModelEntry(row.ID, source.Name, "key", nil, true), fromSheet)
@@ -322,8 +340,41 @@ func (a *app) startModelConnect(row connect.Status, fromSheet bool) tea.Cmd {
 	}
 }
 
+// The default provider reuses setup's browser and masked-key form without
+// revisiting onboarding or changing its completion marker.
+func (a *app) openDefaultProviderConnection() tea.Cmd {
+	if a.hosted() {
+		a.note(connectRemoteWord)
+		return nil
+	}
+	fromAdd := a.addPanel.open
+	a.addPanel.close()
+	a.connPanel.close()
+	a.closeLists()
+	a.setup = setupFlow{open: true, provider: modelsource.DefaultID,
+		steps: []setupStep{setupKey}, connection: true, returnAdd: fromAdd}
+	a.touch()
+	return nil
+}
+
+// Connected picker rows lead to the existing two-press disconnect panel.
+func (a *app) openModelConnection(id string) {
+	a.openConnect()
+	for at := range a.connPanel.hits {
+		if row, ok := a.connPanel.at(at); ok && row.ID == modelConnectionID(id) {
+			a.connPanel.cursor = at
+			a.connPanel.follow(connectRowsMax)
+			break
+		}
+	}
+}
+
 func (a *app) beginCodexConnect(draft modelConnectDraft) tea.Cmd {
 	connect, ctx := a.codexConnect, a.ctx
+	if draft.setupAttempt != nil {
+		ctx = draft.setupAttempt.ctx
+		a.setup.providerBusy = true
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -341,11 +392,19 @@ func (a *app) beginCodexConnect(draft modelConnectDraft) tea.Cmd {
 // model-service adoption path, so the picker, live sources and preferred-model
 // move have one implementation.
 func (a *app) adoptCodexFlow(msg codexFlowMsg) tea.Cmd {
+	attempt := msg.draft.setupAttempt
+	if attempt != nil && !a.setupProviderCurrent(attempt) {
+		if msg.flow != nil {
+			msg.flow.Cancel()
+		}
+		return nil
+	}
 	if msg.err != nil || msg.flow == nil {
 		reason := "the browser sign-in did not start"
 		if msg.err != nil {
 			reason = codexFailureReason(msg.err)
 		}
+		a.setup.providerBusy = false
 		a.modelServiceMessage("codex did not connect · " + reason)
 		return nil
 	}
@@ -353,17 +412,32 @@ func (a *app) adoptCodexFlow(msg codexFlowMsg) tea.Cmd {
 		a.codexFlow.Cancel()
 	}
 	a.codexFlow = msg.flow
-	a.openConnectFlow("codex", "codex", msg.flow.URL())
+	if attempt != nil {
+		a.setup.providerLink = msg.flow.URL()
+		if err := processOpener(msg.flow.URL()); err != nil {
+			a.setup.refusal = "could not open your browser · open the link above"
+		}
+		a.touch()
+	} else {
+		a.openConnectFlow("codex", "codex", msg.flow.URL())
+	}
 	flow, ctx, dir := msg.flow, a.ctx, a.profileDir
+	if attempt != nil {
+		ctx = attempt.ctx
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	return func() tea.Msg {
 		defer flow.Cancel()
 		tokens, err := flow.Wait(ctx)
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
 			return modelConnectResultMsg{
-				service: "codex", name: "Codex", written: "codex", browser: true,
+				setupAttempt: attempt,
+				service:      "codex", name: "Codex", written: "codex", browser: true,
 				word: "codex did not connect · " + codexFailureReason(err), err: err,
 			}
 		}
@@ -378,7 +452,40 @@ func (a *app) adoptCodexFlow(msg codexFlowMsg) tea.Cmd {
 		}
 		return modelConnectResultMsg{
 			service: "codex", name: "Codex", written: "codex", outcome: outcome,
-			models: models, err: err, browser: true, word: word,
+			models: models, err: err, browser: true, word: word, setupAttempt: attempt,
+		}
+	}
+}
+
+// beginClaudeCodeConnect connects the person's own `claude` program through the
+// same door the app and `codeaf connect claude-code` use, and keeps its three
+// models with their window, so a conversation on one is measured against
+// Claude's window and not a stranger's default.
+func (a *app) beginClaudeCodeConnect(draft modelConnectDraft) tea.Cmd {
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if draft.setupAttempt != nil {
+		ctx = draft.setupAttempt.ctx
+		a.setup.providerBusy = true
+		a.touch()
+	}
+	dir := a.profileDir
+	return func() tea.Msg {
+		outcome, err := config.ConnectClaudeCode(ctx, dir)
+		var models []Model
+		if err == nil {
+			for _, m := range claudemodel.Models() {
+				models = append(models, Model{ID: m.ID, ContextLength: m.ContextLength})
+			}
+			if connected, found := config.ResolveSources(dir, "", "").ByID(claudemodel.ID); found {
+				_ = WriteModelCacheFor(connected.Source.ID, connected.Address, models)
+			}
+		}
+		return modelConnectResultMsg{
+			service: claudemodel.ID, name: claudemodel.Name, written: claudemodel.ID,
+			outcome: outcome, models: models, err: err, setupAttempt: draft.setupAttempt,
 		}
 	}
 }
@@ -417,7 +524,7 @@ func codexCatalogModels(dir string) []Model {
 	if !found {
 		return nil
 	}
-	return surfaceModels(config.CodexRememberedModels(connected, dir))
+	return surfaceModels(config.CodexRememberedModels(connected, dir), false)
 }
 
 func codexFailureReason(err error) string {
@@ -699,6 +806,11 @@ func (a *app) beginModelConnect(draft modelConnectDraft) tea.Cmd {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if draft.setupAttempt != nil {
+		ctx = draft.setupAttempt.ctx
+		a.setup.providerBusy = true
+		a.touch()
+	}
 	dir := a.profileDir
 	instance := draft.row.ID
 	authors := modelAuthorSegments(a.defaultServiceModels())
@@ -723,6 +835,7 @@ func (a *app) beginModelConnect(draft modelConnectDraft) tea.Cmd {
 					}
 					_ = modelcatalog.Remember(config.CatalogOptionsFor(connected, dir), seed)
 					_ = WriteModelCacheFor(instance, connected.Address, models)
+					config.NoteModelListChanged()
 				} else if refresh != nil {
 					if refreshed, refreshErr := refresh(ctx, connected, models); refreshErr == nil && len(refreshed) > 0 {
 						models = refreshed
@@ -735,7 +848,8 @@ func (a *app) beginModelConnect(draft modelConnectDraft) tea.Cmd {
 					options := config.CatalogOptionsFor(connected, dir)
 					_ = modelcatalog.Remember(options, seed)
 					catalog, refreshErr := modelcatalog.Refresh(ctx, options)
-					if refreshed := surfaceModels(catalog.ModelsNow()); refreshErr == nil && len(refreshed) > 0 {
+					config.NoteModelListChanged()
+					if refreshed := surfaceModels(catalog.ModelsNow(), true); refreshErr == nil && len(refreshed) > 0 {
 						models = refreshed
 					}
 					_ = WriteModelCacheFor(instance, connected.Address, models)
@@ -745,7 +859,7 @@ func (a *app) beginModelConnect(draft modelConnectDraft) tea.Cmd {
 		return modelConnectResultMsg{
 			service: instance, name: draft.source.Name, written: draft.row.Written,
 			keyEnv: draft.row.KeyEnv, outcome: outcome, models: models, err: err,
-			renamedFrom: draft.renamedFrom,
+			renamedFrom: draft.renamedFrom, setupAttempt: draft.setupAttempt,
 		}
 	}
 }
@@ -758,7 +872,12 @@ func modelsFromListedIDs(ids []string) []Model {
 	return cleanModels(models)
 }
 
-func surfaceModels(rows []modelcatalog.Model) []Model {
+// surfaceModels is a catalog's rows as the rows this surface draws. listed
+// says the rows came from the service's own listing just read, where a row
+// that is not PriceUnknown published its figures, so a zero is free; rows a
+// cache may have kept from ids alone know no price, and their zeros are
+// absences ([modelcatalog.Model.PriceUnknown]).
+func surfaceModels(rows []modelcatalog.Model, listed bool) []Model {
 	models := make([]Model, 0, len(rows))
 	for _, row := range rows {
 		model := Model{
@@ -766,9 +885,14 @@ func surfaceModels(rows []modelcatalog.Model) []Model {
 			Output: row.OutputModalities, Input: row.InputModalities,
 			Reasoning: row.Reasons() || row.ReasoningLevels(),
 		}
+		if row.Created > 0 {
+			model.ListedAt = row.Created
+		}
 		if !row.PriceUnknown {
 			model.PromptPrice = row.PromptPrice
 			model.CompletionPrice = row.CompletionPrice
+			model.RequestPrice = row.RequestPrice
+			model.PriceKnown = listed
 			model.CacheReadPrice = row.CacheReadPrice
 		}
 		models = append(models, model)
@@ -869,7 +993,7 @@ func (a *app) adoptModelConnectResult(msg modelConnectResultMsg) {
 					a.deferredModelServiceModel = ""
 				}
 				preferred := connected.Source.PreferredModel(connected.Door, listedModelIDs(a.sourceModels[msg.service]))
-				if next := connected.Qualify(preferred); next != "" && next != strings.TrimSpace(a.model) {
+				if next := connected.Qualify(preferred); next != "" && (next != strings.TrimSpace(a.model) || next != a.configuredModel()) {
 					if a.state == stateWorking {
 						a.deferredModelServiceModel = next
 					} else {
@@ -902,6 +1026,7 @@ func (a *app) adoptModelConnectResult(msg modelConnectResultMsg) {
 	} else if renamedNext != "" {
 		a.moveConversationToConnectedModel(renamedNext)
 	}
+	a.ensureAvailableModel()
 	if a.connPanel.open {
 		a.connPanel.adopt(a.connectionRows())
 	}
@@ -929,6 +1054,9 @@ func (a *app) reprefixRenamedModel(oldWritten, newWritten string) string {
 	}
 	if modelUsesService(a.deferredModelServiceModel, oldWritten) {
 		a.deferredModelServiceModel = config.ReprefixModelID(a.deferredModelServiceModel, oldWritten, newWritten)
+	}
+	if a.reprefixTemporaryModel(oldWritten, newWritten) {
+		return ""
 	}
 	if !modelUsesService(a.model, oldWritten) {
 		return ""
@@ -1030,18 +1158,25 @@ func listedModelIDs(models []Model) []string {
 // automatic moves cannot drift into two accounts of what happened.
 func (a *app) moveConversationToConnectedModel(next string) {
 	next = strings.TrimSpace(next)
-	if next == "" || next == strings.TrimSpace(a.model) {
+	if next == "" || next == strings.TrimSpace(a.model) && next == a.configuredModel() {
 		return
 	}
 	was := a.model
 	a.switchModel(next, 0)
-	a.modelServiceFollowup(serviceMovedWord(was, next))
+	// A first connection has no previous model to name.
+	if strings.TrimSpace(was) != "" {
+		a.modelServiceFollowup(serviceMovedWord(was, next))
+	}
 }
 
 // applyDeferredModelServiceMove spends the one pending move only after the
 // answering turn has settled. Clearing it first makes the second settle event
 // free and prevents a failed later path from replaying an old connection.
 func (a *app) applyDeferredModelServiceMove() {
+	if rename := a.deferredModelRename; rename != nil {
+		a.deferredModelRename = nil
+		a.applyModelRename(rename)
+	}
 	next := a.deferredModelServiceModel
 	a.deferredModelServiceModel = ""
 	was := a.model
@@ -1087,7 +1222,7 @@ func (a *app) moveConversationOrDefer(id, written string) {
 	// Routing folds case, so an id differing from the running model only in
 	// case is the same pick — the deferred guard above already compares with
 	// EqualFold, and the idle road does too.
-	if !strings.EqualFold(id, strings.TrimSpace(a.model)) {
+	if !strings.EqualFold(id, strings.TrimSpace(a.model)) || !strings.EqualFold(id, a.configuredModel()) {
 		a.moveConversationToConnectedModel(id)
 	}
 }
@@ -1154,6 +1289,11 @@ func serviceStrandedWord(was string) string {
 
 func (a *app) modelServiceMessage(line string) {
 	line = strings.TrimSpace(line)
+	if a.setup.open && a.setup.step() == setupKey && a.setup.provider != "" && a.setup.provider != modelsource.DefaultID {
+		a.setup.refusal = line
+		a.touch()
+		return
+	}
 	if a.addPanel.open {
 		a.addPanel.err = line
 		return
@@ -1186,7 +1326,11 @@ func (a *app) modelServiceFollowup(line string) {
 
 func (a *app) disconnectModelService(id string) {
 	connected, ok := a.sources.ByID(id)
-	if !ok || strings.EqualFold(id, modelsource.DefaultID) {
+	if !ok {
+		return
+	}
+	if id == modelsource.DefaultID {
+		a.disconnectDefaultProvider()
 		return
 	}
 	written := strings.ToLower(strings.TrimSpace(connected.Source.Written))
@@ -1209,11 +1353,12 @@ func (a *app) disconnectModelService(id string) {
 	if !conversationUsed {
 		// The disconnect acknowledgement is the whole answer.
 	} else if next, ok := a.reachableModelAfterDisconnect(); ok {
-		a.switchModel(next, 0)
+		a.useModelForNow(next, 0)
 		a.modelServiceFollowup(serviceMovedWord(was, next))
 	} else {
 		a.modelServiceFollowup(serviceStrandedWord(was))
 	}
+	a.ensureAvailableModel()
 	if a.connPanel.open {
 		a.connPanel.adopt(a.connectionRows())
 	}
@@ -1221,6 +1366,28 @@ func (a *app) disconnectModelService(id string) {
 		a.sheet.sources = a.sources
 		a.sheet.build()
 	}
+}
+
+func (a *app) disconnectDefaultProvider() {
+	service, _ := a.sources.For(a.conversationModel())
+	if a.state == stateWorking && service.Source.ID == modelsource.DefaultID {
+		a.modelServiceMessage(serviceAnsweringWord(modelsource.DefaultID))
+		return
+	}
+	if source := config.APIKeySourceAt(a.profileDir); source != "" && source != config.APIKeySourceProfile {
+		a.modelServiceMessage("openrouter is connected through " + source + " · unset it and restart to disconnect")
+		return
+	}
+	row, ok := a.registry().Row(config.KeyAPIKey)
+	if !ok {
+		return
+	}
+	if err := row.Apply(""); err != nil {
+		a.modelServiceMessage(err.Error())
+		return
+	}
+	a.modelServiceMessage(serviceDisconnectedWord(modelsource.DefaultID))
+	a.refreshConnect()
 }
 
 func (a *app) modelIsDirect(model string) bool {
@@ -1241,7 +1408,7 @@ func (a *app) defaultServiceHasKey() bool {
 		return true
 	}
 	service := a.sources.Default()
-	return strings.TrimSpace(service.Key) != "" || service.Source.KeyOptional
+	return service.HasCredentials()
 }
 
 // defaultProviderNeeded is the ONE answer to "does this person still owe us an
@@ -1254,7 +1421,19 @@ func (a *app) defaultProviderNeeded() bool {
 	if a.routerConnect == nil || a.defaultServiceHasKey() {
 		return false
 	}
-	return !a.connectedServiceCarriesModel()
+	if a.connectedServiceCarriesModel() {
+		return false
+	}
+	// A cold catalog may not have chosen a model yet. A saved connection still
+	// bypasses the provider question while its own models are being discovered.
+	if strings.TrimSpace(a.model) == "" {
+		for _, service := range a.sources.All() {
+			if service.Source.ID != modelsource.DefaultID && service.HasCredentials() {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // connectedServiceCarriesModel is the service half of the prerequisite: the
@@ -1266,7 +1445,7 @@ func (a *app) connectedServiceCarriesModel() bool {
 	if service.Source.ID == "" || strings.EqualFold(service.Source.ID, modelsource.DefaultID) {
 		return false
 	}
-	return strings.TrimSpace(service.Key) != "" || service.Source.KeyOptional
+	return service.HasCredentials()
 }
 
 func modelUsesService(model, written string) bool {
@@ -1276,24 +1455,8 @@ func modelUsesService(model, written string) bool {
 }
 
 func (a *app) reachableModelAfterDisconnect() (string, bool) {
-	services := a.sources.All()
-	if len(services) == 0 {
-		return "", false
-	}
-	if strings.TrimSpace(services[0].Key) != "" {
-		return config.ChatDefaultAt(a.profileDir), true
-	}
-	for _, service := range services[1:] {
-		if strings.TrimSpace(service.Key) == "" && service.Source.ID != "ollama" {
-			continue
-		}
-		for _, model := range a.sourceModels[service.Source.ID] {
-			if chatModel(model) {
-				return service.Qualify(model.ID), true
-			}
-		}
-	}
-	return "", false
+	model, ok := availableConversationModel(config.ChatDefaultAt(a.profileDir), a.modelList())
+	return model.ID, ok
 }
 
 // modelServiceRows is the Providers tab's compact reading: one ordinary sheet
@@ -1560,25 +1723,30 @@ func (a *app) switchActiveConnection() {
 }
 
 func (a *app) cyclePlanPause(id string) {
-	rows := config.PersistedSources(a.profileDir)
-	for index := range rows {
-		if !strings.EqualFold(rows[index].ID, id) {
-			continue
+	err := config.UpdateSources(a.profileDir, func(rows []config.PersistedSource) []config.PersistedSource {
+		for index := range rows {
+			if strings.EqualFold(rows[index].ID, id) {
+				rows[index].PlanPaused = cycledPlanPause(rows[index].PlanPaused)
+			}
 		}
-		if strings.TrimSpace(rows[index].PlanPaused) == config.PlanPausedUseMeter {
-			rows[index].PlanPaused = config.PlanPausedWait
-		} else {
-			rows[index].PlanPaused = config.PlanPausedUseMeter
-		}
-		if err := config.WriteSources(a.profileDir, rows); err != nil {
-			a.modelServiceMessage(err.Error())
-			return
-		}
-		a.reloadModelSources()
-		a.sheet.sources = a.sources
-		a.sheet.build()
+		return rows
+	})
+	if err != nil {
+		a.modelServiceMessage(err.Error())
 		return
 	}
+	a.reloadModelSources()
+	a.sheet.sources = a.sources
+	a.sheet.build()
+}
+
+// cycledPlanPause is the other answer to what a service does when its plan runs
+// out: meter the spend, or wait.
+func cycledPlanPause(current string) string {
+	if strings.TrimSpace(current) == config.PlanPausedUseMeter {
+		return config.PlanPausedWait
+	}
+	return config.PlanPausedUseMeter
 }
 
 func (a *app) reconnectModelService(id string) tea.Cmd {

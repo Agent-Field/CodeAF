@@ -42,6 +42,7 @@ package main
 // cannot work must still take a remote session.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -53,12 +54,17 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
+	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/executor"
+	factorystore "github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 	"github.com/Agent-Field/codeaf/internal/store"
+	"github.com/Agent-Field/codeaf/internal/syncsetup"
 )
 
 // A session agent is what the wire serves, and this is where the two are held
@@ -113,6 +119,9 @@ func runRemoteEngine(args []string) error {
 	// wake it (team_resume.go). Only the two roads below that serve sessions
 	// ever use the door; the splice between them serves none.
 	armTeamResume()
+	// AND A CREW'S MANAGER CAN LINK WHAT ITS CREW MADE to the crew the app
+	// lists (appteamlink.go).
+	armEngineTeamLink()
 	if *daemon {
 		return runEngineHost(*workspace, *file)
 	}
@@ -131,6 +140,7 @@ func runRemoteEngine(args []string) error {
 	if *stop {
 		return runEngineStop(*workspace)
 	}
+	hostedPrepareGit()
 	if !*alone {
 		conn, err := attachEngineHost(*workspace)
 		if err == nil {
@@ -151,7 +161,11 @@ func runRemoteEngine(args []string) error {
 			return quietRefusal(remote.Refuse(os.Stdout, stale.reason))
 		}
 	}
+	stopStorage := syncsetup.StartStorageRefresh(context.Background(), home.Dir())
+	defer stopStorage()
+	defer syncsetup.StartLiveTransfer(context.Background(), home.Dir())()
 	err := remote.Serve(os.Stdin, os.Stdout, remote.Options{
+		SyncService: chatSyncService(),
 		Boot: func(hello remote.Hello) (*remote.Engine, error) {
 			return bootEngine(hello, *workspace, *file)
 		},
@@ -248,6 +262,9 @@ type engineBuild struct {
 	// Binary is the file this process runs from, "" when the platform will
 	// not say.
 	Binary string
+	// Cells is the cells mode this process runs in. A host answers with its
+	// own, and the door settles the two ([settleCellsMode]).
+	Cells bool
 }
 
 // thisEngineBuild is the build that is running, measured the way a host
@@ -257,6 +274,7 @@ func thisEngineBuild() engineBuild {
 		Build:   buildinfo.Identity(),
 		BuiltAt: enginehost.BuildMoment(),
 		Binary:  enginehost.ThisBinary(),
+		Cells:   cell.Available(),
 	}
 }
 
@@ -268,41 +286,33 @@ func clearStaleEngineHost(workspace string) (string, error) {
 }
 
 // clearStaleEngineHostAs is the question and what is done with the answer. A nil
-// error means "go ahead and attach": nothing is holding this workspace, what is
-// holding it is this build or a newer one, or what was holding it was older and
-// has been replaced — in which case the string is the one line saying so.
+// error means "go ahead and attach"; what was holding the workspace was this
+// build, a newer one, or an older one that let go — and then the string is the
+// one line saying so.
 //
-// ── THE RULE: THE OLDER ENGINE GIVES UP THE SLOT ─────────────────────────────
-//
-// On 2026-09-23 a new `codeaf engine --daemon` exited without a word because a
-// two-day-old engine, started from a different binary, held the workspace. The
-// windows went on talking to it, and conversations it had open refused the new
-// build with "open in another window". The file-replaced retirement
-// (internal/enginehost's binary.go) never fired, because nothing had replaced
-// ITS file: a different file was simply newer.
-//
-// So an engine from an OLDER build is replaced whenever a newer one arrives,
-// busy or not, and the window says so in one line. It is not asked first: an
-// older engine is stale by definition, the conversations it holds are closed
-// properly on the way out (every journal flushed; a turn it catches stops where
-// it is and keeps its partial reply, as ctrl+c does), and the next connection —
-// this one — reopens them on the current build. Windows that were attached to it
-// see their connection end and redial onto the replacement.
+// AN OLDER ENGINE HOLDS ONTO ITS WORK AND LETS GO WHEN IT IS QUIET. A turn
+// running, a question waiting, a task handed off, a window attached: all of it
+// is somebody's work, and a newer binary connecting is no reason to end it. So
+// an older engine holding anything is JOINED, and asked with
+// [enginehost.StandDownWhenIdle] to retire at its first quiet moment. One
+// holding nothing is RETIRED — through the host's own admission check
+// ([enginehost.Retire] with no Anyway), never a signal, which is what makes the
+// decision atomic with admitting a conversation. A host on another wire cannot
+// be joined, so it is refused in words while it is busy and retired when it is
+// not; one too old to answer at all cannot say whether it is holding work, so it
+// is refused too rather than signalled. The explicit `codeaf engine --stop` is
+// the only force left, and it is a person's own.
 //
 // WHAT MAKES TWO BUILDS THE SAME ONE IS THE SOURCE AND THE FILE. A host of this
 // source running from this file (or one that does not say which file) is this
-// build's engine, whatever minute the two were linked in (#730), and is joined.
+// build's engine, whatever minute the two were linked in (#730). It is joined
+// unless an environment change can retire it without ending anybody's work.
 //
 // WHICH IS OLDER IS THE BUILD MOMENT AND NOTHING ELSE, and a tie is never a
-// replacement. That is what makes the rule converge: two windows on two builds
-// agree on which one is older, so the newer engine is never replaced by a window
-// of the older build, and two copies of one binary cannot take the slot from
-// each other forever. A host too old to answer the question at all is older than
-// everything.
-//
-// A NEWER ENGINE IS JOINED when it speaks this build's wire, and refused in words
-// when it does not — the older half of that pair is this binary, and the
-// sentence names it.
+// replacement, so two windows on two builds agree and the slot cannot go back
+// and forth. A NEWER ENGINE IS JOINED when it speaks this build's wire and
+// handed to its executable when it does not. If that file cannot be used,
+// the older half of the pair is this binary, and the sentence names its update.
 func clearStaleEngineHostAs(workspace string, me engineBuild) (string, error) {
 	held, err := enginehost.Inspect(workspace)
 	if err != nil {
@@ -311,28 +321,195 @@ func clearStaleEngineHostAs(workspace string, me engineBuild) (string, error) {
 		return "", nil
 	}
 	host := held.Self
+	// A relay choice governs every session the host serves. Joining busy work
+	// with the old choice would ignore this terminal's off switch or address.
+	if held.Answered && host.Version == remote.Version && enginehost.SyncDiffers(workspace) {
+		if err := enginehost.Retire(workspace, false); err != nil {
+			if errors.Is(err, enginehost.ErrHostBusy) {
+				return "", &staleHost{reason: differentEngineEnvironmentSentence(hostWorkspace(host, workspace))}
+			}
+			return "", err
+		}
+		return "the engine restarted to pick up this terminal's sync setting", nil
+	}
 	if held.Answered && sameEngineBuild(host, me) {
-		return "", nil
+		if !enginehost.EnvironmentDiffers(workspace) {
+			return settleCellsMode(workspace, host, me)
+		}
+		// THE HOST DECIDES WHETHER IT CAN GO. Never send Anyway for an
+		// environment change: a window, turn, question or background work must
+		// keep its process, but a disconnected window's watch grace need not.
+		if err := enginehost.RetireForEnvironment(workspace); err != nil {
+			return differentEngineEnvironmentSentence(hostWorkspace(host, workspace)), nil
+		}
+		return "the engine restarted to pick up this terminal's environment", nil
 	}
 	if held.Answered && !host.BuiltAt.Before(me.BuiltAt) {
 		// A NEWER BUILD (or a tie) IS NOT REPLACED FROM HERE. Same wire: join it.
 		if host.Version == remote.Version {
-			return "", nil
+			return settleCellsMode(workspace, host, me)
 		}
-		return "", &staleHost{reason: newerEngineHostSentence(hostWorkspace(host, workspace))}
+		if _, handedOff := env.Lookup(engineHandoffEnv); !handedOff && host.BuiltAt.After(me.BuiltAt) {
+			if info, err := os.Stat(host.Binary); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+				environment := append(os.Environ(), engineHandoffEnv+"=1")
+				if err := execEngineHolder(host.Binary, os.Args, environment); err != nil {
+					return "", &staleHost{reason: newerEngineHolderSentence(host, workspace) + " (" + err.Error() + ")"}
+				}
+			}
+		}
+		return "", &staleHost{reason: newerEngineHolderSentence(host, workspace)}
 	}
-	// OLDER: replaced. [enginehost.Stop] asks it to stand down regardless of
-	// what it holds, and ends a host too old to be asked with the signal every
-	// build of the host has answered by flushing and exiting.
-	went, err := enginehost.Stop(workspace)
-	if err != nil {
-		return "", &staleHost{reason: staleEngineHostSentence(host.Busy, hostWorkspace(host, workspace))}
+	// Too old to answer at all: it cannot say whether it is holding work, so
+	// nothing here may decide for it. Words, and the explicit stop.
+	if !held.Answered {
+		return "", &staleHost{reason: unknownOlderEngineHostSentence(hostWorkspace(host, workspace))}
 	}
-	if !went {
-		// It went on its own between the question and the stop.
+	if host.Version != remote.Version {
+		return olderEngineOnAnotherWire(workspace, held)
+	}
+	return olderEngineOnThisWire(workspace, held)
+}
+
+const engineHandoffEnv = "CODEAF_ENGINE_HANDOFF"
+
+func newerEngineHolderSentence(host remote.HostSelf, workspace string) string {
+	return newerEngineHostSentence(hostWorkspace(host, workspace)) + "; the holder's executable " + shellQuote(host.Binary) + " is unavailable or cannot be used"
+}
+
+// olderEngineOnThisWire is an older engine that speaks this build's protocol:
+// the ordinary road. Busy means joined, idle means asked to go.
+func olderEngineOnThisWire(workspace string, held enginehost.Holder) (string, error) {
+	host := held.Self
+	if host.Busy {
+		return waitingEngineHostNote(workspace, held), nil
+	}
+	err := enginehost.Retire(workspace, false)
+	switch {
+	case err == nil:
+		return replacedEngineHostSentence(held), nil
+	case nothingHolds(workspace):
+		// It went on its own between the question and the ask: the caller's
+		// attach starts a host from this build.
+		return "", nil
+	case errors.Is(err, enginehost.ErrHostBusy):
+		// The host decided, and its answer is the one that counts: something
+		// arrived between the two questions, so this build joins it rather than
+		// ending the conversation that arrived.
+		return waitingEngineHostNote(workspace, held), nil
+	default:
+		return "", &staleHost{reason: staleEngineHostSentence(false, hostWorkspace(host, workspace))}
+	}
+}
+
+// waitingEngineHostNote tells the host a newer build is waiting for the slot and
+// writes the one line the surface shows. The line is chosen by the host's own
+// answer: a host too old to have heard of the note steps aside only when asked,
+// and the sentence says that instead of promising a quiet moment it cannot take.
+func waitingEngineHostNote(workspace string, held enginehost.Holder) string {
+	self, err := enginehost.StandDownWhenIdle(workspace)
+	return busyEngineHostSentence(hostWorkspace(held.Self, workspace), err == nil && self.StandDownWhenIdle)
+}
+
+// olderEngineOnAnotherWire is an older engine this build cannot speak to: it
+// cannot be joined, so while it holds anything the honest answer is a sentence
+// and the explicit stop, and when it holds nothing it is asked to go exactly as
+// the same-wire one is. Nothing on this road signals anything.
+func olderEngineOnAnotherWire(workspace string, held enginehost.Holder) (string, error) {
+	host := held.Self
+	if host.Busy {
+		return "", &staleHost{reason: otherProtocolEngineHostSentence(hostWorkspace(host, workspace))}
+	}
+	err := enginehost.Retire(workspace, false)
+	switch {
+	case err == nil:
+		return replacedEngineHostSentence(held), nil
+	case nothingHolds(workspace):
+		return "", nil
+	default:
+		return "", &staleHost{reason: otherProtocolEngineHostSentence(hostWorkspace(host, workspace))}
+	}
+}
+
+// nothingHolds reports that no host is answering this workspace any more, which
+// is what a host that retired on its own leaves behind.
+func nothingHolds(workspace string) bool {
+	_, err := enginehost.Inspect(workspace)
+	return errors.Is(err, enginehost.ErrNothingHolding)
+}
+
+// differentEngineEnvironmentSentence names the host's workspace so the command
+// stops the folder actually holding the old environment, including from Home.
+// It offers --no-host first: that opens this window with this terminal's
+// environment and never interrupts the other window (#2072).
+func differentEngineEnvironmentSentence(workspace string) string {
+	stop := engineStopWords(workspace)
+	return "the background engine for this folder started with a different environment than this terminal and is still in use — codeaf chat --no-host opens this window on its own and leaves the other one running; or, after work finishes, close every window for this workspace and reopen. To stop now (interrupts active turns and tasks), run " + stop
+}
+
+// settleCellsMode checks the capability of an already-running host before
+// a new window relies on it. An idle older host can retire; a busy host keeps
+// its work until the person finishes it or explicitly stops that workspace.
+func settleCellsMode(workspace string, host remote.HostSelf, me engineBuild) (string, error) {
+	if host.Cells == me.Cells {
 		return "", nil
 	}
-	return replacedEngineHostSentence(held), nil
+	err := enginehost.Retire(workspace, false)
+	if errors.Is(err, enginehost.ErrHostBusy) {
+		return "", &staleHost{reason: cellsHostBusySentence(host.Cells, hostWorkspace(host, workspace))}
+	}
+	if err != nil {
+		return "", err
+	}
+	return cellsRestartedSentence(me.Cells), nil
+}
+
+// cellsMode describes the capability an older host reported.
+func cellsMode(on bool) string {
+	if on {
+		return "with moving chats"
+	}
+	return "without moving chats"
+}
+
+// cellsStatus describes actual support without suggesting a feature switch.
+func cellsStatus(available bool) string {
+	if available {
+		return "available"
+	}
+	return "unavailable"
+}
+
+// cellsRestartedSentence is the line owed for replacing an idle host.
+func cellsRestartedSentence(now bool) string {
+	return fmt.Sprintf("restarted the idle engine because it ran %s; %s available now", cellsMode(!now), cellsCapability(now))
+}
+
+// cellsCapability names the capability after an idle host has been replaced.
+func cellsCapability(available bool) string {
+	if available {
+		return "moving chats"
+	}
+	return "ordinary chats"
+}
+
+// cellsHostBusySentence is the refusal for a host in the other mode that is
+// still holding work. It names the workspace in the command, for the reason
+// [staleEngineHostSentence] gives.
+func cellsHostBusySentence(hostCells bool, workspace string) string {
+	stop := "codeaf engine --stop"
+	if workspace = strings.TrimSpace(workspace); workspace != "" {
+		stop += " --workspace " + workspace
+	}
+	return fmt.Sprintf("engine: the engine on %s runs %s and something is still going in it — let that finish, or run %s, then open again",
+		machineOrThis(), cellsMode(hostCells), stop)
+}
+
+// machineOrThis is this machine's name, or "this machine" when it has none.
+func machineOrThis() string {
+	if name := strings.TrimSpace(remote.MachineName()); name != "" {
+		return name
+	}
+	return "this machine"
 }
 
 // sameEngineBuild is the host being this build: the same wire, the same source,
@@ -393,14 +570,58 @@ func staleEngineHostSentence(busy bool, workspace string) string {
 	if strings.TrimSpace(name) == "" {
 		name = "that machine"
 	}
-	stop := "codeaf engine --stop"
-	if workspace = strings.TrimSpace(workspace); workspace != "" {
-		stop += " --workspace " + workspace
-	}
+	stop := engineStopWords(workspace)
 	if busy {
-		return fmt.Sprintf("engine: %s is still running an older codeaf and something is still going in it — let that finish, or run %s on %s", name, stop, name)
+		return fmt.Sprintf("engine: %s is still running an older %s — after work finishes, close every window for --workspace %s and reopen", name, programName(), shellQuote(workspace))
 	}
-	return fmt.Sprintf("engine: %s is still holding this conversation on an older codeaf — run %s on %s", name, stop, name)
+	return fmt.Sprintf("engine: %s is still holding this conversation on an older %s — run %s on %s", name, programName(), stop, name)
+}
+
+// unknownOlderEngineHostSentence is what a person reads when the process holding
+// their conversation is older than the version exchange itself: it refused the
+// only question there is, so this build cannot tell whether it is mid-turn,
+// holding a window or doing nothing at all.
+//
+// SO IT IS NOT ENDED. The one thing that still ends a build this old is a person
+// saying stop — which [enginehost.Stop] reaches by signalling what it cannot
+// ask, and which is the command the sentence names.
+func unknownOlderEngineHostSentence(workspace string) string {
+	name := remote.MachineName()
+	if strings.TrimSpace(name) == "" {
+		name = "that machine"
+	}
+	return fmt.Sprintf("engine: %s is holding this conversation on an older %s that cannot say what it is or what it is doing — after work finishes, close every window for --workspace %s and reopen", name, programName(), shellQuote(workspace))
+}
+
+// otherProtocolEngineHostSentence is the refusal for an older engine on a wire
+// this build cannot speak to while it is holding something: there is nothing to
+// join and nothing here will end it. It has to read well in a window of the
+// newer build and in a terminal somebody just typed `codeaf` into, which is why
+// it names both the work and the way out.
+func otherProtocolEngineHostSentence(workspace string) string {
+	name := remote.MachineName()
+	if strings.TrimSpace(name) == "" {
+		name = "that machine"
+	}
+	return fmt.Sprintf("engine: %s is holding this conversation on a %s that speaks a different protocol — after work finishes, close every window for --workspace %s and reopen", name, programName(), shellQuote(workspace))
+}
+
+// engineStopWords is the command a refusal tells a person to run: the explicit
+// stop, naming and quoting the workspace so a folder with a space in it survives
+// being copied out of a sentence and pasted into a shell.
+func engineStopWords(workspace string) string {
+	return engineStopWordsAs(enginehost.ThisBinary(), workspace)
+}
+
+func engineStopWordsAs(binary, workspace string) string {
+	if strings.TrimSpace(binary) == "" {
+		binary = "codeaf"
+	}
+	stop := shellQuote(binary) + " engine --stop"
+	if workspace = strings.TrimSpace(workspace); workspace != "" {
+		stop += " --workspace " + shellQuote(workspace)
+	}
+	return stop
 }
 
 // newerEngineHostSentence is the refusal the other way round: the engine holding
@@ -412,15 +633,7 @@ func newerEngineHostSentence(workspace string) string {
 	if strings.TrimSpace(name) == "" {
 		name = "that machine"
 	}
-	self := enginehost.ThisBinary()
-	if strings.TrimSpace(self) == "" {
-		self = "this codeaf"
-	}
-	stop := "codeaf engine --status"
-	if workspace = strings.TrimSpace(workspace); workspace != "" {
-		stop += " --workspace " + workspace
-	}
-	return fmt.Sprintf("engine: %s is holding this conversation on a newer codeaf than %s — use the newer binary (%s on %s shows which one it is)", name, self, stop, name)
+	return fmt.Sprintf("engine: %s is holding this conversation on a newer %s — run %s update on this machine", name, programName(), programName())
 }
 
 // hostWorkspace is what the host says it is holding, and what this process asked
@@ -435,20 +648,26 @@ func hostWorkspace(host remote.HostSelf, asked string) string {
 	return asked
 }
 
-// busyEngineHostSentence is the one line a window reads when it is attached to
-// an engine one build behind that could not be let go of. Under the takeover
-// rule this door no longer leaves such an engine in place; the sentence stays
-// because a window of THIS build can still meet it from an older build's door,
-// and the hosted surface quotes its voice (internal/tui3's newsSilenceNote).
-func busyEngineHostSentence(busy bool) string {
+// busyEngineHostSentence is the one line a window reads when it joined an engine
+// one build behind that is holding something. It is the ordinary line of the
+// takeover rule rather than a leftover: an older engine with work in flight is
+// joined, not replaced, and the hosted surface quotes this voice for the same
+// fact (internal/tui3's newsSilenceNote).
+//
+// THE PROMISE IS MADE ONLY WHERE IT IS KEPT. "Picks up this build once it goes
+// quiet" is [enginehost.StandDownWhenIdle], and a host older than that field
+// never heard of it: waits says whether the host acknowledged the request, and
+// the other sentence says what actually gets a person onto this build.
+func busyEngineHostSentence(workspace string, waits bool) string {
 	name := remote.MachineName()
 	if strings.TrimSpace(name) == "" {
 		name = "this machine"
 	}
-	if busy {
-		return fmt.Sprintf("the engine on %s is an older codeaf and is still holding work — it picks up this build the moment it goes quiet", name)
+	note := fmt.Sprintf("this window is using an older %s background engine on %s; restarting one window does not update it. Attached windows count as in use. After work finishes, close every window for this workspace and reopen", programName(), name)
+	if waits {
+		note += " — the engine will step aside when all windows and work are gone"
 	}
-	return fmt.Sprintf("the engine on %s is an older codeaf — it is holding this conversation and picks up this build the moment you leave it", name)
+	return note
 }
 
 // replacedEngineHostSentence is the ONE LINE a takeover owes: which engine was
@@ -543,10 +762,16 @@ func writeEngineStatus(out io.Writer, workspace string, held enginehost.Holder, 
 	verdict := "this build"
 	switch {
 	case !held.Answered:
-		verdict = "an older build — the next codeaf launched here replaces it"
+		verdict = "an older build — its activity is unknown; a new window will not replace it"
 	case sameEngineBuild(host, me):
 	case host.BuiltAt.Before(me.BuiltAt):
-		verdict = "an older build — the next codeaf launched here replaces it"
+		if host.Busy && host.Version != remote.Version {
+			verdict = "an older incompatible build — still in use; a new window cannot join it"
+		} else if host.Busy {
+			verdict = "an older build — still in use; a new window keeps using it"
+		} else {
+			verdict = "an older build — idle; the next launch replaces it"
+		}
 	default:
 		verdict = "a newer build than this binary"
 	}
@@ -564,16 +789,23 @@ func writeEngineStatus(out io.Writer, workspace string, held enginehost.Holder, 
 		fmt.Fprintf(out, "  started    %s (%s ago)\n", host.Started.Local().Format("2006-01-02 15:04"), roughAge(now.Sub(host.Started)))
 	}
 	if held.Answered {
+		fmt.Fprintf(out, "  chat moves %s\n", cellsStatus(host.Cells))
 		fmt.Fprintf(out, "  windows    %d attached · %s open\n", host.Surfaces, countWord(host.Conversations, "conversation", "conversations"))
 		if host.Busy {
-			fmt.Fprintln(out, "  working    yes — a turn, a task or a question is in flight")
+			fmt.Fprintln(out, "  in use     yes — an attached window, turn, task or question keeps it running")
+		} else if host.Conversations > 0 {
+			fmt.Fprintf(out, "  holding    idle chats keep their lock for %s after the last window closes, then the engine lets go\n", roughAge(enginehost.SessionIdleAfter()))
 		}
 	}
-	stop := "codeaf engine --stop"
-	if strings.TrimSpace(workspace) != "" {
-		stop += " --workspace " + workspace
+	if enginehost.EnvironmentDiffers(workspace) {
+		fmt.Fprintln(out, "  environment differs from this terminal's")
 	}
-	fmt.Fprintf(out, "  stop it    %s\n", stop)
+	fmt.Fprintf(out, "  stop it    %s (interrupts active turns and tasks)\n", engineStopWords(workspace))
+	if !held.Answered {
+		fmt.Fprintln(out, "  update     activity is unknown; when ready, explicitly stop this workspace engine and reconnect with this build")
+	} else if !sameEngineBuild(host, me) && host.BuiltAt.Before(me.BuiltAt) && host.Busy {
+		fmt.Fprintln(out, "  update     after work finishes, close every window for this workspace and reopen with this build; restarting one window is insufficient")
+	}
 }
 
 // roughAge is a duration the way a person reads one on a status line.
@@ -702,16 +934,28 @@ func placesWord(n int) string {
 // the machine is in exactly the state that was asked for — and this process was
 // started by another one that is about to dial the socket either way.
 func runEngineHost(workspaceFlag, sessionFlag string) error {
+	// THE SUPERVISOR'S IDLE WINDOW, applied once before this process holds
+	// anything, and only here: the host is the one process the idle policy
+	// belongs to, so no other command reads the variable.
+	if idle, ok := hostedEngineIdle(); ok {
+		enginehost.ApplyIdleOverride(idle)
+	}
+	stopStorage := syncsetup.StartStorageRefresh(context.Background(), home.Dir())
+	defer stopStorage()
+	// THE HOST OUTLIVES THE WINDOWS THAT STARTED ITS CHATS, so it is the process
+	// that goes on answering for the chats this computer shared live after the
+	// terminal that opened them has quit.
+	defer syncsetup.StartLiveTransfer(context.Background(), home.Dir())()
 	workspace, err := engineWorkspace(workspaceFlag)
 	if err != nil {
 		return err
 	}
-	// AN OLDER ENGINE IN THE SLOT IS REPLACED, NOT DEFERRED TO. This door used
-	// to find the lock taken and exit without a word, which is right when the
-	// holder is this build and was the whole defect when it was a two-day-old
-	// engine from another binary (the takeover rule: [clearStaleEngineHostAs]).
-	// Stderr is the person's terminal when they typed this, and the host's log
-	// when a window spawned it — the one line belongs in either.
+	// THE SLOT IS SETTLED BEFORE THIS PROCESS BECOMES THE HOST, so an older
+	// engine is either joined (holding work) or asked to go (holding nothing)
+	// and this door starts a host of this build rather than exiting into a
+	// lock it cannot take ([clearStaleEngineHostAs]). Stderr is the person's
+	// terminal when they typed this and the host's log when a window spawned
+	// it, so the one line belongs in either.
 	note, err := clearStaleEngineHost(workspace)
 	if err != nil {
 		return err
@@ -723,6 +967,8 @@ func runEngineHost(workspaceFlag, sessionFlag string) error {
 		return fmt.Errorf("open %s: %w", workspace, err)
 	}
 	err = enginehost.Run(workspace, enginehost.Options{
+		HomeRemoved: func() { os.Exit(0) },
+		Cells:       cell.Available(),
 		Boot: func(hello remote.Hello) (*remote.Engine, error) {
 			return bootEngine(hello, workspace, sessionFlag)
 		}, // usage writer owner: see CloseUsage after the host returns
@@ -742,6 +988,8 @@ func runEngineHost(workspaceFlag, sessionFlag string) error {
 	// empty and this close is a no-op there. It is one owner door, not two.)
 	session.CloseUsage()
 	closeEngineProcess()
+	// AND THE FACTORY THIS HOST WORKED FOR AND SERVED (factory_run.go).
+	stopFactoryHere()
 	if errors.Is(err, enginehost.ErrHostRunning) {
 		// The slot is held by this build (or a newer one, or one that arrived
 		// in the instant since the question above): the machine is in the
@@ -775,7 +1023,7 @@ func runEngineHost(workspaceFlag, sessionFlag string) error {
 //
 // A NAMED SESSION IS SPELLED THE WAY THE BOOT WILL SPELL IT, through the same
 // [engineSessionPath] every other door reads a --session with, so two surfaces
-// that named one file two ways ("~/x", "/home/you/x") are asking for one
+// that named one file two ways ("~/x", "/workspace/x") are asking for one
 // conversation rather than two.
 func engineHelloKey(hello remote.Hello, workspaceFlag, sessionFlag string) string {
 	if named := firstEngineWord(hello.Session, sessionFlag); named != "" {
@@ -815,7 +1063,15 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 	if err := os.Chdir(workspace); err != nil {
 		return nil, fmt.Errorf("open %s: %w", workspace, err)
 	}
+	return assembleEngine(hello, workspace, sessionFlag, "", nil)
+}
 
+// assembleEngine is [bootEngine] after the chdir: the conversation built for a
+// hello in a workspace that is already resolved. `codeaf app` calls it directly
+// because it holds conversations in several workspaces in one process and so
+// cannot move the process into any one of them; it names the launch directory a
+// new conversation records, which is otherwise the process's own.
+func assembleEngine(hello remote.Hello, workspace, sessionFlag, launchDir string, siblingNames func() []string) (*remote.Engine, error) {
 	// ONE PROCESS, ONE WORKSPACE — and, when this process is a host, SEVERAL
 	// CONVERSATIONS IN IT. The process half of a launch is opened once and
 	// shared ([openEngineProcess]): the profile, the model catalog, the harness
@@ -844,6 +1100,7 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 	// built INTO the session rather than switched on after it has opened
 	// ([engineLaunchOptions] holds the mapping).
 	launchOptions := engineLaunchOptions(hello, workspace, sessionFlag)
+	launchOptions.LaunchDir = launchDir
 	launch, err := openV3Launch(proc, launchOptions)
 	if err != nil {
 		return nil, err
@@ -853,6 +1110,67 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 	// and it is the one fact the shared assembly cannot know for itself.
 	cfg := launch.Config
 	cfg.AskConsent = !hello.Headless
+	cfg.HostedPhoneDir = env.Get("CODEAF_HOSTED_PHONE_DIR")
+	// A HEADLESS HELLO IS --once THROUGH A HOST, and is fenced as --once is
+	// (fence.go). A later hello that is not headless cannot join it: the
+	// server refuses a mismatch (internal/remote's server.go).
+	//
+	// AND A HOSTED ENGINE FENCES EVERY HELLO, headless or not, and makes the
+	// fence a requirement ([hostedFence]): its supervisor says so in the
+	// environment, and a person at the far keyboard still answers consent cards
+	// (the AskConsent line above is untouched). With the variable unset this is
+	// the block it always was.
+	if fenced, required := engineFencePlan(hello.Headless, hostedFenceRequired()); fenced {
+		var fence *executor.Fence
+		var err error
+		if required {
+			fence, err = hostedFence(launch.Workspace, launch.Settings.ProfileDir)
+		} else {
+			fence, err = unattendedFence(launch.Workspace, launch.Settings.ProfileDir)
+		}
+		if err != nil {
+			return nil, err
+		}
+		cfg.Fence = fence
+	}
+	// The app's one supervisor of kept-running processes, when this process
+	// is the app's (appservices.go); every other engine has none.
+	cfg.Services = appServiceDoor.Load()
+	// AND THE FACTORY FLOOR, ONLY FOR A WINDOW ON THIS MACHINE WITH A FACTORY
+	// SET UP ON IT. `factory_add` holds its call open for a person's yes and
+	// writes into this machine's floor, and the person's own page reads that
+	// same folder; both halves are true only for the local dial, which is the
+	// one caller that fills the launch shape and marks it interactive
+	// ([engineFactoryHere]). A window over --host or --at sends no shape and a
+	// --once probe sends one that is not interactive, and both leave the door
+	// nil, so the verb is absent rather than writing to a floor nobody there
+	// can see. A machine that has never set a factory up ([factoryConfigured])
+	// is the same case: A CAPABILITY THAT CANNOT WORK IS ABSENT, so its belt,
+	// its prompt and its processes are exactly what they were before the
+	// factory existed. Conversations this engine opens later for the same
+	// window inherit the doors from cfg ([remote.Engine.Fresh] and Open below
+	// both start from it).
+	var floorStore *factorystore.Store
+	if engineFactoryHere(hello) && factoryConfigured() {
+		// The first floor read must inherit this hello's pin before opening
+		// the store starts triage, just as the window publishes its launch.
+		setFactoryProcess(func() { factoryProcess.parent = cfg })
+		floorStore = engineFactory(proc.ProfileDir)
+		cfg.Factory = factoryDoor(floorStore)
+		cfg.Recipe = recipeDoor(floorStore, workspace)
+		cfg.FactoryItem = itemDoor(floorStore, workspace)
+		// And `factory_run`'s, the manager's pen, on the same law.
+		cfg.FactoryRun = runDoor(floorStore, workspace, proc.ProfileDir)
+		// And the door a job's own conversation spends from the job's
+		// budget through (factory_chatspend.go): every conversation opened
+		// from this config asks it once whether it is a job's chat.
+		cfg.JobChat = jobChatDoorOf(floorStore)
+		// AND THE FLOOR'S WORKER LOOP, which on the ordinary launch is this
+		// process's: it outlives the window, so a job keeps running when the
+		// terminal closes (factory_run.go). Every stage conversation is opened
+		// from this hello's config.
+		startFactoryWorker(floorStore, workspace, proc.ProfileDir, cfg)
+	}
 
 	// A HELLO THAT ASKED FOR A CONVERSATION OF ITS OWN GETS A SIBLING FOLDER,
 	// through the very pair [remote.Engine.Fresh] below is written from
@@ -863,7 +1181,11 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 	// ([remote.Hello.New] holds the whole of why the two intentions are two
 	// flags).
 	if hello.New {
-		place, err := v3NextSession(cfg.Place, workspace)
+		from := launchDir
+		if strings.TrimSpace(from) == "" {
+			from = v3LaunchDir()
+		}
+		place, err := v3NextSessionFrom(cfg.Place, workspace, from)
 		if err != nil {
 			return nil, err
 		}
@@ -871,6 +1193,9 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 			return nil, err
 		}
 	}
+	// `factory_floor`, now that the hello has settled which conversation this
+	// is: on the foreman's belt and no other (factory_foreman.go).
+	cfg.Floor = foremanFloorDoor(floorStore, workspace, proc.ProfileDir, cfg.SessionFile)
 
 	// THE THREE ROAD-DEPENDENT CAPABILITIES ARE DECIDED IN ONE PLACE, and this
 	// door no longer keeps its own answer to any of them (chatv3_lanes.go). Each
@@ -888,32 +1213,48 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 	// Harnesses and RunHarness, properties of the machine that the shared
 	// assembly fills for every door.
 	cfg, open := v3Shape(cfg, v3LanesOverWire())
+	open, clientTools := appClientToolsEngineOpener(open)
 
-	// AND THE AMBIENT SIDE IS ON, which is the one capability on this list that
-	// a connection does not take away. It arrives already filled, from the
+	// AND AUTOMATIONS ARE ON, which is the one capability on this list that a
+	// connection does not take away. The store arrives already filled, from the
 	// shared assembly every v3 door goes through (chatv3.go's [openV3Launch]
-	// sets Config.Standing and starts this process ticking), and it is left
-	// alone here rather than rebuilt — one source of truth about where the store
-	// lives and what a pass may do.
+	// sets Config.Automations), and it is left alone here rather than rebuilt —
+	// one source of truth about where the store lives.
 	//
-	// IT IS SAFE BECAUSE THE ENGINE IS THE MACHINE. Everything the two
-	// capabilities above lack is present here: the store is a directory under
-	// THIS machine's CODEAF_HOME ([v3StandingRoot]), a firing runs under THIS
-	// machine's profile rules (chatv3_standing.go's header states that law), the
-	// OS timer a first yes offers to install is THIS machine's timer, and the
-	// work an item does happens where the workspace is. And the card travels a
-	// road the two above do not: the standing proposal crosses as an ordinary
-	// event on the turn's own stream (internal/remote's EventWire) and the
-	// answer crosses back as ResolveStanding, so the person sitting on the other
-	// end of this wire is the person who says yes. Nobody being there at that
-	// moment no longer loses it either — a proposal raised with no surface
-	// attached is held and handed to the next one (internal/remote's held.go).
-	// A session that could leave nothing behind over --host would have made the
-	// ambient side a property of which terminal somebody happened to open.
+	// IT IS SAFE BECAUSE THE ENGINE IS THE MACHINE. The store is a directory
+	// under THIS machine's CODEAF_HOME ([automationsRoot]), a run happens under
+	// THIS machine's profile rules and in the workspace that is here, and the
+	// clock that runs it is THIS machine's, kept going while a window is
+	// attached ([engineAutomations]). The card travels as an ordinary event on
+	// the turn's own stream (internal/remote's EventWire) and the answer crosses
+	// back through the one question door, so the person sitting on the other end
+	// of this wire is the person who says yes. A session that could leave
+	// nothing behind over --host would have made automations a property of
+	// which terminal somebody happened to open.
 
 	// The builder came out of the shape above with the adaptive runner already
 	// decided: "runs are on" and "build it through [v3OpenSession]" are one fact
 	// (chatv3_lanes.go says why they cannot be two).
+	// The desktop app names its conversations from what the person opened them
+	// with ([session.Config.IntentNames]); the legacy deterministic flag remains a separate no-model policy.
+	if hello.Launch != nil {
+		cfg.IntentNames = hello.Launch.IntentNames
+		cfg.IntentSiblingNames = siblingNames
+		cfg.DeterministicNames = hello.Launch.DeterministicNames
+		cfg.HandOverOnAsk = hello.Launch.HandOverOnAsk
+		cfg.TeamListeningSince = hello.Launch.TeamListeningSince
+		cfg.LiveToolOutput = hello.Launch.LiveToolOutput
+		if clock := hello.Launch.ProposalClockS; clock != nil {
+			cfg.TaskAutoApproveSeconds = *clock
+		}
+		cfg.ChoiceClockSeconds = hello.Launch.ChoiceClockS
+		cfg.JobQuitGrace = time.Duration(hello.Launch.QuitGraceS) * time.Second
+		cfg.StandingOrders = hello.Launch.StandingOrders
+		cfg.QuickTasks = hello.Launch.QuickTasks
+	}
+	// A chat the app's quit stopped mid-turn opens without carrying on by
+	// itself; the person's Continue releases it (session's resume_quit.go).
+	cfg.HoldInterruptedWork = hello.HoldInterruptedWork
 	agent, cfg, notice, err := openV3Agent(cfg, workspace, open)
 	if err != nil {
 		return nil, err
@@ -939,7 +1280,7 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 		agent.SetReasoning(level)
 	}
 	transcript, resumed := launch.SessionFile, launch.Resumed
-	if notice != "" || hello.New {
+	if cfg.SessionFile != launch.SessionFile || hello.New {
 		// The session file moved under us, so the welcome has to name the new
 		// one — everything the surface prints about this conversation comes off
 		// that frame. A minted conversation is the same fact said on purpose: it
@@ -950,6 +1291,22 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 	proc.warmModels("engine/models", agent, launch.Model)
 
 	return &remote.Engine{
+		EntryNotice: func(file string) string {
+			return v3UpgradeNotice(v3PlaceOf(file, workspace).Dir, true)
+		},
+		ClientTools: clientTools,
+		TeamsPaired: teamPaired,
+		SyncService: chatSyncService(),
+		DeltaWindow: remote.DeltaWindowFor(config.RemoteControlOn()),
+		ReleaseOnLeave: func(current remote.WrappedAgent) bool {
+			built, ok := current.(*session.Agent)
+			if !ok {
+				return false
+			}
+			place := v3PlaceOf(built.SessionPath(), workspace)
+			_, err := cell.OpenAt(place.Dir, place.ID())
+			return err == nil && syncsetup.MayTalk(home.Dir())
+		},
 		Headless: hello.Headless,
 		Agent:    agent,
 		// A model picked through a linked-local surface arrives on the existing
@@ -968,6 +1325,17 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 				proc.forget(built)
 			}
 		},
+		FinishSaving: func(closed remote.WrappedAgent) error {
+			if built, ok := closed.(*session.Agent); ok {
+				ctx, cancel := context.WithTimeout(context.Background(), v3ReceiptWait)
+				defer cancel()
+				if err := built.WaitReceipts(ctx); err != nil {
+					return session.SavingError(built.SessionPath(), err)
+				}
+				return session.SavingError(built.SessionPath(), syncDrives.closeCell(v3PlaceOf(built.SessionPath(), workspace).ID()))
+			}
+			return nil
+		},
 		// A linked-local surface writes a banked approval into this profile and
 		// carries ConsentRule on the answer already crossing the wire. Rebuild
 		// this conversation's gate at that door, using this conversation's own
@@ -980,7 +1348,8 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 		Workspace:         workspace,
 		SessionFile:       transcript,
 		Resumed:           resumed,
-		Note:              notice,
+		Note:              v3Interrupted(cfg, notice),
+		Interrupted:       v3InterruptedLines(cfg),
 		// The shape this conversation ended up with, for the surface to compare
 		// against what it asked for. It is the shape that was APPLIED, so a
 		// hello that joined a conversation somebody else opened reads the other
@@ -1013,6 +1382,7 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 			if err != nil {
 				return nil, "", err
 			}
+			fresh.Floor = foremanFloorDoor(floorStore, workspace, proc.ProfileDir, fresh.SessionFile)
 			// THROUGH THE SAME BUILDER THE BOOT CONVERSATION WAS OPENED WITH, so
 			// a conversation started by /new over a connection is not a lesser
 			// one than the conversation it replaced: the adaptive runner is
@@ -1039,6 +1409,7 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 			if err != nil {
 				return nil, false, err
 			}
+			earlier.Floor = foremanFloorDoor(floorStore, workspace, proc.ProfileDir, earlier.SessionFile)
 			// Whether the file was found is asked BEFORE it is opened, because
 			// opening it creates it: a path nobody has written yet is a new
 			// conversation, and the surface says so on its first line.
@@ -1054,18 +1425,6 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 			proc.track(replacement)
 			return replacement, statErr == nil, nil
 		},
-		// The engine machine's ambient side, as a remote surface reads it, off
-		// the SAME store this session proposes into. What a surface does with
-		// them is the surface's business and is stated where it wires them
-		// (chatv3_host.go's [hostStanding]: over --host the live reader is the
-		// status line and home's far project bands). They are closures on the store rather
-		// than the store itself for [tui3.StandingSeam]'s own reason — the door
-		// owns where it lives and how it is opened — and they are absent
-		// entirely when the ambient side could not be built, which the surface
-		// reads as nothing to show rather than as an empty list.
-		StandingItems: engineStandingItems(cfg.Standing),
-		StandingSave:  engineStandingSave(cfg.Standing),
-		StandingWatch: engineStandingWatch(cfg.Standing),
 		// ── THE PLACES, AS THIS MACHINE HOLDS THEM ──────────────────────
 		//
 		// The world under THIS machine's state root, and the root it was walked
@@ -1098,13 +1457,22 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 			return remote.LedgerReading{Lines: lines, Held: held}
 		},
 		Search: func(terms string, limit int) ([]store.ConversationHit, error) {
-			if proc.Memory == nil {
-				return nil, errors.New("memory is off")
+			// THE SEARCH STORE, NOT THE MEMORY STORE. Memory off used to take
+			// this down with it; the process keeps the index open either way
+			// ([v3Process.Search]).
+			if proc.Search == nil {
+				return nil, errors.New("conversation search is unavailable")
 			}
-			return proc.Memory.SearchConversations(terms, limit)
+			return proc.Search.SearchConversations(terms, limit)
 		},
-		Memory:     v3MemorySeam(proc.Memory),
-		Archive:    session.SetArchived,
+		Memory:  v3MemorySeam(proc.Memory),
+		Archive: session.SetArchived,
+		DeleteTask: func(file, id string) error {
+			return session.DeleteTaskUnder(session.PlacesRoot(), file, id, proc.deleteOwnedTask)
+		},
+		DeleteConversation: func(file string, choices map[string]string, affected map[string][]string) error {
+			return session.DeleteConversationUnder(session.PlacesRoot(), proc.ProfileDir, file, choices, proc.stopConversation, affected)
+		},
 		PlacesRoot: session.PlacesRoot(),
 		// AND ONE ROW OF THAT RECORD, READ DEEPER THAN THE WALK READS IT. The
 		// card behind a task row draws the last thing that piece of work said,
@@ -1123,7 +1491,45 @@ func bootEngine(hello remote.Hello, workspaceFlag, sessionFlag string) (*remote.
 			// over a connection would be a second law about one layout.
 			return session.RecentSessions(launch.Bucket, v3RecentSessionSlots)
 		},
+		// ── THE AUTOMATIONS, AS THIS MACHINE KEEPS AND RUNS THEM ────────────
+		//
+		// The store this conversation's `automation` tool proposes into, read
+		// and changed by a window over --host or --at, and the presence such a
+		// window holds HERE while it is attached — which is what keeps this
+		// machine's clock running for somebody sitting at another one
+		// ([engineAutomations]).
+		Automations: engineAutomations(),
+		// A WINDOW THAT JOINS THIS CONVERSATION — the desktop app joining one a
+		// terminal opened — gets what of its launch one conversation can carry
+		// for two windows: a shell call's output as it arrives. The rest of a
+		// launch (its clocks, its hand-over, its naming, saving proposals as
+		// standing orders) is how the conversation behaves for EVERY window,
+		// and stays the rules of the window that opened it.
+		JoinedWith: func(shape remote.LaunchShape) func() {
+			if !shape.LiveToolOutput {
+				return func() {}
+			}
+			return agent.WantLiveToolOutput()
+		},
 	}, nil
+}
+
+// engineAutomations is this machine's automations as the wire serves them to a
+// window on another machine: the store this process opened once, the zone its
+// conversations read a rhythm in, and the same door a local window holds its own
+// presence through, so an attached window and a window on this machine are one
+// kind of thing to the clock that counts them (chatv3_clock.go).
+//
+// NIL IS A STORE THAT COULD NOT BE OPENED, and it is never a hook whose doors
+// fail: the welcome then says nothing, a window over the connection draws no
+// automations, and the conversation never had the `automation` verb either — a
+// capability that cannot work is absent, not broken.
+func engineAutomations() *remote.EngineAutomations {
+	autos := v3Automations()
+	if autos == nil || autos.Store == nil {
+		return nil
+	}
+	return &remote.EngineAutomations{Store: autos.Store, Zone: autos.Zone, HoldWindow: keepAutomationsWindow}
 }
 
 // engineLaunchOptions is the hello, as the shared assembly takes it.
@@ -1167,57 +1573,66 @@ func engineLaunchOptions(hello remote.Hello, workspace, sessionFlag string) v3Op
 // be a second set of governance rows and a second handle on the same store.
 // For the pipe engine this changes nothing at all: one conversation calls it
 // once, exactly as before.
+//
+// A FAILED OPEN IS TRIED AGAIN. The app is handed its keys over the wire AFTER
+// it has started ([appBackend.SetKey]), and a host's first connection can
+// precede its first vault pull, so the open that failed then is not the answer
+// for the rest of the process. A success is never replaced, and mu makes every
+// opener wait for the one in flight, so two callers can never build two
+// process halves.
 var engineProcess struct {
-	once sync.Once
-	proc *v3Process
-	err  error
+	mu    sync.Mutex
+	tried bool
+	proc  *v3Process
+	err   error
 }
 
+// openEngineProcess opens the process half once and keeps only a success. A
+// first connection can precede the serving computer's first vault pull, and the
+// app is handed its keys after it has started, so a failed open is tried again
+// by the next caller rather than handed back for the rest of the process.
 func openEngineProcess() (*v3Process, error) {
-	engineProcess.once.Do(func() {
+	engineProcess.mu.Lock()
+	defer engineProcess.mu.Unlock()
+	if engineProcess.proc == nil {
 		engineProcess.proc, engineProcess.err = openV3Process("engine")
-	})
+		engineProcess.tried = true
+	}
 	return engineProcess.proc, engineProcess.err
+}
+
+// openAppEngineProcess is [openEngineProcess] for the app's doors.
+func openAppEngineProcess() (*v3Process, error) { return openEngineProcess() }
+
+// openedEngineProcess is the process half when it is already open, and nil
+// when it is not; it never opens one. A key that moves while nothing is open
+// has nothing to update, because the open that comes later reads the keys as
+// they stand then.
+func openedEngineProcess() *v3Process {
+	engineProcess.mu.Lock()
+	defer engineProcess.mu.Unlock()
+	return engineProcess.proc
 }
 
 // closeEngineProcess closes the once-per-process resources after the serving
 // road has returned. In particular, closeAll cancels and joins model discovery
 // before the engine process can exit or its profile can be reused.
 func closeEngineProcess() {
-	if engineProcess.proc != nil {
-		engineProcess.proc.closeAll()
+	if proc := takeEngineProcess(); proc != nil {
+		proc.closeAll()
 	}
 }
 
-// engineStandingItems and engineStandingSave are the two standing doors, or nil.
-//
-// NIL IS THE AMBIENT SIDE OFF AND IT IS NEVER A CLOSURE THAT FAILS, which is
-// the same reading [v3Standing] already asks every caller for: an engine with no
-// store hands the surface nothing, the surface draws no band, and the model
-// never had the `stand` verb either. A pair of closures that answered an error
-// on every call would be a capability that is present and broken.
-func engineStandingItems(seam *session.Standing) func(string) ([]standing.Item, error) {
-	if seam == nil || seam.Store == nil {
-		return nil
-	}
-	return seam.Store.ForWorkspace
-}
-
-func engineStandingSave(seam *session.Standing) func(standing.Item) error {
-	if seam == nil || seam.Store == nil {
-		return nil
-	}
-	return seam.Store.Save
-}
-
-func engineStandingWatch(seam *session.Standing) func() (standing.WatchStatus, bool) {
-	if seam == nil || seam.Watch == nil {
-		return nil
-	}
-	return func() (standing.WatchStatus, bool) {
-		status, err := seam.Watch.Status()
-		return status, err == nil
-	}
+// takeEngineProcess empties the process slot and hands back what it held, so
+// the next open starts afresh and only one caller closes the old one.
+func takeEngineProcess() *v3Process {
+	engineProcess.mu.Lock()
+	defer engineProcess.mu.Unlock()
+	proc := engineProcess.proc
+	engineProcess.tried = false
+	engineProcess.proc = nil
+	engineProcess.err = nil
+	return proc
 }
 
 // engineWorkspace resolves the directory the surface asked for.

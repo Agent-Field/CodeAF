@@ -1,6 +1,9 @@
 package approval
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -168,13 +171,13 @@ func TestCriticalHit(t *testing.T) {
 		command string
 		want    bool
 	}{
-		{"root delete", "rm -rf /", true},
-		{"root delete flags reversed", "rm -fr /", true},
-		{"root delete no preserve", "rm -rf / --no-preserve-root", true},
-		{"root glob", "rm -rf /*", true},
-		{"sudo root delete", "sudo rm -rf /", true},
-		{"extra whitespace", "rm   -rf    /", true},
-		{"inside a compound line", "cd /tmp && rm -rf /", true},
+		{"absolute delete", "rm -rf /var/tmp/victim", true},
+		{"absolute delete flags reversed", "rm -fr /var/tmp/victim", true},
+		{"absolute delete with a trailing flag", "rm -rf /var/tmp/victim --preserve-root", true},
+		{"absolute descendant glob", "rm -rf /var/tmp/*", true},
+		{"sudo absolute delete", "sudo rm -rf /var/tmp/victim", true},
+		{"extra whitespace", "rm   -rf    /var/tmp/victim", true},
+		{"inside a compound line", "cd /tmp && rm -rf /var/tmp/victim", true},
 		{"mkfs", "mkfs.ext4 /dev/sda1", true},
 		{"dd to device", "dd if=/dev/zero of=/dev/sda bs=1M", true},
 		{"redirect to disk spaced", "echo x > /dev/sda", true},
@@ -186,9 +189,41 @@ func TestCriticalHit(t *testing.T) {
 		{"fork bomb tight", ":(){:|:&};:", true},
 		{"fork bomb spaced", ":(){ :|:& };:", true},
 
+		// #2813: THE PERSON'S NO HOLDS FOR THE ACT, NOT FOR ONE SPELLING. A model
+		// refused `rm -rf /tmp/victim` ran `rm -r /tmp/victim` one call later and
+		// was never asked. Every spelling of a recursive delete of an absolute or
+		// home subpath, or of a bare `*`, asks.
+		{"recursive short flag", "rm -r /tmp/victim", true},
+		{"recursive capital flag", "rm -R /tmp/victim", true},
+		{"recursive long flag", "rm --recursive /tmp/victim", true},
+		{"recursive abbreviated long flag", "rm --recurs /tmp/victim", true},
+		{"recursive shortest long flag", "rm --r --force /tmp/victim", true},
+		{"recursive split flags", "rm -r -f /tmp/victim", true},
+		{"recursive clustered capital", "rm -fR /tmp/victim", true},
+		{"force recursive star", "rm -rf *", true},
+		{"recursive star", "rm -r *", true},
+		{"recursive home subpath", "rm -rf ~/projects", true},
+		{"recursive home variable", "rm -rf $HOME/x", true},
+		{"recursive braced home variable", "rm -rf ${HOME}/x", true},
+		{"path-qualified rm", "/bin/rm -rf /tmp/victim", true},
+		{"end of options", "rm -rf -- /tmp/victim", true},
+		{"quoted absolute path", `rm -rf "/tmp/victim"`, true},
+		{"single-quoted absolute path", `rm -r '/tmp/victim'`, true},
+		{"sudo recursive", "sudo rm -r /tmp/victim", true},
+		{"recursive in a compound line", "cd /tmp && rm -r /tmp/victim", true},
+		{"second target absolute", "rm -r build /tmp/victim", true},
+
 		{"ordinary build", "make build", false},
 		{"local delete", "rm -rf build", false},
 		{"relative delete", "rm -rf ./tmp/x", false},
+		{"relative recursive delete", "rm -r ./build", false},
+		{"relative glob delete", "rm -rf build/*", false},
+		{"single absolute file", "rm /tmp/one.log", false},
+		{"force single absolute file", "rm -f /tmp/one.log", false},
+		{"long flags that are not recursive", "rm --force --preserve-root /tmp/one.log", false},
+		{"a file named after the flag", "rm -- -r", false},
+		{"the word rm in an argument", "echo rm -r /tmp/victim", false},
+		{"rm as part of another name", "rmdir /tmp/empty", false},
 		{"halting name", "halting-script.sh", false},
 		{"dd to a file", "dd if=/dev/zero of=disk.img bs=1M", false},
 		{"read from a device", "dd if=/dev/sda of=backup.img", false},
@@ -205,6 +240,40 @@ func TestCriticalHit(t *testing.T) {
 				t.Errorf("criticalHit(%q) reported a hit with no rule to show", test.command)
 			}
 		})
+	}
+}
+
+// THE MANUAL'S CRITICAL COMMANDS ARE ASKED ABOUT (#2813). The permissions page
+// told people `rm -rf *` asks while no entry in the table matched it, so a
+// person trusted a floor that was not there. This reads the commands the page
+// lists as critical and grades each one, so the page and the gate cannot drift
+// apart again. The page is read from disk, as written, because it is the
+// promise a person reads.
+func TestEveryCriticalCommandTheManualNamesIsAskedAbout(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "manual", "chat", "permissions.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := strings.Join(strings.Fields(string(raw)), " ")
+	listed := regexp.MustCompile("a critical command \\(([^)]*)\\)").FindStringSubmatch(page)
+	if listed == nil {
+		t.Fatal("permissions.md no longer lists critical commands as `a critical command (...)`; update this law with it")
+	}
+	commands := regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(listed[1], -1)
+	if len(commands) == 0 {
+		t.Fatalf("no command found in %q", listed[1])
+	}
+	for _, command := range commands {
+		line := strings.TrimSuffix(command[1], "*")
+		if strings.HasPrefix(command[1], "mkfs") {
+			line = "mkfs.ext4 /dev/sda1"
+		} else if command[1] == "rm -rf *" {
+			line = command[1]
+		}
+		decision := (Policy{Default: ActionAllow}).CheckBash(line)
+		if decision.Action != ActionPrompt {
+			t.Errorf("the manual names %q as a critical command, but %q gives %s", command[1], line, decision)
+		}
 	}
 }
 

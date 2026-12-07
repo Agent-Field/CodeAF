@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/claudemodel"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -284,20 +287,20 @@ func ClearCrewPins(profileDir string) error {
 }
 
 // CrewPinAllowed says why a pin may not be written, or nil. The model must be
-// one the allowed rule admits — by its figures when the catalog knows it, by
-// name otherwise — and a pinned provider must be connected and must reach it.
+// one the allowed rule admits ON THE ROUTE THE PIN RUNS — by its figures when
+// the catalog knows it, by name otherwise — and a pinned provider must be
+// connected and must reach it.
 func CrewPinAllowed(profileDir string, pin CrewPin) error {
 	rule := CrewAllowedAt(profileDir)
 	model, known := crewCatalogModel(pin.Model)
-	switch {
-	case known && !rule.AdmitsModel(model):
+	route := resolveCrewPin(pin, CrewProvidersAt(profileDir)).Provider
+	if !crewPinAdmitted(rule, pin.Model, route) {
+		if !known && rule.Base != crewroute.BaseAll {
+			return fmt.Errorf("%s is not in the catalog, so the rule %s cannot admit it by price or licence · name it with /crew models +%s",
+				pin.Model, rule.String(), pin.Model)
+		}
 		return fmt.Errorf("%s is outside the models you allow (%s) · widen them with /crew models +%s",
 			pin.Model, rule.String(), crewroute.ShortModel(pin.Model))
-	case !known && rule.Base != crewroute.BaseAll && !rule.NamesModel(pin.Model):
-		return fmt.Errorf("%s is not in the catalog, so the rule %s cannot admit it by price or licence · name it with /crew models +%s",
-			pin.Model, rule.String(), pin.Model)
-	case !known && rule.Base == crewroute.BaseAll && !rule.AdmitsModel(crewroute.Model{ID: pin.Model}):
-		return fmt.Errorf("%s is outside the models you allow (%s)", pin.Model, rule.String())
 	}
 	if pin.Provider != "" {
 		provider, ok := crewProviderByID(CrewProvidersAt(profileDir), pin.Provider)
@@ -317,6 +320,19 @@ func CrewPinAllowed(profileDir string, pin CrewPin) error {
 	return nil
 }
 
+// crewPinAdmitted is whether the rule admits a pinned model on the route it
+// runs. A model the catalog knows is judged by its figures; one it does not
+// know cannot be judged by a price or a licence, so under `open` or a price it
+// is admitted only by name, and under `all` or a list exactly as any model.
+func crewPinAdmitted(rule crewroute.Allowed, id, provider string) bool {
+	base, _ := roles.SplitEffort(strings.TrimSpace(id))
+	model, known := crewCatalogModel(base)
+	if !known {
+		model = crewroute.Model{ID: stripCrewRoute(base), PromptPrice: math.Inf(1), CompletionPrice: math.Inf(1)}
+	}
+	return rule.AdmitsOn(model, provider)
+}
+
 // ── allowed models and the cap ──────────────────────────────────────────────
 
 // CrewAllowedAt is the allowed-models rule. A rule that does not parse — a
@@ -332,7 +348,7 @@ func CrewAllowedAt(profileDir string) crewroute.Allowed {
 }
 
 // SetCrewAllowed writes the rule in its canonical spelling, refusing one that
-// does not parse and one that would leave a pinned seat outside it.
+// does not parse.
 func SetCrewAllowed(profileDir, raw string) error {
 	rule, err := crewroute.ParseAllowed(raw)
 	if err != nil {
@@ -352,18 +368,26 @@ func ModifyCrewAllowed(profileDir string, add bool, word string) error {
 }
 
 // writeCrewAllowed is the rule's one writer.
+//
+// A RULE THAT LEAVES A PINNED ROLE OUTSIDE IS WRITTEN, AND THE PIN IS KEPT. The
+// pin is still the person's word about that role and is not deleted behind
+// their back; until the model is allowed again or the pin is removed, the role
+// is routed like any unpinned one and every task admitted says so
+// ([CrewPinBlockedAt], the decision's warnings). Refusing the rule instead left
+// a person who unticked one model with a list they could not edit.
 func writeCrewAllowed(profileDir string, rule crewroute.Allowed) error {
-	for _, seat := range crewroute.Seats {
-		pin, ok := CrewPinAt(profileDir, seat)
-		if !ok {
-			continue
-		}
-		if model, known := crewCatalogModel(pin.Model); (known && !rule.AdmitsModel(model)) || (!known && rule.Base != crewroute.BaseAll && !rule.NamesModel(pin.Model)) {
-			return fmt.Errorf("your %s is pinned to %s, which that rule leaves out · /crew unpin %s first, or add +%s",
-				seat, pin.Model, seat, crewroute.ShortModel(pin.Model))
-		}
-	}
 	return writeProfileValue(profileDir, KeyCrewAllowed, rule.String())
+}
+
+// CrewPinBlockedAt is whether a role's saved pin is one the allowed models no
+// longer admit, which leaves the role routed by Auto.
+func CrewPinBlockedAt(profileDir string, seat crewroute.Seat) bool {
+	pin, ok := CrewPinAt(profileDir, seat)
+	if !ok {
+		return false
+	}
+	route := resolveCrewPin(pin, CrewProvidersAt(profileDir)).Provider
+	return !crewPinAdmitted(CrewAllowedAt(profileDir), pin.Model, route)
 }
 
 // CrewCapAt is the daily cap on crew spend, zero for none.
@@ -688,13 +712,80 @@ type CrewProvider struct {
 	// collides lists the catalog vendors whose ids this connection's Written
 	// prefix would capture, so the default route spells them `openrouter/…`.
 	collides map[string]bool
+	// own is a direct metered connection's OWN price facts, from its own
+	// cached listing ([catalog.OwnPrices]), keyed by the id it lists. The
+	// default service's own prices are the catalog's and are not kept here.
+	own map[string]catalog.PriceFact
 }
 
-// crewVendors maps a direct connection to the catalog vendor prefixes it
+// ownPrice is what this connection's own listing published for a send, and
+// whether it is a direct metered route that needs one at all.
+func (p CrewProvider) ownPrice(r crewroute.Route) (fact catalog.PriceFact, needs bool) {
+	if p.ID == modelsource.DefaultID || r.Kind != crewroute.Metered {
+		return catalog.PriceFact{}, false
+	}
+	return p.own[strings.ToLower(strings.TrimPrefix(r.Send, p.Written+"/"))], true
+}
+
+// crewVendors maps a direct connection to the CATALOG vendor prefixes it
 // serves. A connection whose Written is the vendor's own prefix needs no row.
+//
+// THE PREFIXES ARE THE CATALOG'S, NOT THE CONNECTION'S OWN. The router weighs
+// catalog ids ([CrewCatalog]), and [CrewProvider.route] reads the vendor off the
+// front of one; the connection's spelling is what the SEND is built from, below.
+// Moonshot's catalog says `moonshotai/kimi-k3` and Codex's says `openai/gpt-5.5`,
+// which is why those two rows read the way they do. A TABLE OF FACTS: every
+// entry is a vendor somebody watched that connection serve.
 var crewVendors = map[string][]string{
 	"moonshot": {"moonshotai"},
 	"codex":    {"openai"},
+	// OBSERVED 2026-10-02 on a live GET https://api.aiand.com/v1/models with a
+	// key, and read again off https://api.aiand.com/v1/api.json: thirteen models
+	// under seven prefixes, which are six catalog vendors. `google` is among them
+	// even though no OTHER connection carries it, because what this table needs is
+	// a CATALOG vendor and the catalog has a gemma family, so the crew may seat a
+	// Gemma through this one key.
+	//
+	// THE SEVENTH, motif-technologies, IS NOT IN THIS TABLE AND THAT IS CORRECT.
+	// No catalog row names the vendor, so the router has no figures to weigh and
+	// the model can never become a candidate — however good Motif 3's own numbers
+	// are, and it is a 314B MoE. It still reaches a person: config's listing parse
+	// keeps every id the endpoint publishes, so `motif-technologies/motif-3` sits
+	// in the picker and is sent whole. It is also the one row of the thirteen that
+	// answers `structured_output: false`, which matters to whoever picks it by
+	// hand.
+	//
+	// THE LIST IS ORG-SCOPED AND DYNAMIC: ai& adds and retires orgs, so a vendor
+	// missing from it is a model this connection no longer serves, not a claim
+	// that it never could.
+	"aiand": {"deepseek", "z-ai", "moonshotai", "qwen", "openai", "google"},
+	// The Go plan serves bare ids from many vendors. The catalog vendor words
+	// come from OpenRouter's spelling, not from the listing's canonical_id
+	// spelling, because the crew weighs catalog rows.
+	"opencode-go": {"anthropic", "deepseek", "google", "meituan", "minimax", "moonshotai", "openai", "qwen", "reflection", "stepfun", "tencent", "x-ai", "xiaomi", "z-ai"},
+}
+
+// crewVendorWire spells the catalog's vendor segment the way a connection's OWN
+// API spells it, where the two differ. A vendor absent from a connection's row
+// keeps the catalog's own spelling — the ordinary case, and the reason moonshot
+// and codex need no row here: the catalog already says `moonshotai/` and
+// `openai/`. A connection named here is ITSELF A ROUTER: it addresses a model as
+// <vendor>/<name> and never as a bare name, so its send keeps the segment a
+// vendor's own API would have dropped.
+//
+// ai& IS THE FIRST SUCH CONNECTION, AND THE TABLE IS NOT OPTIONAL. Its listing
+// names `deepseek-ai/deepseek-v4-flash` and `zai-org/glm-5.3-flash` where the
+// catalog says `deepseek/deepseek-v4-flash` and `z-ai/glm-5.3-flash`.
+//
+// A BARE NAME IS REFUSED, which is what makes the send a correctness question
+// rather than a tidiness one. Asked on 2026-10-02 for the bare names this table
+// exists to avoid sending — `deepseek-v4-flash`, `glm-5.3-flash`, `kimi-k3` —
+// api.aiand.com answered 404 `model_not_found` for every one, while
+// `deepseek-ai/deepseek-v4-flash` and `zai-org/glm-5.3-flash` answered 200. So
+// the send without this table is not a spelling somebody might prefer; it is a
+// call that fails. A TABLE OF FACTS, one spelling each.
+var crewVendorWire = map[string]map[string]string{
+	"aiand": {"deepseek": "deepseek-ai", "z-ai": "zai-org"},
 }
 
 // CrewProvidersAt is every provider the crew can route through: each
@@ -726,7 +817,9 @@ func CrewProvidersAt(profileDir string) []CrewProvider {
 			}
 		case strings.EqualFold(source.ID, "codex"):
 			p.Kind = crewroute.Plan
-			p.Serves = []string{source.Preferred}
+			p.Serves = codexServes(service, profileDir, openRouterConnected(set))
+		case strings.EqualFold(source.ID, "claude-code"):
+			p.Kind = crewroute.Plan
 		case strings.EqualFold(source.ID, "ollama"):
 			p.Kind = crewroute.Local
 		case modelsource.IsCustomID(source.ID):
@@ -735,9 +828,20 @@ func CrewProvidersAt(profileDir string) []CrewProvider {
 		case service.Door.ID != "" && !service.Door.Metered:
 			p.Kind = crewroute.Plan
 			p.Serves = append([]string(nil), service.Door.Models...)
+			if p.ID == "opencode-go" && len(p.Serves) == 0 {
+				for _, model := range catalog.Recall(CatalogOptionsFor(service, profileDir)).ModelsNow() {
+					p.Serves = append(p.Serves, model.ID)
+				}
+				if len(p.Serves) == 0 {
+					p.Serves = []string{source.Preferred}
+				}
+			}
 		}
 		if !strings.EqualFold(source.ID, modelsource.DefaultID) && !modelsource.IsCustomID(source.ID) && !strings.EqualFold(source.ID, "ollama") {
 			p.vendors = append([]string{strings.ToLower(source.Written)}, crewVendors[strings.ToLower(source.ID)]...)
+		}
+		if p.Kind == crewroute.Metered && !strings.EqualFold(source.ID, modelsource.DefaultID) {
+			p.own = catalog.OwnPrices(CatalogOptionsFor(service, profileDir))
 		}
 		out = append(out, p)
 	}
@@ -788,7 +892,13 @@ func (p CrewProvider) route(id string, model crewroute.Model, known bool) (crewr
 	if !served {
 		return crewroute.Route{}, false
 	}
-	if len(p.Serves) > 0 {
+	if p.ID == "opencode-go" {
+		// The Go plan needs the exact ID. Lineage can equate a listed
+		// snapshot with an alias the endpoint never listed.
+		if !slices.Contains(p.Serves, tail) {
+			return crewroute.Route{}, false
+		}
+	} else if len(p.Serves) > 0 {
 		ok := false
 		for _, s := range p.Serves {
 			if strings.EqualFold(crewroute.Lineage(s), crewroute.Lineage(tail)) {
@@ -800,7 +910,53 @@ func (p CrewProvider) route(id string, model crewroute.Model, known bool) (crewr
 			return crewroute.Route{}, false
 		}
 	}
-	return crewroute.Route{Provider: p.ID, Send: p.Written + "/" + tail, Kind: p.Kind}, true
+	return crewroute.Route{Provider: p.ID, Send: p.send(vendor, tail), Kind: p.Kind}, true
+}
+
+// codexServes is the models a ChatGPT sign-in can be sent: the account's own
+// remembered listing, and the vendored preferred model only while nothing is
+// remembered. The preferred id alone was a model the account may not list — on
+// 2026-11-23 a ChatGPT account answered `gpt-5.5` with "not supported when
+// using Codex with a ChatGPT account", and the crew's second router look sent
+// it there anyway.
+//
+// With OpenRouter connected it stays the preferred id alone, as it always was:
+// that profile's crew is routed among OpenRouter's models, and widening what the
+// plan serves would move seats off OpenRouter.
+func codexServes(service modelsource.Connected, profileDir string, openRouter bool) []string {
+	if openRouter {
+		return []string{service.Source.Preferred}
+	}
+	var ids []string
+	for _, row := range recallCached(CatalogOptionsFor(service, profileDir)) {
+		if id := strings.TrimSpace(row.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 && strings.TrimSpace(service.Source.Preferred) != "" {
+		ids = []string{service.Source.Preferred}
+	}
+	return ids
+}
+
+// send is the id a call to this connection carries, which is not always its
+// prefix over the model's name.
+//
+// THE ORDINARY SEND DROPS THE CATALOG'S VENDOR SEGMENT, because every vendor
+// whose own API this table has reached so far takes a BARE model id: the
+// catalog's `moonshotai/kimi-k3` goes out as `moonshot/kimi-k3`. A CONNECTION
+// THAT IS ITSELF A ROUTER keeps the segment, spelled as its own API spells it
+// ([crewVendorWire]) — `aiand/deepseek-ai/deepseek-v4-flash`, which is the id
+// that listing named, rather than an `aiand/deepseek-v4-flash` no router of that
+// shape has ever heard of.
+func (p CrewProvider) send(vendor, tail string) string {
+	if wire, ok := crewVendorWire[p.ID]; ok {
+		if spelled, ok := wire[vendor]; ok {
+			return p.Written + "/" + spelled + "/" + tail
+		}
+		return p.Written + "/" + vendor + "/" + tail
+	}
+	return p.Written + "/" + tail
 }
 
 // CrewCandidatesAt is what the router may pick from on this profile: every
@@ -881,17 +1037,30 @@ func crewCandidatesWith(rule crewroute.Allowed, providers []CrewProvider, facts 
 	}
 	var out []crewroute.Candidate
 	for _, m := range models {
-		if !rule.AdmitsModel(m) {
-			continue
-		}
 		var plans, direct, fallback []crewroute.Route
 		for _, p := range providers {
-			if !rule.AdmitsRoute(p.ID) {
+			// THE RULE IS READ PER ROUTE: a model may be allowed on one
+			// provider and not another ([crewroute.Allowed.AdmitsOn]).
+			if !rule.AdmitsOn(m, p.ID) {
 				continue
 			}
 			r, ok := p.route(m.ID, m, true)
 			if !ok {
 				continue
+			}
+			// A DIRECT ROUTE IS WEIGHED AT ITS OWN PROVIDER'S PRICE, and one
+			// whose provider published none is no route the router may pick:
+			// the catalog's price is another provider's, and says nothing about
+			// this one's bill. A pin still names it ([resolveCrewPin]).
+			if fact, needs := p.ownPrice(r); needs {
+				if !fact.Known {
+					continue
+				}
+				r.Price = &crewroute.RoutePrice{Prompt: fact.Prompt, Completion: fact.Completion, CacheRead: fact.CacheRead}
+			} else if r.Kind == crewroute.Metered && p.ID == modelsource.DefaultID && (m.PromptPrice > 0 || m.CompletionPrice > 0) {
+				// Freeze the default service's own published catalog tariff too;
+				// historical decisions must never reread today's model prices.
+				r.Price = &crewroute.RoutePrice{Prompt: m.PromptPrice, Completion: m.CompletionPrice, CacheRead: m.CacheReadPrice}
 			}
 			switch {
 			case r.Kind != crewroute.Metered:
@@ -904,7 +1073,7 @@ func crewCandidatesWith(rule crewroute.Allowed, providers []CrewProvider, facts 
 		}
 		if send, ok := free[crewroute.Lineage(m.ID)]; ok {
 			for _, p := range providers {
-				if p.ID == modelsource.DefaultID && rule.AdmitsRoute(p.ID) {
+				if p.ID == modelsource.DefaultID && rule.AdmitsOn(m, p.ID) {
 					plans = append(plans, crewroute.Route{Provider: p.ID, Send: send, Kind: crewroute.Free})
 				}
 			}
@@ -998,23 +1167,43 @@ func CrewOffersAt(profileDir string) []CrewOffer {
 		// ── end of the seat check ──
 		offer := CrewOffer{Model: c.Model, Routes: c.Routes}
 		offer.Served = len(off.Routes(c.Routes)) > 0
-		if rule.AdmitsModel(c.Model) {
-			for _, r := range off.Routes(c.Routes) {
-				if rule.AdmitsRoute(r.Provider) {
-					offer.Allowed = true
-					break
-				}
+		for _, r := range off.Routes(c.Routes) {
+			if rule.AdmitsOn(c.Model, r.Provider) {
+				offer.Allowed = true
+				break
 			}
 		}
 		out = append(out, offer)
+	}
+	for _, p := range providers {
+		if p.ID == claudemodel.ID {
+			out = append(out, claudeCodeOffers(p, rule, off, facts.health)...)
+		}
+	}
+	return out
+}
+
+// claudeCodeOffers are the claude-code service's rows for the crew picker,
+// matching the rows [claudeCodeRows] builds for the task-models table: the
+// three families and their listed versions, offered whenever claude-code is
+// connected even when the shared catalog has no rows.
+func claudeCodeOffers(p CrewProvider, rule crewroute.Allowed, off crewroute.ProvidersOff, health crewHealth) []CrewOffer {
+	var out []CrewOffer
+	for _, m := range claudemodel.Models() {
+		model := crewroute.Model{ID: claudemodel.ID + "/" + m.ID, Context: m.ContextLength, Tools: true}
+		routes := health.usable([]crewroute.Route{{Provider: p.ID, Send: m.ID, Kind: crewroute.Plan}})
+		if len(routes) == 0 {
+			continue
+		}
+		served := len(off.Routes(routes)) > 0
+		allowed := served && crewPinAdmitted(rule, model.ID, p.ID)
+		out = append(out, CrewOffer{Model: model, Routes: routes, Served: served, Allowed: allowed})
 	}
 	return out
 }
 
 // SetCrewAllowedRule writes a rule the panel composed ([crewroute.Allowed]'s
-// edits) through the rule's one writer, so a checklist tick is refused for
-// exactly the reason the typed form would be — a pinned seat it would leave
-// outside.
+// edits) through the rule's one writer, the same writer the typed form uses.
 func SetCrewAllowedRule(profileDir string, rule crewroute.Allowed) error {
 	return writeCrewAllowed(profileDir, rule)
 }
@@ -1069,16 +1258,30 @@ func RestoreCrewState(profileDir string, state CrewState) error {
 // one-line warning. A pinned seat is judged by its pin alone, read from the
 // catalog whether or not a route to it is healthy right now, because the pin
 // is what the seat runs.
+//
+// A PIN THE ALLOWED MODELS LEAVE OUT IS SAID FIRST, by name: it is kept, and
+// the seat is routed until the model is allowed again or the pin is removed —
+// the one state of the panel a person could not otherwise see.
 func CrewGapsAt(profileDir string) []crewroute.Gap {
 	pins := map[crewroute.Seat]crewroute.Model{}
-	for seat, pin := range CrewPinsAt(profileDir) {
+	var aside []crewroute.Gap
+	for _, seat := range crewroute.Seats {
+		pin, ok := CrewPinAt(profileDir, seat)
+		if !ok {
+			continue
+		}
+		if CrewPinBlockedAt(profileDir, seat) {
+			aside = append(aside, crewroute.Gap{Seat: seat, Line: string(seat) + " pinned to " + crewroute.ShortModel(pin.Model) +
+				", which the models you allow leave out · routed until you allow it or unpin it"})
+			continue
+		}
 		model, known := crewCatalogModel(pin.Model)
 		if !known {
 			model = crewroute.Model{ID: pin.Model}
 		}
 		pins[seat] = model
 	}
-	return crewroute.Gaps(CrewCandidatesAt(profileDir), pins)
+	return append(aside, crewroute.Gaps(CrewCandidatesAt(profileDir), pins)...)
 }
 
 // ── one task's crew ─────────────────────────────────────────────────────────
@@ -1091,6 +1294,10 @@ type CrewAsk struct {
 	// Pins are ONE-TASK pins, laid over the profile's: `--pin` and the seat
 	// flags. They never persist.
 	Pins map[crewroute.Seat]CrewPin
+	// AutoSeats explicitly ignores saved role pins (and one-model policy) for
+	// these roles for this admission only. Explicit Pins and Sends still win.
+	// Absent/false keeps saved policy unchanged.
+	AutoSeats map[crewroute.Seat]bool
 	// Sends are seats a door has already filled with an id to send as it
 	// stands — a flag, a variable — which the router treats as pins.
 	Sends map[crewroute.Seat]string
@@ -1111,6 +1318,22 @@ type CrewAsk struct {
 // daily cap. The decision still comes back: the chat asks the person, and a
 // headless run refuses unless told `-yes-spend`.
 var ErrCrewAtCap = errors.New("today's crew spend has reached the daily cap")
+
+// CrewAtCapError is [ErrCrewAtCap] for profileDir in the person's words: the
+// day's crew spend, the cap, and how to raise it or turn it off. It is still
+// the cap ([errors.Is] answers ErrCrewAtCap).
+func CrewAtCapError(profileDir string) error {
+	return crewAtCap{fmt.Sprintf("today's crew spend (%s) has reached the daily cap of %s · raise it or turn it off with /crew cap, or wait until midnight",
+		crewroute.Money(CrewHistory(profileDir).SpentUSD), crewroute.Money(CrewCapAt(profileDir)))}
+}
+
+type crewAtCap struct{ words string }
+
+func (c crewAtCap) Error() string { return c.words }
+
+// Stated says the cap's sentence is written for a person (internal/stated).
+func (c crewAtCap) Stated() string { return c.words }
+func (crewAtCap) Unwrap() error    { return ErrCrewAtCap }
 
 // CrewHistory is how the router's log reaches crew routing: today's crew
 // spend and the learned offsets, read out of the profile's router-events log
@@ -1262,25 +1485,79 @@ func OffsetKey(repo string, class crewroute.Class) string {
 }
 
 // RouteCrew picks one task's crew on this profile: the seats pinned there or
-// for this task run their pins, and every other seat is routed.
+// for this task run their pins, and every other seat is routed. It is read at
+// the task's ADMISSION, and the decision it answers is what the task runs for
+// its whole life, whatever changes on the profile after.
+//
+// In one-model mode ([TaskModelsModeAt], or the default, [TaskModelsDefaultAt])
+// every seat is the one model and
+// nothing is routed. Otherwise a saved pin the allowed models no longer admit is
+// set aside for this task — the seat is routed — and the decision's warnings say
+// so; the pin itself stays saved.
 //
 // The class is read first, so the learned offset for this repository and this
 // class of work can move the price of a point before the seats are picked. A
 // day at its cap still answers with the crew it would run, beside
-// [ErrCrewAtCap]; a seat nothing allowed can sit is a [crewroute.NoCandidateError].
+// [ErrCrewAtCap]; a seat nothing allowed can sit is a [*crewroute.NoEligibleError],
+// and is never seated on a model the allowed models leave out.
 func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
+	one, haveOne, oneMode := taskModelsOneAt(profileDir)
+	autoOverride := false
+	for _, seat := range crewroute.Seats {
+		autoOverride = autoOverride || ask.AutoSeats[seat]
+	}
+	if oneMode && !autoOverride {
+		return routeOneModel(profileDir, ask, one, haveOne)
+	}
 	reading := crewroute.Classify(ask.Task)
 	providers := CrewProvidersAt(profileDir)
-	pins := map[crewroute.Seat]crewroute.Pin{}
-	for seat, pin := range CrewPinsAt(profileDir) {
-		pins[seat] = resolveCrewPin(pin, providers)
+	health := crewHealthAt(profileDir)
+	pins, warnings, refused := crewSavedPins(profileDir, providers, health)
+	filled := map[crewroute.Seat]bool{}
+	if oneMode {
+		// An explicit per-task opt-out routes only its named roles. The
+		// untouched roles keep the saved one model, even outside Auto's set.
+		pins = map[crewroute.Seat]crewroute.Pin{}
+		warnings = nil
+		refused = map[crewroute.Seat]*crewroute.NoEligibleError{}
+		for _, seat := range crewroute.Seats {
+			if ask.AutoSeats[seat] {
+				continue
+			}
+			route := resolveCrewPin(one, providers)
+			if why, reachable := crewPinReachable(providers, route, health); !haveOne || !reachable {
+				if !haveOne {
+					why = crewroute.RejectProviderUnavailable
+				}
+				refusal := &crewroute.NoEligibleError{Seat: seat, Mode: crewroute.ModeOne, Action: health.actionFor(route, "choose another one model")}
+				if !haveOne {
+					refusal.Action = "choose the one model for every task, or switch Task models back to Auto"
+				}
+				refusal.Reject(route.Model, route.Provider, why)
+				refused[seat] = refusal
+			}
+			pins[seat] = route
+		}
+	}
+	for _, seat := range crewroute.Seats {
+		if ask.AutoSeats[seat] {
+			delete(pins, seat)
+			delete(refused, seat)
+			filled[seat] = true
+		}
 	}
 	for seat, pin := range ask.Pins {
-		pins[seat] = resolveCrewPin(pin, providers)
+		pins[seat], filled[seat] = resolveCrewPin(pin, providers), true
 	}
 	for seat, send := range ask.Sends {
 		if send = strings.TrimSpace(send); send != "" {
-			pins[seat] = resolveCrewPin(CrewPin{Model: send}, providers)
+			pins[seat], filled[seat] = resolveCrewPin(CrewPin{Model: send}, providers), true
+		}
+	}
+	warnings = withoutWarningsFor(warnings, filled)
+	for _, seat := range crewroute.Seats {
+		if refusal, ok := refused[seat]; ok && !filled[seat] {
+			return crewroute.Decision{}, refusal
 		}
 	}
 	day := CrewDay{}
@@ -1288,7 +1565,6 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 		day = CrewHistory(profileDir)
 	}
 	pace, atCap := crewroute.Pace(day.SpentUSD, CrewCapAt(profileDir))
-	health := crewHealthAt(profileDir)
 	// AN ACCOUNT OUT OF CREDIT, OR A KEY REFUSED, IS PROBED BY THE NEXT TASK:
 	// its paid routes are routed as usual, so the task's first seat call is
 	// the probe. A 200 clears the account on the spot; another refusal moves
@@ -1312,12 +1588,17 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 		CostFactor: day.CostFactor[string(reading.Class)],
 		TaskCap:    CrewTaskCapAt(profileDir),
 	}
+	// THE SELECTOR'S PICK, WHEN ONE IS CONFIGURED: a fitted snapshot seats
+	// the unpinned seats through the engine's own gate, and no snapshot
+	// configured leaves the request's Chosen nil — the crew is then the live
+	// router's exactly as it has always been (selectorwire.go says why).
+	req.Chosen = CrewSelectorPicks(profileDir, req)
 	d, err := crewroute.Decide(req)
 	if err != nil && !errors.Is(err, crewroute.ErrStrongest) {
 		// NO CREW CAN BE FORMED: the seat nothing can sit goes down the rest of
 		// the ladder — the last crew that worked here, the person's own model
 		// — and with nothing left the answer is the one thing to do.
-		d, err = crewRescued(profileDir, req, health, ask.ChatModel, err)
+		d, err = crewRescued(profileDir, req, health, err)
 	}
 	if err != nil {
 		return crewroute.Decision{}, err
@@ -1325,6 +1606,7 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 	if notice != "" {
 		d.Note = strings.TrimSpace(strings.TrimPrefix(d.Note+" · "+notice, " · "))
 	}
+	d.Mode, d.Warnings = crewroute.ModeAuto, warnings
 	d.Why, d.Sure = reading.Why, reading.Sure
 	d.Redo = ask.Stronger != nil || ask.Again != nil
 	if atCap {
@@ -1413,7 +1695,8 @@ func writeTierModel(profileDir, tier, raw string) error {
 	return writeProfileValue(profileDir, tierKeyFor(tier), raw)
 }
 
-// ValidateTierValue refuses every suffix except the three thinking levels. Tier
+// ValidateTierValue refuses every suffix except the three thinking levels and
+// the tag of an Ollama model (`ollama/flint:latest`). Tier
 // rows own the `:<level>` notation, so accepting an unknown suffix here would
 // silently turn a misspelling into a model id and defer a clear settings error
 // until a provider call much later.
@@ -1421,6 +1704,9 @@ func ValidateTierValue(value string) error {
 	value = strings.TrimSpace(value)
 	at := strings.LastIndex(value, ":")
 	if at <= 0 {
+		return nil
+	}
+	if isOllamaTag(value) {
 		return nil
 	}
 	suffix := strings.ToLower(strings.TrimSpace(value[at+1:]))
@@ -1431,6 +1717,33 @@ func ValidateTierValue(value string) error {
 		suffix, strings.Join(quoted(roles.Efforts), ", "))
 }
 
+// isOllamaTag reports whether the one colon in an Ollama model's name is the
+// tag Ollama itself writes there. A second colon is a level, and is checked.
+//
+// A WORD THAT ONLY EVER MEANS A LEVEL IS NOT A TAG. `ollama/qwen3:off` and its
+// kin are somebody reaching for a thinking level this notation does not have,
+// and the refusal they have always met ([ValidateTierValue]) is the useful
+// answer: no Ollama tag is spelled that way, so reading one as a tag would only
+// defer the failure to the first provider call.
+func isOllamaTag(value string) bool {
+	written, name, found := strings.Cut(value, "/")
+	if !found || !strings.EqualFold(written, "ollama") {
+		return false
+	}
+	name = name[strings.LastIndex(name, "/")+1:]
+	if strings.Count(name, ":") != 1 {
+		return false
+	}
+	_, tag, _ := strings.Cut(name, ":")
+	return !levelNearMisses[strings.ToLower(strings.TrimSpace(tag))]
+}
+
+// levelNearMisses are the words a person types after a model id meaning a
+// thinking level that is not one of [roles.Efforts]: the ones the manual names
+// as refused (`:off`, `:none`, `:max`, `:xhigh`) and the provider spelling of
+// the rung below low.
+var levelNearMisses = map[string]bool{"off": true, "none": true, "minimal": true, "xhigh": true, "max": true}
+
 // quoted spells a list of words the way a refusal reads them: `low`, `medium`,
 // `high` — in the list's own order, which is cheapest first.
 func quoted(words []string) []string {
@@ -1439,4 +1752,17 @@ func quoted(words []string) []string {
 		out = append(out, "`"+word+"`")
 	}
 	return out
+}
+
+// ApplyCrewModels applies the terminal's whole rule and incremental model forms.
+// Keeping the reading here makes desktop policy edits preserve open and price rules.
+func ApplyCrewModels(profileDir, raw string) error {
+	switch {
+	case strings.HasPrefix(raw, "+") && !strings.Contains(raw, " "):
+		return ModifyCrewAllowed(profileDir, true, strings.TrimPrefix(raw, "+"))
+	case strings.HasPrefix(raw, "-") && !strings.Contains(raw, " "):
+		return ModifyCrewAllowed(profileDir, false, strings.TrimPrefix(raw, "-"))
+	default:
+		return SetCrewAllowed(profileDir, raw)
+	}
 }

@@ -43,6 +43,7 @@ package session
 // which is the whole point of this file.
 
 import (
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 )
 
@@ -66,9 +67,14 @@ type HarnessBeltSeams struct {
 	// Media and MediaModel are [Config]'s own pair, with [Config]'s own meaning:
 	// the client that carries a generation request, and the resolver that says
 	// which model serves a modality. Either one absent takes every generation
-	// verb off, exactly as it does on the conversation's belt.
-	Media      MediaGenerator
-	MediaModel func(modality string) string
+	// verb off, exactly as it does on the conversation's belt. MediaAdmission
+	// carries the same optional connected-capability refusal seam.
+	Media          MediaGenerator
+	MediaModel     func(modality string) string
+	MediaAdmission func(modality, word string) MediaAdmission
+	// PictureRoute is [Config.PictureRoute]: the picture maker's route, so a
+	// saved procedure's picture follows the same choice the conversation's does.
+	PictureRoute func(config.PictureAsk) config.PictureRoute
 
 	// MediaPick is [Config.MediaPick]: the just-in-time model choice on the
 	// four making verbs. Nil keeps the `model` argument off their schemas,
@@ -144,12 +150,15 @@ func HarnessBelt(workspace string, seams HarnessBeltSeams) []bare.Tool {
 			Workspace:      workspace,
 			Media:          seams.Media,
 			MediaModel:     seams.MediaModel,
+			MediaAdmission: seams.MediaAdmission,
+			PictureRoute:   seams.PictureRoute,
 			MediaPick:      seams.MediaPick,
 			Place:          seams.Place,
 			ArtifactsIndex: seams.ArtifactsIndex,
 		},
 		client: seams.Seer,
 	}
+	agent.config.bindUsageLedger()
 	tools = append(tools, agent.imageTools()...)
 	tools = append(tools, agent.speakTools()...)
 	tools = append(tools, agent.musicTools()...)
@@ -184,6 +193,8 @@ func (a *Agent) harnessSeams() HarnessBeltSeams {
 	return HarnessBeltSeams{
 		Media:          a.config.Media,
 		MediaModel:     a.config.MediaModel,
+		MediaAdmission: a.config.MediaAdmission,
+		PictureRoute:   a.config.PictureRoute,
 		MediaPick:      a.config.MediaPick,
 		Seer:           a.routedCompleter(),
 		Place:          a.config.Place,

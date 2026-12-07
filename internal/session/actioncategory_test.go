@@ -1,6 +1,7 @@
 package session
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -137,6 +138,9 @@ func TestAFamilyWordAloneIsNotACaption(t *testing.T) {
 // the day it lands.
 func TestEveryToolOnTheBeltHasAnActionFamily(t *testing.T) {
 	agent := &Agent{config: Config{Workspace: t.TempDir(), ProfileDir: t.TempDir()}}
+	// AND AN INDEX, so share_deliverable — present only where a shared row has
+	// somewhere to land (share_tool.go) — is on the belt this gate walks.
+	agent.config.ArtifactsIndex = filepath.Join(t.TempDir(), ArtifactsIndexName)
 	agent.tools = agent.belt()
 	tools := agent.offeredTools()
 	if len(tools) == 0 {
@@ -161,7 +165,7 @@ func TestTheConditionalHandsHaveActionFamiliesToo(t *testing.T) {
 	for _, name := range []string{
 		"web_search", "web_fetch", "search_conversations",
 		"remember", "forget", "recall",
-		"stand", "watch", "divide_work", "propose_task", "tasks",
+		"automation", "automation_report", "watch", "divide_work", "propose_task", "tasks",
 		"revise_assignment", "revise_design", "build_harness", "list_harnesses",
 		"propose_subharness", "list_subharnesses",
 		"generate_image", "generate_music", "generate_video", "speak",

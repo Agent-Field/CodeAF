@@ -24,6 +24,9 @@ func creditsProfile(t *testing.T) string {
 
 func TestCreditsRecordChangesImplicitDefaultsWithoutSavingModels(t *testing.T) {
 	dir := creditsProfile(t)
+	if err := SetCrewFreeRoutes(dir, true); err != nil {
+		t.Fatal(err)
+	}
 	if err := WriteAPIKey(dir, "secret-key"); err != nil {
 		t.Fatal(err)
 	}
@@ -37,9 +40,11 @@ func TestCreditsRecordChangesImplicitDefaultsWithoutSavingModels(t *testing.T) {
 	if SettingsGeneration() <= before || !CreditsLowAt(dir) || ChatDefaultAt(dir) != FreeChatModel || !crewHealthAt(dir).unaffordable[modelsource.DefaultID] {
 		t.Fatalf("low record did not move chat default and crew health: chat=%q", ChatDefaultAt(dir))
 	}
-	for tier, want := range freeHelperModels {
-		if got := TierModelAt(dir, tier); got != want {
-			t.Errorf("%s = %q, want %q", tier, got, want)
+	// The two helper rows have no model of their own on a low account either:
+	// they follow the conversation, which the low reading just moved.
+	for _, tier := range []string{ModelTierReflex, ModelTierLow} {
+		if got := TierModelAt(dir, tier); got != "" {
+			t.Errorf("%s = %q, want it to follow the conversation", tier, got)
 		}
 	}
 	data, err := os.ReadFile(ProfilePath(dir, "credits.json"))
@@ -100,14 +105,6 @@ func TestFreeHelpersAreAReadingAndExplicitRowsWin(t *testing.T) {
 	}
 	if ChatModelAt(dir) != "openai/gpt-4" {
 		t.Fatal("saved talk model changed")
-	}
-	for _, model := range freeHelperModels {
-		if !strings.HasSuffix(model, ":free") {
-			t.Fatalf("%q is not free", model)
-		}
-	}
-	if strings.Split(freeHelperModels[ModelTierReflex], "/")[0] == strings.Split(freeHelperModels[ModelTierLow], "/")[0] {
-		t.Fatal("reflex and small work share a vendor")
 	}
 }
 
@@ -190,6 +187,9 @@ func TestFreeModelNeedsASuffixOrAKnownZeroTariff(t *testing.T) {
 // paid OpenRouter route is tried first. A healthy reading routes as usual.
 func TestALowBalanceRoutesTheCrewToFreePools(t *testing.T) {
 	dir := crewProfile(t)
+	if err := SetCrewFreeRoutes(dir, true); err != nil {
+		t.Fatal(err)
+	}
 	rows := CrewCatalog()
 	rows = append(rows, catalog.Model{ID: "z-ai/glm-5.3-flash:free", OpenWeights: true, IntelligenceIndex: 41.8, CodingIndex: 71.5,
 		AgenticIndex: 50.9, ArenaElo: 1348, ContextLength: 1310720, Parameters: []string{"tools"}})
@@ -211,6 +211,9 @@ func TestALowBalanceRoutesTheCrewToFreePools(t *testing.T) {
 	if strings.Count(d.Note, "free routes in use (may log prompts)") != 1 {
 		t.Errorf("the decision note is %q, want the free-routes notice once", d.Note)
 	}
+	if err := SetCrewFreeRoutes(dir, false); err != nil {
+		t.Fatal(err)
+	}
 	if err := WriteCreditsReading(dir, APIKeyAt(dir), credits.Reading{Known: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -223,31 +226,59 @@ func TestALowBalanceRoutesTheCrewToFreePools(t *testing.T) {
 	}
 }
 
-// An environment key outranks the saved key, so only its own balance may
-// change defaults. A stale profile-key reading must never affect that account.
+// C7: Low credits follow the new default-endpoint ladder. Only the OpenRouter
+// variable outranks a saved connection; the OpenAI variable leaves its balance
+// in charge, whether that variable holds a usable fallback or an unrelated key.
 func TestLowCreditsFollowTheEffectiveEnvironmentKey(t *testing.T) {
-	for _, variable := range []string{APIKeyEnv, "OPENAI_API_KEY"} {
-		t.Run(variable, func(t *testing.T) {
+	for _, row := range []struct {
+		name, variable, key string
+		profileWins         bool
+	}{
+		{"OpenRouter", APIKeyEnv, "sk-or-v1-test-environment", false},
+		{"usable OpenAI fallback", "OPENAI_API_KEY", "sk-or-v1-test-fallback", true},
+		{"unrelated OpenAI", "OPENAI_API_KEY", "sk-proj-test-ignored", true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Setenv("CODEAF_BASE_URL", "")
 			dir := creditsProfile(t)
-			if err := WriteAPIKey(dir, "profile-key"); err != nil {
+			if err := SetCrewFreeRoutes(dir, true); err != nil {
 				t.Fatal(err)
 			}
-			if err := WriteCreditsReading(dir, "profile-key", credits.Reading{Known: true, Low: true}); err != nil {
+			if err := WriteAPIKey(dir, "sk-or-v1-test-profile"); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv(variable, "environment-key")
-			if CreditsLowAt(dir) || ChatDefaultAt(dir) != DefaultModel {
-				t.Fatal("the profile key's reading changed the environment key's defaults")
-			}
-			if err := WriteCreditsReading(dir, "environment-key", credits.Reading{Known: true, Low: true}); err != nil {
+			if err := WriteCreditsReading(dir, "sk-or-v1-test-profile", credits.Reading{Known: true, Low: true}); err != nil {
 				t.Fatal(err)
 			}
-			if !CreditsLowAt(dir) || ChatDefaultAt(dir) != FreeChatModel {
-				t.Fatal("the environment key's low reading did not select free defaults")
+			t.Setenv(row.variable, row.key)
+			if CreditsLowAt(dir) != row.profileWins {
+				t.Fatal("balance did not follow the effective key")
 			}
-			t.Setenv(variable, "replacement-key")
-			if CreditsLowAt(dir) || ChatDefaultAt(dir) != DefaultModel {
-				t.Fatal("the previous environment key's reading changed the replacement's defaults")
+			want := DefaultModel
+			if row.profileWins {
+				want = FreeChatModel
+			}
+			if ChatDefaultAt(dir) != want {
+				t.Fatal("model default did not follow the effective balance")
+			}
+			if err := WriteCreditsReading(dir, row.key, credits.Reading{Known: true, Low: true}); err != nil {
+				t.Fatal(err)
+			}
+			if row.profileWins {
+				// The one recorded balance now belongs to the ignored key. It
+				// cannot select free defaults for the saved connection.
+				if CreditsLowAt(dir) || ChatDefaultAt(dir) != DefaultModel {
+					t.Fatal("ignored key's balance selected free defaults")
+				}
+				if err := WriteCreditsReading(dir, "sk-or-v1-test-profile", credits.Reading{Known: true, Low: true}); err != nil {
+					t.Fatal(err)
+				}
+			} else if !CreditsLowAt(dir) || ChatDefaultAt(dir) != FreeChatModel {
+				t.Fatal("effective low balance did not select free defaults")
+			}
+			t.Setenv(row.variable, "sk-or-v1-test-replacement")
+			if CreditsLowAt(dir) != row.profileWins || ChatDefaultAt(dir) != want {
+				t.Fatal("replacement balance did not follow the new ladder")
 			}
 		})
 	}

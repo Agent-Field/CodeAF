@@ -42,6 +42,9 @@ const (
 	KindPacket   = "packet"   // a decision packet was raised, decided or escalated
 	KindClose    = "close"    // the team was closed
 	KindReopen   = "reopen"   // the team was reopened
+	// KindBrief replaces a member's brief in place (brief.go): the member
+	// reads it at its next step; it wakes nobody and restarts nothing.
+	KindBrief = "brief"
 )
 
 // Addresses that are not a member's handle.
@@ -59,14 +62,29 @@ const (
 	ToSeveral = "several"
 )
 
+// PausedStopText is the text of the stop line the person's Pause writes, from
+// you, beside the pause on the team's record ([File.SetPaused]).
+const PausedStopText = "paused"
+
+// PauseStop reports whether e is the stop line a Pause wrote. An interface
+// holding the member ends its turn through the pause's own door, which keeps
+// the work for Resume, and not through the person's Stop, which ends it.
+func (e Entry) PauseStop() bool {
+	return e.Kind == KindStop && e.From == FromYou && e.Text == PausedStopText
+}
+
 var kinds = map[string]bool{
 	KindEvent: true, KindNote: true, KindDirective: true, KindStop: true, KindStart: true, KindYou: true,
 	KindQuestion: true, KindAnswer: true, KindPacket: true, KindClose: true, KindReopen: true,
+	KindBrief: true,
 }
 
 // Entry is one line of the Traffic log. This shape is the contract between
 // the interface and the team tools.
 type Entry struct {
+	// Origin identifies a display-only line in the other computers' mirror.
+	// Local appends clear it so delivery has only locally authored lines.
+	Origin string `json:"origin,omitempty"`
 	// ID is assigned by [AppendTraffic]; any ID given is replaced.
 	ID string `json:"id"`
 	// At is when it happened; [AppendTraffic] fills a zero one with now.
@@ -75,6 +93,9 @@ type Entry struct {
 	Kind string `json:"kind"`
 	// From is a member's handle, or manager, you or system.
 	From string `json:"from"`
+	// Stable identities keep history links correct when an alias or manager changes.
+	FromKey string `json:"from_key,omitempty"`
+	ToKey   string `json:"to_key,omitempty"`
 	// To is a member's handle, or everyone, manager or room, or several with
 	// the handles in Handles.
 	To   string `json:"to"`
@@ -112,7 +133,68 @@ type Entry struct {
 	// Approval is, on a [KindStart], the approval posture the started
 	// conversation inherits from the manager unless overridden.
 	Approval string `json:"approval,omitempty"`
+	// Provenance says which turn caused the entry (see [Provenance]). It is
+	// embedded so the three fields sit flat on the line, and every one is
+	// omitted when empty, so an entry nobody stamped serialises byte for byte
+	// as it did before they existed.
+	Provenance
+	// AgentTurn is, on a [KindYou], the turn the person's words opened in
+	// Member's conversation: the same number as the turn on the person's
+	// entry there. Zero when the words waited in that conversation's queue, on
+	// every other kind, and on lines written before it existed: zero is
+	// unknown, and no reader may fill it in from time or order.
+	AgentTurn uint64 `json:"agent_turn,omitempty"`
+	// Model is the resolved model requested for this new conversation.
+	Model string `json:"model,omitempty"`
 }
+
+// Provenance says which turn of which conversation caused an entry. EACH FIELD
+// IS RECORDED AT THE MOMENT OF THE CALL THAT PRODUCED THE ENTRY AND NEVER
+// INFERRED AFTERWARDS: a reader that matches on time, adjacency, words or "the
+// latest turn" will group two turns that said the same thing in the same
+// second, and these fields exist so that no reader has to.
+//
+// THEY ARE THREE FACTS AND NONE OF THEM STANDS IN FOR ANOTHER. Turn is a
+// person's message id; Run is an execution's id; they are never equal, never
+// derived from one another, and never from a door's client id.
+type Provenance struct {
+	// Turn is the durable id of the person's own message that OPENED the
+	// producing turn (the engine's ComposedMark.MessageID, the same string the
+	// journal keeps on that message's line). It is the opener and nothing later:
+	// a message the person steered in mid-turn does not replace it. Empty means
+	// no person message is known to have opened the turn: a turn a member's
+	// report or a wake opened, a turn that opened on a message written before
+	// message ids existed, a turn that drained several person messages at once,
+	// or a line written by no turn at all. Empty is unknown, never "none".
+	Turn string `json:"turn,omitempty"`
+	// Run is the producing turn's run identity, the id the conversation's own
+	// journal records as that turn's `usage_run`. Empty on a line no model turn
+	// wrote, and on every line written before this field existed.
+	Run string `json:"run,omitempty"`
+	// RunBy is the conversation key (the same spelling as [Entry.Member]) of the
+	// conversation that ran Run. It is set exactly when Run is.
+	RunBy string `json:"run_by,omitempty"`
+}
+
+// normalized is p as a line may carry it: the conversation that ran a run is
+// named only beside the run, and a person's message id is kept without a run
+// only on the person's own line ([KindYou]), which no model turn wrote. Anything
+// else with a message id and no run is a writer that guessed, and it is kept
+// out of the log rather than believed.
+func (p Provenance) normalized(kind string) Provenance {
+	if p.Run == "" {
+		p.RunBy = ""
+		if kind != KindYou {
+			p.Turn = ""
+		}
+	}
+	return p
+}
+
+// Known reports whether the line says which run wrote it. A line that does not
+// is legacy or was written outside a turn; it stays in the log and in every
+// listing, ungrouped.
+func (p Provenance) Known() bool { return p.Run != "" }
 
 // trafficRotateBytes is the size past which the log starts a new file.
 var trafficRotateBytes int64 = 4 << 20
@@ -151,7 +233,34 @@ func AppendTraffic(profileDir, teamID string, e Entry) error {
 
 // AppendTrafficID is [AppendTraffic], and the id the entry was given, which a
 // writer that will be answered keeps so the answer can name it.
-func AppendTrafficID(profileDir, teamID string, e Entry) (string, error) {
+func appendTrafficIDLocked(profileDir, teamID string, e Entry) (string, error) {
+	return appendTrafficLifecycleLocked(profileDir, teamID, e, false)
+}
+
+// Only closing-report acceptance may append its final event after disbanding.
+func appendTrafficLifecycleLocked(profileDir, teamID string, e Entry, closing bool) (string, error) {
+	e.Origin = ""
+	if f, exists, err := lookTeams(profileDir, "", teamID); err != nil {
+		return "", err
+	} else if exists {
+		t, ok := f.Team(teamID)
+		if !ok || t.Closed() && !(closing && e.Kind == KindClose && e.Packet != "" && e.Packet == t.Report) {
+			return "", ErrClosed
+		}
+		identity := func(who string) string {
+			if who == FromManager {
+				return t.Manager
+			}
+			for _, m := range t.Members {
+				if m.Handle == who {
+					return m.Key
+				}
+			}
+			return ""
+		}
+		e.FromKey, e.ToKey = identity(e.From), identity(e.To)
+	}
+
 	if err := safeTeamID(teamID); err != nil {
 		return "", err
 	}
@@ -166,6 +275,10 @@ func AppendTrafficID(profileDir, teamID string, e Entry) (string, error) {
 	}
 	if e.At.IsZero() {
 		e.At = time.Now()
+	}
+	e.Provenance = e.Provenance.normalized(e.Kind)
+	if e.Kind != KindYou {
+		e.AgentTurn = 0
 	}
 	path := TrafficPath(profileDir, teamID)
 	err := lockedAt(strings.TrimSuffix(path, ".jsonl")+".lock", lockWait, func() error {
@@ -281,7 +394,7 @@ var trafficWindow int64 = 64 << 10
 func tailTraffic(files []string, limit int) ([]Entry, error) {
 	var out []Entry
 	for index := len(files) - 1; index >= 0 && len(out) < limit; index-- {
-		got, err := tailTrafficFile(files[index], limit-len(out))
+		got, err := trafficCache.read(trafficQuery{path: files[index], limit: limit - len(out)})
 		if err != nil {
 			return nil, err
 		}
@@ -346,7 +459,7 @@ func forwardTraffic(files []string, after string, limit int) ([]Entry, error) {
 		if len(out) >= limit {
 			break
 		}
-		got, err := forwardTrafficFile(path, after, limit-len(out))
+		got, err := trafficCache.read(trafficQuery{path: path, after: after, limit: limit - len(out)})
 		if err != nil {
 			return nil, err
 		}
@@ -498,30 +611,7 @@ func parseTrafficLine(line []byte) (Entry, bool) {
 // readTrafficFile is every entry in one file that parses; a missing file is
 // none.
 func readTrafficFile(path string) ([]Entry, error) {
-	file, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	var out []Entry
-	r := bufio.NewReader(file)
-	for {
-		line, err := r.ReadBytes('\n')
-		if len(line) > 0 && line[len(line)-1] == '\n' {
-			if e, ok := parseTrafficLine(line); ok {
-				out = append(out, e)
-			}
-		}
-		if err == io.EOF {
-			return out, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
+	return trafficCache.read(trafficQuery{path: path})
 }
 
 // lastTrafficID is the highest id in the log, 0 for an empty one. It reads the
@@ -580,4 +670,21 @@ func lastIDIn(path string) (int64, bool, error) {
 		}
 	}
 	return 0, false, nil
+}
+
+// AppendTrafficID keeps history read-only once disbanding commits.
+func AppendTrafficID(profileDir, teamID string, e Entry) (string, error) {
+	var id string
+	err := withLock(profileDir, lockWait, func() error {
+		var err error
+		id, err = appendTrafficIDLocked(profileDir, teamID, e)
+		return err
+	})
+	return id, err
+}
+
+// Decision writes already hold the lifecycle lock when they record their traffic.
+func appendTrafficLocked(profileDir, teamID string, e Entry) error {
+	_, err := appendTrafficIDLocked(profileDir, teamID, e)
+	return err
 }

@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
@@ -20,7 +21,7 @@ import (
 // harness offer, the task proposal, the standing card, the fuel gate, the stop
 // card, the tab-close card — each with its own layout loop, its own key set, its
 // own idea of what esc means, and three of them with no drawing at all, so work
-// stopped on questions nobody in the product could see. docs/design/questions/
+// stopped on questions nobody in the product could see. the implementation
 // DESIGN.md is the contract; this is the block half of it.
 //
 // THE ROWS, EXACTLY AS THEY ARE DRAWN.
@@ -85,7 +86,7 @@ import (
 const (
 	// questionSettle is how long a question must have been ON SCREEN before it
 	// will take a key. 250ms is the settle guard's own number from
-	// docs/design/questions/DESIGN.md, and it is about the hand rather than the
+	// the implementation, and it is about the hand rather than the
 	// eye: it is roughly one keystroke at a fast typing speed, which is exactly
 	// the window in which a question can arrive between a person deciding to
 	// press a key and the key landing.
@@ -168,6 +169,8 @@ func (a *app) questionDoors() (questionAgent, bool) {
 // is on offer, and how to answer it when no engine is behind it.
 type questionShown struct {
 	question session.Question
+	// continuation binds a move card's preview and return to its own chat.
+	continuation *continueCard
 	// local answers a question the SURFACE raised — the stop card, the
 	// tab-close card, anything this program asks about itself. It is nil on
 	// every question that came from the engine, which go through
@@ -202,8 +205,7 @@ type questionShown struct {
 	// pointed answer as [session.Answer.Change]) or [questionAskBackKey] after
 	// `?` (the words go to the asker with the question still open). The
 	// block's answers row becomes a prompt saying so while it is set, because
-	// a box whose meaning changed silently was the owner's "typing does not
-	// work · is there a separate typing place?" (2026-09-10).
+	// a box whose meaning changes silently leaves people unsure where to type.
 	writing string
 	// other is the person's OWN answer: the words typed into the panel's last
 	// row, and the answer they will travel with where they travel with one.
@@ -228,7 +230,7 @@ type questionShown struct {
 	// ruled says this question's SHAPE is answered by a rule this project has
 	// written down (`/autonomy`), which is what puts `· your rule` on the row.
 	//
-	// NEVER A HIDDEN RULE (docs/design/questions/DESIGN.md). A clock ticking on
+	// NEVER A HIDDEN RULE. A clock ticking on
 	// a question because of a setting somebody made three weeks ago, with
 	// nothing on the row saying so, is exactly the thing that law forbids.
 	ruled bool
@@ -306,6 +308,12 @@ type questionShown struct {
 	// another conversation — has to be told that the next enter is an answer
 	// rather than a message, and this is where it is told.
 	commented func()
+	// elsewhere says the question is about ANOTHER SESSION than the one this
+	// window is holding — home's errand card, answered on the errand's own agent
+	// (homeexchange.go). Its answer leaves no receipt above this window's box:
+	// that line belongs to the conversation behind it, which never asked, and the
+	// card already keeps its answer where it was drawn.
+	elsewhere bool
 	// held is the lane's own hand on the first evidence that somebody is AT THE
 	// KEYBOARD, and it is called once per question.
 	//
@@ -337,11 +345,10 @@ type questionShown struct {
 
 // questionOther is the answer that is not on the list, being written.
 //
-// THE ROW IS THE BOX AND THERE IS NO MODE. Before the owner's ruling of
-// 2026-09-11 a person had to press `c` first — a letter nothing on screen named,
-// which pointed the MESSAGE BOX at the question and said so in a row where the
-// answers had been. The last row is `something else…` now, the pointer arriving
-// on it is what opens it, and the message box below stays the person's.
+// THE ROW IS THE BOX AND THERE IS NO MODE. Previously a person had to press `c` first — a
+// letter nothing on screen named, which pointed the MESSAGE BOX at the question and said
+// so in a row where the answers had been. The last row is `something else…` now, the
+// pointer arriving on it is what opens it, and the message box below stays the person's.
 type questionOther struct {
 	// words is the sentence being typed, in the surface's own one-line editor,
 	// so the caret, the word jumps and the undo stack are the ones every other
@@ -462,7 +469,21 @@ func (a *app) questionOpen() []questionShown {
 // confirmation is raised by a gesture and answered in the same breath, so
 // nothing can pile up in front.
 func questionRaisedHere(q session.Question) bool {
-	return q.Asker.Kind == session.AskerSurface && q.Ask == session.AskConfirmation
+	return q.Asker.Kind == session.AskerSurface && q.Ask == session.AskConfirmation && !questionArrivedUnasked(q)
+}
+
+// questionArrivedUnasked reports whether the surface raised this card on its
+// own account, because something arrived, rather than because a person pressed
+// a key to get it.
+//
+// IT IS THE LINE THAT KEEPS A CARD FROM TAKING THE KEYBOARD. Every guard that
+// [questionRaisedHere] lifts rests on the person's hand having just made the
+// gesture. A card that landed with a moved chat has no such gesture behind it,
+// so it keeps the settle guard and leaves the box alone: the first `enter` over
+// a typed sentence sends the sentence, as it does under any question the engine
+// asks, instead of answering the card and leaving the words standing.
+func questionArrivedUnasked(q session.Question) bool {
+	return q.Kind == resumeKind
 }
 
 // questionHead is the question the block is drawing, and whether there is one.
@@ -543,6 +564,9 @@ func (a *app) raiseQuestion(q questionShown) {
 	if a.qroom != nil && q.question.ClarificationDepth > a.qroom.head.question.ClarificationDepth {
 		a.closeQuestionRoom()
 	}
+	if q.question.Ask == session.AskPermission && approval.AlwaysAsksRule(q.question.Reason) {
+		q.question.Stakes = session.StakesIrreversible
+	}
 	q.pick = questionPointerStart(q.question)
 	// THE WAY BACK IS THE ASKER'S OWN CLAIM AND NOT THIS SURFACE'S GUESS. A
 	// caller that already knows this window can put the work back says so; for
@@ -570,7 +594,13 @@ func (a *app) raiseQuestion(q questionShown) {
 		// hand it a fresh settle guard every few seconds — which is a question
 		// that never becomes answerable on a link that reconnects.
 		q.shown = a.questions[i].shown
-		q.pick = a.questions[i].pick
+		if a.questions[i].question.Stakes == session.StakesIrreversible && q.question.Stakes != session.StakesIrreversible {
+			q.question.Stakes = session.StakesIrreversible
+			q.pick = questionPointerStart(q.question)
+		} else if questionSameAnswers(q.question.Options, a.questions[i].question.Options) &&
+			q.question.Stakes == a.questions[i].question.Stakes {
+			q.pick = a.questions[i].pick
+		}
 		// AND SO DOES EVERYTHING THE SURFACE KNOWS THAT THE OBJECT CANNOT
 		// CARRY. The same question arrives twice on purpose — the lane that
 		// raised it dresses it with the row it is about, its second beat and
@@ -594,10 +624,9 @@ func (a *app) raiseQuestion(q questionShown) {
 			q.clockAt, q.clockFor = a.questions[i].clockAt, a.questions[i].clockFor
 		}
 		// AND THE WORDS ON THE ANSWERS DO NOT CHANGE UNDER A HAND. A lane that
-		// dresses the engine's option list with the card's own spelling — the
-		// standing card's `yes, set it up` where the kind's list says `yes`,
-		// consent's `always, this command` where it says `always` — would
-		// otherwise have that dressing wiped off by the bare object a
+		// dresses the engine's option list with the card's own spelling —
+		// consent's `always, this command` where the kind's list says `always`
+		// — would otherwise have that dressing wiped off by the bare object a
 		// reattaching watcher re-sends, respelling every answer on screen while
 		// somebody read them. THE KEYS ARE THE TEST AND THE WORDS ARE NOT: a
 		// list offering the same answers is the same question said twice, and a
@@ -727,8 +756,7 @@ func questionSameHoles(fresh, held questionInput) bool {
 // questionPointerStart is where the person's pointer stands when a question
 // arrives. EVERY QUESTION WITH ANSWERS HAS A POINTER — the row `↑`/`↓` walk
 // and `enter` takes — because a block that answered only to digits, with the
-// arrows doing nothing, was one nobody could tell how to work (the owner,
-// 2026-09-10: "none of my arrow keys make it obvious"). It starts on the
+// arrows doing nothing, was one nobody could tell how to work. It starts on the
 // asker's pick when there is one, so `enter` alone still takes the
 // recommendation; on the first answer otherwise; and on the answer that loses
 // nothing for a confirmation, which is the one shape where enter must never
@@ -744,14 +772,12 @@ func questionPointerStart(q session.Question) int {
 			}
 		}
 	}
-	// AND WHERE NOBODY RECOMMENDED ANYTHING AND NOBODY BUT A PERSON MAY ANSWER,
-	// THE STAKES SAY WHERE `enter` LANDS (owner ruling, 2026-09-11, shipped as
-	// #953). The gate now grades its own questions — internal/approval's
-	// always-ask shapes come through as [session.StakesIrreversible] and every
-	// other consent stays [session.StakesCostly] — so the pointer opens on the
-	// answer that loses nothing for a grave call and on the first answer for an
-	// ordinary one. `enter` takes the answer the pointer is on: `deny` over
-	// `rm -rf` or a force-push, `allow once` over an `ls`.
+	// AND WHERE NOBODY RECOMMENDED ANYTHING AND NOBODY BUT A PERSON MAY ANSWER, THE STAKES
+	// SAY WHERE `enter` LANDS. The gate now grades its own questions — internal/approval's
+	// always-ask shapes come through as [session.StakesIrreversible] and every other consent
+	// stays [session.StakesCostly] — so the pointer opens on the answer that loses nothing
+	// for a grave call and on the first answer for an ordinary one. `enter` takes the answer
+	// the pointer is on: `deny` over `rm -rf` or a force-push, `allow once` over an `ls`.
 	//
 	// THE KEY IS THE STAKES AND ONLY THE STAKES. Reading the command's text or
 	// the tool's name here would be a second judgement beside internal/approval's
@@ -767,7 +793,7 @@ func questionPointerStart(q session.Question) int {
 	// proposal is unaffected: an asker that recommended an answer said so on the
 	// row a person is reading (`suggested`), and `enter` taking the
 	// recommendation IS the pointer's law.
-	if q.Ask == session.AskPermission && q.Stakes == session.StakesCostly {
+	if q.Ask == session.AskPermission && q.Stakes == session.StakesCostly && !approval.AlwaysAsksRule(q.Reason) {
 		return 0
 	}
 	if questionHandsOnly(q) {
@@ -1024,9 +1050,8 @@ func (a *app) questionRows(width int) []string {
 	}
 	head, ok := a.questionHead()
 	if !ok {
-		// A QUESTION PUT OFF FOLDS IN PLACE AND NOT TO THE FAR SIDE OF THE
-		// FRAME (owner ruling 2026-09-11, fold pick A): one titled rule where
-		// the panel was, saying what is waiting and how to open it again.
+		// A QUESTION PUT OFF FOLDS IN PLACE AND NOT TO THE FAR SIDE OF THE FRAME: one titled
+		// rule where the panel was, saying what is waiting and how to open it again.
 		//
 		// AND NOT UNDER THE PAGE THAT IS SHOWING IT. `o` folds the question it
 		// opens, so the block will not draw it a second time with keys of its
@@ -1124,12 +1149,9 @@ func (a *app) questionRows(width int) []string {
 	// AND A RATIFY LINE IS NEVER COUNTED HERE: nothing waits on it, so a queue
 	// count that included one would put a number on the block no key can clear.
 	//
-	// (#954's clock aside is NOT appended here. It is a sentence, and the row
-	// under the frame is the second tier of KEYS and nothing else — a sentence
-	// mixed into it is the hierarchy the owner's hints ruling exists to prevent.
-	// It is drawn as the panel's own last body row instead, inside the frame:
-	// questionpanel.go's [app.questionPanelBody]. Agreed with lane A before
-	// either landed.)
+	// (#954's clock aside is NOT appended here. It is a sentence, and the row under the frame
+	// is the second tier of KEYS and nothing else — a sentence mixed into it breaks that hierarchy. It is drawn as the panel's own last body row instead, inside the
+	// frame: questionpanel.go's [app.questionPanelBody].)
 	if more := a.questionWaitingCount() - 1; more > 0 {
 		if _, panel := a.questionDialog(width); !panel {
 			out = append(out, a.pal.dim(fit("  "+itoa(more)+" more", width)))
@@ -1265,13 +1287,12 @@ func questionWaits(q session.Question) bool {
 // "waiting on a human (always amber)" in the vocabulary itself, and amber on
 // this surface means that and nothing else.
 //
-// THE BLOCK'S WORDS ARE ORDINARY INK, and that is the half of this comment the
-// owner's colour ruling of 2026-09-11 rewrote. They kept a question hue of their
-// own — a violet spent on the head, every answer label and every key — while
-// home, the places and the chip said the same "waiting on you" in this amber, so
-// one meaning wore two colours and whole rows stood in a status hue. The violet
-// is retired from both ladders (docs/DESIGN-LANGUAGE.md), and the marks carry
-// the meaning: this one, the pointer and the recommended diamond.
+// THE BLOCK'S WORDS ARE ORDINARY INK. They
+// kept a question hue of their own — a violet spent on the head, every answer label and
+// every key — while home, the places and the chip said the same "waiting on you" in this
+// amber, so one meaning wore two colours and whole rows stood in a status hue. The violet
+// is retired from both ladders (docs/DESIGN-LANGUAGE.md), and the marks carry the meaning:
+// this one, the pointer and the recommended diamond.
 func (a *app) questionMark() string {
 	return a.pal.warnBold(a.icon(tokens.GNeedsHuman))
 }
@@ -1284,7 +1305,7 @@ func (a *app) questionMark() string {
 // took for granted and goes on after its clock; a ratify line says what it has
 // already done. Drawing either in amber tells a person to answer something that
 // is not asking them anything — and amber on this surface means waiting-on-you
-// and nothing else (docs/design/questions/DESIGN.md's HUE), so a mark that
+// and nothing else, so a mark that
 // spends it on a card nobody has to touch is a mark that spends it everywhere.
 func questionAskSlot(ask session.AskKind) (tokens.GlyphID, bool) {
 	switch ask {
@@ -1502,11 +1523,14 @@ func (a *app) questionSubjectRow(q questionShown, width int) (string, bool) {
 // one line and two calls the person never saw asked about.
 func (a *app) questionSubjectAt(q session.Question) int {
 	if q.Subject.Kind == session.SubjectOrder {
-		// A STANDING ORDER'S SUBJECT IS ITS OWN CARD IN THE TRANSCRIPT
-		// (standing.go). It is paired on the id the engine minted before anybody
-		// was asked, exactly as a node's is, so there is no walk-by-name arm.
+		// AN AUTOMATION'S SUBJECT IS ITS OWN CARD IN THE TRANSCRIPT
+		// (automation.go). It is paired on the id minted before anybody was
+		// asked — the engine's for a proposal, this window's for a typed line,
+		// which are kept apart ([typedAutomationID]) — exactly as a node's is,
+		// so there is no walk-by-name arm.
 		for i := range a.entries {
-			if e := &a.entries[i]; e.kind == entryStanding && e.stand != nil && e.stand.id == q.Subject.ID {
+			e := &a.entries[i]
+			if e.kind == entryAutomation && e.auto != nil && !e.auto.news() && e.auto.id == q.Subject.ID {
 				return i
 			}
 		}
@@ -2215,13 +2239,9 @@ func (a *app) questionHint() string {
 	if !ok {
 		return ""
 	}
-	// THE SLOT ABOVE THE BLOCK DOES NOT RE-LIST THE ANSWERS (owner ruling
-	// 2026-09-11, hints pick A). Every view but the chip's draws the answers and
-	// their keys itself, two rows below this one, and a rule that spelled them
-	// again — in a second order, with its own idea of which keys exist — was the
-	// owner's "the hint line names keys that are not there". Where the question
-	// is NOT on this screen the slot is the only place its keys can be said, and
-	// there it still says them.
+	// THE SLOT ABOVE THE BLOCK DOES NOT RE-LIST THE ANSWERS. Where the question is NOT on
+	// this screen the slot is the only place its keys can be said, and there it still says
+	// them.
 	if width, _ := a.size(); a.questionViewOf(head, width) != viewNone {
 		return ""
 	}
@@ -2348,8 +2368,7 @@ func (a *app) questionRecordRow(record questionRecord, width int) string {
 // that is the surface's — `c change` names a key on this keyboard, so it is
 // never given up and never counted against the record's own words.
 func (a *app) questionReceiptLine(record questionRecord, width int) string {
-	// THE RECEIPT OPENS WITH THE SETTLED MARK AND NOT THE WORD `decided` (owner
-	// ruling 2026-09-11, after-you-answer pick A): `✓ <head> → <answer> · you ·
+	// THE RECEIPT OPENS WITH THE SETTLED MARK AND NOT THE WORD `decided`: `✓ <head> → <answer> · you ·
 	// 14:02`. The mark is the vocabulary's ([tokens.GSettled], the same one the
 	// ratify line wears) and it says what the word said in one cell, which is
 	// what leaves room for the answer's own words on a narrow row.
@@ -2408,13 +2427,12 @@ func (a *app) questionReceiptLine(record questionRecord, width int) string {
 // questionReceiptTail is what the receipt says after the decision's own words:
 // that the turn is moving again.
 //
-// THE WORK RESUMES ON THE ANSWER AND THE ROW SAYS SO UNTIL THE MODEL'S FIRST
-// OUTPUT (owner ruling 2026-09-11). A block that vanished into a still line left
-// a person watching an unmoving screen wondering whether their key had landed;
-// the tail is that key's receipt, in the one moving glyph this surface spends
-// ([tokens.Spinner], on the house grid so it never beats against another).
-// It is derived and never a timer: the moment there is anything to read the
-// conversation is drawing it, and this stops.
+// THE WORK RESUMES ON THE ANSWER AND THE ROW SAYS SO UNTIL THE MODEL'S FIRST OUTPUT. A
+// block that vanished into a still line left a person watching an unmoving screen
+// wondering whether their key had landed; the tail is that key's receipt, in the one
+// moving glyph this surface spends ([tokens.Spinner], on the house grid so it never beats
+// against another). It is derived and never a timer: the moment there is anything to read
+// the conversation is drawing it, and this stops.
 func (a *app) questionReceiptTail(record questionRecord) string {
 	if record.withdrawn != "" || a.state != stateWorking || !a.questionQuietSince(record) {
 		return ""
@@ -2497,8 +2515,7 @@ type questionAnswer struct {
 // second answering path.
 //
 // IT TAKES A LIST BECAUSE ONE FRAME CAN HOLD SEVERAL QUESTIONS. A step that
-// asks for three permissions at once is drawn as one thing to decide (the
-// grouped frame, lane P), and the person answering it is making one gesture; a
+// asks for three permissions at once is drawn as one thing to decide, and the person answering it is making one gesture; a
 // loop of single answers would be as many round trips as there are rows, each
 // one a separate command, with the refusals arriving over several frames. Here
 // every row settles on the keystroke, the doors are asked in order on ONE
@@ -2702,8 +2719,14 @@ func (a *app) closeQuestion(q questionShown, answer session.Answer) {
 	// that has already been made. A page is a way of READING one question; when
 	// there is no question there is no page.
 	a.closeQuestionPage(token)
-	a.recordQuestion(q, answer)
-	a.countQuestionYes(q, answer)
+	// A QUESTION ABOUT ANOTHER SESSION LEAVES NO RECEIPT HERE AND COUNTS NO YES.
+	// The receipt is drawn above this window's box, in a conversation that never
+	// asked, and the rule a third yes offers would be written for this window's
+	// asks out of answers given about somebody else's ([questionShown.elsewhere]).
+	if !q.elsewhere {
+		a.recordQuestion(q, answer)
+		a.countQuestionYes(q, answer)
+	}
 	a.touch()
 }
 
@@ -2804,12 +2827,22 @@ func (a *app) recordQuestion(q questionShown, answer session.Answer) {
 		was = prior.Labels
 		delete(a.priorAnswers, q.token())
 	}
+	change := answer.Words()
+	if q.question.SecretAnswer() {
+		// A CREDENTIAL IS NEVER DRAWN BACK, not in the box and not in the
+		// receipt the answer leaves: the row says something was given and
+		// never what.
+		change = ""
+		if len(labels) == 0 {
+			labels = []string{questionSecretGiven}
+		}
+	}
 	record := session.DecisionRecord{
 		Was: was,
 		ID:  q.question.ID, Ref: q.question.Ref,
 		Kind: q.question.Kind, Ask: q.question.Ask,
 		Head: strings.TrimSpace(q.question.Head), Subject: q.question.Subject,
-		Picked: answer.Keys(), Labels: labels, Change: answer.Words(),
+		Picked: answer.Keys(), Labels: labels, Change: change,
 		By: answer.DecidedBy, Stakes: q.question.Stakes, Scope: answer.Scope,
 		At: answer.At,
 	}
@@ -2819,6 +2852,9 @@ func (a *app) recordQuestion(q questionShown, answer session.Answer) {
 		entries:  len(a.entries),
 	})
 }
+
+// questionSecretGiven is what a secret question's receipt says was answered.
+const questionSecretGiven = "given, kept out of chat"
 
 // countQuestionYes counts one answer towards the third same-shaped yes that
 // offers a rule. Only an answer that GRANTED something counts: a person who
@@ -3099,6 +3135,14 @@ func (a *app) questionKeyTaken(head questionShown, msg tea.KeyPressMsg) (tea.Cmd
 	// before the question had been on screen long enough was aimed at whatever
 	// was there before it, and applying it late is applying it to the wrong
 	// question rather than to none.
+	// An arrival was not asked for. Printable text belongs to the composer
+	// even on the first frame, before the card's settle clock can take a key.
+	if questionArrivedUnasked(head.question) && msg.Text != "" {
+		return a.typeCharacter(msg.Text), true
+	}
+	if a.questionLeavesBox(head) {
+		return nil, false
+	}
 	if !a.questionSettled(head) {
 		// AND A DROP ON A CLOCK THAT ANSWERS IS NOT A SILENT ONE (#1547). The
 		// task proposal is the one question whose silence starts paid work, and
@@ -3183,6 +3227,13 @@ func (a *app) questionKeyTaken(head questionShown, msg tea.KeyPressMsg) (tea.Cmd
 	return a.questionVerbKey(head, key)
 }
 
+// questionLeavesBox leaves a typed sentence with the composer when a moved
+// chat's setup card arrived without a gesture. Ordinary questions keep their
+// existing settle and input rules.
+func (a *app) questionLeavesBox(head questionShown) bool {
+	return questionArrivedUnasked(head.question) && strings.TrimSpace(a.input.String()) != "" && !questionOwnsBox(head.question)
+}
+
 // questionEnter is `enter` under a question: send the words where there are
 // some, and take the pick where there are not.
 //
@@ -3219,20 +3270,16 @@ func (a *app) questionEnter(head questionShown, typing bool) (tea.Cmd, bool) {
 	// answer that says so ([questionOwnsBox] is the same fact from the other
 	// side, and takes this key while there ARE words).
 	//
-	// AND THE WAY OUT IS NOT THE WHOLE QUESTION. A correction, a connect key or
-	// a standing card is still a question WITH ANSWERS, and every question with
-	// answers has a pointer the arrows walk ([questionPointerStart]) — a
-	// standing card whose Enter did nothing while the pointer stood on
-	// `1 keep this rule` was the owner, 2026-09-25 (#1506). So the give-up below
-	// yields to a pointer: enter over an empty box takes the answer the pointer
-	// is on, and only a question with nothing under the pointer — and no
-	// asker's pick beside it — hands the key back untouched.
+	// AND THE WAY OUT IS NOT THE WHOLE QUESTION. So the give-up below yields to a pointer:
+	// enter over an empty box takes the answer the pointer is on, and only a question with
+	// nothing under the pointer — and no asker's pick beside it — hands the key back
+	// untouched.
 	if head.question.Input.Kind == session.InputText {
 		// THE POINTER STANDS FOR A PICK ONLY WHERE A PICK EXISTS. A connect
 		// question keeps exactly one answer, the way out, and that answer is
 		// taken by a digit, never by enter — enter there means the words ([#1506
-		// broke it wide]). A standing card is a real choice between answers, so
-		// a pointer standing on one of them IS the pick enter takes.
+		// broke it wide]). An automation card is a real choice between answers,
+		// so a pointer standing on one of them IS the pick enter takes.
 		choice := head.question.Ask == session.AskChoice || head.question.Ask == session.AskJudgement
 		under := choice && head.pick >= 0 && head.pick < len(head.question.Options)
 		picked := head.question.Pick != nil && strings.TrimSpace(head.question.Pick.Key) != ""
@@ -3422,16 +3469,14 @@ func (a *app) questionWriting() bool {
 	return false
 }
 
-// questionWritingRow is the answers row while the box is writing to the
-// question: what the box means now, which answer the words go with, and the
-// way back. It replaces the keys, because the keys are letters and every
-// letter types while this row is up.
-// TWO KEYS REACH IT NOW AND NOT FOUR. `?` asks the asker back, where there is
-// no answer to attach the words to; `c` reaches it only on a question that asked
-// for WORDS, where there is no `something else…` row to write them in — the
-// owner's ruling of 2026-09-11 (your own answer, pick A) gave every other
-// question that row instead, and the row says which answer the words go with
-// rather than a sentence three rows below the pointer.
+// questionWritingRow is the answers row while the box is writing to the question: what the
+// box means now, which answer the words go with, and the way back. It replaces the keys,
+// because the keys are letters and every letter types while this row is up. TWO KEYS REACH
+// IT NOW AND NOT FOUR. `?` asks the asker back, where there is no answer to attach the
+// words to; `c` reaches it only on a question that asked for WORDS, where there is no
+// `something else…` row to write them in — (your own answer, pick A) gave every other
+// question that row instead, and the row says which answer the words go with rather than a
+// sentence three rows below the pointer.
 func (a *app) questionWritingRow(q questionShown) string {
 	if q.writing == questionNoteKey {
 		return "write your change, then enter" + questionWritingGap + "esc back"
@@ -3445,10 +3490,9 @@ func (a *app) questionWritingRow(q questionShown) string {
 // questionChangeCarriesThePointer says whether the words `c` sends travel
 // with the pointed answer's key. THEY DO FOR THE MODEL'S OWN ASK — "2, but
 // keep the sqlite file" is one answer with a rider, and the asker reads the
-// key — and for nothing else: a standing card's change is a correction of
-// when or where and approves nothing, a consent's is a sentence beside the
-// call, and each of those lanes has read a bare [session.Answer.Change] since
-// before the block had a pointer.
+// key — and for nothing else: an automation card's change is a correction of
+// when, what or where and approves nothing, a consent's is a sentence beside
+// the call, and each of those lanes reads a bare [session.Answer.Change].
 func questionChangeCarriesThePointer(q session.Question) bool {
 	return q.Kind == session.QuestionAsk
 }
@@ -3530,7 +3574,7 @@ func (a *app) questionOptionKey(head questionShown, key string) (tea.Cmd, bool) 
 			return a.questionWiden(head, key), true
 		}
 		// AND `[s] tell it` ANSWERS NOTHING AND OPENS A PAGE. A steer never
-		// resolves a task by itself (docs/design/task-states/DESIGN.md), so the
+		// resolves a task by itself, so the
 		// landing's third column points the box at the node's own room and leaves
 		// the question standing exactly where it was (tasksettle.go's
 		// [app.landingTell]).
@@ -3904,7 +3948,7 @@ func (a *app) questionUndo(head questionShown) tea.Cmd {
 // questionDial is `D`: decide questions of this shape from now on, without
 // asking.
 //
-// THE DIAL'S STORAGE IS LANE E2'S (`autonomy.json`, per project) AND THIS IS
+// THE DIAL'S STORAGE IS PER PROJECT (`autonomy.json`, per project) AND THIS IS
 // THE SEAM ONTO IT — wired now, through [session.Agent.SetAutonomy] and the wire
 // frame that carries it to an engine in another process (internal/remote's
 // MethodSetAutonomy, which every local chat window goes through).
@@ -3981,7 +4025,7 @@ func (a *app) dialKind(kind session.AskKind) tea.Cmd {
 // how to take it back.
 const questionDialFromNowWord = " from now on · /autonomy to change it"
 
-// openQuestionRoom walks into the room over this question — lane S2's page.
+// openQuestionRoom walks into the room over this question in its own page.
 //
 // THE DOOR IS CALLED AND NEVER RE-IMPLEMENTED. The page is questionroom.go's,
 // and everything it needs travels in the [questionShown] this block was already
@@ -4063,10 +4107,10 @@ func (a *app) questionRowMark(i int) chromeRow {
 // has no block to look at. The chip is the one thing that is always there while
 // anything is waiting.
 //
-// IT CARRIES THE QUESTION'S OWN WORDS (owner ruling 2026-09-11). `1 question`
-// says that something is waiting and nothing about whether it is worth crossing
-// the room for; the head says which decision is parked, and a person who can
-// read it from the status row does not have to open anything to know.
+// IT CARRIES THE QUESTION'S OWN WORDS. `1 question` says that something is waiting and
+// nothing about whether it is worth crossing the room for; the head says which decision is
+// parked, and a person who can read it from the status row does not have to open anything
+// to know.
 //
 // AND IT NEVER COUNTS A LINE THAT IS NOT WAITING. A ratify line is a statement
 // about something already done ([questionWaits]); counting it put a number on
@@ -4246,7 +4290,7 @@ func (a *app) questionFold(ev session.Event) tea.Cmd {
 // questionRaceFor is how long after this window's own answer another window's
 // answer to the same question is still worth a row.
 //
-// A SECOND, WHICH IS THE LAW'S OWN NUMBER (docs/design/questions/DESIGN.md:
+// A SECOND, WHICH IS THE LAW'S OWN NUMBER (the implementation:
 // "a differing answer inside a second is shown, not merged"). Past it the other
 // window was simply late, and answers.go's own first law — late answers are
 // ignored and nothing says so — is the honest reading: somebody who answered a
@@ -4486,11 +4530,9 @@ func (a *app) questionDrawnHere(q session.Question) bool {
 		// on — which is what the question is ABOUT rather than a second copy of
 		// the asking.
 		return true
-	case session.QuestionStanding:
-		// THE STANDING CARD, whose chip row, cursor, digits and hint line are
-		// deleted (standing.go, pickrow.go). What is left there is the head, the
-		// bands, the draining meter and the news line — what the card SHOWS, as
-		// against what it ASKS.
+	case session.QuestionAutomation:
+		// THE AUTOMATION CARD (automation.go), which never had answers of its
+		// own: what is left there is what it SHOWS.
 		return true
 	case session.QuestionHarness:
 		// THE HARNESS LANE'S TWO QUESTIONS, which are one lane and were two
@@ -4500,6 +4542,16 @@ func (a *app) questionDrawnHere(q session.Question) bool {
 		// in its room (harnesscard.go, roomapproval.go). All three are deleted.
 		// What is left is the PAGE in the transcript, which is what is being
 		// judged, and the one line it keeps afterwards saying what became of it.
+		return true
+	case session.QuestionItem:
+		// THE FLOOR ITEM'S CHANGE CARD (`factory_item`), which no surface in
+		// this program drew at all: the engine raised the question, the tool
+		// waited on it, and a hosted terminal showed `running factory_item`
+		// until the person pressed esc. There is no older block to retire. The
+		// card's words are the engine's own ([session.ItemRows], carried as the
+		// question's reason), its two answers are [session.AnswerOptions], and a
+		// typed sentence reaches [session.Agent.ResolveItem] as a change — which
+		// changes nothing — through the same box every other card uses.
 		return true
 	case session.QuestionConnect:
 		// THE ACCOUNT OFFER, whose own three-row block, answers row, click

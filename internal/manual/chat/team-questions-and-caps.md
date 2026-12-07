@@ -65,7 +65,8 @@ two teams can each spend up to the default without sharing one company-wide allo
 When the pool reaches its cap:
 
 - nothing new starts in it: a directive no longer wakes a member, replies no longer wake the
-  manager, a new member's brief waits, and `team_start` is refused. A turn already running is
+  manager, a new member's brief waits unread with the same held row, and `team_start` is
+  refused. A turn already running is
   never cut off; it finishes, and what was held is delivered at each conversation's next turn;
 - you are asked once, with a card `harbor reached its $5 cap today`: **Raise to $10** (the
   team goes on until $10 today) or **Stop for today** (members finish their current turn and
@@ -135,9 +136,19 @@ the countdown in memory and on disk, once.
 
 ## What happens to a wrap-up when codeaf restarts, does a wrap-up keep going if I quit codeaf
 
-The countdown is kept with the team, in `teams.json`: the moment the wrap-up began, and the
+The countdown is kept with the team, in `teams.db`: the moment the wrap-up began, and the
 15 minutes it was given. Quitting codeaf, or the engine restarting, does not drop it and
 does not hand out another 15 minutes. The next time the manager's conversation is open, the
 countdown continues with the time that is left. If that time already ran out while codeaf
 was closed, codeaf brings the incomplete report once, the same way it does when the clock
 runs out with codeaf open. Opening codeaf again does not bring that report a second time.
+
+## Desktop crew proposal — Make the crew, Edit, Keep it one agent
+
+"Make the crew" closes the proposal in the chat and removes it from Inbox
+Waiting. Inbox Done records that answer once. The chat keeps one crew formation
+fact, including when a create request is retried. "Edit" leaves the proposal
+open in Inbox Waiting, including immediately after the answer returns. A proposal
+card reaches the app after its Inbox item is available. "Keep it one agent"
+closes it with its own receipt. The helpers of a crew made this way join on
+standby: none starts until the manager sends it a directive.

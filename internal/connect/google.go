@@ -31,22 +31,30 @@ func init() { Register(google{}) }
 // so that a screen, a stored connection and the request that goes out can never
 // disagree about it.
 //
-// THE ASK IS THE SMALLEST ONE THAT DOES THE WORK, and each line is one:
+// THE ASK IS THE LEAST PRIVILEGE THAT DOES THE WORK, and each line is one:
 //
-//   - gmail.modify is read and write on the mailbox — searching, opening,
-//     sending, drafts, labels — and it is one line rather than three because
-//     Gmail's own documentation says so: modify supersedes readonly, and send
-//     and compose are the halves of it a caller would otherwise have to ask for
-//     separately. Three lines on a permissions screen that add up to what one
-//     line says is a worse thing to read, not a safer one. What modify
-//     deliberately stops short of is permanent deletion — a mailbox this
-//     connection can write to is still one it cannot empty.
+//   - gmail.readonly is the reading half of the mailbox: searching, opening a
+//     message, the profile that names the mailbox, and the Inbox counts. Those
+//     are every read this program makes of Gmail, and it makes no other.
+//   - gmail.send is the sending half: it can send a message and nothing else. It
+//     cannot read, list, label, trash or delete a thing.
+//   - Not gmail.modify. Modify is the wide one: it also writes drafts and
+//     changes labels, moves messages to the trash and marks them read, and this
+//     program does none of that. Two narrow lines that say exactly what is done
+//     are a better thing to put in front of a person than one wide line that
+//     says more than is done. If a feature ever does need to change a mailbox,
+//     the new permission is asked for then, with the reason, and not before.
 //   - calendar.events is read and write on the events of a person's calendars.
 //     It is not calendar, which also carries the calendars themselves: making
 //     and deleting whole calendars and changing who they are shared with is
 //     nothing this program does, so it is nothing this program asks for.
+//
+// A connection made before this narrowing holds gmail.modify instead of the
+// first two. That one covers both of them, and [stored.covers] reads it so, so
+// nobody who already signed in is sent back through the sign-in.
 var googleScopes = []string{
-	"https://www.googleapis.com/auth/gmail.modify",
+	"https://www.googleapis.com/auth/gmail.readonly",
+	"https://www.googleapis.com/auth/gmail.send",
 	"https://www.googleapis.com/auth/calendar.events",
 }
 

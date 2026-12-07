@@ -131,8 +131,8 @@ func TestWhoIsWaitingNoLongerPicksTheRoad(t *testing.T) {
 		if _, err := client.CompleteWithMessages(ctx, userMessages("hello")); err != nil {
 			t.Fatal(err)
 		}
-		if prefs := prefsOn(t, recorded, 0); prefs != nil {
-			t.Fatalf("a client nobody routed sent %v for intent %v, want nothing at all", prefs, intent)
+		if prefs := prefsOn(t, recorded, 0); !onlyDataPolicy(prefs) {
+			t.Fatalf("a client nobody routed sent %v for intent %v, want only the data policy", prefs, intent)
 		}
 	}
 	// AND A WRITTEN ROW IS THE SAME ROW FOR BOTH OF THEM. `price` was what an
@@ -188,8 +188,8 @@ func TestRoutingOffStaysOffForAnErrand(t *testing.T) {
 	if _, err := client.CompleteWithMessages(ctx, userMessages("name this")); err != nil {
 		t.Fatal(err)
 	}
-	if prefs := prefsOn(t, recorded, 0); prefs != nil {
-		t.Fatalf("preferences = %v, want nothing sent at all", prefs)
+	if prefs := prefsOn(t, recorded, 0); !onlyDataPolicy(prefs) {
+		t.Fatalf("preferences = %v, want only the data policy sent", prefs)
 	}
 }
 

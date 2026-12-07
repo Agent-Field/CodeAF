@@ -2,12 +2,11 @@ package tui3
 
 // planrail.go draws A RUN'S TASKS THE WAY EVERY OTHER TASK IS DRAWN.
 //
-// A run's parts are rows of its plan store and not nodes of this window's graph,
-// and for a while they had a renderer of their own: a still half-circle where
-// every other working row has the spinner, no handle, no clock and price line,
-// and the finished parts of a family folded into one `✓ N done` count. Two
-// shapes for one kind of thing is a column a person has to learn twice, and the
-// owner's ruling on it was plain — every task looks the same.
+// A run's parts are rows of its plan store and not nodes of this window's graph, and for a
+// while they had a renderer of their own: a still half-circle where every other working
+// row has the spinner, no handle, no clock and price line, and the finished parts of a
+// family folded into one `✓ N done` count. Two shapes for one kind of thing is a column a
+// person has to learn twice, and on it was plain — every task looks the same.
 //
 // SO THERE IS ONE RENDERER AND THIS FILE IS ITS ADAPTER. A store row is lent a
 // [taskNode] ([planRailNode]) carrying only what the store knows — its title,
@@ -70,7 +69,7 @@ func planNodeState(row session.PlanTaskRow) session.TaskState {
 		return session.TaskDone
 	case "failed", "cancelled":
 		return session.TaskFailed
-	case "paused":
+	case "paused", string(session.TaskUnverified):
 		return session.TaskUnverified
 	}
 	return ""
@@ -271,4 +270,21 @@ func (a *app) planRailRoot(twig *planTwig, width int) []railLine {
 	text := a.railEntryRow(railEntry{node: planRailNode(twig.row)}, width)
 	out := []railLine{{text: text, entry: -1, plan: twig.row.ID, head: true}}
 	return append(out, a.planRailLines(twig.kids, 1, width)...)
+}
+
+// The sidebar keeps only work still running or waiting for a decision; history stays in Tasks.
+func activePlanForest(forest []*planTwig) []*planTwig {
+	var out []*planTwig
+	for _, twig := range forest {
+		kids := activePlanForest(twig.kids)
+		state := planNodeState(twig.row)
+		if state == session.TaskDone || state == session.TaskFailed {
+			out = append(out, kids...)
+			continue
+		}
+		kept := *twig
+		kept.kids = kids
+		out = append(out, &kept)
+	}
+	return out
 }

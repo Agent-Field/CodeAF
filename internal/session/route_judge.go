@@ -283,7 +283,7 @@ type routeVerdict struct {
 // is a condition nobody can check (see [routeVerdict.Acceptance]).
 const routeJudgeBrief = `You judge ONE turn of a coding assistant, after the fact. The assistant answered the person in WORDS ALONE — it called no tool. You decide one thing: should that turn have been WORK?
 
-WORDS are a question, a discussion, advice, an opinion, a fact, an explanation, a plan somebody asked to read. SMALL WORK is words too, for this purpose: a few tool calls, one obvious edit, a file read and an answer. Handing small work off is slower than doing it, so it is not work.
+WORDS include questions about feasibility, discussion, advice, opinions, facts, explanations and plans somebody asked to read. A polite question that clearly asks you to act now can still authorize work, as the work rule below explains. SMALL WORK is words too, for this purpose: a few tool calls, one obvious edit, a file read and an answer. Handing small work off is slower than doing it, so it is not work.
 
 WORK is research across several sources, changes across several files, a goal with several independent parts, or anything the person would otherwise watch a spinner for.
 
@@ -309,6 +309,19 @@ or
 
   {"work": true, "wide": true, "goal": "...", "acceptance": "...", "checks": ["..."], "why": "..."}
 
+  work   true only when the person clearly asks codeaf to do work now. This can
+         be an imperative or a polite question whose intended action is clear:
+         "Could you fix the failing tests?" and "Can you implement headless
+         screenshots and add tests?" both authorize work. A feasibility question,
+         such as "Is headless screenshot capture possible on CI?", or an
+         explanation request, such as "How would headless screenshots work?",
+         does not authorize work. "Can we get screenshots without a display?" is
+         ambiguous without context, so answer or clarify; do not start work.
+         "We should support screenshots eventually" is future direction, not
+         authorization. Judge intended action and timing, not grammar. Product
+         direction, suggestions, goals and plans do not authorize work unless
+         the person clearly asks you to act now. Judge authorization before
+         effort: a useful or lengthy job is not permission.
   wide   true when the work is BROAD — many files, many sources, several
          independent parts — so the one worker that starts on it is allowed to
          hand the parts out once it has opened the material. Leave it out for
@@ -379,6 +392,7 @@ func (a *Agent) readRouteJudge(ctx context.Context, user userMessage, usedTools 
 	a.mu.Lock()
 	turn, offered := a.routeTurns, a.routeOffered
 	model, closed := a.model, a.closed
+	freshPerson := a.personHeard != 0 && a.personHeard == a.turnSeq
 	a.mu.Unlock()
 	if closed || usedTools {
 		return judgeRuling{}
@@ -430,6 +444,11 @@ func (a *Agent) readRouteJudge(ctx context.Context, user userMessage, usedTools 
 	if offered > 0 && turn-offered < routeJudgeGap {
 		return judgeRuling{}
 	}
+	// Only an exclusively stopped-result wake is report-only. Every other
+	// turn keeps the ordinary ask, floors and readings, including human steering.
+	if user.wake && !user.answersPerson && !freshPerson && a.onlyStoppedResults(asked) {
+		return judgeRuling{}
+	}
 	// The judge is a ROLE, so an install with no tiers configured resolves it to
 	// the conversation's own model rather than refusing — and an install with
 	// nothing anywhere gets no judge at all, which is this feature absent rather
@@ -467,6 +486,26 @@ func (a *Agent) readRouteJudge(ctx context.Context, user userMessage, usedTools 
 
 	started = true
 	return judgeRuling{start: true, verdict: verdict, turn: turn, ahead: ahead}
+}
+
+// onlyStoppedResults requires positive provenance for every arrival. Missing
+// metadata, other news and repeated task identities leave normal routing alone;
+// in particular, two attempts of one task are not a stopped-only batch.
+func (a *Agent) onlyStoppedResults(asked string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.turnNonTaskNews || len(a.turnResultTags) == 0 {
+		return false
+	}
+	seen := make(map[uint64]bool, len(a.turnResultTags))
+	for _, tag := range a.turnResultTags {
+		if tag.ID == 0 || seen[tag.ID] || !tag.State.settled() || !tag.Stopped ||
+			strings.TrimSpace(tag.Request) != strings.TrimSpace(asked) {
+			return false
+		}
+		seen[tag.ID] = true
+	}
+	return true
 }
 
 // applyRouteJudge is the other half of [Agent.readRouteJudge]: the decision,
@@ -766,7 +805,7 @@ func routeJudgeQuestion(asked, answered string) string {
 // to surface features is a keyword rule with a bill attached.
 const routeAheadBrief = `You judge ONE message a person has just typed to a coding assistant, BEFORE it is answered. Nothing has been done yet: you are reading the REQUEST, not a reply. You decide one thing: is this WORK?
 
-WORDS are a question, a discussion, advice, an opinion, a fact, an explanation, a plan somebody asked to read. SMALL WORK is words too, for this purpose: a few tool calls, one obvious edit, a file read and an answer. Handing small work off is slower than doing it, so it is not work.
+WORDS include questions about feasibility, discussion, advice, opinions, facts, explanations and plans somebody asked to read. A polite question that clearly asks you to act now can still authorize work, as the work rule below explains. SMALL WORK is words too, for this purpose: a few tool calls, one obvious edit, a file read and an answer. Handing small work off is slower than doing it, so it is not work.
 
 WORK is research across several sources, changes across several files, a goal with several independent parts, or anything the person would otherwise watch a spinner for. Three shapes of request are almost always work: one message that asks for SEVERAL INDEPENDENT DELIVERABLES, a SWEEP across many files or many sources, and anything whose answer is MINUTES OF TOOL CALLS the person can only sit and watch.
 
@@ -914,11 +953,10 @@ func (a *Agent) routeAhead(ctx context.Context, user userMessage) *routeRace {
 	asked := user.text()
 	if said := strings.TrimSpace(user.said); said != "" {
 		// AND ONLY THEIR HALF OF IT. What the model reads is sometimes the
-		// person's sentence with an instruction the SESSION wrote in front of it
-		// — a draft they marked as standing is the one door that does this
-		// (standing_mark.go) — and [userMessage.said] is the half they typed. A
-		// judge shown the instruction would be judging the session's own words,
-		// which is the same law the wake check above keeps.
+		// person's sentence with words the SESSION wrote beside it — the plan
+		// digest is one (plandigest.go) — and [userMessage.said] is the half
+		// they typed. A judge shown those words would be judging the session's
+		// own, which is the same law the wake check above keeps.
 		asked = said
 	}
 	// THE FLOOR IS THE ASK. A trivial verb is never worth a raced yes, and
@@ -1062,7 +1100,11 @@ func (a *Agent) askRouteAhead(ctx context.Context, asked string) (routeVerdict, 
 func (a *Agent) confirmRouteAhead(ctx context.Context, asked string) (routeVerdict, bool) {
 	ctx, done := context.WithTimeout(ctx, routeRaceConfirmWindow)
 	defer done()
-	verdict, ok := a.putRouteQuestion(ctx, roles.RoleRouterConfirm, "", routeAheadBrief, routeAheadQuestion(asked), asked)
+	// THE FLOOR IS THE CONVERSATION'S MODEL. The confirm is a background seat
+	// (internal/roles' background.go): it no longer reads the crew's planner
+	// row, so the empty floor this call used to pass would leave it no model
+	// and the look-ahead would silently never be asked.
+	verdict, ok := a.putRouteQuestion(ctx, roles.RoleRouterConfirm, a.Model(), routeAheadBrief, routeAheadQuestion(asked), asked)
 	return verdict, ok && verdict.Work
 }
 
@@ -1121,6 +1163,12 @@ func (a *Agent) confirmRouteAhead(ctx context.Context, asked string) (routeVerdi
 // things this function decides — a done-condition, a place on the ground
 // ladder, a name, a width to arm — are the things a quick node does not have.
 func (a *Agent) launchRouteTask(hub *eventHub, verdict routeVerdict, title string, drawn drawnDivision, ahead *nameAhead) (string, uint64) {
+	return a.launchRouteTaskTold(hub, verdict, title, drawn, ahead, true)
+}
+
+// launchRouteTaskTold is [Agent.launchRouteTask], saying the told-after line
+// only when tell is set: a hand-over has already said its own.
+func (a *Agent) launchRouteTaskTold(hub *eventHub, verdict routeVerdict, title string, drawn drawnDivision, ahead *nameAhead, tell bool) (string, uint64) {
 	// THE LAST LINE OF THE FLOOR (spawnfloor.go). Both roads into this function
 	// already return above on a one-command ask; a reserved id for work that
 	// must not start would be the floor leaking a node number into a conversation
@@ -1139,6 +1187,7 @@ func (a *Agent) launchRouteTask(hub *eventHub, verdict routeVerdict, title strin
 		// written by a judge that read their turn and summarised it, so the node
 		// would otherwise open on a summary of a summary.
 		request: a.taskRequest(),
+		source:  a.bornSource(), sourceCaptured: true,
 		// AND WHERE THOSE WORDS LIVE, the same pointer every other door sets
 		// (task_brief.go). The checkpoint road reaches here through
 		// [Agent.handOverRunningTurn] and does not build a spec of its own, so
@@ -1203,7 +1252,9 @@ func (a *Agent) launchRouteTask(hub *eventHub, verdict routeVerdict, title strin
 	// the rest, on the rail.
 	said := "this looked like work, so task " +
 		strconv.FormatUint(id, 10) + " " + word + ": " + spec.title
-	hub.send(Event{Kind: EventNotice, Text: said})
+	if tell {
+		hub.send(Event{Kind: EventNotice, Text: said})
+	}
 	return said, id
 }
 

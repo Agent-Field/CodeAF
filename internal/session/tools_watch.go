@@ -63,8 +63,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -72,7 +70,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
-	"github.com/Agent-Field/codeaf/internal/processgroup"
+	procexec "github.com/Agent-Field/codeaf/internal/executor"
 )
 
 const (
@@ -212,8 +210,11 @@ type watchState struct {
 // sentence here is paid dozens of times in one task while the prose above it is
 // free. Every rule the long version stated survives; what went is the worked
 // examples and the second telling of what the `on` field already says. The
-// boundary with `stand` stays in full, because that one is a defect a real
-// model made (standing_boundary_test.go pins the words).
+// boundary with automations stays in full, because that one is a defect a real
+// model made: it reached for a watch to keep looking after the window closed.
+// The boundary names the IDEA and not the verb, because `watch` rides belts
+// that `automation` does not (a task's), and a description naming a tool its
+// belt lacks is the lie the absence law exists to prevent.
 //
 // The concurrency limit is INTERPOLATED, never typed: [watchMaxConcurrent] is
 // what claimWatch actually enforces and a digit here would be the second copy
@@ -225,10 +226,10 @@ type watchState struct {
 // sentence on every request of every turn is four bills for one rule, so it is
 // stated once on the page (prompts/system.md) and nowhere on the belt. What
 // stays here is the contract: the timer, the batching, the ceiling, and the
-// boundary with `stand`. The silent first tick moved UP from the `on` field
+// boundary with automations. The silent first tick moved UP from the `on` field
 // because it is true of every mode but one and belongs to the tool rather than
 // to the choice of mode.
-var watchDescription = "Run a command on a timer and hear only when there is news. A background job (jobs lists, kills and prints every tick); updates batch at the turn boundary, never mid-turn, and tick one is a silent baseline except on always. At most " + strconv.Itoa(watchMaxConcurrent) + " at once. A WATCH DIES WITH THIS CONVERSATION; what must keep looking AFTER this window is closed is `stand`'s."
+var watchDescription = "Run a command on a timer and hear only when there is news. A background job (jobs lists, kills and prints every tick); updates batch at the turn boundary, never mid-turn, and tick one is a silent baseline except on always. At most " + strconv.Itoa(watchMaxConcurrent) + " at once. A WATCH DIES WITH THIS CONVERSATION; what must keep looking after it closes is an automation."
 
 // Every bound in the schema is INTERPOLATED from the constant the parser clamps
 // against ([parseWatchArguments]), for the one-source-of-truth law's reason: a
@@ -272,7 +273,7 @@ func (a *Agent) watchTool() bare.Tool {
 		Execute: func(ctx context.Context, args json.RawMessage) (string, bool, error) {
 			spec, problem := parseWatchArguments(args)
 			if problem != "" {
-				return problem, true, nil
+				return rejectToolArguments(ctx, problem), true, nil
 			}
 			started, err := a.jobs.startWatch(spec)
 			if err != nil {
@@ -527,6 +528,8 @@ func (r *jobRegistry) runWatch(ctx context.Context, cancel context.CancelFunc, w
 	// Code 0: a watch has no exit status of its own to report. Its ending was
 	// either asked for (settle reads that and says "killed") or already said in
 	// a note, and statusText renders the rest as "stopped".
+	r.delivering.Add(1)
+	defer r.delivering.Add(-1)
 	r.settled(watched, 0)
 }
 
@@ -651,6 +654,9 @@ func (r *jobRegistry) watchTick(ctx context.Context, watched *job, spec watchSpe
 // and the failure line is both part of that output (a command that starts
 // failing IS news) and the identity the failure streak counts.
 func (r *jobRegistry) runTick(ctx context.Context, spec watchSpec) (string, string) {
+	if err := markTaskStorageUncertain(r.workspace); err != nil {
+		return "", "(could not record watch writer uncertainty: " + err.Error() + ")"
+	}
 	// Two bounds, and the tighter one wins: never longer than the interval, so
 	// ticks cannot pile up on each other, and never longer than a minute, so a
 	// watch on an hourly timer cannot sit inside one hung run for an hour.
@@ -661,31 +667,27 @@ func (r *jobRegistry) runTick(ctx context.Context, spec watchSpec) (string, stri
 	tickCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	shell, shellArgs := jobShell()
-	process := exec.CommandContext(tickCtx, shell, append(shellArgs, spec.command)...)
-	process.Dir = r.workspace
-	process.Env = os.Environ()
-	// A new SESSION rather than a bare process group: the group-kill below is
+	shell, shellArgs, shellErr := jobShell(spec.command)
+	if shellErr != nil {
+		return "", shellErr.Error()
+	}
+	// A new SESSION rather than a bare process group: the group-kill is
 	// unchanged (a session leader leads its own group), and a tick's child that
 	// opens /dev/tty is refused rather than drawing on the person's frame
-	// (jobs.go states the measured case).
-	processgroup.ConfigureDetached(process)
-	// The timeout kills the whole GROUP, not just the shell: a tick that ran
-	// `sleep 600 | grep x` leaves two processes, and killing the parent alone
-	// would leak the rest of them once per tick, forever.
-	process.Cancel = func() error {
-		_ = processgroup.Kill(process.Process.Pid)
-		return nil
-	}
-	// And the wait is bounded too, because output is copied from a pipe a
-	// grandchild may still hold open after its parent died.
-	process.WaitDelay = 2 * time.Second
-
+	// (jobs.go states the measured case). The timeout kills the whole GROUP,
+	// not just the shell: a tick that ran `sleep 600 | grep x` leaves two
+	// processes, and killing the parent alone would leak the rest of them once
+	// per tick, forever. And the wait is bounded too, because output is copied
+	// from a pipe a grandchild may still hold open after its parent died.
 	var captured bytes.Buffer
-	process.Stdout = &captured
-	process.Stderr = &captured
-
-	err := process.Run()
+	res, err := r.runner(r.workspace).Exec(tickCtx, procexec.ExecRequest{
+		Argv: append([]string{shell}, shellArgs...), Env: bare.StreamingEnv(),
+		Group: procexec.GroupSession, WaitDelay: 2 * time.Second,
+		Combined: true, Stream: true,
+	}, func(c procexec.Chunk) { captured.Write(c.Data) })
+	if res.Status != "" {
+		err = res.Failure()
+	}
 	output := captured.String()
 	switch {
 	case tickCtx.Err() == context.DeadlineExceeded:

@@ -40,6 +40,7 @@ const (
 	briefMakeHeading   = "WHAT TO PRODUCE"
 	briefDoneHeading   = "DONE WHEN"
 	briefCopyHeading   = "THE FOLDER THIS WORK IS ABOUT, AND YOUR OWN COPY OF IT"
+	briefOwnHeading    = "YOUR OWN FOLDER"
 	briefOriginHeading = "THE PERSON'S ORIGINAL MESSAGE"
 )
 
@@ -259,6 +260,7 @@ func composeBriefScoped(scope briefScope, role briefRole, request, work, deliver
 	// what done means.
 	assignment := []briefPart{
 		{briefCopyHeading, briefCopyRule, stated},
+		{briefOwnHeading, "", own.ownFolderNote()},
 		{briefWorkHeading, "", work},
 		{briefMakeHeading, "", deliverable},
 		{briefDoneHeading, "", acceptance},
@@ -298,6 +300,8 @@ func composeBriefScoped(scope briefScope, role briefRole, request, work, deliver
 	order := append([]briefPart{ask}, assignment...)
 	if scope.planBorn() {
 		ask.rule = briefBackgroundRule
+	}
+	if scope.planBorn() {
 		order = append(append([]briefPart{}, assignment...), ask)
 	}
 	order = append(order, record...)
@@ -372,6 +376,11 @@ type taskCopy struct {
 	// the ground's to bind, and only what that rule leaves behind may be
 	// considered as another task's tree.
 	trees string
+	// reads is the ground this task only reads, from a folder of its own
+	// ([TaskModeReference]): the home folder or one holding it, or a repository
+	// its contract named no file to make or change in. It binds nothing: the
+	// folder is not a copy.
+	reads string
 }
 
 // newTaskCopy is the ONE PLACE A FOLDER IS SPELLED FOR THIS TYPE, and it exists
@@ -643,6 +652,19 @@ func copyOnto(ground string, mode TaskMode, dir string, place Place) taskCopy {
 	switch mode {
 	case TaskModeWorktree, TaskModeMirror:
 		return newTaskCopyOf(ground, dir, place.Work(), place.Trees())
+	case TaskModeReference:
+		// A REFERENCE WORKER IS TOLD ITS GROUND IS NOT ITS FOLDER, whatever the
+		// ground is. It used to be told only over the home folder. Measured
+		// 2026-11-23: a task whose proposal gave a repository as its ground,
+		// and whose brief named no file by path, was a reference; its worker
+		// woke in an empty folder, built the whole project there, and reported
+		// it "integrated", and the conversation told the person to run it from
+		// the repository, where nothing had changed.
+		own := standingOn(dir)
+		if canonicalPath(cleanFolder(ground)) != canonicalPath(cleanFolder(dir)) {
+			own.reads = cleanFolder(ground)
+		}
+		return own
 	}
 	return standingOn(dir)
 }
@@ -852,6 +874,23 @@ func (c taskCopy) note(sections ...string) string {
 			c.dir + "."
 	}
 	return note
+}
+
+// ownFolderNote tells a worker that only reads its ground where its output
+// belongs, since the task was given no copy to work in and a person has to find
+// what it made.
+func (c taskCopy) ownFolderNote() string {
+	if c.reads == "" {
+		return ""
+	}
+	return taskReadsNote(c.reads, c.dir)
+}
+
+// taskReadsNote is the one sentence a worker that only reads its ground is
+// given, for a node and for a run alike.
+func taskReadsNote(ground, dir string) string {
+	return ground + " is yours to read, not to change. Everything you make goes in " + dir +
+		", your own folder, and stays there: nothing you make reaches " + ground + ". In your report, say where in that folder the results are, and never say the work is in " + ground + "."
 }
 
 // names answers whether EITHER folder this map moves is spelled as a whole path
@@ -1091,9 +1130,9 @@ func (a *Agent) taskRequest() string {
 // no person typing, so it INHERITS the origin of the task it was handed out
 // by. THE POINTER IS AN ADDRESS, NOT INHERITED CONTEXT: a nested task still
 // points at the human's journal, never at its own, and THE BRIEF REMAINS THE
-// CONTRACT. A standing firing has a journal and no person turn, so its spec
-// carries an empty origin and every part under it inherits that emptiness
-// rather than a guessed pointer at the run folder.
+// CONTRACT. An InTask session with no node behind it has no person turn to
+// point at, so its spec carries an empty origin and every part under it
+// inherits that emptiness rather than a guessed pointer at a run folder.
 func (a *Agent) taskOriginRef() taskOrigin {
 	if a.config.InTask {
 		if parent := a.graph().node(a.config.taskID); parent != nil {

@@ -27,7 +27,7 @@ import (
 // why an end event paired by one rule out in the conversation and another in
 // there: every event kind added since had to be wired twice, and the second
 // wiring is the one nobody remembers. The copies are gone
-// (docs/design/lens/DESIGN.md, Decision 1), and a surface that needs the
+// , and a surface that needs the
 // reducer to do something extra installs a [feedHooks] function instead; it
 // does not write a second reducer, which agrees with this one on the day it is
 // written and drifts from it by the next wave.
@@ -302,6 +302,8 @@ func (f *feed) ingestStream(ev session.Event, lump bool) {
 			if n := len(f.entries); n > 0 && f.entries[n-1].kind == entryNote {
 				f.entries[n-1].carried = true
 			}
+		} else if ev.Told {
+			f.toldNote(ev.Text)
 		} else {
 			f.note(ev.Text)
 		}
@@ -759,7 +761,7 @@ func (f *feed) claimAnnounced(ev session.Event) int {
 // is left, exactly as it is for an announcement ([feed.claimAnnounced]).
 //
 // It is the law on BOTH surfaces as of the lens design's ruling 3
-// (docs/design/lens/DESIGN.md). The chat took the oldest row of that name and
+// . The chat took the oldest row of that name and
 // nothing else, which is right by convention and wrong half the time the
 // convention does not hold: two `bash` calls running at once resolve in whatever
 // order they finish, and the room already had to solve this because its page can
@@ -1349,11 +1351,21 @@ func (f *feed) reserveResponseContinuation() {
 //
 // IT ASKS ABOUT THE LAST ENTRY AND NEVER ABOUT THE WHOLE TRANSCRIPT. Anything at
 // all landing in between — an answer, a tool call, another note — puts the
-// repeat in a new place, where it is news again: "nothing stands here yet" under
-// the reply that just talked about standing orders is a different sentence from
-// the one four lines up, and a transcript that swallowed it would be answering a
+// repeat in a new place, where it is news again: "nothing made yet." under the
+// reply that just talked about making files is a different sentence from the
+// one four lines up, and a transcript that swallowed it would be answering a
 // deliberate command with silence.
 func (f *feed) note(text string) { f.noteWritten(text, false, nil) }
+
+// eachLine says every line of a notice as a note of its own. A door's notice is
+// one sentence to a line, and a note is one row of a sentence.
+func eachLine(text string, say func(string)) {
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			say(line)
+		}
+	}
+}
 
 // toldNote is a note ADDRESSED TO THE PERSON: same dim line, same door, and the
 // work chip may not swallow it ([entry.told]). Explicit user-directed notices
@@ -1543,6 +1555,15 @@ func (f *feed) failureNote(err error, service string) string {
 	}
 	if paused, ok := provider.PlanPauseFrom(err); ok {
 		return provider.PlanPauseSentence(paused.Reset, paused.OverflowDoor)
+	}
+	// THE ORGANIZATION'S OWN LIMIT IS SAID AS IT WAS WRITTEN. A hosted chat at the
+	// limit the organization set gets a finished sentence from the organization's
+	// model door; behind a service name and "the account cannot pay" it blamed the
+	// vendor for a limit the vendor never set (provider/orgdoor.go).
+	if refusal, ok := provider.RefusalFrom(err); ok {
+		if said, own := refusal.OrgLimitWords(); own {
+			return said
+		}
 	}
 	if said, ok := cannotPayWords(err); ok && strings.TrimSpace(service) != "" {
 		return serviceCannotPayWord(service, said)

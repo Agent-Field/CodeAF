@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/cellstore"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -27,6 +28,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/testutil"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
 
@@ -47,9 +49,14 @@ import (
 // itself is deliberately left alone: this package draws `~` in front of paths
 // and those readings are about the real one.
 func TestMain(m *testing.M) {
+	// Loopback fixtures stand in for hosted providers, including their retry policy.
+	if _, pinned := os.LookupEnv(config.EnvResponsePatience); !pinned {
+		os.Setenv(config.EnvResponsePatience, "1")
+	}
 	startCmdProfile()
 	surfaceTick = harnessTick
 	code := runTests(m)
+	cellstore.StopSpawned() // no engine daemon outlives the run
 	writeCmdProfile()
 	// A DEADLINE-DROPPED COMMAND LEAVES A GOROUTINE PARKED on a channel nobody
 	// will write to; an owner-proven empty waiter is never started. The count is
@@ -103,6 +110,13 @@ func waitOut(cmd tea.Cmd) tea.Msg {
 // temporary root is still removed on the way out — os.Exit runs no deferred
 // call.
 func runTests(m *testing.M) int {
+	if err := testutil.CanonicalizeTempRoots(); err != nil {
+		fmt.Fprintf(os.Stderr, "tui3 tests: %v\n", err)
+		return 1
+	}
+	// The scratch roots were read at package initialisation, before the
+	// temporary folder took its physical spelling; fixtures now live under it.
+	homeScratchRoots[0] = filepath.Clean(os.TempDir())
 	root, err := os.MkdirTemp("", "codeaf-tui3-test-home-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tui3 tests: no temporary state root: %v\n", err)
@@ -165,11 +179,6 @@ type fakeAgent struct {
 	// levels is the reasoning strength held per model id, the session's own map
 	// as far as the surface can see it (internal/session's agent.go).
 	levels map[string]string
-	// marked is every sentence that went through the MARKED door — the typed
-	// command that means "keep this true" (standmark.go). It is kept beside `sent`
-	// rather than folded into it because which door a message took is the whole
-	// question those tests ask.
-	marked []string
 	// queue is the session side of the follow-up queue (followup.go), held in
 	// step with the surface's: a take-back the surface drew without this queue
 	// losing the message would be a removal the session never made.
@@ -532,6 +541,7 @@ const harnessTickSymbol = "github.com/Agent-Field/codeaf/internal/tui3.harnessTi
 // paying the old price.
 var blockingCommands = []string{
 	"waitDesign",
+	"waitErrand",
 	"waitEvent",
 	"waitGuestNotices",
 	"waitGuestQuestions",
@@ -767,21 +777,6 @@ func resolveThroughLanes(agent any, answer session.Answer) error {
 			return nil
 		}
 		door.ResolveConnect(answer.Ref, key == "1")
-		return nil
-	case session.QuestionStanding:
-		door, ok := agent.(standingAgent)
-		if !ok {
-			return errNoSuchLane
-		}
-		if words := strings.TrimSpace(answer.Words()); words != "" && key == "" {
-			door.ResolveStanding(answer.ID, session.StandingAnswer{Change: words})
-			return nil
-		}
-		action, found := session.AnswerFromKey(session.QuestionStanding, key)
-		if !found {
-			return errNoSuchLane
-		}
-		door.ResolveStanding(answer.ID, action.Standing)
 		return nil
 	}
 	return errNoSuchLane
@@ -2002,8 +1997,8 @@ func TestNewOnAFreshConversationReplacesIt(t *testing.T) {
 		t.Fatalf("replacing a fresh conversation left %d open", a.openCount())
 	}
 	got := plain(frame(a))
-	if !strings.Contains(got, "new session · /tmp/next.jsonl") {
-		t.Fatalf("/new has to name the file:\n%s", got)
+	if !strings.Contains(got, "new conversation · lab") {
+		t.Fatalf("/new has to name the project:\n%s", got)
 	}
 }
 

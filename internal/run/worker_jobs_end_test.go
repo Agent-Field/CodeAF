@@ -1,3 +1,6 @@
+//go:build !windows
+
+// K6: these tests exercise Unix signals or the Unix-only senior-dev helper.
 package run_test
 
 import (
@@ -45,7 +48,7 @@ func TestBashWorkerStopsItsJobsWhenItsTaskEnds(t *testing.T) {
 			return textReply(""), nil
 		},
 	}}
-	worker := run.NewBashWorker(store, workspace, "test/model", "", seat)
+	worker := run.NewBashWorker(store, workspace, "test/model", seat)
 	_, _ = worker.Run(run.WithStepsPerTask(ctx, 9), *store.Task(store.RootID()))
 
 	data, err := os.ReadFile(marker)

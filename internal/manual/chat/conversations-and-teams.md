@@ -1,44 +1,66 @@
 # Conversations and teams
 
-## The conversations view (the wall): every open conversation at once
+## All, team overlays, Teams dropdown and stable tabs
 
-To see all your conversations at once, open the **conversations view**: every conversation
-this window has open, as a grid of live tiles, so you can see at a glance which ones are working, which are waiting on you
-and which are at rest, and go to any of them with one press. It is also where you group
-conversations into **teams**.
+Ordinary Home, saved-session and conversation-switcher navigation opens the original conversation
+with no team overlay selected. Clearing the team's visual overlay does not end
+membership, change reporting authority, or stop background work.
+The composer has no team-recipient hint and the sidebar uses the ordinary task view.
 
-Open it any of these ways:
+With no overlay, the strip shows **Teams ▾**, even before you have a team. Selecting a team replaces it with a coloured
+team chip and a separate **x**. Click the name to switch teams; click x to remove the
+overlay and restore ordinary Chats. Clearing selects **All teams** in Teams without
+changing membership or background work. The dropdown lists actual teams, with no **None** option,
+and, with no team selected, ends with **+ New from this session**, which makes a team of the conversation in front.
+The **▦ All** button still opens the independent conversation grid.
 
-- `alt+v` from anywhere in a conversation (on a Mac keyboard that is not sending alt,
-  `option+v` types `√`, and that works too)
-- `/wall`
-- `▦ All` at the right end of the row under the message box, drawn once a
-  second conversation is open (the word goes first when the row is narrow)
-- `▦ All` on the tab strip, after the new-chat `+` (not drawn under 60 columns). The strip
-  is the second line of a chat, not of a place, so from home or teams use `alt+v` or `/wall`
+The Teams dropdown is the only team selector in Chats; there are no membership buttons
+below the strip. Choosing a team restores that team's last conversation and selects the
+same team in the Teams sidebar. Selecting a team in Teams selects its Chats overlay
+without opening a conversation from the overview. Returning through the Chats navigation
+word retains that selection and restores its conversation. Clearing the overlay in Chats selects the All teams
+overview. All teams in Teams selects the All teams overlay when the optional global
+manager exists; otherwise Chats remains without an overlay. Following a member or interaction from
+Teams selects its originating overlay, including conversations shared by several teams.
 
-Close it with `alt+v` again, `esc`, the `‹ Back` button at the bottom left, or a press on
-the strip's `▦ All`. Nothing you do in the view ends any work: closing a tile closes its
-view in this window, and the conversation keeps running.
+An overlay shows every member as a tab, manager first, using aliases. Saved members have tabs
+before this window attaches their conversations; selecting one opens it and reports unavailable
+or locked sessions honestly. Team tabs have no close action: `ctrl+w` keeps them visible and
+points to removal in Teams. Without an overlay, ordinary tab close never removes membership.
 
-The view and the tab strip show **what is open in this window**. The title bar says so,
-`Conversations · open in this window`, or `open in this window · in harbor` while a team is
-shown, and counts what is running, what needs you and how many are open here. A team's
-members that this window does not have open are not tiles and not tabs; while the shown team
-has any, the title bar carries one quiet button, `2 more in harbor · Open them` (or `r`), that
-resumes them in the background, so they arrive as tiles and tabs while the conversation in
-front and your focus stay where they are. When every member is open the button is not there. Under it is the **Teams** row, which ends in `✦ Organize` while every conversation is
-shown, and at the bottom a toolbar with `Filter /`,
-`New team s`, `Columns − +` and `Help ?`. While the pointer rests on any control, the middle
-of the toolbar says in one dim line what it does and which key does the same; on a narrow
-window `Columns` and the other buttons step aside for that line so it is always whole, and
-come back when the pointer leaves. Pointing at `▦ All` says `The grid of your open tabs, and
-your teams · alt+v`; pointing at a square of the tabs dock under the box names that
-conversation (see below).
+Each overlay remembers selection and strip browsing separately. Drafts and reading positions
+belong to the conversation and are shared across overlays. New members do not steal focus.
+Removing the selected membership selects the nearest remaining tab; if none remain, the view
+returns to ordinary Chats. Narrow strips keep their scroll arrows and a fixed `▦ All` grid button.
 
-**`▦ All` and the `chats` place are two different doors.** `chats` on the top line is the
-place: every conversation, one at a time, with the tab strip over it. `▦ All` is this view:
-the tabs this window has open, all at once, as a grid.
+## The conversations view (the wall): how do I see all my conversations at once?
+
+The **conversations view**, opened with `/wall` or `alt+v`, shows every saved, non-deleted conversation,
+including dismissed tabs and older archived conversations. It reads the same catalog
+as `alt+k`, without the switcher's visible-row limit. Browsing saved cards never
+starts work or opens their tabs. Live held conversations update; other cards show
+saved previews. Over a hosted connection, saved previews may be unavailable.
+
+## All — the tabs in this view
+
+The permanently right-aligned **`▦ All`** button opens a grid of the conversation
+tabs in the current strip, including tabs hidden by horizontal overflow. It does
+not add older saved chats, dismissed normal tabs or chats open only in another
+window. With a team selected, it shows that team's tab row, including its manager;
+without a team, it shows the normal open conversation tabs. Work-room tabs and
+an untouched new-chat placeholder are not conversation cards.
+
+The dock's `▦ All` opens the same view. Its heading says `Conversations · open tabs`, followed by the selected
+team's name when applicable. The hover hint is
+`The grid of tabs in this view`. Use `/wall` or `alt+v` (also `√` on some Mac
+keyboards) to browse the full saved library instead.
+
+Cancel with `esc`, `Back`, or `▦ All` to restore the conversation and draft.
+Opening a card in All keeps the selected team; opening a card from the full Chats
+library enters ordinary Chats. Closing a normal tab removes its card from All;
+it remains saved in the full library, and running work continues. Team tab membership follows
+the selected team's strip. The toolbar offers `+ New team s`, `Filter /`,
+`Columns − +`, `Help ?` and `Back`.
 
 ## The tabs dock under the message box
 
@@ -51,11 +73,11 @@ while it is idle. Amber is only for waiting on you. One open conversation draws 
 Rest the pointer on a square and that square takes the hover ground. The hint line says
 `Go to Shipping the parser · running · click`, with `waiting on you` or `idle` in the
 middle. On the square in front it says `Shipping the parser · you are here`. On `▦ All`
-it says `The grid of your open tabs, and your teams · alt+v`, as the strip's `▦ All` does,
+it says `The grid of tabs in this view`, as the strip's `▦ All` does,
 and the hover ground covers the glyph and the word together: they are one button.
 
 A press on a square goes to that conversation and does not open this view. A press
-anywhere on `▦ All` opens the conversations view, the same as `alt+v`. A press on the
+anywhere on `▦ All` opens the current strip's grid. A press on the
 square in front does nothing. On a narrow row the word `All` is the first thing to
 go, leaving `▦`. The squares stay, then fewer of them with a `+N`, then the dock is not drawn.
 
@@ -77,7 +99,7 @@ A tile reads top to bottom:
   same as the conversation itself
 - a small **activity line** on the bottom border while there is activity to show
 
-A conversation this window can only show as a snapshot (over a shared connection only the one
+A conversation this window can only show as a saved copy (over a shared connection only the one
 in front is live) says `seen 6m ago` and draws no spinner.
 
 **A tile that needs you** has the amber border, the only amber in the view, and its body ends
@@ -86,13 +108,12 @@ title bar's `needs you` count does the same when pressed.
 
 ## Pointing, focusing and opening a tile
 
-A press on a tile opens its conversation, the way a thumbnail opens its window. The tile
-grows into the frame for a moment while the conversation is already live under it, so a key
-typed at once lands in its box.
+A press on a tile opens its conversation immediately, with no expansion animation.
+The first frame shows the full chat and its composer.
 
 The pointer resting on a tile lights it and turns its bottom border into its **action row**:
 
-`Open ↵ ── Select ␣ ── Teams m ── Close x`
+`Open ↵ ── Select ␣ ── Close x`
 
 `Open` becomes `Answer` on a tile waiting on you. The keyboard has its own **focus**, drawn as
 a heavy border; the arrows (or `h j k l`) move it, and the pointer never does. The focused tile
@@ -100,74 +121,59 @@ shows its action row too.
 
 ## Selecting several conversations
 
-`space` (or `Select` on a tile) picks the focused conversation. Once one is picked, the view is
-in **selection mode**: every tile shows its box, `☐` or `☑`, and a press anywhere on a tile
-picks it or puts it back instead of opening it.
+`space` (or `Select` on a tile) picks the focused conversation. Once one is picked, every
+tile shows its box, `☐` or `☑`, and a press toggles its selection instead of opening it.
 
-While anything is picked, a tray rises over the bottom of the grid:
-`2 selected   Make team s   Add to… ▾   Close views   Clear esc`.
-
-- **Make team** starts a new team from the picked conversations
-- **Add to…** opens the teams list for all of them
-- **Close views** closes their views in this window; the work keeps running, and one with
-  work in flight is asked about first
-- **Clear** (or `esc`) unpicks them all
+The tray offers `Create team` and `Clear esc`. Outside explicit New team selection, it also
+offers `Close views` when a picked conversation has an open tab. Closing views removes those
+tabs; the work keeps running, and work in flight is asked about first. Saved conversations
+stay in the grid. Clear or `esc` unpicks them all. During New team selection, cards offer only
+selection controls, including cards waiting for an answer.
 
 ## Teams: named groups of conversations
 
-A **team** is a group of conversations you name, like `harbor` for everything about one
-project. A conversation can be in any number of teams: a team is a grouping, not a place a
-conversation lives. Showing a team narrows both the conversations view and the **tab strip**
-to its members that are open in this window, and nothing else changes: no conversation is
-opened, closed or stopped. A team's whole membership, open here or not, lives on the team:
-each segment of the Teams row counts the members open here, and resting the pointer on it
-says both, `harbor · 1 open here · 3 members`.
+A **team** is a named group of conversations, such as `harbor`. A conversation can belong
+to several teams. The Chats overlay shows all the selected team's members, manager first;
+the `▦ All` grid shows the conversation tabs in that selected team's strip.
 
-**Making a team.** Press `s` (or `+ New team` on the Teams row, `Make team` in the tray, or
-`+ New team…` in a tile's teams list). With nothing picked, the team starts with the focused
-conversation. A card opens with a name and a colour already chosen:
+Create a team with **+ New team** below the Teams sidebar list. **+ Add subteam** beside
+Add chat creates one under the selected team. A dedicated dialog over Teams offers Name,
+Colour, and an optional searchable Name/Project member list. Click several rows to select them;
+filters keep earlier selections. Leave the list unselected to create an empty team and use
+Add chat afterward. `tab` changes fields, arrows move through members or colours, `space`
+selects the highlighted member, `enter` creates, and `esc` cancels. Manager assignment stays
+separate. Duplicate team names are refused; Rename is in Settings.
 
-- if the conversations all sit in **one project folder**, the name is that folder's name
-- otherwise a pleasant word is there at once, and codeaf asks the model you use for names
-  (the same cheap one that names conversations) once, over the conversations' titles, for a
-  one to three word name; `naming…` shows beside the field while it asks. What comes back
-  replaces the word only if you have not started typing, and if it fails or takes more than five
-  seconds the word stays
+## Create a team from conversation cards in Chats
 
-Type to replace the name, `ctrl+r` for another word and colour, `←` `→` to pick among the
-colours offered, `enter` to create it or `esc` to put the card away. After that the name
-changes only when you change it, in the team's settings.
+In Chats, open **▦ All** and click **+ New team** (or press `s`). The grid enters selection
+mode with no conversation automatically picked. Card clicks and `space` toggle members;
+filtering keeps selections hidden by the filter. Click **Create team** or press `enter` to
+name the team and choose its colour. Zero selections creates an empty team. The naming card
+suggests a name; typing replaces the suggestion, `ctrl+r` shuffles it and its colour, and
+arrows change colour. `enter` creates and opens the new overview in Teams, without resuming
+its members. `esc` cancels naming, then selection, then the grid. Cancelling does not change
+memberships or the conversation's draft. Both creation routes use the same saved catalog and
+creation rules.
 
-**Colours.** Each team gets a generated colour, as far from the others' as it can be, and
-never the colours that already mean something here: the amber of a question, the colour of
-running work, the red of a failure and the cursor's accent. A team's colour is drawn as its
-dot, on the tiles it holds, on the rule under the tab strip while it is shown, and on the
-view's `▦` door. On a terminal without enough colours, the dot is the team's first letter.
+Use **+ Add chat** in the team's overview to add an existing conversation or create one.
+Use the member card's **x** to remove that membership with confirmation. Current work finishes,
+and the conversation survives with its other memberships. Assign another manager before
+removing the current one. **Choose AI manager** selects an existing member; to use a new
+conversation, add it first, then choose it. A manager may manage its team's descendants but
+cannot also manage an unrelated team or be both the global and an ordinary team's manager.
 
-**Putting a conversation in and out of teams.** `m`, or `Teams` on a tile, opens a list of
-every team with a box: `☑` in it, `☐` not, `▣` when some of the picked conversations are and
-some are not. A box pressed is saved at once, and so is `+ New team…` at the foot.
+Selecting a team in the Chats dropdown enables its overlay; the chip's x removes it. Starting a new
+conversation while an overlay is selected joins that team; returning to an existing one
+changes no membership. Team colours mark memberships and overlays, not the global grid button.
 
-**Showing a team.** Press its segment on the Teams row, `tab` and `shift+tab` to step through
-the teams, or `1` to `9` for a team by its place (the digit of the team already shown goes
-back to All). Each team keeps its own focus and scroll while the view is up, so looking into
-one team and back to All returns you to where you were. The tab you are on never vanishes from
-the strip: if it is not in the team, it stays at the end.
+## Team settings and teams inside teams
 
-**A conversation started while a team is shown joins it.** `/new`, the strip's `+` and the
-start page, `ctrl+t`, and a folder typed on home all start a new conversation, and it goes into
-the team that is shown. Going back to a conversation that already exists changes no team.
-
-**Team settings.** `e`, the dot on a team's segment, or the `⋯` the pointer brings up where its
-count was, opens the team's **card**: its name, which you edit as you type, its colour,
-**`Inside: harbor ▾`** (which team it sits in; a press opens the Move into… picker), the
-settings it overrides (each one saying where an inherited value comes from) and
-**Close team…**. The **teams page** has the card whole.
-
-**Teams inside teams.** A team can sit inside another. The Teams row stays one flat row and
-names a team inside another with its parent first, `harbor › api`; the team switcher and the
-teams page draw the tree. You move a team on the **teams page** (`m`, Move into…, or a drag in
-its rail) or with `Inside` on its card, and every move can be undone for a few seconds.
+**Settings** at the right of a selected team's overview opens its name, colour, inherited
+settings and overrides. Move a team with
+`m` or a drag in the Teams sidebar; each move can be undone briefly. The sidebar and Chats
+Teams dropdown show the hierarchy. All teams nests smaller subteam cards inside parent cards.
+The grid offers no team settings or hierarchy controls.
 
 ## Moving a conversation between teams is written to Traffic
 
@@ -177,122 +183,89 @@ Moving a whole team under another writes the same kind of line on the team that 
 its new parent. A move that does not go through writes nothing. The manager of a team that
 gained or lost a member is told on its next wake, from the Traffic it already reads.
 
-**Closing a team.** `D` closes the team that is shown: at once, with Undo, when nothing in it
-is running, and with a card offering **Wrap up first**, **Close now** and **Cancel** when
-something is. A closed team leaves the Teams row and the switcher and waits under
-`▸ Closed · N` on the teams page, where it can be reopened, and deleted once you are sure.
-Closing or deleting a team never deletes a conversation.
+**Disbanding a team.** Select it on Teams and choose **Disband** (`c`). The confirmation
+names the selected team and every subteam. The conversation grid has no disband shortcut.
+Current work finishes. Conversations and other memberships survive; lost reporting memberships
+leave conversations independent. The bottom `Show closed` toggle reveals read-only history.
+Disbanded teams cannot be reopened. Permanent team deletion removes team records and history,
+never their conversations. Permanent conversation deletion removes all its memberships instead.
 
 ## Organize: teams suggested for your conversations
 
-While the view shows **All**, the Teams row ends in `✦ Organize`. Press it, or `o`, and a card
-suggests teams for the conversations that are open. Nothing changes until you apply it:
+Choose **All teams** on Teams and press **Organize**. Its card suggests groupings of open
+conversations. Nothing changes until Apply. Suggestions come from two sources:
 
-```
-╭─ Organize ────────────────────────────────────────────────╮
-│  New teams                                                │
-│  ☑ ● codeaf          5  from the folder                   │
-│  ☑ ● nvda research   3  cpu profiling, nvda deep…, 10-K   │
-│  Add to existing                                          │
-│  ☑ ● harbor        + 2  relay audit, footprint table      │
-│                                                           │
-│  about $0.0020                    Cancel esc   Apply ↵    │
-╰───────────────────────────────────────────────────────────╯
-```
+- **Folders:** two or more conversations sharing a project folder become a suggestion
+  named for it. An existing team of that name receives only missing conversations.
+  A folder already held together by one team needs no suggestion. This pass is free.
+- **The naming model:** one request uses conversation titles, folders and current teams
+  for other groupings or additions. Folders win disagreements. It has ten seconds;
+  `thinking…` shows while it works, and its reported usage cost appears below when known.
 
-The suggestions come from two places:
+When no naming role is set, the app uses the model you chose and the terminal uses the
+conversation’s model; organizing never refuses for want of a naming role.
+If the model is unavailable, the card shows `suggestions from folders only`. With no
+suggestions it says `Everything is organized` beside Close. Rows start selected.
+Arrows move; space or a press toggles; enter or Apply takes the selected suggestions.
+Escape, Cancel or a press outside leaves everything unchanged. New teams use the offered names and colours.
 
-- **Folders.** Conversations that share a project folder, two or more of them, are suggested
-  as a team named after the folder (`from the folder`). If a team already has that name, the
-  ones it is missing are suggested for it instead, and a folder whose conversations are
-  already together in one team is left alone. This part is free and always the same.
-- **The model you use for names**, asked once per press (the same cheap one that names
-  conversations and teams), over the conversations' titles and folders and your teams, for
-  groupings a folder cannot see and conversations that belong in a team you already have.
-  `thinking…` shows while it works, and it is given ten seconds. Where the two disagree the
-  folders win. The line at the bottom says about what the ask cost.
+After Apply, All teams shows **Organized** and offers **Undo** briefly. Undo removes the
+new groups and membership additions from that organization pass. The card may also offer
+**Disband 3 quiet teams** for teams idle for a week with nothing waiting. Apply disbands
+them; Undo does not reopen them. Organization otherwise only adds memberships: it does
+not rename teams or remove conversations. Nothing runs automatically. Press Organize
+again to refresh suggestions. The conversation grid has no Organize or Undo control.
 
-If the model cannot be asked or does not answer, the card shows the folder suggestions alone
-and says `suggestions from folders only`. With nothing to suggest it says
-`Everything is organized` beside a `Close`.
+## The team switcher on the tab strip — the Teams dropdown and + New from this session
 
-Every row starts ticked. `↑` `↓` move, `space` or a press ticks and unticks a row, `enter` or
-**Apply** makes the ticked ones in one go, and `esc`, **Cancel** or a press off the card puts
-it away with nothing changed. A new team gets the name and the colour the card showed; each
-new team's colour is its own. A conversation can be suggested for several teams, as it can be
-in several.
+The dropdown is first on the Chats tab strip. With no overlay its label is **Teams ▾**;
+with one selected it shows that team's name, colour and a separate **x** to clear it.
+The dropdown offers **All teams** when a global manager exists, then the active team hierarchy.
+All teams selects the global-manager overlay; it is separate from the team-agnostic `▦ All` grid.
+A root without a manager or with a known missing manager transcript has no All teams choice.
+The picker has no None option or management actions. With **no team selected**, its last row,
+under a rule, is **+ New from this session**: it makes a team at once with the conversation in
+front as its manager, selects it, and puts `/helpers` and a default ask in the message box,
+replacing what was there (that draft is kept in `/drafts`); enter sends the ask (see *Turn
+this conversation into a team* on the team manager page). So
+the chip is there even with no teams yet; it is absent only over `--host` to an engine without
+teams. With a team selected the row is not offered: it makes a top-level team, and a team inside
+another is `+ Add subteam` on Teams.
+Closed teams are available through Show closed on Teams, not through this picker.
 
-After an Apply the Teams row says what it did for a few seconds, like
-`Organized · 2 new teams, 2 added   Undo`. **Undo**, or `u` while it is there, puts your teams
-back exactly as they were.
-
-When some teams have had no activity for a week and nothing waiting on them, the card also
-offers **Close 3 quiet teams** under `Quiet for a week`, ticked like the rest; Apply closes
-them and Undo reopens them. Apart from that Organize only ever adds: it never renames a team
-and never takes a conversation out of one, so pressing it again is how you refresh the
-suggestions. Nothing runs by itself. The button
-counts the conversations in no team once there are five or more, `✦ Organize 7`, and after a
-run that found nothing to suggest it reads `Organized ✓` until your conversations or teams
-change; it can still be pressed.
-
-## The team switcher on the tab strip
-
-While a team is shown, the tab strip carries a chip naming it, `● harbor ▾`, first on the
-strip and right before the tabs it narrows, with the manager's place after it:
-
-```
-   ● harbor ▾   ◆ Manager ×   Refactor the rail sco… ×   openrouter price scrape ×   +   ▦ All
-```
-
-The chip is a filter over the tabs, so it sits with them. There is no `home` on the strip:
-home is the first place on the top line, over the strip while a chat is in front. The
-strip is not drawn on a place. When the row runs
-short the chip goes, and never the tab in front. With teams but none shown, the chip is a quiet `teams ▾`; with no teams at all there
-is no chip. A press on the
-chip opens the **team switcher** under it, on any page the strip is on, the conversations view
-included:
-
-```
-╭─ Teams ────────────────────╮
-│ ◉ ● harbor              2  │
-│ ○   ● orbit             1  │
-│ ○ ● dock                0  │
-│ ○   All                 3  │
-│     Closed · 2 ▸           │
-│ ────────────────────────── │
-│ − Remove this conversation │
-│ + New team…                │
-│   Team settings…           │
-╰────────────────────────────╯
-```
-
-- a team, or **All**, narrows or widens the strip; the conversation in front stays in front
-  unless it is not in the team, and then the team's first conversation comes forward. The
-  teams are the tree: a team inside another stands indented under it
-- **+ Add this conversation** puts the conversation in front into the team that is shown, and
-  the row turns into **− Remove this conversation**
-- **Closed · 2** is there while you have closed teams: a press opens the teams page with its
-  Closed fold open. A closed team is never one of the switcher's teams
-- **+ New team…** opens the conversations view with the new-team card, the conversation in
-  front already picked
-- **Team settings…** opens the shown team's card, over whatever page you are on
-
-`↑` `↓` move, `enter` chooses, `esc` or a press anywhere off it puts it away.
+Selecting a team restores its conversation and horizontal strip position. A new overlay
+keeps the current conversation if it is a member, otherwise selects the manager first.
+The chip's x restores ordinary Chats and selects All teams in Teams. With no overlay,
+the keyboard starts on the first available team; none of the radio marks is selected.
+`↑` and `↓` move, `enter` chooses, and `esc` or a press
+outside cancels. Long pickers scroll with the arrows or wheel, keeping the selected row visible. On very narrow strips the dropdown gives way to the current tab and
+the fixed right-edge `▦ All` button. The grid button shows the current strip's conversation tabs;
+it keeps the selected overlay.
 
 ## A team's manager
 
-A team can have one **manager**, a conversation that runs the team for you: you talk to it, it
-hands work to the members and tells you where things stand. While a team is shown, the first
-place on the tab strip is the manager's, pinned at the left: a quiet `+ Manager` until there is
-one and `◆ Manager` after; `◆ Make this harbor's manager` in the team switcher or in a tile's
-Teams list makes an existing conversation the manager. The right-hand
-column of a chat in a team has two words, `Tasks` and `Traffic` (what passes in the team). A
-Traffic row reads who it is from and who it is for, then how long ago, `◆ → @scrape +2  Please provide…  2m`, and in
-a member's chat that member is `you` (`◆ → you`, `you → ◆`). A press on the row opens that message in the chat it belongs to. The
-manager's opens on the Traffic, a member's on its tasks, `←` `→` switch them while the column has
-the keyboard, `alt+l` shows or hides it, and `alt+m` goes to the manager. What a manager can do, and how members talk to each other, is on the
-**team manager** page. The **teams page** (`/teams`, `alt+2`) lists every team as a tree
-and puts the chosen team's manager conversation beside it, with what waits on you.
+A **manager** is a conversation that runs the team: you talk to it, it sends work to members
+and reports progress. Teams offers **Choose AI manager** for existing members and **+ Manager**
+when a team has none. In the conversation you are working in, **`+ New from this session`**,
+last in the Teams dropdown, makes a new team with that conversation as its manager, and
+**`/helpers`** asks it to propose helpers for you to accept, change or cancel. Add a new member first when you need a new conversation to replace
+an existing manager. All teams has a dedicated Global manager card. `+ Global manager` creates its optional
+conversation. Its reports are the managers of open top-level teams; subteam managers
+report to their parent. Its card's `x` deletes the global-manager conversation with the
+normal confirmation, preserving every team and its manager. The creation control returns.
+
+In a selected overlay the manager's tab is pinned at the left. It reads `◆ Manager`, or
+`+ AI manager` while there is none. The grid does not pin managers or relabel their tiles.
+`alt+m` goes to the selected team's manager. A manager can manage descendants of its team,
+but cannot manage two unrelated teams. Ordinary memberships in multiple teams are allowed.
+
+A team chat's sidebar offers Tasks and Traffic. A traffic row names its sender and recipient;
+in a member's chat that member reads as `you`. Clicking a row opens the interaction in its
+conversation. `←` and `→` switch the sidebar view, and `alt+l` shows or hides it.
+
+The **team manager** manual describes manager capabilities. Teams (`/teams`, `alt+2`) shows
+member cards, saved updates, recent interactions and decisions waiting on you. Member aliases
+and interaction links open Chats with their originating overlay.
 
 ## What clicking a team name in a chat does, and how team names and handles are links
 
@@ -301,12 +274,11 @@ In a conversation that is in a team, every **handle** of a member of that team, 
 surface's own notes and in a team tool's call such as `team_send @security`. So is a team's
 name where it is written as a team: `team harbor`, `the harbor team` or `"harbor"`. The
 pointer on one puts a ground under it and the hint line says what a press does, like
-`Open @security · santosh dev2 branch code… · click`. A press opens that member, resuming it
+`Open @security · project branch code… · click`. A press opens that member, resuming it
 first when this window does not have it open. A press on a team's name opens the **teams
 page** with that team selected: the rail's cursor on it and the pane showing it. The hint
-says `Open harbor on the teams page · click`. A closed team is selected inside `Closed`, and
-that fold is opened. Over `--host`, against an engine that has no teams doors, the teams page
-cannot open, so the press opens the conversations view on that team instead and the hint says
+says `Open harbor on the teams page · click`. A closed team is selected with Show closed enabled. Over `--host`, against an engine that has no teams doors, the teams page
+cannot open, so the press opens the team-agnostic conversations view instead and the hint says
 so. An `@word` that is no member's handle is left as plain text.
 
 ## Mention a team or another conversation with @
@@ -326,7 +298,7 @@ Choosing a conversation inserts `@handle`, or a short slug of its title when it
 has none, and the row's hint is the full title. After you send, both stay links.
 A press on the team opens the teams page with it selected. A press on the
 conversation opens that conversation. Over `--host`, against an engine with no
-teams doors, a press on the team opens the conversations view on it instead.
+teams doors, a press on the team opens the team-agnostic conversations view instead.
 
 The model receives a short digest of each reference: for a team, its members,
 handles, states and recent traffic; for a chat, its title, its state and an excerpt
@@ -387,11 +359,13 @@ or `no file matches`. After a chosen mention, a space or punctuation such as
 
 ## Where teams are kept
 
-Teams are saved in your profile, in `teams.json`, every time one changes, and never in
-`config.json`. Over `--host` that is the far machine's profile, where the conversations run. A `spaces.json` from an earlier build is read once, its groups keep their
-names, members and colours, and it is renamed to `spaces.json.migrated`. A teams file that
-cannot be read is moved aside as `teams.json.unreadable-<number>` rather than written over,
-so nothing you made is lost.
+Teams are saved in your profile, in `teams.db`, every time one changes, and never in
+`config.json`. Over `--host` that is the far machine's profile, where the conversations run.
+A change writes only the teams it touched, and nothing but a full disk limits how many
+teams, members or briefs the store holds. A `teams.json` or `spaces.json` from an earlier
+build is not read: teams made before the store start over, and the old file is left where
+it is. A teams store that cannot be read is moved aside as `teams.db.unreadable-<number>`
+rather than written over, so nothing you made is lost.
 
 ## The wall said my team was not saved
 
@@ -417,18 +391,11 @@ what its key does.
 | `g`, `G` (`home`, `end`) | First and last conversation |
 | `pgup`, `pgdown` | A screen of rows; the wheel moves one row |
 | `n` | Next conversation waiting on you |
-| `enter` | Open the focused conversation |
+| `enter` | Open the focused conversation; in team selection, name the selected set |
 | `space` | Pick the focused conversation, or put it back |
+| `s` | Begin team selection; with selections, open the naming card |
 | `x` | Close the focused view, or the picked ones; the work keeps running |
-| `m` | The teams list for the focused conversation, or the picked ones |
-| `s` | New team of the picked conversations, or the focused one |
-| `e` | The shown team's card: name, colour, settings, Close team… |
-| `r` | Resume the shown team's conversations that are not open here |
-| `D` | Close the shown team; its conversations stay open |
-| `o` | Organize: suggest teams for your conversations (while All is shown) |
-| `u` | Undo the last Organize, while the Teams row offers it |
-| `tab`, `shift+tab` | Next or previous team, then All |
-| `1` to `9` | That team; its digit again goes back to All |
+| `tab`, `shift+tab` | Next or previous conversation in the grid |
 | `/` | Filter conversations by name; `esc` clears it |
 | `-`, `+` or `=` | Fewer or more columns |
 | `0` | Columns back to automatic |
@@ -437,3 +404,228 @@ In the new-team card: type the name, `ctrl+r` another name and colour, `←` `�
 `enter` create, `esc` cancel.
 
 In the Organize card: `↑` `↓` move, `space` tick or untick, `enter` apply, `esc` cancel.
+
+## Does deleting a team close its conversations?
+
+No. Permanently deleting a team removes the selected team and every descendant record and
+their saved interactions and decisions. Active teams are disbanded first. Their conversations,
+context and current work survive as ordinary sessions. Other memberships survive too.
+The confirmation names every affected team. Deleting a conversation itself is separate:
+`/delete` stops that conversation, deletes its transcript and removes all its memberships.
+
+## Incomplete conversation deletion: retry and recovery
+
+Permanent conversation deletion waits for the conversation and its task-run writers to stop before
+removing records. If they cannot stop within the deletion grace, the transcript and memberships
+remain and you can retry. A local owner without the safe deletion stop capability refuses:
+`This conversation cannot be safely stopped for deletion`. Symlinked task records that point elsewhere are refused before deletion.
+
+After deletion has been committed, a durable cleanup receipt survives any filesystem failure.
+The next local start retries those receipts through the same scope and ownership checks. Home
+keeps a `(deletion incomplete)` row until cleanup finishes, even if its journal has already gone.
+Open that row or use `x` to retry deletion; it cannot reopen the deleted conversation. Pending
+cleanup is omitted from the saved conversation grid and membership pickers.
+
+## Does conversation deletion forget saved memories?
+
+No. Deleting a conversation removes its transcript, task records and team memberships. Memories
+already saved for a user, project or machine remain available, with their source identity.
+Use the Memory tab to forget a saved memory separately. Deleting a team also preserves those memories.
+
+
+## Ask the chat to start another chat on a different model
+
+Ask “start another chat on kimi-k3 to read the README.” Load the `chats` capability group if needed. The `start_chat` tool takes
+`brief`, the complete first message, and `model`, a catalog ID or unique model name.
+Omitting `model` saves the requesting chat's configured model in the new chat.
+When that model is not listed, the new chat runs for now on the replacement the
+requesting chat is using, or else on the first listed model, without saving it.
+An unknown or ambiguous name is refused before any chat opens. The new chat opens behind the current one,
+with its model and approval posture set before its first message. Your focus stays
+in the original chat. Its receipt confirms the request; the terminal reports whether
+it actually opened with `started chat · <model>`, naming the model the new chat runs on. This needs an attached interactive terminal that can open chats; app-only sessions do not offer this tool.
+Only one attached window can claim each request, so delivery to several windows or
+replay does not open copies. A failed launcher is not retried automatically; ask again
+to issue a new request. A new independent chat does not report its answer back here automatically; use a task
+when that is the desired handoff.
+
+For a teammate, the manager's `team_start` also takes `model`, including for a new
+sub-team's manager. Omitting it keeps the profile default. Neither tool rewrites the
+profile or changes the requesting chat's model.
+
+## Do my teams show on my other computer?
+
+Team sharing is on by default for paired computers and needs relay storage approval on the hosted service (Settings → Devices → relay storage). Use
+**Settings → General → share teams**. Sharing includes teams, members, handles, the
+manager and team settings, plus recent Traffic as read-only history. Team changes
+show within a few seconds, even with no chat open. The Teams dropdown, Teams page
+and `@` list refresh without a restart.
+Both computers need to be running codeaf and able to reach the relay. An
+unpaired computer or a computer with sharing off keeps its teams to itself.
+Turning it off on either computer stops sharing between them: that computer
+stops sending and receiving teams and Traffic. What was already exchanged stays,
+including teams and encrypted copies in the vault. Unpaired computers are unaffected.
+The desktop shows another computer's crew grouped and read-only in its chats.
+
+Opening a remote member from terminal Teams raises `Move this chat here?`
+on Home (`move here` moves and opens it; `leave it there` changes nothing).
+By default (`idle handoff` is off by default; turn it on in **Settings → General → idle handoff** or with `CODEAF_IDLE_HANDOFF=1`), selecting a released chat on Home also asks **Move here**. With `idle handoff` on, selecting a released chat on terminal Home (`enter`), or opening a
+`can_open` row via `agents.open` in the app, opens it directly with no
+Move-here step; a live hold or a lapsed hold still asks, including when its holder
+was working. Unshared chats, or members under
+`--host` / `--at`, name the other computer (`the other computer` until known):
+open them there. Local members open like Home without an extra ownership lookup.
+
+A send to one member or manager known to be on another computer is refused until
+you bring that chat here. A room post or multi-member send reaches local members
+and names anyone skipped (`Not reached: @web (on desktop).`); if all are
+elsewhere, nothing is written. Local messages still work when the relay
+is down, and may wait briefly while an earlier change finishes uploading.
+
+## Will deleting a team on my laptop delete it on my desktop?
+
+Team sharing is on by default for paired computers and needs relay storage approval on the hosted service (Settings → Devices → relay storage). With **Settings → General →
+share teams** enabled on both computers, a deleted team stays deleted. A desktop that was
+offline catches up when it reconnects. Renaming its old copy while offline does
+not bring the team back. Deleting a team does not delete its conversations.
+Turning it off on either computer stops sharing between them. An unpaired
+computer keeps its teams to itself.
+
+Edits to different members or different parts of a team can both survive. If
+both computers change the same detail, the later change wins. Teams appear in
+creation order on both computers. Conflicting handles and parents are repaired
+consistently, and a removed member cannot remain the manager.
+
+## Does Traffic sync between computers?
+
+On the hosted relay this needs relay storage approval (Settings → Devices → relay storage).
+
+Traffic sharing is on by default for paired computers through **Settings → General →
+share teams**. Turning it off on either computer stops sharing between them.
+Traffic from another computer shows its newest history, up to 32 lines per team and at most 16 KiB per team. Across all teams, each computer shares
+at most 64 KiB, with the most recently active teams first. It can take up to
+about 2 minutes to appear. Text longer than 2 KiB is shortened, with ` …` at
+the end. Your original local lines keep their full text.
+
+This is history only: it cannot be answered or acted on here. It never delivers
+a directive or question, starts or stops a chat, or wakes a member here. Replies
+within the shared history stay linked. As a computer shares newer lines, its
+older lines leave this view. They remain on the computer that wrote them until
+its ordinary log rotation.
+
+A send only to chats known to be elsewhere is refused. A send with local
+recipients is written once and names those not reached. Bring a remote chat
+here first (choose **move here** by default, or with `idle handoff` on a released chat opens directly on Home or through
+`agents.open` while a live hold or a lapsed hold asks for **move here**, including when
+its holder was working) before sending to it. Under `--host` or `--at`,
+open it on its computer. Decision details, spending records and working copies
+do not travel with Traffic. A decision or escalation whose recipient is
+elsewhere is refused before it changes anything. An unpaired computer or one
+with sharing off keeps its Traffic to itself. A history link that cannot find its message says it is
+on the other computer's history.
+
+## How do I turn on team sharing?
+
+Team sharing waits for hosted relay storage approval (Settings → Devices → relay storage); pairing alone does not enable it. A self-hosted relay with `--store` needs no request.
+
+Team sharing is on by default for paired computers. If it was turned off, open
+**Settings → General → share teams** on that computer and choose **on** to resume.
+Sharing exchanges teams, members, manager choices and settings, and recent Traffic as read-only history
+while the switch stays enabled on both paired computers.
+This setting belongs to each computer and does not follow synced preferences.
+An unpaired computer or one with sharing off keeps its teams to itself.
+
+Once both computers share teams, team changes arrive within a few seconds while
+codeaf runs and can reach the relay; recent Traffic can take about 2 minutes.
+Turn **share teams** to **off** to stop all team sharing immediately. Teams already received stay as they are.
+
+## Stop sharing teams with my other computer
+
+Team sharing is on by default for paired computers and needs relay storage approval on the hosted service (Settings → Devices → relay storage). Open **Settings → General →
+share teams** on either computer and choose **off**. Turning it off on either computer stops sharing
+teams, members, manager choices and settings, and recent Traffic between them immediately.
+That computer stops sending and receiving teams and Traffic. Teams already received
+stay as they are, including encrypted copies in the vault. Local chats and Traffic
+remain available. Retained history from the other computer is hidden until sharing resumes.
+This choice stays on that computer and does not follow synced preferences.
+An unpaired computer keeps its teams to itself.
+
+To resume sharing, choose **on** on any computer where you turned it off. Both
+computers need to be running codeaf and able to reach the relay. Team changes
+arrive within a few seconds; recent Traffic can take about 2 minutes.
+
+## First team sharing: backup, duplicate names and global managers
+
+On the hosted relay this needs relay storage approval (Settings → Devices → relay storage).
+
+Paired computers exchange teams automatically while **Settings → General →
+share teams** is on, its default. An unpaired computer is unaffected. Before the
+first exchange, this computer keeps a copy of its teams as
+`teams.before-sharing.json` beside the original, once, never replacing an earlier
+copy. If that copy cannot be saved, incoming team changes wait and a sync notice
+says it will try again.
+
+If both computers had a team with the same name, both appear with their names
+unchanged. Rename one in its Settings to tell them apart.
+
+If both computers had a global manager, the older global team stays global. The
+other becomes an ordinary team under it and keeps its active manager. That
+manager is not added to former-manager history just because the team changed.
+When a conflicting appointment must be cleared, it is recorded in former-manager
+history only if that slot is empty or already holds the same appointment. An
+existing former appointment stays; the copy made before the first exchange keeps
+the original teams. Review manager choices in Teams.
+
+## Does a shared team's spending cap cover both computers?
+
+On the hosted relay this needs relay storage approval (Settings → Devices → relay storage).
+
+A team's spending cap counts spending on each computer separately. Sharing the
+team and its cap does not combine the usage meters. A member continued on the
+other computer is metered there, while members still running here count here.
+For example, a $5 team cap uses separate local totals on the two computers.
+Review spending on each computer when work is split between them.
+
+## Pairing with replace: what happens to my teams?
+
+With share teams on, pairing with `--replace` puts this computer's teams aside,
+and the newly joined computers supply the team list. Local chats and Traffic stay
+here. The receipt says where the teams went:
+`This computer's teams were set aside to <path>.`
+That copy is named `teams.db.unreadable-<timestamp>` beside the original (or the
+older layout's equivalent name). Keep it to recover the original teams.
+
+The chat and a terminal ask before replacement, even when this computer has teams
+and no chats: `Pair with your other devices? This computer's existing chats stay
+here but stop syncing; shared memories and settings are cleared; with share teams on, teams are set
+aside while the other devices supply theirs. Provider keys saved on this computer
+stay here.` Only an explicit yes proceeds (`y` or `yes` in a terminal). Without a
+terminal, `--replace` goes ahead without asking and prints the receipt. With share
+teams off, replacement leaves this computer's teams as they are.
+
+## Preview an agent archive on desktop
+
+The archive preview lists the agent's running work, outstanding tasks, and
+automations made in that conversation. Each automation has its own timing.
+Archive checks the agent's work again when you confirm. Resolve any outstanding
+conversation tasks before putting the agent away.
+
+## Check the price of desktop Organize suggestions
+
+The desktop Organize card can show a price estimate before asking the naming
+model for suggestions. Approve the estimate to make the request. Folder
+suggestions are free. A changed selection or an expired estimate needs a new
+price before the request can run.
+
+## Share a local Afi transcript with an organization member
+
+Use the local transcript's sharing action and choose an organization member.
+The copy contains the saved messages from you and Afi at the time you share.
+The copy is read-only and you can revoke it. The upload can contain up to 200
+messages and must fit within 1 MiB.
+
+## Hand a chat to Factory
+
+Choose the Factory, repository, job title and owner. The job goes into the
+backlog with the named local chat's saved messages and a link to its source.
+Use the Factory's usual start action when you want it to begin.

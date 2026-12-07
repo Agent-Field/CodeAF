@@ -10,7 +10,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/store"
 )
 
-// jargonWords is docs/JOURNEY.md's design filter as something a test can run.
+// jargonWords is the implementation's design filter as something a test can run.
 // The head is the mouth: every string below is composed deterministically and
 // posted verbatim, so a word out of the store schema here is a word out of the
 // store schema in the conversation.
@@ -54,12 +54,6 @@ func TestTheDeterministicRepliesSpeakPlainly(t *testing.T) {
 	// the worst possible place to say "charter" or "node".
 	assertPlain(t, "the honest refusal", unclearCommandReply, noSuchTargetReply,
 		commandErrorReply, providerErrorReply)
-	// The which-one question is the ask tool's now and its words are the model's,
-	// so what is pinned here is the sentence the belt hands it to ask FROM.
-	assertPlain(t, "the standing-rule receipt",
-		charterAcknowledgement(store.CommandCharterRetire),
-		charterAcknowledgement(store.CommandCharterPause),
-		charterAcknowledgement(store.CommandCharterCadence))
 }
 
 // TestTheBackstageListsNameTheWordsThatActuallyLeak pins the second half of the

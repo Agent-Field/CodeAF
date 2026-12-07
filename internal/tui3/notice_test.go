@@ -705,17 +705,17 @@ func TestEveryRetireEventIsProvedByItsGesture(t *testing.T) {
 				t.Fatal("copy mode did not open")
 			}
 		},
-		eventModelSwitched:   func(t *testing.T, a *app) { a.switchModel("openai/gpt-4.1", 1_000_000) },
-		eventCompacted:       func(t *testing.T, a *app) { drive(t, a, compactedMsg{}) },
-		eventFilesOpened:     func(t *testing.T, a *app) { a.slash("/files") },
-		eventResumeOpened:    func(t *testing.T, a *app) { a.slash("/resume") },
-		eventCostShown:       func(t *testing.T, a *app) { a.slash("/cost") },
-		eventStandingOpened:  func(t *testing.T, a *app) { a.slash("/standing") },
-		eventDeliverableMade: func(t *testing.T, a *app) { a.exportDone(exportedMsg{path: "/tmp/lab/talk.md"}) },
-		eventAsked:           func(t *testing.T, a *app) { a.askHere("what is this") },
-		eventTaskTyped:       func(t *testing.T, a *app) { a.slash("/task") },
-		eventManualAsked:     func(t *testing.T, a *app) { a.slash("/manual") },
-		eventTabReopened:     func(t *testing.T, a *app) { drive(t, a, reopenPress()) },
+		eventModelSwitched:     func(t *testing.T, a *app) { a.switchModel("openai/gpt-4.1", 1_000_000) },
+		eventCompacted:         func(t *testing.T, a *app) { drive(t, a, compactedMsg{}) },
+		eventFilesOpened:       func(t *testing.T, a *app) { a.slash("/files") },
+		eventResumeOpened:      func(t *testing.T, a *app) { a.slash("/resume") },
+		eventCostShown:         func(t *testing.T, a *app) { a.slash("/cost") },
+		eventAutomationsOpened: func(t *testing.T, a *app) { a.slash("/automations") },
+		eventDeliverableMade:   func(t *testing.T, a *app) { a.exportDone(exportedMsg{path: "/tmp/lab/talk.md"}) },
+		eventAsked:             func(t *testing.T, a *app) { a.askHere("what is this") },
+		eventTaskTyped:         func(t *testing.T, a *app) { a.slash("/task") },
+		eventManualAsked:       func(t *testing.T, a *app) { a.slash("/manual") },
+		eventTabReopened:       func(t *testing.T, a *app) { drive(t, a, reopenPress()) },
 		eventAtOpened: func(t *testing.T, a *app) {
 			drive(t, a, key("@"), key("s"), key("h"))
 			if !a.comp.open {
@@ -753,6 +753,7 @@ func TestEveryRetireEventIsProvedByItsGesture(t *testing.T) {
 		eventSubharnessOpened: func(t *testing.T, a *app) { a.slash("/subharness") },
 		eventConnectOpened:    func(t *testing.T, a *app) { a.slash("/connect") },
 		eventAutonomyAsked:    func(t *testing.T, a *app) { a.slash("/autonomy") },
+		eventHelpersUsed:      func(t *testing.T, a *app) { a.slash("/helpers") },
 		eventHomeGesture: func(t *testing.T, a *app) {
 			// A door that can open a conversation is what opens home at all
 			// ([app.homeDoorOpen]); the bare test app has none.
@@ -990,33 +991,6 @@ func TestUnreadProfileKeysNoticeShowsWithHintsOff(t *testing.T) {
 		}
 	}
 	t.Fatal("with hints off, the unread config key was never named")
-}
-
-// A RETIRED ROW IS TOLD IN ITS OWN WORDS. A profile still saying `attribution`
-// is told the row is gone and what can still be turned off — not the generic
-// "ignored and defaults apply", which says nothing a person can act on — and an
-// unknown key beside it still gets the generic line.
-func TestARetiredRowIsToldInItsOwnSentence(t *testing.T) {
-	a := newTestApp(&fakeAgent{model: "m"})
-	a.notices = newNoticeBoard(filepath.Join(t.TempDir(), noticeLedgerName), "", true)
-	a.showUnreadProfileKeys([]string{"attribution", "models"})
-	var told, generic bool
-	for _, entry := range a.entries {
-		if entry.kind != entryNote {
-			continue
-		}
-		told = told || entry.text == config.RetiredRowNote("attribution")
-		generic = generic || strings.Contains(entry.text, "config.json keys are not read: models;")
-		if strings.Contains(entry.text, "not read: attribution") {
-			t.Fatalf("the retired row was folded into the generic line: %q", entry.text)
-		}
-	}
-	if config.RetiredRowNote("attribution") == "" || !told {
-		t.Fatal("a profile still saying attribution was not told the row is gone")
-	}
-	if !generic {
-		t.Fatal("the unknown key beside it lost its own line")
-	}
 }
 
 // ── THE CONVERSATION'S RULE ─────────────────────────────────────────────────

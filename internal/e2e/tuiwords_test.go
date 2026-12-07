@@ -160,6 +160,7 @@ var tuiWords = map[string]tuiWord{
 	},
 	"skillNoShelfWord": {
 		screen: "this conversation has no skill shelf",
+		pkg:    "internal/skillpick",
 		why: "the picker row's tail when there is no shelf to attach against. It must be ABSENT on the " +
 			"ordinary launch with memory on and off: it once read `memory is off` on every machine",
 	},
@@ -187,7 +188,7 @@ var tuiWords = map[string]tuiWord{
 		why:    "the other half of that rule, which is how a conversation is told from home",
 	},
 
-	// ── home's panels (docs/design/home-mission-control/DESIGN.md) ────────────
+	// ── home's panels ────────────
 	//
 	// THE FLAT RANKED LIST IS GONE, and with it the section line, `alt+g`,
 	// `alt+q` and the `quiet since` fold the suite used to wait for. Home is seven
@@ -206,48 +207,79 @@ var tuiWords = map[string]tuiWord{
 		why:    "the panel of folders, never empty; clicking a project selects the next message’s folder",
 	},
 	"homePanelRunning": {
-		screen: "sessions",
-		why: "the recent conversation section, newest first. It was " +
-			"`running` until 2026-09-17, and now shares its word with the bar's second tab, which it folds into",
+		screen: "activity",
+		why: "the recent conversation section, newest first, and the row a question raised in another window " +
+			"arrives on. It was `running` until 2026-09-17 and `sessions` after that, and it shares its word " +
+			"(tasksplace.go's sessionsWord) with the bar's fourth place, which its heading opens",
 	},
 	"switcherSinceLeft": {
 		screen: "since you left",
-		why:    "the panel over what happened while nobody was looking",
+		why: "the panel over what happened while nobody was looking — work that landed, files a conversation " +
+			"made, and every automation run that ended while the person was away",
 	},
 	"homePanelSpend": {
 		screen: "spend",
-		why:    "the day and the fortnight on home, and the third word of the four-place bar",
+		why:    "the day and the fortnight on home: a panel pinned to the rail whatever it holds",
 	},
 	"homePanelNext": {
-		screen: "standing",
-		why:    "every standing order this machine will act on — reminders, routines, watches, rules — soonest first",
+		screen: "automations",
+		why: "every automation this machine will run on the clock — reminders, scheduled work and watches — soonest " +
+			"first. It is the place's own name (place_automations.go's placeAutomationsWord: the tab, the heading " +
+			"and the command), so the suite also types it after a `/` to open the place. It was `standing` until " +
+			"automations replaced standing orders",
 	},
 	"homeRunningWhisper": {
 		screen: "your recent conversations appear here",
-		why: "what `sessions` says with nothing under it — the whisper law (DESIGN §4): an empty panel names " +
+		why: "what `activity` says with nothing under it — the whisper law (DESIGN §4): an empty panel names " +
 			"what arrives there and never announces that it is empty. It is short enough to stand on one line " +
 			"at a hundred and twenty cells, which is why it is the whisper the suite waits for",
 	},
 
+	// THE BAR DRAWS EVERY PLACE BY ITS WORD WITH THE FIRST LETTER RAISED
+	// (topnav.go's navLabel), so each row below names the word the source
+	// spells and the label the screen shows. The order is placeBarOrder's.
 	"barHomeWord": {
-		screen: "home",
-		why:    "the first of the six places on the wordmark row",
-	},
-	"barTeamsWord": {
-		screen: "teams",
-		why:    "the second place on the wordmark row",
+		screen: "Home",
+		source: "home",
+		why:    "the first of the seven places on the wordmark row",
 	},
 	"barChatsWord": {
-		screen: "chats",
-		why:    "the third place on the wordmark row",
+		screen: "Chats",
+		source: "chats",
+		why:    "the second place on the wordmark row",
+	},
+	"barTeamsWord": {
+		screen: "AI teams",
+		why: "the third place on the wordmark row. It is TWO WORDS ON ONE LABEL, which is why the suite reads the " +
+			"bar as labels in order and not as a row of fields",
 	},
 	"barSessionsWord": {
-		screen: "sessions",
-		why:    "the fourth place on the wordmark row, and the place the sessions heading opens",
+		screen: "Activity",
+		source: "activity",
+		why: "the fourth place on the wordmark row — the one home's `activity` heading opens. It was `sessions` " +
+			"until the place was named for what is in it",
+	},
+	"barMemoryWord": {
+		screen: "Memory",
+		source: "memory",
+		why: "the fifth place on the wordmark row, which stands on the bar before the first memory is saved. It " +
+			"was `Memories` from 2026-10-15 until decision #1943 restored `Memory` on 2026-10-25",
+	},
+	"barAutomationsWord": {
+		screen: "Automations",
+		source: "automations",
+		why:    "the sixth place on the wordmark row, between memory and spend, on the bar before anything is set up",
+	},
+	"barSpendWord": {
+		screen: "Spend",
+		source: "spend",
+		why:    "the seventh place on the wordmark row, and the place home's `spend` heading opens",
 	},
 	"barSettingsWord": {
-		screen: "settings",
-		why:    "the last of the six — standing, memory and search are off the bar and reached by command",
+		screen: "Settings",
+		source: "settings",
+		why: "the last of the eight, after automations and spend — eight words need 86 columns, so a narrower " +
+			"frame folds it behind `more ▾`",
 	},
 	"chatFootEffortWord": {
 		screen: "alt+e effort · alt+a approvals",
@@ -257,7 +289,8 @@ var tuiWords = map[string]tuiWord{
 	},
 	"chatWorkingFootWord": {
 		screen: "esc interrupt",
-		why:    "the conversation's working foot while a reminder's turn is ending, before the home gesture returns",
+		why: "the conversation's foot while a turn is in flight: the key that ends it, standing where the home " +
+			"gesture stands at rest. It is how a scenario knows there is a middle of a turn to interrupt",
 	},
 	"pulseWantWord": {
 		screen: " want you",
@@ -294,13 +327,37 @@ var tuiWords = map[string]tuiWord{
 		pkg:    tui3Pkg,
 		why:    "the tail on any row — an errand or another window's conversation — that is stopped on a person",
 	},
+	"conversationOpeningPage": {
+		screen: "opening conversation",
+		why: "the placeholder page a first message once waited on (conversation_open.go's conversationOpeningWord); " +
+			"the chat-start suite asserts the first message never lands on it",
+	},
+	"conversationOpeningState": {
+		screen: "opening chat",
+		why:    "the state the ordinary chat wears under a first message while its engine is still opening",
+	},
+	"chatTurnWorkingWord": {
+		screen: "working",
+		why:    "the state the ordinary chat wears once the first message's turn is in flight",
+	},
 	"homeAskWorkingWord": {
 		screen: "working",
 		why:    "the tail an errand's row wears while its turn is in flight",
 	},
-	"homeAskStoodTail": {
-		screen: "stood",
-		why:    "the tail an errand's row wears once something stands because of it",
+	"homeAskSavedTail": {
+		screen: "saved",
+		why: "the tail an errand's row wears once an automation it asked for was saved (homeexchange.go's " +
+			"homeAskSavedTail). It was `stood` while what an errand made was a standing order",
+	},
+	"homeAskHereHint": {
+		screen: "enter asks this here",
+		why: "the hint under the box while the cursor is on the `ask here` row — one ↑ off the action row — which " +
+			"is how a scenario knows the enter it is about to press asks rather than opens",
+	},
+	"homeStartHint": {
+		screen: "enter starts a new conversation",
+		why: "the same hint over the other action row, where the cursor rests while something is typed: the " +
+			"enter that opens a conversation for what is in the box",
 	},
 	// The three words of the live strip. They are GLIMPSED and never waited for —
 	// a spinner missed on a fast reply is a fast reply — but they are needles all
@@ -320,20 +377,20 @@ var tuiWords = map[string]tuiWord{
 		source: "running",
 		why:    "the pane while a call of this turn is executing",
 	},
-	"homeAskStoodWord": {
-		screen: "kept · this exchange is filed under it",
-		why:    "the pane saying the exchange is filed under what it made",
+	"homeAskSavedWord": {
+		screen: "saved · /automations lists it",
+		why: "the pane's own note once an automation the exchange asked for is saved, and where to find it. It was " +
+			"`kept · this exchange is filed under it` while what an errand made was a standing order",
 	},
 	"exchangeAnswerHint": {
-		screen: "Don't remind me",
-		source: "Don't remind me",
+		screen: "Don't save",
 		pkg:    "internal/session",
-		why: "the answers a ONE-OFF REMINDER's card offers, spelled in full under the box at every width. " +
-			"There are two rows and the key that asks for the box: a reminder has no `3 just once` to give, " +
-			"and since #189 the line is built from the answers the question carries rather than typed out, so " +
-			"it cannot name one. Since the standing card moved onto the question block (#780) the correction " +
-			"is `o other` — the key table's own word — rather than a `2` row. The source is the first " +
-			"answer's own constant, because the sentence is no longer a literal anywhere",
+		why: "the answers an AUTOMATION card offers, named under the box while the pane holds the keyboard. Since " +
+			"#189 the line is built from the answers the question carries rather than typed out " +
+			"(homeexchange.go's exchangeAnswerWords), so a reminder's card — `1 Save · 0 Don't save`, with no " +
+			"`2 Save and run it now` because a reminder has nothing to try — is offered exactly those. The source " +
+			"is the decline's own label (internal/session's AutomationOptions), because the sentence is no longer " +
+			"a literal anywhere. It was `Don't remind me` while the card was a standing order's",
 	},
 	"exchangeFollowUp": {
 		screen: "enter sends a follow-up",
@@ -344,41 +401,63 @@ var tuiWords = map[string]tuiWord{
 		why:    "both ways out of the pane, named because on a narrow frame the pane is the whole screen",
 	},
 	"homeAnswerHint": {
-		screen: "enter or tab answer this ",
-		why:    "the hint while the cursor stands on an errand row that is asking something",
-	},
-	"standRemindYes": {
-		screen: "Remind me",
-		pkg:    "internal/session",
-		why:    "the yes on a one-off reminder, which is what the errand in this suite asks for",
-	},
-	"standSetWord": {
-		screen: "set up",
-		why:    "the other half — what a settled card keeps as its verdict",
-	},
-
-	// ── what stands, and what it costs ───────────────────────────────────────
-	"homeKeepingWord": {
-		screen: " standing order",
-		why:    "the count at the foot of the task column while something stands, and a door onto the standing place — `◦ 2 standing orders`, respelled from `keeping an eye on 2` on 2026-09-09 because that named nothing a person could type, and moved off the status row on the same day; /status and the phone sheet keep the same words under `watching`",
-	},
-	"homeWatchLabel": {
-		screen: "keeping watch",
-		why:    "/status's line about whether anything checks the world with no window open",
+		screen: "enter or → answer this ",
+		why: "the hint while the cursor stands on an errand row with an empty box. It said `enter or tab` " +
+			"until `tab` on the row had long been the next place; `→` is the way into the pane that replaced it",
 	},
 	"consentRowLine": {
 		screen: "needs your ok to run ",
 		pkg:    "internal/session",
 		why:    "the whole sentence a consent gate hands another window — written once by the engine, repeated on home's row with nothing added to it",
 	},
-	"standSaidTag": {
-		screen: "said: ",
-		why:    "the clause a firing's own row wears in the conversation it lands in",
+
+	// ── automations: the card, the place and the clock ────────────────────────
+	//
+	// the implementation is the design and automations_e2e_test.go
+	// reads it off a real screen. What an automation is CALLED and what it SAYS
+	// are the scenario's own words (its scripted model chose them, or its typed
+	// command did), so they are typed there; what is here is what the surface
+	// says around them.
+	"autoRemindHead": {
+		screen: "wants to remind you",
+		pkg:    "internal/session",
+		why: "the head of a reminder's card — the KIND of thing being asked, built once by the engine " +
+			"(automation_contract.go's AutomationHead) and drawn by every surface",
 	},
-	"standingFiredWord": {
-		screen: "fired ",
-		pkg:    "internal/standing",
-		why:    "what the `since you left` block says about a watch that went off while nobody was here",
+	"autoSaveAnswer": {
+		screen: "Save",
+		pkg:    "internal/session",
+		why: "the yes on an automation's card, which the settled card keeps as its answer — `drink water · Save · " +
+			"saved`. It was `Remind me` while the card was a standing order's",
+	},
+	"autoSavedVerdict": {
+		screen: "saved",
+		why: "the other half — what a settled card keeps as its verdict (automation.go's autoSavedWord). It was " +
+			"`set up` while the card was a standing order's",
+	},
+	"autoTypedHead": {
+		screen: "save this automation?",
+		why: "the head of the card a TYPED `/automations add …` ends on (automationscmd.go's typedAddHead): the " +
+			"exact grammar, read with no model in between, still saves nothing until somebody says yes",
+	},
+	"autoTypedSavedWord": {
+		screen: "saved ",
+		why:    "the receipt a typed card's yes leaves on the message line, ahead of the automation's own title",
+	},
+	"autoKindReminderWord": {
+		screen: "reminder",
+		why:    "the kind a row of the automations place names first, for an automation that says a fixed line",
+	},
+	"autoLastWord": {
+		screen: "last ",
+		why:    "the clause on an automation's row that says how its last run went (automationsplace.go's autoLastWord)",
+	},
+	"autoRunDoneWord": {
+		screen: "done",
+		pkg:    "internal/automation",
+		why: "what a run that ended well came to — the task-state word, spelled once by internal/automation's " +
+			"Outcome.Word — on the one dim line a finished run writes into the conversation that made it, and " +
+			"after `last ` on its row of the place. A reminder's run is always this: it calls no model",
 	},
 
 	// ── the money, said the same way wherever it is read ─────────────────────
@@ -396,8 +475,11 @@ var tuiWords = map[string]tuiWord{
 		why:    "the receipt beside the per-conversation ceiling — the ENGINE's registry writes it and the tab only relays it",
 	},
 	"spendConversationRow": {
-		screen: "per conversation",
-		why:    "the Spending row the `this one` receipt hangs off",
+		screen: "per-chat spending limit",
+		pkg:    "internal/config",
+		why: "the Spending row the `this one` receipt hangs off. The tab draws the registry's own label for the " +
+			"row (internal/config's settings_presentation.go), not the `per conversation` internal/tui3 still " +
+			"keeps beside it — which is why this row names the package that writes what the screen shows",
 	},
 
 	// ── waiting on a machine that has gone quiet ─────────────────────────────
@@ -405,7 +487,7 @@ var tuiWords = map[string]tuiWord{
 	// THE PHASE CLOCK COMPOSES BOTH OF ITS SENTENCES AT THE DRAW, out of halves
 	// two packages own (internal/tui3's phase.go, and the clock that feeds it in
 	// internal/provider). So each half is its own row and the suite asserts the
-	// join, which is the shape `standRemindYes` and `standSetWord` already have.
+	// join, which is the shape `autoSaveAnswer` and `autoSavedVerdict` already have.
 	// What varies is not a needle: the machine that went quiet is whatever this
 	// run pinned, and the provider a rescue would go to is whatever the frontier
 	// named. What stands still is the clause around them.
@@ -471,7 +553,78 @@ var tuiWords = map[string]tuiWord{
 		why:    "the first option on that question, which the ENGINE writes and home only relays",
 	},
 
-	// ── a landing that is the person's call (#268, docs/design/task-states) ───
+	// ── a chat another computer runs, carried here ────────────────────────────
+	"moveAsk": {
+		screen: "Move this chat here?",
+		why: "the question Home's card asks before a chat another computer holds is carried to this " +
+			"one. Seven tmux scenarios used to wait for it as a raw string; the verb is Move here " +
+			"everywhere a person meets it, and this is the one place the suite spells the card's head",
+	},
+	"movingHere": {
+		screen: "Moving here",
+		pkg:    "internal/chatlist",
+		why: "what a live view says between choosing Move here and the chat arriving. It is the one " +
+			"sentence of a live view that the terminal and the desktop app both read out of chatlist",
+	},
+
+	"moveFailed": {
+		screen: "could not move this chat here",
+		why: "the note a live view carries when a Move here did not finish: it sits beside the live foot " +
+			"(`on desktop · live`) and the words still in the box, which is how a person knows nothing moved",
+	},
+
+	// ── a chat another computer runs, worked in from here ────────────────────
+	"liveLegend": {
+		screen: " · live",
+		why: "the foot's host piece on a chat opened live (`on desktop · live`): the one mark that tells a " +
+			"person the chat is still running on the other computer and that nothing moved",
+	},
+	"liveMessageHint": {
+		screen: "Message ",
+		why: "the empty box of a live view names the computer the words go to (`Message desktop`), where an " +
+			"ordinary conversation says what to ask",
+	},
+	"liveRoadDirect": {
+		screen: "live · direct",
+		pkg:    "internal/chatlist",
+		why: "the `road` row of /status on a view whose two computers have connected to each other: " +
+			"the one place a person is told the view left the relay, and what the direct-road scenarios wait for",
+	},
+	"liveRoadRelay": {
+		screen: "live · relay",
+		pkg:    "internal/chatlist",
+		why: "the `road` row of /status on a view that travels the relay, the word phase 1 shipped; " +
+			"a view held to the relay (CODEAF_REMOTE_ROAD=relay) must keep saying it",
+	},
+	"liveWentOffline": {
+		screen: "went offline",
+		pkg:    "internal/chatlist",
+		why: "the banner of a view whose host stopped answering. It must stand beside the last view and the " +
+			"words typed in the box, which the scenario checks in the same breath",
+	},
+	"liveWatchOnly": {
+		screen: "watch, not type",
+		pkg:    "internal/chatlist",
+		why: "the reason a computer that may only watch gives for its box, and the refusal a send gets back; " +
+			"the clause that names the fix (`Change that in /devices there`) follows it",
+	},
+	"liveWatching": {
+		screen: "typing from",
+		pkg:    "internal/chatlist",
+		why: "what a live view without the keyboard says about who has it (`typing from desktop now`, or " +
+			"`typing from the other computer now` when the holder has no name yet); it stands where the box " +
+			"would be, so a draft cannot hide it, and pressing enter there takes the keyboard and sends nothing",
+	},
+
+	// ── a pairing, read where the approving person reads it ──────────────────
+	"pairedControlLine": {
+		screen: "can also see and control your chats",
+		pkg:    "internal/pair",
+		why: "the pairing screen of the computer that approved says the new one can open its chats and type " +
+			"into them, because that is the power a pairing now hands over and a person should not learn it later",
+	},
+
+	// ── a landing that is the person's call (#268, the implementation) ───
 	"settleAskWord": {
 		screen: "nobody could check it",
 		pkg:    "internal/session",
@@ -514,9 +667,26 @@ var tuiWords = map[string]tuiWord{
 		pkg:    "internal/session",
 		why:    "the receipt proving the not-right answer reached the engine's settle door",
 	},
-	"doneRollupWord": {
-		screen: " tasks done",
-		why:    "the folded completion batch counts both seeded tasks after the nested landing is accepted",
+	"settleAcceptReceipt": {
+		screen: " → accept · you · ",
+		source: "accept",
+		pkg:    "internal/session",
+		why:    "the decision receipt names the accepted task and the person who answered, before its variable timestamp",
+	},
+	"settleNotRightReceipt": {
+		screen: " → not right · you · ",
+		source: "not right",
+		pkg:    "internal/session",
+		why:    "the decision receipt names the refused task and the person who answered, before its variable timestamp",
+	},
+	"backgroundWorkWord": {
+		screen: "background work",
+		why:    "routine task completions remain available behind the background-work disclosure",
+	},
+	"taskOpenResultWord": {
+		screen: " · open result",
+		source: "open result",
+		why:    "a named completion row offers its result beside its state, distinguishing it from model prose",
 	},
 	"taskIncompleteWord": {
 		screen: " · incomplete",
@@ -531,7 +701,11 @@ var tuiWords = map[string]tuiWord{
 	},
 	"starterTaskWord": {
 		screen: "/task <brief> starts work",
-		why:    "the greeting's own starter line, and the door a person is pointed at before they have typed anything",
+		why:    "the ordinary greeting's starter line, after the machine's first conversation",
+	},
+	"firstConversationStarterWord": {
+		screen: "What would you like to work on?",
+		why:    "the first conversation offers starting points instead of the ordinary greeting's task hint",
 	},
 	"refusedCallRowWord": {
 		screen: "the call was refused",
@@ -751,7 +925,7 @@ var tuiWords = map[string]tuiWord{
 		pkg:    "internal/session",
 		why: "the tier word on the head of a landing that is waiting on a person. It replaced `needs your look`, " +
 			"`awaiting review` and `unverified` — one word for one state, spelled in the engine and drawn by " +
-			"every surface (docs/design/task-states/DESIGN.md)",
+			"every surface",
 	},
 	"unverifiedGlyph": {
 		screen: "?",
@@ -765,7 +939,7 @@ var tuiWords = map[string]tuiWord{
 
 	// ── the three tiers, one glyph and one word each (task-states) ───────────
 	//
-	// docs/design/task-states/DESIGN.md is the ruling and these are its words on a
+	// the implementation is the ruling and these are its words on a
 	// real screen. THE WORDS ARE THE ENGINE'S and the KEYS ARE THE SURFACE'S,
 	// which is why several rows here name a `key` and a `source`: a card that
 	// reads `a resolve it` on the same column where another reads `a accept` is
@@ -784,7 +958,7 @@ var tuiWords = map[string]tuiWord{
 		why: "the `over` tier's cell for work that did not finish — GlyphFailed. It is NOT the cell a " +
 			"person's own stop wears, which is GlyphStopped, because nobody found anything wrong with work " +
 			"somebody ended. It was `✗` in internal/tui3 until the icons wave moved every mark into one " +
-			"vocabulary (docs/design/icons/DESIGN.md)",
+			"vocabulary",
 	},
 	"taskDoneWord": {
 		screen: " · done",
@@ -864,6 +1038,10 @@ var tuiWords = map[string]tuiWord{
 		screen: "setting up",
 		why:    "the dim line over the first-run question, which says where in the flow this is",
 	},
+	"setupProviderHeading": {
+		screen: "choose a model provider",
+		why:    "a fresh install chooses a supported provider before connection or key entry",
+	},
 	"setupConnectHeading": {
 		screen: "connect openrouter",
 		why:    "the heading of the step a fresh install meets first — the whole subject of #322",
@@ -890,7 +1068,7 @@ var tuiWords = map[string]tuiWord{
 	},
 	// ── questions: one object, drawn at the size the evidence needs ──────────
 	//
-	// docs/design/questions/DESIGN.md is a contract about what a person SEES when
+	// the implementation is a contract about what a person SEES when
 	// this engine hands them a decision, and questions_e2e_test.go is the only
 	// place that drives it through a real binary. Every sentence below is a
 	// product sentence; the heads, labels and bodies in those scenarios are the
@@ -1119,7 +1297,7 @@ var tuiWords = map[string]tuiWord{
 		why: "the keys the panel writes into its bottom edge, which is how a screen says a question " +
 			"is up and waiting on a person. It was `allow? [1] allow once` — the approval gate's own " +
 			"offer row — until the questions wave gave every question one frame, one key table and one " +
-			"spelling for a key (owner ruling 2026-09-11, hints pick A)",
+			"spelling for a key",
 	},
 	"consentOldCancelWord": {
 		key:    "esc",
@@ -1135,6 +1313,7 @@ var tuiWords = map[string]tuiWord{
 	},
 	"autonomyUsageWord": {
 		screen: "/autonomy <kind> ask · recommend [duration] · decide",
+		pkg:    "internal/session",
 		why: "the sheet's foot and the only place it names a door. An earlier draft put `· change` on " +
 			"every row, which is a word with no key behind it",
 	},
@@ -1151,9 +1330,26 @@ var tuiWords = map[string]tuiWord{
 	},
 
 	"setupNotConnectedNote": {
-		screen: "openrouter is not connected",
+		screen: "no model provider is connected",
 		why: "the dim line the conversation says after esc, which is the other half of a front door: " +
 			"a person who declined is told the next direct road rather than left on an empty screen",
+	},
+	"addMachinePitch": {
+		screen: "Pick up your work anywhere, exactly where you left it.",
+		why: "the pitch on home's add-another-device card (homeband_addmachine.go's addMachinePitch), " +
+			"read by the pairing journey so a respelled card fails the untagged word gate before tmux runs",
+	},
+
+	"secretDeclineWord": {
+		screen: "Decline",
+		pkg:    "internal/session",
+		why: "the one answer a request_secret card offers besides its masked box (secret_request.go's " +
+			"SecretDeclineLabel): a card wearing it is the credential question, up and waiting",
+	},
+	"secretGivenReceipt": {
+		screen: "given, kept out of chat",
+		why: "what a secret question's receipt says was answered (question.go's questionSecretGiven). " +
+			"It said `with: <the token>` until the live run that found it",
 	},
 }
 

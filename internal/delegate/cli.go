@@ -112,16 +112,23 @@ func Parse(program Delegate, line []string, out io.Writer) (*Invocation, error) 
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: --dir: %w", program.Name, command.Name, err)
 	}
-	ceilings := Ceilings{CostUSD: *cost, Hours: *hours}
-	if program.Name == "senior-dev" {
-		ceilings = ceilings.SeniorDevDefaults()
+	// A shell run nobody set a ceiling for still stops on its own, at the
+	// program's unattended ceilings ([Delegate.Unattended]).
+	ceilings := (Ceilings{CostUSD: *cost, Hours: *hours}).FilledFrom(program.Unattended)
+	args := fs.Args()
+	// A BARE RUN OF A PROGRAM WHOSE NAME SAYS THE WORK RUNS ITS DEFAULT BRIEF
+	// ([Delegate.DefaultBrief]), and the line a host hands its child says it,
+	// so the child reads back the same invocation.
+	if len(args) == 0 && command.Name == program.Default && strings.TrimSpace(program.DefaultBrief) != "" {
+		args = []string{program.DefaultBrief}
+		ordered = append(append([]string(nil), ordered...), "--", program.DefaultBrief)
 	}
 	return &Invocation{
 		Program: program, Command: command,
 		Workspace:     abs,
 		Ceilings:      ceilings,
 		JSON:          *asJSON,
-		Args:          fs.Args(),
+		Args:          args,
 		Line:          append(append([]string(nil), line[:len(line)-len(rest)]...), ordered...),
 		ExplicitFlags: explicitFlags,
 		body:          body,
@@ -255,8 +262,15 @@ func RunChild(ctx context.Context, inv *Invocation, stdout io.Writer) string {
 	defer cancel()
 	keepHold()
 	finished := make(chan struct{})
-	defer close(finished)
-	go watchHost(ctx, cancel, finished)
+	watchDone := make(chan struct{})
+	go watchHost(ctx, cancel, finished, watchDone)
+	defer func() {
+		// The watcher belongs to this invocation, including its grace callback.
+		// Nothing may still inspect or end the child after RunChild returns.
+		close(finished)
+		cancel()
+		<-watchDone
+	}()
 	api, _ := ModelAPIFromEnv()
 	emitter := NewEmitter(stdout)
 	host := &childHost{inv: inv, emitter: emitter, api: api, ending: StatusFail}
@@ -322,7 +336,8 @@ var (
 // a last test run — is ended outright, because nobody is left to do it and the
 // folder it is working in is free for the next run. One that finished within
 // the grace (finished closed) is left to leave on its own.
-func watchHost(ctx context.Context, cancel context.CancelFunc, finished <-chan struct{}) {
+func watchHost(ctx context.Context, cancel context.CancelFunc, finished <-chan struct{}, done chan<- struct{}) {
+	defer close(done)
 	host := hostPID()
 	tick := time.NewTicker(hostWatch)
 	defer tick.Stop()

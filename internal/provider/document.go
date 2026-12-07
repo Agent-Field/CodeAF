@@ -81,6 +81,7 @@ type documentWireRequest struct {
 	Messages []documentWireMessage `json:"messages"`
 	Plugins  []documentPlugin      `json:"plugins"`
 	Usage    ai.RequestUsage       `json:"usage"`
+	Provider *providerPrefs        `json:"provider,omitempty"`
 }
 
 type documentAnnotation struct {
@@ -120,6 +121,10 @@ type documentWireResponse struct {
 func (c *Client) ParseDocument(ctx context.Context, request DocumentRequest) (*DocumentResponse, error) {
 	if c == nil {
 		return nil, fmt.Errorf("document client is nil")
+	}
+	// Not an observed door (attemptobserver.go): refused before any network use.
+	if err := refuseObserved(ctx, SurfaceDocument); err != nil {
+		return nil, err
 	}
 	model := strings.TrimSpace(request.Model)
 	if model == "" {
@@ -161,6 +166,10 @@ func (c *Client) ParseDocument(ctx context.Context, request DocumentRequest) (*D
 		}}},
 		Plugins: []documentPlugin{plugin},
 		Usage:   ai.RequestUsage{Include: true},
+	}
+	// Set the policy before marshaling so dispatch can reuse the encoded file.
+	if c.config.deniesDataCollection(c.config.BaseURL) {
+		wire.Provider = withDeniedDataCollection(nil)
 	}
 	body, err := json.Marshal(wire)
 	if err != nil {

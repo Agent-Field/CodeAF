@@ -59,6 +59,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/home"
 )
 
@@ -155,6 +156,14 @@ type Project struct {
 	// Sessions are the conversations held here, in triage order (see
 	// [sortSessions]).
 	Sessions []SessionRow
+	// Moved marks a project every conversation of which is a copy taken here
+	// from another machine: none of them works in this machine's own folder,
+	// and the project's [Project.Name] is the origin folder's name marked with
+	// [MovedCopyWord] instead of a local path. A surface that draws a PATH for
+	// a project ([projectWord] in internal/tui3's projects panel) draws the
+	// marked name for a moved one, because the recorded path is a folder on
+	// the machine the chat came from and would be claiming one here.
+	Moved bool
 }
 
 // At is when somebody last spoke in this project, which is its first session's
@@ -198,12 +207,18 @@ func (p Project) NeedsPerson() int {
 // meta.json, whether a window is holding it right now, and what the project's
 // index says it ran.
 type SessionRow struct {
+	ModelIdentity *ModelIdentity
 	// ID is the session id, which is its folder's name.
 	ID string
+	// AgentDID is the conversation's agent DID (agent_identity.go), and ""
+	// for one that has not taken a turn since agents were given one.
+	AgentDID string
 	// Dir is the session folder and Transcript its journal — the path a resume
 	// is asked for.
 	Dir        string
 	Transcript string
+	// DeletionPending keeps an incomplete cleanup reachable without reopening it.
+	DeletionPending bool
 	// Project is the bucket's display name and ProjectDir its path, carried on
 	// the row so that a flattened list still cites where a hit came from.
 	Project    string
@@ -217,10 +232,21 @@ type SessionRow struct {
 	Owned     bool
 	// Model is what it was last on.
 	Model string
+	// Origin is the project folder this chat was left in on the machine it
+	// came from, when that folder is not on this one (place.go's [Meta.Origin]).
+	// It is carried beside [SessionRow.Workspace] because the two together are
+	// the question every surface that names a place has to ask of a taken chat:
+	// a row whose workspace is missing here and whose origin is set works in its
+	// own copy, and is named by [MovedCopyWord] rather than by a folder this
+	// machine does not have.
+	Origin string
 	// At is when the PERSON last spoke, which is the ordering law everywhere in
 	// this codebase (place.go's [Meta.LastUserAt]) and deliberately not the
 	// file's modification time.
 	At time.Time
+	// ReplyAt is when the conversation last finished an answer to the person
+	// ([Meta.LastReplyAt]); zero when it has not said.
+	ReplyAt time.Time
 	// Created is when the folder was minted.
 	Created time.Time
 	// Open reports that a window is holding this journal AT THIS INSTANT. It is
@@ -434,6 +460,151 @@ func ReadWorld(root string) World {
 // ReadHome is every project under this machine's state root.
 func ReadHome() World { return ReadWorld(PlacesRoot()) }
 
+// SessionWorkspaces answers where every recorded session ran: the session id
+// to its workspace, read off each folder's own meta.json — the one place a
+// session's workspace is stated as a fact (the bucket name above it is an
+// encoding, not an identity, and world.go's header says why it is one-way).
+//
+// It is the map the memory migration's re-home pass asks for: a quarantined
+// row's source session, looked up here, is the authoritative answer to WHICH
+// PROJECT this memory belonged to. A session whose meta cannot be read is
+// simply absent — an unreadable folder is not an owner anybody can prove.
+func SessionWorkspaces() map[string]string {
+	answered := map[string]string{}
+	root := PlacesRoot()
+	buckets, err := os.ReadDir(root)
+	if err != nil {
+		return answered
+	}
+	for _, bucket := range buckets {
+		if !bucket.IsDir() {
+			continue
+		}
+		for _, dir := range BucketSessionDirs(filepath.Join(root, bucket.Name())) {
+			meta, err := LoadMeta(dir)
+			if err != nil || meta.ID == "" || strings.TrimSpace(meta.Workspace) == "" {
+				continue
+			}
+			answered[meta.ID] = meta.Workspace
+		}
+	}
+	return answered
+}
+
+var (
+	bucketCopyRoot = cell.CopyRoot
+	bucketCopied   = cell.Copied
+	bucketOpenAt   = cell.OpenAt
+)
+
+// BucketSessionDirs returns every conversation folder in one project bucket,
+// whether it lives at the bucket's top level or in the bucket's `.moving` copy
+// root, each once. A completed copy in `.moving` replaces its untouched legacy
+// original, while an unfinished copy scratch folder stays hidden so a half-made
+// copy can never appear beside or instead of the original.
+//
+// It reads `.moving` at most once up front and checks copy roots only for
+// originals whose destination name is present in that `.moving` directory; a
+// bucket with no `.moving` directory pays zero per-folder copy work.
+func BucketSessionDirs(bucket string) []string {
+	entries, err := os.ReadDir(bucket)
+	if err != nil {
+		return nil
+	}
+	hasMoving := false
+	for _, entry := range entries {
+		if entry.Name() == ".moving" {
+			hasMoving = true
+			break
+		}
+	}
+	var (
+		movingDir     string
+		movingEntries []os.DirEntry
+		movingDirs    map[string]bool
+		movingLocks   map[string]bool
+	)
+	if hasMoving {
+		movingDir = filepath.Join(bucket, ".moving")
+		if list, readErr := os.ReadDir(movingDir); readErr == nil {
+			movingEntries = list
+			for _, entry := range list {
+				name := entry.Name()
+				if strings.HasSuffix(name, ".lock") {
+					if movingLocks == nil {
+						movingLocks = make(map[string]bool)
+					}
+					movingLocks[strings.TrimSuffix(name, ".lock")] = true
+					continue
+				}
+				if !entry.IsDir() || skipBucketDirName(name) {
+					continue
+				}
+				if movingDirs == nil {
+					movingDirs = make(map[string]bool, len(list))
+				}
+				movingDirs[name] = true
+			}
+		}
+	}
+	seen := make(map[string]bool, len(entries)+len(movingDirs))
+	dirs := make([]string, 0, len(entries)+len(movingDirs))
+	var claimedCopy map[string]bool
+	if len(movingDirs) > 0 {
+		claimedCopy = make(map[string]bool, len(movingDirs))
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || skipBucketDirName(entry.Name()) {
+			continue
+		}
+		orig := filepath.Clean(filepath.Join(bucket, entry.Name()))
+		resolved := orig
+		if len(movingDirs) > 0 {
+			copyName := filepath.Base(bucketCopyRoot(orig))
+			if movingDirs[copyName] {
+				claimedCopy[copyName] = true
+				resolved = filepath.Clean(bucketCopied(orig))
+			}
+		}
+		if !seen[resolved] {
+			seen[resolved] = true
+			dirs = append(dirs, resolved)
+		}
+	}
+	for _, entry := range movingEntries {
+		name := entry.Name()
+		if !entry.IsDir() || skipBucketDirName(name) || claimedCopy[name] {
+			continue
+		}
+		mDir := filepath.Clean(filepath.Join(movingDir, name))
+		if seen[mDir] {
+			continue
+		}
+		if movingLocks[name] {
+			// CopyLegacy creates `<root>.lock` before populating `.moving/<hash>`
+			// and stamps `copy-ready` only after sealing; if the legacy original
+			// is gone, an unfinished copy still stays hidden.
+			if _, readyErr := os.Stat(filepath.Join(mDir, filepath.FromSlash(cell.CopyReadyPath))); readyErr != nil {
+				continue
+			}
+			if _, openErr := bucketOpenAt(mDir, name); openErr != nil {
+				continue
+			}
+		}
+		seen[mDir] = true
+		dirs = append(dirs, mDir)
+	}
+	return dirs
+}
+
+func skipBucketDirName(name string) bool {
+	return strings.HasPrefix(name, ".") ||
+		strings.HasSuffix(name, ".lock") ||
+		strings.HasSuffix(name, ".taking") ||
+		strings.HasSuffix(name, ".arriving") ||
+		strings.HasSuffix(name, ".replaced")
+}
+
 // ReadRows is the rows of the named conversations and of nothing else, keyed by
 // each transcript's cleaned path: one [readSessionRow] per name, read exactly as
 // the walk reads that folder.
@@ -453,13 +624,13 @@ func ReadRows(transcripts []string) map[string]SessionRow {
 	rows := make(map[string]SessionRow, len(transcripts))
 	for _, name := range transcripts {
 		transcript := filepath.Clean(strings.TrimSpace(name))
-		if transcript == "." || filepath.Base(transcript) != placeTranscript {
+		dir, isFolder := FolderOf(transcript)
+		if transcript == "." || !isFolder {
 			continue
 		}
 		if _, done := rows[transcript]; done {
 			continue
 		}
-		dir := filepath.Dir(transcript)
 		if row, ok := readSessionRow(dir, filepath.Base(dir), now); ok {
 			rows[transcript] = row
 		}
@@ -487,11 +658,11 @@ func ReadRows(transcripts []string) map[string]SessionRow {
 // A conversation the walk already found is left exactly as the walk read it.
 func (w *World) Adopt(root string, seed SessionRow, now time.Time) bool {
 	transcript := filepath.Clean(strings.TrimSpace(seed.Transcript))
-	if transcript == "." || filepath.Base(transcript) != placeTranscript {
+	dir, isFolder := FolderOf(transcript)
+	if transcript == "." || !isFolder {
 		return false
 	}
-	dir := filepath.Dir(transcript)
-	bucketDir := filepath.Dir(dir)
+	bucketDir := BucketOf(transcript)
 	if filepath.Dir(bucketDir) != filepath.Clean(strings.TrimSpace(root)) {
 		return false
 	}
@@ -505,13 +676,16 @@ func (w *World) Adopt(root string, seed SessionRow, now time.Time) bool {
 	meta, _ := LoadMeta(dir)
 	row := SessionRow{
 		ID:            filepath.Base(dir),
+		AgentDID:      meta.AgentDID(),
 		Dir:           dir,
 		Transcript:    transcript,
 		Title:         firstWord(seed.Title, meta.Title),
 		Workspace:     firstWord(seed.Workspace, meta.Workspace),
 		Owned:         meta.Owned,
 		Model:         firstWord(seed.Model, meta.Model),
+		ModelIdentity: meta.ModelIdentity,
 		At:            meta.LastUserAt,
+		ReplyAt:       meta.LastReplyAt,
 		Created:       meta.Created,
 		Spend:         meta.SpentUSD,
 		Tokens:        meta.Tokens,
@@ -598,8 +772,8 @@ func readWorld(root string, now time.Time) World {
 // launch that opened and closed is not a project, and a section header over no
 // rows is a heading that says nothing.
 func readProject(dir, bucket string, now time.Time) (Project, bool) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	sessionDirs := BucketSessionDirs(dir)
+	if len(sessionDirs) == 0 {
 		return Project{}, false
 	}
 	// The index is the BUCKET's, read once for every session in it
@@ -615,11 +789,9 @@ func readProject(dir, bucket string, now time.Time) (Project, bool) {
 	}
 
 	project := Project{Bucket: bucket, Dir: dir}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		row, ok := readSessionRow(filepath.Join(dir, entry.Name()), entry.Name(), now)
+	byID := make(map[string]int, len(sessionDirs))
+	for _, sessionDir := range sessionDirs {
+		row, ok := readResolvedSessionRow(sessionDir, filepath.Base(sessionDir), now)
 		if !ok {
 			continue
 		}
@@ -627,18 +799,59 @@ func readProject(dir, bucket string, now time.Time) (Project, bool) {
 			project.Path = projectPath(row)
 		}
 		row.Tasks = rollUp(byTask[row.ID], row)
+		if idx, exists := byID[row.ID]; exists {
+			if preferSessionRow(row, project.Sessions[idx]) {
+				project.Sessions[idx] = row
+			}
+			continue
+		}
+		byID[row.ID] = len(project.Sessions)
 		project.Sessions = append(project.Sessions, row)
 	}
 	if len(project.Sessions) == 0 {
 		return Project{}, false
 	}
 	project.Name = projectName(project.Path, bucket)
+	// A COPY TAKEN HERE FROM ANOTHER MACHINE is named for where it came from,
+	// not for the folder it recorded: that folder is on the machine the chat
+	// left (take.go's recordOrigin writes the note this reads), and a heading
+	// or a panel row that repeated its name unmarked would be pointing at a
+	// place on this machine that is not there. The whole bucket must be copies
+	// for the project to be called one — a folder that holds a chat that never
+	// moved beside one that did is the machine's own folder, and says so.
+	moved := len(project.Sessions) > 0
+	for _, row := range project.Sessions {
+		if !movedCopy(row) {
+			moved = false
+			break
+		}
+	}
+	if moved {
+		project.Moved = true
+		if name := movedName(project.Sessions[0]); name != "" {
+			project.Name = name
+		}
+	}
 	for i := range project.Sessions {
 		project.Sessions[i].Project = project.Name
 		project.Sessions[i].ProjectDir = project.Path
 	}
 	sortSessions(project.Sessions)
 	return project, true
+}
+
+func preferSessionRow(candidate, existing SessionRow) bool {
+	if candidate.Open != existing.Open {
+		return candidate.Open
+	}
+	if candidate.Archived != existing.Archived {
+		return !candidate.Archived
+	}
+	if !candidate.At.Equal(existing.At) {
+		return candidate.At.After(existing.At)
+	}
+	return filepath.Base(filepath.Dir(candidate.Dir)) == ".moving" &&
+		filepath.Base(filepath.Dir(existing.Dir)) != ".moving"
 }
 
 // readSessionRow reads one session folder, and answers false for a folder that
@@ -653,15 +866,43 @@ func readProject(dir, bucket string, now time.Time) (Project, bool) {
 // cannot say what it is, stays, because hiding somebody's conversation on the
 // strength of a lookup file is the more expensive mistake.
 func readSessionRow(dir, id string, now time.Time) (SessionRow, bool) {
+	// Callers such as ReadRows pass an explicit folder path rather than a
+	// pre-resolved BucketSessionDirs entry; resolve a `.moving` copy only when
+	// the folder sits at the bucket's top level and the bucket actually has a
+	// `.moving` directory.
+	if filepath.Base(filepath.Dir(dir)) != ".moving" {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(dir), ".moving")); err == nil {
+			if copy := bucketCopied(dir); copy != dir {
+				dir, id = copy, filepath.Base(copy)
+			}
+		}
+	}
+	return readResolvedSessionRow(dir, id, now)
+}
+
+func readResolvedSessionRow(dir, id string, now time.Time) (SessionRow, bool) {
+	pending := false
+	if _, err := os.Stat(filepath.Join(dir, conversationDeletedFile)); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, conversationTaskCleanupFile)); err != nil {
+			return SessionRow{}, false
+		}
+		pending = true
+	}
 	place := Place{Dir: dir}
 	transcript := place.Transcript()
 	info, err := os.Stat(transcript)
+	if pending && os.IsNotExist(err) {
+		info, err = os.Stat(transcript + ".delete-pending")
+	}
+	if pending && os.IsNotExist(err) {
+		info, err = os.Stat(filepath.Join(dir, conversationTaskCleanupFile))
+	}
 	if err != nil || info.IsDir() {
 		return SessionRow{}, false
 	}
 	meta, _ := LoadMeta(dir)
 	named := strings.TrimSpace(meta.ID) != ""
-	if meta.LastUserAt.IsZero() {
+	if meta.LastUserAt.IsZero() && !pending {
 		saved, ok := savedTaskSummary(transcript)
 		if !ok && named {
 			return SessionRow{}, false
@@ -682,24 +923,33 @@ func readSessionRow(dir, id string, now time.Time) (SessionRow, bool) {
 	// guesses it). A conversation that is not live answers the zero presence,
 	// and every reader of this row asks Live before it asks anything else.
 	presence, live := ReadSessionPresence(dir, now)
+	if pending {
+		meta.Title = strings.TrimSpace(meta.Title + " (deletion incomplete)")
+		live = false
+	}
 	return SessionRow{
-		ID:            id,
-		Dir:           dir,
-		Transcript:    transcript,
-		Title:         strings.TrimSpace(meta.Title),
-		Workspace:     strings.TrimSpace(meta.Workspace),
-		Owned:         meta.Owned,
-		Model:         strings.TrimSpace(meta.Model),
-		At:            at,
-		Created:       meta.Created,
-		Spend:         meta.SpentUSD,
-		Tokens:        meta.Tokens,
-		Open:          InUse(transcript),
-		Presence:      presence,
-		Live:          live,
-		Archived:      meta.Archived,
-		ArchivedTasks: meta.ArchivedTasks,
-		Places:        metaPlaces(meta),
+		ID:              id,
+		AgentDID:        meta.AgentDID(),
+		Dir:             dir,
+		Transcript:      transcript,
+		DeletionPending: pending,
+		Title:           strings.TrimSpace(meta.Title),
+		Workspace:       strings.TrimSpace(meta.Workspace),
+		Origin:          strings.TrimSpace(meta.Origin),
+		Owned:           meta.Owned,
+		Model:           strings.TrimSpace(meta.Model),
+		ModelIdentity:   meta.ModelIdentity,
+		At:              at,
+		ReplyAt:         meta.LastReplyAt,
+		Created:         meta.Created,
+		Spend:           meta.SpentUSD,
+		Tokens:          meta.Tokens,
+		Open:            InUse(transcript),
+		Presence:        presence,
+		Live:            live,
+		Archived:        meta.Archived,
+		ArchivedTasks:   meta.ArchivedTasks,
+		Places:          metaPlaces(meta),
 	}, true
 }
 
@@ -746,6 +996,9 @@ func rollUp(rows []TaskIndexEntry, held SessionRow) TaskRollup {
 // names the session and not the project — so the launch directory, which is
 // where the person was actually standing, is the one that answers for it.
 func projectPath(row SessionRow) string {
+	if row.Owned && row.Origin != "" {
+		return ""
+	}
 	if !row.Owned && row.Workspace != "" {
 		return row.Workspace
 	}
@@ -814,4 +1067,39 @@ func sortSessions(rows []SessionRow) {
 		}
 		return rows[i].At.After(rows[j].At)
 	})
+}
+
+// movedCopy reports whether one conversation is a copy taken here from another
+// machine: this machine wrote a note naming the folder the chat was left in
+// (place.go's [Meta.Origin], written only when that folder is not here), the
+// recorded workspace is still not here, and the chat therefore works in its own
+// copy. A chat that came home — its folder is on this machine again — is not a
+// copy no matter what a note from an earlier hop says, and neither is a chat
+// whose project was merely deleted (no note was ever written, because the
+// chat never moved).
+func movedCopy(row SessionRow) bool {
+	return row.Origin != "" && (row.Owned || !dirThere(row.Workspace))
+}
+
+// dirThere is whether a recorded folder is on this machine's disk.
+func dirThere(path string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// movedName is what a project of copies is called: the folder they were left
+// in on the machine they came from, marked as a copy ([MovedCopyWord]).
+func movedName(row SessionRow) string {
+	if row.Origin == "" {
+		return ""
+	}
+	name := filepath.Base(strings.TrimSpace(row.Origin))
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		return ""
+	}
+	return name + MovedCopyWord
 }

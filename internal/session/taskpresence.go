@@ -20,17 +20,19 @@ package session
 //
 //   - IT IS A CLAIM ABOUT A LIVE PROCESS, NEVER A RECORD. Nothing here is
 //     history and nothing here is ever appended to. The file is rewritten whole
-//     on every refresh and describes only this instant; the past is
+//     when its content changes and describes only this instant; the past is
 //     task_index.go's, and a reader that wants to know what happened must go
 //     there.
 //
 //   - IT IS ONLY TRUE WHILE IT IS FRESH. A process that is killed, panics or
 //     loses its machine writes no farewell, so a file left behind would claim a
 //     session that is gone. THE ONLY THING THAT MAKES A PRESENCE FILE TRUE IS
-//     ITS AGE: [presenceHeartbeat] refreshes it while the session lives, and a
-//     reader takes it as live only inside [presenceWindow], which is three
-//     heartbeats. Past that the session is gone and every "running" it claims is
-//     void. That is why there is no cleanup daemon and no pid liveness check —
+//     ITS AGE: the file clock is touched while the session lives, and a
+//     reader takes it as live only inside its window ([SessionPresence.Window]):
+//     [presenceWindow], three maintenance beats, for a busy claim, and the
+//     lease an idle claim names, three idle refreshes, for an idle one. Past
+//     that the session is gone and every "running"
+//     it claims is void. That is why there is no cleanup daemon and no pid liveness check —
 //     staleness IS the cleanup, and it costs nothing and cannot go wrong.
 //
 //   - A WRITE THAT FAILS IS DROPPED IN SILENCE. This is a courtesy to other
@@ -77,6 +79,8 @@ package session
 // mailbox.
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -87,6 +91,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
+	"github.com/Agent-Field/codeaf/internal/fsreplace"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/orchestrate"
 )
@@ -117,15 +122,50 @@ const presenceSchema = 1
 // writer promises is exactly the drift that makes a liveness signal lie, first
 // by hiding live sessions and later by keeping dead ones on a surface.
 const (
-	// presenceHeartbeat is how often a live session refreshes its file even
-	// when nothing about it has changed. It is short enough that a window
-	// somebody killed leaves a surface within a glance and long enough that an
-	// idle session costs a two-hundred-byte write every few seconds.
+	// presenceHeartbeat is the shared maintenance cadence for answers, request
+	// safety scans and active work.
 	presenceHeartbeat = 5 * time.Second
+	// PresenceHeartbeat lets readers distinguish a missing task from a task
+	// started after the writer's preceding heartbeat.
+	PresenceHeartbeat = presenceHeartbeat
 	// presenceWindow is how old a file may be and still be believed: three
-	// heartbeats, so a session has to miss three in a row before another window
-	// gives up on it. Two would call a session dead over one slow disk.
+	// maintenance beats, leaving room for a missed JSON refresh before another
+	// window gives up on the session.
 	presenceWindow = 3 * presenceHeartbeat
+	// presenceRefresh leaves one second of slack after a missed refresh: two
+	// seven-second intervals fit inside the fifteen-second presenceWindow,
+	// keeping older readers alive through the JSON updatedAt clock alone.
+	presenceRefresh = (presenceWindow - time.Second) / 2
+	// PresenceWindow lets a watcher expire claims on the writer's own clock.
+	// It is the window of a BUSY claim — working, waiting on you, or holding
+	// work out — and of every claim that names no lease of its own; an idle
+	// claim's window is its lease ([SessionPresence.Window]).
+	PresenceWindow = presenceWindow
+	// presenceIdleRefresh is how often an IDLE session rewrites an unchanged
+	// claim. AN IDLE CONVERSATION COSTS NOTHING BETWEEN THESE. The sixth live
+	// A+B run measured an engine with 24 idle job and step chats at 7–9% of a
+	// core, and every one of those chats rewrote its file every seven seconds
+	// to say the same thing; a session's state changes are written the moment
+	// they happen ([Agent.nudgePresence]), so the refresh only proves the
+	// process is still alive, and an idle claim can prove that rarely.
+	presenceIdleRefresh = time.Minute
+	// presenceIdleWindow is the lease an idle claim is written with: three
+	// idle refreshes, the same three-beat margin the busy window keeps, so one
+	// missed refresh and the shared clock's jitter cannot expire a live idle
+	// session. It is what a reader believes instead of [presenceWindow] for a
+	// claim that says so ([SessionPresence.LeaseSeconds]).
+	presenceIdleWindow = 3 * presenceIdleRefresh
+	// presenceLeaseMost bounds the lease a reader will believe, whatever a
+	// writer claims: a file from a build that promised an hour must not keep a
+	// dead session on a surface for an hour.
+	presenceLeaseMost = 10 * time.Minute
+	// presenceQuietPass is how often a QUIET session — idle, asking nothing,
+	// in a folder the kernel is watching — runs its doorstep safety pass. Its
+	// requests and answers wake it the moment they are written (the shared
+	// directory watch), so the pass only repairs an event the watch lost, and
+	// it no longer costs a rename, three opens and a directory read every five
+	// seconds for every open conversation.
+	presenceQuietPass = time.Minute
 	// presenceCloseGrace bounds how long [Agent.Close] waits for the heartbeat
 	// to remove the file. Past it the quit goes on and the file is left to go
 	// stale, which the law above already covers — a person's quit must never
@@ -282,7 +322,7 @@ type PresenceJob struct {
 //
 // IT IS THE SHORTEST THING SOMEBODY COULD ANSWER FROM, and that bound is the
 // design. The card itself — the command's arguments, the brief, the whole
-// standing item — stays in the window that raised it; what travels is the one
+// automation — stays in the window that raised it; what travels is the one
 // line a person reads and the two or three answers they would give. A presence
 // file is read by every window every few seconds, and a card copied into it
 // would be a second rendering of a question, which is how a person comes to
@@ -298,7 +338,7 @@ type PresenceQuestion struct {
 	// Kind is which lane raised it (answers.go).
 	Kind QuestionKind `json:"kind"`
 	// ID is the token the answer names — [Event.ID] for a consent request, the
-	// node's id for a proposal, [StandingNotice.ID] for a card. It is the same
+	// node's id for a proposal, [AutomationNotice.ID] for a card. It is the same
 	// number the surface in that window hands its own resolver.
 	ID uint64 `json:"id"`
 	// Text is the one line the session is stopped on, and it is the SAME line
@@ -342,7 +382,7 @@ func (q PresenceQuestion) Answerable() bool {
 // IT IS THE WRITER'S LIST AND NOT THE KIND'S. [AnswerLabel] answers what a kind
 // of question can take in general; this answers what the session on the other
 // end of this file said it would take, which is narrower whenever the answers
-// depend on what is being asked ([StandingOptions]). A surface deciding whether
+// depend on what is being asked ([AutomationOptions]). A surface deciding whether
 // a keypress is an answer must ask THIS one, or a digit the chips never drew
 // would still be sent.
 func (q PresenceQuestion) Label(key string) string {
@@ -382,6 +422,15 @@ type SessionPresence struct {
 	// move an mtime without the session ever having been alive; the stamp
 	// travels with the claim it dates.
 	UpdatedAt time.Time `json:"updatedAt"`
+	// LeaseSeconds is how long after UpdatedAt the writer promises this claim
+	// stays true without being rewritten, and it is ABSENT ON EVERY BUSY CLAIM,
+	// which keeps the ordinary [presenceWindow]. An idle session writes
+	// [presenceIdleWindow] here and refreshes on [presenceIdleRefresh], which
+	// is what lets an idle conversation leave its file alone. A build older
+	// than this field reads every claim on the short window, so to it an idle
+	// session of a newer build drops off its surfaces between refreshes; it
+	// still sees every working and waiting session exactly as before.
+	LeaseSeconds int `json:"leaseSeconds,omitempty"`
 	// State is what the session is doing.
 	State PresenceState `json:"state"`
 	// Reason is one line about WHY it is waiting, and it is empty for every
@@ -475,7 +524,19 @@ func (p SessionPresence) Fresh(now time.Time) bool {
 	// A stamp in the FUTURE is believed rather than refused: a machine whose
 	// clock is a minute ahead of ours is the ordinary cause, and treating that
 	// session as dead would hide a live window over a clock skew.
-	return !p.UpdatedAt.Before(now.Add(-presenceWindow))
+	return !p.UpdatedAt.Before(now.Add(-p.Window()))
+}
+
+// Window is how long after UpdatedAt this claim is believed: the writer's own
+// lease when it named one, never shorter than [presenceWindow] and never
+// longer than [presenceLeaseMost], and [presenceWindow] otherwise. Every reader
+// that waits a claim out uses this rather than the constant, so an idle claim
+// is not taken for a dead one between its refreshes.
+func (p SessionPresence) Window() time.Duration {
+	if p.LeaseSeconds <= 0 {
+		return presenceWindow
+	}
+	return min(max(time.Duration(p.LeaseSeconds)*time.Second, presenceWindow), presenceLeaseMost)
 }
 
 // ── the writer ──────────────────────────────────────────────────────────────
@@ -489,8 +550,20 @@ func (p SessionPresence) Fresh(now time.Time) bool {
 // keep asking questions of it while its own lock is held (see
 // [Agent.nudgePresence]).
 type presenceDesk struct {
-	agent *Agent
-	path  string
+	hostedPhoneDir        string
+	hostedQuestionPresent bool
+	hostedTitle           string
+	agent                 *Agent
+	path                  string
+	last                  []byte
+	refreshed             time.Time
+	active                bool
+	// passed is when the doorstep safety pass last ran ([presenceQuietPass]).
+	passed time.Time
+	// ticks substitutes the shared maintenance clock in deterministic tests,
+	// and refreshTicks the shared refresh clock.
+	ticks        <-chan time.Time
+	refreshTicks <-chan time.Time
 	// stop is closed once by [Agent.stopPresence]; done is closed by the
 	// heartbeat when it has removed the file and gone.
 	stop chan struct{}
@@ -500,19 +573,14 @@ type presenceDesk struct {
 	// sent to without blocking, because its senders hold the agent's lock and
 	// a presence file must never be able to stall a turn.
 	nudge chan struct{}
-	// every is how often the heartbeat writes, and 0 is [presenceHeartbeat]. It
-	// is a field for the tests, on [TaskGraph.pollEvery]'s own terms: five real
-	// seconds is the right cadence for a machine and the wrong one for a test
-	// suite. Nothing outside a test ever sets it.
-	every time.Duration
 
 	// mu guards the reasons below and NOTHING else. It is the desk's own lock
 	// and is never held across a write or across the agent's lock.
 	mu sync.Mutex
 	// asks is the questions this session has out, in the order they were
 	// raised, each with the one line it would be described by and the answers
-	// it takes. The three lanes a card can come from fill it (consent.go,
-	// task.go, tools_standing.go) through [Agent.presenceAsking]; every other
+	// it takes. The lanes a card can come from fill it (consent.go, task.go,
+	// automation_tool.go) through [Agent.presenceAskingWhole]; every other
 	// lane a person can be asked on still makes the session say it is waiting,
 	// with no reason and no question — see [Agent.presenceSnapshot].
 	asks []presenceAsk
@@ -552,11 +620,13 @@ func (a *Agent) startPresence() {
 		return
 	}
 	desk := &presenceDesk{
-		agent: a,
-		path:  filepath.Join(dir, presenceName),
-		stop:  make(chan struct{}),
-		done:  make(chan struct{}),
-		nudge: make(chan struct{}, 1),
+		hostedPhoneDir:        a.config.HostedPhoneDir,
+		hostedQuestionPresent: a.config.HostedPhoneDir != "",
+		agent:                 a,
+		path:                  filepath.Join(dir, presenceName),
+		stop:                  make(chan struct{}),
+		done:                  make(chan struct{}),
+		nudge:                 make(chan struct{}, 1),
 	}
 	a.presence = desk
 	go desk.beat()
@@ -592,6 +662,9 @@ func (a *Agent) stopPresence() {
 // the channel already full does nothing, which is right: the write it would have
 // asked for has not happened yet and will carry this change with it.
 func (a *Agent) nudgePresence() {
+	// Every change a reader of the presence file cares about is also a moment
+	// work may have started, which is what the job's budget watch waits on.
+	a.wakeBudgetForWork()
 	desk := a.presence
 	if desk == nil {
 		return
@@ -609,12 +682,12 @@ func (a *Agent) nudgePresence() {
 // WINDOW AT ALL: a card that reached the disk five seconds after it was raised
 // would be a card whose window had already timed out of somebody's glance.
 //
-// IT IS THE ONE HELPER THE THREE LANES USE. consent.go, task.go and
-// tools_standing.go each raise a different card with a different resolver, and
-// what they share is exactly this: a kind, the id their own resolver takes, and
-// one line. The answers are not named by the lane — they are answers.go's to
-// decide ([AnswerOptions] for a kind, [StandingOptions] for one standing item),
-// and a lane spelling its own keys would be the second place they were decided.
+// IT IS THE ONE HELPER THE LANES SHARE. Each raises a different card with a
+// different resolver, and what they share is exactly this: a kind, the id their
+// own resolver takes, and one line. The answers are not named by the lane —
+// they are answers.go's to decide ([AnswerOptions] for a kind,
+// [AutomationOptions] for one automation), and a lane spelling its own keys
+// would be the second place they were decided.
 //
 // A lane with nothing to say passes an empty text and is still banked, because
 // the session is still stopped; a question with no id is banked and not
@@ -624,9 +697,9 @@ func (a *Agent) presenceAsking(kind QuestionKind, id uint64, text string) func()
 }
 
 // presenceAskingOptions is the same thing for a lane whose answers depend on
-// WHAT IS BEING ASKED and not only on which lane is asking. A standing card for
-// a one-off reminder offers no `once` (answers.go's [StandingOptions]), and the
-// presence file has to say so or home would draw a chip the session drops.
+// WHAT IS BEING ASKED and not only on which lane is asking. An automation card
+// for a reminder offers no `Save and run it now` ([AutomationOptions]), and the presence
+// file has to say so or home would draw a chip the session drops.
 func (a *Agent) presenceAskingOptions(kind QuestionKind, id uint64, text string, options []AnswerOption) func() {
 	desk := a.presence
 	if desk == nil {
@@ -671,10 +744,10 @@ func (a *Agent) presenceAskingOptions(kind QuestionKind, id uint64, text string,
 // AND A TEAM MEMBER'S MANAGER IS TOLD IT IS WAITING, for the same reason home
 // is: every question that holds a turn comes through here, so this is the one
 // place a member's asking event can be raised and taken down ([Agent.teamAsking]).
-func (a *Agent) presenceAskingWhole(q Question, announce func()) func() {
+func (a *Agent) presenceAskingWhole(ctx context.Context, q Question, announce func()) func() {
 	forgetDesk := a.presenceAskingQuestion(q)
 	letGo := a.raiseQuestion(q, announce)
-	teamDown := a.teamAsking(q)
+	teamDown := a.teamAsking(ctx, q)
 	return func() {
 		forgetDesk()
 		letGo()
@@ -755,46 +828,27 @@ func (a *Agent) presenceRestateQuestion(q Question) {
 	}
 }
 
-// beat is the heartbeat: one write now, one on every nudge, one on every tick,
-// and a removal on the way out.
+// beat subscribes before checking the doorstep, so a request cannot fall
+// between opening the session and installing its watch. The process shares one
+// maintenance and refresh clocks; idle agents own no ticker.
 //
-// AND ON EVERY TICK IT LOOKS AT THE DOORSTEP. An answer another window left for
-// a question this session is stopped on arrives as a file beside the presence
-// one, and this is the beat that picks it up (answers.go). It is done on the
-// TICK and not on the nudge: a nudge is this session saying something about
-// itself, and it fires while the agent's own lock is held by the lane that sent
-// it — the last place to be applying an answer to a question that lane is in the
-// middle of raising.
-//
-// ── AND ONE DOORSTEP IS LOOKED AT FASTER THAN THE OTHERS ────────────────────
-//
-// A TAKEOVER REQUEST RODE THE HEARTBEAT AND A PERSON WAS WATCHING IT. Every
-// other thing this loop does is a courtesy to a reader that is not standing
-// there — a presence refresh nobody has asked for, an answer typed in another
-// window minutes ago. A takeover request is the opposite: somebody pressed
-// enter one room away and is looking at a line that says the conversation is
-// coming. On the five-second heartbeat an IDLE window took up to five seconds
-// to so much as notice the request, which is the whole of why moving a
-// conversation felt slow when there was nothing at all to wait for.
-//
-// So the request has a beat of its own ([takeoverDoorstep]) and the heartbeat
-// keeps everything else. Answers deliberately stay on the slow beat: draining
-// them is a directory walk and a parse per look, where a takeover look is one
-// open of a path that is almost always absent — and nobody is watching a line
-// for an answer they left in another window.
+// A QUIET SESSION DOES NO DISK WORK ON A BEAT. Its questions are swept in
+// memory every beat as before, but its doorstep — answers and requests — is
+// looked at when the shared watch says something landed there, and otherwise
+// only once a [presenceQuietPass]. A busy session, or one whose folder the
+// watch cannot see (the watch knocks on it every beat), looks every beat.
 func (d *presenceDesk) beat() {
 	defer close(d.done)
-	every := d.every
-	if every <= 0 {
-		every = presenceHeartbeat
+	requests, beats, refreshes, cancel := presenceDoors.subscribe(filepath.Dir(d.path))
+	defer cancel()
+	if d.ticks != nil {
+		beats = d.ticks
 	}
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
-	doorstep := time.NewTicker(takeoverDoorstep)
-	defer doorstep.Stop()
-	// The first write happens before the first tick so a session announces
-	// itself the moment it opens rather than a heartbeat later.
+	if d.refreshTicks != nil {
+		refreshes = d.refreshTicks
+	}
 	d.write()
+	d.doorstep(time.Now())
 	for {
 		select {
 		case <-d.stop:
@@ -802,30 +856,88 @@ func (d *presenceDesk) beat() {
 			return
 		case <-d.nudge:
 			d.write()
-		case <-doorstep.C:
-			// NOTHING IS WRITTEN HERE. This beat exists to pick a request up
-			// quickly and nothing else; a presence refresh four times a second
-			// would be this fix paying for itself in the one cost the heartbeat
-			// was tuned to avoid.
-			d.agent.drainTakeover()
-		case <-ticker.C:
-			d.agent.drainAnswers()
-			d.agent.drainTakeover()
-			// AND A QUESTION WHOSE SUBJECT WENT AWAY IS TAKEN BACK, with a
-			// reason (question.go's [Agent.sweepQuestions]). It is on this beat
-			// and not on the nudge for [Agent.drainAnswers]'s reason exactly: a
-			// nudge fires while the agent's own lock is held by the lane that
-			// sent it, and the sweep reads every lane there is.
+		case <-requests:
+			d.doorstep(time.Now())
+		case now := <-refreshes:
+			d.refresh(now)
+		case now := <-beats:
+			if d.active || now.Sub(d.passed) >= presenceQuietPass {
+				d.doorstep(now)
+			}
 			d.agent.sweepQuestions()
-			d.write()
+			if d.active {
+				d.write()
+			}
 		}
 	}
+}
+
+// doorstep is one look at everything another window may have left in this
+// session's folder: answers first, then requests.
+func (d *presenceDesk) doorstep(now time.Time) {
+	d.passed = now
+	d.agent.drainAnswers()
+	d.drainRequests()
+}
+
+// requestDir is the folder the doorstep requests land in, or "" for a
+// conversation running inside a task, which has no doorstep. IT IS READ UNDER
+// THE LOCK because anchoring rewrites config.Place while the shared doorstep
+// watch drains from its own goroutine.
+func (a *Agent) requestDir() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.config.InTask {
+		return ""
+	}
+	return a.config.Place.Dir
+}
+
+// drainRequests keeps request application outside the agent's nudge lock.
+func (d *presenceDesk) drainRequests() {
+	d.agent.drainConversationDeletion()
+	d.agent.drainTaskDeletion()
+	d.agent.drainTakeover()
+}
+
+// refresh is the shared refresh clock's tick. It writes a CHANGED claim at
+// once, and an unchanged one only when its promise is running out: every tick
+// while the session is busy, keeping the short window every reader has always
+// believed, and once a [presenceIdleRefresh] while it is idle, under the long
+// lease the idle claim carries. Reading the state is in memory; an unchanged
+// idle claim between refreshes costs no system call at all.
+func (d *presenceDesk) refresh(now time.Time) {
+	if !now.After(d.refreshed) {
+		return
+	}
+	if !d.active && now.Sub(d.refreshed) < presenceIdleRefresh {
+		d.writeAt(now, false)
+		return
+	}
+	d.writeAt(now, true)
 }
 
 // write puts this instant on disk, whole. Every failure is silence — see the
 // third law in this file's header.
 func (d *presenceDesk) write() {
-	raw, err := json.Marshal(d.agent.presenceSnapshot(time.Now()))
+	d.writeAt(time.Now(), false)
+}
+
+func (d *presenceDesk) writeAt(now time.Time, refresh bool) {
+	if d.hostedPhoneDir != "" {
+		d.writeHostedTitle()
+	}
+	snapshot := d.agent.presenceSnapshot(time.Time{})
+	d.active = snapshot.State != PresenceIdle || len(snapshot.RunningTasks) > 0 || len(snapshot.Jobs) > 0
+	if !d.active {
+		snapshot.LeaseSeconds = int(presenceIdleWindow / time.Second)
+	}
+	content, err := json.Marshal(snapshot)
+	if err != nil || (!refresh && bytes.Equal(content, d.last)) {
+		return
+	}
+	snapshot.UpdatedAt = now
+	raw, err := json.Marshal(snapshot)
 	if err != nil {
 		return
 	}
@@ -833,27 +945,29 @@ func (d *presenceDesk) write() {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
-	// TEMP-AND-RENAME IN THE SAME DIRECTORY, so a reader never sees half a
-	// refresh and a crash mid-write costs one heartbeat. The dot prefix keeps
-	// a temp file that outlived its process from looking like anything a
-	// person needs to think about.
-	tmp, err := os.CreateTemp(dir, ".presence-*.json")
+	if !writePresenceFile(d.path, raw, 0o600) {
+		return
+	}
+	d.last, d.refreshed = content, now
+	d.writeHostedQuestion(snapshot)
+}
+
+// Publish complete snapshots by rename, so a reader never sees a partial update.
+func writePresenceFile(path string, raw []byte, mode os.FileMode) bool {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".presence-*.json")
 	if err != nil {
-		return
+		return false
 	}
-	name := tmp.Name()
-	if _, err := tmp.Write(append(raw, '\n')); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return
+	_, writeErr := tmp.Write(append(raw, '\n'))
+	if writeErr == nil && mode != 0o600 {
+		writeErr = tmp.Chmod(mode)
 	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return
+	closeErr := tmp.Close()
+	if writeErr != nil || closeErr != nil || fsreplace.Rename(tmp.Name(), path) != nil {
+		_ = os.Remove(tmp.Name())
+		return false
 	}
-	if err := os.Rename(name, d.path); err != nil {
-		os.Remove(name)
-	}
+	return true
 }
 
 // remove takes the file away on a clean close. Like every other write here the
@@ -862,6 +976,7 @@ func (d *presenceDesk) write() {
 // one the freshness window is about to make meaningless anyway.
 func (d *presenceDesk) remove() {
 	_ = os.Remove(d.path)
+	d.writeHostedQuestion(SessionPresence{})
 }
 
 // presenceSnapshot is this session as its presence file describes it.
@@ -950,17 +1065,18 @@ type personAsk struct {
 //
 // EVERY LANE A PERSON CAN BE ASKED ON COUNTS, not only the approval gate: a
 // session stopped on a connect question, a sub-harness offer, a task proposal,
-// a standing card or an intake card chat raised for a saved program is just as
-// stuck, and a surface that only knew about consent would leave those windows
-// looking idle while they waited (consent.go, connect.go, harness.go, task.go,
-// tools_standing.go, tools_subharness.go each hold one of these).
+// an automation card or an intake card chat raised for a saved program is just
+// as stuck, and a surface that only knew about consent would leave those
+// windows looking idle while they waited (consent.go, connect.go, harness.go,
+// task.go, automation_tool.go, tools_subharness.go each hold one of these).
 //
 // A task proposal with an active countdown starts automatically and does not
 // require the person. Holding it removes that deadline and makes it a question.
 //
-// THE STANDING CARD IS THE ONE LANE THAT WAITS FOREVER — it carries no clock at
-// all, by law (standing_contract.go) — so a window left on one said "idle" for
-// as long as it stood there, which is the exact opposite of the truth.
+// AN AUTOMATION CARD WAITS FOREVER — it carries no clock at all, because
+// nothing is saved until a person says so (automation_contract.go) — so a
+// window left on one must not say "idle" for as long as it stands there, which
+// would be the exact opposite of the truth.
 //
 // AND SO DOES AN ADAPTIVE RUN AT ITS FUEL GATE, which for a long time this did
 // not count. A run that has spent its tank stops launching and waits for
@@ -997,7 +1113,7 @@ func (a *Agent) waitingOnPerson() personAsk {
 	// AND A LANDED TASK'S `YOUR CALL` IS A QUESTION LIKE ANY OTHER, which for a
 	// long time this did not count. Work that finished and that nobody could
 	// check waits on a person's word and moves for nothing else — it is the
-	// third tier of docs/design/task-states/DESIGN.md and the whole content of
+	// third tier of the implementation and the whole content of
 	// pending.go's registry — and yet it lived outside every lane above, so a
 	// session sitting on one said `idle` to home, to the switcher and to the tab
 	// signal. A person was told there was nothing to do about work that could
@@ -1076,7 +1192,7 @@ func (a *Agent) personAskLanes() (asked bool, offered string, runs []*orchestrat
 	// was this predicate that did not look, and the lane's own comment already
 	// claimed the row said so.
 	asked = len(a.consent) > 0 || len(a.connectAsks) > 0 || len(a.harnessAsks) > 0 ||
-		len(a.standingAnswers) > 0 || len(a.subharnessAsks) > 0 || a.asked.anyLocked()
+		len(a.automationAnswers) > 0 || len(a.subharnessAsks) > 0 || a.asked.anyLocked()
 	for _, proposal := range a.taskAnswers {
 		if proposal != nil && proposal.notice.Deadline.IsZero() {
 			asked = true
@@ -1121,7 +1237,7 @@ const subharnessOfferLine = "wants to run "
 
 // NeedsPerson reports whether this conversation is stopped on a question only a
 // person can answer — an approval, a connect offer, a sub-harness offer, a task
-// proposal, a standing card, an intake card chat raised for a saved program, an
+// proposal, an automation card, an intake card chat raised for a saved program, an
 // adaptive run waiting at its fuel gate, or a landed task waiting on somebody's
 // word about whether its work holds.
 //
@@ -1339,7 +1455,7 @@ func orchestrateProgress(nodes []orchestrate.NodeStatus) (done, total int) {
 // ReadSessionPresence reads one session folder's presence, and reports false for
 // every reason there is not one to believe: no file, an unreadable file, a
 // schema this build does not know, a session with no id, and — the case the
-// whole file turns on — a claim older than [presenceWindow].
+// whole file turns on — a claim older than its window ([SessionPresence.Window]).
 //
 // The session folder's own name is trusted over the id inside the file when the
 // file has none, because the folder IS the session id (place.go's [Place.ID]).
@@ -1348,15 +1464,8 @@ func ReadSessionPresence(dir string, now time.Time) (SessionPresence, bool) {
 	if dir == "" {
 		return SessionPresence{}, false
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, presenceName))
-	if err != nil {
-		return SessionPresence{}, false
-	}
-	var presence SessionPresence
-	if json.Unmarshal(raw, &presence) != nil {
-		return SessionPresence{}, false
-	}
-	if presence.Schema != presenceSchema {
+	presence, ok := readPresenceAnyAge(dir)
+	if !ok {
 		return SessionPresence{}, false
 	}
 	if strings.TrimSpace(presence.SessionID) == "" {
@@ -1489,8 +1598,8 @@ type StaleBuildRow struct {
 
 // SweepStaleBuilds is the launch gate's one question: which FRESH presence
 // rows hold a build whose leading rev token is not `currentRev`. Files that
-// are unreadable, unparsable, empty of Build, or older than [presenceWindow]
-// are invisible to the sweep, by the same three rules the reader above has.
+// are unreadable, unparsable, empty of Build, or older than their window
+// ([SessionPresence.Window]) are invisible to the sweep, by the same three rules the reader above has.
 //
 // The rev comparison's one rule: the first space-separated token of
 // presence.Build is the rev (buildinfo stamps it "<rev> built <time>",
@@ -1507,12 +1616,8 @@ func SweepStaleBuilds(projectsDir, currentRev string, now time.Time) (rows []Sta
 		return nil
 	}
 	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var row SessionPresence
-		if err := json.Unmarshal(data, &row); err != nil {
+		row, ok := readPresenceAnyAge(filepath.Dir(path))
+		if !ok {
 			continue
 		}
 		if !row.Fresh(now) {

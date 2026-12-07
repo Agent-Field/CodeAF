@@ -60,7 +60,6 @@ func TestEveryPlaceOverHostSaysWhoseMachineItIsAbout(t *testing.T) {
 		id   page
 		line string
 	}{
-		{pageMemory, memoryRemoteWord},
 		{pageSpend, spendRemoteWord},
 	} {
 		t.Run(want.id.word(), func(t *testing.T) {
@@ -103,7 +102,7 @@ func TestAHostedSurfaceWithNoWorldSeamReadsNothing(t *testing.T) {
 // it could perfectly well have shown.
 func TestThePlacesThatCrossDrawNoRefusal(t *testing.T) {
 	a := hostedPlaceLab(t)
-	for _, id := range []page{pageHome, pageTasks, pageStanding} {
+	for _, id := range []page{pageHome, pageTasks, pageAutomations} {
 		if line := placeFor(id).remote(a); line != "" {
 			t.Fatalf("%s still refuses over --host: %q", id.word(), line)
 		}
@@ -124,10 +123,7 @@ func TestTheTabBarNamesTheMachineOverHostAndNeverAtHome(t *testing.T) {
 	}
 }
 
-// The tasks place over --host draws THE FAR MACHINE'S work and not one row of
-// this one's. It is the owner's own report, turned into a test: they attached to
-// spark, pressed the tasks tab, and read "work codeaf ran on its own. 8, $22.54
-// of it." — the laptop's eight tasks and the laptop's money.
+// The tasks place over --host draws THE FAR MACHINE'S work and not one row of this one's.
 func TestTheTasksPlaceOverHostDrawsTheFarMachinesWork(t *testing.T) {
 	a := hostedPlaceLab(t)
 	now := time.Now()

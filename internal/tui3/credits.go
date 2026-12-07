@@ -162,13 +162,18 @@ func (a *app) refreshCreditWarnings() {
 	// first conversation from the record as it stood — low — a moment before the
 	// launch read says otherwise. A conversation that has sent anything keeps its
 	// model either way, and nothing here writes a talk row.
-	want := config.ChatDefaultAt(a.profileDir)
-	if a.readCredits != nil && !a.creditsExpired && !a.creditSwitching && a.implicitTalk && a.model != want &&
+	//
+	// The default is resolved only once the cheap conditions hold: this runs on
+	// every Home beat, and the default reads the profile's services.
+	if a.readCredits != nil && !a.creditsExpired && !a.creditSwitching && a.implicitTalk &&
 		(a.model == config.DefaultModel || a.model == config.FreeChatModel) &&
 		a.freshAndEmpty() && config.ChatModelAt(a.profileDir) == "" {
-		a.creditSwitching = true
-		a.switchModel(want, 0)
-		a.creditSwitching = false
+		if want := config.ChatDefaultAt(a.profileDir); want != "" && a.model != want &&
+			(!a.requireListedModel || a.isAvailableModel(want)) {
+			a.creditSwitching = true
+			a.switchModel(want, 0)
+			a.creditSwitching = false
+		}
 	}
 	a.chatCreditWarning, a.homeCreditWarning = "", ""
 	if a.readCredits == nil {
@@ -214,7 +219,11 @@ func (a *app) creditRefusalEnded(err error) bool {
 		return true
 	}
 	if refusal, ok := provider.RefusalFrom(err); ok && refusal.AccountCannotPay() {
-		return true
+		// THE ORGANIZATION'S OWN LIMIT SAYS NOTHING ABOUT THE PERSON'S OPENROUTER
+		// BALANCE, so it must not send a read of it (provider/orgdoor.go). It is
+		// the same fact the turn's sentence already stopped blaming the account for.
+		_, orgLimit := refusal.OrgLimitWords()
+		return !orgLimit
 	}
 	// THE READ DECIDES WHETHER THE KEY EXPIRED. The engine sends the session's
 	// unauthorized sentence without its typed refusal, so that shared sentence

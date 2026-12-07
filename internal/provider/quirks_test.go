@@ -143,8 +143,14 @@ func TestLearnedQuirksSurviveTheProcessThatLearnedThem(t *testing.T) {
 		t.Fatalf("memo = %s, want the model that refused", raw)
 	}
 
-	// A fresh process reads it and never sends the refused shape at all.
+	// A fresh process reads it and never sends the refused shape at all. The
+	// synchronous save above does not join the separately scheduled writer;
+	// drain that writer before discarding the old process's memory, or it can
+	// overwrite the verified file with the deliberately emptied map.
+	quirks.settle()
+	quirks.mutex.Lock()
 	quirks.mandatory = map[string]time.Time{}
+	quirks.mutex.Unlock()
 	LoadQuirks(dir)
 	if !ReasoningMandatory("strict/persisted") {
 		t.Fatal("a memo on disk must be believed at startup")
@@ -176,6 +182,9 @@ func TestASilentlyIgnoredDisableSurvivesTheProcessThatLearnedIt(t *testing.T) {
 		t.Fatalf("memo = %s, want the model that ignored the disable", raw)
 	}
 
+	// The old process's scheduled save must finish before its memory is
+	// discarded, for the same reason as the mandatory-reasoning restart above.
+	quirks.settle()
 	quirks.mutex.Lock()
 	quirks.disableIgnored = map[string]time.Time{}
 	quirks.mutex.Unlock()
@@ -461,5 +470,39 @@ func TestAPassNobodyAskedForGetsAPageToThinkIn(t *testing.T) {
 	// AND A LARGE ANSWER IS UNCHANGED: the share already leaves more than a page.
 	if got := client.wireCeiling("silent/thinker", EffortNone, 0, 1000); got != 20000 {
 		t.Fatalf("a thousand-token answer at max = %d, want 20000", got)
+	}
+}
+
+// A REQUIRED OFF IS SENT AS OFF to a model only remembered for ignoring the
+// disable once. That memo is the model's, learned from whichever endpoint
+// served one call; live, deepseek ignored it on one provider while another
+// honoured it on every call, and a summary sent "low" in its place spent its
+// whole answer thinking. A caller that requires off (a small answer cap) gets
+// off; one that merely configured it still gets the lowest effort and room. A
+// model that refuses the disable outright (a 400) is still sent its lowest
+// effort, because off would only be refused.
+func TestARequiredOffStaysOffForAModelOnlyRememberedForIgnoringIt(t *testing.T) {
+	quirksAt(t, "quiet/ignored-once", "strict/always-reasons")
+	NoteReasoningDisableIgnored("quiet/ignored-once")
+	client, recorded := newTestClient(t, Config{Model: "quiet/ignored-once", SupportsParameter: func(string, string) (bool, bool) { return true, true }})
+	if _, err := client.CompleteWithMessages(WithRequiredReasoningEffort(context.Background(), EffortOff), userMessages("summarize")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CompleteWithMessages(WithConfiguredReasoningEffort(context.Background(), EffortOff), userMessages("plan")); err != nil {
+		t.Fatal(err)
+	}
+	if reasoning, _ := recorded.body(0)["reasoning"].(map[string]any); reasoning["enabled"] != false {
+		t.Fatalf("required off = %#v, want the disable itself", recorded.body(0)["reasoning"])
+	}
+	if reasoning, _ := recorded.body(1)["reasoning"].(map[string]any); reasoning["effort"] != "low" {
+		t.Fatalf("configured off = %#v, want the lowest effort for a model remembered as thinking anyway", recorded.body(1)["reasoning"])
+	}
+
+	strict, sent := newStrictClient(t, "strict/always-reasons")
+	if _, err := strict.CompleteWithMessages(WithRequiredReasoningEffort(context.Background(), EffortOff), userMessages("summarize")); err != nil {
+		t.Fatal(err)
+	}
+	if reasoning, _ := sent.body(sent.count() - 1)["reasoning"].(map[string]any); reasoning["effort"] != "low" {
+		t.Fatalf("a model that refuses the disable = %#v, want its lowest effort", sent.body(sent.count() - 1)["reasoning"])
 	}
 }

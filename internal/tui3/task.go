@@ -1,6 +1,9 @@
 package tui3
 
 import (
+	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -8,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
@@ -51,6 +55,9 @@ import (
 // [app.task], the lane that answers it — so the answer and the row can never
 // disagree about what was decided.
 type taskCard struct {
+	computerPicked                           bool
+	computerPreference                       string
+	computer                                 string
 	id                                       uint64
 	title, summary, brief, acceptance, where string
 	// name is the two-or-three-word NAME cut from the title, sub the one-line
@@ -146,6 +153,15 @@ func (c *taskCard) settled() bool { return c.verdict != "" }
 // elapsed clock counts on the frame tick instead of freezing at whatever the
 // last update happened to say. Everything else is the notice, kept.
 type taskNode struct {
+	retryable bool
+	computer  string
+	// A later local replacement clears placement; an older silent node cannot.
+	computerKnown             bool
+	unreachable, ranElsewhere bool
+	remote                    *session.TaskRemoteRecord
+	// workTurn records the request that admitted this live work, independently of completion time.
+	workTurn  int
+	workOwned bool
 	// retried keeps the conversation card in its original position across attempts.
 	retried bool
 	id      uint64
@@ -168,7 +184,9 @@ type taskNode struct {
 	// (session's TaskNotice.Model). Empty means nobody said — a scripted agent,
 	// an older engine — and every row that draws it draws nothing instead, the
 	// way the spend does.
-	model     string
+	model string
+	// crew is the routed run information disclosed on the task result page.
+	crew      *crewroute.Decision
 	nextModel string
 	thinking  string
 	state     session.TaskState
@@ -724,7 +742,7 @@ func mergeScreenWord(merge string) string {
 // `stopped — branch kept`, which welded the two together and made the branch
 // unsayable about any other landing; where the work was left is now its own
 // clause on the row ([taskBranchKept], and the landing card's fact line), and
-// the state is one word (docs/design/task-states/DESIGN.md).
+// the state is one word.
 const taskStoppedWord = "stopped"
 
 // taskBranchKept is WHERE THE WORK WAS LEFT, and it is a fact about source
@@ -735,7 +753,7 @@ const taskStoppedWord = "stopped"
 // `finished, but needs your look` and `finished — look it over` were three
 // spellings of one reading — the machine has done what it can, and somebody has
 // to say something — which internal/session now spells once as `your call` plus
-// the reason for it (docs/design/task-states/DESIGN.md). They were this file's
+// the reason for it. They were this file's
 // own vocabulary, and the roster, the record and home each had a different one.
 const taskBranchKept = "branch kept"
 
@@ -896,6 +914,9 @@ func (a *app) taskEvent(ev session.Event) tea.Cmd {
 		a.note(ev.Text)
 	case session.EventTaskProposal:
 		a.proposeTask(ev)
+		if a.proposalComputerName(a.task) != "" {
+			pilot = a.readTaskComputers()
+		}
 	case session.EventTaskUpdate:
 		pilot = a.taskUpdate(ev)
 		mentions = a.refreshTasks()
@@ -913,8 +934,6 @@ func (a *app) taskEvent(ev session.Event) tea.Cmd {
 		if ev.Job != nil && a.jobUpdate(*ev.Job) {
 			a.touch()
 		}
-	case session.EventStandingProposal:
-		a.proposeStanding(ev)
 	case session.EventTakeover:
 		// ANOTHER WINDOW HAS ASKED FOR THIS CONVERSATION and the engine has
 		// already agreed — it announces this only when no turn is in flight
@@ -928,14 +947,6 @@ func (a *app) taskEvent(ev session.Event) tea.Cmd {
 		// The lane pump is deliberately NOT re-armed below for [session.EventTakeover]'s
 		// reason — the agent it was reading is about to be let go of.
 		return a.movedAway(ev.Text)
-	case session.EventStandingUpdate:
-		// AN ITEM FIRES WITH NOBODY IN THE ROOM, which is the whole of the
-		// ambient side — so a FIRING reaches this surface here and only here,
-		// on the lane that outlives every turn (standing.go, and session's
-		// [Agent.emitStandingNews] for why the turn's hub cannot carry it). What
-		// was waiting in the inbox while the window was shut arrives on this lane
-		// too, as the first thing on it.
-		a.standingUpdate(ev)
 	}
 	return tea.Batch(waitTask(a.taskLane, a.taskGen), pilot, a.wake(), mentions)
 }
@@ -1291,22 +1302,24 @@ func (a *app) proposeTask(ev session.Event) {
 	brief := strings.TrimSpace(notice.Brief)
 	name := taskTitleOf(title, firstNonEmpty(summary, brief), notice.ID)
 	card := &taskCard{
-		id:         notice.ID,
-		title:      title,
-		summary:    summary,
-		brief:      brief,
-		acceptance: strings.TrimSpace(notice.Acceptance),
-		where:      strings.TrimSpace(notice.Where),
-		name:       name,
-		sub:        taskSubtitleOf(name, firstNonEmpty(summary, brief)),
-		ident:      identFor(notice.ID),
-		dependsOn:  notice.DependsOn,
-		model:      strings.TrimSpace(notice.Model),
-		program:    strings.TrimSpace(notice.Program),
-		ceiling:    strings.TrimSpace(notice.Ceiling),
-		elsewhere:  strings.TrimSpace(notice.Elsewhere),
-		deadline:   notice.Deadline,
-		born:       a.now(),
+		id:                 notice.ID,
+		computer:           strings.TrimSpace(notice.Computer),
+		computerPreference: config.TaskRunsOnAt(a.profileDir),
+		title:              title,
+		summary:            summary,
+		brief:              brief,
+		acceptance:         strings.TrimSpace(notice.Acceptance),
+		where:              strings.TrimSpace(notice.Where),
+		name:               name,
+		sub:                taskSubtitleOf(name, firstNonEmpty(summary, brief)),
+		ident:              identFor(notice.ID),
+		dependsOn:          notice.DependsOn,
+		model:              strings.TrimSpace(notice.Model),
+		program:            strings.TrimSpace(notice.Program),
+		ceiling:            strings.TrimSpace(notice.Ceiling),
+		elsewhere:          strings.TrimSpace(notice.Elsewhere),
+		deadline:           notice.Deadline,
+		born:               a.now(),
 	}
 	a.task = card
 	a.closeLive()
@@ -1594,11 +1607,12 @@ const (
 // something is being asked, which is what its readers actually want to know.
 func (a *app) awaitingTask() bool { return a.task != nil && !a.task.settled() }
 
-// taskKey is the ONE key the proposal still owns, and it is not an answer.
+// taskKey handles the proposal's disclosure and computer keys. Neither answers
+// the shared question, whose own keys still decide whether the work starts.
 //
-// The three answers and the clock went to the question block with every other
-// decision on this surface (question.go), and what is left here is the key that
-// opens the assignment in the transcript: `ctrl+e` is what this surface means
+// The answers and clock belong to the shared question. These keys change what
+// its assignment shows: `ctrl+d` cycles eligible computers before acceptance,
+// while `ctrl+e` is what this surface means
 // "show me the rest of this" by, and the brief is the rest of a proposal. It
 // belongs to the lane rather than to the block because it acts on the BLOCK IN
 // THE TRANSCRIPT — the question above the box has nothing to unfold.
@@ -1607,10 +1621,20 @@ func (a *app) awaitingTask() bool { return a.task != nil && !a.task.settled() }
 // is the rule input.go applies to the thinking block, and it is applied here for
 // the same reason: ctrl+e is end-of-line in every shell a person has used.
 func (a *app) taskKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
-	if !a.awaitingTask() || msg.String() != "ctrl+e" {
+	if !a.awaitingTask() {
 		return nil, false
 	}
 	if !a.input.empty() {
+		return nil, false
+	}
+	if msg.String() == taskComputerCycleKey {
+		if a.questionOffFrame() || !a.canCycleTaskComputer(a.task) {
+			return nil, false
+		}
+		a.cycleTaskComputer()
+		return nil, true
+	}
+	if msg.String() != "ctrl+e" {
 		return nil, false
 	}
 	a.toggleCard()
@@ -1645,6 +1669,12 @@ func (a *app) taskAnswered(id uint64, answer session.Answer) session.Answer {
 	}
 	card.verdict = taskVerdict(approve, redirect)
 	card.answer = word
+	if approve && card.computerPicked && a.taskComputersAvailable() {
+		if answer.Blanks == nil {
+			answer.Blanks = map[string]string{}
+		}
+		answer.Blanks[session.TaskComputerBlank] = card.computer
+	}
 	// A YES OPENS THE FORMING BLOCK. The task the card names does not exist
 	// until its first update arrives, and the person who just said yes is owed
 	// something moving in that pause rather than nothing (taskcommand.go's
@@ -1922,6 +1952,10 @@ func (a *app) taskCardRows(card *taskCard, width int, sel bool) []string {
 	}
 	head := a.taskHead(card, width, sel)
 	if card.settled() {
+		if words := a.taskComputerWords(a.tasks[card.id]); words != "" {
+			stem := a.blockStem()
+			return []string{head, a.pal.dim(stem + fit(words, max(1, width-ansi.StringWidth(stem)))), a.taskFoot(card, width)}
+		}
 		return []string{head, a.taskFoot(card, width)}
 	}
 	stem := a.pal.ask(a.blockStem())
@@ -1961,6 +1995,9 @@ func (a *app) taskCardRows(card *taskCard, width int, sel bool) []string {
 	}
 	if card.where != "" {
 		out = append(out, stem+a.pal.dim(fit("where: "+card.where, room)))
+	}
+	if computer := a.proposalComputerName(card); computer != "" {
+		out = append(out, stem+a.pal.dim(fit("runs on "+computer, room)))
 	}
 	if point := a.taskBranchPoint(); point != "" && card.program == "" {
 		// The branch point is the last of the facts about the work, and it is the
@@ -2197,6 +2234,9 @@ func (a *app) taskMetaWord(card *taskCard, width int) string {
 	}
 	if card.model != "" {
 		parts = append(parts, taskModelTag+card.model)
+	}
+	if a.canCycleTaskComputer(card) {
+		parts = append(parts, taskComputerCycleHint)
 	}
 	if !card.open && card.brief != "" {
 		parts = append(parts, taskExpandHint)
@@ -2511,7 +2551,7 @@ func (a *app) railGroupOf(node *taskNode) railGroup {
 	// a queued node behind a full machine is never filed as work in flight.
 	status := a.taskStatus(node)
 	switch {
-	case status.Attention:
+	case status.Attention || node.actionNeeded() != "":
 		// A parent's running is a FOLD, not a mute. While the parent lives it is
 		// the one being asked, so the top of the family is what a person reads
 		// first — but the demand stays visible here, because filing it under
@@ -2535,6 +2575,14 @@ func (a *app) railGroupOf(node *taskNode) railGroup {
 		return railRunning
 	}
 	return railDone
+}
+
+// actionNeeded names a routed stop whose remedy requires the person's intervention.
+func (node *taskNode) actionNeeded() string {
+	if node == nil || node.crew == nil || node.state != session.TaskFailed || node.stopped {
+		return ""
+	}
+	return strings.TrimSpace(node.crew.Stopped)
 }
 
 // taskAwaitsPerson reports whether this node's only remaining step is a
@@ -2705,7 +2753,7 @@ func (a *app) railKin() (kids map[string][]*taskNode, byKey map[string]*taskNode
 // band: work waiting on the person, and a failure they have not opened, are
 // the band's (sidecol.go).
 func (a *app) railListed(node *taskNode, g railGroup) bool {
-	return g != railAttention && !(g == railDone && a.sideBandFails(node))
+	return g != railAttention && g != railDone
 }
 
 // railEntries is the roster's row model: each group that has anything in it,
@@ -2801,8 +2849,8 @@ func (a *app) railShowing() bool {
 }
 
 // railQuiet reports whether the column has nothing true to say yet: the
-// greeting is up, this conversation has run nothing, and nothing stands over
-// it.
+// greeting is up, this conversation has run nothing, and it has set up no
+// automation.
 //
 // THE COLUMN IS ABSENT UNTIL IT HAS CONTENT OR THE CONVERSATION HAS BEGUN. It is
 // still permanent in the sense that matters — it stands from the first
@@ -2813,9 +2861,9 @@ func (a *app) railShowing() bool {
 // absence is the one thing this surface does not draw. The doors are one `/`
 // away and the greeting's own line says so.
 //
-// It answers false — the column stands — the moment there is a task or a
-// standing order to put on it, so a session with orders over it meets the
-// column on its first frame exactly as before. And it is only ever true while
+// It answers false — the column stands — the moment there is a task or an
+// automation to put on it, so a session that set one up meets the column on
+// its first frame exactly as before. And it is only ever true while
 // the greeting is open: neither the closed column's edge nor the column itself
 // is on the frame, so nothing here can be pressed ([app.railStowed] asks it
 // too).
@@ -3070,20 +3118,16 @@ type railLine struct {
 	// to know whether it was asked to widen the column or to leave it for a page
 	// that holds work this session never ran.
 	more bool
-	// keeping says this line is the footer's standing count, whose door is
-	// /standing (standdoor.go). It is a fourth flag for the third one's reason:
-	// every one of these lines can be on the frame at once, and a press has to
-	// know which of the four it landed on.
-	keeping bool
 	// door is the slash word this line TYPES INTO THE DRAFT when it is pressed —
 	// the `+` row at the foot of each section (margin.go). It is the word itself
 	// rather than a flag because there are two of them and they type two different
 	// things, and the word is also what the pointer lights by.
 	door string
-	// stand is the id of the standing order this line draws, on a row of the
-	// margin's standing section and nowhere else (margin.go). It is a string
-	// because a standing item's id is one ([standing.Item.ID]), and "" is an
-	// honest "this line is not an order" where a zero id could one day exist.
+	// stand is the id of the automation this line draws, on a row of the
+	// margin's automations section and nowhere else (margin.go). It is a string
+	// because an automation's id is one ([automation.Automation.ID]), and "" is
+	// an honest "this line is not an automation" where a zero id could one day
+	// exist.
 	stand string
 	// jobs says this line is the jobs section's LABEL, which toggles the
 	// section open and shut. It is a flag rather than a door-word because a
@@ -3272,7 +3316,7 @@ func (a *app) railContentView(height int) ([]railLine, int) {
 	for i, text := range foot {
 		out = append(out, railLine{
 			text: text, entry: -1, hint: i == marks.hint,
-			more: i == marks.more, keeping: i == marks.keeping})
+			more: i == marks.more})
 	}
 	return out, focus
 }
@@ -3291,7 +3335,7 @@ func (a *app) railDrawnView(height int) ([]railLine, int) {
 	// THE TREES COME OUT OF THE READING THE PLACE ALREADY HOLDS, never out of the
 	// store: this is a frame, and a frame never reads the disk. The reading is
 	// refreshed on the paint clock ([tasksPlace.regroup]).
-	forest := a.tasksFiltered().planRailForest(a.taskSheet.mine.plan)
+	forest := activePlanForest(a.tasksFiltered().planRailForest(a.taskSheet.mine.plan))
 	if len(forest) == 0 {
 		return view, focus
 	}
@@ -3598,12 +3642,6 @@ func (a *app) railRows(height int) []string {
 			// THE DOOR ONTO THE TASK PAGE TAKES IT TOO, on the terms every other
 			// pressable line here takes it on: it answers to a click, so the pointer
 			// says so ([taskSheetPastHint], taskview.go).
-			text = a.hoverRow(text, room)
-		case line.keeping && a.hoveringRailStanding():
-			// AND THE STANDING COUNT, which is a door onto /standing and says so
-			// twice for the margin door's reason: its own ink comes up
-			// ([app.railStandingLine]) and the row's ground comes up here, because
-			// the ground is what tells a hand the WHOLE line answers.
 			text = a.hoverRow(text, room)
 		case line.door != "" && a.hoveringMarginDoor(line.door):
 			// AND THE MARGIN'S TWO `+` ROWS, on the same terms and for the same
@@ -4068,22 +4106,6 @@ func (a *app) railWiden(wide bool) {
 // session opens where the last one was told to, which is the behaviour of a
 // session that has never been told anything.
 func (a *app) railStow(away bool) {
-	// ON THE TEAMS PAGE THE ANSWER IS THE PAGE'S, and it is not written: the
-	// page opens with the column folded because it has a rail of its own on
-	// the left (teamspagehost.go).
-	if a.teamsHosting() {
-		if a.tp.traffic == !away {
-			return
-		}
-		a.tp.traffic = !away
-		if away {
-			a.railHold = false
-			a.side.up = ""
-		}
-		a.dropHover()
-		a.touch()
-		return
-	}
 	if a.railAway == away {
 		return
 	}
@@ -4140,29 +4162,23 @@ func (a *app) railEnter() tea.Cmd {
 //
 // The named fields keep each pointer target attached to the row that drew it.
 type railFootMarks struct {
-	// hint is the widen offer, more the task page, and keeping the standing count.
-	hint, more, keeping int
+	// hint is the widen offer, and more the task page.
+	hint, more int
 }
 
 // noRailFoot is the answer for a frame with no footer at all: every line
 // missing.
-var noRailFoot = railFootMarks{hint: -1, more: -1, keeping: -1}
+var noRailFoot = railFootMarks{hint: -1, more: -1}
 
-// railFootRows is the foot of the column: the standing count, the door onto
-// the task page, and the offer of the wide tier, each only when it is true.
+// railFootRows is the foot of the column: the door onto the task page, and
+// the offer of the wide tier, each only when it is true.
 //
-//	◦ 2 standing orders
 //	earlier ▸
 //
 // THE COUNTS OF EACH GROUP ARE NOT HERE ANY MORE. They were the foot's first
 // lines for as long as the column drew families, which scattered the groups;
 // the groups are the column's own headings now, each with its count on it, and
 // the header's `Tasks N` says the whole (sidecol.go).
-//
-// AND THE STANDING COUNT IS A LINE OF IT SINCE 2026-09-09 ([app.railStandingLine],
-// standdoor.go). It keeps everything it had: it is drawn only when something
-// stands here, its mark breathes while a pass has one of those orders in its
-// hands, and pressing it opens /standing.
 func (a *app) railFootRows(width, height int) ([]string, railFootMarks) {
 	if width < 8 || height < 4 {
 		return nil, noRailFoot
@@ -4183,15 +4199,7 @@ func (a *app) railFootRows(width, height int) ([]string, railFootMarks) {
 	// taskview.go): a group the column folded is one press away on the column.
 	viewText := taskSheetPastHint
 	view := ansi.StringWidth(viewText) <= width && a.railHasRecord()
-	// THE STANDING LINE IS DRAWN ONLY WHERE SOMETHING STANDS, which is the
-	// emptiness law the segment already kept on the status row: a permanent
-	// `0 standing orders` is a permanent reminder of the absence of a thing
-	// (homestanding.go's [app.keepingSegment]).
-	standWord := a.keepingSegment()
-	if ansi.StringWidth(standWord) > width {
-		standWord = ""
-	}
-	if standWord == "" && !offer && !view {
+	if !offer && !view {
 		return nil, noRailFoot
 	}
 	out := make([]string, 0, 4)
@@ -4202,12 +4210,6 @@ func (a *app) railFootRows(width, height int) ([]string, railFootMarks) {
 		out = append(out, "")
 	}
 	marks := noRailFoot
-	// THE STANDING COUNT GOES FIRST, because it says what this project is
-	// holding, and then the doors and the offers about the column itself.
-	if standWord != "" && len(out)+1 < height {
-		marks.keeping = len(out)
-		out = append(out, a.railStandingLine())
-	}
 	// THE PAGE'S DOOR GOES ABOVE THE WIDTH OFFER. The door says where the rest
 	// of the work is, and widening answers "how much of my screen is this
 	// taking".
@@ -4224,27 +4226,6 @@ func (a *app) railFootRows(width, height int) ([]string, railFootMarks) {
 		out = append(out, paintHint(hintText, a.pal, a.pal.dim))
 	}
 	return out, marks
-}
-
-// railStandingLine is the standing count as the foot of the column draws it:
-//
-//	◦ 2 standing orders
-//
-// DIM LIKE THE TALLY ABOVE IT, AND BRIGHT UNDER THE POINTER, which is this
-// column's own spelling of "this line answers to a click" ([app.railDoorLine]
-// and the margin's `+` rows make the same bargain). Pressing it opens /standing
-// (room.go's [app.railPress]); the keyboard door is unchanged and is still
-// /standing or /orders typed into the box.
-//
-// THE WORD IS [app.keepingWord] AND NOT THE SEGMENT, because the mark breathes
-// while a pass has one of this place's orders in its hands and the two are the
-// same width by construction — that function swaps the glyph and nothing else
-// (homestanding.go).
-func (a *app) railStandingLine() string {
-	if a.hoveringRailStanding() {
-		return a.pal.accent(a.keepingWord())
-	}
-	return a.pal.dim(a.keepingWord())
 }
 
 // railMoreAt reports whether a pointer is on the footer's door onto the task
@@ -4311,6 +4292,14 @@ func (a *app) railEntryRow(e railEntry, width int) string {
 	const indent = "  "
 	glyph := a.railTreeGlyph(node)
 	room := width - len(indent) - 2
+	// Placement is a recorded fact; its complete words get cells before the
+	// title or clock. A rail too narrow for the phrase leaves it off whole.
+	placement := a.taskComputerWords(node)
+	if cells := ansi.StringWidth(placement); placement != "" && room >= cells+2 {
+		room -= cells + 1
+	} else {
+		placement = ""
+	}
 	// A program's badge stays on its row when the side column is compact.
 	// The time gives up cells first, then the badge shortens, while the title
 	// keeps enough room to name the work.
@@ -4329,6 +4318,9 @@ func (a *app) railEntryRow(e railEntry, width int) string {
 	}
 	title, w := fitWidth(node.title, room)
 	line := indent + glyph + " " + a.railTitle(node, title) + a.pal.programAfter(wears)
+	if placement != "" {
+		line += a.pal.dim(" " + placement)
+	}
 	if age != "" {
 		line += strings.Repeat(" ", max(room-w, 0)+1) + a.pal.dim(age)
 	}
@@ -4450,6 +4442,15 @@ func (a *app) railTitle(node *taskNode, title string) string {
 // handles back to work that is not on screen, and half of one of those is worth
 // nothing at all.
 func (a *app) railUnder(node *taskNode, width int) []string {
+	if words := a.taskComputerWords(node); words != "" {
+		rows := []string{a.pal.dim(fit(words, width))}
+		if node.state == session.TaskRunning {
+			if figures := a.railTelemetry(node, width); figures != "" {
+				rows = append(rows, a.pal.dim(figures))
+			}
+		}
+		return rows
+	}
 	paint, text := a.pal.dim, ""
 	switch node.state {
 	case session.TaskRunning:
@@ -4820,10 +4821,13 @@ func planLiveRow(command string, parts []session.PlanCommandPart, width int, pal
 // is doing, in the only vocabulary it has — so a prefix would be the surface
 // explaining a plain English word with a second plain English word.
 func (a *app) railDoing(node *taskNode, width int) []string {
-	if node.doing == "" {
+	if words := a.taskComputerWords(node); words != "" {
+		return []string{a.pal.dim(fit(words, width))}
+	}
+	if taskDoingWords(node) == "" {
 		return nil
 	}
-	return []string{a.pal.dim(fit(node.doing, width))}
+	return []string{a.pal.dim(fit(taskDoingWords(node), width))}
 }
 
 // railProgramRow is the run's own plan row for a node whose run was handed to
@@ -5193,6 +5197,14 @@ func (a *app) taskUpdate(ev session.Event) tea.Cmd {
 	if notice == nil {
 		return nil
 	}
+	owner := filepath.Base(filepath.Dir(a.file))
+	id, parent := strconv.FormatUint(notice.ID, 10), strconv.FormatUint(notice.Parent, 10)
+	if a.deletedSessionRows[tasksChatKey(owner)] || a.deletedSessionRows[tasksKey{session: owner, id: id}] || a.deletedSessionRows[tasksKey{session: owner, id: parent}] {
+		if a.deletedSessionRows != nil {
+			a.deletedSessionRows[tasksKey{session: owner, id: id}] = true
+		}
+		return nil
+	}
 	// A BACKGROUND JOB IS NOT A TASK AND IS NOT FILED AS ONE. Jobs arrive on
 	// their own notice now (jobstate.go) and draw in their own section
 	// (jobsection.go). Taking one here would put it back on the roster, which
@@ -5256,12 +5268,17 @@ func (a *app) taskUpdate(ev session.Event) tea.Cmd {
 			taskLiveLines(notice) == node.liveLines() && !taskRenames(notice, node) &&
 			!taskRenamesContext(notice, node) && !taskStops(notice, node) &&
 			!taskPauses(notice, node) && !taskReasks(notice, node) &&
-			notice.Decider == node.decider && notice.NextModel == node.nextModel && notice.Thinking == node.thinking &&
+			notice.Retryable == node.retryable && notice.Decider == node.decider && notice.NextModel == node.nextModel && notice.Thinking == node.thinking &&
 			(notice.Brief == "" || notice.Brief == node.brief) &&
 			(notice.Acceptance == "" || notice.Acceptance == node.acceptance) &&
-			(notice.Program == "" || notice.Program == node.program)) {
+			(notice.Program == "" || notice.Program == node.program) &&
+			(notice.Crew == nil || reflect.DeepEqual(notice.Crew, node.crew))) {
 			return nil
 		}
+	}
+	wasLive := false
+	if old := a.tasks[notice.ID]; old != nil {
+		wasLive = old.state == session.TaskRunning || old.state == session.TaskQueued
 	}
 	if a.taskSeen == nil {
 		a.taskSeen = map[uint64]session.TaskState{}
@@ -5338,6 +5355,7 @@ func (a *app) taskUpdate(ev session.Event) tea.Cmd {
 		resumed = a.resumeRetriedRoom(node)
 	}
 	node.state = notice.State
+	node.takeComputerNotice(notice)
 	if len(notice.DependsOn) > 0 {
 		node.dependsOn = notice.DependsOn
 	}
@@ -5349,6 +5367,7 @@ func (a *app) taskUpdate(ev session.Event) tea.Cmd {
 	if notice.Parent != 0 {
 		node.parent = itoa(int(notice.Parent))
 	}
+	node.retryable = notice.Retryable
 	// THE RUN DOOR IS KEPT AND NEVER UNSET. Belonging to an adaptive run and
 	// the node's place inside it are facts for the row's whole life; an update
 	// quiet about either one has not turned it back into an ordinary task.
@@ -5410,7 +5429,7 @@ func (a *app) taskUpdate(ev session.Event) tea.Cmd {
 	// that handed a question back both publish a row that stops carrying what the
 	// last one did — so keeping either past the notice that dropped it would be
 	// this surface asking a question somebody has already answered
-	// (docs/design/task-states/DESIGN.md).
+	//.
 	node.conflicts, node.decider = notice.Conflicts, notice.Decider
 	node.shifted, node.groundHeld = notice.Shifted, notice.GroundHeld
 	// The model is kept whenever an update carries one and never overwritten
@@ -5418,6 +5437,10 @@ func (a *app) taskUpdate(ev session.Event) tea.Cmd {
 	// update that says nothing about it is not an update that changed it.
 	if model := strings.TrimSpace(notice.Model); model != "" {
 		node.model = model
+	}
+	if notice.Crew != nil {
+		crew := *notice.Crew
+		node.crew = &crew
 	}
 	node.nextModel = strings.TrimSpace(notice.NextModel)
 	node.thinking = notice.Thinking
@@ -5511,9 +5534,10 @@ func (a *app) taskUpdate(ev session.Event) tea.Cmd {
 		a.landedCard(node)
 	}
 	var pilot tea.Cmd
-	// A ROUTED TASK SAYS ITS CREW TWICE: which crew it got and the estimate
-	// when it starts, and what it cost beside the estimate when it lands
-	// (crew.go's [app.sayTaskCrew], once per end per task).
+	if !node.workOwned {
+		node.workTurn, node.workOwned = a.workCompletionTurn(node.id)
+	}
+	// Crew facts remain with the task rather than producing transcript receipts.
 	a.sayTaskCrew(*notice)
 	switch notice.State {
 	case session.TaskRunning:
@@ -5564,6 +5588,13 @@ func (a *app) taskUpdate(ev session.Event) tea.Cmd {
 		}
 	}
 	a.touch()
+	if wasLive && taskCompletionState(notice.State) && node.parent == "" {
+		if turn, owned := a.workCompletionTurn(node.id); !a.completionIdentityVisible(node.id, 0, turn, owned) {
+			if card := a.doneCardFor(node.id); card == nil || card.quiet {
+				a.queueCompletionToast(a.file, turn, node.id, 0, notice.State == session.TaskFailed)
+			}
+		}
+	}
 	if node.retried && a.taskSheet.detailOn && a.taskSheetNodeFor(&a.taskSheet.detail) == node &&
 		notice.State != session.TaskRunning && notice.State != session.TaskQueued {
 		a.taskSheet.detail = a.currentTaskEntry(a.taskSheet.detail)

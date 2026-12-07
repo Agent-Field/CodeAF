@@ -1,8 +1,6 @@
 # Remote access — the architecture
 
-How a v3 session runs on one machine and is used from another. Written as
-decisions with the alternative that was rejected, in the manner of
-`ARCHITECTURE.md` and `CHAT-V3.md`.
+How a v3 session runs on one machine and is used from another. The transport and session lifetime are described below.
 
 This is the **v3 surface's** remote story. The v1 resident (`internal/head`,
 `internal/resident`) is a different product in the same binary and shares none
@@ -10,9 +8,7 @@ of this vocabulary — see CLAUDE.md. In particular the "session host" below is
 **not** the resident: it is a lifetime for a conversation you sit in front of,
 not an employee that works while you are away.
 
-Product framing, the personas, and the road not taken live in
-`docs/remote-access-design.md`; the build order lives in
-`docs/remote-access-plan.md`. This document is what the code actually is.
+This document describes the implemented protocol.
 
 ## The one-sentence design
 
@@ -80,6 +76,28 @@ Frame gzip is that shape: an old engine ignores the offer and answers plain JSON
 a new engine sends plain JSON unless the surface offered gzip. This does not
 negotiate protocol semantics down — a version mismatch is still refused.
 
+Client tools use the same version-22 rule: `Welcome.clientTools` advertises
+`ClientTools.Set` (`{owner, sets}`, one connection's whole snapshot) and
+`ClientTool.Answer`. Each client mints one random owner token with at least
+128 bits of entropy and carries it on every snapshot (26–256 bytes). A snapshot
+from a new connection with the same token moves its sets and ends the old
+owner's calls; a different token retains the ordinary collision checks. The old
+connection's later departure cannot remove the new owner's sets.
+Only a connection that attaches sets receives `clientToolCall` and
+`clientToolEnded` frames; neither frame requires a reply. Calls and answers stay
+with that connection, and leaving removes its sets and settles its waits.
+Watching connections cannot attach or answer tools. A roaming client resends
+its last acknowledged snapshot after redial only onto the same conversation,
+using the welcome's transcript identity (or live instance when unnamed). A
+changed conversation forgets that snapshot. A session swap (`Session.New` or
+`Session.Open`) drops every connection's sets and ends pending calls with
+`clientToolEnded`; a joined connection's later snapshot is refused, while a
+following surface may attach to the conversation now open. One sender per owner
+skips queued calls whose wait ended, so a stuck write blocks only that owner's
+sender.
+Client requests share the ordinary call/write path and its failure behavior.
+A holder without the flag receives none of these new calls.
+
 **Why the handshake happens before the TUI starts.** Everything that might ask
 the person a question happens on a plain terminal: ssh's passphrase prompt, its
 unknown-host-key question, and this refusal. A TUI that came up first would
@@ -132,6 +150,15 @@ conversation's driver can submit a human shell command. Ordinary `Submit` keeps
 leading `!` as model text, including automated submissions. Output events carry
 literal stdout/stderr in `Text`, paired by `CallID`, before the final tool result.
 A version mismatch refuses this feature rather than interpreting it as a chat.
+
+**Version 21 adds the automations doors and `Hello.Window`.** A window over `--host`
+or `--at` reads and changes the far machine's automations through thirteen
+`Automations.*` calls on that machine's store (`internal/remote/wire_automations.go`),
+advertised by `Welcome.Automations`, with the far machine's zone in
+`Welcome.AutomationsZone`. `Hello.Window`, said only on the boot connection of those
+two doors, makes the engine hold that machine's automations presence for the
+connection until it ends, so the far clock runs while a window is attached. The local
+engine road never says it: that window already holds presence on its own machine.
 
 ## Decision 4 — Version 2 separates a conversation's life from a pipe's
 
@@ -189,7 +216,7 @@ that makes a promise about detaching reads it.
 ## Decision 6 — The engine machine is the authority, always
 
 **Decision.** The tool gate, the spend rail, the API key, the harness registry,
-connected accounts, the session file, standing items, and every path on the
+connected accounts, the session file, automations, and every path on the
 wire belong to the machine that runs the work. The surface owns the screen, the
 keyboard, the draft, and the input history.
 
@@ -199,10 +226,10 @@ the engine resolve its own context window, and a remote surface's context-window
 ignored, so compaction cannot be sized by a stale or different laptop cache.
 
 **Why it is stated as an architecture decision and not left to taste.** Every
-honesty bug this lane has had came from a screen answering for the wrong
+display correctness bug came from a screen answering for the wrong
 machine. The YOLO badge is drawn from the engine's own profile because a badge
 read off the laptop would be a safety claim about a machine nobody consulted.
-Standing items are counted on the engine's disk because they run there.
+Automations are listed off the engine's disk because they run there.
 `/export` said `· on this machine` because that was the truth about where the
 bytes landed. A surface that resolved any of these locally would be
 comprehensible, fast, and wrong.
@@ -268,7 +295,7 @@ command to diff against it, and what reading it turned up.
 
 **Why not write the PAKE.** For the same reason nothing else here is hand-rolled: a
 plausible-looking PAKE that is subtly wrong is indistinguishable from a correct one until
-somebody attacks it. The house rule for this lane was that a hand-rolled primitive which
+somebody attacks it. The implementation rule is that a hand-rolled primitive which
 *looks* like it works is the worst available outcome — worse than the capability being
 absent.
 
@@ -314,15 +341,15 @@ through the same fetch door as a path in a reply; it never joins a far session
 id to the surface machine's index. `/export` remains deliberately local and
 records into the surface machine's index because that is where its file lands.
 
-**Why one door and not one per place.** Five of the seven are built from that
-single walk — home lists it, tasks reads the task rows inside it, standing walks
-its projects to ask the far store what else stands there, spend joins its titles
-onto the ledger's ids, and search opens a hit's conversation out of it. A method
-per place would have been five round trips answering one question, and five
-chances for two screens to disagree about which machine they were describing.
+**Why one door and not one per place.** Four of the places are built from that
+single walk — home lists it, tasks reads the task rows inside it, spend joins its
+titles onto the ledger's ids, and search opens a hit's conversation out of it. A
+method per place would have been four round trips answering one question, and
+four chances for two screens to disagree about which machine they were
+describing. (Automations have doors of their own, `Automations.*`.)
 
-**Why the seam answers whether it has an answer.** An empty list of standing
-items and no answer yet are the same thing on a screen — the emptiness law draws
+**Why the seam answers whether it has an answer.** An empty list of
+automations and no answer yet are the same thing on a screen — the emptiness law draws
 both as nothing. An empty WORLD is not: it is a machine with no projects, and
 `nothing here yet — say something and this fills up` drawn over a server full of
 work is the one wrong sentence home can say about somebody else's disk. So the
@@ -333,7 +360,7 @@ far machine has spoken once.
 three-second beat, and over a wire both are moments a person is waiting through:
 a call carries a ten-second deadline, so an open that made one would be a
 terminal that stopped answering keys for as long as the far machine took. This
-is `hostStanding`'s law applied to the reading five screens share.
+is the automations seam's law applied to the reading four screens share.
 
 **What is still local, and says so.** Spend reads the ledger file, search reads
 the conversation index, memory reads the memory store — three files on the
@@ -443,8 +470,7 @@ know on its own.
 
 **Why not leave them as questions.** Because a question asked while drawing is a
 question asked thirty times a second, and over an ssh pipe that is the repaint
-rate of the terminal set to the round-trip time of the link. The owner met this
-as "even hover seems to slow everything down": the status row asked the agent
+rate of the terminal set to the round-trip time of the link. Pointer movement exposed this delay: the status row asked the agent
 for the reasoning rung while it was painting, and a pointer below the
 conversation rebuilds the chrome per cell, so a two-hundred-cell sweep queued
 seven seconds of keystrokes behind two hundred round trips. PERF.md's connection

@@ -14,10 +14,10 @@ has room for that row. Back and Escape change the view; neither stops work.
 ## Scroll the task tree and conversation context independently
 
 On a side column with enough height, the task tree is at the top. A separate
-Conversation section appears only when standing instructions or background jobs
-exist. Each has its own scroll window. Turn the mouse wheel over the section you
-want to read. `alt+pgup` and `alt+pgdown` scroll the Conversation section while
-the task page has the keyboard. The tree retains its existing keyboard navigation.
+Conversation section appears only when this conversation has background jobs, or
+automations it set up that have not finished. Each has its own scroll window. Turn
+the mouse wheel over the section you want to read. `alt+pgup` and `alt+pgdown`
+scroll the Conversation section while the task page has the keyboard. The tree retains its existing keyboard navigation.
 Scrolling over task setup does not move the transcript.
 
 Task setup sits below these windows. `Model` names the working model; `Thinking`
@@ -35,6 +35,19 @@ Deep task trees keep their full ancestry. When indentation would hide a task
 name, `…` replaces outer connectors; breadcrumbs still open the actual ancestors.
 Long sections show their position; resizing clamps each section to its available
 rows. Short or narrow terminals retain the compact column and existing controls.
+
+## Why task models are missing, and which task models can be changed
+
+On a run-backed task, Task setup shows **Assigned crew**: the saved worker,
+planner and checker, including on child tasks and after an interruption before
+any priced call was saved. `Used model` is a separate historical reading from
+the spend ledger, not necessarily the worker's current assignment. Missing old
+records say `Model · not recorded`; the conversation's model is never guessed.
+Run models cannot be changed here. `/crew` sets the next run's crew; it does
+not move an existing run. A program such as senior-dev lists the models it
+declared and its thinking level here; those are fixed for that run. Choose
+models when starting it again. Ordinary tasks retain their task model picker,
+even when their earlier model was not recorded.
 
 ## Stop this task — /stop and the Stop task button
 
@@ -56,7 +69,8 @@ stop confirmations. The header and controls stop the work on the open page.
 conversation and the model calls `tasks` with that id and `stop`. That is the same door
 `/stop`, `x` and the `Stop task…` row take, so the ending is identical whichever hand pulls
 it: the worker is cut off where it stands, its branch is kept with its work committed on it,
-the row reads `stopped`, and what it spent freezes where it was.
+the row reads `stopped`, and no new requests are started for it. Usage from a request
+already sent can still arrive in its final receipt.
 
 **A hosted conversation waits for the stop to come back before it claims success.** Once the
 normal session host has ended the run and returned its receipt, the chat can answer `Stopped.`.
@@ -157,7 +171,7 @@ does not repeat the request or change the transcript's presentation.
 ## Reading a note on a run task's room, and the room following the newest step
 
 A run's task opens the same task room as any other task: from its row on the side list,
-from `enter` on its row in the sessions place, or from the run's tab. The room keeps up with
+from `enter` on its row in the activity page, or from the run's tab. The room keeps up with
 its newest step, reading the task again every three seconds while it is queued or running,
 and follows it until you scroll up; scrolling back to the bottom resumes the follow, and a
 room on a settled task is a still page. Its box says `a note for this task`: type in it and
@@ -174,7 +188,7 @@ step, so its room takes no note: `enter` there says `this task has finished` and
 words can go, and leaves them in the box. `x` is read only over an empty box: the moment
 there is a note to type, a letter is a letter. `x` raises the `Stop this task?` card before
 anything ends. On a task that has ended it is not offered and does nothing: it is a letter in
-the box. `p` is always a letter in the room; a part is held from its row in the sessions place.
+the box. `p` is always a letter in the room; a part is held from its row in the activity page.
 
 ## Typing while a task's room is still loading: the letters land in its box
 
@@ -194,3 +208,100 @@ conversation and task. Rendering reads thinking settings from task updates.
 An older connected engine shows `Engine update needed` instead of editing controls: update that engine and
 reconnect. An older local host holding work keeps running until it goes quiet;
 rebuilding the terminal binary alone does not replace a busy host.
+
+## The task finished just before a restart — its plan says done, but its changes have not landed
+
+A completed plan whose final checks and landing were not recorded returns as `your call`.
+Its saved working copy, branch, crew, and recorded spend are preserved. Restarting does
+not run the completed work again or merge its changes automatically.
+
+Inspect the saved files and checks. Choose `accept` or `not right` on its question, or ask
+the conversation to use `tasks` with its number and `resolve: "accept"` or
+`resolve: "refute"`. Acceptance uses the ordinary landing and names the actual work commit.
+A conflict keeps the work `your call`: repair the saved copy and accept again. Refuting
+keeps its branch and records that the work was not accepted.
+
+A missing final check receipt is not a passing check. `resolve: "reaudit"` explains that
+this recovered task has no final check receipt and asks you to inspect and accept or
+refute it. A missing copy or changed branch is refused with its location; nothing is
+recreated in its place. If saving a receipt fails after a merge, the error reports the
+actual commit and which record could not be saved. Inspect that outcome before retrying.
+
+## Review and apply an owned task root
+
+This section applies only to chats opted into the experimental private-task
+switch, `CODEAF_PROTOTYPE_WORKSPACE_OWNERSHIP=1` with an absolute `CODEAF_HOME`,
+on Linux and macOS. A saved private-task policy travels with the chat and remains
+active there even after the switch is off. Windows is not supported.
+
+Completed tasks keep their output in their private working copies. Starting a
+copy, sharing it or mapping a received copy to a local folder does not give it
+permission to write the original folder.
+
+Use `/task review <task number> <root slot>` to capture an immutable local snapshot
+and read its changes, private copy and locally mapped apply destination. For an ordinary one-root task,
+the slot is `work`; a multi-root task uses its declared slots.
+
+After reviewing, `/task apply <task number> <root slot>` applies only that root
+through conflict checks against the recorded original bytes and metadata. The apply uses exactly the reviewed snapshot;
+edits made in the original private copy after review stay there. Review again to
+select a newer snapshot. Read roots cannot be applied. A known live run, checker
+or cooperator blocks apply until it is idle.
+Conflicts retain the original and the private result for review. The original
+private copy and its identity remain available after a successful apply too.
+Uncertain writers continue to prevent destructive retirement of that copy. Applying one root
+does not authorize another root or give later tasks automatic landing permission.
+A received root stays private until this explicit local action.
+
+For Git projects, the codeaf profile and the destination Git index must be on
+the same disk. Otherwise Apply refuses before writing the destination:
+`the codeaf profile and this project are on different disks; Apply needs them on the same disk`.
+
+On a chat without private task copies, `/task review` and `/task apply` reply:
+`review and apply are for private task copies; this chat doesn't have them`.
+
+## Experimental Apply metadata and recovery
+
+This section applies only to chats opted into the experimental private-task
+switch, `CODEAF_PROTOTYPE_WORKSPACE_OWNERSHIP=1` with an absolute `CODEAF_HOME`,
+on Linux and macOS. A saved private-task policy travels with the chat and remains
+active there even after the switch is off. Windows is not supported.
+
+Explicit reviewed apply may update the chosen branch, including `main`. Automatic
+task landing still refuses protected branches. Checkout movement, conflicts and
+ref/index checks continue to protect the destination.
+
+The portable apply contract preserves raw file bytes and line endings, file
+permissions, empty directories and directory permissions. Changed paths with
+unsupported ownership, hardlinks, extended attributes, native flags or access
+control metadata are refused before writing the original. The one exception is
+`com.apple.provenance`, which macOS stamps on new files itself and which the
+replacements receive the same way; it never causes a refusal. Timestamps are outside
+this portable contract. Older copies without a historical metadata baseline stay
+readable, but this apply door cannot infer their original metadata safely.
+
+If an apply reports that its outcome could not be saved, retry `/task apply` for
+the same root. The retained receipt records work that already arrived, so recovery
+does not apply it twice. Recover that pending operation before requesting a new
+review of the root.
+
+## Experimental private task inputs and portable carriers
+
+This section applies only to chats opted into the experimental private-task
+switch, `CODEAF_PROTOTYPE_WORKSPACE_OWNERSHIP=1` with an absolute `CODEAF_HOME`,
+on Linux and macOS. A saved private-task policy travels with the chat and remains
+active there even after the switch is off. Windows is not supported.
+
+New owned plain-folder task copies retain their actual runtime inputs, including
+ignored files. Bash task cooperators share that admitted private copy. Files
+screened as secrets stay readable there but are excluded from its initial history
+and portable payload. Changed or new screened outputs refuse review. A tracked
+secret already in Git history refuses portable capture rather than rewriting
+history. Receiving a task cannot restore inputs that were deliberately withheld.
+The legacy family initializer and its separate child-copy behavior are unchanged.
+
+Portable task carriers preserve tracked, changed and new symlink targets and
+supported link permissions using typed metadata. Both sending and receiving codeaf versions must support this format;
+workspace receivers without its required capability refuse before promotion.
+Older standalone receivers do not provide this capability check and must be
+updated before taking these carriers.

@@ -115,20 +115,26 @@ func TestEveryRowIsGroupedNamedAndReadable(t *testing.T) {
 // wave apiece — so what is named here is the thing the reader touches, not the
 // spelling of the key.
 var settingReaders = map[string]string{
-	KeyWork:           "workMode",
-	KeyIcons:          "iconMode",
-	KeyDailyBudget:    "DailyBudgetUSD",
-	KeyPlanConsent:    "PlanConsentUSD",
-	KeyPracticeBudget: "PracticeBudgetUSD",
-	KeyPracticeIdle:   "PracticeIdle",
-	KeyBriefAfter:     "BriefAfter",
-	KeyTenureAfter:    "CODEAF_TENURE_AFTER",
-	KeyDocumentEngine: "DocumentEngine",
-	KeyVisionModel:    "VisionModel",
+	KeyTaskRunsOn:        "TaskRunsOnAt",
+	KeyKnowledgeModel:    "KnowledgeModelAt",
+	KeyChatModelRotation: "ChatModelRotationAt",
+	KeyWork:              "workMode",
+	KeyIcons:             "iconMode",
+	KeyTeamsShare:        "TeamsShareAt",
+	KeyRemoteControl:     "RemoteControlOn",
+	KeyAfiMailTriage:     "AfiMailTriageOn",
+	KeyDailyBudget:       "DailyBudgetUSD",
+	KeyPlanConsent:       "PlanConsentUSD",
+	KeyDocumentEngine:    "DocumentEngine",
+	KeyVisionModel:       "VisionModel",
+	// The attribution row names the resolver every door asks whether this
+	// launch signs what it writes.
+	KeyAttribution: "AttributionAt",
 	// The model-name row names the one resolver every door turns it into a
 	// name through: the leaf loops' doors hand [AssistedByModelAt]'s answer to
 	// the attribution line.
 	KeyAttributionModel: "AssistedByModelAt",
+	KeyIdleHandoff:      "IdleHandoffAt",
 	// The pool row is read through [ModelPoolAt] since the telemetry off switch
 	// started capping the pool at read: `codeaf pool` calls [ModelPoolResolved]
 	// with its injected environment (`codeaf telemetry` did too, until the
@@ -153,6 +159,11 @@ var settingReaders = map[string]string{
 	// The hints row names its accessor too: the surface reads it at boot and at
 	// every turn end, beside the mouse row (internal/tui3's notice.go).
 	KeyHints: "HintsAt",
+	// The auto-update row is read outside this package by the surface's
+	// live reader (cmd/codeaf's runSurface hands [config.UpdateAutoAt] to the
+	// coordinator), which is exactly the "does anything use it" proof this
+	// table asks for: the countdown re-reads the row through it.
+	KeyUpdateAuto: "UpdateAutoAt",
 	// The two surface rows name their own KEY, because that is now what the
 	// far side touches: they resolve through the project layer
 	// (ProjectBoolAt), which takes the row by name and calls
@@ -163,9 +174,8 @@ var settingReaders = map[string]string{
 	KeyDraftPersist:   "KeyDraftPersist",
 	// The telemetry row is answered by the package the events come from:
 	// internal/telemetry reads the CODEAF_TELEMETRY pin itself (its off
-	// state), so the row names the pin the far side touches — the same
-	// spelling [KeyTenureAfter] uses for its pin. cmd/codeaf's door will
-	// tighten this to its own accessor when it wires the package in.
+	// state), so the row names the pin the far side touches. cmd/codeaf's
+	// door will tighten this to its own accessor when it wires the package in.
 	KeyTelemetry: "CODEAF_TELEMETRY",
 	// The v3 session's rows name what READS the value on the far side, which
 	// for these six is not a function in this package: the two approval rows
@@ -190,7 +200,10 @@ var settingReaders = map[string]string{
 	// accessor and nothing downstream of it.
 	KeyConsentTimeout:      "ConsentTimeoutAt",
 	KeyBashBackgroundAfter: "BashBackgroundAfterAt",
-	KeyMouse:               "MouseEnabledAt",
+	// A Factory step reads its command limit when the stage opens
+	// (cmd/codeaf's factory_stage.go).
+	KeyFactoryCommandTimeout: "FactoryCommandTimeoutAt",
+	KeyMouse:                 "MouseEnabledAt",
 	// The timestamps row is read by the v3 surface itself — at boot and at every
 	// turn end, beside the mouse and the gate posture — and becomes what the
 	// transcript draws of the clock (internal/tui3's timestamps.go).
@@ -248,6 +261,7 @@ var settingReaders = map[string]string{
 	KeyTaskParallel:  "TaskParallelAt",
 	KeyTaskMaxLoad:   "TaskMaxLoadAt",
 	KeyTaskMinFreeMB: "TaskMinFreeMBAt",
+	KeyCellBudget:    "CellBudgetGBAt",
 	// The task model is read by the v3 door and becomes session.Config.TaskModel,
 	// which a proposal that names no model of its own resolves through
 	// (internal/session's taskmodel.go). It names the accessor the door touches,
@@ -288,8 +302,8 @@ var settingReaders = map[string]string{
 	KeyGoogleOAuthSecret: "GoogleOAuthClientAt",
 	KeySlackOAuthClient:  "SlackOAuthClientAt",
 	// The context law's knobs are read live by ctxbudget on every call — the
-	// environment name is the reader, as with tenure; Load seeds the
-	// persisted half through ctxbudget.Configure.
+	// environment name is the reader; Load seeds the persisted half through
+	// ctxbudget.Configure.
 	KeyContextFill:       "CODEAF_CONTEXT_FILL_PCT",
 	KeyCompletionReserve: "CODEAF_COMPLETION_RESERVE",
 	KeyWorkingSet:        "CODEAF_WORKING_SET",
@@ -311,6 +325,10 @@ var settingReaders = map[string]string{
 	// and lanes.go). The chooser reads the pin too, through the same reader.
 	LaneSettingKey(LaneSlotTalk): "LaneAt",
 	KeyLaneGuard:                 "LaneGuardAt",
+	// The patience row is INSTALLED into internal/lane's process-wide figure
+	// (InstallResponsePatience) rather than handed down, and the wait bounds
+	// across the transport and the turn read it back through PatienceFor.
+	KeyResponsePatience: "PatienceFor",
 	// The five team defaults are read together by internal/teams' DefaultsAt,
 	// which hands them to the resolver that walks a team's parent chain; they
 	// are one snapshot for [KeySSHControlPersist]'s reason.

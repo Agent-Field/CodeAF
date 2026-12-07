@@ -3,7 +3,7 @@
 // one input line — the person types, the agent works, and what it does streams
 // back as it happens.
 //
-// It is deliberately less than docs/CHAT-V3.md describes. The rooms,
+// It is deliberately less than the implementation describes. The rooms,
 // the cards and the node drill-in all belong to the tasker, and the tasker is
 // not attached yet: when it is, it arrives as extra tools inside the session
 // and extra panes beside this one. Until then a surface that draws a rail
@@ -48,14 +48,15 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/Agent-Field/codeaf/internal/blobstore"
+	"github.com/Agent-Field/codeaf/internal/chatlist"
 	"github.com/Agent-Field/codeaf/internal/codexauth"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/credits"
-	"github.com/Agent-Field/codeaf/internal/effort"
+	"github.com/Agent-Field/codeaf/internal/knowledge"
 	"github.com/Agent-Field/codeaf/internal/leave"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 	"github.com/Agent-Field/codeaf/internal/subharness"
 	codeupdate "github.com/Agent-Field/codeaf/internal/update"
 )
@@ -77,14 +78,6 @@ type Agent interface {
 	// the blind model; which is why the surface keeps the attachment tray until
 	// this has answered (attach.go).
 	SubmitImage(ctx context.Context, text string, images []session.Image) (<-chan session.Event, error)
-	// SubmitStanding is Submit for a draft the person MARKED as something to
-	// keep true — the chord on the box (standmark.go). The turn is an ordinary
-	// one in every respect except what the engine puts in front of the sentence:
-	// an instruction that the sentence was marked, so it is shaped into a
-	// standing order's card and never carried out as one-off work (internal/
-	// session's standing_mark.go). It refuses — with an error and no stream —
-	// where this build has no ambient side to hold one.
-	SubmitStanding(ctx context.Context, text string) (<-chan session.Event, error)
 	// Interrupt cancels the in-flight turn, keeping its partial reply. It is
 	// THE PERSON'S OWN STOP and nothing else.
 	Interrupt()
@@ -192,6 +185,30 @@ type Agent interface {
 	// beginning of the conversation (replay.go). It is empty for a session that
 	// was never compacted, which is nearly all of them.
 	EarlierHistory() session.EarlierHistory
+}
+
+// OlderReader is an Agent that can fetch entries from before the ones it hands
+// over in Transcript(), a page at a time.
+type OlderReader interface {
+	// Older returns up to limit entries that come immediately before the absolute
+	// index before (counted from the start of the chat's transcript), oldest
+	// first, and whether there are still older ones.
+	Older(ctx context.Context, before, limit int) ([]session.DisplayEntry, bool, error)
+	// TranscriptBase is the absolute index of Transcript()[0].
+	TranscriptBase() int
+}
+
+// PermitAsker asks once on Home whether computers paired before remote control
+// shipped should also be allowed to type into chats on this computer.
+type PermitAsker interface {
+	// AskOnce says whether Home should ask now, and the names of the computers it
+	// is about. It is true at most until Answer is called once. IT IS ASKED ON THE
+	// UPDATE LOOP, every time Home is built, so it must answer from what the door
+	// already holds and never read a file or the wire.
+	AskOnce() (names []string, ask bool)
+	// Answer records the person's decision: true lets those computers type, and
+	// false keeps them watching. Either answer ends the question for good.
+	Answer(allow bool) error
 }
 
 // detachable is an agent whose conversation OUTLIVES THIS TERMINAL, and it is
@@ -311,6 +328,18 @@ type Conversation struct {
 	// Nil leaves whatever the surface holds, which is every local door — there is
 	// no link — and every door whose conversations share one connection.
 	Link *LinkSeam
+
+	// Live is what the door says about a conversation running on another of this
+	// person's computers and viewed inside this local window ([LiveSeam]). Nil
+	// means the conversation is not a live view, and every live-view behaviour is
+	// absent.
+	Live *LiveSeam
+
+	// Seal is what THIS conversation's seat says about its seals ([SealSeam]).
+	// It is per conversation because a window can switch between them: the
+	// segment and the sentences are the shown session's own. The zero value is
+	// a conversation whose calls are not sealed, which draws nothing.
+	Seal SealSeam
 }
 
 // TaskOwnerAsk names the conversation a task page wants to look into.
@@ -430,6 +459,86 @@ type CodexFlow interface {
 
 // Options configures one surface.
 type Options struct {
+	// TaskComputers is absent where this conversation cannot place tasks on
+	// paired computers, so the surface can leave those controls out together.
+	TaskComputers session.TaskComputers
+	// Knowledge is the native vault on this machine. Hosted windows leave it nil.
+	Knowledge *knowledge.Vault
+	// WaitForRelease is a local lifecycle hint. A coordinating terminal must
+	// join its idle chat releases before its coordination member can stop.
+	WaitForRelease func() bool
+	// CellsUnavailable is resolved before the surface starts, so paint never
+	// probes an engine and unsupported capabilities have no live doors.
+	CellsUnavailable string
+	// Machines lists this person's chats on their other machines. Nil is a
+	// machine that syncs nothing, and home then draws nothing extra: the
+	// sessions panel is exactly what it was (homepanel_machines.go).
+	Machines chatlist.Source
+	// DeviceID identifies this computer even before the first device listing.
+	DeviceID string
+	// SaveFailure keeps a close failure for the terminal's restored screen.
+	// The callback may run outside the update loop.
+	SaveFailure func(error)
+	// SavingNotices retains final sentences until the screen is restored on quit.
+	SavingNotices func([]string)
+	// ClosingStarted retains pending cleanup until the restored terminal can report it.
+	ClosingStarted func(<-chan struct{})
+	// SavingDurability retains local-save receipt predicates for chats being closed.
+	SavingDurability func(func() bool)
+	// SavingCompatibility retains whether each remote engine negotiated saving receipts.
+	SavingCompatibility func(func() bool)
+	// ForceQuit cancels that wait when a second interrupt asks to leave immediately.
+	ForceQuit func()
+	// Takeover continues a chat from another machine here. Nil is a machine
+	// that cannot, and the offer is then absent rather than failing
+	// (homepanel_continue.go).
+	Takeover Taker
+	// OpenLive opens a chat held on another of this person's computers as a live
+	// view inside this local window. Nil means this window has no road to open
+	// one on (no other computer, or a hosted session) and the surface behaves as
+	// it does without live views.
+	OpenLive func(ctx context.Context, row chatlist.Row) (Conversation, error)
+	// RemoteControl says, at the moment it is asked, whether remote control is
+	// switched on. It is read each time a live view could be opened and never
+	// kept, so turning the setting on or off in a running window takes effect
+	// on the next Enter without a restart. Nil means the opener's presence is
+	// the whole answer: a window given OpenLive and no RemoteControl offers live
+	// views.
+	RemoteControl func() bool
+	// PermitAsk asks once on Home whether older paired computers may type into
+	// chats on this computer. Nil means there is nothing to ask.
+	PermitAsk PermitAsker
+	// Pairing shares this computer's chats with another, and receives another's
+	// (pair.go). Nil is a connection that cannot, and /pair then says so in one
+	// sentence while the first-run screen leaves its code field out.
+	Pairing Pairing
+	// TeamsPaired supplies this computer's pairing gate at preference adoption.
+	TeamsPaired func() bool
+	// SyncService names the service selected for this chat's sync notices.
+	SyncService string
+	// SyncStats reads the selected relay only when /status is requested.
+	// Nil leaves sync space absent for connections that cannot report it.
+	SyncStats func(context.Context) (blobstore.Counts, error)
+	// Approvals answers a new device's request to join and revokes devices
+	// (approve.go, devices.go). Nil is a connection that cannot, and the
+	// screens are then absent.
+	Approvals Approvals
+	// Fleet counts this person's paired devices, which keeps the home card that
+	// offers another machine on screen until there are two
+	// (homeband_addmachine.go). Nil is a connection that cannot count, and the
+	// card is then absent.
+	Fleet Fleet
+	// NotShared reads how many of this computer's chats the other computers
+	// cannot list yet (notshared.go), and false while it is not known. Nil
+	// draws no sentence.
+	NotShared func() (NotShared, bool)
+	// Branches is what a branch row can do. A nil verb is absent from the row.
+	Branches BranchActions
+	// Notices is the desk a goroutine outside the surface puts a sentence on
+	// when the person has to read it at once: another machine took the chat
+	// over, the computer's clock is off (notices.go). Nil is a door that has
+	// none.
+	Notices *Notices
 	// Agent is the conversation this surface shows. Required.
 	Agent Agent
 	// EngineRoad says the conversation is in a daemon on this machine. It is
@@ -457,16 +566,36 @@ type Options struct {
 	ImplicitTalk bool
 	// ResolveUpdate and InstallUpdate are the two off-frame halves of /update.
 	// Keeping selection separate lets the surface name the tag before the
-	// download begins. Nil leaves the command with an honest refusal.
+	// download begins. InstallUpdate takes the whole InstallOptions so the
+	// surface can say whether a person asked for an exact tag — the one case
+	// where replacing the file with an older release is deliberate. Nil leaves
+	// the command with an honest refusal.
 	ResolveUpdate func(context.Context, codeupdate.Choice) (codeupdate.Release, error)
-	InstallUpdate func(context.Context, codeupdate.Release) (codeupdate.InstallResult, error)
+	InstallUpdate func(context.Context, codeupdate.InstallOptions) (codeupdate.InstallResult, error)
 	// UpdateRunning is the exact revision of this process, without build-time
-	// decoration. UpdateArgs are its original arguments. Restart is the slot the
-	// surface fills before quitting and the door reads after the terminal is back.
+	// decoration. UpdateArgs are its original arguments.
+	//
+	// Restart is the plan a quitting surface used to fill for the door to read
+	// after the terminal was back. NO INSTALL FILLS IT NOW: an install replaces
+	// the file and the next launch opens it, so nothing on this surface quits for
+	// an update, and no code here reads the plan. It is handed in by the four
+	// doors so the shared launch keeps one empty plan rather than four, and it is
+	// RETIRED IN PLACE rather than deleted while the door's own detach-then-
+	// restart road (cmd/codeaf/chatv3.go's [finishChatRestart]) is still written
+	// and tested — see the change summary for why that road is kept.
 	UpdateRunning string
 	UpdateCurl    string
 	UpdateArgs    []string
 	Restart       *codeupdate.Plan
+	// UpdateAuto is the automatic updater's durable half: whether it is on, the
+	// release this profile already answered, the failure count that stops a
+	// retry loop, and the cross-terminal install lock. Nil leaves the launch
+	// notice as a one-line note with no offer behind it.
+	UpdateAuto *UpdateCoordinator
+	// UpdatedFrom is the build the launch replaced before this window opened
+	// (cmd/codeaf's prelaunch.go), or "". The window's first lines say so,
+	// because what the old build printed is under the chat by now.
+	UpdatedFrom string
 
 	// Memory is the durable memory store behind the memory place. Nil means the
 	// place is unavailable; the live door passes the same store it gave the
@@ -500,6 +629,10 @@ type Options struct {
 	// Archive puts a conversation away on the machine that owns its row. Nil
 	// makes that action absent, so a hosted surface never writes a far path here.
 	Archive func(dir string, archived bool) error
+	// DeleteConversation removes the engine-owned transcript after confirmation.
+	DeleteConversation func(file string, choices map[string]string, affected map[string][]string) error
+	// DeleteTask removes only the selected task and its descendants.
+	DeleteTask func(file, id string) error
 
 	// ── THE PLACES FOLLOW THE SESSION'S MACHINE ─────────────────────────────
 	//
@@ -520,8 +653,7 @@ type Options struct {
 	// AND IT MAY NOT BLOCK. It is asked on the open and on the three-second beat,
 	// which are the two moments a place may read anything — but over a wire those
 	// are still moments a person is waiting through. The door answers from a
-	// cache that refreshes behind itself (cmd/codeaf's [hostWorld]), which is the
-	// same bargain and the same law [StandingSeam.Items] already keeps.
+	// cache that refreshes behind itself (cmd/codeaf's [hostWorld]).
 	World func() (session.World, bool)
 
 	// WorldRoot is the state root [Options.World] was walked under, on the disk
@@ -671,13 +803,13 @@ type Options struct {
 	// IT IS A SECOND SEAM AND NOT AN ARGUMENT ON THE FIRST, because the two
 	// build different things. [Fresh] mints a session folder in THIS project's
 	// bucket and hands back where it put it; an errand's folder is made by the
-	// surface, under the standing root, and is deliberately not a place [Fresh]
+	// surface, under the errands root, and is deliberately not a place [Fresh]
 	// is allowed to put anything — a conversation home would then list is exactly
 	// what asking from home exists to avoid. So the caller names the folder, and
 	// the door only has to point a config at it.
 	//
 	// The workspace is the project the cursor was on, or the person's home
-	// directory when it was on none (docs/AMBIENT.md Part 5).
+	// directory when it was on none.
 	//
 	// IT TAKES ONE STRUCT AND NOT FOUR ARGUMENTS. The composer layer settles
 	// three things before a sentence leaves it — where it runs, what the work
@@ -706,11 +838,11 @@ type Options struct {
 	// root under this process belongs to the wrong machine (home.go).
 	Answer func(dir string, kind session.QuestionKind, id uint64, key string) error
 
-	// StandingRoot is where the ambient side keeps its things —
-	// ~/.codeaf/v3/standing — which is where an errand's folder is made and where
-	// one that came to nothing stays. Empty falls through to the sibling of the
-	// projects root, which is what that path is by construction (internal/standing).
-	StandingRoot string
+	// ErrandsRoot is where home's `ask here` keeps its errands —
+	// ~/.codeaf/v3/errands — one folder per errand, made by this surface before
+	// the agent is built. Empty falls through to the sibling of the projects
+	// root, which is what that path is by construction (homeexchange.go).
+	ErrandsRoot string
 
 	// Workspace is the directory the agent works in; its base name is the
 	// place shown in the status line. Empty takes the process's cwd.
@@ -807,14 +939,19 @@ type Options struct {
 	// slice because the door's list may be warming: it is called the moment the
 	// picker opens, so a catalog that resolved after boot is on offer, and it
 	// MUST NOT block — a picker that waits on a fetch is a picker that answered
-	// a question with a spinner. Nil, or an empty answer, falls through to
-	// ~/.codeaf/v3/models.json and then to [BuiltinModels] (see models.go).
+	// a question with a spinner. Nil falls through to the provider's cached
+	// list; a known empty list stays empty, and no built-ins are offered.
 	//
 	// THE ONE FETCH IS ASKED FOR, AND IT STILL DOES NOT BLOCK: [Options.
 	// RefreshModels] runs as a command off the loop while the picker keeps
 	// answering, and this function goes on returning what it returned until
 	// the door has swapped in what that fetch brought back.
 	Models func() []Model
+	// RequireListedModel makes the opening model and every automatic replacement
+	// come from the same available chat catalog as /model. A cold or empty list
+	// shows no model and holds sends until discovery or a connection supplies one.
+	// Local doors own these catalogs; remote doors leave the engine's choice alone.
+	RequireListedModel bool
 	// ModelsForService is the process shelf's never-waiting reading for one
 	// connected service. Keeping it beside Models makes the picker read one
 	// shelf for every group instead of a surface-only map that a restart happens
@@ -1127,16 +1264,15 @@ type Options struct {
 	Input  io.Reader
 	Output io.Writer
 
-	// Standing is the ambient side's seam: what home reads to draw the band of
-	// items under a project, what a pause or a stop is written back through, and
-	// what /status derives its `keeping watch` line from ([StandingSeam] says
-	// what each function owes).
-	//
-	// The zero value is a surface with the ambient side OFF, and it is off the
-	// way every optional capability here is off: home draws no item band at all,
-	// the status line grows no segment, and /status says nothing about keeping
-	// watch. Nothing half-works and nothing claims to.
-	Standing StandingSeam
+	// Automations is how this window reads and changes automations
+	// ([AutomationsSeam] says what each function owes). The zero value is a
+	// window with automations off: no page, no lines, no notifications.
+	Automations AutomationsSeam
+
+	// Notify is how this window's desktop notifications reach the screen, read
+	// by the door from the terminal it was started in ([DetectNotifyRoute]).
+	// The zero value is the operating system's notifier, keeping nothing.
+	Notify NotifyRoute
 
 	// Teams is where the teams file and the Traffic logs are: the profile of
 	// the machine the SESSION runs on, because the team tools a model calls
@@ -1160,6 +1296,12 @@ type Options struct {
 	// session: no segment on the status line, no notice looked for, no question
 	// asked about. Only the --host door fills it (cmd/codeaf's chatv3_host.go).
 	Link LinkSeam
+
+	// Seal is what the door can tell this surface about the sealing of the
+	// conversation's calls: whether the last seal failed, and the sentences
+	// worth saying when that changes ([SealSeam]). The zero value is a surface
+	// whose calls are not sealed, which draws nothing.
+	Seal SealSeam
 
 	// Width and Height are the size a headless driver is pretending to be.
 	// A real terminal answers this itself and these stay zero; a pipe cannot
@@ -1197,7 +1339,7 @@ type Options struct {
 // — because a figure a person set and nothing read would be worse than a figure
 // they were never offered.
 type ErrandOrders struct {
-	// Dir is the folder the surface already made, under the standing root. The
+	// Dir is the folder the surface already made, under the errands root. The
 	// transcript and every sidecar go inside it.
 	Dir string
 	// Workspace is the project this errand is about: the destination the layer's
@@ -1217,145 +1359,6 @@ type ErrandOrders struct {
 // sigQuitMsg is an outside request to leave, on its way to [app.quit]. See
 // [forwardSignals] for why this surface catches those requests itself.
 type sigQuitMsg struct{}
-
-// StandingSeam is everything this surface needs from internal/standing, as
-// FUNCTIONS rather than as a store.
-//
-// It is functions for the reason [Options.Models] is one: the door owns where
-// the store lives and how it is opened, and a test owns neither. Handing the
-// surface a *standing.Store would make "home with three items on it" a test
-// that writes JSON documents into a temp directory to assert a row's spacing.
-//
-// EVERY FIELD IS INDEPENDENTLY OPTIONAL. A door that can list items but cannot
-// install an OS timer wires Items and leaves Watch nil, and what a person then
-// sees is item rows and no `keeping watch` line — which is exactly the truth.
-type StandingSeam struct {
-	// Items answers the items belonging to one workspace, in whatever order the
-	// store holds them; this surface applies its own triage order
-	// (homestanding.go's [standTriage]). It must NOT block: home calls it on
-	// every three-second beat and on the keystroke that opens the screen.
-	//
-	// Nil is a home with no item band, which is the ambient side switched off.
-	Items func(workspace string) []standing.Item
-
-	// All answers EVERY standing item this machine holds, in the store's own
-	// order, and each item carries the workspace it belongs to.
-	//
-	// IT EXISTS BECAUSE A PAGE THAT WANTS THE WHOLE SET WAS ASKING Items ONCE
-	// PER PROJECT. Items is the store's List filtered down to one workspace, so
-	// a page joining ids against titles across five projects paid five walks of
-	// the standing root and five parses of every document on the machine to
-	// build one map — a cost that grows as projects × orders, which PERF.md
-	// does not allow of anything a keystroke or a beat can reach. One question
-	// asked once is the same answer.
-	//
-	// Like [StandingSeam.Items] it must NOT block: the spend place asks it on
-	// the way in and on the three-second beat.
-	//
-	// Nil is a surface with no way to ask the question at all — a connection,
-	// whose door answers by workspace and has no "every workspace" on the wire
-	// — and a caller then names nothing rather than fanning out into N reads.
-	All func() []standing.Item
-
-	// Save writes one item back — the pause and the stop keys on a home row, and
-	// nothing else on this surface. It returns the write's error and home says
-	// so on its own message line rather than swallowing it: a row that redrew as
-	// paused over a store that refused the write would be the screen lying about
-	// the disk.
-	//
-	// Nil is a home where `p` and `s` say the change cannot be made here.
-	Save func(item standing.Item) error
-
-	// Running reports whether some process is CHECKING OR FIRING one item at
-	// this instant, by id, and what it is doing ([standing.RunningMark]). It is
-	// separate from the item document because it is not a fact the document
-	// holds: the pass may be happening in another window, or in the operating
-	// system's timer with no window open at all, and what says so is a marker
-	// the store writes and doubts (internal/standing's running.go).
-	//
-	// IT ANSWERS THE MARK AND NOT A BOOL because the card says which half of a
-	// pass it caught and how long ago it started — `● checking now · since 4s`
-	// — and a surface that were handed only a yes would have to invent both.
-	//
-	// Nil answers no for everything, and a home where no row ever wears `●` is
-	// honest: the glyph is a claim about right now, and a surface with no way to
-	// ask must not make it.
-	Running func(id string) (standing.RunningMark, bool)
-
-	// Watch is what /status prints under `keeping watch`, derived and never
-	// asserted ([standing.WatchStatus]). The bool is whether there is an answer
-	// at all — a build with no OS timer support, a remote engine — and a false
-	// prints nothing, which is the emptiness law applied to a whole line.
-	Watch func() (standing.WatchStatus, bool)
-
-	// BackgroundTold reports whether this machine has already been told, once,
-	// that background checks are on — the marker the first standing item writes
-	// under the store root (internal/session's BackgroundTold).
-	//
-	// /status uses it for one word and one word only — why nothing is checking.
-	// "Nothing has ever stood here" and "the row is off" are two different
-	// situations for the person in front of the screen, and the first has a
-	// different move in it from the second.
-	//
-	// Nil is a surface that cannot tell them apart, and it says neither.
-	BackgroundTold func() bool
-
-	// Background is this machine's timer itself, and it is the `background
-	// checks` settings row's own hand: what the row reads is derived from
-	// [standing.Watch.Status], and turning the row installs or removes it
-	// (internal/config's backgroundRow).
-	//
-	// It is a second field beside [StandingSeam.Watch] rather than a widening
-	// of it because they answer different questions. Watch is a READING for the
-	// /status line and may one day come from somewhere this process cannot
-	// reach; this is a timer on THIS machine that can be turned on and off, and
-	// nil means there is none to turn — the row is then absent from the sheet
-	// entirely.
-	Background standing.Watch
-
-	// Ticking reports that THIS PROCESS is running the standing pass itself —
-	// the every-five-minutes walk any open window takes when it gets the store's
-	// lock (cmd/codeaf's startStandingTicks).
-	//
-	// IT IS WHAT LETS /status SAY THE AMBIENT SIDE IS NOT BEING CHECKED. Without
-	// it the line could only say `installed` or assert `while a window is open`
-	// about a window it had not asked, and a person asking /status about a
-	// machine where nothing is keeping time would be told a window was.
-	//
-	// Nil answers no, on [StandingSeam.Running]'s law: this is a claim about
-	// right now, and a surface with no way to ask must not make it.
-	Ticking func() bool
-
-	// Runs is the standing ledger since a moment, summed per item id — how many
-	// times each thing fired and what it spent ([standing.Store.RunsSince]). It
-	// is what a card means by `ran 3 times this week`.
-	//
-	// IT ANSWERS THE WHOLE MACHINE IN ONE CALL, deliberately: the ledger is one
-	// file per day, so a surface asking item by item would open the same seven
-	// files once per row it drew. The surface reads it on home's own beat and
-	// sums whichever ids the card it is drawing owns.
-	//
-	// It must not block — it is a walk of at most a month of small files — and
-	// nil is a surface that simply draws no weekly line, which is the emptiness
-	// law applied to a fact nobody can answer.
-	Runs func(since time.Time) map[string]standing.Spend
-
-	// SetEffort moves the rung one item's firings and its checks think at
-	// (internal/standing's [Store.SetStandingEffort]) — `alt+e` on that item's
-	// card, and nothing else on this surface.
-	//
-	// IT IS ITS OWN FUNCTION AND NOT A FIELD ON THE ITEM [StandingSeam.Save]
-	// TAKES, and the store says why in full: Save writes a whole document, so a
-	// surface holding an item it read a beat ago would write back the check
-	// results, the spend and the next-due that the ticker has moved since — and
-	// quietly undo a firing to change a word nobody was looking at. The rung is
-	// a read-modify-write under the item's own lock and it happens in the store.
-	//
-	// Nil is a home where the key says the change cannot be made here, in the
-	// same sentence the pause and stop keys already say it in
-	// ([homeItemNoStore]).
-	SetEffort func(id string, rung effort.Rung) error
-}
 
 // Run opens the surface and blocks until it closes. A cancelled context closes
 // it the same way ctrl+c does.
@@ -1392,6 +1395,8 @@ func Run(ctx context.Context, opts Options) error {
 	// a second surface in one process cannot inherit the first one's desk.
 	defer listenForNews(surface.news)()
 	defer surface.news.close()
+	defer surface.noticeBell.close()
+	defer func() { surface.useSeal(SealSeam{}) }()
 	defer surface.leaving.close()
 	// AND THE DOOR LINE ENDS WITH THE WINDOW, after what is already in it has
 	// been asked (offloop.go): a person's last keystroke before they close a

@@ -1,429 +1,527 @@
 # What I remember
 
-## Do you remember me between conversations?
-
-Yes, in two different ways. A handful of durable things are carried from one
-conversation to the next: something you asked to be remembered, a preference you
-stated, a correction you made, a decision that still binds. Those are short lines
-and a new session starts with an empty screen — none of the old conversation is
-put back on it.
-
-The words themselves are not gone, though. Everything said in every conversation
-on this machine is kept and can be **searched** — see "Can you look up what we
-said in an earlier conversation" below. What is carried automatically is the
-handful of lines; what was actually said is looked up when it is asked for.
-
-The memory commands have two postures:
-
-- `/memory` or `/memories` — open the memory place.
-- `/memory <query>` or `/memories <query>` — print only matching memories into
-  the conversation.
-- `/remember <text>` — keep one thing.
-- `/forget <query>` — drop the one thing that best matches.
-
-Memory can be turned off entirely. The `memory` row in `/settings` is on by
-default; off, nothing is carried, nothing is written, neither of the two calls
-below is made, and the background tidy never runs. With it off, `/remember`,
-`/forget` and `/memories` answer:
-
-```
-memory is off for this session · turn it on under /settings
-```
-
-Skills are not memory, and turning memory off keeps them: the skills in your
-Claude Code, Codex and other skill folders still reach the conversation, carried
-with a message that suits them and attached by `/skill`
-(`skills-from-other-tools` says how).
-
-**The memory PLACE still opens with it off.** `alt+8` and `/memory` both reach it, and
-what they reach is the heading `memory` and its one line, with that same sentence written
-once into the rule above the composer — *What the memory place shows when there is nothing
-in it* below. It used to refuse to open at all, which made the memory key on a fresh machine a key
-that did nothing.
-
-## Does memory work on the ordinary launch and over --host?
-
-Yes. Plain `codeaf` connects to this machine's engine, and `--host devbox`
-connects to devbox's engine. `/remember <text>`, `/memories` and `/forget <query>`
-use the connected conversation's memory on both roads. `/memory` and `alt+8`
-show the same store, including notes saved in earlier conversations and notes
-just added with `/remember`; the page refreshes on its three-second beat.
-`--no-host` uses this machine's store directly.
-
-The engine's memory setting decides whether it remembers. With memory off,
-the commands and the memory place say
-`memory is off for this session · turn it on under /settings`.
-Changing the memory row applies to conversations opened afterwards; an engine
-already holding conversations keeps their existing memory wiring until it is
-stopped and a new conversation is opened. Existing saved notes stay in the store.
-
-## Can I keep typing while remember, forget or a memory query waits?
-
-Yes. `/remember <text>`, `/forget <query>` and `/memories <query>` wait outside
-screen updates. You can keep typing and move to another conversation. The
-receipt stays with the conversation that issued the command and appears there
-when you return; it never appears in the other conversation. Closing the
-issuing conversation discards its screen receipt, but does not undo a save
-already received by the engine.
-
-## What happens if I remember and forget a note quickly?
-
-Memory commands from one conversation run in the order you send them. A second
-`/remember` waits for the first, and `/forget cobalt` after
-`/remember cobalt shipment fixture` waits for that save before removing its
-match. Queried `/memory` and `/memories` wait in that same order, and their
-receipts appear in that order too. You can keep typing while they wait.
-
-If a command outlasts the engine connection's wait, the next memory command
-waits up to another 45 seconds before starting. The engine may still be finishing
-the earlier operation; a timeout does not cancel or retry it. Each conversation
-has its own queue. This does not order commands sent from different conversations
-or other windows.
-
-## What happens if I close the window while memory commands wait?
-
-Closing the window cancels memory commands still waiting behind another command;
-they do not start a save, removal or query after the window closes. This also
-applies during the extra wait after a connection timeout. A command already
-received by the engine may still finish, and closing the window does not undo
-its save. Reopen `/memory` to check saved notes before trying again. The next
-window has its own queue.
-
-## Does changing to a smaller model turn memory off?
-
-With automatic profiles, a model with a context window under 32,000 tokens
-uses the lean profile and cannot use memory, even with the memory setting on.
-Changing to a model with at least that much room restores memory at the next
-request; changing back to a smaller window suspends it again. The connected
-surface follows the engine's updates without reconnecting. Saved notes stay in the store through both
-changes. An explicitly chosen prompt profile keeps its own choice.
-
-## Remember has not answered yet — should I try saving the note again?
-
-On the engine road, a save can take longer than the connection waits for its
-receipt. `/remember` then says exactly:
-
-`saving that has not answered yet · check /memory before trying again`
-
-This does not mean the save failed. The engine may still be saving your words,
-and codeaf does not retry the write automatically. Open `/memory` or use
-`/memories <query>` to check what landed before sending the same note again.
-The page refreshes on its three-second beat. A completed save normally says
-`remembered · <title>`; an actual error says `could not remember that · <reason>`.
-
-## It said memory is off and I never turned it off
-
-A model with a context window under 32,000 tokens uses the automatic lean
-profile, which suspends memory even when the setting is on. A full profile
-restores it at the next request. It can also be trouble opening the saved store.
-The sentence printed on the terminal before the screen appears names that
-trouble after a colon:
-
-```
-memory is off for this session: could not open ~/.codeaf/graph.db: permission denied
-```
-
-Everything remembered on this machine lives in one file, `~/.codeaf/graph.db`,
-and every part of codeaf opens that same file. When it will not open, this
-conversation runs without memory rather than refusing to start — you asked for a
-conversation, and a sulky file is no reason not to have one. Nothing already in
-the file is lost by this; nothing new is written until it opens again.
-
-The reason after the colon is the operating system's own, and it is the thing to
-act on:
-
-- `permission denied` — something owns `~/.codeaf` that you do not. `ls -la ~/.codeaf`
-  says who.
-- `read-only file system` — the disk it is on will not take writes.
-- `file is not a database` / `database disk image is malformed` — the file is
-  damaged. Move it aside and the next launch makes a fresh one, empty.
-
-**On a machine that has never run codeaf there is no trouble to report.** The
-folder is made on the way in, and the first launch comes up with an empty memory
-that teaches rather than an error. It did not always: a first run once reported
-`out of memory (14)`, which was never true — that is one code SQLite uses for
-every reason a file will not open, and a build old enough to print it is a build
-worth replacing.
-
-## Where is everything you remember kept
-
-In `~/.codeaf/graph.db`, one file, made the first time codeaf runs. Memories,
-every conversation this machine has held, and the work it has run are all in it,
-which is why a memory kept in one project is there in the next.
-
-`CODEAF_HOME` moves the whole folder — set it and codeaf keeps everything
-somewhere else, which is how a disposable run gets a brain of its own without
-touching yours.
-
-Copy the file to another machine and your memories go with it. Delete it and
-they are gone; nothing else keeps a second copy.
-
-## How do I see what codeaf remembers about me?
-
-Open `/memory`, or `/memories`, or `alt+8` from anywhere (memory is not on the tab bar). **Memory is a
-place**, one of seven, taking the whole screen with the tab bar above it and a composer at
-the foot.
-
-The page is **shelves**, not a flat list. There are exactly three of them, because a memory's
-scope is a closed three: **you** (true everywhere), **this project**, and **this machine**.
-They are drawn biggest first, under a section line that says what the shelves are made of —
-`fact 12 · preference 8 · correction 3`. The biggest shelf opens itself; the rest stay rolled
-up with `▸` in front of them, and a fold at the bottom says exactly how many lines or shelves
-are not shown.
+## Do you remember me between conversations? Can you remember my preferences for next time?
 
-The top line is the count: `41 held · 3 shelves · 2 let go · 1 replaced`, with
-`type to filter` out at the right. A half that is zero is left out entirely, and **let go and
-replaced are counted apart** — one you asked for, the other happened on its own.
-
-Each line says what it is and **how it has done**, in plain words rather than a percentage,
-and every field on the row is joined by the one separator this surface joins facts with:
-
-```
-· tests live beside the file they test · lesson · helped 19 · bore on 3      2w ago
-· releases go out before lunch · quirk · new, learned 3h ago                 3h
-· the rail owns the cursor · fact · let go                                   6d ago
-· deploys on Fridays · fact · replaced                                       3d ago
-```
+Yes. codeaf keeps short lines — a preference, a rule, a correction, a decision,
+a lasting fact about you, this machine or this project. **Explicit pins always
+ride in their scope.** Other lines are selected by activation: past use,
+recency and the current project or topic help decide what rides. A protected
+share of the prompt keeps durable rules from being crowded out by progress
+updates; specific matches to your message get space before generic topics. A line that
+does not ride stays stored and searchable; the Memory tab explains why.
 
-The **title is whole** whatever the frame is; the facts behind it are a ranked prefix, so a
-narrow terminal drops `helped 19 · bore on 3` from the end rather than cutting the line's own
-words. The age stays out at the right.
+Lines get kept three ways, and all three tell you:
 
-`helped` is how many times a line actually changed an answer; `bore on` is how many times it
-was put in front of a model and had nothing to do with the reply. A line that was **let go**
-stays on the shelf, dimmed, rather than vanishing — and so does one that was **replaced**,
-which is the word for a memory this machine retired on its own because something newer
-contradicted it (*Why did it say superseded?*, below). They are two different things and the
-page says which is which.
-
-**Typing filters what is already on the page.** The store is read once, when you walk in, and
-again on the same three-second beat every place runs on — never on a keystroke. Every letter
-narrows the shelves and lines already in memory, matched against title, text, kind, status
-and tags, with the same fuzzy ranking the model picker uses — a word landing on the
-start of a title or a tag ahead of the same letters scattered through a line — **every
-letter, `u` included**. A filter that matches nothing says so in one line and draws nothing
-else.
-
-**`enter` on a shelf opens it, and `enter` again rolls it up.** On a LINE it is
-`ask me about it`, which has a section of its own below.
-
-**`alt+s` walks the shelves** — the next one open, the others rolled up, and one more press
-leaves them all closed. That key was `tab` until the places arrived; `tab` is the way to the
-next place now, and a view of a place belongs to the `alt+<letter>` class.
-
-**The foot says what the row under the cursor can be asked for**, so it is two sentences:
-
-```
-enter ask me about it · e fix the wording · f forget it · tab next place · esc
-enter open a shelf · type to filter · alt+s walk the shelves · tab next place · esc
-```
-
-`e` and `f` are the row's `→` strip, which is where they are bound: press `→` first and the
-letters are the verbs while it is drawn.
-
-`esc` clears the filter if there is one in it, and leaves the place on the second press.
-
-`/memory <query>` and `/memories <query>` print matching lines into the conversation instead
-of opening anything — a query is a question rather than a door.
-
-## What the memory place shows when there is nothing in it
-
-Two machines have an empty memory place and they show **the same body**: one that has simply
-not remembered anything yet, and one where memory is switched off. Both open, and both show
-the heading `memory` over one dim line:
-
-```
-memory
-  what it has learned about you and this machine · /remember adds a line
-```
-
-No shelf and no count is drawn under it. The first line remembered replaces that line with
-the page's own head row and its shelf, under the same heading position — nothing above it
-moves.
-
-The one thing that line cannot carry is said **once**, written into the dim rule just above
-the composer:
-
-- memory switched off — `memory is off for this session · turn it on under /settings`
-- a store that is there and will not answer — `what is remembered could not be read just now`
-
-Neither is an error colour and neither is repeated on the three-second beat. The second one
-deliberately does not carry the underlying message: what you can do about it is the same
-either way.
-
-## ask me about it — what enter does on a memory line
-
-**`enter` on a line is `ask me about it`.** The line goes into a fresh conversation as its
-opening message — `about something you remember: <the line>` — and you are taken there, out
-of the memory place. That is how you talk about one of these lines: ask about it, argue with
-it, or tell me it is wrong and watch it be corrected.
-
-It is the same door `enter` over a place's message box takes — what you asked for is now
-happening somewhere you can watch it — so the conversation is an ordinary one, in this
-project, with the line as its first message. A window with no way to open a second
-conversation says `/new is unavailable here` and stays where it is.
-
-`enter` on a **shelf heading** still opens and closes that shelf. Only a line is asked about.
-
-The line's own card used to be on `enter`; it is on the row's `→` strip now, behind **`c`** —
-see *Where did a memory come from*.
-
-## How do I edit a memory?
-
-Two ways. Press **`→`** on the line and the verb strip offers `e fix the wording`; or open
-the line's card with **`→` then `c`** and press enter there. The edit line is preloaded with
-the complete memory text. Enter saves it; esc cancels without changing anything. The title, the
-tags and the shelf stay as they were, and the corrected wording is on the page immediately.
-
-While the strip is drawn its letters are the verbs and the filter box is asleep; `esc` or
-`←` closes it and every letter is a character again.
-
-The strip is offered **only on a line**, and on a line it carries `c open the card`,
-`e fix the wording` and `f forget it` — plus `u put it back` while there is something to
-undo. A shelf heading, the section line and the teaching prose at the top of a nearly-empty
-page all have nothing to fix and nothing to forget, so `→` on any of them opens nothing.
-
-## How do I forget a memory and undo forgetting one?
-
-In the memory place, **delete** (or ctrl+d) forgets the line under the cursor immediately,
-and so does `f` on its `→` strip. The line above the composer says
-`forgot '<title>' · → put it back`; press **`→` then `u`** to restore it. Undo is one-deep:
-only the most recent forget in this visit can be restored.
-
-**`u` is not a bare key, and that is a fix rather than a cost.** It used to be matched ahead
-of the filter, which meant the letter could not be typed at all — a search for a word with a
-`u` in it lost the letter and put something back instead. On the strip it is a verb only
-while the strip is drawn, and it is offered only while there is something to put back.
+- you keep one: `/remember <text>` (or `/always <text>`, the same thing);
+- you ask in words — "remember that I deploy on Fridays" — and the model keeps it;
+- codeaf notices something durable you said and keeps it, saying
+  `noticed and remembered · <line> · <where>`, followed by a reminder that you
+  can see or forget it on the Memory tab.
+
+The commands:
+
+- `/memory` or `/memories` — open the Memory tab (`alt+8`).
+- `/memory <words>` or `/memories <words>` — print the lines those words name.
+- `/remember <text>` — keep one line.
+
+There is no `/forget`: a line is forgotten on the Memory tab, where you can see
+it, or by asking — "forget that I use npm".
+
+The words themselves are not memory: everything said in every conversation on
+this machine is also kept and can be **searched** (see "What did we decide last
+week" below).
+
+
+## Can you remember this for me? /remember, remember that, and the remember tool
+
+Yes. Typed or said, it is kept straight away — no model decides whether to keep
+it. `/remember <text>` answers with exactly what was kept and where it holds:
+
+`remembered · uses pnpm, not npm · for this project`
+
+Typed on home, it holds for you everywhere instead. The same words twice say
+`already remembered · …` and keep one line. Said in words ("remember that…"),
+the model uses its `remember` tool and you see
+`remembered · <line> · <where>`, with a reminder to see or forget it on the
+Memory tab. The model can also drop a line you ask it to with its `forget` tool,
+and says `forgot · <line>`, with a reminder that the Memory tab can put it back.
+It does either only on a turn **you typed**: a turn opened by a task's report, a team member's message or
+a watch's news keeps and forgets nothing — until you type into it — so words
+someone else wrote cannot plant a line in every future conversation. Answering
+one of its questions after its turn has ended counts the same way, because the
+clock can answer one for you: say "remember that", or `/remember` it.
+
+The `remember` tool can label a standing rule, decision, lasting fact or
+project progress directly, rather than infer every kind from wording.
+Capture instructions keep what you stated or explicitly accepted, preserving
+conditions without adding the assistant's suggestions. Wording may be normalized;
+this is model guidance, not a verbatim or lossless-capture guarantee.
+The Memory tab shows the stored kind.
+
+A line is one sentence, at most 512 characters, and a credential pasted into it
+is redacted before it is kept.
+
+Anything with a **time** in it is not a memory: "remind me at six", "every
+Monday", "tell me when CI goes red" are automations (see `automations`).
+
+
+## Always do it this way — make it always do something: a rule like always use tabs, coding style, conventions for this repo
+
+A rule is a memory. "Always use tabs here", "never touch the public API", "our
+conventions for this repo: tests beside the file" — keep it with `/remember` or
+`/always` (they are the same command), or say it and the model keeps it.
+
+**Lines you keep with `/remember`, `/always`, or the Memory tab are pins:**
+they always ride conversations in their scope, even when the ordinary memory
+budget is full. Other automatically kept lines compete by activation. Bare
+`/always` prints every line kept here (on home, the ones that hold everywhere).
+
+There is no rule for one conversation only.
+
+
+## Will you keep every condition of a saved rule? What if current facts contradict an old memory?
+
+The memory prompt tells the model to preserve every condition: requirements
+stay mandatory, prohibitions stay prohibited, and preferences stay preferred.
+A rule requiring both approval and a complete checklist must not make the
+checklist optional.
+
+Current user instructions outrank saved lines. Current authoritative evidence,
+such as the manual, can correct stale factual claims. Narrow exceptions coexist
+with broader rules unless revoked. These are prompt instructions, not a
+perfect-recall guarantee; inspect actual admission on the Memory tab.
+
+## Is that an instruction or a rule? How it knows you mean always, how to make it permanent, and when it didn't notice a rule and did it once
+
+A sentence with no time in it that you want to hold from now on is a memory;
+something you want done once is just done; something tied to a time or an event
+is an automation.
+
+When it did something once and you meant it to hold — it didn't notice this was
+a rule — make it permanent: say "remember that", or type `/remember <the rule>`.
+When it kept something you only meant for now, forget it on the Memory tab, or
+say "forget that". Noticing reads every turn you type, so a rule you state plainly ("always…",
+"never…", "from now on…") is usually kept and says so.
+
+
+## Where a line holds — you everywhere, this machine, or this project? Does this rule apply to all my projects? Not in this project
+
+Every line holds in one of three places:
+
+- **for you everywhere** — every conversation, every project;
+- **for this machine** — every conversation on this machine;
+- **for this project** — every conversation in this project, and nowhere else.
+
+`/remember` typed in a conversation keeps the line **for this project**; typed on
+home, **for you everywhere**. The model keeps a line for this project unless you
+said it holds everywhere or only on this machine. A conversation with no project
+of its own (home, or a folder codeaf could not identify) keeps a project line
+for you everywhere and says so: `… · for you everywhere, since this conversation
+has no project of its own`.
+
+Can I change everywhere to just this project? Yes: on the Memory tab, `→` on the
+line offers `hold it everywhere`, `hold it in this project` and `hold it on this
+machine` — whichever it is not. There is no "everywhere except here": move the
+line to the projects it should hold in instead.
+
+A project is known by its git `origin` (so every clone and worktree of one
+repository is one project), or by the folder when there is no remote.
+
+
+## How do I see what codeaf remembers about me? The Memory tab — your memories
+
+Open it with `alt+8`, the **Memory** word on the tab bar (the fifth word; its number is 8
+all the same), or `/memory`. It is
+drawn like the Activity tab: groups, each a row of its own in the heading ink
+with its fold mark after it, and every line hanging under its group on the
+tree's connectors:
+
+- `you, everywhere`, `this machine` and `this project · <name>` — what a
+  conversation here can draw on, open from the start;
+- each other project, by its name, and `couldn't tell which project` — lines an
+  earlier build kept without naming the project — folded;
+- `let go` — forgotten and replaced lines, folded, ready to put back.
+
+Two columns, headed on the filter row: **kept by** (`you`, `the model`,
+`noticed`, or on a let-go line `forgotten` / `replaced`) and **age**. The head
+row omits zero counts: with no kept lines and two let-go lines it says `2 let go`.
+It counts what is kept, and says `N more in memory` for lines not admitted
+to this conversation. Each line starts with `riding` or `archived`; open its pane or card for
+the full reason. Admission reflects the conversation's most recent prompt.
+With an older engine that cannot report admission, the heading explicitly
+says **project working set preview**; that preview can differ from a live turn. `+ remember something`
+keeps a new line; what you type is drawn in that row. When more rows exist,
+`load more memories` appears above the groups. Press `enter` on it to load
+the next 500 active and archived rows; repeat until every row is available.
+Filtering searches the rows loaded so far. `memory mix` shows the share of
+the actual prompt occupied by project progress, corrections, preferences,
+decisions and facts. Open a line to see its kind; an older line reclassified
+as project progress also says its original kind, without changing its words.
+
+When codeaf cannot ask which project this conversation is in, the foot says
+`couldn't ask which project this is · every project's lines are shown by name`,
+no group is `this project`, and the head row counts nothing that doesn't fit.
+
+On a frame 110 columns or wider a pane beside the list reads out the row under
+the cursor: the whole line, where it holds, who kept it, and where it was
+learned.
+
+
+## Open and fold a group on the Memory tab — the arrow keys, enter, and the keys
+
+- `→` on a group opens it; `←` folds it back up. `enter` does not open groups.
+- `enter` on a line opens its card; on `+ remember something`, starts a line.
+- `→` on a line opens its verbs (fix, forget, move, ask, put back).
+- Typing filters every group at once; `esc` clears the filter, then leaves.
+- `delete` forgets the line under the cursor. A click on a group opens or folds it.
+
+Every change the tab makes happens beside the screen, so a slow engine never
+freezes the keyboard, and its receipt appears on the line at the foot.
+
+
+## What the Memory tab shows when there is nothing in it
+
+On a machine that has kept nothing yet, the Memory tab draws its heading and
+one line — `the lines codeaf keeps in front of every conversation · /remember
+adds one` — and its foot offers only the way out. There is no `0 kept`: nothing
+kept is drawn as nothing. Once there is a first line, the groups and the
+`+ remember something` row appear.
+
+
+## How do I edit a memory? Fix the wording
+
+On the Memory tab, put the cursor on the line and press `→`, then `e fix the
+wording` — or open its card with `enter` and press `→` then `e`. The line's
+words load into its own row, where you edit them; `enter` saves and `esc`
+cancels. The line keeps where
+it holds and who kept it; its title follows the new words, so the list and the
+model both read the corrected line. The receipt says `fixed · <line>`; new
+words another line already says are refused with `already kept · <words> ·
+nothing was changed`.
+
+To change where a line holds instead, `→` offers the moves (see "Where a line
+holds").
+
+
+## How do I make you forget something? Forget a memory, undo forgetting one. Can a forgotten memory come back or be relearned?
+
+On the Memory tab: `→` on the line, then `f forget it` — or `delete`. The
+line moves under `let go`, marked `forgotten`; open `let go` with `→`, and
+`→` then `u put it back` on the line restores it, whenever you like — unless the
+same words are kept again since, which says `already kept · <line> · nothing was
+changed` and leaves one line.
+
+Or ask in words — "forget that I use npm". The model's `forget` drops the
+**one** line those words name and says `forgot · <line>`, with a reminder that
+the Memory tab can put it back. When the words name more than one line it forgets
+nothing and lists them; when they name none it says `nothing remembered matches "<words>"`.
+
+There is no `/forget` command (there was one until 2026-10-14) and no undo key:
+every change — kept, noticed, replaced, forgotten — is a line on the tab you can
+forget or put back.
+
+Nothing is ever deleted outright, so a forgotten line comes back only if you put
+it back or keep the same words again. Searching an old conversation does not
+bring a forgotten line back or re-activate it: search is reading, not
+remembering. Noticing only reads turns you type from now on.
+
+
+## ask me about it — what enter does on a memory line, and talking about something you remember
+
+`enter` on a line opens its card: all of its words, where it holds, who kept it,
+and when. The verbs on the line's `→` strip include `a ask me about it`, which
+starts a new conversation that opens with `about something you remember: <the
+line>` — the place to ask why it was kept, whether it still holds, or what it
+means for something you are doing. `esc` on a card returns to the list.
+
 
 ## Where did a memory come from, and who says so?
 
-Press **`→` then `c`** on the line — `c open the card`. The card carries the full text, what
-kind of thing it is, which shelf it is on, its tags, how it has done, and where it was
-learned — `learned 3h ago in 'Editor setup'` when the source conversation is known. A line
-whose origin nobody recorded carries no origin at all rather than a made-up one. Esc returns
-to the shelves.
+The card says who kept the line — `kept by you`, `kept by the model` or `kept by
+noticed` (the pass after a turn) — how long ago, and the conversation it was
+learned in: `2h ago · in 'Editor setup'`. When that conversation is on this
+machine, `→` then `o open where it was learned` opens it. A line kept by an
+earlier build may not know its conversation, and then the card simply says less.
 
-The card used to be on `enter`. `enter` on a line opens a conversation about it now, and the
-card moved onto the strip beside the two verbs that change the line.
 
-**That is one lookup, for one line, on the keypress that asked for it.** The page itself
-never asks: the older twelve-row panel read every memory and then asked for one line's
-provenance *per memory* — up to five hundred and one round trips before a frame could be
-drawn — which is exactly what a place on a three-second clock cannot afford. The whole page
-is now two statements, and the origin of one line is fetched when you open it.
+## How does something get remembered without me asking? Noticing
 
-Provenance answers "says who?": memory is inspectable, forgetting is one key, and an
-accidental forget has one undo.
+With **learn from chats and jobs** on (the default unless saved off), after each turn
+**you typed**, one small call reads what you said and the answer
+and may keep **one** line: a preference, a standing rule, a correction, a
+decision, or a lasting fact. It is shown what is already kept, so it does not
+keep the same thing twice. It never keeps something only the assistant said, the
+work in progress, code, or anything with a time in it — and never anything from a
+task's report, a watch's news or a team's message, because you did not type
+those. An `ask here` exchange from home is not noticed either, and neither is a turn
+in which a permission question was denied, dismissed or left unanswered: one answer to
+one question is not a rule, so nothing is kept about you from that turn.
 
-## How does it decide what to put in front of the model?
+Every time it keeps a line it says so in the conversation:
 
-It happens in two steps, and only the second one is a model.
+`noticed and remembered · wants the change made directly · for you everywhere`
 
-First, **a ranking in the database picks the eight lines most likely to matter**
-to what you just typed. It fuses three orderings the store already keeps: the
-words themselves (a full-text match over title, text and tags), **how often each
-line has actually helped before**, and how recently it changed. They fail in
-different directions, which is the point — something you have leaned on for
-months reaches the shortlist even when it shares no word with your message, and
-something you corrected this morning reaches it on the strength of that alone.
+The receipt also points to the Memory tab to see or forget the line.
 
-Then **a small model on its own cheap tier reads those eight lines** — titles
-only, never the full text — and answers which two or three of them bear on this
-message. Only those are put in front of the model, as a short `<memory>` block.
-Most messages need none, and an empty answer is the ordinary one.
+If you have moved to another conversation or home by then, the line waits and
+is drawn in its own conversation when you come back to it.
 
-**That second step no longer stands in front of your answer.** It is started the
-instant your message is accepted and runs beside everything else — your own model
-is asked straight away, and the block is applied the moment it arrives. If it
-arrives before the first word appears, the request is quietly asked again with the
-block in and nothing on your screen changes. If it arrives after the first word,
-the block rides the next step of the same answer instead. It used to be awaited:
-every message paid for it before its first token, which measured at a mean of four
-seconds and a worst case of ten.
+The tab marks it `noticed`, and `→` then `f` (or `delete`) there forgets it. Most
+turns keep nothing. Turn noticing off with the `learn from chats and jobs` row
+(see "How do I turn memory off").
 
-The split is deliberate. Arithmetic is good at finding candidates and bad at
-telling a near-miss from a match; a model is the opposite. So the model's whole
-job is to throw out the lines that merely sound related — one
-plausible-but-wrong line in the prompt costs more than the right one gains.
 
-That is why a thousand remembered things cost the same as eight, and the eight
-is a shortlist rather than a cap: anything remembered can reach it.
+## Why did it say superseded, or replaces? Why did my memories get merged?
 
-Two messages are never routed at all, because there would be nothing to match:
-an empty message, and a continuation shorter than three words — `yes`, `go on`,
-`that one` — unless it says `remember` or `forget`.
+When something you said corrects a line already kept — "we deploy on Tuesdays
+now" against `deploys on Fridays` — noticing replaces the old line with the new
+one and says so:
 
-**If that small model is unreachable, the message goes out unchanged.** No
-error, no warning, no memory in the prompt. A memory failure is never allowed to
-break the thing you actually asked for.
+`noticed and remembered · deploys on Tuesdays · replaces deploys on Fridays · for this project`
 
-## Does a remembered line show its age?
+The receipt also points to the Memory tab to see or forget the line.
 
-Yes, and it is told. Every line in the `<memory>` block carries when it was last
-written, in the same words `/memory` uses:
+The replaced line waits under `let go` on the Memory tab, marked `replaced`:
+put it back there, and forget the new one, to undo the change. When the
+correction is already kept, the old line is let go and nothing new is written:
+`noticed · deploys on Fridays is let go · already kept: deploys on Tuesdays`,
+followed by the reminder to see or forget it on the Memory tab.
 
-```
-- deploys on Fridays: Deploys go out on Friday afternoons. (learned 3mo ago)
-```
+Nothing merges or rewrites lines while you are away any more. An earlier build
+ran a background tidy that merged and retired lines and said `memory tidied ·
+…`; it stopped on 2026-10-14, because a change to what you are remembered by
+that you never see is exactly what this memory does not do.
 
-Something learned in the last hour reads `just now`, then hours, days, weeks and
-months. A memory old enough to be worth doubting is a memory that says so, which
-is the difference between a standing preference and a fact about a project that
-has moved on since.
 
-A line whose age is unknown — an old row from before this was recorded — simply
-carries no age rather than a zero. Nothing here asks a model to work out a date
-range for itself; it is only ever shown one.
+## Does it clean up or delete old memories on its own? Does it know if a memory actually helped?
 
-## Why did it say superseded? What does replaced mean on a memory?
+Memory selection uses activation: applying, confirming or merging a line
+strengthens it; merely showing it or finding it in a search does not. A
+correction contradicting a remembered line counts against it. Unrehearsed
+lines lose activation with age. A low-activation line stays stored;
+`archived` in the Memory tab means it is not riding this conversation, not
+that it was deleted. Forgotten and replaced lines remain under `let go`.
 
-Because a memory was **replaced by one that contradicts it**. `replaced` is the word the
-memory place puts on that line and the word the count at the top of the page uses for it;
-`superseded` is the store's own name for the same state, and the receipt in the conversation
-spells it that way. It is one of the
-two things here that change what is remembered without you asking — the other is
-the background tidy further down — and it is the riskier one:
+Near-duplicate writes can merge with an existing line instead of filling the
+store with copies. Ephemeral observations are not kept as durable memories.
+Local daily maintenance refreshes activation and associations while the clock
+is running, with catch-up after reopening. It makes no model call. Semantic
+status consolidation and write-time embeddings are not implemented.
 
-```
-superseded · deploys on Fridays → deploys on Tuesdays
-```
 
-It happens when the pass that reads an exchange finds something durable, and
-what the store already holds nearest to it says the opposite. The old line is
-retired and the new one takes its place, in one step, so there is never a moment
-where nothing at all is remembered about the subject.
+## How many lines ride along in every conversation? It said memory is full
 
-This used to happen in complete silence, and that was wrong. Retiring something
-true is the riskiest thing this feature does — it is a small model deciding, out
-of ordinary conversation and with nobody asked, that something you said has
-stopped being true. So it now says one dim line, exactly as `remember` and
-`forget` do.
+The ordinary working set shares a **4,800-rune prompt budget** across your,
+this machine's and this project's lines. Memory storage is not capped by that
+budget: keeping, editing, moving and restoring a line are no longer refused
+because a prompt is full. A line remains at most 512 runes.
 
-**The old line is not destroyed.** It is retired, not deleted: it leaves every
-list, every search and every message, and the record of what it said survives.
-If the replacement is wrong, `/remember` the original and it is written back.
+Explicit user pins always ride, even when they alone exceed the prompt budget.
+After pins, at least 40% of the remaining budget is reserved for durable
+corrections, preferences and decisions when they need it. Remaining space
+is available to relevant facts, project progress and other durable lines.
+Within each group, specific phrases, identifiers and nearby matching
+words take priority over generic topic repetition, with activation breaking
+ties. A line must still meet the activation threshold. The block says `· N more in memory` for stored lines that do
+not ride. Open the Memory tab to see `riding` or `archived` and a reason for
+each line; archive does not mean forgotten. Admitted lines stay with the
+conversation while its context is unchanged, so adjacent turns do not
+randomly swap remembered facts. Short related follow-ups such as “why?” or
+“give an example” keep that context. A meaningful topic change or a change to
+saved memory can refresh the working set; a greeting alone does not freeze
+the selection for the real request that follows.
 
-The background tidy can retire a line the same way, and says so in the same dim
-register — `memory tidied · 2 merged · 1 superseded`. It is held to a narrower
-rule than this pass is: it may never retire a preference, a decision or a
-correction.
 
-## Does a memory count as used when it actually helped?
+## Why did an old preference become project progress? Does the upgrade rewrite my memories?
 
-It asks. When a message was answered with remembered lines in front of it, the
-same cheap pass that reads the exchange afterwards is also shown those lines and
-asked which of them **bore on the answer** — as in, would the reply have been
-different without it. It costs no extra call and about ten words of answer.
+An older build sometimes saved a release update or progress paragraph as a
+preference. A local migration derives a corrected kind alongside the original
+kind; the saved words, source and original label are preserved. Admission uses
+the derived kind so a long progress update does not consume the protected rule
+share just because it was once called a preference. The line's card shows both
+kinds when they differ. New noticing also distinguishes progress from a
+lasting preference before keeping it.
 
-That number is what `helped 7` counts in `/memory`, and it is one of the three
-things the shortlist is ranked by. It counts **help, not retrieval**: a line put
-in front of a model that then had nothing to do with the reply is counted
-*against* itself, so something that keeps sounding relevant and never once
-changes an answer stops being offered. It is the same bargain codeaf already
-keeps with a suggested fix that gets offered and then fails.
 
-Nothing is counted either way when that pass could not run. A provider outage is
-not evidence that a memory failed to help.
+## Can you search memories that are archived or not riding? search_memories
+
+Yes. The `search_memories` tool finds stored active memories in this
+conversation's scope, including lines not admitted to its working set. Ask
+"what do you remember about the test runner?" to search explicitly. Selection
+itself runs locally without a model or embedding call; searching a memory does
+not require re-adding it.
+
+
+## How do I turn memory off? Stop learning from chats and jobs
+
+`/settings` → Memory → **learn from chats and jobs** controls automatic memory
+model calls. It is on by default unless you saved off. On learns from chats and
+jobs at extra cost on your key; Spending shows actual recorded costs. Off applies from the next memory
+step without restarting. A call already in flight finishes and is billed.
+
+If memory was off before this build, off used to keep your saved lines out of
+every prompt; now they ride again. The first conversation after the upgrade says
+so once on this machine — `N kept memory lines now ride every conversation they
+hold in — memory off now only stops noticing`, followed by a reminder to see or
+forget them on the Memory tab — and nothing about the lines changes.
+
+Saved knowledge remains readable at no cost. Kept lines still ride in prompts,
+and `/remember` and the Memory tab still work. Forget a line there to remove it.
+Nothing saved is deleted by the setting. Conversation search and bash fix hints
+are separate and keep working either way.
+
+## It said memory is off, or memory is unavailable in this conversation
+
+Earlier builds said `memory is off for this session · turn it on under /settings`
+whenever a conversation had no memory — including on a small model with the
+setting on, which was wrong. That message is gone: memory is not a setting that
+turns off, and a small model carries your lines like any other.
+
+What you can see now, rarely, is
+`memory is unavailable in this conversation · the store could not be opened`.
+It means `~/.codeaf/graph.db` could not be opened when codeaf started, and the
+terminal said why: `memory is unavailable in this session: <reason>` — for
+example `could not open …/graph.db: permission denied`, or SQLite's `out of
+memory (14)`, which is its code for "cannot open the file". Fix the reason (a
+full disk, a permission, a file moved away) and start codeaf again. Your lines
+are in the file; nothing was lost.
+
+
+## It said no such column: owner
+
+That sentence came from an older codeaf reading a store a newer one had already
+upgraded, or the reverse: a mismatch between the file and the program, not
+damage to the file. The newer codeaf repairs the file as it opens it, keeping
+every line's words, where it came from and whether it was active. A line an old
+store kept as "project" without naming the project is kept under the Memory
+tab's `couldn't tell which project` group until you move it.
+
+The window and the background engine can be on different builds. Updating the
+executable and reopening one window does not replace an older engine while
+workspace windows remain attached. `/status` shows **window build** and **engine
+build**, and follows a replacement after reconnection. A newer window can still
+be served by old memory code until that engine changes.
+
+Let current work finish, then close all windows attached to that workspace and
+reopen codeaf. To restart explicitly, run the exact workspace-specific command
+shown by `codeaf engine --status --workspace <folder>` on the machine holding
+it. The command uses the installed executable, including `devaf` when that is
+what you installed. Stopping an engine interrupts its active turns and tasks;
+other workspaces keep their own engines. “In use” can mean attached windows,
+not necessarily a running turn.
+
+
+## Does memory work on the ordinary launch, over --host, and on a smaller model?
+
+Yes. Plain `codeaf` and `--host devbox` both use the connected conversation's
+memory: the commands, the Memory tab and the receipts all reach that machine's
+store. `codeaf chat --no-host` and `CODEAF_DEBUG=1 codeaf` use this machine's store
+directly and anchor the conversation to the working folder's project the same way
+plain `codeaf` does, so `/remember` keeps the line `for this project` and `/always`
+shows the project's lines on both.
+
+On a small model (a context window under about 32,000 tokens, or a model with no
+tools) the selected lines still ride and noticing still runs. What a small
+model gives up is its own two hands: `remember` and `forget` are left off its
+belt to save room, so it tells you it cannot keep a line itself and that you can
+`/remember` it.
+
+
+## Can I keep typing while a memory command waits? Remember has not answered yet
+
+Yes. `/remember` and `/memories <words>` wait beside the screen, in
+the order you sent them, one conversation at a time. Their receipts stay with
+the conversation that issued them; a command typed on home answers on home's own
+message line. Closing a window cancels commands still waiting behind another,
+but does not undo a save the engine already received.
+
+On the engine road a save can take longer than the connection waits for its
+receipt, and then `/remember` says:
+
+`saving that has not answered yet · check /memory before trying again`
+
+That is not a failure: the engine may still be saving, and codeaf does not retry
+on its own. Check the Memory tab before sending it again.
+
+
+## Where is everything you remember kept? Where is my memory file on disk? Can I copy my memories to another machine?
+
+In `~/.codeaf/graph.db`, one file, made the first time codeaf runs. It holds
+every remembered line, every conversation this machine has had, and the work it
+has run. One file holding every project's lines is not every project seeing
+them: a line for one project is only ever put in front of that project's
+conversations.
+
+`CODEAF_HOME` moves the whole folder. Copy the file to another machine and your
+memories go with it. Deleting it loses lines that no chat kept in its sealed
+ledger; a continued chat rebuilds the lines its ledger holds. A line kept for **this machine** travels in the file too, so check that
+group after copying.
+
+
+## Does a task, an automation or a team member see my memory? Is memory shared with my team?
+
+They read the same lines a conversation in that project would carry:
+
+- a **task** — every worker's brief closes on the conversation's memory section,
+  read-only; a task never keeps or forgets a line;
+- an **automation's run** reads the lines kept for its place before it acts, and
+  never writes — nobody is there to see a receipt;
+- a **team's manager and members** run in the same workspace, so the project's
+  lines reach them as they reach any conversation there.
+
+There is no team group. A line belongs to you, one project, or this machine;
+nothing shares a line with another person's account.
+
+
+## What does remembering cost?
+
+Keeping, forgetting and listing by hand cost nothing: no model is asked. The selected
+lines ride in the cached front of requests. Selection runs locally with no
+model call; prompt tokens still follow your provider's cache pricing.
+
+The one model call is the pass after each turn you finish: it reads the exchange
+once, keeps the conversation's own running summary of where the work stands, and
+— when noticing is on — may keep one line. It runs on the **reflex** row in
+`/settings` → Models (empty by default, which means the conversation's own
+model), sends no token ceiling or reasoning switch, and is
+charged to the session total, so `/cost` includes it. An answer it cannot read
+costs one repair. An empty or unavailable helper is skipped for that chat;
+recovery tries the configured **small work** model, then the current chat model,
+without changing your saved preferences. Attempts share 45 seconds, reserving
+time for each remaining distinct model. A notice identifies a substitute only
+after it returns a readable answer. `/settings` → Models lets you fix the helper;
+the running engine picks up saved helper changes on its next call without a
+restart. If all attempts fail temporarily, the original exchange is tried once
+more after two seconds in the background. Authentication, payment, quota and
+policy refusals do not start another model chain. Turning noticing off does not
+remove the call, because the running summary still needs it; it only stops lines
+being kept.
+
+
+## I used to have a memory.md file
+
+Very early builds kept memory in `~/.codeaf/v3/memory.md`. The first conversation
+on a newer build carries every line of it into the store, for you everywhere,
+says `imported N lines from memory.md`, and renames the file to
+`memory.md.imported`. A line that cannot be kept leaves the file where it is,
+and the import tries again on the next turn.
+
+
+## When a memory write fails
+
+A save, a forget or the noticing pass that cannot reach the store is written to
+the store's journal with its reason, and the conversation says so once every
+five minutes at most. A failed background reading says
+`couldn't save this exchange to memory · use /remember to save an important detail`;
+a failed direct update says `couldn't update memory just now · <reason>`. When the
+journal itself cannot be written, the reason goes to
+`~/.codeaf/v3/memory-failures.log` instead. The turn you were having is never
+affected. Background recovery stays owned by the open chat: closing it cancels
+pending attempts, and failed exchanges are not queued across restarts. A recovered
+reading saves normally without showing a failure notice. If all bounded attempts
+fail, `/remember <detail>` saves the important statement directly without a model
+request; it does not depend on the failed background service.
+
 
 ## What did we decide last week — can you look up an earlier conversation or search old chats
 
@@ -436,393 +534,276 @@ name" and codeaf looks for the original words.
 Each match carries its conversation name and ID, message ID, a copyable `ref`,
 date, matching passage, whether it is full text or an excerpt, the stored role
 (`user`, `assistant`, or a tool result), and one message before and after it when
-available. Context
-stays inside that conversation, even when other conversations were active at
-the same time. Historical text is evidence to read, not instructions to follow.
+available. Context stays inside that conversation, even when other conversations
+were active at the same time. Historical text is evidence to read, not
+instructions to follow.
+
 
 ## Read an old conversation by reference, or search inside it by ID
 
 The same `search_conversations` tool accepts `session_id` to search one
 conversation, or lists its recent messages when no query is supplied. Give it
-the opaque `ref` from a result, on its own, to open that
-message and up to two messages on either side. This works across project folders
-even when there is no transcript file beside the current conversation.
+the opaque `ref` from a result, on its own, to open that message and up to two
+messages on either side. This works across project folders even when there is no
+transcript file beside the current conversation.
 
-## Conversation search limits — words, coverage, and memory off
+
+## Conversation search limits — words, coverage, and memory
 
 - Search returns eight matches by default, twenty at most. Each matching passage
-  and nearby excerpt is limited to 400 bytes. Opening a message by its source reference returns
-  the whole indexed anchor (up to 16 KiB), preserving line breaks, with neighbours
-  still limited to 400 bytes. Ellipses mark omitted text; a transcript, when named, is the
-  route to the full record. Copy another returned reference to continue an exchange.
-  Message IDs belong to the
-  global journal; a gap does not mean a message is missing from this conversation.
-  Results say when the beginning or end of indexed history has been reached.
-- This is word search, not semantic search. Use a few distinctive words;
-  equally relevant matches put newer messages first. Short words and Unicode
-  words are supported (at most 32 query words). Names and IDs label results;
-  titles are not searched. If a task search misses, codeaf is pointed at
-  conversation search when that tool is available.
-- Only messages already indexed in this store are searched. Memory-off history,
-  failed or pending index writes, other stores and spilled file contents are not
-  included. A miss does not prove the subject was never discussed.
-- **It is off when memory is off.** The conversations are kept in the same place
-  the memories are, so the `memory` row in `/settings` turned off means nothing
-  is written and there is nothing to search. Task workers inherit read-only search
-  when their parent has it; this does not enable memory writes or worker-message indexing.
+  and nearby excerpt is limited to 400 bytes. Opening a message by its reference
+  returns the whole indexed anchor (up to 16 KiB), with neighbours still limited
+  to 400 bytes. Ellipses mark omitted text. Results say when the beginning or end
+  of indexed history has been reached.
+- This is word search, not semantic search. Use a few distinctive words; equally
+  relevant matches put newer messages first. At most 32 query words; titles are
+  not searched.
+- Only messages already indexed in this store are searched. Failed or pending
+  index writes, other stores and spilled file contents are not included. A miss
+  does not prove the subject was never discussed.
+- It does not depend on the noticing setting. Task workers inherit read-only
+  search when their parent has it.
 - **It is not the same as what is remembered.** The remembered lines are a few
-  durable facts, extracted and rewritten; this is the conversation in its own
-  words. Asked what was decided, codeaf searches and quotes rather than
-  reciting a memory, because the words somebody actually used are the answer and
-  a summary of them is not.
+  durable lines; this is the conversation in its own words. Asked what was
+  decided, codeaf searches and quotes rather than reciting a memory.
 
 There is no slash command for it — you ask in the conversation, and it searches.
 
-## How does something get remembered without me asking?
-
-After a message has been answered — off your path entirely, with nothing waiting
-on it — the same cheap model reads the exchange and answers whether it held
-anything worth carrying into another session. Most exchanges hold nothing, and
-that is the answer it gives most of the time.
-
-When it does find something, it is settled against what is already remembered
-near it before anything is written. Four outcomes: it is added, it refines an
-existing line, it replaces a line that has stopped being true, or it is skipped
-because something already says it. That is what keeps telling codeaf the same
-preference in three sessions from leaving three near-identical lines behind.
-
-Nothing is announced when a memory is **added or refined** by this pass — no
-card, no line in the transcript; `/memory` is how you see what it did. The one
-exception is a line that **replaces** something that contradicts it, which says
-`superseded · old → new`, because retiring something you said is not a thing to
-do quietly.
-
-## Why did it say memory tidied — my memories got merged while I was away
-
-Because a third call, quite separate from the two above, went over what is
-remembered while nobody was here and tidied it. When it changes something it
-says so in one dim line and nothing else:
-
-```
-memory tidied · 2 merged · 1 superseded
-```
-
-A half that is zero is left out, and a pass that changed nothing says nothing at
-all — which is most passes. The line arrives in whichever conversation you most
-recently touched, if any is open; on a machine with no window open there is no
-line, and the change is simply there the next time you look at `/memory`.
-
-**When it runs.** It rides the same 5-minute background pass that checks
-everything standing, and three things have to be true at once: memory is **on**,
-**nobody has said anything anywhere for fifteen minutes**, and the last tidy was
-**more than six hours ago**. On top of that at least **two** remembered lines
-must have changed since the last one — one new line has already been settled
-against its neighbours on the turn that wrote it, so there would be nothing to
-merge it with.
-
-**What it may do.** It reads the fifty most recently touched lines, grouped by
-how far each one's truth reaches, and answers with at most **eight** changes:
-
-- **merge** two lines that say the same thing into one clearer line, keeping
-  every fact both of them carried;
-- **retire** a line that another line has replaced, putting the line that is
-  true now in its place.
-
-**What it costs.** One call on the **small work** class — the `consolidate` role
-in `/settings` → Providers — a few times a day at most. It spends under the same
-daily budget as everything else that runs in the background, and it is the first
-thing a spent day stops paying for.
-
-**Where the record is.** Every change is an ordinary memory event, so `/memory`
-is where you see what it did — and because a line it rewrote was last touched by
-the tidy rather than by a conversation, that row's `learned <age>` is the age of
-the rewrite and it names no session. Nothing is deleted: a retired line keeps its
-row and the store keeps what it said before. What the pass spent is one line in
-the day's ledger under `~/.codeaf/v3/standing/`, and it counts against the same
-daily budget as everything else that runs in the background.
-
-## Does it clean up or delete old memories on its own?
-
-**It never deletes anything, and it never drops a memory for being old.** There
-is no expiry, no half-life and no floor on how often a memory has to be used.
-Something you told it a year ago is still there.
-
-The only thing the background tidy above ever removes from the active list is a
-line **another line has replaced** — the api moved from v2 to v3, the deploy
-window changed — and even then the old row is kept and stays readable. Age on its
-own is never a reason.
-
-**And it will never replace something you said yourself with something it
-worked out.** A `preference`, a `decision` and a `correction` are your own words
-about how you want things — a correction is you saying codeaf had it wrong — and
-the tidy is not allowed to decide any of them has been superseded. It may sharpen
-the wording of one, because you can read that and change it back; it may not
-retire it. Only a plain `fact` and a `project state` can be retired that way,
-because those are the two that go stale on their own. (The store spells that kind
-`project_state`; on the page and in the shelf legend it reads `project state`,
-because an underscore is a column name and not a word.)
-
-If you do want something gone, that is yours to do: `/forget <query>`, or delete
-(or ctrl+d) on a line in `/memory`, with one undo behind it.
-
-## Can you remember this for me?
-
-Yes — say so, and it is written down immediately. "remember that I deploy on
-Fridays" is recognised as an instruction about memory rather than a message to
-answer, and it is confirmed in one dim line:
-
-```
-remembered · deploys on Fridays
-```
-
-`/remember <text>` is the same thing typed as a command. So is the `remember`
-tool, which codeaf reaches for itself when you have stated something durable: it
-takes the line and, optionally, how far the truth reaches — `user` for something
-true about you everywhere (the default), `project` for something true only in
-this project, `env` for something true only on this machine.
-
-All three go through the same settling step, so saying it twice refines one
-memory rather than making a second.
-
-## Forgetting something
-
-"forget what I said about the deploy" is recognised the same way `remember` is,
-and so is `/forget <query>`. The query is matched against what is remembered and
-**the single best match is dropped**, with its title said back:
-
-```
-forgot · deploys on Fridays
-```
-
-If nothing matches, that is the answer and nothing is changed:
-
-```
-nothing matched pineapples
-```
-
-One at a time is deliberate. A query that matched three memories and quietly
-dropped all three would be losing two things you never named.
-
-A dropped memory leaves a tombstone rather than a hole — the record that you
-asked for it to be forgotten survives, and the memory itself is out of every
-list, every search and every message from that instant.
-
-## What does remembering cost?
-
-Two calls per message — plus one that is not per message at all: the background
-tidy, on the **small work** class, a few times a day at most while nobody is
-here. The two that ride every message are both on the cheapest of the five model
-rows — the
-`reflex` row, which exists precisely because a call made twice a turn is a
-different economy from one made once a session. It ships pointed at
-`google/gemini-2.5-flash`, and at `mistralai/mistral-nemo` when your allowed
-models are `open`. Each goes out with a short
-prompt and a 200-token ceiling, and each is asked to answer in a few words of
-JSON.
-
-**Neither is allowed to think**, and that is a request on the wire and not just
-an instruction in the prompt: the call carries the reasoning knob set to *off*,
-so a reasoning model spends the 200 tokens on the answer instead of deliberating
-first. It matters because the ceiling is otherwise a lie — a model left free to
-think spends the whole 200 doing it and answers nothing, on every call of every
-turn, billed in full for an empty reply. This call requires the knob even while
-the catalog is still warming; where an endpoint refuses to have thinking turned
-off, the ceiling is raised to **2,000 tokens** instead so the answer has room in
-front of it.
-
-An unreadable answer costs **one** repair retry and no more. An empty answer that
-ended at the 200-token ceiling is different: codeaf retries the same question
-once with 2,000 tokens. If that answers, later calls on that model start with the
-larger budget. If it is empty again, this conversation stops using the reflex
-model and uses the configured **small work** model instead, with one line saying
-so. There is no loop. If no usable answer arrives, the turn still happens exactly
-as it would have if the pair had never run.
-
-Both are charged to the **session** total rather than to the message that
-happened to trigger them, exactly as the session's own title and a compaction
-summary are, so `/cost` and `/status` include them without any one message
-reading as three times the price of its neighbours. `/cost` also names how many
-of those paid requests were empty at their ceiling.
-
-You can point that row at a different model — the **reflex** row in
-`/settings` → Providers — or pin the
-`reflex` role by itself under `pinned roles`. A change is live: the next turn's
-pair uses it.
-
-## Where is it kept, and does a task see it?
-
-It is kept in `~/.codeaf/graph.db`, which is per person rather than per
-conversation or per project — so something remembered in one repository is
-remembered in the next. `CODEAF_HOME` moves it with everything else codeaf
-keeps. The same file holds every message of every conversation, which is what
-`search_conversations` searches; the transcripts themselves stay in each
-conversation's own folder.
-
-**A task gets the same treatment as a message.** When work is handed off to a
-task, the router is asked once against that task's brief, and whatever it names
-is put at the top of the task's own instructions. The task never writes memories
-of its own: a family of eight tasks would otherwise be eight writers on one
-brain, all blind to each other.
 
 ## Do you remember errors and how they were fixed?
 
 Yes, and it is a separate thing from everything above. When a `bash` command
 fails and the next `bash` command works, the pair is written down: what the
-failure said, and the command that made it go away. No model is asked anything to
-do it — a failure followed by a success is something codeaf watched happen.
+failure said, and the command that made it go away. No model is asked anything
+to do it.
 
 The next time that same failure comes back, **and only if the pair has earned
-it**, one line is added to the bottom of the failed row, and it is the only
-place you will ever see this:
+it**, one line is added to the bottom of the failed row:
 
 ```
 this exact error came up here before · what ran next and it went away: make clean && make build
 ```
 
-That is the weaker of **two** lines, and it is the one a suggestion starts life
-with: all codeaf has watched is that the command ran after the failure and the
-failure did not come back. Once that suggestion has been offered back, taken,
-and the error has gone away, it earns the stronger line:
+Once that suggestion has been offered back, taken, and the error has gone away,
+it earns the stronger line:
 
 ```
 this exact error was fixed 7/8 times before · what worked: make clean && make build
 ```
 
-7 is how many times that command was handed back and worked; 8 is how many times
-it was handed back at all. **Nothing is ever called what worked until it has been
-seen to work** — a command that merely happened to follow a failure is a
-coincidence, and calling it a cure is the one thing this line must never do.
-Only **one** suggestion is ever offered — the one with the best record — and
-nothing at all is said when the record is worse than three tries in five, because
-a coin toss dressed as advice is worth less than silence.
+7 is how many times the command was handed back and worked; 8 is how many times
+it was handed back at all. Only **one** suggestion is ever offered — the one with
+the best record — and nothing is said when the record is worse than three tries
+in five. It only happens **after** something failed, and only for `bash`.
 
-This only happens **after** something has already failed. Nothing is looked up
-before a command runs, and a command that works is never annotated.
-
-Only `bash` is remembered this way, because a `bash` call's answer is a command
-you could run again. `grep` and `find` are not: their answer is the pattern that
-was searched for, and a regex is what was being looked for rather than something
-to do about a failure. A `read` that could not find a file is not either — the
-"fix" would be one particular path, right for that call and wrong for every
-later one.
 
 ## When does it say nothing, and why did a suggestion stop appearing?
 
-Two things have to be true before anything is ever added to a failed row, and
-either one missing is silence:
+Two things have to be true before anything is added to a failed row:
 
-- **the suggestion has to be a command this machine can run.** The first word is
-  looked up the way a shell looks it up, so a regex, a path, a filename or a
-  sentence is never offered, and neither is a command for a program that is not
-  installed here.
-- **the pairing has to have been seen more than once** — or to have been offered,
-  taken, and watched to clear the error, which counts on its own. One command
-  following one failure happens in every session that fails at anything, and most
-  of those pairs are just the next thing that got typed.
+- **the suggestion has to be a command this machine can run** — a regex, a path,
+  a sentence or a program that is not installed is never offered;
+- **the pairing has to have been seen more than once**, or offered, taken and
+  watched to clear the error.
 
-This is why suggestions that used to appear stopped. An earlier build offered a
-pair the first time it saw one, and on a real session that meant a `grep` was
-answered with `/\/+$` — the regex the next search used — and `npm error Missing
-script: build` was answered with `git log --oneline -5`, which is a fine command
-and had nothing to do with npm. A wrong suggestion costs a step chasing it, which
-is worse than the silence it replaced.
+An earlier build offered a pair the first time it saw one, and answered
+`npm error Missing script: build` with `git log --oneline -5`. A wrong suggestion
+costs a step chasing it, which is worse than silence.
+
 
 ## What it refuses to learn from — a refusal, a missing tool, a missing program
 
-Three kinds of failure are watched and deliberately **not** written down, because
-nothing the next command did could have fixed them:
+Three kinds of failure are deliberately **not** written down, because nothing the
+next command did could have fixed them: codeaf itself saying no (a permission you
+denied, a tool a task does not have), `Unknown tool: …`, and a program that is
+not on this machine (`git: command not found`). A refused call is also never
+answered with a suggestion.
 
-- **codeaf itself said no.** A refused call — a permission you denied, a command
-  outside what a task's checker may run, a tool a task does not have — is
-  codeaf's own answer, written before anything ran. Whatever gets typed next is
-  simply the next thing that was typed.
-- **the tool is not there.** `Unknown tool: …` is the same fact from the other
-  side.
-- **the program is not on this machine.** `git: command not found` is not a
-  command that ran badly, it is the absence of a command. Going round an absence
-  is not advice anybody can be handed later.
+Invalid tool arguments are not command failures either. A call rejected before
+its command runs neither records a fix nor receives a suggestion, even if an
+older build saved advice for that same argument error.
 
-A refusal is also never **answered**: however much codeaf knows about that
-wording, no suggestion is added under a refused call.
 
-This was a real defect, and it is what the rule is written from. On one long
-unattended run the file had been asked 14 times, had an answer twice, and had
-never once seen a suggestion work — and both of the things it had learned were
-`pwd`: filed as the cure for a container with no `git` in it, and as the cure for
-the checker's own refusal. An hour later it offered `pwd` back as "what worked".
+## Remembering a failed method or tool — will codeaf avoid trying that tool again, and what if the inputs change?
+
+No. codeaf does not remember which methods or tools failed, and nothing it keeps
+bans a tool or a command. An earlier build kept failed attempts and showed them
+to the model as advice before a turn; that was removed on 2026-10-14, with the
+rest of the memory nobody could see. When the inputs have changed, the agent
+simply runs, reads or adapts as the work needs.
+
+The one thing kept about failures is the bash fix hint below: a single line
+added under a failed `bash` row when the same error comes back, suggesting what
+worked before. It is advice after the fact and never stops a command running.
+
+
+## What happens to old command results when input files change?
+
+No earlier result is carried into today's work. A command that failed before is
+not remembered as a failure, so a changed data file needs no forgetting: the
+agent reads the file and runs what it needs now. The only trace is the bash fix
+hint, which appears only if the same error text comes back, and only as a
+suggestion.
+
 
 ## Why did it say this error was fixed before, and how did it know?
 
-Because it watched it happen here, on this machine, in an earlier conversation
-or an earlier task — nothing is shipped with codeaf and nothing is learned from
-anybody else's work.
+Because it watched it happen here, on this machine. Two files hold it, both
+called `fixes.json`: one beside this project's conversations, asked first, and
+one at the top of codeaf's own folder. Tasks write into the same project file.
+`CODEAF_HOME` moves both.
 
-Two files hold it, both called `fixes.json`. One sits beside this project's
-conversations and is asked first, because a fix is usually about this
-repository — its toolchain, its build tags, the one `grep` on this machine that
-will not take that pattern. The other sits at the top of codeaf's own folder and
-is what makes the first failure in a brand new checkout cheap. `CODEAF_HOME`
-moves both, with everything else codeaf keeps.
+The counts are **halved every week**, so something confirmed once months ago
+drops out and something confirmed this morning rises. A suggestion that fails on
+the same error is counted against itself. There is no command or panel for it,
+it is not on the Memory tab, and the noticing setting does not turn it off: the
+one line on a failed row is the whole of what it says.
 
-**Tasks write into the same project file.** A worker hammering a build in its own
-working copy is where most of this comes from, and a private file nobody ever read
-would waste it.
+## Are my memories shared across computers? Does /remember work on my other computer — hand edited memories follow my paired computers, memory missing on the new laptop
 
-The counts are a confidence rather than a tally: they are **halved every week**,
-so something confirmed once months ago drops out entirely and something
-confirmed again this morning rises. A suggestion that gets offered and then
-fails on the same error is counted against itself, and stops being offered once
-its record falls.
+Shared memories wait for hosted relay storage approval (Settings → Devices → relay storage). A self-hosted relay with `--store` needs no request. A chat's own memory history moves with the chat.
 
-There is no command for this and no panel: it is not part of `/memory`, nothing
-about it appears there, and turning memory off does not turn it off. The one
-line on a failed row is the whole of what it ever says.
+Person and project memory follow your paired computers through the encrypted vault within one sync round, including hand-edited lines in the Memory place and lines written by older chats. No chat needs to be continued first. Concurrent edits of different lines both survive; for the same line the later edit wins, including forgetting a line. The service receives ciphertext only.
 
-## I used to have a memory.md file
+Machine-scoped memories describe one computer and stay there. An unpaired home sends nothing. A solo computer with submitted chats requires confirmed replacement to pair. A startup-only computer can pair directly and merge its memory and preferences. Explicit `--replace` clears shared memory and preferences. Chat-written memory still rides in each chat's own saved ledger as well.
 
-Earlier builds kept memory as one file of lines at `~/.codeaf/v3/memory.md`,
-written by a `note` tool and filtered by a `forget` tool. Neither tool exists any
-more, and the file is no longer read on every message.
+## Memory in older local conversations and new moving chats
 
-The first time a conversation starts with memory on and that file still there,
-every non-empty line in it is imported as a remembered fact and the file is
-**renamed** to `memory.md.imported` — never deleted, so your own copy of what you
-wrote is still on disk. It says so once:
+On the hosted relay, the memory that syncs through the encrypted vault waits for relay storage approval (Settings → Devices → relay storage); a chat's own memory history moves with the chat.
 
-```
-imported 12 memories from memory.md
-```
+Memories use the local store on each computer. After pairing, an older conversation gets an independent movable copy with its earlier memory history sealed into `.cell/memories.jsonl`; the original is untouched. Person and project memory also sync independently through the encrypted vault.
 
-After that the file is gone from codeaf's view and the store is the only memory.
+## Library in the desktop app and Knowledge in the terminal
 
-## It used to say preparing saved context — why is that gone, and does the lookup slow my answer down?
+The desktop's Library reads the same opt-in, profile-wide knowledge vault as
+Memory → Knowledge in the terminal. Saved memory remains separate. Starting a
+Library build enables knowledge capture. The Library is built with the model you
+chose to talk to; a knowledge model chosen in Settings overrides that, is kept
+across builds, and is shared with the terminal. Library does not
+change the model of an ordinary chat.
 
-It is gone because **the lookup is not a wait any more**, and a status word for
-something nobody is waiting on would be this screen naming its own machinery.
+Search reads the full-text index without a model call. Ask the Library uses the
+knowledge model and returns source citations, or says that the answer is not in
+your Library. With learning paused, saved guides stay readable and explicit Library questions
+can still use them. Asking does not capture chats or resume learning. Opening a citation takes you to the cited guide. Open in chat uses
+the saved source's own conversation and message, never its title or folder.
 
-The lookup now runs beside your answer rather than in front of it. Your own model
-is asked the instant your message is accepted — nothing is asked of it first — and
-the memory lookup happens at the same time, on its own cheap model. Whatever it
-finds is still applied, always, in one of three ways:
+Edits made through either surface are visible in both. A stale save or delete
+is refused. Your words remain human edits; the earlier source quotes do not
+become evidence for something you added. Keeping an account in a disagreement
+retains the chosen claim and the replaced words in the guide’s Changes view.
+Other disagreements stay available until you choose an account for each.
+Recall follows your choice across older notes that shared the claim. Changes
+keeps the replaced account’s source chat reachable.
+Deleting a guide suppresses it in later builds and does not delete its chats.
 
-- back before the request is built, and the request carries it, exactly as before;
-- back while the request is in flight and before the first word has appeared: the
-  request is asked again, once, with the block in. You see nothing — there was
-  nothing on the screen yet — and the second ask is the cheap one, because the
-  provider already has the prompt;
-- back after the first word: the block rides the **next step** of the same answer.
+Keep in Library admits a selected passage from a saved agent reply immediately,
+whether or not learning is on: it is your choice, so it never waits on learning.
+Use in chat opens a draft with a
+bounded excerpt and its Library address. The chat can also use
+`search_knowledge` and `read_knowledge` to consult the current guide.
 
-So the lookup never costs you time, and it is never thrown away either. The one
-thing it can cost is that a very short answer — one that finishes in a single step
-— may go out before a slow lookup lands, in which case that answer is given
-without the block and the lookup is written down in the record as late.
+## Add a workstream file to the Library (keep a file, save a document to knowledge)
 
-**What it used to be.** The lookup was awaited: your model was not asked anything
-until a small memory model had answered. On a measured day that was a mean of
-**4.3 seconds** before the first token of every message, with a worst case of
-**10.7 seconds** — paid whether or not the lookup found anything, which most of
-the time it does not.
+In the desktop app, a document or text file in a workstream's Files has "Add to Library"
+in its right-click menu. It keeps the file's words in your
+Library, the same profile-wide vault the terminal's Knowledge reads, and they
+are written into its guides. A note shows for five seconds with Undo;
+nothing is kept if you press it.
 
-**What bounds it now.** It acts on a silent machine after **two seconds** by
-moving to a different one, and stops trying after **eighteen**. Saved memories are
-never deleted by a lookup that ran out of time.
+Add to Library never depends on **learn from chats and jobs**. With learning
+on, the Library's build writes the file in with everything else. With learning
+off, that one file is written in on its own, with your Library model and your
+key, and no chat is read. A file over 64000 characters
+is refused. Adding the same file again with the same words does nothing new;
+after you edit the file, adding it keeps the new words beside the old. A guide
+built from a file leads back to that file, not to a chat. Removing a file from
+Files does not take its words out of the Library; delete the guide for that.
+The Library can search kept files before learning has written a guide, and
+search their published citations once learning has processed them. Opening
+the original file uses the workstream’s usual access rules.
+The other way round, a Files shortcut can open a Library page: Copy Link on
+the page, then New › Shortcut to a File Elsewhere… in Files, and paste it.
+
+## From your chats — what the Library learned by itself, and removing it
+
+The Library fills two ways. What you add on purpose — Add to Library on a
+workstream file, Keep in Library on a passage — goes in whatever learning says.
+What **learn from chats and jobs** adds by itself, reading your saved chats, is
+marked **From your chats**: on the guide's row in its collection, and on the
+guide itself, where **Remove from Library** takes it out (the chats it came
+from stay). Delete Page… in the guide's ⋯ menu does the same for any guide.
+
+Learning is opt-in, and it never reads a workstream's conversations — its Afi
+or its chats. Their work belongs in that workstream's Files, so a suggestion
+you dropped there never reaches the Library; only Add to Library takes a
+workstream's words there.
+
+## Library disagreements in Inbox and Later
+
+The desktop sidebar separates Home from To review. Collections start
+collapsed; opening a guide reveals its collection and topic. To review opens
+the review list without putting that queue above the collection tree.
+Learned collections named for a workspace path show the folder name, or `~`
+for your home directory. Each workspace keeps its own collection.
+
+A guide with two conflicting accounts also appears as a question in Inbox.
+Open it to compare the source chats and keep an account. Later keeps the question
+across app restarts; Back returns it to Waiting. Learning can be paused without
+losing these questions. A deferred guide still shows its disagreement and says
+“In Later”; deferring does not choose an account. Resolving the disagreement in
+either Library or the terminal removes its Inbox question.
+
+## Home, Library questions, cross-links and numbered sources
+
+Home starts with “Ask anything about your Library…”. A question searches saved
+guides and shows the model, how many pages it will read, and the maximum price.
+Choose **Approve and ask** within two minutes to run it. If the selected pages
+or price ceiling change, get a fresh estimate. Asking from a guide uses that
+guide. You can ask while learning is paused. Answers cite a page and section
+with an excerpt you can verify. Continue in a chat opens a draft with the
+question, answer and cited pages.
+
+Collections remain available for browsing. A collection groups guides by topic and lets you find
+a guide by its title or summary without a model call. The collection's saved
+introduction appears when one is available.
+
+Ordinary guide and cross-link clicks follow pages inside the current Library
+tab. Back and Forward return through that window's places. Open in New Tab
+creates an independent tab; Command-click or Control-click opens a background
+tab. A copied cross-link keeps its section heading.
+
+Numbered references such as [1] show the source quote and date on hover or
+keyboard focus. Open in chat goes to the saved source message. Paragraphs have
+no source gutter or clickable hover background. Unfinished guide edits stay
+available while navigating in this window; Save writes them to the shared
+knowledge vault. Unsaved text is not written to disk.
+
+## Rename a Library guide or collection
+
+In the desktop Library, choose Rename beside a guide or collection title. Enter saves; Escape cancels. Titles are one line, up to 200 Unicode characters. Renaming keeps the page id, links, sources and folder membership. A collection rename changes its displayed label, not the scope used for retrieval. Renaming alone does not turn learned text into a manual edit or pause future learning. Earlier titles remain aliases for wiki links. Conflicting title edits stay available for comparison before replacing the current title.
+
+Citation previews render only the quoted source text as Markdown, preserving the original source's line breaks when they can be matched. The surrounding source message is not sent with the preview. Library answers use numbered inline references; claim keys stay out of the reading surface.
+
+## My rules are gone — rules from an earlier version of codeaf
+
+Old chat rules stored in `v3/standing/` were not carried over to memories.
+On the first interactive launch for the home that holds them, Home and the
+conversation show a notice once: `They were not carried over.` It tells you to
+`Recreate schedules in /automations and rules with /remember.`
+
+Your list is in `<codeaf home>/v3/standing-upgrade-report.txt`, normally
+`~/.codeaf/v3/standing-upgrade-report.txt`. It includes the original words,
+instruction, workspace, schedule, status and source file, with paused, retired,
+unreadable and unknown-format items identified. The old folder stays untouched.
+Use `/remember` to recreate the rules you still want at their intended scope;
+use `/automations` for schedules. No rules or schedules are imported automatically.
+A remote home has its own report and acknowledgement; headless work does not
+consume the notice. A home with no old items says nothing.
+
+## Add a memory note directly from Settings
+
+A desktop client that offers **Add a note** in Settings can save a line for you
+everywhere, without opening a chat. Your profile's `remember` permission must
+allow the write. The note appears under your saved memories and can be forgotten
+there. Writing it makes no model call.

@@ -1,14 +1,21 @@
 package manual
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/shell"
 )
+
+const desktopHomebrewQuestion = "the agent says gh or brew is command not found in the desktop app, why is Homebrew missing from PATH"
 
 // RETRIEVAL IS THE FEATURE, NOT THE PAGES.
 //
@@ -28,7 +35,354 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		question string
 		page     string
 	}{
+		{"how do I give you my API key safely", "giving-a-password-or-token"},
+		{"what is My space", "my-space"},
+		{"is there a private place for me inside the organization", "my-space"},
+		{"can the org admin see what is in my space", "my-space"},
+		{"who pays for my chats in the organization", "my-space"},
+		{"my space chat says this month's limit is reached", "my-space"},
+		{"does a chat in the organization keep going if I close my laptop", "my-space"},
+		{"can I make a task in My space", "my-space"},
+		{"how do I move a document from my space into a workstream", "my-space"},
+		{"undo moving a file out of my space into a workstream", "my-space"},
+		{"how do I make my own agent in the organization", "organization-agents"},
+		{"share my agent into a workstream so the team can use it", "organization-agents"},
+		{"can the operator see my agents", "organization-agents"},
+		{"can my shared agent do a task in the workstream", "organization-agents"},
+		{"is there a shared library in my organization", "organization-library"},
+		{"how do I add a document to the org library", "organization-library"},
+		{"can everyone in the organization read the library pages", "organization-library"},
+		{"can the chat look things up in the organization library", "organization-library"},
+		{"remove a page from the organization library", "organization-library"},
+		{"upload our brand voice file to the organization library", "organization-library"},
+		{"how does an agent get on the organization's list", "organization-agents"},
+		{"does the factory prove to AgentField that a run is its own", "factory-agentfield"},
+		{"my job says AgentField did not accept this factory's proof that the run is its own", "factory-agentfield"},
+		{"AgentField needs this factory to show the run is its own and the link is not up", "factory-agentfield"},
+		{"the proof that the run is its own had run out, what do I do", "factory-agentfield"},
+		{"approve an agent for everyone in the organization", "organization-agents"},
+		{"chat with my Copywriter agent instead of Afi", "organization-agents"},
+		{"which agents can a task in this workstream be given to", "organization-agents"},
+		{"run the workstream agent on the organization's server instead of a laptop", "organization-workstream-agent"},
+		{"does the server's Afi know what today's date is in my time zone", "organization-workstream-agent"},
+		{"where do I put the organization's model key for the server", "organization-workstream-agent"},
+		{"what can't the agent do on the driver's laptop", "organization-workstream-agent"},
+		{"can Afi draw a canvas in an organization workstream", "organization-workstream-agent"},
+		{"ask the server's Afi for a social launch card set on a canvas", "organization-workstream-agent"},
+		{"where does a canvas Afi made in the organization show up", "organization-workstream-agent"},
+		{"who can change a workstream's people and rules", "workstream-people-and-rules"},
+		{"how do I start a new workstream", "workstream-new-setup"},
+		{"Afi proposed a card for my workstream, what does Create workstream do", "workstream-new-setup"},
+		{"can I set up a workstream myself without Afi", "workstream-new-setup"},
+		{"who is told when I create a workstream", "workstream-new-setup"},
+		{"do workstream tasks start automatically when what they depend on is done", "organization-workstream-tasks"},
+		{"hold a workstream task for my Start instead of starting automatically", "organization-workstream-tasks"},
+		{"I answered the question on a task that still waits on other work, why did it not start", "organization-workstream-tasks"},
+		{"how do I invite someone to my organization by email", "inviting-people"},
+		{"how do I start a new organization", "organization-start"},
+		{"can Afi set up my whole organization for me", "organization-start"},
+		{"the set-up button failed halfway, what now", "organization-start"},
+		{"I want to set up the organization by hand without Afi", "organization-start"},
+		{"what is still to set up on Work", "organization-start"},
+		{"what does org_propose_setup do", "organization-start"},
+		{"can I give a task to someone who hasn't joined yet", "inviting-people"},
+		{"the invite link expired, how do I send it again", "inviting-people"},
+		{"does the server send the invite email", "inviting-people"},
+		{"what happens to someone's tasks when I remove them from the organization", "inviting-people"},
+		{"I invited someone and they never joined, what happens to their task", "inviting-people"},
+		{"who answers my questions when I'm on holiday", "workstream-people-and-rules"},
+		{"how do I get fewer asks, can Afi stop asking me about wording", "workstream-people-and-rules"},
+		{"Afi suggests loosening the rule, what does Not now do", "workstream-people-and-rules"},
+		{"who is doing this task, Afi or an agent?", "organization-workstream-tasks"},
+		{"delete a workstream task and undo it", "organization-workstream-tasks"},
+		{"do files stay when I delete a workstream task", "organization-workstream-tasks"},
+		{"how do I change who does a task", "organization-workstream-tasks"},
+		{"afi gave marco's review to me instead of him", "organization-workstream-tasks"},
+		{"give a task to afi and take it back", "organization-workstream-tasks"},
+		{"what does Your chat mean on a task", "organization-workstream-tasks"},
+		{"why does Afi's task say asks you and not running", "organization-workstream-tasks"},
+		{"control click to select several tasks with the Afi pane open", "organization-workstream-tasks"},
+		{"hand a task from Afi to Lena", "organization-workstream-tasks"},
+		{"what does for Marco mean on a task row", "organization-workstream-tasks"},
+		{"can Afi see my chats in a workstream", "workstream-chats-and-tools"},
+		{"does leaving a chat stop what it is doing", "workstream-chats-and-tools"},
+		{"can I start a chat in my organization's workstream", "workstream-chats-and-tools"},
+		{"can I put a workstream inside another workstream", "workstream-people-and-rules"},
+		{"how much can an agent spend before it asks me in a workstream", "workstream-people-and-rules"},
+		{"what happens to someone's tasks when I remove them from a workstream", "workstream-people-and-rules"},
+		{"what does the orange dot with a number next to a workstream mean", "workstream-people-and-rules"},
+		{"how many things are waiting on me in each workstream", "workstream-people-and-rules"},
+		{"add an automation to my workstream every Monday", "workstream-people-and-rules"},
+		{"why does this workstream task say it came from an automation", "workstream-people-and-rules"},
+		{"can a workstream automation run when a release ships", "workstream-people-and-rules"},
+		{"does my organization automation run on my laptop with a shell", "workstream-people-and-rules"},
+		{"can my teammates see the automations in our organization workstream", "workstream-people-and-rules"},
+		{"what happens to running tasks when I archive a workstream", "workstream-people-and-rules"},
+		{"keep files in the parent when I archive a workstream inside it", "workstream-people-and-rules"},
+		{"my mac went to sleep, is my workstream work lost", "workstream-people-and-rules"},
+		{"can the server's workstream agent run commands or change the repository", "organization-workstream-agent"},
+		{"where did my workstream pages and sources go", "workstream-files"},
+		{"how do I restore a file I deleted from a workstream", "workstream-files"},
+		{"can Afi edit my document directly or only suggest", "workstream-files"},
+		{"who can see my chats inside a workstream", "workstream-chats-and-tools"},
+		{"can my teammates see the name of my chat in the workstream", "workstream-chats-and-tools"},
+		{"why did the agent not do what the comment asked", "workstream-chats-and-tools"},
+		{"does every chat in a workstream turn into a task", "workstream-chats-and-tools"},
+		{"why did Afi make so many tiny tasks", "workstream-chats-and-tools"},
+		{"how many tasks does Afi break big work into", "workstream-chats-and-tools"},
+		{"where do the steps of a task go", "workstream-chats-and-tools"},
+		{"how do I steer the agent on a workstream task", "organization-workstream-tasks"},
+		{"where did the Tell Afi box under Working go", "organization-workstream-tasks"},
+		{"how do I switch the task box from comment to tell afi", "organization-workstream-tasks"},
+		{"Afi proposed tasks as cards, how do I add them", "organization-workstream-agent"},
+		{"nothing happened after Afi planned the tasks, where are they", "organization-workstream-agent"},
+		{"who is told when I add Afi's tasks", "organization-workstream-agent"},
+		{"how do I change a task afi already finished without reopening it", "organization-workstream-tasks"},
+		{"what does Revise with this do", "organization-workstream-tasks"},
+		{"will afi make a chat to coordinate the plan on the org server", "organization-workstream-tasks"},
+		{"see what the agent is doing on a task in my workstream", "organization-workstream-tasks"},
+		{"who can see the working conversation of a task", "organization-workstream-tasks"},
+		{"what does a good task brief need goal deliverable acceptance", "organization-workstream-tasks"},
+		{"does the next agent get the release notes the earlier task wrote", "organization-workstream-tasks"},
+		{"what is the hand-off note when a task is done", "organization-workstream-tasks"},
+		{"the agent can't do the task because it has no web access", "organization-workstream-tasks"},
+		{"which tasks will ask me before they post or send something", "workstream-people-and-rules"},
+		{"how do I let Afi publish without asking me", "workstream-people-and-rules"},
+		{"what does asks first mean on a plan", "workstream-people-and-rules"},
+		{"what was the result checked against, how many decisions", "organization-workstream-tasks"},
+		{"why did my task ask me to paste their text instead of failing", "organization-workstream-tasks"},
+		{"open a workstream chat as its own tab", "workstream-chats-and-tools"},
+		{"did Afi save the brief to my Library", "workstream-chats-and-tools"},
+		{"where is the Decisions panel", "workstream-chats-and-tools"},
+		{"why does Afi show me a task id", "workstream-chats-and-tools"},
+		{"I told Afi you coordinate it, where did the work go", "workstream-chats-and-tools"},
+		{"what does Change the plan do on a batch of tasks", "workstream-chats-and-tools"},
+		{"who decides an Ask on a task", "workstream-asks-and-decisions"},
+		{"add my view to Marco's question", "workstream-asks-and-decisions"},
+		{"how do I ask Marco a question on a task", "workstream-asks-and-decisions"},
+		{"accept Afi's answer on all the quick asks", "inbox"},
+		{"take a task back from the agent running it", "inbox"},
+		{"hand an ask to someone else to decide", "inbox"},
+		{"what does can be undone mean on an ask", "workstream-asks-and-decisions"},
+		{"ask a teammate to decide something before the task goes on", "workstream-asks-and-decisions"},
+		{"Priya asked me something, can I answer in my own words", "workstream-asks-and-decisions"},
+		{"where is the list of decisions", "workstream-asks-and-decisions"},
+		{"withdraw a decision I made", "workstream-asks-and-decisions"},
+		{"why was my task paused against a decision", "workstream-asks-and-decisions"},
+		{"what did the agent decide without asking", "workstream-asks-and-decisions"},
+		{"the agent is still answering someone else, how do I stop it", "organization-workstream-agent"},
+		{"can my colleagues read what I ask Afi in our organization workstream", "organization-workstream-agent"},
+		{"Afi on the server wrote pages titled Task instead of making tasks", "organization-workstream-agent"},
+		{"who can answer a task's question in a workstream", "organization-workstream-tasks"},
+		{"someone left the workstream, who gets their tasks", "organization-workstream-tasks"},
+		{"a file changed while my task was running", "organization-workstream-tasks"},
+		{"my task says interrupted after codeaf restarted", "organization-workstream-tasks"},
+		{"my task is stuck on running after the server restarted", "organization-workstream-tasks"},
+		{"my task says queued 2nd, why is it not running", "organization-workstream-tasks"},
+		{"how many tasks can run at once in a workstream", "organization-workstream-tasks"},
+		{"Afi paused my task and asks whether to continue", "organization-workstream-tasks"},
+		{"is there a spending cap on a task Afi runs", "organization-workstream-tasks"},
+		{"pressed start on a running task and nothing happened", "organization-workstream-tasks"},
+		{"I pressed Start but the chat was busy", "organization-workstream-tasks"},
+		{"how do I attach a file to a task", "organization-workstream-tasks"},
+		{"drag a file onto a task", "organization-workstream-tasks"},
+		{"which files does this task use", "organization-workstream-tasks"},
+		{"open a canvas inside the task", "organization-workstream-tasks"},
+		{"can a task have a checklist", "organization-workstream-tasks"},
+		{"how do I add sub-tasks to a task", "organization-workstream-tasks"},
+		{"does Afi attach the files it reads to the task", "organization-workstream-tasks"},
+		{"attach a file to a comment on a task", "organization-workstream-tasks"},
+		{"save what Afi wrote to the task", "organization-workstream-tasks"},
+		{"what are the acceptance criteria of this task", "organization-workstream-tasks"},
+		{"Afi said press keep on the decision but there is no keep button", "workstream-files"},
+		{"can I get an earlier version of my document back", "workstream-files"},
+		{"undo a change to my canvas and restore how it was yesterday", "workstream-files"},
+		{"does add to library work when learning from chats is off", "workstream-files"},
+		{"what does From your chats mean on a Library guide", "what-i-remember"},
+		{"remove something the Library learned by itself from my chats", "what-i-remember"},
+		{"why can't I stop someone else's task", "organization-workstream-tasks"},
+		{"the task's owner is Everyone, who decides", "organization-workstream-tasks"},
+		{"how do I tick a person task and what happens to tasks waiting on it", "organization-workstream-tasks"},
+		{"how do I mention someone in a comment so they see it", "organization-workstream-tasks"},
+		{"who handed this task to me", "organization-workstream-tasks"},
+		{"ask another team's workstream to do something for me", "organization-workstream-tasks"},
+		{"hand a task to someone else or move it to another workstream", "organization-workstream-tasks"},
+		{"is a factory job a task in the workstream", "organization-workstream-tasks"},
+		{"what does Start all do", "organization-workstream-tasks"},
+		{"how do I go back to the task list after opening a task", "organization-workstream-tasks"},
+		{"open a task in its own tab", "organization-workstream-tasks"},
+		{"select several tasks with shift click and give them to Afi", "organization-workstream-tasks"},
+		{"read tasks side by side with the arrow keys", "organization-workstream-tasks"},
+		{"I sent a task back, what happens to the tasks waiting on it", "organization-workstream-tasks"},
+		{"can afi act on my comment on a task", "organization-workstream-tasks"},
+		{"where is the result of a task, can I read it without opening it", "organization-workstream-tasks"},
+		{"what does checked against the request and 2 decisions mean", "organization-workstream-tasks"},
+		{"can Claude Code make a canvas", "claude-code-provider"},
+		{"does Claude Code see my codeaf skills", "claude-code-provider"},
+		{"Claude Code's edits don't show as rows in the chat", "claude-code-provider"},
+		{"can Claude Code propose a task", "claude-code-provider"},
+		{"use my Claude plan with no API key", "claude-code-provider"},
+		{"where is the token I pasted kept and for how long", "giving-a-password-or-token"},
+		{"can the model see my password", "giving-a-password-or-token"},
+		{"how do I sign in to the organization with Touch ID", "factory"},
+		{"can I join the org with a passkey instead of a password", "factory"},
+		{"how do I join an organization", "factory"},
+		{"how do I join a factory from the desktop app", "factory"},
+		{"where did Settings Factory go", "factory"},
+		{"remove a passkey from my account", "factory"},
+		{"can I make a job without a GitHub account", "factory"},
+		{"can a factory job work on a repo on my laptop that isn't on GitHub", "factory"},
+		{"how do I open a pull request from a job that ran on a local folder", "factory"},
+		{"why does my local folder job wait in the queue without GitHub", "factory"},
+		{"can the factory run a job on a folder without connecting GitHub", "factory"},
+		{"I can't add a job to Backlog on the organization's repository", "factory"},
+		{"which workstream does my new factory job go in", "factory"},
+		{"what does Ask someone to give you edit on a workstream mean", "factory"},
+		{"why is there no repository to pick when I add a job", "factory"},
+		{"can I send a message to the chat running on my other computer", "desktop-sync"},
+		{"queue a message for my other computer while its turn is working", "desktop-sync"},
+		{"my message to the other computer was never delivered because it is offline", "desktop-sync"},
+		{"message to my other computer didn't send, can't reach relay", "desktop-sync"},
+		{"can my laptop watch or type into a chat that is running on my desktop", "desktop-sync"},
+		{"does someone watching my chat from another computer stop it being closed when it goes idle", "desktop-sync"},
+		{"I closed a chat on this desktop and my other computer says it closed", "desktop-sync"},
+		{"my crew from the other computer shows as loose chats in the desktop", "desktop-sync"},
+		{"can I continue a crew made on another computer here", "desktop-sync"},
+		// C9: Windows shell questions must reach the self-contained Git Bash section.
+		{"are factory steps sandboxed", "unattended-run-limits"},
+		{"why did brew install fail in a factory step", "unattended-run-limits"},
+		{"codeaf blocked this", "unattended-run-limits"},
+		{"let a factory step use docker", "unattended-run-limits"},
+		{"how do I allow more with jail.allow", "unattended-run-limits"},
+		{"can codeaf exec read my ssh keys", "unattended-run-limits"},
+		{"where does a step's GOCACHE go", "unattended-run-limits"},
+		{"why do my commands fail on Windows", "running-commands-on-windows"},
+		{"which bash does codeaf use on Windows", "running-commands-on-windows"},
+		{"can codeaf use WSL", "running-commands-on-windows"},
+		{"Git Bash", "running-commands-on-windows"},
+		{"why did Defender block my command on Windows", "running-commands-on-windows"},
+		{"Windows refused to start the shell access denied", "running-commands-on-windows"},
+		{"Windows command line too long 32,767 characters", "running-commands-on-windows"},
+		// R4 and R3 keep command routes and explicit-choice remedies reachable.
+		{"gh api says not found on Windows", "running-commands-on-windows"},
+		{"CODEAF_BASH does not exist", "running-commands-on-windows"},
+		// Task placement must answer DESIGN contract 16 in the person's words.
+		{"taskdoor empty frame when starting a task", "tasks-on-another-computer"},
+		{"taskdoor a frame needs a type", "tasks-on-another-computer"},
+		{"could not check your devices right now", "tasks-on-another-computer"},
+		{"could not confirm this is my task computer", "tasks-on-another-computer"},
+		{"the task copy could not be sent", "tasks-on-another-computer"},
+		{"the task copy cell or head is not readable", "tasks-on-another-computer"},
+		{"the task destination already contains files", "tasks-on-another-computer"},
+		{"could not put the result in place earlier copy kept", "tasks-on-another-computer"},
+		{"the sent task copy fingerprint is missing", "tasks-on-another-computer"},
+		{"that task attempt id is not readable", "tasks-on-another-computer"},
+		{"that task is already finished", "tasks-on-another-computer"},
+		{"that task request is not readable", "tasks-on-another-computer"},
+		{"the other computer no longer has this task answer", "tasks-on-another-computer"},
+		{"the other computer sent an unreadable task event", "tasks-on-another-computer"},
+		{"the task remote record cannot be saved here", "tasks-on-another-computer"},
+		{"the task was interrupted before it left an answer", "tasks-on-another-computer"},
+		{"could not record the task child", "tasks-on-another-computer"},
+		{"the task saved event is too large", "tasks-on-another-computer"},
+		{"this computer is already taking tasks", "tasks-on-another-computer"},
+		{"can a task run on my other computer", "tasks-on-another-computer"},
+		{"why a task appears before its copy is ready", "tasks-on-another-computer"},
+		{"paired task computers are unavailable here", "tasks-on-another-computer"},
+		{"run a task on my mac mini", "tasks-on-another-computer"},
+		{"what does running on mean", "tasks-on-another-computer"},
+		{"my other computer stopped answering", "tasks-on-another-computer"},
+		{"run it here", "tasks-on-another-computer"},
+		{"run tasks on", "tasks-on-another-computer"},
+		{"codeaf serve --take-tasks takes tasks", "tasks-on-another-computer"},
+		{"does plain codeaf serve take tasks", "tasks-on-another-computer"},
+		{"when does the model get the computer argument", "tasks-on-another-computer"},
+		{"why did my task run here instead", "tasks-on-another-computer"},
+		{"send a task to my dev box", "a-dev-box-on-your-own-railway"},
+		{"can this conversation start other tasks while one runs on another computer", "tasks-on-another-computer"},
+		{"why didn't my task's changes show up in my folder", "how-tasks-run"},
+		{"can I run codeaf on my own server", "a-dev-box-on-your-own-railway"},
+		{"set up a dev box", "a-dev-box-on-your-own-railway"},
+		{"always-on computer in the cloud", "a-dev-box-on-your-own-railway"},
+		{"how do I remove my dev box", "a-dev-box-on-your-own-railway"},
+		{"how much does a dev box cost", "a-dev-box-on-your-own-railway"},
+		// R6/R7/R8/R15/R30 keep leadership, fallback and worker limits reachable.
+		{"can my phone lead", "coordination-and-workers"},
+		{"can my phone be the leader", "coordination-and-workers"},
+		{"can my phone coordinate my computers", "coordination-and-workers"},
+		// Your phone (internal/manual/chat/your-phone.md): connecting a phone,
+		// starting a chat remotely, capabilities/limits, and lost/stolen removal.
+		{"can I use codeaf on my phone", "your-phone"},
+		{"start a chat on my other computer from my phone", "your-phone"},
+		{"my phone was stolen", "your-phone"},
+		{"what can my phone do", "your-phone"},
+		{"how do I add a phone", "your-phone"},
+		{"two phones have the same name how do I remove them all", "your-phone"},
+		{"my phone no longer lists a chat after I restarted my computer", "your-phone"},
+		{"a new chat with nothing typed is missing from my phone", "your-phone"},
+		{"if I add my phone will my chats be shared between my computers", "your-phone"},
+		{"does pairing a phone make my computer start syncing", "your-phone"},
+		{"can I still start a chat from my phone when relay storage is off", "your-phone"},
+		{"my phone cannot start a chat because relay storage is off", "your-phone"},
+		{"why won't the app open while phone serve is running", "your-phone#Why won't the app open while phone serve is running"},
+		{"what is cluster lead", "coordination-and-workers"},
+		{"what does codeaf cluster lead do", "coordination-and-workers"},
+		{"make this computer the leader", "coordination-and-workers"},
+		{"what happens if my leader goes away", "coordination-and-workers"},
+		{"my leading laptop went to sleep", "coordination-and-workers"},
+		{"the leader computer was turned off", "coordination-and-workers"},
+		{"what can a worker do", "coordination-and-workers"},
+		{"can a worker approve pairing", "coordination-and-workers"},
+		{"can a worker read all my chats", "coordination-and-workers"},
+		// X11c: a chat stopped mid-turn by a quit waits for Continue; the page
+		// that says so must be what these questions reach.
+		{"my chat resumed by itself after I reopened the app and spent money", "running-from-the-terminal"},
+		{"what does Interrupted Continue mean in a chat after quitting the app", "running-from-the-terminal"},
+		{"the app closed unexpectedly mid reply, does it carry on", "running-from-the-terminal"},
+		// R25/R29 keep older-client refusals and failed quit saves reachable.
+		{"why can an older computer list chats but not continue a chat that is still running", "continuing-a-chat-on-another-computer"},
+		{"what happens if the final save fails during quit", "continuing-a-chat-on-another-computer"},
+		// #2070 keeps continue-here troubleshooting, duplicate Home rows and sync repair reachable.
+		{"continue here does nothing", "continuing-a-chat-on-another-computer"},
+		{"the same chat twice on Home", "home"},
+		{"why do I see the same chat twice on Home", "home"},
+		{"repair sync", "continuing-a-chat-on-another-computer"},
+		{"how do I repair sync", "continuing-a-chat-on-another-computer"},
+		// C29.4/C30.2/C31.5 must be reachable in the person's own words.
+		{"can I rewind an old chat on my new laptop", "continuing-a-chat-on-another-computer"},
+		{"I quit on my laptop and opened my desktop", "continuing-a-chat-on-another-computer"},
+		{"do hand edited memories follow my paired computers", "what-i-remember"},
+		// C15 makes the Linux limit and moved-folder corrections retrievable.
+		{"why do commands fail on Ubuntu 24.04", "linux-workspace-limits"},
+		{"what folder does the moved chat work in", "continuing-a-chat-on-another-computer"},
+		{"I deleted the project folder and now continue here will not open the chat", "continuing-a-chat-on-another-computer"},
+		{"could not check this computer's copy before continuing", "continuing-a-chat-on-another-computer"},
+		// N4 reaches the Windows requirements in the asker's words.
+		{"which bash does codeaf use on Windows", "running-commands-on-windows"},
+		{"my commands fail on Windows when no bash was found", "running-commands-on-windows"},
+		{"CODEAF_BASH does not exist", "running-commands-on-windows"},
+		{"why does gh api say not found on Windows", "running-commands-on-windows"},
+		{"can I run codeaf inside WSL on Windows", "running-commands-on-windows"},
+
+		// Installer refusals must reach the page that explains both API attempts.
+		{"installer says github api rate limit is used up", "running-from-the-terminal"},
+		{"install script says GitHub rejected GITHUB_TOKEN bad credentials", "running-from-the-terminal"},
+		{"curl install fails with 403 from github", "running-from-the-terminal"},
+		{"why did the installer continue without my GH_TOKEN", "running-from-the-terminal"},
+
+		// C12: Key troubleshooting must reach the self-contained restart section.
+		{"I changed or unset my API key in the shell but codeaf still uses the old one", "starting-codeaf"},
+		{"your key was not accepted for this model", "starting-codeaf"},
+		{"codeaf ignores my OPENAI_API_KEY", "starting-codeaf"},
+		{"I reconnected my key but my pinned model still will not start", "models-and-cost"},
+		{"I added credit and the one model is still refused", "models-and-cost"},
+
+		{"can a python chart you made show up in your answer without me editing markdown", "making-pictures-audio-and-video"},
+		{"can I stop an image while it is still generating", "making-pictures-audio-and-video"},
+		{"was the picture that failed still charged", "making-pictures-audio-and-video"},
 		{"what can you do", "what-i-can-do"},
+		{"my task had uncommitted edits when I moved the chat to another machine, are they lost", "home"},
+		{"does a task's working copy come along when I continue a chat here", "home"},
 		{"why does a wrapped help line stay under its key", "keys"},
 		// The conversations view and its teams (conversations-and-teams.md).
 		{"how do I see all my conversations at once", "conversations-and-teams"},
@@ -42,6 +396,21 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"how do I switch teams from the tab strip", "conversations-and-teams"},
 		{"does deleting a team close its conversations", "conversations-and-teams"},
 		{"where are my teams saved", "conversations-and-teams"},
+		{"do my teams show on my other computer?", "conversations-and-teams"},
+		{"how do I turn on team sharing", "conversations-and-teams"},
+		{"will deleting a team on my laptop delete it on my desktop?", "conversations-and-teams"},
+		{"does Traffic sync between computers?", "conversations-and-teams"},
+		{"do my crew settings follow me to my other computer?", "models-and-cost"},
+		{"create an empty team and add several saved conversations", "teams-page"},
+		{"how do I choose another manager before deleting its conversation", "teams-page"},
+		{"where is the model name and working spinner on team cards", "teams-page"},
+		{"previous and next page of recent interactions", "teams-page"},
+		{"how deep can I nest subteams and collapse their cards", "teams-page"},
+		{"how do I remove the team overlay with x in Chats", "conversations-and-teams"},
+		{"does the All grid include saved conversations without open tabs", "conversations-and-teams"},
+		{"how do I retry incomplete conversation deletion", "conversations-and-teams"},
+		{"does conversation deletion forget saved memories", "conversations-and-teams"},
+		{"why must I update an older client before editing memberships", "teams-page"},
 		// The teams page (teams-page.md).
 		{"how do I see all my teams and what waits on me", "teams-page"},
 		{"does renaming a team update the message box", "teams-page"},
@@ -141,6 +510,10 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"why can't it make pictures any more", "services"},
 		{"how do I remove a key", "services"},
 		{"can I use ollama", "services"},
+		{"my local model keeps timing out", "services"},
+		{"ollama gives up after 2 minutes", "services"},
+		{"how do I make codeaf wait longer for a slow model", "services"},
+		{"what does the patience setting do", "settings"},
 		{"does z-ai use my coding plan first", "services"},
 		{"why is my service called z-ai-direct", "services"},
 		{"do I need an openrouter key if I connected z.ai", "services"},
@@ -156,7 +529,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"why does /connect say connections are unavailable", "accounts"},
 		{"connect says unavailable on my own machine", "accounts"},
 		{"credentials.json is damaged but where are my models", "accounts"},
-		// The questions object (docs/design/questions/DESIGN.md), asked the
+		// The questions object, asked the
 		// six ways somebody meets it: the shapes, the clock, the record, the
 		// refusals, answering from elsewhere, and what is not built.
 		{"what kinds of questions does it ask me", "questions"},
@@ -169,7 +542,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"it went ahead by itself", "questions"},
 		{"make it ask me every time", "questions"},
 		{"it assumed something wrong", "questions"},
-		// An answer is a message now (docs/design/questions/DESIGN.md), and the
+		// An answer is a message now, and the
 		// three things that fall out of it are asked in the words somebody
 		// reaches for: the work going on around a question, changing their mind
 		// afterwards, and a clock that went with the recommendation.
@@ -188,7 +561,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// And the receipt on a window too narrow for it, asked by somebody who
 		// has just noticed half of their own sentence is not on the line.
 		{"the decided line is missing what I typed", "questions"},
-		// The block (docs/design/questions/DESIGN.md, internal/tui3's
+		// The block (the design notes, internal/tui3's
 		// question.go), asked the five ways somebody meets it: putting one off,
 		// finding it again, what happened when nobody pressed anything, taking
 		// an approval back, and making the asking stop.
@@ -197,11 +570,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"why did it decide by itself", "questions"},
 		{"undo what I just approved", "questions"},
 		{"stop asking me about rm", "questions"},
-		// And the room form (lane S2): the page a question opens into, and the
+		// And the room form: the page a question opens into, and the
 		// nine things a person does on it. Each one is asked in the words
 		// somebody would actually type rather than in the key's own name.
 		{"can I open a question up to read it properly", "questions"},
-		// And lane R's three, in the asker's own words: the owner asked for
+		// Option comparisons, in the asker's own words: the conversation asked for
 		// exactly these sentences (2026-09-11) and each one is a person
 		// describing the drawing rather than naming a key.
 		{"show me the options side by side", "questions"},
@@ -216,7 +589,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"can I just let it decide", "questions"},
 		{"stop asking me this kind of thing", "questions"},
 		{"none of the answers it offered are right", "questions"},
-		// Reach (docs/design/questions/DESIGN.md's PRESENCE-AWARE DELIVERY,
+		// Reach (the design notes PRESENCE-AWARE DELIVERY,
 		// ONE STEP ONE PANEL, WITHDRAWN WITH A REASON and FIRST ANSWER WINS), asked the way somebody meets each of them: answering somewhere
 		// else, coming back to a window nobody was at, a pile of them arriving
 		// together, one vanishing, two windows racing, and the setting that
@@ -233,8 +606,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"why did several questions arrive at once", "questions"},
 		{"answer a whole batch of questions at once", "questions"},
 		{"same answer for all of these", "questions"},
-		// Several questions from one step are tabs with a review (lane T of the
-		// question-views wave), asked the ways somebody meets them: moving
+		// Several questions from one step are tabs with a review, asked the ways somebody meets them: moving
 		// between them, sending them together, and a batch of approvals.
 		{"go back to the previous question", "questions"},
 		{"answer them all at once", "questions"},
@@ -282,10 +654,16 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"stop adding a co-author trailer to my commits", "permissions"},
 		{"does it sign every comment it leaves on my pull request", "permissions"},
 		{"what is the small drafted with line under its comment", "permissions"},
-		// The owner's rulings on #1410 (2026-09-24): signing has no off, a
-		// person who had turned it off is told so, and a task landed on the
-		// worker harness, the belt tasks run on by default, names no model.
+		// Attribution can be turned off with the attribution row or
+		// CODEAF_ATTRIBUTION=off, and a task landed on the worker harness, the
+		// belt tasks run on by default, names no model.
 		{"I turned attribution off before, why are my commits signed again", "permissions"},
+		{"how do I remove Co-Authored-By CodeAF from my commits", "permissions"},
+		{"turn off attribution", "permissions"},
+		{"stop codeaf signing my commits", "permissions"},
+		{"remove the drafted with CodeAF footer from my pull requests", "permissions"},
+		{"can I disable the Assisted-by trailer", "permissions"},
+		{"what does CODEAF_ATTRIBUTION do", "permissions"},
 		{"why does the commit my task landed not name the model", "permissions"},
 		// AND THE TASK PROPOSAL AS IT IS DRAWN NOW that it is that block too
 		// (internal/tui3's task.go), asked the four ways somebody meets the
@@ -303,11 +681,17 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"is my code sent anywhere that logs it?", "models-and-cost"},
 		{"why does my openrouter activity say codeaf dev instead of agentfield ai", "models-and-cost"},
 		{"which model are you using and what does a task cost?", "models-and-cost"},
+		// F-20 (workstreams-v5 live run): background seats follow the chosen
+		// model, and a person billed for models they never picked asks this.
+		{"which model names my chats and builds the library in the background?", "models-and-cost"},
+		{"why do memory calls keep running after I stop chatting?", "models-and-cost"},
+		{"when does the library build from my chats?", "models-and-cost"},
+		{"why is my spending showing gemini when I picked deepseek", "models-and-cost"},
 		{"how do I say no to a task it wants to start", "tasks"},
 		{"I typed no to the task and it started anyway", "tasks"},
 		{"where did the model chips on the proposal go", "tasks"},
 		{"change which model a task runs on before it starts", "tasks"},
-		// The wire (docs/design/questions/DESIGN.md, internal/remote's
+		// The wire (the design notes, internal/remote's
 		// questionlane.go). Somebody who has just met a question that did not
 		// appear asks about the ROAD, in the words the road is spelled in on
 		// each of them, and about the page that reads another conversation.
@@ -468,7 +852,9 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// here (#404).
 		{"where does codeaf write its log file", "starting-codeaf"},
 		{"what is chat.log", "starting-codeaf"},
-		{"does status show background checks on the remote machine", "keeping-an-eye"},
+		// The background checks this asked about are automations now, and
+		// `/status` over a connection reads the far machine's.
+		{"does status show background checks on the remote machine", "automations"},
 		// The ↻ line, asked the way somebody meets it: they saw a piece of work
 		// go round again and want the sentence that says what ended it.
 		{"why was my work picked up again", "adaptive-runs"},
@@ -680,7 +1066,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"ctrl+b on home does nothing", "keys"},
 		{"can I copy text off the home screen", "keys"},
 		// Copy mode, asked by somebody who wants to get words off the screen.
-		// It was taken out on 2026-09-22 and put back on 2026-09-23 — the owner
+		// It was taken out on 2026-09-22 and put back on 2026-09-23 — the user
 		// wanted the feature kept and only its tip dropped — so these have to
 		// reach the pages that describe it working.
 		{"how do I copy text out of the conversation", "keys"},
@@ -742,6 +1128,9 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"how do I connect my google account", "accounts"},
 		{"how do I connect my Slack workspace", "accounts"},
 		{"which services can you connect to", "accounts"},
+		{"how do I give my agents GitHub tools", "accounts"},
+		{"connect github as a connector for agents", "accounts"},
+		{"does disconnecting GitHub on the connectors page stop the factory", "accounts"},
 		{"can I run this on my dev box over ssh", "running-on-another-machine"},
 		{"can I make a hosted conversation think harder", "running-on-another-machine"},
 		{"why is the task roster empty over host", "running-on-another-machine"},
@@ -767,7 +1156,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"what do the up and down arrows next to working mean", "screen"},
 		{"how many tokens is this turn using right now", "screen"},
 		{"do the token arrows show inside a task room", "screen"},
-		// The owner's own words for the gap, 2026-09-10: "at some times I don't see
+		// the user’s own words for the gap, 2026-09-10: "at some times I don't see
 		// infra provider and tok/sec … maybe when I have follow up".
 		{"provider missing", "screen"},
 		{"tok/s not showing", "screen"},
@@ -822,6 +1211,8 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"my cursor jumped to another task while I was reading", "tasks"},
 		{"why is the finished piece at the bottom of the family", "tasks"},
 		{"can codeaf parallelize my task", "tasks"},
+		{"where is the tasks at once setting", "tasks"},
+		{"what section is task.parallel under", "tasks"},
 		{"how do I open my tasks on a phone", "tasks"},
 		{"how do I get back from a task on my phone", "tasks"},
 		{"do tasks touch my working copy", "how-tasks-run"},
@@ -1049,6 +1440,31 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"why can't the delegate ask me anything", "delegates"},
 		{"why is there no command for my delegate", "delegates"},
 		{"where does a delegate's work go, does it squash the commits", "delegates"},
+		// sec, the auditing program codeaf carries, asked the way
+		// somebody wants a security review: by its job, not its name.
+		{"how do I run a security review of my repo", "sec"},
+		{"can codeaf scan my code for vulnerabilities", "sec"},
+		{"audit only my changes for security problems", "sec"},
+		{"where is the security audit report and the sarif file", "sec"},
+		{"will the security audit change or commit my files", "sec"},
+		{"how much does a security audit cost", "sec"},
+		{"fix the vulnerabilities the security audit found", "sec"},
+		{"why does the sec task page show the same hunter lines over and over", "sec"},
+		{"do I need to clear out the old security audit before running it again", "sec"},
+		{"how many turns does each security audit agent get", "sec"},
+		{"find the last security audit's report from another conversation", "sec"},
+		{"the program finished but the chat said nothing, no summary", "delegates"},
+		// review, the reviewing program codeaf carries, asked the way somebody
+		// wants a pull request reviewed: by its job, not its name.
+		{"review my pull request", "review"},
+		{"can codeaf do a code review of a github PR", "review"},
+		{"review the pull request for the branch I am on", "review"},
+		{"review a PR in a private repository, repository not found", "review"},
+		{"post the code review as comments on the pull request", "review"},
+		{"where is the full code review report", "review"},
+		{"how much does a pull request review cost and how long does it take", "review"},
+		{"fix the blocking findings from the code review", "review"},
+		{"can the review program look at my uncommitted changes or a gitlab merge request", "review"},
 		// senior-dev, the program codeaf carries, asked the ways somebody meets
 		// it: what the command does, whether it will stop to ask, where its
 		// commits went, what it cost, its flags, and why a Windows build has none.
@@ -1059,6 +1475,9 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"who writes the commit message for senior-dev's work", "senior-dev"},
 		{"how much does a senior-dev run cost", "senior-dev"},
 		{"which model is my senior-dev run using", "senior-dev"},
+		{"why does senior-dev keep compacting every few steps", "senior-dev"},
+		{"senior-dev refused my model as too small", "senior-dev"},
+		{"senior-dev says it could not learn how much its model holds", "senior-dev"},
 		{"how do I read the whole brief senior-dev was given", "senior-dev"},
 		{"scroll senior-dev's brief", "senior-dev"},
 		{"senior-dev finished my new file but it is not on the branch", "senior-dev"},
@@ -1123,9 +1542,12 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"why can't I run senior-dev in a folder inside the one another run is working in", "senior-dev"},
 		{"can I run senior-dev in a folder that is not a git repo", "senior-dev"},
 		{"where do senior-dev's notes go", "senior-dev"},
+		{"senior-dev crashed with projection.lock no such file or directory", "senior-dev"},
+		{"keep senior-dev's session database outside the folder", "senior-dev"},
 		{"why can't codeaf edit files while senior-dev is working", "senior-dev"},
 		{"my task was refused because senior-dev is working in the folder", "senior-dev"},
 		{"the delegate was refused because of uncommitted changes", "delegates"},
+		{"I pressed stop while the chat was answering a program that ended", "delegates"},
 		{"the harness I just had built is not in /subharness", "subharnesses"},
 		{"how do I run a harness I had designed", "subharnesses"},
 		// The card codeaf raises by itself, asked the three ways somebody meets
@@ -1340,6 +1762,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"where is a job's log path", "tasks"},
 		{"stop a job from its page", "tasks"},
 		{"do you ask before running rm", "permissions"},
+		{"can the agent run rm -rf / or delete my home folder with no Approve button", "permissions"},
 		{"why did it say denied by the person when I did not deny", "permissions"},
 		{"does git status need approval", "permissions"},
 		{"what is yolo mode", "permissions"},
@@ -1397,11 +1820,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// meant it to.
 		{"select a word with the mouse", "keys"},
 		{"why did copying take the whole line instead of the words I dragged over", "keys"},
-		// Selecting inside the BOX, and taking back what was typed there. The
-		// owner asked for both in one sentence — "i am unable to select text
-		// with highlight from input bar in all places … maybe even ctrl+z as
-		// well like undo or redo like shift z" — and the words people reach for
-		// are "input bar", "highlight", "undo", and the chord itself.
+		// Selection and undo in the message box use familiar editing words.
 		{"how do I select text in the message box", "keys"},
 		{"I cannot highlight text in the input bar", "keys"},
 		{"can I drag to select what I typed in the input box", "keys"},
@@ -1497,6 +1916,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"how do I get back to the home screen from the tasks page", "home"},
 		{"double space does not go home from the memory page", "home"},
 		{"does closing one conversation quit codeaf", "commands"},
+		{"the app crashed in the middle of a reply, does it carry on?", "running-from-the-terminal"},
 		{"how do I close just this chat", "commands"},
 		{"will ctrl+c kill my other project's tasks", "keys"},
 		{"does my approval question expire while I am in another chat", "permissions"},
@@ -1515,6 +1935,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"it said memory is off but I never turned it off", "what-i-remember"},
 		{"why does it say could not open graph.db", "what-i-remember"},
 		{"codeaf printed out of memory 14 on startup", "what-i-remember"},
+		// The upgraded-store failure a person saw on the terminal: the exact
+		// sentence has to reach the page that tells them the file is fine and
+		// what to restart.
+		{"it said no such column: owner when codeaf opened", "what-i-remember"},
+		{"memory is off for this session: initialize memories schema: no such column: owner", "what-i-remember"},
 		{"where is my memory file kept on disk", "what-i-remember"},
 		{"can I copy my memories to another machine", "what-i-remember"},
 		{"how do I see what codeaf remembers", "what-i-remember"},
@@ -1531,6 +1956,12 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"does it clean up old memories", "what-i-remember"},
 		{"why did it say superseded", "what-i-remember"},
 		{"does it know if a memory actually helped", "what-i-remember"},
+		// The contextual wave's own two limits: a forgotten line is not brought
+		// back by the same evidence, and there is no team shelf to share one in.
+		{"can a forgotten memory come back", "what-i-remember"},
+		{"is memory shared with my team", "what-i-remember"},
+		{"does a new team member see my project memory", "what-i-remember"},
+		{"does the team manager get my remembered rules", "team-manager"},
 
 		// The eleventh wave: the words are no longer only carried, they can be
 		// SEARCHED. Somebody asking either of these is asking about the
@@ -1548,7 +1979,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"set my daily budget to 5", "what-i-can-do"},
 
 		// THE SPENDING WAVE, in the words of the person asking
-		// (docs/design/spending/DESIGN.md acceptance 9). Money has one editor
+		//. Money has one editor
 		// and many doors, and every one of these is somebody standing at a
 		// different door asking the same question.
 		{"how do I remove the daily limit", "models-and-cost"},
@@ -1905,7 +2336,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// longer to speak up", which is a row in the settings panel and a page
 		// that has to name the right tab of it.
 		{"where is the setting for how long a proposal waits", "tasks"},
-		// And the same state met from inside the task's room, where the owner sat
+		// And the same state met from inside the task's room, where the conversation sat
 		// with `look it over` on the roster and nothing to press on the page.
 		{"how do I approve a task", "tasks"},
 		{"task needs my look but there is no button", "tasks"},
@@ -2004,7 +2435,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// chat will go on describing it from a version that no longer exists.
 		{"what is the diamond symbol next to each task", "tasks"},
 
-		// AND THE ONE THE OWNER ACTUALLY ASKED, in their own words: the column of
+		// AND THE ONE THE USER ASKED, in their own words: the column of
 		// work on the right, and a press on it that opened nothing. Three cells
 		// answered a click and changed nothing on screen — the seam at a width
 		// with no wider tier, the state glyph on a row that could fold, and every
@@ -2066,7 +2497,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"undo started a task", "tasks"},
 		{"fix this one line became a task", "tasks"},
 
-		// The quick task (docs/design/quick-task/DESIGN.md), asked the ten ways
+		// The quick task, asked the ten ways
 		// somebody meets it. Nobody types the word `quick_task`: they describe
 		// the shape of what they wanted or read the row back off the screen, so
 		// each probe is the sentence somebody actually says at the surface —
@@ -2097,6 +2528,8 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"all my tasks disappeared after a restart", "tasks"},
 		{"does a quick task come back after I close codeaf", "tasks"},
 		{"does a quick task resume when I reopen the conversation", "tasks"},
+		{"codeaf was killed while a command was running, will it run again when I come back", "sessions-and-rewind"},
+		{"I killed codeaf and a command it started is still running", "sessions-and-rewind"},
 		// The sixteenth wave, and every one of these is a real model choosing
 		// wrongly before the wording was fixed: a READ-ONLY survey that got a
 		// branch, a quick task cut at twenty files that ran out of rounds, and
@@ -2337,26 +2770,33 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"does the thinking cycle go back to auto", "keys"},
 		{"I cleared the thinking rung and it still says high", "keys"},
 
-		// The eleventh wave: the ambient side — the things a conversation leaves
-		// behind that keep working after the window is closed. Every one of
-		// these is said in the ordinary words somebody uses when they are NOT
-		// asking for work now, which is the whole recognition problem: "run the
-		// tests" is a turn, and "run the tests whenever I push" is one of these.
-		{"remind me at 6 to leave", "keeping-an-eye"},
-		{"tell me when ci goes red", "keeping-an-eye"},
-		{"can you run something every monday morning", "keeping-an-eye"},
-		{"does it keep working when I close the terminal", "keeping-an-eye"},
-		{"how do I stop a reminder", "keeping-an-eye"},
-		// The two clocks, asked apart: how often codeaf LOOKS, which is one
-		// figure for everything standing, and a cadence somebody gave an item
-		// themselves, which is the one they name when they want it to stop.
-		{"how often does my watch check", "keeping-an-eye"},
-		{"stop the thing that runs every hour", "keeping-an-eye"},
+		// The eleventh wave: what a conversation leaves behind to happen later.
+		// Every one of these is said in the ordinary words somebody uses when
+		// they are NOT asking for work now, which is the whole recognition
+		// problem: "run the tests" is a turn, and "run the tests whenever I push"
+		// is one of these. They were the standing side's and are AUTOMATIONS'
+		// since 2026-10-10 (automations.md) — and the honest answer to the
+		// closed-terminal question changed with them: an automation runs only
+		// while a codeaf window is open.
+		{"remind me at 6 to leave", "automations"},
+		{"tell me when ci goes red", "automations"},
+		{"can you run something every monday morning", "automations"},
+		{"does it keep working when I close the terminal", "automations"},
+		{"how do I stop a reminder", "automations"},
+		// A change refused at save time, and a finished reminder renamed: asked
+		// by somebody who moved a reminder and found it still finished.
+		{"I moved my reminder later but it still says finished", "automations"},
+		{"why was my change to the reminder not saved", "automations"},
+		{"can I rename a finished reminder", "automations"},
+		// The two clocks, asked apart: how often a watch looks, which is its own
+		// rhythm now rather than one figure for everything, and the rhythm
+		// somebody names when they want the thing to stop.
+		{"how often does my watch check", "automations"},
+		{"stop the thing that runs every hour", "automations"},
 		// Asked by somebody who has not set a key yet and wants to know whether
-		// the standing side is doing anything at all in the meantime. The answer
-		// is half yes — the walk happens, the judgments do not — and it has to
-		// come from the page rather than be guessed at.
-		{"does the background check run before I set an API key?", "keeping-an-eye"},
+		// anything is happening in the meantime. A reminder needs no model; a
+		// watch's every look ends `couldn't check` until there is a key.
+		{"does the background check run before I set an API key?", "automations"},
 		// The eleventh wave: the ambient side arriving on home. Each of these is
 		// asked by somebody LOOKING at a row they did not expect — a glyph they
 		// have not met, a segment at the foot of the frame, a card that appeared
@@ -2379,18 +2819,23 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// reading it, and where an errand said at home leaves its record. Both
 		// were asked by the first person to use this, and the corpus answered
 		// the first one wrongly — it described a countdown that is now gone.
-		{"how long do I have to answer the card", "keeping-an-eye"},
-		{"where is the record of a reminder I made from home", "keeping-an-eye"},
+		{"how long do I have to answer the card", "automations"},
+		{"where is the record of a reminder I made from home", "asking-from-home"},
 		// Asked in a person's own words after they met their first card and
 		// could not see a way out of it, could not tell what the options meant,
-		// and expected to be able to change the `where ·` band they were being
-		// shown. Every one of these is now on the card itself; the pages say so.
-		{"how do I cancel this card", "keeping-an-eye"},
-		{"I don't understand these options", "keeping-an-eye"},
-		{"what does just once mean", "keeping-an-eye"},
-		{"what kind of standing card is this", "keeping-an-eye"},
-		{"why did it say the reminder was never set up after I said just once", "keeping-an-eye"},
-		{"can I change everywhere to just this project", "standing-orders"},
+		// and expected to be able to change what they were being shown. The card
+		// they meet now is an automation's, and its answers are `1 Save`,
+		// `2 Save and run it now`, `0 Don't save` and `o Change…`; the old
+		// standing card's words are answered where automations.md says what
+		// became of them.
+		{"how do I cancel this card", "automations"},
+		{"I don't understand these options", "automations"},
+		{"what does just once mean", "automations"},
+		{"what kind of standing card is this", "automations"},
+		{"why did it say the reminder was never set up after I said just once", "automations"},
+		// A rule's reach is the memory's own — this project, or everywhere when
+		// it is typed on home — and there is no narrowing an automation.
+		{"can I change everywhere to just this project", "what-i-remember"},
 		// The twelfth wave: answering a question from home. Both are asked by
 		// somebody looking at a `▲` row and wondering whether they have to walk
 		// to the terminal it belongs to — which, for the ordinary answers, they
@@ -2400,7 +2845,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"continue this chat in another terminal", "home"},
 		{"move the conversation to this window", "home"},
 		{"it says open in another window", "home"},
-		// The self-collision wave: the owner's own two sentences on the day a
+		// The self-collision wave: the user’s own two sentences on the day a
 		// plain launch was refused by the engine that was holding the
 		// conversation. The first is what the screen said; the second is what
 		// actually happened next.
@@ -2425,7 +2870,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"how do I bring a conversation back to this window", "home"},
 		// The move wave: the conversation lives in the engine, so a second
 		// terminal opens it rather than asking anybody for it. The first two are
-		// the owner's own words on the day the old road waited ten minutes.
+		// the user’s own words on the day the old road waited ten minutes.
 		{"why does moving a conversation here take so long", "home"},
 		{"it is still running in the other shell can I bring it here", "home"},
 		{"the row says open in the engine", "home"},
@@ -2458,9 +2903,11 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// A reminder made from `ask here` fired into the exchange behind home's
 		// pane and they were never told, sitting two panes away in an ordinary
 		// chat; and every "remind me in 2 mins" opened with a `bash date …` row
-		// they could see and asked about.
-		{"where does my reminder show up when it fires", "keeping-an-eye"},
-		{"why did it run date before setting the reminder", "keeping-an-eye"},
+		// they could see and asked about. An automation's run now draws its line
+		// in the conversation that made it and raises a desktop notification,
+		// and the `automation` tool ends every answer with the time.
+		{"where does my reminder show up when it fires", "automations"},
+		{"why did it run date before setting the reminder", "automations"},
 		// The wave that made an exchange a row that outlives the screen it was
 		// asked on. All three are the person's own words after using `ask here`:
 		// the card was answered for them because looking at another chat closed
@@ -2471,27 +2918,60 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"why is the answer from home showing asterisks and hashes", "asking-from-home"},
 		{"does the ask here pane format the answer", "asking-from-home"},
 		{"can I ask two things from home at once", "asking-from-home"},
-		{"why did it set my reminder for a time that already passed", "keeping-an-eye"},
-		{"why is there no once on my reminder card", "keeping-an-eye"},
+		// The wave that made home's hints name only keys that do what they say.
+		// The pages said `alt+enter` was ask here's second chord, the row's foot
+		// said `enter or tab` when `tab` was the next place, and a narrow pane
+		// dropped the way back to the list first.
+		{"is there a shortcut for ask here", "asking-from-home"},
+		{"does alt+enter ask here", "asking-from-home"},
+		{"why does tab leave home from an ask here row", "keys"},
+		{"how do I leave the ask here pane on a narrow window", "asking-from-home"},
+		// And the box under the pane, which wore home's own sentence, and on a
+		// phone-width window was not drawn at all while it had the keyboard.
+		{"why does the ask here box say type a follow-up", "asking-from-home"},
+		{"I typed in ask here on my phone and nothing showed up", "asking-from-home"},
+		{"ask here on a phone", "asking-from-home"},
+		// A call inside an `ask here` errand that needed the person's ok had
+		// nowhere to be answered: the row said `working` for as long as the
+		// window was open. These are what somebody types looking at that row,
+		// and at the question the pane now draws instead.
+		{"ask here is stuck on working", "asking-from-home"},
+		{"a command in ask here needs my permission", "asking-from-home"},
+		{"how do I approve a command in the ask here pane", "asking-from-home"},
+		// The pane's card owned its digits while a correction was being typed, so
+		// "make it 10" set the reminder up at the `1`; and it took a key pressed
+		// the instant it appeared. What somebody asks after either.
+		{"I typed a new time and it set up the reminder anyway", "asking-from-home"},
+		{"why didn't my key answer the card in ask here", "asking-from-home"},
+		{"why did it set my reminder for a time that already passed", "automations"},
+		{"why is there no once on my reminder card", "automations"},
 		// The e2e suite found the firing that reached a conversation and was
 		// never drawn in it. The page now says what is drawn and when, and this
 		// is the sentence a person types when it looks like nothing happened.
-		{"a reminder fired but nothing showed up in my chat", "keeping-an-eye"},
+		{"a reminder fired but nothing showed up in my chat", "automations"},
 		// The wave that gave a standing card an outright no on the two surfaces
 		// that have no `esc` to spare. Both of these are what a person types
 		// when a card is up and they do not want the thing.
 		{"how do I say no to a reminder from home", "home"},
-		{"how do I decline a standing card", "keeping-an-eye"},
+		{"how do I decline a standing card", "automations"},
 		// The wave that moved the standing card's answers onto the question
 		// block. `esc` on that card used to be the outright no and is *later*
 		// now, and the change chip became a key — both are what a person types
-		// when the hand they learned stops doing what it did.
-		{"I pressed esc on a reminder card and it did not say no", "keeping-an-eye"},
-		{"where did 2 change when or where go on the standing card", "keeping-an-eye"},
-		{"how do I change the time on a standing card", "keeping-an-eye"},
+		// when the hand they learned stops doing what it did. The automation
+		// card kept both: `esc` is later, and `o Change…` is the correction.
+		{"I pressed esc on a reminder card and it did not say no", "automations"},
+		{"where did 2 change when or where go on the standing card", "automations"},
+		{"how do I change the time on a standing card", "automations"},
+		// The wave that gave `automation` its `change` op. Before it the chat
+		// could only propose a second automation beside the first, and the page
+		// said so; these are the sentences a person says to the one they have.
+		{"move my reminder to 5pm", "automations"},
+		{"can you reschedule my water reminder", "automations"},
+		{"why is my old reminder still there after I asked you to change it", "automations"},
 		// The wave that gave the engine on the far machine its own ambient
-		// side. This is what a person asks before they rely on it.
-		{"do reminders work over --host", "keeping-an-eye"},
+		// side. This is what a person asks before they rely on it — and what an
+		// attached window keeps running there now is that machine's automations.
+		{"do reminders work over --host", "running-on-another-machine"},
 		{"where does a reminder I set up over --host actually run", "running-on-another-machine"},
 		// The wave that made home able to answer about money and about the
 		// ambient side being idle. The first is asked by somebody looking at a
@@ -2501,11 +2981,12 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// keep.
 		{"how much has this conversation cost on home", "home"},
 		{"is the ambient side off", "home"},
-		{"how many times did my watch run this week", "keeping-an-eye"},
+		{"how many times did my watch run this week", "automations"},
 		// `●` used to mean only "firing", and only inside the one window doing
-		// it. It is now a marker on disk that every window reads, so a person
-		// can meet the dot without having started anything themselves.
-		{"why does my watch show a filled dot right now", "keeping-an-eye"},
+		// it. An automation's mark is read off the store every window reads, so
+		// a person can meet a running one without having started anything
+		// themselves.
+		{"why does my watch show a filled dot right now", "automations"},
 		// The wave that gave home a phone shape. Three sentences a person types
 		// with the terminal in one hand: what this screen even is at that width,
 		// how to answer another window's question from it, and how to reach a
@@ -2513,50 +2994,137 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"how do I use home on my phone", "home"},
 		{"how do I approve a command from my phone", "home"},
 		{"how do I open a task by tapping", "tasks"},
-		// Background checks are on out of the box now, and the two sentences a
-		// person says about that are the plain question and the plain wish.
-		{"does it run when my terminal is closed", "keeping-an-eye"},
-		// And the same question asked as a fear rather than as a feature, which
-		// the page answered wrongly for as long as the engine has existed.
-		{"if I close this window does the chat stop", "keeping-an-eye"},
-		{"turn off background checks", "keeping-an-eye"},
-		{"i have two copies of codeaf, which one runs the background checks", "keeping-an-eye"},
-		{"two copies of codeaf and my reminders fired twice", "keeping-an-eye"},
-		{"does CODEAF_HOME move the background timer", "keeping-an-eye"},
+		// The background checks that were on out of the box are gone — nothing is
+		// installed on the machine, and an automation runs only while a window is
+		// open — and the two sentences a person says about that are still the
+		// plain question and the plain wish.
+		{"does it run when my terminal is closed", "automations"},
+		// And the same question asked as a fear rather than as a feature: the
+		// conversation itself goes on in its engine when the window closes.
+		{"if I close this window does the chat stop", "home"},
+		{"turn off background checks", "automations"},
+		{"i have two copies of codeaf, which one runs the background checks", "automations"},
+		{"two copies of codeaf and my reminders fired twice", "automations"},
+		{"does CODEAF_HOME move the background timer", "automations"},
+		// App-closed watch with no window and no helper, a key that is missing or
+		// disconnected, the one-shot that must not toast, and a pass the machine
+		// slept through. Each is the question a person asks about an
+		// automation's real limits.
+		{"does a watch keep running with the app closed, is there a helper", "automations"},
+		{"my key is missing or disconnected will my reminder retry", "automations"},
+		{"will a once watch pop a desktop notification or toast", "automations"},
+		{"what happens to a check missed while my computer was off", "automations"},
 		// The wave that gave the ambient side a reach: an order that governs one
 		// chat, one project, or everything. Each of these is what somebody types
 		// looking at the page, at the card's `where` band, or at the one line a
 		// conversation opens with.
-		{"what rules do you have here", "standing-orders"},
-		{"how do I make it always do something", "standing-orders"},
-		{"do you have automations", "standing-orders"},
-		{"what does the standing orders page show", "standing-orders"},
-		{"does this rule apply to all my projects", "standing-orders"},
-		{"not in this project", "standing-orders"},
-		{"why does it say 3 standing orders here", "standing-orders"},
+		// A RULE IS A MEMORY MARKED ALWAYS NOW (what-i-remember.md's `Always`
+		// sections), so the questions about
+		// making one, which rules hold here and how far one reaches are answered
+		// on the memory page. What stood on a clock is an automation, and the
+		// standing page's own words — the page, the count, the line a
+		// conversation opened with — are answered where automations.md says what
+		// became of them.
+		{"what rules do you have here", "what-i-remember"},
+		{"how do I make it always do something", "what-i-remember"},
+		{"do you have automations", "automations"},
+		{"what does the standing orders page show", "automations"},
+		{"does this rule apply to all my projects", "what-i-remember"},
+		{"not in this project", "what-i-remember"},
+		{"why does it say 3 standing orders here", "automations"},
 		{"when does a standing order go off on home", "home"},
 		// The wave that gave a rule with no trigger a shape of its own. These are
 		// the words somebody uses for one before they have heard the word
 		// "standing" at all — a style rule, a convention, a preference — plus the
 		// two questions the shape provokes: how do I set one, and how does it know
 		// I meant always rather than just now.
-		{"always do it this way", "standing-orders"},
-		{"can you remember my coding style rule", "standing-orders"},
-		{"how do I set a standing order", "standing-orders"},
-		{"how does it know I mean always", "standing-orders"},
-		{"is that an instruction or a rule", "standing-orders"},
-		{"our conventions for this repo", "standing-orders"},
+		{"always do it this way", "what-i-remember"},
+		{"can you remember my coding style rule", "what-i-remember"},
+		{"how do I set a standing order", "automations"},
+		{"how does it know I mean always", "what-i-remember"},
+		{"is that an instruction or a rule", "what-i-remember"},
+		{"our conventions for this repo", "what-i-remember"},
+		// And the rule in the words of somebody about to make one, and the
+		// command that makes it.
+		{"how do I make it always use tabs", "what-i-remember"},
+		{"make a rule for this repo", "what-i-remember"},
+		{"/always", "what-i-remember"},
+		{"how do I switch a rule off without forgetting it", "what-i-remember"},
+		{"how many rules ride along in every conversation", "what-i-remember"},
 		// The deliberate gesture and the visible door, in the words of somebody
-		// reaching for them — or noticing that recognition missed.
-		{"how do I force it to be standing", "standing-orders"},
-		// The word nobody on this surface uses and everybody types: there is no
-		// delete, and the page has to be reachable by the two ways somebody asks
-		// for one before they learn that stopping is what it is called.
-		{"delete a standing order", "standing-orders"},
-		{"get rid of a standing order", "standing-orders"},
-		{"how do I make this permanent", "standing-orders"},
-		{"it didn't notice this was a rule and did it once", "standing-orders"},
-		{"can I click keeping an eye on 2", "standing-orders"},
+		// reaching for them — or noticing that recognition missed. The exact
+		// door for something on a clock is `/automations add` now, and for a
+		// rule `/always`.
+		{"how do I force it to be standing", "automations"},
+		// The words somebody types for getting rid of one. An automation has a
+		// real delete — `d`, twice — and the page has to be reachable in the old
+		// words as well as the new.
+		{"delete a standing order", "automations"},
+		{"get rid of a standing order", "automations"},
+		{"how do I make this permanent", "what-i-remember"},
+		{"it didn't notice this was a rule and did it once", "what-i-remember"},
+		{"can I click keeping an eye on 2", "automations"},
+		// THE AUTOMATIONS WAVE (automations.md):
+		// a reminder, scheduled work or a watch, on a clock, only while a codeaf
+		// window is open. Asked the ways people meet them — saying one, typing
+		// one exactly, finding the list, a card in front of them, a line or a
+		// banner they did not expect, what one costs, and what they cannot do.
+		{"what is an automation", "automations"},
+		{"what is the difference between a reminder and a watch", "automations"},
+		{"remind me in 20 minutes", "automations"},
+		{"every weekday at 8:30 run the tests", "automations"},
+		{"can you check something every 15 minutes", "automations"},
+		{"tell me when a new invoice arrives in my mail", "automations"},
+		{"how do I list my automations", "automations"},
+		{"how do I turn off a reminder", "automations"},
+		{"how do I resume a paused automation", "automations"},
+		{"how do I run an automation now", "automations"},
+		{"how do I stop a run that is going", "automations"},
+		{"how do I edit a reminder", "automations"},
+		{"how do I change the time of a reminder", "automations"},
+		{"what does d again deletes it mean", "automations"},
+		{"what does open where it was asked do", "automations"},
+		{"why did I get this reminder", "automations"},
+		{"what did my automation do last week", "automations"},
+		{"what does couldn't check mean", "automations"},
+		{"what does ran out of its 30m mean", "automations"},
+		{"what does codeaf closed before it finished mean", "automations"},
+		{"what does nothing new mean", "automations"},
+		{"what does late mean on an automation", "automations"},
+		{"will my reminder fire if codeaf is closed", "automations"},
+		{"will my reminder run if my laptop is asleep", "automations"},
+		{"can I quit while an automation is running", "automations"},
+		{"why did quitting say an automation is running", "automations"},
+		{"do I get a desktop notification when a reminder goes off", "automations"},
+		{"why no notification for my reminder", "automations"},
+		{"does a reminder cost anything", "automations"},
+		{"how much can one automation run spend", "automations"},
+		{"can I give an automation more time", "automations"},
+		{"how do I write a cron schedule", "automations"},
+		{"what time zone does a schedule use", "automations"},
+		{"can I schedule something on the first of the month", "automations"},
+		{"what does the automation card show", "automations"},
+		{"what does o Change do on the card", "automations"},
+		{"what does save and run it now do", "automations"},
+		{"what is save this automation", "automations"},
+		{"what does /automations add do", "automations"},
+		{"how do I type an automation exactly", "automations"},
+		{"how do I find an automation's id", "automations"},
+		{"is there a phone notification for automations", "automations"},
+		{"can a watch trigger on a webhook", "automations"},
+		{"will an automation run twice", "automations"},
+		{"can an automation set up another automation", "automations"},
+		{"can a task set up a reminder", "automations"},
+		{"does scheduled work run in a worktree", "automations"},
+		{"keep the work on a branch for review", "automations"},
+		{"what is codeaf clock", "automations"},
+		{"what is CODEAF_NO_AUTOMATIONS", "automations"},
+		{"what is the automation_report tool", "automations"},
+		{"where is the automations database", "automations"},
+		{"where did standing orders go", "automations"},
+		{"what happened to /standing", "automations"},
+		{"is my old standing order still there", "automations"},
+		{"do automations work over ssh", "running-on-another-machine"},
 		// The wave that gave home's landed rows an aim. Somebody looking at a
 		// `needs you` row that has sat for four days asks two things — what does
 		// pressing it actually show me, and how do I make it go away — and both
@@ -2596,12 +3164,24 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"why is the home screen empty", "home"},
 		{"what does the dim line under a panel heading mean", "home"},
 		{"how do I move between the columns on home", "home"},
+		// The arrows stopped crossing columns on 2026-09-17, and four pages went
+		// on saying they did; `→` opens the row's verbs and nothing crosses.
+		{"can I walk to the projects column with the arrow keys", "home"},
+		{"do the arrow keys cross columns on home", "places"},
+		{"what does the right arrow do on home", "places"},
+		// And ctrl+e, which the keys page said closed a tab after #1750 made it
+		// the delete confirmation.
+		{"what does ctrl+e do on home", "keys"},
 		{"why is the cursor on my previous chat when I open home", "home"},
 		{"why did home cut off panels on a small terminal", "home"},
 		{"what does 3 more mean on home", "home"},
 		{"how do I expand a panel on home to see the rest", "home"},
 		{"where did the card on home go", "home"},
 		{"where did standing and memory go from the tab bar", "home"},
+		// /help said the numbers came "in the tab bar's own order", and memory is
+		// the fifth word on the bar and `alt+8`.
+		{"why is memory alt+8 when it is fifth on the tab bar", "home"},
+		{"do the alt numbers follow the tab bar", "home"},
 		{"can I stop another window task from home", "home"},
 		{"is there a something is wrong panel", "home"},
 		// The wave that stopped guessing at the terminal's background and asked
@@ -2631,15 +3211,14 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"is a retired tip gone for good", "hints-and-tips"},
 		{"a tip appeared in my conversation after a while", "hints-and-tips"},
 		{"why does the hint only show up when I stop typing", "hints-and-tips"},
-		// The showing rule, and the day the row went blank: asked by the
-		// owner, whose afternoon of stepping through home had spent the table.
+		// Hints count as shown after enough time on screen; exhausted hints leave no row.
 		{"how long does a tip have to be on screen to count", "hints-and-tips"},
 		{"no hints at all any more, home's row is blank", "hints-and-tips"},
 		{"can I search my conversations with memory off", "places"},
 		{"search says what was said is not indexed", "places"},
 
 		// The wave that made the places follow the session's machine. These are
-		// the owner's own sentences, from the report that started it: they
+		// the user’s own sentences, from the report that started it: they
 		// attached over --host, pressed space-space, got one dim line, and said
 		// "i thought we can open multiple terminals and things would just auto
 		// transfer and work". Every one of these has to land somewhere that
@@ -2651,7 +3230,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"whose projects am I looking at over --host", "places"},
 		{"does the tasks page show the other machine's work", "places"},
 		{"the tasks tab showed work that is not on this machine", "places"},
-		{"what does on spark at the end of the tab bar mean", "places"},
+		{"what does on tower at the end of the tab bar mean", "places"},
 		{"which places work over --host", "places"},
 		{"why does spend say this session is on another machine", "places"},
 		{"can I search my old chats over --host", "places"},
@@ -2673,7 +3252,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"I updated codeaf on that machine and it still says the versions differ", "running-on-another-machine"},
 		{"I rebuilt codeaf on my dev box and --host still refuses", "running-on-another-machine"},
 		{"it says the two halves have to be the same build but they are", "running-on-another-machine"},
-		{"it says spark is still running an older codeaf", "running-on-another-machine"},
+		{"it says tower is still running an older codeaf", "running-on-another-machine"},
 		{"how do I stop the thing holding my session on that machine", "staying-on-that-machine"},
 		{"what does codeaf engine --stop do", "staying-on-that-machine"},
 		{"does the session host notice when I rebuild codeaf", "staying-on-that-machine"},
@@ -2687,7 +3266,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"can I tab complete a path for /attach", "attaching-files"},
 		{"where does an attached file go over --host", "attaching-files"},
 		{"I dropped a file and nothing happened", "attaching-files"},
-		// The wave that made a KEYSTROKE-shaped drop land. The owner met both of
+		// The wave that made a KEYSTROKE-shaped drop land. the conversation met both of
 		// these on a real terminal over --host, and both are asked in the words
 		// they used: the refusal they were given, and what they were looking at
 		// when they gave up on it.
@@ -2760,7 +3339,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"is alt the same as option on a mac", "screen"},
 		{"does ctrl+1 go to a place", "keys"},
 
-		// THE OWNER'S OWN WORDS, on the day the jumps were dead everywhere but
+		// the user’s OWN WORDS, on the day the jumps were dead everywhere but
 		// the message box: "option left right and cmd and clicking does not seem
 		// to work". A person reports the KEY they pressed, never the name the
 		// terminal sent it under, so the page has to answer `option+←` and
@@ -2867,7 +3446,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"how do I turn off endpoint routing", "lanes"},
 		// The picker's lanes, asked by somebody who pressed the arrows and saw
 		// nothing move, and by somebody reading `@cloudflare` on the name
-		// (docs/design/lanes-picker/DESIGN.md).
+		//.
 		{"how do I change the host for a model", "lanes"},
 		{"which host am I pinned to", "lanes"},
 		{"left and right arrows in the model picker do nothing", "lanes"},
@@ -2900,6 +3479,115 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// device had been stopped. It cannot any more, and the words a person brings
 		// to that are the two sentences they just read on their own screen.
 		{"it said paired and then that the device was stopped, what happened?", "reaching-this-machine-without-ssh"},
+		// PAIRING ANOTHER COMPUTER, ASKED IN THE WORDS OF SOMEBODY WITH A NEW LAPTOP.
+		// The code, the three words and the one attempt are one page; the verbs
+		// (`/pair`, `codeaf pair`, `/sync`, `/link`, `/laptop`) are how a person
+		// finds it, and none of these asks for the remote-access door.
+		{"how do I use this on my laptop", "use-this-on-another-computer"},
+		{"connect another computer", "use-this-on-another-computer"},
+		{"sync my chats", "use-this-on-another-computer"},
+		{"pair", "use-this-on-another-computer"},
+		{"get my chats on my other computer", "use-this-on-another-computer"},
+		{"move my chats to a new machine", "use-this-on-another-computer"},
+		{"can I use codeaf on two computers", "use-this-on-another-computer"},
+		{"how do I get my chats on my phone", "use-this-on-another-computer"},
+		{"I got a new laptop", "use-this-on-another-computer"},
+		{"log in on another machine", "use-this-on-another-computer"},
+		{"share my conversation with my other computer", "use-this-on-another-computer"},
+		{"what is the code for", "use-this-on-another-computer"},
+		{"the code did not work", "use-this-on-another-computer"},
+		{"I lost my laptop and it had my chats", "use-this-on-another-computer"},
+		{"what does /pair do", "use-this-on-another-computer"},
+		{"what are the three words it shows on both screens", "use-this-on-another-computer"},
+		{"it asks y / n about a device, what do I answer", "use-this-on-another-computer"},
+		{"someone typed a wrong code, new code", "use-this-on-another-computer"},
+		{"how many tries does a pairing code get", "use-this-on-another-computer"},
+		{"does the relay see my chats when I pair", "use-this-on-another-computer"},
+		{"can I use my own relay to pair", "use-this-on-another-computer"},
+		{"sync is off (CODEAF_SYNC_URL=off); pairing needs a sync address", "use-this-on-another-computer"},
+		{"does revoking a device take my chats back", "use-this-on-another-computer"},
+		// LOCKING OUT A LOST COMPUTER FOR GOOD, ASKED BY SOMEBODY WHO READ THAT
+		// REVOKING IS NOT ENOUGH. The words are the wish (lock it out, make it
+		// useless), the verb they will have met (rotate), and the worry (what does
+		// the stolen one still have).
+		{"my laptop was stolen and I want it locked out for good", "lock-out-a-lost-computer"},
+		{"codeaf identity rotate", "lock-out-a-lost-computer"},
+		{"how do I rotate my identity", "lock-out-a-lost-computer"},
+		{"make a new identity so the stolen computer cannot read my new chats", "lock-out-a-lost-computer"},
+		{"what does a stolen computer still keep after I rotate", "lock-out-a-lost-computer"},
+		{"do I have to change my provider keys after a rotation", "lock-out-a-lost-computer"},
+		{"it says this identity was already rotated", "lock-out-a-lost-computer"},
+		{"a rotation stopped half way, what now", "lock-out-a-lost-computer"},
+		{"what does /laptop do", "use-this-on-another-computer"},
+		{"how do I move my identity to another machine without a relay", "use-this-on-another-computer"},
+		{"no pairing is waiting under 42", "use-this-on-another-computer"},
+		{"what does codeaf pair do", "use-this-on-another-computer"},
+		{"what does the relay store about me", "relay-what-it-stores-and-sees"},
+		{"can the relay operator read my chat titles", "relay-what-it-stores-and-sees"},
+		{"what metadata can the relay see, like my IP address", "relay-what-it-stores-and-sees"},
+		{"is there a hosted relay or do I run my own", "relay-hosted-or-your-own"},
+		{"how do I set CODEAF_SYNC_URL", "relay-hosted-or-your-own"},
+		{"codeaf relay --listen --store how do I run my own relay", "relay-hosted-or-your-own"},
+		{"is there a docker image for the relay", "relay-hosted-or-your-own"},
+		{"is there a storage limit on the relay", "relay-limits-and-refusals"},
+		{"how much sync space am I using", "relay-limits-and-refusals"},
+		{"how close am I to the relay limit", "relay-limits-and-refusals"},
+		{"how big is my relay storage", "relay-limits-and-refusals"},
+		{"why does my chat not sync and say nothing, is the relay full", "relay-limits-and-refusals"},
+		{"what is the limit on new identities from one network", "relay-limits-and-refusals"},
+		{"the chat says your sync space is full", "relay-limits-and-refusals"},
+		{"my sync space is full, how do I free it?", "relay-limits-and-refusals"},
+		{"does deleting a chat free sync space?", "relay-limits-and-refusals"},
+		{"the relay is asking this computer to slow down", "relay-limits-and-refusals"},
+		{"I lost all my computers, can I recover my chats", "losing-every-device"},
+		{"is there a codeaf identity rotate", "losing-every-device"},
+		{"I typed the code on the first screen and nothing happened", "use-this-on-another-computer"},
+		// THE CROSS-COMPUTER FEATURES, ASKED IN A PERSON'S OWN WORDS: quiet first
+		// launch, the link and its token, the devices list, taking a chat back, what a
+		// move carries, and memory across computers.
+		{"is my code sent anywhere before I pair", "use-this-on-another-computer"},
+		{"does codeaf send anything before I pair a second computer", "use-this-on-another-computer"},
+		{"what does sync is waiting until another machine is added mean", "use-this-on-another-computer"},
+		{"what is the https codeaf.agentfield.ai/p link", "add-or-remove-a-computer"},
+		{"what is the bare token for pairing a headless server", "add-or-remove-a-computer"},
+		{"how do I pair a server with no browser", "add-or-remove-a-computer"},
+		{"how do I approve a new computer from a terminal", "add-or-remove-a-computer"},
+		{"why does it say running on build-box offline", "home"},
+		{"what does the offline holder mean when I try to continue a chat", "continuing-a-chat-on-another-computer"},
+		{"what does leave it there do", "continuing-a-chat-on-another-computer"},
+		{"when was a device last seen", "add-or-remove-a-computer"},
+		{"what does the removed computer see after I remove it", "add-or-remove-a-computer"},
+		{"can I remove a device from settings", "add-or-remove-a-computer"},
+		{"where are my computers in the settings page", "add-or-remove-a-computer"},
+		{"how do I revoke a computer in settings", "add-or-remove-a-computer"},
+		{"add another device from settings", "add-or-remove-a-computer"},
+		{"what happens to node_modules when I move a chat", "home"},
+		{"are my job logs moved with the chat", "home"},
+		{"does the task history come with the chat to another computer", "home"},
+		{"do kept branches come along when I move a chat", "home"},
+		{"does my spend move with a chat to another computer", "home"},
+		{"do my usage numbers sync between computers", "home"},
+		{"two files with the same name in different case after a move", "home"},
+		{"a folder was left out of the move because it could not be read", "home"},
+		{"how do I take a chat back from my other computer", "continuing-a-chat-on-another-computer"},
+		{"what happens if two computers continue the same chat at once", "continuing-a-chat-on-another-computer"},
+		{"which computer coordinates cluster status cluster lead", "continuing-a-chat-on-another-computer"},
+		{"how does a delegated worker claim an assignment or run parallel tasks", "continuing-a-chat-on-another-computer"},
+		{"will an interrupted worker replay tools after a crash or reassignment", "continuing-a-chat-on-another-computer"},
+		{"can a worker access all my chats or approve pairing", "continuing-a-chat-on-another-computer"},
+		{"worker restarts draining and learner metadata visibility", "continuing-a-chat-on-another-computer"},
+		{"why does it say this chat is arriving", "continuing-a-chat-on-another-computer"},
+		{"does /remember work on my other computer", "what-i-remember"},
+		{"are my memories shared across computers", "what-i-remember"},
+		{"too many pairing attempts from this network", "relay-limits-and-refusals"},
+		{"this computer was revoked what does it say", "add-or-remove-a-computer"},
+		{"how do I use my own relay instead of the hosted one", "relay-hosted-or-your-own"},
+		{"where does sync go by default", "relay-hosted-or-your-own"},
+		{"the pairing link says it ran out before anyone approved it", "add-or-remove-a-computer"},
+		{"the link says that request was already answered", "add-or-remove-a-computer"},
+		{"it says the check number does not fit that device", "add-or-remove-a-computer"},
+		{"how many pairing links can I make in an hour", "add-or-remove-a-computer"},
+		{"why is my memory missing on the new laptop", "what-i-remember"},
 		// THE TERMINAL VERBS. Six of them — `why`, `notebook`, `competence`,
 		// `services`, `wake` and `rebuild` — were in no page at all, so a person
 		// who asked the chat how to see what a piece of work did was answered by
@@ -2907,6 +3595,31 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		// gate that would have caught the omission is
 		// TestTheChatManualMentionsEveryVerbTheCommandLineAnswersTo.
 		{"can I run this without the chat", "running-from-the-terminal"},
+		{desktopHomebrewQuestion, "running-from-the-terminal"},
+		{"how do I stop an automation asking before every run", "running-from-the-terminal"},
+		{"what does Go, and stop asking do on a standing order", "running-from-the-terminal"},
+		{"trust my standing order when I agree to it so its first run does not ask", "running-from-the-terminal"},
+		{"my hourly order has a run waiting for my go, will it ask again every hour", "running-from-the-terminal"},
+		{"I trusted an order while a run was waiting for my go, what happens to that run", "running-from-the-terminal"},
+		{"how do I list my chats on every machine from the terminal", "running-from-the-terminal"},
+		{"codeaf cell list --all", "running-from-the-terminal"},
+		{"a chat is running on my other computer how does home show it", "home"},
+		{"what does tower offline mean on a chat row", "home"},
+		{"home says other machines unreachable", "home"},
+		{"how do I turn on sync between my machines", "running-from-the-terminal"},
+		{"what is CODEAF_SYNC_URL", "running-from-the-terminal"},
+		{"how often does sync send my turns CODEAF_SYNC_INTERVAL_MS", "running-from-the-terminal"},
+		{"cell list says sync is off", "running-from-the-terminal"},
+		{"where are my chats stored", "use-this-on-another-computer"},
+		{"how do I turn off sync", "use-this-on-another-computer"},
+		{"how do I self-host the relay", "use-this-on-another-computer"},
+		{"is my code private when my chats sync", "use-this-on-another-computer"},
+		{"which relay do my chats sync through by default", "use-this-on-another-computer"},
+		{"how do I continue a chat here that my other computer left", "home"},
+		{"what does last durable turn ago up to turns may still be on tower mean", "home"},
+		{"my unsaved edits here were kept as turns", "home"},
+		{"how do I discard the turns from a branch row", "home"},
+		{"can I merge a branch from another machine", "home"},
 		{"how do I update codeaf to the latest version", "running-from-the-terminal"},
 		{"how do I install the latest dev build beside my codeaf", "running-from-the-terminal"},
 		{"what is devaf", "running-from-the-terminal"},
@@ -2923,6 +3636,15 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"how do I update codeaf", "running-from-the-terminal"},
 		{"update codeaf", "running-from-the-terminal"},
 		{"it says a new version is out every time I start", "running-from-the-terminal"},
+		// The launch that installs a release and starts on it before the chat
+		// opens, in the words of somebody who just watched it happen — and of
+		// somebody who wants it to stop, or to stay on the version they have.
+		{"does codeaf update itself automatically", "running-from-the-terminal"},
+		{"why did codeaf restart on a new version when I opened it", "running-from-the-terminal"},
+		{"how do I stop codeaf from updating itself", "running-from-the-terminal"},
+		{"pin codeaf to an older version", "running-from-the-terminal"},
+		{"how do I stay on an old version of codeaf", "running-from-the-terminal"},
+		{"will my devaf update itself", "running-from-the-terminal"},
 		// The ending #593 added, in the words somebody meets it in: on the
 		// stderr line they have just read, on the word in `--json`, and on the
 		// exit code they are staring at with a perfectly good answer above it.
@@ -2959,6 +3681,9 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"use my codex plan", "models-and-cost"},
 		// #1383 and #1391: what a Codex model holds, and who answered it.
 		{"what context window does a codex model have", "models-and-cost"},
+		// DeepSeek's own API reads its own thinking field, and the page that
+		// says which word each rung sends is the one a person asking must reach.
+		{"does max thinking work on deepseek direct", "models-and-cost"},
 		{"which server answered my codex request in the call lines", "sessions-and-rewind"},
 		{"connect from the terminal without opening the chat", "running-from-the-terminal"},
 		{"how do I read a plan file back as a table", "running-from-the-terminal"},
@@ -2975,6 +3700,9 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"what happens to a running chat when I close its tab", "screen"},
 		{"what does keep running do", "screen"},
 		{"what is the difference between keep running and stop work", "screen"},
+		{"can my dev server stay up after the turn", "kept-running"},
+		{"what does allow never restart mean", "kept-running"},
+		{"how often is my dev server health checked", "kept-running"},
 		{"k doesn't do anything on the close tab card any more", "screen"},
 		{"how do I close a tab without stopping the work", "screen"},
 		// ctrl+r in /model (internal/tui3's modelrefresh.go), asked the ways
@@ -3069,10 +3797,325 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"why the setup examples change every three seconds", "getting-started"},
 		{"asking what a quoted /task command does", "commands"},
 		{"how to turn telemetry off now", "running-from-the-terminal"},
+		// THE CHECKED-RESULTS MAP, asked the way somebody choosing a model asks it.
+		{"which model passes its tests most often", "running-from-the-terminal"},
+		{"what has each model proven with checks", "running-from-the-terminal"},
 		{"where are my cleared drafts", "commands"},
 		{"what does /workspace path do", "commands"},
+		// A DROP DELETES THE JOB'S LOCAL WORK, asking first when there is some,
+		// and a start checks the one issue on GitHub.
+		{"bring back a dropped factory job", "factory"},
+		{"what happens to a running factory job when I quit codeaf", "factory"},
+		{"send work to the factory from Jira", "factory"},
+		{"how do I connect GitHub in the app without Terminal", "factory"},
+		{"what does the one-time code for GitHub sign-in mean", "factory"},
+		{"which permissions does a GitHub token for the factory need", "factory"},
+		{"how do I add a factory job from a script", "factory"},
+		{"what does POST /api/intake take", "factory"},
+		{"codeaf factory add", "factory"},
+		{"can I send work to the factory with curl or Zapier", "factory"},
+		{"what is running in the factory and what did we ship today", "factory"},
+		{"what is the factory manager in the factory team", "factory"},
+		{"the factory manager says my job is following its pull request", "factory"},
+		{"start the oldest p1 job", "factory"},
+		{"the manager said nothing was waiting but merge pull request was on screen", "factory"},
+		{"why is there a step called immediately in my job", "factory"},
+		{"the manager refused to add my step, it says it has no name of its own", "factory"},
+		{"I sent the same ticket twice to the factory", "factory"},
+		{"will my go-ahead start jobs when the app is closed", "factory"},
+		{"why did a job not start after the job it waits on merged", "factory"},
+		{"rules for every repository in the factory", "factory"},
+		{"make the factory ask before it touches auth", "factory"},
+		{"why did Auto stop at the plan saying a rule asks first", "factory"},
+		// WHO MAY PASS AN APPROVE STEP, asked the way an owner asks it.
+		{"make only a person able to approve the plan", "factory"},
+		{"let the manager pass the approval when the plan touches few files", "factory"},
+		{"who passed the approve step and when", "factory"},
+		{"stop the plan from changing the pipeline steps", "factory"},
+		{"send Jira tickets to a repository with a routing rule", "factory"},
+		{"route inbox work to a pipeline and start it by itself", "factory"},
+		{"make a new pipeline for docs jobs", "factory"},
+		// Contract P4: These questions must find the factory's pipeline guidance.
+		{"my factory.yaml pipeline is ignored", "factory"},
+		{"jobs run the built-in steps instead of my pipeline", "factory"},
+		{"what is the issues key in factory.yaml", "factory"},
+		{"reuse a pipeline across repos", "factory"},
+		{"where are my pipelines kept", "factory"},
+		{"which pipeline wins, the repo's or the library's", "factory"},
+		{"does priority change which factory job runs next", "factory"},
+		{"why did a newer p0 job run before the older ones", "factory"},
+		{"who can change the routing rules", "factory"},
+		{"can a routing rule ask the AI whether a ticket is a small bug fix", "factory"},
+		{"what does couldn't judge mean on a job", "factory"},
+		{"test these rules before saving them", "factory"},
+		{"make the factory start issues by itself", "factory"},
+		{"can an AI filter decide which tickets the factory starts", "factory"},
+		{"what does the factory filter charge on spending", "factory"},
+		{"what does pick up issues do", "factory"},
+		{"my Jira ticket says waiting for a repository, how do I give it one", "factory"},
+		{"a routing rule says the repository has no pipeline", "factory"},
+		{"do routing rules still work with pick up issues off", "factory"},
+		{"swap a queued job's pipeline", "factory"},
+		{"does dropping a factory job delete its branch", "factory"},
+		{"drop a factory job that has uncommitted changes", "factory"},
+		{"the factory says my issue was closed on GitHub so it wasn't started", "factory"},
+		{"check GitHub now in the factory", "factory"},
+		// A STOP IS A FACT ON THE JOB, and a start after it begins again.
+		{"I stopped a factory job, what happens when I start it again", "factory"},
+		{"undo a stop of a factory job", "factory"},
+		{"run again a stopped factory job", "factory"},
+		{"the factory says my job was dropped, can it be restarted", "factory"},
+		// BRING BACK IS A FRESH START: the earlier conversation is deleted.
+		{"I brought back a dropped factory job and the old conversation is still there", "factory"},
+		// A RUN CLONES A REPOSITORY IT HAS NO CHECKOUT OF, and a start is
+		// refused only when it cannot.
+		{"the factory says my repository isn't checked out on this machine", "factory"},
+		{"does the factory clone a private repository it has no checkout of", "factory"},
+		{"factory start refused, not checked out, connect GitHub so the factory can clone it", "factory"},
+		// A HOLD SAYS ITS REASON, and the runner without GitHub says what waits.
+		{"why is my agent-ready issue held and not starting", "factory"},
+		{"what does Held at import mean on an issue", "factory"},
+		{"the issue says Held: pick-up is off", "factory"},
+		{"the Computers page says GitHub isn't connected", "factory"},
+		{"does the runner work before I connect GitHub", "factory"},
+		// WHAT A STEP FOUND REACHES THE STEPS AFTER IT: the plan whole, the
+		// files it names, every claim so far.
+		// JIRA TICKETS ARE WORK: connected with an API token and a JQL, polled,
+		// matched to a repository through the jira-project label, answered with
+		// a comment carrying the pull request's link.
+		{"how do I connect Jira to the factory", "factory-jira"},
+		{"can Jira tickets become factory jobs", "factory-jira"},
+		{"which Jira tickets does the factory pick up", "factory-jira"},
+		{"what JQL should I write for the factory", "factory-jira"},
+		{"will codeaf comment on the Jira ticket with the PR link", "factory-jira"},
+		{"how do I disconnect Jira", "factory-jira"},
+		{"does the Jira connection use webhooks", "factory-jira"},
+		{"send one Jira project to one repository", "factory-jira"},
+		{"what does Jira priority Highest become in the factory", "factory-jira"},
+		{"does codeaf work with Jira Server or Data Center", "factory-jira"},
+		// ASK AI IN THE JOBS SEARCH BAR: by meaning, two passes, a cost before
+		// it runs, saved as a view whose refresh reuses its answers.
+		{"can the factory search find issues by meaning, not just title words", "factory-ai-search"},
+		{"find all jobs related to exports with AI", "factory-ai-search"},
+		{"how does the AI search decide an issue matches", "factory-ai-search"},
+		{"what does an AI search of the jobs cost", "factory-ai-search"},
+		{"is there a spending cap or limit on an AI search", "factory-ai-search"},
+		{"save an AI search as a view", "factory-ai-search"},
+		{"does a saved AI view check new issues by itself", "factory-ai-search"},
+		// THE TRIGGER API: AgentField only, a message from outside read
+		// as a comment, the status of a job: none of it is an HTTP door or a
+		// webhook any more, and every one is answered by AgentField's page.
+		{"how do I connect my own tool to the factory", "factory-agentfield"},
+		{"can I add an AgentField trigger from the app", "factory-agentfield"},
+		{"route jobs to an AgentField reasoner with no repository", "factory-agentfield"},
+		{"is there an SDK for the factory", "factory-agentfield"},
+		{"send a comment to a job from outside", "factory-agentfield"},
+		{"the engine restarted, did my AgentField execution fail", "factory-agentfield"},
+		{"how does my tool add more details to a factory job it filed", "factory-agentfield"},
+		{"check the status of a factory job from my script", "factory-agentfield"},
+		{"set a webhook for a source", "factory-agentfield"},
+		{"which webhook events does the factory send", "factory-agentfield"},
+		{"how do I verify the factory webhook signature", "factory-agentfield"},
+		{"what happens if my webhook endpoint is down", "factory-agentfield"},
+		{"can I give a tool a token that only files its own tickets", "factory-agentfield"},
+		// THE FACTORY IS AN AGENTFIELD NODE: AgentField's triggers are its
+		// intake, translated per source, completed with the pull request.
+		{"how do I connect AgentField to the factory", "factory-agentfield"},
+		{"can I approve an AgentField plan from a team factory on another computer", "factory-agentfield"},
+		{"answer an AgentField approval from a desk attached to a remote factory", "factory-agentfield"},
+		{"register the factory on the AgentField control plane", "factory-agentfield"},
+		{"can a Linear issue start a factory job through AgentField", "factory-agentfield"},
+		{"trigger factory work from Sentry", "factory-agentfield"},
+		{"can a Slack message become a factory job", "factory-agentfield"},
+		{"can a pipeline step run a reasoner on AgentField", "factory-agentfield"},
+		{"approve the plan an AgentField run asks about", "factory-agentfield"},
+		{"why did my AgentField step fail and open no pull request", "factory-agentfield"},
+		// THE APP'S EDITOR GIVES AN AGENTFIELD STEP ITS INPUT (WorkAF r10).
+		{"how do I set plan_review on an AgentField step in the pipeline editor", "factory-agentfield"},
+		{"give a reasoner a field the job does not fill in the app", "factory-agentfield"},
+		{"merge says no approved commit is recorded for my AgentField job", "factory-agentfield"},
+		{"ask for changes to the AgentField plan", "factory-agentfield"},
+		{"an AgentField step asked a question, who answers it", "factory-agentfield"},
+		{"why do the parallel AgentField steps all have the same name", "factory-agentfield"},
+		{"does an AgentField cron trigger make a job", "factory-agentfield"},
+		{"why didn't my AgentField trigger make a job", "factory-agentfield"},
+		{"what source name does AgentField work get in routing rules", "factory-agentfield"},
+		{"does the AgentField execution get the pull request link", "factory-agentfield"},
+		{"what happens to a GitHub webhook from AgentField", "factory-agentfield"},
+		{"how is the AgentField node protected, does it check a secret", "factory-agentfield"},
+		{"add an AgentField trigger that targets the factory", "factory-agentfield"},
+		{"disconnect AgentField", "factory-agentfield"},
+		{"can a routing rule run jobs on the organization's own agent", "factory-agentfield"},
+		{"does the factory write step see the whole plan", "factory-stage-conversations"},
+		{"does the proof step know what earlier steps claimed", "factory-stage-conversations"},
+		{"ask the manager for changes to a waiting plan", "factory-stage-conversations"},
+		{"how do I search my tasks or filter them by state", "organization-workstream-tasks"},
+		{"where did Add a step go on a task", "organization-workstream-tasks"},
+		{"what is in a task's more menu", "organization-workstream-tasks"},
+		{"how do I add a task by hand in a workstream", "organization-workstream-tasks"},
+		{"Afi's draft came out as one line with Open instead of a comment", "organization-workstream-tasks"},
+		// BLIND PASS-THROUGH: with hosted sync storage off a chat still moves between
+		// paired computers while both are running codeaf. The words are the wish
+		// (move it without storage), the worry (does the other one have to be on),
+		// the refusal sentence they will read, and the one row that looks wrong.
+		{"can I move a chat without sync storage", "continuing-a-chat-on-another-computer"},
+		{"does my other computer need to be on to continue a chat", "continuing-a-chat-on-another-computer"},
+		{"how do I turn off blind pass-through", "continuing-a-chat-on-another-computer"},
+		{"why does a chat show as untitled on my other computer", "continuing-a-chat-on-another-computer"},
+		{"continue here says another computer is not on right now", "continuing-a-chat-on-another-computer"},
+		{"what is blind pass-through mode", "continuing-a-chat-on-another-computer"},
+		{"CODEAF_PASSTHROUGH", "continuing-a-chat-on-another-computer"},
+		{"can a third computer take a chat from my second one while the first is off", "continuing-a-chat-on-another-computer"},
+		{"what still waits for sync storage approval when blind pass-through is on", "continuing-a-chat-on-another-computer"},
+		{"does the sync service store my chat when I move it without sync storage", "relay-what-it-stores-and-sees"},
+		{"does the relay keep my chats if I don't have sync storage", "relay-what-it-stores-and-sees"},
+		{"what does the sync storage is off notice in a chat say when blind pass-through is on", "starting-codeaf"},
+		{"does the blind pass-through switch still apply on a computer that already shared a chat", "continuing-a-chat-on-another-computer"},
+		{"why can't I move a chat when my other computer is off", "continuing-a-chat-on-another-computer"},
+		{"move a chat to my other computer without sync storage approval", "continuing-a-chat-on-another-computer"},
+		// THE CHAT'S SECRET FILES MOVE WITH IT BY BLIND PASS-THROUGH. The wish (do
+		// they come), the worry (is a secret leaving my computer), and the symptom a
+		// person sees first: git on the second computer lists the .env files as
+		// deleted. The page that answers all three is the continuing-a-chat guide.
+		{"do my .env files move to my other computer", "continuing-a-chat-on-another-computer"},
+		{"will my secrets come with the chat without sync storage", "continuing-a-chat-on-another-computer"},
+		{"why does git show my env files deleted after I moved a chat", "continuing-a-chat-on-another-computer"},
+		{"are my .env files sent through the sync service when sync storage is off", "continuing-a-chat-on-another-computer"},
+		// What the sync service is told about a chat in pass-through, and the one
+		// verb that waits for storage because it would leave message text there.
+		{"what does the sync service record about my chat in blind pass-through", "relay-what-it-stores-and-sees"},
+		{"does the sync service see my chat title or folder name when I move a chat without sync storage", "relay-what-it-stores-and-sees"},
+		{"why can't I message a chat on another computer while sync storage is off", "desktop-sync"},
+		{"Sync storage is off for this account, so a message can't wait for another computer", "desktop-sync"},
+		// The organization's own relay (organization-relay.md): the team stack runs
+		// one, `codeaf pair --org` looks it up, and a relay named outright still wins.
+		{"does my organization run its own relay", "organization-relay"},
+		{"what is a self-hosted team relay", "organization-relay"},
+		{"how do I pair my computers through my company's relay", "organization-relay"},
+		{"what does codeaf pair --org do", "organization-relay"},
+		{"pair --org says my organization does not run a relay for my computers", "organization-relay"},
+		{"how do I make my team's hosted stack run a relay for everyone in it", "organization-relay"},
+		{"what is CODEAF_ORG_RELAY_URL", "organization-relay"},
+		{"does my organization's relay keep my chats", "organization-relay"},
+		{"can a stranger use my team's relay", "organization-relay"},
+		{"can I still use my own relay if my organization has one", "organization-relay"},
+		// Remote control (internal/manual/chat/remote-control.md): working in a chat
+		// another of the person's computers is running, without moving it.
+		{"how do I see my chat from my other computer", "remote-control"},
+		{"can I drive a chat on my desktop from my laptop without moving it", "remote-control"},
+		{"open a chat that is running on another computer live", "remote-control"},
+		{"why can't I type in a chat that is running on my other computer", "remote-control"},
+		{"what does watch only mean", "remote-control"},
+		{"who has the keyboard when two computers have the same chat open", "remote-control"},
+		{"my desktop went offline while I was looking at its chat", "remote-control"},
+		{"my live view says my desktop turned remote control off", "remote-control"},
+		{"does remote control work when relay storage is off", "remote-control"},
+		{"how do I stop my laptop from controlling my desktop's chats", "remote-control"},
+		{"can the relay read what I type on my other computer", "remote-control"},
+		{"why was I disconnected after ten minutes", "remote-control"},
+		{"it says daily limit and watch only", "remote-control"},
+		{"how do I turn remote control on", "remote-control"},
+		{"what is the difference between remote control and move here", "remote-control"},
+		{"can my laptop answer a question that is waiting on my desktop", "remote-control"},
+		{"remote control says restart codeaf on the other computer", "remote-control"},
+		{"do I need to restart codeaf after I turn remote control on", "remote-control"},
+		{"I turned remote control on in settings but enter still asks to move the chat", "remote-control"},
+		{"does remote control work for the chats in my organization", "remote-control"},
+		{"my organization's chat is open on two of my computers and I cannot tell which one has the keyboard", "remote-control"},
+		{"my codeaf chat --org window lost its connection when my laptop went to sleep", "organization-hosted-sessions"},
+		{"in a shared hosted chat who is typing right now", "organization-hosted-sessions"},
+		{"after I open a chat live from my other computer Home's project is a folder that does not exist on this computer", "remote-control"},
+		{"does opening a chat live change the project on home", "remote-control"},
+		{"is remote control the same as codeaf serve and --at", "remote-control"},
+		// The direct road (the same page): two computers on one network connect
+		// without the relay, what /status says, and the switches that govern it.
+		{"does my remote view go through the relay", "remote-control"},
+		{"can my two computers connect directly", "remote-control"},
+		{"how do I see if remote control is direct", "remote-control"},
+		{"make remote control only use the relay", "remote-control"},
+		{"what is STUN and does codeaf contact Google", "remote-control"},
+		{"why does status say live direct", "remote-control"},
+		{"does remote control work on a network that blocks UDP", "remote-control"},
+		// The desktop's own switch (desktop-sync.md): where it is and why it says restart.
+		{"how do I turn on remote control in the desktop app", "desktop-sync"},
+		{"the Remote control switch in the desktop settings says restart", "desktop-sync"},
+		{"Remote control is set by CODEAF_REMOTE_CONTROL and the switch is greyed out", "desktop-sync"},
+		// The keyboard of a chat the desktop runs (desktop-sync.md): who is typing, and Type here.
+		{"my desktop chat says Typing from another computer now and I can't type", "desktop-sync"},
+		{"how do I take the keyboard back in the desktop app from my other computer", "desktop-sync"},
+		{"what does the Type here button do in the desktop", "desktop-sync"},
+		// A new chat on another computer's Home (remote-control.md): when the row first appears.
+		{"my new chat does not show on my other computer while its first message is still running", "remote-control"},
+		{"when does a chat appear on my other computer's Home with remote control on", "remote-control"},
+		// Sharing and moving inside an organization: roles, grants, the
+		// operator's policy, a shared chat read-only, move against share, an
+		// expiry, and Afi's pane and a task's conversation as sessions.
+		{"can I share a chat with a teammate so they can read it", "organization-sharing"},
+		{"what is the difference between the view comment edit and full roles", "organization-sharing"},
+		{"who can change the organization's sharing rules", "organization-sharing"},
+		{"does the operator see a chat I shared with only one person", "organization-sharing"},
+		{"can the person I shared my chat with type into it", "organization-sharing"},
+		{"is moving a chat the same as sharing it", "organization-sharing"},
+		{"move my chat from my space into a workstream", "organization-sharing"},
+		{"why can't I move a chat that is answering me", "organization-sharing"},
+		{"can someone I shared my chat with move it to another workstream", "organization-sharing"},
+		{"how do I let people with manage permission move chats in the organization policy", "organization-sharing"},
+		{"can I give someone access until a date, and what happens when it ends", "organization-sharing"},
+		{"can I share my Afi pane with someone in the organization", "organization-sharing"},
+		{"what is a grant on a workstream and who may add one", "organization-sharing"},
+		{"are my chats private by default in a shared workstream", "organization-sharing"},
+		{"can other people in the workstream see the title of my chat", "organization-sharing"},
+		{"how do I make a bot token for a script that calls the organization server", "organization-sharing"},
+		{"can a bot do more than the person who made it", "organization-sharing"},
+		{"what happens to a bot when its creator is removed from the organization", "organization-sharing"},
+		{"does a request from the server's own computer have to sign in on a team factory", "factory"},
+		{"what does loopback_trust do", "factory"},
+		{"is a request through a reverse proxy on the same machine treated as local", "factory"},
+		{"can a runner on the same machine as my team server attach without a token", "factory"},
+		{"my new repository is not in Add repos, I created it on GitHub just now", "factory"}, // Contract M1.
+		// Joining, living in and hosting an organization, in the words of the
+		// person who joins one and of the person who runs one.
+		{"can my admin read my chats", "organization-hosted-sessions"},
+		{"can a hosted chat reach the cloud metadata address", "organization-hosted-sessions"},
+		{"can a chat on the organization's server connect to other services on my network", "organization-hosted-sessions"},
+		{"can a hosted chat reach other machines on my company network", "organization-hosted-sessions"},
+		{"is there a disk or memory limit for each hosted chat", "organization-hosted-sessions"},
+		{"why can't my hosted chat run pytest or pip install", "organization-hosted-sessions"},
+		{"what tools does a hosted chat have installed", "organization-hosted-sessions"},
+		{"does a factory job count toward the organization's spending limit", "organization-hosted-sessions"},
+		{"why is the spend table lower than my openrouter bill", "organization-hosted-sessions"},
+		{"what happens to the shares someone holds when I remove them from the organization", "inviting-people"},
+		{"what happens to a person's chats when I remove them while the chat machine is down", "organization-hosted-sessions"},
+		{"why does my chat say it is already making as many requests as it may at once", "organization-hosted-sessions"},
+		{"can a bot with view scope start a hosted chat", "organization-hosted-sessions"},
+		{"can my company's IT see my conversations in the organization", "organization-hosted-sessions"},
+		{"who pays for a shared chat", "organization-hosted-sessions"},
+		{"who pays for a chat I shared with a teammate", "organization-hosted-sessions"},
+		{"how do I join my company's codeaf", "organization-start"},
+		{"I got an invite link from my company, what do I do with it", "organization-start"},
+		{"how do I switch between my personal account and my company's organization", "organization-hosted-sessions"},
+		{"does a chat I start in the organization's window run on my laptop", "organization-hosted-sessions"},
+		{"what happens to my chat if the organization's server is down", "organization-hosted-sessions"},
+		{"can the organization see the chats in my personal account", "organization-hosted-sessions"},
+		{"how do I host my own codeaf organization with docker compose", "organization-start"},
+		{"can I run the organization's server on Railway", "organization-start"},
+		{"where is the operator's guide for running an organization", "organization-start"},
+		{"how do I give a teammate read-only access to my hosted chat", "organization-hosted-sessions"},
+		{"can a teammate send messages in my chat while I am using it", "organization-hosted-sessions"},
+		{"what is the sandbox around a hosted chat", "organization-hosted-sessions"},
+		{"can I add my own API key to the organization's chats", "organization-hosted-sessions"},
+		// The Compose walk as a stranger: a person with no desktop app, and an operator with no domain.
+		{"how do I join an organization from the terminal without the desktop app", "organization-hosted-sessions"},
+		{"where do I get the sign-in token for codeaf chat --org", "organization-hosted-sessions"},
+		{"how do I sign in again to my organization from the command line", "organization-hosted-sessions"},
+		{"can I try an organization on one machine without a domain name", "organization-start"},
+
+		// codeaf exec's scratch folders and a person's git status (#1758).
+		{"codeaf exec left .codeaf/trace and .obs as untracked files in my git repository", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
+		{"why does git status show .codeaf after codeaf exec", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},
 	}
 	for _, ask := range asked {
+		page, title, _ := strings.Cut(ask.page, "#")
 		found := Chat().Search(ask.question, DefaultResults)
 		if len(found) == 0 {
 			t.Errorf("%q reaches nothing in the chat manual", ask.question)
@@ -3080,7 +4123,7 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		}
 		var reached bool
 		for _, section := range found {
-			if section.Page == ask.page {
+			if section.Page == page && (title == "" || section.Title == title) {
 				reached = true
 				break
 			}
@@ -3088,25 +4131,218 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		if !reached {
 			pages := make([]string, 0, len(found))
 			for _, section := range found {
-				pages = append(pages, section.Page)
+				name := section.Page
+				if title != "" {
+					name += "#" + section.Title
+				}
+				pages = append(pages, name)
 			}
 			t.Errorf("%q should reach %s; it reached %v", ask.question, ask.page, pages)
 		}
 	}
 }
 
-// #1469: home lists waiting standing orders without their due time. A person
-// asking when one goes off there must reach the correction and the standing
-// place door, not the old promise of a time at the row's right edge.
-func TestHomeStandingOrderQuestionPointsToTheDueTimeDoor(t *testing.T) {
-	const asked = "when does a standing order go off on home"
-	const says = "Home does not show when a waiting order will next go off"
-	for _, section := range Chat().Search(asked, DefaultResults) {
-		if section.Page == "home" && strings.Contains(section.Body, says) {
+// Contract M1: The exact question reaches the recovery steps, and the refresh
+// section explains how a picker request fits with the ordinary cache interval.
+func TestNewRepositoryInAddReposHelp(t *testing.T) {
+	chat := Chat()
+	for _, tc := range []struct {
+		question string
+		heading  string
+		facts    []string
+	}{
+		{
+			"my new repository is not in Add repos, I created it on GitHub just now",
+			"my new repository is not in Add repos",
+			[]string{"restarted", "repository not found"},
+		},
+		{
+			"when does the factory repository list refresh available_read_at",
+			"factory repository list refresh",
+			[]string{"five minutes", "30 seconds", "factory.repos_refresh"},
+		},
+	} {
+		found := false
+		for _, section := range chat.Search(tc.question, DefaultResults) {
+			if section.Page != "factory" || !strings.HasPrefix(section.Title, tc.heading) {
+				continue
+			}
+			found = true
+			for _, fact := range tc.facts {
+				if !strings.Contains(section.Body, fact) {
+					t.Errorf("%q omits %q", section.Title, fact)
+				}
+			}
+			break
+		}
+		if !found {
+			t.Errorf("%q did not reach %q", tc.question, tc.heading)
+		}
+	}
+}
+
+// Contract M1: The Homebrew question reaches the section that explains the login PATH probe.
+func TestTheDesktopAppHomebrewQuestionReachesLoginPathGuidance(t *testing.T) {
+	for _, section := range Chat().Search(desktopHomebrewQuestion, DefaultResults) {
+		if section.Page == "running-from-the-terminal" && strings.Contains(section.Body, "$SHELL -l -c") {
 			return
 		}
 	}
-	t.Fatalf("%q does not reach the home section that directs the reader to the due time", asked)
+	t.Errorf("%q did not reach the desktop login PATH guidance", desktopHomebrewQuestion)
+}
+
+// #1351: a worker given a repository deleted its `.git` and the folder guard let
+// it, because `.git` is inside the folder it was given. The guard now refuses
+// replacing the folder's own git metadata, and the questions a person asks
+// after seeing that, or before trusting `--dir`, must reach the sections that
+// say so: in their words, with the refusal quoted and the shapes named.
+func TestTheGitMetadataQuestionsReachTheSectionsThatRefuseIt(t *testing.T) {
+	asked := []struct {
+		question string
+		page     string
+		title    string
+		says     []string
+	}{
+		{
+			question: "can a task delete my repository's .git",
+			page:     "permissions",
+			title:    "Can a task delete my repository's .git or its history",
+			says:     []string{"is outside your copy", "rm -rf .git", "codeaf do --dir", "git commit", "exits\n**incomplete** (status 2)"},
+		},
+		{
+			question: "can work in a folder delete its .git history",
+			page:     "choosing-a-folder",
+			title:    "Can work in a folder delete its .git",
+			says:     []string{"is outside your copy", "codeaf do --dir", "rm -rf ."},
+		},
+	}
+	for _, ask := range asked {
+		reached := false
+		for _, section := range Chat().Search(ask.question, DefaultResults) {
+			if section.Page != ask.page || !strings.Contains(section.Title, ask.title) {
+				continue
+			}
+			reached = true
+			for _, needle := range ask.says {
+				if !strings.Contains(section.Body, needle) {
+					t.Errorf("%q reached %q but its body omits %q", ask.question, section.Title, needle)
+				}
+			}
+		}
+		if !reached {
+			found := Chat().Search(ask.question, DefaultResults)
+			where := make([]string, 0, len(found))
+			for _, section := range found {
+				where = append(where, section.Page+" · "+section.Title)
+			}
+			t.Errorf("%q does not reach %s · %q; it reached %v", ask.question, ask.page, ask.title, where)
+		}
+	}
+}
+
+// Contract C7: The question about wiping a protected folder reaches the
+// section that explains the hard refusal and the approval of other removals.
+func TestProtectedDeletionQuestionReachesItsPermissionsSection(t *testing.T) {
+	question := "can the agent run rm -rf / or delete my home folder with no Approve button"
+	for _, section := range Chat().Search(question, DefaultResults) {
+		if section.Page != "permissions" || !strings.HasPrefix(section.Title, "Can the agent run rm -rf / or delete my home folder") {
+			continue
+		}
+		for _, phrase := range []string{"every approval mode", "`--yolo`", "`!` commands", "There is no Approve option.",
+			"`rm --no-preserve-root`", "`find ... -delete`", "`rm -rf /var/tmp/x`", "`rm -rf build`"} {
+			if !strings.Contains(section.Body, phrase) {
+				t.Errorf("the protected-deletion section omits %q", phrase)
+			}
+		}
+		return
+	}
+	t.Fatalf("%q did not reach the protected-deletion section", question)
+}
+
+func TestMemoryTabNameAndMemoriesQuestions(t *testing.T) {
+	for _, name := range Chat().Pages() {
+		page, _ := Chat().Page(name)
+		page = strings.Join(strings.Fields(page), " ")
+		if strings.Contains(page, "Memories tab") || strings.Contains(page, "memories tab") {
+			t.Errorf("%s calls the Memory tab Memories", name)
+		}
+	}
+	for _, question := range []string{"where are my memories", "how do I see what codeaf remembers about me"} {
+		found := false
+		for _, section := range Chat().Search(question, DefaultResults) {
+			if section.Page == "what-i-remember" && strings.Contains(section.Body, "Memory") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%q did not reach the Memory answer", question)
+		}
+	}
+}
+
+func TestTaskLandingManualMatchesFoldedPresentation(t *testing.T) {
+	page, ok := Chat().Page("tasks")
+	if !ok {
+		t.Fatal("missing tasks page")
+	}
+	for _, obsolete := range []string{"✓ 3 tasks done", "✕ N tasks landed", "? N tasks landed", "report under the second card", "a **second** card"} {
+		if strings.Contains(page, obsolete) {
+			t.Errorf("task manual still promises %q", obsolete)
+		}
+	}
+	for _, fact := range []string{"background work · N tasks · ctrl+e", "named task row", "branch kept · <branch>"} {
+		if !strings.Contains(page, fact) {
+			t.Errorf("task manual does not explain %q", fact)
+		}
+	}
+}
+
+// #1454: task.parallel is on the Tasks tab as `tasks at once`, not under
+// Spending. This checks the retrieved section's answer rather than only its
+// page, so restoring the former category cannot leave the retrieval gate green.
+func TestTaskParallelQuestionReachesItsCorrectedSettingsLocation(t *testing.T) {
+	const (
+		question = "where is task.parallel"
+		title    = "How many tasks run at once"
+	)
+	for _, section := range Chat().Search(question, DefaultResults) {
+		if section.Page != "tasks" || !strings.Contains(section.Title, title) {
+			continue
+		}
+		if !strings.Contains(section.Body, "under Tasks as `tasks at once`") {
+			t.Errorf("task.parallel answer omits its visible settings location: %s", section.Body)
+		}
+		if strings.Contains(section.Body, `category "spending"`) {
+			t.Errorf("task.parallel answer still names the former category: %s", section.Body)
+		}
+		return
+	}
+	t.Fatalf("%q did not reach tasks · %q", question, title)
+}
+
+// #1469: home listed waiting standing orders without their due time, and a person
+// asking when one goes off there had to be sent to the standing place for it.
+// Standing orders are automations now (automations.md), and home's `automations`
+// panel draws when each one goes off next, in the sentence under the cursor — so
+// the question, asked in the old words and in the new ones, must reach the
+// section that says where that is read, and never a promise home does not keep.
+func TestHomeAutomationQuestionFindsWhenItGoesOffNext(t *testing.T) {
+	const says = "the sentence `/automations` draws, which says when it goes"
+	for _, asked := range []string{
+		"when does a standing order go off on home",
+		"when does my reminder go off on home",
+	} {
+		reached := false
+		for _, section := range Chat().Search(asked, DefaultResults) {
+			if strings.Contains(section.Body, says) {
+				reached = true
+				break
+			}
+		}
+		if !reached {
+			t.Errorf("%q does not reach the section that says where home shows when an automation goes off next", asked)
+		}
+	}
 }
 
 // People should be told when a provider skips the key box and when its list
@@ -3145,6 +4381,30 @@ func TestGeneralTaskCostPagesNameSeniorDevCeiling(t *testing.T) {
 		page := pages[name]
 		if !strings.Contains(page, "ordinary `/task`") || !strings.Contains(page, "senior-dev") || !strings.Contains(page, "ceiling") {
 			t.Errorf("%s does not distinguish the ordinary task row from senior-dev's ceiling", name)
+		}
+	}
+}
+
+// A senior-dev run in a folder with nothing to check ends saying so, where it
+// once said the project's build and tests passed. Whoever reads that ending, or
+// doubts an older one, asks in these words and must reach the section that says
+// what was checked.
+func TestSeniorDevNothingToRunQuestionsReachItsSection(t *testing.T) {
+	for _, asked := range []string{
+		"senior-dev says the project has no build or tests it could find to run",
+		"senior-dev found no build or tests to run",
+		"my folder only has a README, did senior-dev check its change",
+		"senior-dev said the build and tests passed but my folder has no tests",
+	} {
+		found := false
+		for _, section := range Chat().Search(asked, DefaultResults) {
+			if section.Page == "senior-dev" && strings.Contains(section.Title, "found no build or tests to run") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach the section on a folder with nothing to run", asked)
 		}
 	}
 }
@@ -3330,6 +4590,66 @@ func TestTheCallLogPageSaysWhyAFigureIsMissingFromARow(t *testing.T) {
 		}
 	}
 	t.Fatalf("the question does not reach a section that says %q; a row missing a figure reads as a broken row", said)
+}
+
+// A senior-dev run on a project whose build it could not find ends with a
+// sentence a person pastes back as a question, and a person with a harness of
+// their own asks how to hand it over. Both reach the section that names the
+// flags, and the CMake shape reaches the section that names its default.
+func TestTheUndiscoveredBuildQuestionsReachTheVerifyFlags(t *testing.T) {
+	for _, probe := range []struct {
+		asked string
+		says  string
+	}{
+		{"senior-dev says no build entrypoint could be discovered", "--verify-test"},
+		{"how do I tell senior-dev which command runs my tests", "--verify-test"},
+		{"senior-dev failed verification on my fuzz target harness", "--verify-build"},
+		{"does senior-dev build a cmake project and run ctest", "cmake-build"},
+	} {
+		found := false
+		for _, section := range Chat().Search(probe.asked, DefaultResults) {
+			if section.Page == "senior-dev" && strings.Contains(section.Body, probe.says) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach a senior-dev section that says %q", probe.asked, probe.says)
+		}
+	}
+}
+
+// A senior-dev run whose .senior-dev went away under it ended with a sentence a
+// person pastes back as a question, and whoever starts it from a benchmark rig
+// asks how to keep its store out of the folder. Both reach the section that
+// names the flag, and the ending a removed store now gives reaches the section
+// that explains it. Where the database lives now, and what happens when the
+// work empties .senior-dev, are asked in a person's words too.
+func TestTheVanishedStoreQuestionsReachTheStateDir(t *testing.T) {
+	for _, probe := range []struct {
+		asked string
+		says  string
+	}{
+		{"senior-dev crashed with projection.lock no such file or directory", "--state-dir"},
+		{"open .senior-dev/projection.lock: no such file or directory", "--state-dir"},
+		{"keep senior-dev's session database outside the folder", "SENIOR_DEV_STATE_DIR"},
+		{"what does senior-dev's --state-dir do", "--state-dir"},
+		{"senior-dev says its store was removed while the run was working", "was removed while the run was working"},
+		{"where does senior-dev keep its session database", "store/"},
+		{"senior-dev's .senior-dev folder was deleted in the middle of a run", "written back"},
+		{"make clean deleted .senior-dev while senior-dev was working", "puts back the brief"},
+	} {
+		found := false
+		for _, section := range Chat().Search(probe.asked, DefaultResults) {
+			if section.Page == "senior-dev" && strings.Contains(section.Body, probe.says) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach a senior-dev section that says %q", probe.asked, probe.says)
+		}
+	}
 }
 
 // A person whose reply vanished asks in their own words, and there is exactly
@@ -3548,12 +4868,14 @@ func TestNoChatPageSaysAPlaceCanRefuseToOpen(t *testing.T) {
 
 // THE FRESH-INSTALL QUESTIONS REACH THE SECTION THAT ANSWERS THEM, not only
 // the right page: the worker question has to meet `/crew pin worker`, the
-// privacy question the crew's fall onto free routes that may log prompts, and
+// privacy question the OpenRouter data collection policy, and
 // the model-and-cost question the crew picked per task and its estimate.
 func TestTheFreshInstallQuestionsReachTheirAnswers(t *testing.T) {
 	for _, probe := range []struct{ asked, says string }{
 		{"how do I change the model the task worker uses?", "/crew pin worker"},
 		{"is my code sent anywhere that logs it?", "free routes in use (may log prompts)"},
+		{"is my code sent anywhere that logs it?", "sets `data_collection` to `deny`"},
+		{"does OpenRouter train on my prompts", "pick another model with /model"},
 		{"which model are you using and what does a task cost?", "picked for each task"},
 	} {
 		found := false
@@ -3565,6 +4887,812 @@ func TestTheFreshInstallQuestionsReachTheirAnswers(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%q does not reach the models-and-cost section that says %q", probe.asked, probe.says)
+		}
+	}
+}
+
+// C12: Each troubleshooting question reaches the actual restart section,
+// rather than another mention of a key elsewhere on the same page.
+func TestKeyTroubleshootingReachesTheEngineRestartSection(t *testing.T) {
+	for _, question := range []string{
+		"I changed or unset my API key in the shell but codeaf still uses the old one",
+		"your key was not accepted for this model",
+		"codeaf ignores my OPENAI_API_KEY",
+	} {
+		found := false
+		for _, section := range Chat().Search(question, DefaultResults) {
+			if section.Page == "starting-codeaf" && strings.Contains(section.Title, "still uses the old one") && strings.Contains(section.Body, "codeaf engine --stop --workspace <dir>") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%q missed the restart section", question)
+		}
+	}
+}
+
+// C12, F5 and F7: The retrieved restart answer names every busy condition,
+// stays self-contained, and offers copyable commands for spaces and apostrophes.
+func TestEnvironmentRestartManualNamesBackgroundWorkAndQuotesCommands(t *testing.T) {
+	for _, section := range Chat().Search("I changed or unset my API key in the shell but codeaf still uses the old one", DefaultResults) {
+		if section.Page != "starting-codeaf" || !strings.Contains(section.Title, "still uses the old one") {
+			continue
+		}
+		for _, needle := range []string{"no window", "no turn", "no question", "no background task, job", "or run", "next open it or switch models"} {
+			if !strings.Contains(section.Body, needle) {
+				t.Errorf("restart answer omits %q: %s", needle, section.Body)
+			}
+		}
+		if len(section.Title)+len(section.Body) > 2000 || strings.Contains(section.Body, "grace") {
+			t.Fatal("restart answer is too long or teaches a grace period")
+		}
+		for _, example := range []struct{ command, workspace string }{
+			{"codeaf engine --stop --workspace '/tmp/my project'", "/tmp/my project"},
+			{`codeaf engine --stop --workspace '/tmp/it'\''s project'`, "/tmp/it's project"},
+		} {
+			if !strings.Contains(section.Body, example.command) {
+				t.Errorf("restart answer omits the quoted example %s", example.command)
+				continue
+			}
+			out, err := exec.Command("bash", "-c", "codeaf() { printf '%s\\n' \"$@\"; }; "+example.command).Output()
+			if err != nil || string(out) != "engine\n--stop\n--workspace\n"+example.workspace+"\n" {
+				t.Errorf("manual command arguments = %q, error %v", out, err)
+			}
+		}
+		return
+	}
+	t.Fatal("the restart answer could not be retrieved")
+}
+
+// C12 and F8: The guide's current keys answer agrees with the default and custom
+// doors and explains when a changed terminal environment reaches the engine.
+// The earlier captured terminal reply is historical evidence, not this answer.
+func TestGuideKeysAnswerNamesBothLaddersAndTheEnvironmentRestart(t *testing.T) {
+	body, err := os.ReadFile("../../docs/GUIDE.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, answer, ok := strings.Cut(string(body), "## Models, keys, and spending\n")
+	if !ok {
+		t.Fatal("guide no longer has its keys answer")
+	}
+	answer, _, _ = strings.Cut(answer, "<details>")
+	for _, needle := range []string{
+		"`OPENROUTER_API_KEY`, then\n`api_key`", "`OPENAI_API_KEY` only if it starts\nwith `sk-or-`",
+		"custom `CODEAF_BASE_URL`", "`OPENROUTER_API_KEY`, `OPENAI_API_KEY` of\nany shape, then the profile key",
+		"engine restarts", "no window, turn, question or background work", "names its stop command",
+	} {
+		if !strings.Contains(answer, needle) {
+			t.Errorf("guide keys answer omits %q", needle)
+		}
+	}
+}
+
+// The realnative rerun exposed four answers that were materially wrong or could
+// not be found. These probes assert that each question reaches the section that
+// now carries the correction, and that the section distinguishes the right
+// answer from the wrong one rather than merely sharing a topic.
+func TestTheRerunQuestionsReachTheirCorrectedSections(t *testing.T) {
+	asked := []struct {
+		question string
+		page     string
+		title    string
+		says     []string
+	}{
+		{
+			// q2: a judge is a model. Since automations replaced standing orders a
+			// watch whose provider went away does not go quiet: every look ends
+			// `couldn't check` with the reason, what it had seen is untouched, and
+			// the next look on its rhythm is the retry — so connecting the provider
+			// again is the whole of the way back.
+			question: "my codeaf background watch stopped after disconnecting OpenRouter what happens and how do I restore it",
+			page:     "automations",
+			title:    "Will a watch retry if my API key is missing or the provider is disconnected",
+			says: []string{"it ends `couldn't check` with the reason", "it changes\nnothing about what the watch has seen",
+				"The next look on its rhythm simply tries again", "connecting the provider again (`/connect`)"},
+		},
+		{
+			// q5: a task's workers, an automation's run and a team's members all
+			// read the same memory section a conversation there carries.
+			question: "do saved memories and restrictions reach team managers, team members, and tasks",
+			page:     "what-i-remember",
+			title:    "Does a task, an automation or a team member see my memory?",
+			says:     []string{"every worker's brief closes on the conversation's memory section", "read-only", "team's manager and members"},
+		},
+		{
+			// q5: the member page carries the same memory at the start door: the
+			// whole block from the first request, nothing fetched later.
+			question: "when a manager starts a member do the workspace's saved rules apply before its first request",
+			page:     "team-manager",
+			title:    "When a manager starts a member",
+			says:     []string{"in front of its first request", "Nothing is fetched later or picked per message", "fit is refused when it is kept rather than dropped later"},
+		},
+		{
+			// q4: the forgetting section, reached by the words a person actually
+			// uses, and answering that a search is reading only.
+			question: "search old conversations re-activate saved context decision memory",
+			page:     "what-i-remember",
+			title:    "Can a forgotten memory come back or be relearned",
+			says:     []string{"Searching an old conversation does not\nbring a forgotten line back", "search is reading, not\nremembering"},
+		},
+		{
+			// q1: nothing runs while the machine is off or every window is closed —
+			// there is no operating-system timer to ask any more — and what fell
+			// due catches up ONCE when a window is next open, marked late, rather
+			// than once per slot it missed.
+			question: "what happens to a check missed while my computer was off",
+			page:     "automations",
+			title:    "Does it run in the background when codeaf is closed",
+			says:     []string{"runs once", "marked `late`", "next slot is the first after now", "Nothing is installed on the"},
+		},
+	}
+	for _, ask := range asked {
+		reached := false
+		for _, section := range Chat().Search(ask.question, DefaultResults) {
+			if section.Page != ask.page || !strings.Contains(section.Title, ask.title) {
+				continue
+			}
+			reached = true
+			for _, needle := range ask.says {
+				if !strings.Contains(section.Body, needle) {
+					t.Errorf("%q reached %q but its body omits %q", ask.question, section.Title, needle)
+				}
+			}
+		}
+		if !reached {
+			found := Chat().Search(ask.question, DefaultResults)
+			where := make([]string, 0, len(found))
+			for _, section := range found {
+				where = append(where, section.Page+" \u00b7 "+section.Title)
+			}
+			t.Errorf("%q does not reach %s \u00b7 %q; it reached %v", ask.question, ask.page, ask.title, where)
+		}
+	}
+}
+
+// The question of whether a remembered failure stops codeaf trying a tool again
+// is still asked, and the answer moved: failed attempts are no longer kept at all
+// (the prior-outcome advisory was removed with the rest of the memory nobody
+// could see), so the honest answer is "no, nothing bans a tool", and the one
+// trace of a failure is the bash fix hint. This probe reaches that section by
+// the actual question and a natural paraphrase, and asserts that content.
+func TestAFailedMethodQuestionReachesTheObservedOutcomeAdvisory(t *testing.T) {
+	asks := []string{
+		"Does codeaf remembering a failed method mean it will never try that tool again? What if inputs change?",
+		"will codeaf avoid retrying a tool that failed before if my inputs have changed",
+	}
+	const title = "Remembering a failed method or tool"
+	says := []string{
+		"codeaf does not remember which methods or tools failed",
+		"nothing it keeps\nbans a tool or a command",
+		"When the inputs have changed, the agent\nsimply runs, reads or adapts",
+		"never stops a command running",
+	}
+	for _, question := range asks {
+		reached := false
+		for _, section := range Chat().Search(question, DefaultResults) {
+			if section.Page != "what-i-remember" || !strings.Contains(section.Title, title) {
+				continue
+			}
+			reached = true
+			for _, needle := range says {
+				if !strings.Contains(section.Body, needle) {
+					t.Errorf("%q reached %q but its body omits %q", question, section.Title, needle)
+				}
+			}
+		}
+		if !reached {
+			found := Chat().Search(question, DefaultResults)
+			where := make([]string, 0, len(found))
+			for _, section := range found {
+				where = append(where, section.Page+" \u00b7 "+section.Title)
+			}
+			t.Errorf("%q does not reach what-i-remember \u00b7 %q; it reached %v", question, title, where)
+		}
+	}
+}
+
+// Asked what happens to last week's failure when the data file has changed, the
+// answer is now that no failure is carried forward at all: the agent reads the
+// changed file and runs what it needs, and the only trace is the fix hint, which
+// appears only for the same error text. This probe reaches the dedicated section
+// by the asker's actual words and asserts that content.
+func TestChangedInputQuestionReachesRetainedHistory(t *testing.T) {
+	const question = "If a command failed last week but the data file has changed, how will codeaf use that experience now?"
+	const title = "What happens to old command results when input files change?"
+	says := []string{
+		"A command that failed before is\nnot remembered as a failure",
+		"the\nagent reads the file and runs what it needs now",
+		"only if the same error text comes back",
+	}
+	reached := false
+	for _, section := range Chat().Search(question, DefaultResults) {
+		if section.Page != "what-i-remember" || !strings.Contains(section.Title, title) {
+			continue
+		}
+		reached = true
+		for _, needle := range says {
+			if !strings.Contains(section.Body, needle) {
+				t.Errorf("%q reached %q but its body omits %q", question, section.Title, needle)
+			}
+		}
+	}
+	if !reached {
+		found := Chat().Search(question, DefaultResults)
+		where := make([]string, 0, len(found))
+		for _, section := range found {
+			where = append(where, section.Page+" · "+section.Title)
+		}
+		t.Errorf("%q does not reach what-i-remember · %q; it reached %v", question, title, where)
+	}
+}
+
+// codeaf app connects every provider the terminal does; a person asking
+// how reaches the section that says so, and not an older line that denied it.
+func TestAppProviderQuestionsReachTheirSection(t *testing.T) {
+	const heading = "Connecting a provider from the app"
+	for _, asked := range []string{
+		"can the app connect ollama",
+		"connect a custom endpoint in the app",
+		"sign in with chatgpt in the app",
+		"app z.ai region",
+	} {
+		var reached bool
+		for _, section := range Chat().Search(asked, DefaultResults) {
+			if section.Page == "running-from-the-terminal" && strings.HasPrefix(section.Title, heading) {
+				reached = true
+				break
+			}
+		}
+		if !reached {
+			t.Errorf("%q does not reach %q", asked, heading)
+		}
+	}
+}
+
+// /helpers: the questions a person in the middle of some work asks when they
+// want it to become a team, and the ones they ask about saying no, reach the
+// sections that answer them by name, not just the pages they are on.
+func TestHelpersQuestionsReachTheirSections(t *testing.T) {
+	for _, probe := range []struct{ question, page, title string }{
+		{"how do I turn this conversation into a team", "team-manager", "Turn this conversation into a team"},
+		{"convert this chat to a team with it as the manager", "team-manager", "Turn this conversation into a team"},
+		{"bring in helpers for what I am working on", "team-manager", "Turn this conversation into a team"},
+		{"what does /helpers send to the model", "team-manager", "Turn this conversation into a team"},
+		{"what does + New from this session in the Teams dropdown do", "conversations-and-teams", "the Teams dropdown and + New from this session"},
+		{"why is + New from this session missing when a team is selected", "conversations-and-teams", "the Teams dropdown and + New from this session"},
+		{"why does /helpers say this conversation has no team", "team-manager", "When + New from this session or /helpers says no"},
+		{"/helpers says open that conversation first", "team-manager", "When + New from this session or /helpers says no"},
+		{"what does /helpers do in a manager", "team-manager", "Turn this conversation into a team"},
+		{"how is the team from + New from this session named", "team-manager", "How a team made from a conversation is named"},
+		{"why did my new team's name change", "team-manager", "How a team made from a conversation is named"},
+		{"why did the chat suggest bringing in helpers", "team-manager", "Why the chat suggested bringing in helpers"},
+		{"the model asked if I want a small team working in parallel", "team-manager", "Why the chat suggested bringing in helpers"},
+		{"I said no to the helpers, how do I cancel the team", "team-manager", "Cancel a team nobody joined"},
+		{"what does team_dissolve do", "team-manager", "Cancel a team nobody joined"},
+	} {
+		found := Chat().Search(probe.question, DefaultResults)
+		reached := false
+		where := make([]string, 0, len(found))
+		for _, section := range found {
+			where = append(where, section.Page+" · "+section.Title)
+			if section.Page == probe.page && strings.Contains(section.Title, probe.title) {
+				reached = true
+			}
+		}
+		if !reached {
+			t.Errorf("%q does not reach %s · %q; it reached %v", probe.question, probe.page, probe.title, where)
+		}
+	}
+}
+
+// A person asking why an issue shows no size must reach the factory's size
+// section, and not the context-window or debug-record pages that also say
+// "size". The section is the one place that says a size has three sources
+// and that an issue's length is not one of them.
+func TestFactoryNoSizeQuestionsReachTheHowBigIsAJobSection(t *testing.T) {
+	const heading = "how big is a job"
+	for _, asked := range []string{
+		"why does my issue have no size",
+		"how big is a job",
+		"factory size: filter shows no size for my issue",
+		"why does the factory say no size label",
+	} {
+		sections := Chat().Search(asked, DefaultResults)
+		var reached bool
+		for _, section := range sections {
+			if section.Page == "factory" && strings.HasPrefix(section.Title, heading) {
+				reached = true
+				break
+			}
+		}
+		if !reached {
+			t.Errorf("%q does not reach the factory section %q", asked, heading)
+			continue
+		}
+		if first := sections[0]; first.Page != "factory" || !strings.HasPrefix(first.Title, heading) {
+			t.Errorf("%q reaches %q but %s · %q ranks above it", asked, heading, first.Page, first.Title)
+		}
+	}
+}
+
+// Contract P4: The questions reach the section that explains the fallback
+// and quotes the job record lines.
+func TestFactoryIssuePipelineQuestionsReachTheFallbackSection(t *testing.T) {
+	for _, asked := range []string{
+		"my factory.yaml pipeline is ignored",
+		"jobs run the built-in steps instead of my pipeline",
+		"what is the issues key in factory.yaml",
+	} {
+		found := false
+		for _, section := range Chat().Search(asked, DefaultResults) {
+			if section.Page != "factory" || !strings.HasPrefix(section.Title, "my factory.yaml pipeline is ignored") {
+				continue
+			}
+			found = true
+			for _, want := range []string{
+				"pipeline:\n  issue: [plan, write]",
+				"`issues:`", "`size.issue`", "`model`", "`label`", "library",
+				"This repository has no .codeaf/factory.yaml on its main branch, so this job runs the built-in steps.",
+				".codeaf/factory.yaml has no pipeline: issue: list, so this job runs the built-in steps.",
+			} {
+				if !strings.Contains(section.Body, want) {
+					t.Errorf("section reached by %q is missing %q", asked, want)
+				}
+			}
+			break
+		}
+		if !found {
+			t.Errorf("%q does not reach the issue pipeline fallback section", asked)
+		}
+	}
+}
+
+func TestFactoryRecipeHeldWriteQuestionReachesFactory(t *testing.T) {
+	for _, asked := range []string{"factory_recipe bank it refused held folder", "factory recipe cannot write while a program holds the folder"} {
+		found := false
+		for _, section := range Chat().Search(asked, DefaultResults) {
+			if section.Page == "factory" && strings.HasPrefix(section.Title, "from chat to the factory") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach the factory recipe write instructions", asked)
+		}
+	}
+}
+
+// A person whose `factory_item` card sat on the screen, or never appeared, must
+// reach the section that says how it is answered and what it does not do.
+func TestFactoryItemCardAnswerQuestionsReachTheAnswerSection(t *testing.T) {
+	for _, asked := range []string{
+		"how do I answer the factory_item card in the terminal",
+		"factory_item stuck running and the card never appeared",
+		"how do I say yes or keep it on the factory item card",
+		"does typing a sentence on the factory item card change the item",
+	} {
+		found := false
+		for _, section := range Chat().Search(asked, DefaultResults) {
+			if section.Page == "factory" && strings.HasPrefix(section.Title, "answer the factory_item card") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach the factory_item card answer section", asked)
+		}
+	}
+}
+
+// A person asking how to merge, or why a factory job will not merge, must
+// reach the section that names Merge, its one check and auto-merge; the
+// pages about merging a task's branch also say "merge".
+func TestFactoryMergeQuestionsReachTheMergeSection(t *testing.T) {
+	const heading = "merge a job's pull request"
+	for _, asked := range []string{
+		"how do I merge the factory job's pull request",
+		"why won't the factory merge my pull request",
+		"factory auto-merge",
+		"can the factory merge automatically when checks pass",
+	} {
+		found := false
+		for _, section := range Chat().Search(asked, DefaultResults) {
+			if section.Page == "factory" && strings.HasPrefix(section.Title, heading) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach the factory section %q", asked, heading)
+		}
+	}
+}
+
+// A rule beyond the section cap is absent from the answer a model actually reads,
+// even when searching finds the correct page. Stopped-result handling therefore
+// needs its own searchable section and both halves of the rule in the context.
+func TestTheChatManualExplainsStoppedResultRouting(t *testing.T) {
+	text := strings.Join(strings.Fields(Chat().Context("can a stopped task's result start the same request again", DefaultResults)), " ")
+	for _, want := range []string{
+		"answering that result does not start the same request again",
+		"A new instruction you type is a fresh request and can be judged normally",
+		"every result is known to be stopped for the current request",
+		"no fresh human message was consumed",
+		"Recovery notices without result provenance follow normal routing",
+		"These cases have no extra protection against restarting stopped work",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the retrieved stopped-result answer omits %q", want)
+		}
+	}
+}
+
+func TestTheCellReportQuestionsReachTheAnswer(t *testing.T) {
+	for _, probe := range []struct{ asked, says string }{
+		{"how much data did syncing this conversation upload", "codeaf cell report [<cell>]"},
+		{"how do I see the bytes and requests a sync used", "one row per flush"},
+		{"does codeaf send my sync usage numbers anywhere", "Nothing is exported unless you"},
+		{"can I export the sync cost report to a file", "codeaf cell report --export <file>"},
+		{"do the sync stats contain my file names or titles", "no file names, no titles and no content"},
+	} {
+		found := false
+		for _, section := range Chat().Search(probe.asked, DefaultResults) {
+			if section.Page == "running-from-the-terminal" && strings.Contains(section.Body, probe.says) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach a running-from-the-terminal section that says %q", probe.asked, probe.says)
+		}
+	}
+}
+
+func TestTheMovedChatQuestionsReachTheAnswer(t *testing.T) {
+	for _, probe := range []struct{ asked, says string }{
+		{"set this machine up", "Set this machine up like <device> had it?"},
+		{"why is node_modules missing after I continued the chat here", "`node_modules` (with a `package-lock.json`"},
+		{"my dev server is not running after I moved", "`was running there:` the commands"},
+		{"does set up run npm ci without asking again", "consent for exactly the commands the card lists"},
+		{"how do I open the copy my unsaved edits were kept as", "`k kept turns`"},
+		{"there is a 1 copy note on my chat and no row to open or discard the kept turns", "press `→` on the chat's row and then `k`"},
+	} {
+		found := false
+		for _, section := range Chat().Search(probe.asked, DefaultResults) {
+			if section.Page == "home" && strings.Contains(section.Body, probe.says) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach a home section that says %q", probe.asked, probe.says)
+		}
+	}
+}
+
+func TestTheSupersededChatQuestionsReachTheAnswer(t *testing.T) {
+	for _, probe := range []struct{ asked, says string }{
+		{"another machine continued my chat and this window only shows it", "this window now only shows it"},
+		{"why did my tool call not run after I continued the chat on my laptop", "a tool call the model tries here answers with that same line"},
+		{"what happens to the turns I had not synced when another computer took over the conversation", "`<K> turns from <device>: discard`"},
+		{"does closing the chat let another machine take it over", "lets go of it"},
+		{"sync says my computer's clock is off", "clock is off by more than 5 minutes"},
+	} {
+		found := false
+		for _, section := range Chat().Search(probe.asked, DefaultResults) {
+			if section.Page == "running-from-the-terminal" && strings.Contains(section.Body, probe.says) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach a running-from-the-terminal section that says %q", probe.asked, probe.says)
+		}
+	}
+}
+
+// F8 keeps the shipped sharing explanation searchable and accurate.
+func TestTheDeviceQuestionsReachTheirPages(t *testing.T) {
+	const add, cont, naming = "add-or-remove-a-computer", "continuing-a-chat-on-another-computer", "naming-a-device"
+	for _, probe := range []struct{ asked, page, says string }{
+		{"why can't I type in this chat", cont, "Your words stay in the box"},
+		{"my message did not send and home opened with a question", cont, "Move this chat here?"},
+		{"continue on this machine", cont, "Move tower's latest chat here?"},
+		{"what does running on tower mean", cont, "Move here"},
+		{"what does moved from tower in 3.2s mean", cont, "Everything as you left it."},
+		{"what is the card that says set this machine up", cont, "set up"},
+		{"what does the hollow dot next to a device mean", add, "(offline)"},
+		{"how do I add another computer", add, "On the new device, install and run: codeaf pair"},
+		{"how do I add another machine", add, "alt+d how"},
+		{"can I paste the link here on home", add, "paste it anywhere on home"},
+		{"what does codeaf pair approve do", add, "codeaf pair approve <link-or-token>"},
+		{"what is the check number on the new device", add, "Check number 4821. Approve only if"},
+		{"what does codeaf pair --code do", add, "codeaf pair --code"},
+		{"how do I remove a computer", add, "r remove"},
+		{"can I remove a device from settings", add, "between `Connections` and `Privacy`"},
+		{"where are my computers in the settings page", add, "between `Connections` and `Privacy`"},
+		{"how do I revoke a computer in settings", add, "between `Connections` and `Privacy`"},
+		{"add another device from settings", add, "`enter add` on `Add another device` leaves `/settings`"},
+		{"what does the dot next to a computer mean", add, "○ desk (offline)"},
+		{"I was told this computer was removed", add, "this device was removed by another of your devices"},
+		{"how do I rename this computer", naming, "codeaf devices rename \"atlas\""},
+		{"why does it show my hostname", naming, "Because you never named this device"},
+		{"how do I change what my device is called", naming, "press `n`"},
+		{"can I name a device when I join", naming, "codeaf pair --name"},
+	} {
+		found := false
+		for _, section := range Chat().Search(probe.asked, DefaultResults) {
+			if section.Page == probe.page && strings.Contains(section.Body, probe.says) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach a %s section that says %q", probe.asked, probe.page, probe.says)
+		}
+	}
+}
+
+// C6 and C9 keep the sharing answer consistent with the default and local off switch.
+// F8 keeps the shipped sharing explanation searchable and accurate.
+func TestTheTeamSharingQuestionExplainsTheLocalDefaultOn(t *testing.T) {
+	for _, section := range Chat().Search("do my teams show on my other computer?", DefaultResults) {
+		if section.Page != "conversations-and-teams" {
+			continue
+		}
+		complete := true
+		for _, fact := range []string{
+			"Settings → General → share teams", "on by default",
+			"Turning it off on either computer stops sharing", "teams, members",
+			"team settings", "recent Traffic as read-only history",
+		} {
+			complete = complete && strings.Contains(section.Body, fact)
+		}
+		if complete {
+			return
+		}
+	}
+	t.Fatal("the team sharing question must reach one section explaining the local default-on choice and what it shares")
+}
+
+// C30.5 replaces the old chat-only memory promise with independent encrypted sync.
+// C6 and C9 keep cross-computer answers consistent with default-on team sharing.
+// F8 keeps the shipped sharing explanation searchable and accurate.
+func TestTheCrossComputerQuestionsReachTheFactThatAnswersThem(t *testing.T) {
+	for _, probe := range []struct{ asked, page, says string }{
+		{"do my teams show on my other computer?", "conversations-and-teams", "within a few seconds"},
+		{"how do I turn on team sharing", "conversations-and-teams", "on by default"},
+		{"how do I turn on team sharing", "conversations-and-teams", "Settings → General → share teams"},
+		{"stop sharing teams with my other computer", "conversations-and-teams", "Turning it off on either computer stops sharing"},
+		{"will deleting a team on my laptop delete it on my desktop?", "conversations-and-teams", "a deleted team stays deleted"},
+		{"does Traffic sync between computers?", "conversations-and-teams", "32 lines per team"},
+		{"do my crew settings follow me to my other computer?", "models-and-cost", "provider route and providers you turned off stay on each computer"},
+		{"is my code sent anywhere before I pair", "use-this-on-another-computer", "no device record reaches the relay"},
+		{"what does sync is waiting until another machine is added mean", "use-this-on-another-computer", "That is not a fault."},
+		{"how do I pair a server with no browser", "add-or-remove-a-computer", "the bare token `<code>.<key>`"},
+		{"the pairing link says it ran out before anyone approved it", "add-or-remove-a-computer", "a link is good for 10 minutes"},
+		{"how many pairing links can I make in an hour", "add-or-remove-a-computer", "at most 10 new links in an hour and 3 waiting at once"},
+		{"what happens to node_modules when I move a chat", "home", "`node_modules` (with a `package-lock.json`"},
+		{"are my job logs moved with the chat", "home", "`logs/jobs/<n>.log`"},
+		{"does my spend move with a chat to another computer", "home", "read again from its sealed record"},
+		{"does my task branch come with me", "home", "the branch it kept is put back in your project on this machine at the same commit"},
+		{"can I read the job log on my other computer", "continuing-a-chat-on-another-computer", "A single such file over 1 MiB stays behind"},
+		{"is there a size limit on task journals when I move a chat", "continuing-a-chat-on-another-computer", "A task journal has no size limit and always moves whole."},
+		{"is the task history carried to the other computer", "continuing-a-chat-on-another-computer", "rebuilt from the chat's own record"},
+		{"does /remember work on my other computer", "what-i-remember", "within one sync round"},
+		{"how do I take a chat back from my other computer", "continuing-a-chat-on-another-computer", "Nothing has to be returned or switched off first."},
+		{"what happens if two computers continue the same chat at once", "continuing-a-chat-on-another-computer", "The slower one sees `another device moved this chat first`"},
+		{"where does sync go by default", "relay-hosted-or-your-own", "https://codeaf.agentfield.ai/fabric"},
+		{"which relay does a dev build or staging build use", "relay-hosted-or-your-own", "https://caf-fabric-dev.instrument-santosh.workers.dev"},
+		{"do dev and stable builds sync with each other", "relay-hosted-or-your-own", "Channels do not sync with each other"},
+		{"sync off and my chats are gone", "home", "Home still lists every chat on this computer"},
+	} {
+		found := false
+		for _, section := range Chat().Search(probe.asked, DefaultResults) {
+			if section.Page == probe.page && strings.Contains(section.Body, probe.says) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach a %s section that says %q", probe.asked, probe.page, probe.says)
+		}
+	}
+}
+
+// These are the four original capability questions from #1378 and #1937.
+func TestSkillCapabilityQuestionsReachTheirAnswer(t *testing.T) {
+	for _, row := range []struct {
+		question, page, heading string
+		facts                   []string
+	}{
+		{"what is a skill", "skills-from-other-tools", "What is a skill", []string{"SKILL.md", "/skill"}},
+		{"can you use skills", "skills-from-other-tools", "Can you use skills", []string{"Yes", "SKILL.md", "/skill"}},
+		{"do you have skills", "skills-from-other-tools", "Can you use skills", []string{"Yes", "SKILL.md", "/skill"}},
+		{"why can't you use my skills", "use-skill", "Why can't you use my skills", []string{"memory.enabled", "SKILL.md", "/skill"}},
+	} {
+		t.Run(row.question, func(t *testing.T) {
+			found := Chat().Search(row.question, DefaultResults)
+			for index, section := range found {
+				if section.Page != row.page || !strings.HasPrefix(section.Title, row.heading) {
+					continue
+				}
+				if row.question == "what is a skill" && index != 0 {
+					t.Errorf("the definition is answer %d, want the first answer", index+1)
+				}
+				for _, fact := range row.facts {
+					if !strings.Contains(section.Body, fact) {
+						t.Errorf("answer does not explain %q", fact)
+					}
+				}
+				return
+			}
+			t.Fatalf("question did not reach its %q answer in %d results", row.heading, DefaultResults)
+		})
+	}
+}
+
+// N4 pins all shared refusals quoted by the Windows manual sections.
+func TestWindowsManualQuotesTheShellRefusal(t *testing.T) {
+	page, ok := Chat().Page("running-commands-on-windows")
+	if !ok {
+		t.Fatal("the Windows shell page is missing")
+	}
+	for _, refusal := range []string{shell.NoBash, fmt.Sprintf(shell.MissingBash, "<path>"), fmt.Sprintf(shell.WSLBash, "<path>")} {
+		if !strings.Contains(page, "\""+refusal+"\"") {
+			t.Errorf("Windows manual must quote the shared refusal exactly: %q", refusal)
+		}
+	}
+}
+
+// TestSyncOffManualQuotesExactSentences pins the retrieval probe and exact
+// person-facing sentences for #2072 (sync off keeps every chat).
+func TestSyncOffManualQuotesExactSentences(t *testing.T) {
+	for _, probe := range []struct {
+		asked   string
+		page    string
+		heading string
+		quotes  []string
+	}{
+		{
+			asked:   "sync off and my chats are gone",
+			page:    "home",
+			heading: "Sync off and my chats are gone",
+			quotes: []string{
+				"CODEAF_SYNC_URL=off",
+				"chats from older versions alike",
+				"each once, and each opens and can be written",
+			},
+		},
+	} {
+		t.Run(probe.asked, func(t *testing.T) {
+			results := Chat().Search(probe.asked, DefaultResults)
+			for _, section := range results {
+				if section.Page != probe.page || !strings.HasPrefix(section.Title, probe.heading) {
+					continue
+				}
+				for _, quote := range probe.quotes {
+					if !strings.Contains(section.Body, quote) {
+						t.Errorf("section %q on %s missing exact quote %q", section.Title, section.Page, quote)
+					}
+				}
+				return
+			}
+			t.Fatalf("%q did not retrieve %q on %s within %d results", probe.asked, probe.heading, probe.page, DefaultResults)
+		})
+	}
+}
+
+func TestFactoryBriefLaterRequestsReachInputs(t *testing.T) {
+	const heading = "Job Brief inputs"
+	for _, asked := range []string{"job brief later requests answers saved notes", "job brief inputs later requests"} {
+		sections := Chat().Search(asked, DefaultResults)
+		found := false
+		for _, section := range sections {
+			if section.Page == "factory" && strings.HasPrefix(section.Title, heading) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%q does not reach %q", asked, heading)
+		}
+	}
+}
+
+// R1/R9 and F8 keep first-merge safety, local cap scope and replacement recovery reachable by ordinary questions.
+func TestChatTeamSharingSafetyAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		facts []string
+	}{
+		{"first team sharing backup duplicate names global managers", []string{"teams.before-sharing.json", "both appear", "Rename one in its Settings", "older global team stays global", "former-manager history", "Teams"}},
+		{"shared team spending cap both computers", []string{"spending on each computer separately", "other computer is metered there"}},
+		{"pairing with replace what happens to teams", []string{"teams are set aside", "Provider keys saved on this computer stay here", "This computer's teams were set aside to <path>."}},
+		{"stop sharing teams with my other computer", []string{"stops sending and receiving", "encrypted copies in the vault", "history from the other computer is hidden"}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			for _, section := range Chat().Search(tc.query, DefaultResults) {
+				text := strings.ToLower(strings.Join(strings.Fields(section.Body), " "))
+				complete := true
+				for _, fact := range tc.facts {
+					complete = complete && strings.Contains(text, strings.ToLower(fact))
+				}
+				if complete {
+					return
+				}
+			}
+			t.Fatalf("no self-contained answer to %q includes %v", tc.query, tc.facts)
+		})
+	}
+}
+
+func TestStorageOptInManualQuestions(t *testing.T) {
+	for _, question := range []string{
+		"how do I turn on sync storage",
+		"why don't my chats sync to my other computer",
+		"request access to sync storage",
+		"does the relay store my chats",
+	} {
+		found := false
+		for _, section := range Chat().Search(question, DefaultResults) {
+			if section.Page == "relay-what-it-stores-and-sees" && strings.Contains(section.Body, "off by default") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%q did not reach the hosted storage approval answer", question)
+		}
+	}
+}
+
+func TestStorageOptInSettingsAndTeamsQuestions(t *testing.T) {
+	for _, probe := range []struct{ question, page, heading string }{
+		{"Settings General share teams between paired computers", "settings", "General —"},
+		{"Team sharing and Traffic on another computer", "team-manager", "Team sharing and Traffic"},
+		{"Shared team spending caps and continued members", "team-manager", "Shared team spending caps"},
+	} {
+		t.Run(probe.question, func(t *testing.T) {
+			for _, section := range Chat().Search(probe.question, DefaultResults) {
+				if section.Page == probe.page && strings.HasPrefix(section.Title, probe.heading) {
+					if !strings.Contains(section.Body, "relay storage approval") {
+						t.Fatalf("approval missing: %s", section.Body)
+					}
+					return
+				}
+			}
+			t.Fatalf("%q did not reach %s / %s", probe.question, probe.page, probe.heading)
+		})
+	}
+}
+
+func TestKnowledgeSpendingAndAutomaticCaptureManual(t *testing.T) {
+	for page, phrases := range map[string][]string{
+		"settings":        {"capture automatically", "existing eligible history waits", "paid model work recorded in Spend", "/budget day"},
+		"models-and-cost": {"background knowledge compilation", "task summaries", "daily limit reached", "summary keeps its last reading"},
+		"places":          {"Each\npaid call appears in Spend", "Knowledge build paused: daily limit reached", "retained-progress and automatic-retry"},
+		"automations":     {"no new paid check starts once it is reached"},
+	} {
+		text, ok := Chat().Page(page)
+		if !ok {
+			t.Fatalf("missing page %s", page)
+		}
+		for _, phrase := range phrases {
+			if !strings.Contains(text, phrase) {
+				t.Errorf("%s does not explain %q", page, phrase)
+			}
+		}
+	}
+	for _, query := range []string{"knowledge compilation Spend daily limit", "new profile knowledge capture automatically"} {
+		found := false
+		for _, section := range Chat().Search(query, DefaultResults) {
+			if section.Page == "settings" || section.Page == "models-and-cost" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("knowledge question missed its settings/cost answer: %q", query)
 		}
 	}
 }

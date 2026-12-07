@@ -13,10 +13,10 @@ import (
 // (topnav.go), and a press on it hangs this menu under it, listing exactly the
 // places it folded, each with the key that reaches it:
 //
-//	╭──────────────────╮
-//	│ settings  alt+6  │
-//	│ standing  alt+7  │
-//	╰──────────────────╯
+//	╭─────────────────────╮
+//	│ settings     alt+6  │
+//	│ automations  alt+7  │
+//	╰─────────────────────╯
 //
 // It is modal as every menu here is (teammenu.go): while it is up it has the
 // keyboard, `↑` `↓` walk it, `enter` goes to the place under the cursor and
@@ -179,7 +179,7 @@ func (a *app) navMoreCard(width, height int) wallCard {
 	pal := a.pal
 	words, keys := 0, 0
 	for _, id := range a.navMore.folded {
-		words = max(words, ansi.StringWidth(id.word()))
+		words = max(words, ansi.StringWidth(navLabel(id)))
 		keys = max(keys, ansi.StringWidth(a.chords.say(placeChord(id))))
 	}
 	const padX = 1
@@ -192,7 +192,7 @@ func (a *app) navMoreCard(width, height int) wallCard {
 	x := min(max(a.navMore.span.from, 1), width-1-w)
 	lines := make([]wallCardLine, 0, len(a.navMore.folded))
 	for i, id := range a.navMore.folded {
-		word := id.word()
+		word := navLabel(id)
 		key := a.chords.say(placeChord(id))
 		ink := pal.ink
 		if id == a.navLit() {

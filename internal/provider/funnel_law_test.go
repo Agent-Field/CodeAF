@@ -217,6 +217,10 @@ var funnelExemptTrees = map[string]string{
 	"bench":     "a measuring rig, not a send path",
 	"test":      "container stubs for the remote-access suite",
 	"harnesses": "harness fixtures, run by the harness and not by this build",
+	// The keyless smoke test of the self-hosted organization (deploy/org/smoke.sh) points every model
+	// call at this scripted server so that nothing is spent and no key is needed. It is a container
+	// stub, built into its own image from its own module, and the product never runs it.
+	"deploy/org/modelstub": "the scripted model of the self-hosted organization's keyless smoke test",
 }
 
 // funnelKnownSecondTransports are the files that DO name an endpoint outside
@@ -239,6 +243,10 @@ var funnelKnownSecondTransports = map[string]string{
 	// to provider.Client by config, and the provider funnel still owns the call,
 	// its lane, its watch and its record.
 	"internal/codexauth/transport.go": "the provider funnel's Codex wire adapter",
+	// The same is true of Claude Code's: config attaches it to provider.Client
+	// for the claude-code service, and it answers the funnel's own request by
+	// running the person's Claude Code rather than dialling anything.
+	"internal/claudemodel/claudemodel.go": "the provider funnel's Claude Code adapter",
 }
 
 // TestNothingOutsideTheFunnelTalksToAModelEndpoint is law (a).
@@ -345,12 +353,13 @@ func TestNothingOutsideTheFunnelTalksToAModelEndpoint(t *testing.T) {
 //	             which are request/response and carry no stream at all
 //	Fetch        sheetFetcher's GET of the lane sheet, which is not a model call
 //	             — it is the belief the choice is made from (lanes.go)
-//	fetchReceipt the bounded background GET for a cut stream's exact generation
-//	             receipt; it creates no model work and never runs on the turn
+//	readReceiptAt the bounded background GET for a cut stream's exact generation
+//	             receipt (fetchReceiptAt is its sinks' view); it creates no model
+//	             work and never runs on the turn
 //
 // probeConnection is a credential-free HEAD of the configured origin. Its
 // contract tests forbid a prompt, a request body or redirect following.
-var funnelWireSenders = []string{"Fetch", "doEndpoint", "fetchReceipt", "probeConnection", "probeLane", "send"}
+var funnelWireSenders = []string{"Fetch", "doEndpoint", "probeConnection", "probeLane", "readReceiptAt", "send"}
 
 // funnelSendCallers is every function that reaches [Client.send].
 //
@@ -415,13 +424,18 @@ func TestOneFunctionSendsACompletionOnTheWire(t *testing.T) {
 			case *ast.SelectorExpr:
 				switch fun.Sel.Name {
 				case "Do":
-					if len(call.Args) != 1 {
+					var request ast.Expr
+					if pkg, ok := fun.X.(*ast.Ident); ok && pkg.Name == "providerhttp" && len(call.Args) == 2 {
+						request = call.Args[1]
+					} else if len(call.Args) == 1 {
+						request = call.Args[0]
+					} else {
 						return true
 					}
-					if _, isFunc := call.Args[0].(*ast.FuncLit); isFunc {
+					if _, isFunc := request.(*ast.FuncLit); isFunc {
 						return true
 					}
-					if ident, isIdent := call.Args[0].(*ast.Ident); isIdent && declared[ident.Name] {
+					if ident, isIdent := request.(*ast.Ident); isIdent && declared[ident.Name] {
 						return true
 					}
 					where := funnelEnclosing(file, call.Pos())
@@ -591,7 +605,7 @@ var funnelModelSetters = []string{"ParseDocument", "newRequest", "probeLane"}
 // ladder's own walk and the pacing door's — and rung four used to live here, in
 // the adapter, drawing from the same `FallbackModels` that internal/session's
 // turn loop draws from, with neither knowing the other had already tried a model
-// (docs/design/recovery/DESIGN.md §2.2). Live evidence from 2026-09-10 22:32 says
+// . Live evidence from 2026-09-10 22:32 says
 // what it cost beyond the double spend: the adapter's hop carried the ORIGINAL
 // model's `provider.only` to the new model and was answered `404 No allowed
 // providers are available for the selected model`, because a lane pin is per

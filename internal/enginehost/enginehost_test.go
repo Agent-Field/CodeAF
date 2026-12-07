@@ -29,9 +29,6 @@ import (
 type stubAgent struct{}
 
 func (stubAgent) Submit(context.Context, string) (<-chan session.Event, error) { return nil, nil }
-func (stubAgent) SubmitStanding(context.Context, string) (<-chan session.Event, error) {
-	return nil, nil
-}
 func (stubAgent) SubmitImage(context.Context, string, []session.Image) (<-chan session.Event, error) {
 	return nil, nil
 }
@@ -49,7 +46,6 @@ func (stubAgent) ReasoningLevels() map[string]string                        { re
 func (stubAgent) SetReasoningFor(string, string)                            {}
 func (stubAgent) ResolveConsent(uint64, bool)                               {}
 func (stubAgent) ResolveConsentRemember(uint64, bool, session.ConsentScope) {}
-func (stubAgent) ResolveStanding(uint64, session.StandingAnswer)            {}
 func (stubAgent) ResolveHarness(uint64, bool, string)                       {}
 func (stubAgent) ResolveConnect(string, bool)                               {}
 func (stubAgent) ResolveConnectKey(string, string)                          {}
@@ -749,5 +745,23 @@ func TestHostedPlanPageCarriesTheLedgersModel(t *testing.T) {
 	work, found := client.Agent().PlanTaskWork("t-seeded")
 	if !found || work.NoDoor {
 		t.Fatalf("PlanTaskWork over the host = (%+v, %v), want the door to answer", work, found)
+	}
+}
+
+// SocketPathUnder is what a supervisor measures before it makes anybody a home,
+// so it must be exactly as long as the socket a host really listens on. The
+// length is compared WITHOUT the fit check ([SocketPath] refuses a long state
+// root, and a CI runner's temporary folder is one), so the test does not depend
+// on where it runs.
+func TestSocketPathUnderIsTheLengthOfARealHostSocket(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CODEAF_HOME", root)
+	dir, err := where("/work/some/place")
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(dir, socketName)
+	if got := SocketPathUnder(root); len(got) != len(real) {
+		t.Fatalf("SocketPathUnder is %d bytes, a real host socket is %d", len(got), len(real))
 	}
 }

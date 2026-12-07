@@ -190,7 +190,8 @@ func runGraph(name string, args []string) error {
 	if err != nil {
 		return err
 	}
-	useAutoSeats(settings)
+	held := useAutoSeats(settings)
+	defer stopPoolErrands(held)
 	seats := doorSeats(settings, *model, *planModel, graph.Goal)
 	applySeats(&settings, seats)
 	// A graph may be loaded from disk and expanded again after an overrun, so
@@ -198,7 +199,7 @@ func runGraph(name string, args []string) error {
 	// The ruler stays keyed to the work model even when a different model
 	// plans: the anchors measure the executor.
 	installMeasuredRulers(settings, settings.Model)
-	ctx := settings.Context(context.Background(), graph.Goal)
+	ctx := settings.Context(hostSeated(context.Background()), graph.Goal)
 	// Discovery started before the clients are built, because an adapter reads
 	// the catalog to decide which knobs a model will accept. It is started, not
 	// waited for: every question it answers here is asked later than the first
@@ -362,7 +363,9 @@ func runGraph(name string, args []string) error {
 	// this is economics, never a capability check, and a run must not depend on
 	// a metadata endpoint having answered.
 	linear := exec.NewLinear(client, space, web, *maxTurns, *maxTokens, deadline).
-		WithStore(history).WithMedia(mediaTools).WithAssistedBy(config.AssistedByModelAt(settings.ProfileDir, settings.Model)).
+		WithStore(history).WithMedia(mediaTools).
+		WithAttribution(config.AttributionAt(settings.ProfileDir)).
+		WithAssistedBy(config.AssistedByModelAt(settings.ProfileDir, settings.Model)).
 		WithContextLength(modelCatalog.ContextLength(settings.Model))
 	// The worker this build constructs, offered to the scheduler. The headless
 	// surface resolves a node's leaf through this registry while the resident

@@ -30,10 +30,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/gitidentity"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/catalog"
@@ -42,6 +44,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/history"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/store"
 	"github.com/Agent-Field/codeaf/internal/subharness"
@@ -61,10 +64,19 @@ type v3Process struct {
 	// Models is ONE lazy warm and one cache on disk. N catalogs would be N
 	// network round trips for one answer.
 	Models *catalog.Catalog
+	// poolErrands is retained by this process so windows on the same profile
+	// cannot cancel its warms or judge hook, and late work stays refused.
+	poolErrands *poolErrands
 	// processCtx is the lifetime shared by background work owned by this process.
 	// processStop closes that lifetime before closeAll joins each owned worker.
-	processCtx  context.Context
-	processStop context.CancelFunc
+	processCtx    context.Context
+	processStop   context.CancelFunc
+	knowledgeDone chan struct{}
+	// quitReceiptWait, when set, replaces [v3ReceiptWait] for every receipt
+	// wait from then on. The app sets it as it leaves, when its receipts have
+	// been hurried ([provider.HurryReceipts]) and the desk kills an engine that
+	// is still leaving after thirty seconds (app.go's [appQuitReceiptWait]).
+	quitReceiptWait atomic.Int64
 	// Shelf holds Models until somebody asks /model for today's list, and the
 	// refreshed catalog after (chatv3_modelshelf.go). The picker and the two
 	// session readers that answer about a model somebody may have just picked
@@ -92,8 +104,16 @@ type v3Process struct {
 	// answer to give. Each conversation still gets its own memory pass and its
 	// own context, which is per-agent already.
 	Memory *store.Store
+	// Search is the store the CONVERSATION INDEX lives in — the same handle as
+	// Memory, and the same file opened alone when the memory store would not
+	// open. THAT IS THE WHOLE DECOUPLING: a memory store that failed takes away
+	// what the session REMEMBERS, never what the next conversation can SEARCH.
+	//
+	// Search is legitimately PROFILE-scoped, for Memory's reason (one handle
+	// per file per process; two pools on one file arbitrate through a timeout).
+	Search *store.Store
 	// Skills is the skill shelf every conversation this process opens reads:
-	// the Memory store itself when memory is on, and otherwise a store of its
+	// the Memory store itself, and when it would not open a store of its
 	// own that holds nothing but the skills the folders on disk hold
 	// ([v3SkillShelf]). It is profile-scoped for Memory's reason, and one
 	// handle for its reason too.
@@ -117,17 +137,14 @@ type v3Process struct {
 	// project is still a conversation this door opened from here.
 	LaunchDir string
 
-	// mu guards everything below: the lazily opened history file and the list of
-	// agents this process has built. Both are touched from the surface's
-	// goroutine and from the door's defer, which are not the same one.
-	mu              sync.Mutex
-	recall          *history.Store
-	agents          []*session.Agent
-	standingStarted bool
-	standingStop    chan struct{}
-	standingDone    chan struct{}
-	sweepCancel     context.CancelFunc
-	sweepDone       chan struct{}
+	// mu guards Settings.APIKey, Settings.Sources and everything below.
+	// Provider handoffs, launches and process cleanup run on different goroutines.
+	mu            sync.Mutex
+	recall        *history.Store
+	agents        []*session.Agent
+	receiptAgents map[*session.Agent]struct{}
+	sweepCancel   context.CancelFunc
+	sweepDone     chan struct{}
 	// catalogs are the lazy catalogs this process opened beside Models — a
 	// direct service's own listing, asked for when a conversation is opened on
 	// one of its models ([v3Process.ownCatalog]). closeAll cancels and joins each.
@@ -217,17 +234,12 @@ func openV3ProcessWith(door string, askKey bool) (*v3Process, error) {
 		}
 		fmt.Fprintln(os.Stderr, "codeaf "+door+" needs a model to talk with.")
 		if keyless, loadErr := config.LoadKeyless(); loadErr == nil && v3UsesDefaultOpenRouter(keyless) {
-			fmt.Fprintln(os.Stderr, "run `codeaf` in a terminal to connect OpenRouter, or export "+config.APIKeyEnv+" (or OPENAI_API_KEY) and run it again.")
+			fmt.Fprintln(os.Stderr, "run `codeaf` in a terminal to choose a model provider, or export "+config.APIKeyEnv+" and run it again.")
 		} else {
-			fmt.Fprintln(os.Stderr, "export "+config.APIKeyEnv+" (or OPENAI_API_KEY) and run it again.")
+			fmt.Fprintln(os.Stderr, "export "+config.APIKeyEnv+" and run it again.")
 		}
 		return nil, err
 	}
-	// AND THE BACKGROUND CHECKS ARE PUT BACK IF THEY DRIFTED, once per process,
-	// in the background, saying nothing on screen (chatv3_standing.go). A timer
-	// naming a program that has moved is a timer that runs nothing, and this is
-	// the one moment this build knows where the program actually is.
-	startBackgroundRepair(settings.ProfileDir)
 	// WHERE THE PERSON IS STANDING, which is not the same fact as which project
 	// this is: `codeaf` typed in repo/cmd/ is a conversation about the
 	// repository, and the subdirectory is recorded rather than resolved away
@@ -241,6 +253,9 @@ func openV3ProcessWith(door string, askKey bool) (*v3Process, error) {
 	// empty list (chatv3_migrate.go). It is never fatal and never repeated —
 	// which is a promise this file is now the keeper of.
 	migrateV3Layout()
+	if err := session.RecoverConversationDeletions(session.PlacesRoot(), settings.ProfileDir); err != nil {
+		fmt.Fprintf(os.Stderr, "%v\nRetry incomplete deletions from Home.\n", err)
+	}
 	// Model discovery starts here and is waited for NOWHERE. On a cold cache
 	// resolving it is a network round-trip, and everything it feeds has a good
 	// answer without it.
@@ -253,26 +268,47 @@ func openV3ProcessWith(door string, askKey bool) (*v3Process, error) {
 	// The crew router picks its seats from this catalog (config.CrewCatalog):
 	// the same non-blocking read, never a fetch, and set once at start-up.
 	seatCrewRows(models.ModelsNow)
-	wirePoolIndex(settings.ProfileDir)
+	poolErrands := wirePoolIndex(settings.ProfileDir)
 	shelf := newV3ModelShelf(models, discovery)
 	shelf.setSources(settings.Sources)
+	memory := v3Memory(settings.ProfileDir)
+	// THE SEARCH STORE IS THE MEMORY STORE — one handle, one file — and its own
+	// handle of the same file only when the memory store could not be opened.
+	// Never two handles at once: [v3Process.Memory]'s law is about one file, one
+	// pool.
+	var search *store.Store
+	if memory != nil {
+		search = memory
+	} else {
+		search = v3SearchStore(settings.ProfileDir)
+	}
 	process := &v3Process{
 		Settings:          settings,
 		ProfileDir:        settings.ProfileDir,
 		UnreadProfileKeys: append([]string(nil), settings.UnreadProfileKeys...),
 		Models:            models,
+		poolErrands:       poolErrands,
 		processCtx:        processCtx,
 		processStop:       processStop,
 		Shelf:             shelf,
 		Harnesses:         subharness.Default(),
-		Memory:            v3Memory(settings.ProfileDir),
+		Memory:            memory,
+		Search:            search,
 		Artifacts:         artifactsIndexPath(),
 		Conns:             v3Connect(settings.ProfileDir),
 		LaunchDir:         launchDir,
 	}
 	process.Skills, process.skillsDir = v3SkillShelf(process.Memory)
+	// AND THE QUARANTINE IS GIVEN ITS OWNERS BACK, once per process, only when
+	// there is something to give: rows the migration could not attribute are
+	// re-homed to the project their source session provably ran in. This is
+	// the "recover authoritative source ownership" half of the migration — the
+	// store quarantined rather than guessed, and the disk (where a session's
+	// workspace is a fact) is what does the proving.
+	v3RehomeLegacyMemories(memory)
 	process.creditWatcher = newV3CreditWatcher(process)
 	process.startPlaceSweep()
+	process.startKnowledge()
 	return process, nil
 }
 
@@ -346,9 +382,12 @@ func (p *v3Process) forget(agent *session.Agent) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	kept := p.agents[:0]
+	found := false
 	for _, held := range p.agents {
 		if held != agent {
 			kept = append(kept, held)
+		} else {
+			found = true
 		}
 	}
 	// The tail is cleared rather than left pointing at what was dropped: the
@@ -358,6 +397,25 @@ func (p *v3Process) forget(agent *session.Agent) {
 		p.agents[i] = nil
 	}
 	p.agents = kept
+	if p.closed || !found {
+		return
+	}
+	if p.receiptAgents == nil {
+		p.receiptAgents = make(map[*session.Agent]struct{})
+	}
+	p.receiptAgents[agent] = struct{}{}
+	// Closed chats leave broadcasts immediately but remain owned until their
+	// admitted receipts settle. The reaper bounds retention in a long-lived host.
+	guard.Go("chatv3/retired-receipts", func() {
+		p.waitReceipts(agent)
+		p.forgetReceiptAgent(agent)
+	})
+}
+
+func (p *v3Process) forgetReceiptAgent(agent *session.Agent) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.receiptAgents, agent)
 }
 
 // setAPIKey is the key arriving after the door: the first-run screen or the
@@ -429,6 +487,15 @@ func (p *v3Process) warmEmptyProviders(ctx context.Context) {
 		return
 	}
 	p.Shelf.warmAll(ctx, true, p.noteServiceModels)
+	// The default catalog warms independently. Deliver its answer on the same
+	// subscription as direct providers so a cold opening can acquire a model
+	// without a keystroke or a second fetch.
+	service := p.Shelf.sourcesNow().Default()
+	if service.HasCredentials() {
+		if models := p.Shelf.current.Load(); models != nil && models.Warmed(ctx) {
+			p.noteServiceModels(service)
+		}
+	}
 }
 
 // registerServiceNotice subscribes one window and returns its removal function.
@@ -493,6 +560,13 @@ func (p *v3Process) refreshModelSources() {
 		return
 	}
 	profileDir, key, base := p.sourceSeeds()
+	// A PROFILE WRITE IS LIVE AT THE ENGINE. Resolve after releasing the
+	// snapshot lock; setAPIKey owns the same lock and updates retained agents.
+	// A keyless reading cannot revoke a working in-memory connection.
+	if resolved := config.APIKeyAt(profileDir); resolved != "" && resolved != key {
+		_ = p.setAPIKey(resolved)
+		key = resolved
+	}
 	p.setModelSources(config.ResolveSources(profileDir, key, base))
 }
 
@@ -503,6 +577,14 @@ func (p *v3Process) sourceSeeds() (profileDir, key, base string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.ProfileDir, p.Settings.APIKey, p.Settings.BaseURL
+}
+
+// launchSettings copies the profile while provider handoffs hold the same lock.
+// Model source sets replace their backing slice, so the copy keeps its sources.
+func (p *v3Process) launchSettings() config.Config {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.Settings
 }
 
 func (p *v3Process) currentAccount() (string, modelsource.Set) {
@@ -523,11 +605,15 @@ func (p *v3Process) takeForClose() (agents []*session.Agent, recall *history.Sto
 	}
 	p.closed = true
 	agents, recall = p.agents, p.recall
+	for agent := range p.receiptAgents {
+		agents = append(agents, agent)
+	}
+	p.receiptAgents = nil
 	p.agents, p.recall = nil, nil
 	return agents, recall, true
 }
 
-// warmModels seats the model warm on the profile's start-up errand tracker, so
+// warmModels seats the model warm on the process's start-up errand tracker, so
 // [v3Process.closeAll] cancels and waits for it exactly as it does the pool
 // errands (poolindex.go's [poolErrandGoCtx]).
 //
@@ -552,9 +638,31 @@ func (p *v3Process) warmModels(scope string, agent *session.Agent, started strin
 	// into the OpenRouter list. Both the engine road and the in-process road
 	// handed it the launch's catalog until #1383.
 	models := p.Models
-	poolErrandGoCtx(p.ProfileDir, scope, func(ctx context.Context) {
+	poolErrandGoCtx(p.poolErrands, scope, func(ctx context.Context) {
 		warmV3Models(ctx, models, agent, started)
 	})
+}
+
+// v3ReceiptWait follows the provider's bounded receipt lifetime. It is a
+// variable so deadline tests need not wait through the provider retry schedule.
+var v3ReceiptWait = provider.ReceiptWait
+
+// waitReceipts waits on this process's own bound: the app's shorter quit wait
+// once it is leaving, [v3ReceiptWait] otherwise.
+func (p *v3Process) waitReceipts(agent *session.Agent) {
+	wait := v3ReceiptWait
+	if quit := time.Duration(p.quitReceiptWait.Load()); quit > 0 && quit < wait {
+		wait = quit
+	}
+	waitV3ReceiptsWithin(agent, wait)
+}
+
+func waitV3ReceiptsWithin(agent *session.Agent, wait time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	if err := agent.WaitReceipts(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "codeaf: receipt settlement timed out; spending may be incomplete")
+	}
 }
 
 // closeAll closes every conversation this process opened and then the stores
@@ -586,6 +694,9 @@ func (p *v3Process) closeAll() {
 	if p.processStop != nil {
 		p.processStop()
 	}
+	if p.knowledgeDone != nil {
+		<-p.knowledgeDone
+	}
 	if p.creditWatcher != nil {
 		p.creditWatcher.close()
 	}
@@ -609,12 +720,7 @@ func (p *v3Process) closeAll() {
 	// is still writing under its profile once it closes (poolindex.go states
 	// the seam). It runs first, before the conversations and the stores, because
 	// it is the process's own errand and not a conversation's.
-	stopPoolErrands(p.ProfileDir)
-
-	// Stop the standing clock before closing anything it may borrow. Waiting
-	// for its loop also waits for a pass already in flight, so no standing
-	// writer can outlive this process close.
-	p.stopStandingTicks()
+	stopPoolErrands(p.poolErrands)
 
 	var waiting sync.WaitGroup
 	for _, agent := range agents {
@@ -629,13 +735,18 @@ func (p *v3Process) closeAll() {
 		// conversations still get closed.
 		guard.Go("chatv3/close-agent", func() {
 			defer waiting.Done()
-			// The error is dropped for the reason the door's defer always
-			// dropped it: nothing is left to say it to, and a session file that
-			// would not flush is not a reason to hold the terminal.
-			_ = agent.Close()
+			// A pending save has a bounded wait. Its failure must remain visible
+			// after the terminal is restored, rather than disappearing with the surface.
+			closeV3Agent(agent)
+			p.waitReceipts(agent)
 		})
 	}
 	waiting.Wait()
+
+	// THE DRIVE SIDE OF EACH CHAT ENDS AFTER ITS CONVERSATION DID, so the last
+	// seal is already noted when the final publish runs, and every lease is
+	// given back on this one road out.
+	syncDrives.closeAll()
 
 	// The ledger's background writer is drained AFTER the agents have closed,
 	// because closing an agent can seal a last turn and a seal records a line.
@@ -650,7 +761,15 @@ func (p *v3Process) closeAll() {
 	if p.Memory != nil {
 		_ = p.Memory.Close()
 	}
-	// The memory-off shelf goes with the process that built it: it was only
+	// THE SEARCH HANDLE CLOSES ONLY WHEN IT IS NOT THE MEMORY'S. Ordinarily the
+	// two fields are one handle and the close above already took it; when the
+	// memory store could not be opened the search store was opened on its own,
+	// and a handle left open here is a WAL that never checkpoints and a file
+	// the next process reads mid-write.
+	if p.Search != nil && p.Search != p.Memory {
+		_ = p.Search.Close()
+	}
+	// The storeless shelf goes with the process that built it: it was only
 	// ever a reading of the skill folders, and the next launch reads them
 	// again.
 	if p.skillsDir != "" {
@@ -822,14 +941,14 @@ func (s *v3Seam) open(launch *v3Launch, cfg session.Config, resumed bool) (tui3.
 		return tui3.Conversation{}, err
 	}
 	s.proc.track(agent)
-	if notice != "" {
+	if cfg.SessionFile != launch.SessionFile {
 		// The session file moved under us, so this is a new conversation rather
 		// than the one that was asked for, and the sentence says so.
 		resumed = false
 	}
 	conv, err := s.bundle(agent, launch, cfg, resumed, notice)
 	if err != nil {
-		_ = agent.Close()
+		closeV3Agent(agent)
 		return tui3.Conversation{}, err
 	}
 	return conv, nil
@@ -880,7 +999,7 @@ func (s *v3Seam) bundle(agent v3Live, launch *v3Launch, cfg session.Config,
 	draft := ""
 	if keepDraft {
 		if dir, err := v3Dir(); err == nil {
-			draft = tui3.DraftFile(dir, workspace)
+			draft = tui3.ChatDraftFile(dir, "", workspace, cfg.SessionFile)
 		}
 	}
 	var recall tui3.History
@@ -901,7 +1020,8 @@ func (s *v3Seam) bundle(agent v3Live, launch *v3Launch, cfg session.Config,
 		Owned:           cfg.Place.Owned,
 		AnchorWorkspace: anchor,
 		Resumed:         resumed,
-		Notice:          notice,
+		Seal:            sealSeamOf(agent, cfg.Seals),
+		Notice:          v3Interrupted(cfg, joinV3Notices(notice, v3UpgradeNotice(cfg.Place.Dir, cfg.Interactive))),
 		ContextWindow:   cfg.ContextWindow,
 		DraftFile:       draft,
 		History:         recall,
@@ -926,6 +1046,12 @@ func (s *v3Seam) anchor(agent interface {
 	s.boot.Config.Workspace = resolved
 	s.boot.Config.Place.Workspace = resolved
 	s.boot.Config.Place.Owned = false
+	// AND THE PROJECT KEY FOLLOWS THE WORKSPACE here too, through the one mint
+	// [v3PointAt] uses: the anchor moved the boot config's subject, and a key left
+	// on the scratch folder would scope every later launch's project reads and
+	// writes to a project this conversation is no longer in.
+	s.boot.Config.MemoryProjectKey = v3ProjectKey(resolved)
+	s.boot.Config.MemoryProjectName = gitidentity.ProjectName(resolved)
 	s.boot.Place = s.boot.Config.Place
 	if bucket, bucketErr := v3ProjectDir(resolved); bucketErr == nil {
 		s.boot.Bucket = bucket
@@ -946,5 +1072,90 @@ func (p *v3Process) liveSettings(base config.Config) func() config.Config {
 		live := base
 		live.APIKey, live.Sources = p.currentAccount()
 		return live
+	}
+}
+
+// Permanent deletion stops every owner this process built for the journal.
+// Snapshotting avoids holding the process lock while a turn finishes leaving.
+func (p *v3Process) stopConversation(file string) error {
+	agents := func() []*session.Agent {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return append([]*session.Agent(nil), p.agents...)
+	}()
+	for _, agent := range agents {
+		path, _ := filepath.EvalSymlinks(agent.SessionPath())
+		if path == file {
+			if err := agent.CloseForDeletion(); err != nil {
+				return err
+			}
+			p.forget(agent)
+		}
+	}
+	return nil
+}
+
+// deleteOwnedTask keeps other conversations and sibling tasks running.
+func (p *v3Process) deleteOwnedTask(file, id string) (bool, error) {
+	agents := func() []*session.Agent {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return append([]*session.Agent(nil), p.agents...)
+	}()
+	for _, agent := range agents {
+		path, _ := filepath.EvalSymlinks(agent.SessionPath())
+		if path == file {
+			return true, agent.DeleteTask(id)
+		}
+	}
+	return false, nil
+}
+
+// v3RehomeLegacyMemories moves every quarantined memory whose source session
+// can be proven to a workspace into that workspace's project owner, and leaves
+// the rest in quarantine — a row whose session cannot be found has an owner
+// nobody can name, and attributing it anyway is the guess the migration
+// refused to make.
+//
+// It runs at process open, after the store is open and before the first
+// conversation builds, and only when the quarantine holds rows: one pass, a
+// bounded read of the places root, and nothing when the migration's work was
+// already done.
+func v3RehomeLegacyMemories(brain *store.Store) {
+	if brain == nil {
+		return
+	}
+	rows, err := brain.QuarantinedMemories(500)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	bySession := session.SessionWorkspaces()
+	owners := map[string][]string{}
+	for _, row := range rows {
+		workspace := bySession[row.SourceSession]
+		if workspace == "" {
+			continue
+		}
+		key, err := gitidentity.ProjectKey(workspace)
+		if err != nil || strings.TrimSpace(key) == "" {
+			continue
+		}
+		owner := store.OwnerProject(key)
+		owners[owner] = append(owners[owner], row.ID)
+	}
+	for owner, ids := range owners {
+		if _, err := brain.RehomeMemories(ids, owner); err != nil {
+			// A failed re-home is not fatal and not silent: the rows stay in
+			// quarantine, and the complaint names where.
+			fmt.Fprintln(os.Stderr, "memory: could not re-home quarantined rows: "+err.Error())
+		}
+	}
+}
+
+// closeV3Agent preserves a saving failure after the full-screen surface has
+// closed. A bounded drain must never silently acknowledge a pending save (D3).
+func closeV3Agent(agent interface{ Close() error }) {
+	if err := agent.Close(); err != nil {
+		recordFinalSaveFailure(err)
 	}
 }

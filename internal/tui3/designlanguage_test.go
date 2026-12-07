@@ -11,7 +11,6 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/Agent-Field/codeaf/internal/standing"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
 
@@ -156,13 +155,8 @@ var backgroundAuthors = map[string]string{
 // Every tinted run on this surface therefore comes through the ladder, and
 // "which step is this" is a question with three answers rather than forty.
 //
-// FIDELITY.md item 13 briefly made the places an exception: home and the six
-// paint #12121A over every cell of the frame, so rest gained a floor step there.
-// The owner tested it on 2026-08-25 and reversed it — "i want bg color and text
-// color to be same as in inside chat please this new bg looks weird i think we
-// were taking user terminal stuff or something previously" — so there is one
-// ladder again, with three drawable steps and a fourth that is the absence of a
-// paint, on every surface this program draws.
+// FIDELITY.md item 13 briefly made the places an exception: home and the six paint #12121A
+// over every cell of the frame, so rest gained a floor step there.
 func TestOnlyTheGroundLadderPaintsABackground(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -801,7 +795,7 @@ func TestEveryPlaceHoldsAtThePlainFloor(t *testing.T) {
 						width, id.word(), line)
 				}
 			}
-			if !strings.Contains(frame, id.word()) {
+			if !strings.Contains(frame, navLabel(id)) {
 				t.Fatalf("at %d the %s place does not say its own name with no colour to "+
 					"say it with:\n%s", width, id.word(), frame)
 			}
@@ -870,24 +864,6 @@ func TestThePlaceMarksAreTheDesignsOwn(t *testing.T) {
 	if homeIdleGlyph != tokens.GlyphQueued {
 		t.Fatalf("home's queued mark is %q and the house alphabet's is %q",
 			homeIdleGlyph, tokens.GlyphQueued)
-	}
-	if got := standSurfaceGlyph(standStoreAskGlyph); got != homeAskGlyph {
-		t.Fatalf("the store's needs-you mark translates to %q, want %q", got, homeAskGlyph)
-	}
-	if got := standSurfaceGlyph(standStoreLiveGlyph); got != homeLiveGlyph {
-		t.Fatalf("the store's firing mark translates to %q, want %q", got, homeLiveGlyph)
-	}
-	// AND THE STORE STILL SPELLS WHAT THE TRANSLATION EXPECTS. This is the half
-	// that would rot in silence.
-	item := standing.Item{NeedsPerson: "the fix touches migrations"}
-	if got := item.Glyph(false); got != standStoreAskGlyph {
-		t.Fatalf("internal/standing now writes %q for needs-you, and standing.go still "+
-			"translates %q — the translation has quietly stopped happening",
-			got, standStoreAskGlyph)
-	}
-	if got := (standing.Item{}).Glyph(true); got != standStoreLiveGlyph {
-		t.Fatalf("internal/standing now writes %q for firing, and standing.go still "+
-			"translates %q", got, standStoreLiveGlyph)
 	}
 }
 

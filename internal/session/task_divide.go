@@ -23,7 +23,7 @@ package session
 // and the swarm bench measured what that costs when it buys nothing: on the
 // eight-task corpus, dividing work that was never wide lost outright, and
 // dividing work that was wide won by 1.15× to 1.95× of wall clock
-// (bench/swarm/AB-REPORT.md). Two gates came out of it, and both of them are
+//. Two gates came out of it, and both of them are
 // asked here, in this order:
 //
 //   - THE EVIDENCE GATE. Does what the worker found actually enumerate enough
@@ -610,14 +610,13 @@ func (n *TaskNode) armAfterAdmission(word string) bool {
 // enumeratesWidth is [Agent.armDivision]'s THIRD SIGNAL on its own: does this
 // text already name enough separate items to be worth handing out?
 //
-// IT IS A FUNCTION AND NOT A LINE INSIDE armDivision BECAUSE UNATTENDED WORK HAS
-// ONLY THIS SIGNAL. A standing order's firing is armed here too (standing_run.go),
-// and it has neither of the other two: nobody typed `/task` for the sizing judge
-// to answer, and no chat model wrote `wide` on a proposal — a firing's brief was
-// compiled from the person's own sentence months ago and has been sitting in a
-// file since. Two spellings of "what counts as wide text" would be two floors,
-// and the day they disagreed the honest one would be whichever the reader in
-// front of you did not use (design-law §ONE SOURCE OF TRUTH).
+// IT IS A FUNCTION AND NOT A LINE INSIDE armDivision BECAUSE IT NEEDS NOBODY:
+// it reads only the text, where the other two signals need a `/task` typed for
+// the sizing judge to answer or a chat model writing `wide` on a proposal. It
+// was written for the standing orders' firings, which had neither, and it stays
+// the one spelling of "what counts as wide text": two would be two floors, and
+// the day they disagreed the honest one would be whichever the reader in front
+// of you did not use (design-law §ONE SOURCE OF TRUTH).
 //
 // The pieces are joined with newlines because that is how [splitgate.WorthIt]
 // reads a plan: a number and its noun must stand together, and gluing a title
@@ -626,7 +625,7 @@ func (n *TaskNode) armAfterAdmission(word string) bool {
 // AND THIS COUNT IS ARMING, NOT THE GATE, which since 2026-09-02 is the whole
 // difference between them. The gate now keeps every division unless somebody
 // pinned CODEAF_SPLITGATE on (splitgate's modes.go, and the experiment behind
-// it in docs/design/plan-gate-doe/REPORT.md), so on an unpinned binary this is
+// it in the implementation), so on an unpinned binary this is
 // the only place the six-item floor still decides anything: it asks whether
 // work looks wide enough to be handed the verb at all, not whether a division
 // somebody already drew is allowed to stand. Reading the pin here would make
@@ -883,7 +882,7 @@ func (a *Agent) weighDivision(ctx context.Context, args json.RawMessage, asker d
 	}
 	if problem != "" {
 		line.Decision = divisionRefusedMalformed
-		division.said, division.malformed = problem, true
+		division.said, division.malformed = rejectToolArguments(ctx, problem), true
 		return division
 	}
 	line.Requested = len(parsed.Parts)
@@ -1238,7 +1237,7 @@ func parseDivideArguments(args json.RawMessage) (divideArguments, string) {
 // (internal/roles' ladder floors on the session default). A failure to resolve
 // is the same answer for the same reason: nothing here may invent a model id.
 func (a *Agent) carefulModel(fallback string) string {
-	model, err := roles.Resolve(roles.Source(a.config.RolesSource), roles.RoleCareful, fallback)
+	model, err := readerFor(a.config, a.model).Resolve(roles.RoleCareful, fallback)
 	if err != nil || strings.TrimSpace(model) == "" {
 		return fallback
 	}

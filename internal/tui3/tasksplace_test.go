@@ -17,7 +17,7 @@ import (
 var tasksWidths = []int{60, 80, 120, 200}
 
 func tasksFixture() (session.World, session.UsageWindow, time.Time) {
-	loc := time.FixedZone("fixture", -4*60*60)
+	loc := time.Local // #1808: the window buckets in local time, so a fixed foreign offset would shift the dates by $TZ
 	now := time.Date(2026, time.August, 25, 13, 11, 0, 0, loc)
 	at := func(day, hour int) time.Time { return time.Date(2026, time.August, day, hour, 0, 0, 0, loc) }
 	entry := func(id, label, status string, ended time.Time, cost float64) session.TaskIndexEntry {
@@ -381,7 +381,7 @@ func TestTasksChangedSinceCountsOnlyLandedWorkAfterTheLook(t *testing.T) {
 // that landed today with three workers under it, and a second root beside it
 // that is nobody's family.
 func tasksFamilyFixture() (session.World, session.UsageWindow, time.Time) {
-	loc := time.FixedZone("fixture", -4*60*60)
+	loc := time.Local // #1808: the window buckets in local time, so a fixed foreign offset would shift the dates by $TZ
 	now := time.Date(2026, time.August, 25, 13, 11, 0, 0, loc)
 	at := func(hour int) time.Time { return time.Date(2026, time.August, 25, hour, 0, 0, 0, loc) }
 	row := session.SessionRow{ID: "room-a", Title: "The Split", Project: "codeaf", Open: true}
@@ -523,7 +523,7 @@ func TestARunningParentKeepsItsRefusedChildUnderIt(t *testing.T) {
 			// [session.TaskStatus.RowWord] — the join that says the word once and
 			// drops a reason that merely restates it.
 			want := line.item.status().RowWord()
-			if got := tasksMiddle(line.item); got != want {
+			if got := tasksMiddle(*line.item); got != want {
 				t.Fatalf("refused child reason = %q, want %q", got, want)
 			}
 		}
@@ -573,7 +573,7 @@ func TestVisibleChildrenKeepTheirOwnSectionsWhenTheRootIsAbsent(t *testing.T) {
 // detail beside each — and arriving OUT of time order, which is what the world
 // scan hands this place.
 func tasksPolishFixture() (session.World, session.UsageWindow, time.Time) {
-	loc := time.FixedZone("fixture", -4*60*60)
+	loc := time.Local // #1808: the window buckets in local time, so a fixed foreign offset would shift the dates by $TZ
 	now := time.Date(2026, time.September, 2, 23, 3, 0, 0, loc)
 	done := func(id, label, outcome string, files int, cost float64, ago time.Duration) session.TaskIndexEntry {
 		return session.TaskIndexEntry{
@@ -600,9 +600,8 @@ func tasksPolishFixture() (session.World, session.UsageWindow, time.Time) {
 // tasksOpen is one reading with every fold open, for the tests that are about
 // something other than folding.
 //
-// EVERY CONVERSATION AND EVERY FAMILY OPENS SHUT (the owner's ruling — see
-// [tasksReading.opens]). A test written to look at a piece of work would be
-// looking at the root standing over it instead, so it says which it means by
+// EVERY CONVERSATION AND EVERY FAMILY OPENS SHUT. A test written to look at a piece of
+// work would be looking at the root standing over it instead, so it says which it means by
 // asking for this. The tests that are ABOUT the folds do not call it.
 func tasksOpen(r tasksReading) tasksReading {
 	r.unfolded = true
@@ -659,7 +658,7 @@ func TestTheTaskNameIsWholeBeforeAnyFactGetsACell(t *testing.T) {
 	// row, because a row that has already spent the one thing it was drawn to
 	// say may not spend cells on a figure as well.
 	item := reading.items[0]
-	narrow := plain(tasksRow(tasksLine{kind: tasksLineTask, item: item}, 30, now, tasksSort{}, newPalette(tokens.NoColor, false), false))
+	narrow := plain(tasksRow(tasksLine{kind: tasksLineTask, item: &item}, 30, now, tasksSort{}, newPalette(tokens.NoColor, false), false))
 	if strings.Contains(narrow, "$") || strings.Contains(narrow, rowSep) {
 		t.Fatalf("a frame too narrow for the name alone drew\n  %s\nwant the cut name and no facts beside it", narrow)
 	}
@@ -956,7 +955,7 @@ func TestTheTaskPageNamesTheConversationItCameOutOf(t *testing.T) {
 // [homeName], whose title case has raised the id's first letter), so the
 // composer keys on the trimmed title equal to the row's own id, folded.
 func TestAConversationWithNoTitleIsCalledTheWordNotItsId(t *testing.T) {
-	loc := time.FixedZone("fixture", -4*60*60)
+	loc := time.Local // #1808: the window buckets in local time, so a fixed foreign offset would shift the dates by $TZ
 	now := time.Date(2026, time.September, 11, 14, 25, 0, 0, loc)
 	id := "de9ea39e6f4c18c3"
 	transcript := "/private/tmp/htw/codeaf/" + id + "/transcript.jsonl"
@@ -996,5 +995,41 @@ func TestAConversationWithNoTitleIsCalledTheWordNotItsId(t *testing.T) {
 				t.Fatalf("at %d columns the titled conversation lost its own name:\n%s", width, page)
 			}
 		}
+	}
+}
+
+func TestLivePlanReplacesItsPublishedRecordAcrossTheWorldReading(t *testing.T) {
+	now := time.Now()
+	published := session.TaskIndexEntry{ID: "7", Title: "Mock counter", SessionID: "current-chat", Status: string(session.TaskRunning), StartedAt: now}
+	unrelated := published
+	unrelated.SessionID = "other-chat"
+	own := session.SessionRow{ID: "current-chat", Title: "Current", Tasks: session.TaskRollup{Rows: []session.TaskIndexEntry{published}}}
+	other := session.SessionRow{ID: "other-chat", Title: "Other", Tasks: session.TaskRollup{Rows: []session.TaskIndexEntry{unrelated}}}
+	world := session.World{Projects: []session.Project{{Sessions: []session.SessionRow{own, other}}}}
+	mine := tasksMine{row: own, rows: []tasksMineRow{{entry: published, planTask: "t-7"}}, plan: []session.PlanTaskRow{{ID: "t-7", Title: published.Title, Status: "claimed", Started: now}}}
+	reading := readTasks(world, mine, session.LastDays(now, 10), tasksSort{}, time.Time{}, now)
+	if len(reading.items) != 2 {
+		t.Fatalf("one live run and unrelated chat produced %d rows, want 2: %+v", len(reading.items), reading.items)
+	}
+	foundPlan, foundOther := false, false
+	for _, item := range reading.items {
+		switch item.entry.SessionID {
+		case own.ID:
+			foundPlan = item.plan != nil && item.plan.ID == "t-7" && item.status().Word == "running"
+			if !foundPlan {
+				t.Fatalf("live run opens a historical card instead of its stoppable plan room: %+v", item)
+			}
+		case other.ID:
+			foundOther = item.plan == nil && item.entry.ID == unrelated.ID
+		}
+	}
+	if !foundPlan || !foundOther {
+		t.Fatalf("store identity crossed conversation boundary: plan=%v other=%v", foundPlan, foundOther)
+	}
+	// An absent/still-loading store cannot erase the only recorded work.
+	mine.plan = nil
+	reading = readTasks(world, mine, session.LastDays(now, 10), tasksSort{}, time.Time{}, now)
+	if len(reading.items) != 2 {
+		t.Fatalf("missing plan erased its index record: %+v", reading.items)
 	}
 }

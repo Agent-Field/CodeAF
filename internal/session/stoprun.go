@@ -70,32 +70,74 @@ func beltStoppedWhere(branch, ground string, changed []string) string {
 // run's at all: false sends the caller on to the task graph, which is where
 // every other task number lives.
 func (a *Agent) stopBeltRow(id uint64, why string) (string, bool, error) {
+	return a.stopBeltRowForEnding(id, why, TaskEndingStopped)
+}
+
+// stopBeltRowForEnding carries a conversation limit through the same cancellation
+// door as Stop, while keeping the ending distinct on the published receipt.
+func (a *Agent) stopBeltRowForEnding(id uint64, why string, ending TaskEnding) (string, bool, error) {
 	why = strings.TrimSpace(why)
-	a.beltMu.Lock()
-	run := a.beltRun
-	if run == nil {
+	for {
+		a.beltMu.Lock()
+		run := a.beltRun
 		a.beltMu.Unlock()
-		return a.endedBeltRow(id, why)
+		if run == nil {
+			return a.endedBeltRow(id, why)
+		}
+		// Never acquire delivery admission while holding beltMu: acceptance takes
+		// the conversation lock and may read this run's state.
+		run.deliveryMu.Lock()
+		a.beltMu.Lock()
+		if a.beltRun != run {
+			a.beltMu.Unlock()
+			run.deliveryMu.Unlock()
+			continue
+		}
+		return a.stopCurrentBeltRow(run, id, why, ending)
 	}
+}
+
+// stopCurrentBeltRow enters holding deliveryMu and beltMu. Both are released
+// with the stop flag, before cancellation, store writes or other work.
+func (a *Agent) stopCurrentBeltRow(run *beltRun, id uint64, why string, ending TaskEnding) (string, bool, error) {
+	unlock := func() { a.beltMu.Unlock(); run.deliveryMu.Unlock() }
 	if run.row == id {
 		name := taskStopName(id, run.title)
+		if run.bringingHome {
+			run.quiet = true
+			cut := run.cut
+			unlock()
+			if cut != nil {
+				cut()
+			}
+			return name + " has already finished; there is nothing to stop", true, nil
+		}
 		if run.stopped {
-			a.beltMu.Unlock()
+			unlock()
 			return name + " is already stopping", true, nil
 		}
 		run.stopped, run.stopReason = true, why
+		run.stopEnding = ending
 		cut := run.cut
-		a.beltMu.Unlock()
+		unlock()
 		// THE STORE FIRST, THE CONTEXT NEXT (the header says why). A store that
 		// would not take the write is said on the run's page by whoever settles
 		// it; the context is cut either way, because the person asked for the
 		// spend to end and that is the half nothing else can do for them.
-		if err := run.store.StopRoot(stopBecause(taskStoppedWord, why)); err != nil {
+		var stopErr error
+		if ending == TaskEndingTimeLimit {
+			stopErr = run.store.EndRoot(conversationTimeLimitReason)
+		} else {
+			stopErr = run.store.StopRoot(stopBecause(taskStoppedWord, why))
+		}
+		if stopErr != nil {
 			if g := a.graph(); g != nil {
-				g.planNote("the run's stop could not be written: " + err.Error())
+				g.planNote("the run's stop could not be written: " + stopErr.Error())
 			}
 		}
-		if cut != nil {
+		if run.remoteEngine != nil {
+			a.stopRemoteRun(run)
+		} else if cut != nil {
 			cut()
 		}
 		promise := "its branch is kept"
@@ -108,7 +150,7 @@ func (a *Agent) stopBeltRow(id uint64, why string) (string, bool, error) {
 	for _, row := range run.joined {
 		joined = joined || row == id
 	}
-	a.beltMu.Unlock()
+	unlock()
 	if !joined {
 		return a.endedBeltRow(id, why)
 	}
@@ -179,9 +221,18 @@ func (a *Agent) stopJoinedRow(run *beltRun, id uint64, why string) (string, bool
 		return a.stopUndrivenRow(id, run.row, why)
 	}
 	if terminalStoreStatus(task.Status) {
-		return name + " has already finished; there is nothing to stop", true, nil
+		return joinedEndedAnswer(run, name, task), true, nil
 	}
 	if _, err := run.store.Cancel(key, stopBecause(taskStoppedWord, why)); err != nil {
+		// A STOP THAT LOST THE RACE READS THE TASK AGAIN. The task was open
+		// when it was read above and the run's stop (or another joined stop)
+		// ended it before this cancel was written, so the store answers that it
+		// is already terminal. That is the same situation as reading it ended
+		// in the first place, and it is answered the same way rather than
+		// handed back as a refused stop.
+		if line, lost := joinedStopLostTheRace(run, key, name, err); lost {
+			return line, true, nil
+		}
 		return "", true, err
 	}
 	if g := a.graph(); g != nil {
@@ -199,6 +250,47 @@ func (a *Agent) stopJoinedRow(run *beltRun, id uint64, why string) (string, bool
 	return "stopped " + stopBecause(name, why), true, nil
 }
 
+// joinedStopLostTheRace answers a cancel the store refused because the joined
+// task ended after the stop read it open: the run's stop, or another joined
+// stop, wrote first. It reads the task again and answers it as an ended task,
+// and says false for any other refusal so that one is still handed back.
+func joinedStopLostTheRace(run *beltRun, key, name string, cancelErr error) (string, bool) {
+	if cancelErr == nil || !strings.Contains(cancelErr.Error(), "already terminal") {
+		return "", false
+	}
+	ended := run.store.Task(key)
+	if ended == nil || !terminalStoreStatus(ended.Status) {
+		return "", false
+	}
+	return joinedEndedAnswer(run, name, ended), true
+}
+
+// joinedEndedAnswer is the sentence a stop on a joined task earns when the task
+// is already over.
+//
+// A JOINED TASK ITS RUN'S STOP ENDED IS STOPPED, NOT FINISHED. The run's stop
+// cancels every open task in its store under the stop's own reason
+// ([plandb.Store.StopRoot]), root included, so a joined task carrying that
+// reason under a root carrying the same one was ended by the run's stop. In a
+// batch of concurrent stops, whether the joined task's own stop reached the
+// store before that write is a race, and the answer cannot depend on the race's
+// outcome. "Already finished" is said only for a task that landed or failed on
+// its own. A joined task cancelled under the stop's reason while its run is
+// still open was stopped on its own, and says only that.
+func joinedEndedAnswer(run *beltRun, name string, task *plandb.Task) string {
+	if task.Status == plandb.StatusCancelled && planStopReason(task.Error) {
+		// The run's stop writes every task it ends, root included, in one
+		// transaction at one instant, so a task cancelled earlier under the same
+		// words (its own stop, before the run's) ended at another instant and is
+		// not credited to the run's stop.
+		if root := run.store.Task(run.root); root != nil && root.Status == plandb.StatusCancelled && root.Error == task.Error && task.CompletedAt.Equal(root.CompletedAt) {
+			return name + " was already stopped with " + taskStopName(run.row, run.title) + ", whose run it shared"
+		}
+		return name + " was already stopped; there is nothing to stop"
+	}
+	return name + " has already finished; there is nothing to stop"
+}
+
 // endedBeltRow answers a stop on a run's row whose run is already over. The
 // row is still on the person's screen, so the press is a real one and is owed
 // the sentence every settled task answers, not the graph's "there is no task".
@@ -214,6 +306,20 @@ func (a *Agent) endedBeltRow(id uint64, why string) (string, bool, error) {
 			if kept.State == TaskRunning {
 				return a.stopUndrivenRow(id, kept.Parent, why)
 			}
+			stopped, err := a.stopUndrivenRunWork(kept, why)
+			if err != nil {
+				return "", true, err
+			}
+			if stopped {
+				return a.stopUndrivenRow(id, kept.Parent, why)
+			}
+			// A ROW THAT READS STOPPED WAS STOPPED, however long ago the
+			// run settled: a batch stop that reaches a joined row only
+			// after its run's settle publishes it gets this road, and the
+			// row and the sentence must agree ([Agent.stopJoinedRow]).
+			if kept.Stopped {
+				return taskStopName(id, kept.Title) + " was already stopped; there is nothing to stop", true, nil
+			}
 			return taskStopName(id, kept.Title) + " has already finished; there is nothing to stop", true, nil
 		}
 	}
@@ -227,10 +333,9 @@ func (a *Agent) endedBeltRow(id uint64, why string) (string, bool, error) {
 const runRowUndrivenWord = "nothing is driving this task any more, so no worker can read a message; stop it to clear the row"
 
 // stopUndrivenRow settles a run row nothing drives: a row the rail draws
-// running whose run is gone, or whose task the run's plan does not hold. THERE
-// IS NO WORK TO CUT, so the stop is the row's ending and nothing else, written
-// where every run row's ending is written ([Agent.publishRunRow]) so the rail
-// and the conversation read back tomorrow agree that it stopped.
+// running whose run is gone, or whose task the run's plan does not hold. It
+// clears any lingering work in that root's store, then publishes the row's
+// ending where every run row's ending is kept ([Agent.publishRunRow]).
 func (a *Agent) stopUndrivenRow(id, parent uint64, why string) (string, bool, error) {
 	g := a.graph()
 	notice := TaskNotice{ID: id, Parent: parent}
@@ -238,6 +343,9 @@ func (a *Agent) stopUndrivenRow(id, parent uint64, why string) (string, bool, er
 		if kept.ID == id {
 			notice = kept
 		}
+	}
+	if _, err := a.stopUndrivenRunWork(notice, why); err != nil {
+		return "", true, err
 	}
 	notice.State, notice.Stopped = TaskFailed, true
 	notice.Report = stopBecause(taskStoppedWord, why) + " · nothing was driving it any more"
@@ -250,7 +358,31 @@ func (a *Agent) stopUndrivenRow(id, parent uint64, why string) (string, bool, er
 	return "stopped " + stopBecause(taskStopName(id, notice.Title), why) + " — nothing was driving it any more", true, nil
 }
 
-// sayToRunRow is a message to a row a run owns, and it reports whether the
+// stopUndrivenRunWork clears a retained root's lingering workers as well as
+// its stale notice. Fully ended runs and individual joined rows stay as they are.
+func (a *Agent) stopUndrivenRunWork(row TaskNotice, why string) (bool, error) {
+	stopped := false
+	matched := false
+	err := a.planSteer(planStoreID(appRunRowKey(row)), func(store *plandb.Store, task *plandb.Task) error {
+		matched = true
+		if !planStopOpenWork(store, task, []bool{true}) {
+			return nil
+		}
+		if err := store.StopRoot(stopBecause(taskStoppedWord, why)); err != nil {
+			return err
+		}
+		stopped = true
+		return nil
+	}, true)
+	if !matched {
+		// A stale notice can outlive its store; only an attempted store write
+		// can fail this cleanup and prevent the stop receipt.
+		return false, nil
+	}
+	return stopped, err
+}
+
+// sayToRunRowFrom is a message to a row a run owns, and it reports whether the
 // number is a run's at all: false sends the caller on to the answer that there
 // is no such task.
 //
@@ -260,7 +392,13 @@ func (a *Agent) stopUndrivenRow(id, parent uint64, why string) (string, bool, er
 // words as a note on their task's page, which is where a run's worker reads
 // what it is told between its steps (the page's own box writes the same note,
 // [Agent.PlanNote]). A row nothing drives says so, and says it can be stopped.
-func (a *Agent) sayToRunRow(id uint64, text string, origin messageOrigin) (SteerReceipt, bool, error) {
+//
+// Only the source's opaque client id is used here: it is committed with the note
+// in the store's one transaction ([plandb.Store.AddPersonNoteKeyed]), so the
+// note's key and the note exist together or not at all. The conversation's own
+// notes carry no key, and a key the app could not keep ([AppNoteClientID]) is
+// dropped rather than stored half-trusted.
+func (a *Agent) sayToRunRowFrom(id uint64, text string, origin messageOrigin, source spokenSource) (SteerReceipt, bool, error) {
 	a.beltMu.Lock()
 	run := a.beltRun
 	owned := run != nil && (run.row == id || slices.Contains(run.joined, id))
@@ -279,12 +417,12 @@ func (a *Agent) sayToRunRow(id uint64, text string, origin messageOrigin) (Steer
 		}
 		var err error
 		if origin == fromPerson {
-			_, err = run.store.AddPersonNote(key, text)
+			_, err = run.store.AddPersonNoteKeyed(key, text, AppNoteClientID(source.clientID))
 		} else {
 			_, err = run.store.AddNote(key, plandb.NoteAgentChat, text)
 		}
 		if err != nil {
-			return SteerReceipt{}, true, err
+			return SteerReceipt{}, true, commitUncertainAsUnanswered(err)
 		}
 		return SteerReceipt{Landing: RunNotePickupWord}, true, nil
 	}
@@ -334,7 +472,14 @@ func (a *Agent) beltRunRootRow(id string) (uint64, bool) {
 // the one way every ending of it is ([ProgramFolder.Finish]), with the stop's
 // words after its usable message, or below the title as a fallback.
 func (a *Agent) settleStoppedBeltRun(run *beltRun, why string, cut []string) {
+	ending := run.stopEnding
+	if ending == "" {
+		ending = TaskEndingStopped
+	}
 	report := stopBecause(taskStoppedWord, why)
+	if ending == TaskEndingTimeLimit {
+		report = TaskReasonOf(ending, "")
+	}
 	var merge, branch string
 	var changed []string
 	if run.folder != nil {
@@ -352,6 +497,10 @@ func (a *Agent) settleStoppedBeltRun(run *beltRun, why string, cut []string) {
 		if end.Kept {
 			merge, branch = mergeKept, run.folder.Branch
 		}
+	} else if run.tree.workspaceSet != nil {
+		var rootsReport string
+		merge, branch, changed, rootsReport = a.keepStoppedWorkspaceSet(run)
+		report += rootsReport
 	} else {
 		// THE WORKER'S OWN COMMITS ARE WORK TOO. The index may be clean when
 		// the stop arrives, so read the branch against its original base before
@@ -392,8 +541,9 @@ func (a *Agent) settleStoppedBeltRun(run *beltRun, why string, cut []string) {
 	// or the engine answered — and not after the kept work was committed
 	// ([Agent.beltRunEndedAt]).
 	notice := TaskNotice{
-		ID: run.row, Title: run.title, State: TaskFailed, Stopped: true,
-		Report: report, Changed: changed, Merge: merge, Branch: branch, EndedAt: a.beltRunEndedAt(run),
+		ID: run.row, Title: run.title, State: TaskFailed, Stopped: ending == TaskEndingStopped, Ending: ending,
+		WorkspaceSet: cloneWorkspaceSet(run.tree.workspaceSet),
+		Report:       report, Changed: changed, Merge: merge, Branch: branch, EndedAt: a.beltRunEndedAt(run),
 	}
 	g := a.graph()
 	if g == nil {
@@ -406,9 +556,7 @@ func (a *Agent) settleStoppedBeltRun(run *beltRun, why string, cut []string) {
 		}
 	}
 	a.publishRunRow(g, notice)
-	// A JOINED ROW THE STOP TOOK DOWN ENDS WITH THE STOP, NOT AS A FAULT: cut
-	// is the run engine's own typed record of which tasks its ending cut
-	// mid-flight, and the stop is a person, so the law draws those rows with
-	// the stop ending ([Agent.settleJoinedRows], [TaskReasonOf]).
-	a.settleJoinedRows(g, run, notice.EndedAt, TaskEndingStopped, cut)
+	// Joined rows inherit the cancellation's cause, so a time limit names that
+	// limit rather than attributing it to a Stop press or to a worker fault.
+	a.settleJoinedRows(g, run, notice.EndedAt, ending, cut)
 }

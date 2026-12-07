@@ -110,8 +110,20 @@ const wallFreshSettle = 600 * time.Millisecond
 // wallMadeFor is how long the chip row says a team was just made.
 const wallMadeFor = 2 * time.Second
 
-// wallEmptyWord is the whisper an empty wall draws beside its way back.
-const wallEmptyWord = "No open conversations"
+// wallEmptyWord is the whisper an empty library draws beside its way back.
+const wallEmptyWord = "Conversations you save will appear here"
+
+// wallNoTabsWord is the same whisper for All, where saving is not what fills
+// the grid: the tabs in this view are.
+const wallNoTabsWord = "No conversations open in this view"
+
+// wallEmptyText is what an empty grid is missing, in the scope it was opened.
+func wallEmptyText(v wallView) string {
+	if v.openTabs {
+		return wallNoTabsWord
+	}
+	return wallEmptyWord
+}
 
 // wallBox is one border's glyphs.
 type wallBox struct{ tl, tr, bl, br, h, v string }
@@ -247,6 +259,9 @@ func wallScrollFor(focus, scroll, n, width, height, cols int) int {
 // wallMarked is how many of the drawn tiles are marked. Any at all is the
 // selection mode: every tile shows its box, and a press on a tile toggles it.
 func wallMarked(v wallView) int {
+	if v.selectedN > 0 {
+		return v.selectedN
+	}
 	n := 0
 	for _, t := range v.tiles {
 		if t.marked {
@@ -269,14 +284,6 @@ func renderWall(pal palette, v wallView, width, height int) ([]string, []wallHit
 	}
 	rows := make([]string, height)
 	g := wallGlyphsFor(pal.ascii)
-	if len(v.tiles) == 0 && v.filter == "" && v.team == "" {
-		// Nothing is open at all: there is nothing to title, narrow or lay out,
-		// so the frame is the one sentence and the way back.
-		y := (height - 1) / 2
-		row, hits := wallEmptyRow(pal, v, width, y)
-		rows[y] = row
-		return rows, hits
-	}
 
 	n := len(v.tiles)
 	focus := min(max(v.focus, 0), max(n-1, 0))
@@ -291,7 +298,11 @@ func renderWall(pal palette, v wallView, width, height int) ([]string, []wallHit
 	rows[0] = row
 	hits = append(hits, h...)
 	if height > 1 {
-		row, h := wallTeamsRow(pal, g, v, width, height, inset, c, first, last, 1)
+		if v.filtering || v.filter != "" || v.naming && !wallNameCardFits(width, height) {
+			row, h = wallTeamsRow(pal, g, v, width, height, inset, c, first, last, 1)
+		} else {
+			row, h = wallTeamsRight(pal, g, v, "", 0, nil, wallOrgPiece{}, width, inset, c, first, last, 1)
+		}
 		rows[1] = row
 		hits = append(hits, h...)
 	}
@@ -306,6 +317,14 @@ func renderWall(pal palette, v wallView, width, height int) ([]string, []wallHit
 		if gridEnd > wallGridTop {
 			y := wallGridTop + (gridEnd-wallGridTop-1)/2
 			row, h := wallNoneRow(pal, v, width, y)
+			if v.filter == "" && v.team == "" {
+				word := wallEmptyText(v)
+				if v.loading {
+					word = "Loading conversations"
+				}
+				row = strings.Repeat(" ", max((width-ansi.StringWidth(word))/2, 0)) + pal.dim(fit(word, width))
+				h = nil
+			}
 			rows[y] = row
 			hits = append(hits, h...)
 		}
@@ -354,12 +373,30 @@ func renderWall(pal palette, v wallView, width, height int) ([]string, []wallHit
 	// The cards float over the grid; what they cover stops answering the
 	// pointer, so a press lands on the card and never on the tile under it.
 	// A popover floats over everything, the tray included.
+	if v.naming && !wallNameCardFits(width, height) && width < 25 {
+		// A narrow prompt uses the header's next row rather than dropping its
+		// affirmative hint. Covered grid targets stop answering the pointer.
+		footer := teamFooter(pal, width,
+			teamHint("esc", "cancel", wallHit{kind: wallHitAction, arg: int(wallActCancel)}),
+			teamHint("enter", "create", wallHit{kind: wallHitAction, arg: int(wallActSave)}))
+		for i := 1; i < len(footer) && i+1 < height; i++ {
+			y := i + 1
+			rows[y] = footer[i].s
+			kept := hits[:0]
+			for _, hit := range hits {
+				if hit.y1 <= y || hit.y0 > y {
+					kept = append(kept, hit)
+				}
+			}
+			hits = append(kept, teamFooterHitsAt(footer[i].hits, 0, y)...)
+		}
+	}
 	switch {
 	case v.org.on:
 		hits = wallOverlay(rows, hits, wallOrgCard(pal, g, v, width, height), width)
 	case v.naming:
 		hits = wallOverlay(rows, hits, wallNameCard(pal, g, v, width, height), width)
-	case wallMarked(v) > 0:
+	case v.selecting || wallMarked(v) > 0:
 		hits = wallOverlay(rows, hits, wallTray(pal, g, v, width, height), width)
 	}
 	if v.pop.kind != wallPopNone && !v.naming && !v.org.on {
@@ -405,13 +442,8 @@ func wallInset(width, c, tileW int) int {
 // a count growing a digit moves only what is left of it. The count waiting on
 // a person is a button: it goes to the next one, as ? does.
 //
-//	▦ Conversations · open in this window · in test    2 more in test · Open them   1 open
-//
-// THE WALL IS WHAT IS OPEN IN THIS WINDOW, narrowed by a team, and the title
-// says so in those words. A team's members this window does not have open are
-// not tiles; while there are any, one quiet word button says how many and
-// resumes them behind ([app.wallResumeAway]), and while there are none it is
-// not drawn at all.
+// The title identifies the saved library or current tab strip, including the
+// selected team for scoped tabs; counts describe the cards currently shown.
 func wallTitleRow(pal palette, g wallGlyphs, v wallView, width, inset, y int) (string, []wallHit) {
 	mark := "▦"
 	run := "⠿"
@@ -419,6 +451,9 @@ func wallTitleRow(pal palette, g wallGlyphs, v wallView, width, inset, y int) (s
 		mark, run = "#", "*"
 	}
 	sub := wallOpenHereWord
+	if v.openTabs {
+		sub = "open tabs"
+	}
 	teamName := ""
 	if i := v.teamRow(v.team); i >= 0 {
 		teamName = v.teams[i].name
@@ -475,7 +510,10 @@ func wallTitleRow(pal palette, g wallGlyphs, v wallView, width, inset, y int) (s
 		awayAt = len(pills)
 		pills = append(pills, awayPill(true))
 	}
-	open := strconv.Itoa(len(v.tiles)) + " open"
+	open := strconv.Itoa(len(v.tiles)) + " conversations"
+	if v.filter != "" && v.total > len(v.tiles) {
+		open = strconv.Itoa(len(v.tiles)) + " of " + strconv.Itoa(v.total) + " conversations"
+	}
 	pills = append(pills, pill{s: pal.dim(open), w: len(open)})
 	gapBefore := func(i int) int {
 		if i == 0 {
@@ -533,9 +571,8 @@ func wallTitleRow(pal palette, g wallGlyphs, v wallView, width, inset, y int) (s
 	return b.String(), hits
 }
 
-// wallOpenHereWord is what the wall is, in the title's words: the
-// conversations open in this window, whichever team narrows them.
-const wallOpenHereWord = "open in this window"
+// wallOpenHereWord names the catalog's scope in the title.
+const wallOpenHereWord = "all saved conversations"
 
 // wallResumeWord is the title's word button that resumes the shown team's
 // members this window does not have open.
@@ -672,7 +709,7 @@ func wallLookFor(pal palette, v wallView, t wallTile, i int, focused bool) wallT
 		border:  wallBorderInk(pal, t, focused, hovered),
 		ground:  wallGroundFor(pal, t, hovered),
 		hovered: hovered,
-		boxOn:   wallMarked(v) > 0,
+		boxOn:   (v.selecting || wallMarked(v) > 0),
 		rowOn:   hovered || focused,
 	}
 }
@@ -771,7 +808,7 @@ func wallRowHot(v wallView, kind wallHitKind, i, y int) bool {
 //
 // and under the pointer or the focus its bottom border is the action row:
 //
-//	╰─ Open ↵ ── Select ␣ ── Teams m ── Close x ──╯
+//	╰─ Open ↵ ── Select ␣ ── Close x ─────────────╯
 func wallPaintTile(pal palette, g wallGlyphs, v wallView, t wallTile, i int, focused bool, w, h, y0 int) []string {
 	look := wallLookFor(pal, v, t, i, focused)
 	box, border, ground := look.box, look.border, look.ground
@@ -794,7 +831,7 @@ func wallPaintTile(pal palette, g wallGlyphs, v wallView, t wallTile, i int, foc
 	for _, s := range body {
 		out = append(out, row(s))
 	}
-	if dx, dy, _, ok := wallAnswerAt(pal.ascii, t, w, h); ok && dy < len(out) {
+	if dx, dy, _, ok := wallAnswerAt(pal.ascii, t, w, h); !v.selecting && ok && dy < len(out) {
 		// The button is laid over its row with the tile's ground around it and
 		// its own ground under it, as a control in a tile is.
 		btn := wallButtonPaint(pal, wallAnswerButton(pal.ascii), wallRowHot(v, wallHitOpen, i, y0+dy))
@@ -807,7 +844,7 @@ func wallPaintTile(pal palette, g wallGlyphs, v wallView, t wallTile, i int, foc
 		out = append(out, blank)
 	}
 	if look.rowOn {
-		if acts := wallTileActs(pal.ascii, t, w); len(acts) > 0 {
+		if acts := wallTileActsIn(v, pal.ascii, t, w); len(acts) > 0 {
 			return append(out, wallActRow(pal, v, i, look, acts, w, y0+h-1))
 		}
 	}

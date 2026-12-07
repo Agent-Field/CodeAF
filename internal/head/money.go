@@ -3,13 +3,9 @@ package head
 import (
 	"fmt"
 	"math"
-	"regexp"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Agent-Field/codeaf/internal/standing"
 	"github.com/Agent-Field/codeaf/internal/store"
 )
 
@@ -86,104 +82,6 @@ func dimeUSD(cost float64) string {
 	return fmt.Sprintf("$%.2f", math.Round(cost*10)/10)
 }
 
-// measuredCostPattern reads a per-run cost out of the measured self-knowledge
-// block. The spellings are the ones that block actually writes ("avg cost
-// $0.0017"), plus the bare "cost: $x" a briefer rendering uses.
-var measuredCostPattern = regexp.MustCompile(`(?i)(?:avg(?:erage)?\s+cost|cost)\s*[:=]?\s*\$([0-9]+(?:\.[0-9]+)?)`)
-
-// measuredStandingCost is what one firing of a standing rule should be priced
-// at, read off the measured history rather than guessed.
-//
-// It takes the MEDIAN of every measurement in the block rather than the first,
-// and the reason is what the block contains: one line per measured population,
-// each with a history of its own, because a figure that averaged a long
-// research leaf with a lookup would describe neither. Reading only the first
-// line meant the price of every standing rule was set by whichever line
-// happened to sort first.
-func measuredStandingCost(context string) (float64, bool) {
-	matches := measuredCostPattern.FindAllStringSubmatch(context, -1)
-	costs := make([]float64, 0, len(matches))
-	for _, match := range matches {
-		cost, err := strconv.ParseFloat(match[1], 64)
-		if err != nil || cost < 0 || math.IsNaN(cost) || math.IsInf(cost, 0) {
-			continue
-		}
-		costs = append(costs, cost)
-	}
-	if len(costs) == 0 {
-		return 0, false
-	}
-	sort.Float64s(costs)
-	return costs[len(costs)/2], true
-}
-
-// standingRails is the whole of what a charter proposal may claim about money,
-// and the model contributes none of it.
-//
-// The compiler is asked for rails and answers with them, and what it answers is
-// a guess dressed as a measurement: it has been shown the measured block and it
-// writes a number that looks plausible beside it. Before this, that number
-// survived whenever the block carried no measurement the pattern could read, and
-// its justification — free prose, with a dollar figure in it — survived always.
-// Both are now discarded and recomputed, which is the only arrangement under
-// which the sentence a person consents to is true.
-//
-// What the model is still trusted with is everything that is not arithmetic: the
-// invariant, the sentinel, the action, the cadence words.
-func standingRails(proposed store.CharterSpecRails, reminder bool, graphContext string) store.CharterSpecRails {
-	rails := proposed
-	measured, isMeasured := measuredStandingCost(graphContext)
-	switch {
-	case isMeasured:
-		rails.EstimatedCostUSD = measured
-	default:
-		// No measurement means no measurement. The default is the store's own
-		// backstop rather than whatever the model wrote, because a rail is a
-		// promise about spending and an unmeasured guess is not one.
-		rails.EstimatedCostUSD = defaultStandingCostUSD
-	}
-	if rails.MaxPerDay <= 0 {
-		rails.MaxPerDay = defaultStandingMaxPerDay
-		if reminder {
-			rails.MaxPerDay = 1
-		}
-	}
-	rails.MaxPerDayJustification = standingRailSentence(rails, reminder, isMeasured)
-	return rails
-}
-
-const (
-	// defaultStandingCostUSD backstops a rule proposed before anything has been
-	// measured. It IS the store's own per-firing backstop rather than a copy of
-	// it, so the number a proposal says and the number a charter is created
-	// with are one number that cannot drift.
-	defaultStandingCostUSD = standing.DefaultPerRunUSD
-	// defaultStandingMaxPerDay is the ordinary daily ceiling. A reminder gets
-	// one, because one a day is all a reminder is.
-	defaultStandingMaxPerDay = 10
-)
-
-// standingRailSentence is the money sentence itself, templated.
-//
-// It is the sentence the ratification question puts in front of the person, so
-// it says three things and each of them is computed: what one run costs, how
-// many runs a day are allowed, and what the worst day therefore is. It also says
-// whether the rate was MEASURED or is a standing default, because "about $0.15 a
-// run" read as a measurement when nothing has run yet is the same lie in a
-// smaller size.
-func standingRailSentence(rails store.CharterSpecRails, reminder, isMeasured bool) string {
-	rate := moneyUSD(rails.EstimatedCostUSD)
-	if !isMeasured {
-		rate += " (nothing measured yet)"
-	}
-	if reminder && rails.MaxPerDay == 1 {
-		return "one a day is all a reminder needs, at " + rate + " a run"
-	}
-	worst := rails.EstimatedCostUSD * float64(rails.MaxPerDay)
-	return fmt.Sprintf("%s a run, at most %d a day, so the worst day is about %s",
-		rate, rails.MaxPerDay, moneyUSD(worst))
-}
-
 // spendRateLines are the computed figures behind a money answer: what has
 // actually been spent, what one run of it costs, and what the same rate comes to
 // over the windows people ask about.
@@ -212,21 +110,24 @@ func spendRateLines(window store.SpendWindow, median float64) []string {
 	if days < 0.5 || window.Cost <= 0 {
 		return lines
 	}
-	daily := window.Cost / days
+	whole := spendWholeDays(days)
+	daily := window.Cost / float64(whole)
 	lines = append(lines, fmt.Sprintf(
 		"that is %s a day over those %s; at the same rate a week is %s and thirty days is %s "+
 			"(computed from the rows above — say these figures, never work one out yourself)",
-		moneyUSD(daily), spendDayCount(days), moneyUSD(daily*7), moneyUSD(daily*30)))
+		moneyUSD(daily), spendDayCount(whole), moneyUSD(daily*7), moneyUSD(daily*30)))
 	return lines
 }
 
-// spendDayCount renders the window's length the way a person says it, so the
-// rate line can quote its own basis without a second unit vocabulary.
-func spendDayCount(days float64) string {
-	whole := int(math.Round(days))
-	if whole < 1 {
-		return "less than a day"
-	}
+// spendWholeDays is the window's length the way a person says it. The rate is
+// worked from this number and not from the exact hours, so a reader can multiply
+// the line's own figures back, and a clock change inside the window moves nothing.
+// A window that reaches this code is at least half a day, so it is at least one.
+func spendWholeDays(days float64) int { return int(math.Round(days)) }
+
+// spendDayCount spells a whole number of days, so the rate line can quote its own
+// basis without a second unit vocabulary.
+func spendDayCount(whole int) string {
 	return fmt.Sprintf("%d %s", whole, pluralWord(whole, "day", "days"))
 }
 

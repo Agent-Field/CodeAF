@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/chatlist"
+	"github.com/Agent-Field/codeaf/internal/dirwatch"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,18 +17,23 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/Agent-Field/codeaf/internal/atlas"
+	"github.com/Agent-Field/codeaf/internal/blobstore"
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/connect"
 	"github.com/Agent-Field/codeaf/internal/credits"
 	internalenv "github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/knowledge"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
+	machine "github.com/Agent-Field/codeaf/internal/preflight"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/skills"
 	"github.com/Agent-Field/codeaf/internal/subharness"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 	codeupdate "github.com/Agent-Field/codeaf/internal/update"
+	"github.com/Agent-Field/codeaf/internal/upgradenotice"
 )
 
 // frameInterval is the repaint ceiling: at most one frame is BUILT per 33ms,
@@ -173,15 +180,17 @@ const (
 	// no such message, [fromTranscript] steps over it so a rewind cannot cut it,
 	// and a rebuild earns it again from scratch.
 	entrySeam
-	// entryStanding is ONE STANDING ITEM touching the conversation (standing.go):
-	// the ratification card while it is a question, and — in its other shape —
-	// the single dim line an item that already stands writes when it has news.
+	// entryAutomation is ONE AUTOMATION touching the conversation
+	// (automation.go): the card a proposal or a typed line raises while it is a
+	// question, and — in its other shape — one dim line of news about an
+	// automation or a run of one. The lines are the surface's own and never the
+	// model's.
 	//
 	// It is a kind of its own rather than a second [entryTask] because the two
-	// blocks are answered by different engines and settle into different
-	// records, and rather than a note because a note is a static sentence where
-	// this opens as a question with a clock on it.
-	entryStanding
+	// blocks are answered by different doors and settle into different records,
+	// and rather than a note because a note is a static sentence where this
+	// opens as a question.
+	entryAutomation
 	// entryTeam is ONE NOTE A CONVERSATION'S TEAM SENT IT, drawn as the quoted
 	// cards it is (teamcard.go) rather than as the session's dim lane or the
 	// person's own line.
@@ -310,6 +319,12 @@ type entry struct {
 	// `@deepseek` gone from the model word and `▸ worked 1.6s · ctrl+e` where
 	// the explanation should have been (session's EventRowNews).
 	told bool
+	// local says this note is a sentence this window wrote about itself through
+	// [app.note] — a refusal, a failed move, a hand-over — which is in nobody's
+	// record but this screen. A live view's snapshot refresh ([app.refreshHostedReplay])
+	// rebuilds every other entry from the host's transcript and puts these back,
+	// because a sentence the person has read must not vanish because a road swapped.
+	local bool
 	// summarized says an [entryCompact] pass replaced some of the conversation
 	// with a summary ([session.Event.Summarized]). Only such a pass stands
 	// outside the turn's fold (workfold.go); a free one folds with the work.
@@ -351,7 +366,7 @@ type entry struct {
 
 	// steer is THE ONE CORRECTION this block is, on [entrySteer] and nil on every
 	// other kind (steerelbow.go). It is a pointer for the reason [entry.card] and
-	// [entry.stand] are: the outcome lands on the block minutes after it was
+	// [entry.auto] are: the outcome lands on the block minutes after it was
 	// drawn, and the lane that lands it holds the block by index rather than
 	// copying it.
 	//
@@ -595,21 +610,23 @@ type entry struct {
 	// card: a row and the verdict on it must not be able to disagree.
 	card *taskCard
 	// conn is the sign-in this entry draws, for kind entryConnect and for
-	// nothing else (connect.go). It is a POINTER for the reason the two cards
-	// above are: the row opens waiting and a later event settles it in place, and
-	// the row and that state must never be able to disagree.
+	// nothing else (connect.go). It is a POINTER for the reason the card above
+	// is: the row opens waiting and a later event settles it in place, and the
+	// row and that state must never be able to disagree.
 	conn *connectCard
 	// done is the card a landed node writes, for kind entryDone and for nothing
 	// else (taskdone.go). Like [entry.card] it is a POINTER, because the card
 	// carries the one piece of state a person can change about it — whether its
 	// full context is showing — and the row and that state must never disagree.
-	done    *taskDone
-	harness *harnessCard
-	// stand is the standing proposal — or the one line of news — this entry
-	// draws, for kind entryStanding and for nothing else (standing.go). It is a
-	// POINTER for [entry.card]'s reason: the answer lane holds the same card,
-	// and the row and the verdict on it must never be able to disagree.
-	stand *standingCard
+	// completion is operational history disclosed under the request that owns it.
+	completion *workCompletion
+	done       *taskDone
+	harness    *harnessCard
+	// auto is the automation card or line this entry draws, for kind
+	// entryAutomation and nothing else (automation.go). It is a POINTER for
+	// [entry.card]'s reason: the answer lane holds the same card, and the row
+	// and the verdict on it must never be able to disagree.
+	auto *automationCard
 
 	// pending says this is the PERSON'S OWN LINE, echoed before the engine has
 	// agreed to take it — the gap a connection puts between pressing enter and
@@ -666,6 +683,8 @@ type (
 		call *hostCall
 		ch   <-chan session.Event
 		err  error
+		// refused keeps the submitted words until the engine accepts them.
+		refused string
 		// echo names WHICH echoed line this answer settles, and ZERO when none
 		// was drawn (echo.go). It is stamped where the line was drawn rather
 		// than looked up when the answer lands, because by then the person may
@@ -718,6 +737,10 @@ type (
 		to      int
 		earlier bool
 		seam    bool
+		older   bool
+		before  int
+		more    bool
+		err     error
 	}
 	// gitMsg is what the workspace's repository answered (see [gitHead]). It is
 	// a message rather than a call because `git status` on a large tree is tens
@@ -834,13 +857,14 @@ type (
 		err     error
 	}
 	modelConnectResultMsg struct {
-		service string
-		name    string
-		written string
-		keyEnv  string
-		outcome modelsource.Outcome
-		models  []Model
-		err     error
+		setupAttempt *setupProviderAttempt
+		service      string
+		name         string
+		written      string
+		keyEnv       string
+		outcome      modelsource.Outcome
+		models       []Model
+		err          error
 		// browser says this result owns a waiting browser card. Word is the
 		// shared terminal-and-panel sentence that settles that card.
 		browser bool
@@ -877,8 +901,18 @@ type (
 )
 
 type app struct {
+	taskComputerHere    string
+	taskHerePending     tasksKey
+	taskComputerRows    []session.TaskComputer
+	taskComputers       session.TaskComputers
+	waitForRelease      func() bool
+	chatStarts          map[string]bool
 	conversationRequest uint64
 	conversationOpening bool
+	conversationPreview *conversationPreview
+	openingHomeDraft    composerState
+	homeReading         homeReading
+	homeReadingPending  bool
 	hostReplayLoading   bool
 	hostReplayPending   []followingMsg
 	hostReplayWaiting   bool
@@ -950,12 +984,25 @@ type app struct {
 	resumed       bool
 	updateCheck   func(context.Context) (codeupdate.Available, bool)
 	resolveUpdate func(context.Context, codeupdate.Choice) (codeupdate.Release, error)
-	installUpdate func(context.Context, codeupdate.Release) (codeupdate.InstallResult, error)
+	installUpdate func(context.Context, codeupdate.InstallOptions) (codeupdate.InstallResult, error)
 	updateRunning string
 	updateCurl    string
 	updateArgs    []string
-	updateActive  bool
-	restart       *codeupdate.Plan
+	// updateInFlight is any install running, hand-run or background, and it is
+	// the guard against a second installer in this window. It stops nothing
+	// else: an install never owns a turn on this surface.
+	updateInFlight bool
+	// updateAuto is the durable half of the automatic updater: the setting, the
+	// remembered dismissal, the failure count and the cross-terminal lock. Nil
+	// means this surface has no automatic updater and the launch check is the
+	// one dim note it always was.
+	updateAuto *UpdateCoordinator
+	// offer is the launch offer's state machine (updateoffer.go).
+	offer updateOffer
+	// restart is the plan a quitting surface used to fill for the door. Nothing
+	// on this surface quits for an update any more, so it is read by no code
+	// here; it stays a field because the door hands one in (tui3.Options).
+	restart *codeupdate.Plan
 	// THE OPENROUTER BALANCE (credits.go). readCredits is the door's reader and
 	// nil on every surface that cannot ask; the rest is what the loop keeps so
 	// the keys row never reads a file or scans a catalog while it draws.
@@ -973,9 +1020,9 @@ type app struct {
 	chatCreditWarning   string
 	homeCreditWarning   string
 	// errandHome is the person's own home directory, resolved ONCE at `open` and
-	// held: the `~` project an item that belongs to no repository runs in
-	// ([app.errandPlace], [app.readBareBands], and homeexchange.go's
-	// [errandHomeDir] is where it comes from).
+	// held: the `~` project an errand that belongs to no repository runs in
+	// ([app.errandPlace]; homeexchange.go's [errandHomeDir] is where it comes
+	// from).
 	//
 	// IT IS A FIELD BECAUSE THE FRAME ASKS FOR IT. The composer's own line names
 	// where a send lands on every paint — `app.View → … → a.composerOpensAt →
@@ -1029,8 +1076,10 @@ type app struct {
 	// journal only ever grows at its end, so an index taken at open still names
 	// the same block an hour of turns later — where a count back from the end
 	// would have slid forward under every one of them.
-	replayFrom  int
-	replayFloor int
+	replayFrom     int
+	replayFloor    int
+	transcriptBase int
+	olderMore      bool
 	// earlier is the conversation a compaction edited away — what
 	// [session.Agent.EarlierHistory] hands over — and earlierFrom is where the
 	// DRAWN conversation starts inside it, exactly as replayFrom names a place in
@@ -1118,6 +1167,10 @@ type app struct {
 	// must not leave the transcript lighting rows nobody swept.
 	boxSel    boxDrag
 	dragInBox bool
+	// pairSel is the same gesture over the pairing panel's rows (pairdrag.go):
+	// the panel takes every press and answers none, but a press on it may arm a
+	// sweep whose release copies the code or the lines around it.
+	pairSel pairDrag
 	// clickAt, clickX, clickY and clicks are the multi-click count: a press
 	// soon and near the last is the same gesture's second or third click
 	// (dragselect.go's [app.countClick]).
@@ -1209,28 +1262,17 @@ type app struct {
 	inputTokens int
 	cacheRead   int
 	cacheWrite  int
-	// cacheSaved is what those reads have been WORTH, in dollars: cacheRead ×
-	// (prompt price − cache-read price) for the model this conversation is on,
-	// worked out from the totals every time they move ([app.repriceCache], the
-	// one place it is written). It is what turns the warm share from a statistic
-	// into a fact about the bill: the percentage is the hit RATE, this is what
-	// the rate MEANT.
-	//
-	// IT IS DERIVED RATHER THAN ACCUMULATED, and that is a fix rather than a
-	// simplification. It used to be summed per turn as each turn landed, which
-	// meant a RESUMED conversation — whose cache reads are restored whole from
-	// the journal and whose turns are all in the past — read `⟲ 28% cached` with
-	// no `saved $…` beside it until the next turn happened to land. The share
-	// was restored and the money was not, on the one figure a person opens a
-	// resumed session to check.
-	//
-	// A MIXED-MODEL SESSION IS PRICED AT THE MODEL IT IS ON NOW. The price is a
-	// property of whoever was answering at the time, and one total of cache
-	// reads cannot be split back out over the models that made them — so the
-	// current model's price is applied to all of them. That is the honest
-	// approximation a resume can make: every alternative is either a figure
-	// nobody can reconstruct or no figure at all, and the second was what this
-	// surface used to draw.
+	// cacheReadByModel records how many cached prompt tokens were served under
+	// each model id in this conversation, so [app.repriceCache] prices each
+	// model's reads at that model's own rate rather than the currently selected
+	// model's rate.
+	cacheReadByModel map[string]int
+	// cacheSaved is what those reads have been WORTH, in dollars: for each model
+	// that served cached tokens, its reads × (prompt price − cache-read price),
+	// summed across [app.cacheReadByModel] ([app.repriceCache], the one place it
+	// is written). Switching the selected model for future turns never reprices
+	// savings already earned, and a reopened conversation prices each row at the
+	// model that row named.
 	cacheSaved float64
 
 	// outputTokens is what the session has WRITTEN, and it is held apart from
@@ -1258,6 +1300,11 @@ type app struct {
 	stamps     map[int]turnStamp
 	timestamps string
 	workMode   string
+	// teamsShare is adopted with profile preferences, keeping config reads off the loop.
+	teamsShare           bool
+	teamsPaired          func() bool
+	teamsShareGeneration uint64
+	teamsSharingCmd      tea.Cmd
 	// Icon repertoire is independent of colour; detection is a boot fact and
 	// the person can override it through the live Display setting.
 	actionAuto tokens.GlyphSet
@@ -1335,6 +1382,9 @@ type app struct {
 	// now (foot.go's [app.seamIdentity]). modelSpan above is the room chip's
 	// door on the status row; the two are never both drawn.
 	seamModelSpan hudSpan
+	// The rotation is cached at launch and settings saves; rendering never reads disk.
+	modelRotation      []string
+	seamModelCycleSpan hudSpan
 	// seamProjectSpan is the current workspace path at the rule’s right edge.
 	seamProjectSpan hudSpan
 	// seamEffortSpan is the thinking rung's own columns on that same line, drawn
@@ -1373,7 +1423,10 @@ type app struct {
 	// same bargain again, for a chip that is right-aligned and so knows its own
 	// columns only once the frame has chosen a width (jumpchip.go's
 	// [app.jumpChip] and [app.jumpPress]).
-	jumpSpan hudSpan
+	jumpSpan                hudSpan
+	completionToast         completionToast
+	completionToastY        int
+	pendingCompletionReveal *completionToast
 	// steerDoor is where the waiting message's `→ steers it in` clause was last
 	// drawn, in columns, or the zero span on a frame that did not draw it — the
 	// same bargain jumpSpan makes, for the same reason: the line that lays the
@@ -1392,7 +1445,7 @@ type app struct {
 	hud      hudStats
 	hudStale bool
 	// nodeHud is what each of this session's NODES has added to those same two
-	// questions (docs/design/lens/DESIGN.md, Decision 4). A task's `bash` with
+	// questions. A task's `bash` with
 	// background:true starts a process on this machine exactly as the
 	// conversation's does, and until it was counted the Σ segment and the quit
 	// guard were silent about every one of them.
@@ -1429,14 +1482,75 @@ type app struct {
 	behind map[string]*kept
 	// wall is the grid of every open conversation and the teams (wallcontract.go).
 	wall wallState
+	// atlas is the architecture map over the conversation, up while /atlas
+	// has it open (atlascmd.go). The model is kept between opens, so a box a
+	// person dragged stays where they put it.
+	atlas atlasState
 	// traffic is the Traffic log's cache, its clock and its rail
 	// (teamtraffic.go).
 	traffic trafficState
+	// homeTakenSaid is the takeover's own closing work — the sentence about
+	// what came over and the setup card — waiting to be said INSIDE the
+	// conversation the person is arriving in (homepanel_continue.go). The
+	// ordinary open from home goes off the loop and lands later
+	// (conversation_open.go's [app.homeOpenLater]), so a note written where the
+	// takeover is confirmed would be said into the conversation the person is
+	// LEAVING. The open's landing spends it; a shared window opens in place
+	// and spends it at once.
+	homeTakenSaid func() tea.Cmd
+	// setupOffered is the resume the setup card was last raised from, and
+	// setupOfferedFor the conversation it was raised in. A look taken after a
+	// moved chat's files arrived is compared with it, so the card is raised
+	// again only when it has something new to say ([app.arrivedAfterFiles]).
+	setupOffered    machine.Resume
+	setupOfferedFor string
+	// heldArrival is a look that finished before the window had landed in its
+	// chat, by the chat's folder name, until the landing takes it.
+	heldArrival map[string]machine.Resume
+	// homeTaking keeps a retiring session on its own continuation until arrival.
+	homeTaking string
+	// homeMoveSaid is the progress line home shows for the running continue.
+	homeMoveSaid string
+	// homeTakeSeq keeps each answer and cleanup tied to the operation that created it.
+	homeTakeSeq uint64
+	// homeTakeCancel belongs to the active mutation; automatic cleanup keeps it until settlement.
+	homeTakeCancel context.CancelFunc
+	// Abandonment bounds the outstanding answer without shortening an unattended move.
+	homeTakeAbandonTimer *time.Timer
+	// homeTakeDraft moves the source composer only after the arriving door opens.
+	homeTakeDraft *homeTakenMsg
+	// Automatic navigation remains subordinate to a confirmed choice until its door lands.
+	homeTakeAutomatic bool
+	// The origin survives an explicit join so cancellation still settles its acquisition.
+	homeTakeOriginAutomatic bool
+	homeTakeAbandoned       bool
+	homeTakeOpening         bool
+	homeTakeRow             chatlist.Row
+	homeTakePending         *homeTakenMsg
+	homeTakeResult          *homeTakenMsg
+	// continueAskSeq gives each surface card its own token so re-raising inside
+	// an answer closure is not wiped by closeQuestion.
+	continueAskSeq uint64
 	// teamsDisk is where the teams are kept and the edits not yet written
 	// there (teamseam.go).
 	teamsDisk teamsDisk
 	// teamMenu is the strip chip's team switcher (teammenu.go).
 	teamMenu teamMenu
+	// Overlay selection belongs to the view; conversation drafts stay in the keeper.
+	teamViews          teamOverlayViews
+	tmembers           teamMembershipSheet
+	tcreate            teamCreateSheet
+	cdelete            conversationDeleteSheet
+	deleteConversation func(file string, choices map[string]string, affected map[string][]string) error
+	deletedSessionRows map[tasksKey]bool
+	deleteTask         func(file, id string) error
+	tmemberStart       teamMemberStart
+	// helpers is a `/helpers` waiting for the store to take its team before
+	// the conversation is asked for its helpers (helpers.go).
+	helpers helpersPending
+	// helpersName is the one name asked for a team the Teams row made
+	// (helpers.go).
+	helpersName helpersNaming
 	// tp is the teams page's own state: its selection, its reading of the
 	// store and the targets it drew (teamspage.go).
 	tp teamsPage
@@ -1480,8 +1594,14 @@ type app struct {
 	// provider listing that a launch warm or a ctrl+r walk stocked behind the
 	// frame (servicelands.go). Made with the surface for the same reason news
 	// is — the fan-out may ring before Init — and read only on the loop.
-	landedBell   *doorbell
-	serviceLands *serviceLands
+	landedBell *doorbell
+	// outsideDesk is the desk sentences from outside the loop are put on, and
+	// noticeBell the door that brings the loop to read it (notices.go).
+	outsideDesk *Notices
+	// homeAccountNotice keeps lasting account news across the startup landing.
+	homeAccountNotice string
+	noticeBell        *doorbell
+	serviceLands      *serviceLands
 	// frontGen counts the conversations this window has taken up, and it is
 	// WHICH ONE IS IN FRONT rather than how many there have been: a door asked
 	// of one conversation and answered after the person switched to another
@@ -1656,11 +1776,14 @@ type app struct {
 	// blocks stacked at the transcript tail is a wall; several share one block
 	// (formingblock.go).
 	waits []preflight
-	// mem is the memory place's state: the snapshot it is drawing, the shelves that
-	// are unrolled, and the filter (place_memory.go).
-	mem memoryPlace
-	// memory is the store the place reads and changes. It is optional because
-	// memory-off sessions must have no capability behind the place.
+	// mem is the Memories tab's state: the snapshot it is drawing, the groups
+	// that are open, and the filter (place_memories.go).
+	mem              memoryPlace
+	kb               knowledgePlace
+	knowledgeProfile *knowledge.Vault
+	// memory is the store the tab reads and changes. It is optional because a
+	// session whose memory store could not be opened has no capability behind
+	// the tab.
 	memory memoryStore
 	// searchStatus names the web plug the next call will use.
 	searchStatus func() string
@@ -1859,6 +1982,11 @@ type app struct {
 	// MID-SENTENCE, and dropping the move would leave them on the service they
 	// just replaced, so the one pending id lands at the turn boundary.
 	deferredModelServiceModel string
+	deferredModelRename       *modelRename
+	// A later explicit choice keeps its wire and preference-write order even
+	// across a chat switch. Sends wait by agent inside their commands instead.
+	pendingModelSelection <-chan struct{}
+	modelCommands         []tea.Cmd
 	// harn is the subharness registry (Options.Harnesses) and harnPanel the
 	// list /harness opens over it (harnesspanel.go). A nil harn is a surface
 	// that cannot show harnesses and says so; nothing about the OFFER depends on
@@ -2030,19 +2158,52 @@ type app struct {
 	// update arrives on both the turn's stream and the standing one; taskLane is
 	// that standing subscription and taskGen the generation it belongs to.
 	task *taskCard
-	// THE STANDING SIDE (standing.go, homestanding.go). stand is the standing
-	// card that owns the answer lane, or nil; stands is the seam onto the store
-	// home draws items out of and writes a pause or a stop back through. Both
-	// are nil on every surface whose door has not wired the ambient side, which
-	// is a surface where no card is ever drawn and home shows no item band — a
+	// THE AUTOMATIONS SIDE (automation.go, automationwatch.go). auto is the
+	// automation card still asking, if one is; autos is the seam onto the
+	// machine's automations store and watch is what this window last read
+	// through it. The seam is zero on every surface whose door wired no store,
+	// which is a surface where no card is drawn and the place lists nothing — a
 	// capability that cannot work is absent, not broken.
-	stand  *standingCard
-	stands StandingSeam
+	auto  *automationCard
+	autos AutomationsSeam
+	watch automationsWatch
+	// typedSeq numbers the cards this window raises for typed automations
+	// (automationscmd.go).
+	typedSeq uint64
 	// THE LINK SIDE (hostlink.go). link is what the door can tell this surface
 	// about the connection the conversation is on the far end of. Its zero value
 	// is every local session — no segment, no notice, no waiting room — which is
-	// the same absence the seam above draws when the ambient side is off.
+	// the same absence the seam above draws when automations are off.
 	link LinkSeam
+	// liveView is the seam of the conversation in front when it is a live view of a
+	// chat another of this person's computers runs (live.go). Nil is every other
+	// conversation, and with it every live-view behaviour is absent.
+	liveView *LiveSeam
+	// liveMoveFrom records the file or cell of the live view a Move was started
+	// from so the progress line, composer bar, and completion handlers know to
+	// return to or retire that live view.
+	liveMoveFrom string
+	// followRetry is the follow of a new holder this window is still trying
+	// after its first try found no live door open (live.go). Nil when nothing
+	// is being retried, which is every window that was not just displaced.
+	followRetry *followRetry
+	// followSeq numbers the displacements, so a retry timer that outlived its
+	// displacement finds a newer number and does nothing.
+	followSeq uint64
+	// liveTurnTouchAt is when the live link was last told a person or a turn was
+	// active, so a streaming turn reports at most once a second.
+	liveTurnTouchAt time.Time
+	// armingLive makes [app.watchDriving] wait on the live seam's change channel
+	// instead of the link's, so the harness classifies both waits as one kind.
+	armingLive bool
+	// inRoute and liveTouchedInRoute let one routed message touch the live link
+	// once however many places on its path report the same action.
+	inRoute            bool
+	liveTouchedInRoute bool
+	// seal is what the door can tell this surface about the sealing of the
+	// conversation's calls (sealseam.go). Its zero value draws nothing.
+	seal           SealSeam
+	stopSealNotice func()
 	// newsSilenceSaid is whether this window has already said that its engine
 	// sends no status-line news (hostlink.go's [app.sayNewsSilence]). It is said
 	// once per window, because it is a fact about a machine and not about a turn.
@@ -2056,23 +2217,12 @@ type app struct {
 	// every local session and before the first hosted answer, which the
 	// emptiness law draws as no segment at all.
 	linkLatency    time.Duration
+	linkLatencyAt  time.Time
 	linkPingAsking bool
 	// spell is the spell-it-out block under the draft, and the call that made it
 	// while one is out (spellout.go). Its resting state is the zero value, which
 	// is every frame of a conversation nobody has pressed the chord in.
-	spell spellState
-	// keepN, keepFiring and keepAt are the status segment's cached reading of
-	// the store, and keepAt is when it was taken ([app.keepingCount] says why a
-	// segment asked on every frame may not walk a directory).
-	keepN      int
-	keepFiring bool
-	keepAt     time.Time
-	// standRail and standRailAt are the MARGIN's cached reading of what stands
-	// over this conversation, on the same beat and for the same reason
-	// (margin.go's [app.marginStanding]): the column is laid out twice a frame,
-	// and what it is asking about is a directory of documents.
-	standRail       []StandingItemView
-	standRailAt     time.Time
+	spell           spellState
 	tasks           map[uint64]*taskNode
 	typedTaskBriefs map[uint64]string
 	taskOrder       []uint64
@@ -2089,11 +2239,15 @@ type app struct {
 	// truth instead of a map and a slice kept in step with each other.
 	jobs     []session.JobNotice
 	jobsOpen bool
-	// jobPage is the id of the job whose page is open, and 0 is every frame that
+	// jobPage is a process id, processListPage for its list, or 0 for a frame that
 	// is not on one. It is a JOB'S OWN NUMBER and not a roster id, which is the
 	// point of the whole change: one thing, one number, the same one `jobs kill`
 	// takes.
 	jobPage int
+	// jobList remembers the on-demand process list beneath an opened log.
+	jobList   bool
+	jobCursor int
+	jobHover  int
 	// jobDraw is that page's own reading — the log tail it is showing, the beat
 	// it is on and where it is scrolled to (jobpage.go). It is nil whenever no
 	// page is open, and it is replaced rather than reused when the page moves to
@@ -2225,6 +2379,7 @@ type app struct {
 	// (draft.go); empty means it is not kept at all.
 	draftFile    string
 	draftPending bool
+	draftLoaded  map[string]bool
 	// artifacts is the deliverables index a finished /export records itself in
 	// (export.go). Empty is the door saying nothing, which [app.artifactsIndex]
 	// turns into the product's own path.
@@ -2233,9 +2388,43 @@ type app struct {
 	// down twenty rows of one project forks one command and not twenty
 	// (homeband_repo.go's [app.refreshRepoOf]).
 	repoAsking map[string]bool
-	// newsAsking and leftOffAsking are the same idea for the two readings a card
-	// takes of its own row (homecardread.go).
-	newsAsking    map[string]bool
+	// machines is where chats on other machines are listed from, machineRead the
+	// last listing it gave, and machinesAsking that an ask is in flight
+	// (homepanel_machines.go).
+	machines       chatlist.Source
+	taker          Taker
+	openLive       func(context.Context, chatlist.Row) (Conversation, error)
+	remoteControl  func() bool
+	permitAsk      PermitAsker
+	branches       BranchActions
+	machineRead    machineReading
+	machinesAsking bool
+	machinesAskSeq uint64
+	// machinesRetaken replaces a listing begun before a completed take, so
+	// its late answer cannot put the previous holder back on screen.
+	machinesRetaken bool
+	// workspaceBeforeLive is this computer's own folder as it stood the moment a
+	// live view of another computer's chat came to the front, which overwrites
+	// [app.workspace] with that computer's folder. [app.ownWorkspace] answers it
+	// for Home while a live view is in front, and nothing else reads it.
+	workspaceBeforeLive string
+	machinePoll         machinePoll
+	// fleet counts this person's devices and addMachine is the home card that
+	// uses the count (homeband_addmachine.go).
+	fleet      Fleet
+	notShared  func() (NotShared, bool)
+	addMachine addMachine
+	// resume is the one-time "continue where you left off" offer (homeband_resume.go).
+	leftOff resumeOffer
+	// roster is the devices row's devices (homeband_devices.go).
+	devRow deviceRoster
+	// dirFeed is this window's hold on the directory's change feed while home is
+	// being looked at, and readOwed that a frame arrived while a read was in
+	// flight (machinewatch.go).
+	dirFeed  dirwatch.Follower
+	readOwed bool
+	// leftOffAsking is the same idea for the reading a card takes of its own
+	// row (homecardread.go).
 	leftOffAsking map[string]bool
 	// homeFrames counts the frames home has BUILT. It is PERF.md's instrument
 	// and nothing reads it but the pins (home.go's [app.homeFrame]).
@@ -2243,9 +2432,10 @@ type app struct {
 	// models is the door's model list, asked for at the moment the picker
 	// opens rather than at boot — a lazily warmed catalog may have arrived in
 	// between, and it must never be waited for. Nil falls through to the cache
-	// and the built-ins (see [app.modelList]).
-	models           func() []Model
-	modelsForService func(modelsource.Connected) []Model
+	// while warming (see [app.modelList]).
+	models             func() []Model
+	requireListedModel bool
+	modelsForService   func(modelsource.Connected) []Model
 	// refreshModels is the door's fetch of today's list ([Options.
 	// RefreshModels]), nil where the door has none — which removes the key.
 	// modelsFetching is whether one is out, kept here rather than on the
@@ -2264,7 +2454,8 @@ type app struct {
 	// sheet is the settings panel (settings.go): the FIRST fullscreen thing this
 	// surface drew, and the only overlay that is modal for the pointer as well
 	// as for the keyboard. Closed, it costs the frame nothing.
-	sheet sheet
+	sheet       sheet
+	storageRead storageSampling
 	// deck is the phone tier's status sheet (statusdeck.go): the SECOND
 	// fullscreen thing, and the only one that exists at one size class only —
 	// under sixty columns the status row is a two-row deck, and this is where
@@ -2409,8 +2600,12 @@ type app struct {
 	// invited home onto the first frame ([app.landHome]) and whether it asked
 	// for the resume picker there instead. Both are properties of ONE launch,
 	// which is why they are read off the options and never off the profile.
-	landing     bool
-	pickSession bool
+	landing            bool
+	autoContinue       bool
+	continueGeneration uint64
+	// A safety answer belongs to one explicit choice, so later navigation can withdraw it.
+	continueChecking *continuationChecked
+	pickSession      bool
 	// takeOverAt is a conversation this launch met a lock on
 	// ([Options.TakeOver]). It is a transcript path, and the launch lands on
 	// home with that row armed instead of quietly starting a second
@@ -2433,11 +2628,10 @@ type app struct {
 	// ([app.homeSlash]), and it is what tells a command's answer apart from every
 	// other note this surface writes ([app.noteWritten] holds the argument).
 	echoHome bool
-	// target is the draft home's box is FOR: which folder the next conversation
-	// opens in and which model it answers on (homedraft.go). It lives on the app
-	// rather than on [homeView] because both pins survive `esc` and a reopen of
-	// home — the owner's ruling, and homeView is rebuilt every time the screen is
-	// raised.
+	// target is the draft home's box is FOR: which folder the next conversation opens in and
+	// which model it answers on (homedraft.go). It lives on the app rather than on [homeView]
+	// because both pins survive `esc` and a reopen of home —, and homeView is rebuilt every
+	// time the screen is raised.
 	target homeTarget
 	// targetRow is which row of the frame home's rule was drawn on, and
 	// targetFolderSpan and targetModelSpan are the columns its two doors landed
@@ -2503,12 +2697,12 @@ type app struct {
 	// thing the switcher's own row can measure an age from — every other row
 	// measures from the sidecar its detach left (keeper.go's [aside.since]).
 	frontAt time.Time
-	// errand builds the agent behind `ask here` and standingRoot is where its
-	// folder is made ([Options.Errand], [Options.StandingRoot], homeexchange.go).
+	// errand builds the agent behind `ask here` and errandsRoot is where its
+	// folder is made ([Options.Errand], [Options.ErrandsRoot], homeexchange.go).
 	// A nil seam is a window that cannot ask from home and says so, which is a
 	// capability that is absent rather than broken.
-	errand       func(ErrandOrders) (Agent, error)
-	standingRoot string
+	errand      func(ErrandOrders) (Agent, error)
+	errandsRoot string
 	// exchanges is every errand this window has open, oldest first.
 	//
 	// IT IS ON THE APP AND NOT ON [homeView] BECAUSE AN EXCHANGE OUTLIVES THE
@@ -2606,16 +2800,30 @@ type app struct {
 	// anything; closed, it costs the frame nothing.
 	permPanel permPanel
 
+	// pairing is the door onto pairing this computer with another, and pair the
+	// panel /pair opens over it (pair.go). Nil pairing is a connection that
+	// cannot; closed, the panel costs the frame nothing.
+	cellsUnavailable string
+	pairing          Pairing
+	syncService      string
+	syncStats        func(context.Context) (blobstore.Counts, error)
+	syncSpace        blobstore.Counts
+	pair             pairPanel
+
+	// approvals answers a new device's request and revokes devices, and
+	// approve remembers what its screens have said (approve.go).
+	approvals Approvals
+	approve   approveState
+
 	// draftPage is the list /drafts opens over the ring of cleared-but-kept
 	// drafts (draftring.go): closed, it costs the frame nothing.
 	draftPage draftPanel
 
-	// orders is the standing place's state: the shelves of what stands here — this
-	// conversation's orders, this project's and the machine's (place_standing.go).
-	// It reads the engine's own seam, so a surface whose agent has no ambient
-	// side opens on the three sentences saying what a standing order IS; closed,
-	// it costs the frame nothing.
-	orders standingPlace
+	// autoPlace is the automations place's state: the list, the history it
+	// opens onto, and the cursor (place_automations.go). It reads what the
+	// watcher last read off the store, so a surface with no store opens on the
+	// sentence saying what an automation IS; closed, it costs the frame nothing.
+	autoPlace automationsPlace
 
 	// subPage is /subharness: the list of programs this conversation can run,
 	// and the intake card that starts one (subharness.go). It reads the engine's
@@ -2727,6 +2935,27 @@ type app struct {
 	// than a project somebody opened codeaf inside of (Options.Owned). It is
 	// read by [app.placeWord] and [app.contextStart].
 	owned bool
+	// movedName names a chat moved here whose project is not on this machine.
+	movedName string
+	// deviceID excludes this computer from offers to continue another computer's chat.
+	deviceID string
+	// syncOutages remembers which chats have already announced their current outage.
+	syncOutages map[string]bool
+	// renewalFailures binds recovery evidence to a failure observed during this outage.
+	renewalFailures map[string]bool
+	// conversationClosing discards keys while a departing chat finishes closing.
+	conversationClosing bool
+	// quitting keeps new input out of teardown while allowing another interrupt to leave.
+	quitting bool
+	// saveFailure retains closing errors for the report after the screen is restored.
+	saveFailure   func(error)
+	savingNotices func([]string)
+	// closingStarted retains pending engine replies after the terminal is restored.
+	closingStarted      func(<-chan struct{})
+	savingDurability    func(func() bool)
+	savingCompatibility func(func() bool)
+	// forceQuit requests immediate process exit after a second interrupt restores the screen.
+	forceQuit func()
 	// handedApproval is the tool-approval posture this launch knows the
 	// surface's own profile cannot answer, carried in Options.ApprovalMode. Over
 	// --host it is the engine's row; locally it is --yolo's forced allow. Empty
@@ -2739,6 +2968,14 @@ type app struct {
 	// not need to be told what they are looking at.
 	focused   bool
 	seenFocus bool
+	// notifyRoute is how this window's banners reach the screen, and
+	// notifyFirst whether it has raised one yet — shared with the commands
+	// that raise them, which is why it is a pointer (desktopnotify.go).
+	notifyRoute NotifyRoute
+	notifyFirst *atomic.Bool
+	// msgLink is the address a click on the message line opens, while the line
+	// still says msgLinkFor: a line replaced by another takes its link with it.
+	msgLink, msgLinkFor string
 	// lastQuestionKey is the last proof somebody was AT THIS WINDOW. Question
 	// delivery alone reads it, against awayAfter, so every arrival agrees on
 	// when this window became unattended.
@@ -2840,7 +3077,8 @@ type app struct {
 	startGen  int
 	// roster is the resume picker: the same conversations the box lists, opened
 	// on purpose and filterable (resume.go).
-	roster roster
+	roster         roster
+	resumeAtLaunch tea.Cmd
 	// shelf is the deliverables picker /files opens over the global index of
 	// what has been made (deliverables.go). It reads the same index /export
 	// writes: the artifacts field above, resolved by [app.artifactsIndex].
@@ -2860,8 +3098,8 @@ type app struct {
 	// (homeband_repo.go's [app.repoAsking] states this law).
 	folderAsking map[string]bool
 	// placeChosen is the last directory this conversation chose, whichever road
-	// it came in by ([app.referPlace]). It is what P1 keeps; lane P2 is what
-	// turns it into a remembered set on the conversation's meta.
+	// it came in by ([app.referPlace]). It is persisted as part of the
+	// remembered set on the conversation metadata.
 	placeChosen string
 	// recentSessions answers the box's right column and the picker's rows, and
 	// resume opens one of them. Both are nil on a surface the door did not wire,
@@ -2898,6 +3136,7 @@ func (a *app) noteKilled() {
 const landingKeysWord = "esc interrupts · ctrl+c quits · ? for help"
 
 func newApp(ctx context.Context, opts Options) *app {
+	prepareCells(&opts)
 	// THE ENVIRONMENT IS READ THROUGH THE SEAM AND NOWHERE ELSE, so the four
 	// facts below that come from the shell all come from the same table when a
 	// test hands one in ([Options.Env] says why a test must).
@@ -2917,11 +3156,34 @@ func newApp(ctx context.Context, opts Options) *app {
 			place = cwd
 		}
 	}
-	shown := placeShown(place, opts.Owned, host)
+	owned := opts.Owned || session.OwnsFolder(place)
+	movedName := movedWord(place, opts.Owned)
+	shown := placeShown(place, owned, host)
+	if movedName != "" {
+		shown = movedName
+	}
 	a := &app{
+		knowledgeProfile:    opts.Knowledge,
+		waitForRelease:      opts.WaitForRelease,
+		machines:            opts.Machines,
+		taker:               opts.Takeover,
+		openLive:            opts.OpenLive,
+		remoteControl:       opts.RemoteControl,
+		permitAsk:           opts.PermitAsk,
+		pairing:             opts.Pairing,
+		teamsPaired:         opts.TeamsPaired,
+		syncService:         opts.SyncService,
+		syncStats:           opts.SyncStats,
+		cellsUnavailable:    opts.CellsUnavailable,
+		approvals:           opts.Approvals,
+		taskComputers:       opts.TaskComputers,
+		fleet:               opts.Fleet,
+		notShared:           opts.NotShared,
+		branches:            opts.Branches,
 		ctx:                 ctx,
 		doorLine:            newDoorLine(),
 		news:                newDoorbell(newsMsg{}),
+		noticeBell:          newDoorbell(noticesMsg{}),
 		leaving:             newDoorbell(sigQuitMsg{}),
 		agent:               opts.Agent,
 		fresh:               opts.Fresh,
@@ -2932,14 +3194,23 @@ func newApp(ctx context.Context, opts Options) *app {
 		elsewhereOf:         opts.Elsewhere,
 		anchorWorkspace:     opts.AnchorWorkspace,
 		errand:              opts.Errand,
-		standingRoot:        opts.StandingRoot,
+		errandsRoot:         opts.ErrandsRoot,
 		leaveAnswer:         opts.Answer,
 		host:                host,
 		engineRoad:          opts.EngineRoad,
 		handedApproval:      strings.TrimSpace(opts.ApprovalMode),
 		bashBackgroundAfter: opts.BashBackgroundAfterSeconds,
-		owned:               opts.Owned,
+		owned:               owned,
+		movedName:           movedName,
+		deviceID:            opts.DeviceID,
+		saveFailure:         opts.SaveFailure,
+		savingNotices:       opts.SavingNotices,
+		closingStarted:      opts.ClosingStarted,
+		savingDurability:    opts.SavingDurability,
+		savingCompatibility: opts.SavingCompatibility,
+		forceQuit:           opts.ForceQuit,
 		landing:             opts.Landing,
+		autoContinue:        opts.Landing && !opts.PickSession && opts.Host == "",
 		takeOverAt:          opts.TakeOver,
 		pickSession:         opts.PickSession,
 		workspace:           place,
@@ -2956,8 +3227,10 @@ func newApp(ctx context.Context, opts Options) *app {
 		updateRunning:       strings.TrimSpace(opts.UpdateRunning),
 		updateCurl:          strings.TrimSpace(opts.UpdateCurl),
 		updateArgs:          append([]string(nil), opts.UpdateArgs...),
+		updateAuto:          opts.UpdateAuto,
 		restart:             opts.Restart,
 		models:              opts.Models,
+		requireListedModel:  opts.RequireListedModel,
 		modelsForService:    opts.ModelsForService,
 		sources:             opts.Sources,
 		refreshModels:       opts.RefreshModels,
@@ -2969,6 +3242,7 @@ func newApp(ctx context.Context, opts Options) *app {
 		draftFile:           opts.DraftFile,
 		artifacts:           opts.ArtifactsIndex,
 		ctxWindow:           opts.ContextWindow,
+		modelRotation:       config.ChatModelRotationAt(opts.ProfileDir),
 		profileDir:          opts.ProfileDir,
 		routing:             config.RoutingAt(opts.ProfileDir),
 		oneModel:            opts.OneModel,
@@ -2984,9 +3258,12 @@ func newApp(ctx context.Context, opts Options) *app {
 		recentSessions:      opts.RecentSessions,
 		resume:              opts.Resume,
 		shared:              opts.SharedAgent,
-		stands:              opts.Standing,
+		autos:               opts.Automations,
+		notifyRoute:         opts.Notify,
+		notifyFirst:         new(atomic.Bool),
 		teamsDisk:           teamsDisk{door: opts.Teams},
 		link:                opts.Link,
+		seal:                opts.Seal,
 		conns:               opts.Connections,
 		harn:                opts.Harnesses,
 		memory:              opts.Memory,
@@ -2994,6 +3271,8 @@ func newApp(ctx context.Context, opts Options) *app {
 		usageLedger:         opts.UsageLedger,
 		ledger:              opts.Ledger,
 		archive:             opts.Archive,
+		deleteConversation:  opts.DeleteConversation,
+		deleteTask:          opts.DeleteTask,
 		world:               opts.World,
 		farPlaces:           opts.WorldRoot,
 		farRecord:           opts.TaskRecord,
@@ -3102,6 +3381,9 @@ func newApp(ctx context.Context, opts Options) *app {
 	a.mouse = config.MouseEnabledAt(a.profileDir)
 	a.timestamps = config.TimestampsAt(a.profileDir)
 	a.workMode = config.WorkAt(a.profileDir)
+	if a.teamsDisk.door.Sharing == nil {
+		a.adoptTeamsSharing(config.TeamsSharingAt(a.profileDir, a.teamsPaired))
+	}
 	a.actionAuto, _ = tokens.DetectGlyphSet(env)
 	a.adoptIcons()
 	// AND THE COLUMN'S POSTURE IS READ HERE AND NOWHERE ELSE — at boot, never at
@@ -3125,6 +3407,7 @@ func newApp(ctx context.Context, opts Options) *app {
 	}
 	if a.agent != nil {
 		a.model = a.agent.Model()
+		a.ensureAvailableModel()
 		// A resumed session is already named, and the name is a fact about the
 		// conversation on screen: it belongs in the first frame, not after the
 		// next turn (session's title.go re-names nothing).
@@ -3159,7 +3442,6 @@ func newApp(ctx context.Context, opts Options) *app {
 		// linear mode's rule is the same for both.
 		a.welcome.step = welcomeFrames
 	}
-	a.noteStandingHere()
 	a.measureContext()
 	// AND WHAT THE CONVERSATION HAS ALREADY SPENT IS ASKED FOR ON THIS FRAME,
 	// beside the context it is measured with. The engine restores the total from
@@ -3179,6 +3461,7 @@ func newApp(ctx context.Context, opts Options) *app {
 	// nothing restores a zero Usage and every one of these fields stays as it
 	// was, so the sheet and /cost still draw nothing.
 	a.refreshUsage()
+	a.readTreeSpend()
 	// The notices get their first look now that the conversation, the box and
 	// the directory's facts are all in place: a news line lands here, under the
 	// replay and above the door's own notice, and the hints that wait on this
@@ -3196,7 +3479,17 @@ func newApp(ctx context.Context, opts Options) *app {
 		}
 	}
 	if notice := strings.TrimSpace(opts.Notice); notice != "" {
-		a.note(notice)
+		if upgradenotice.IsRecovery(notice) {
+			if opts.Notices == nil {
+				opts.Notices = NewNotices()
+			}
+			eachLine(notice, opts.Notices.SayHomeOnce)
+		} else {
+			eachLine(notice, a.note)
+		}
+	}
+	if from := strings.TrimSpace(opts.UpdatedFrom); from != "" {
+		a.note(updatedFromNote(from, a.updateRunning))
 	}
 	if a.resumed && a.file != "" {
 		a.note(a.resumedNote())
@@ -3236,7 +3529,7 @@ func newApp(ctx context.Context, opts Options) *app {
 	// machine with no conversations yet gets the empty state as a notice rather
 	// than a list with nothing in it (resume.go).
 	if opts.PickSession {
-		a.openResume()
+		a.resumeAtLaunch = a.openResume()
 	}
 	// AND HOME IS DECIDED AFTER BOTH, for the picker's own reason and one more.
 	// It reads the surface it opens over — which conversation this window is in,
@@ -3257,11 +3550,20 @@ func newApp(ctx context.Context, opts Options) *app {
 	// person presses; it exists so that the page a question opens into can be
 	// looked at on a real screen before anything raises a real one.
 	a.openDemoQuestion(env)
+	// AND THE UPDATE OFFER'S OWN, for the same reason and on the same terms
+	// (updatedemo.go).
+	a.openDemoUpdate(env)
 	// AND THE TERMINAL'S TITLE IS READ ONCE THE SURFACE KNOWS WHERE IT OPENED,
 	// which is only now — home, a picker or a conversation. [app.Init] sends it,
 	// and from then on [app.retitle] sends it again only when it moves.
 	a.titleSent = terminalTitle(a)
 	a.refreshCreditWarnings()
+	// AND THE NOTICE DESK, once the surface can say a note (notices.go).
+	if opts.Notices == nil {
+		opts.Notices = NewNotices()
+	}
+	a.useNotices(opts.Notices)
+	a.useSeal(opts.Seal)
 	return a
 }
 
@@ -3407,16 +3709,20 @@ func (a *app) Init() tea.Cmd {
 	// legend needs before it may name the switcher (hop.go), and it is asked off
 	// the loop for the reason every other reading on this list is: the walk opens
 	// every project's index, and the paint path may never pay for one.
-	standing := []tea.Cmd{a.probeGit(), a.watchTasks(), a.watchWakes(), a.watchDesigns(), a.watchTitles(),
-		a.watchRuns(), a.watchQuestions(), a.loadTasks(), a.stirLane(), a.askHeld(), a.watchDriving(), a.watchFollowing(),
+	standing := []tea.Cmd{a.takeModelCommands(), a.resumeAtLaunch, a.probeGit(), a.watchTasks(), a.watchWakes(), a.watchDesigns(), a.watchTitles(),
+		a.watchRuns(), a.watchQuestions(), a.loadTasks(), a.stirLane(), a.askHeld(), a.watchDriving(), a.watchFollowing(), a.armLive(),
 		a.linkPingTick(), a.prefetchReplayedPictures(), a.countConversations(), tea.RequestBackgroundColor,
+		// AND WHAT AUTOMATIONS HAVE BEEN DOING, read off their store on a beat of
+		// its own (automationwatch.go): this window learns of a run whichever
+		// process ran it.
+		a.readAutomations(),
 		// AND WHAT THIS PROJECT DOES WITH A QUESTION WHILE NOBODY IS THERE, once,
 		// here (autonomysheet.go's [app.readAutonomy]). It is a door, so it may not
 		// be asked from the update loop where it is READ — when a question is
 		// raised, and on the settings page — and reading it on the way up means
 		// neither of those ever pays a round trip. The fold re-stamps whatever
 		// questions the attach already replayed.
-		a.readAutonomy(),
+		a.readAutonomy(), a.readPreferredTaskComputers(),
 		// AND THE PULSE'S OWN BEAT, whose first reading is taken now rather than
 		// ten seconds from now (pulsebeat.go).
 		pulseNow,
@@ -3426,10 +3732,10 @@ func (a *app) Init() tea.Cmd {
 		a.setupDemoCmd(), a.setupTurnCmd(), a.checkForUpdate(), a.launchCredits(), a.creditWake.waitRing(), titleSend(a.titleSent),
 		// AND THE TWO DOORS INTO THE LOOP FROM ELSEWHERE, each with its one
 		// command parked on it (doorbell.go).
-		a.news.waitRing(), a.leaving.waitRing(), a.landedBell.waitRing(),
+		a.news.waitRing(), a.leaving.waitRing(), a.landedBell.waitRing(), a.noticeBell.waitRing(),
 		// AND THE TEAMS' FIRST READ, when the seam held nothing to load above
 		// (teamseam.go); nil on every local launch.
-		a.teamsWrite()}
+		a.teamsWrite(), a.refreshTeamsSharing()}
 	if a.warmEmptyProviders != nil {
 		warm := a.warmEmptyProviders
 		standing = append(standing, func() tea.Msg {
@@ -3458,12 +3764,22 @@ func (a *app) Init() tea.Cmd {
 		if a.homeAnimating() {
 			standing = append(standing, a.wake())
 		}
+	} else if a.watchesConversation() {
+		// Ownership can move while a conversation is on screen. Join the same
+		// directory feed and clock home uses, off the first-paint path.
+		standing = append(standing, homeTick(a.homeGen), a.hurryMachines())
 	}
 	// THE PROGRAM ROWS ARE ASKED FOR AT THE LAUNCH, off the loop, so the picker
 	// and /help list them from the first answer rather than the first keystroke
 	// (delegate.go). The list is the engine's, so a switch asks again
 	// ([app.attachConversation]).
 	standing = append(standing, a.installDelegates())
+	// The relay's sync-space reading is asked for once here, off the loop, so the
+	// first /status can answer at once instead of waiting on the network
+	// (syncspace.go). Nil when sync is off or no relay can report it.
+	if read := a.refreshSyncSpace(); read != nil {
+		standing = append(standing, read)
+	}
 	return tea.Batch(standing...)
 }
 
@@ -3494,6 +3810,7 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 	model, cmd := a.update(msg)
+	cmd = tea.Batch(cmd, a.takeTeamsSharingCmd())
 	// A USAGE NOTICE THE LAST FRAME DREW IS RECORDED HERE, on the loop and once:
 	// the frame may only note that it drew it (view.go), because the door's
 	// record is a write to disk.
@@ -3509,6 +3826,11 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// go away when that conversation comes forward (tabsignal.go). It is read
 	// BEFORE the title below, which is drawn from it.
 	a.frontWaits = needsPerson(a.agent)
+	// A Teams card can start working in another window while our own turn is
+	// idle. Its current signal wakes the same clock that keeps it animated.
+	if a.teamsSpinning() {
+		cmd = tea.Batch(cmd, a.wake())
+	}
 	// AND WHATEVER THE LAST FRAME ASKED THE DISK ABOUT IS READ HERE, on the loop,
 	// before the next frame draws (learned.go). `open` and `tick` may read the
 	// disk and `body` may not, so a frame that met a picture nobody had stat'd
@@ -3539,7 +3861,11 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if alarm := a.chatTipAlarm(); alarm != nil {
 		cmd = tea.Batch(cmd, alarm)
 	}
+	cmd = tea.Batch(cmd, a.applyCompletionReveal())
 	a.chatTipCount()
+	if alarm := a.completionToastAlarm(); alarm != nil {
+		cmd = tea.Batch(cmd, alarm)
+	}
 	// AND A CLOCK SOMEBODY STOPPED IS TOLD TO THE ENGINE HERE, from a command
 	// rather than from inside the key routine that took the key
 	// (questionhold.go's [app.takeQuestionHolds] says why it is this line).
@@ -3551,7 +3877,7 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// message, and this is the one place every one of them has happened by
 	// (teamtraffic.go). It costs a walk of the loaded teams when it is not
 	// turning and nothing when it is.
-	if tick := a.trafficArm(); tick != nil {
+	if tick := tea.Batch(a.trafficArm(), a.teamsRefreshArm()); tick != nil {
 		cmd = tea.Batch(cmd, tick)
 	}
 	// AND AN EDIT TO THE TEAMS IS WRITTEN HERE, off the loop, for the same
@@ -3559,6 +3885,9 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// length check when nothing was edited (teamseam.go).
 	if write := a.teamsWrite(); write != nil {
 		cmd = tea.Batch(cmd, write)
+	}
+	if send := a.teamMembershipSubmit(); send != nil {
+		cmd = tea.Batch(cmd, send)
 	}
 	// AND THE TEAMS PAGE SETTLES WHICH CONVERSATION ITS PANE HOSTS, after
 	// every message that could have moved the front (teamspagehost.go). One
@@ -3581,7 +3910,7 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if summary := a.refreshRunSummary(); summary != nil {
 		cmd = tea.Batch(cmd, summary)
 	}
-	return model, cmd
+	return model, tea.Batch(cmd, a.takeModelCommands())
 }
 
 // route is the message switch: every message this surface handles, handled once.
@@ -3589,6 +3918,12 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // switch ever sees them and hands on everything else untouched and in the order
 // it arrived (coalesce.go).
 func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
+	a.inRoute = true
+	a.liveTouchedInRoute = false
+	defer func() {
+		a.inRoute = false
+		a.liveTouchedInRoute = false
+	}()
 	// THE LINK'S ONE-SHOT NEWS IS DRAINED HERE AND NOWHERE ELSE (hostlink.go).
 	// The seam forgets the sentence as it hands it over, so a second caller
 	// would not show it twice — it would swallow it. This is the one place the
@@ -3597,6 +3932,15 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// not survive has news, and a person who presses a key gets it rather than
 	// waiting for whatever repaints next.
 	a.takeLinkNotice()
+	a.takeSealNotice()
+	a.takeRenewalNotice()
+	// An explicit gesture after View replaces its pending navigation intent.
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.PasteMsg, tea.MouseClickMsg, tea.MouseWheelMsg:
+		a.pendingCompletionReveal = nil
+		a.autoContinue = false
+		a.continueGeneration++
+	}
 	// THE TEAMS PAGE TAKES WHAT IS ITS OWN AND HANDS THE REST TO THE MANAGER'S
 	// CONVERSATION it hosts (teamspagehost.go). One comparison on every other
 	// place.
@@ -3604,14 +3948,43 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 	}
 	switch msg := msg.(type) {
+	case conversationClosedMsg:
+		a.conversationClosing = false
+		a.saidNotices()
+		for _, line := range msg.notices {
+			a.note(line)
+		}
+		if line := closeSaveWords(msg.err, msg.finishing, msg.address); line != "" {
+			a.note(line)
+		}
+		a.touch()
+		return a, nil
+	case completionToastExpiredMsg:
+		if msg.serial == a.completionToast.serial {
+			a.dismissCompletionToast()
+		}
+		return a, nil
 	case tea.WindowSizeMsg:
 		// A zero size is a terminal that could not say — a headless boot, a
 		// window being born. Keeping the last known size draws something;
 		// taking the zero draws nothing.
 		if msg.Width > 0 && msg.Height > 0 {
+			// THE MAP IS TOLD THE TERMINAL'S SIZE TOO, so its boxes land in
+			// the cells it is really drawn in (atlascmd.go).
+			if a.atlas.on {
+				a.atlas.model.Update(msg)
+			}
 			return a, a.resized(msg.Width, msg.Height)
 		}
 		return a, nil
+
+	case atlas.Beat:
+		// ONE BEAT OF A PLAYING FLOW (atlascmd.go). The sheet owns the clock
+		// while it is up; a beat that outlived the sheet changes nothing.
+		if !a.atlas.on {
+			return a, nil
+		}
+		return a, a.atlasBeat()
 
 	case tea.BackgroundColorMsg:
 		// THE TERMINAL ANSWERED [app.Init]'s one unanswerable question. Everything
@@ -3639,6 +4012,12 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// here is the piece of work that was waiting on the answer.
 		return a, a.doorSaid(msg)
 
+	case noticesMsg:
+		// A SENTENCE FROM OUTSIDE THE LOOP IS ON THE DESK (notices.go). It is
+		// said as a note now, and the door is parked again in the same breath.
+		a.saidNotices()
+		return a, a.noticeBell.waitRing()
+
 	case newsMsg:
 		// THE LANE LAYER OR THE PHASE CLOCK SAID SOMETHING (tui3.go's
 		// [listenForNews]). Nothing is read out of the message and nothing is
@@ -3658,7 +4037,7 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		selected, hadSelection := p.current()
 		p.loading = false
-		p.rebuild(msg.probes, nil)
+		p.rebuild(msg.probes, a.modelCatalog, a.sources)
 		if hadSelection {
 			for i, item := range p.items {
 				if !item.heading && (selected.custom && item.custom || selected.sourceID != "" && item.sourceID == selected.sourceID) {
@@ -3701,16 +4080,38 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyPressMsg:
+		if a.quitting {
+			if msg.String() == "ctrl+c" {
+				if a.forceQuit != nil {
+					a.forceQuit()
+				}
+				return a, tea.Quit
+			}
+			return a, nil
+		}
+		if a.conversationClosing && msg.String() != "ctrl+c" {
+			return a, nil
+		}
+		if a.cdelete.on {
+			return a, a.conversationDeleteKey(msg)
+		}
 		// A repeated enter keeps the pending conversation; ctrl+enter does
 		// the same only on the start page, where it is another enter spelling.
-		// Any other key cancels the transition before editing or navigating.
-		if a.conversationOpening {
+		// Draft edits stay with the pending chat; navigation cancels the transition.
+		if a.conversationOpening && !(a.homeTakeAutomatic && !a.homeTakeAbandoned) {
+			if a.openingDraftKey(msg) {
+				return a, nil
+			}
 			if msg.String() == "enter" || (a.startingChat() && msg.String() == "ctrl+enter") {
 				return a, nil
 			}
 			a.cancelConversationOpening()
+			if msg.String() == "esc" {
+				return a, nil
+			}
 		}
 		a.sawAPerson()
+		a.touchLive()
 		a.stirred()
 		// AND THE HAND IS STAMPED HERE, because this is the only line every
 		// keypress passes through, and what the question block needs to know
@@ -3729,6 +4130,9 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if taken {
 			return a, flushed
 		}
+		if msg.String() == completionToastKey && a.completionToastAllowed() {
+			return a, tea.Batch(flushed, a.viewCompletionToast())
+		}
 		a.dismissProjectPaste(msg)
 		if a.pasteEdit.open && msg.String() != "ctrl+c" {
 			return a, tea.Batch(flushed, a.pasteEditorKey(msg))
@@ -3741,6 +4145,11 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// THE CLOSE-A-TAB CARD IS READ WHERE THE STOP CARD IS READ, and above it:
 		// they share one slot and one keyboard, and this one is up only when the
 		// other cannot be (tabclose.go).
+		// Team sheets and the visible own-answer box own their keys before the
+		// underlying task or stop card can take a typed letter.
+		if msg.String() != "ctrl+c" && (a.tcreate.on || a.tmembers.on || a.tmove.on || a.tsheet.on || a.teamMenu.on || (a.at(pageTeams) && a.tp.answering != "")) {
+			return a, tea.Batch(flushed, a.key(msg))
+		}
 		if cmd, took := a.tabCloseKey(msg); took {
 			return a, cmd
 		}
@@ -3753,6 +4162,9 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if cmd, took := a.hopKey(msg); took {
 				return a, tea.Batch(flushed, cmd)
 			}
+		}
+		if cmd, took := a.liveMoveKeyPress(msg); took {
+			return a, tea.Batch(flushed, cmd)
 		}
 		// THE TRAFFIC'S KEYS READ NEXT (teamrailpointer.go): esc while its card
 		// is over the body, and the two chords that show it and go to the
@@ -3802,7 +4214,10 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// frame there has been anybody to read it (question.go's
 		// [app.tickQuestion]).
 		a.refocusQuestions()
-		return a, nil
+		// AND HOME IS READ AT ONCE, because a list left to age a minute while
+		// nobody looked must not be what the person sees on arrival.
+		a.probeWatch()
+		return a, a.hurryMachines()
 
 	case tea.BlurMsg:
 		a.focused, a.seenFocus = false, true
@@ -3848,14 +4263,32 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.dropSettled()
 
 	case tea.PasteStartMsg:
+		if a.conversationClosing || a.quitting {
+			return a, nil
+		}
+		if a.conversationOpening && a.conversationPreview != nil {
+			view := a.conversationPreview.view
+			view.pasting, view.pasted, view.pasteAt = true, view.pasted[:0], a.now()
+			return a, nil
+		}
 		// The terminal said a paste is starting. Everything until the close is
 		// text, whatever shape it arrives in.
 		a.pasting, a.pasted, a.pasteAt = true, a.pasted[:0], a.now()
 		return a, nil
 
 	case tea.PasteMsg:
-		if a.conversationOpening {
-			a.cancelConversationOpening()
+		if a.conversationClosing || a.quitting {
+			return a, nil
+		}
+		if a.conversationOpening && a.conversationPreview != nil {
+			view := a.conversationPreview.view
+			if view.pasting {
+				view.pasted = append(view.pasted, []rune(msg.Content)...)
+			} else {
+				view.paste(msg.Content)
+			}
+			a.touch()
+			return a, nil
 		}
 		a.stirred()
 		// Bracketed paste, whole, in one message — the parser coalesced the keys
@@ -3877,6 +4310,19 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.paste(msg.Content)
 
 	case tea.PasteEndMsg:
+		if a.conversationClosing || a.quitting {
+			return a, nil
+		}
+		if a.conversationOpening && a.conversationPreview != nil {
+			view := a.conversationPreview.view
+			if view.pasting {
+				view.pasting = false
+				view.paste(string(view.pasted))
+				view.pasted = view.pasted[:0]
+				a.touch()
+			}
+			return a, nil
+		}
 		// The bracket closes, and everything inside it goes in as ONE edit: one
 		// insert, one list sync, one debounce — the same door the coalesced form
 		// goes through, so a terminal that leaks keys and a terminal that does
@@ -3895,6 +4341,9 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case filesLoadedMsg:
 		if msg.home {
 			a.homeFilesLoaded(msg.paths, msg.root)
+			return a, nil
+		}
+		if msg.root != "" && a.comp.walked != "" && msg.root != a.comp.walked {
 			return a, nil
 		}
 		a.comp.all, a.comp.loaded, a.comp.loading = msg.paths, true, false
@@ -3958,6 +4407,10 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// window to let go of (takeover.go).
 		return a, a.takeoverTick(msg)
 
+	case wallSavedReadMsg:
+		a.wallTakeSavedRead(msg)
+		return a, nil
+
 	case wallReadMsg:
 		a.wallTakeRead(msg)
 		return a, nil
@@ -3968,6 +4421,12 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case wallTickMsg:
 		return a, a.wallTick()
+
+	case teamsSharingMsg:
+		a.takeTeamsSharing(msg)
+		return a, nil
+	case teamsRefreshTickMsg:
+		return a, a.teamsRefreshTick()
 
 	case trafficTickMsg:
 		// A TURN THAT FOUND NOTHING DRAWS NOTHING: the frame before it stands
@@ -4013,6 +4472,10 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 
+	case storageRequestOpenedMsg:
+		a.storageRequestOpened(msg)
+		return a, nil
+
 	case copiedMsg:
 		// A deliverable taken out of the session that made it (deliverables.go),
 		// coming back from the disk the way an export does.
@@ -4023,16 +4486,35 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.historyPrefetched(msg)
 
 	case tea.MouseWheelMsg:
+		if a.cdelete.on {
+			return a, a.conversationDeleteMouse(msg, msg.Mouse())
+		}
+		if a.tcreate.on {
+			return a, a.teamCreateMouse(msg, msg.Mouse())
+		}
+		if a.tmembers.on {
+			cmd, _ := a.teamMembershipMouse(msg, msg.Mouse())
+			return a, cmd
+		}
 		// A notch, a press and a release are never a still frame, even when the
 		// motion spent ahead of them in the same message was one (wall.go's
 		// [app.wallMotion]).
 		a.ptr.still = false
-		// A wheel under the switcher puts it away: it hangs from the strip,
-		// and the page under it is about to move.
+		// A long overlay picker keeps the wheel inside its own visible rows.
 		if a.teamMenu.on {
+			if a.teamMenu.card.holds(msg.Mouse().X, msg.Mouse().Y) {
+				a.teamMenu.cursor = min(max(a.teamMenu.cursor+placeWheelDelta(msg.Mouse().Button), 0), len(a.teamMenuRows())-1)
+				a.teamMenu.hover = wallHitRef{}
+				a.touch()
+				return a, nil
+			}
 			a.closeTeamMenu()
 		}
 		if a.tsheet.on || a.tmove.on {
+			if a.tsheet.on && a.tsheet.mode != teamSheetSettings {
+				a.tsheet.detailsTop = min(max(a.tsheet.detailsTop+placeWheelDelta(msg.Mouse().Button), 0), a.tsheet.detailsMax)
+				a.touch()
+			}
 			return a, nil
 		}
 		if a.setup.open {
@@ -4046,6 +4528,7 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.clearPlaceRowHover()
+		a.touchLive()
 		a.stirred()
 		a.placePointer.suspended = true
 		// THE CONTEXT CHOOSER OWNS THE WHEEL WHILE IT IS UP, and it owns it over
@@ -4106,6 +4589,17 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.touch()
 			return a, nil
 		}
+		if a.at(pageSettings) && a.sheet.edit != nil {
+			return a, nil
+		}
+		// A settings choice owns scrolling while its options are open.
+		if a.at(pageSettings) && a.sheet.choice != nil {
+			c := a.sheet.choice
+			c.cursor = max(0, min(len(c.item.row.Choices)-1, c.cursor+placeWheelDelta(msg.Mouse().Button)))
+			a.sheet.savedKey = ""
+			a.touch()
+			return a, nil
+		}
 		// A SETTINGS ROW'S MODEL LIST ANSWERS BEFORE THE PAGE, including
 		// its nav: the row being chosen must move, not the slot under it.
 		if a.at(pageSettings) && a.sheet.sel != nil && a.sheet.sel.pick.open {
@@ -4126,6 +4620,17 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// for a gesture made over a row that is not that list's. Over the nav on
 		// a place the wheel walks the PLACES, one room a tick (placemouse.go's
 		// [app.placeTabWheel]).
+		if a.jobPageOpen() && !a.asking() {
+			delta := placeWheelDelta(msg.Mouse().Button)
+			if a.jobPage == processListPage {
+				a.jobCursor = min(max(0, a.jobCursor+delta), max(0, len(a.jobs)-1))
+				a.jobHover = -1
+				a.touch()
+			} else {
+				a.jobPageScroll(delta)
+			}
+			return a, nil
+		}
 		if cmd, took := a.placeTabWheel(msg.Mouse().Y, placeWheelDelta(msg.Mouse().Button)); took {
 			return a, cmd
 		}
@@ -4175,7 +4680,7 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// fell through from one of them would scroll a transcript nobody can see,
 		// which is what a person turning it over the standing list actually got.
 		if delta := placeWheelDelta(msg.Mouse().Button); delta != 0 {
-			if cmd, took := a.placeBodyWheel(delta); took {
+			if cmd, took := a.placeBodyWheel(msg.Mouse().X, msg.Mouse().Y, delta); took {
 				return a, cmd
 			}
 		}
@@ -4292,8 +4797,57 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.MouseClickMsg:
-		if a.conversationOpening {
+		if a.cdelete.on {
+			return a, a.conversationDeleteMouse(msg, msg.Mouse())
+		}
+		if a.tcreate.on {
+			return a, a.teamCreateMouse(msg, msg.Mouse())
+		}
+		if a.tmembers.on {
+			cmd, _ := a.teamMembershipMouse(msg, msg.Mouse())
+			return a, cmd
+		}
+		if a.conversationOpening && !(a.homeTakeAutomatic && !a.homeTakeAbandoned) {
+			previewing := a.conversationPreview != nil
+			if previewing {
+				mouse := msg.Mouse()
+				// Body clicks do not withdraw the message already submitted.
+				// The real header remains available for explicit navigation.
+				if mouse.Button != tea.MouseLeft || (!a.navAt(mouse.Y) && mouse.Y != tabStripRow) {
+					return a, nil
+				}
+			}
 			a.cancelConversationOpening()
+			if previewing {
+				// Home is rebuilt on navigation; keep its cancelled submission
+				// separately from the conversation we are about to select.
+				if a.at(pageHome) {
+					draft := composerState{box: a.home.box, chips: a.home.chips}
+					defer func() {
+						if !a.at(pageHome) {
+							a.openingHomeDraft = draft
+						}
+					}()
+				}
+				mouse := msg.Mouse()
+				if cmd, took := a.navPress(mouse.X, mouse.Y); took {
+					return a, cmd
+				}
+				if hit, ok := a.tabAt(mouse.X, mouse.Y); ok && mouse.Y == tabStripRow && (hit.kind == tabHere || hit.kind == tabOther) {
+					a.closeHome()
+				}
+				if cmd, took := a.tabPress(mouse.X, mouse.Y); took {
+					return a, cmd
+				}
+				return a, nil
+			}
+		}
+		// THE MAP OWNS THE PRESS WHILE IT IS UP, before anything else reads
+		// one: a press that fell through to a page underneath would act on a
+		// surface nobody can see (atlascmd.go).
+		if a.atlas.on {
+			a.atlasPress(msg)
+			return a, nil
 		}
 		a.ptr.still = false
 		a.clearPlaceRowHover()
@@ -4303,6 +4857,11 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// and a clock restarted first would have taken the tip row — and the
 		// cross being pressed — off that layout (notice.go's [app.chatTipPress]).
 		defer a.stirred()
+		if msg.Mouse().Button == tea.MouseLeft {
+			if cmd, took := a.completionToastPress(msg.Mouse().X, msg.Mouse().Y); took {
+				return a, cmd
+			}
+		}
 		// THE TEAM SWITCHER OWNS THE PRESS WHILE IT IS UP, as a menu does:
 		// its rows answer, and a press off it only puts it away (teammenu.go).
 		if a.teamMenu.on && msg.Mouse().Button == tea.MouseLeft {
@@ -4365,6 +4924,9 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// The controls screen answers a press on its own rows the way the
 			// keys would (onboarding.go's [app.setupPress]); the key step, which
 			// is one box, takes nothing from the pointer.
+			if msg.Mouse().Button == tea.MouseLeft && a.setup.step() == setupKey {
+				return a, a.setupProviderPress(msg.Mouse().X, msg.Mouse().Y)
+			}
 			if msg.Mouse().Button == tea.MouseLeft && a.setupPress(msg.Mouse().X, msg.Mouse().Y) {
 				return a, a.endSetup(false)
 			}
@@ -4394,6 +4956,9 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// the box whichever room somebody is standing in. It is the ordinary
 			// text-field gesture the conversation already answers
 			// (placemouse.go's [app.placeBoxPress], draftclick.go).
+			if a.at(pageHome) {
+				a.addMachine.focused = false
+			}
 			if a.placeBoxPress(msg.Mouse().X, msg.Mouse().Y) {
 				return a, nil
 			}
@@ -4420,7 +4985,7 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// through to the conversation underneath would open a tool call
 			// nobody can see. A press on one of their rows is `enter` on it
 			// (pages.go's [app.placeBodyPress]).
-			if cmd, took := a.placeBodyPress(msg.Mouse().Y); took {
+			if cmd, took := a.placeBodyPress(msg.Mouse().X, msg.Mouse().Y); took {
 				return a, cmd
 			}
 			// And a background job's page at the same rung and for the same
@@ -4428,8 +4993,7 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// open a tool call in a conversation that is not even on the frame
 			// (jobpage.go). Its edges are the way back and its body is read.
 			if a.jobPageOpen() {
-				a.jobPagePress(msg.Mouse().X, msg.Mouse().Y)
-				return a, nil
+				return a, a.jobPagePress(msg.Mouse().X, msg.Mouse().Y)
 			}
 			// And the rewind timeline at the same rung and for the same reason: a
 			// press that fell through to the conversation underneath would open a
@@ -4495,11 +5059,18 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if a.permPanel.open {
 				return a, a.permPanelPress(msg.Mouse().Y)
 			}
+			// AND THE PAIRING PANEL TAKES EVERY PRESS AND ACTS ON NONE: a press must
+			// never answer the question of whether a device may have your chats.
+			if a.pair.open {
+				// It may still ARM a sweep: a drag over the panel copies the code it
+				// shows, the way a drag over any text here copies it (pairdrag.go).
+				return a, a.pairPressed(msg.Mouse().X, msg.Mouse().Y)
+			}
 			// THE STANDING PAGE USED TO BE READ HERE, under the two registry
-			// panels. It is a PLACE now and is read with the other three of them,
-			// above — one rung for every surface that takes the whole frame,
-			// rather than one place resolved among the overlays that are drawn
-			// inside a conversation.
+			// panels, until it became a PLACE read with the others above — one
+			// rung for every surface that takes the whole frame, rather than one
+			// place resolved among the overlays that are drawn inside a
+			// conversation. The automations place that replaced it is read there.
 			//
 			// AND /subharness IS THE FOURTH OF THESE PANELS, on the standing
 			// page's old terms and for a sharper version of its reason: one of
@@ -4570,6 +5141,9 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// AND THE MODEL'S NAME IS THE FOURTH, at the left end of the same
 			// legend: the conversation's model is written on the seam and pressing
 			// it opens the picker (foot.go's [app.legendModelPress]).
+			if a.legendModelCyclePress(msg.Mouse().X, msg.Mouse().Y) {
+				return a, nil
+			}
 			if a.legendModelPress(msg.Mouse().X, msg.Mouse().Y) {
 				return a, nil
 			}
@@ -4645,13 +5219,11 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			// AND THE MONEY SEGMENT IS A DOOR ONTO THE SPENDING TAB, read here
 			// for the same reason and in the same way: two segments of one row,
-			// neither of them swallowing the other's columns (moneydoor.go). The
-			// standing count was a third and is a line at the foot of the task
-			// column now, answered by that column's own press (standdoor.go).
+			// neither of them swallowing the other's columns (moneydoor.go).
 			if cmd := a.moneyPress(msg.Mouse().X, msg.Mouse().Y); cmd != nil {
 				return a, cmd
 			}
-			// AND THE MODEL SEGMENT IS THE FOURTH: the status row's identity
+			// AND THE MODEL SEGMENT IS THE SECOND: the status row's identity
 			// cluster carries the name of what is answering, and pressing a name
 			// is how a person changes it (render.go's [app.identityParts]).
 			if a.statusPress(msg.Mouse().X, msg.Mouse().Y) {
@@ -4724,7 +5296,24 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.MouseReleaseMsg:
+		if a.cdelete.on {
+			return a, a.conversationDeleteMouse(msg, msg.Mouse())
+		}
+		if a.tcreate.on {
+			return a, a.teamCreateMouse(msg, msg.Mouse())
+		}
+		if a.tmembers.on {
+			cmd, _ := a.teamMembershipMouse(msg, msg.Mouse())
+			return a, cmd
+		}
 		a.ptr.still = false
+		// A RELEASE ON THE MAP ENDS ITS DRAG, before anything else reads one —
+		// a release without a move is the click that opens a box's detail
+		// (atlascmd.go).
+		if a.atlas.on {
+			a.atlasReleased(msg)
+			return a, nil
+		}
 		// A RELEASE UNDER THE CHOOSER ENDS NOTHING, because nothing under it was
 		// started: the press it would close was taken by the sheet, and letting
 		// this one through would end a sweep of a transcript nobody swept
@@ -4765,7 +5354,35 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.MouseMotionMsg:
+		if a.cdelete.on {
+			return a, a.conversationDeleteMouse(msg, msg.Mouse())
+		}
+		if a.tcreate.on {
+			return a, a.teamCreateMouse(msg, msg.Mouse())
+		}
+		if a.tmembers.on {
+			cmd, _ := a.teamMembershipMouse(msg, msg.Mouse())
+			return a, cmd
+		}
 		a.sawAPerson()
+		// THE MAP OWNS MOTION WHILE IT IS UP: a drag has to keep moving its box
+		// for as long as the button is down, wherever the pointer goes
+		// (atlascmd.go).
+		if a.atlas.on {
+			a.atlasMoved(msg)
+			return a, nil
+		}
+		if a.jobPage == processListPage && !a.asking() {
+			width, height := a.size()
+			_, hits, _, _ := a.processListFrame(width, height)
+			a.jobHover = -1
+			if y := msg.Mouse().Y; y >= 0 && y < len(hits) && hits[y] >= 1000 {
+				a.jobHover = int(hits[y]) - 1000
+			}
+			a.touch()
+			return a, nil
+		}
+
 		// THE WALL OWNS MOTION WHILE IT IS UP, as it owns the press: its own
 		// targets light under the pointer, and the strip above it still does
 		// (wall.go).
@@ -4825,6 +5442,9 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the box took never parked a body drag and the two can therefore never
 		// both be live: this is the same gesture answered where the transcript's
 		// own machinery cannot see it (boxselect.go).
+		if msg.Mouse().Button == tea.MouseLeft && a.pairMotion(msg.Mouse().X, msg.Mouse().Y) {
+			return a, nil
+		}
 		if msg.Mouse().Button == tea.MouseLeft && a.boxMotion(msg.Mouse().X, msg.Mouse().Y) {
 			return a, nil
 		}
@@ -4836,6 +5456,7 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// mean the same thing on every page, so the button under the pointer
 		// takes its ground wherever a person is standing (topnav.go's
 		// [app.headHover]).
+		a.hoverAddMachine(msg.Mouse().X, msg.Mouse().Y)
 		a.hoverDraftSeam(msg.Mouse().X, msg.Mouse().Y)
 		if a.headHover(msg.Mouse().X, msg.Mouse().Y) {
 			// AND THE HEAD TAKES THE POINTER OFF HOME'S PROJECT NAMES, which
@@ -4848,7 +5469,7 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		if a.at(pageSettings) {
-			a.sheetHover(msg.Mouse().Y)
+			a.sheetHoverAt(msg.Mouse().X, msg.Mouse().Y)
 			return a, nil
 		}
 		if a.at(pageTasks) {
@@ -4859,7 +5480,7 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// The other list pages share home's single selection: pointer motion
 		// selects the row that keyboard actions use.
-		if a.placeBodyHover(msg.Mouse().Y) {
+		if a.placeBodyHover(msg.Mouse().X, msg.Mouse().Y) {
 			return a, nil
 		}
 		if a.rewSheet.open {
@@ -5070,13 +5691,45 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// is what says the work is over.
 		return a, tea.Batch(a.jobPageRead(msg), a.wake())
 
-	case homeNewsMsg:
-		a.tookHomeNews(msg)
-		return a, nil
-
 	case homeLeftOffMsg:
 		a.tookHomeLeftOff(msg)
 		return a, nil
+
+	case continueConflictMsg:
+		return a, a.continueConflictRead(msg)
+	case homeTakeSettledMsg:
+		return a, a.automaticTakeSettled(msg)
+	case homeTakenMsg:
+		return a, a.tookTakeover(msg)
+	case homeMoveTickMsg:
+		return a, a.followMove(msg)
+
+	case homeBranchMsg:
+		return a, a.tookBranch(msg)
+
+	case fleetMsg:
+		return a, a.tookFleet(msg)
+
+	case rosterMsg:
+		return a, a.tookRoster(msg)
+
+	case continuationChecked:
+		return a, a.continuationReady(msg)
+	case homeMachinesSlowMsg:
+		a.machinesStillChecking(msg)
+		return a, nil
+	case homeLocalOpenMsg:
+		return a, a.homeLocalOpenReady(msg)
+	case homeMachinesMsg:
+		// THE OTHER MACHINES' CHATS, COMING BACK, off the update loop for the
+		// reason the repository's reading is (homepanel_machines.go).
+		return a, a.tookMachines(msg)
+	case ownershipReadMsg:
+		return a, a.afterOwnershipRead(msg)
+
+	case dirWatchMsg:
+		// THE DIRECTORY'S CHANGE SOCKET HAS SOMETHING TO SAY (machinewatch.go).
+		return a, a.tookWatch(msg)
 
 	case homeRepoMsg:
 		// A REPOSITORY'S READING, COMING BACK. It was asked for on the keystroke
@@ -5132,6 +5785,30 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// over" into "the order you actually use them", and it lands mid-list
 		// without touching the filter somebody is typing (folderplace.go).
 		return a, a.tookFolderStore(msg)
+
+	case automationsReadMsg:
+		// WHAT THE AUTOMATIONS HAVE BEEN DOING, read off their store by a
+		// command: the lines for this conversation, the desktop notifications
+		// this window claims, the snapshot the quit question reads, and the next
+		// reading (automationwatch.go).
+		return a, a.automationsRead(msg)
+
+	case automationsRunsMsg:
+		// ONE AUTOMATION'S HISTORY, read for the place that opened it
+		// (place_automations.go).
+		a.tookAutomationRuns(msg)
+		return a, nil
+
+	case automationsBeatMsg:
+		// TIME TO READ THE STORE AGAIN: the reading is a command of its own,
+		// and its answer arms the next beat (automationwatch.go).
+		return a, a.readAutomations()
+
+	case automationNotifyMsg:
+		// A BANNER A COMMAND RAISED: the terminal's escape when the banner rides
+		// the terminal, and the first one's line about where banners are turned
+		// on (desktopnotify.go).
+		return a, a.automationNotified(msg)
 
 	case homeTickMsg:
 		// HOME IS LIVE, and this is the whole of how: read the folders again,
@@ -5236,6 +5913,9 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.adoptCodexFlow(msg)
 
 	case modelConnectResultMsg:
+		if msg.setupAttempt != nil {
+			return a, a.adoptSetupProviderResult(msg)
+		}
 		a.adoptModelConnectResult(msg)
 		return a, nil
 
@@ -5269,6 +5949,24 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case memoryReplyMsg:
 		a.adoptMemoryReply(msg)
+		return a, nil
+
+	case memoryPlaceDoneMsg:
+		a.adoptMemoryPlaceDone(msg)
+		return a, nil
+	case knowledgeReadingMsg:
+		previous := a.kb.reading.Revision
+		a.adoptKnowledge(msg)
+		if previous != a.kb.reading.Revision && !a.kb.filter.empty() {
+			return a, a.knowledgeSearch()
+		}
+		return a, nil
+	case knowledgeSearchMsg:
+		a.adoptKnowledgeSearch(msg)
+		return a, nil
+
+	case memoryOriginMsg:
+		a.adoptMemoryOrigin(msg)
 		return a, nil
 
 	case compactedMsg:
@@ -5342,6 +6040,29 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// (cachecmd.go).
 		a.toldNote(msg.line)
 		return a, nil
+
+	case storageAccountMsg:
+		if msg.serial <= a.storageRead.applied || msg.serial != a.storageRead.pending {
+			return a, nil
+		}
+		a.storageRead.pending = 0
+		a.storageRead.applied = msg.serial
+		a.storageRead.code, a.storageRead.state = msg.code, msg.state
+		if a.at(pageSettings) && (a.sheet.storageCode != msg.code || a.sheet.storageState != msg.state) {
+			a.sheet.storageCode, a.sheet.storageState = msg.code, msg.state
+			a.sheet.build()
+			a.touch()
+		}
+		return a, nil
+
+	case syncSpaceMsg:
+		// The reading is the identity's, not one chat's, so it is kept whichever
+		// chat is on screen. It is only ever read by the next /status.
+		if msg.counts.Storage == "" {
+			msg.counts.Storage = a.syncSpace.Storage
+		}
+		a.syncSpace = msg.counts
+		return a, a.sampleStorageAccount(true)
 
 	case spelledMsg:
 		// The expansion, or nothing at all — a failure, a timeout and a model that
@@ -5418,11 +6139,25 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// wait re-arms itself.
 		return a, a.drivingMoved(msg)
 
+	case liveChangedMsg:
+		return a, a.liveMoved(msg)
+
+	case followRetryMsg:
+		// One more try at following the computer that took this window's chat
+		// (live.go's followHolderLive).
+		return a, a.followRetried(msg)
+
 	case heldMsg:
 		// The far machine's waiting room, answered. Each question is redrawn
 		// through the door its live twin comes through, and a kind this build
 		// does not know is left waiting (hostlink.go).
 		return a, a.replayHeld(msg)
+
+	case pairMsg:
+		return a, a.tookPair(msg)
+
+	case cardMsg:
+		return a, msg.land(a)
 
 	case linkPingTickMsg:
 		// The next timer is armed immediately when this one finds a reconnect in
@@ -5435,7 +6170,16 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case linkPingMsg:
 		a.linkPingBack(msg)
-		return a, a.linkPingTick()
+		var sharing tea.Cmd
+		if a.teamsDisk.door.Sharing != nil {
+			sharing = a.refreshTeamsSharing()
+		}
+		return a, tea.Batch(a.linkPingTick(), a.linkLatencyExpiry(), sharing)
+	case linkLatencyExpiredMsg:
+		if msg.at == a.linkLatencyAt {
+			a.touch()
+		}
+		return a, nil
 
 	case levelsMsg:
 		// What each of a batch of models is dialled to, asked off this loop
@@ -5473,6 +6217,15 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case updateCheckMsg:
 		return a, a.tookUpdateCheck(msg)
+
+	case updateOfferTickMsg:
+		return a, a.tookOfferTick()
+
+	case updateGraceMsg:
+		return a, a.tookUpdateGrace()
+
+	case offerSettleMsg:
+		return a, a.tookOfferSettle()
 	case creditWakeMsg:
 		if a.creditRecordPending.Swap(false) {
 			a.refreshCreditWarnings()
@@ -5487,9 +6240,6 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case updateInstallMsg:
 		return a, a.tookUpdateInstall(msg)
 
-	case updateRestartMsg:
-		return a, a.quit()
-
 	case frameMsg:
 		return a, a.paint()
 	}
@@ -5501,6 +6251,7 @@ func (a *app) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 // the next tick is scheduled. It is the ONLY place a streamed delta becomes
 // visible, which is what caps the repaint rate.
 func (a *app) paint() tea.Cmd {
+	a.touchLiveTurn()
 	// ONE FRAME IS A WHOLE STRIDE OF THE ANIMATION, which is the whole of what a
 	// slower link costs the picture: three slots pass in one frame over a
 	// connection, so the spinner arrives where it would have been anyway and it
@@ -5589,9 +6340,6 @@ func (a *app) paint() tea.Cmd {
 	// The countdown on an open proposal runs down here, on the clock that is
 	// already turning — no ticker of its own (task.go).
 	a.tickTasks()
-	// AND THE STANDING CARD'S, which drains toward a decline rather than toward
-	// an approval (standing.go).
-	a.tickStanding()
 	// And the question block's reading clock, on the same terms (question.go).
 	// It is the one clock here that NEVER answers at expiry: it holds, the tail
 	// says paused, and the work goes on waiting (F41).
@@ -5623,18 +6371,11 @@ func (a *app) paint() tea.Cmd {
 	// same expression without it, and so does `waitLive || otherLive`. The forming-task
 	// wait therefore keeps the full cadence, which is what it does today.
 	waitLive := a.state == stateWorking
-	otherLive := a.welcome.animating() || a.tasksAnimating() ||
+	otherLive := (a.conversationOpening && a.conversationPreview != nil) || a.welcome.animating() || a.tasksAnimating() ||
 		// The question block's own clocks, on the same terms: a policy line
 		// counting down and a reading clock running out are the two things on
 		// that block that change without a key being pressed (question.go).
 		a.questionAnimating() ||
-		// AND THE STANDING SIDE IS THE NINTH: a card's meter draining toward a
-		// decline, and the status segment breathing while a firing is in flight.
-		// The second of them is the only thing on this list that is happening in
-		// ANOTHER PROCESS — the loop closes because a firing emits an update, the
-		// update wakes this clock, and the clock keeps turning while the store
-		// says the run is still out (homestanding.go, standing.go).
-		a.standingAnimating() ||
 		// AND THE REWIND ARM IS THE SEVENTH, and the only one of them that turns
 		// with nothing on screen moving at all: the hint slot says "esc again to
 		// rewind" for half a second, and something has to be drawing the frame
@@ -5743,11 +6484,11 @@ func (a *app) paint() tea.Cmd {
 		}
 		return tea.Batch(kick, surfaceTick(every, func(time.Time) tea.Msg { return frameMsg{} }))
 	}
-	// A WORKING TILE ON THE WALL turns its spinner at the spinner's own
-	// cadence and no faster: the glyph changes once a step, and a whole wall
+	// A WORKING TILE ON THE WALL OR A VISIBLE TEAMS CARD turns its spinner at
+	// the spinner's own cadence and no faster: the glyph changes once a step, and a whole wall
 	// drawn thirty times a second to move one glyph a quarter as often would be
 	// the costliest frame on this surface spent on nothing (wall.go).
-	if a.wallSpinning() {
+	if a.wallSpinning() || a.teamsSpinning() {
 		return tea.Batch(kick, surfaceTick(a.frameEvery()*spinnerStep, func(time.Time) tea.Msg { return frameMsg{} }))
 	}
 	a.painting = false
@@ -5799,6 +6540,16 @@ func (a *app) adopt(msg submittedMsg) (cmd tea.Cmd) {
 	// its pictures, an accepted one has spent them (attach.go).
 	a.chipsSettled(msg.err)
 	if msg.err != nil {
+		if msg.refused != "" {
+			a.atMainComposer(func(state *composerState) {
+				words := msg.refused
+				if !state.box.empty() {
+					words += "\n" + unfoldPastes(state.box.String(), state.pastes)
+				}
+				state.box.setText(words)
+				state.pastes = nil
+			})
+		}
 		// A MESSAGE THE ENGINE REFUSED NEVER HAPPENED, so the line the surface
 		// drew for it comes off the page and the refusal is put where it was
 		// (echo.go). The sentence is the engine's own, unchanged: it knows why —
@@ -5846,6 +6597,7 @@ func (a *app) takeStream(ch <-chan session.Event) tea.Cmd {
 	// The turn is open and the first request is out with nothing back from it.
 	a.awaited = time.Now()
 	a.startClock()
+	a.touchLiveTurn()
 	return tea.Batch(waitEvent(ch, a.gen), a.wake())
 }
 
@@ -5947,6 +6699,12 @@ func (a *app) apply(ev session.Event) tea.Cmd {
 // clock should walk (reveal.go). Only [waitEvent] can answer that for a folded
 // run, which is why the bit is a parameter rather than a length read here.
 func (a *app) applyEvent(ev session.Event, lump bool) tea.Cmd {
+	if ev.Kind == session.EventNotice {
+		ev.Text = a.chatNotice(ev.Text)
+		if !a.acceptSyncNotice(ev.Text) {
+			return nil
+		}
+	}
 	if owner, ok := a.agent.(interface{ ReplayCovers(session.Event) bool }); ok && owner.ReplayCovers(ev) {
 		return nil
 	}
@@ -5984,6 +6742,7 @@ func (a *app) applyEvent(ev session.Event, lump bool) tea.Cmd {
 	if a.state == stateWorking {
 		a.startClock()
 	}
+	a.touchLiveTurn()
 	// THE COLLAPSE RULE (thinking.go): the first thing a turn says that is not
 	// reasoning ends the reasoning block. EventThinking is exempt because it is
 	// the marker that OPENED the run — collapsing on it would close the block
@@ -6042,6 +6801,8 @@ func (a *app) applyEvent(ev session.Event, lump bool) tea.Cmd {
 	// reducer would pass tests and the task room and never reach the chat.
 	a.ingestStream(ev, lump)
 	switch ev.Kind {
+	case session.EventChatStart:
+		after = a.startRequestedChat(ev.ChatStart, a.agent)
 	case session.EventTextDelta, session.EventThinking, session.EventReasoning:
 		a.lastDelta = time.Now()
 
@@ -6140,24 +6901,17 @@ func (a *app) applyEvent(ev session.Event, lump bool) tea.Cmd {
 		a.closeHome()
 		a.proposeTask(ev)
 
-	case session.EventStandingProposal:
-		// A DECISION OUTRANKS A PANEL, for the reason the task proposal above
-		// states: the card takes the keyboard's answer lane, and a lane behind a
-		// fullscreen sheet is a turn blocked on keys nobody can reach.
+	case session.EventAutomationProposal:
+		// A DECISION OUTRANKS A PANEL, for the task proposal's reason above.
 		a.closeSettings()
-		// AND HOME, in the words the task proposal above states.
 		a.closeHome()
-		a.proposeStanding(ev)
+		a.proposeAutomation(ev)
 
-	case session.EventStandingUpdate:
-		// One dim line and never two (standing.go), and THE ENGINE IS WHAT MAKES
-		// THAT TRUE: an item being set up, paused or stopped is the direct result
-		// of a `stand` call and comes down the turn's own stream — this case —
-		// while a FIRING arrives when no turn is running and comes down the
-		// standing lane instead (session's tools_standing.go, emitStandingNews
-		// beside emitStandingUpdate). The two are exclusive, so this fold has no
-		// de-dup to do; the task lane below is the case that does.
-		a.standingUpdate(ev)
+	case session.EventAutomationUpdate:
+		// One dim line: the direct result of an `automation` call in this turn.
+		// A RUN's news never comes down a turn's stream; this window reads it
+		// off the store (automationwatch.go).
+		a.automationUpdate(ev)
 
 	case session.EventTaskUpdate:
 		// A PROPOSAL'S FORMING BLOCK ENDS HERE, because this is the first breath
@@ -6434,6 +7188,7 @@ func (a *app) settle() tea.Cmd {
 		a.state = stateIdle
 	}
 	a.applyDeferredModelServiceMove()
+	a.ensureAvailableModel()
 	// A turn that is over is a turn nothing is outstanding on: the clock stops
 	// here rather than at the next turn's start, so a session left idle for an
 	// hour cannot open its next turn holding an hour-old anchor.
@@ -6466,13 +7221,7 @@ func (a *app) settle() tea.Cmd {
 	a.turnBegan, a.turnOutStart, a.turnCostAt = time.Time{}, 0, 0
 	a.col.open()
 	a.approval = a.approvalPosture()
-	a.mouse = config.MouseEnabledAt(a.profileDir)
-	a.timestamps = config.TimestampsAt(a.profileDir)
-	a.workMode = config.WorkAt(a.profileDir)
-	a.adoptIcons()
-	a.hopQuick = config.QuickSwitchAt(a.profileDir)
-	a.askWait = a.consentWait()
-	a.notices.enabled = config.HintsAt(a.profileDir)
+	a.refreshProfileUI()
 	// AND THE ANSWER HAS JUST ARRIVED, which is when somebody starts reading
 	// it: the conversation's tip waits its quiet out from here (notice.go).
 	a.stirred()
@@ -6496,7 +7245,7 @@ func (a *app) settle() tea.Cmd {
 		}
 		a.stick = false
 	}
-	return tea.Batch(a.probeGit(), fadeTicks())
+	return tea.Batch(a.probeGit(), fadeTicks(), a.takeTeamsSharingCmd())
 }
 
 // dropForming resolves every call that was still ARRIVING when the turn ended.
@@ -6721,12 +7470,15 @@ func (a *app) take(u session.Usage) {
 	if u.Input > a.inputTokens {
 		a.inputTokens = u.Input
 	}
+	deltaCacheRead := 0
 	if u.CacheRead > a.cacheRead {
+		deltaCacheRead = u.CacheRead - a.cacheRead
 		a.cacheRead = u.CacheRead
 	}
 	if u.CacheWrite > a.cacheWrite {
 		a.cacheWrite = u.CacheWrite
 	}
+	a.recordCacheReads(deltaCacheRead)
 	// AND WHAT THE CACHE GAVE BACK IS RE-DERIVED FROM THE TOTAL THAT JUST MOVED,
 	// which is what carries the figure across a RESUME: this is the one door
 	// every reading of the session's cache reads comes through — a turn landing,
@@ -6765,7 +7517,15 @@ func (a *app) take(u session.Usage) {
 
 // note answers a UI action or reports something requiring the person's attention.
 // Engine bookkeeping uses feed.note so its audience is explicit at the producer.
-func (a *app) note(text string) { a.noteWritten(text, false, nil) }
+func (a *app) note(text string) {
+	text = a.chatNotice(text)
+	if !a.acceptSyncNotice(text) {
+		return
+	}
+
+	a.blockDisplacedSend(text)
+	a.noteWritten(text, false, nil)
+}
 
 // noteWritten is the one body behind all three of the app's note doors, and the
 // only thing it adds to the feed's own is THE ECHO ONTO HOME'S MESSAGE LINE.
@@ -6793,6 +7553,7 @@ func (a *app) noteWritten(text string, block bool, facts []string) {
 	if n := len(a.entries); n > 0 && a.entries[n-1].kind == entryNote {
 		a.entries[n-1].told = true
 		a.entries[n-1].stale = true
+		a.entries[n-1].local = true
 	}
 	if a.echoHome && a.at(pageHome) {
 		a.home.say(firstLine(text), "")
@@ -6858,7 +7619,12 @@ func (a *app) submitShown(text, shown string, plain []segment) tea.Cmd {
 // counts as an accepted turn, and keeps the update-loop door budget from growing
 // merely because a conversation can now send while it is behind the screen.
 func submitStart(agent Agent, ctx context.Context, text string) func() (<-chan session.Event, error) {
-	return func() (<-chan session.Event, error) { return agent.Submit(ctx, text) }
+	return func() (<-chan session.Event, error) {
+		if err := waitModelSelection(ctx, agent); err != nil {
+			return nil, err
+		}
+		return agent.Submit(ctx, text)
+	}
 }
 
 // submitting is that body with the CALL left to the caller: everything a
@@ -6879,6 +7645,10 @@ func (a *app) submitting(text string, start func() (<-chan session.Event, error)
 // plain carries the words the person demoted with backspace, as ranges into
 // shown, so the transcript leaves them plain (entry.plainTags).
 func (a *app) submittingShown(text, shown string, plain []segment, start func() (<-chan session.Event, error)) tea.Cmd {
+	if !a.ensureAvailableModel() {
+		a.note(noAvailableModelWord)
+		return nil
+	}
 	if a.deferHosted(func() tea.Cmd { return a.submittingShown(text, shown, plain, start) }) {
 		return nil
 	}
@@ -6924,11 +7694,16 @@ func (a *app) submittingShown(text, shown string, plain []segment, start func() 
 	// The turn is open and the first request is out with nothing back from it.
 	a.awaited = time.Now()
 	a.startClock()
+	a.touchLive()
 	a.follow()
 	a.touch()
+	ctx, agent := a.ctx, a.agent
 	return tea.Batch(func() tea.Msg {
+		if err := waitModelSelection(ctx, agent); err != nil {
+			return submittedMsg{err: err, echo: mark, call: call, refused: text}
+		}
 		ch, err := start()
-		return submittedMsg{ch: ch, err: err, echo: mark, call: call}
+		return submittedMsg{ch: ch, err: err, echo: mark, call: call, refused: text}
 	}, a.wake())
 }
 
@@ -7366,6 +8141,10 @@ func (a *app) press(x, y int) (cmd tea.Cmd) {
 		a.toggleCap(r.turn)
 	case hitWorkFold:
 		a.toggleWorkfold(r.turn)
+	case hitWorkCompletion:
+		return a.openWorkCompletion(r.completion)
+	case hitWorkReceiptDetails:
+		a.toggleWorkCompletionDetails(r.completion)
 	case hitMore:
 		a.showAll(r.entry)
 	case hitThread:
@@ -7538,7 +8317,7 @@ func (a *app) selectTool(delta int) bool {
 		// make the room a mouse-only place. The walk is also what gives ctrl+o
 		// something to act on: the key a card names is spent on the SELECTED card
 		// (taskdone.go's [app.openDone]).
-		if r.hit != hitTool && r.hit != hitCaption && r.hit != hitTask && r.hit != hitDone && r.hit != hitHarness {
+		if r.hit != hitTool && r.hit != hitCaption && r.hit != hitTask && r.hit != hitDone && r.hit != hitHarness && r.hit != hitWorkCompletion {
 			continue
 		}
 		key := r.entry
@@ -7613,6 +8392,12 @@ func (a *app) slash(line string) tea.Cmd {
 	case "update":
 		return a.runUpdateCommand(rest)
 
+	case "pair":
+		return a.runPair(rest)
+
+	case "devices":
+		return a.openDevices()
+
 	case "autonomy":
 		a.noticeEvent(eventAutonomyAsked)
 		if rest != "" {
@@ -7629,6 +8414,9 @@ func (a *app) slash(line string) tea.Cmd {
 		if cmd, more := a.closeFront(); more {
 			return cmd
 		}
+		// AND THE LAST ONE LEAVES AT ONCE, an automation in hand or not: closing
+		// codeaf pauses automations, and a run it cut off runs again when a
+		// window next opens (ctrl+c's own case in input.go says the same).
 		return a.quit()
 
 	case "dismiss":
@@ -7828,6 +8616,10 @@ func (a *app) slash(line string) tea.Cmd {
 		// THE TEAM-LEVEL VIEW, which is a place (place_teams.go).
 		return a.showPage(pageTeams)
 
+	case "helpers":
+		// THIS CONVERSATION AS A TEAM'S MANAGER, asked for helpers (helpers.go).
+		return a.runHelpersCommand(rest)
+
 	case "spend":
 		// AND THE WHOLE MACHINE'S BILL, which is a place and not a note. This word
 		// was an alias of /cost until this wave, so the one guess a developer makes
@@ -7864,22 +8656,11 @@ func (a *app) slash(line string) tea.Cmd {
 		a.openDrafts()
 		return nil
 
-	case "standing":
-		// WHAT IS ALREADY TRUE HERE, as a list, with the three keys that take one
-		// back on it (standingpage.go). Nothing on that page is NAMED at the command
-		// line: an order is a sentence somebody said out loud months ago, and the
-		// only way anybody could name one is by reading it off this page first.
-		//
-		// SO THE WORDS AFTER IT ARE A NEW ORDER AND NEVER A QUERY, which is the one
-		// thing an argument here could honestly mean. They go through the deliberate
-		// door — the same road ctrl+enter takes, with the same guarantee that they
-		// are shaped into a card and never carried out as one-off work (standmark.go)
-		// — because a person who typed the word for the thing has said what they
-		// meant at least as plainly as a chord does.
-		if rest == "" {
-			return a.showPage(pageStanding)
-		}
-		return a.standingSay(rest)
+	case "automations":
+		// THE AUTOMATIONS, as a list, or one of the exact typed forms that add,
+		// change, run, pause, resume or delete one with no model in between
+		// (automationscmd.go).
+		return a.automationsCommand(rest)
 
 	case "harness", "harnesses":
 		// The registry, as a list. No argument form, for /connect's reason: a
@@ -7942,8 +8723,10 @@ func (a *app) slash(line string) tea.Cmd {
 	case "remember":
 		return a.runRemember(rest)
 
-	case "forget":
-		return a.runForget(rest)
+	case "always":
+		// The same errand as /remember (memory.go's [app.runAlways]): bare,
+		// every line kept here; with words, one kept.
+		return a.runAlways(rest)
 
 	case "crew":
 		// The crew panel and its four shortcuts (crew.go, crewpanel.go): what is
@@ -7965,6 +8748,9 @@ func (a *app) slash(line string) tea.Cmd {
 		// `/redo stronger` — the last task again on a stronger crew (crew.go,
 		// taskcommand.go's [app.runRedo]).
 		return a.runRedo(rest)
+
+	case "processes":
+		return a.showProcesses(rest)
 
 	case "history":
 		// The place onto every task this MACHINE has run, this session's and every
@@ -7997,13 +8783,7 @@ func (a *app) slash(line string) tea.Cmd {
 		// serialized object would corrupt the JSON. Any other words after the
 		// name fall through to the bare form, the route this command has always
 		// answered on.
-		if rest == "--json" {
-			a.note(a.statusJSON())
-			return nil
-		}
-		text := a.statusText()
-		a.noteFacts(text, a.statusFacts(text)...)
-		return nil
+		return a.runStatusCommand(rest)
 
 	case "cost":
 		// THE FIGURE IS THE PAYLOAD AND THE LABEL IS THE FURNITURE (payload.go).
@@ -8016,6 +8796,11 @@ func (a *app) slash(line string) tea.Cmd {
 		a.noteFacts(spent, columnFacts(spent, false)...)
 		a.noticeEvent(eventCostShown)
 		return nil
+
+	case "setup":
+		// "Prepare this machine": what this device lacks for the conversation,
+		// and the guarded road to the agent installing it (setupcmd.go).
+		return a.runSetupCommand(rest)
 
 	case "cache":
 		// The shared build cache — reading it, and the guarded road to deleting
@@ -8034,7 +8819,7 @@ func (a *app) slash(line string) tea.Cmd {
 
 	case "resume":
 		// Two words for one list, the way /settings also answers to /set and
-		// /config: docs/CHAT-V3.md calls this the sessions picker and a person
+		// /config: the implementation calls this the sessions picker and a person
 		// coming back to work calls it resuming, and neither of them should have
 		// to find out which word this build chose.
 		//
@@ -8042,8 +8827,7 @@ func (a *app) slash(line string) tea.Cmd {
 		// wrote and lives in a file named after a timestamp; neither is a thing
 		// anybody types, so the only honest way to ask for one is to be shown
 		// them (resume.go).
-		a.openResume()
-		return nil
+		return a.openResume()
 
 	case "debug":
 		// The third door onto one switch — the other two are --debug and
@@ -8071,6 +8855,16 @@ func (a *app) slash(line string) tea.Cmd {
 		// somewhere back in the conversation, and finding it wants the whole of the
 		// conversation, a search over it, and a look at the point before the cut.
 		return a.openRewindSheet()
+
+	case "delete":
+		return a.conversationDeleteOpen(a.file, a.sessionName())
+	case "atlas":
+		// THE ARCHITECTURE MAP, INSIDE THIS CONVERSATION (atlascmd.go): the
+		// same model `codeaf atlas` draws on its own terminal, opened here as
+		// a fullscreen sheet. It reads nothing and spends nothing, and esc or
+		// q gives the conversation back whole. The words after the name pick
+		// the map, and bare /atlas raises the picker over the registry.
+		return a.runAtlas(rest)
 
 	case "new":
 		// The command that replaces the agent is the one command here that
@@ -8193,10 +8987,20 @@ func (a *app) takeUp(conv Conversation, whole bool) {
 	if !whole {
 		return
 	}
+	// A LIVE VIEW'S FOLDER IS ON ANOTHER COMPUTER, and it is written over
+	// [app.workspace] because everything inside that conversation (its paths, its
+	// place, its files) is about that folder. Home is about this computer, so the
+	// folder this window stood in is kept for [app.ownWorkspace] at the moment a
+	// live view first takes the front. Leaving a live view for a local
+	// conversation writes that conversation's own folder back as usual.
+	if conv.Live != nil && a.liveView == nil {
+		a.workspaceBeforeLive = a.workspace
+	}
 	if workspace := strings.TrimSpace(conv.Workspace); workspace != "" {
 		a.workspace = workspace
 	}
-	a.owned = conv.Owned
+	a.owned = conv.Owned || session.OwnsFolder(a.workspace)
+	a.movedName = movedWord(a.workspace, conv.Owned)
 	a.anchorWorkspace = conv.AnchorWorkspace
 	if shown := strings.TrimSpace(conv.Place); shown != "" {
 		a.place = shown
@@ -8205,6 +9009,9 @@ func (a *app) takeUp(conv Conversation, whole bool) {
 		// CALLED is a rendering question and this is the package that answers it
 		// (host.go's [placeShown]).
 		a.place = placeShown(a.workspace, a.owned, a.host)
+		if a.movedName != "" {
+			a.place = a.movedName
+		}
 	}
 	if conv.ContextWindow > 0 {
 		// Zero is nobody knowing, and a meter drawn against an unknown window
@@ -8218,6 +9025,9 @@ func (a *app) takeUp(conv Conversation, whole bool) {
 	// the door's per-workspace read of the same two rows).
 	a.draftFile = conv.DraftFile
 	a.history = conv.History
+	// AND THE SEALS ARE THIS CONVERSATION'S OWN, cleared by a zero for the same
+	// reason: one chat's failed seal is not another's (sealseam.go).
+	a.useSeal(conv.Seal)
 	a.saveApproval = conv.SaveApproval
 	a.saveBashApproval = conv.SaveBashApproval
 	a.applyApprovals = conv.ApplyApprovals
@@ -8241,6 +9051,9 @@ func (a *app) takeUp(conv Conversation, whole bool) {
 	if conv.Link != nil {
 		a.link = *conv.Link
 	}
+	a.liveView = conv.Live
+	a.liveTurnTouchAt = time.Time{}
+	a.syncLiveOlder()
 }
 
 // freshAndEmpty is the conversation nobody has used yet: nothing on screen, no
@@ -8323,6 +9136,7 @@ func (a *app) renew() (tea.Cmd, bool) { return a.renewRefusing(a.note) }
 // the new conversation's entry line, because by then that conversation is what is
 // on screen.
 func (a *app) renewRefusing(say func(string)) (tea.Cmd, bool) {
+	a.abandonAutomaticTake()
 	if !a.canStart() {
 		say(newUnavailableWord)
 		return nil, false
@@ -8375,7 +9189,7 @@ func (a *app) finishRenew(conv Conversation, whole, replacing bool) tea.Cmd {
 		// The older seam hands back an agent alone, so the surface keeps every
 		// other seam it was holding ([app.takeUp] states this).
 		conv = Conversation{Agent: conv.Agent, SessionFile: conv.SessionFile,
-			Workspace: a.workspace, Place: a.place, Owned: a.owned,
+			Workspace: a.workspace, Place: a.place, Owned: a.owned && a.movedName == "",
 			ContextWindow: a.ctxWindow, DraftFile: a.draftFile, History: a.history,
 			RecentSessions: a.recentSessions, SaveApproval: a.saveApproval,
 			SaveBashApproval: a.saveBashApproval, ApplyApprovals: a.applyApprovals}
@@ -8404,20 +9218,21 @@ func (a *app) finishRenew(conv Conversation, whole, replacing bool) tea.Cmd {
 	// AND THE NOTE SAYS WHICH OF THE TWO HAPPENED. A count appearing on the
 	// status line is not enough on its own to tell somebody whether the
 	// conversation they were in is still running.
-	switch {
-	case replacing && a.file != "":
-		a.toldNote("new session · " + a.hostedPath(a.file))
-	case replacing:
-		a.toldNote("new session")
-	default:
-		a.toldNote("new conversation · " + a.place)
+	project := filepath.Base(a.workspace)
+	if a.workspace == "" {
+		project = ""
 	}
+	note := "new conversation"
+	if project != "" {
+		note += " · " + project
+	}
+	a.toldNote(note)
 	if conv.Notice != "" {
 		// The door had something to say about HOW this conversation came to be
 		// open — "session open elsewhere — started a new one" is the sentence
 		// that exists — and the entry line is where the first conversation's own
 		// notice lands too ([Options.Notice]).
-		a.toldNote(conv.Notice)
+		eachLine(conv.Notice, func(line string) { a.toldNote(line) })
 	}
 	if key := a.convKey(a.file); key != "" {
 		a.rememberOpen(key)
@@ -8521,6 +9336,10 @@ func (a *app) orchestrateEvent(ev session.Event) tea.Cmd {
 // conversation it is holding — ending the ones this process runs, detaching from
 // the ones a host runs (keeper.go's [app.leaveEverything]).
 func (a *app) quit() tea.Cmd {
+	if a.quitting {
+		return nil
+	}
+	a.quitting = true
 	if a.creditHookStop != nil {
 		a.creditHookStop()
 		a.creditHookStop = nil
@@ -8530,6 +9349,14 @@ func (a *app) quit() tea.Cmd {
 	// surface even when the browser is still open, just as account connections
 	// and file doors below do.
 	a.cancelSetupAuth()
+	if a.conversationOpening {
+		a.cancelConversationOpening()
+	}
+	if a.pasting {
+		a.pasting = false
+		a.paste(string(a.pasted))
+		a.pasted = nil
+	}
 	// The draft goes to disk on the way out, synchronously and before anything
 	// else: the debounce may be mid-window, and a sentence typed in the last
 	// three hundred milliseconds of a session is exactly the one a person would
@@ -8550,7 +9377,7 @@ func (a *app) quit() tea.Cmd {
 	// thing running it. The ones held behind the screen have their own drafts
 	// already on disk — written when they were left — so what is above is the
 	// only box that still needs saving.
-	a.leaveEverything()
+	leave := a.leavingWork()
 	// AND THE FILE DOOR GOES WITH THE SURFACE THAT OPENED IT. Every minted id and
 	// the browse token die here, which is the whole of the capability bargain: a
 	// URL that outlived the conversation would be a door onto somebody else's
@@ -8560,8 +9387,7 @@ func (a *app) quit() tea.Cmd {
 	// transcript; one left open by a process that has gone is a conversation
 	// nobody can reopen, and a stood one's folder would never reach the item it
 	// made (homeexchange.go's [app.fileEveryExchange]).
-	a.fileEveryExchange()
-	return tea.Quit
+	return quitAfterClosing(leave, a.closingStarted)
 }
 
 // interrupt is esc: stop the turn, keep what it said.
@@ -8602,6 +9428,14 @@ func (a *app) interruptTurn() {
 		return
 	}
 	a.agent.Interrupt()
+	a.turnInterrupted()
+}
+
+// turnInterrupted is what the screen does once the turn in front has been told
+// to stop: by the person's own key ([app.interruptTurn]), or by a pause of the
+// member in front (teamtraffic.go's [app.trafficPause]), which ends the turn
+// the same way on screen.
+func (a *app) turnInterrupted() {
 	a.flushUpdatePrefix()
 	a.finishResponse(true)
 	a.state = stateInterrupted
@@ -8611,7 +9445,7 @@ func (a *app) interruptTurn() {
 	// surface says what it is while it runs down. It is measured from the KEY and
 	// not from the last event, because the key is the moment the person is
 	// certain of and the only one they are timing from.
-	a.stopBy = a.now().Add(stopGrace)
+	a.stopBy = a.now().Add(session.StopGrace)
 	// THE ROWS STOP AT THE KEY. Leaving the state word was already enough to
 	// still the spinners and the count-ups — both renderers stand down outside
 	// stateWorking (toolview.go's [app.mark] and [app.countClock]) — but only for
@@ -8716,24 +9550,6 @@ func (a *app) interruptTurn() {
 // surface detaches. A silent countdown is not a stop anybody can trust, so the
 // bound is on the screen before it fires and never only after.
 
-// stopGrace is HOW LONG A STOP WAITS FOR THE ENGINE before the surface lets go
-// of the turn without it ([app.stopSweep]).
-//
-// TEN SECONDS, AND THE FIGURE IS ARGUED RATHER THAN PICKED. It is NOT argued
-// from bash's three-second `WaitDelay` or the `jobs` kill's two-plus-two second
-// graces any more: this change put the call's context on both of those, so a
-// stop ends them at once rather than waiting them out. What is left behind the
-// bound is the class this change cannot reach from outside — a wait that never
-// looks at its context at all, a command whose output a grandchild still holds,
-// anything a tool blocks on that was written before cancellation existed. Ten
-// seconds is chosen to sit far above every settle we can measure, so the
-// deadline fires only on that class and never on a turn that was about to end
-// tidily and hand back what it did.
-//
-// IT IS MEASURED FROM THE KEYPRESS and not from the last event, because the key
-// is the only moment the person is timing from.
-const stopGrace = 10 * time.Second
-
 // windingDown reports that the turn on screen was STOPPED BY HAND and its stream
 // has not closed yet: the seconds between a person's ctrl+c and the engine letting
 // go of the turn.
@@ -8746,7 +9562,7 @@ const stopGrace = 10 * time.Second
 // event hub until [session.Agent]'s loop returns, and the loop cannot look at
 // the context until the tool batch it is inside has finished. What can still
 // outlast the cancel is the context-blind class — a wait that never looks at the
-// context it was given — and that is what the bound is for. [stopGrace] above
+// context it was given — and that is what the bound is for. [session.StopGrace]
 // carries the argument in full; it is not repeated here, so that moving the
 // reasoning cannot leave two versions of it disagreeing.
 //
@@ -9009,6 +9825,14 @@ func (a *app) paste(text string) tea.Cmd {
 	if a.copy.on {
 		return nil
 	}
+	if a.pair.open {
+		if (a.pair.offering || a.pair.rejoining) && a.pair.ask == nil && !a.pair.done && a.pair.card == nil {
+			a.pair.linkBox.insert(strings.TrimSpace(text))
+			a.pair.linkFocus = true
+			a.touch()
+		}
+		return nil
+	}
 	// A PASTE IS SOMEBODY STARTING WORK, so it dismisses the welcome box on the
 	// same terms every other input does (welcome.go): everything puts the box
 	// away except the two keys that walk its list, and a paste is not one of
@@ -9023,6 +9847,54 @@ func (a *app) paste(text string) tea.Cmd {
 	// at the door — CRLF first, then bare CR.
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
+	// A place editor owns paste just as it owns keys, before any hidden draft.
+	if pl := a.showing(); pl != nil {
+		if target, ok := pl.(interface {
+			paste(*app, string) (tea.Cmd, bool)
+		}); ok {
+			if cmd, took := target.paste(a, text); took {
+				return cmd
+			}
+		}
+	}
+	// Creation and the grid own their clipboard input just as they own keys.
+	// A paste must never spill into the conversation draft behind them.
+	if a.tmembers.on {
+		if a.tmembers.member == "" && !a.tmembers.removing {
+			a.tmembers.filter.insert(strings.ReplaceAll(text, "\n", " "))
+			a.tmembers.cursor, a.tmembers.top = 0, 0
+		}
+		a.touch()
+		return nil
+	}
+	if a.tcreate.on {
+		text = strings.ReplaceAll(text, "\n", " ")
+		switch a.tcreate.field {
+		case 0:
+			a.tcreate.name.insert(text)
+		case 2:
+			a.tcreate.filter.insert(text)
+			a.tcreate.cursor, a.tcreate.top = 0, 0
+		}
+		a.touch()
+		return nil
+	}
+	if a.wall.on {
+		text = strings.ReplaceAll(text, "\n", " ")
+		if a.wall.naming {
+			if a.wall.nameFresh {
+				a.wall.name = ""
+			}
+			a.wall.name += text
+			a.wall.nameFresh, a.wall.nameAsking = false, false
+			a.wall.nameError = ""
+		} else if a.wall.filterOn {
+			a.wall.filter += text
+			a.wall.focus, a.wall.scroll = 0, 0
+		}
+		a.touch()
+		return nil
+	}
 	if a.pasteEdit.open {
 		before := a.pasteEdit.box.String()
 		a.pasteEdit.box.insert(text)
@@ -9035,6 +9907,16 @@ func (a *app) paste(text string) tea.Cmd {
 		}
 		a.touch()
 		return nil
+	}
+	// The folder sheet owns its path box and suspends the conversation draft.
+	if a.folder.open {
+		a.folder.filter.insert(strings.ReplaceAll(text, "\n", " "))
+		a.folder.rank()
+		if a.folder.browsing {
+			a.folder.browseSync(a.resolvePath)
+		}
+		a.touch()
+		return a.folderWork()
 	}
 	// A KEY BOX IS THE PASTE THIS SURFACE MOST EXPECTS, and it reads first. A
 	// key is a thing nobody types — it comes out of a clipboard — so the two
@@ -9076,6 +9958,9 @@ func (a *app) paste(text string) tea.Cmd {
 	if a.at(pageSettings) {
 		flat := strings.ReplaceAll(text, "\n", " ")
 		switch {
+		case a.sheet.choice != nil:
+			// Closed choices have no text field; do not alter the hidden search.
+			return nil
 		case a.sheet.edit != nil:
 			a.sheet.edit.box.insert(flat)
 		case a.sheet.sel != nil:
@@ -9085,6 +9970,15 @@ func (a *app) paste(text string) tea.Cmd {
 		}
 		a.touch()
 		return nil
+	}
+	if a.at(pageHome) && a.addMachineWanted() && a.addMachine.open && a.addMachine.focused && !a.pair.open {
+		a.addMachine.box.insert(strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(text, "\r", ""), "\n", " ")))
+		a.touch()
+		return nil
+	}
+	// A LINK PASTED ON THE OPEN ADD-MACHINE CARD is the card's, not the draft's.
+	if cmd, took := a.pasteLink(text); took {
+		return cmd
 	}
 	// THE HOME SCREEN IS FULLSCREEN, so while it is up the chat's own draft is
 	// not on the page at all — and this is where a paste used to go anyway,
@@ -9323,6 +10217,7 @@ func (a *app) syncLists() tea.Cmd {
 		recents = a.loadMentionRecents()
 	}
 	a.fillMentions()
+	a.alignFiles(a.pathRoot())
 	a.comp.sync(&a.input)
 	if opening {
 		// Both halves of the list are asked for at the same moment, and neither
@@ -9330,6 +10225,9 @@ func (a *app) syncLists() tea.Cmd {
 		// walk lands when it lands (taskmention.go, files.go). The recent
 		// conversations ride the same opening (mention.go).
 		return tea.Batch(a.loadFiles(), a.loadTasks(), recents)
+	}
+	if a.comp.open && a.comp.words == nil {
+		return a.loadFiles()
 	}
 	return nil
 }
@@ -9383,6 +10281,7 @@ func (a *app) resetMeters() {
 	a.cost = 0
 	a.tokens, a.inputTokens, a.outputTokens = 0, 0, 0
 	a.cacheRead, a.cacheWrite = 0, 0
+	a.cacheReadByModel = nil
 	a.cacheSaved = 0
 	// AND THE TREE'S TOTAL, which is a fact about one conversation exactly as
 	// a.cost above it is: it is what THIS conversation and the work it started
@@ -9610,10 +10509,73 @@ func (a *app) cacheNote(u session.Usage) {
 	a.feed.note(line)
 }
 
+// cacheModel is the model id a newly observed cache read is attributed to when
+// no per-row breakdown named one.
+func (a *app) cacheModel() string {
+	if model := strings.TrimSpace(a.model); model != "" {
+		return model
+	}
+	if a.agent != nil {
+		return strings.TrimSpace(a.agent.Model())
+	}
+	return ""
+}
+
+// transcriptCacheReads reads the per-model cached prompt tokens from this
+// conversation's journal on disk when one is present.
+func (a *app) transcriptCacheReads() map[string]int {
+	if path := strings.TrimSpace(a.file); path != "" {
+		if reads := session.TranscriptCacheReads(path); len(reads) > 0 {
+			return reads
+		}
+	}
+	if a.resumed && strings.TrimSpace(a.workspace) != "" {
+		for _, name := range []string{"session.jsonl", "transcript.jsonl"} {
+			if reads := session.TranscriptCacheReads(filepath.Join(a.workspace, name)); len(reads) > 0 {
+				return reads
+			}
+		}
+	}
+	return nil
+}
+
+// recordCacheReads attributes newly arrived cache reads to the model that
+// served them so a later /model switch never reprices earned savings.
+func (a *app) recordCacheReads(delta int) {
+	if len(a.cacheReadByModel) == 0 && a.cacheRead > 0 {
+		if fromTranscript := a.transcriptCacheReads(); len(fromTranscript) > 0 {
+			a.cacheReadByModel = fromTranscript
+		}
+	}
+	if a.cacheReadByModel != nil {
+		if unattributed := a.cacheReadByModel[""]; unattributed > 0 {
+			if model := a.cacheModel(); model != "" {
+				a.cacheReadByModel[model] += unattributed
+				delete(a.cacheReadByModel, "")
+			}
+		}
+	}
+	if delta <= 0 {
+		return
+	}
+	var attributed int
+	for _, reads := range a.cacheReadByModel {
+		attributed += reads
+	}
+	if a.cacheRead <= attributed {
+		return
+	}
+	add := min(delta, a.cacheRead-attributed)
+	if a.cacheReadByModel == nil {
+		a.cacheReadByModel = make(map[string]int)
+	}
+	a.cacheReadByModel[a.cacheModel()] += add
+}
+
 // repriceCache is what the session's cache reads have been worth, worked out
-// from the totals rather than remembered from the turns that made them
-// ([app.cacheSaved] states the bargain, the resume it fixes and the mixed-model
-// approximation it accepts). It is called wherever [app.cacheRead] moves.
+// per model that served those reads rather than repriced at the currently
+// selected model ([app.cacheSaved]). It is called wherever [app.cacheRead] or
+// [app.cacheReadByModel] moves.
 //
 // BOTH PRICES OR NO MONEY, which is [app.cacheNote]'s own guard said again at
 // the second site that spends it: around two rows in five publish a prompt
@@ -9626,7 +10588,30 @@ func (a *app) repriceCache() {
 	if a.cacheRead <= 0 {
 		return
 	}
-	model, known := a.priceFor(a.model)
+	if len(a.cacheReadByModel) > 0 {
+		if unattributed := a.cacheReadByModel[""]; unattributed > 0 {
+			if model := a.cacheModel(); model != "" {
+				a.cacheReadByModel[model] += unattributed
+				delete(a.cacheReadByModel, "")
+			}
+		}
+		var total float64
+		for id, reads := range a.cacheReadByModel {
+			if reads <= 0 {
+				continue
+			}
+			model, known := a.priceFor(id)
+			if !known || model.CacheReadPrice <= 0 {
+				continue
+			}
+			if saved := float64(reads) * (model.PromptPrice - model.CacheReadPrice); saved > 0 {
+				total += saved
+			}
+		}
+		a.cacheSaved = total
+		return
+	}
+	model, known := a.priceFor(a.cacheModel())
 	if !known || model.CacheReadPrice <= 0 {
 		return
 	}
@@ -9786,7 +10771,7 @@ func (a *app) computeStats() hudStats {
 		walk.fold(&a.entries[i])
 	}
 	// AND WHAT THE SESSION'S NODES STARTED, which is the other half of the same
-	// sentence (docs/design/lens/DESIGN.md, Decision 4). A node runs `bash` with
+	// sentence. A node runs `bash` with
 	// background:true exactly as the conversation does, on this machine, out of
 	// this session — and until this landed the Σ segment said nothing about it at
 	// all, and a person could walk away from three servers a task had started
@@ -9816,7 +10801,7 @@ func (a *app) computeStats() hudStats {
 // ([statWalk.fold]) and a room's header counts calls with it (room.go's
 // [roomWorkOf]), and a header that said `14 tool calls` beside a Σ segment
 // summing a different fourteen would be the surface keeping two clocks about
-// one fact (docs/design/lens/DESIGN.md, Decision 4).
+// one fact.
 func callClosed(e *entry) bool {
 	return e.kind == entryTool && (e.status == toolOK || e.status == toolFailed)
 }
@@ -9989,7 +10974,7 @@ func gitHead(dir string) (string, bool, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
 	run := func(args ...string) (string, bool) {
-		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks"}, args...)...)
 		cmd.Dir = dir
 		out, err := cmd.Output()
 		if err != nil {
@@ -10003,7 +10988,7 @@ func gitHead(dir string) (string, bool, bool) {
 	}
 	// An unreadable status is reported as CLEAN rather than dirty: the star is a
 	// claim, and a claim this surface could not check is one it should not make.
-	status, _ := run("--no-optional-locks", "status", "--porcelain", "--untracked-files=no")
+	status, _ := run("status", "--porcelain", "--untracked-files=no")
 	return branch, status != "", true
 }
 

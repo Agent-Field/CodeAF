@@ -9,14 +9,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
+	"github.com/Agent-Field/codeaf/internal/rtk"
+	commandshell "github.com/Agent-Field/codeaf/internal/shell"
 	"github.com/Agent-Field/codeaf/internal/store"
 )
 
@@ -132,6 +136,10 @@ func newJobRegistry(workspace *Workspace, leaf string, results int) *jobRegistry
 // startBackground starts a shell with file-backed output. Because no parent
 // pipe is involved, a verbose build cannot block on a reader in the executor.
 func (t *Toolbox) startBackground(ctx context.Context, command string, args map[string]any) Result {
+	_, shellErr := commandshell.Bash()
+	if shellErr != nil {
+		return errorf("%s", shellErr)
+	}
 	duration, err := backgroundDuration(ctx, args)
 	if err != nil {
 		return errorf("could not start background job: %v", err)
@@ -143,7 +151,20 @@ func (t *Toolbox) startBackground(ctx context.Context, command string, args map[
 			environment = os.Environ()
 			environment = replaceEnv(environment, "CODEAF_SKILLS_BIN", bin)
 			environment = replaceEnv(environment, env.Legacy("CODEAF_SKILLS_BIN"), bin)
-			command = "export PATH=\"${CODEAF_SKILLS_BIN:?}:$PATH\"\n" + command
+			command = commandshell.PathExport("CODEAF_SKILLS_BIN", bin) + command
+		}
+	}
+	// Windows jobs need the native rtk shelf on their own shell PATH too.
+	// No rewriting is applied: a background job keeps its ordinary output.
+	if runtime.GOOS == "windows" {
+		if tool, ok := rtk.Available(); ok {
+			if environment == nil {
+				environment = os.Environ()
+			}
+			bin := filepath.Dir(tool.Path)
+			environment = replaceEnv(environment, "CODEAF_RTK_BIN", bin)
+			environment = replaceEnv(environment, env.Legacy("CODEAF_RTK_BIN"), bin)
+			command = commandshell.PathExport("CODEAF_RTK_BIN", bin) + command
 		}
 	}
 	// A BACKGROUND JOB IS STILL A MODEL'S COMMAND, and its shell must not reach
@@ -167,23 +188,17 @@ func (t *Toolbox) startBackground(ctx context.Context, command string, args map[
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return errorf("could not create background log directory: %v", err)
 	}
-	logFile, err := os.OpenFile(full, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	logFile, err := commandshell.OpenLog(full, 0o644)
 	if err != nil {
 		return errorf("could not create background log %s: %v", relative, err)
 	}
 
 	jobCtx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(jobCtx, "bash", "-lc", command)
-	configureDetachedCommand(cmd, r.workspace.Root(), logFile)
-	cmd.Env = environment
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return os.ErrProcessDone
-		}
-		return processgroup.Kill(cmd.Process.Pid)
+	cmd, err := detachedCommand(executor.For(ctx), jobCtx, r.workspace.Root(), command, environment, logFile, 3*time.Second)
+	if err == nil {
+		err = processgroup.Start(cmd)
 	}
-	cmd.WaitDelay = 3 * time.Second
-	if err := cmd.Start(); err != nil {
+	if err != nil {
 		cancel()
 		_ = logFile.Close()
 		return errorf("could not start background job: %v", err)
@@ -191,7 +206,7 @@ func (t *Toolbox) startBackground(ctx context.Context, command string, args map[
 	// Start duplicated the descriptor into the child. The parent closes its
 	// copy immediately; cmd.Wait does not need it and the child writes directly.
 	_ = logFile.Close()
-	// configureDetachedCommand gave the child its own session, so its pid is
+	// detachedCommand gave the child its own session, so its pid is
 	// its process group id and everything it spawns inherits the yield.
 	setProcessGroupPriority(cmd.Process.Pid, backgroundJobNice)
 
@@ -513,8 +528,7 @@ func (r *jobRegistry) kill(id int) error {
 	if !running {
 		return nil
 	}
-	terminateProcessGroup(group, done)
-	return nil
+	return terminateProcessGroup(group, done)
 }
 
 // markStopped records the stop request and hands back what terminating the
@@ -533,17 +547,17 @@ func (r *jobRegistry) markStopped(id int) (group processgroup.Group, done <-chan
 	return job.group, job.done, true, nil
 }
 
-func terminateProcessGroup(group processgroup.Group, done <-chan struct{}) {
+func terminateProcessGroup(group processgroup.Group, done <-chan struct{}) error {
 	_ = group.Terminate()
 	timer := time.NewTimer(jobTerminateGrace)
 	select {
 	case <-done:
 		timer.Stop()
-		return
+		return nil
 	case <-timer.C:
 	}
 	_ = group.Kill()
-	<-done
+	return waitProcessGroupStop(done)
 }
 
 // terminateDetachedGroup cleans up whatever a job left in its process group
@@ -583,7 +597,7 @@ func (r *jobRegistry) read(id int) Result {
 	// A job's log is command output like any other, so if it has to be cut the
 	// cut comes off the front and the end — where a crash, a stack trace or the
 	// readiness line lives — is what survives. See resultShape.
-	return Result{Content: clamp(header+"\n"+output, r.results), shape: shapeCommand}
+	return Result{Content: clamp(header+"\n"+commandshell.OutputText(output), r.results), shape: shapeCommand}
 }
 
 func readSince(path string, offset *int64, limit int) (string, error) {

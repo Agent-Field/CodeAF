@@ -146,6 +146,7 @@ const (
 	// is EMPTY apart from the chip, and the chip is right-aligned, so a press on
 	// it is a question about the column as well as the row (jumpchip.go).
 	chromeJump
+	chromeCompletionToast
 	// chromeLegend is the rule between the transcript and the box. Its right
 	// end carries the hint slot, and the one thing in that slot a person can
 	// press is the door home (home.go's [app.homeDoorPress]).
@@ -284,9 +285,14 @@ func (a *app) frame() (string, int, int) {
 	// The teams page's members card hangs over its pane (teamcrew.go), a
 	// team's card (teamsheet.go) over whatever is drawn under it, and the move
 	// picker (teammove.go) over both, since the card opens it.
+	body = a.teamsOrganizeOver(body)
 	body = a.teamCrewOver(body)
 	body = a.teamSheetOver(body)
 	body = a.teamMoveOver(body)
+	body = a.teamMembershipOver(body)
+	body = a.teamCreateOver(body)
+	body = a.conversationDeleteOver(body)
+	body = a.completionToastOver(body)
 	return norm.NFC.String(body), caretX, caretY
 }
 
@@ -303,6 +309,9 @@ func (a *app) frameBody() (string, int, int) {
 	// [app.navPress]).
 	a.tabRow = -1
 	width, height := a.size()
+	if a.conversationOpening && a.conversationPreview != nil {
+		return a.conversationPreviewFrame(width, height)
+	}
 	if a.pasteEdit.open {
 		return a.pasteEditorFrame(width, height)
 	}
@@ -312,6 +321,14 @@ func (a *app) frameBody() (string, int, int) {
 	a.caret = true
 	if a.wall.on {
 		return strings.Join(a.wallFrame(width, height), "\n"), 0, 0
+	}
+	// AND THE MAP, on the same terms and for the same reason: a fullscreen
+	// sheet takes the frame WHOLE, with no composer under it and nothing of
+	// the conversation at the edges (atlascmd.go). There is nothing to type
+	// into, so the caret is hidden the way home at rest hides it.
+	if a.atlas.on {
+		a.caret = false
+		return strings.Join(a.atlasFrame(width, height), "\n"), 0, 0
 	}
 	// THE FIRST-RUN SETUP IS DECIDED BEFORE EVERY OTHER FULLSCREEN SURFACE,
 	// because it is the one that may be open before any of them exists and it
@@ -504,12 +521,6 @@ func (a *app) chatFrameLines(width, height int) ([]string, int, int) {
 		rows = append(rows, a.roomKinRows(width)...)
 	}
 	rows = append(rows, strip...)
-	// AND THE TEAMS PAGE'S OWN ROWS, while it hosts this conversation: the team's
-	// header, members and inbox, pinned under the strip and charged in
-	// [app.topHeight] on the same terms (teamspagehost.go).
-	if a.teamsHosting() {
-		rows = append(rows, a.teamsHostTop(width)...)
-	}
 	// THE ROSTER TAKES THE BODY WHOLE on a frame with no columns to lend it: the
 	// same rows, the same folds, the same footer, laid out at the full width
 	// instead of squeezed into thirty columns that are not there (task.go's
@@ -707,7 +718,13 @@ func (a *app) chrome(width int) ([]string, []chromeRow, int, int) {
 	// addGap spends one row of the ladder, and hands it to the chip if the chip
 	// has not been placed yet. THE TIP DOES NOT RIDE THIS ROW: it stands at the
 	// keys row's right end, over the project (footswap.go's [app.hintRow]).
+	toastPlaced := false
 	addGap := func() {
+		if a.completionToastAllowed() && !toastPlaced {
+			toastPlaced = true
+			add("", chromeRow{kind: chromeCompletionToast})
+			return
+		}
 		if chip != "" && !jumped {
 			jumped = true
 			add(chip, chromeRow{kind: chromeJump})
@@ -757,7 +774,7 @@ func (a *app) chrome(width int) ([]string, []chromeRow, int, int) {
 	}
 	// THE QUESTION BLOCK IS THE FIRST OF THE PINNED BLOCKS, because it is the
 	// one every other block on this ladder is being folded into
-	// (docs/design/questions/DESIGN.md). It carries the receipts of what was
+	//. It carries the receipts of what was
 	// just answered as well as what is still open, so it sits ABOVE the older
 	// blocks rather than under them: a receipt is about a question that has
 	// gone, and a receipt drawn below a question that is still up would read as
@@ -1006,7 +1023,7 @@ func (a *app) chromeBaseHeight() int {
 // the status line, where a place draws one blank, its rule, its box and its hint
 // on the same clearance ([spacingRuleClearance], pages.go's [placeFrame]). It
 // used to keep a second blank under the box that no place has, so `esc` from
-// home into a chat moved the box and the rule up a row (PLACES-AUDIT.md, lane K).
+// home into a chat moved the box and the rule up a row.
 //
 // AND A QUESTION'S PAGE BRINGS ITS OWN RULE (questionroom.go's
 // [app.questionFootRows]): the rule that closes its two panes meets their seam
@@ -1059,7 +1076,6 @@ func (a *app) size() (int, int) {
 	// pane hosts the conversation, the conversation's width is the terminal's
 	// less the rail, so every layout and hit test it makes resolves against the
 	// cells it is really drawn in.
-	width -= a.teamsHostRail()
 	if width < 8 {
 		width = 8
 	}
@@ -1242,8 +1258,7 @@ func (a *app) viewHeight() int {
 // that cannot honestly act. So the rows the block is holding are rows the page
 // is about to reclaim, and measuring the frame as it stands would refuse the
 // page over its own space: on a twenty-row terminal with a permission waiting,
-// `ctrl+t` did exactly nothing, and said nothing either (#677, found on the
-// taller frame lane P draws a consent in).
+// `ctrl+t` did exactly nothing, and said nothing either.
 //
 // IT IS THE ONLY QUESTION THIS ANSWERS. A page whose own content will not fit is
 // still the page's business ([startTinyWord]); what is settled here is whether
@@ -1269,7 +1284,7 @@ func (a *app) startPageBody() int {
 // about where the body starts. Neither of the two may ask [app.viewHeight] back,
 // which is why both answer from the terminal's size alone.
 func (a *app) topHeight() int {
-	return a.headHeight() + a.stripHeight() + a.teamsHostTopHeight()
+	return a.headHeight() + a.stripHeight()
 }
 
 // headHeight is what the pinned focus header costs the body region: one row
@@ -1352,6 +1367,7 @@ func (a *app) offsetFor(total, height int) int {
 // an offset in already-rendered memory; the command that materializes history
 // lands later on the update loop.
 func (a *app) scroll(delta int) tea.Cmd {
+	a.touchLive()
 	height := a.viewHeight()
 	total := len(a.visible(a.bodyWidth()))
 	at := a.offsetFor(total, height) + delta

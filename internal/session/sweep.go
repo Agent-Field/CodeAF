@@ -1,7 +1,7 @@
-// sweep.go is the idle reaper (docs/CHAT-V3.md, Decision 26): one pass over the
+// sweep.go is the idle reaper: one pass over the
 // session folders, once per launch, that expires droppings and removes litter.
 //
-// IT HAS EXACTLY THREE RULES, and the third one outranks the other two.
+// IT HAS THESE RULES, and the third one outranks the first two.
 //
 //  1. DROPPINGS EXPIRE. A file under a session's logs/ that nothing has touched
 //     for a week is a job log, a stub or a frame nobody is going to read. It is
@@ -20,20 +20,32 @@
 //     conversation in another window. A sweep that could delete a real
 //     transcript would make every one of them provisional, and the whole value
 //     of a journal a person can cat, grep and rsync is that it is not.
+//     The one exception is rule 5, and it never reaches a conversation.
 //
-//  4. AND THE AMBIENT SIDE'S OWN LITTER GOES THE SAME WAY. The standing root
-//     accumulates two things nobody asked to keep: the folder behind an errand
-//     said at home that came to nothing, and the run folder of a firing that
-//     delivered nothing. Both are reaped after [standing.RunKeep] and both are
-//     asked the same two questions rule 2 asks — is anybody holding it, and has
-//     anything touched it lately — with a third for a run, which is whether the
-//     run itself said it came to nothing ([standing.RunCameToNothing]). The
-//     items, the ledgers, the wake log and every run that said, landed or is
-//     waiting for the person are outside its reach by construction, and so is
-//     everything under v3/projects: rule 4 walks exchanges/ and <id>/runs/ and
-//     nothing else, and answers immediately on an empty root.
+//  4. AND HOME'S OWN LITTER GOES THE SAME WAY. An errand said at home lives in
+//     its own folder under v3/errands until it becomes something — `continue
+//     as a conversation` moves it into the project's bucket — and the folder of
+//     one that went nowhere accumulates with nobody asking to keep it. It is
+//     reaped after [errandKeep] and asked the same two questions rule 2 asks —
+//     is anybody holding it, and has anything touched it lately — with a third:
+//     whether an automation was saved from it, because "open where it was
+//     asked" reads that folder for as long as the automation exists. Everything
+//     under v3/projects is outside its reach by construction: rule 4 walks the
+//     errands root and nothing else, and answers immediately on an empty one.
 //
-// The two removals are DIFFERENT ACTS and the third rule reads differently
+//  5. A COPY THAT NEVER FINISHED GOES. cell.CopyLegacy builds .moving/<hash> and
+//     stamps copy-ready only after its first seal, so a kill before that leaves a
+//     scratch folder Home hides, and a chat that is never copied again never
+//     replaces it. It is removed once untouched for a week, under its own copy
+//     lock, when it has no copy-ready and no turns or adopted record at all, and
+//     its original's transcript is still beside .moving. CopyLegacy replaces such
+//     a folder on a retry; this reads the same evidence more cautiously, because
+//     nothing here replaces what it removes. The folder goes and its lock file
+//     stays: a lockless .moving folder would list as a chat, and a launch may
+//     already hold the lock file open. sweep.log says so, since unlike the other rules this one removes a copy of a conversation.
+//     A finished copy is a live conversation and is never touched.
+//
+// Rules 1 and 2 are DIFFERENT ACTS and the third rule reads differently
 // against each. Rule 1 reaches into logs/ and nowhere else, so no expiry can
 // ever reach a transcript or a person's work/ whatever its age. Rule 2 removes a
 // whole folder — its work/ and its transcript with it — and is allowed to only
@@ -60,9 +72,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/home"
-	"github.com/Agent-Field/codeaf/internal/standing"
 )
 
 const (
@@ -77,46 +89,54 @@ const (
 	// cmd/codeaf's layout spells when it creates a bucket (chatv3_layout.go).
 	// The sweep needs only the root and never the encoder.
 	placesDirName = "projects"
+
+	// errandKeep is how long an errand's folder sits untouched before it is
+	// litter: [sweepTTL], for the same judgement.
+	errandKeep = sweepTTL
 )
 
-// SweepHome runs one pass over this machine's session folders and one over the
-// ambient side's own. It is the launch door's call ([SweepPlaces] and
-// [SweepStanding] are the testable ones underneath it).
+// SweepHome runs one pass over this machine's session folders and one over
+// home's errands. It is the launch door's call ([SweepPlaces] and
+// [SweepErrands] are the testable ones underneath it).
 //
-// standingRoot is passed in rather than resolved here for the reason every
-// other root in this file is: a pass that computed its own paths could not be
-// pointed at a temp directory and therefore could not be proved. An empty root
-// is a build with no ambient side, and rule 4 does nothing at all.
-func SweepHome(standingRoot string, note func(string)) {
-	SweepHomeContext(context.Background(), standingRoot, note)
+// errandsRoot is passed in rather than resolved here for the reason every other
+// root in this file is: a pass that computed its own paths could not be pointed
+// at a temp directory and therefore could not be proved. An empty root is a
+// build with no errands, and rule 4 does nothing at all. held answers whether
+// an errand's folder is still somebody's — an automation was saved from it —
+// and may be nil.
+func SweepHome(errandsRoot string, held func(dir string) bool, note func(string)) {
+	SweepHomeContext(context.Background(), errandsRoot, held, nil, note)
 }
 
 // SweepHomeContext is SweepHome with cancellation. Cancellation is checked
-// before resolving the ambient home so a stopped launch cannot target a home
-// selected after it started.
-func SweepHomeContext(ctx context.Context, standingRoot string, note func(string)) {
+// before resolving the home so a stopped launch cannot target a home selected
+// after it started. A non-nil keep preserves project conversations retained by
+// the caller; held independently preserves errands saved by automations.
+func SweepHomeContext(ctx context.Context, errandsRoot string, held, keep func(dir string) bool, note func(string)) {
 	if contextDone(ctx) {
 		return
 	}
 	now := time.Now()
-	SweepPlacesContext(ctx, home.Join("v3", placesDirName), now, note)
+	SweepPlacesContext(ctx, home.Join("v3", placesDirName), now, keep, note)
 	if contextDone(ctx) {
 		return
 	}
-	SweepStandingContext(ctx, standingRoot, now, note)
+	SweepErrandsContext(ctx, errandsRoot, now, held, note)
 }
 
-// SweepPlaces applies the three rules over one projects root.
+// SweepPlaces applies the session and unfinished-copy rules over one projects root.
 //
 // A root that is not there is not a failure — it is a machine that has not held
 // a conversation yet — and answers silently.
 func SweepPlaces(root string, now time.Time, note func(string)) {
-	SweepPlacesContext(context.Background(), root, now, note)
+	SweepPlacesContext(context.Background(), root, now, nil, note)
 }
 
 // SweepPlacesContext is SweepPlaces with cancellation between entries and
-// immediately before each destructive operation.
-func SweepPlacesContext(ctx context.Context, root string, now time.Time, note func(string)) {
+// immediately before each destructive operation. A non-nil keep can retain a
+// conversation that would otherwise be litter, without preventing log expiry.
+func SweepPlacesContext(ctx context.Context, root string, now time.Time, keep func(dir string) bool, note func(string)) {
 	if contextDone(ctx) {
 		return
 	}
@@ -151,7 +171,12 @@ func SweepPlacesContext(ctx context.Context, root string, now time.Time, note fu
 			if !entry.IsDir() {
 				continue
 			}
-			sweepSession(ctx, filepath.Join(path, entry.Name()), now, note)
+			if entry.Name() == cell.MovingDir {
+				sweepMovingForks(ctx, filepath.Join(path, entry.Name()), now, note)
+				sweepUnfinishedCopies(ctx, path, sessions, now, note)
+				continue
+			}
+			sweepSession(ctx, filepath.Join(path, entry.Name()), now, keep, note)
 		}
 	}
 }
@@ -159,11 +184,12 @@ func SweepPlacesContext(ctx context.Context, root string, now time.Time, note fu
 // sweepSession is the three rules over one session folder, in the order that
 // makes rule 3 unconditional: the live check first, and nothing at all happens
 // to a folder that fails it.
-func sweepSession(ctx context.Context, dir string, now time.Time, note func(string)) {
+func sweepSession(ctx context.Context, dir string, now time.Time, keep func(dir string) bool, note func(string)) {
 	if contextDone(ctx) || sessionIsOpen(dir) {
 		// Somebody is talking to it. Not its logs, not its folder, nothing.
 		return
 	}
+	sweepAbandonedForks(ctx, dir, now, note)
 	sweepLogs(ctx, dir, now, note)
 	meta, err := LoadMeta(dir)
 	if err != nil {
@@ -179,6 +205,9 @@ func sweepSession(ctx context.Context, dir string, now time.Time, note func(stri
 	}
 	if !sweepIsLitter(meta, dir, now) {
 		retireCheckpointForks(ctx, dir, true, note)
+		return
+	}
+	if keep != nil && keep(dir) {
 		return
 	}
 	reapSession(ctx, dir, meta, note)
@@ -198,7 +227,7 @@ func sweepSession(ctx context.Context, dir string, now time.Time, note func(stri
 // of them is a reason to leave the folder alone, because the sweep's whole
 // licence is that it only removes what it is sure about.
 func sessionIsOpen(dir string) bool {
-	path := filepath.Join(dir, placeTranscript)
+	path := layoutOf(dir).transcript(dir)
 	file, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		// No transcript at all: a folder that never held a conversation, and
@@ -411,22 +440,21 @@ func reapSession(ctx context.Context, dir string, meta Meta, note func(string)) 
 	}
 }
 
-// ── rule 4: the ambient side's own litter ───────────────────────────────────
+// ── rule 4: home's own litter ───────────────────────────────────────────────
 
-// SweepStanding applies rule 4 over one standing root: the errands that came to
-// nothing, and the runs that delivered nothing.
+// SweepErrands applies rule 4 over one errands root: the folders behind errands
+// said at home that went nowhere.
 //
-// EVERY PATH IT TOUCHES IS ARITHMETIC ON root, and there are exactly two of
-// them — <root>/exchanges/<id>/ and <root>/<item id>/runs/<n>/. It cannot reach
-// v3/projects because it never reads that directory, and an empty or missing
-// root answers silently: a machine with nothing standing has nothing here.
-func SweepStanding(root string, now time.Time, note func(string)) {
-	SweepStandingContext(context.Background(), root, now, note)
+// EVERY PATH IT TOUCHES IS <root>/<id>/. It cannot reach v3/projects because it
+// never reads that directory, and an empty or missing root answers silently: a
+// machine where nobody has asked anything at home has nothing here.
+func SweepErrands(root string, now time.Time, held func(dir string) bool, note func(string)) {
+	SweepErrandsContext(context.Background(), root, now, held, note)
 }
 
-// SweepStandingContext is SweepStanding with cancellation between entries and
+// SweepErrandsContext is SweepErrands with cancellation between entries and
 // immediately before each removal.
-func SweepStandingContext(ctx context.Context, root string, now time.Time, note func(string)) {
+func SweepErrandsContext(ctx context.Context, root string, now time.Time, held func(dir string) bool, note func(string)) {
 	if contextDone(ctx) {
 		return
 	}
@@ -437,28 +465,12 @@ func SweepStandingContext(ctx context.Context, root string, now time.Time, note 
 	if root == "" {
 		return
 	}
-	sweepExchanges(ctx, root, now, note)
-	if contextDone(ctx) {
-		return
-	}
-	sweepRuns(ctx, root, now, note)
-}
-
-// sweepExchanges reaps the folder behind an errand that came to nothing.
-//
-// An errand said at home lives under exchanges/ until it becomes something: a
-// thing that stands moves it under the item, and `continue as a conversation`
-// moves it into the project's own bucket (tui3's homeexchange.go). What is left
-// here after a week is the third case — a sentence that went nowhere — and it
-// is the one case whose folder nobody will ever open again.
-func sweepExchanges(ctx context.Context, root string, now time.Time, note func(string)) {
-	exchanges := standing.ExchangesRoot(root)
-	entries, err := os.ReadDir(exchanges)
+	entries, err := os.ReadDir(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return
 	}
 	if err != nil {
-		note(fmt.Sprintf("sweep: could not read %s: %v", exchanges, err))
+		note(fmt.Sprintf("sweep: could not read %s: %v", root, err))
 		return
 	}
 	for _, entry := range entries {
@@ -468,8 +480,8 @@ func sweepExchanges(ctx context.Context, root string, now time.Time, note func(s
 		if !entry.IsDir() {
 			continue
 		}
-		dir := filepath.Join(exchanges, entry.Name())
-		if !sweepIsStale(dir, now) {
+		dir := filepath.Join(root, entry.Name())
+		if (held != nil && held(dir)) || !sweepIsStale(dir, now) {
 			continue
 		}
 		if contextDone(ctx) {
@@ -477,63 +489,6 @@ func sweepExchanges(ctx context.Context, root string, now time.Time, note func(s
 		}
 		if err := os.RemoveAll(dir); err != nil {
 			note(fmt.Sprintf("sweep: could not remove %s: %v", dir, err))
-		}
-	}
-}
-
-// sweepRuns reaps the run folders of firings that delivered nothing.
-//
-// THE RUN'S OWN MARKER IS THE PERMISSION SLIP. A firing writes what it came to
-// beside its transcript ([standing.CameTo]); this reads it and removes the
-// folder only when that word is [standing.OutcomeNothing]. A run that said
-// something, landed something, failed, or is waiting for the person keeps its
-// folder like any other session — as does a run whose marker is missing, which
-// is every run written before this existed.
-func sweepRuns(ctx context.Context, root string, now time.Time, note func(string)) {
-	items, err := os.ReadDir(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if err != nil {
-		note(fmt.Sprintf("sweep: could not read %s: %v", root, err))
-		return
-	}
-	for _, item := range items {
-		if contextDone(ctx) {
-			return
-		}
-		// Only an item's own folder holds runs. exchanges/ is rule 4's other
-		// half and is skipped by name; the documents, the ledgers, the wake log
-		// and the locks are files and are skipped by not being directories.
-		if !item.IsDir() || item.Name() == filepath.Base(standing.ExchangesRoot(root)) {
-			continue
-		}
-		runs := filepath.Join(root, item.Name(), "runs")
-		entries, err := os.ReadDir(runs)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			note(fmt.Sprintf("sweep: could not read %s: %v", runs, err))
-			continue
-		}
-		for _, entry := range entries {
-			if contextDone(ctx) {
-				return
-			}
-			if !entry.IsDir() {
-				continue
-			}
-			dir := filepath.Join(runs, entry.Name())
-			if !standing.RunCameToNothing(dir) || !sweepIsStale(dir, now) {
-				continue
-			}
-			if contextDone(ctx) {
-				return
-			}
-			if err := os.RemoveAll(dir); err != nil {
-				note(fmt.Sprintf("sweep: could not remove %s: %v", dir, err))
-			}
 		}
 	}
 }
@@ -550,14 +505,14 @@ func contextDone(ctx context.Context) bool {
 	}
 }
 
-// sweepIsStale is rule 2's two questions asked of an ambient folder: is
+// sweepIsStale is rule 2's two questions asked of an errand's folder: is
 // anybody holding it, and has anything in it been touched inside
-// [standing.RunKeep].
+// [errandKeep].
 //
 // EVERY UNCERTAINTY ANSWERS "KEEP IT", exactly as [sessionIsOpen] does: a
 // folder that cannot be walked, an entry that cannot be stated, a transcript
 // under a flock. The newest thing in the tree is what is asked about rather
-// than the folder's own mtime, because a run writes its transcript into a
+// than the folder's own mtime, because an errand writes its transcript into a
 // directory whose mtime stopped moving the moment the files were created.
 func sweepIsStale(dir string, now time.Time) bool {
 	if sessionIsOpen(dir) {
@@ -567,7 +522,7 @@ func sweepIsStale(dir string, now time.Time) bool {
 	if !ok {
 		return false
 	}
-	return newest.Before(now.Add(-standing.RunKeep))
+	return newest.Before(now.Add(-errandKeep))
 }
 
 // newestUnder is the most recent modification time anywhere in a tree, and
@@ -599,4 +554,56 @@ func newestUnder(dir string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return newest, true
+}
+
+// sweepUnfinishedCopies only reaps scratch destinations whose untouched original
+// still exists. CopyLegacy uses the same lock and history test before replacing one.
+func sweepUnfinishedCopies(ctx context.Context, bucket string, originals []os.DirEntry, now time.Time, note func(string)) {
+	for _, original := range originals {
+		if contextDone(ctx) {
+			return
+		}
+		if !original.IsDir() || original.Name() == cell.MovingDir {
+			continue
+		}
+		source := filepath.Join(bucket, original.Name())
+		info, err := os.Stat(filepath.Join(source, placeTranscript))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		root := cell.CopyRoot(source)
+		info, err = os.Lstat(root)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		sweepUnfinishedCopy(ctx, root, now, note)
+	}
+}
+
+func sweepUnfinishedCopy(ctx context.Context, root string, now time.Time, note func(string)) {
+	lock, err := os.OpenFile(root+".lock", os.O_RDWR, 0)
+	if err != nil {
+		return
+	}
+	defer lock.Close()
+	if err := filelock.Lock(lock, true, true); err != nil {
+		return
+	}
+	if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(cell.CopyReadyPath))); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if cell.MayHoldHistory(root) {
+		return
+	}
+	newest, ok := newestUnder(root)
+	if !ok || !newest.Before(now.Add(-sweepTTL)) || contextDone(ctx) {
+		return
+	}
+	if err := os.RemoveAll(root); err != nil {
+		note(fmt.Sprintf("sweep: could not remove unfinished copy %s: %v", root, err))
+		return
+	}
+	// The lock file stays. A launch may already hold it open, and a new file
+	// beside it would let a second launch copy the same chat at once.
+	note(fmt.Sprintf("sweep: removed unfinished copy %s", root))
 }

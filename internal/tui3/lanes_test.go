@@ -460,8 +460,8 @@ func TestEnterOnALanePinsItAndAutoTakesItBack(t *testing.T) {
 	drive(t, a, key("down"), key("right")) // openrouter, then into its machines
 	drive(t, a, key("enter"))
 
-	// ENTER CHOOSES AND LEAVES THE LIST UP ([app.pickerKey] argues it), so the
-	// pin is written with the list still on screen and esc is the way out.
+	// Enter on a provider keeps its controls open, so the pin is written
+	// with the list still on screen and Esc is the way out.
 	if !a.pick.open {
 		t.Fatal("pinning a lane closed the picker")
 	}
@@ -555,7 +555,7 @@ func TestPinningWritesOnTheProfilePathNobodySet(t *testing.T) {
 func TestAHostedSurfacePinsNothing(t *testing.T) {
 	laneLab(t, threeLanes())
 	a := laneApp(t)
-	a.host = "blackmac"
+	a.host = "laptop"
 	typeLine(t, a, "/model")
 
 	drive(t, a, key("right"), key("down"), key("right"), key("enter"))
@@ -593,20 +593,20 @@ func TestTheLaneRowsSitUnderTheModelRow(t *testing.T) {
 	laneLab(t, threeLanes())
 	a, _ := laneSheet(t)
 
-	want := []string{
-		config.ModelSettingKey(talkSlot),
-		config.LaneSettingKey(talkSlot),
-		config.KeyLaneGuard,
-		config.KeyRouting,
-	}
-	got := make([]string, 0, len(want))
+	want := []string{config.ModelSettingKey(talkSlot), config.LaneSettingKey(talkSlot), config.KeyLaneGuard, config.KeyRouting}
+	// Routing controls are grouped under Advanced, in their established order.
+	a.sheet.advanced = map[string]bool{tabProviders: true}
+	a.sheet.build()
+	got := []string{}
 	for _, item := range a.sheet.items {
-		if item.restful() && len(got) < len(want) {
-			got = append(got, item.row.Key)
+		for _, key := range want[1:] {
+			if item.row.Key == key {
+				got = append(got, key)
+			}
 		}
 	}
-	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Fatalf("the tab opens on %v, want %v", got, want)
+	if strings.Join(got, " ") != strings.Join(want[1:], " ") {
+		t.Fatalf("advanced routing order %v", got)
 	}
 	// AND ON ONE TAB ONLY. A row a person can meet in two places is two places
 	// to look for one answer.
@@ -695,9 +695,14 @@ func TestEnterOnALaneInTheSettingsPickerPins(t *testing.T) {
 	}
 	// The row and the model row's tail are two readings of one fact, and both
 	// of them say so on the very next frame.
-	if !sheetHas(a, "pinned: Cloudflare") || !sheetHas(a, "· pinned: cloudflare") {
-		t.Fatalf("the panel did not re-read the pin it just wrote:\n%s",
-			strings.Join(sheetLabels(a), "\n"))
+	if !sheetHas(a, "· pinned: cloudflare") {
+		t.Fatal("the model row did not re-read the pin it just wrote")
+	}
+	// The quick-switch row adds a line above Advanced; walk to the lane row
+	// rather than assuming both readings fit in this terminal at once.
+	cursorTo(t, a, config.LaneSettingKey(talkSlot))
+	if !sheetHas(a, "pinned: Cloudflare") {
+		t.Fatalf("the lane row did not re-read the pin it just wrote:\n%s", strings.Join(sheetLabels(a), "\n"))
 	}
 	// AND THE TAIL SAYS NOTHING ABOUT THE BASE WHILE THE BASE TAKES THE CHOICE.
 	// The emptiness law: an unremarkable fact adds no words (issue #433).
@@ -969,7 +974,7 @@ func TestTheSparklineIsOurOwnLastAnswersAndNothingUntilThereAreTwo(t *testing.T)
 // not: EVERY first-token wait this file draws is said in SECONDS with one
 // decimal ([laneSecondsWord]), and there is no path from a belief or from
 // [LaneNews] to a millisecond word at all. `2ms` on that line is the CONNECTION
-// segment of a `--host` session — `spark · 2ms`, the round trip to the machine
+// segment of a `--host` session — `laptop · 2ms`, the round trip to the machine
 // the conversation is running on (hostlink.go's latencyWord, the only `ms` on
 // this surface) — which sits immediately before the state word and is true of
 // the whole line rather than of the answer.

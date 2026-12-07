@@ -16,6 +16,10 @@ import (
 // same entries derives the same fold, while a person's expansion dies with the
 // window that owns it.
 type workfold struct {
+	// completions remain children of their original request even when they arrive later.
+	completions []workCompletion
+	virtual     bool
+	background  bool
 	// key is THE CHIP'S OWN NAME — what [deck.workOpen] is keyed by, what the
 	// chip's row carries, and what a click and `ctrl+e` name when they open it.
 	//
@@ -42,47 +46,9 @@ type workfold struct {
 	phase bool
 }
 
-// deckFolds is the chips ONE PAGE draws, resolved through the lens's fold style
-// (lens.go's [folders]).
-//
-// ── THE LAW THIS USED TO STATE, AND THE RULING THAT REVERSED IT ─────────────
-//
-// ~~A ROOM FOLDS NOTHING. The chip is an affordance of the conversation and it
-// earns its place there. A turn out in the thread is a question somebody asked
-// and the answer they were given, and the machinery between the two is work
-// they delegated precisely so they would not have to watch it — so it
-// collapses, and the page reads back as the exchange it was. A room is the
-// opposite errand. It is the page somebody opened BECAUSE they want to read the
-// machinery, and a node's whole life is one long turn with a report at the end
-// of it — so the same rule swallowed the entire page the instant the node
-// stopped running, leaving `▸ worked · 10 tool calls · ctrl+e` and the report
-// under it. It is stated as an absence of folds rather than as a fold that
-// opens itself, because [deck.workOpen] is the READER'S own answer and a
-// default that had to be inverted for one kind of page would give that map two
-// meanings.~~
-//
-//	> RULED BY THE OWNER, 2026-09-01 (issue #252, ruling 1): FOLD THE PAST.
-//	> "The task page folds settled work into phase chips by default; the
-//	> machinery stays one keypress away (ctrl+e / scroll-up). This reverses
-//	> the written law at workfold.go:26-52 … and the three tests pinning it."
-//
-// THE ARGUMENT THE RULING ENCODES, because the struck text above is a good
-// argument for the wrong page. It optimises the RARE visit — the audit — at the
-// cost of the common one. A person goes to a task to steer and to check, not to
-// read a transcript, and a page built on the premise that every call must be
-// read is the industry's linear machinery scroll reproduced one level down. The
-// reversal was possible without giving up the audit because the old law's own
-// objection — a chip per TURN swallows a page that is one turn — is answered by
-// folding per PHASE instead ([derivePhaseFolds]): settled machinery and its
-// narration collapse together, while the latest paragraph and live frontier
-// remain visible. And [deck.workOpen] keeps its one meaning: chips default shut
-// and the reader's expansion is still the reader's.
-//
-// THE DOORS, all three, because DISCOVERABILITY BEFORE PURITY: `ctrl+e` opens
-// the newest chip ([app.toggleLatestWorkfold]), a click opens any of them
-// (app.go's [app.press]), and a scroll up at the top of a room opens the one
-// nearest the top (room.go's [app.roomUnfoldAtTop]) — which is what keeps the
-// disclosure ladder from dead-ending (docs/THREAD-UX.md).
+// deckFolds resolves a page's chips through its lens fold style. Settled task
+// work folds into phase chips by default so the result is readable; ctrl+e and
+// scrolling keep the details reachable.
 func (a *app) deckFolds(d deck) map[int]workfold {
 	fold, ok := folders[d.lens.foldPast]
 	if !ok {
@@ -105,12 +71,15 @@ func (a *app) deckFolds(d deck) map[int]workfold {
 			}
 		}
 	}
-	return folds
+	return a.withWorkCompletions(d, folds)
 }
 
 // housekeepingFold is retained operational bookkeeping, not another phase of
 // work. Its entries share the turn's disclosure without drawing a second chip.
 func housekeepingFold(es []entry, f workfold) bool {
+	if len(f.completions) > 0 {
+		return false
+	}
 	if f.start >= f.answer {
 		return false
 	}
@@ -129,7 +98,7 @@ func housekeepingFold(es []entry, f workfold) bool {
 			}
 		case entryCompact, entryTeam, entryDivider:
 		case entryDone:
-			if e.done == nil || !e.done.dismissed {
+			if e.done == nil || !e.done.hidden() {
 				return false
 			}
 		default:
@@ -236,7 +205,7 @@ func phaseKeeps(e *entry) bool {
 		return true
 	}
 	switch e.kind {
-	case entryTask, entryStanding, entryConnect, entrySeam, entryHarness, entryDone:
+	case entryTask, entryAutomation, entryConnect, entrySeam, entryHarness, entryDone:
 		return true
 	case entryNote:
 		return e.told
@@ -285,7 +254,7 @@ func deriveWorkfolds(es []entry, runningTurn int) map[int]workfold {
 			// landing as a boundary so unrelated housekeeping on either side
 			// still folds, even when an async command acknowledgement arrived
 			// after the response without a new user message.
-			if interruptedUpdate(&es[i]) || es[i].kind == entryTask || es[i].kind == entryConnect || es[i].kind == entryStanding || es[i].kind == entryDone {
+			if interruptedUpdate(&es[i]) || es[i].kind == entryTask || es[i].kind == entryConnect || es[i].kind == entryAutomation || es[i].kind == entryDone {
 				asks = append(asks, i)
 			}
 			if es[i].kind == entryTool && ((es[i].status != toolOK && es[i].status != toolFailed && !es[i].cut) || es[i].decision != "") {
@@ -338,7 +307,7 @@ func deriveWorkfolds(es []entry, runningTurn int) map[int]workfold {
 		asks = append(asks, compactions...)
 		sort.Ints(asks)
 		// AN ASK STANDS, AND THE WORK BEFORE IT STILL FOLDS. A task proposal, a
-		// sign-in or a standing card is a thing the work could not decide alone,
+		// sign-in or an automation card is a thing the work could not decide alone,
 		// so no chip may cover it. It used to keep the WHOLE turn open instead:
 		// the moment a turn ended on `/senior-dev`'s approval card, every thought
 		// and call above the card unfolded at once, a screenful of machinery
@@ -529,10 +498,10 @@ func countWork(es []entry, from, to int, f *workfold) {
 	var began, ended time.Time
 	for i := from; i < to; i++ {
 		e := &es[i]
-		if e.kind == entryUser || e.kind == entryDivider || e.kind == entrySteer {
+		if e.completion != nil || e.kind == entryUser || e.kind == entryDivider || e.kind == entrySteer {
 			continue
 		}
-		if e.kind == entryDone && e.done != nil && e.done.dismissed {
+		if e.kind == entryDone && e.done != nil && e.done.hidden() {
 			continue
 		}
 		if f.start < 0 {
@@ -689,7 +658,7 @@ func (a *app) workfoldLabel(d deck, f workfold) string {
 	// one, so a chip in there that consulted the map would quote the time the
 	// conversation's first turn took as the time this node's first phase took —
 	// a figure about somebody else's work, said with confidence.
-	if d.lens.receipts == receiptsInline {
+	if d.lens.receipts == receiptsInline && !f.background {
 		if stamp, ok := a.stamps[f.turn]; ok {
 			took = stamp.took
 		}
@@ -701,6 +670,9 @@ func (a *app) workfoldLabel(d deck, f workfold) string {
 		arrow = "▾"
 	}
 	parts := []string{arrow + " worked"}
+	if f.background {
+		parts[0] = arrow + " background work"
+	}
 	if f.stopped {
 		parts[0] = arrow + " stopped by you"
 		if word := tookWord(took); word != "" {
@@ -730,6 +702,31 @@ func (a *app) workfoldLabel(d deck, f workfold) string {
 	if f.failures > 0 {
 		parts = append(parts, a.linearMark(a.icon(tokens.GFailed), "x")+" "+itoa(f.failures)+" failed")
 	}
+	if len(f.completions) > 0 {
+		tasks, processes := 0, 0
+		for _, c := range f.completions {
+			if c.task != 0 {
+				tasks++
+			}
+			if c.job != 0 {
+				processes++
+			}
+		}
+		if tasks > 0 {
+			word := " tasks"
+			if tasks == 1 {
+				word = " task"
+			}
+			parts = append(parts, itoa(tasks)+word)
+		}
+		if processes > 0 {
+			word := " processes"
+			if processes == 1 {
+				word = " process"
+			}
+			parts = append(parts, itoa(processes)+word)
+		}
+	}
 	parts = append(parts, "ctrl+e")
 	return strings.Join(parts, " · ")
 }
@@ -756,7 +753,7 @@ func rowIsWork(r row, es []entry, folds map[int]workfold) bool {
 	if r.text == "" {
 		return false
 	}
-	if r.hit == hitWorkFold || r.hit == hitFold || r.hit == hitCaption || r.hit == hitTool || r.hit == hitMore {
+	if r.completion != nil || r.hit == hitWorkFold || r.hit == hitFold || r.hit == hitCaption || r.hit == hitTool || r.hit == hitMore {
 		return true
 	}
 	return workEntry(es, folds, r.entry)
@@ -781,10 +778,12 @@ func (a *app) toggleLatestWorkfold() bool {
 		a.setWorkOpen(d, key, !showing)
 		return true
 	}
-	latest, found := 0, false
-	for _, f := range a.deckFolds(d) {
-		if !found || f.key > latest {
-			latest, found = f.key, true
+	latest, latestAt, found := 0, -1, false
+	for at, f := range a.deckFolds(d) {
+		// Keys identify disclosures; their position determines which is newest.
+		// Background history has negative keys and phase folds have local keys.
+		if !found || at > latestAt {
+			latest, latestAt, found = f.key, at, true
 		}
 	}
 	if !found {

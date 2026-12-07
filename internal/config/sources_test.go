@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/modelsource/sourcestub"
 	"github.com/Agent-Field/codeaf/internal/provider"
@@ -25,6 +27,47 @@ func vendoredSource(t *testing.T, id string) modelsource.Source {
 	}
 	t.Fatalf("vendored source %q was not found", id)
 	return modelsource.Source{}
+}
+
+// A VENDOR THE ROUTER CANNOT WEIGH IS STILL A MODEL A PERSON MAY PICK, and this
+// is the seam that decides it. The crew table ([config.crewVendors]) names the
+// catalog vendors a connection serves, so a vendor no catalog row names is never
+// offered to the crew — but the LISTING is a different question, and the answer
+// to it is every id the endpoint published, unfiltered.
+//
+// ai& is where the two answers differ: motif-technologies is on its listing and
+// in no catalog row, so Motif 3 is pickable and unroutable. Reading this as a
+// gap would produce the wrong fix twice — dropping the row from the listing, or
+// inventing catalog figures for a vendor the router has never heard of.
+func TestAModelTheCatalogCannotWeighStillReachesThePicker(t *testing.T) {
+	// The shape api.aiand.com/v1/models actually answers, trimmed to one model
+	// the crew can weigh and one it cannot. The richer per-model fields are here
+	// on purpose: they are what the parse must NOT need in order to keep the id.
+	body := []byte(`{"object":"list","data":[
+	 {"id":"zai-org/glm-5.3-flash","name":"zai-org/glm-5.3-flash","context_window":1048550,
+	  "capabilities":["chat","vision","reasoning","tool_calling"],
+	  "reasoning_efforts":["low","high","max"],"reasoning_effort_default":"high"},
+	 {"id":"motif-technologies/motif-3","name":"Motif-Technologies/Motif-3","context_window":262144,
+	  "capabilities":["chat","reasoning","tool_calling"],
+	  "reasoning_efforts":["none","high"],"reasoning_effort_default":"none"}]}`)
+	outcome, listed := listedOutcome(body)
+	if !listed || !outcome.Listed {
+		t.Fatalf("a well-formed listing did not parse: %+v", outcome)
+	}
+	if outcome.Models != 2 {
+		t.Errorf("listing counted %d models, want 2", outcome.Models)
+	}
+	for _, want := range []string{"zai-org/glm-5.3-flash", "motif-technologies/motif-3"} {
+		if !slices.Contains(outcome.ModelIDs, want) {
+			t.Errorf("%s did not reach the picker; listing carried %v", want, outcome.ModelIDs)
+		}
+	}
+	// The id is kept WHOLE, org segment and all. Shortening it to `motif-3` is
+	// the move that would break the send, because a router-shaped provider
+	// refuses a bare name — the same fact crewVendorWire exists for.
+	if bare := strings.TrimPrefix(outcome.ModelIDs[1], "motif-technologies/"); bare == outcome.ModelIDs[1] {
+		t.Error("the vendor segment was taken off a model id that must keep it")
+	}
 }
 
 func TestSourcePersistenceSharesTheProfileAndKeepsItPrivate(t *testing.T) {
@@ -140,6 +183,156 @@ func TestAListingProbeConnectsAndCountsModels(t *testing.T) {
 	requests := server.Requests()
 	if len(requests) != 1 || requests[0].Bearer != "Bearer sk-direct-1234567890" {
 		t.Fatalf("requests = %+v", requests)
+	}
+}
+
+// OPENCODE GO IS A PLAN WITH ONE ROAD. The saved door is what tells the crew
+// the account bills as a subscription, so a one-door connection must persist it
+// even though the listing check has no second road to choose between.
+func TestOneDoorPlanPersistsItsDoorAndRoutesAsAPlan(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "")
+	server := sourcestub.New("glm-5.3", "kimi-k3")
+	defer server.Close()
+	source := vendoredSource(t, "opencode-go")
+	source.Address = server.URL()
+	source.Doors[0].Address = server.URL()
+	dir := t.TempDir()
+	outcome, err := ConnectService(context.Background(), dir, PersistedSource{
+		ID: source.ID, Written: source.Written, Key: "oc_sk_opencode-0123456789abcdef", Order: 1,
+	}, source, nil)
+	if err != nil || outcome.Kind != modelsource.OutcomeConnected || !outcome.Listed || outcome.Models != 2 {
+		t.Fatalf("connect = %+v, %v", outcome, err)
+	}
+	rows := PersistedSources(dir)
+	if len(rows) != 1 || rows[0].Door != "go" {
+		t.Fatalf("persisted rows = %+v", rows)
+	}
+	connected, ok := ResolveSources(dir, "", DefaultBaseURL).ByID("opencode-go")
+	if !ok || connected.Door.ID != "go" || connected.Door.Metered {
+		t.Fatalf("resolved connection = %+v, found=%t", connected, ok)
+	}
+	var provider CrewProvider
+	for _, p := range CrewProvidersAt(dir) {
+		if p.ID == "opencode-go" {
+			provider = p
+		}
+	}
+	if provider.Kind != crewroute.Plan || provider.Written != "opencode-go" {
+		t.Fatalf("crew provider = %+v, want the Go plan", provider)
+	}
+}
+
+// A KEY THE PLAN DOES NOT COVER IS NOT A PLAN KEY. OpenCode's /models answers
+// for any bearer, so the listing alone would bind the Go door to a key whose
+// calls bill the workspace balance instead. The usage meter is what says the
+// subscription covers the key, and a key it refuses is refused in the service's
+// own words and saved nowhere.
+func TestOpenCodeGoRefusesAKeyItsSubscriptionDoesNotCover(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "")
+	server := sourcestub.New("glm-5.3", "kimi-k3")
+	defer server.Close()
+	server.RefuseUsage(http.StatusForbidden, `{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}`)
+	source := vendoredSource(t, "opencode-go")
+	source.Address = server.URL()
+	source.Doors[0].Address = server.URL()
+	dir := t.TempDir()
+	key := "oc_sk_zen-0123456789abcdef"
+	outcome, err := ConnectService(context.Background(), dir, PersistedSource{ID: source.ID, Written: source.Written, Key: key, Order: 1}, source, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Kind != modelsource.OutcomeRefused || outcome.Status != http.StatusForbidden || !strings.Contains(outcome.VendorSaid, "subscription required") {
+		t.Fatalf("a key the subscription does not cover = %+v, want it refused in the service's words", outcome)
+	}
+	if rows := PersistedSources(dir); len(rows) != 0 {
+		t.Fatalf("a refused key was saved: %+v", rows)
+	}
+	if said := ConnectionOutcomeWord("OpenCode Go", outcome); !strings.Contains(said, "subscription required") {
+		t.Fatalf("the person was told %q, want the service's own words", said)
+	}
+	for _, request := range server.Requests() {
+		if request.Bearer != "Bearer "+key {
+			t.Errorf("%s %s carried %q, want the key under test", request.Method, request.Path, request.Bearer)
+		}
+	}
+}
+
+func TestOpenCodeGoUsageMeterOutageIsNotAKeyRefusal(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "")
+	server := sourcestub.New("glm-5.3")
+	defer server.Close()
+	server.RefuseUsage(http.StatusServiceUnavailable, `upstream down`)
+	source := vendoredSource(t, "opencode-go")
+	source.Address = server.URL()
+	source.Doors[0].Address = server.URL()
+	dir := t.TempDir()
+	outcome, err := ConnectService(context.Background(), dir, PersistedSource{ID: source.ID, Written: source.Written, Key: "oc_sk_outage-0123456789", Order: 1}, source, nil)
+	if err != nil || outcome.Kind != modelsource.OutcomeUnanswered {
+		t.Fatalf("a meter outage = %+v, %v, want unanswered", outcome, err)
+	}
+	if rows := PersistedSources(dir); len(rows) != 0 {
+		t.Fatalf("an unproved key was saved: %+v", rows)
+	}
+}
+
+// THE METER'S VERDICT DECIDES THE PLAN, WHATEVER THE LISTING SAYS. A listing
+// that is absent can no more prove a subscription than one that answers for any
+// bearer, and a meter that gives no reading gives no verdict.
+func TestOpenCodeGoPlanProofDecidesWhateverTheListingSays(t *testing.T) {
+	cases := []struct {
+		name       string
+		stage      func(*sourcestub.Server)
+		wantKind   modelsource.OutcomeKind
+		wantStatus int
+		saved      bool
+	}{
+		{"uncovered key and an absent listing", func(s *sourcestub.Server) {
+			s.Listingless()
+			s.RefuseUsage(http.StatusForbidden, `{"error":{"message":"Go subscription required."}}`)
+		}, modelsource.OutcomeRefused, http.StatusForbidden, false},
+		{"throttled meter", func(s *sourcestub.Server) { s.RefuseUsage(http.StatusTooManyRequests, `slow down`) }, modelsource.OutcomeUnanswered, 0, false},
+		{"a sign-in page answered with 200", func(s *sourcestub.Server) { s.RefuseUsage(http.StatusOK, `<html>sign in</html>`) }, modelsource.OutcomeUnanswered, 0, false},
+		{"an error envelope answered with 200", func(s *sourcestub.Server) { s.RefuseUsage(http.StatusOK, `{"error":{"message":"nope"}}`) }, modelsource.OutcomeUnanswered, 0, false},
+		{"an empty 200", func(s *sourcestub.Server) { s.RefuseUsage(http.StatusOK, ``) }, modelsource.OutcomeUnanswered, 0, false},
+		{"a meter that is not there leaves the listing to decide", func(s *sourcestub.Server) { s.RefuseUsage(http.StatusNotFound, `not found`) }, modelsource.OutcomeConnected, 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OPENCODE_API_KEY", "")
+			server := sourcestub.New("glm-5.3")
+			defer server.Close()
+			tc.stage(server)
+			source := vendoredSource(t, "opencode-go")
+			source.Address = server.URL()
+			source.Doors[0].Address = server.URL()
+			dir := t.TempDir()
+			outcome, err := ConnectService(context.Background(), dir, PersistedSource{ID: source.ID, Written: source.Written, Key: "oc_sk_matrix-0123456789", Order: 1}, source, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if outcome.Kind != tc.wantKind || tc.wantStatus != 0 && outcome.Status != tc.wantStatus {
+				t.Fatalf("outcome = %+v, want kind %v status %d", outcome, tc.wantKind, tc.wantStatus)
+			}
+			if saved := len(PersistedSources(dir)) == 1; saved != tc.saved {
+				t.Fatalf("saved = %t, want %t (rows %+v)", saved, tc.saved, PersistedSources(dir))
+			}
+		})
+	}
+}
+
+func TestAWrongPasteIsToldHowTheServicesOwnKeysBegin(t *testing.T) {
+	source := vendoredSource(t, "opencode-go")
+	outcome, _, keep := ProveService(context.Background(), PersistedSource{ID: source.ID, Written: source.Written}, source, "sk-not-an-opencode-key-0123456789")
+	if keep || outcome.Kind != modelsource.OutcomeWrongShape {
+		t.Fatalf("an OpenAI-shaped key for OpenCode Go = %+v, keep=%t, want a wrong shape", outcome, keep)
+	}
+	if said := ConnectionOutcomeWord("OpenCode Go", outcome); !strings.Contains(said, "start with oc_sk_") || strings.Contains(said, "sk-") && !strings.Contains(said, "oc_sk_") {
+		t.Fatalf("a wrong paste was answered %q, want the service's own key start", said)
+	}
+	other := vendoredSource(t, "deepseek")
+	outcome, _, _ = ProveService(context.Background(), PersistedSource{ID: other.ID, Written: other.Written}, other, "not-a-key")
+	if said := ConnectionOutcomeWord("DeepSeek", outcome); !strings.Contains(said, "start with sk-") {
+		t.Fatalf("an OpenAI-shaped service's wrong paste was answered %q, want it unchanged", said)
 	}
 }
 
@@ -468,14 +661,14 @@ func TestReconnectingACollidingServiceKeepsTheFirstSuggestedName(t *testing.T) {
 
 func TestAnUnqualifiedIdResolvesExactlyAsItDidBefore(t *testing.T) {
 	models := []string{
-		DefaultModel, DefaultVoiceModel, DefaultReflexModel, DefaultLowModel,
+		DefaultModel, DefaultVoiceModel, "google/gemini-2.5-flash", "deepseek/deepseek-v4-flash-0731",
 		"z-ai/glm-5.3-flash", "moonshotai/kimi-k3", "anthropic/claude-opus-5",
 	}
 	for _, base := range []string{DefaultBaseURL, "https://company.example/v1"} {
 		for _, model := range models {
 			configured := Config{APIKey: "default-key", BaseURL: base, Model: model}.ClientConfig(model)
 			assertComparableProviderConfig(t, configured, provider.Config{
-				APIKey: "default-key", BaseURL: base, Model: model, Effort: provider.EffortNone,
+				SourceID: modelsource.DefaultID, APIKey: "default-key", BaseURL: base, Model: model, Effort: provider.EffortNone,
 			})
 		}
 	}
@@ -504,7 +697,7 @@ func TestAnUnqualifiedIdResolvesExactlyAsItDidBefore(t *testing.T) {
 		for _, model := range models {
 			configured := loaded.ClientConfig(model)
 			assertComparableProviderConfig(t, configured, provider.Config{
-				APIKey: "sk-profile-captured-1234567890", BaseURL: wantBase,
+				SourceID: modelsource.DefaultID, APIKey: "sk-profile-captured-1234567890", BaseURL: wantBase,
 				Model: model, Effort: provider.EffortNone, Timeout: DefaultTimeout,
 			})
 		}
@@ -520,8 +713,17 @@ func assertComparableProviderConfig(t *testing.T, got, want provider.Config) {
 		if !field.Type.Comparable() {
 			continue
 		}
-		if !reflect.DeepEqual(gotValue.Field(index).Interface(), wantValue.Field(index).Interface()) {
-			t.Errorf("provider.Config.%s = %#v, want %#v", field.Name, gotValue.Field(index).Interface(), wantValue.Field(index).Interface())
+		gotField, wantField := gotValue.Field(index), wantValue.Field(index)
+		// An unexported field cannot be read through Interface; it is still
+		// compared, by value, so a new private field never escapes the check.
+		if !field.IsExported() {
+			if !gotField.Equal(wantField) {
+				t.Errorf("provider.Config.%s = %v, want %v", field.Name, gotField, wantField)
+			}
+			continue
+		}
+		if !reflect.DeepEqual(gotField.Interface(), wantField.Interface()) {
+			t.Errorf("provider.Config.%s = %#v, want %#v", field.Name, gotField.Interface(), wantField.Interface())
 		}
 	}
 }
@@ -621,5 +823,16 @@ func TestOnlyAnExplicitlyKeyOptionalServiceAcceptsBlank(t *testing.T) {
 	}, ollama, nil)
 	if err != nil || outcome.Kind != modelsource.OutcomeConnected {
 		t.Fatalf("explicitly optional key = %+v, %v", outcome, err)
+	}
+}
+
+func TestOllamaClientConfigPreservesServiceIdentity(t *testing.T) {
+	sources := modelsource.NewSet(modelsource.Connected{
+		Source:  modelsource.Source{ID: "ollama", Written: "local-models", KeyOptional: true},
+		Address: "http://private-runner.example:9000/v1",
+	})
+	configured := ClientConfigFor(sources, "local-models/qwen3")
+	if configured.SourceID != "ollama" || configured.BaseURL != "http://private-runner.example:9000/v1" || !configured.KeyOptional || !configured.Direct {
+		t.Fatalf("Ollama identity was lost: %+v", configured)
 	}
 }

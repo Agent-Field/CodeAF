@@ -107,9 +107,8 @@ func TestAShortPatienceRoleRefusesTheMachineItWillNotWaitFor(t *testing.T) {
 	}
 }
 
-// TestTheDeadlineIsTheWholeOfTheVeto is the elegance the owner asked for, stated
-// as a test: there is no second rule and no ratio anywhere. One pool, two roles,
-// and the only thing that changes is the number the role table declares.
+// One pool, two roles, and the only thing that changes is the number the role table
+// declares.
 //
 // A machine believed to start promptly and then write at sixteen tokens a second
 // is inside every OTHER bound in this package — its first token is within
@@ -294,7 +293,7 @@ func TestNoProbeRidesARoleSomebodyIsWaitingOn(t *testing.T) {
 	}
 }
 
-// TestTheChoiceNamesNoRoleAndNoMachine is the owner's architecture bar written
+// TestTheChoiceNamesNoRoleAndNoMachine is the routing architecture contract written
 // as a law the build holds, and it is the one this file exists to keep.
 //
 // BEHAVIOUR IS DERIVED FROM DECLARED PROPERTIES AND FROM MEASURED BELIEFS. Not
@@ -302,7 +301,7 @@ func TestNoProbeRidesARoleSomebodyIsWaitingOn(t *testing.T) {
 // one within a month — and not from a machine's, which is a list somebody has to
 // maintain against a fleet that moves. The two files that decide where a request
 // goes are held to it here with go/ast, so the day somebody writes `if role ==
-// RoleRecall` in the chooser, or `if id.Lane == "…"`, the build says where.
+// RoleJudge` in the chooser, or `if id.Lane == "…"`, the build says where.
 //
 // WHAT IT LOOKS FOR IS A COMPARISON, because a comparison is where a name
 // becomes a branch. A string literal is otherwise perfectly ordinary in these
@@ -349,7 +348,7 @@ func TestTheChoiceNamesNoRoleAndNoMachine(t *testing.T) {
 			// A SWITCH IS THE SAME BRANCH WITH NO OPERATOR IN IT, which is how
 			// the first version of this law was got past: a case list holds bare
 			// identifiers and the comparison the compiler makes is invisible to
-			// go/ast. `switch role { case RoleRecall: }` is exactly the thing
+			// go/ast. `switch role { case RoleJudge: }` is exactly the thing
 			// the bar forbids and it contains no [ast.BinaryExpr] at all.
 			case *ast.SwitchStmt:
 				for _, statement := range found.Body.List {

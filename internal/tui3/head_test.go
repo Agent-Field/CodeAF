@@ -67,8 +67,10 @@ func headPulseWhole() string {
 // THE CONVERSATION'S HEAD IS THE NAV, THE AIR ROW, THE STRIP, THE RULE AND A
 // BLANK. The body starts under exactly those five rows. At eighty columns the
 // pulse has given up the clock, the moving count and the words of `2 want you`,
-// whose count stays as `2 ?`, to keep every place on the row (topnav.go's
-// ladder); wider, it says everything.
+// whose count stays as `2 ?`, and the two utilities on the right have folded
+// behind `more`; at a hundred and twenty it has given up the clock and the
+// moving count to keep all eight places on the row (topnav.go's ladder); wider,
+// it says everything.
 func TestTheConversationWearsThePlacesHead(t *testing.T) {
 	a := headLab(t)
 	for _, size := range headSizes {
@@ -77,12 +79,18 @@ func TestTheConversationWearsThePlacesHead(t *testing.T) {
 		head := headOf(t, a)
 		pulse := headPulseWhole()
 		if size.w == 80 {
-			pulse = "2 ? · $0.14 / " + railFigure(20)
+			pulse = "2 ? · $0.14"
+		} else if size.w == 120 {
+			pulse = "2 want you · $0.14 / " + railFigure(20)
 		}
 		if !strings.HasPrefix(head[0], " "+plain(a.pal.wordmark(a.width))) || !strings.HasSuffix(head[0], pulse) {
 			t.Fatalf("at %dx%d the chat's first row is not the nav with the pulse at its end:\n%q", size.w, size.h, head[0])
 		}
-		if !placeWordsInOrder(head[0], "home", "teams", "chats", "sessions", "spend", "settings") {
+		words := []string{"Home", "Chats", "AI teams", "Activity", "Memory", "Automations", "Spend", "Settings"}
+		if size.w == 80 {
+			words = []string{"Home", "Chats", "AI teams", "Activity", "Memory", "More"}
+		}
+		if !placeWordsInOrder(head[0], words...) {
 			t.Fatalf("at %dx%d the chat's first row does not carry the places:\n%q", size.w, size.h, head[0])
 		}
 		if strings.Contains(head[tabStripRow], " home ") || !strings.Contains(head[tabStripRow], a.chatDisplayName()) {
@@ -112,7 +120,7 @@ var headFrameSizes = []struct{ w, h int }{{80, 24}, {120, 45}, {180, 45}}
 // row under them. A place spends four rows and no strip, so its body starts
 // one row above a conversation's. The room used to lay the trail where the
 // rule stands
-// (PLACES-AUDIT.md, lane K).
+// .
 func TestATaskRoomSpendsThePlacesHeadAboveItsBody(t *testing.T) {
 	room, chat := crumbApp(t), headLab(t)
 	for _, size := range headFrameSizes {
@@ -181,7 +189,7 @@ func footOf(rows []string) footEdges {
 // the status line where a place draws its hint. The chat used to keep a second
 // blank between the box and the status line, so `esc` from home into a chat
 // moved the rule and the box up a row and walking back moved them down again
-// (PLACES-AUDIT.md, lane K). Walked chat → home → chat at three sizes, and the
+// . Walked chat → home → chat at three sizes, and the
 // rule, the box and the last row never move. Tasks is no longer on the walk:
 // a place that is not home draws no box (pages.go's [place.box]), so its foot
 // is its own three rows and [TestEveryPlaceSpendsTheSameHeadAndFoot] holds it
@@ -239,7 +247,7 @@ func TestThePulseOverAChatIsThePulseOverAPlace(t *testing.T) {
 	if place[0] != chat {
 		t.Fatalf("the pulse over the tasks place is not the pulse over the chat:\n%q\n%q", place[0], chat)
 	}
-	if !strings.Contains(place[navRow], "home") || !strings.Contains(place[navRow], "sessions") {
+	if !strings.Contains(place[navRow], "Home") || !strings.Contains(place[navRow], "Activity") {
 		t.Fatalf("the nav is not on the first row: %q", place[navRow])
 	}
 	if strings.Contains(place[tabStripRow], a.chatDisplayName()) || !strings.HasPrefix(place[tabStripRow], "─") {

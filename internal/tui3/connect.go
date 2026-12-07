@@ -743,7 +743,10 @@ type connectCard struct {
 	name    string
 	// link is where the sign-in happens, drawn as text under the waiting line so
 	// a person on the far end of an ssh connection can still get there.
-	link    string
+	link string
+	// code is the one-time code a device sign-in is approved with on link,
+	// drawn on its own row; empty for every sign-in that needs none.
+	code    string
 	account string
 	// result is a browser-connected model service's exact outcome sentence.
 	// Empty keeps the connected-account grammar below.
@@ -765,16 +768,15 @@ type connectCard struct {
 // connectLinkPress copies a waiting card's sign-in link, and reports whether
 // the press was one it wanted.
 //
-// THE WHOLE CARD IS THE TARGET, not the two rows the link happens to wrap over.
+// THE WHOLE CARD IS THE TARGET, not only the row carrying the sign-in link.
 // It is the argument a thinking block makes for taking a click anywhere on
 // itself (app.go): the card has no other gesture, and asking somebody to land
 // on a particular row of a wrapped address is asking them to aim.
 //
 // It exists because a sign-in link is the one thing on this surface that a
 // person needs somewhere ELSE — in the browser on their laptop, when the
-// session is on a machine three hops away that has no browser at all. Copy
-// mode can reach it and it reaches it as the frame drew it: two rows, indented,
-// with the address split across them. Here it is one link, whole.
+// session is on a machine three hops away that has no browser at all. The visible text is a short hyperlink;
+// the card copies its full target even on a terminal without hyperlink support.
 func (a *app) connectLinkPress(i int) (tea.Cmd, bool) {
 	if !a.connectLinkable(i) {
 		return nil, false
@@ -806,13 +808,21 @@ func (a *app) connectLinkable(i int) bool {
 // link is written down whether or not that worked — see opener.go for why the
 // second one is not a fallback.
 func (a *app) connectAuth(ev session.Event) {
-	a.openConnectFlow(ev.Service, a.serviceName(ev.Service, ev.ServiceName), ev.AuthURL)
+	a.openConnectFlowCode(ev.Service, a.serviceName(ev.Service, ev.ServiceName), ev.AuthURL, ev.AuthCode)
 }
 
 // openConnectFlow is the half both doors share: the session's own
 // EventConnectAuth, and a row pressed in the /connect panel. It opens the
 // browser and puts the waiting block on screen.
 func (a *app) openConnectFlow(service, name, link string) {
+	a.openConnectFlowCode(service, name, link, "")
+}
+
+// openConnectFlowCode is [app.openConnectFlow] for a sign-in approved with a
+// one-time code typed on the page (GitHub's device flow). The code is on the
+// card from the first frame, beside the link, because the page is useless
+// without it.
+func (a *app) openConnectFlowCode(service, name, link, code string) {
 	a.rememberService(service, name)
 	if a.hosted() {
 		// A FLOW MINTED ON ANOTHER MACHINE IS NOT OPENED ON THIS ONE. Both doors
@@ -831,7 +841,7 @@ func (a *app) openConnectFlow(service, name, link string) {
 	a.closeLive()
 	a.entries = append(a.entries, entry{
 		kind: entryConnect, turn: a.turn,
-		conn: &connectCard{service: service, name: name, link: link, state: connectWaiting},
+		conn: &connectCard{service: service, name: name, link: link, code: strings.TrimSpace(code), state: connectWaiting},
 	})
 	a.follow()
 	a.touch()
@@ -1040,17 +1050,15 @@ func (a *app) connectRows(e *entry, width int) []string {
 			waiting = "checking your " + card.name + " key…"
 		}
 		out := []string{a.pal.dim(fit(mark+" "+waiting, width))}
+		if card.code != "" {
+			out = append(out, a.pal.dim(fit("  enter the code "+card.code, width)))
+		}
 		if card.link == "" {
 			return out
 		}
-		// THE LINK IS WRAPPED AND NEVER CUT. It has no spaces in it, so it breaks
-		// at the frame's width rather than at a word — and a link with its tail
-		// truncated away is a link nobody can use, which is the one thing this
-		// row exists to prevent. The hyperlink is applied to each line after the
-		// layout is done with it: an OSC 8 occupies no cells (opener.go).
-		for _, line := range wrap(card.link, width-2) {
-			out = append(out, a.pal.dim("  "+linkify(line, card.link)))
-		}
+		// A short label stays on one row while the hyperlink retains the full
+		// sign-in target. Clicking the waiting card still copies that target whole.
+		out = append(out, a.pal.dim("  "+linkify(fit(signInLinkWord, max(1, width-2)), card.link)))
 		if card.copied {
 			out = append(out, a.pal.dim(fit("  copied — paste it wherever you can sign in", width)))
 		}

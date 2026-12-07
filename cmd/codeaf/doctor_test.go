@@ -6,19 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/store"
-	"github.com/Agent-Field/codeaf/internal/watchdog"
 )
-
-type fakeDoctorWatch struct {
-	status watchdog.Status
-	err    error
-}
 
 // H8: help env lists the current names and says exactly once that legacy
 // spellings remain a one-release fallback; doctor names the resolved root and
@@ -36,7 +29,7 @@ func TestH8EnvironmentHelpAndDoctorUseCurrentNames(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv(home.EnvVar, root)
 	var output bytes.Buffer
-	if err := runDoctorWith(nil, &output, 0, fakeDoctorWatch{}); err != nil {
+	if err := runDoctorWith(nil, &output, 0); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(output.String(), root) {
@@ -47,24 +40,11 @@ func TestH8EnvironmentHelpAndDoctorUseCurrentNames(t *testing.T) {
 	}
 }
 
-func (watch fakeDoctorWatch) Status() (watchdog.Status, error) { return watch.status, watch.err }
-
 func TestDoctorShowsSharedCalmStatusRows(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "graph.db")
 	graph, err := store.Open(path)
 	if err != nil {
-		t.Fatal(err)
-	}
-	charter, err := store.NewCharter("doctor-charter", "Keep releases documented.", store.WatchSpec{
-		Kind: store.WatchPoll, Poll: &store.PollWatch{Condition: "look for releases", Cadence: time.Hour},
-	}, "Did a release land?", store.CharterAction{Template: "Update release notes"},
-		store.CharterRails{PerFiringBudgetUSD: 0.1, MaxFiringsPerDay: 3}, store.CharterActive,
-		store.Ratification{Origin: store.OriginUser, SessionID: "doctor", Evidence: "yes"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := graph.CreateCharter(charter); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := graph.AskQuestion(store.AgentQuestion{
@@ -84,28 +64,27 @@ func TestDoctorShowsSharedCalmStatusRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	now := time.Now()
-	watch := fakeDoctorWatch{status: watchdog.Status{
-		Installed: true, LastWake: now.Add(-2 * time.Minute), NextDue: now.Add(3 * time.Minute),
-	}}
 	var output bytes.Buffer
-	if err := runDoctorWith([]string{"--db", path}, &output, 20, watch); err != nil {
+	if err := runDoctorWith([]string{"--db", path}, &output, 20); err != nil {
 		t.Fatal(err)
 	}
 	text := output.String()
 	for _, want := range []string{
-		// `store` and `background timer` were `brain` and `standing watch`.
-		// Nobody looking for where their data lives searches for a brain, and
-		// `standing watch` is the RESIDENT's vocabulary — a word the chat's own
-		// manual is forbidden to use, so the manual could not quote this row
-		// and stay legal. What the row measures, in a developer's words, is
-		// what is running, since when, and whether it still answers.
-		"store", path, "desktop · pid 4321", "background timer", "installed",
-		"last wake 2m ago", "next check in 3m", "$3.40 today · rail $20.00",
-		"1 active charter · 1 pending question",
+		// `store` was `brain`: nobody looking for where their data lives
+		// searches for a brain.
+		"store", path, "desktop · pid 4321", "$3.40 today · rail $20.00",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("doctor output missing %q:\n%s", want, text)
+		}
+	}
+	// The two rows that read the v1 scheduler are gone with it: the timer it
+	// installed (`background timer`, once `standing watch`) and the count of
+	// its charters (`standing`). A row about machinery that is not there could
+	// only ever have said so.
+	for _, gone := range []string{"background timer", "last wake", "next check", "standing", "charter"} {
+		if strings.Contains(text, gone) {
+			t.Fatalf("doctor still reports the removed scheduler (%q):\n%s", gone, text)
 		}
 	}
 	for _, forbidden := range []string{"daemon", "launchd", "systemd", "service", "brain", "standing watch"} {
@@ -115,41 +94,10 @@ func TestDoctorShowsSharedCalmStatusRows(t *testing.T) {
 	}
 }
 
-func TestDoctorSaysWhenAnArrangedWatchStoppedWaking(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "graph.db")
-	graph, err := store.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := graph.Close(); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	var output bytes.Buffer
-	if err := runDoctorWith([]string{"--db", path}, &output, 0, fakeDoctorWatch{status: watchdog.Status{
-		Installed: true, LastWake: now.Add(-4 * time.Hour), NextDue: now.Add(time.Minute),
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(output.String(), "checks look stalled") {
-		t.Fatalf("stalled watch read as healthy:\n%s", output.String())
-	}
-
-	output.Reset()
-	if err := runDoctorWith([]string{"--db", path}, &output, 0, fakeDoctorWatch{status: watchdog.Status{
-		Installed: true, LastWake: now.Add(-2 * time.Minute), NextDue: now.Add(3 * time.Minute),
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(output.String(), "look stalled") {
-		t.Fatalf("healthy watch reported as stalled:\n%s", output.String())
-	}
-}
-
 func TestDoctorDoesNotCreateMissingBrainAndDegradesResidentCalmly(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing", "graph.db")
 	var output bytes.Buffer
-	if err := runDoctorWith([]string{"--db", path}, &output, 0, fakeDoctorWatch{}); err != nil {
+	if err := runDoctorWith([]string{"--db", path}, &output, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -157,7 +105,7 @@ func TestDoctorDoesNotCreateMissingBrainAndDegradesResidentCalmly(t *testing.T) 
 	}
 	text := output.String()
 	for _, want := range []string{
-		path + " · not created", "this terminal while open", "not installed",
+		path + " · not created", "this terminal while open",
 		// A machine that has spent nothing and holds nothing standing says so
 		// by leaving those figures out: the rail is the only claim here that
 		// anybody made (the emptiness law, emptiness_test.go).
@@ -181,7 +129,7 @@ func TestDoctorSaysThereIsNoKeyAndWhatToTypeAboutIt(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "graph.db")
 	var output bytes.Buffer
-	if err := runDoctorWith([]string{"--db", path}, &output, 0, fakeDoctorWatch{}); err != nil {
+	if err := runDoctorWith([]string{"--db", path}, &output, 0); err != nil {
 		t.Fatal(err)
 	}
 	text := output.String()
@@ -193,7 +141,7 @@ func TestDoctorSaysThereIsNoKeyAndWhatToTypeAboutIt(t *testing.T) {
 		t.Fatalf("the key row does not say there is no key.\n  row:  %q\n  want: it to say `none`", line)
 	}
 	// AND WHAT TO DO ABOUT IT, in the door's own words.
-	for _, want := range []string{"export " + config.APIKeyEnv, fallbackKeyEnv} {
+	for _, want := range []string{"export " + config.APIKeyEnv} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("the key row says the cause and never what to type.\n  row:  %q\n  want it to name %q",
 				line, want)
@@ -205,6 +153,7 @@ func TestDoctorSaysThereIsNoKeyAndWhatToTypeAboutIt(t *testing.T) {
 // WHICH is the difference between "my shell has it" and "this machine has it" —
 // the question behind every report of a timer-driven run that could not
 // authenticate while the terminal beside it could.
+// C9: Doctor names the default-endpoint rung and never a key.
 func TestDoctorNamesWhereTheKeyCameFrom(t *testing.T) {
 	profile := t.TempDir()
 	if err := config.WriteAPIKey(profile, "sk-or-v1-persisted-000000000000"); err != nil {
@@ -219,7 +168,7 @@ func TestDoctorNamesWhereTheKeyCameFrom(t *testing.T) {
 		want       string
 	}{
 		{name: "the OpenRouter variable", openRouter: secret, want: config.APIKeyEnv},
-		{name: "the OpenAI variable", openAI: secret, want: fallbackKeyEnv},
+		{name: "profile over the OpenAI variable", openAI: secret, want: config.BudgetConfigPath(profile)},
 		{name: "the profile file", want: config.BudgetConfigPath(profile)},
 	} {
 		t.Run(probe.name, func(t *testing.T) {
@@ -229,7 +178,7 @@ func TestDoctorNamesWhereTheKeyCameFrom(t *testing.T) {
 
 			var output bytes.Buffer
 			if err := runDoctorWith([]string{"--db", filepath.Join(t.TempDir(), "graph.db")},
-				&output, 0, fakeDoctorWatch{}); err != nil {
+				&output, 0); err != nil {
 				t.Fatal(err)
 			}
 			line := rowSaying(output.String(), "key")
@@ -251,6 +200,7 @@ func TestDoctorNamesWhereTheKeyCameFrom(t *testing.T) {
 // into one string. This is the seam that keeps them one reading, so a ladder
 // that grows a step fails here rather than leaving doctor telling a working
 // machine it has no key.
+// C7, C8 and C9: Doctor agrees with the door at every new rung and endpoint.
 func TestDoctorAgreesWithTheDoorAboutWhetherThereIsAKey(t *testing.T) {
 	withKey := t.TempDir()
 	if err := config.WriteAPIKey(withKey, "sk-or-v1-persisted-000000000000"); err != nil {
@@ -261,16 +211,23 @@ func TestDoctorAgreesWithTheDoorAboutWhetherThereIsAKey(t *testing.T) {
 		openRouter string
 		openAI     string
 		profile    string
+		base       string
 	}{
 		{name: "nothing anywhere", profile: t.TempDir()},
 		{name: "the OpenRouter variable", openRouter: "sk-or-v1-aaaaaaaaaaaaaaaaaaaa", profile: t.TempDir()},
-		{name: "the OpenAI variable", openAI: "sk-aaaaaaaaaaaaaaaaaaaaaaaa", profile: t.TempDir()},
+		{name: "an unusable OpenAI variable", openAI: "sk-proj-test-aaaaaaaa", profile: t.TempDir()},
+		{name: "a usable OpenAI variable", openAI: "sk-or-v1-test-aaaaaaaa", profile: t.TempDir()},
+		{name: "profile over usable fallback", openAI: "sk-or-v1-test-aaaaaaaa", profile: withKey},
+		{name: "OpenAI on custom endpoint", openAI: "sk-proj-test-aaaaaaaa", profile: withKey, base: "https://custom.invalid/v1"},
+		{name: "profile on custom endpoint", profile: withKey, base: "https://custom.invalid/v1"},
+		{name: "OpenRouter on custom endpoint", openRouter: "sk-or-v1-test-router", openAI: "sk-proj-test-aaaaaaaa", profile: withKey, base: "https://custom.invalid/v1"},
 		{name: "only the profile file", profile: withKey},
 		{name: "a variable over a profile file", openRouter: "sk-or-v1-bbbbbbbbbbbbbbbbbbbb", profile: withKey},
 	} {
 		t.Run(probe.name, func(t *testing.T) {
 			t.Setenv(config.APIKeyEnv, probe.openRouter)
 			t.Setenv(fallbackKeyEnv, probe.openAI)
+			t.Setenv("CODEAF_BASE_URL", probe.base)
 			doorFound := config.APIKeyAt(probe.profile) != ""
 			doctorFound := readKeyReport(probe.profile).Where != ""
 			if doorFound != doctorFound {
@@ -282,14 +239,14 @@ func TestDoctorAgreesWithTheDoorAboutWhetherThereIsAKey(t *testing.T) {
 	}
 }
 
-// And doctor names the same two variables the refusal at the door names. There
-// is no exported constant for the OpenAI-shaped one, so this is the pin that
-// keeps the two spellings one fact.
+// C12: Doctor and the missing-key door offer the variable that works with the
+// default provider. A compatibility variable must not be offered as a remedy.
 func TestDoctorNamesTheSameKeyVariablesTheDoorDoes(t *testing.T) {
 	refusal := config.ErrNoAPIKey.Error()
-	for _, variable := range []string{config.APIKeyEnv, fallbackKeyEnv} {
-		if !strings.Contains(refusal, variable) {
-			t.Fatalf("doctor points at %q and the door's refusal does not name it: %q", variable, refusal)
+	remedy := formatKey(keyReport{})
+	for _, sentence := range []string{refusal, remedy} {
+		if !strings.Contains(sentence, config.APIKeyEnv) || strings.Contains(sentence, fallbackKeyEnv) {
+			t.Fatalf("missing-key advice must name the OpenRouter variable: %q", sentence)
 		}
 	}
 }
@@ -315,7 +272,7 @@ func rowSaying(text, label string) string {
 // they already had.
 //
 // The truth is the ladder [config.APIKeyAt] climbs and `codeaf doctor` reports:
-// the OpenRouter variable, the OpenAI one, then the profile. This asserts the
+// the OpenRouter variable, the profile, then a usable OpenAI variable. This asserts the
 // page against that ladder rather than against a sentence, so a rung added
 // tomorrow is a red test here and not a front door that has quietly gone stale.
 func TestTheEnvironmentPageDoesNotCallTheKeyVariableRequired(t *testing.T) {

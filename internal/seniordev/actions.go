@@ -268,11 +268,28 @@ func presentStage(stage, status string, facts stageFacts) (delegate.Shown, bool)
 		return delegate.Shown{Text: "stopped without handing in its work"}, true
 	case "implement/steered":
 		return steered(facts), true
+	case "implement/notes-rewritten":
+		// Something the work ran removed the file (app/notes_kept.go); the
+		// run wrote it back as it last read it and carried on.
+		text := "wrote its notes back after something removed them"
+		if file := facts.text("file"); file != "" {
+			text = "wrote " + file + " back after something removed it"
+		}
+		return delegate.Shown{Text: text}, true
 
 	case "compaction-capacity/pinned":
 		text := "learned how much its model can hold"
 		if limit := facts.whole("limit_tokens"); limit > 0 {
 			text = fmt.Sprintf("learned its model holds %s tokens", thousands(limit))
+		}
+		return delegate.Shown{Text: text}, true
+	case "compaction-capacity/guessed":
+		// Neither catalog could size the model, so the run started on the
+		// guess (app/window_check.go); a person seeing it compact every few
+		// steps is told why on the first line it writes.
+		text := "could not learn how much its model holds"
+		if limit := facts.whole("limit_tokens"); limit > 0 {
+			text += fmt.Sprintf("; assumed %s tokens", thousands(limit))
 		}
 		return delegate.Shown{Text: text}, true
 	case "compaction/summarized", "compaction/fallback":

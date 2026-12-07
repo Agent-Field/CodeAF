@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/exec"
 	"github.com/Agent-Field/codeaf/internal/filememo"
+	"github.com/Agent-Field/codeaf/internal/shell"
 )
 
 // systemPromptSource is omp's normal-chat system prompt, adapted (Decision 2).
@@ -117,6 +119,14 @@ var fanoutPrompt string
 //
 //go:embed prompts/quick.md
 var quickPrompt string
+
+// readingPrompt is the role of a chat-owned reading. Its tools come from the
+// same set that arms the hand-off, so the page cannot promise another hand.
+//
+//go:embed prompts/reading.md
+var readingPrompt string
+
+const readingToolsToken = "READING_TOOLS"
 
 // landingAnswerPrompt is the short role page for the one answer an owed root landing opens.
 //
@@ -254,16 +264,16 @@ const claudeFileName = "CLAUDE.md"
 //
 // It is not a live clock either way, and the prompt says so: the minute a turn
 // opens with is the minute it reasons with, and anything that must be resolved
-// against the real clock goes through `stand`'s own `when.in`
-// (tools_standing.go).
+// against the real clock goes through `automation`'s own `when.in`
+// (automation_tool.go).
 const clockRefresh = 10 * time.Minute
 
 // isWorker says whether this agent IS a task node — the thing prompts/worker.md
 // is written to, at any depth of the tree.
 //
 // IT IS THE NODE AND NOT [Config.InTask], which is the posture rather than the
-// role: a standing check's probe and a hand both run InTask because there is
-// nobody there to ask and neither of them may hand work out (standing_run.go,
+// role: an automation's look and a hand both run InTask because there is
+// nobody there to ask and neither of them may hand work out (automation_run.go,
 // fork.go), and neither has a brief, an acceptance or a branch that comes home.
 // A page telling either of them to own an outcome and report on it would be the
 // same lie the floor node was being told, pointed the other way. The task id is
@@ -275,7 +285,9 @@ func (c Config) isWorker() bool { return c.InTask && c.taskID != 0 }
 // there is an agent: a worker handed no graph — an orchestrate run's node — has
 // no assignment road to move, and the page that teaches the verb must come off
 // with it.
-func (c Config) mayRevise() bool { return c.InTask && c.tasker != nil && c.taskID != 0 }
+func (c Config) mayRevise() bool {
+	return !c.readingTask() && c.InTask && c.tasker != nil && c.taskID != 0
+}
 
 // renderSystem builds the final system prompt as of right now.
 func renderSystem(config Config) string { return renderSystemAt(config, time.Now()) }
@@ -305,7 +317,17 @@ func renderSystemAt(config Config, now time.Time) string {
 	// ([renderBeltFacts]) or the shell, or the pages are the wrong shape's.
 	if config.mayBashBelt() {
 		var out strings.Builder
-		out.WriteString(bashWorkerPage())
+		if _, err := shell.Bash(); err != nil {
+			// A worker without its command tool must explain the missing
+			// requirement rather than follow a doctrine that promises it.
+			out.WriteString("You are codeaf. Shell commands are unavailable here. Explain the shell requirement from Project, and do not claim to run commands. The manual tool can explain Windows setup.\n")
+		} else {
+			out.WriteString(bashWorkerPage())
+			if config.AttributionOff {
+				out.WriteString("\n\n")
+				out.WriteString(exec.AttributionOffLaw)
+			}
+		}
 		out.WriteString(workerFooter(config, now))
 		return out.String()
 	}
@@ -319,6 +341,17 @@ func renderSystemAt(config Config, now time.Time) string {
 	// the shape; this conditions the sentences INSIDE one, which is where five
 	// families of tools were being promised to workers that do not carry them.
 	page := strings.TrimRight(promptWithBeltFacts(config), "\n")
+	// AND WHAT IT SAYS ABOUT OTHER WINDOWS FOLLOWS THE CONVERSATION'S SCOPE
+	// (scope.go); a project page is unchanged byte for byte.
+	page = config.scopedElsewhereFact(page)
+	// AND A CONVERSATION IN A WORKSTREAM IS TOLD WHERE WHAT IT MAKES GOES
+	// (workstream_mark.go); every other page is unchanged byte for byte.
+	page = config.workstreamFact(page)
+	if _, err := shell.Bash(); err != nil {
+		// Unix keeps its exact prompt bytes. On Windows an absent command
+		// tool cannot inherit instructions that promise shell execution.
+		page = "Shell commands are unavailable here. Instructions below about bash apply only when that tool is present; explain the shell requirement from Project instead of promising commands.\n\n" + page
+	}
 	// AND THE PROFILE'S OWN CUT, WHICH IS THE ONE DOOR INTO IT. A lean prefix
 	// drops the sections [leanPageSections] names, by their `# ` heading, and
 	// gains the one line a shelved verb owes (promptprofile.go). A full prefix
@@ -331,11 +364,10 @@ func renderSystemAt(config Config, now time.Time) string {
 	}
 	out.WriteString(page)
 
-	// EVERY WORKER IS TOLD WHAT IT IS, floor of the tree included. The role page
-	// names no conditional verb, so the one predicate under it is whether this
-	// agent is a task node at all ([Config.isWorker]) — a standing check and a
-	// hand are neither, and each opens on a page of its own.
-	if config.isWorker() {
+	// Every ordinary worker is told what it is, floor of the tree included. A
+	// reading already has its own role page without the file-changing guidance;
+	// the other task nodes ([Config.isWorker]) read the ordinary worker's page.
+	if config.isWorker() && !config.readingTask() {
 		out.WriteString("\n\n")
 		out.WriteString(strings.TrimRight(workerPrompt, "\n"))
 	}
@@ -379,7 +411,12 @@ func renderSystemAt(config Config, now time.Time) string {
 	}
 
 	out.WriteString(workerFooter(config, now))
-	return out.String()
+	// AN APP THAT BRINGS ITS OWN TOOLS NAMES THE ASSISTANT ITSELF
+	// (client_tools.go), so its conversation's page opens without the engine's
+	// own name; a page with no app set is unchanged byte for byte.
+	_, sets := config.clientToolSets()
+	out.WriteString(clientToolsSectionOf(sets))
+	return withAppOpening(out.String(), sets)
 }
 
 // ── the bash worker's page ──────────────────────────────────────────────────
@@ -442,6 +479,8 @@ func workerFooter(config Config, now time.Time) string {
 	if config.inOwnSpace() {
 		out.WriteString("- There is no project here: this is the conversation's own space, and it holds only what this conversation has put there.\n")
 	}
+	out.WriteString(shell.PromptFact())
+	out.WriteString(stateHomeFact(config))
 	out.WriteString(nowLine(now))
 
 	// THE PROJECT'S OWN RULES, UNDER THIS PROFILE'S BOUND. Both numbers here are
@@ -454,7 +493,7 @@ func workerFooter(config Config, now time.Time) string {
 		if instructions == "" {
 			continue
 		}
-		fmt.Fprintf(&out, "\n# %s\n\nThe project's own instructions, from %s at the workspace root. They rank above your defaults and below what the person says now.\n\n",
+		fmt.Fprintf(&out, "\n# %s\n\nThe project's own instructions, from %s at the root of the project. They rank above your defaults and below what the person says now.\n\n",
 			instructionFile, instructionFile)
 		fence := fenceFor(instructions)
 		out.WriteString(fence + "markdown\n")
@@ -502,9 +541,9 @@ func workerFooter(config Config, now time.Time) string {
 // Inside the threshold nothing moves and the prompt is byte-identical.
 //
 // A stamp that is minutes old is still a stamp, so an ABSOLUTE moment is
-// computed from it and a RELATIVE one — "in two minutes" — goes to `stand`'s
-// own `when.in`, which resolves against the real clock at the moment of the
-// call (tools_standing.go).
+// computed from it and a RELATIVE one — "in two minutes" — goes to
+// `automation`'s own `when.in`, which resolves against the real clock at the
+// moment of the call (automation_tool.go).
 func nowLine(now time.Time) string {
 	zone := now.Location().String()
 	if zone == "" || zone == "Local" {
@@ -523,7 +562,8 @@ func nowLine(now time.Time) string {
 // at breakfast and spoken to at lunch used to carry breakfast's minute in its
 // instructions, so "remind me in 1 minute" was worked out from a stamp two
 // hours behind the wall clock and landed in the PAST. Re-rendering here is the
-// fix at the source; tools_standing.go's refusal is the net under it.
+// fix at the source; automation_tool.go's refusal of a moment already past is
+// the net under it.
 //
 // AND THE COMMON PATH IS BYTE-IDENTICAL. Inside [clockRefresh] this returns
 // without touching a.system, so the cached prefix of a busy conversation is
@@ -534,7 +574,10 @@ func nowLine(now time.Time) string {
 //
 // It is called with a.mu held, from [Agent.startTurnLocked].
 func (a *Agent) refreshClockLocked(now time.Time) {
-	if now.Sub(a.systemAt) < clockRefresh {
+	// A placement choice changes the available argument immediately, so its
+	// promise cannot wait for the clock or survive a reset to this computer.
+	placementChanged := a.systemOwn && a.config.TaskComputers != nil && a.taskComputerPrompt != a.config.mayNameTaskComputer()
+	if now.Sub(a.systemAt) < clockRefresh && !placementChanged {
 		return
 	}
 	a.rerenderSystemLocked(now)
@@ -543,10 +586,10 @@ func (a *Agent) refreshClockLocked(now time.Time) {
 // rerenderSystemLocked rebuilds this agent's instructions from its config AS IT
 // NOW STANDS, and puts them back at the head of the transcript.
 //
-// IT IS ONE FUNCTION BECAUSE THE CONFIG MOVES UNDER RUNNING AGENTS, in three
-// ways and no more: the clock going stale above, a conversation anchoring to a
+// IT IS ONE FUNCTION BECAUSE THE CONFIG MOVES UNDER RUNNING AGENTS: the
+// clock or task-placement preference changes above, a conversation anchors to a
 // project (tools_anchor_workspace.go), and work being armed to divide beside its
-// worker (task_divide.go's [Agent.armDivisionBeside]). Each of the three changes
+// worker (task_divide.go's [Agent.armDivisionBeside]). Each change
 // something [renderSystemAt] reads, and a prompt assembled in two different ways
 // is a prompt that will one day disagree with itself — which is the same reason
 // the clock re-renders the whole footer rather than editing one line.
@@ -561,6 +604,7 @@ func (a *Agent) rerenderSystemLocked(now time.Time) {
 		return
 	}
 	a.system = renderSystemAt(a.liveModelConfigLocked(), now)
+	a.taskComputerPrompt = a.config.mayNameTaskComputer()
 	a.systemAt = now
 	a.refreshSystemLocked()
 }
@@ -579,6 +623,9 @@ func (a *Agent) liveModelConfigLocked() Config {
 	if model := strings.TrimSpace(a.model); model != "" {
 		config.Model = model
 	}
+	// The page names the scope the tasks description was given (scope.go).
+	config.ownWork = a.ownWorkTold.Load()
+	config.inWorkstream = a.workstreamTold.Load()
 	return config
 }
 
@@ -704,4 +751,14 @@ func fenceFor(content string) string {
 		longest = 2
 	}
 	return strings.Repeat("`", longest+1)
+}
+
+// stateHomeFact is the footer's line naming codeaf's own data folder when it
+// is not the default ([Config.StateHome]), and "" when it is.
+func stateHomeFact(config Config) string {
+	where := strings.TrimSpace(config.StateHome)
+	if where == "" {
+		return ""
+	}
+	return "- codeaf's own data folder in this window is " + where + ". Where the manual says ~/.codeaf, it means this folder here; never read or change ~/.codeaf, which belongs to another codeaf home.\n"
 }

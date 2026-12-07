@@ -16,7 +16,7 @@ import (
 // A member's handle, chosen by the conversation's own title model.
 //
 // A handle is ONE lowercase word naming what the conversation is about:
-// @security for "santosh dev2 branch code complexity & security review",
+// @security for "example dev2 branch code complexity & security review",
 // @milestones for "CodeAF repo issue tags & milestones", @gravity for "quantum
 // gravity research updates / session monitor". The word list in internal/teams
 // ([teams.DeriveHandle]) guesses one at once, so a member is addressable the
@@ -88,6 +88,12 @@ func (a *Agent) chooseTeamHandlesLater(title string, roles []teamRole) {
 	if !rolesWantHandle(roles) {
 		return
 	}
+	a.mu.Lock()
+	stopped := a.closed || a.workStopped
+	a.mu.Unlock()
+	if stopped {
+		return
+	}
 	a.team.mu.Lock()
 	if a.team.handleTried {
 		a.team.mu.Unlock()
@@ -97,7 +103,7 @@ func (a *Agent) chooseTeamHandlesLater(title string, roles []teamRole) {
 	a.team.mu.Unlock()
 	a.mu.Lock()
 	ctx, model, closed := a.titleCtx, a.model, a.closed
-	if ctx == nil || closed {
+	if ctx == nil || closed || a.workStopped {
 		a.mu.Unlock()
 		return
 	}
@@ -150,7 +156,7 @@ func (a *Agent) chooseTeamHandles(ctx context.Context, title, model string) {
 	a.team.mu.Lock()
 	keys := a.teamKeysLocked()
 	a.team.mu.Unlock()
-	file, err := teams.Load(profile)
+	file, err := teamView(profile, keys)
 	if err != nil {
 		return
 	}
@@ -159,7 +165,7 @@ func (a *Agent) chooseTeamHandles(ctx context.Context, title, model string) {
 			continue
 		}
 		var old, now string
-		err := teams.Update(profile, func(f *teams.File) error {
+		err := teams.UpdateOpen(profile, func(f *teams.File) error {
 			// Made again under the store's lock, against the file as it is now:
 			// a person may have typed a handle since the roles were read.
 			var err error
@@ -258,7 +264,8 @@ func cleanHandleChoices(raw string) []string {
 			}
 			return -1
 		}, w)
-		if teams.ValidHandle(w) != nil || handleWorkWords[w] || strings.Trim(w, "0123456789") == "" {
+		// The model's word is engine-picked: one within HandleWordMax, or none.
+		if teams.ValidHandle(w) != nil || len(w) > teams.HandleWordMax || handleWorkWords[w] || strings.Trim(w, "0123456789") == "" {
 			continue
 		}
 		if !handleSeen(out, w) {

@@ -38,7 +38,7 @@ func installModelServiceShelf(a *app, dir string) {
 		if err != nil {
 			return nil, err
 		}
-		rows := surfaceModels(models.ModelsNow())
+		rows := surfaceModels(models.ModelsNow(), true)
 		held[service.Source.ID] = append([]Model(nil), rows...)
 		if err := WriteModelCacheFor(service.Source.ID, service.Address, rows); err != nil {
 			return nil, err
@@ -177,7 +177,7 @@ func modelServiceTestApp(t *testing.T, dir string, model string, sources modelso
 
 func modelServiceTestAppWithAgent(t *testing.T, dir string, model string, sources modelsource.Set, models []Model, agent Agent) *app {
 	t.Helper()
-	for _, env := range []string{"DEEPSEEK_API_KEY", "ZHIPU_API_KEY", "MOONSHOT_API_KEY"} {
+	for _, env := range []string{"DEEPSEEK_API_KEY", "ZHIPU_API_KEY", "MOONSHOT_API_KEY", "AIAND_API_KEY"} {
 		t.Setenv(env, "")
 	}
 	t.Setenv("CODEAF_HOME", t.TempDir())
@@ -334,7 +334,7 @@ func TestConnectingAServiceFromProvidersMovesTheConversationOntoItsPreferredMode
 		Source: connectedSource, Key: row.Key, Address: source.Doors[0].Address, Door: source.Doors[0],
 	})
 	a.openSettings()
-	toProviders(t, a)
+	toConnections(t, a)
 	found := false
 	for at, item := range a.sheet.items {
 		if item.service != nil && item.service.id == "z-ai" {
@@ -738,8 +738,8 @@ func renamedRelistedApp(t *testing.T, model string) *app {
 	a.adoptModelConnectResult(a.beginModelConnect(first)().(modelConnectResultMsg))
 	a.switchModel("homelab/"+model, 0)
 
-	// THE RENAME: an edit draft whose Written moved, exactly what the name step
-	// builds on an answer that differs from the stored one.
+	// THE RENAME: an edit draft whose Written moved, exactly what the name
+	// step builds on an answer that differs from the stored one.
 	persisted := config.PersistedSources(dir)
 	if len(persisted) != 1 {
 		t.Fatalf("the connect did not persist exactly one row: %+v", persisted)
@@ -1365,6 +1365,7 @@ func TestDisconnectingAServiceLeavesTheConversationOnSomethingItCanReach(t *test
 			a := modelServiceTestAppWithAgent(t, dir, agent.Model(), sources,
 				[]Model{{ID: config.DefaultModel}}, agent)
 			a.disconnectModelService("deepseek")
+			acknowledgeModelChanges(t, a)
 			if got := noteSaying(t, a, "is disconnected"); got != "deepseek-direct is disconnected · its models are gone from the picker" {
 				t.Fatalf("disconnect acknowledgement = %q", got)
 			}
@@ -1644,8 +1645,8 @@ func TestDirectOnlyCommandsInventNoDefaultProviderUsage(t *testing.T) {
 	if !strings.Contains(rendered, "deepseek-direct") || !strings.Contains(rendered, "deepseek-direct/deepseek-v4-pro") {
 		t.Fatalf("/model lost the connected service and its model:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "openrouter") || !strings.Contains(rendered, config.DefaultModel) {
-		t.Fatalf("/model lost the keyless default service's existing group or model:\n%s", rendered)
+	if strings.Contains(rendered, "openrouter") || strings.Contains(rendered, config.DefaultModel) {
+		t.Fatalf("/model offered the unconnected default service's group or model:\n%s", rendered)
 	}
 }
 
@@ -1673,6 +1674,7 @@ func TestDisconnectingReplacesTheLiveClientBeforeTheNextRequest(t *testing.T) {
 	drainModelServiceTurn(t, agent, "before disconnect")
 	a := modelServiceTestAppWithAgent(t, dir, agent.Model(), sources, []Model{{ID: config.DefaultModel}}, agent)
 	a.disconnectModelService("deepseek")
+	acknowledgeModelChanges(t, a)
 	drainModelServiceTurn(t, agent, "after disconnect")
 	if got := completionRequests(directServer); len(got) != 1 || got[0].Bearer != "Bearer sk-direct-1234567890" {
 		t.Fatalf("removed service received another request or wrong bearer: %+v", got)
@@ -1707,7 +1709,7 @@ func TestConnectedServicesAppearUnderProvidersAndEmptinessDrawsNothing(t *testin
 		modelsource.NewSet(testDefaultService("sk-default-1234567890")), nil)
 	a.raiseSettings()
 	for i, tab := range settingTabs {
-		if tab == tabProviders {
+		if tab == tabConnections {
 			a.sheet.tab = i
 		}
 	}
@@ -1741,7 +1743,7 @@ func TestConnectedServicesAppearUnderProvidersAndEmptinessDrawsNothing(t *testin
 	a.sources = modelsource.NewSet(testDefaultService("sk-default-1234567890"), testDirectService("https://api.deepseek.com/v1"))
 	a.raiseSettings()
 	for i, tab := range settingTabs {
-		if tab == tabProviders {
+		if tab == tabConnections {
 			a.sheet.tab = i
 		}
 	}
@@ -1908,7 +1910,7 @@ func TestASettleWithNothingToSpendLeavesTheConnectPanelWhereItWas(t *testing.T) 
 }
 
 // customConnectionApp is the picker-grouping fixture: the default service plus
-// the two custom connections homelab (id custom) and studio (id custom-studio),
+// the two custom connections homelab (id custom) and a second custom service (id custom-studio),
 // in persisted order, with each connection's own model list served from held by
 // the connection id. A connection missing from held has no model list, which is
 // the empty group the notice row stands for.

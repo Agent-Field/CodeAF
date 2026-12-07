@@ -168,8 +168,13 @@ func TestAHostedRosterListsTheFarConversationsTasks(t *testing.T) {
 		t.Fatalf("the far row did not become a roster node: %#v", node)
 	}
 	railOpenAll(a)
-	if entries := a.railEntries(); len(entries) != 2 || !entries[0].head || entries[1].node == nil || entries[1].node.id != 9 {
-		t.Fatalf("the hosted roster stayed empty: %#v", entries)
+	if entries := a.railEntries(); len(entries) != 0 {
+		t.Fatalf("completed remote work leaked into sidebar: %#v", entries)
+	}
+	// The same hosted record remains available through the Tasks history door.
+	rows := a.taskSheetOwnRows()
+	if len(rows) != 1 || rows[0].ID != "9" || rows[0].Title != entry.Title {
+		t.Fatalf("quiet remote task lost its history: %#v", rows)
 	}
 }
 
@@ -261,7 +266,7 @@ func TestAHostedRunningRoomFillsOnItsOwnBoundedBeat(t *testing.T) {
 // A HOSTED CARD NEVER OPENS A FILE ON THIS DISK. The path on the record is the
 // engine's; a read of it here is either nothing or a stranger's file, and it is
 // the read that produced the wrong sentence in the first place. The pin is a
-// REAL journal at the far path, made on this machine — if anything in this lane
+// REAL journal at the far path, made on this machine — if anything in this test
 // ever falls back to the local disk, this is what it would find.
 //
 // A HOSTED JOB'S LOG IS THE SAME LAW ON THE OTHER SURFACE, and it is pinned

@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -77,8 +78,7 @@ const theCeiling = 15
 // refuse the debt it was built to hold; it can only refuse the next one.
 var complexityDebt = map[string]int{
 	"decodeTasks":           28,
-	"taskSegments":          26,
-	"TaskGraph.runFrontier": 19,
+	"TaskGraph.runFrontier": 18,
 	"Agent.workTaskNode":    21,
 	"declaredInvalidations": 21,
 	"pathTokens":            21,
@@ -115,10 +115,6 @@ var whyTheDebtIsStillThere = map[string]string{
 	// None of these is #260's debt. They are what was already standing in the
 	// engine's other files, ledgered so that the gate covers the whole of it
 	// rather than the half whose names happen to carry an underscore.
-	"taskSegments": "a shell command taken apart into the commands it really runs " +
-		"(taskoutside.go) — quotes, substitutions, separators. It is a lexer, and a lexer's " +
-		"decisions ARE its character classes; splitting it would move them rather than " +
-		"reduce them.",
 	"pathTokens": "one reading of what in a sentence is a path (taskstands.go). Twenty " +
 		"lines, and most of its number is the single `FieldsFunc` predicate naming every " +
 		"character that ends a token.",
@@ -445,5 +441,126 @@ func closes(events chan int) {
 		if got := cyclomatic(function.Body); got != want[function.Name.Name] {
 			t.Errorf("%s measured %d, want %d", function.Name.Name, got, want[function.Name.Name])
 		}
+	}
+}
+
+// ── AND THE SAME RATCHET OVER THE MEMORY AND AUTOMATIONS ENGINE ──────────
+//
+// The ceiling above covered `task*.go` while the contextual memory work landed
+// in files whose names carry no such prefix, so four dozen functions over the
+// ceiling were invisible to it — and the defects the external review filed
+// were sitting in exactly those functions. The surface below is the files that
+// replaced it: the memory door in internal/session, the memory store and its
+// owner, snapshot and write doors, the reflex that notices, and the automations
+// clock, store and runner, which replaced the standing ticker and inbox this
+// surface used to hold. (The contextual files it was written for were deleted
+// on 2026-10-14 with the layer they held.)
+//
+// NO NEW CODE GETS A ROW. Every function in these files is held to the ceiling
+// rather than given a number: the ratchet's whole value is that the next
+// function over is a function somebody has to split, not a figure somebody gets
+// to write down. The ledger is therefore empty and has to stay that way.
+var engineSurface = []struct {
+	dir      string
+	pkg      string
+	prefixes []string
+}{
+	{dir: ".", pkg: "session", prefixes: []string{"memory", "automation_run"}},
+	{dir: "../store", pkg: "store", prefixes: []string{"memory"}},
+	{dir: "../reflex", pkg: "reflex", prefixes: []string{"reflex", "prompts"}},
+	{dir: "../automation", pkg: "automation", prefixes: []string{"clock", "store"}},
+}
+
+// engineDebt is the ledger for the wider surface. It is EMPTY on purpose:
+// the legacy debt in `task*.go` is the debt this gate was fitted around, and no
+// new code gets a row. A row added here needs a dev baseline figure and a reason
+// in whyTheDebtIsStillThere, not a number chosen to make this test pass.
+var engineDebt = map[string]int{}
+
+// TestNoRoadInTheMemoryEngineHasMoreEndingsThanTheCeiling is the ratchet
+// over that wider surface. Its complaints name the file and the number, so the
+// owning lane can act on one without reading this test.
+func TestNoRoadInTheMemoryEngineHasMoreEndingsThanTheCeiling(t *testing.T) {
+	measured := measureEngineComplexity(t)
+	for _, complaint := range judgeComplexity(measured, engineDebt) {
+		t.Error(complaint)
+	}
+	for name := range engineDebt {
+		if strings.TrimSpace(whyTheDebtIsStillThere[name]) == "" {
+			t.Errorf("engineDebt carries %q and whyTheDebtIsStillThere does not say what that debt is", name)
+		}
+	}
+}
+
+// measureEngineComplexity walks every declared surface and answers what each
+// function in it measures. Functions are keyed by their package as well as their
+// name, because two packages may perfectly well answer the same verb.
+func measureEngineComplexity(t *testing.T) map[string]measuredFunction {
+	t.Helper()
+	measured := map[string]measuredFunction{}
+	files := 0
+	for _, surface := range engineSurface {
+		forEachSourceFile(t, surface.dir, func(name string, file *ast.File) {
+			if !hasAnyPrefix(name, surface.prefixes) {
+				return
+			}
+			files++
+			for _, declaration := range file.Decls {
+				function, ok := declaration.(*ast.FuncDecl)
+				if !ok || function.Body == nil {
+					continue
+				}
+				key := surface.pkg + "." + functionName(function)
+				found := measuredFunction{file: surface.pkg + "/" + name, at: cyclomatic(function.Body)}
+				if seen, already := measured[key]; already && seen.at >= found.at {
+					continue
+				}
+				measured[key] = found
+			}
+		})
+	}
+	// The floor guards against a walk that quietly stops finding anything — a
+	// renamed package, a moved file — which would turn the ratchet into a test
+	// that always passes.
+	if files < 10 {
+		t.Fatalf("only %d engine source files were scanned; the surface holds more, so the walk is broken rather than clean", files)
+	}
+	return measured
+}
+
+// hasAnyPrefix reports whether a Go source file's base name starts with one of
+// the surface's prefixes.
+func hasAnyPrefix(name string, prefixes []string) bool {
+	if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		return false
+	}
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// forEachSourceFile parses every non-test Go file in one directory and visits
+// it with its base name.
+func forEachSourceFile(t *testing.T, dir string, visit func(name string, file *ast.File)) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("reading %s: %v", dir, err)
+	}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		parsed, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		visit(name, parsed)
 	}
 }

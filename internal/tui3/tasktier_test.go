@@ -9,16 +9,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
 
 // tasktier_test.go proves the two halves of the one table: that every reading
 // this surface can be handed draws the cell and the row the design says it does
-// (docs/design/task-states/DESIGN.md), and that no source in this package has
+//, and that no source in this package has
 // gone back to spelling a state for itself.
 
 // tierStatus is one node's facts as a surface would hold them, read.
@@ -247,7 +245,7 @@ func TestTheColumnFilesYourCallFirstThenMovingThenOver(t *testing.T) {
 		streamEventMsg{gen: a.gen, ev: update(5, "Port the parser", session.TaskUnverified, session.TaskNotice{Merge: mergeWordAborted, Branch: "task/parser"})},
 	)
 	band := a.sideBand()
-	if len(band) != 2 || band[0].key != "task/5" || !band[0].ask || band[1].key != "fail/4" || band[1].ask {
+	if len(band) != 1 || band[0].key != "task/5" || !band[0].ask {
 		t.Fatalf("the band is not the question in amber then the failure in ink: %+v", band)
 	}
 	railOpenAll(a)
@@ -257,8 +255,8 @@ func TestTheColumnFilesYourCallFirstThenMovingThenOver(t *testing.T) {
 			order = append(order, e.node.id)
 		}
 	}
-	if len(order) != 3 || order[0] != 3 || order[1] != 2 || order[2] != 1 {
-		t.Fatalf("the list is %v, want running 3, queued 2, done 1, and nothing the band holds", order)
+	if len(order) != 2 || order[0] != 3 || order[1] != 2 {
+		t.Fatalf("the list is %v, want running 3 and queued 2; decisions stay in their band and finished results stay in history", order)
 	}
 }
 
@@ -338,38 +336,11 @@ func TestTheRosterAndTheRecordAgreeOnEveryShape(t *testing.T) {
 	}
 }
 
-// HOME'S STANDING ROWS SAY THE SAME WORD, and the reason travels with it. The
-// clause obeys the emptiness law, which is what a quiet item draws.
-func TestHomeStandingRowsSayYourCallAndTheirReason(t *testing.T) {
-	item := standing.Item{
-		ID: "i1", Words: "keep main green", Workspace: "/w/alpha",
-		When:   standing.When{Kind: standing.WhenEvery, Words: "when CI goes red"},
-		Status: standing.StatusActive,
-	}
-	item.NeedsPerson = "the fix touches migrations"
-	row := plain(standRollup(StandingItemView{Item: item}, time.Time{}))
-	if want := tierYourCallWord + tierReasonSep + "the fix touches migrations"; row != want {
-		t.Fatalf("the standing rollup says %q, want %q", row, want)
-	}
-	item.NeedsPerson = ""
-	if got := plain(standRollup(StandingItemView{Item: item}, time.Time{})); strings.Contains(got, tierYourCallWord) {
-		t.Fatalf("a row with nothing to report says %q", got)
-	}
-
-	// AND THE NEWS LINE UNDER IT SAYS THE SAME WORD.
-	if got := standUpdateWord("needs-you", ""); got != tierYourCallWord {
-		t.Fatalf("a news line says %q, want %q", got, tierYourCallWord)
-	}
-	if got := standUpdateWord("needs-you", "the fix touches migrations"); got != tierYourCallWord+": the fix touches migrations" {
-		t.Fatalf("a news line with a reason says %q", got)
-	}
-}
-
 // ── the structural law ──────────────────────────────────────────────────────
 
 // tierDeletedWords are the person-facing spellings the task-states wave removed.
 // Each was one surface's private name for a reading internal/session now spells
-// once (docs/design/task-states/DESIGN.md).
+// once.
 var tierDeletedWords = []string{
 	"needs your look",
 	"finished, but needs your look",

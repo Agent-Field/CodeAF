@@ -14,7 +14,7 @@ func openingLab(t *testing.T) *app {
 	lab := newHomeLab(t)
 	mine := lab.session("mine", "aaaa000000000001", "old conversation", lab.workspace("mine"), time.Now())
 	a := lab.app(mine)
-	a.openHome()
+	spend(t, a, a.openHome())
 	t.Cleanup(a.doorLine.close)
 	return a
 }
@@ -49,6 +49,7 @@ func TestHomeOpeningDoesNotHoldInputAndCancelledDraftIsNotSent(t *testing.T) {
 	if a.conversationRequest != request {
 		t.Fatal("repeated enter queued another open")
 	}
+	_, _ = a.Update(key("esc"))
 	_, _ = a.Update(key("x"))
 	if a.conversationOpening || !strings.Contains(a.home.box.String(), "x") {
 		t.Fatal("typing was blocked or did not cancel the stale submission")

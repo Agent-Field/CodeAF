@@ -1,23 +1,24 @@
 package config
 
 import (
-	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/ctxbudget"
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/money"
 	"github.com/Agent-Field/codeaf/internal/pool/poolcfg"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/search"
-	"github.com/Agent-Field/codeaf/internal/standing"
 	"github.com/Agent-Field/codeaf/internal/store"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
 	"github.com/Agent-Field/codeaf/internal/telemetry"
@@ -61,7 +62,7 @@ const (
 // different questions — what may it spend, what may it run without asking, how
 // does it run tasks, and which workers exist — so a person looking for "how much
 // may it spend" read about load averages and repair rounds first. The three
-// questions are three sections now, and docs/design/spending/DESIGN.md is the
+// questions are three sections now, and the implementation is the
 // argument: a category is what a row is ABOUT, and a category that answers four
 // questions is a drawer rather than a section.
 const (
@@ -112,14 +113,10 @@ var SettingCategories = []string{
 const (
 	KeyDailyBudget    = "daily_budget_usd"
 	KeyPlanConsent    = "plan_consent_usd"
-	KeyPracticeBudget = "practice_budget_usd"
-	KeyPracticeIdle   = "practice_idle"
-	KeyBriefAfter     = "brief_after"
-	KeyTenureAfter    = "tenure_after"
 	KeyDocumentEngine = "document_engine"
 	KeyVisionModel    = "vision_model"
 	// KeyModelPool is the stored word the pool's resolver takes: the same three
-	// answers the CODEAF_MODEL_POOL pin and a CI environment may give it
+	// answers the CODEAF_MODEL_POOL pin may give it
 	// (internal/pool/poolcfg). The resolver beside the search rows is the one
 	// place the process environment is read for the pool.
 	KeyModelPool = "model_pool"
@@ -128,7 +125,11 @@ const (
 	// key the binary carries. The environment pin CODEAF_MODEL_POOL_PUBLIC_KEY
 	// outranks it, through the same resolver.
 	KeyModelPoolPublicKey = "models.pool.public_key"
+	KeyAttribution        = "attribution"
 	KeyAttributionModel   = "attribution.model"
+	KeyIdleHandoff        = "idle_handoff"
+	KeyRemoteControl      = "remote_control"
+	KeyAfiMailTriage      = "afi.mail_triage"
 	KeySplitPct           = "split_pct"
 
 	// The two rows the v3 chat surface keeps on disk BESIDE the conversation:
@@ -193,6 +194,8 @@ const (
 	// and keeps the derivation; the other two words are the person overruling
 	// it, in the same words [EnvPromptProfile] takes.
 	KeyPromptProfile = "prompt.profile"
+
+	KeyKnowledgeModel = "knowledge.model"
 
 	KeyTierLowModel  = "models.tiers.low"
 	KeyTierHighModel = "models.tiers.high"
@@ -280,10 +283,28 @@ const (
 	// because a person who has silenced the tips has said they know the surface,
 	// and being told about features is the same conversation.
 	KeyHints = "ui.hints"
+	// KeyUpdateAuto is whether codeaf INSTALLS a new release on its own. ON is
+	// the default: a released codeaf installs a newer stable release as it opens
+	// and starts on it (cmd/codeaf's prelaunch.go), and the chat's countdown
+	// installs in the background when that could not finish. Only a stable build
+	// named codeaf is ever moved this way; dev, staging, rc and source builds are
+	// told, never replaced ([codeupdate.AutomaticFor]). A person who does not want
+	// it has a row, an environment variable and one chord on the offer itself.
+	// OFF means nothing is installed until the
+	// person asks — `/update` still installs a release on request, because a
+	// person who typed it has said what they want — but the LAUNCH CHECK STILL
+	// RUNS and still names the release on one dim line, because knowing is not
+	// acting (cmd/codeaf's surface wires the check separately from this row).
+	// CODEAF_NO_UPDATE_CHECK=1 is the switch that makes no request at all. It is a
+	// boolean because there is no third answer between "keep me current" and
+	// "leave me alone until I ask".
+	KeyUpdateAuto = "update.auto"
 	// KeyWork controls whether completed turn machinery starts folded or open.
 	KeyWork = "ui.work"
 	// KeyIcons selects the step icon repertoire independently of colour.
 	KeyIcons = "ui.icons"
+	// KeyTeamsShare stays local because every computer chooses whether its teams travel.
+	KeyTeamsShare = "teams.share"
 	// KeyTaskAudit is whether an independent auditor verifies each task node
 	// before its work may merge (internal/session's task_audit.go). It sits
 	// beside the guardian because both spend a model on the person's behalf:
@@ -318,29 +339,9 @@ const (
 	// as the default, silently, the way any word this build does not know reads
 	// ([TaskStartAt]).
 	KeyTaskStart = "task.start"
-	// KeyMemoryEnabled is whether this build remembers anything across
-	// conversations at all (internal/session's memory.go): the pre-turn router
-	// that decides which remembered lines a turn needs, the post-turn pass that
-	// decides whether the exchange held anything worth keeping, and the
-	// `remember` tool the model reaches for. Off is a conversation that starts
-	// knowing nothing about you, and that makes not one extra call.
+	// KeyMemoryEnabled controls automatic learning from chats and jobs.
+	// Saved knowledge and explicit keeps remain available while it is off.
 	KeyMemoryEnabled = "memory.enabled"
-
-	// KeyStandingBackground is whether this machine's own scheduler keeps
-	// standing items current when no codeaf window is open (internal/standing's
-	// watch.go). It is dotted with the other v3 keys, under `standing.` because
-	// that is the thing it is about, and it is PROFILE-ONLY — deliberately
-	// absent from [ProjectKeys]: installing a timer is a change to somebody's
-	// machine, and a checked-in file that could make one is a repository
-	// arranging to run a program on every laptop that clones it.
-	//
-	// ON IS THE DEFAULT and the row is the only place it is ever asked. What
-	// the row READS is derived from the timer itself rather than from this
-	// value, so the sheet cannot say `on` over a machine where nothing is
-	// installed; this value is the person's INTENT, which is what the launch
-	// repair reads before it puts a drifted timer back
-	// ([BackgroundChecksWantedAt]).
-	KeyStandingBackground = "standing.background"
 
 	KeyModelRoles = "models.roles"
 	// KeyModelFallbacks is the ordered list of models a conversation moves to
@@ -432,6 +433,11 @@ const (
 	// because the page cache has the rest. 0 turns the check off.
 	KeyTaskMinFreeMB = "task.min_free_mb"
 
+	// KeyCellBudget is the disk the working files of all cells may use
+	// together, in gibibytes (internal/cellbudget). Over it, `codeaf cell gc`
+	// evicts the cells opened longest ago. 0 means no limit.
+	KeyCellBudget = "cell.budget_gb"
+
 	// KeyTaskModel is the model a task runs on when the conversation does not
 	// name one for it (internal/session's taskmodel.go). It is named under
 	// `task.` beside the countdown rather than among the `models.` rows because
@@ -443,6 +449,13 @@ const (
 	// before the row existed: a node is the same worker doing the same job
 	// somewhere quieter.
 	KeyTaskModel = "task.model"
+
+	// KeyTaskRunsOn remembers a device rather than its name, so a rename does
+	// not move the person's default. Blank keeps tasks on this computer.
+	KeyTaskRunsOn = "task.runs_on"
+
+	// TaskRunsHere is the setting's empty value in the person's words.
+	TaskRunsHere = "this computer"
 
 	// KeyTaskSettle is WHO DECIDES a task that finished but that nobody could
 	// check (internal/session's task_contract.go). It sits under `task.` beside
@@ -680,14 +693,13 @@ const (
 	MemoryOn  = "on"
 )
 
-// MemoryModes lists them, on first — which is the default. A colleague who
-// forgot every preference you stated the moment you closed the window would be
-// one you had to brief again every morning, and the calls that carry this are
-// the cheapest the surface makes.
+// MemoryModes lists the default first; saved choices remain authoritative.
 var MemoryModes = []string{MemoryOn, MemoryOff}
 
-// DefaultMemory is on.
 const DefaultMemory = MemoryOn
+
+// MemoryCostNote is the cost disclosure shared by settings surfaces.
+const MemoryCostNote = "Learns from chats and jobs so later work can use what you learned. On by default; uses extra model calls on your key. See actual costs in Spending."
 
 // The prompt profile's three answers, and they are three rather than two
 // because the honest default is not a size at all: it is "work it out". A row
@@ -716,21 +728,6 @@ const DefaultPromptProfile = PromptProfileAuto
 // promptprofile.go, because a pin the sheet renders read-only and a pin the
 // engine obeys must be one string or they drift.
 const EnvPromptProfile = "CODEAF_PROMPT_PROFILE"
-
-// The background-checks row's two answers.
-const (
-	BackgroundOff = "off"
-	BackgroundOn  = "on"
-)
-
-// BackgroundModes lists them, on first — which is the default. Something you
-// asked to happen every morning is something you asked to happen on the
-// mornings you do not open a terminal, and a person who wanted it only while
-// they were sitting there says so here.
-var BackgroundModes = []string{BackgroundOn, BackgroundOff}
-
-// DefaultBackground is on.
-const DefaultBackground = BackgroundOn
 
 // The routing row's four answers. They are spelled here rather than imported
 // from internal/provider for the reason [DocumentEngines] is: a settings key's
@@ -872,6 +869,11 @@ func InstallLaneRows(profileDir string) {
 	InstallRoutingRow(profileDir)
 	provider.SetLanePin(LanePinAt(profileDir, LaneSlotTalk))
 	provider.SetLaneGuard(LaneGuardAt(profileDir))
+	// How long a slow model may stay quiet is the same kind of process-wide
+	// fact, and it travels with the routing posture for the same reason: every
+	// door that installs one installs the other, so no client runs on a wait the
+	// person did not write.
+	InstallResponsePatience(profileDir)
 }
 
 // InstallRoutingRow hands the routing row ALONE to the transport, and it is the
@@ -992,25 +994,17 @@ const (
 // [tierKeyFor] is total over it.
 var ModelTiers = []string{ModelTierReflex, ModelTierLow, ModelTierWorker, ModelTierHigh, ModelTierMastermind}
 
-// THE TWO ROWS THAT ARE NOT CREW SEATS arrive pointed at a model. The reflex
-// and small-work tiers carry the calls a conversation makes on its own behalf —
-// twice a turn for the reflex — so a person who never opened the sheet gets a
-// model that costs near nothing rather than the one they are talking to. The
-// three crew seats have no shipped model at all: an unpinned seat is routed per
-// task (crew.go), and a build-chosen worker, planner or checker would be the
-// implicit fallback the router exists to remove.
-//
-// Each is a bare OpenRouter id, spelled ONCE here and read by every caller
-// through [TierModelAt]. Blank is still an answer on both: a row a person
-// emptied on purpose reads empty and follows the model the person is talking
-// to, which is [roles.Resolve]'s floor. UNSET and CLEARED are different answers
-// here ([TierModelAt] says how). The low row is pinned to a DATED build on
-// purpose: the bare `deepseek/deepseek-v4-flash` id resolves to the April
-// build, and the July build costs the same.
-const (
-	DefaultReflexModel = "google/gemini-2.5-flash"
-	DefaultLowModel    = "deepseek/deepseek-v4-flash-0731"
-)
+// THE TWO ROWS THAT ARE NOT CREW SEATS — reflex and small work — SHIP EMPTY.
+// They carry the calls a conversation makes on its own behalf (a title, the
+// reflex twice a turn, the router, a suggested reply), and the owner's rule is
+// that every one of those answers on the model the person chose
+// (internal/roles' background.go): a person who picks one model is billed for
+// one model. A row a person WRITES is theirs and is honoured exactly — that is
+// how somebody who wants the cheap calls cheaper says so — but this build no
+// longer chooses a model for anybody. Until 2026-11-16 these rows arrived
+// pointed at `google/gemini-2.5-flash` and `deepseek/deepseek-v4-flash-0731`,
+// and the workstreams-v5 live run (F-20) found a person on one model billed
+// for three.
 
 // DocumentEngines are the four rungs CODEAF_DOC_ENGINE accepts.
 var DocumentEngines = []string{"auto", "local", "free", "ocr"}
@@ -1031,7 +1025,7 @@ const SearchProviderAuto = "auto"
 // new plug needs a line here to be pinnable — which is the right cost, because
 // a plug nobody can name in the sheet is still reachable through auto.
 // jina-search is named here too so every registered search plug is pinnable.
-var SearchProviders = []string{SearchProviderAuto, "firecrawl", "duckduckgo", "exa", "jina-search"}
+var SearchProviders = []string{SearchProviderAuto, "firecrawl", "duckduckgo", "exa", "jina-search", "keenable"}
 
 // ModelPoolChoices are the answers the pool row accepts, and the same words
 // the pool's resolver reads from its environment pin.
@@ -1042,6 +1036,118 @@ var ModelPoolChoices = []string{"on", "read", "off"}
 // planner internals. They are listed read-only in the sheet's environment
 // footer and never become editable rows.
 var OperatorEnvPins = []string{
+	// The hosted-chat service an organization runs (internal/sessionhost) is
+	// configured by its operator at launch: where its chats keep their state,
+	// the uid range each chat is given, the shared secret the org server signs
+	// with, which outbound ports a chat may reach, how long an idle chat lives,
+	// and whether the machine may run chats on the user switch alone. Server
+	// plumbing an operator sets once in the deployment, never a person's
+	// preference.
+	"CODEAF_SESSIONHOST_CONNECT_PORTS",
+	"CODEAF_SESSIONHOST_DATA",
+	"CODEAF_SESSIONHOST_FORCE_PROBE",
+	"CODEAF_SESSIONHOST_IDLE",
+	"CODEAF_SESSIONHOST_REQUIRE",
+	"CODEAF_SESSIONHOST_SECRET",
+	"CODEAF_SESSIONHOST_UID_BASE",
+	"CODEAF_SESSIONHOST_UID_COUNT",
+	// The prefix internal/sessionhost/config.go joins each of those names to.
+	"CODEAF_SESSIONHOST_",
+	// What sessionhost hands each chat's engine when it launches it
+	// (internal/sessionhost/launcher_linux.go): how long the chat may sit idle,
+	// whether its fence is required, which outbound ports the fence leaves open,
+	// and where the org's git helper answers for which hosts. The launcher sets
+	// them; nobody chooses them.
+	"CODEAF_ENGINE_IDLE",
+	"CODEAF_FENCE_REQUIRE",
+	"CODEAF_FENCE_CONNECT_PORTS",
+	"CODEAF_HOSTED_GIT_URL",
+	"CODEAF_HOSTED_GIT_HOSTS",
+	// The folder sessionhost hands a hosted chat's engine for its private phone
+	// projection (internal/sessionhost wire_linux.go, read in cmd/codeaf
+	// engine.go). The launcher sets it per chat; nobody chooses it.
+	"CODEAF_HOSTED_PHONE_DIR",
+	// Phone push (internal/phonepush apns.go): the Apple push key file, its key
+	// id, the team and the app's bundle id an operator deploys on the executor or
+	// the org server, CODEAF_APNS_SANDBOX=1 for a development token, and
+	// CODEAF_PHONE_PUSH_DEV=1 to log payloads instead of sending them. Credentials
+	// and run switches, never a profile row.
+	"CODEAF_APNS_KEY_FILE",
+	"CODEAF_APNS_KEY_ID",
+	"CODEAF_APNS_SANDBOX",
+	"CODEAF_APNS_TEAM",
+	"CODEAF_APNS_TOPIC",
+	"CODEAF_PHONE_PUSH_DEV",
+	// The org server's side of hosted chats (cmd/codeaf's factory_command.go and
+	// factory_hosted_model.go): where its sessionhost answers and the secret they
+	// share, the org's model door and the provider behind it with the org's key,
+	// the server key that seals each person's own keys, the per-chat spending
+	// cap, and how often a guest's access is decided again. Deployment
+	// credentials and endpoints an operator writes into the stack's
+	// environment, never a profile row.
+	"CODEAF_HOSTED_URL",
+	"CODEAF_HOSTED_SECRET",
+	"CODEAF_HOSTED_MODEL_URL",
+	"CODEAF_HOSTED_MODEL_UPSTREAM",
+	"CODEAF_HOSTED_MODEL_KEY",
+	// The Factory meter (cmd/codeaf/factory_meter_settings.go): its upstream, address and the key only the server holds.
+	"CODEAF_FACTORY_MODEL_KEY",
+	"CODEAF_FACTORY_MODEL_UPSTREAM",
+	"CODEAF_FACTORY_MODEL_URL",
+	"CODEAF_FACTORY_METER_URL",
+	// Each Factory service's scoped access to the meter: credentials, so plumbing.
+	"CODEAF_FACTORY_RUNNER_MODEL_TOKEN",
+	"CODEAF_FACTORY_SWEAF_MODEL_TOKEN",
+	"CODEAF_FACTORY_PRAF_MODEL_TOKEN",
+	// The organization server the stack's runner joins as its server runner
+	// (cmd/codeaf/factory_server_runner.go), reached with the runner's service
+	// access above: deployment wiring the operator's .env sets, so plumbing.
+	"CODEAF_ORG_RUNNER_URL",
+	"CODEAF_SERVER_KEY",
+	"CODEAF_HOSTED_SESSION_CAP_USD",
+	"CODEAF_HOSTED_HEARTBEAT",
+	// The sign-in `codeaf chat --org` uses when no saved one is at hand
+	// (cmd/codeaf/chatv3_org.go): a credential, so plumbing.
+	"CODEAF_ORG_TOKEN",
+	// The factory page's developer switch. CODEAF_FACTORY_FIXTURE puts a still,
+	// made-up floor on the page in place of the person's own. It is for the
+	// people who build the page; a row offering to hide your real floor behind a
+	// fixture is not a preference, so plumbing.
+	"CODEAF_FACTORY_FIXTURE",
+	// The desktop's bundled launch marks a trusted local window with
+	// CODEAF_APP_LOCAL_GUI; the engine consumes it at start. It is launch
+	// plumbing a person never sets, not a preference.
+	"CODEAF_APP_LOCAL_GUI",
+	// CODEAF_COMMAND marks every process a bash call starts (internal/processgroup)
+	// so a timed-out command can end them all. The engine sets it on its own
+	// children; a person never sets it, so plumbing.
+	"CODEAF_COMMAND",
+	// Factory worker routing and stage posture are launch plumbing, not
+	// editable profile preferences.
+	"CODEAF_FACTORY_BENCHES",
+	"CODEAF_FACTORY_POSTURE",
+	// CODEAF_FACTORY_RUNTIME_DIR moves the private directory where an elected
+	// factory runner places its Unix control socket (cmd/codeaf's
+	// factory_runner_control.go). A socket directory is launch plumbing rather
+	// than a persisted preference.
+	"CODEAF_FACTORY_RUNTIME_DIR",
+	// The fence widening a launcher hands an unattended run (jailallow.go).
+	"CODEAF_JAIL_ALLOW",
+	// What a fenced command is told about itself; codeaf sets it, nobody reads
+	// it back as a preference.
+	"CODEAF_FENCED",
+	"CODEAF_FACTORY_NO_WORKER",
+	// How an organization's server mails its invitations (cmd/codeaf's
+	// factory_command.go): the mail server's address, which can carry its
+	// password, and the sender. Server plumbing, never a profile preference;
+	// without them an invite is a link to copy.
+	"CODEAF_SMTP_URL",
+	"CODEAF_SMTP_FROM",
+	// The id this computer's factory registers under on an AgentField control
+	// plane (internal/factory/agentfield), so two computers on one control
+	// plane each keep their own node. Launch plumbing: the node's name, not a
+	// preference the sheet edits.
+	"CODEAF_FACTORY_NODE_ID",
 	"CODEAF_BASE_URL",
 	// These two addresses make the real Codex browser and backend roads
 	// reproducible against a local fixture. They are plumbing, not preferences.
@@ -1055,13 +1161,79 @@ var OperatorEnvPins = []string{
 	// for the plainest reason there is: it decides which store the sheet
 	// itself is being read out of.
 	"CODEAF_HOME",
+	// CODEAF_LOGIN_HOME is the person's real login home, recorded by
+	// `codeaf app --home` beside the CODEAF_HOME it sets, so the folders other
+	// programs keep there are still read (internal/home). The app writes it and
+	// its child processes inherit it; nobody sets it as a preference.
+	"CODEAF_LOGIN_HOME",
+	// The harness supplies the admitted working-root identity to each execution.
+	// This runtime association is not an editable placement preference.
+	"CODEAF_WORKSPACE_URI",
+	// The engine hands each command the identity of the agent running it
+	// (internal/agentdid). It names who acted, so it is never a preference.
+	"CODEAF_AGENT_DID",
+	// These switches select unfinished ownership and archive lifecycles in an
+	// explicit prototype profile; they are not persisted settings. The archive
+	// executable path is operator plumbing, like CODEAF_FURROW below.
+	"CODEAF_PROTOTYPE_WORKSPACE_OWNERSHIP",
+	"CODEAF_PROTOTYPE_TASK_STORAGE",
+	"CODEAF_PROTOTYPE_ARCHIVE_BINARY",
+	// CODEAF_CLAUDE_BIN names the Claude Code program when `claude` on PATH is
+	// a shell alias a child process cannot start (internal/claudeagent). It is
+	// an executable path, so it is plumbing like the archive binary above.
+	"CODEAF_CLAUDE_BIN",
 	// CODEAF_RELAY points a headless peer at the relay this host pairs through
 	// (internal/pair). It is an address, so it is plumbing for the same reason
-	// CODEAF_BASE_URL is.
+	// CODEAF_BASE_URL is. CODEAF_RELAY_ADMIN_KEY names the operator seed file
+	// for the standalone relay-admin tool (cmd/codeaf-relay-admin).
 	"CODEAF_RELAY",
+	"CODEAF_RELAY_ADMIN_KEY",
 	// CODEAF_FURROW names a furrow to use instead of the one codeaf carries
 	// (internal/furrow). A path to a program is plumbing.
 	"CODEAF_FURROW",
+	// Afi's evaluation switches: CODEAF_AFI_REPLAY and CODEAF_AFI_CASSETTE name a
+	// synthetic fixture and its recorded answers for an eval replay, played at
+	// CODEAF_AFI_REPLAY_SPEED, through the real model with
+	// CODEAF_AFI_REPLAY_LIVE. CODEAF_AFI_SHADOW keeps pings off while opted-in
+	// mail triage reads the real sources. Paths and run switches for evaluation, never
+	// a person's preference.
+	"CODEAF_AFI_CASSETTE",
+	"CODEAF_AFI_REPLAY",
+	"CODEAF_AFI_REPLAY_LIVE",
+	"CODEAF_AFI_REPLAY_SPEED",
+	"CODEAF_AFI_SHADOW",
+	// An organization's Afi sources (cmd/codeaf factory_command.go): the OAuth
+	// app credentials the org server signs Google and Slack in with, the
+	// origin their redirects return to, and the key that seals stored source
+	// tokens. Credentials and addresses an operator deploys, never a setting.
+	"CODEAF_AFI_GOOGLE_CLIENT_ID",
+	"CODEAF_AFI_GOOGLE_CLIENT_SECRET",
+	"CODEAF_AFI_SLACK_CLIENT_ID",
+	"CODEAF_AFI_SLACK_CLIENT_SECRET",
+	"CODEAF_AFI_REDIRECT_ORIGIN",
+	"CODEAF_AFI_SOURCE_KEY",
+	// CODEAF_BROWSER names a browser program in place of the ones the headless
+	// finder looks for (internal/headless); a program path is plumbing.
+	"CODEAF_BROWSER",
+	// The engine sets these on the processes it starts, never a person:
+	// CODEAF_CLI names the codeaf running a Factory step; CODEAF_FACTORY_STEP
+	// and CODEAF_FACTORY_JOB mark a step's and a drive's processes so they can
+	// be reaped; CODEAF_AGENT_RUN tags an agent's commands so a signal it sends
+	// is checked against what it started (internal/processgroup).
+	"CODEAF_CLI",
+	"CODEAF_FACTORY_STEP",
+	"CODEAF_FACTORY_JOB",
+	"CODEAF_AGENT_RUN",
+	// CODEAF_ENGINE_DAEMON=0 makes every engine verb spawn the engine instead
+	// of asking its long-lived daemon (internal/cellstore). It is an escape
+	// hatch that changes speed and never results, so it is plumbing.
+	"CODEAF_ENGINE_DAEMON",
+	// Marks the one permitted executable handoff so a bridge cannot exec in a loop.
+	"CODEAF_ENGINE_HANDOFF",
+	// CODEAF_BASH names the bash native Windows runs commands in when Git for
+	// Windows is not where codeaf looks (internal/shell). A path to a program
+	// is plumbing for the same reason CODEAF_FURROW is.
+	"CODEAF_BASH",
 	// The three site-attribution pins — a URL, an app name, a category list —
 	// used to sit here, and they are gone rather than moved: the OpenRouter app
 	// this binary reports as is decided in internal/provider from the binary's
@@ -1090,6 +1262,11 @@ var OperatorEnvPins = []string{
 	// that can be told something while it works, and that program reads it
 	// back; it is a path into one task's record folder, so plumbing.
 	"CODEAF_INBOX",
+	// The run's own record folder (internal/delegate's EnvRecords), where a
+	// program that answers with a report writes it. codeaf sets it on every
+	// program's launch and the program reads it back; it is one run's folder,
+	// so plumbing.
+	"CODEAF_RECORDS",
 	// The release check's one-launch opt-out and its two mirror addresses
 	// (internal/update). They are plumbing rather than settings rows: the first
 	// is a shell's decision not to make a launch request, while the other two
@@ -1098,6 +1275,16 @@ var OperatorEnvPins = []string{
 	"CODEAF_NO_UPDATE_CHECK",
 	"CODEAF_GITHUB_API",
 	"CODEAF_GITHUB_DOWNLOAD",
+	// What a launch that installed a release tells the build it hands the
+	// terminal to (cmd/codeaf's prelaunch.go): the build it replaced. codeaf
+	// sets it for exactly one exec and the new process clears it on arrival, so
+	// it is plumbing between two processes and never a person's choice.
+	"CODEAF_UPDATED_FROM",
+	// CODEAF_NO_AUTOMATIONS keeps a window from starting the clock that runs
+	// automations (internal/automation's Startable). The demo home sets it so a
+	// look at the fixture spends nothing on its invented automations; it is one
+	// launch's posture rather than a preference, so plumbing.
+	"CODEAF_NO_AUTOMATIONS",
 	// CODEAF_INSTALL_NAME belongs to the shell installer and not to this
 	// program: it chooses the file name an install writes, and codeaf never
 	// reads it. It is spelled in Go at all only because the curl line codeaf
@@ -1106,6 +1293,19 @@ var OperatorEnvPins = []string{
 	// line. Plumbing rather than a row for the plainest reason there is: a row
 	// would persist a preference this binary cannot act on.
 	"CODEAF_INSTALL_NAME",
+	// The dev box's one-time setup values (internal/devbox). They are service
+	// variables Terraform hands the box's boot script for its first join, and
+	// codeaf never reads them from its own environment: Go spells them only to
+	// find them in the Terraform state and remove them once the box answers. A
+	// row would persist a pairing code and a private key, so plumbing.
+	"CODEAF_DEVBOX_CODE",
+	"CODEAF_DEVBOX_REMOTE_KEY",
+	"CODEAF_DEVBOX_REMOTE_DEVICES",
+	// CODEAF_SERVE_SYNC asks `codeaf serve` to keep the identity's saved keys,
+	// settings and presence in step (internal/syncsetup). A dev box's boot
+	// script sets it for the one process it starts; it is one launch's posture
+	// rather than a preference, so plumbing, like CODEAF_NO_AUTOMATIONS.
+	"CODEAF_SERVE_SYNC",
 	// The two pins on the model-call log (internal/calllog). CODEAF_CALL_LOG
 	// switches it off or moves the file; CODEAF_CALL_LOG_BODIES adds the whole
 	// request and response to every line. Plumbing rather than settings rows,
@@ -1174,6 +1374,27 @@ var OperatorEnvPins = []string{
 	// answers. It is plumbing: diagnostic output a preference sheet has no
 	// business persisting.
 	"CODEAF_WIRE_LOG",
+	// CODEAF_GITHUB_LOG names a file for one line per GitHub request
+	// (internal/githubcalls). It is for measuring one run's rate-limit spend, so
+	// it is not a setting anyone keeps.
+	"CODEAF_GITHUB_LOG",
+	// CODEAF_GITHUB_CLIENT_ID names the GitHub app the factory's browser
+	// sign-in asks for a device code (internal/factory/github). It is a
+	// build-time identity the release normally bakes in, so it is not a
+	// setting a person keeps.
+	"CODEAF_GITHUB_CLIENT_ID",
+	// CODEAF_GITHUB_LOGIN_URL points that same sign-in at a stand-in GitHub for
+	// tests. It is test plumbing, never a preference.
+	"CODEAF_GITHUB_LOGIN_URL",
+	// CODEAF_GITHUB_MCP_URL points GitHub's hosted tool server at a stand-in
+	// for tests (internal/connect's github.go). It is test plumbing too.
+	"CODEAF_GITHUB_MCP_URL",
+	// Opt-in developer profiling output and its bounded capture controls. These
+	// are process instrumentation, not persisted model or user preferences.
+	"CODEAF_DIAGNOSTIC_PROFILE_DIR",
+	"CODEAF_DIAGNOSTIC_PROFILE_SECONDS",
+	"CODEAF_DIAGNOSTIC_PROFILE_HEAP",
+	"CODEAF_DIAGNOSTIC_PROFILE_DELAY",
 	// CODEAF_QUESTION_DEMO names one of the fixture questions the question page
 	// draws itself with (internal/tui3's questiondemo.go), so that a page whose
 	// real questions do not exist yet can be SEEN full rather than only through
@@ -1184,6 +1405,12 @@ var OperatorEnvPins = []string{
 	// give the page real questions. A row offering to persist it would be
 	// offering to open a fixture over somebody's conversation every launch.
 	"CODEAF_QUESTION_DEMO",
+	// CODEAF_UPDATE_DEMO names one of the update offer's fixture states
+	// (internal/tui3/updatedemo.go), so the offer can be SEEN at every stage
+	// without waiting out a grace or paying for a download. Same terms as the
+	// question fixture beside it: no key, no command, no row, and it disables
+	// every updater hook so a capture machine needs no network at all.
+	"CODEAF_UPDATE_DEMO",
 	// CODEAF_SUITE_DIRLOCK_PATH names the older directory lock a heavy suite
 	// takes beside its file lock, so that a checkout too old to know about the
 	// file lock can still see the box is busy (scripts/one-suite.sh, #1307). It
@@ -1232,7 +1459,7 @@ var OperatorEnvPins = []string{
 	// THE DEFAULT MOVED ON MEASUREMENT, not on argument: a designed experiment
 	// ran four planner arms against four readings of this gate over 273 judged
 	// plan draws, and the front it drew is the planner with the gate off —
-	// docs/design/plan-gate-doe/REPORT.md, issues #418 and #384. It is plumbing
+	// the implementation, issues #418 and #384. It is plumbing
 	// for the reason CODEAF_SWARM is — it picks which decomposition doctrine the
 	// binary runs, not something the product has an opinion about — and it has
 	// the same lifetime: it disappears when nobody has a reason to reach for a
@@ -1286,8 +1513,10 @@ var OperatorEnvPins = []string{
 	// shape, under `make demo-home`'s terms. A row offering to persist a
 	// fixture would put a demo question in front of a person every morning.
 	"CODEAF_QUESTION_DEMO",
+	// And the update offer's own fixture states (internal/tui3/updatedemo.go).
+	"CODEAF_UPDATE_DEMO",
 	// CODEAF_TASK_BELT sends a task worker BACK to the older node belt
-	// (internal/session's bashbelt.go, docs/design/worker-harness/DESIGN.md).
+	// (internal/session's bashbelt.go, the implementation).
 	// The bash belt is the shipped default, so the variable is an escape
 	// hatch rather than the way in: `node`, `legacy` and `off` are the only
 	// words that turn it off, and one binary still runs both roads. It stays
@@ -1302,6 +1531,20 @@ var OperatorEnvPins = []string{
 	// case. A path to a program is plumbing, for the reason CODEAF_FURROW is,
 	// and it shares CODEAF_TASK_BELT's lifetime.
 	"CODEAF_PLANDB_BIN",
+	// CODEAF_CANVAS_BIN names canvas-core's `canvas` program for an
+	// organization's server (internal/factory/canvasrpc), when it is neither
+	// beside codeaf nor on PATH. Without one the server keeps no canvases and
+	// leaves the canvas routes off. A path to a program the server's operator
+	// installs is plumbing, for the reason CODEAF_PLANDB_BIN is: a sheet row a
+	// project file could write would let a repository name what a server execs.
+	"CODEAF_CANVAS_BIN",
+	// CODEAF_FACTORY_RUNTIME_DIR moves the directory that holds the factory
+	// runner's control sockets (cmd/codeaf's factory_runner_control.go), /tmp
+	// by default; it must be absolute, and a path too long for a Unix socket
+	// falls back to the default with one line on stderr. The sockets stay out
+	// of the state home on purpose, so a socket's place is plumbing, like the
+	// workspace host's, and never a row a project file could move.
+	"CODEAF_FACTORY_RUNTIME_DIR",
 	// The four pool names that stay plumbing (internal/pool/poolcfg, which
 	// names them and reads none of them: the environment reaches that package
 	// as a function the caller hands in). The relay is the base the two URLs
@@ -1330,6 +1573,35 @@ var OperatorEnvPins = []string{
 	// make convenient, it is a decision somebody makes on purpose, in a shell,
 	// for one run that genuinely needs it.
 	"CODEAF_ALLOW_PROVIDER_KEYS_IN_SHELL",
+	// CODEAF_SYNC_URL names the relay that syncs cells between this person's
+	// machines (internal/syncsetup), and CODEAF_SYNC_INTERVAL_MS is how often
+	// unsaved turns are flushed to it. They stay in the environment, never
+	// a row: an unpaired home sends nothing. A persisted row would point
+	// a machine at a relay it was never told about.
+	"CODEAF_SYNC_URL",
+	"CODEAF_SYNC_INTERVAL_MS",
+	"CODEAF_MOVE_FILES_FIRST",
+	// CODEAF_PASSTHROUGH=off turns off moving a chat between this person's
+	// computers through the relay's pipe while sync storage is closed
+	// (internal/syncsetup). It is the owners' off switch while that road is
+	// new, not a preference, so it stays in the environment.
+	"CODEAF_PASSTHROUGH",
+	// CODEAF_REMOTE_CONTROL overrides the persisted remote_control row: it is a
+	// switch while the feature is new, and a row can set it too.
+	"CODEAF_REMOTE_CONTROL",
+	// CODEAF_REMOTE_DAILY_MB moves the live door's daily allowance of carrier
+	// bytes (internal/livedoor) off its built-in 256 MiB, for an operator
+	// measuring a relay. It is a safety rail's size, not a preference, so it
+	// stays in the environment.
+	"CODEAF_REMOTE_DAILY_MB",
+	// CODEAF_REMOTE_ROAD=relay keeps every remote view on the relay on the
+	// computer that sets it, and CODEAF_REMOTE_STUN replaces the public STUN
+	// servers a direct connection asks for this computer's address (a comma
+	// list, or "off" for none) (internal/directroad). Both are an operator's
+	// off switch and address book while the direct road is new, and the person
+	// has one switch, Remote control, so neither is a row.
+	"CODEAF_REMOTE_ROAD",
+	"CODEAF_REMOTE_STUN",
 }
 
 // Defaults the registry owns beyond the ones config.go already declares.
@@ -1348,16 +1620,26 @@ const (
 	// would genuinely want to see priced first. 0 never asks.
 	DefaultPlanConsentUSD = 100.0
 
-	// DefaultTenureAfter is the clean-firing count a standing charter needs
-	// before it earns tenure.
-	DefaultTenureAfter = 3
+	// DefaultAttribution signs commits, pull requests, issues and comments by
+	// default so work the person did not type is readable as such unless they
+	// turn attribution off.
+	DefaultAttribution = true
 
 	// DefaultAttributionModel names the model in the `Assisted-by` line by
 	// default, because the line is provenance and the model is the part of it
-	// somebody auditing the history later actually wants. The signature itself
-	// has no row and no off: work the person did not type is always readable as
-	// such (internal/exec's AttributionLaw).
+	// somebody auditing the history later actually wants.
 	DefaultAttributionModel = true
+
+	// DefaultIdleHandoff leaves an open chat's hold on the computer that
+	// holds it and keeps remote chats waiting for Move here unless the
+	// person turns idle handoff on.
+	DefaultIdleHandoff = false
+
+	// DefaultRemoteControl keeps remote control off until the person turns it on.
+	DefaultRemoteControl = false
+
+	// DefaultAfiMailTriage keeps live polling off until the person opts in.
+	DefaultAfiMailTriage = false
 
 	// The divider clamps so neither pane can be set into uselessness. The TUI
 	// reads these so the drag, the [ ] nudge, and the sheet agree.
@@ -1449,6 +1731,10 @@ const (
 	// developer's machine is usually theirs.
 	DefaultTaskMinFreeMB = 1536
 
+	// DefaultCellBudgetGB is what internal/cellbudget assumes when nothing
+	// says otherwise: room for a handful of ordinary checkouts.
+	DefaultCellBudgetGB = 20
+
 	// DefaultConsentTimeout is ten seconds of reminder, and it is a different
 	// number from the one above because it is a different KIND of clock. The
 	// task countdown runs toward the permissive answer, so it is kept short
@@ -1480,6 +1766,13 @@ const (
 	// otherwise. The tips retire themselves the moment each is acted on, so the
 	// default costs a veteran one line per gesture they already know, once.
 	DefaultHints = true
+
+	// DefaultUpdateAuto keeps a profile that has never said otherwise on the
+	// newest codeaf. The whole cost is one small release check after the first
+	// frame, and the offer that follows waits in the keys line rather than over
+	// the box — it never blocks a keystroke, and a person who would rather
+	// decide for themselves turns it off once, from the offer or the sheet.
+	DefaultUpdateAuto = true
 )
 
 // Setting is one row: what it is called, what it reads now, and what happens
@@ -1500,9 +1793,9 @@ type Setting struct {
 	// renders it ([Setting.Reading]).
 	//
 	// THE SYMBOLS ATTACH AND THE WORDS DO NOT. `300s`, `60%`, `20m` are one
-	// token in every terminal font, the way the two SettingDuration rows beside
-	// them already read; `1536 MB` and `65536 tok` are two words and read as
-	// two ([unitAttaches] is the whole list).
+	// token in every terminal font, the way a duration reading already reads;
+	// `1536 MB` and `65536 tok` are two words and read as two ([unitAttaches]
+	// is the whole list).
 	//
 	// A ROW WHOSE READING ALREADY CARRIES ITS UNIT LEAVES THIS EMPTY — a
 	// duration writes `20m`, a dollar row writes `$5`, [formatPercent] writes
@@ -1512,8 +1805,8 @@ type Setting struct {
 	// the completeness test can tell them apart.
 	Unit string
 
-	// UnitOne is [Setting.Unit] at exactly one — `1 clean firing` rather than
-	// `1 clean firings`. Empty means the unit reads the same at every number,
+	// UnitOne is [Setting.Unit] at exactly one — `1 level` rather than
+	// `1 levels`. Empty means the unit reads the same at every number,
 	// which is true of every symbol and of `tok`, `MB` and `per core`.
 	UnitOne string
 
@@ -1678,8 +1971,17 @@ func (s Setting) PinnedBy() (string, bool) {
 	if s.Env == "" {
 		return "", false
 	}
+	if s.Key == KeyAfiMailTriage {
+		if _, err := parseBool(afiMailTriageEnvValue()); err != nil {
+			return "", false
+		}
+		return AfiMailTriageEnv, true
+	}
 	if strings.TrimSpace(env.Value(s.Env)) == "" {
 		return "", false
+	}
+	if strings.HasPrefix(s.Env, "CODEAF_") {
+		return env.Spelling(s.Env)
 	}
 	return s.Env, true
 }
@@ -1724,6 +2026,9 @@ type SettingGroup struct {
 // own: the running model slots and the surface's own divider preference.
 type SettingsOptions struct {
 	ProfileDir string
+	// Include omits controls unavailable to the caller from discovery and writes.
+	// Nil keeps the full registry for callers that supply their own presentation.
+	Include func(key string) bool
 
 	// ModelValue and SetModel front the model slots. They stay in the chat
 	// prefs file; the registry does not migrate them.
@@ -1757,19 +2062,6 @@ type SettingsOptions struct {
 	// wiring lane hands in.
 	ModelCost func(slug string) string
 
-	// BackgroundChecks is this machine's own scheduler as internal/standing
-	// drives it: the launchd agent or systemd user timer that runs `codeaf tick`
-	// every [standing.Interval] so standing items are checked with no window
-	// open. It is what the `standing.background` row reads and writes.
-	//
-	// NIL LEAVES THE ROW OUT ALTOGETHER, which is this codebase's law about a
-	// capability that cannot work rather than a shortcut: a Windows host, a
-	// build with no store, a registry built to read defaults out of a profile
-	// nobody has — none of them has a timer to turn on, and a row present and
-	// refusing every write would be a switch wired to nothing. The divider row
-	// is absent for the same reason ([Settings.build]).
-	BackgroundChecks standing.Watch
-
 	// Applied fires after a row is successfully written, so a process holding
 	// its own copy of a value can honor the change without waiting for a
 	// relaunch.
@@ -1790,9 +2082,23 @@ type Settings struct {
 // divider has nowhere to be written without [SettingsOptions.SaveSplitPct], and
 // a read-only divider is not a row somebody can read — it is a control whose
 // only behaviour is to refuse.
+//
+// [SettingsOptions.Include] is the caller's own narrowing, applied after the
+// build: a control the caller cannot offer at all (Run tasks on, in a
+// conversation with no task computers) is left out of discovery and writes
+// alike, rather than listed and refused.
 func NewSettings(options SettingsOptions) *Settings {
 	registry := &Settings{options: options}
 	registry.rows = registry.build()
+	if options.Include != nil {
+		rows := registry.rows[:0]
+		for _, row := range registry.rows {
+			if options.Include(row.Key) {
+				rows = append(rows, row)
+			}
+		}
+		registry.rows = rows
+	}
 	for index := range registry.rows {
 		registry.rows[index].write = registry.announce(registry.rows[index].Key, registry.rows[index].write)
 	}
@@ -1865,8 +2171,8 @@ func ModelSettingKey(slot string) string { return "model." + slot }
 //
 // Within a group the order is how often a person touches a row, not the order
 // the rows were written or the order they happen to persist in: the day's
-// ceiling before the ask-first threshold before the practice carve-out, the
-// conversation model before the two nobody has ever changed. Between groups the
+// ceiling before the ask-first threshold, the conversation model before the two
+// nobody has ever changed. Between groups the
 // order is [SettingCategories]. Nothing here announces either — 15 — the
 // sequence is the sequence.
 func (s *Settings) build() []Setting {
@@ -1884,7 +2190,7 @@ func (s *Settings) build() []Setting {
 		Setting{
 			Key: KeyVisionModel, Category: CategoryModels, Kind: SettingText,
 			Label: "looking", Env: "CODEAF_VISION_MODEL", EmptyLabel: "automatic",
-			Hint: "the model that looks at images. Leave it blank and codeaf picks one that can see. " +
+			Hint: "the model that looks at images. Leave it blank and codeaf looks with the model you chose when it can see, and never picks another one for you. " +
 				"A change lands the next time codeaf starts.",
 			read:  func() string { return VisionModelAt(dir) },
 			write: func(raw string) error { return writeText(dir, KeyVisionModel, raw) },
@@ -1897,8 +2203,7 @@ func (s *Settings) build() []Setting {
 			Key: KeyEffort, Category: CategoryModels, Kind: SettingChoice,
 			Label: "thinking", Choices: EffortChoices,
 			Hint: "how hard the model thinks about your turns and the work you hand out. Auto leaves reasoning to the model. " +
-				"xhigh and max ask for a deeper pass than high, and cost the time they take. " +
-				"A standing item's firings and checks never take this row; only the rung on the item's own card reaches a firing.",
+				"xhigh and max ask for a deeper pass than high, and cost the time they take.",
 			read:  func() string { return EffortWord(DefaultEffortAt(dir)) },
 			write: func(raw string) error { return writeChoice(dir, KeyEffort, raw, EffortChoices) },
 		},
@@ -1933,8 +2238,8 @@ func (s *Settings) build() []Setting {
 		Setting{
 			Key: KeyModelPool, Category: CategoryModels, Kind: SettingChoice,
 			Label: "model pool", Env: "CODEAF_MODEL_POOL", Choices: ModelPoolChoices,
-			Hint: "codeaf picks your models from the public Model Pool, and your runs improve it. " +
-				"On by default: what leaves is computed, text-free numbers under a per-install nonce, " +
+			Hint: "Off by default: no pool judging, recommendations or sharing. Task roles still follow your task-model settings. " +
+				"on: use and contribute computed, text-free numbers under a per-install nonce, " +
 				"never code, prompts or paths. read: use the pool, send nothing. off: neither " +
 				"(CODEAF_MODEL_POOL=off for one run).",
 			read:  func() string { return ModelPoolAt(dir).Mode.String() },
@@ -1958,15 +2263,15 @@ func (s *Settings) build() []Setting {
 		// to paste a replacement or to use a custom endpoint's credential. It masks
 		// like every credential, the environment outranks
 		// it as it always has (apikey.go's resolution order), and a write lands
-		// on the RUNNING session through the surface's Applied hook rather than
-		// waiting for the next launch — the row this was modelled on says "on the
-		// next search" because search reads live; this is the conversation.
+		// on an in-process session through the surface's Applied hook. Linked
+		// engines instead re-read their own profile at a hello or model change,
+		// because credentials must never be pushed through the wire.
 		Setting{
 			Key: KeyAPIKey, Category: CategoryModels, Kind: SettingText, Secret: true,
 			Label: "openrouter key", Env: APIKeyEnv, EmptyLabel: "not set",
-			Hint: "the key codeaf talks to models with. With the default provider, a missing key " +
-				"opens connect openrouter in your browser; paste a replacement here if needed. " +
-				"Set in the shell it outranks this row. A change lands on this conversation at once.",
+			Hint: "the key codeaf talks to models with; paste a replacement here if needed. " +
+				"On OpenRouter, OPENROUTER_API_KEY in the shell outranks this row, and this row outranks OPENAI_API_KEY. " +
+				"A saved change reaches the conversation the next time you open it or switch models.",
 			read:  func() string { return maskCredential(APIKeyAt(dir)) },
 			write: func(raw string) error { return writeCredential(dir, KeyAPIKey, raw, APIKeyAt(dir)) },
 		},
@@ -2045,9 +2350,9 @@ func (s *Settings) build() []Setting {
 				"it is a backstop against a runaway, not a budget — so set it to what " +
 				"you actually want to spend. When the day's calls reach it, new work " +
 				"waits for midnight or for you to raise it here. " +
-				"Say none for no limit. A change lands at the next rail check.",
+				"Say none for no limit. The limit value follows your paired computers; spending against it is counted per computer. A change lands at the next rail check.",
 			read:    func() string { return moneyValue(resolvedDollars(DailyBudgetUSDAt(dir))) },
-			write:   func(raw string) error { return writeDollars(dir, KeyDailyBudget, raw) },
+			write:   func(raw string) error { return writeDailyBudget(dir, raw) },
 			receipt: s.spentTodayReceipt,
 		},
 		Setting{
@@ -2060,33 +2365,22 @@ func (s *Settings) build() []Setting {
 			read:  func() string { return moneyValue(resolvedDollars(PlanConsentUSDAt(dir))) },
 			write: func(raw string) error { return writeDollars(dir, KeyPlanConsent, raw) },
 		},
-		Setting{
-			Key: KeyPracticeBudget, Category: CategorySpending, Kind: SettingDollars,
-			Label: "practice budget", Env: "CODEAF_PRACTICE_BUDGET",
-			EmptyLabel: "practice off",
-			Hint: "the slice of the day reserved for codeaf practicing on itself. When it " +
-				"is spent, practice stops until tomorrow and your own work is untouched. " +
-				"0 is the one money row that does not mean no limit: it turns practice " +
-				"off. A change lands the next time codeaf starts.",
-			read:  func() string { return moneyValue(resolvedDollars(PracticeBudgetUSDAt(dir))) },
-			write: func(raw string) error { return writeDollars(dir, KeyPracticeBudget, raw) },
-		},
 
 		// The two consent rows sit with spending because they answer the same
 		// question about a different currency: what may codeaf do without
 		// stopping to ask you. The dollars are above; the actions are here.
 		Setting{
 			Key: KeyToolApprovalMode, Category: CategorySafety, Kind: SettingChoice,
-			Label: "ask before running", Choices: ToolApprovalModes,
-			Hint: "what happens when the model asks to run a tool: prompt asks you, allow runs it, " +
-				"deny refuses it. Dangerous shell commands are asked about whichever way this is set. " +
+			Label: "tool approvals", Choices: ToolApprovalModes,
+			Hint: "what happens when the model asks to run a tool: ask by default asks you, allow by default runs it, " +
+				"block by default refuses it. Dangerous shell commands are asked about whichever way this is set. " +
 				"A change reaches this conversation straight away, unless the panel says it lands on the next session.",
 			read:  func() string { return ToolApprovalModeAt(dir) },
 			write: func(raw string) error { return writeChoice(dir, KeyToolApprovalMode, raw, ToolApprovalModes) },
 		},
 		Setting{
 			Key: KeyToolApprovals, Category: CategorySafety, Kind: SettingText,
-			Label: "tool approvals", EmptyLabel: "none",
+			Label: "tool exceptions", EmptyLabel: "none",
 			Hint: "exceptions to the answer above, one per tool: `read:allow, bash:prompt`. " +
 				"What you write here changes only the tools you name. Reading files and " +
 				"codeaf's own notes are allowed unless you name them, and everything else " +
@@ -2130,6 +2424,12 @@ func (s *Settings) build() []Setting {
 			Label: "background after", Unit: "s", Hint: BashBackgroundAfterHint,
 			read:  func() string { return strconv.Itoa(BashBackgroundAfterAt(dir)) },
 			write: func(raw string) error { return writeProfileCount(dir, KeyBashBackgroundAfter, raw) },
+		},
+		Setting{
+			Key: KeyFactoryCommandTimeout, Category: CategorySafety, Kind: SettingCount,
+			Label: "factory command limit", Unit: "s", Hint: FactoryCommandTimeoutHint,
+			read:  func() string { return strconv.Itoa(FactoryCommandTimeoutAt(dir)) },
+			write: func(raw string) error { return writeProfileCount(dir, KeyFactoryCommandTimeout, raw) },
 		},
 		Setting{
 			Key: KeyRouting, Category: CategoryModels, Kind: SettingChoice,
@@ -2231,6 +2531,18 @@ func (s *Settings) build() []Setting {
 			read:  func() string { return IconsAt(dir) },
 			write: func(raw string) error { return writeChoice(dir, KeyIcons, raw, IconModes) },
 		},
+		Setting{
+			Key: KeyTeamsShare, Category: CategoryInterface, Kind: SettingChoice,
+			Label: "share teams", Choices: teamsShareChoices,
+			Hint: "Share teams, their members and settings, and recent Traffic as read-only history with your other computers (pairing required). On by default; turning it off on either computer stops sharing.",
+			read: func() string {
+				if TeamsShareAt(dir) {
+					return "on"
+				}
+				return "off"
+			},
+			write: func(raw string) error { return writeChoice(dir, KeyTeamsShare, raw, teamsShareChoices) },
+		},
 		// Before the audit row, because it comes first in the life of a task: this
 		// says what STARTS when you type /task, the audit row says what has to be
 		// true before what started is allowed to land.
@@ -2248,11 +2560,10 @@ func (s *Settings) build() []Setting {
 		Setting{
 			Key: KeyTaskAudit, Category: CategoryTasks, Kind: SettingChoice,
 			Label: "task audit", Choices: TaskAuditModes,
-			Hint: "when on, every task node's work is checked by an independent read-only " +
-				"auditor — it runs the repo's own verification and reads the diff — before " +
-				"anything may merge into your branch. Off trusts the node's own report and " +
-				"merges unaudited. On is the default: the audit is what 'done' means, and it " +
-				"roughly doubles a small task's model cost.",
+			Hint: "when on, a separate read-only checker runs the repository's checks and reads " +
+				"the diff before a task's work may merge into your branch. When off, codeaf " +
+				"trusts the task's own report, merges its work and lands done without this check. " +
+				"On is the default and roughly doubles a small task's model cost.",
 			read:  func() string { return TaskAuditAt(dir) },
 			write: func(raw string) error { return writeChoice(dir, KeyTaskAudit, raw, TaskAuditModes) },
 		},
@@ -2274,12 +2585,8 @@ func (s *Settings) build() []Setting {
 		},
 		Setting{
 			Key: KeyMemoryEnabled, Category: CategoryPractice, Kind: SettingChoice,
-			Label: "memory", Choices: MemoryModes,
-			Hint: "when on, codeaf carries a handful of things across conversations: what you " +
-				"asked it to remember, preferences you stated, corrections you made. A small " +
-				"model decides before each message which of them bear on it, and after each " +
-				"answer whether anything new is worth keeping. Off remembers nothing and makes " +
-				"neither call. On is the default; /memories lists what is kept.",
+			Label: "learn from chats and jobs", Choices: MemoryModes,
+			Hint:  MemoryCostNote + " Off stops automatic learning; nothing saved is deleted, and saved knowledge and /remember stay available. A call already in flight finishes and is billed.",
 			read:  func() string { return MemoryAt(dir) },
 			write: func(raw string) error { return writeChoice(dir, KeyMemoryEnabled, raw, MemoryModes) },
 		},
@@ -2348,12 +2655,29 @@ func (s *Settings) build() []Setting {
 			read:  func() string { return strconv.Itoa(TaskMinFreeMBAt(dir)) },
 			write: func(raw string) error { return writeProfileCount(dir, KeyTaskMinFreeMB, raw) },
 		},
+		Setting{
+			Key: KeyCellBudget, Category: CategoryTasks, Kind: SettingText,
+			Label: "cell disk budget", Unit: "GB", Env: "CODEAF_CELL_BUDGET_GB",
+			Hint: "how much disk the working files of all cells may use together — " + formatNumber(DefaultCellBudgetGB) + " by " +
+				"default, and a fraction such as 0.5 is fine. Over it, `codeaf cell gc` evicts " +
+				"the cells opened longest ago and leaves any a session still holds. 0 stops " +
+				"any explicit collection. Nothing is removed automatically.",
+			read:  func() string { return formatNumber(CellBudgetGBAt(dir)) },
+			write: func(raw string) error { return writeProfileNumber(dir, KeyCellBudget, raw) },
+		},
 		// Which model the work that LEAVES a conversation runs on. It sits with
 		// the countdown and the audit rather than among the model rows for the
 		// reason those two are here: all three are about the work you hand off —
 		// how long you get to redirect it, who checks it, and whose hands it is
 		// in — and none of them is a rule about how this conversation's own calls
 		// are made.
+		Setting{
+			Key: KeyTaskRunsOn, Category: CategoryTasks, Kind: SettingText,
+			Label: "Run tasks on", EmptyLabel: TaskRunsHere,
+			Hint:  "The paired computer for tasks that work in their own copy. Leave it blank for " + TaskRunsHere + ".",
+			read:  func() string { return TaskRunsOnAt(dir) },
+			write: func(raw string) error { return WriteTaskRunsOn(dir, raw) },
+		},
 		Setting{
 			Key: KeyTaskModel, Category: CategoryTasks, Kind: SettingText,
 			Label: "task model", EmptyLabel: "the crew's worker",
@@ -2377,20 +2701,6 @@ func (s *Settings) build() []Setting {
 			receipt: s.spentThisSessionReceipt,
 		},
 
-		Setting{
-			Key: KeyPracticeIdle, Category: CategoryPractice, Kind: SettingDuration,
-			Label: "quiet before practice", Env: "CODEAF_PRACTICE_IDLE",
-			Hint:  "how long the room stays quiet before codeaf starts practicing.",
-			read:  func() string { return formatDuration(resolvedDuration(PracticeIdleAt(dir))) },
-			write: func(raw string) error { return writeDuration(dir, KeyPracticeIdle, raw) },
-		},
-		Setting{
-			Key: KeyBriefAfter, Category: CategoryPractice, Kind: SettingDuration,
-			Label: "arrival brief after", Env: "CODEAF_BRIEF_AFTER",
-			Hint:  "how long you have to be away before codeaf greets you with a summary. 0 always briefs.",
-			read:  func() string { return formatDuration(resolvedDuration(BriefAfterAt(dir))) },
-			write: func(raw string) error { return writeDuration(dir, KeyBriefAfter, raw) },
-		},
 		// THE TWO ROWS THAT ARE NOT THE CREW, AND THEN THE CREW'S THREE PINS.
 		// The tiers are what a person configures for the calls codeaf makes on
 		// its own — the name it gives a session, the check on work a task says is
@@ -2401,7 +2711,7 @@ func (s *Settings) build() []Setting {
 		Setting{
 			Key: KeyTierReflexModel, Category: CategoryModels, Kind: SettingText,
 			Label: "reflex", EmptyLabel: "follows the conversation",
-			Hint: "the near-free model that reads every turn — it decides which remembered " +
+			Hint: "the model that reads every turn — it decides which remembered " +
 				"lines this turn needs and whether the exchange is worth keeping. Routing and " +
 				"extraction, never reasoning. Blank makes it follow the model you are talking to.",
 			read:  func() string { return TierModelAt(dir, ModelTierReflex) },
@@ -2444,6 +2754,15 @@ func (s *Settings) build() []Setting {
 			write: func(raw string) error { return SetCrewPin(dir, crewroute.Planner, raw) },
 		},
 		Setting{
+			Key: KeyKnowledgeModel, Category: CategoryModels, Kind: SettingText,
+			Label: "knowledge", EmptyLabel: "follows your model",
+			Hint: "the model that builds your Library in the background. Blank makes it follow the model you chose; changes apply to the next compilation. Add `:low`, `:medium` or `:high` to set how hard a Library question thinks.",
+			read: func() string { return KnowledgeModelRowAt(dir) },
+			write: func(raw string) error {
+				return writeText(dir, KeyKnowledgeModel, strings.TrimSpace(raw))
+			},
+		},
+		Setting{
 			Key: KeyModelRoles, Category: CategoryModels, Kind: SettingText,
 			Label: "pinned roles", EmptyLabel: "none",
 			Hint: "exceptions to the five rows above, one per role: `title:openai/gpt-5-mini`. " +
@@ -2452,13 +2771,21 @@ func (s *Settings) build() []Setting {
 			write: func(raw string) error { return writeModelRoles(dir, raw) },
 		},
 		Setting{
+			Key: KeyChatModelRotation, Category: CategoryModels, Kind: SettingText,
+			Label: "quick switch models", EmptyLabel: "choose models",
+			Hint:  "your chat model rotation, in click order. Choose models in settings, or write comma-separated model ids. The switch beside your chat model advances through this list; it does not change task models.",
+			read:  func() string { return strings.Join(ChatModelRotationAt(dir), ", ") },
+			write: func(raw string) error { return WriteChatModelRotation(dir, raw) },
+		},
+		Setting{
 			Key: KeyModelFallbacks, Category: CategoryModels, Kind: SettingText,
-			Label: "fallback models", EmptyLabel: "nearest in the catalog",
+			Label: "fallback models", EmptyLabel: "codeaf's default",
 			Hint: "where a conversation goes when your model cannot answer — nothing serving " +
 				"it will take the request, it keeps going quiet mid-reply, or it is being " +
 				"rate limited and will not stop. One or more slugs, comma-separated, first " +
 				"tried first: `openai/gpt-5-mini, anthropic/claude-sonnet-4`. Leave it blank " +
-				"and the nearest same-class model in the catalog is used. The turn says which " +
+				"for codeaf's default: DeepSeek V4.1 Flash with OpenRouter or nothing connected, " +
+				"otherwise a model your connected providers offer. The turn says which " +
 				"one it moved to.",
 			read:  func() string { return ModelFallbacksAt(dir) },
 			write: func(raw string) error { return writeText(dir, KeyModelFallbacks, raw) },
@@ -2526,24 +2853,25 @@ func (s *Settings) build() []Setting {
 			read:  func() string { return ReplyGuardAt(dir) },
 			write: func(raw string) error { return writeChoice(dir, KeyReplyGuard, raw, ReplyGuardModes) },
 		},
+		// THE ROW READS THE SAME WAY UP AS ITS KEY, unlike the hints row above:
+		// `update.auto` on means codeaf keeps itself current, and `auto update` on
+		// is that sentence. It is a row about what this machine does on its own,
+		// so it stands with the practice rows rather than among the rows about
+		// how the surface draws itself. The offer's own "stop asking"
+		// writes through [SaveUpdateAuto], which is this row's writer by another
+		// door.
 		Setting{
-			Key: KeyTenureAfter, Category: CategoryPractice, Kind: SettingCount,
-			Label: "tenure after", Unit: "clean firings", UnitOne: "clean firing", Env: "CODEAF_TENURE_AFTER",
-			Hint:  "how many clean firings a standing charter needs before it earns tenure.",
-			read:  func() string { return strconv.Itoa(TenureAfterAt(dir)) },
-			write: func(raw string) error { return writeTenure(dir, raw) },
+			Key: KeyUpdateAuto, Category: CategoryPractice, Kind: SettingBool,
+			Label: "auto update",
+			Hint: "keeps a released codeaf current: a newer stable release installs as codeaf opens, then codeaf starts on it. " +
+				"When that cannot finish quickly, the offer waits in the keys line for about ten seconds and installs in the background. " +
+				"Dev, staging, rc and source builds are never updated on their own. " +
+				"Off, installation is manual — nothing is installed until you run /update — and codeaf " +
+				"still checks once and names a new release (CODEAF_NO_UPDATE_CHECK=1 makes no request at all).",
+			read:  func() string { return formatBool(UpdateAutoAt(dir)) },
+			write: func(raw string) error { return writeBool(dir, KeyUpdateAuto, raw) },
 		},
 	)
-
-	// THE SECOND ROW THAT IS NOT ALWAYS BUILT, on the divider's law below and
-	// for a plainer reason: on a machine with no timer to install there is
-	// nothing for this switch to switch. A Windows host, a registry built over
-	// a profile that exists only to read defaults out of, a caller that never
-	// opened a standing store — each of them gets a sheet without the row
-	// rather than a row that reads nothing and refuses every write.
-	if s.options.BackgroundChecks != nil {
-		rows = append(rows, s.backgroundRow(s.options.BackgroundChecks))
-	}
 
 	// THE ONE ROW THAT IS NOT ALWAYS BUILT, and it is the exception
 	// [NewSettings] names: a missing seam makes a row read-only, except where
@@ -2624,11 +2952,10 @@ func (s *Settings) build() []Setting {
 			read:  func() string { return formatBool(DraftPersistAt(dir)) },
 			write: func(raw string) error { return writeBool(dir, KeyDraftPersist, raw) },
 		},
-		// THE ROW READS THE OTHER WAY UP FROM ITS KEY. `ui.hints` persists
-		// whether tips are SHOWN, and keeps doing so — a persisted identifier keeps
-		// its bytes — while the row a person reads is `disable hints`, off by
-		// default (the owner's word for it, 2026-09-22). The inversion lives here,
-		// once, so the chat's settings panel and `codeaf config` cannot disagree.
+		// THE ROW READS THE OTHER WAY UP FROM ITS KEY. `ui.hints` persists whether tips are
+		// SHOWN, and keeps doing so — a persisted identifier keeps its bytes — while the row a
+		// person reads is `disable hints`, off by default. The inversion lives here, once, so
+		// the chat's settings panel and `codeaf config` cannot disagree.
 		Setting{
 			Key: KeyHints, Category: CategoryInterface, Kind: SettingBool,
 			Label: "disable hints",
@@ -2643,16 +2970,43 @@ func (s *Settings) build() []Setting {
 			},
 		},
 		Setting{
+			Key: KeyAttribution, Category: CategoryInterface, Kind: SettingBool,
+			Label: "attribution", Env: "CODEAF_ATTRIBUTION",
+			Hint:  AttributionHint,
+			read:  func() string { return formatBool(AttributionAt(dir)) },
+			write: func(raw string) error { return writeBool(dir, KeyAttribution, raw) },
+		},
+		Setting{
 			Key: KeyAttributionModel, Category: CategoryInterface, Kind: SettingBool,
 			Label: "model in commits", Env: "CODEAF_ATTRIBUTION_MODEL",
-			// ONE SHORT SENTENCE, AND IT IS THE TWO LINES. The signature itself is
-			// not a row any more — codeaf always signs what it writes — so the only
-			// thing left to choose is whether the `Assisted-by` line names the
+			// ONE SHORT SENTENCE, AND IT IS THE TWO LINES. When attribution is
+			// on, this row chooses whether the `Assisted-by` line names the
 			// model, and the hint shows both answers rather than describing them.
 			// internal/exec's test holds these bytes to the line exec writes.
 			Hint:  AttributionModelHint,
 			read:  func() string { return formatBool(AttributionModelAt(dir)) },
 			write: func(raw string) error { return writeBool(dir, KeyAttributionModel, raw) },
+		},
+		Setting{
+			Key: KeyIdleHandoff, Category: CategoryInterface, Kind: SettingBool,
+			Label: "idle handoff", Env: "CODEAF_IDLE_HANDOFF",
+			Hint:  IdleHandoffHint,
+			read:  func() string { return formatBool(IdleHandoffAt(dir)) },
+			write: func(raw string) error { return writeBool(dir, KeyIdleHandoff, raw) },
+		},
+		Setting{
+			Key: KeyRemoteControl, Category: CategoryInterface, Kind: SettingBool,
+			Label: "Remote control", Env: "CODEAF_REMOTE_CONTROL",
+			Hint:  RemoteControlHint,
+			read:  func() string { return formatBool(RemoteControlAt(dir)) },
+			write: func(raw string) error { return writeBool(dir, KeyRemoteControl, raw) },
+		},
+		Setting{
+			Key: KeyAfiMailTriage, Category: CategoryInterface, Kind: SettingBool,
+			Label: "Afi mail triage", Env: AfiMailTriageEnv,
+			Hint:  AfiMailTriageHint,
+			read:  func() string { return formatBool(AfiMailTriageAt(dir)) },
+			write: func(raw string) error { return writeBool(dir, KeyAfiMailTriage, raw) },
 		},
 		// The ssh carrier is local surface policy, so its overrides live beside
 		// the other interface choices. Keeping them in the registry matters more
@@ -2694,6 +3048,13 @@ func (s *Settings) build() []Setting {
 		},
 	)
 	rows = append(rows, teamRows(dir)...)
+	// THE RESPONSE PATIENCE ROW IS REGISTERED LAST, which makes it the last row of
+	// the Models tab and moves no row above it: a row added in the middle of a
+	// tab shifts every row under it, and the panel's own tests (and a person's
+	// muscle memory) count down from the model row. The tab is a filter over this
+	// list in order, so where it is registered is only where it lands inside its
+	// own tab.
+	rows = append(rows, responsePatienceSetting(dir))
 	return rows
 }
 
@@ -2722,9 +3083,8 @@ const noLimitWord = NoLimitWord
 // A row whose figure is zero returns NOTHING, which hands the reading to
 // [Setting.EmptyLabel] — the mechanism every other kind of row already uses for
 // its off state, and the one place each rail's own word for zero is written
-// down: `no limit` on the day and the conversation, `never asks` on the consent
-// gate, `practice off` on the carve-out, whose zero switches practice off rather
-// than uncapping it. Two things follow for free, and both are the reason it is
+// down: `no limit` on the day and the conversation, and `never asks` on the
+// consent gate. Two things follow for free, and both are the reason it is
 // spelled this way rather than as a second receipt:
 //
 //   - THE EDIT BOX OPENS EMPTY on a row that holds nothing. Every surface
@@ -2771,7 +3131,7 @@ func SpentFigure(usd float64) string {
 // MoneyFloor is the smallest amount any surface writes as a figure: a hundredth
 // of a cent, four places after the point. It is the number [SubCent] compares
 // against AND the number it prints, so it is spelled once.
-const MoneyFloor = 0.0001
+const MoneyFloor = money.Floor
 
 // SubCent is how a positive amount SMALLER THAN A CENT is written, everywhere.
 //
@@ -2783,10 +3143,7 @@ const MoneyFloor = 0.0001
 // was spent, which is the emptiness law's failure turned inside out. Every
 // sub-cent figure is written here now, and the floor never rounds to a lie.
 func SubCent(usd float64) string {
-	if usd < MoneyFloor/2 {
-		return "<" + fmt.Sprintf("$%.4f", MoneyFloor)
-	}
-	return fmt.Sprintf("$%.4f", usd)
+	return money.SubCent(usd)
 }
 
 // spentTodayReceipt is the day's spend beside the day's ceiling (13). Nil seam
@@ -2965,65 +3322,6 @@ func modelSlotReading(options SettingsOptions, slot ModelSlot) string {
 	return strings.TrimSpace(value)
 }
 
-// backgroundRow is the `background checks` switch.
-//
-// WHAT IT READS IS DERIVED FROM THE MACHINE AND NEVER FROM THE FILE. The value
-// on disk is what the person last asked for; whether anything is actually
-// checking is a definition on this host, and [standing.Timer.Status] answers it
-// by reading that definition's own bytes. A row that read the file would say
-// `on` over a timer somebody removed with launchctl, in the one place a person
-// went to check — so the file's answer is used for exactly one thing, the
-// launch repair, and never for the sentence in front of you.
-//
-// A status that cannot be read renders as NOTHING, which is the emptiness law:
-// a switch that guessed would be worse than a switch that admits it does not
-// know.
-func (s *Settings) backgroundRow(watch standing.Watch) Setting {
-	dir := s.options.ProfileDir
-	return Setting{
-		Key: KeyStandingBackground, Category: CategoryPractice, Kind: SettingChoice,
-		Label: "background checks", Choices: BackgroundModes,
-		Hint: "whether reminders, watches and routines are checked when no codeaf window " +
-			"is open. On installs one small timer under your own login that runs " +
-			"`codeaf tick` every " + standing.IntervalWords() + " — a launchd agent called " +
-			standing.DarwinTickLabel + " on a Mac, a systemd user timer called " +
-			standing.LinuxTickTimer + " on Linux — and on is the default. Off removes it, and " +
-			"then things are checked only while a window is open. Either way nothing runs " +
-			"while the machine is asleep, and nothing runs when you are not logged in.",
-		read: func() string {
-			status, err := watch.Status()
-			if err != nil {
-				return ""
-			}
-			if status.Installed {
-				return BackgroundOn
-			}
-			return BackgroundOff
-		},
-		write: func(raw string) error {
-			value := strings.ToLower(strings.TrimSpace(raw))
-			if value == "" {
-				value = DefaultBackground
-			}
-			if value != BackgroundOn && value != BackgroundOff {
-				return fmt.Errorf("pick one of: %s", strings.Join(BackgroundModes, ", "))
-			}
-			// THE ANSWER IS WRITTEN DOWN BEFORE THE MACHINE IS TOUCHED, which is
-			// the law the first-item notice keeps too (internal/session's
-			// tools_standing.go): a person whose install half-worked is somebody
-			// this build knows what they asked for, rather than somebody it
-			// quietly does the opposite for at the next launch.
-			if err := writeProfileValue(dir, KeyStandingBackground, value); err != nil {
-				return err
-			}
-			if value == BackgroundOff {
-				return watch.Uninstall(context.Background())
-			}
-			return watch.Install(context.Background())
-		},
-	}
-}
-
 func (s *Settings) splitRow() Setting {
 	options := s.options
 	row := Setting{
@@ -3152,63 +3450,36 @@ func PlanConsentUSDAt(profileDir string) (float64, error) {
 	return DefaultPlanConsentUSD, nil
 }
 
-// PracticeBudgetUSDAt resolves the daily self-practice carve-out.
-func PracticeBudgetUSDAt(profileDir string) (float64, error) {
-	if raw := strings.TrimSpace(env.Get("CODEAF_PRACTICE_BUDGET")); raw != "" {
-		return validateDailyBudgetValue(raw, "CODEAF_PRACTICE_BUDGET")
-	}
-	if value, ok := persistedFloat(profileDir, KeyPracticeBudget); ok && value >= 0 {
-		return value, nil
-	}
-	return DefaultPracticeBudgetUSD, nil
-}
-
-// PracticeIdleAt resolves the quiet period before self-practice.
-func PracticeIdleAt(profileDir string) (time.Duration, error) {
-	return durationAt(profileDir, "CODEAF_PRACTICE_IDLE", KeyPracticeIdle, DefaultPracticeIdle)
-}
-
-// BriefAfterAt resolves the absence that earns an arrival brief.
-func BriefAfterAt(profileDir string) (time.Duration, error) {
-	return durationAt(profileDir, "CODEAF_BRIEF_AFTER", KeyBriefAfter, DefaultBriefAfter)
-}
-
-func durationAt(profileDir, envName, key string, fallback time.Duration) (time.Duration, error) {
-	if raw := strings.TrimSpace(env.Value(envName)); raw != "" {
-		value, err := time.ParseDuration(raw)
-		if err != nil || value < 0 {
-			return 0, fmt.Errorf("%s: want a non-negative duration, got %q", envName, raw)
-		}
-		return value, nil
-	}
-	if value, ok := persistedDuration(profileDir, key); ok {
-		return value, nil
-	}
-	return fallback, nil
-}
-
-// TenureAfterAt resolves the clean-firing count that earns a charter tenure.
-func TenureAfterAt(profileDir string) int {
-	if raw := strings.TrimSpace(env.Get("CODEAF_TENURE_AFTER")); raw != "" {
-		if value, err := strconv.Atoi(raw); err == nil && value > 0 {
-			return value
-		}
-		return DefaultTenureAfter
-	}
-	if value, ok := persistedInt(profileDir, KeyTenureAfter); ok && value > 0 {
-		return value
-	}
-	return DefaultTenureAfter
-}
-
-// The two resolvers that used to sit here — practice_demand_pct and
-// propose_new_skills — are gone with their rows. Nothing in this build read
+// The resolvers that used to sit here — practice_demand_pct and
+// propose_new_skills, and later the v1 scheduler's four (the practice budget
+// and its quiet period, the arrival brief's absence, and tenure) — are gone
+// with their rows. Nothing in this build read
 // either one: the value was resolved, copied onto a Config field, and never
 // looked at again, so the sheet was offering a person a dial wired to nothing.
 // 5.20 is that an affordance which does nothing must not be offered as though
 // it does, and the fix for a knob with no reader is to delete the knob, not to
 // leave it turning. When the learning loop that wants them lands it brings its
 // own rows, and the completeness gate will make sure of it.
+
+// AttributionHint is the `attribution` row's hint: what codeaf signs when the
+// row is on, and what it leaves unmarked when the row is off.
+const AttributionHint = "On, codeaf signs the commits, pull requests, issues and comments it writes; off, it adds no marks."
+
+// AttributionAt resolves whether codeaf signs the commits, pull requests,
+// issues and comments it writes. A malformed pin reads as the default rather
+// than refusing a launch over a toggle.
+func AttributionAt(profileDir string) bool {
+	if raw := strings.TrimSpace(env.Get("CODEAF_ATTRIBUTION")); raw != "" {
+		if value, err := parseBool(raw); err == nil {
+			return value
+		}
+		return DefaultAttribution
+	}
+	if value, ok := persistedBool(profileDir, KeyAttribution); ok {
+		return value
+	}
+	return DefaultAttribution
+}
 
 // AttributionModelHint is the `attribution.model` row's hint: what the line
 // says with the row on, and what it says with the row off.
@@ -3239,6 +3510,156 @@ func AssistedByModelAt(profileDir, model string) string {
 		return ""
 	}
 	return model
+}
+
+// IdleHandoffHint is the `idle_handoff` row's hint: what happens when an open
+// shared chat goes idle with the row on, and what happens with it off. It never
+// says "pair": that word is how a person searching settings finds the Devices
+// tab, and a General row matching it took the search there instead.
+const IdleHandoffHint = "On, an idle chat shared with your other computers releases its hold after upload and free shared chats open here without asking; off, open chats keep their hold and remote chats wait for Move here."
+
+// IdleHandoffAt resolves whether an idle chat on a paired computer releases its
+// hold to the relay after upload and whether free shared chats auto-open. A
+// malformed pin reads as the default rather than refusing a launch over a toggle.
+func IdleHandoffAt(profileDir string) bool {
+	if raw := strings.TrimSpace(env.Get("CODEAF_IDLE_HANDOFF")); raw != "" {
+		if value, err := parseBool(raw); err == nil {
+			return value
+		}
+		return DefaultIdleHandoff
+	}
+	if value, ok := persistedBool(profileDir, KeyIdleHandoff); ok {
+		return value
+	}
+	return DefaultIdleHandoff
+}
+
+// RemoteControlHint is the `remote_control` row's hint: what turning remote
+// control on allows another computer of the person's to do.
+const RemoteControlHint = "lets another computer of yours open this computer's running chats and, if you allow it, type into them. Off until you turn it on."
+
+// RemoteControlOn reports whether another computer of this person's may open
+// this computer's running chats and, when permitted, type into them.
+func RemoteControlOn() bool {
+	return RemoteControlAt(ProfileDir())
+}
+
+// RemoteControlAt resolves KeyRemoteControl for profileDir with precedence:
+// CODEAF_REMOTE_CONTROL (when a valid boolean) > persisted row > off.
+func RemoteControlAt(profileDir string) bool {
+	if raw := strings.TrimSpace(env.Get("CODEAF_REMOTE_CONTROL")); raw != "" {
+		if value, err := parseBool(raw); err == nil {
+			return value
+		}
+	}
+	if value, ok := persistedBool(profileDir, KeyRemoteControl); ok {
+		return value
+	}
+	return DefaultRemoteControl
+}
+
+// AfiMailTriageEnv pins live mail triage on or off for this engine run.
+const AfiMailTriageEnv = "CODEAF_AFI_BRAIN"
+
+// AfiMailTriageHint describes what the background reader sends and where.
+const AfiMailTriageHint = "Reads the sender, recipients, subject and text of new mail in the background and sends them to the model Afi uses (the afi role), through OpenRouter or your local model, to sort and summarize it. Off until you turn it on."
+
+// AfiMailTriageOn reports whether live mail triage is on for this profile.
+func AfiMailTriageOn() bool { return AfiMailTriageAt(ProfileDir()) }
+
+// AfiMailTriageAt uses a valid environment pin first, then the saved choice.
+func AfiMailTriageAt(profileDir string) bool {
+	if value, err := parseBool(afiMailTriageEnvValue()); err == nil {
+		return value
+	}
+	if value, ok := persistedBool(profileDir, KeyAfiMailTriage); ok {
+		return value
+	}
+	return DefaultAfiMailTriage
+}
+
+func afiMailTriageEnvValue() string {
+	// The host has always used the exact launch switch. An opt-in must come
+	// from that switch or a saved choice in the profile.
+	if name, ok := env.Spelling(AfiMailTriageEnv); ok && name == AfiMailTriageEnv {
+		return env.Get(AfiMailTriageEnv)
+	}
+	return ""
+}
+
+// The two STUN servers a direct connection asks for this computer's public
+// address by default. Cloudflare comes first because the same company already
+// carries the hosted relay, and Google comes second so one dead server cannot
+// silently turn off direct connections across two networks. A STUN server is
+// told only that an app on some public address asked for its mapping.
+const (
+	DefaultRemoteSTUNPrimary   = "stun:stun.cloudflare.com:3478"
+	DefaultRemoteSTUNSecondary = "stun:stun.l.google.com:19302"
+
+	// remoteSTUNPort is the port a STUN entry without one means.
+	remoteSTUNPort = "3478"
+)
+
+// RemoteRoadRelayOnly reports whether CODEAF_REMOTE_ROAD=relay keeps every
+// remote view on the relay on this computer: it offers no direct connection,
+// refuses any offer, and contacts no STUN server. Unset, or any other value,
+// leaves the road automatic. It is operator plumbing and not a Settings row,
+// because a person who wants less than direct has the Remote control switch.
+func RemoteRoadRelayOnly() bool {
+	return strings.EqualFold(strings.TrimSpace(env.Get("CODEAF_REMOTE_ROAD")), "relay")
+}
+
+// RemoteSTUN is the list of STUN server URLs a direct connection may ask, in
+// the order to prefer them, each spelled stun:host:port. CODEAF_REMOTE_STUN
+// replaces the defaults with a comma-separated list of host:port or stun: URLs,
+// and the single word "off" means none, so only addresses on a shared network
+// are offered. An entry that is not a usable STUN address is dropped, and a
+// value with no usable entry at all is read as unset, so a typo cannot turn off
+// direct connections across networks without saying "off".
+//
+// NO TURN SERVER IS EVER ACCEPTED HERE: a turn: or turns: entry is dropped. A
+// relayed media server would carry the bytes of a person's chats through a third
+// company, and the relay this program already has is the only road that does.
+func RemoteSTUN() []string {
+	raw := strings.TrimSpace(env.Get("CODEAF_REMOTE_STUN"))
+	if strings.EqualFold(raw, "off") {
+		return []string{}
+	}
+	var servers []string
+	for _, entry := range strings.Split(raw, ",") {
+		if url, ok := remoteSTUNEntry(entry); ok && !slices.Contains(servers, url) {
+			servers = append(servers, url)
+		}
+	}
+	if len(servers) == 0 {
+		return []string{DefaultRemoteSTUNPrimary, DefaultRemoteSTUNSecondary}
+	}
+	return servers
+}
+
+// remoteSTUNEntry normalises one entry of CODEAF_REMOTE_STUN to stun:host:port.
+func remoteSTUNEntry(entry string) (string, bool) {
+	entry = strings.TrimSpace(entry)
+	if entry == "" || strings.ContainsAny(entry, " \t/?#@") {
+		return "", false
+	}
+	if scheme, rest, found := strings.Cut(entry, ":"); found && strings.EqualFold(scheme, "stun") {
+		entry = rest
+	} else if found && (strings.EqualFold(scheme, "turn") || strings.EqualFold(scheme, "turns") || strings.EqualFold(scheme, "stuns")) {
+		return "", false
+	}
+	host, port, err := net.SplitHostPort(entry)
+	if err != nil {
+		// A bare host, or a bare IPv6 address, means the default port.
+		host, port = strings.Trim(entry, "[]"), remoteSTUNPort
+	}
+	if host == "" || port == "" {
+		return "", false
+	}
+	if number, err := strconv.Atoi(port); err != nil || number < 1 || number > 65535 {
+		return "", false
+	}
+	return "stun:" + net.JoinHostPort(host, port), true
 }
 
 // HistoryEnabledAt resolves whether the v3 chat surface records what was typed
@@ -3315,6 +3736,24 @@ func HintsAt(profileDir string) bool {
 	return DefaultHints
 }
 
+// UpdateAutoAt resolves whether codeaf checks for and installs a new release on
+// its own, default on. A row that will not parse reads as the default rather
+// than as off, for [HintsAt]'s reason: a garbled row must not silently stop a
+// person's codeaf from being kept current.
+func UpdateAutoAt(profileDir string) bool {
+	if value, ok := persistedBool(profileDir, KeyUpdateAuto); ok {
+		return value
+	}
+	return DefaultUpdateAuto
+}
+
+// SaveUpdateAuto writes the row from a door that is not the sheet — the offer's
+// own "stop asking" answer — through the same writer the row's own does, so
+// there is one validation and one place the value lives.
+func SaveUpdateAuto(profileDir string, on bool) error {
+	return writeBool(profileDir, KeyUpdateAuto, formatBool(on))
+}
+
 // DocumentEngineAt resolves the document-reading rung.
 func DocumentEngineAt(profileDir string) (string, error) {
 	if raw := strings.TrimSpace(env.Get("CODEAF_DOC_ENGINE")); raw != "" {
@@ -3342,19 +3781,6 @@ func VisionModelAt(profileDir string) string {
 		return strings.TrimSpace(value)
 	}
 	return ""
-}
-
-// InstallPersistedEnv exports the persisted value of every knob whose only
-// reader is the process environment, so a choice made in the sheet survives a
-// relaunch without a second lookup path. A variable the user actually set is
-// never overwritten — the environment still wins.
-func InstallPersistedEnv(profileDir string) {
-	if strings.TrimSpace(env.Get("CODEAF_TENURE_AFTER")) != "" {
-		return
-	}
-	if value, ok := persistedInt(profileDir, KeyTenureAfter); ok && value > 0 {
-		_ = os.Setenv("CODEAF_TENURE_AFTER", strconv.Itoa(value))
-	}
 }
 
 // ── the web-search rows ─────────────────────────────────────────────────────
@@ -3668,16 +4094,25 @@ func knownDocumentEngine(engine string) bool {
 // absent setting uses YOLO; an unrecognised persisted value still asks, so a
 // garbled setting does not widen a previously selected posture.
 func ToolApprovalModeAt(profileDir string) string {
-	if value, ok := persistedString(profileDir, KeyToolApprovalMode); ok {
+	values, err := ReadProfileApprovalConfig(profileDir)
+	if err != nil {
+		return "prompt"
+	}
+	return toolApprovalMode(values, DefaultToolApprovalMode)
+}
+
+func toolApprovalMode(values map[string]json.RawMessage, fallback string) string {
+	encoded, found := values[KeyToolApprovalMode]
+	if !found {
+		return fallback
+	}
+	var value string
+	if err := json.Unmarshal(encoded, &value); err == nil {
 		if mode := strings.ToLower(strings.TrimSpace(value)); knownToolApprovalMode(mode) {
 			return mode
 		}
-		return "prompt"
 	}
-	if _, found := persistedValue(profileDir, KeyToolApprovalMode); found {
-		return "prompt"
-	}
-	return DefaultToolApprovalMode
+	return "prompt"
 }
 
 // HeadlessToolApprovalModeAt requires an explicit setting to open an unwatched gate.
@@ -3692,13 +4127,11 @@ func HeadlessToolApprovalModeAt(workspace, profileDir string) (string, error) {
 	} else if found {
 		return project.ResolveString(profileDir, KeyToolApprovalMode)
 	}
-	if _, found := persistedValue(profileDir, KeyToolApprovalMode); found {
-		if _, text := persistedString(profileDir, KeyToolApprovalMode); !text {
-			return "prompt", nil
-		}
-		return ToolApprovalModeAt(profileDir), nil
+	values, err := ReadProfileApprovalConfig(profileDir)
+	if err != nil {
+		return "", err
 	}
-	return "prompt", nil
+	return toolApprovalMode(values, "prompt"), nil
 }
 
 // GuardianAt resolves whether a small model answers a tool prompt before the
@@ -3899,14 +4332,50 @@ func TaskStartAt(profileDir string) string {
 	return DefaultTaskStart
 }
 
-// MemoryAt resolves the memory row to its word, default on.
+// MemoryAt resolves the learning switch, retaining an explicit saved choice.
 func MemoryAt(profileDir string) string {
-	if value, ok := persistedString(profileDir, KeyMemoryEnabled); ok {
-		if value = strings.TrimSpace(value); value != "" {
-			return value
-		}
+	enabled, _ := MemorySettingAt(profileDir)
+	if enabled {
+		return MemoryOn
 	}
-	return DefaultMemory
+	return MemoryOff
+}
+
+// MemorySettingAt reads saved words and booleans, and whether one was saved.
+func MemorySettingAt(profileDir string) (enabled, saved bool) {
+	values, err := readProfileConfigStrict(profileDir)
+	if err != nil {
+		return false, false
+	}
+	raw, present := values[KeyMemoryEnabled]
+	if !present {
+		return DefaultMemory == MemoryOn, false
+	}
+	var value any
+	if json.Unmarshal(raw, &value) != nil {
+		return false, false
+	}
+	switch choice := value.(type) {
+	case string:
+		switch strings.TrimSpace(choice) {
+		case MemoryOn:
+			return true, true
+		case MemoryOff:
+			return false, true
+		}
+	case bool:
+		return choice, true
+	}
+	return false, false
+}
+
+// WriteMemoryEnabled saves an explicit choice through the shared profile writer.
+func WriteMemoryEnabled(profileDir string, enabled bool) error {
+	word := MemoryOff
+	if enabled {
+		word = MemoryOn
+	}
+	return writeProfileValue(profileDir, KeyMemoryEnabled, word)
 }
 
 // PromptProfileAt resolves the prompt-profile row to its word: the environment
@@ -3936,33 +4405,9 @@ func PromptProfileAt(profileDir string) string {
 	return DefaultPromptProfile
 }
 
-// MemoryEnabledAt is [MemoryAt] as the bool the v3 door reads before it opens a
-// brain at all: memory off is a session handed no store, which is what makes
-// "no block and no calls" a property of the wiring rather than a branch every
-// caller has to remember (internal/session's memory.go states the law).
+// MemoryEnabledAt reads automatic learning live; saved lines remain readable.
 func MemoryEnabledAt(profileDir string) bool {
 	return MemoryAt(profileDir) == MemoryOn
-}
-
-// BackgroundChecksAt resolves the background-checks row to its word, default
-// on. It is the person's INTENT and not a reading of the machine: what the
-// settings row shows is derived from the timer ([Settings.build]), and this is
-// what the row was last told.
-func BackgroundChecksAt(profileDir string) string {
-	if value, ok := persistedString(profileDir, KeyStandingBackground); ok {
-		if value = strings.TrimSpace(value); value != "" {
-			return value
-		}
-	}
-	return DefaultBackground
-}
-
-// BackgroundChecksWantedAt is [BackgroundChecksAt] as the bool the launch reads
-// before it repairs a timer that has drifted off a program that moved
-// (cmd/codeaf's chatv3_process.go). A person who turned the row off is a person
-// whose machine must stay as they left it.
-func BackgroundChecksWantedAt(profileDir string) bool {
-	return BackgroundChecksAt(profileDir) == BackgroundOn
 }
 
 // ToolApprovalsAt resolves the per-tool exceptions as the person wrote them.
@@ -4005,12 +4450,9 @@ func ParseToolApprovals(raw string) (map[string]string, error) {
 // so the calls that ride those tiers outside a task follow the crew without a
 // second place to set it.
 //
-// THE OTHER TWO ROWS KEEP THE RULE THEY HAVE ALWAYS HAD: UNSET AND CLEARED ARE
-// DIFFERENT ANSWERS. A profile that has never held the key gets this build's
-// own near-free model ([DefaultReflexModel], [DefaultLowModel]), because a call
-// made twice a turn is a bill nobody agreed to; a row somebody emptied ON
-// PURPOSE reads empty and follows the conversation, because refusing to let
-// them turn it off would make a default into a rule.
+// THE OTHER TWO ROWS ARE THE PERSON'S OR NOBODY'S. A row somebody wrote is
+// returned as written; a row never written, or emptied, is empty, and every
+// call on it follows the model the person chose ([roles.Resolve]'s floor).
 //
 // The value may carry a level (`moonshotai/kimi-k3:low`) and IS RETURNED WHOLE.
 // Splitting is [roles.SplitEffort]'s job at the point of resolution, because a
@@ -4033,16 +4475,6 @@ func tierKeyFor(tier string) string {
 		return KeyTierMastermindModel
 	}
 	return KeyTierLowModel
-}
-
-// builtinTierModel is the build's own model for the two rows that are not crew
-// seats. A crew seat's tier has none — it is routed — and reads the small-work
-// model only if a caller asks for a tier word this build does not know.
-func builtinTierModel(tier string) string {
-	if tier == ModelTierReflex {
-		return DefaultReflexModel
-	}
-	return DefaultLowModel
 }
 
 // ModelRolesAt resolves the per-role pins as the person wrote them.
@@ -4144,12 +4576,19 @@ func RetiredPinNote(raw string) string {
 	return fmt.Sprintf("%s are no longer roles — those pins are ignored", strings.Join(dropped, " and "))
 }
 
-// ModelFallbacksAt resolves the fallback chain as the person wrote it.
+// DefaultFallbackModel is the shared default for chats, teams and factory stages.
+const DefaultFallbackModel = "deepseek/deepseek-v4.1-flash"
+
+// ModelFallbacksAt resolves an explicit chain, or the shared default when blank.
+// The shared default is kept while OpenRouter is connected or a connected
+// service lists it; a profile without OpenRouter falls back to another model its
+// own providers offer, or names the conversation's model when they offer only
+// that one, which keeps a failed reply on it ([ReachableDefaultAt]).
 func ModelFallbacksAt(profileDir string) string {
-	if value, ok := persistedString(profileDir, KeyModelFallbacks); ok {
+	if value, ok := persistedString(profileDir, KeyModelFallbacks); ok && strings.TrimSpace(value) != "" && strings.TrimSpace(value) != "nearest in the catalog" {
 		return strings.TrimSpace(value)
 	}
-	return ""
+	return DefaultFallbackAt(profileDir)
 }
 
 // ParseModelFallbacks reads the row into an ordered list of model slugs.
@@ -4221,7 +4660,7 @@ func ResponseLimitsAt(profileDir string) taxonomy.Limits {
 // ── WHAT N MEANS CHANGED, AND THE ROW DID NOT ───────────────────────────────
 //
 // It was a count of sends and it is a MULTIPLIER ON THE DEADLINE
-// (docs/design/recovery/DESIGN.md §4, [taxonomy.Limits.Patience]): `3` is three
+// : `3` is three
 // times the role's own give-up — four and a half minutes on a conversation's
 // turn rather than ninety seconds — and never three identical requests. The key
 // keeps its name because the QUESTION a person is answering when they turn it is
@@ -4330,6 +4769,23 @@ func TaskMinFreeMBAt(profileDir string) int {
 	return minFreeMB
 }
 
+// CellBudgetGBAt resolves the cells' disk budget in gibibytes, fractions
+// allowed (0.5 is half a gibibyte): the environment pin, then the persisted row,
+// then the default. An unreadable pin is the default rather than an error, so a
+// typo cannot lift the budget. 0 is no limit.
+func CellBudgetGBAt(profileDir string) float64 {
+	if raw := strings.TrimSpace(env.Get("CODEAF_CELL_BUDGET_GB")); raw != "" {
+		if value, err := parseNumber(raw); err == nil {
+			return value
+		}
+		return DefaultCellBudgetGB
+	}
+	if value, ok := persistedFloat(profileDir, KeyCellBudget); ok && value >= 0 {
+		return value
+	}
+	return DefaultCellBudgetGB
+}
+
 // TaskAdmissionLimitsAt overlays current persisted ceilings on the caller's
 // startup values. Missing keys preserve those values, including explicit zero.
 // Both settings come from one read so a newly created gate sees one profile.
@@ -4358,6 +4814,27 @@ func TaskModelAt(profileDir string) string {
 		return strings.TrimSpace(value)
 	}
 	return ""
+}
+
+// TaskRunsOnAt reads the stable placement preference. A removed device is
+// resolved to this computer by the session against its current roster.
+func TaskRunsOnAt(profileDir string) string {
+	value, _ := persistedString(profileDir, KeyTaskRunsOn)
+	return strings.TrimSpace(value)
+}
+
+// WriteTaskRunsOn accepts only a device identity. The computer picker resolves
+// shown names before reaching this writer, keeping renames harmless.
+func WriteTaskRunsOn(profileDir, raw string) error {
+	value := strings.TrimSpace(raw)
+	if value != "" {
+		hexID, ok := strings.CutPrefix(value, "dev_")
+		_, err := hex.DecodeString(hexID)
+		if !ok || len(hexID) != 32 || err != nil {
+			return fmt.Errorf("choose a paired computer or %s", TaskRunsHere)
+		}
+	}
+	return writeText(profileDir, KeyTaskRunsOn, value)
 }
 
 // ConsentTimeoutAt resolves the approval countdown, in seconds. 0 is a clock
@@ -4569,14 +5046,6 @@ func writeDollars(profileDir, key, raw string) error {
 		return err
 	}
 	return writeProfileValue(profileDir, key, value)
-}
-
-func writeDuration(profileDir, key, raw string) error {
-	value, err := parseDuration(raw)
-	if err != nil {
-		return err
-	}
-	return writeProfileValue(profileDir, key, formatDuration(value))
 }
 
 func writeBool(profileDir, key, raw string) error {
@@ -4851,23 +5320,6 @@ func writeContextReuse(profileDir, raw string) error {
 	return nil
 }
 
-// writeTenure persists the count and exports it, because the standing watch
-// reads the variable at each check: the change lands in this process too.
-func writeTenure(profileDir, raw string) error {
-	value, err := parseCount(raw)
-	if err != nil {
-		return err
-	}
-	if value <= 0 {
-		return fmt.Errorf("that needs to be at least 1")
-	}
-	if err := writeProfileValue(profileDir, KeyTenureAfter, value); err != nil {
-		return err
-	}
-	_ = os.Setenv("CODEAF_TENURE_AFTER", strconv.Itoa(value))
-	return nil
-}
-
 // Parsers. Their errors are the words the row shows under itself, so they read
 // like a person talking rather than a validator.
 
@@ -4893,18 +5345,6 @@ func parseDollars(raw string) (float64, error) {
 	value, err := strconv.ParseFloat(text, 64)
 	if err != nil || value < 0 {
 		return 0, fmt.Errorf("that's not a dollar amount — a number, or none for no limit")
-	}
-	return value, nil
-}
-
-func parseDuration(raw string) (time.Duration, error) {
-	text := strings.TrimSpace(raw)
-	if text == "0" {
-		return 0, nil
-	}
-	value, err := time.ParseDuration(text)
-	if err != nil || value < 0 {
-		return 0, fmt.Errorf("that's not a length of time — try 20m or 4h")
 	}
 	return value, nil
 }
@@ -4968,39 +5408,11 @@ func formatBool(value bool) string {
 	return "off"
 }
 
-// formatDuration writes the shortest honest form: 4h, 20m, 1h30m.
-func formatDuration(value time.Duration) string {
-	if value <= 0 {
-		return "0"
-	}
-	var text strings.Builder
-	if hours := int(value / time.Hour); hours > 0 {
-		fmt.Fprintf(&text, "%dh", hours)
-	}
-	if minutes := int(value % time.Hour / time.Minute); minutes > 0 {
-		fmt.Fprintf(&text, "%dm", minutes)
-	}
-	if seconds := int(value % time.Minute / time.Second); seconds > 0 {
-		fmt.Fprintf(&text, "%ds", seconds)
-	}
-	if text.Len() == 0 {
-		return value.String()
-	}
-	return text.String()
-}
-
 // A row still has to read while the environment holds an unparsable value.
 // The sheet shows the pin and refuses the edit; the reading falls back rather
 // than blanking.
 
 func resolvedDollars(value float64, err error) float64 {
-	if err != nil {
-		return 0
-	}
-	return value
-}
-
-func resolvedDuration(value time.Duration, err error) time.Duration {
 	if err != nil {
 		return 0
 	}
@@ -5061,18 +5473,6 @@ func persistedString(profileDir, key string) (string, bool) {
 	var value string
 	if err := json.Unmarshal(encoded, &value); err != nil {
 		return "", false
-	}
-	return value, true
-}
-
-func persistedDuration(profileDir, key string) (time.Duration, bool) {
-	text, ok := persistedString(profileDir, key)
-	if !ok {
-		return 0, false
-	}
-	value, err := parseDuration(text)
-	if err != nil {
-		return 0, false
 	}
 	return value, true
 }

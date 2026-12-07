@@ -163,7 +163,7 @@ var v3MediaVerb = map[string]string{
 // are read at CALL time rather than closed over as values: a person who picks a
 // drawing model in the settings sheet expects the next picture to come from it,
 // not the next launch.
-func v3MediaModel(models *catalog.Catalog, profileDir string, source roles.Source) func(string) string {
+func v3AutomaticMediaModel(models *catalog.Catalog, profileDir string, source roles.Source) func(string) string {
 	return func(modality string) string {
 		modality = strings.ToLower(strings.TrimSpace(modality))
 		if models == nil || v3MediaVerb[modality] == "" {
@@ -203,6 +203,16 @@ func v3MediaModel(models *catalog.Catalog, profileDir string, source roles.Sourc
 					return id
 				}
 			}
+		}
+		if modality == "vision" {
+			// LOOKING NEVER ELECTS A MODEL NOBODY CHOSE (solo-sheets F17). A
+			// person on one model for everything was billed for another
+			// vendor's eyes that the catalog rung picked, and nothing said so.
+			// Past the looking row and the pin, the session looks with the
+			// model the person chose when that model can see
+			// (session.Agent.visionSeer); when it cannot, looking is absent
+			// and the refusal says so, rather than a switch nobody asked for.
+			return ""
 		}
 		if id := able("catalog", config.CandidateMediaModel(available, modality)); id != "" {
 			return id

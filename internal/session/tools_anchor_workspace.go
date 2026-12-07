@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	"github.com/Agent-Field/codeaf/internal/gitidentity"
 )
 
 const anchorWorkspaceDescription = "Anchor this project-less conversation to the named repository or folder."
@@ -30,12 +31,12 @@ func (a *Agent) anchorWorkspaceTools() []bare.Tool {
 		Name:        "workspace",
 		Description: anchorWorkspaceDescription,
 		Schema:      anchorWorkspaceSchema,
-		Execute: func(_ context.Context, args json.RawMessage) (string, bool, error) {
+		Execute: func(ctx context.Context, args json.RawMessage) (string, bool, error) {
 			var parsed struct {
 				Path string `json:"path"`
 			}
 			if err := decodeToolArguments(args, &parsed); err != nil {
-				return "Invalid arguments: " + err.Error(), true, nil
+				return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			path, err := a.AnchorWorkspace(parsed.Path)
 			if err != nil {
@@ -51,6 +52,11 @@ func (a *Agent) anchorWorkspaceTools() []bare.Tool {
 // project-less conversation may acquire its subject, but an ordinary project
 // conversation does not silently become a different project midway through.
 func (a *Agent) AnchorWorkspace(path string) (string, error) {
+	a.settingsWrites.Add(1)
+	defer a.settingsWrites.Add(-1)
+	if err := a.CheckSettingsWork(); err != nil {
+		return "", err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.config.Place.Owned {
@@ -73,8 +79,29 @@ func (a *Agent) AnchorWorkspace(path string) (string, error) {
 	// The config is the source every future worker copies. Rebuild the hands as
 	// well as the words: bare tools close over their workspace when the belt is
 	// assembled, so changing only Config would leave their cwd behind.
+	if a.file != nil && !a.file.writeLine(sessionEntry{Type: "knowledge_scope", KnowledgeProject: resolved, KnowledgePreviousProject: a.config.Workspace, Timestamp: stamp()}) {
+		return "", fmt.Errorf("could not persist knowledge project scope; workspace anchor must be retried")
+	}
 	a.config.Workspace = resolved
 	a.config.Place = place
+	if a.Knowledge() != nil {
+		a.rebindKnowledgeLocked(resolved)
+	}
+	// AND THE PROJECT KEY FOLLOWS THE WORKSPACE, exactly as [v3PointAt] states
+	// it: the key IS the workspace's provable identity, so an anchor that moved
+	// the workspace and left the key behind would scope every later project write
+	// and read to the scratch folder this conversation started in rather than the
+	// repository it has just been anchored to. [gitidentity.ProjectKey] is the one
+	// mint, and an unprovable workspace answers "" — the quarantine — exactly as
+	// the launching doors answer it.
+	a.config.MemoryProjectKey = anchoredProjectKey(resolved)
+	a.config.MemoryProjectName = gitidentity.ProjectName(resolved)
+	// AND THE NEXT REQUEST MUST CARRY THE NEW PROJECT'S MEMORY, not the scratch
+	// folder's: the block is re-read and message[0] rebuilt now, so a call made
+	// after this anchor works under the lines kept for the repository it acts
+	// in. It is a deliberate act, which is what message[0] moves on (memory.go).
+	a.refreshMemoryLocked()
+	a.refreshSystemLocked()
 	tools := a.belt()
 	definitions, err := toolDefinitions(tools)
 	if err != nil {
@@ -95,6 +122,11 @@ func (a *Agent) AnchorWorkspace(path string) (string, error) {
 		a.jobs.place = place
 		a.jobs.mu.Unlock()
 	}
+	// AND FURROW IS ASKED ABOUT THE NEW FOLDER, from the background and never
+	// waited for: the belt rebuilt above read only what was already remembered,
+	// and the verbs arrive at the tail when furrow answers
+	// (tools_workspace.go's [Agent.askFurrow]).
+	a.askFurrow()
 	a.rerenderSystemLocked(time.Now())
 	return resolved, nil
 }
@@ -121,7 +153,7 @@ func (a *Agent) anchorMetaLocked(dir, workspace string) error {
 			meta = a.fillMetaLocked(meta)
 		}
 		meta.Workspace, meta.Owned = workspace, false
-		if err := SaveMeta(dir, meta); err != nil {
+		if err := saveMetaLocked(dir, meta); err != nil {
 			return fmt.Errorf("save conversation place: %w", err)
 		}
 		return nil
@@ -158,4 +190,15 @@ func resolveWorkspaceAnchor(path, relativeTo string) (string, error) {
 		return root, nil
 	}
 	return filepath.Clean(path), nil
+}
+
+// anchoredProjectKey mints the project identity of a workspace an anchor has
+// just settled, through the one helper every other door uses
+// ([gitidentity.ProjectKey]) and answering "" — the quarantine — when it cannot.
+func anchoredProjectKey(workspace string) string {
+	key, err := gitidentity.ProjectKey(workspace)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(key)
 }

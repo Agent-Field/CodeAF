@@ -101,7 +101,7 @@ func TestCrewFactorySeatsEachRoleInItsTier(t *testing.T) {
 		config.KeyTierMastermindModel: "vendor/thinking",
 	})
 	recorder := &recordingCompleter{}
-	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{}, "", recorder.forModel)
+	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{}, "", false, recorder.forModel)
 
 	for _, test := range []struct {
 		task, want string
@@ -148,7 +148,7 @@ func TestCrewFactoryRunsTheDoorsSeatsWhateverTheProfileSays(t *testing.T) {
 	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{
 		Work: "vendor/named-work",
 		Plan: "vendor/named-plan",
-	}, "", recorder.forModel)
+	}, "", false, recorder.forModel)
 
 	for _, test := range []struct {
 		task, want string
@@ -185,7 +185,7 @@ func TestCrewFactoryFallsBackToTheWorkerRowForAnEmptyTier(t *testing.T) {
 		config.KeyTierWorkerModel: "vendor/worker",
 	})
 	recorder := &recordingCompleter{}
-	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{}, "", recorder.forModel)
+	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{}, "", false, recorder.forModel)
 
 	factory(*store.Task("review"))
 
@@ -200,7 +200,7 @@ func TestCrewFactoryFallsBackToTheWorkerRowForAnEmptyTier(t *testing.T) {
 func TestCrewFactoryRefusesATaskTheCrewCannotSeat(t *testing.T) {
 	store := runOpenStore(t)
 	dir := crewProfile(t, map[string]string{config.KeyTierWorkerModel: ""})
-	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{}, "", (&recordingCompleter{}).forModel)
+	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{}, "", false, (&recordingCompleter{}).forModel)
 
 	worker := factory(*store.Task(store.RootID()))
 	_, err := worker.Run(runContext(t), *store.Task(store.RootID()))
@@ -221,7 +221,7 @@ func TestCrewFactoryReadsTheCrewAgainAtEachLaunch(t *testing.T) {
 	store := runOpenStore(t)
 	dir := crewProfile(t, map[string]string{config.KeyTierWorkerModel: "vendor/first"})
 	recorder := &recordingCompleter{}
-	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{}, "", recorder.forModel)
+	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{}, "", false, recorder.forModel)
 
 	factory(*store.Task(store.RootID()))
 	writeCrew(t, dir, map[string]string{config.KeyTierWorkerModel: "vendor/second-longer"})
@@ -283,7 +283,7 @@ func TestBashWorkerChargesTheSeatModelToTheTaskSpendRow(t *testing.T) {
 			return toolReply(finishCommand("root", "the work is done")), nil
 		},
 	}}
-	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{}, "", recorder.forModel)
+	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{}, "", false, recorder.forModel)
 
 	worker := factory(*store.Task(store.RootID()))
 	if len(recorder.models) != 1 || recorder.models[0] != "vendor/seat-model" {
@@ -327,7 +327,7 @@ func TestCrewFactorySeatsACheckOnTheCheckSeat(t *testing.T) {
 		Work:  "vendor/named-work",
 		Plan:  "vendor/named-plan",
 		Check: "vendor/named-check",
-	}, "", recorder.forModel)
+	}, "", false, recorder.forModel)
 
 	for _, test := range []struct {
 		task, want string
@@ -367,12 +367,34 @@ func TestCrewFactorySeatsTheChatDoorsCheckOnTheCrewsChecker(t *testing.T) {
 		{},
 	} {
 		recorder := &recordingCompleter{}
-		factory := run.CrewFactory(store, t.TempDir(), dir, seats, "", recorder.forModel)
+		factory := run.CrewFactory(store, t.TempDir(), dir, seats, "", false, recorder.forModel)
 		recorder.models = nil
 		factory(*store.Task("review"))
 		if len(recorder.models) != 1 || recorder.models[0] != "vendor/profile-careful" {
 			t.Errorf("seats %+v seated the review on %v, want the profile's careful row",
 				seats, recorder.models)
+		}
+	}
+}
+
+func TestCrewFactoryHonorsAJoinedTasksOwnModel(t *testing.T) {
+	store := runOpenStore(t)
+	if _, err := store.AddMany([]plandb.TaskSpec{
+		{ID: "named", Title: "Read", ParentID: store.RootID(), Model: "moonshotai/kimi-k3"},
+		{ID: "child", Title: "Read part", ParentID: "named"},
+		{ID: "grandchild", Title: "Read detail", ParentID: "child"},
+		{ID: "check", Title: "Check", ParentID: "named", Role: plandb.RoleCheck},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dir := crewProfile(t, map[string]string{config.KeyTierWorkerModel: "deepseek/deepseek-v4.1-flash"})
+	recorder := &recordingCompleter{}
+	factory := run.CrewFactory(store, t.TempDir(), dir, run.Seats{Work: "deepseek/deepseek-v4.1-flash", Plan: "vendor/planner", Check: "vendor/checker"}, "", false, recorder.forModel)
+	for _, test := range []struct{ id, want string }{{"named", "vendor/planner"}, {"child", "vendor/planner"}, {"grandchild", "moonshotai/kimi-k3"}, {"check", "vendor/checker"}} {
+		recorder.models = nil
+		factory(*store.Task(test.id))
+		if len(recorder.models) != 1 || recorder.models[0] != test.want {
+			t.Errorf("task %s models = %v, want %s", test.id, recorder.models, test.want)
 		}
 	}
 }

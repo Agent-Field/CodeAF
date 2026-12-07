@@ -178,7 +178,7 @@ A task handed to senior-dev wears its name as a badge wherever a task is named:
   same number in this conversation wears.
 - **The task strip**, the row of chips that stands in for the side list under 100
   columns, wears `[sd]`.
-- **The `@` list, the sessions place and home** — its list of work, a landing under
+- **The `@` list, the activity page and home** — its list of work, a landing under
   `needs you` and a line under `since you left` — wear `[senior-dev]`, or `[sd]` where
   the row is short of room. The title is cut before the badge, and a `since you left`
   line cuts what the work came to first: `rewrite the auth middleware [senior-dev] · it…`.
@@ -256,6 +256,29 @@ in has no next call to reach, so when the run ends its page says `senior-dev did
 this before it stopped reading (…)` with the words. In the first moments of a run, before it
 has begun, the refusal is `senior-dev has not started reading messages yet`; say it again
 shortly.
+
+## A message senior-dev did not read — too large to read, or the check could not finish
+
+When a run ends, its page names every message senior-dev was sent and never said it read:
+`senior-dev did not read this before it stopped reading (…)`, with the words.
+
+**A message too large to read is never skipped or passed over.** The messages before it are
+delivered as usual. The ones after it wait behind it, and the page says `… the rest of the
+task's notes could not be checked (a message there is too large to read: …)`. **codeaf has no
+way to edit or delete a single note**, so nothing in it clears the hold: it lasts until the
+task is removed or the store is changed by hand. codeaf refuses a single note whose author
+or client key is over 4096 bytes or whose body is over 32768 (the app caps a client key at
+256). **A long plan name does not hold anything**: a very long first task title makes a plan
+name over 4096 bytes, and the workers' note reading does not look at a note's plan name or
+conversation, so the notes on that plan are delivered like any other.
+
+**The step-by-step workers hold the same way, and say nothing.** A worker that is not a
+listening program is handed a task's new notes between its steps; behind a note too large to
+read it receives none, and no page or message says that it stopped.
+
+**When the check itself cannot finish**, because the plan was busy or it ran out of time, the
+page says `senior-dev may not have read every message before it stopped reading (…): its
+notes could not all be checked (…)`, quoting what it found and counting the rest as `at least`.
 
 ## What senior-dev cannot do — it cannot ask you anything, wait on another task, be retried or carried on, no step cap, no Windows
 
@@ -381,7 +404,8 @@ When it submits, its submission receipt names the change, for example
 `across 3 file(s), tree <id>`. In a plain folder it counts changed files but does not
 produce patch text, so no byte size is shown; a measured patch in a git repository says,
 for example, `128 bytes across 3 file(s), tree <id>`. The run's last line is its ending
-sentence, such as that it submitted a change and the project's own build and tests passed.
+sentence, such as `submitted a change, and the project's own build and tests passed`,
+which it says only when at least one of their commands ran.
 
 **On Windows it is absent**: there is no `/senior-dev` and no `codeaf senior-dev`. Its
 engine needs a Unix shell, process groups and file locks, so Windows builds leave it out
@@ -419,8 +443,10 @@ dependencies). `SENIOR_DEV_NET=off` withholds `webfetch` and `websearch` for tha
 drops the part of its instructions about installing anything, and makes its copy link
 your ignored dependency folders instead of having its own.
 Senior-dev also requests model sizes and capabilities from models.dev when its cached
-catalog is absent or stale. If that site cannot be reached, the run uses conservative
-model limits and still calls models through codeaf's loopback API.
+catalog is absent or stale. If that site cannot be reached, or has never listed the model,
+it reads the model's window from the model catalog codeaf keeps for your profile, which
+needs no network. Only when neither knows the model does it assume 16,384 tokens, and it
+says so. Every model call still goes through codeaf's loopback API.
 
 ## senior-dev and missing dependencies — pytest not installed, No module named, pip refuses, npm install, a virtual environment
 
@@ -465,6 +491,65 @@ resolve project imports. Older Python cannot use `-t .` on a folder without
 `__init__.py`, so that folder uses `-s <folder>` alone. A test command that
 reports it ran no tests leaves the submission unchecked, even if it exits zero;
 the ending says `no tests were found by <command>`.
+
+## How does senior-dev find a project's build and tests — no build entrypoint could be discovered, CMake, ctest, --verify-build, --verify-test
+
+Any folder that looks like a project — a manifest, a `Makefile`, a
+`CMakeLists.txt`, a `test/` folder — must have a build command and a test command
+for its checks. senior-dev looks for them in CI, `AGENTS.md`, a Makefile or
+`package.json` script, `README.md` or `CONTRIBUTING.md`, then a default for the
+project's kind: Go, Rust, Maven, Gradle, .NET, Python, and CMake.
+
+For a CMake project with nothing else to go on, such as a header-only library, it
+builds with `cmake -S . -B .senior-dev/cmake-build && cmake --build
+.senior-dev/cmake-build --parallel` (one job per processor). It tests by running
+the same configure and build first, then `ctest --output-on-failure` in that
+folder, so the test still works when the build command came from somewhere else.
+The build folder is inside its own `.senior-dev` folder, so it never ends up in
+the change it hands in.
+This needs `cmake` on the machine.
+
+When it finds nothing, the run fails its checks: the ending says `no build
+entrypoint could be discovered` (or `test`), and the change is still handed in.
+
+**Naming the check yourself.** If the project is checked by something it cannot
+find — a fuzzing harness or a benchmark's validation script outside the folder —
+pass it on `run`:
+
+```sh
+codeaf senior-dev run --verify-test '/scripts/validate.py --poc /tmp/poc' -- <brief>
+```
+
+`--verify-build CMD` and `--verify-test CMD` each replace what senior-dev would
+have found. senior-dev runs them itself on the submitted tree, with the same strict
+settings and time limit, and a non-zero exit fails the check. Naming one never
+excuses the other. Only the command line sets them; senior-dev's own model cannot.
+
+## senior-dev found no build or tests to run — a folder with only a README, nothing was checked, did it pass
+
+A folder that does not look like a project — no manifest, no `Makefile`, no
+`CMakeLists.txt`, no `test/` folder, only a README or loose files — has no build or
+tests for senior-dev to find, so its own check runs no command. Its `verify` step says
+`found no build or tests to run`.
+
+A change it submits there is still finished work, and its ending says only what was
+checked:
+`finished: submitted a change; the project has no build or tests it could find to run`.
+At a shell, the observation printed beneath it says the same:
+`senior-dev observed: the project has no build or tests it could find to run`.
+It never says the project's build and tests passed when none ran; that sentence,
+`submitted a change, and the project's own build and tests passed`, is kept for a run
+where at least one of their commands did.
+
+To the chat the run still counts as passed (see what codeaf does when senior-dev ends):
+it reads the change and offers to merge the branch without any check of its own having
+run, so look at the change yourself before taking it.
+
+A folder that does look like a project but has no command senior-dev can find is
+different: its check fails with `no build entrypoint could be discovered` (or `test`),
+and the change is still handed in (see how senior-dev finds a project's build and
+tests). To have a folder checked by something it cannot find, name the check yourself
+with `--verify-test` or `--verify-build` on `codeaf senior-dev run`.
 
 ## Can I run senior-dev in a folder that is not a git repo — a plain folder, no git, --in-place, operation not permitted, .Trash
 
@@ -578,17 +663,52 @@ and one rescue to **250 MiB** total. If a file or the total exceeds the limit,
 senior-dev refuses the restore before changing the folder; the ending says it
 could not be put back and that the folder holds later changes nothing checked.
 
-## Its notes — .senior-dev, its checklist, its session database, moved out when it ends
+## Its notes — .senior-dev, its checklist, moved out when it ends; its session database in the record folder
 
-senior-dev keeps its own records in `.senior-dev/` in the folder it works in (its copy, in
-a repository): the brief,
-its checklist, the command it pinned, its session database and its whole conversation
-with its model. **They are moved out of your folder when the run ends or you stop it**,
-into the task's record folder beside `delegate-conversation.jsonl` (a shell run's record
-folder at a shell), and the page adds `its notes (.senior-dev/) are kept in <path>`. So
-they never end up on a branch, and the next run in that folder never reads the last
-one's checklist as its own. A `.senior-dev/` already in the folder when the run began is
-left where it is, and never ends up on a branch either.
+senior-dev keeps the files it and its model work from in `.senior-dev/` in the folder it
+works in (its copy, in a repository): the brief, its checklist, the command it pinned,
+the messages it was handed and the output it set aside. **They are moved out of your
+folder when the run ends or you stop it**, into the task's record folder beside
+`delegate-conversation.jsonl` (a shell run's record folder at a shell), and the page adds
+`its notes (.senior-dev/) are kept in <path>`. So they never end up on a branch, and the
+next run in that folder never reads the last one's checklist as its own. A `.senior-dev/`
+already in the folder when the run began is left where it is, and never ends up on a
+branch either.
+
+Its session database and its whole conversation with its model are not in your folder at
+all. From the moment the run starts they are in `store/` in that same record folder
+(`store.1`, `store.2` for a later run of the same task), and they stay there. A run given
+`--state-dir DIR` (or `SENIOR_DEV_STATE_DIR`) keeps them in that directory instead. Only
+when codeaf names no record folder do they go in `.senior-dev/`.
+
+## senior-dev stopped with projection.lock: no such file or directory — .senior-dev removed or a link to it gone mid-run, its session store, --state-dir, SENIOR_DEV_STATE_DIR
+
+senior-dev's session store — `senior-dev.db`, the `storage/` folder of its records and
+`projection.lock` — is kept out of the folder it works in: in `store/` in the run's
+record folder, or where `--state-dir DIR` or `SENIOR_DEV_STATE_DIR` says (the flag
+wins). With no record folder and neither of those, it is in `.senior-dev/`. **It opens
+the store once, by its real path**, so a link on the way to it that goes away no longer
+matters. It used to live in `.senior-dev/`, reopened through it for every write,
+and a run whose `.senior-dev` link was deleted ended with
+`open <folder>/.senior-dev/projection.lock: no such file or directory` while the store
+itself was whole.
+
+**A `.senior-dev/` removed mid-run is written back.** What the work runs can empty the
+folder — a benchmark's reset script, `make clean`, `rm -rf` of the tree. After each step
+its model takes, senior-dev puts back the brief, the checklist, the pinned command and the
+messages it was handed, as it last read them, and carries on; the page says
+`wrote .senior-dev/checklist.md back after something removed it`. The session store is
+elsewhere and is not affected.
+
+**A store that is itself removed or emptied ends the run**, because its conversation went
+with it; senior-dev never carries on in an empty one made in its place. It stops, saying
+`its store <dir> was removed while the run was working, with the conversation in it`.
+
+What `--state-dir` or `SENIOR_DEV_STATE_DIR` names is made if it is missing. **Use a new
+one for each run**: runs in folders without git share one project, so a shared one mixes
+their sessions. One inside the folder is refused before anything
+is made or spent, because its checkpoints and the change it hands in would carry the
+store; the folder's own `.senior-dev/` is the exception.
 
 ## Where does senior-dev put its work — its own branch, in a copy of its own, not merged, one commit
 
@@ -622,8 +742,10 @@ touched`.
 
 The finishing commit codeaf makes when senior-dev ends names only models recorded as
 answering a call in that run, including a model that answered in place of the one asked
-for. If no model answered, there is no `Assisted-by` trailer. The attribution setting
-still decides whether answered model names are shown.
+for. If no model answered, or if `attribution` (`CODEAF_ATTRIBUTION`) is off,
+there is no `Assisted-by` or co-author trailer; while attribution is on,
+`attribution.model` (`CODEAF_ATTRIBUTION_MODEL`) decides whether answered model
+names are shown.
 If senior-dev runs `git commit` itself, the commit uses codeaf's run identity rather
 than your Git identity. The `Assisted-by` credit is added only to a finishing
 commit codeaf makes when there is something left to stage, and that holds for a run you
@@ -663,7 +785,8 @@ request happen after the run — ask the chat.
 In a git repository senior-dev works in a git worktree of your repository under your
 account's cache folder (`~/Library/Caches/codeaf/worktrees/<repository>-<random>` on a
 Mac, `~/.cache/codeaf/worktrees/…` on Linux; `worktrees` inside `CODEAF_HOME` when that
-moves codeaf's folder), private to your account and not emptied by a restart. It is not for you to open: it exists so several runs can work on one repository
+moves codeaf's folder; in the desktop app, a folder of its own under the cache folder,
+named for the app's folder), private to your account and not emptied by a restart. It is not for you to open: it exists so several runs can work on one repository
 at once and your checkout is never touched, and it is removed the moment senior-dev exits.
 `git worktree list` shows it while the run works. A copies folder that is a link, or that
 another account made, is refused rather than used.
@@ -932,10 +1055,13 @@ with kimi-k2.6", or several: "with kimi-k2.6 and deepseek-v4-pro" — and senior
 with exactly those, routing among them call by call when there are several; the card and
 the task's first line name them. A name that fits more than one model is put to you to
 settle. A model none of your connected services can serve is refused before the card, by
-name, rather than swapped for another. When a catalog was loaded, a model it cannot size cannot be used: the
-run ends before its first call with `senior-dev cannot work with <model>: …`, and nothing
-is spent. If models.dev is unavailable and there is no cache, conservative limits let
-the run start. The models are fixed when the run starts; changing the crew later does not move
+name, rather than swapped for another. When a catalog was loaded, a model neither it nor
+codeaf's own model catalog or an explicit model configuration can size cannot be used: the run ends before its first call with
+`senior-dev cannot work with <model>: …`, and nothing is spent. This applies to every
+pool, including `--low` and `--frontier`, even on a shell run without `--asked`. A model you asked for
+that is known to hold 32,768 tokens or fewer is refused the same way (see the section on
+a model too small for senior-dev). If models.dev is unavailable and codeaf's catalog does not know the model
+either, the run starts on an assumed 16,384 tokens and says so. The models are fixed when the run starts; changing the crew later does not move
 a run already working. `/senior-dev` typed with a brief uses your crew.
 
 **Otherwise, from the chat it uses your crew.** codeaf hands senior-dev the worker
@@ -949,8 +1075,55 @@ planner and checker routing and `/crew`'s per-task limit apply to codeaf's own
 tasks, not senior-dev's run. Change the crew and the next run follows. The
 mastermind (brain) model is not used: every call senior-dev makes is either its
 work or a history summary.
-A crew model senior-dev's model catalog cannot size is left out, and its log says so;
-if that leaves no working model, it uses its own list instead.
+A crew model senior-dev's model catalog cannot size is left out, and its log says so,
+and so is one known to hold 32,768 tokens or fewer; if that leaves no working model, it
+uses its own list instead.
+
+## senior-dev cannot work with my custom model — unknown window, context length, senior-dev.json
+
+A connected custom service can list a model that works in chat without publishing its
+context-window size. senior-dev needs that size to keep a long run's history in it.
+A shell run warms the catalogs of the services named in its `--high`, `--low` and
+`--frontier` pools, not just the default service's catalog. When a populated catalog
+cannot size any remaining pool, the run refuses before its first stage or model call,
+names the model and says nothing was started. A row with no window is not a zero-sized
+model, and no capacity is invented for it.
+
+Use a model whose service lists its window, or supply **limits from the provider** in
+`senior-dev.json` in the project. Set `provider.openrouter.models["connection/model"].limit.context`
+to the provider's context-token limit, and `.limit.output` to its output limit or
+a smaller requested output ceiling. `connection/model` is the exact model spelling
+codeaf accepts, with no leading `openrouter/`. Here `openrouter` names codeaf's loopback
+API format; calls still use the selected connection and codeaf's shared model funnel.
+Do not enter an assumed large window just to pass the check. Known windows of 32,768
+tokens or fewer are still refused; the existing conservative guess when no catalog
+can be read is unchanged.
+
+## senior-dev keeps compacting, or refused a model as too small — how much its model can hold, a 32K model, could not learn how much its model holds
+
+senior-dev keeps its brief, its tools, its checklist and its progress in its model's
+window, and compacts its history once it fills 60% of what the model can take in. It learns the window from models.dev
+first, then from the model catalog codeaf keeps for your profile, which it reads from
+disk with no network. A shell run waits up to 15 seconds for codeaf to list its models
+first on a profile that has never listed them.
+
+**A model you asked for that is known to hold 32,768 tokens or fewer is refused before
+its first call**, and nothing is spent: `senior-dev cannot work with <model> (16,384
+tokens): a run needs a model that holds more than 32,768 tokens to keep its brief, its
+tools and its progress in view, so nothing was started; ask for a model with a larger
+window`. Ask for a larger model. **A crew model that small is left out instead**, with a
+note in the run's log; if that leaves no model for its work, it uses its own list.
+
+**When nothing knows the model, it assumes 16,384 tokens and runs.** Its page says
+`could not learn how much its model holds; assumed 16,384 tokens`, and its log says
+which model. A run on that guess compacts every few steps. A real window that small
+is rare, so the guess is never refused. To give it the real figure, run `codeaf models`
+once on that machine while it can reach your model service; codeaf keeps the list it
+prints, and senior-dev reads the window from it.
+
+When a compacted history still does not fit, senior-dev keeps as much of its newest
+summary as fits beside the brief and the list of changed files. Only when none of the
+summary fits does the list of changed files carry over on its own.
 
 ## Which model is my senior-dev run on — the models it was launched with, the foot of its task page
 
@@ -1050,7 +1223,7 @@ after the run's record folder (such as `20260924-150405.000000`). That folder al
 `delegate-program.json`, with the instant senior-dev's process started and the instant it
 ended.
 
-## senior-dev's flags — run, --variant, --in-place, --high, --max-cost
+## senior-dev's flags — run, --variant, --in-place, --high, --verify-test, --state-dir, --max-cost
 
 `codeaf senior-dev <brief>` is `codeaf senior-dev run -- <brief>`. codeaf gives every
 program it carries four flags:
@@ -1073,6 +1246,10 @@ senior-dev's own flags on `run`:
   bare OpenRouter id, service-prefixed id, or short `/crew` model word;
 - `--asked` — the `--high` models were chosen by name, so one senior-dev cannot
   size ends the run before its first call rather than being skipped;
+- `--verify-build CMD`, `--verify-test CMD` — the project's own build or test command,
+  run by senior-dev on the submitted tree instead of the one it would have found (see
+  how senior-dev finds a project's build and tests);
+- `--state-dir DIR` — its session store in DIR, not the run's record folder (`SENIOR_DEV_STATE_DIR`);
 - `--frontier` — accepted, and changes nothing: no call senior-dev makes uses that tier;
 - `--crew` — the models came from a conversation's crew: one its catalog cannot size is
   left out instead of failing the run. codeaf passes it with the crew's models.
@@ -1116,7 +1293,7 @@ tool, the conversation list's task counts and every other codeaf window on the p
 see it, and a window that has the run's conversation open says it is being worked on. The
 conversation that started the run lists it once, by the number its rail shows.
 
-**Another window can watch it, read-only.** On that window's sessions place the run's row
+**Another window can watch it, read-only.** On that window's activity page the run's row
 stands under `running` with `another window` beside it, and `enter read it as it runs`
 opens the page the conversation that started it shows: senior-dev's actions under their
 steps, the line over them with the step, the spend, the calls and the time, and `ctrl+y`
@@ -1137,8 +1314,9 @@ senior-dev had finished but that codeaf closed under before the run was over rea
 A run ends in one of these ways, and the task's ending says which:
 
 - `finished: …` — it submitted a change, and the words after say what its own check of the
-  project's build and tests found on the frozen tree, passed or not: a change handed in is
-  finished work, and a check that did not pass is looked into by the chat, not acted on;
+  project's build and tests found on the frozen tree, passed or not, or that it found none
+  to run: a change handed in is finished work, and a check that did not pass is looked
+  into by the chat, not acted on;
 - `senior-dev did not finish: …` — it ended without submitting. It is not drawn as a fault,
   what it made is still on its branch, and the chat acts on it (see what codeaf does when
   senior-dev ends);

@@ -16,7 +16,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/relay"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/standing"
 )
 
 // liveRelay starts a real relay and hands back its address.
@@ -116,6 +115,7 @@ func TestPairingThenAWholeConversationThroughARelayThatCannotReadIt(t *testing.T
 		Device:  machine,
 		Devices: devices,
 		Desk:    desk,
+		Approve: func(string, string) bool { return true },
 		Open: func(tunnel io.ReadWriteCloser) {
 			// THE TUNNEL GOES STRAIGHT INTO internal/remote WITH NO WIRE
 			// CHANGE. That is the whole reason Serve was written against a
@@ -163,7 +163,8 @@ func TestPairingThenAWholeConversationThroughARelayThatCannotReadIt(t *testing.T
 	}
 	defer func() { _ = tunnel.Close() }()
 
-	if len(said) < 3 || said[0] != PairingPreamble(name) || said[1] != PairingWeight || said[2] != PairedLine(name) {
+	if len(said) < 4 || said[0] != PairingPreamble(name) || said[1] != PairingWeight ||
+		!strings.HasPrefix(said[2], WaitingLine(name, "")) || said[3] != PairedLine(name) {
 		t.Fatalf("the pairing said %q", said)
 	}
 
@@ -223,7 +224,7 @@ func openWhenReady(ctx context.Context, reach Reach) (*Tunnel, error) {
 		if err == nil {
 			return tunnel, nil
 		}
-		if !strings.Contains(err.Error(), "not connected to the relay") || time.Now().After(deadline) {
+		if !errors.Is(err, ErrNotConnected) || time.Now().After(deadline) {
 			return nil, err
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -249,6 +250,7 @@ func TestARevokedDeviceIsTurnedAwayByTheMachineItself(t *testing.T) {
 		Device:  machine,
 		Devices: devices,
 		Desk:    desk,
+		Approve: func(string, string) bool { return true },
 		Open:    func(tunnel io.ReadWriteCloser) { <-time.After(time.Second); _ = tunnel.Close() },
 	}
 	ctx, stop := context.WithCancel(context.Background())
@@ -352,11 +354,9 @@ func (s *stubAgent) EarlierHistory() session.EarlierHistory {
 }
 
 func (s *stubAgent) ResolveConsentRemember(uint64, bool, session.ConsentScope) {}
-func (s *stubAgent) ResolveStanding(uint64, session.StandingAnswer)            {}
 
 func (s *stubAgent) RewindAt(int) ([]session.DisplayEntry, error) {
 	return nil, errors.New("not here")
 }
 
 var _ remote.WrappedAgent = (*stubAgent)(nil)
-var _ = standing.Item{}

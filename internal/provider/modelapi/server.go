@@ -72,7 +72,10 @@ type Completer interface {
 // Charge is one priced answer, as the funnel billed it.
 type Charge struct {
 	// Model is the model that answered, in the funnel's own spelling.
-	Model     string
+	Model string
+	// Requested is the id the call asked for when the provider served it
+	// under another (a floating alias it resolved), and empty otherwise.
+	Requested string
 	TokensIn  int
 	TokensOut int
 	Cached    int
@@ -84,6 +87,15 @@ type Charge struct {
 	// Late says the charge is a receipt the provider fetched after its call had
 	// already returned — a stream cut before its usage block.
 	Late bool
+	// Quote is the estimate the call was admitted on: its whole input priced
+	// as input and its output allowance priced as output, from the catalog's
+	// published price. Zero when the model has no published price. It is kept
+	// so a bank can set the provider's bill beside it and see a call that cost
+	// more than it was quoted.
+	Quote float64
+	// GenerationID is the provider's own receipt id for the answer, empty when
+	// the provider gave none.
+	GenerationID string
 }
 
 // Config is one run's API.
@@ -91,6 +103,11 @@ type Config struct {
 	// TaskDir is the task's record folder, where the conversation log is kept
 	// (delegate.ConversationFile). Empty keeps no log.
 	TaskDir string
+	// Launch is the launch of the program's process this API serves
+	// (delegate.NewLaunch), stamped on every turn it writes so a reader can
+	// tell this process's calls from another launch's on the same task. Empty
+	// stamps none.
+	Launch string
 	// CompleterFor answers the funnel a call on model goes out through. Nil is
 	// a run with no model road: every call is answered with the sentence that
 	// says so, and none is made.
@@ -173,6 +190,9 @@ type Server struct {
 	threads  threads
 	// refused counts the calls answered 402 at the ceiling.
 	refused int
+	// held counts the calls asked to wait while others in flight held the
+	// ceiling ([held]).
+	held int
 
 	// bankMu keeps charges in the order they were metered, one at a time, and
 	// logMu keeps two turns from sharing one write of the log.
@@ -214,6 +234,9 @@ func Open(config Config) (*Server, error) {
 	guard.Go("modelapi/serve", func() { _ = s.server.Serve(listener) })
 	return s, nil
 }
+
+// Handler serves the same authenticated routes for an in-process caller.
+func (s *Server) Handler() http.Handler { return s.server.Handler }
 
 // API is the address and the token a program is started with
 // (delegate.ChildEnv). After [Server.Close] the token is empty: a closed API
@@ -498,40 +521,81 @@ func (r *record) close(fill func(turn *delegate.Turn)) delegate.Turn {
 	return r.turn
 }
 
+// admission is what the ceiling says to one call as it arrives.
+type admission int
+
+const (
+	// admitted is a call that fits: its estimate is reserved and it goes on.
+	admitted admission = iota
+	// refused is a call that could not fit even with nothing else in flight:
+	// the ceiling is reached, or its estimate alone would cross it.
+	refused
+	// held is a call that would fit once calls already in flight have ended
+	// and given back what they reserved. Asked again later it can go.
+	held
+)
+
 // open numbers one call, opens its turn with what the thread had not said
 // before, names the working the program handed back by the field its thread's
 // working last arrived on, and answers the run's spend at the moment the call
 // arrived — the figure its ceiling is asked against.
-func (s *Server) open(request *call, thread, served, model string) (*record, float64, float64, bool) {
+//
+// A HELD CALL OPENS NO TURN. It was not made, and it will be asked again, so
+// neither the log nor its thread's memory of what was last sent may count it:
+// a thread that remembered a held request would record nothing new when the
+// same request came back and was made.
+func (s *Server) open(request *call, thread, served, model string) (*record, float64, float64, admission) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ceiling := s.config.Ceiling
+	reserve := 0.0
+	if quote, known := s.estimate(request, model); known {
+		request.quote = quote
+	}
+	if ceiling > 0 {
+		var known bool
+		reserve, known = s.estimate(request, model)
+		if !known {
+			// An unpriced local or custom model can still spend real money. Once
+			// half the ceiling is spent, admit at most one such call in flight.
+			reserve = ceiling / 2
+			if left := ceiling - s.spent; reserve > left {
+				reserve = left
+			}
+		}
+		switch {
+		case ceilingReached(ceiling, s.spent) || reserve > ceiling-s.spent+ceilingDust:
+			s.refused++
+			return s.openTurn(request, thread, served), s.spent, 0, refused
+		case ceilingReached(ceiling, s.spent+s.reserved) ||
+			(!known && s.spent >= ceiling/2 && s.inflight > 0) ||
+			reserve > ceiling-s.spent-s.reserved+ceilingDust:
+			s.held++
+			return nil, s.spent, 0, held
+		}
+	}
+	entry := s.openTurn(request, thread, served)
+	s.reserved += reserve
+	s.inflight++
+	return entry, s.spent, reserve, admitted
+}
+
+// openTurn numbers one call that is being answered — made, or refused at the
+// ceiling — and opens its turn. The caller holds s.mu.
+func (s *Server) openTurn(request *call, thread, served string) *record {
 	s.seq++
 	entry := &record{turn: delegate.Turn{Seq: s.seq, Thread: thread, Started: time.Now(), Model: request.asked, Served: served}}
 	entry.turn.Sent, entry.turn.Restarted = s.threads.delta(thread, request.messages)
 	request.reasoning = s.threads.name(thread, request.reasoning)
-	ceiling := s.config.Ceiling
-	if ceiling <= 0 {
-		s.inflight++
-		return entry, s.spent, 0, true
-	}
-	reserve, known := s.estimate(request, model)
-	if !known {
-		// An unpriced local or custom model can still spend real money. Once
-		// half the ceiling is spent, admit at most one such call in flight.
-		reserve = ceiling / 2
-		if left := ceiling - s.spent; reserve > left {
-			reserve = left
-		}
-	}
-	if ceilingReached(ceiling, s.spent+s.reserved) ||
-		(!known && s.spent >= ceiling/2 && s.inflight > 0) ||
-		reserve > ceiling-s.spent-s.reserved+ceilingDust {
-		s.refused++
-		return entry, s.spent, 0, false
-	}
-	s.reserved += reserve
-	s.inflight++
-	return entry, s.spent, reserve, true
+	return entry
+}
+
+// HeldAtCeiling is how many calls were asked to wait because calls in flight
+// held what was left of the ceiling.
+func (s *Server) HeldAtCeiling() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held
 }
 
 // defaultOutputCap is the conservative output allowance used for a request
@@ -545,17 +609,8 @@ func (s *Server) estimate(request *call, model string) (float64, bool) {
 	if s.config.ModelPrice == nil {
 		return 0, false
 	}
-	cap := request.outputCap
-	if cap <= 0 {
-		cap = defaultOutputCap
-	}
 	price := func(candidate string) (float64, bool) {
-		input, output, known := s.config.ModelPrice(candidate)
-		if !known || input < 0 || output < 0 || math.IsNaN(input) || math.IsNaN(output) ||
-			math.IsInf(input, 0) || math.IsInf(output, 0) {
-			return 0, false
-		}
-		return float64(request.inputBytes)*input + float64(cap)*output, true
+		return quoteAt(request, candidate, s.config.ModelPrice)
 	}
 	reserve, known := price(model)
 	seat := strings.TrimSpace(s.config.Seat)
@@ -569,6 +624,32 @@ func (s *Server) estimate(request *call, model string) (float64, bool) {
 		reserve = max(reserve, fallback)
 	}
 	return reserve, known
+}
+
+// quoteAt is one call's quote on one model: its whole encoded input at the
+// input price and its output allowance at the output price.
+func quoteAt(request *call, model string, modelPrice func(string) (float64, float64, bool)) (float64, bool) {
+	input, output, known := modelPrice(model)
+	if !known || input < 0 || output < 0 || math.IsNaN(input) || math.IsNaN(output) ||
+		math.IsInf(input, 0) || math.IsInf(output, 0) {
+		return 0, false
+	}
+	allowance := request.outputCap
+	if allowance <= 0 {
+		allowance = defaultOutputCap
+	}
+	return float64(request.inputBytes)*input + float64(allowance)*output, true
+}
+
+// Quote is the quote a server with no seat admits a chat-completions body on,
+// for a caller that must hold it before the call reaches a server: false when
+// the body does not decode or its model has no published price.
+func Quote(body []byte, modelPrice func(string) (float64, float64, bool)) (float64, bool) {
+	request, err := decodeRequest(body)
+	if err != nil || modelPrice == nil {
+		return 0, false
+	}
+	return quoteAt(request, request.asked, modelPrice)
 }
 
 func (s *Server) release(reserved float64) {
@@ -645,9 +726,23 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, request *call) {
 	if thread == "" {
 		thread = delegate.MainThread
 	}
-	entry, spent, reserved, admitted := s.open(request, thread, served, model)
+	entry, spent, reserved, verdict := s.open(request, thread, served, model)
 
-	if !admitted {
+	if verdict == held {
+		// 429 AND A TIME TO ASK AGAIN: what is left of the ceiling is held by
+		// calls still in flight, and once one ends this call fits. That IS
+		// weather — the one kind of "no" the ceiling gives that changes on its
+		// own — so it is said in the status every program's client already
+		// retries, with the header that says which weather it is. A program that
+		// makes one call at a time never meets it; one that makes many at once
+		// (sec) would otherwise be told its ceiling was reached at $0
+		// spent.
+		w.Header().Set("Retry-After", "2")
+		w.Header().Set(HeldHeader, "ceiling")
+		writeError(w, http.StatusTooManyRequests, heldSentence(s.config.Ceiling, spent))
+		return
+	}
+	if verdict == refused {
 		// 402 AND NOTHING THAT READS AS PASSING: a program's client retries a
 		// 408, a 409, a 429 and a 5xx as the weather, and a ceiling is not
 		// weather — asked again it answers the same.
@@ -663,7 +758,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, request *call) {
 	ctx, stop := s.callContext(r.Context())
 	defer stop()
 	out := &reply{w: w, stream: request.stream, id: "gen-" + mustMint(12), created: time.Now().Unix()}
-	bill := &tally{}
+	bill := &tally{quote: request.quote}
 	catch := &catcher{}
 	slot := &provider.ServedEndpoint{}
 	response, err := s.complete(ctx, out, request, model, bill, catch, slot, entry, hold)
@@ -816,8 +911,9 @@ func (s *Server) charge(bill *tally, billed provider.Billed, late bool) {
 	spent := s.meter(billed.Cost)
 	if s.config.Bank != nil {
 		s.config.Bank(Charge{
-			Model: strings.TrimSpace(billed.Model), TokensIn: billed.PromptTokens, TokensOut: billed.CompletionTokens,
-			Cached: billed.CachedTokens, CostUSD: billed.Cost, Spent: spent, Late: late,
+			Model: strings.TrimSpace(billed.Model), Requested: billed.ResolvedFrom(), TokensIn: billed.PromptTokens, TokensOut: billed.CompletionTokens,
+			Cached: billed.CachedTokens, CostUSD: billed.Cost, Spent: spent, Late: late, Quote: bill.quote,
+			GenerationID: billed.GenerationID,
 		})
 	}
 }
@@ -934,6 +1030,7 @@ func (s *Server) log(turn delegate.Turn) {
 	if strings.TrimSpace(s.config.TaskDir) == "" {
 		return
 	}
+	turn.Launch = s.config.Launch
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
 	_ = delegate.AppendTurn(s.config.TaskDir, turn)
@@ -950,6 +1047,9 @@ type tally struct {
 	cost      float64
 	billed    bool
 	lastModel string
+	// quote is the call's admission estimate (Charge.Quote); set once before
+	// the call goes out and only read after.
+	quote float64
 }
 
 func (t *tally) add(billed provider.Billed) {
@@ -1105,6 +1205,18 @@ func ceilingSentence(ceiling, spent float64) string {
 		return "the run's dollar ceiling of " + dollars(ceiling) + " would be reached by this call's estimated cost (" + dollars(spent) + " spent), so codeaf made no call"
 	}
 	return "the run's dollar ceiling of " + dollars(ceiling) + " is reached (" + dollars(spent) + " spent), so codeaf made no call"
+}
+
+// HeldHeader marks a 429 the ceiling gave because calls in flight hold what is
+// left of it ([held]): a program that makes calls at once waits and asks again,
+// for as long as its own bounds allow, where any other 429 is retried a few
+// times at most.
+const HeldHeader = "X-Codeaf-Held"
+
+// heldSentence is what a held call is told.
+func heldSentence(ceiling, spent float64) string {
+	return "the run's dollar ceiling of " + dollars(ceiling) + " is held by calls in flight (" + dollars(spent) +
+		" spent); ask again when one has ended"
 }
 
 // ceilingDust is the most a ceiling may still have left and be reached: a
