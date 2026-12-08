@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -398,4 +399,59 @@ func TestAHostedCreateKeyIsKeptBeforeItsChatIsMade(t *testing.T) {
 			t.Fatalf("the next try = %d %+v, want %s made on its one registration", status, made, chosen)
 		}
 	})
+}
+
+// AN UNKEYED CREATE NEVER READS THE KEYS. Keyed creates load, prune and write
+// the keys under the keys' own lock, and an unkeyed create does not take that
+// lock, so it must not look at them at all: a map read and written at once can
+// end the server. Run under the race detector, ordinary and keyed creates sent
+// together, each time right after a restart (when the first keyed create loads
+// the keys), all complete, each ordinary create makes its own chat, and each
+// key's sends answer one chat.
+func TestOrdinaryAndKeyedCreatesAtOnceLeaveTheKeysToKeyedCreates(t *testing.T) {
+	rg := newHostedRig(t)
+	for round := range 12 {
+		rg.configure(t, func(*HostedConfig) {})
+		before := hostCreates(rg)
+		const ordinary, keysSent, sendsPerKey = 6, 3, 2
+		plain := make([]int, ordinary)
+		plainIDs := make([]string, ordinary)
+		keyed := make([][]string, keysSent)
+		for k := range keyed {
+			keyed[k] = make([]string, sendsPerKey)
+		}
+		var wg sync.WaitGroup
+		for i := range ordinary {
+			wg.Go(func() {
+				status, got := createKeyed(rg, context.Background(), "abir", url.Values{})
+				plain[i], plainIDs[i] = status, got.ID
+			})
+		}
+		for k := range keysSent {
+			for s := range sendsPerKey {
+				wg.Go(func() {
+					op := "race-" + strconv.Itoa(round) + "-" + strconv.Itoa(k)
+					_, got := createKeyed(rg, context.Background(), "abir", url.Values{"operation": {op}, "client_id": {op}})
+					keyed[k][s] = got.ID
+				})
+			}
+		}
+		wg.Wait()
+		seen := map[string]bool{}
+		for i, status := range plain {
+			if status != http.StatusCreated || !hostedIDForm.MatchString(plainIDs[i]) || seen[plainIDs[i]] {
+				t.Fatalf("round %d: ordinary creates answered %v %v", round, plain, plainIDs)
+			}
+			seen[plainIDs[i]] = true
+		}
+		for k, ids := range keyed {
+			if !hostedIDForm.MatchString(ids[0]) || slices.ContainsFunc(ids, func(id string) bool { return id != ids[0] }) || seen[ids[0]] {
+				t.Fatalf("round %d: key %d's sends answered %v", round, k, ids)
+			}
+			seen[ids[0]] = true
+		}
+		if made := hostCreates(rg) - before; made != ordinary+keysSent {
+			t.Fatalf("round %d: the host was asked to make %d chats, want %d", round, made, ordinary+keysSent)
+		}
+	}
 }
