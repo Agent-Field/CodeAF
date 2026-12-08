@@ -106,3 +106,27 @@ func TestAnOrganizationListsItsFactoryLedgerWordOnlyWithTheModelDoor(t *testing.
 		t.Errorf("the ledger read on that server = %d %s", w.Code, w.Body)
 	}
 }
+
+// WHAT A PROJECT'S PAGES LET EACH ROLE DO IS LISTED by the engine's hello
+// words, so a client attached to an older server offers none of it: talking
+// on a page with the comment verb. A Factory on one person's computer keeps
+// no organization projects and lists none of them.
+func TestAnOrganizationListsWhatItsPagesLetEachRoleDo(t *testing.T) {
+	words := []string{api.FeatureOrgPageCommentVerb}
+	org := newWSOrg(t)
+	var got api.Features
+	org.do(t, "abir", http.MethodGet, "/v1/features", -1, nil, 200, &got)
+	for _, word := range words {
+		if !slices.Contains(got.Features, word) {
+			t.Errorf("an organization did not list %q: %v", word, got.Features)
+		}
+	}
+	solo := peopleV2Setup(t, api.FactorySolo)
+	got = api.Features{}
+	solo.request(t, http.MethodGet, "/v1/features", "operator-secret", nil, 200, &got)
+	for _, word := range words {
+		if slices.Contains(got.Features, word) {
+			t.Errorf("a Factory on one computer listed %q: %v", word, got.Features)
+		}
+	}
+}

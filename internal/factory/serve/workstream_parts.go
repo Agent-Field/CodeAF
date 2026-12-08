@@ -349,13 +349,19 @@ func (h *Handler) pageOf(w http.ResponseWriter, r *http.Request, write bool) (fa
 	if !ok {
 		return ws, factory.WorkstreamPage{}, v, false
 	}
+	page, ok := h.pageIn(w, r, ws)
+	return ws, page, v, ok
+}
+
+// pageIn is the page the path's pid names in ws; otherwise 404 is written.
+func (h *Handler) pageIn(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream) (factory.WorkstreamPage, bool) {
 	pid := r.PathValue("pid")
 	at := slices.IndexFunc(ws.Pages, func(p factory.WorkstreamPage) bool { return p.ID == pid })
 	if at < 0 {
 		h.fail(w, http.StatusNotFound, errPageGone.Error())
-		return ws, factory.WorkstreamPage{}, v, false
+		return factory.WorkstreamPage{}, false
 	}
-	return ws, ws.Pages[at], v, true
+	return ws.Pages[at], true
 }
 
 func versionWire(v store.PageVersion) api.PageVersion {

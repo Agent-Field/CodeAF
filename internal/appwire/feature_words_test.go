@@ -96,3 +96,37 @@ func TestHostedChatDoorsAreEachTheirOwnWord(t *testing.T) {
 		t.Fatalf("the hosted words changed spelling: %v", got)
 	}
 }
+
+// WHAT A PROJECT'S PAGES LET EACH ROLE DO has its own words, said by an
+// engine that carries organization requests and by no other: talking on a
+// page with the comment verb.
+func TestOrgPageRoleWordsAreAnnounced(t *testing.T) {
+	said := func(e Engine) []string {
+		hello := Hello{}
+		for _, with := range []func(Hello, Engine) Hello{withFactoryOrgPageCommentsFeature} {
+			hello = with(hello, e)
+		}
+		return hello.Features
+	}
+	words := map[string][]string{
+		"org_page_comment_verb": {"factory.org_workstream_page_comment", "factory.org_workstream_page_comment_reply", "factory.org_workstream_page_comment_resolve"},
+	}
+	org := said(&orgAccessEngine{})
+	for word, served := range words {
+		if !slices.Contains(org, word) {
+			t.Errorf("an engine that carries organization requests did not say %q: %v", word, org)
+		}
+		for _, method := range served {
+			if _, ok := methods[method]; !ok {
+				t.Errorf("%q is said for %s, which the wire does not serve", word, method)
+			}
+		}
+	}
+	for _, e := range []Engine{&fakeEngine{}, &factoryEngine{}} {
+		for word := range words {
+			if slices.Contains(said(e), word) {
+				t.Errorf("%T said %q", e, word)
+			}
+		}
+	}
+}

@@ -16,9 +16,13 @@ import (
 // The routes of api/workstream_page_comments.go, and the desk's Personal
 // rules (crates/workstreams comments.rs) for an organization's workstream:
 //
-//   - VIEW READS, EDIT COMMENTS. Anyone who can see the workstream reads its
-//     threads; anyone who can edit it starts a thread, replies and resolves.
-//     Seen is each person's own, so it needs only view.
+//   - VIEW READS, COMMENT TALKS, EDIT TIDIES. Anyone who can see the
+//     workstream reads its threads. Anyone with the comment verb starts a
+//     thread and replies (and so does edit: a custom role may hold edit
+//     without comment, and it commented before comment was enough). A thread
+//     is resolved or opened again by whoever started it, with comment, or by
+//     anyone who can edit the workstream. Seen is each person's own, so it
+//     needs only view (api.FeatureOrgPageCommentVerb).
 //   - THE ANCHOR IS KEPT AS POSTED. The page is a live document this server
 //     never parses, so a post is checked only against itself (the quote is the
 //     words at offset in block_text), never against the page; the desk finds
@@ -35,6 +39,20 @@ var (
 	errCommentQuote   = workstreamInvalid("a comment hangs on 1–4000 bytes of the page's words")
 	errCommentBlock   = workstreamInvalid("block is the path of the paragraph, heading or code block the words are in")
 	errCommentPassage = workstreamInvalid("the quoted words are not the words at that offset in block_text")
+
+	errCommentNotYours = errors.New("only who started this thread, or someone who can edit this project, can resolve it or open it again")
+)
+
+// threadNeed is what a change to a thread asks of the caller.
+type threadNeed int
+
+const (
+	// threadSee is view: what is the caller's own (seen).
+	threadSee threadNeed = iota
+	// threadTalk is comment or edit on a live workstream: a reply, and a
+	// resolve, whose change checks the thread is the caller's when they
+	// cannot edit.
+	threadTalk
 )
 
 func (h *Handler) workstreamPageCommentRoutes() {
@@ -54,6 +72,8 @@ func (h *Handler) commentRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrPageCommentsFull):
 		h.fail(w, http.StatusRequestEntityTooLarge, err.Error())
+	case errors.Is(err, errCommentNotYours):
+		h.fail(w, http.StatusForbidden, err.Error())
 	default:
 		return h.workstreamRefused(w, err)
 	}
@@ -111,9 +131,41 @@ func (h *Handler) listPageComments(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, out)
 }
 
+// talkablePart is the workstream the path names when the caller may say
+// something on its pages: the comment verb, or edit. Otherwise the refusal is
+// written and ok is false.
+func (h *Handler) talkablePart(w http.ResponseWriter, r *http.Request) (factory.OrgWorkstream, wsViewer, bool) {
+	ws, v, ok := h.findWorkstream(w, r)
+	if !ok {
+		return ws, v, false
+	}
+	if !v.canComment(ws) && !v.canWrite(ws) {
+		h.fail(w, http.StatusForbidden, errWorkstreamNoComment.Error())
+		return ws, v, false
+	}
+	if ws.ArchivedAt != nil {
+		h.fail(w, http.StatusConflict, errWorkstreamArchived.Error())
+		return ws, v, false
+	}
+	return ws, v, true
+}
+
+// startedThread is whether the caller is the person whose comment opened t.
+func startedThread(t factory.PageCommentThread, v wsViewer) bool {
+	if len(t.Comments) == 0 || v.Handle == "" {
+		return false
+	}
+	by := t.Comments[0].By
+	return by.Kind == factory.TaskByPerson && factory.NormalizeHandle(by.ID) == factory.NormalizeHandle(v.Handle)
+}
+
 // postPageComment starts a thread on the words the caller selected.
 func (h *Handler) postPageComment(w http.ResponseWriter, r *http.Request) {
-	ws, page, v, ok := h.pageOf(w, r, true)
+	ws, v, ok := h.talkablePart(w, r)
+	if !ok {
+		return
+	}
+	page, ok := h.pageIn(w, r, ws)
 	if !ok {
 		return
 	}
@@ -159,14 +211,14 @@ func (h *Handler) postPageComment(w http.ResponseWriter, r *http.Request) {
 }
 
 // editThread runs change on the thread the path names, as the caller, and
-// answers it as it now stands. write is whether the change needs edit;
+// answers it as it now stands. need is what the change asks of the caller;
 // change says whether it changed anything that must be told.
-func (h *Handler) editThread(w http.ResponseWriter, r *http.Request, write bool, status int, change func(t *factory.PageCommentThread, v wsViewer, cw store.PageCommentWrite) (bool, error)) {
+func (h *Handler) editThread(w http.ResponseWriter, r *http.Request, need threadNeed, status int, change func(ws factory.OrgWorkstream, t *factory.PageCommentThread, v wsViewer, cw store.PageCommentWrite) (bool, error)) {
 	var ws factory.OrgWorkstream
 	var v wsViewer
 	var ok bool
-	if write {
-		ws, v, ok = h.writablePart(w, r)
+	if need == threadTalk {
+		ws, v, ok = h.talkablePart(w, r)
 	} else {
 		ws, v, ok = h.findWorkstream(w, r)
 	}
@@ -183,7 +235,7 @@ func (h *Handler) editThread(w http.ResponseWriter, r *http.Request, write bool,
 		if !pageLive(ws, t.PageID) {
 			return store.ErrPageCommentGone
 		}
-		if changed, err = change(&t, v, cw); err != nil || !changed {
+		if changed, err = change(ws, &t, v, cw); err != nil || !changed {
 			out = t
 			return err
 		}
@@ -197,7 +249,7 @@ func (h *Handler) editThread(w http.ResponseWriter, r *http.Request, write bool,
 		return
 	}
 	if changed {
-		h.publishComments(h.orgActor(r), ws, out.PageID, write)
+		h.publishComments(h.orgActor(r), ws, out.PageID, need == threadTalk)
 	}
 	h.write(w, status, out)
 }
@@ -234,20 +286,25 @@ func (h *Handler) replyPageComment(w http.ResponseWriter, r *http.Request) {
 	if h.commentRefused(w, err) {
 		return
 	}
-	h.editThread(w, r, true, http.StatusCreated, func(t *factory.PageCommentThread, v wsViewer, cw store.PageCommentWrite) (bool, error) {
+	h.editThread(w, r, threadTalk, http.StatusCreated, func(_ factory.OrgWorkstream, t *factory.PageCommentThread, v wsViewer, cw store.PageCommentWrite) (bool, error) {
 		t.Comments = append(t.Comments, factory.PageComment{ID: h.newTaskID("pc_")(), By: h.taskBy(r, v), Text: text, At: h.clock().UTC().Format(time.RFC3339Nano)})
 		t.Resolved = nil
 		return true, readByPerson(r, cw, *t, v)
 	})
 }
 
-// resolvePageComment resolves a thread, or with reopen opens it again.
+// resolvePageComment resolves a thread, or with reopen opens it again: the
+// person who started it may, with comment, and anyone who can edit the
+// workstream may resolve any thread.
 func (h *Handler) resolvePageComment(w http.ResponseWriter, r *http.Request) {
 	var body api.PageCommentResolve
 	if !h.decode(w, r, &body, true) {
 		return
 	}
-	h.editThread(w, r, true, http.StatusOK, func(t *factory.PageCommentThread, v wsViewer, _ store.PageCommentWrite) (bool, error) {
+	h.editThread(w, r, threadTalk, http.StatusOK, func(ws factory.OrgWorkstream, t *factory.PageCommentThread, v wsViewer, _ store.PageCommentWrite) (bool, error) {
+		if !v.canWrite(ws) && !(v.canComment(ws) && startedThread(*t, v)) {
+			return false, errCommentNotYours
+		}
 		switch {
 		case body.Reopen && t.Resolved != nil:
 			t.Resolved = nil
@@ -263,7 +320,7 @@ func (h *Handler) resolvePageComment(w http.ResponseWriter, r *http.Request) {
 // seenPageComment records that the caller read a thread: what was said in it
 // until now is no longer for them.
 func (h *Handler) seenPageComment(w http.ResponseWriter, r *http.Request) {
-	h.editThread(w, r, false, http.StatusOK, func(t *factory.PageCommentThread, v wsViewer, cw store.PageCommentWrite) (bool, error) {
+	h.editThread(w, r, threadSee, http.StatusOK, func(_ factory.OrgWorkstream, t *factory.PageCommentThread, v wsViewer, cw store.PageCommentWrite) (bool, error) {
 		if !t.Unread {
 			return false, nil
 		}

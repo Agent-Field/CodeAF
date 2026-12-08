@@ -3040,7 +3040,12 @@ alone; `_page_comments_for_you {ws}` `GET /v1/workstreams/{id}/comments/for_you`
 answers the open threads with a comment by someone else the caller has not read. A
 person's own comment is read the moment it is written. Every change relays as
 `factory.org_workstream_changed` with part `page` (the page's id) and part `files`, and
-a document's file counts its open threads as `open_comments`.
+a document's file counts its open threads as `open_comments`. Where hello and the
+server's features both say `org_page_comment_verb`, the comment verb is enough to talk:
+`_page_comment` and `_page_comment_reply` need `comment` (or `edit`), and
+`_page_comment_resolve` (resolve or `reopen`) is allowed to the person who started the
+thread with `comment` and to anyone with `edit`; anyone else is `forbidden` (403). An
+older server refuses a commenter without `edit` (403) on all three.
 
 An engine whose hello carries `org_canvases` reads and writes an organization's
 canvases, which live on its server and are kept there by canvas-core (`canvas rpc`), so

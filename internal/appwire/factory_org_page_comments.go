@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── COMMENTS ON A PASSAGE OF AN ORGANIZATION'S PAGE (Workstreams v5) ──────
@@ -23,7 +25,10 @@ import (
 //
 // Every param names the workstream as `ws`, a page as `page` and a thread as
 // `thread`. Anyone who can see the workstream reads its threads; anyone who
-// can edit it comments, replies and resolves; seen is each person's own. The
+// can edit it comments, replies and resolves; seen is each person's own. A
+// server that lists FeatureOrgPageCommentVerb lets the comment verb start a
+// thread and reply, and lets whoever started a thread resolve or reopen it;
+// edit still resolves any thread. The
 // server keeps a thread's anchor (block, block_text, offset, quote) EXACTLY
 // AS POSTED and never says whether it is still anchored: an organization's
 // page is a live document only the desk reads, so the desk finds the words
@@ -32,6 +37,13 @@ import (
 
 // FeatureOrgWorkstreamPageComments is the hello word for the methods above.
 const FeatureOrgWorkstreamPageComments = "org_workstream_page_comments"
+
+// FeatureOrgPageCommentVerb is the hello word for the methods above on a
+// server whose comment verb is enough to talk on a page
+// (api.FeatureOrgPageCommentVerb). Only the server changed, so a client
+// offers commenting to a role without edit only where hello and the server's
+// features both say this word.
+const FeatureOrgPageCommentVerb = api.FeatureOrgPageCommentVerb
 
 // OrgPageCommentThread is the server's thread, passed through whole: the
 // desk's pageCommentsModel.ts types it.
@@ -133,6 +145,7 @@ func withFactoryOrgPageCommentsFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgWorkstreamPageComments)
+		hello = withFeature(hello, FeatureOrgPageCommentVerb)
 	}
 	return hello
 }

@@ -67,6 +67,14 @@ const (
 	// factory.org_factory_spend_top). A server lists it only where the
 	// Factory's model door is on, because the routes exist nowhere else.
 	FeatureOrgFactorySpend = "org_factory_spend"
+	// FeatureOrgPageCommentVerb is passage comments on a project's pages
+	// with the comment verb (factory.org_workstream_page_comment and
+	// _page_comment_reply need comment, not edit; _page_comment_resolve is
+	// allowed to the person who started the thread with comment, and to
+	// anyone with edit). A server without it refuses a commenter 403, so a
+	// client offers commenting to a role without edit only when hello and the
+	// organization's list both say it.
+	FeatureOrgPageCommentVerb = "org_page_comment_verb"
 )
 
 // HostedFirstTurnMoved is the exact sentence a hosted chat's wire refuses a
