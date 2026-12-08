@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/seniordev/engine/msgmodel"
 	"github.com/Agent-Field/codeaf/internal/seniordev/engine/steploop"
 	"github.com/Agent-Field/codeaf/internal/seniordev/session/outputoffload"
@@ -140,7 +141,7 @@ func (r *Registry) executeBash(ctx context.Context, call steploop.ToolCall) (ste
 	if envSignalsOn {
 		oomBefore = bashReadOOMCount()
 	}
-	if err := command.Start(); err != nil {
+	if err := processgroup.Start(command); err != nil {
 		return steploop.ToolResult{}, fmt.Errorf("start shell command: %w", err)
 	}
 	r.registerShellGroup(command.Process.Pid)

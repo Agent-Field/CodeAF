@@ -413,8 +413,7 @@ func (r *Registry) Execute(ctx context.Context, call steploop.ToolCall) (steploo
 	if rule, hit := approval.ChangesAccess(call.Name, call.Input); hit {
 		return steploop.ToolResult{}, errors.New(approval.AccessChangeRefusal(rule))
 	}
-	// Nor does it stop a process it did not start (processgroup's
-	// signalguard.go): its own are the ones carrying its markers.
+	// The shared signal guard checks ownership before bash runs.
 	if call.Name == "bash" {
 		var input struct {
 			Command string `json:"command"`

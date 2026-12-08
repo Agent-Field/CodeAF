@@ -15,9 +15,11 @@ import "strings"
 // its ancestors, or the leader of its process group, carries one of the
 // agent's markers in its environment: [AgentRunEnv] on every command a session
 // runs, the Factory's [StepMarkerEnv] and [JobMarkerEnv], a delegate's
-// [RunMarkerEnv]. The marker survives `&`, nohup and setsid, which is why it
-// and not the process group is the test: every agent command already runs in
-// a session of its own.
+// [RunMarkerEnv]. The marker can follow processes that start a new group or
+// session. When the environment check finds no marker, the guard also checks
+// the target's group against groups started with one of those marker entries.
+// This covers background children whose shell exited and whose environment
+// is unreadable.
 //
 // WHAT IS READ IS WHAT IS WRITTEN. A pid named in the command, a negative
 // process group, `-1` (every process the user may signal), and the name or

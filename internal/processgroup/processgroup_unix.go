@@ -62,9 +62,17 @@ func SetPriority(pid, priority int) {
 	_ = syscall.Setpriority(syscall.PRIO_PGRP, pid, priority)
 }
 
-// Start launches the configured command. Windows assigns ownership before the
-// first instruction runs; POSIX already installs its group during fork/exec.
-func Start(cmd *exec.Cmd) error { return cmd.Start() }
+// Start launches the configured command and records its group for the signal
+// guard before the caller can reap the leader.
+func Start(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	if attr := cmd.SysProcAttr; attr != nil && (attr.Setsid || attr.Setpgid && attr.Pgid == 0) {
+		rememberSignalGroup(cmd.Process.Pid, OwnershipMarkers(cmd.Environ()))
+	}
+	return nil
+}
 
 // WaitEmpty is a Windows ownership barrier. POSIX callers retain their existing
 // process-group and waiter rules.
