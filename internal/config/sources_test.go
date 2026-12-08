@@ -70,6 +70,25 @@ func TestAModelTheCatalogCannotWeighStillReachesThePicker(t *testing.T) {
 	}
 }
 
+// AI/ML API's listing names each row's endpoint type, and most of its rows are
+// image, video, speech and batch endpoints. The connect check counts and
+// offers only the chat rows, so a person is not shown a model a chat send
+// would be refused at. The body is the 2026-12-08 shape, trimmed.
+func TestATypedListingOffersOnlyItsChatRows(t *testing.T) {
+	body := []byte(`{"object":"list","data":[
+	 {"id":"google/gemini-3.8-flash","type":"openai/chat-completions","info":{"contextLength":1048576}},
+	 {"id":"deepseek/deepseek-v4.1-flash","type":"openai/chat-completions"},
+	 {"id":"google/gemini-3-pro-image","type":"openai/image-generations"},
+	 {"id":"kling/video","type":"internal/video-generations/submit"}]}`)
+	outcome, listed := listedOutcome(body)
+	if !listed || outcome.Models != 2 {
+		t.Fatalf("outcome = %+v, want 2 chat models listed", outcome)
+	}
+	if strings.Join(outcome.ModelIDs, ",") != "google/gemini-3.8-flash,deepseek/deepseek-v4.1-flash" {
+		t.Fatalf("listing carried %v", outcome.ModelIDs)
+	}
+}
+
 func TestSourcePersistenceSharesTheProfileAndKeepsItPrivate(t *testing.T) {
 	dir := t.TempDir()
 	if err := WriteAPIKey(dir, "sk-default-1234567890"); err != nil {

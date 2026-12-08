@@ -487,3 +487,31 @@ func TestALevelledValueResolvesAsItsOwnModel(t *testing.T) {
 		t.Fatal("a variant suffix was eaten and answered about the base model")
 	}
 }
+
+// A listing that names each row's endpoint type keeps only the rows a
+// conversation can be sent to. The rows are the shape
+// https://api.aimlapi.com/v1/models answered on 2026-12-08, trimmed to one of
+// each kind; a row with no type, as every other provider sends, stays.
+func TestFetchKeepsOnlyChatRowsOfATypedListing(t *testing.T) {
+	payload := `{"data":[
+	 {"id":"google/gemini-3.8-flash","type":"openai/chat-completions","info":{"name":"Gemini 3.8 Flash"}},
+	 {"id":"google/gemini-3.1-flash-image","type":"openai/image-generations"},
+	 {"id":"openai/gpt-5.6-terra","type":"openai/responses/submit"},
+	 {"id":"plain/model","name":"Plain"},
+	 {"id":"anthropic-shaped","type":"model"}]}`
+	models, err := fetch(context.Background(), Options{
+		BaseURL: "https://api.aimlapi.example/v1", APIKey: "FAKE-key",
+		HTTPClient: catalogClient(t, http.StatusOK, payload, nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, model := range models {
+		ids = append(ids, model.ID)
+	}
+	want := []string{"google/gemini-3.8-flash", "plain/model", "anthropic-shaped"}
+	if strings.Join(ids, ",") != strings.Join(want, ",") {
+		t.Fatalf("models = %v, want %v", ids, want)
+	}
+}
