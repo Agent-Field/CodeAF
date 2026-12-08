@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"testing"
@@ -170,5 +171,164 @@ func TestAccessBatchIsOneTransaction(t *testing.T) {
 	on, err = st.GrantsOn(ref.Kind, ref.ID)
 	if err != nil || len(on) != 1 || on[0].ID != added[0].ID || on[0].Role != "edit" {
 		t.Fatalf("after the batch = %+v, %v", on, err)
+	}
+}
+
+// ONLY THE REMOVAL THAT DELETED THE ROW IS ONE: removing a grant that another
+// removal already took away answers ErrGrantGone, never success.
+func TestRemovingAGrantThatIsGoneAnswersGone(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := acl.Resource{Kind: "chat", ID: "chat-1"}
+	if err := st.PutResource(Resource{Resource: ref, Owner: acl.Subject{Kind: "person", ID: "writer"}, Visibility: acl.Owner, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := st.AddGrant(acl.Grant{Subject: acl.Subject{Kind: "person", ID: "reader"}, Role: "comment", Resource: ref, GrantedBy: acl.Principal{Kind: "person", ID: "writer"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := st.OrgPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveGrantAtPolicy(g.ID, policy.Rev); err != nil {
+		t.Fatalf("first removal: %v", err)
+	}
+	if err := st.RemoveGrantAtPolicy(g.ID, policy.Rev); !errors.Is(err, ErrGrantGone) {
+		t.Fatalf("second removal of the same grant = %v, want ErrGrantGone", err)
+	}
+	if err := st.RemoveGrant(g.ID); !errors.Is(err, ErrGrantGone) {
+		t.Fatalf("RemoveGrant of a gone grant = %v, want ErrGrantGone", err)
+	}
+}
+
+// AN EXACT EXPECTATION IS THE SUBJECT'S WHOLE SET OF LIVE GRANTS: a grant given
+// since, or one of them gone, refuses the batch, and nothing of it is written.
+func TestAccessBatchExactlyRefusesAGrantGivenOrGoneSince(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	ref := acl.Resource{Kind: "chat", ID: "chat-1"}
+	if err := st.PutResource(Resource{Resource: ref, Owner: acl.Subject{Kind: "person", ID: "writer"}, Visibility: acl.Owner, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	by := acl.Principal{Kind: "person", ID: "writer"}
+	reader := acl.Subject{Kind: "person", ID: "reader"}
+	replacement, err := st.AddGrant(acl.Grant{Subject: reader, Role: "reviewer", Resource: ref, GrantedBy: by})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Someone else's grant to another subject never matters.
+	if _, err := st.AddGrant(acl.Grant{Subject: acl.Subject{Kind: "person", ID: "other"}, Role: "view", Resource: ref, GrantedBy: by}); err != nil {
+		t.Fatal(err)
+	}
+	undo := func(exactly ...string) AccessBatch {
+		return AccessBatch{Resource: ref, Now: func() time.Time { return now }, Exactly: []GrantsExactly{{Subject: reader, Grants: exactly}},
+			Add: []acl.Grant{{Subject: reader, Role: "comment", Resource: ref, GrantedBy: by}}, Remove: []string{replacement.ID}}
+	}
+	// A restoration someone else wrote since: the reader now holds a grant the batch did not count.
+	given, err := st.AddGrant(acl.Grant{Subject: reader, Role: "comment", Resource: ref, GrantedBy: by})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.WriteAccessBatch(undo(replacement.ID), nil); err != ErrAccessChanged {
+		t.Fatalf("a grant given since: %v, want ErrAccessChanged", err)
+	}
+	// Counted, then revoked before the write: the grant the batch relies on is gone.
+	if err := st.RemoveGrant(given.ID); err != nil {
+		t.Fatal(err)
+	}
+	relies := undo(replacement.ID, given.ID)
+	relies.Add = nil
+	if _, _, err := st.WriteAccessBatch(relies, nil); err != ErrAccessChanged {
+		t.Fatalf("a relied-on grant gone: %v, want ErrAccessChanged", err)
+	}
+	on, err := st.GrantsOn(ref.Kind, ref.ID)
+	if err != nil || len(on) != 2 || !slices.ContainsFunc(on, func(g acl.Grant) bool { return g.ID == replacement.ID }) {
+		t.Fatalf("a refused batch wrote: %+v, %v", on, err)
+	}
+	if _, _, err := st.WriteAccessBatch(undo(replacement.ID), nil); err != nil {
+		t.Fatalf("the set as it stands: %v", err)
+	}
+}
+
+// A CANVAS'S SHARE SET BY THE BATCH (round 5, D3 on the first Save): the
+// older share a grant replaced is taken out in the same transaction that
+// checks the replacement still stands, so a replacement someone took away
+// since leaves the share where it was. The owner holds no share, and a share
+// that gives a role does not open a canvas made private since.
+func TestAccessBatchSetsACanvasShareHeldToItsReplacement(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	put := func(c factory.OrgCanvas) {
+		t.Helper()
+		if _, err := st.EditCanvases(func(all factory.OrgCanvases) (bool, error) { all[c.ID] = c; return true, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner := factory.WorkstreamOwner{Kind: "person", ID: "writer"}
+	put(factory.OrgCanvas{ID: "cv_a", Owner: owner, CreatedBy: "writer", CreatedAt: now,
+		Shares: []factory.Share{{Kind: "person", ID: "reader", Role: "view"}, {Kind: "person", ID: "zed", Role: "edit"}}})
+	ref := acl.Resource{Kind: "canvas", ID: "cv_a"}
+	by := acl.Principal{Kind: "person", ID: "writer"}
+	reader := acl.Subject{Kind: "person", ID: "reader"}
+	replacement, err := st.AddGrant(acl.Grant{Subject: reader, Role: "comment", Resource: ref, GrantedBy: by})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup := AccessBatch{Resource: ref, Now: func() time.Time { return now }, CanvasBy: "writer",
+		Exactly:      []GrantsExactly{{Subject: reader, Grants: []string{replacement.ID}}},
+		CanvasShares: []ShareExpect{{Subject: reader, Role: "view"}},
+		CanvasSets:   []factory.Share{{Kind: "person", ID: "Reader", Role: ""}, {Kind: "person", ID: "writer", Role: "edit"}}}
+	shares := func() []factory.Share {
+		t.Helper()
+		c, ok, err := st.Canvas("cv_a")
+		if err != nil || !ok {
+			t.Fatalf("canvas: %v %v", ok, err)
+		}
+		return c.Shares
+	}
+	// The replacement was taken away first: nothing is written.
+	if err := st.RemoveGrant(replacement.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.WriteAccessBatch(cleanup, nil); err != ErrAccessChanged {
+		t.Fatalf("replacement gone: %v, want ErrAccessChanged", err)
+	}
+	if got := shares(); len(got) != 2 || got[0].ID != "reader" {
+		t.Fatalf("a refused batch set the shares: %+v", got)
+	}
+	if replacement, err = st.AddGrant(acl.Grant{Subject: reader, Role: "comment", Resource: ref, GrantedBy: by}); err != nil {
+		t.Fatal(err)
+	}
+	cleanup.Exactly[0].Grants = []string{replacement.ID}
+	if _, _, err := st.WriteAccessBatch(cleanup, nil); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	c, _, _ := st.Canvas("cv_a")
+	if got := c.Shares; len(got) != 1 || got[0] != (factory.Share{Kind: "person", ID: "zed", Role: "edit"}) || c.UpdatedBy != "writer" {
+		t.Fatalf("after the cleanup: %+v by %q (the reader's share out, the owner given none)", got, c.UpdatedBy)
+	}
+	// A share that gives a role, on a canvas made private since it was read.
+	c.Private = true
+	put(c)
+	give := AccessBatch{Resource: ref, Now: func() time.Time { return now }, CanvasSets: []factory.Share{{Kind: "person", ID: "mia", Role: "view"}}}
+	if _, _, err := st.WriteAccessBatch(give, nil); err != ErrAccessChanged {
+		t.Fatalf("a share opening a private canvas: %v, want ErrAccessChanged", err)
+	}
+	if got := shares(); len(got) != 1 {
+		t.Fatalf("a refused share landed: %+v", got)
+	}
+	// Only a canvas keeps its shares here.
+	give.Resource = acl.Resource{Kind: "chat", ID: "chat-1"}
+	if _, _, err := st.WriteAccessBatch(give, nil); err == nil {
+		t.Fatal("a canvas share set on a chat was taken")
 	}
 }

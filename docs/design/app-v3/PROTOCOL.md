@@ -2177,7 +2177,10 @@ cut to what the policy lets the agent do. A grant to an agent is refused with wo
 policy's. `factory.org_grant_preview` takes the same params and answers `{gains, loses,
 audience_before, audience_after}` without writing anything. `factory.org_grant_remove {kind, id,
 grant}` `DELETE .../grants/{grant}` removes a stored grant; a share on a workstream or canvas keeps
-its own methods and answers `conflict` naming them. `factory.org_access_batch {kind, id, expect?,
+its own methods and answers `conflict` naming them. It answers success only when its own
+transaction deleted the row: a removal that read the grant but lost the row to another removal
+answers `not_found` (404), and records, announces and hands on nothing, so a client never counts
+another editor's removal as its own. `factory.org_access_batch {kind, id, expect?,
 add?, remove?, shares?}` `POST .../grants/batch` (hello and the server's features
 `org_access_batch`) writes grant adds and removals, and on a workstream the legacy shares of the
 subjects in `shares` (`{kind, id, role}`, `role: ""` takes one out), in one transaction or not
@@ -2185,7 +2188,17 @@ at all. Each `expect` entry (`{subject, grants?, share?}`) must still hold when 
 every grant id it names still stored and live, and where `share` is given exactly that share
 (`""` none); a grant in `remove` must still be there. When one does not hold the answer is
 `conflict` with reason `stale` and nothing is written. Each write is allowed as its own method
-allows it. It answers the grants it stored, with their ids, and the ids it removed.
+allows it. It answers the grants it stored, with their ids, and the ids it removed. A server and
+engine that also say `org_access_exact` take two more expectations: `exact: true` makes `grants`
+the subject's whole set of live stored grants on the item, so a grant of theirs given since the
+batch was worked out refuses it as well (a client that counts someone else's grant as already
+standing for what it would put back relies on that grant, and on nothing else arriving); and
+`share` may be expected on a canvas too. Such a server also takes `shares` on a canvas, allowed as
+the canvas's own shares route allows it (Share; under "only owners share", the owner) and written
+in the batch's transaction, so an older share a grant replaced is taken out only while that exact
+replacement stands. A server from before the word refuses `exact`, and `share` or `shares` on a
+canvas (its decode takes no unknown field; it answers 422 for a canvas share), and an engine from
+before it would drop `exact`, so a client sends them only where both say the word.
 
 | Request or event | Server behavior |
 | --- | --- |

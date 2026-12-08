@@ -59,6 +59,14 @@ func TestOrgAccessMethodsBuildOneFixedRequestEach(t *testing.T) {
 				"shares": []api.ShareSet{{Kind: "person", ID: "mia", Role: "edit"}},
 			}}},
 		{"factory.org_access_batch", `{` + conn + `,"kind":"chat","id":"ch_x"}`, OrgRequest{Method: http.MethodPost, Path: "/v1/resources/chat/ch_x/grants/batch", Body: map[string]any{}}},
+		// An exact expectation (org_access_exact) and a share expected on a canvas ride on as the desk sent them.
+		{"factory.org_access_batch", `{` + conn + `,"kind":"canvas","id":"cv_1","expect":[{"subject":{"kind":"person","id":"mia"},"grants":["g_7","g_8"],"exact":true},` +
+			`{"subject":{"kind":"person","id":"abir"},"exact":true,"share":"edit"}],"remove":["g_9"]}`,
+			OrgRequest{Method: http.MethodPost, Path: "/v1/resources/canvas/cv_1/grants/batch", Body: map[string]any{
+				"expect": []api.GrantExpect{{Subject: api.AccessSubject{Kind: "person", ID: "mia"}, Grants: []string{"g_7", "g_8"}, Exact: true},
+					{Subject: api.AccessSubject{Kind: "person", ID: "abir"}, Exact: true, Share: func() *string { s := "edit"; return &s }()}},
+				"remove": []string{"g_9"},
+			}}},
 	}
 	for _, c := range cases {
 		e := &orgAccessEngine{}
