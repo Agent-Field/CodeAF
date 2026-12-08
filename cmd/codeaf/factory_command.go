@@ -396,6 +396,10 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		handlerConfig.SendMail = send
 	}
 	handler := serve.New(seam, handlerConfig)
+	// A job's task is read from the job, so its workstream hears when a job's
+	// write moves the task (serve.JobWritten). Each service opens its own
+	// store, so this is the store's only observer.
+	st.ObserveWrites(handler.JobWritten)
 	server := &http.Server{
 		Handler: handler, ReadHeaderTimeout: 10 * time.Second,
 		// Long polls and change streams must end with the service, otherwise
