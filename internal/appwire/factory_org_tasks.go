@@ -339,6 +339,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, "org_task_place_transfer")
 		hello = withFeature(hello, api.FeatureWorkstreamTaskActivity)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskStart)
+		hello = withFeature(hello, FeatureOrgTaskPlanRuns)
 		hello = withFeature(hello, FeatureOrgTaskStarts)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskDoers)
 		hello = withFeature(hello, FeatureOrgTaskCrewDoer)
