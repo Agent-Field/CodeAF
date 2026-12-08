@@ -66,6 +66,9 @@ func TestProjectAtCapChoiceStopsAsksOrKeepsGoing(t *testing.T) {
 	stopped := o.task(t, "santosh", path, api.TaskCreate{Title: "Stopped", DoneBy: afi})
 	o.do(t, "santosh", "PATCH", path+"/tasks/"+stopped.ID, stopped.Rev, map[string]any{"state": "running"}, 200, nil)
 	paused := pausedAtCap(stopped)
+	// The paused run ends after its task says so; let it finish before the
+	// clock moves, since its run record reads the clock as it closes.
+	o.settle()
 	o.now = o.now.Add(time.Second)
 	keepGoing(paused)
 	waitFor(t, func() bool {
