@@ -11,10 +11,14 @@ import "github.com/Agent-Field/codeaf/internal/factory"
 //
 // Stop the plan needs edit on the workstream, and each running task it stops
 // needs its owner or whoever looks after the workstream, as Stop on one task
-// does; it is all or nothing. Reading runs needs view. Start what's ready
+// does; it is all or nothing. A Factory job of the plan stops at the Factory
+// and is left running. Only a person's Start all of the whole plan lifts the
+// hold. Reading runs needs view. Start what's ready
 // starts, as the caller, every ready task in scope across the projects they
 // can edit, under the same limits, budgets and refusals as Start; with
-// dry_run it answers the same lists and starts nothing.
+// dry_run it answers the same lists and starts nothing; a start the doer
+// refuses at the moment of starting (busy, say) is listed as left out by the
+// real call only.
 
 // FeatureTaskPlanRuns is the hello word for the routes above.
 const FeatureTaskPlanRuns = "org_task_plan_runs"

@@ -65,16 +65,54 @@ func (h *Handler) closeRunRecord(key taskRunKey, turn string, watch *runWatch, s
 	_ = st.CloseTaskRunRecord(key.ws, turn, end.Format(factory.RunTimeLayout), outcome, steps, usd, activity.Format(factory.RunTimeLayout))
 }
 
-// closeCutRunRecords closes what is still open of task's runs in ws, as
-// outcome, at the run's last sign of life, spent at least usd.
-func (h *Handler) closeCutRunRecords(ws, task, outcome string, usd float64, last time.Time) {
+// closeCutRunRecords closes what is still open of task's runs in ws that
+// began before before (any, when zero), as outcome, at the run's last sign of
+// life (now, when unknown), spent at least usd.
+func (h *Handler) closeCutRunRecords(ws, task, outcome string, usd float64, last, before time.Time) {
 	if h.config.Store == nil {
 		return
 	}
 	if last.IsZero() {
 		last = h.clock()
 	}
-	_ = h.config.Store.CloseOpenTaskRunRecords(ws, task, outcome, roundUSD(usd), last.UTC().Format(factory.RunTimeLayout))
+	cut := ""
+	if !before.IsZero() {
+		cut = before.UTC().Format(factory.RunTimeLayout)
+	}
+	_ = h.config.Store.CloseOpenTaskRunRecords(ws, task, outcome, roundUSD(usd), last.UTC().Format(factory.RunTimeLayout), cut)
+}
+
+// settleRunRecords closes each open run record of ws whose task has settled
+// with nothing working on it here: a run whose own close never came (the
+// server closed first, or its task was stopped or finished while no process
+// held the run). It waits taskRestartSettle after the task's last change, so
+// a run in the middle of closing itself closes with its own facts.
+func (h *Handler) settleRunRecords(ws string, tasks []factory.WorkstreamTask, now time.Time) {
+	open, err := h.config.Store.OpenTaskRunRecords(ws)
+	if err != nil {
+		return
+	}
+	for _, r := range open {
+		if h.taskTurnRunning(ws, r.Task) {
+			continue
+		}
+		outcome, last := factory.TaskStopped, parseStamp(r.LastActivityAt)
+		if t, ok := findTask(tasks, r.Task); ok {
+			if t.State == factory.TaskRunning {
+				// A running task with no run here is the sweep's to settle.
+				continue
+			}
+			changed := parseStamp(t.UpdatedAt)
+			if now.Sub(changed) < taskRestartSettle {
+				continue
+			}
+			outcome = t.State
+			if changed.After(last) {
+				last = changed
+			}
+		}
+		h.closeCutRunRecords(ws, r.Task, outcome, r.USD, last, time.Time{})
+	}
 }
 
 func roundUSD(usd float64) float64 { return math.Round(usd*10000) / 10000 }

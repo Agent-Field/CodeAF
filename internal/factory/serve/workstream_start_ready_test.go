@@ -46,6 +46,7 @@ func TestStartWhatsReadyStartsTheCallersReadyTasksAcrossProjects(t *testing.T) {
 	o.task(t, "santosh", path, api.TaskCreate{Title: "Sign the contract", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh", Name: "santosh"}})
 	o.task(t, "abir", path, api.TaskCreate{Title: "Abir's own", DoneBy: afi})
 
+	o.now = o.now.Add(time.Second) // Billing is the newer project.
 	billing := o.create(t, "santosh", api.WorkstreamNew{Name: "Billing"})
 	bpath := "/v1/workstreams/" + billing.ID
 	o.task(t, "santosh", bpath, api.TaskCreate{Title: "Invoice", DoneBy: afi})

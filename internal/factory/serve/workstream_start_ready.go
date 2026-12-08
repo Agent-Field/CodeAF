@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"slices"
@@ -59,7 +60,11 @@ func (h *Handler) startReady(w http.ResponseWriter, r *http.Request) {
 			scope = append(scope, ws)
 		}
 	}
-	slices.SortStableFunc(scope, func(a, b factory.OrgWorkstream) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	// Oldest project first, the way the Work list reads; same-moment
+	// projects by name, then id, so a dry run and the start agree.
+	slices.SortFunc(scope, func(a, b factory.OrgWorkstream) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))
+	})
 	agents, err := h.config.Store.OrgAgents()
 	if h.failed(w, err) {
 		return
@@ -85,8 +90,9 @@ func (h *Handler) startReady(w http.ResponseWriter, r *http.Request) {
 	out := api.StartReadyResult{DryRun: body.DryRun, Started: []api.ReadyTask{}, LeftOut: []api.ReadyTask{}}
 	for _, ws := range scope {
 		tasks, err := h.readTasksWith(ws, jobs[ws.ID])
-		if h.failed(w, err) {
-			return
+		if err != nil {
+			// One project that cannot be read leaves the rest to start.
+			continue
 		}
 		h.fillPlanHolds(ws.ID, tasks)
 		spendStop := h.spendStopsStarts(ws)
@@ -115,9 +121,7 @@ func (h *Handler) startReady(w http.ResponseWriter, r *http.Request) {
 				out.LeftOut = append(out.LeftOut, item)
 				continue
 			}
-			h.agentDesk.mu.Lock()
-			item.Place = h.agentDesk.placeLocked(taskRunKey{ws.ID, t.ID})
-			h.agentDesk.mu.Unlock()
+			item.Place = h.agentDesk.place(taskRunKey{ws.ID, t.ID})
 			item.Queued = item.Place > 0
 			out.Started = append(out.Started, item)
 			started = append(started, got)
@@ -186,8 +190,7 @@ func (h *Handler) leftOutWhy(ws factory.OrgWorkstream, v Viewer, t factory.Works
 // team's or project's monthly limit, or the organization's monthly limit is
 // already reached. "" when none is.
 func (h *Handler) spendStopsStarts(ws factory.OrgWorkstream) string {
-	switch {
-	case h.overBudget(ws.ID, 0):
+	if h.overBudget(ws.ID, 0) {
 		return ws.Name + " has spent its budget"
 	}
 	if err := h.checkProjectMonthlyCap(ws.ID, 0); err != nil {

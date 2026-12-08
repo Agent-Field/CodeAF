@@ -33,7 +33,7 @@ func TestARunRecordClosesOnceAndReadsItsDuration(t *testing.T) {
 	}
 	// A second close of the same run, and the sweep, leave it as it ended.
 	_ = st.CloseTaskRunRecord("ws_1", "turn_1", "2026-12-07T12:00:00.000000000Z", factory.TaskFailed, 1, 9, "")
-	if err := st.CloseOpenTaskRunRecords("ws_1", "tk_a", factory.TaskInterrupted, 0.10, "2026-12-07T11:05:00.000000000Z"); err != nil {
+	if err := st.CloseOpenTaskRunRecords("ws_1", "tk_a", factory.TaskInterrupted, 0.10, "2026-12-07T11:05:00.000000000Z", "2026-12-07T11:30:00.000000000Z"); err != nil {
 		t.Fatal(err)
 	}
 	runs, err := st.TaskRunRecords("ws_1", "tk_a")

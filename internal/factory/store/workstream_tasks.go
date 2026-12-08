@@ -304,6 +304,10 @@ func (w TaskWrite) Move(from, to, id string) error {
 	if _, err := w.tx.Exec(`UPDATE task_follows SET ws = ? WHERE ws = ? AND task = ?`, to, from, id); err != nil {
 		return err
 	}
+	// Its runs go with it; a plan is a workstream's, so it leaves the plan.
+	if _, err := w.tx.Exec(`UPDATE task_run_records SET ws = ?, grp = '' WHERE ws = ? AND task = ?`, to, from, id); err != nil {
+		return err
+	}
 	return deleteResource(w.tx, SessionKind, TaskSessionID(from, id))
 }
 

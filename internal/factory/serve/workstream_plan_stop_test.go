@@ -163,3 +163,16 @@ func countVerb(events []record.Event, verb string) int {
 	}
 	return n
 }
+
+// A START THAT STARTS NOTHING LEAVES THE PLAN STOPPED. With no way to run
+// agents, the plan's Start is refused, and the stop a person made stands.
+func TestARefusedPlanStartKeepsThePlanStopped(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	plan := planOf(o, t, path, "Outline", "Draft")
+	group := plan[0].Group.ID
+	o.do(t, "santosh", "POST", path+"/tasks/stop_plan", -1, api.TasksStopPlan{Group: group}, 200, nil)
+	o.do(t, "santosh", "POST", path+"/tasks/start_all", -1, api.TasksStartAll{Group: group}, 409, nil)
+	if got := o.one(t, path, plan[1].ID); got.PlanStopped == nil || got.PlanStopped.By.ID != "santosh" {
+		t.Fatalf("a refused Start lifted the stop: %+v", got.PlanStopped)
+	}
+}

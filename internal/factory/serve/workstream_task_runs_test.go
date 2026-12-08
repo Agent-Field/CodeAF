@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -70,5 +71,28 @@ func (o *wsOrg) runsWhen(t *testing.T, url string, ready func([]api.TaskRun) boo
 		if ready(runs.Runs) || time.Now().After(deadline) {
 			return runs
 		}
+	}
+}
+
+// A RUN WHOSE OWN CLOSE NEVER CAME IS CLOSED BY THE SWEEP, as its task
+// settled, once the task has been settled for a moment (a run closing itself
+// right then keeps its own facts).
+func TestTheSweepClosesARunWhoseTaskSettledWithoutIt(t *testing.T) {
+	o, path := taskOrg(t, "view")
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Outline", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	ws := strings.TrimPrefix(path, "/v1/workstreams/")
+	if err := o.st.OpenTaskRunRecord(factory.TaskRunRecord{ID: "turn_cut", WS: ws, Task: task.ID, Doer: task.DoneBy,
+		StartedBy: "santosh", StartedAt: o.now.Add(-time.Minute).UTC().Format(factory.RunTimeLayout)}); err != nil {
+		t.Fatal(err)
+	}
+	o.h.sweepTaskRuns()
+	if runs := o.runsWhen(t, path+"/tasks/"+task.ID+"/runs", func([]api.TaskRun) bool { return true }); runs.Runs[0].EndedAt != "" {
+		t.Fatalf("the sweep closed a run whose task changed just now: %+v", runs.Runs[0])
+	}
+	o.now = o.now.Add(time.Minute)
+	o.h.sweepTaskRuns()
+	runs := o.runsWhen(t, path+"/tasks/"+task.ID+"/runs", func([]api.TaskRun) bool { return true })
+	if r := runs.Runs[0]; r.EndedAt == "" || r.Outcome != factory.TaskUpNext {
+		t.Fatalf("the sweep left the run %+v", r)
 	}
 }

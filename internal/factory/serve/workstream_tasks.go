@@ -1349,15 +1349,26 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 	if h.failed(w, err) {
 		return
 	}
-	// Starting the plan is what a stopped plan waits for: its hold is lifted
-	// first, so what the started work releases starts by itself again.
+	// A person's Start of the whole plan is what a stopped plan waits for
+	// (E2): its hold is lifted first, so what the started work releases
+	// starts by itself again, and put back as it was if nothing could start.
+	// An agent's call, or a Start of some of its tasks, leaves the hold.
+	_, agentCall := agentCallOf(r)
+	var hold factory.TaskPlanStop
 	lifted := false
-	if err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
-		var err error
-		lifted, err = tw.LiftPlan(ws.ID, body.Group)
-		return err
-	}); h.failed(w, err) {
-		return
+	if !agentCall && !isBotCall(r) && body.IDs == nil {
+		if err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+			holds, err := tw.PlanHolds(ws.ID)
+			if err != nil {
+				return err
+			}
+			if hold, lifted = holds[body.Group]; lifted {
+				_, err = tw.LiftPlan(ws.ID, body.Group)
+			}
+			return err
+		}); h.failed(w, err) {
+			return
+		}
 	}
 	started := []factory.WorkstreamTask{}
 	var refused error
@@ -1374,6 +1385,12 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 		started = append(started, t)
 	}
 	if len(started) == 0 && refused != nil {
+		if lifted {
+			_ = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+				_, _, err := tw.HoldPlan(ws.ID, body.Group, hold.By, hold.At)
+				return err
+			})
+		}
 		h.taskRefused(w, refused)
 		return
 	}

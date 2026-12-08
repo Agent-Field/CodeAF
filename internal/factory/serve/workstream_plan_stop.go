@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -18,7 +19,10 @@ import (
 // starts by itself, whatever its own word or the plan's consent says, until a
 // person starts the plan again (Start all on its group lifts the hold). It is
 // all or nothing: a running task the caller may not stop refuses the whole
-// write. A second stop changes nothing and answers the hold as it stands.
+// write. A second stop changes nothing and answers the hold as it stands. A
+// Factory job of the plan is stopped at the Factory, by its own door, and is
+// left running here; a task paused on its Ask is not running and is left for
+// its answer, which is a person's own act.
 
 // planStopLine is the thread's line on a held task when its plan is stopped.
 const planStopLine = "Plan stopped by %s: waits for the plan's Start"
@@ -105,7 +109,7 @@ func (h *Handler) stopPlan(w http.ResponseWriter, r *http.Request) {
 			if fresh {
 				changed = append(changed, t)
 				if err := tw.Append(ws.ID, factory.WorkstreamTaskEvent{ID: h.newTaskID("te_")(), Task: t.ID, At: now.Format(time.RFC3339Nano), By: by,
-					Kind: factory.TaskEventState, Text: strings.Replace(planStopLine, "%s", who.Name, 1)}); err != nil {
+					Kind: factory.TaskEventState, Text: fmt.Sprintf(planStopLine, who.Name)}); err != nil {
 					return err
 				}
 			}

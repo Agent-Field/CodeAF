@@ -209,6 +209,13 @@ func (h *Handler) fireRetryOnFiles(ws factory.OrgWorkstream, t factory.Workstrea
 		ws.ArchivedAt != nil || !h.serverAgentServed() || h.config.TaskCommentEstimate == nil {
 		return
 	}
+	if t.Group != nil {
+		// A task of a stopped plan waits for the plan's Start (E2); the
+		// trigger stays armed for after it.
+		if holds, err := h.config.Store.PlanHolds(ws.ID); err != nil || holds[t.Group.ID] != (factory.TaskPlanStop{}) {
+			return
+		}
+	}
 	v, joined := h.triggerPerson(trigger.Person)
 	if !joined || !v.canWrite(ws) || !factory.MayStop(t, taskActor(v, ws)) {
 		return

@@ -66,15 +66,22 @@ func (st *Store) CloseTaskRunRecord(ws, run, ended, outcome string, steps int, u
 	})
 }
 
-// CloseOpenTaskRunRecords ends every run of task in ws still open, at ended
-// (its last sign of life) with outcome, spent at least usd. The sweep calls it
-// for a run a restart cut off or that stopped reporting.
-func (st *Store) CloseOpenTaskRunRecords(ws, task, outcome string, usd float64, ended string) error {
+// CloseOpenTaskRunRecords ends every run of task in ws still open that
+// started before startedBefore (every one, when it is empty), at ended (its
+// last sign of life) with outcome, spent at least usd. The sweep calls it for
+// a run a restart cut off, that stopped reporting, or whose close never came.
+func (st *Store) CloseOpenTaskRunRecords(ws, task, outcome string, usd float64, ended, startedBefore string) error {
 	return st.wsTx(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`UPDATE task_run_records SET outcome = ?, usd = MAX(usd, ?), ended = ?, activity = ?
-			WHERE ws = ? AND task = ? AND ended = ''`, outcome, usd, ended, ended, ws, task)
+			WHERE ws = ? AND task = ? AND ended = '' AND (? = '' OR started < ?)`, outcome, usd, ended, ended, ws, task, startedBefore, startedBefore)
 		return err
 	})
+}
+
+// OpenTaskRunRecords are ws's runs that have not ended, oldest first.
+func (st *Store) OpenTaskRunRecords(ws string) ([]factory.TaskRunRecord, error) {
+	note("OpenTaskRunRecords")
+	return st.taskRunRecords(`WHERE ws = ? AND ended = ''`, ws)
 }
 
 // TaskRunRecords are task's runs in ws, newest first.
@@ -95,8 +102,10 @@ func (st *Store) taskRunRecords(where string, args ...any) ([]factory.TaskRunRec
 	if err != nil || db == nil {
 		return out, err
 	}
+	// A deleted task's runs are not read (they come back with the task).
 	rows, err := db.Query(`SELECT ws, run, task, grp, doer, starter, started, ended, outcome, steps, usd, activity FROM task_run_records `+
-		where+` ORDER BY started DESC, run DESC LIMIT ?`, append(args, taskRunRecordsMost)...)
+		where+` AND NOT EXISTS (SELECT 1 FROM task_deletions d WHERE d.ws = task_run_records.ws AND d.id = task_run_records.task)
+		ORDER BY started DESC, rowid DESC LIMIT ?`, append(args, taskRunRecordsMost)...)
 	if err != nil {
 		return nil, err
 	}
