@@ -217,7 +217,7 @@ func (h *Handler) launchLocked(r pendingRun) error {
 	}
 	// The run is watched for its limits (workstream_task_limits.go).
 	limit := taskSpendCap(ws)
-	watch := &runWatch{}
+	watch := &runWatch{clock: h.clock}
 	if d.watch == nil {
 		d.watch = map[taskRunKey]*runWatch{}
 	}
@@ -305,6 +305,10 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// Before that: everyone reading the task sees this run end, so the
 		// next run's lines open a turn of their own.
 		defer func() { h.closeTaskWork(key, turn, failed, spent) }()
+		// The run is kept from here to its end (E3), closed once the task
+		// is settled, with what the metering says it spent.
+		h.openRunRecord(key, turn, task, starter, now)
+		defer func() { h.closeRunRecord(key, turn, watch, spent) }()
 		defer cancel()
 		// The lease is kept first and beats while the run goes, so a restart
 		// that cuts the run off leaves a row the next start settles; it is

@@ -244,6 +244,14 @@ func (h *Handler) settleCutRun(ws factory.OrgWorkstream, seen factory.Workstream
 		}
 	}
 	resumes := l.Resumes
+	// The cut run's record ends at its last beat: carried on by the resumed
+	// run, or interrupted. It is closed before the resumed run can open its
+	// own (E3).
+	outcome := factory.TaskInterrupted
+	if !seen.RetryActive && resumes < taskResumesMost && h.serverAgentServed() {
+		outcome = factory.RunContinued
+	}
+	h.closeCutRunRecords(ws.ID, seen.ID, outcome, l.USD, parseStamp(l.Beat))
 	var settled factory.WorkstreamTask
 	err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		t, ok := keptTask(tw, ws.ID, seen.ID)
@@ -313,6 +321,7 @@ func (h *Handler) settleQuietRun(ws factory.OrgWorkstream, seen factory.Workstre
 	})
 	if err == nil {
 		h.stopTaskTurn(ws.ID, seen.ID)
+		h.closeCutRunRecords(ws.ID, seen.ID, factory.TaskNoReport, 0, time.Time{})
 		h.publishTasks(ws, afiBy.Name, settled)
 	}
 }
