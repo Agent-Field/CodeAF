@@ -3335,6 +3335,13 @@ func (a *Agent) recordUserLocked(user userMessage) {
 		durable = true
 		return
 	}
+	// AND THE COPY THE TRANSCRIPT HOLDS IS STAMPED TOO. The line below is written
+	// under the record's copy, and the model's copy is another message whenever
+	// the session wrote beside the words, so a turn carrying a skills block, a
+	// plan digest or a mention's digest would read back with no instant — the
+	// zero time, which the rewind chooser draws as year 1 — until a resume
+	// replayed the record's copy. It runs after the writes below (entrytime.go).
+	defer a.file.shareStamp(kept, user.message)
 	if user.authored {
 		// THE SESSION'S OWN LINE IS MARKED AS ONE. The transcript keeps it
 		// user-role, which is what the model has to read it as; the journal keeps

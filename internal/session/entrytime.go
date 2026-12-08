@@ -149,6 +149,23 @@ func (s *sessionFile) rememberStamp(message ai.Message, at time.Time) {
 	stamps.remember(message, at)
 }
 
+// shareStamp gives `to` the instant `from`'s line was written, for the two
+// copies one person's message can have: the journal stamps the copy it wrote,
+// and the transcript holds the copy the model reads, which is a different
+// message whenever the session wrote beside the words ([userMessage.journaled]:
+// a skills block, a plan digest, a mention's digest). Without it the
+// transcript's row answers the zero time until the next resume replays the
+// journal's copy. A `from` the file never stamped leaves `to` as it was, and a
+// message that is its own journaled copy has nothing to share.
+func (s *sessionFile) shareStamp(from, to ai.Message) {
+	if s == nil || stampKey(from) == stampKey(to) {
+		return
+	}
+	if at := s.written(from); !at.IsZero() {
+		s.rememberStamp(to, at)
+	}
+}
+
 // rememberThought puts back how long the model thought before a message an
 // undo is handing back, beside its instant ([sessionFile.rememberStamp]).
 func (s *sessionFile) rememberThought(message ai.Message, ms int64) {

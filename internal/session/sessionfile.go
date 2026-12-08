@@ -2960,6 +2960,22 @@ func (s *sessionFile) appendNote(message ai.Message, marks noteMarks) bool {
 // A steer carries no pictures (neither door takes any), which is why this takes
 // no references.
 func (s *sessionFile) appendSteer(message ai.Message, mark SteerMark) bool {
+	return s.appendSteerAt(message, mark, time.Time{})
+}
+
+// appendSteerAt is [sessionFile.appendSteer] for a line that may have been
+// written before: a non-zero at is the instant the line carries and the
+// transcript reads back, which is how an undo hands a correction back with the
+// time it was first sent rather than the time of the undo (see
+// [sessionFile.appendWindowAt]). The zero time is now.
+//
+// THE LINE'S INSTANT IS REMEMBERED, as an ordinary message's is: a correction
+// is a turn the rewind chooser offers, and one whose instant lived only in the
+// file read back as the zero time until the next resume. The one exception is
+// a correction that already has an instant and is written again with none
+// given — a compaction pass re-journaling its window — which keeps the instant
+// it was sent at, as it always has.
+func (s *sessionFile) appendSteerAt(message ai.Message, mark SteerMark, at time.Time) bool {
 	if s == nil {
 		return false
 	}
@@ -2969,7 +2985,8 @@ func (s *sessionFile) appendSteer(message ai.Message, mark SteerMark) bool {
 	}
 	rememberSteer(s.steers, message, mark)
 	s.mu.Unlock()
-	return s.writeLine(sessionEntry{
+	written := lineAt(at)
+	wrote := s.writeLine(sessionEntry{
 		// A correction the person sent with attachments keeps them on its own
 		// line, as every other message of theirs does ([Agent.SubmitMessage]).
 		Presentation: s.presentation.of(message).person(),
@@ -2977,8 +2994,12 @@ func (s *sessionFile) appendSteer(message ai.Message, mark SteerMark) bool {
 		Role:         message.Role,
 		Content:      messageContentText(message),
 		Steer:        &journalSteer{At: steerStamp(mark.At), Consumed: mark.Consumed, Landing: mark.Landing},
-		Timestamp:    stamp(),
+		Timestamp:    written,
 	})
+	if wrote && (!at.IsZero() || s.written(message).IsZero()) {
+		s.rememberStamp(message, lineInstant(written))
+	}
+	return wrote
 }
 
 // appendSteerFellThrough journals a steer that NEVER REACHED THE MODEL: the turn
@@ -3015,6 +3036,22 @@ func (s *sessionFile) append(message ai.Message, note bool, refs []journalPart, 
 // appendWithReasoning answers whether the line reached the file, for the one
 // caller that may not act on a write that did not happen ([writeLine]).
 func (s *sessionFile) appendWithReasoning(message ai.Message, note bool, refs []journalPart, reasoning provider.MessageReasoning, marks ...noteMarks) bool {
+	return s.appendWithReasoningAt(message, note, refs, reasoning, time.Time{}, marks...)
+}
+
+// lineAt is the instant a message line carries: at when a message that was
+// written before is being written again, and now when at is the zero time.
+func lineAt(at time.Time) string {
+	if at.IsZero() {
+		return stamp()
+	}
+	return at.UTC().Format(time.RFC3339Nano)
+}
+
+// appendWithReasoningAt is [sessionFile.appendWithReasoning] for a message that
+// may have been written before ([sessionFile.appendWindowAt]): a non-zero at is
+// the instant its line carries, and the instant the live transcript reads back.
+func (s *sessionFile) appendWithReasoningAt(message ai.Message, note bool, refs []journalPart, reasoning provider.MessageReasoning, at time.Time, marks ...noteMarks) bool {
 	// Indexed as it is written, not only as it is replayed: a picture attached
 	// an hour ago is one a rewind or a /compact can put back through the display
 	// shaping in THIS process, long before anybody resumes the file. The same is
@@ -3064,7 +3101,7 @@ func (s *sessionFile) appendWithReasoning(message ai.Message, note bool, refs []
 	if presentation == nil && message.Role == "assistant" {
 		presentation = &messagePresentation{Audience: "human"}
 	}
-	written := stamp()
+	written := lineAt(at)
 	wrote := s.writeLine(sessionEntry{
 		Presentation:     presentation,
 		Type:             "message",
@@ -3220,7 +3257,24 @@ func (s *sessionFile) appendCompaction(pass compactionPass, tokensBefore int, wi
 
 // appendWindow re-journals original messages with their provenance after a shape edit.
 func (s *sessionFile) appendWindow(window []ai.Message, sidecars ...[]provider.MessageReasoning) {
+	s.appendWindowAt(window, nil, sidecars...)
+}
+
+// appendWindowAt is [sessionFile.appendWindow] for messages the person already
+// has times for. instants[i], when it is not the zero time, is the instant
+// window[i]'s line carries instead of now; a message with none (or an instants
+// slice that stops short) is written now, as appendWindow writes every message.
+//
+// A COMPACTION PASS REFRESHES ITS WINDOW'S INSTANTS, which is why appendWindow
+// stamps now; an UNDO MUST NOT. It hands back turns that were said earlier, and
+// a line stamped with the moment of the undo would make the first of them read
+// "just now" in the rewind chooser, live and after a resume alike.
+func (s *sessionFile) appendWindowAt(window []ai.Message, instants []time.Time, sidecars ...[]provider.MessageReasoning) {
 	for index, message := range window {
+		var at time.Time
+		if index < len(instants) {
+			at = instants[index]
+		}
 		// Marks belong to the original message, before projecting a fresh
 		// journal copy. The live window still carries the model's context.
 		note := s.isNote(message)
@@ -3231,7 +3285,7 @@ func (s *sessionFile) appendWindow(window []ai.Message, sidecars ...[]provider.M
 		// mark would come back from the next resume as the person's words — this
 		// pass is the one place a message is journaled twice.
 		if note {
-			s.appendNote(message, noteMarks{
+			s.appendWithReasoningAt(message, true, nil, provider.MessageReasoning{}, at, noteMarks{
 				tags:       s.taskReplyTags(message),
 				deliveries: s.noteDeliveriesOf(message),
 			})
@@ -3252,14 +3306,14 @@ func (s *sessionFile) appendWindow(window []ai.Message, sidecars ...[]provider.M
 		// its mark would come back from the next resume as a question of its own,
 		// and the turn it was typed into would lose the correction that shaped it.
 		if steer != nil {
-			s.appendSteer(message, *steer)
+			s.appendSteerAt(message, *steer, at)
 			continue
 		}
 		var reasoning provider.MessageReasoning
 		if len(sidecars) > 0 && index < len(sidecars[0]) {
 			reasoning = sidecars[0][index]
 		}
-		s.appendReasonedMessage(message, reasoning)
+		s.appendWithReasoningAt(message, false, nil, reasoning, at)
 	}
 }
 

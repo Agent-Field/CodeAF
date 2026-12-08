@@ -702,20 +702,28 @@ func TestRewindKeepUndoSurvivesResume(t *testing.T) {
 	}
 }
 
-func TestRewindKeepUndoPreservesSteerInstantAndRestampsOrdinaryMessages(t *testing.T) {
-	const at = "2026-10-15T14:00:00Z"
+// UNDO HANDS BACK THE TURNS AS THEY WERE SAID. Each message keeps the instant it
+// was first written, in the transcript and in the journal a resume replays, so
+// an old turn the person rewound and took back does not claim it was said
+// just now. The instants are distinct on purpose: a restored line paired with
+// the wrong instant would otherwise pass.
+func TestRewindKeepUndoKeepsEveryOriginalInstant(t *testing.T) {
+	ats := []string{
+		"2026-10-15T14:00:00Z", "2026-10-15T14:01:00Z", "2026-10-15T14:02:00Z",
+		"2026-10-15T14:03:00Z", "2026-10-15T14:04:00Z", "2026-10-15T14:05:00Z",
+	}
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	file, _, err := openSessionFile(path, t.TempDir(), "test/model", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range []sessionEntry{
-		{Type: "message", Role: "user", Content: "start", Timestamp: at},
-		{Type: "message", Role: "assistant", Content: "working", ToolCalls: []ai.ToolCall{{ID: "c1", Type: "function", Function: ai.ToolCallFunction{Name: "read", Arguments: "{}"}}}, Timestamp: at},
-		{Type: "message", Role: "tool", ToolCallID: "c1", Content: "result", Timestamp: at},
-		{Type: "message", Role: "user", Content: "correction", Steer: &journalSteer{}, Timestamp: at},
-		{Type: "message", Role: "user", Content: "session note", Note: true, Timestamp: at},
-		{Type: "message", Role: "assistant", Content: "done", Timestamp: at},
+		{Type: "message", Role: "user", Content: "start", Timestamp: ats[0]},
+		{Type: "message", Role: "assistant", Content: "working", ToolCalls: []ai.ToolCall{{ID: "c1", Type: "function", Function: ai.ToolCallFunction{Name: "read", Arguments: "{}"}}}, Timestamp: ats[1]},
+		{Type: "message", Role: "tool", ToolCallID: "c1", Content: "result", Timestamp: ats[2]},
+		{Type: "message", Role: "user", Content: "correction", Steer: &journalSteer{}, Timestamp: ats[3]},
+		{Type: "message", Role: "user", Content: "session note", Note: true, Timestamp: ats[4]},
+		{Type: "message", Role: "assistant", Content: "done", Timestamp: ats[5]},
 	} {
 		file.writeLine(line)
 	}
@@ -727,35 +735,32 @@ func TestRewindKeepUndoPreservesSteerInstantAndRestampsOrdinaryMessages(t *testi
 	if len(before) != 7 {
 		t.Fatalf("resumed %d entries, want 7", len(before))
 	}
+	for i, entry := range before {
+		if entry.At.IsZero() {
+			t.Fatalf("entry %d (%q) resumed with no instant", i, entry.Text)
+		}
+	}
 	token, err := a.RewindKeep(a.RewindPoints()[0].Index)
 	if err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
 	if err := a.UndoRewind(token); err != nil {
 		t.Fatal(err)
 	}
-	finished := time.Now()
 	after := a.Transcript()
 	written := ReadTranscript(path).Entries
 	if len(after) != len(before) || len(written) != len(before) {
 		t.Fatalf("undo entries: live %d, journal %d, want %d", len(after), len(written), len(before))
 	}
 	for i, entry := range after {
-		if entry.Text == "correction" {
-			if !entry.At.Equal(lineInstant(at)) {
-				t.Fatalf("steer instant = %v, want original journal instant %s", entry.At, at)
-			}
-		} else {
-			// appendWindow has always sent ordinary messages through appendMessage,
-			// which stamps their new writes rather than preserving the old instant.
-			if !entry.At.Equal(written[i].At) || entry.At.Before(started) || entry.At.After(finished) {
-				t.Fatalf("%q instant = %v, want its undo write instant %v within [%v, %v]", entry.Text, entry.At, written[i].At, started, finished)
-			}
+		if !entry.At.Equal(before[i].At) {
+			t.Fatalf("%q reads %v after the undo, want its original %v", entry.Text, entry.At, before[i].At)
 		}
-		after[i].At = before[i].At
+		if !written[i].At.Equal(before[i].At) {
+			t.Fatalf("%q is journaled at %v after the undo, want its original %v", entry.Text, written[i].At, before[i].At)
+		}
 	}
 	if !reflect.DeepEqual(after, before) {
-		t.Fatal("undo changed shaped entries beyond their ordinary write instants")
+		t.Fatal("undo changed shaped entries")
 	}
 }
