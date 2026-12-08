@@ -464,8 +464,9 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	// ONE START MAKES ONE CHAT, whatever happened to an earlier try's answer.
 	// A try under a start this app already made a chat for is given that
 	// chat. A server that keeps create keys is sent the start's name and
-	// answers a repeat with its chat; an older one is asked first, by its
-	// list, whether the earlier try made one (apphosted_record.go).
+	// answers a repeat with its chat; an older one, or one an earlier try never
+	// sent that name, is asked first, by its list, whether the earlier try made
+	// one (apphosted_record.go).
 	keyed := slices.Contains(features, api.FeatureOrgHostedCreateKey)
 	var who appHostedCaller
 	if op != "" {
@@ -475,13 +476,24 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 			return appwire.Agent{}, err
 		}
 		kept, found := b.hostedCreateOf(ask.Org, who, op)
+		// With none, a start an earlier build kept for no account keeps its
+		// uncertainty; its chat, which may be another account's, is never
+		// opened (apphosted_record.go).
+		legacy := false
+		if !found {
+			kept, found = b.hostedLegacyCreateOf(ask.Org, op)
+			legacy = found
+		}
 		switch {
 		case found && !kept.sameAsk(ask):
 			return appwire.Agent{}, appwire.Errorf(appwire.CodeConflict, "%s", api.HostedCreateKeyReused)
+		case legacy && kept.Chat != "" && !ask.Resend:
+			return appwire.Agent{}, appHostedCreateUnconfirmed(door)
 		case found && kept.Chat != "" && !ask.Resend:
 			ask.Chat = kept.Chat
 			return b.resumeHostedAgent(ctx, door, ask, files)
-		case found && kept.Chat == "" && !keyed && !ask.Resend:
+		case found && kept.Chat == "" && !(keyed && kept.Keyed) && !ask.Resend:
+			// The server was never sent this start's key, whatever it keeps now.
 			if err := b.hostedCreateMayBeMade(ctx, door, kept.Started); err != nil {
 				return appwire.Agent{}, err
 			}
@@ -492,6 +504,8 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 		if !found || kept.Chat != "" || ask.Resend {
 			kept = appHostedCreate{Workstream: ask.Workstream, Model: ask.Model, ClientID: ask.ClientID, Started: b.now()}
 		}
+		// A resend goes under a key of its own, which the next try never sends.
+		kept.Keyed = keyed && !ask.Resend
 		b.keepHostedCreate(ask.Org, who, op, kept, false)
 	}
 	var row appHostedRow

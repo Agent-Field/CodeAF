@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -583,6 +584,324 @@ func TestAppHostedPendingSendGoesOnlyAsItsAccount(t *testing.T) {
 		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
 		if asked() != before || hostedTestAccepted(f) != 1 {
 			t.Fatalf("asked who is signed in %d more times, first turns = %d; want 0, 1", asked()-before, hostedTestAccepted(f))
+		}
+	})
+}
+
+// hostedTestLegacyStart leaves the app file at state as a build before starts
+// were kept per account left it: op's start kept under the organization alone.
+func hostedTestLegacyStart(t *testing.T, state, op string, row appHostedCreate) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"hosted_creates": map[string]appHostedCreate{hostedTestOrg + "/" + op: row}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// hostedTestHeldUnconfirmed fails unless err holds the start because an
+// earlier try may already have made its chat.
+func hostedTestHeldUnconfirmed(t *testing.T, err *appwire.Error, what string) {
+	t.Helper()
+	raw, _ := json.Marshal(err)
+	if err == nil || err.Code != appwire.CodeUncertain || !strings.Contains(string(raw), appwire.ReasonHostedCreateUnconfirmed) {
+		t.Fatalf("%s = %v, want held as unconfirmed", what, err)
+	}
+}
+
+// hostedTestListedBeforeMade is whether the server's list was read before
+// the first create was sent.
+func hostedTestListedBeforeMade(f *hostedTestServer) bool {
+	for _, request := range f.requests() {
+		switch {
+		case request == "GET /v1/hosted/sessions":
+			return true
+		case strings.HasPrefix(request, "POST /v1/hosted/sessions"):
+			return false
+		}
+	}
+	return false
+}
+
+// A START AN EARLIER BUILD KEPT FOR NO ACCOUNT KEEPS ITS UNCERTAINTY across
+// the upgrade. A start whose create's answer was lost, kept by the earlier
+// build under the organization and its operation alone, is held on a server
+// that keeps no create keys while the signed-in account's list shows a chat
+// made since, after a restart too, and nothing is made until the person
+// chooses to start a new chat. With no such chat in the list it is made, once.
+// One whose chat was made is never opened from the old record (who made it is
+// unknown): it is held until the person chooses. Its operation asking for
+// something else is refused. One past its seven days is not read. And whether
+// the server was sent its key is unknown, so on a server that keeps create
+// keys it is held the same way, and never answered with the old record's chat.
+func TestAppHostedStartAnEarlierBuildKeptKeepsItsUncertainty(t *testing.T) {
+	t.Run("a lost create on a server that keeps no keys is held after the upgrade", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		// The earlier build's create made the chat, and its answer was lost.
+		f.madeIn, f.commits = hostedTestProject(""), 1
+		state := filepath.Join(t.TempDir(), "app.json")
+		hostedTestLegacyStart(t, state, "draft-legacy", appHostedCreate{ClientID: "draft-legacy", Started: time.Now().Add(-time.Minute)})
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-legacy"}
+		_, err := w.call("agents.create", ask)
+		hostedTestHeldUnconfirmed(t, err, "the upgraded app's retry")
+		again, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		_, err = again.call("agents.create", ask)
+		hostedTestHeldUnconfirmed(t, err, "a retry after another restart")
+		if made, commits, accepted := hostedTestMade(f), hostedTestCommits(f), hostedTestAccepted(f); made != 0 || commits != 1 || accepted != 0 || hostedTestWired(f) {
+			t.Fatalf("creates sent = %d, chats = %d, turns = %d, wire opened = %v; want 0, 1, 0, false", made, commits, accepted, hostedTestWired(f))
+		}
+		// The person looked, and chose to start a new chat.
+		ask["resend"] = true
+		hostedTestCall[struct{ Agent hostedTestRow }](t, again, "agents.create", ask)
+		if made, commits, accepted := hostedTestMade(f), hostedTestCommits(f), hostedTestAccepted(f); made != 1 || commits != 2 || accepted != 1 {
+			t.Fatalf("a chosen new start: creates sent = %d, chats = %d, turns = %d; want 1, 2, 1", made, commits, accepted)
+		}
+	})
+
+	t.Run("a lost create is made once the account's own list shows no chat since", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		state := filepath.Join(t.TempDir(), "app.json")
+		hostedTestLegacyStart(t, state, "draft-legacy-none", appHostedCreate{ClientID: "draft-legacy-none", Started: time.Now().Add(-time.Minute)})
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-legacy-none"}
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if !hostedTestListedBeforeMade(f) {
+			t.Fatalf("the create was sent before the list was read: %v", f.requests())
+		}
+		if made, accepted := hostedTestMade(f), hostedTestAccepted(f); made != 1 || accepted != 1 {
+			t.Fatalf("creates sent = %d, turns = %d; want one of each", made, accepted)
+		}
+	})
+
+	t.Run("a made chat is never opened from the old record", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.madeIn, f.commits = hostedTestProject(""), 1
+		state := filepath.Join(t.TempDir(), "app.json")
+		hostedTestLegacyStart(t, state, "draft-legacy-made", appHostedCreate{Chat: f.session + "_" + hostedTestOrg, ClientID: "draft-legacy-made", Started: time.Now().Add(-time.Minute)})
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-legacy-made"}
+		_, err := w.call("agents.create", ask)
+		hostedTestHeldUnconfirmed(t, err, "a try of a start the earlier build made a chat for")
+		if made, commits := hostedTestMade(f), hostedTestCommits(f); made != 0 || commits != 1 || hostedTestWired(f) {
+			t.Fatalf("creates sent = %d, chats = %d, wire opened = %v; want 0, 1, false", made, commits, hostedTestWired(f))
+		}
+		ask["resend"] = true
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if made, accepted := hostedTestMade(f), hostedTestAccepted(f); made != 1 || accepted != 1 {
+			t.Fatalf("a chosen new start: creates sent = %d, turns = %d; want 1, 1", made, accepted)
+		}
+	})
+
+	t.Run("its operation asking for something else is refused", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		state := filepath.Join(t.TempDir(), "app.json")
+		hostedTestLegacyStart(t, state, "draft-legacy-model", appHostedCreate{Model: "model-a", ClientID: "draft-legacy-model", Started: time.Now().Add(-time.Minute)})
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-legacy-model", "model": "model-b"}
+		if _, err := w.call("agents.create", ask); err == nil || err.Code != appwire.CodeConflict {
+			t.Fatalf("the operation asking for another model = %v, want refused", err)
+		}
+		if made := hostedTestMade(f); made != 0 {
+			t.Fatalf("creates sent = %d, want 0", made)
+		}
+	})
+
+	t.Run("one past its seven days is not read", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.madeIn, f.commits = hostedTestProject(""), 1
+		state := filepath.Join(t.TempDir(), "app.json")
+		hostedTestLegacyStart(t, state, "draft-legacy-old", appHostedCreate{Chat: orgID('b') + "_" + hostedTestOrg, ClientID: "draft-legacy-old", Started: time.Now().Add(-appHostedKeep - time.Minute)})
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-legacy-old"}
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if made, accepted := hostedTestMade(f), hostedTestAccepted(f); made != 1 || accepted != 1 {
+			t.Fatalf("creates sent = %d, turns = %d; want one of each", made, accepted)
+		}
+	})
+
+	t.Run("another account's start is never read as one kept for no account", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.dropCreate = true
+		state := filepath.Join(t.TempDir(), "app.json")
+		w, _, b := hostedTestBackendAt(t, f.server.URL, f.signIn("bob"), state)
+		if _, err := w.call("agents.create", map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-x"}); err == nil {
+			t.Fatal("a create whose answer was lost succeeded")
+		}
+		f.mu.Lock()
+		f.dropCreate = false
+		f.mu.Unlock()
+		var kept []string
+		_ = b.state.read(func(file *appStateFile) {
+			for key := range file.HostedCreates {
+				kept = append(kept, key)
+			}
+		})
+		if len(kept) != 1 || !strings.HasPrefix(kept[0], hostedTestOrg+"/") {
+			t.Fatalf("the lost start is kept as %v", kept)
+		}
+		// Another account's operation names the first account's start as an
+		// earlier build would have kept it.
+		b.factoryHub().hold(hostedTestOrg, f.bearer, time.Hour)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-x", "operation": strings.TrimPrefix(kept[0], hostedTestOrg+"/")}
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if commits, accepted := hostedTestCommits(f), hostedTestAccepted(f); commits != 2 || accepted != 1 {
+			t.Fatalf("chats made = %d, turns = %d; want 2, 1", commits, accepted)
+		}
+	})
+
+	t.Run("on a server that keeps keys, a made chat is never opened from the old record", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.features = []string{api.FeatureOrgHostedCreateKey}
+		other := orgID('b') + "_" + hostedTestOrg
+		state := filepath.Join(t.TempDir(), "app.json")
+		hostedTestLegacyStart(t, state, "draft-legacy-keyed", appHostedCreate{Chat: other, ClientID: "draft-legacy-keyed", Started: time.Now().Add(-time.Minute)})
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-legacy-keyed"}
+		_, err := w.call("agents.create", ask)
+		hostedTestHeldUnconfirmed(t, err, "a try of a start the earlier build made a chat for")
+		ask["resend"] = true
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if made, commits, accepted := hostedTestMade(f), hostedTestCommits(f), hostedTestAccepted(f); made != 1 || commits != 1 || accepted != 1 {
+			t.Fatalf("a chosen new start: creates sent = %d, chats = %d, turns = %d; want 1, 1, 1", made, commits, accepted)
+		}
+		for _, request := range f.requests() {
+			if strings.Contains(request, orgID('b')) {
+				t.Fatalf("the old record's chat was asked for: %s", request)
+			}
+		}
+	})
+
+	t.Run("on a server that has gained keys since, a lost create is held", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.features = []string{api.FeatureOrgHostedCreateKey}
+		// The earlier build's create, sent before the server kept keys, made
+		// the chat, and its answer was lost.
+		f.madeIn, f.commits = hostedTestProject(""), 1
+		state := filepath.Join(t.TempDir(), "app.json")
+		hostedTestLegacyStart(t, state, "draft-legacy-gained", appHostedCreate{ClientID: "draft-legacy-gained", Started: time.Now().Add(-time.Minute)})
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-legacy-gained"}
+		_, err := w.call("agents.create", ask)
+		hostedTestHeldUnconfirmed(t, err, "the upgraded app's retry")
+		if made, commits := hostedTestMade(f), hostedTestCommits(f); made != 0 || commits != 1 {
+			t.Fatalf("creates sent = %d, chats = %d; want 0, 1", made, commits)
+		}
+	})
+}
+
+// A KEY THE SERVER NEVER SAW ANSWERS NOTHING. A create sent before the server
+// kept create keys made its chat and lost its answer; the server gains keys
+// before the retry, which is held while the list shows a chat made since, and
+// nothing is made until the person chooses to start a new chat. One that made
+// nothing is sent under its key once the list shows none. A resend, sent under
+// a key of its own, is asked of the list the same way before the start's own
+// key goes, so its lost answer is never made again.
+func TestAppHostedStartTriedWithoutItsKeyIsCheckedWhereTheServerKeepsKeys(t *testing.T) {
+	t.Run("a lost create on a server that gains keys before the retry is held", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.dropCreate = true
+		state := filepath.Join(t.TempDir(), "app.json")
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-gained"}
+		if _, err := w.call("agents.create", ask); err == nil {
+			t.Fatal("a create whose answer was lost succeeded")
+		}
+		// The server is upgraded, and keeps create keys from now on.
+		f.mu.Lock()
+		f.dropCreate = false
+		f.features = []string{api.FeatureOrgHostedCreateKey}
+		f.mu.Unlock()
+		again, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		_, err := again.call("agents.create", ask)
+		hostedTestHeldUnconfirmed(t, err, "a retry once the server keeps keys")
+		if made, commits, accepted := hostedTestMade(f), hostedTestCommits(f), hostedTestAccepted(f); made != 1 || commits != 1 || accepted != 0 {
+			t.Fatalf("creates sent = %d, chats = %d, turns = %d; want 1, 1, 0", made, commits, accepted)
+		}
+		ask["resend"] = true
+		hostedTestCall[struct{ Agent hostedTestRow }](t, again, "agents.create", ask)
+		if commits, accepted := hostedTestCommits(f), hostedTestAccepted(f); commits != 2 || accepted != 1 {
+			t.Fatalf("a chosen new start: chats = %d, turns = %d; want 2, 1", commits, accepted)
+		}
+	})
+
+	t.Run("one that made nothing is sent under its key once the list shows none", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.dropCreate = true
+		state := filepath.Join(t.TempDir(), "app.json")
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-gained-none"}
+		if _, err := w.call("agents.create", ask); err == nil {
+			t.Fatal("a create whose answer was lost succeeded")
+		}
+		// That create never landed, and the server now keeps create keys.
+		f.mu.Lock()
+		f.madeIn, f.commits, f.seen = nil, 0, nil
+		f.features = []string{api.FeatureOrgHostedCreateKey}
+		f.mu.Unlock()
+		if _, err := w.call("agents.create", ask); err == nil {
+			t.Fatal("a create whose answer was lost succeeded")
+		}
+		if !hostedTestListedBeforeMade(f) {
+			t.Fatalf("the create was sent before the list was read: %v", f.requests())
+		}
+		// That try went under the start's key, so the server answers the next.
+		f.mu.Lock()
+		f.dropCreate = false
+		f.mu.Unlock()
+		got := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask).Agent
+		if got.ID != f.session+"_"+hostedTestOrg || hostedTestCommits(f) != 1 || hostedTestAccepted(f) != 1 {
+			t.Fatalf("the try = %+v, chats = %d, turns = %d; want the made chat, 1, 1", got.Agent, hostedTestCommits(f), hostedTestAccepted(f))
+		}
+		for _, request := range f.requests() {
+			if strings.HasPrefix(request, "POST ") && !strings.Contains(request, "operation=draft-gained-none") {
+				t.Fatalf("the create went without its key: %s", request)
+			}
+		}
+	})
+
+	t.Run("a lost resend is asked of the list before the start's own key goes", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.features = []string{api.FeatureOrgHostedCreateKey}
+		f.dropCreate = true
+		state := filepath.Join(t.TempDir(), "app.json")
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-resent", "resend": true}
+		if _, err := w.call("agents.create", ask); err == nil {
+			t.Fatal("a create whose answer was lost succeeded")
+		}
+		f.mu.Lock()
+		f.dropCreate = false
+		f.mu.Unlock()
+		delete(ask, "resend")
+		_, err := w.call("agents.create", ask)
+		hostedTestHeldUnconfirmed(t, err, "a retry of a lost resend")
+		if commits := hostedTestCommits(f); commits != 1 {
+			t.Fatalf("chats = %d, want 1", commits)
 		}
 	})
 }
