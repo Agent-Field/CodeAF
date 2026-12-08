@@ -13,7 +13,8 @@ import "github.com/Agent-Field/codeaf/internal/factory"
 // needs its owner or whoever looks after the workstream, as Stop on one task
 // does; it is all or nothing. A Factory job of the plan stops at the Factory
 // and is left running. Only a person's Start all of the whole plan lifts the
-// hold. Reading runs needs view. Start what's ready
+// hold; it starts again the tasks the stop stopped that are still stopped,
+// with what is up next and ready. Reading runs needs view. Start what's ready
 // starts, as the caller, every ready task in scope across the projects they
 // can edit, under the same limits, budgets and refusals as Start; with
 // dry_run it answers the same lists and starts nothing; a start the doer
