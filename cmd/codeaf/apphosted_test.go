@@ -99,6 +99,9 @@ type hostedTestServer struct {
 	// callers are the sign-ins the server takes and the account each names
 	// (GET /v1/me); create keys are each account's own. bearer names "ann".
 	callers map[string]string
+	// onRequest runs as each request arrives, before it is answered: a sign-in
+	// changed then is one the request itself was sent before.
+	onRequest func(*http.Request)
 }
 
 // signIn is another sign-in the server takes, for the account handle.
@@ -134,12 +137,15 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 		f.mu.Lock()
 		f.seen = append(f.seen, r.Method+" "+r.URL.RequestURI())
 		list, status, refusal, guest, made := f.list, f.status, f.refusal, f.guest, f.made
-		reason := f.reason
+		reason, onRequest := f.reason, f.onRequest
 		bearers := slices.Collect(maps.Keys(f.callers))
 		caller, signedIn := f.callers[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
 		f.mu.Unlock()
 		if !signedIn || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			t.Error("the organization did not receive its held sign-in in Authorization")
+		}
+		if onRequest != nil {
+			onRequest(r)
 		}
 		body, _ := io.ReadAll(r.Body)
 		for _, bearer := range bearers {
@@ -500,9 +506,9 @@ func TestAppHostedV1CreateOnOrganizationServer(t *testing.T) {
 		t.Fatal("the app did not advertise hosted chats")
 	}
 	// Each further door of a hosted chat is its own word, by which the desk
-	// offers files, attachments, a queued message, a model choice, delete and
-	// a chat started in a project.
-	for _, word := range []string{"agents.hosted_files", "agents.hosted.attachments", "agents.hosted.queue", "agents.hosted.models", "agents.hosted.delete", "agents.hosted.project", "org_chat_payer", "org_coding_chat_project"} {
+	// offers files, attachments, a queued message, a model choice, delete, a
+	// chat started in a project and a start held to its account.
+	for _, word := range []string{"agents.hosted_files", "agents.hosted.attachments", "agents.hosted.queue", "agents.hosted.models", "agents.hosted.delete", "agents.hosted.project", "agents.hosted.caller", "org_chat_payer", "org_coding_chat_project"} {
 		if !slices.Contains(w.hello, word) {
 			t.Fatalf("the app did not advertise %s: %v", word, w.hello)
 		}
