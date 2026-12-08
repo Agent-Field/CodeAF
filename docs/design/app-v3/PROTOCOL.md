@@ -969,6 +969,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_task_place_transfer` | `in.orgTaskPlaceTransferParams` | `json.RawMessage` |
 | `factory.org_workstream_task_events` | `in.OrgTaskParams` | `OrgTaskEvents` |
 | `factory.org_workstream_tasks_start_all` | `in.OrgTasksStartAllParams` | `OrgTasks` |
+| `factory.org_workstream_plan_stop` | `in.OrgPlanParams` | `OrgPlanStop` |
+| `factory.org_workstream_task_runs` | `in.OrgTaskParams` | `OrgTaskRuns` |
+| `factory.org_workstream_plan_runs` | `in.OrgPlanParams` | `OrgTaskRuns` |
+| `factory.org_tasks_start_ready` | `in.OrgStartReadyParams` | `OrgStartReady` |
 | `factory.org_work` | `in.OrgConn` | `json.RawMessage` |
 | `factory.org_work_set` | `in.OrgWorkSetParams` | `json.RawMessage` |
 | `factory.org_workstreams_requestable` | `in.OrgConn` | `json.RawMessage` |

@@ -56,6 +56,7 @@ func (h *Handler) workstreamTaskRoutes() {
 	h.route("/v1/workstreams/{id}/tasks/{tid}/comment/estimate", map[string]http.HandlerFunc{http.MethodPost: h.estimateTaskComment})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/work", map[string]http.HandlerFunc{http.MethodGet: h.getTaskWork})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/work/messages", map[string]http.HandlerFunc{http.MethodPost: h.postTaskSteer})
+	h.planRunRoutes()
 }
 
 var errTaskAnswered = errors.New("this question was already answered")
@@ -160,6 +161,7 @@ func (h *Handler) readTasks(r *http.Request, ws factory.OrgWorkstream) ([]factor
 		return nil, err
 	}
 	h.fillRuns(ws.ID, out)
+	h.fillPlanHolds(ws.ID, out)
 	h.fillStarts(out)
 	return out, nil
 }
@@ -1347,9 +1349,35 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 	if h.failed(w, err) {
 		return
 	}
+	// A person's Start of the whole plan is what a stopped plan waits for
+	// (E2): its hold is lifted first, so what the started work releases
+	// starts by itself again, the work the stop stopped starts again with what
+	// is ready, and the hold is put back as it was if nothing could start.
+	// An agent's call, or a Start of some of its tasks, leaves the hold.
+	_, agentCall := agentCallOf(r)
+	var hold factory.TaskPlanStop
+	lifted := false
+	if !agentCall && !isBotCall(r) && body.IDs == nil {
+		if err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+			holds, err := tw.PlanHolds(ws.ID)
+			if err != nil {
+				return err
+			}
+			if hold, lifted = holds[body.Group]; lifted {
+				_, err = tw.LiftPlan(ws.ID, body.Group)
+			}
+			return err
+		}); h.failed(w, err) {
+			return
+		}
+	}
 	started := []factory.WorkstreamTask{}
 	var refused error
-	for _, ready := range factory.StartAll(body.Group, all, h.clock().UTC()) {
+	ready := factory.StartAll(body.Group, all, h.clock().UTC())
+	if lifted {
+		ready = append(factory.StartAgain(body.Group, hold, all), ready...)
+	}
+	for _, ready := range ready {
 		if body.IDs != nil && !slices.Contains(body.IDs, ready.ID) {
 			continue
 		}
@@ -1362,10 +1390,16 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 		started = append(started, t)
 	}
 	if len(started) == 0 && refused != nil {
+		if lifted {
+			_ = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+				_, _, err := tw.HoldPlan(ws.ID, body.Group, hold)
+				return err
+			})
+		}
 		h.taskRefused(w, refused)
 		return
 	}
-	if len(started) > 0 {
+	if len(started) > 0 || lifted {
 		h.recordWorkstream(r, ws.ID, "started tasks", body.Group)
 		h.publishTasks(ws, h.orgActor(r), started...)
 	}

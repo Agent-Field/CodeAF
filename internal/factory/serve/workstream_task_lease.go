@@ -209,9 +209,10 @@ func (h *Handler) sweepTaskRuns() {
 			case (!leased || l.Owner != me) && last.Before(since) && now.Sub(since) >= taskRestartSettle:
 				h.settleCutRun(ws, t, l, leased)
 			case now.Sub(last) >= taskNoReportAfter:
-				h.settleQuietRun(ws, t)
+				h.settleQuietRun(ws, t, l, leased)
 			}
 		}
+		h.settleRunRecords(ws.ID, tasks, now)
 		// A lease whose task no longer says running is a run that ended
 		// without its own drop (a crash between the two): forget it.
 		for _, t := range tasks {
@@ -244,6 +245,10 @@ func (h *Handler) settleCutRun(ws factory.OrgWorkstream, seen factory.Workstream
 		}
 	}
 	resumes := l.Resumes
+	// Runs that began before this settling are the cut one (E3); the run it
+	// resumes opens its own record later and is left open.
+	settling := h.clock().UTC()
+	outcome := factory.TaskInterrupted
 	var settled factory.WorkstreamTask
 	err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		t, ok := keptTask(tw, ws.ID, seen.ID)
@@ -263,7 +268,7 @@ func (h *Handler) settleCutRun(ws factory.OrgWorkstream, seen factory.Workstream
 			if err := tw.Append(ws.ID, events...); err != nil {
 				return err
 			}
-			settled = t
+			settled, outcome = t, factory.RunContinued
 			return h.startTaskRunTyped(ws, t, starter, resumeWords(t, l.Words), l.Typed, resumes+1, false)
 		}
 		t.State, t.StateReason = factory.TaskInterrupted, taskInterruptedWhy
@@ -285,12 +290,13 @@ func (h *Handler) settleCutRun(ws factory.OrgWorkstream, seen factory.Workstream
 		}
 		return
 	}
+	h.closeCutRunRecords(ws.ID, seen.ID, outcome, l.USD, parseStamp(l.Beat), settling)
 	h.publishTasks(ws, afiBy.Name, settled)
 }
 
 // settleQuietRun marks a run that stopped beating while this server was up
 // "Didn't report back", with Start.
-func (h *Handler) settleQuietRun(ws factory.OrgWorkstream, seen factory.WorkstreamTask) {
+func (h *Handler) settleQuietRun(ws factory.OrgWorkstream, seen factory.WorkstreamTask, l store.TaskRun, leased bool) {
 	var settled factory.WorkstreamTask
 	err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		t, ok := keptTask(tw, ws.ID, seen.ID)
@@ -313,6 +319,11 @@ func (h *Handler) settleQuietRun(ws factory.OrgWorkstream, seen factory.Workstre
 	})
 	if err == nil {
 		h.stopTaskTurn(ws.ID, seen.ID)
+		last := time.Time{}
+		if leased {
+			last = parseStamp(l.Beat)
+		}
+		h.closeCutRunRecords(ws.ID, seen.ID, factory.TaskNoReport, l.USD, last, time.Time{})
 		h.publishTasks(ws, afiBy.Name, settled)
 	}
 }

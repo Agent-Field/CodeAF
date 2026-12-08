@@ -252,7 +252,7 @@ func (w TaskWrite) Put(t factory.WorkstreamTask, rev int) error {
 		return ErrTaskStale
 	}
 	// What a task holds for one reader is filled when it is read, never kept.
-	t.ForYou, t.Run, t.Queue, t.Subtasks = nil, nil, nil, nil
+	t.ForYou, t.Run, t.Queue, t.Subtasks, t.PlanStopped = nil, nil, nil, nil, nil
 	t.AsksFirst = ""
 	if t.Ask != nil && t.Ask.CoveredBy != nil {
 		a := *t.Ask
@@ -302,6 +302,10 @@ func (w TaskWrite) Move(from, to, id string) error {
 		return err
 	}
 	if _, err := w.tx.Exec(`UPDATE task_follows SET ws = ? WHERE ws = ? AND task = ?`, to, from, id); err != nil {
+		return err
+	}
+	// Its runs go with it; a plan is a workstream's, so it leaves the plan.
+	if _, err := w.tx.Exec(`UPDATE task_run_records SET ws = ?, grp = '' WHERE ws = ? AND task = ?`, to, from, id); err != nil {
 		return err
 	}
 	return deleteResource(w.tx, SessionKind, TaskSessionID(from, id))

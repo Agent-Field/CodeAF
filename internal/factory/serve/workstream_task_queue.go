@@ -121,6 +121,13 @@ func (d *agentDesk) servedLocked(ws string) {
 	d.served[ws] = d.servedN
 }
 
+// place is placeLocked, taking the desk's lock.
+func (d *agentDesk) place(key taskRunKey) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.placeLocked(key)
+}
+
 // placeLocked is key's place in its workstream's queue, from 1, or 0 when it
 // is not waiting.
 func (d *agentDesk) placeLocked(key taskRunKey) int {

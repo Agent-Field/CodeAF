@@ -675,12 +675,26 @@ type WorkstreamTask struct {
 	// limits (3 runs at once in a workstream, 10 in an organization), read
 	// as "Queued · 2nd". FILLED AT READ TIME and never kept.
 	Queue *TaskQueue `json:"queue,omitempty"`
+	// PlanStopped says the plan this task belongs to was stopped, by whom and
+	// when: the task stays up next and does not start by itself until the
+	// plan is started again. FILLED AT READ TIME from the plan's hold and
+	// never kept on the task.
+	PlanStopped *TaskPlanStop `json:"plan_stopped,omitempty"`
 	// Parent is the task this one is a subtask of, in the same workstream,
 	// set when it is made and never changed.
 	Parent string `json:"parent,omitempty"`
 	// Subtasks are the live tasks whose Parent is this one, as the reader may
 	// see them, oldest first. FILLED AT READ TIME on a one-task read, never kept.
 	Subtasks []TaskChild `json:"subtasks,omitempty"`
+}
+
+// TaskPlanStop is a stopped plan's hold: who stopped it and when (RFC 3339).
+type TaskPlanStop struct {
+	By PersonRef `json:"by"`
+	At string    `json:"at"`
+	// Stopped are the tasks the stop stopped, which the plan's Start starts
+	// again. They are the server's to keep, never the client's to read.
+	Stopped []string `json:"-"`
 }
 
 // TaskChild is one subtask as its parent's read shows it.
@@ -2285,6 +2299,9 @@ func SetOffer(t WorkstreamTask, ev WorkstreamTaskEvent, state string, a TaskActo
 //   - only an Afi or chat task starts by itself: a person's task lands in
 //     that person's Waiting on you and Due, and a Factory job starts at the
 //     Factory;
+//   - a task of a stopped plan (PlanStopped) waits for the plan's Start,
+//     whatever its own word says: Stop the plan means nothing more of it
+//     starts until a person starts it again;
 //   - the task's own word (Starts) wins;
 //   - a plan nobody has started yet waits for its Start (StartAllAt or more
 //     tasks in one batch, every one still up next), and a plan that was
@@ -2296,6 +2313,9 @@ func SetOffer(t WorkstreamTask, ev WorkstreamTaskEvent, state string, a TaskActo
 // still pause the task once it runs.
 func StartsBySelf(t WorkstreamTask, all []WorkstreamTask, ownerDefault bool) bool {
 	if t.DoneBy.Kind != TaskByAfi && t.DoneBy.Kind != TaskByChat {
+		return false
+	}
+	if t.PlanStopped != nil {
 		return false
 	}
 	switch t.Starts {
@@ -2352,6 +2372,21 @@ func planStarted(t WorkstreamTask, all []WorkstreamTask) (started, plan bool) {
 // nothing behind them (live use, L4 B6). Person tasks and Factory tasks are
 // never named (a person starts their own; a Factory job starts at the Factory).
 func StartAll(group string, all []WorkstreamTask, now time.Time) []WorkstreamTask {
+	return startable(group, all, func(t WorkstreamTask) bool { return t.State == TaskUpNext })
+}
+
+// StartAgain are the tasks of group a plan stop stopped that are stopped
+// still and ready to start again: what the plan's Start restarts (E2). Work
+// someone has since finished, restarted or stopped is theirs and is left.
+func StartAgain(group string, hold TaskPlanStop, all []WorkstreamTask) []WorkstreamTask {
+	return startable(group, all, func(t WorkstreamTask) bool {
+		return t.State == TaskStopped && slices.Contains(hold.Stopped, t.ID)
+	})
+}
+
+// startable are group's agent tasks that pick says to start, with every task
+// they wait on done.
+func startable(group string, all []WorkstreamTask, pick func(WorkstreamTask) bool) []WorkstreamTask {
 	done := map[string]bool{}
 	for _, t := range all {
 		if t.State == TaskDone {
@@ -2360,7 +2395,7 @@ func StartAll(group string, all []WorkstreamTask, now time.Time) []WorkstreamTas
 	}
 	var out []WorkstreamTask
 	for _, t := range all {
-		if t.Group == nil || t.Group.ID != group || t.State != TaskUpNext || !AgentDoes(t) {
+		if t.Group == nil || t.Group.ID != group || !pick(t) || !AgentDoes(t) {
 			continue
 		}
 		if slices.ContainsFunc(t.WaitingOn, func(w string) bool { return !done[w] }) {

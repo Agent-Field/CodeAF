@@ -113,16 +113,35 @@ type runWatch struct {
 	usd   float64
 	steps int
 	now   string
+	// clock and at keep when the run last did anything (a line or a spend
+	// report), for its run record's last activity (E3).
+	clock func() time.Time
+	at    time.Time
+}
+
+// touchLocked notes that the run did something now. w.mu is held.
+func (w *runWatch) touchLocked() {
+	if w.clock != nil {
+		w.at = w.clock().UTC()
+	}
+}
+
+// lastActivity is when the run last did anything; zero before it did.
+func (w *runWatch) lastActivity() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.at
 }
 
 // noting wraps a run's Step so the run's last step is what it is doing now.
 func (w *runWatch) noting(step func(kind, text, tool string, failed bool)) func(kind, text, tool string, failed bool) {
 	return func(kind, text, tool string, failed bool) {
+		w.mu.Lock()
 		if kind == api.AgentEntryStep && strings.TrimSpace(text) != "" {
-			w.mu.Lock()
 			w.now = strings.TrimSpace(text)
-			w.mu.Unlock()
 		}
+		w.touchLocked()
+		w.mu.Unlock()
 		if step != nil {
 			step(kind, text, tool, failed)
 		}
@@ -149,6 +168,7 @@ func (w *runWatch) progress(cap float64, pause context.CancelCauseFunc) func(flo
 		w.mu.Lock()
 		w.usd, w.steps = math.Max(w.usd, usd), max(w.steps, steps)
 		usd, steps = w.usd, w.steps
+		w.touchLocked()
 		w.mu.Unlock()
 		switch {
 		case usd >= cap:
