@@ -48,8 +48,11 @@ func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 	before := v.acc.policyItem(res.item, raw)
 	p, now := v.acc.rules(), v.acc.time()
 	workstream := res.item.Kind == ItemWorkstream
-	sharesNamed := len(body.Shares) > 0 || slices.ContainsFunc(body.Expect, func(e api.GrantExpect) bool { return e.Share != nil })
-	if sharesNamed && !workstream {
+	shareExpected := slices.ContainsFunc(body.Expect, func(e api.GrantExpect) bool { return e.Share != nil })
+	sharesNamed := len(body.Shares) > 0 || shareExpected
+	// A canvas's legacy shares are changed on its own route, but a batch may
+	// still expect one: a removal that is safe only while a share stands.
+	if len(body.Shares) > 0 && !workstream || shareExpected && !workstream && res.item.Kind != ItemCanvas {
 		h.fail(w, http.StatusUnprocessableEntity, "a legacy share is changed with this item's own shares route")
 		return
 	}
@@ -82,8 +85,18 @@ func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 		gone = append(gone, raw.Grants[at])
 	}
 	present := []string{}
+	exactly := []store.GrantsExactly{}
+	canvasShares := []store.ShareExpect{}
 	for _, e := range body.Expect {
-		present = append(present, e.Grants...)
+		subject := accessSubject(e.Subject.Kind, strings.TrimSpace(e.Subject.ID))
+		if e.Exact {
+			exactly = append(exactly, store.GrantsExactly{Subject: subject, Grants: e.Grants})
+		} else {
+			present = append(present, e.Grants...)
+		}
+		if e.Share != nil && !workstream {
+			canvasShares = append(canvasShares, store.ShareExpect{Subject: subject, Role: *e.Share})
+		}
 	}
 	sets := make([]api.ShareSet, 0, len(body.Shares))
 	for _, s := range body.Shares {
@@ -115,7 +128,7 @@ func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 	if res.item.registered {
 		parent = &res.item.Parent
 	}
-	batch := store.AccessBatch{Resource: res.ref, Parent: parent, PolicyRev: p.Rev, Now: h.clock, Present: present, Add: adds}
+	batch := store.AccessBatch{Resource: res.ref, Parent: parent, PolicyRev: p.Rev, Now: h.clock, Present: present, Exactly: exactly, CanvasShares: canvasShares, Add: adds}
 	for _, g := range gone {
 		batch.Remove = append(batch.Remove, g.ID)
 	}

@@ -76,13 +76,25 @@ type GrantNew struct {
 // there, never found after older access is already back.
 const FeatureOrgAccessBatch = "org_access_batch"
 
+// FeatureOrgAccessExact says the batch takes the expectations
+// [GrantExpect.Exact] adds, and a [GrantExpect.Share] on a canvas. A server
+// from before it refuses either (its decode takes no unknown field), and an
+// engine from before it drops Exact on the way: a client sends them only where
+// both the server's /v1/features and the engine's hello list this word.
+const FeatureOrgAccessExact = "org_access_exact"
+
 // GrantExpect is what one subject must still hold on the item for a batch to
 // be written: each stored grant named in Grants, live, and, when Share is set,
-// exactly that legacy share role ("" for none). Rows added since do not
-// matter. Share is checked on workstreams only.
+// exactly that legacy share role ("" for none). Without Exact, rows added since
+// do not matter. With Exact, Grants is the subject's whole set of live stored
+// grants on the item: one given since refuses the batch too, so a batch that
+// counts a grant someone else gave as already standing for what it would put
+// back is written only while that grant stands and nothing else arrived. Share
+// is checked on a workstream and, with [FeatureOrgAccessExact], on a canvas.
 type GrantExpect struct {
 	Subject AccessSubject `json:"subject"`
 	Grants  []string      `json:"grants,omitempty"`
+	Exact   bool          `json:"exact,omitempty"`
 	Share   *string       `json:"share,omitempty"`
 }
 

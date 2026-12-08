@@ -2188,7 +2188,14 @@ at all. Each `expect` entry (`{subject, grants?, share?}`) must still hold when 
 every grant id it names still stored and live, and where `share` is given exactly that share
 (`""` none); a grant in `remove` must still be there. When one does not hold the answer is
 `conflict` with reason `stale` and nothing is written. Each write is allowed as its own method
-allows it. It answers the grants it stored, with their ids, and the ids it removed.
+allows it. It answers the grants it stored, with their ids, and the ids it removed. A server and
+engine that also say `org_access_exact` take two more expectations: `exact: true` makes `grants`
+the subject's whole set of live stored grants on the item, so a grant of theirs given since the
+batch was worked out refuses it as well (a client that counts someone else's grant as already
+standing for what it would put back relies on that grant, and on nothing else arriving); and
+`share` may be expected on a canvas too (its shares are still set on its own route). A server
+from before the word refuses either field (its decode takes no unknown field) and an engine from
+before it would drop `exact`, so a client sends them only where both say the word.
 
 | Request or event | Server behavior |
 | --- | --- |

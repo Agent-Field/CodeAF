@@ -51,6 +51,13 @@ const FeatureOrgAccess = "org_access"
 // lists the same word in GET /v1/features; an older one answers 404.
 const FeatureOrgAccessBatch = api.FeatureOrgAccessBatch
 
+// FeatureOrgAccessExact is the hello word for the batch's newer
+// expectations (api.FeatureOrgAccessExact): Exact, and a share expected on a
+// canvas. An engine from before it decodes expect without Exact and would send
+// the batch on without it, so a client sends either only where hello and the
+// server's features both say this word.
+const FeatureOrgAccessExact = api.FeatureOrgAccessExact
+
 // FeatureOrgResource is the hello word for factory.org_resource: one
 // resource read with the caller's own my_role and my_verbs on it. Only the
 // engine's method is new: the server's route, my_verbs included, is as old as
@@ -178,6 +185,7 @@ func withFactoryOrgAccessFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgAccess)
 		hello = withFeature(hello, FeatureOrgResource)
 		hello = withFeature(hello, FeatureOrgAccessBatch)
+		hello = withFeature(hello, FeatureOrgAccessExact)
 		hello = withFeature(hello, api.FeatureConversationShareList)
 		hello = withFeature(hello, api.FeatureChatMoveOutputs)
 	}

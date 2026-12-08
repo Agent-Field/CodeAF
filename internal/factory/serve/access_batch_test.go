@@ -57,8 +57,10 @@ func TestAccessBatchWritesItsGrantsAndSharesTogether(t *testing.T) {
 	}
 	var features api.Features
 	o.do(t, "santosh", "GET", "/v1/features", -1, nil, 200, &features)
-	if !slices.Contains(features.Features, api.FeatureOrgAccessBatch) {
-		t.Fatalf("features lack %s: %v", api.FeatureOrgAccessBatch, features.Features)
+	for _, word := range []string{api.FeatureOrgAccessBatch, api.FeatureOrgAccessExact} {
+		if !slices.Contains(features.Features, word) {
+			t.Fatalf("features lack %s: %v", word, features.Features)
+		}
 	}
 }
 
@@ -166,6 +168,81 @@ func TestAccessBatchRefusesALapsedExpectedGrant(t *testing.T) {
 	}
 	if got := heldOn(t, o, ws.ID); len(got) != 0 {
 		t.Fatalf("held = %v", got)
+	}
+}
+
+// AN UNDO THAT COUNTS SOMEONE ELSE'S GRANT AS ALREADY PUT BACK RELIES ON IT
+// (review round 5, D2): Abir's Comment grant was replaced by Edit; Mia gave
+// him Comment again, so the Undo only removes Edit, expecting exactly
+// those two grants. Mia revokes hers before the Undo lands: the batch is
+// refused and Edit stays, so Abir is never left with neither.
+func TestAccessBatchExactRefusesWhenTheGrantItCountsIsRevoked(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	grants := accessWorkstreamPath(ws.ID) + "/grants"
+	var replacement, theirs acl.Grant
+	o.do(t, "santosh", "POST", grants, -1, personGrant("abir", "edit"), 201, &replacement)
+	o.do(t, "santosh", "POST", grants, -1, personGrant("abir", "comment"), 201, &theirs)
+	abir := acl.Subject{Kind: "person", ID: "abir"}
+	undo := api.GrantBatch{Expect: []api.GrantExpect{{Subject: abir, Grants: []string{replacement.ID, theirs.ID}, Exact: true}}, Remove: []string{replacement.ID}}
+	o.do(t, "santosh", "DELETE", grants+"/"+theirs.ID, -1, nil, 204, nil)
+	if w := o.raw(t, "santosh", "POST", grants+"/batch", undo); w.Code != 412 {
+		t.Fatalf("the counted grant revoked: %d %s, want 412", w.Code, w.Body)
+	}
+	if got, want := heldOn(t, o, ws.ID), []string{"grant person:abir=edit"}; !slices.Equal(got, want) {
+		t.Fatalf("held = %v, want %v", got, want)
+	}
+}
+
+// A RESTORATION THAT ARRIVED SINCE THE UNDO WAS WORKED OUT REFUSES IT: the Undo
+// puts Abir's Comment back expecting he holds only Edit; Mia gives him
+// Comment first. Without Exact the batch would land a second Comment; with it,
+// it is refused and Abir holds one.
+func TestAccessBatchExactRefusesARestorationThatArrivedSince(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	grants := accessWorkstreamPath(ws.ID) + "/grants"
+	var replacement acl.Grant
+	o.do(t, "santosh", "POST", grants, -1, personGrant("abir", "edit"), 201, &replacement)
+	abir := acl.Subject{Kind: "person", ID: "abir"}
+	undo := api.GrantBatch{Expect: []api.GrantExpect{{Subject: abir, Grants: []string{replacement.ID}, Exact: true}},
+		Add: []api.GrantNew{personGrant("abir", "comment")}, Remove: []string{replacement.ID}}
+	o.do(t, "santosh", "POST", grants, -1, personGrant("abir", "comment"), 201, nil)
+	if w := o.raw(t, "santosh", "POST", grants+"/batch", undo); w.Code != 412 {
+		t.Fatalf("a restoration since: %d %s, want 412", w.Code, w.Body)
+	}
+	if got, want := heldOn(t, o, ws.ID), []string{"grant person:abir=comment", "grant person:abir=edit"}; !slices.Equal(got, want) {
+		t.Fatalf("held = %v, want %v", got, want)
+	}
+	// Without Exact, rows added since do not matter: the same batch lands.
+	undo.Expect[0].Exact = false
+	o.do(t, "santosh", "POST", grants+"/batch", -1, undo, 200, nil)
+}
+
+// A CANVAS'S SHARE MAY BE EXPECTED (round 5, D3): a removal that is safe only
+// while Abir's share stands is written only while it does. A share is still
+// set on the canvas's own route.
+func TestAccessBatchExpectsAShareOnACanvas(t *testing.T) {
+	o := newWSOrg(t)
+	if _, err := o.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+		all["cv_launch"] = factory.OrgCanvas{ID: "cv_launch", Owner: factory.WorkstreamOwner{Kind: "person", ID: "santosh"}, CreatedBy: "santosh",
+			Shares: []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}}, CreatedAt: o.h.clock()}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	grants := "/v1/resources/canvas/cv_launch/grants"
+	var old acl.Grant
+	o.do(t, "santosh", "POST", grants, -1, personGrant("abir", "comment"), 201, &old)
+	abir := acl.Subject{Kind: "person", ID: "abir"}
+	cleanup := api.GrantBatch{Expect: []api.GrantExpect{{Subject: abir, Share: shareTo("full")}}, Remove: []string{old.ID}}
+	if w := o.raw(t, "santosh", "POST", grants+"/batch", cleanup); w.Code != 412 {
+		t.Fatalf("share expected full, held edit: %d %s, want 412", w.Code, w.Body)
+	}
+	cleanup.Expect[0].Share = shareTo("edit")
+	o.do(t, "santosh", "POST", grants+"/batch", -1, cleanup, 200, nil)
+	if w := o.raw(t, "santosh", "POST", grants+"/batch", api.GrantBatch{Shares: []api.ShareSet{{Kind: "person", ID: "abir", Role: "view"}}}); w.Code != 422 {
+		t.Fatalf("a share set on a canvas: %d %s, want 422", w.Code, w.Body)
 	}
 }
 

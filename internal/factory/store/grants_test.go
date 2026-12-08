@@ -203,3 +203,55 @@ func TestRemovingAGrantThatIsGoneAnswersGone(t *testing.T) {
 		t.Fatalf("RemoveGrant of a gone grant = %v, want ErrGrantGone", err)
 	}
 }
+
+// AN EXACT EXPECTATION IS THE SUBJECT'S WHOLE SET OF LIVE GRANTS: a grant given
+// since, or one of them gone, refuses the batch, and nothing of it is written.
+func TestAccessBatchExactlyRefusesAGrantGivenOrGoneSince(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	ref := acl.Resource{Kind: "chat", ID: "chat-1"}
+	if err := st.PutResource(Resource{Resource: ref, Owner: acl.Subject{Kind: "person", ID: "writer"}, Visibility: acl.Owner, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	by := acl.Principal{Kind: "person", ID: "writer"}
+	reader := acl.Subject{Kind: "person", ID: "reader"}
+	replacement, err := st.AddGrant(acl.Grant{Subject: reader, Role: "reviewer", Resource: ref, GrantedBy: by})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Someone else's grant to another subject never matters.
+	if _, err := st.AddGrant(acl.Grant{Subject: acl.Subject{Kind: "person", ID: "other"}, Role: "view", Resource: ref, GrantedBy: by}); err != nil {
+		t.Fatal(err)
+	}
+	undo := func(exactly ...string) AccessBatch {
+		return AccessBatch{Resource: ref, Now: func() time.Time { return now }, Exactly: []GrantsExactly{{Subject: reader, Grants: exactly}},
+			Add: []acl.Grant{{Subject: reader, Role: "comment", Resource: ref, GrantedBy: by}}, Remove: []string{replacement.ID}}
+	}
+	// A restoration someone else wrote since: the reader now holds a grant the batch did not count.
+	given, err := st.AddGrant(acl.Grant{Subject: reader, Role: "comment", Resource: ref, GrantedBy: by})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.WriteAccessBatch(undo(replacement.ID), nil); err != ErrAccessChanged {
+		t.Fatalf("a grant given since: %v, want ErrAccessChanged", err)
+	}
+	// Counted, then revoked before the write: the grant the batch relies on is gone.
+	if err := st.RemoveGrant(given.ID); err != nil {
+		t.Fatal(err)
+	}
+	relies := undo(replacement.ID, given.ID)
+	relies.Add = nil
+	if _, _, err := st.WriteAccessBatch(relies, nil); err != ErrAccessChanged {
+		t.Fatalf("a relied-on grant gone: %v, want ErrAccessChanged", err)
+	}
+	on, err := st.GrantsOn(ref.Kind, ref.ID)
+	if err != nil || len(on) != 2 || !slices.ContainsFunc(on, func(g acl.Grant) bool { return g.ID == replacement.ID }) {
+		t.Fatalf("a refused batch wrote: %+v, %v", on, err)
+	}
+	if _, _, err := st.WriteAccessBatch(undo(replacement.ID), nil); err != nil {
+		t.Fatalf("the set as it stands: %v", err)
+	}
+}
