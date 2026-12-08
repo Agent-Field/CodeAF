@@ -391,8 +391,14 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	// answers a repeat with its chat; an older one is asked first, by its
 	// list, whether the earlier try made one (apphosted_record.go).
 	keyed := slices.Contains(features, api.FeatureOrgHostedCreateKey)
+	var who appHostedCaller
 	if op != "" {
-		kept, found := b.hostedCreateOf(ask.Org, op)
+		// Only this account's own starts are looked at: another account
+		// signed in here since is a new start of its own.
+		if who, err = b.hostedCaller(ctx, door); err != nil {
+			return appwire.Agent{}, err
+		}
+		kept, found := b.hostedCreateOf(ask.Org, who, op)
 		switch {
 		case found && !kept.sameAsk(ask):
 			return appwire.Agent{}, appwire.Errorf(appwire.CodeConflict, "%s", api.HostedCreateKeyReused)
@@ -410,7 +416,7 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 		if !found || kept.Chat != "" || ask.Resend {
 			kept = appHostedCreate{Workstream: ask.Workstream, Model: ask.Model, ClientID: ask.ClientID, Started: b.now()}
 		}
-		b.keepHostedCreate(ask.Org, op, kept, false)
+		b.keepHostedCreate(ask.Org, who, op, kept, false)
 	}
 	var row appHostedRow
 	path := orgSessionsPath
@@ -436,7 +442,7 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	}
 	if err := door.call(ctx, http.MethodPost, path, &row); err != nil {
 		if op != "" && appHostedRefusedOutright(err) {
-			b.keepHostedCreate(ask.Org, op, appHostedCreate{}, true)
+			b.keepHostedCreate(ask.Org, who, op, appHostedCreate{}, true)
 		}
 		return appwire.Agent{}, appHostedDoorError(door, err)
 	}
@@ -448,7 +454,7 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	// chat rather than making another one each time it tries again.
 	view := appHostedRowView(ask.Org, row, true, door)
 	if op != "" {
-		b.keepHostedCreate(ask.Org, op, appHostedCreate{Chat: view.ID, Workstream: ask.Workstream, Model: ask.Model, ClientID: ask.ClientID, Started: b.now()}, false)
+		b.keepHostedCreate(ask.Org, who, op, appHostedCreate{Chat: view.ID, Workstream: ask.Workstream, Model: ask.Model, ClientID: ask.ClientID, Started: b.now()}, false)
 	}
 	// A REPEAT IS A CHAT AN EARLIER TRY MADE, which may already hold its first
 	// message: it is given it as any made chat is, checked first.

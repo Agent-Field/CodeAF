@@ -125,11 +125,11 @@ type appStateFile struct {
 	// is left unread.
 	SeenAhead map[string][]time.Time `json:"seen_ahead_at,omitempty"`
 	// HostedCreates is each start of a chat on an organization's server this
-	// app made or began, by organization and operation, and HostedFirstSends
-	// each first message it sent to one on a session host that keeps no
-	// message ids, by chat and client id (apphosted_record.go). Both are kept
-	// seven days, so a try after a restart neither makes the chat again nor
-	// sends its first message twice.
+	// app made or began, by organization, signed-in account and operation,
+	// and HostedFirstSends each first message it sent to one on a session
+	// host that keeps no message ids, by chat and client id
+	// (apphosted_record.go). Both are kept seven days, so a try after a
+	// restart neither makes the chat again nor sends its first message twice.
 	HostedCreates    map[string]appHostedCreate    `json:"hosted_creates,omitempty"`
 	HostedFirstSends map[string]appHostedFirstSend `json:"hosted_first_sends,omitempty"`
 	// The Settings window's General rows and pinned models (appsettings.go);

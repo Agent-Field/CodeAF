@@ -96,6 +96,18 @@ type hostedTestServer struct {
 	dropCreate bool
 	commits    int
 	dedupe     bool
+	// callers are the sign-ins the server takes and the account each names
+	// (GET /v1/me); create keys are each account's own. bearer names "ann".
+	callers map[string]string
+}
+
+// signIn is another sign-in the server takes, for the account handle.
+func (f *hostedTestServer) signIn(handle string) string {
+	token := rand.Text()
+	f.mu.Lock()
+	f.callers[token] = handle
+	f.mu.Unlock()
+	return token
 }
 
 func hostedTestProject(project string) *string { return &project }
@@ -117,22 +129,27 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 		bearer: rand.Text(), calls: make(chan remote.Frame, 64), closed: make(chan struct{}, 8),
 		session: orgID('a'), list: `{"sessions":[]}`, made: acl.Verbs,
 	}
+	f.callers = map[string]string{f.bearer: "ann"}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.seen = append(f.seen, r.Method+" "+r.URL.RequestURI())
 		list, status, refusal, guest, made := f.list, f.status, f.refusal, f.guest, f.made
 		reason := f.reason
+		bearers := slices.Collect(maps.Keys(f.callers))
+		caller, signedIn := f.callers[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
 		f.mu.Unlock()
-		if r.Header.Get("Authorization") != "Bearer "+f.bearer {
+		if !signedIn || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			t.Error("the organization did not receive its held sign-in in Authorization")
 		}
 		body, _ := io.ReadAll(r.Body)
-		if strings.Contains(r.URL.String(), f.bearer) || strings.Contains(string(body), f.bearer) {
-			t.Error("the sign-in appeared outside Authorization")
-		}
-		for name, values := range r.Header {
-			if name != "Authorization" && strings.Contains(strings.Join(values, " "), f.bearer) {
-				t.Errorf("the sign-in appeared in the %s header", name)
+		for _, bearer := range bearers {
+			if strings.Contains(r.URL.String(), bearer) || strings.Contains(string(body), bearer) {
+				t.Error("the sign-in appeared outside Authorization")
+			}
+			for name, values := range r.Header {
+				if name != "Authorization" && strings.Contains(strings.Join(values, " "), bearer) {
+					t.Errorf("the sign-in appeared in the %s header", name)
+				}
 			}
 		}
 		if status != 0 {
@@ -149,6 +166,8 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 			return
 		}
 		switch r.URL.Path {
+		case "/v1/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{"handle": caller})
 		case "/v1/features":
 			f.mu.Lock()
 			features := f.features
@@ -166,6 +185,9 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 					filed = *f.createWorkstream
 				}
 				op := r.URL.Query().Get("operation")
+				if op != "" {
+					op = caller + " " + op
+				}
 				repeated := op != "" && f.keys[op]
 				if repeated && f.madeIn != nil {
 					filed = *f.madeIn
@@ -1104,7 +1126,8 @@ func TestAppHostedProjectChatNeedsTheServersFilingOnCreate(t *testing.T) {
 	if got.ID != f.session+"_"+hostedTestOrg {
 		t.Fatalf("create in a project = %+v", got.Agent)
 	}
-	want := []string{"GET /v1/features", "POST /v1/hosted/sessions?workstream=ws_checkout", "GET /v1/hosted/sessions/" + f.session + "/wire"}
+	// Who is signed in is read before the start's record (apphosted_record.go).
+	want := []string{"GET /v1/features", "GET /v1/me", "POST /v1/hosted/sessions?workstream=ws_checkout", "GET /v1/hosted/sessions/" + f.session + "/wire"}
 	if !slices.Equal(f.requests(), want) {
 		t.Fatalf("requests = %v, want %v", f.requests(), want)
 	}
