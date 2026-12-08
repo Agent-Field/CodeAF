@@ -12,4 +12,6 @@ task again. macOS clears /tmp itself (files nobody has read for three days, and
 everything at a restart); codeaf never removed it, and quitting the app does not
 touch a conversation's folders. The note reads only the conversation's own shell
 commands and the disk, names each folder once per engine process, and costs
-nothing in a conversation that never used a temporary folder.
+nothing in a conversation that never used a temporary folder. A copy the conversation removed itself is not named, and a
+folder that only held a clone (`cd /tmp/work && git clone … repo`) is watched as
+the clone inside it.

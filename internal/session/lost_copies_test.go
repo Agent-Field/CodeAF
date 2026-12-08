@@ -36,7 +36,7 @@ func TestTempWorkingCopiesAreTheTempFoldersUsedAsGitCheckouts(t *testing.T) {
 		{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: "cd /tmp/said-by-person && git log"}}},
 	}
 	got := tempWorkingCopies(messages, roots)
-	want := []string{"/tmp/codeaf1066", "/var/folders/xy/T/other"}
+	want := []string{"/tmp/codeaf1066", "/tmp/codeaf1066/internal", "/var/folders/xy/T/other"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("copies = %q, want %q", got, want)
 	}
@@ -44,7 +44,8 @@ func TestTempWorkingCopiesAreTheTempFoldersUsedAsGitCheckouts(t *testing.T) {
 
 // A COPY IS LOST WHEN IT IS GONE OR HAS LOST ITS .git. The W8 clone was still a
 // folder holding AGENTS.md and internal/, so "still there" is not "still a
-// checkout".
+// checkout". A folder inside a whole checkout is whole; one inside a lost copy
+// is named by the outer copy only.
 func TestLostCopiesAreTheOnesWithoutAGitFolder(t *testing.T) {
 	root := t.TempDir()
 	whole := filepath.Join(root, "whole")
@@ -58,7 +59,7 @@ func TestLostCopiesAreTheOnesWithoutAGitFolder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(scraped, "AGENTS.md"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := lostCopies([]string{whole, scraped, gone})
+	got := lostCopies([]string{whole, filepath.Join(whole, "internal"), scraped, filepath.Join(scraped, "internal"), gone}, []string{root})
 	if strings.Join(got, "|") != scraped+"|"+gone {
 		t.Fatalf("lost = %q, want the scraped and the gone copy", got)
 	}
@@ -142,5 +143,47 @@ func TestAWholeTempCopySaysNothing(t *testing.T) {
 	agent.mu.Unlock()
 	if note := agent.lostCopyNote(); note != "" {
 		t.Fatalf("a whole copy got a note: %s", note)
+	}
+}
+
+// THE CONVERSATION'S OWN CLEAN-UP IS NOT A LOSS. An agent that removes its
+// clone when it is done (`rm -rf /tmp/x`, or `cd /tmp && rm -rf x`) is not told
+// the copy was lost; one that clones it again afterwards and works there is
+// watched again.
+func TestACopyTheConversationRemovedItselfIsNotWatched(t *testing.T) {
+	roots := []string{"/tmp"}
+	messages := []ai.Message{
+		bashTurn("1", "cd /tmp/done && git push"),
+		bashTurn("2", "rm -rf /tmp/done"),
+		bashTurn("3", "cd /tmp/tidy/internal && git status"),
+		bashTurn("4", "cd /tmp && rm -rf tidy"),
+		bashTurn("5", "cd /tmp/again && git status && cd /tmp && rm -rf again"),
+		bashTurn("6", "git clone -q https://example.com/r.git /tmp/again && cd /tmp/again && git log -1"),
+	}
+	got := tempWorkingCopies(messages, roots)
+	if strings.Join(got, "|") != "/tmp/again" {
+		t.Fatalf("copies = %q, want only the copy worked in after its removal", got)
+	}
+}
+
+// A CLONE ONE LEVEL DOWN IS WATCHED WHERE IT IS. `cd /tmp/work && git clone …
+// repo && cd repo && git log` works in /tmp/work/repo; /tmp/work itself only
+// held the clone, so it is never named as a lost checkout.
+func TestACloneOneLevelDownIsWatchedWhereItIs(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	if err := os.MkdirAll(filepath.Join(work, "repo", ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	messages := []ai.Message{
+		bashTurn("1", "cd "+work+" && git clone --depth 1 https://example.com/r.git repo && cd repo && git log --oneline -1"),
+		bashTurn("2", "git -C "+filepath.Join(work, "repo")+" status"),
+	}
+	copies := tempWorkingCopies(messages, []string{root})
+	if strings.Join(copies, "|") != filepath.Join(work, "repo") {
+		t.Fatalf("copies = %q, want only the clone itself", copies)
+	}
+	if lost := lostCopies(copies, []string{root}); len(lost) != 0 {
+		t.Fatalf("a whole clone one level down was named lost: %q", lost)
 	}
 }
