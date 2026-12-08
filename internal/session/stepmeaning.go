@@ -181,7 +181,9 @@ func stepIntentLine(line, what string) string {
 // can know in advance, declare nothing and say no effect.
 var stepEffects = map[string]EffectKind{
 	"bash": EffectChange, "read": EffectNone, "write": EffectChange, "edit": EffectChange,
-	"grep": EffectNone, "find": EffectNone, "ls": EffectNone,
+	// A script calls the belt's tools, bash among them, so it may change what bash may.
+	ScriptToolName: EffectChange,
+	"grep":         EffectNone, "find": EffectNone, "ls": EffectNone,
 
 	"ask": EffectNone, RequestSecretToolName: EffectNone,
 
