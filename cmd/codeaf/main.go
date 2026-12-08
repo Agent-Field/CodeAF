@@ -30,6 +30,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/delegate/builtin"
+	"github.com/Agent-Field/codeaf/internal/furrow"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/plan"
 	"github.com/Agent-Field/codeaf/internal/plandb"
@@ -61,6 +62,12 @@ func main() {
 	stopDiagnostics := startDiagnostics()
 	if startupMaintenanceNeeded(os.Args[1:]) {
 		home.Adopt(log.Printf)
+		// The furrow snapshot store follows the state root ([runBinary] names
+		// FURROW_DATA_DIR for every child), and a store a pre-fix build left in
+		// the OS data root is carried into the default profile once so its
+		// timelines and forks are not orphaned (internal/furrow/adopt.go). Best
+		// effort: a failure here costs one logged line.
+		furrow.Adopt(log.Printf)
 		// CODEAF SCHEDULES NOTHING ON THE MACHINE. Real starts remove the
 		// timers installed by the feature that automations replaced.
 		automation.RemoveOldTimers()
@@ -814,8 +821,9 @@ A variable that pins a ` + "`/settings`" + ` row wins over that row.
                        also running codeaf (default on)
   CODEAF_RELAY         relay override for pairing and remote connections
   CODEAF_HOME          the whole state root — journal, workspace, CAS, craft,
-                       profiles, catalog, skills (default ~/.codeaf). Move it
-                       to run a disposable store that touches nothing of yours.
+                       profiles, catalog, skills and furrow's snapshot store
+                       (default ~/.codeaf). Move it to run a disposable store
+                       that touches nothing of yours.
   CODEAF_NO_UPDATE_CHECK
                        1 skips the launch check and the update a released
                        codeaf installs as it opens; /update and codeaf
