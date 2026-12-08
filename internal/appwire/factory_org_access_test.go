@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // orgAccessEngine is a factory engine that also carries organization requests,
@@ -48,6 +50,15 @@ func TestOrgAccessMethodsBuildOneFixedRequestEach(t *testing.T) {
 		{"factory.org_grant_remove", `{` + conn + `,"kind":"canvas","id":"cv_1","grant":"g_7"}`, OrgRequest{Method: http.MethodDelete, Path: "/v1/resources/canvas/cv_1/grants/g_7"}},
 		{"factory.org_move", `{` + conn + `,"kind":"canvas","id":"cv_1","to":"ws_2"}`, OrgRequest{Method: http.MethodPost, Path: "/v1/resources/canvas/cv_1/move",
 			Body: map[string]string{"to": "ws_2"}}},
+		{"factory.org_access_batch", `{` + conn + `,"kind":"workstream","id":"ws_1","expect":[{"subject":{"kind":"person","id":"mia"},"grants":["g_7"],"share":""}],` +
+			`"add":[{"subject":{"kind":"person","id":"mia"},"role":"comment","expires_at":"2027-01-02T03:04:05Z"}],"remove":["g_7"],"shares":[{"kind":"person","id":"mia","role":"edit"}]}`,
+			OrgRequest{Method: http.MethodPost, Path: "/v1/resources/workstream/ws_1/grants/batch", Body: map[string]any{
+				"expect": []api.GrantExpect{{Subject: api.AccessSubject{Kind: "person", ID: "mia"}, Grants: []string{"g_7"}, Share: new(string)}},
+				"add":    []map[string]any{{"subject": OrgGrantSubject{Kind: "person", ID: "mia"}, "role": "comment", "expires_at": "2027-01-02T03:04:05Z"}},
+				"remove": []string{"g_7"},
+				"shares": []api.ShareSet{{Kind: "person", ID: "mia", Role: "edit"}},
+			}}},
+		{"factory.org_access_batch", `{` + conn + `,"kind":"chat","id":"ch_x"}`, OrgRequest{Method: http.MethodPost, Path: "/v1/resources/chat/ch_x/grants/batch", Body: map[string]any{}}},
 	}
 	for _, c := range cases {
 		e := &orgAccessEngine{}
@@ -81,6 +92,10 @@ func TestOrgAccessMethodsRefuseWhatCouldChooseAPath(t *testing.T) {
 		{"factory.org_policy", `{}`},
 		{"factory.org_workstream_chat_always_off", `{` + conn + `,"id":"ws_1","chat":"ch_01M4NDBP10N35T1E290XX087HF"}`},
 		{"factory.org_conversation_share_list", `{` + conn + `,"limit":101}`},
+		{"factory.org_access_batch", `{` + conn + `,"kind":"chat","id":"ch_x","remove":["g/1"]}`},
+		{"factory.org_access_batch", `{` + conn + `,"kind":"chat","id":"ch_x","expect":[{"subject":{"kind":"person","id":"mia"},"grants":["../x"]}]}`},
+		{"factory.org_access_batch", `{` + conn + `,"kind":"chat","id":"ch_x","add":[{"subject":{"kind":"person","id":"mia"},"role":""}]}`},
+		{"factory.org_access_batch", `{` + conn + `,"kind":"workstream","id":"ws_1","shares":[{"kind":"org","id":"*","role":"view"}]}`},
 	} {
 		e := &orgAccessEngine{}
 		_, err := methods[c.method].call(e, json.RawMessage(c.params))

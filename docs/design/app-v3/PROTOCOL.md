@@ -957,6 +957,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_grant_add` | `in.OrgGrantParams` | the grant |
 | `factory.org_grant_preview` | `in.OrgGrantParams` | `{gains, loses, audience_before, audience_after}` |
 | `factory.org_grant_remove` | `in.OrgGrantRemoveParams` | `{}` |
+| `factory.org_access_batch` | `in.OrgAccessBatchParams` | `{added, removed}` (hello `org_access_batch`) |
 | `org.access.ask` | `{connection, kind, id, note?}` | `api.AccessAskSent` after asking for access from a reference |
 | `org.access.asks` | `{connection}` | `api.AccessAskList` with the caller’s own asks and asks they can answer |
 | `org.access.ask_close` | `{connection, ask}` | `Empty` after closing or withdrawing an ask |
@@ -2176,7 +2177,15 @@ cut to what the policy lets the agent do. A grant to an agent is refused with wo
 policy's. `factory.org_grant_preview` takes the same params and answers `{gains, loses,
 audience_before, audience_after}` without writing anything. `factory.org_grant_remove {kind, id,
 grant}` `DELETE .../grants/{grant}` removes a stored grant; a share on a workstream or canvas keeps
-its own methods and answers `conflict` naming them.
+its own methods and answers `conflict` naming them. `factory.org_access_batch {kind, id, expect?,
+add?, remove?, shares?}` `POST .../grants/batch` (hello and the server's features
+`org_access_batch`) writes grant adds and removals, and on a workstream the legacy shares of the
+subjects in `shares` (`{kind, id, role}`, `role: ""` takes one out), in one transaction or not
+at all. Each `expect` entry (`{subject, grants?, share?}`) must still hold when it is written:
+every grant id it names still stored and live, and where `share` is given exactly that share
+(`""` none); a grant in `remove` must still be there. When one does not hold the answer is
+`conflict` with reason `stale` and nothing is written. Each write is allowed as its own method
+allows it. It answers the grants it stored, with their ids, and the ids it removed.
 
 | Request or event | Server behavior |
 | --- | --- |
