@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -403,7 +404,7 @@ func (h *Handler) fillRunsWith(ws string, all []factory.WorkstreamTask, lease ta
 		d.mu.Unlock()
 		if watch != nil {
 			run.Now, run.Steps, run.USD = watch.facts()
-			run.USD = roundUSD(run.USD)
+			run.USD = math.Round(run.USD*10000) / 10000
 		}
 		if place > 0 {
 			t.Queue = &factory.TaskQueue{Place: place}
