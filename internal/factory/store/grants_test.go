@@ -127,3 +127,48 @@ func TestRemovingAWorkstreamRemovesTheChatsRegisteredInIt(t *testing.T) {
 		t.Fatalf("another workstream's chat lost its grant: %+v, %v", on, err)
 	}
 }
+
+// A BATCH LANDS WHOLE OR NOT AT ALL: one whose expected grant was removed
+// writes none of its adds or removals, and one that holds writes them all.
+func TestAccessBatchIsOneTransaction(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	ref := acl.Resource{Kind: "chat", ID: "chat-1"}
+	if err := st.PutResource(Resource{Resource: ref, Owner: acl.Subject{Kind: "person", ID: "writer"}, Visibility: acl.Owner, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	by := acl.Principal{Kind: "person", ID: "writer"}
+	reader := acl.Subject{Kind: "person", ID: "reader"}
+	replacement, err := st.AddGrant(acl.Grant{Subject: reader, Role: "comment", Resource: ref, GrantedBy: by})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.AddGrant(acl.Grant{Subject: reader, Role: "view", Resource: ref, GrantedBy: by})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveGrant(replacement.ID); err != nil {
+		t.Fatal(err)
+	}
+	undo := AccessBatch{Resource: ref, Now: func() time.Time { return now }, Present: []string{replacement.ID},
+		Add: []acl.Grant{{Subject: reader, Role: "edit", Resource: ref, GrantedBy: by}}, Remove: []string{other.ID}}
+	if _, _, err := st.WriteAccessBatch(undo, nil); err != ErrAccessChanged {
+		t.Fatalf("expected grant gone: %v", err)
+	}
+	on, err := st.GrantsOn(ref.Kind, ref.ID)
+	if err != nil || len(on) != 1 || on[0].ID != other.ID {
+		t.Fatalf("a refused batch wrote: %+v, %v", on, err)
+	}
+	undo.Present = []string{other.ID}
+	added, _, err := st.WriteAccessBatch(undo, nil)
+	if err != nil || len(added) != 1 || added[0].ID == "" {
+		t.Fatalf("batch = %+v, %v", added, err)
+	}
+	on, err = st.GrantsOn(ref.Kind, ref.ID)
+	if err != nil || len(on) != 1 || on[0].ID != added[0].ID || on[0].Role != "edit" {
+		t.Fatalf("after the batch = %+v, %v", on, err)
+	}
+}

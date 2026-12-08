@@ -66,6 +66,49 @@ type GrantNew struct {
 	Note      string        `json:"note,omitempty"`
 }
 
+// FeatureOrgAccessBatch is one conditional access write: POST
+// /v1/resources/{kind}/{id}/grants/batch takes a [GrantBatch], and every
+// write in it lands in one transaction, or none does. Each [GrantExpect] must
+// still hold when it is written; when one does not, or a grant to remove is
+// gone, the answer is 412 and nothing is written, so a client reads the item
+// again before it decides anything else. An Undo that puts access back is
+// written this way: a revocation between its read and its write is refused
+// there, never found after older access is already back.
+const FeatureOrgAccessBatch = "org_access_batch"
+
+// GrantExpect is what one subject must still hold on the item for a batch to
+// be written: each stored grant named in Grants, live, and, when Share is set,
+// exactly that legacy share role ("" for none). Rows added since do not
+// matter. Share is checked on workstreams only.
+type GrantExpect struct {
+	Subject AccessSubject `json:"subject"`
+	Grants  []string      `json:"grants,omitempty"`
+	Share   *string       `json:"share,omitempty"`
+}
+
+// ShareSet sets one subject's legacy share on a workstream to Role, or takes
+// it out when Role is "". Nobody else's share moves.
+type ShareSet struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Role string `json:"role"`
+}
+
+// GrantBatch is the body of POST /v1/resources/{kind}/{id}/grants/batch.
+type GrantBatch struct {
+	Expect []GrantExpect `json:"expect,omitempty"`
+	Add    []GrantNew    `json:"add,omitempty"`
+	Remove []string      `json:"remove,omitempty"`
+	Shares []ShareSet    `json:"shares,omitempty"`
+}
+
+// GrantBatchDone answers a batch: the grants it stored, with their ids, and
+// the ids it removed.
+type GrantBatchDone struct {
+	Added   []AccessGrant `json:"added"`
+	Removed []string      `json:"removed"`
+}
+
 type GrantPreview struct {
 	Gains          []string       `json:"gains"`
 	Loses          []string       `json:"loses"`
