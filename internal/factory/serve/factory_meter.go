@@ -1161,7 +1161,12 @@ func (h *Handler) factoryJobSpend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	calls, err := h.config.Store.FactoryJobCalls(job)
-	if err != nil || len(calls) == 0 || !admin && factory.NormalizeHandle(calls[0].StartedBy) != handle {
+	if err == nil && !admin {
+		// A job started again by someone else holds their calls too: a member
+		// reads only the calls made on their own starts (spend_readers.go).
+		calls = slices.DeleteFunc(calls, func(c store.FactoryCall) bool { return factory.NormalizeHandle(c.StartedBy) != handle })
+	}
+	if err != nil || len(calls) == 0 {
 		h.fail(w, http.StatusNotFound, "That job has no Factory spend.")
 		return
 	}
