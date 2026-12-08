@@ -131,10 +131,11 @@ type AgentTurn struct {
 	// StepMeant reports a tool step with its meaning (hello
 	// turn_tool_meaning); a runner given none reports it through Step.
 	StepMeant func(kind, text, tool string, failed bool, meaning api.AgentStepMeaning)
-	// Steers, on a task's run, carries words its owner or starter sent while
-	// it works: the runner hands each to the turn at its next step, and
-	// answers it as a new turn when the turn has already ended. Nil on a
-	// person's own conversation, where one message is answered at a time.
+	// Steers carries words sent while the turn works: on a task's run, from
+	// its owner or starter; on a person's own conversation, from that person
+	// on a task the turn took up (workstream_task_chat_link.go). The runner
+	// hands each to the turn at its next step, and answers it as a new turn
+	// when the turn has already ended.
 	Steers <-chan string
 	// Progress, on a task's run, is told after every step what the run has
 	// spent so far and how many steps it has taken, so the server can pause
@@ -207,6 +208,9 @@ type wsAgent struct {
 	state    api.AgentState
 	cancel   context.CancelFunc
 	done     <-chan struct{}
+	// steers is the going turn's inbox for words from a task the turn took
+	// up (workstream_task_chat_link.go); nil while no turn is going.
+	steers chan string
 }
 
 // runEnded checks the run's final signal because idle is set before the
@@ -265,6 +269,9 @@ type agentDesk struct {
 	sweepDone chan struct{}
 	// work is each task's Working conversation (workstream_task_work.go).
 	work map[taskRunKey]*taskWork
+	// chatTasks are the tasks each person's conversation took up itself
+	// (workstream_task_chat_link.go), for its lines to reach them.
+	chatTasks map[agentSeat][]taskRunKey
 	// adding is the cards lines being added now (workstream_agent_cards.go).
 	adding map[cardsKey]bool
 	ctx    context.Context
@@ -432,6 +439,7 @@ func (h *Handler) addAgentEntry(s agentSeat, e api.AgentEntry) api.AgentEntry {
 		}
 	}
 	h.publishAgent(s, api.AgentEvent{Entry: &e})
+	h.publishChatEntry(s, e)
 	return e
 }
 
@@ -834,6 +842,9 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 	ctx, cancel := context.WithCancel(d.ctx)
 	done := make(chan struct{})
 	a.cancel, a.done = cancel, done
+	// A task this turn takes up may steer it (workstream_task_chat_link.go).
+	steers := make(chan string, taskWorkSteersQueued)
+	a.steers = steers
 	a.state = api.AgentState{State: api.AgentWorking, Turn: turn, For: asker, Since: now.Format(time.RFC3339Nano)}
 	state := a.state
 	d.wg.Add(1)
@@ -858,7 +869,7 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 		model = h.chatModel(seat)
 	}
 	run := AgentTurn{CrewID: crewForPersona(persona), Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: withAttachedFiles(text, files), AskContext: askContext, Model: model, Quote: quote, Planning: planning, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
-		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
+		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(), Steers: steers,
 		CheckSpend: func(usd float64) error {
 			if ws.Space {
 				if limit, spent := h.spaceMonth(ws.ID); spent+usd >= limit {
@@ -900,6 +911,12 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 		defer close(done)
 		defer cancel()
 		h.runAgentTurn(ctx, run)
+		d.mu.Lock()
+		if a := h.agentOfLocked(seat); a.steers == steers {
+			a.steers = nil
+		}
+		d.mu.Unlock()
+		h.chatTurnEnded(seat, turn, steers)
 	})
 	return nil
 }
