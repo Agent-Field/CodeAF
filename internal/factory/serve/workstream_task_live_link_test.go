@@ -149,10 +149,38 @@ func TestATaskTiedToASharedChatIsReadByThoseItIsSharedWith(t *testing.T) {
 	}
 	<-turns.working
 	o.do(t, "santosh", "POST", "/v1/resources/chat/"+chat.ID+"/grants", -1, personGrant("abir", "view"), 201, nil)
+	path := "/v1/workstreams/" + ws + "/tasks/" + task + "/work"
 	var theirs api.TaskWork
-	o.do(t, "abir", "GET", "/v1/workstreams/"+ws+"/tasks/"+task+"/work", -1, nil, 200, &theirs)
+	o.do(t, "abir", "GET", path, -1, nil, 200, &theirs)
 	if theirs.Chat == nil || theirs.Chat.Private != "" || !hasLine(theirs.Chat.Entries, "agent", "Drafting the rollout notes.") {
 		t.Fatalf("someone the chat is shared with reads %+v", theirs.Chat)
+	}
+	// A share to read is not a share to write: they read what search would
+	// show them (what was said), never the turn's steps, and never steer it.
+	for _, e := range theirs.Chat.Entries {
+		if e.Kind != api.AgentEntryPerson && e.Kind != api.AgentEntryAgent {
+			t.Fatalf("someone the chat is shared with reads a %s line: %+v", e.Kind, e)
+		}
+	}
+	if theirs.CanSteer {
+		t.Fatal("someone the chat is shared with may steer it")
+	}
+	everyone := "everyone"
+	var one factory.WorkstreamTask
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+ws+"/tasks/"+task, -1, nil, 200, &one)
+	o.do(t, "santosh", "PATCH", "/v1/workstreams/"+ws+"/tasks/"+task, one.Rev, map[string]any{"owner": map[string]string{"kind": everyone}}, 200, nil)
+	o.do(t, "abir", "POST", path+"/messages", -1, api.TaskSteerNew{Text: "add the dates"}, 403, nil)
+
+	// The task says a run is behind it, and Start does not start a second
+	// one beside the chat's turn.
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+ws+"/tasks/"+task, -1, nil, 200, &one)
+	if one.Run == nil || !one.Run.Live {
+		t.Fatalf("a task a chat works reads run %+v", one.Run)
+	}
+	running := factory.TaskRunning
+	o.do(t, "santosh", "PATCH", "/v1/workstreams/"+ws+"/tasks/"+task, one.Rev, factory.TaskPatch{State: &running}, 200, nil)
+	if o.h.taskTurnRunning(ws, task) {
+		t.Fatal("Start began a second run beside the chat's turn")
 	}
 	close(turns.release)
 	o.settle()

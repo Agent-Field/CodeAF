@@ -131,10 +131,11 @@ type AgentTurn struct {
 	// StepMeant reports a tool step with its meaning (hello
 	// turn_tool_meaning); a runner given none reports it through Step.
 	StepMeant func(kind, text, tool string, failed bool, meaning api.AgentStepMeaning)
-	// Steers, on a task's run, carries words its owner or starter sent while
-	// it works: the runner hands each to the turn at its next step, and
-	// answers it as a new turn when the turn has already ended. Nil on a
-	// person's own conversation, where one message is answered at a time.
+	// Steers carries words sent while the turn works: on a task's run, from
+	// its owner or starter; on a person's own conversation, from that person
+	// on a task the turn took up (workstream_task_chat_link.go). The runner
+	// hands each to the turn at its next step, and answers it as a new turn
+	// when the turn has already ended.
 	Steers <-chan string
 	// Progress, on a task's run, is told after every step what the run has
 	// spent so far and how many steps it has taken, so the server can pause

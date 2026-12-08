@@ -740,7 +740,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		// AGAIN (live2 WL: it answered 200 and did nothing, and only Stop then
 		// Start recovered it). A run that is going is left alone.
 		if !byAfi && target.ID == "" && p.State != nil && *p.State == factory.TaskRunning && t.State == factory.TaskRunning &&
-			t.DoneBy.Kind == factory.TaskByAfi && !h.taskTurnRunning(ws.ID, tid) {
+			t.DoneBy.Kind == factory.TaskByAfi && !h.taskTurnRunning(ws.ID, tid) && !h.chatTurnWorking(ws.ID, tid) {
 			wake = true
 			out.Events = append(out.Events, factory.WorkstreamTaskEvent{ID: h.newTaskID("te_")(), Task: tid, At: out.Task.UpdatedAt, By: by,
 				Kind: factory.TaskEventState, Text: "Started again by " + by.Name + ": nothing was working on it"})

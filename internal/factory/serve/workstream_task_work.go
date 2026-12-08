@@ -374,11 +374,11 @@ func (h *Handler) taskWorkWire(ws factory.OrgWorkstream, v wsViewer, t factory.W
 	open := ws.ArchivedAt == nil && v.canWrite(ws)
 	out.CanSteer = out.Steerer && going && open
 	out.CanRevise = out.Steerer && !going && open && revisable(t) && h.serverAgentServed()
-	chat, chatWorking := h.taskChatWire(ws, v, key, since)
+	chat, chatSteer := h.taskChatWire(ws, v, key, since)
 	out.Chat = chat
-	if chat != nil && chat.Private == "" && taskSteerer(ws, v, t, chat.Person) {
-		out.Steerer = true
-		out.CanSteer = out.CanSteer || !going && chatWorking && open && t.State == factory.TaskRunning
+	if chatSteer && !going && open && t.State == factory.TaskRunning {
+		// The conversation's own person steers its turn from the task.
+		out.Steerer, out.CanSteer = true, true
 	}
 	return out
 }

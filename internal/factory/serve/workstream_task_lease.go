@@ -392,7 +392,9 @@ func (h *Handler) fillRunsWith(ws string, all []factory.WorkstreamTask, lease ta
 		if !hasAgentRun(*t) {
 			continue
 		}
-		run := &factory.TaskRunNow{Live: h.taskTurnRunning(ws, t.ID)}
+		// A conversation that took the task up itself is behind it too
+		// (workstream_task_chat_link.go).
+		run := &factory.TaskRunNow{Live: h.taskTurnRunning(ws, t.ID) || h.chatTurnWorking(ws, t.ID)}
 		d := &h.agentDesk
 		d.mu.Lock()
 		place := d.placeLocked(taskRunKey{ws, t.ID})
