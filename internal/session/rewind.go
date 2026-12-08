@@ -260,7 +260,11 @@ func (a *Agent) rewindPointsLocked() []RewindPoint {
 				answered = at
 			}
 		}
-		entry += len(shapeEntries(a.messages[index:index+1], nil))
+		// WITH THE JOURNAL, because [Agent.Transcript] shapes with it: the calls a
+		// script made are rows only the journal remembers, and a count that left
+		// them out would put Entry that many rows early after every script call,
+		// so a point's time would be read off an earlier row.
+		entry += len(shapeEntries(a.messages[index:index+1], a.file))
 	}
 	return points
 }
@@ -424,7 +428,10 @@ func (a *Agent) UndoRewind(token string) error {
 		}
 	}
 	if a.file != nil {
-		a.file.appendWindow(u.tail, u.reasoning)
+		// THE TAIL COMES BACK WITH THE INSTANTS IT WAS FIRST WRITTEN AT. Stamping
+		// each line now would make an old turn read "just now" in the rewind
+		// chooser, and the same after a resume, which reads the line's own stamp.
+		a.file.appendWindowAt(u.tail, u.instants, u.reasoning)
 	}
 	a.messages = append(a.messages, u.tail...)
 	a.messageReasoning = append(a.messageReasoning, u.reasoning...)
