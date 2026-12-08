@@ -775,7 +775,7 @@ func TestSearchRowsMapToOptionsAndProvidersHaveOneOrder(t *testing.T) {
 	for _, env := range []string{"EXA_API_KEY", "FIRECRAWL_API_KEY", "JINA_API_KEY"} {
 		t.Setenv(env, "")
 	}
-	if got, want := strings.Join(SearchProviders, ","), "auto,firecrawl,duckduckgo,exa,jina-search,keenable"; got != want {
+	if got, want := strings.Join(SearchProviders, ","), "auto,firecrawl,duckduckgo,exa,jina-search,keenable,aimlapi"; got != want {
 		t.Fatalf("SearchProviders = %q, want %q", got, want)
 	}
 
@@ -803,6 +803,45 @@ func TestSearchRowsMapToOptionsAndProvidersHaveOneOrder(t *testing.T) {
 	auto := t.TempDir()
 	if got := SearchOptionsAt(auto).Provider; got != "" {
 		t.Fatalf("an untouched auto row became pin %q", got)
+	}
+}
+
+// The aimlapi pin reads the AI/ML API key from the environment or from a
+// connected AI/ML API provider, and an unpinned profile never carries it, so a
+// person who connected AI/ML API for models keeps searching where they were.
+func TestSearchOptionsCarryTheAIMLAPIKeyOnlyWhenPinned(t *testing.T) {
+	for _, env := range []string{"EXA_API_KEY", "FIRECRAWL_API_KEY", "JINA_API_KEY", "AIMLAPI_API_KEY"} {
+		t.Setenv(env, "")
+	}
+	dir := t.TempDir()
+	if err := WriteSources(dir, []PersistedSource{{ID: "aimlapi", Written: "aimlapi", Key: "FAKE-aimlapi-connected"}}); err != nil {
+		t.Fatal(err)
+	}
+	if opts := SearchOptionsAt(dir); opts.Provider != "" || opts.AimlapiKey != "" {
+		t.Fatalf("unpinned SearchOptionsAt = %+v, want no pin and no AI/ML API key", opts)
+	}
+	rows := registry(t, dir)
+	provider, _ := rows.Row(KeySearchProvider)
+	if err := provider.Apply("aimlapi"); err != nil {
+		t.Fatal(err)
+	}
+	if opts := SearchOptionsAt(dir); opts.Provider != "aimlapi" || opts.AimlapiKey != "FAKE-aimlapi-connected" {
+		t.Fatalf("pinned SearchOptionsAt = %+v, want the connected provider's key", opts)
+	}
+	t.Setenv("AIMLAPI_API_KEY", "FAKE-aimlapi-env")
+	if got := SearchOptionsAt(dir).AimlapiKey; got != "FAKE-aimlapi-env" {
+		t.Fatalf("AimlapiKey = %q, want the environment first", got)
+	}
+
+	bare := t.TempDir()
+	t.Setenv("AIMLAPI_API_KEY", "")
+	bareRows := registry(t, bare)
+	pin, _ := bareRows.Row(KeySearchProvider)
+	if err := pin.Apply("aimlapi"); err != nil {
+		t.Fatal(err)
+	}
+	if got := SearchProviderHintAt(bare); !strings.Contains(got, "no AI/ML API key is set") {
+		t.Fatalf("missing-key hint = %q", got)
 	}
 }
 

@@ -1025,7 +1025,7 @@ const SearchProviderAuto = "auto"
 // new plug needs a line here to be pinnable — which is the right cost, because
 // a plug nobody can name in the sheet is still reachable through auto.
 // jina-search is named here too so every registered search plug is pinnable.
-var SearchProviders = []string{SearchProviderAuto, "firecrawl", "duckduckgo", "exa", "jina-search", "keenable"}
+var SearchProviders = []string{SearchProviderAuto, "firecrawl", "duckduckgo", "exa", "jina-search", "keenable", "aimlapi"}
 
 // ModelPoolChoices are the answers the pool row accepts, and the same words
 // the pool's resolver reads from its environment pin.
@@ -3914,6 +3914,20 @@ func JinaKeyAt(profileDir string) string {
 	return credentialAt(profileDir, "JINA_API_KEY", KeyJinaKey)
 }
 
+// AimlapiKeyAt resolves the AI/ML API key the aimlapi search pin sends: the
+// environment first, then the key of a connected AI/ML API provider, so the
+// one key that reaches its models also reaches its Toolbox. There is no row of
+// its own; the key only matters once search.provider names aimlapi.
+func AimlapiKeyAt(profileDir string) string {
+	if raw := strings.TrimSpace(env.Value("AIMLAPI_API_KEY")); raw != "" {
+		return raw
+	}
+	if service, ok := ResolveSources(profileDir, "", DefaultBaseURL).ByID("aimlapi"); ok {
+		return strings.TrimSpace(service.Key)
+	}
+	return ""
+}
+
 // SearchOptionsAt is the one mapping from profile rows to the search layer's
 // input. Auto becomes an absent pin because the resolver treats absence as the
 // instruction to walk its ladder; credentials retain their environment-first
@@ -3928,7 +3942,17 @@ func SearchOptionsAt(profileDir string) search.Options {
 		ExaKey:       ExaKeyAt(profileDir),
 		FirecrawlKey: FirecrawlKeyAt(profileDir),
 		JinaKey:      JinaKeyAt(profileDir),
+		AimlapiKey:   aimlapiSearchKeyAt(profileDir, pin),
 	}
+}
+
+// aimlapiSearchKeyAt reads the AI/ML API key only for a session pinned to it,
+// so an unpinned search never resolves provider rows it does not use.
+func aimlapiSearchKeyAt(profileDir, pin string) string {
+	if !strings.EqualFold(strings.TrimSpace(pin), "aimlapi") {
+		return ""
+	}
+	return AimlapiKeyAt(profileDir)
 }
 
 // SearchProviderHintAt explains what the searching row means right now. It is
@@ -3951,6 +3975,9 @@ func SearchProviderHintAt(profileDir string) string {
 			key = KeyExaKey
 		case "jina-search":
 			key = KeyJinaKey
+		}
+		if opts.Provider == "aimlapi" {
+			return fmt.Sprintf("aimlapi is pinned but no AI/ML API key is set — every search answers %q. Choose auto, or connect AI/ML API or set AIMLAPI_API_KEY.", search.Failure(opts.Provider, search.ErrNoAPIKey))
 		}
 		if key != "" {
 			return fmt.Sprintf("%s is pinned but %s is not set — every search answers %q. Choose auto, or set the key.", opts.Provider, key, search.Failure(opts.Provider, search.ErrNoAPIKey))

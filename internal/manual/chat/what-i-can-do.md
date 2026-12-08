@@ -1106,7 +1106,11 @@ which is Firecrawl: keyless, with a free monthly allowance and no key needed.
 DuckDuckGo remains available as an explicit pin, and so does Keenable
 (`keenable`), which answers keyless through its public endpoint. Keenable logs
 the queries it receives, with or without a key, so pin it only for searches you
-are content to send it. So keys change *which* engine answers or raise its
+are content to send it. AI/ML API (`aimlapi`) is a pin too: it searches and
+reads pages as Markdown through the AI/ML API Toolbox with the same key as the
+AI/ML API provider (`AIMLAPI_API_KEY`, or the connected provider's key), and
+each run is billed to that account, which is why a key alone never selects it.
+So keys change *which* engine answers or raise its
 ceiling, never *whether* the web is reachable.
 
 This matters more generally: codeaf leaves a tool **off the list entirely** when
