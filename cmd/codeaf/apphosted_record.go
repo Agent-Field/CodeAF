@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
@@ -19,6 +22,13 @@ import (
 // made a second chat or ran the first message twice. So both are kept in the
 // app's own file (appStateFile.HostedCreates, HostedFirstSends) for seven
 // days, at most appHostedKeptMax of each, oldest dropped first.
+//
+// A START IS THE SIGNED-IN CALLER'S OWN. The organization's server keeps a
+// create key for the caller who sent it, so this app keeps each start under
+// the organization, its address and the account its sign-in names (GET
+// /v1/me, asked as the start is tried): another account signed in on the same
+// connection never finds, adopts or is held back by an earlier account's
+// start, and a refreshed sign-in for the same account still finds its own.
 
 const (
 	appHostedKeep    = 7 * 24 * time.Hour
@@ -89,31 +99,51 @@ func appHostedPrune[V any](rows map[string]V, at func(V) time.Time, now time.Tim
 	}
 }
 
-func appHostedCreateKey(org, op string) string     { return org + "/" + op }
+// appHostedCaller is the account a start is kept for: the organization's
+// address and the handle its sign-in names there, hashed, so the app's file
+// names no person.
+type appHostedCaller string
+
+// hostedCaller is who door's sign-in is on its server, as GET /v1/me names
+// it. A server that cannot say leaves the start untried: nothing is made.
+func (b *appBackend) hostedCaller(ctx context.Context, door *orgDoor) (appHostedCaller, error) {
+	var me struct {
+		Handle string `json:"handle"`
+	}
+	if err := door.call(ctx, http.MethodGet, "/v1/me", &me); err != nil {
+		return "", appHostedDoorError(door, err)
+	}
+	sum := sha256.Sum256([]byte(door.base + "\x00" + factory.NormalizeHandle(me.Handle)))
+	return appHostedCaller(hex.EncodeToString(sum[:16])), nil
+}
+
+func appHostedCreateKey(org string, who appHostedCaller, op string) string {
+	return org + "/" + string(who) + "/" + op
+}
 func appHostedFirstSendKey(chat, id string) string { return chat + "/" + id }
 
-// hostedCreateOf is the kept start of org's operation op.
-func (b *appBackend) hostedCreateOf(org, op string) (appHostedCreate, bool) {
+// hostedCreateOf is the kept start of org's operation op, tried as who.
+func (b *appBackend) hostedCreateOf(org string, who appHostedCaller, op string) (appHostedCreate, bool) {
 	var row appHostedCreate
 	var found bool
-	_ = b.state.read(func(f *appStateFile) { row, found = f.HostedCreates[appHostedCreateKey(org, op)] })
+	_ = b.state.read(func(f *appStateFile) { row, found = f.HostedCreates[appHostedCreateKey(org, who, op)] })
 	return row, found
 }
 
 // keepHostedCreate keeps (or, with forget, drops) the start of org's
-// operation op. A file that cannot be written leaves the start unkept: it
-// costs a later try the check it would have had, and is never a reason to
-// refuse this one.
-func (b *appBackend) keepHostedCreate(org, op string, row appHostedCreate, forget bool) {
+// operation op, tried as who. A file that cannot be written leaves the start
+// unkept: it costs a later try the check it would have had, and is never a
+// reason to refuse this one.
+func (b *appBackend) keepHostedCreate(org string, who appHostedCaller, op string, row appHostedCreate, forget bool) {
 	now := b.now()
 	_ = b.state.write(func(f *appStateFile) error {
 		if f.HostedCreates == nil {
 			f.HostedCreates = map[string]appHostedCreate{}
 		}
 		if forget {
-			delete(f.HostedCreates, appHostedCreateKey(org, op))
+			delete(f.HostedCreates, appHostedCreateKey(org, who, op))
 		} else {
-			f.HostedCreates[appHostedCreateKey(org, op)] = row
+			f.HostedCreates[appHostedCreateKey(org, who, op)] = row
 		}
 		appHostedPrune(f.HostedCreates, func(c appHostedCreate) time.Time { return c.Started }, now)
 		return nil

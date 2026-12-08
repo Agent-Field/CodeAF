@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -342,6 +343,92 @@ func TestAppHostedCreateIsSafeToTryAgain(t *testing.T) {
 		}
 		if _, err := again.call("agents.create", map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-adopt", "model": "model-b"}); err == nil || err.Code != appwire.CodeConflict {
 			t.Fatalf("the same start asking for another model = %v, want refused", err)
+		}
+	})
+}
+
+// A START IS THE SIGNED-IN ACCOUNT'S OWN. A start one account left part-way
+// (its chat made and its first message refused, or its create's answer lost)
+// is not found by another account signed in on the same connection with the
+// same start's name: that account's try is a new start of its own, made on the
+// server, and never given the earlier account's chat or held back by its lost
+// create. A refreshed sign-in for the same account still finds its own start.
+func TestAppHostedStartIsTheSignedInAccountsOwn(t *testing.T) {
+	t.Run("a made chat is given only to the account that made it", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.features = []string{api.FeatureOrgHostedCreateKey}
+		f.refuseSend = "The session is still starting."
+		state := filepath.Join(t.TempDir(), "app.json")
+		w, _, b := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-account"}
+		if _, err := w.call("agents.create", ask); err == nil {
+			t.Fatal("a refused first message succeeded")
+		}
+		if hostedTestCommits(f) != 1 || hostedTestAccepted(f) != 0 {
+			t.Fatalf("chats made = %d, turns = %d; want 1, 0", hostedTestCommits(f), hostedTestAccepted(f))
+		}
+		// Another account signs in on the same connection, and its window tries
+		// a start under the same name: it is that account's own new start.
+		b.factoryHub().hold(hostedTestOrg, f.signIn("bob"), time.Hour)
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if commits, accepted := hostedTestCommits(f), hostedTestAccepted(f); commits != 2 || accepted != 1 {
+			t.Fatalf("after the other account's try: chats made = %d, turns = %d; want 2, 1", commits, accepted)
+		}
+		posts := 0
+		for _, request := range f.requests() {
+			if strings.HasPrefix(request, "POST ") {
+				posts++
+			}
+		}
+		if posts != 2 {
+			t.Fatalf("creates sent = %d, want 2: the other account's try was answered from the first account's record", posts)
+		}
+	})
+
+	t.Run("a refreshed sign-in for the same account still finds its start", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.refuseSend = "The session is still starting."
+		state := filepath.Join(t.TempDir(), "app.json")
+		w, _, _ := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-refresh"}
+		if _, err := w.call("agents.create", ask); err == nil {
+			t.Fatal("a refused first message succeeded")
+		}
+		// The app restarts holding a new sign-in for the same account.
+		again, _, _ := hostedTestBackendAt(t, f.server.URL, f.signIn("ann"), state)
+		got := hostedTestCall[struct{ Agent hostedTestRow }](t, again, "agents.create", ask).Agent
+		if got.ID != f.session+"_"+hostedTestOrg || hostedTestMade(f) != 1 || hostedTestAccepted(f) != 1 {
+			t.Fatalf("the try = %+v, chats made = %d, turns = %d; want the made chat, 1, 1", got.Agent, hostedTestMade(f), hostedTestAccepted(f))
+		}
+	})
+
+	t.Run("a lost create holds back only the account that lost it", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.dropCreate = true
+		state := filepath.Join(t.TempDir(), "app.json")
+		w, _, b := hostedTestBackendAt(t, f.server.URL, f.bearer, state)
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-lost-account"}
+		if _, err := w.call("agents.create", ask); err == nil {
+			t.Fatal("a create whose answer was lost succeeded")
+		}
+		f.mu.Lock()
+		f.dropCreate = false
+		f.mu.Unlock()
+		// The same account is still held back: its lost create may have made it.
+		if _, err := w.call("agents.create", ask); err == nil || err.Code != appwire.CodeUncertain {
+			t.Fatalf("the same account's retry = %v, want unconfirmed", err)
+		}
+		// Another account on the same connection starts its own chat.
+		b.factoryHub().hold(hostedTestOrg, f.signIn("bob"), time.Hour)
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if commits, accepted := hostedTestCommits(f), hostedTestAccepted(f); commits != 2 || accepted != 1 {
+			t.Fatalf("chats made = %d, turns = %d; want 2, 1", commits, accepted)
 		}
 	})
 }
