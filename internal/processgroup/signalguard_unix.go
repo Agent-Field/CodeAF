@@ -210,7 +210,8 @@ func (t *processTable) members(pgid int) []int {
 	return out
 }
 
-// owns walks pid, its ancestors and its group leader for one of owned.
+// owns checks the target's environment and ancestry before checking its group
+// against launches recorded by this engine.
 func (t *processTable) owns(pid int, owned []string) bool {
 	if len(owned) == 0 {
 		return false
@@ -225,7 +226,7 @@ func (t *processTable) owns(pid int, owned []string) bool {
 			return true
 		}
 	}
-	return false
+	return ownsSignalGroup(pid, t.group[pid], owned)
 }
 
 func (t *processTable) marked(pid int, owned []string) bool {
