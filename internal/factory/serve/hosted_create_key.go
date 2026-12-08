@@ -37,6 +37,17 @@ import (
 // retry a window makes, short enough that the record stays small. A server
 // with a store keeps them in one file beside its other records, so a restart
 // keeps them; one without keeps them in memory.
+//
+// THE KEY IS KEPT BEFORE ITS CHAT IS MADE. A new key's row, naming the chat
+// id this server chose for it and marked pending, is written in the same
+// transaction that registers the chat, before the chats' host is asked to
+// make it: a row that cannot be written fails the create, with nothing made.
+// Once the host has made the chat the row is marked done. A pending row is
+// what a create cut short leaves (a host that did not answer, a server that
+// stopped on the way, a mark that could not be written), and a repeat of its
+// key resumes that same id: it asks the host whether the chat is there,
+// answers it as a repeat if it is, and makes it under that id if it is not.
+// However a create ends, its key never names two chats.
 
 const (
 	hostedCreateKeyFile = "hosted-create-keys.json"
@@ -54,11 +65,14 @@ type hostedCreateIntent struct {
 	ClientID string `json:"client_id,omitempty"`
 }
 
-// hostedCreateKeyRow is the chat one key made.
+// hostedCreateKeyRow is the chat one key made, or chose and is making.
 type hostedCreateKeyRow struct {
 	Chat   string             `json:"chat"`
 	Intent hostedCreateIntent `json:"intent"`
 	At     time.Time          `json:"at"`
+	// Pending is a chat id kept before the chats' host was asked to make it,
+	// with no answer since that says it did.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // hostedCreateKeys holds every key's chat. Its lock is held across a whole
@@ -139,10 +153,11 @@ func (k *hostedCreateKeys) pruneLocked(now time.Time) {
 	}
 }
 
-// saveLocked writes the keys whole: a new file renamed over the old one.
-func (k *hostedCreateKeys) saveLocked(path string) {
+// saveLocked writes the keys whole: a new file, synced, renamed over the old
+// one.
+func (k *hostedCreateKeys) saveLocked(path string) error {
 	if path == "" {
-		return
+		return nil
 	}
 	raw, err := json.Marshal(k.rows)
 	if err == nil {
@@ -154,6 +169,53 @@ func (k *hostedCreateKeys) saveLocked(path string) {
 	if err != nil {
 		log.Printf("hosted chats: the create keys could not be kept: %v", err)
 	}
+	return err
+}
+
+// reserveLocked keeps slot's row for chat id, pending, and fails when it
+// cannot be written, leaving the keys as they were.
+func (k *hostedCreateKeys) reserveLocked(path, slot, id string, intent hostedCreateIntent, at time.Time) error {
+	before, had := k.rows[slot]
+	k.rows[slot] = hostedCreateKeyRow{Chat: id, Intent: intent, At: at, Pending: true}
+	if err := k.saveLocked(path); err != nil {
+		if had {
+			k.rows[slot] = before
+		} else {
+			delete(k.rows, slot)
+		}
+		return err
+	}
+	return nil
+}
+
+// doneLocked marks slot's chat made. A mark that cannot be written leaves the
+// row pending, which costs a later repeat one more question to the host.
+func (k *hostedCreateKeys) doneLocked(path, slot string) {
+	row, ok := k.rows[slot]
+	if !ok || !row.Pending {
+		return
+	}
+	row.Pending = false
+	k.rows[slot] = row
+	_ = k.saveLocked(path)
+}
+
+// hostedCreateMade asks the chats' host whether chat id, which a create cut
+// short chose for its key, was made: made is its answer, and ok false is an
+// answer already written (the host could not say).
+func (h *Handler) hostedCreateMade(w http.ResponseWriter, r *http.Request, v Viewer, id string) (made, ok bool) {
+	status, header, data, err := h.config.Hosted.state.call(r.Context(), http.MethodGet, "/v1/sessions/"+id, v.Handle, nil)
+	if h.hostedFailed(w, status, err) {
+		return false, false
+	}
+	switch status {
+	case http.StatusOK:
+		return true, true
+	case http.StatusNotFound:
+		return false, true
+	}
+	hostedRelay(w, status, header, data)
+	return false, false
 }
 
 // hostedCreateRepeat answers a key's earlier chat as its create answered it,

@@ -556,11 +556,14 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	var keySlot string
 	intent := hostedCreateIntent{Project: project, Model: model, ClientID: clientID}
+	keys, keyPath := &hs.createKeys, h.hostedCreateKeyPath()
+	// id is the chat's id. A key whose create was cut short resumes the id it
+	// kept (hosted_create_key.go), and made says the chats' host holds it.
+	id, made := "", false
 	if operation != "" {
-		keys := &hs.createKeys
 		keys.mu.Lock()
 		defer keys.mu.Unlock()
-		keys.loadLocked(h.hostedCreateKeyPath())
+		keys.loadLocked(keyPath)
 		keys.pruneLocked(h.clock())
 		keySlot = hostedCreateKeySlot(v, operation)
 		if row, kept := keys.rows[keySlot]; kept {
@@ -568,10 +571,31 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 				h.hostedCreateKeyRefused(w)
 				return
 			}
-			if h.hostedCreateRepeat(w, r, v, row.Chat) {
-				return
+			repeat := !row.Pending
+			if row.Pending {
+				var ok bool
+				if made, ok = h.hostedCreateMade(w, r, v, row.Chat); !ok {
+					return
+				}
+				registered, ok := h.hostedChatRegistered(w, v, row.Chat)
+				if !ok {
+					return
+				}
+				// A chat the host made and this server registered is made:
+				// its key is done, and the chat is the answer.
+				if repeat = made && registered; repeat {
+					keys.doneLocked(keyPath, keySlot)
+				} else {
+					id = row.Chat
+				}
 			}
-			delete(keys.rows, keySlot)
+			if repeat {
+				if h.hostedCreateRepeat(w, r, v, row.Chat) {
+					return
+				}
+				delete(keys.rows, keySlot)
+				made = false
+			}
 		}
 		// The chat is made to the end even when the caller hangs up halfway:
 		// its key is what lets the caller's next try find it.
@@ -592,12 +616,14 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		project = ws.ID
 	}
-	var raw [12]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		h.fail(w, http.StatusInternalServerError, hostedNotStarted)
-		return
+	if id == "" {
+		var raw [12]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			h.fail(w, http.StatusInternalServerError, hostedNotStarted)
+			return
+		}
+		id = "hs_" + hex.EncodeToString(raw[:])
 	}
-	id := "hs_" + hex.EncodeToString(raw[:])
 	// A BOT STARTS A CHAT ONLY WHEN IT COULD RUN ONE. The chat is its creator's
 	// from its first moment, and a bot holds on it what its creator holds
 	// narrowed by its scope, which is the same `run` the wire asks of anyone
@@ -607,25 +633,61 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, hostedBotNeedsRun)
 		return
 	}
-	token, err := hs.bearers.mint(id, person, h.clock())
-	if err != nil {
-		log.Printf("hosted chats: a chat could not be started: %v", err)
-		h.fail(w, http.StatusInternalServerError, hostedNotStarted)
-		return
+	// A chat the host already holds keeps the bearer it was made with.
+	var token string
+	if !made {
+		var err error
+		if token, err = hs.bearers.mint(id, person, h.clock()); err != nil {
+			log.Printf("hosted chats: a chat could not be started: %v", err)
+			h.fail(w, http.StatusInternalServerError, hostedNotStarted)
+			return
+		}
+	}
+	revoke := func() {
+		if token != "" {
+			hs.bearers.revokeToken(id, token)
+		}
+	}
+	// A NEW KEY IS KEPT BEFORE ITS CHAT IS MADE (hosted_create_key.go): in the
+	// transaction that registers the chat, or, where no store keeps a
+	// registry, before the host is asked. A key that cannot be kept makes
+	// nothing. A resumed key's row already names this chat.
+	var reserveErr error
+	reserve := func() error {
+		if kept, ok := keys.rows[keySlot]; keySlot == "" || ok && kept.Chat == id {
+			return nil
+		}
+		reserveErr = keys.reserveLocked(keyPath, keySlot, id, intent, h.clock())
+		return reserveErr
 	}
 	var row store.Resource
 	if st != nil {
 		hs.registry.Lock()
 		defer hs.registry.Unlock()
-		row, err = h.registerHostedChat(v, id)
+		existing, found, err := st.Resource(store.SessionKind, id)
+		if err == nil && found && (!hostedRegistration(existing) || existing.Owner.ID != person) {
+			err = errors.New("a resumed chat id is registered to someone else")
+		}
+		switch {
+		case err != nil:
+		case found:
+			// The create cut short registered it before the host was asked.
+			row = existing
+		default:
+			row, err = h.registerHostedChat(v, id, reserve)
+		}
 		if err != nil {
-			hs.bearers.revokeToken(id, token)
-			h.accessFailed(w, err)
+			revoke()
+			if reserveErr != nil {
+				h.fail(w, http.StatusInternalServerError, hostedNotStarted)
+			} else {
+				h.accessFailed(w, err)
+			}
 			return
 		}
 		if project != "" {
 			if _, err := st.SetHostedProject(id, project); err != nil {
-				hs.bearers.revokeToken(id, token)
+				revoke()
 				if err := st.DeleteResource(row.Kind, row.ID); err != nil {
 					log.Printf("hosted chats: a failed registration could not be removed: %v", err)
 				}
@@ -633,48 +695,83 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	} else if reserve() != nil {
+		revoke()
+		h.fail(w, http.StatusInternalServerError, hostedNotStarted)
+		return
 	}
-	fields := hs.credentialFields(token)
-	fields["id"] = id
-	if model != "" {
-		fields["model"] = model
-	}
-	body, _ := json.Marshal(fields)
-	status, header, data, err := hs.call(ctx, http.MethodPost, "/v1/sessions", person, body)
-	// A bearer for a chat that was not made is ended at once; there is
-	// nothing for it to belong to.
-	if err != nil || status/100 != 2 {
-		hs.bearers.revokeToken(id, token)
-		if st != nil {
-			if err := st.DeleteResource(row.Kind, row.ID); err != nil {
-				log.Printf("hosted chats: a failed registration could not be removed: %v", err)
-			}
-			if project != "" {
-				h.dropHostedProject(id)
-			}
+	var status int
+	var header http.Header
+	var data []byte
+	if !made {
+		fields := hs.credentialFields(token)
+		fields["id"] = id
+		if model != "" {
+			fields["model"] = model
 		}
-		if !h.hostedFailed(w, status, err) {
-			hostedRelay(w, status, header, data)
+		body, _ := json.Marshal(fields)
+		var err error
+		status, header, data, err = hs.call(ctx, http.MethodPost, "/v1/sessions", person, body)
+		// A bearer for a chat that was not made is ended at once; there is
+		// nothing for it to belong to. A key keeps the chat's id, pending: the
+		// host may have made it all the same, and the next try asks.
+		if err != nil || status/100 != 2 {
+			revoke()
+			if st != nil {
+				if err := st.DeleteResource(row.Kind, row.ID); err != nil {
+					log.Printf("hosted chats: a failed registration could not be removed: %v", err)
+				}
+				if project != "" {
+					h.dropHostedProject(id)
+				}
+			}
+			if !h.hostedFailed(w, status, err) {
+				hostedRelay(w, status, header, data)
+			}
+			return
+		}
+	}
+	if keySlot != "" {
+		keys.doneLocked(keyPath, keySlot)
+	}
+	var item Item
+	if st != nil {
+		item = h.resourceItem(row, factory.OrgWorkstream{})
+		h.publishAccessEvent(row.Resource, person, h.audienceOf(item))
+		if project != "" {
+			h.recordHostedFiled(r, id, project)
+		}
+	}
+	// A chat the host made before this server registered it is an earlier
+	// try's chat, answered as a repeat now that it is registered.
+	if made {
+		if !h.hostedCreateRepeat(w, r, v, id) {
+			h.fail(w, http.StatusBadGateway, hostedUnreachable)
 		}
 		return
 	}
 	answer := hostedWithID(data, id)
-	if keySlot != "" {
-		keys := &hs.createKeys
-		keys.rows[keySlot] = hostedCreateKeyRow{Chat: id, Intent: intent, At: h.clock()}
-		keys.saveLocked(h.hostedCreateKeyPath())
-	}
 	if st != nil {
-		item := h.resourceItem(row, factory.OrgWorkstream{})
-		h.publishAccessEvent(row.Resource, person, h.audienceOf(item))
 		// The person who made the chat learns their verbs on it from this answer, as a list row
 		// tells them for every other chat, so no client has to work them out from a role table.
-		if project != "" {
-			h.recordHostedFiled(r, id, project)
-		}
 		answer = append(hostedWithVerbs(answer, hostedVerbsOn(v, item), project), '\n')
 	}
 	hostedRelay(w, status, header, answer)
+}
+
+// hostedChatRegistered says this server registered chat id as v's; ok false
+// is a failure already written. A server with no store has no registry, and
+// the chats' host's word is all there is.
+func (h *Handler) hostedChatRegistered(w http.ResponseWriter, v Viewer, id string) (registered, ok bool) {
+	st := h.config.Store
+	if st == nil {
+		return true, true
+	}
+	row, found, err := st.Resource(store.SessionKind, id)
+	if h.failed(w, err) {
+		return false, false
+	}
+	return found && hostedRegistration(row) && row.Owner.ID == v.Handle, true
 }
 
 // hostedWithID adds the id to a created chat's answer when the chats' host

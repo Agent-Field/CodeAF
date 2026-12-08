@@ -6,11 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
@@ -225,4 +228,174 @@ func TestAKeyedCreateRepeatFollowsTheChatsReadRule(t *testing.T) {
 	if hostCreates(rg) != creates || registeredChats(t, rg) != chats {
 		t.Fatal("the repeat made a chat")
 	}
+}
+
+// hostCreatesOf is how many times the chats' host was asked to make chat id,
+// and lastHostCreate the id it was last asked to make.
+func hostCreatesOf(rg *hostedRig, id string) int {
+	made := 0
+	for _, seen := range rg.host.requests() {
+		if seen.method == http.MethodPost && seen.path == "/v1/sessions" && jsonField([]byte(seen.body), "id") == id {
+			made++
+		}
+	}
+	return made
+}
+
+func lastHostCreate(rg *hostedRig) string {
+	last := ""
+	for _, seen := range rg.host.requests() {
+		if seen.method == http.MethodPost && seen.path == "/v1/sessions" {
+			last = jsonField([]byte(seen.body), "id")
+		}
+	}
+	return last
+}
+
+// A KEY IS KEPT BEFORE ITS CHAT IS MADE. A key that cannot be written makes
+// nothing and says so. A create cut short after the chats' host was asked,
+// whether the mark that its chat is made could not be written, or the host's
+// answer was lost, leaves the key naming that one chat: after a restart a
+// repeat answers it, filed where it was asked, and the host was asked to make
+// it once. A chat the host refused outright is made on the next try under the
+// same id. However the create ends, the key names one chat.
+func TestAHostedCreateKeyIsKeptBeforeItsChatIsMade(t *testing.T) {
+	rg := newHostedRig(t)
+	checkout := rg.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Checkout"})
+	// A directory where the keys' new file is written makes every write of
+	// the keys fail, as a full or read-only disk does.
+	blocked := rg.file(hostedCreateKeyFile) + ".tmp"
+	obstruct := func(on bool) {
+		t.Helper()
+		var err error
+		if on {
+			err = os.MkdirAll(blocked, 0o700)
+		} else {
+			err = os.RemoveAll(blocked)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	onCreate := func(hook func(string) int) {
+		rg.host.mu.Lock()
+		defer rg.host.mu.Unlock()
+		rg.host.onCreate = hook
+	}
+	restart := func() {
+		t.Helper()
+		rg.configure(t, func(*HostedConfig) {})
+	}
+
+	t.Run("a key that cannot be kept makes nothing", func(t *testing.T) {
+		ask := url.Values{"operation": {"op-unkept"}, "client_id": {"first-unkept"}}
+		before, chats := hostCreates(rg), registeredChats(t, rg)
+		obstruct(true)
+		w := rg.send("abir", http.MethodPost, hostedSessionsPath+"?"+ask.Encode(), nil, nil)
+		obstruct(false)
+		if w.Code != http.StatusInternalServerError || errorOf(t, w.Body.Bytes()) != hostedNotStarted {
+			t.Fatalf("a create whose key cannot be kept = %d %s", w.Code, w.Body)
+		}
+		if hostCreates(rg) != before || registeredChats(t, rg) != chats {
+			t.Fatalf("a create whose key cannot be kept made a chat: %d host creates, %d registered", hostCreates(rg)-before, registeredChats(t, rg)-chats)
+		}
+		status, made := createKeyed(rg, context.Background(), "abir", ask)
+		if status != http.StatusCreated {
+			t.Fatalf("the next try = %d %+v", status, made)
+		}
+		if status, again := createKeyed(rg, context.Background(), "abir", ask); status != http.StatusOK || again.ID != made.ID || !again.Repeated {
+			t.Fatalf("its repeat = %d %+v, want %s", status, again, made.ID)
+		}
+		if hostCreates(rg) != before+1 {
+			t.Fatalf("the key made %d chats", hostCreates(rg)-before)
+		}
+	})
+
+	t.Run("a chat whose key could not be marked made is the key's chat after a restart", func(t *testing.T) {
+		ask := url.Values{"operation": {"op-unmarked"}, "client_id": {"first-unmarked"}, "workstream": {checkout.ID}}
+		before := hostCreates(rg)
+		onCreate(func(string) int { obstruct(true); return 0 })
+		status, made := createKeyed(rg, context.Background(), "abir", ask)
+		onCreate(nil)
+		if status != http.StatusCreated || !hostedIDForm.MatchString(made.ID) {
+			t.Fatalf("the create = %d %+v", status, made)
+		}
+		// The server stops before the mark is ever written.
+		restart()
+		status, again := createKeyed(rg, context.Background(), "abir", ask)
+		obstruct(false)
+		if status != http.StatusOK || again.ID != made.ID || !again.Repeated || again.Workstream != checkout.ID {
+			t.Fatalf("after a restart the key answered %d %+v, want %s in %s", status, again, made.ID, checkout.ID)
+		}
+		if hostCreates(rg) != before+1 || hostCreatesOf(rg, made.ID) != 1 {
+			t.Fatalf("the key asked the host for %d chats (%d of its own)", hostCreates(rg)-before, hostCreatesOf(rg, made.ID))
+		}
+	})
+
+	t.Run("a chat whose answer was lost is the key's chat after a restart", func(t *testing.T) {
+		ask := url.Values{"operation": {"op-lost"}, "client_id": {"first-lost"}, "workstream": {checkout.ID}}
+		before, chats := hostCreates(rg), registeredChats(t, rg)
+		onCreate(func(string) int { return hostDropsAnswer })
+		w := rg.send("abir", http.MethodPost, hostedSessionsPath+"?"+ask.Encode(), nil, nil)
+		onCreate(nil)
+		if w.Code != http.StatusBadGateway {
+			t.Fatalf("a create whose answer was lost = %d %s", w.Code, w.Body)
+		}
+		chosen := lastHostCreate(rg)
+		restart()
+		status, again := createKeyed(rg, context.Background(), "abir", ask)
+		if status != http.StatusOK || again.ID != chosen || !again.Repeated || again.Workstream != checkout.ID {
+			t.Fatalf("after a restart the key answered %d %+v, want %s in %s", status, again, chosen, checkout.ID)
+		}
+		if hostCreates(rg) != before+1 || hostCreatesOf(rg, chosen) != 1 || registeredChats(t, rg) != chats+1 {
+			t.Fatalf("the key asked the host for %d chats and registered %d", hostCreates(rg)-before, registeredChats(t, rg)-chats)
+		}
+		var list struct {
+			Sessions []struct{ ID, Workstream string }
+		}
+		rg.do(t, "abir", http.MethodGet, hostedSessionsPath, -1, nil, http.StatusOK, &list)
+		if !slices.ContainsFunc(list.Sessions, func(row struct{ ID, Workstream string }) bool {
+			return row.ID == chosen && row.Workstream == checkout.ID
+		}) {
+			t.Fatalf("the recovered chat is not listed in its project: %+v", list.Sessions)
+		}
+	})
+
+	t.Run("a chat the host refused is made under the same id on the next try", func(t *testing.T) {
+		ask := url.Values{"operation": {"op-refused"}, "client_id": {"first-refused"}}
+		onCreate(func(string) int { return http.StatusServiceUnavailable })
+		w := rg.send("abir", http.MethodPost, hostedSessionsPath+"?"+ask.Encode(), nil, nil)
+		onCreate(nil)
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("a refused create = %d %s", w.Code, w.Body)
+		}
+		chosen := lastHostCreate(rg)
+		restart()
+		status, made := createKeyed(rg, context.Background(), "abir", ask)
+		if status != http.StatusCreated || made.ID != chosen || rg.host.ownerOf(chosen) != "abir" {
+			t.Fatalf("the next try = %d %+v, want %s made", status, made, chosen)
+		}
+		if status, again := createKeyed(rg, context.Background(), "abir", ask); status != http.StatusOK || again.ID != chosen || !again.Repeated {
+			t.Fatalf("its repeat = %d %+v", status, again)
+		}
+	})
+
+	t.Run("a chat registered by a server that stopped before asking the host is made under its id", func(t *testing.T) {
+		ask := url.Values{"operation": {"op-stopped"}, "client_id": {"first-stopped"}}
+		onCreate(func(string) int { return http.StatusServiceUnavailable })
+		rg.send("abir", http.MethodPost, hostedSessionsPath+"?"+ask.Encode(), nil, nil)
+		onCreate(nil)
+		chosen := lastHostCreate(rg)
+		// What a server that stopped between registering the chat and asking
+		// the host leaves: the key's pending row and the registration.
+		if err := rg.st.BackfillResource(hostedResourceRow(chosen, "abir", acl.Principal{Kind: "person", ID: "abir"}, acl.Private, rg.h.clock())); err != nil {
+			t.Fatal(err)
+		}
+		restart()
+		chats := registeredChats(t, rg)
+		status, made := createKeyed(rg, context.Background(), "abir", ask)
+		if status != http.StatusCreated || made.ID != chosen || rg.host.ownerOf(chosen) != "abir" || registeredChats(t, rg) != chats {
+			t.Fatalf("the next try = %d %+v, want %s made on its one registration", status, made, chosen)
+		}
+	})
 }
