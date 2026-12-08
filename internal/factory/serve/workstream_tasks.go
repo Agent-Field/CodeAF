@@ -1351,7 +1351,8 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 	}
 	// A person's Start of the whole plan is what a stopped plan waits for
 	// (E2): its hold is lifted first, so what the started work releases
-	// starts by itself again, and put back as it was if nothing could start.
+	// starts by itself again, the work the stop stopped starts again with what
+	// is ready, and the hold is put back as it was if nothing could start.
 	// An agent's call, or a Start of some of its tasks, leaves the hold.
 	_, agentCall := agentCallOf(r)
 	var hold factory.TaskPlanStop
@@ -1372,7 +1373,11 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 	}
 	started := []factory.WorkstreamTask{}
 	var refused error
-	for _, ready := range factory.StartAll(body.Group, all, h.clock().UTC()) {
+	ready := factory.StartAll(body.Group, all, h.clock().UTC())
+	if lifted {
+		ready = append(factory.StartAgain(body.Group, hold, all), ready...)
+	}
+	for _, ready := range ready {
 		if body.IDs != nil && !slices.Contains(body.IDs, ready.ID) {
 			continue
 		}
@@ -1387,7 +1392,7 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 	if len(started) == 0 && refused != nil {
 		if lifted {
 			_ = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
-				_, _, err := tw.HoldPlan(ws.ID, body.Group, hold.By, hold.At)
+				_, _, err := tw.HoldPlan(ws.ID, body.Group, hold)
 				return err
 			})
 		}

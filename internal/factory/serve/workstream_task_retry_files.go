@@ -212,7 +212,8 @@ func (h *Handler) fireRetryOnFiles(ws factory.OrgWorkstream, t factory.Workstrea
 	if t.Group != nil {
 		// A task of a stopped plan waits for the plan's Start (E2); the
 		// trigger stays armed for after it.
-		if holds, err := h.config.Store.PlanHolds(ws.ID); err != nil || holds[t.Group.ID] != (factory.TaskPlanStop{}) {
+		holds, err := h.config.Store.PlanHolds(ws.ID)
+		if _, held := holds[t.Group.ID]; err != nil || held {
 			return
 		}
 	}

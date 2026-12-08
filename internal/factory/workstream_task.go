@@ -692,6 +692,9 @@ type WorkstreamTask struct {
 type TaskPlanStop struct {
 	By PersonRef `json:"by"`
 	At string    `json:"at"`
+	// Stopped are the tasks the stop stopped, which the plan's Start starts
+	// again. They are the server's to keep, never the client's to read.
+	Stopped []string `json:"-"`
 }
 
 // TaskChild is one subtask as its parent's read shows it.
@@ -2369,6 +2372,21 @@ func planStarted(t WorkstreamTask, all []WorkstreamTask) (started, plan bool) {
 // nothing behind them (live use, L4 B6). Person tasks and Factory tasks are
 // never named (a person starts their own; a Factory job starts at the Factory).
 func StartAll(group string, all []WorkstreamTask, now time.Time) []WorkstreamTask {
+	return startable(group, all, func(t WorkstreamTask) bool { return t.State == TaskUpNext })
+}
+
+// StartAgain are the tasks of group a plan stop stopped that are stopped
+// still and ready to start again: what the plan's Start restarts (E2). Work
+// someone has since finished, restarted or stopped is theirs and is left.
+func StartAgain(group string, hold TaskPlanStop, all []WorkstreamTask) []WorkstreamTask {
+	return startable(group, all, func(t WorkstreamTask) bool {
+		return t.State == TaskStopped && slices.Contains(hold.Stopped, t.ID)
+	})
+}
+
+// startable are group's agent tasks that pick says to start, with every task
+// they wait on done.
+func startable(group string, all []WorkstreamTask, pick func(WorkstreamTask) bool) []WorkstreamTask {
 	done := map[string]bool{}
 	for _, t := range all {
 		if t.State == TaskDone {
@@ -2377,7 +2395,7 @@ func StartAll(group string, all []WorkstreamTask, now time.Time) []WorkstreamTas
 	}
 	var out []WorkstreamTask
 	for _, t := range all {
-		if t.Group == nil || t.Group.ID != group || t.State != TaskUpNext || !AgentDoes(t) {
+		if t.Group == nil || t.Group.ID != group || !pick(t) || !AgentDoes(t) {
 			continue
 		}
 		if slices.ContainsFunc(t.WaitingOn, func(w string) bool { return !done[w] }) {

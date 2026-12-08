@@ -1,6 +1,9 @@
 package store
 
 import (
+	"encoding/json"
+	"slices"
+
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
@@ -10,7 +13,8 @@ import (
 // up next and nothing of the plan starts by itself until a person starts the
 // plan again. The hold is the plan's, never a task's, so a task's own word on
 // starting (its Starts) is kept as it was and applies again once the hold is
-// lifted. One row per held plan; Start all on the plan lifts it.
+// lifted. One row per held plan, with the tasks the stop stopped, which the
+// plan's Start starts again; Start all on the plan lifts it.
 
 const taskPlanHoldsSchema = `
 CREATE TABLE IF NOT EXISTS task_plan_holds (
@@ -19,23 +23,40 @@ CREATE TABLE IF NOT EXISTS task_plan_holds (
 	by_id   TEXT NOT NULL,
 	by_name TEXT NOT NULL,
 	at      TEXT NOT NULL,
+	stopped TEXT NOT NULL DEFAULT '[]',
 	PRIMARY KEY (ws, grp)
 );
 `
 
-// HoldPlan holds group in ws as stopped by by at at. A plan already held keeps
-// its first stop; held says whether this call made the hold.
-func (w TaskWrite) HoldPlan(ws, group string, by factory.PersonRef, at string) (factory.TaskPlanStop, bool, error) {
-	res, err := w.tx.Exec(`INSERT OR IGNORE INTO task_plan_holds (ws, grp, by_id, by_name, at) VALUES (?, ?, ?, ?, ?)`, ws, group, by.ID, by.Name, at)
-	if err != nil {
-		return factory.TaskPlanStop{}, false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return factory.TaskPlanStop{}, false, err
-	}
+// HoldPlan holds group in ws as stopped by s.By at s.At, with the tasks s
+// stopped. A plan already held keeps its first stop and adds the tasks this
+// stop stopped; fresh says whether this call made the hold.
+func (w TaskWrite) HoldPlan(ws, group string, s factory.TaskPlanStop) (factory.TaskPlanStop, bool, error) {
 	holds, err := planHoldsIn(w.tx, ws)
-	return holds[group], n > 0, err
+	if err != nil {
+		return factory.TaskPlanStop{}, false, err
+	}
+	held, had := holds[group]
+	if had {
+		s.By, s.At = held.By, held.At
+		for _, id := range held.Stopped {
+			if !slices.Contains(s.Stopped, id) {
+				s.Stopped = append(s.Stopped, id)
+			}
+		}
+	}
+	if s.Stopped == nil {
+		s.Stopped = []string{}
+	}
+	stopped, err := json.Marshal(s.Stopped)
+	if err != nil {
+		return factory.TaskPlanStop{}, false, err
+	}
+	if _, err := w.tx.Exec(`INSERT INTO task_plan_holds (ws, grp, by_id, by_name, at, stopped) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (ws, grp) DO UPDATE SET stopped = excluded.stopped`, ws, group, s.By.ID, s.By.Name, s.At, string(stopped)); err != nil {
+		return factory.TaskPlanStop{}, false, err
+	}
+	return s, !had, nil
 }
 
 // LiftPlan ends group's hold in ws; a plan that was not held is left alone.
@@ -65,7 +86,7 @@ func (st *Store) PlanHolds(ws string) (map[string]factory.TaskPlanStop, error) {
 }
 
 func planHoldsIn(q rowQuerier, ws string) (map[string]factory.TaskPlanStop, error) {
-	rows, err := q.Query(`SELECT grp, by_id, by_name, at FROM task_plan_holds WHERE ws = ?`, ws)
+	rows, err := q.Query(`SELECT grp, by_id, by_name, at, stopped FROM task_plan_holds WHERE ws = ?`, ws)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +95,11 @@ func planHoldsIn(q rowQuerier, ws string) (map[string]factory.TaskPlanStop, erro
 	for rows.Next() {
 		var group string
 		var s factory.TaskPlanStop
-		if err := rows.Scan(&group, &s.By.ID, &s.By.Name, &s.At); err != nil {
+		var stopped string
+		if err := rows.Scan(&group, &s.By.ID, &s.By.Name, &s.At, &stopped); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(stopped), &s.Stopped); err != nil {
 			return nil, err
 		}
 		out[group] = s

@@ -115,22 +115,19 @@ func TestStoppingAPlanStopsItsRunningTaskAndHoldsTheRest(t *testing.T) {
 		t.Fatalf("a second stop wrote %d thread lines", after-before)
 	}
 
-	// The stopped work finished by hand releases Draft, which stays held.
-	cur := o.one(t, path, plan[0].ID)
-	o.do(t, "santosh", "PATCH", path+"/tasks/"+plan[0].ID, cur.Rev, map[string]any{"state": "done"}, 200, nil)
-	o.settle()
-	if got := o.one(t, path, plan[1].ID); got.State != factory.TaskUpNext {
-		t.Fatalf("a held task started by itself: %q", got.State)
-	}
-
-	// Starting the plan again lifts the hold and starts what is ready.
+	// Starting the plan again lifts the hold and starts again the work the
+	// stop stopped; what it releases goes on by itself.
 	o.do(t, "santosh", "POST", path+"/tasks/start_all", -1, api.TasksStartAll{Group: group}, 200, nil)
-	if got := o.one(t, path, plan[1].ID); got.State != factory.TaskRunning || got.PlanStopped != nil {
-		t.Fatalf("after the plan's Start Draft is %q, plan_stopped %+v", got.State, got.PlanStopped)
+	if got := o.one(t, path, plan[0].ID); got.State != factory.TaskRunning || got.PlanStopped != nil {
+		t.Fatalf("after the plan's Start Outline is %q, plan_stopped %+v", got.State, got.PlanStopped)
 	}
 	finish("Publish")
 	finish("Draft")
+	finish("Outline")
 	o.settle()
+	if got := o.one(t, path, plan[1].ID); got.State != factory.TaskDone {
+		t.Fatalf("once the plan was started again, Draft is %q, want started by itself and done", got.State)
+	}
 	if got := o.one(t, path, plan[2].ID); got.State != factory.TaskDone {
 		t.Fatalf("once the plan was started again, Publish is %q, want started by itself and done", got.State)
 	}

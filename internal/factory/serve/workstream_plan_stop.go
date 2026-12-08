@@ -17,7 +17,8 @@ import (
 // owner, or whoever looks after the workstream; a run waiting in the queue
 // leaves it) and holds the plan: its up-next tasks stay up next and none
 // starts by itself, whatever its own word or the plan's consent says, until a
-// person starts the plan again (Start all on its group lifts the hold). It is
+// person starts the plan again (Start all on its group lifts the hold and
+// starts again the work the stop stopped). It is
 // all or nothing: a running task the caller may not stop refuses the whole
 // write. A second stop changes nothing and answers the hold as it stands. A
 // Factory job of the plan is stopped at the Factory, by its own door, and is
@@ -95,7 +96,11 @@ func (h *Handler) stopPlan(w http.ResponseWriter, r *http.Request) {
 			}
 			out.Stopped = append(out.Stopped, ch.Task)
 		}
-		hold, fresh, err := tw.HoldPlan(ws.ID, group, who, stamp)
+		ids := make([]string, 0, len(out.Stopped))
+		for _, t := range out.Stopped {
+			ids = append(ids, t.ID)
+		}
+		hold, fresh, err := tw.HoldPlan(ws.ID, group, factory.TaskPlanStop{By: who, At: stamp, Stopped: ids})
 		if err != nil {
 			return err
 		}
