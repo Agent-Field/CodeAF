@@ -103,14 +103,15 @@ func project(t *testing.T, info *ampsdk.ProviderInfo) *ampcatalog.ProviderInfo {
 // just the catalog's share of it.
 //
 // The snapshot changed where the keyed services' data comes from and nothing
-// else, so the browser-connected services — Google, Slack, GitHub and the 28 tool servers,
+// else, so the browser-connected services — Google, Slack, GitHub and the 29 tool servers,
 // registered by their own files and mcp_catalog.go and never near the catalog — must
 // still be there, by name. This is the assertion that would catch a change to
 // init ordering or to Register that a catalog-only test would sail past.
 //
 // The numbers are the census taken at this wave's merge base and are meant to
-// be hard to change by accident: 99 keyed services from the catalog, 31
-// browser services, 130 in all. GitHub made it 31 on 2026-11-15 (github.go).
+// be hard to change by accident: 99 keyed services from the catalog, 32
+// browser services, 131 in all. GitHub made it 31 on 2026-11-15 (github.go),
+// and the AI/ML API tool server made it 32 on 2026-12-08 (mcp_catalog.go).
 func TestRegistryStillHoldsEveryService(t *testing.T) {
 	byAuth := map[string]int{}
 	browser := []string{}
@@ -127,7 +128,7 @@ func TestRegistryStillHoldsEveryService(t *testing.T) {
 		t.Errorf("keyed services registered: %d, want 99", got)
 	}
 	wantBrowser := []string{
-		"airtable", "atlassian", "buildkite", "calendly", "canva", "circleci",
+		"aimlapi", "airtable", "atlassian", "buildkite", "calendly", "canva", "circleci",
 		"clickup", "cloudflare", "datadog", "github", "gitlab", "google", "grafana", "heroku",
 		"huggingface", "klaviyo", "launchdarkly", "linear", "miro", "neon",
 		"netlify", "notion", "paypal", "posthog", "postman", "railway", "sanity",
@@ -136,7 +137,7 @@ func TestRegistryStillHoldsEveryService(t *testing.T) {
 	if !reflect.DeepEqual(browser, wantBrowser) {
 		t.Errorf("browser services registered: %v, want %v", browser, wantBrowser)
 	}
-	if got := len(Registered()); got != 130 {
-		t.Errorf("services registered: %d, want 130", got)
+	if got := len(Registered()); got != 131 {
+		t.Errorf("services registered: %d, want 131", got)
 	}
 }
