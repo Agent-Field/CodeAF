@@ -205,9 +205,13 @@ func (b *appBackend) hostedCredentialStillHeld(org string, door *orgDoor) error 
 	case err != nil || token == "":
 		return appHostedSignIn(door.host)
 	case token != door.token || !sameOrigin(door.base, row.URL):
-		return appwire.Errorf(appwire.CodeConflict, "The sign-in to %s changed. Try again.", door.host)
+		return appHostedSignInChanged(door.host)
 	}
 	return nil
+}
+
+func appHostedSignInChanged(host string) error {
+	return appwire.Errorf(appwire.CodeConflict, "The sign-in to %s changed. Try again.", host)
 }
 
 // hostedSignedInAs refuses a create whose start was tried as another account
@@ -249,19 +253,17 @@ func appHostedCallerChanged(err error) bool {
 // ACCOUNT: the door checked as the create began is the one its record lookup,
 // its create and its wire use while the organization's sign-in is still that
 // one. A sign-in renewed since (by the person, or by a refresh) is asked
-// again before a wire is opened with it: the same account goes on, another
-// is refused.
+// again before a wire is opened with it, or an open one used: the same
+// account goes on, another is refused. A window that names no account (older
+// than agents.hosted.caller) has nothing to ask about, so its create is held
+// to the one sign-in it began with.
 type appHostedSender struct {
 	handle string
 	door   *orgDoor
 }
 
-// appHostedSenderOf is the sender a create with a caller is held to; nil for
-// a create without one.
+// appHostedSenderOf is the sender a create's first message is held to.
 func appHostedSenderOf(ask appwire.CreateAsk, door *orgDoor) *appHostedSender {
-	if ask.Caller == "" {
-		return nil
-	}
 	return &appHostedSender{handle: ask.Caller, door: door}
 }
 
@@ -270,6 +272,9 @@ func appHostedSenderOf(ask appwire.CreateAsk, door *orgDoor) *appHostedSender {
 func (s *appHostedSender) heldTo(ctx context.Context, b *appBackend, door *orgDoor) error {
 	if s == nil || (door.token == s.door.token && sameOrigin(door.base, s.door.base)) {
 		return nil
+	}
+	if s.handle == "" {
+		return appHostedSignInChanged(door.host)
 	}
 	if err := b.hostedSignedInAs(ctx, door, s.handle); err != nil {
 		return err
@@ -444,8 +449,9 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	}
 	// A START GOES ONLY AS THE ACCOUNT IT WAS TRIED AS. The window says who
 	// that is (caller); the server says who door's sign-in is. Every later
-	// step of this create uses door, and a wire opened with any other sign-in
-	// is asked again (appHostedSender).
+	// step of this create uses door, and the wire its first message goes on,
+	// opened now or already open, is held to that account again
+	// (hostedFirstWireLocked).
 	if err := b.hostedSignedInAs(ctx, door, ask.Caller); err != nil {
 		return appwire.Agent{}, err
 	}
@@ -559,9 +565,6 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	if row.Workstream != ask.Workstream {
 		return appwire.Agent{}, appHostedMisplaced(view.ID, ask.Workstream, row.Workstream, door)
 	}
-	if err := b.hostedCredentialStillHeld(ask.Org, door); err != nil {
-		return appwire.Agent{}, appHostedChatMade(view.ID, err)
-	}
 	a, err := b.find(view.ID)
 	if err != nil {
 		return appwire.Agent{}, appHostedChatMade(view.ID, err)
@@ -574,9 +577,12 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	if first {
 		expect = appHostedExpect(features, ask.Workstream)
 	}
-	live, err := b.attachHostedAt(a, door, &view, expect)
+	// The chat is listed from the moment it is made, so an ordinary open may
+	// already hold a wire to it: the same gate as a resumed start decides
+	// whether that wire may carry the first message.
+	live, err := b.hostedFirstWireLocked(a, ask, door, view.ID, expect, &view)
 	if err != nil {
-		return appwire.Agent{}, appHostedChatMade(view.ID, err)
+		return appwire.Agent{}, err
 	}
 	if first {
 		if err := b.sendFirstLocked(ctx, a, live, ask, view.ID, words, files); err != nil {
@@ -740,12 +746,9 @@ func (b *appBackend) resumeHostedAgent(ctx context.Context, door *orgDoor, ask a
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	live, err := b.ensureHostedAt(a, expect, appHostedSenderOf(ask, door))
-	if appHostedCallerChanged(err) {
-		return appwire.Agent{}, err
-	}
+	live, err := b.hostedFirstWireLocked(a, ask, door, ask.Chat, expect, nil)
 	if err != nil {
-		return appwire.Agent{}, appHostedChatMade(ask.Chat, err)
+		return appwire.Agent{}, err
 	}
 	if (words != "" || len(files) > 0) && !b.hostedHolds(a, live, ask.ClientID) {
 		switch err := b.hostedMaySendAgain(live, ask, words); {
@@ -920,23 +923,49 @@ func (b *appBackend) openHostedAgent(id string, warm bool) (appwire.Agent, error
 // ensureHosted acquires a wire under the agent's gate and checks the held
 // caller on every action so a changed sign-in cannot reuse a previous view.
 func (b *appBackend) ensureHosted(a *appAgent) (*appLive, error) {
-	return b.ensureHostedAt(a, nil, nil)
+	return b.ensureHostedAt(a, nil, nil, nil)
+}
+
+// hostedFirstWireLocked is the wire a made chat's first message goes on: THE
+// ONE GATE every first message passes, from a fresh create and from a resumed
+// one alike, so the two can never check different things. The caller holds
+// a.gate, so nothing attaches to the chat between this check and the send.
+//
+// AN OPEN WIRE IS USED ONLY WHERE IT CARRIES WHAT THIS SEND REQUIRES. The
+// server lists a chat from the moment it makes it, so an ordinary open may
+// attach to it before the create's answer is back, with no hold on its first
+// message and with whatever sign-in is held then. That wire is used only
+// where its sign-in is the start's account (appHostedSender) and it holds the
+// message to expect; otherwise it is let go and a wire with both is opened.
+// A fresh create's own answer (made) describes the chat for that new wire; a
+// resumed start (made nil) reads the list for it.
+//
+// Another account is refused as caller_changed, and nothing is sent; any
+// other failure names the chat (appHostedChatMade).
+func (b *appBackend) hostedFirstWireLocked(a *appAgent, ask appwire.CreateAsk, door *orgDoor, chat string, expect *string, made *appwire.Agent) (*appLive, error) {
+	live, err := b.ensureHostedAt(a, expect, appHostedSenderOf(ask, door), made)
+	if appHostedCallerChanged(err) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, appHostedChatMade(chat, err)
+	}
+	return live, nil
 }
 
 // ensureHostedAt is ensureHosted with a wire that holds the chat's first
 // message to expect, where expect is not nil: a wire open without that hold
 // is let go and opened again with it. With a sender, the sign-in the wire
 // goes on (an open one's or a new one's) is held to the sender's account
-// first: nothing is opened or reused for another account.
-func (b *appBackend) ensureHostedAt(a *appAgent, expect *string, sender *appHostedSender) (*appLive, error) {
+// first: nothing is opened or reused for another account, and an open wire
+// another account holds is left as it is. made, where not nil, is the chat a
+// new wire attaches as, in place of the list's row.
+func (b *appBackend) ensureHostedAt(a *appAgent, expect *string, sender *appHostedSender, made *appwire.Agent) (*appLive, error) {
 	var id string
 	b.locked(func() { id = a.view.ID })
 	door, err := b.hostedDoor(context.Background(), a.hosted.org)
 	live := b.liveOf(a)
-	held := func(link *appHostedLink) bool {
-		return expect == nil || (link.expect != nil && *link.expect == *expect)
-	}
-	if live != nil && (err != nil || live.conn.hosted.client.Err() != nil || live.conn.hosted.door.token != door.token || !sameOrigin(live.conn.hosted.door.base, door.base) || !held(live.conn.hosted)) {
+	if live != nil && (err != nil || live.conn.hosted.client.Err() != nil || live.conn.hosted.door.token != door.token || !sameOrigin(live.conn.hosted.door.base, door.base)) {
 		b.release(a)
 		live = nil
 	}
@@ -947,8 +976,11 @@ func (b *appBackend) ensureHostedAt(a *appAgent, expect *string, sender *appHost
 	if err := sender.heldTo(context.Background(), b, door); err != nil {
 		return nil, err
 	}
-	if live != nil {
+	if live != nil && (expect == nil || (live.conn.hosted.expect != nil && *live.conn.hosted.expect == *expect)) {
 		return live, nil
+	}
+	if made != nil {
+		return b.attachHostedAt(a, door, made, expect)
 	}
 	// An id can come from an earlier app process. The server supplies its current
 	// sharing facts, and the wire itself still decides whether the chat opens.
@@ -968,17 +1000,13 @@ func (b *appBackend) ensureHostedAt(a *appAgent, expect *string, sender *appHost
 	return b.attachHostedAt(a, door, &unknown, expect)
 }
 
-// attachHosted publishes a remote view without introducing any local ownership.
-func (b *appBackend) attachHosted(a *appAgent, door *orgDoor, view *appwire.Agent) (*appLive, error) {
-	return b.attachHostedAt(a, door, view, nil)
-}
-
-// attachHostedAt is attachHosted on a wire that holds the chat's first
-// message to expect, where expect is not nil.
+// attachHostedAt opens a new wire to the chat with door and publishes a
+// remote view without introducing any local ownership. The wire holds the
+// chat's first message to expect, where expect is not nil. The caller holds
+// a.gate. ONLY ensureHostedAt DECIDES WHETHER AN OPEN WIRE MAY BE USED: a wire
+// still held here is let go, never handed out unchecked.
 func (b *appBackend) attachHostedAt(a *appAgent, door *orgDoor, view *appwire.Agent, expect *string) (*appLive, error) {
-	if live := b.liveOf(a); live != nil {
-		return live, nil
-	}
+	b.release(a)
 	if b.isClosing() {
 		return nil, appwire.Errorf(appwire.CodeClosed, "codeaf is shutting down")
 	}
