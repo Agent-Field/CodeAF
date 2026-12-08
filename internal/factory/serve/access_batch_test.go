@@ -3,6 +3,7 @@ package serve
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -241,8 +242,78 @@ func TestAccessBatchExpectsAShareOnACanvas(t *testing.T) {
 	}
 	cleanup.Expect[0].Share = shareTo("edit")
 	o.do(t, "santosh", "POST", grants+"/batch", -1, cleanup, 200, nil)
-	if w := o.raw(t, "santosh", "POST", grants+"/batch", api.GrantBatch{Shares: []api.ShareSet{{Kind: "person", ID: "abir", Role: "view"}}}); w.Code != 422 {
-		t.Fatalf("a share set on a canvas: %d %s, want 422", w.Code, w.Body)
+}
+
+// A CANVAS'S OLDER SHARE IS DROPPED BY THE BATCH, HELD TO ITS REPLACEMENT
+// (round 5, D3 on the first Save): the Share sheet gives the replacement grant
+// first, then takes the older share out in one batch that lands only while
+// that exact grant stands. A replacement taken away in between leaves the
+// share. The batch sets a canvas's shares only as its shares route lets the
+// caller (Share; under "only owners share", the owner), and says so.
+func TestAccessBatchDropsACanvasShareHeldToItsReplacement(t *testing.T) {
+	o := newWSOrg(t)
+	share := func(role string) {
+		t.Helper()
+		if _, err := o.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+			all["cv_launch"] = factory.OrgCanvas{ID: "cv_launch", Owner: factory.WorkstreamOwner{Kind: "person", ID: "santosh"}, CreatedBy: "santosh",
+				Shares: []factory.Share{{Kind: "person", ID: "abir", Role: role}}, CreatedAt: o.h.clock()}
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := func() []factory.Share {
+		t.Helper()
+		c, ok, err := o.st.Canvas("cv_launch")
+		if err != nil || !ok {
+			t.Fatalf("canvas: %v %v", ok, err)
+		}
+		return c.Shares
+	}
+	share("view")
+	grants := "/v1/resources/canvas/cv_launch/grants"
+	abir := acl.Subject{Kind: "person", ID: "abir"}
+	var replacement acl.Grant
+	o.do(t, "santosh", "POST", grants, -1, personGrant("abir", "comment"), 201, &replacement)
+	drop := func(id string) api.GrantBatch {
+		return api.GrantBatch{Expect: []api.GrantExpect{{Subject: abir, Grants: []string{id}, Exact: true, Share: shareTo("view")}},
+			Shares: []api.ShareSet{{Kind: "person", ID: "abir", Role: ""}}}
+	}
+	// Someone took the replacement away after it was given.
+	o.do(t, "santosh", "DELETE", grants+"/"+replacement.ID, -1, nil, 204, nil)
+	if w := o.raw(t, "santosh", "POST", grants+"/batch", drop(replacement.ID)); w.Code != 412 {
+		t.Fatalf("replacement gone: %d %s, want 412", w.Code, w.Body)
+	}
+	if got := held(); len(got) != 1 || got[0].Role != "view" {
+		t.Fatalf("a refused drop took the share: %+v", got)
+	}
+	o.do(t, "santosh", "POST", grants, -1, personGrant("abir", "comment"), 201, &replacement)
+	o.do(t, "santosh", "POST", grants+"/batch", -1, drop(replacement.ID), 200, nil)
+	if got := held(); len(got) != 0 {
+		t.Fatalf("after the drop the canvas shares %+v", got)
+	}
+	if got, err := o.st.GrantsOn("canvas", "cv_launch"); err != nil || len(got) != 1 || got[0].ID != replacement.ID {
+		t.Fatalf("the replacement moved: %+v %v", got, err)
+	}
+	if heard := lastCanvasAudience(t, o, "cv_launch"); heard.By != "santosh" || !slices.Contains(heard.Persons, "abir") {
+		t.Fatalf("the drop was heard as %+v by %+v", heard.CanvasEvent, heard.itemAudience)
+	}
+
+	// As the shares route: someone without Share is refused, and under "only
+	// owners share" so is anyone but the owner.
+	share("view")
+	o.do(t, "santosh", "POST", grants, -1, personGrant("mia", "view"), 201, nil)
+	if w := o.raw(t, "mia", "POST", grants+"/batch", api.GrantBatch{Shares: []api.ShareSet{{Kind: "person", ID: "abir", Role: ""}}}); w.Code != 403 {
+		t.Fatalf("a viewer's share set: %d %s, want 403", w.Code, w.Body)
+	}
+	o.do(t, "santosh", "POST", grants, -1, personGrant("abir", "full"), 201, nil)
+	o.setAccessPolicy(t, func(p *acl.Policy) { p.Sharing.Who = acl.OwnerOnly })
+	if w := o.raw(t, "abir", "POST", grants+"/batch", api.GrantBatch{Shares: []api.ShareSet{{Kind: "person", ID: "abir", Role: ""}}}); w.Code != 403 ||
+		!strings.Contains(w.Body.String(), "only the owner can share this canvas") {
+		t.Fatalf("a share set by someone not the owner: %d %s, want 403", w.Code, w.Body)
+	}
+	if got := held(); len(got) != 1 {
+		t.Fatalf("a refused set took the share: %+v", got)
 	}
 }
 

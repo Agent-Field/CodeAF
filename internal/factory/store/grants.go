@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/cell"
@@ -620,7 +621,8 @@ var ErrAccessChanged = errors.New("who has access to this item changed since you
 // all, each only while what it was worked out from still stands: every grant
 // named in Present or Remove is still stored on Resource and live, each
 // subject in Exactly holds exactly those live grants there, and on a canvas
-// each share in CanvasShares is what the canvas holds.
+// each share in CanvasShares is what the canvas holds. On a canvas, CanvasSets
+// then sets the legacy shares it names in the same transaction.
 type AccessBatch struct {
 	Resource  acl.Resource
 	Parent    *acl.Resource
@@ -631,8 +633,14 @@ type AccessBatch struct {
 	// CanvasShares are checked on a canvas only. A workstream's legacy
 	// shares are checked inside its own save (WriteAccessBatch's edit).
 	CanvasShares []ShareExpect
-	Add          []acl.Grant
-	Remove       []string
+	// CanvasSets sets one subject's legacy share on the canvas each (Role ""
+	// takes it out); nobody else's share moves, and the owner holds none.
+	// A share that gives a role is refused on a private canvas: it was not
+	// private when the batch was worked out. CanvasBy stamps the canvas.
+	CanvasSets []factory.Share
+	CanvasBy   string
+	Add        []acl.Grant
+	Remove     []string
 }
 
 // GrantsExactly is a subject whose live stored grants on the batch's resource
@@ -692,9 +700,9 @@ func (st *Store) applyAccessBatch(tx *sql.Tx, b AccessBatch, added []acl.Grant) 
 			return ErrAccessChanged
 		}
 	}
-	if len(b.CanvasShares) > 0 {
+	if len(b.CanvasShares) > 0 || len(b.CanvasSets) > 0 {
 		if b.Resource.Kind != "canvas" {
-			return errors.New("a share is expected here on a canvas only")
+			return errors.New("a canvas share is expected or set here on a canvas only")
 		}
 		canvases, err := st.readCanvases(tx)
 		if err != nil {
@@ -707,6 +715,19 @@ func (st *Store) applyAccessBatch(tx *sql.Tx, b AccessBatch, added []acl.Grant) 
 		for _, e := range b.CanvasShares {
 			if shareRole(canvas.Shares, e.Subject) != e.Role {
 				return ErrAccessChanged
+			}
+		}
+		if len(b.CanvasSets) > 0 {
+			next, err := withCanvasShares(canvas, b.CanvasSets)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(next.Shares, canvas.Shares) {
+				next.UpdatedBy = b.CanvasBy
+				canvases[b.Resource.ID] = next
+				if err := putCanvases(tx, canvases); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -742,6 +763,32 @@ func (st *Store) applyAccessBatch(tx *sql.Tx, b AccessBatch, added []acl.Grant) 
 		}
 	}
 	return nil
+}
+
+// withCanvasShares is canvas with each of sets applied to its legacy shares,
+// kept in the order the canvas shares route keeps them.
+func withCanvasShares(canvas factory.OrgCanvas, sets []factory.Share) (factory.OrgCanvas, error) {
+	owner := []factory.Share{{Kind: canvas.Owner.Kind, ID: canvas.Owner.ID, Role: factory.RoleFull}}
+	shares := slices.Clone(canvas.Shares)
+	for _, set := range sets {
+		subject := acl.Subject{Kind: set.Kind, ID: set.ID}
+		shares = slices.DeleteFunc(shares, func(s factory.Share) bool { return shareRole([]factory.Share{s}, subject) != "" })
+		if set.Role == "" || shareRole(owner, subject) != "" {
+			continue // the owner holds full already, as on the shares route
+		}
+		if canvas.Private {
+			return canvas, ErrAccessChanged
+		}
+		shares = append(shares, set)
+	}
+	slices.SortFunc(shares, func(a, b factory.Share) int {
+		if a.Kind != b.Kind {
+			return strings.Compare(b.Kind, a.Kind) // "team" before "person"
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	canvas.Shares = shares
+	return canvas, nil
 }
 
 // liveGrantIDs lists the ids of one subject's live stored grants on ref.

@@ -2193,8 +2193,11 @@ engine that also say `org_access_exact` take two more expectations: `exact: true
 the subject's whole set of live stored grants on the item, so a grant of theirs given since the
 batch was worked out refuses it as well (a client that counts someone else's grant as already
 standing for what it would put back relies on that grant, and on nothing else arriving); and
-`share` may be expected on a canvas too (its shares are still set on its own route). A server
-from before the word refuses either field (its decode takes no unknown field) and an engine from
+`share` may be expected on a canvas too. Such a server also takes `shares` on a canvas, allowed as
+the canvas's own shares route allows it (Share; under "only owners share", the owner) and written
+in the batch's transaction, so an older share a grant replaced is taken out only while that exact
+replacement stands. A server from before the word refuses `exact`, and `share` or `shares` on a
+canvas (its decode takes no unknown field; it answers 422 for a canvas share), and an engine from
 before it would drop `exact`, so a client sends them only where both say the word.
 
 | Request or event | Server behavior |

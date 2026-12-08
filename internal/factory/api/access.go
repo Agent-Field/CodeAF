@@ -77,10 +77,11 @@ type GrantNew struct {
 const FeatureOrgAccessBatch = "org_access_batch"
 
 // FeatureOrgAccessExact says the batch takes the expectations
-// [GrantExpect.Exact] adds, and a [GrantExpect.Share] on a canvas. A server
-// from before it refuses either (its decode takes no unknown field), and an
-// engine from before it drops Exact on the way: a client sends them only where
-// both the server's /v1/features and the engine's hello list this word.
+// [GrantExpect.Exact] adds, and a [GrantExpect.Share] and [GrantBatch.Shares]
+// on a canvas. A server from before it refuses each (its decode takes no
+// unknown field; a canvas share it answers 422), and an engine from before it
+// drops Exact on the way: a client sends them only where both the server's
+// /v1/features and the engine's hello list this word.
 const FeatureOrgAccessExact = "org_access_exact"
 
 // GrantExpect is what one subject must still hold on the item for a batch to
@@ -98,8 +99,10 @@ type GrantExpect struct {
 	Share   *string       `json:"share,omitempty"`
 }
 
-// ShareSet sets one subject's legacy share on a workstream to Role, or takes
-// it out when Role is "". Nobody else's share moves.
+// ShareSet sets one subject's legacy share on a workstream, or with
+// [FeatureOrgAccessExact] on a canvas, to Role, or takes it out when Role is
+// "". Nobody else's share moves. Each is allowed as the item's own shares
+// route allows it, and written in the batch's transaction.
 type ShareSet struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"`

@@ -17,16 +17,18 @@ import (
 // lists. A People edit or its Undo names a handful.
 const accessBatchMost = 100
 
-// writeAccessBatch writes grant adds and removals, and on a workstream the
-// legacy shares of the subjects it names, in ONE transaction, and only while
-// each expectation still holds (api.FeatureOrgAccessBatch). An expectation
-// that no longer holds, or a grant to remove that is gone, is answered 412
-// and nothing is written: the caller reads the item again.
+// writeAccessBatch writes grant adds and removals, and on a workstream or a
+// canvas the legacy shares of the subjects it names, in ONE transaction, and
+// only while each expectation still holds (api.FeatureOrgAccessBatch). An
+// expectation that no longer holds, or a grant to remove that is gone, is
+// answered 412 and nothing is written: the caller reads the item again.
 //
 // Each write is allowed as its own route allows it: an add as add does
 // (acl.MayGrant), a removal as remove does (the person who made the grant, or
-// someone who may share), a share as the workstream's shares route does (who
-// governs it). The events, records and hand-ons are those routes' too.
+// someone who may share), a share as the item's shares route does (on a
+// workstream who governs it; on a canvas who holds Share, and under "only
+// owners share" the owner). The events, records and hand-ons are those
+// routes' too.
 func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
@@ -47,14 +49,38 @@ func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 	raw := v.acc.tuplesFor(res.item)
 	before := v.acc.policyItem(res.item, raw)
 	p, now := v.acc.rules(), v.acc.time()
-	workstream := res.item.Kind == ItemWorkstream
+	workstream, canvas := res.item.Kind == ItemWorkstream, res.item.Kind == ItemCanvas
 	shareExpected := slices.ContainsFunc(body.Expect, func(e api.GrantExpect) bool { return e.Share != nil })
 	sharesNamed := len(body.Shares) > 0 || shareExpected
-	// A canvas's legacy shares are changed on its own route, but a batch may
-	// still expect one: a removal that is safe only while a share stands.
-	if len(body.Shares) > 0 && !workstream || shareExpected && !workstream && res.item.Kind != ItemCanvas {
+	// Only a workstream and a canvas keep legacy shares.
+	if sharesNamed && !workstream && !canvas {
 		h.fail(w, http.StatusUnprocessableEntity, "a legacy share is changed with this item's own shares route")
 		return
+	}
+	// A canvas's shares as setCanvasShares allows them: Share on the canvas,
+	// and under "only owners share" its owner. (Who is signed in is checked
+	// above.) The audience before is what the change is announced to.
+	var canvasWas factory.OrgCanvas
+	var canvasBefore itemAudience
+	if canvas && len(body.Shares) > 0 {
+		c, found, err := h.config.Store.Canvas(res.item.ID)
+		if h.failed(w, err) {
+			return
+		}
+		if !found {
+			h.fail(w, http.StatusPreconditionFailed, store.ErrAccessChanged.Error())
+			return
+		}
+		it := h.canvasItem(c)
+		if !can(v, it, acl.VerbShare) {
+			h.refuse(w, http.StatusForbidden, canvasRefusal(acl.VerbShare), "role", "", nil, "")
+			return
+		}
+		if p.Sharing.Who == acl.OwnerOnly && !v.owns(it) && !v.Solo {
+			h.fail(w, http.StatusForbidden, "only the owner can share this canvas")
+			return
+		}
+		canvasWas, canvasBefore = c, v.acc.audienceOf(it)
 	}
 
 	adds := make([]acl.Grant, 0, len(body.Add))
@@ -129,6 +155,12 @@ func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 		parent = &res.item.Parent
 	}
 	batch := store.AccessBatch{Resource: res.ref, Parent: parent, PolicyRev: p.Rev, Now: h.clock, Present: present, Exactly: exactly, CanvasShares: canvasShares, Add: adds}
+	if canvas {
+		for _, s := range sets {
+			batch.CanvasSets = append(batch.CanvasSets, factory.Share{Kind: s.Kind, ID: s.ID, Role: s.Role})
+		}
+		batch.CanvasBy = v.Handle
+	}
 	for _, g := range gone {
 		batch.Remove = append(batch.Remove, g.ID)
 	}
@@ -233,6 +265,12 @@ func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 		h.publishWorkstreamAudience(api.EventWorkstreamChanged, h.orgActor(r), id, audience)
 		h.publishChildren(r, saved, id)
 		h.peopleChanged(r, was, saved[id], saved)
+	}
+	if canvas && len(sets) > 0 {
+		if c, found, err := h.config.Store.Canvas(res.item.ID); err == nil && found && !slices.Equal(c.Shares, canvasWas.Shares) {
+			audience := acl.Union(canvasBefore, h.audienceOf(h.canvasItem(c)))
+			h.publishCanvasAudience(r.Context(), api.EventCanvasChanged, c.ID, v.Handle, audience)
+		}
 	}
 	out := api.GrantBatchDone{Added: added, Removed: []string{}}
 	for _, g := range gone {
