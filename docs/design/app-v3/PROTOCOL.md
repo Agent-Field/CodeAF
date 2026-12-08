@@ -2180,7 +2180,12 @@ grant}` `DELETE .../grants/{grant}` removes a stored grant; a share on a workstr
 its own methods and answers `conflict` naming them. It answers success only when its own
 transaction deleted the row: a removal that read the grant but lost the row to another removal
 answers `not_found` (404), and records, announces and hands on nothing, so a client never counts
-another editor's removal as its own. `factory.org_access_batch {kind, id, expect?,
+another editor's removal as its own. When the item was found and the caller reaches it but the
+grant is not on it (never there, or another removal took it), that `not_found` carries
+`detail.reason: "grant_gone"` (the server's 404 says `reason: "grant_gone"`): only then is the
+grant known to be gone. A `not_found` without it is the item's own (it is missing, or the caller
+can no longer view it) and says nothing about the grant, so a client treats the removal as
+unverified, as it must against a server from before the reason. `factory.org_access_batch {kind, id, expect?,
 add?, remove?, shares?}` `POST .../grants/batch` (hello and the server's features
 `org_access_batch`) writes grant adds and removals, and on a workstream the legacy shares of the
 subjects in `shares` (`{kind, id, role}`, `role: ""` takes one out), in one transaction or not

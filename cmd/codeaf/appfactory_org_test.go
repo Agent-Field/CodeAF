@@ -681,3 +681,45 @@ func TestOrganizationPeopleSearchAllowsOnlyConfirmedTokenlessSoloFactory(t *test
 		})
 	}
 }
+
+// A GRANT KNOWN GONE AND AN ITEM OUT OF REACH ARE TOLD APART ON THE WIRE
+// (review round 6, D4): the server's 404 whose reason is grant_gone (the item
+// was reached and the grant is not on it) is not_found with that reason in
+// detail; the resource's own 404 (the caller can no longer view the item) is
+// a plain not_found with no detail, so the desk never counts it as a removal
+// done.
+func TestOrgGrantRemovalTellsAGoneGrantFromAnItemOutOfReach(t *testing.T) {
+	o, wire, id := attachOrg(t)
+	o.mu.Lock()
+	o.answer = func(method, uri string) (int, any) {
+		if method != http.MethodDelete {
+			return 0, nil
+		}
+		if strings.HasSuffix(uri, "/g_gone") {
+			return 404, map[string]string{"error": "grant not found on this item", "reason": api.ReasonGrantGone}
+		}
+		return 404, map[string]string{"error": "resource not found", "reason": "not_found"}
+	}
+	o.mu.Unlock()
+	remove := func(grant string) map[string]any {
+		return map[string]any{"connection": id, "kind": "workstream", "id": "ws_1", "grant": grant}
+	}
+	gone := wire.failWith("factory.org_grant_remove", remove("g_gone"))
+	detail, _ := gone.Detail.(map[string]any)
+	if gone.Code != appwire.CodeNotFound || detail["reason"] != api.ReasonGrantGone || gone.Message != "grant not found on this item" {
+		t.Fatalf("a grant known gone came back as %+v", gone)
+	}
+	away := wire.failWith("factory.org_grant_remove", remove("g_kept"))
+	if away.Code != appwire.CodeNotFound || away.Detail != nil {
+		t.Fatalf("an item out of reach came back as %+v, want a plain not_found", away)
+	}
+	// The mapping itself, for a body without words.
+	err := orgFailure(appFactoryReply{status: http.StatusNotFound, body: []byte(`{"reason":"grant_gone"}`)}, true)
+	var we *appwire.Error
+	if !errors.As(err, &we) || we.Code != appwire.CodeNotFound || we.Message != "grant not found on this item" {
+		t.Fatalf("grant_gone without words = %v", err)
+	}
+	if d, ok := we.Detail.(*appwire.FactoryRefusal); !ok || d.Reason != api.ReasonGrantGone {
+		t.Fatalf("grant_gone detail = %#v", we.Detail)
+	}
+}

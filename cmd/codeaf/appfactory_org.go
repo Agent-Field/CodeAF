@@ -207,8 +207,11 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 
 // orgFailure is the wire error for an organization's refusal, with the
 // contract's statuses kept: 403 forbidden, 409 conflict, 412 conflict whose
-// reason is "stale" (the workstream moved past the rev it was read at). A 5xx
-// on a write is uncertain, since the server may have acted before it failed.
+// reason is "stale" (the workstream moved past the rev it was read at). A 404
+// whose reason is grant_gone (the item was reached and the grant is not on it)
+// is not_found with that reason in detail; every other 404, the resource's own
+// among them, is a plain not_found that says nothing about a grant. A 5xx on a
+// write is uncertain, since the server may have acted before it failed.
 // Everything else is the factory's usual mapping (signed out, not found, busy).
 func orgFailure(r appFactoryReply, write bool) error {
 	words := orgWords(r)
@@ -219,6 +222,10 @@ func orgFailure(r appFactoryReply, write bool) error {
 		return words
 	}
 	switch {
+	case r.status == http.StatusNotFound && orgReason(r) == api.ReasonGrantGone:
+		e := appwire.Errorf(appwire.CodeNotFound, "%s", or("grant not found on this item"))
+		e.Detail = &appwire.FactoryRefusal{Reason: api.ReasonGrantGone}
+		return e
 	case r.status == http.StatusPreconditionFailed:
 		e := appwire.Errorf(appwire.CodeConflict, "%s", or("this workstream changed since you read it; read it again"))
 		e.Detail = &appwire.FactoryRefusal{Reason: "stale"}
@@ -281,15 +288,20 @@ func orgFailure(r appFactoryReply, write bool) error {
 
 // orgDocReason is a live document's refusal reason, "" for any other.
 func orgDocReason(r appFactoryReply) string {
+	switch reason := orgReason(r); reason {
+	case api.DocReasonSeeded, api.DocReasonReset, api.DocReasonSnapshotNeeded:
+		return reason
+	}
+	return ""
+}
+
+// orgReason is the reason the server's refusal names, "" for none.
+func orgReason(r appFactoryReply) string {
 	var body struct {
 		Reason string `json:"reason"`
 	}
 	_ = json.Unmarshal(bytes.TrimSpace(r.body), &body)
-	switch body.Reason {
-	case api.DocReasonSeeded, api.DocReasonReset, api.DocReasonSnapshotNeeded:
-		return body.Reason
-	}
-	return ""
+	return body.Reason
 }
 
 // orgWords is the server's own sentence, with secrets taken out and cut to

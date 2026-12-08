@@ -373,8 +373,9 @@ func TestARemovalThatLostTheRowToAnotherSaysNothing(t *testing.T) {
 	if err := <-other; err != nil {
 		t.Fatalf("the other removal: %v", err)
 	}
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("a removal whose delete found no row answered %d %s, want 404", w.Code, w.Body)
+	// The grant is known gone, on an item the caller still reaches (round 6, D4).
+	if _, reason := refusalOf(t, w.Body.Bytes()); w.Code != http.StatusNotFound || reason != api.ReasonGrantGone {
+		t.Fatalf("a removal whose delete found no row answered %d %s, want 404 with reason %s", w.Code, w.Body, api.ReasonGrantGone)
 	}
 	if n := removals(); n != before {
 		t.Fatalf("a removal that deleted nothing was recorded (%d records, was %d)", n, before)

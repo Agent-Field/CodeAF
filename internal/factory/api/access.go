@@ -38,6 +38,15 @@ type OrgResource struct {
 // the chat did not exist.
 const ReasonSourceUnavailable = "source_unavailable"
 
+// ReasonGrantGone is the reason on the 404 that answers DELETE
+// /v1/resources/{kind}/{id}/grants/{grant} when the item was found and the
+// caller reaches it, but the grant is not on it: it was never there, or
+// another removal took the row first. Only then is the grant known to be gone.
+// A 404 without it is the resource's own ("resource not found": the item is
+// missing, or the caller can no longer view it), and says nothing about the
+// grant.
+const ReasonGrantGone = "grant_gone"
+
 type ResourceList struct {
 	Resources []OrgResource `json:"resources"`
 }
