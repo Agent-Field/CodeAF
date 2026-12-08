@@ -128,15 +128,7 @@ func TestSignalGuardRecognizesEarlierBackgroundJob(t *testing.T) {
 			if err != nil || pid <= 1 {
 				t.Fatalf("launcher returned invalid child PID %q", output.String())
 			}
-			for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-				name, _ := processCommand(pid)
-				if name == "sleep" {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("child %d did not exec sleep", pid)
-				}
-			}
+			waitForSleep(t, pid)
 			table := readProcessTable()
 			if syscall.Kill(pgid, 0) != syscall.ESRCH || table.group[pid] != pgid || table.parent[pid] == pgid || processHasMarker(pid, own) {
 				t.Fatalf("expected an unmarked child %d in group %d after its leader exited", pid, pgid)
@@ -155,6 +147,7 @@ func TestSignalGuardRecognizesEarlierBackgroundJob(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = foreign.Process.Kill(); _ = foreign.Wait() })
+				waitForSleep(t, foreign.Process.Pid)
 				assertSignalGuardRefusesPID(t, foreign.Process.Pid, []string{own})
 			})
 		})
@@ -170,6 +163,7 @@ func TestSignalGuardRefusesReusedProcessGroup(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	pid := cmd.Process.Pid
+	waitForSleep(t, pid)
 	start, ok := readProcessStart(pid)
 	if !ok {
 		t.Fatalf("cannot read start time of group leader %d", pid)
@@ -207,6 +201,20 @@ func TestSignalGuardAllowsSameCommandKill(t *testing.T) {
 	t.Cleanup(func() { _ = Kill(cmd.Process.Pid) })
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("start and kill in one command: %v", err)
+	}
+}
+
+// waitForSleep waits until pid has exec'd sleep, so the command line the guard
+// names in a refusal is the one the assertion expects, not the forked parent's.
+func waitForSleep(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if name, _ := processCommand(pid); name == "sleep" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d did not exec sleep", pid)
+		}
 	}
 }
 
