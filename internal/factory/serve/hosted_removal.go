@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"maps"
 	"net/http"
@@ -218,7 +219,7 @@ func (h *Handler) closeRemovedChats(person string) {
 			continue
 		}
 		for _, g := range grants {
-			if err := st.RemoveGrant(g.ID); err != nil {
+			if err := st.RemoveGrant(g.ID); err != nil && !errors.Is(err, store.ErrGrantGone) {
 				log.Printf("hosted chats: a share of a removed person's chat %s could not be ended", row.ID)
 			}
 		}

@@ -1,13 +1,17 @@
 package serve
 
 import (
+	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/record"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // heldOn lists a workstream's shares and stored grants as words, sorted: who,
@@ -159,6 +163,73 @@ func TestAccessBatchRefusesALapsedExpectedGrant(t *testing.T) {
 	})
 	if w.Code != 412 {
 		t.Fatalf("lapsed grant expected: %d %s", w.Code, w.Body)
+	}
+	if got := heldOn(t, o, ws.ID); len(got) != 0 {
+		t.Fatalf("held = %v", got)
+	}
+}
+
+// TWO REMOVALS OF ONE GRANT AT ONCE (round 5, D1): this removal reads the
+// grant, then another removal (here another process on the same store) takes
+// it away before this one's delete runs. Only a removal whose own transaction
+// deleted the row answers done: this one answers 404, and records, announces
+// and hands on nothing.
+func TestARemovalThatLostTheRowToAnotherSaysNothing(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	grants := accessWorkstreamPath(ws.ID) + "/grants"
+	var mia acl.Grant
+	o.do(t, "santosh", "POST", grants, -1, personGrant("mia", "view"), 201, &mia)
+	policy, err := o.st.OrgPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var audit struct {
+		Events []record.Event `json:"events"`
+	}
+	removals := func() int {
+		o.do(t, "santosh", "GET", "/v1/audit", -1, nil, 200, &audit)
+		n := 0
+		for _, e := range audit.Events {
+			if e.Kind == record.ResourceAccessChanged && e.Verb == "removed access" {
+				n++
+			}
+		}
+		return n
+	}
+	before := removals()
+	// When this removal reads the grants, the other one already holds the
+	// store's writer lock with the grant deleted, not yet committed: this one
+	// reads the grant, then waits for the lock, and its own delete finds no row.
+	locked, other := make(chan struct{}), make(chan error, 1)
+	var once sync.Once
+	stop := store.Observe(func(op string) {
+		if op != "GrantsOn" {
+			return
+		}
+		once.Do(func() {
+			go func() {
+				_, _, err := o.st.WriteAccessBatch(store.AccessBatch{Resource: acl.Resource{Kind: ItemWorkstream, ID: ws.ID}, PolicyRev: policy.Rev,
+					Now: o.h.clock, Remove: []string{mia.ID}}, func(factory.OrgWorkstreams) ([]string, error) {
+					close(locked)
+					time.Sleep(300 * time.Millisecond)
+					return nil, nil
+				})
+				other <- err
+			}()
+			<-locked
+		})
+	})
+	w := o.raw(t, "santosh", "DELETE", grants+"/"+mia.ID, nil)
+	stop()
+	if err := <-other; err != nil {
+		t.Fatalf("the other removal: %v", err)
+	}
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("a removal whose delete found no row answered %d %s, want 404", w.Code, w.Body)
+	}
+	if n := removals(); n != before {
+		t.Fatalf("a removal that deleted nothing was recorded (%d records, was %d)", n, before)
 	}
 	if got := heldOn(t, o, ws.ID); len(got) != 0 {
 		t.Fatalf("held = %v", got)

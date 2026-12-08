@@ -201,13 +201,19 @@ func (st *Store) insertGrant(tx *sql.Tx, g *acl.Grant) error {
 // The fixed-width UTC representation keeps expiry comparisons chronological in SQL.
 func accessTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000000000Z") }
 
+// ErrGrantGone answers a removal whose own transaction deleted no row: the
+// grant was already gone (another removal won it). Nothing was removed by this
+// call, so its caller announces nothing and records nothing.
+var ErrGrantGone = errors.New("grant not found on this item")
+
 // RemoveGrant deletes a grant by id and keeps nothing; the audit trail is the
-// record entry the serve layer writes.
+// record entry the serve layer writes. ErrGrantGone when no row was deleted.
 func (st *Store) RemoveGrant(id string) error {
 	return st.removeGrant(id, nil)
 }
 
 // RemoveGrantAtPolicy deletes a grant only while the policy is still at rev.
+// ErrGrantGone when no row was deleted.
 func (st *Store) RemoveGrantAtPolicy(id string, rev int) error {
 	return st.removeGrant(id, &rev)
 }
@@ -232,7 +238,10 @@ func (st *Store) RemoveGrantsOfSubject(kind, id string) (int, error) {
 }
 
 // removeGrant deletes the row inside one transaction, first checking the
-// policy revision when one is given.
+// policy revision when one is given. ONLY THIS TRANSACTION'S OWN DELETE COUNTS:
+// two removals of one grant may both read it before either writes, and the one
+// that deletes no row answers ErrGrantGone, so only the removal that took the
+// row away is said, recorded and handed on.
 func (st *Store) removeGrant(id string, rev *int) error {
 	return st.wsTx(func(tx *sql.Tx) error {
 		if rev != nil {
@@ -240,7 +249,14 @@ func (st *Store) removeGrant(id string, rev *int) error {
 				return err
 			}
 		}
-		_, err := tx.Exec(`DELETE FROM grants WHERE id = ?`, id)
+		res, err := tx.Exec(`DELETE FROM grants WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err == nil && n != 1 {
+			err = ErrGrantGone
+		}
 		return err
 	})
 }
@@ -662,7 +678,16 @@ func (st *Store) applyAccessBatch(tx *sql.Tx, b AccessBatch, added []acl.Grant) 
 		}
 	}
 	for _, id := range b.Remove {
-		if _, err := tx.Exec(`DELETE FROM grants WHERE id = ?`, id); err != nil {
+		res, err := tx.Exec(`DELETE FROM grants WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		// Checked present above, inside this transaction: a removal that
+		// deletes nothing is not this batch's, and nothing of it is written.
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			if err == nil {
+				err = ErrAccessChanged
+			}
 			return err
 		}
 	}

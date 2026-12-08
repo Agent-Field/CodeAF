@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -259,7 +260,14 @@ func (h *Handler) removeAccessGrant(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, "only someone who can share this item or the person who made the grant may remove it")
 		return
 	}
-	if h.accessFailed(w, h.config.Store.RemoveGrantAtPolicy(gid, p.Rev)) {
+	// Only a removal whose own transaction deleted the row is said: another
+	// removal that read the grant too and won the delete has said it already,
+	// and answering this one as done would credit it with a change it did not
+	// make (and announce, record and hand on that change twice).
+	if err := h.config.Store.RemoveGrantAtPolicy(gid, p.Rev); errors.Is(err, store.ErrGrantGone) {
+		h.fail(w, http.StatusNotFound, "grant not found on this item")
+		return
+	} else if h.accessFailed(w, err) {
 		return
 	}
 	clearPhase(w)

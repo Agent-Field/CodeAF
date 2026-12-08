@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"testing"
@@ -170,5 +171,35 @@ func TestAccessBatchIsOneTransaction(t *testing.T) {
 	on, err = st.GrantsOn(ref.Kind, ref.ID)
 	if err != nil || len(on) != 1 || on[0].ID != added[0].ID || on[0].Role != "edit" {
 		t.Fatalf("after the batch = %+v, %v", on, err)
+	}
+}
+
+// ONLY THE REMOVAL THAT DELETED THE ROW IS ONE: removing a grant that another
+// removal already took away answers ErrGrantGone, never success.
+func TestRemovingAGrantThatIsGoneAnswersGone(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := acl.Resource{Kind: "chat", ID: "chat-1"}
+	if err := st.PutResource(Resource{Resource: ref, Owner: acl.Subject{Kind: "person", ID: "writer"}, Visibility: acl.Owner, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := st.AddGrant(acl.Grant{Subject: acl.Subject{Kind: "person", ID: "reader"}, Role: "comment", Resource: ref, GrantedBy: acl.Principal{Kind: "person", ID: "writer"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := st.OrgPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveGrantAtPolicy(g.ID, policy.Rev); err != nil {
+		t.Fatalf("first removal: %v", err)
+	}
+	if err := st.RemoveGrantAtPolicy(g.ID, policy.Rev); !errors.Is(err, ErrGrantGone) {
+		t.Fatalf("second removal of the same grant = %v, want ErrGrantGone", err)
+	}
+	if err := st.RemoveGrant(g.ID); !errors.Is(err, ErrGrantGone) {
+		t.Fatalf("RemoveGrant of a gone grant = %v, want ErrGrantGone", err)
 	}
 }

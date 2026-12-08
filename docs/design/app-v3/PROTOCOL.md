@@ -2177,7 +2177,10 @@ cut to what the policy lets the agent do. A grant to an agent is refused with wo
 policy's. `factory.org_grant_preview` takes the same params and answers `{gains, loses,
 audience_before, audience_after}` without writing anything. `factory.org_grant_remove {kind, id,
 grant}` `DELETE .../grants/{grant}` removes a stored grant; a share on a workstream or canvas keeps
-its own methods and answers `conflict` naming them. `factory.org_access_batch {kind, id, expect?,
+its own methods and answers `conflict` naming them. It answers success only when its own
+transaction deleted the row: a removal that read the grant but lost the row to another removal
+answers `not_found` (404), and records, announces and hands on nothing, so a client never counts
+another editor's removal as its own. `factory.org_access_batch {kind, id, expect?,
 add?, remove?, shares?}` `POST .../grants/batch` (hello and the server's features
 `org_access_batch`) writes grant adds and removals, and on a workstream the legacy shares of the
 subjects in `shares` (`{kind, id, role}`, `role: ""` takes one out), in one transaction or not
