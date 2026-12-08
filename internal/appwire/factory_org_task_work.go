@@ -20,9 +20,11 @@ import (
 //
 // The server's `task.work` events, already filtered to those who can see the
 // workstream, are relayed as factory.org_workstream_task_work {connection, id,
-// task, entry?, state?}. A steer with no run going is conflict with detail
-// {"reason":"idle"}; one from someone who neither owns the task nor started
-// the run is forbidden.
+// task, entry?, state?}. With no run going, a steer starts a revision run on a
+// done Afi task, or starts an agent's stopped, interrupted, failed or
+// unreported work again with the words as its direction; on any other task it
+// is conflict with detail {"reason":"idle"}. One from someone who neither owns
+// the task nor started the run is forbidden.
 
 // FeatureOrgTaskWork is the hello word for the methods above.
 const FeatureOrgTaskWork = "org_task_work"
@@ -45,6 +47,10 @@ type OrgTaskWork struct {
 	// CanRevise is whether the caller's words start a revision run now: a
 	// done Afi task, nothing working, and they may steer it.
 	CanRevise bool `json:"can_revise,omitempty"`
+	// CanDirect is whether the caller's words start the cut-off work again
+	// with a direction now: an agent's task that was stopped, interrupted,
+	// failed or did not report back, nothing working, and they may steer it.
+	CanDirect bool `json:"can_direct,omitempty"`
 	// USD is what every run of the task has spent; absent while nothing has.
 	USD float64 `json:"usd,omitempty"`
 }
