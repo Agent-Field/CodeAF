@@ -38,6 +38,15 @@ type OrgResource struct {
 // the chat did not exist.
 const ReasonSourceUnavailable = "source_unavailable"
 
+// ReasonGrantGone is the reason on the 404 that answers DELETE
+// /v1/resources/{kind}/{id}/grants/{grant} when the item was found and the
+// caller reaches it, but the grant is not on it: it was never there, or
+// another removal took the row first. Only then is the grant known to be gone.
+// A 404 without it is the resource's own ("resource not found": the item is
+// missing, or the caller can no longer view it), and says nothing about the
+// grant.
+const ReasonGrantGone = "grant_gone"
+
 type ResourceList struct {
 	Resources []OrgResource `json:"resources"`
 }
@@ -83,6 +92,37 @@ const FeatureOrgAccessBatch = "org_access_batch"
 // drops Exact on the way: a client sends them only where both the server's
 // /v1/features and the engine's hello list this word.
 const FeatureOrgAccessExact = "org_access_exact"
+
+// FeatureOrgSharesExpect says PUT /v1/workstreams/{id}/shares
+// ([WorkstreamSharesPut]) and PUT /v1/canvases/{id}/shares
+// ([CanvasSharesPut]) take Expect: [GrantExpect] entries, without Share,
+// checked in the same transaction as the route's whole save (owner, shares,
+// private, the linked workstreams). One that no longer holds is answered 412
+// and nothing is saved. A hand-over that replaces someone's legacy share with
+// a grant is written this way, held to that exact grant. An older server
+// refuses expect on a workstream (422) and drops it on a canvas, and an older
+// engine drops it on both: a client sends it only where both the server's
+// /v1/features and the engine's hello list this word, and checks that before
+// any write of the change it belongs to.
+const FeatureOrgSharesExpect = "org_shares_expect"
+
+// FeatureOrgAccessBatchLarge says the batch's lists that name rows the item
+// already holds are not capped at [AccessBatchMost]: Remove, and each
+// GrantExpect's Grants. Each id in one of them must be a distinct live stored
+// grant on the item (a duplicate is 422, a missing or lapsed one 412), so a
+// valid list is never longer than the rows the item holds. Add, Shares and
+// the number of Expect entries stay at [AccessBatchMost]. The engine relays
+// up to [AccessBatchRowsMost] ids in each of those lists.
+const FeatureOrgAccessBatchLarge = "org_access_batch_large"
+
+// AccessBatchMost is the most entries a batch's Add, Shares and Expect each
+// carry, and a shares route's Expect; without [FeatureOrgAccessBatchLarge],
+// Remove and each Expect's Grants too.
+const AccessBatchMost = 100
+
+// AccessBatchRowsMost is the most grant ids the engine relays in a batch's
+// Remove, and in each GrantExpect's Grants, with [FeatureOrgAccessBatchLarge].
+const AccessBatchRowsMost = 5000
 
 // GrantExpect is what one subject must still hold on the item for a batch to
 // be written: each stored grant named in Grants, live, and, when Share is set,

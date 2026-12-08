@@ -13,9 +13,22 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
-// accessBatchMost is the most entries one batch may carry in each of its
-// lists. A People edit or its Undo names a handful.
-const accessBatchMost = 100
+// A BATCH'S LISTS THAT NAME ROWS THE ITEM HOLDS HAVE NO FIXED LENGTH
+// (api.FeatureOrgAccessBatchLarge, review round 6, D5): a subject may hold
+// more than api.AccessBatchMost live grants on one item, and taking them all
+// away is one batch held to exactly those rows. So remove, and each
+// expectation's grants, may each be as long as the item has rows, and no
+// longer: every id in one of them must be a distinct live stored grant on the
+// item (named twice is 422; missing or lapsed, 412). Add, shares and the
+// expectations themselves stay at api.AccessBatchMost: they name new rows or
+// subjects, not rows the item already holds.
+//
+// The body is read as every JSON route's is, at most 1 MiB. A grant id is 28
+// bytes, so the largest batch the engine relays (api.AccessBatchRowsMost
+// removals with an exact expectation naming the same grants) is about 310 KB,
+// and about 400 KB with a hundred each of expectations, adds with full notes
+// and shares: the bound holds it more than twice over
+// (TestAccessBatchBodyHoldsTheLargestRelayedBatch).
 
 // writeAccessBatch writes grant adds and removals, and on a workstream or a
 // canvas the legacy shares of the subjects it names, in ONE transaction, and
@@ -38,8 +51,12 @@ func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if len(body.Expect) > accessBatchMost || len(body.Add) > accessBatchMost || len(body.Remove) > accessBatchMost || len(body.Shares) > accessBatchMost {
-		h.fail(w, http.StatusUnprocessableEntity, "a batch names at most 100 of each")
+	if len(body.Add) > api.AccessBatchMost || len(body.Shares) > api.AccessBatchMost {
+		h.fail(w, http.StatusUnprocessableEntity, "a batch adds at most 100 grants and sets at most 100 shares")
+		return
+	}
+	present, exactly, ok := h.readGrantExpects(w, body.Expect, true)
+	if !ok || !h.namedOnce(w, "remove", body.Remove) {
 		return
 	}
 	if v.Handle == "" {
@@ -91,37 +108,35 @@ func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 		}
 		adds = append(adds, g)
 	}
+	// The item's own live stored grants, by id, so a long removal list is
+	// read in one pass.
+	live := make(map[string]acl.Grant, len(raw.Grants))
+	for _, g := range raw.Grants {
+		if g.Resource.Kind == res.item.Kind && g.Resource.ID == res.item.ID && g.Live(now) {
+			live[g.ID] = g
+		}
+	}
 	gone := make([]acl.Grant, 0, len(body.Remove))
 	for _, id := range body.Remove {
 		if strings.HasPrefix(id, "share:") {
 			h.fail(w, http.StatusUnprocessableEntity, "take a legacy share out with shares, not remove")
 			return
 		}
-		at := slices.IndexFunc(raw.Grants, func(g acl.Grant) bool {
-			return g.ID == id && g.Resource.Kind == res.item.Kind && g.Resource.ID == res.item.ID && g.Live(now)
-		})
-		if at < 0 {
+		g, held := live[id]
+		if !held {
 			h.fail(w, http.StatusPreconditionFailed, store.ErrAccessChanged.Error())
 			return
 		}
-		if raw.Grants[at].GrantedBy != accessPrincipal(v) && !p.MayShare(v.caller(), before, now) {
+		if g.GrantedBy != accessPrincipal(v) && !p.MayShare(v.caller(), before, now) {
 			h.fail(w, http.StatusForbidden, "only someone who can share this item or the person who made the grant may remove it")
 			return
 		}
-		gone = append(gone, raw.Grants[at])
+		gone = append(gone, g)
 	}
-	present := []string{}
-	exactly := []store.GrantsExactly{}
 	canvasShares := []store.ShareExpect{}
 	for _, e := range body.Expect {
-		subject := accessSubject(e.Subject.Kind, strings.TrimSpace(e.Subject.ID))
-		if e.Exact {
-			exactly = append(exactly, store.GrantsExactly{Subject: subject, Grants: e.Grants})
-		} else {
-			present = append(present, e.Grants...)
-		}
 		if e.Share != nil && !workstream {
-			canvasShares = append(canvasShares, store.ShareExpect{Subject: subject, Role: *e.Share})
+			canvasShares = append(canvasShares, store.ShareExpect{Subject: expectSubject(e), Role: *e.Share})
 		}
 	}
 	sets := make([]api.ShareSet, 0, len(body.Shares))
@@ -231,10 +246,11 @@ func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 	clearPhase(w)
 
 	if len(added) > 0 || len(gone) > 0 {
-		next := slices.Clone(raw.Grants)
-		next = slices.DeleteFunc(next, func(g acl.Grant) bool {
-			return slices.ContainsFunc(gone, func(x acl.Grant) bool { return x.ID == g.ID })
-		})
+		removed := make(map[string]bool, len(gone))
+		for _, g := range gone {
+			removed[g.ID] = true
+		}
+		next := slices.DeleteFunc(slices.Clone(raw.Grants), func(g acl.Grant) bool { return removed[g.ID] })
 		raw.Grants = append(next, added...)
 		after := v.acc.policyItem(res.item, raw)
 		// The record's own verbs: what the batch gave, else what it took away.
@@ -277,6 +293,72 @@ func (h *Handler) writeAccessBatch(w http.ResponseWriter, r *http.Request) {
 		out.Removed = append(out.Removed, g.ID)
 	}
 	h.write(w, http.StatusOK, out)
+}
+
+// readGrantExpects checks expect as every route that takes it checks it, and
+// answers what the store holds the write to: the grants that must still stand
+// (present), and the subjects whose live stored grants must be exactly the ones
+// named. It has answered (422) when ok is false: more than
+// api.AccessBatchMost entries, a grant named twice in one entry, or, where
+// withShare is false (a shares route, which sets the shares itself), an entry
+// that expects a share.
+func (h *Handler) readGrantExpects(w http.ResponseWriter, expect []api.GrantExpect, withShare bool) (present []string, exactly []store.GrantsExactly, ok bool) {
+	if len(expect) > api.AccessBatchMost {
+		h.fail(w, http.StatusUnprocessableEntity, "expect names at most 100 subjects")
+		return nil, nil, false
+	}
+	present, exactly = []string{}, []store.GrantsExactly{}
+	for _, e := range expect {
+		if e.Share != nil && !withShare {
+			h.fail(w, http.StatusUnprocessableEntity, "this route sets the shares itself: expect names grants only")
+			return nil, nil, false
+		}
+		if !h.namedOnce(w, "expect.grants", e.Grants) {
+			return nil, nil, false
+		}
+		if e.Exact {
+			exactly = append(exactly, store.GrantsExactly{Subject: expectSubject(e), Grants: e.Grants})
+		} else {
+			present = append(present, e.Grants...)
+		}
+	}
+	return present, exactly, true
+}
+
+// expectSubject is the subject of an expectation as the store keeps subjects.
+func expectSubject(e api.GrantExpect) acl.Subject {
+	return accessSubject(e.Subject.Kind, strings.TrimSpace(e.Subject.ID))
+}
+
+// namedOnce refuses (422) a list of grant ids that names one twice, and has
+// answered when false. Each id in it must be its own live stored grant on the
+// item, so a valid list is never longer than the rows the item holds.
+func (h *Handler) namedOnce(w http.ResponseWriter, list string, ids []string) bool {
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			h.fail(w, http.StatusUnprocessableEntity, list+" names one grant twice")
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+// expectRefused answers a save held to grant expectations that no longer hold
+// (store.ErrAccessChanged), or to an access policy that changed since it was
+// read, with 412, and has answered when true.
+func (h *Handler) expectRefused(w http.ResponseWriter, err error) bool {
+	var stale *store.ErrPolicyStale
+	switch {
+	case errors.Is(err, store.ErrAccessChanged):
+		h.fail(w, http.StatusPreconditionFailed, err.Error())
+	case errors.As(err, &stale):
+		h.accessFailed(w, err)
+	default:
+		return false
+	}
+	return true
 }
 
 // errOnlyWorkstream passes on the workstream save's own refusals and nothing

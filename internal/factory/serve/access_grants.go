@@ -253,7 +253,7 @@ func (h *Handler) removeAccessGrant(w http.ResponseWriter, r *http.Request) {
 		return g.ID == gid && g.Resource.Kind == res.item.Kind && g.Resource.ID == res.item.ID
 	})
 	if index < 0 {
-		h.fail(w, http.StatusNotFound, "grant not found on this item")
+		h.grantGone(w)
 		return
 	}
 	if raw.Grants[index].GrantedBy != accessPrincipal(v) && !p.MayShare(v.caller(), before, now) {
@@ -265,7 +265,7 @@ func (h *Handler) removeAccessGrant(w http.ResponseWriter, r *http.Request) {
 	// and answering this one as done would credit it with a change it did not
 	// make (and announce, record and hand on that change twice).
 	if err := h.config.Store.RemoveGrantAtPolicy(gid, p.Rev); errors.Is(err, store.ErrGrantGone) {
-		h.fail(w, http.StatusNotFound, "grant not found on this item")
+		h.grantGone(w)
 		return
 	} else if h.accessFailed(w, err) {
 		return
@@ -283,6 +283,15 @@ func (h *Handler) removeAccessGrant(w http.ResponseWriter, r *http.Request) {
 		h.scheduleGrantSweep()
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// grantGone answers a removal whose grant is not on the item, found and
+// reached by the caller: it was never there, or another removal took the row.
+// Its reason (api.ReasonGrantGone) is what tells it from the resource's own
+// 404, which says the caller may no longer reach the item at all and nothing
+// about the grant: a client counts the removal as done only on this one.
+func (h *Handler) grantGone(w http.ResponseWriter) {
+	h.refuse(w, http.StatusNotFound, store.ErrGrantGone.Error(), api.ReasonGrantGone, "", nil, "")
 }
 
 // grantChanged publishes the event for a grant added or removed, to the union

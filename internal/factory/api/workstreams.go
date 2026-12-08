@@ -299,6 +299,10 @@ type WorkstreamPatch struct {
 //   - Rev, when sent, must be the rev the caller read, or 412.
 //   - IncludeLinked shares the workstreams it links to with the same people
 //     and teams too, added to and never taken from.
+//   - Expect ([FeatureOrgSharesExpect]), when sent, is what must still hold of
+//     the workstream's stored grants for any of it to be saved, checked in the
+//     same transaction as the save: each entry as a batch's [GrantExpect],
+//     without Share. One that no longer holds is 412, and nothing is saved.
 type WorkstreamSharesPut struct {
 	Shares        *[]Share         `json:"shares,omitempty"`
 	Teams         []string         `json:"teams"`
@@ -306,6 +310,7 @@ type WorkstreamSharesPut struct {
 	Private       *bool            `json:"private,omitempty"`
 	Rev           *int             `json:"rev,omitempty"`
 	IncludeLinked bool             `json:"include_linked"`
+	Expect        []GrantExpect    `json:"expect,omitempty"`
 }
 
 // WorkstreamShared is its answer: the workstream as it is now, and the ids of

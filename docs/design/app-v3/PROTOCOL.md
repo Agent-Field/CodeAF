@@ -1505,7 +1505,7 @@ archived is true, which adds the archived rows; hello word `org_workstreams_arch
 `factory.org_workstream_create` `POST /v1/workstreams`, `factory.org_workstream_update
 {id, rev, ...patch}` `PATCH` with `If-Match: rev`, `factory.org_workstream_delete {id}`,
 `factory.org_workstream_owner {id, kind, owner}` `PUT .../owner`,
-`factory.org_workstream_shares {id, shares?, teams?, owner?, private?, rev?, include_linked}`
+`factory.org_workstream_shares {id, shares?, teams?, owner?, private?, rev?, include_linked, expect?}`
 `PUT .../shares`,
 `factory.org_workstream_share_preview {id, teams?, shares?}` `GET .../shares/preview?teams=&shares=kind:id:role,...`, and
 `factory.org_workstream_import {from_local_id, name, ...}` `POST /v1/workstreams/import`.
@@ -1660,6 +1660,16 @@ list) when sent, else `teams` (the older call: each team as `edit`, person share
 kept); `owner` when sent; `private` when sent (`true` needs a person owner and takes
 it from everyone it was shared with; beside a non-empty `shares` it is a 422); a non-empty `shares` on a private workstream
 makes it not private; `rev` when sent must be the rev read, else `conflict`/`stale`.
+`expect` (hello and the server's features `org_shares_expect`) holds that whole save to
+the workstream's stored grants, checked in its own transaction: each entry is a batch's
+`{subject, grants?, exact?}` (see `factory.org_access_batch`; `share` is a 422 here, since
+the route sets the shares itself, and a grant named twice in one entry is a 422). When one
+no longer holds the answer is `conflict`/`stale` and nothing is saved: no owner, share,
+privacy or linked change, no event, no record. A hand-over that takes away someone's
+legacy share because a grant replaced it sends the replacement here, so it lands only
+while that exact grant stands. A server from before the word refuses `expect` (422) and
+an engine from before it drops it, so a client sends it only where both say the word, and
+checks that before any write of the change it belongs to.
 `factory.org_workstream_create` takes `private`. The server signs every decision that
 is new or changed (`by` is the caller, `at` is now) and ignores the client's values,
 and an import's `created_by` is always the caller. An import's `links` may name the
@@ -2180,7 +2190,12 @@ grant}` `DELETE .../grants/{grant}` removes a stored grant; a share on a workstr
 its own methods and answers `conflict` naming them. It answers success only when its own
 transaction deleted the row: a removal that read the grant but lost the row to another removal
 answers `not_found` (404), and records, announces and hands on nothing, so a client never counts
-another editor's removal as its own. `factory.org_access_batch {kind, id, expect?,
+another editor's removal as its own. When the item was found and the caller reaches it but the
+grant is not on it (never there, or another removal took it), that `not_found` carries
+`detail.reason: "grant_gone"` (the server's 404 says `reason: "grant_gone"`): only then is the
+grant known to be gone. A `not_found` without it is the item's own (it is missing, or the caller
+can no longer view it) and says nothing about the grant, so a client treats the removal as
+unverified, as it must against a server from before the reason. `factory.org_access_batch {kind, id, expect?,
 add?, remove?, shares?}` `POST .../grants/batch` (hello and the server's features
 `org_access_batch`) writes grant adds and removals, and on a workstream the legacy shares of the
 subjects in `shares` (`{kind, id, role}`, `role: ""` takes one out), in one transaction or not
@@ -2198,7 +2213,12 @@ the canvas's own shares route allows it (Share; under "only owners share", the o
 in the batch's transaction, so an older share a grant replaced is taken out only while that exact
 replacement stands. A server from before the word refuses `exact`, and `share` or `shares` on a
 canvas (its decode takes no unknown field; it answers 422 for a canvas share), and an engine from
-before it would drop `exact`, so a client sends them only where both say the word.
+before it would drop `exact`, so a client sends them only where both say the word. A server and
+engine that say `org_access_batch_large` take `remove`, and each expectation's `grants`, longer
+than 100: each id in one of them must be a distinct live stored grant on the item (named twice is
+`bad_params`, 422; missing or lapsed, `conflict`/`stale`), so a valid list is never longer than the
+rows the item holds. The engine relays up to 5000 ids in each; `add`, `shares` and the number of
+`expect` entries stay at 100. Without the word each list is 100 at most.
 
 | Request or event | Server behavior |
 | --- | --- |
@@ -3029,7 +3049,10 @@ on the workstream, and `owner`/`shares`/`private` beside it are refused),
 `factory.org_canvas_versions`, `factory.org_canvas_version_create {label?}`,
 `factory.org_canvas_restore {version}` → `{seq, ops}`, `factory.org_canvas_marks` (each
 mark with `by`), `factory.org_canvas_mark_create {mark}`, `factory.org_canvas_shares
-{shares:[{kind, id, role}], owner?, private?}`, `factory.org_canvas_import {snapshot,
+{shares:[{kind, id, role}], owner?, private?, expect?}` (`expect` on `org_shares_expect`, as
+on `factory.org_workstream_shares`: the save is held to the canvas's stored grants in its own
+transaction, else `conflict`/`stale` and nothing saved; a server from before the word drops
+it), `factory.org_canvas_import {snapshot,
 assets:[{sha, data, type, name}], from_local_id, title?}` (a laptop canvas moving in once;
 again answers the first), `factory.org_canvas_asset_get {sha}` → `{data, type}` and
 `factory.org_canvas_asset_put {sha, data, type, name?}` (`data` is base64). Roles: `view`

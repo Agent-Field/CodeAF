@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"reflect"
 	"regexp"
 	"slices"
 	"testing"
@@ -330,5 +331,64 @@ func TestAccessBatchSetsACanvasShareHeldToItsReplacement(t *testing.T) {
 	give.Resource = acl.Resource{Kind: "chat", ID: "chat-1"}
 	if _, _, err := st.WriteAccessBatch(give, nil); err == nil {
 		t.Fatal("a canvas share set on a chat was taken")
+	}
+}
+
+// A CANVAS'S SHARES SAVE IS HELD TO GRANTS IN ITS OWN TRANSACTION (review round
+// 6, D3): the hand-over's edit gives the canvas away and takes the reader's
+// share out while a replacement grant stands. Taken away first, the edit is
+// refused and nothing of it is written; standing, it lands. A canvas edit is
+// held to a batch's expectations only, never to its writes.
+func TestEditCanvasesExpectingWritesNothingWhenAGrantIsGone(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	owner := factory.WorkstreamOwner{Kind: "person", ID: "writer"}
+	was := factory.OrgCanvas{ID: "cv_a", Owner: owner, CreatedBy: "writer", CreatedAt: now,
+		Shares: []factory.Share{{Kind: "person", ID: "reader", Role: "edit"}}}
+	if _, err := st.EditCanvases(func(all factory.OrgCanvases) (bool, error) { all[was.ID] = was; return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	ref := acl.Resource{Kind: "canvas", ID: "cv_a"}
+	reader := acl.Subject{Kind: "person", ID: "reader"}
+	replacement, err := st.AddGrant(acl.Grant{Subject: reader, Role: "comment", Resource: ref, GrantedBy: acl.Principal{Kind: "person", ID: "writer"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handOver := func(all factory.OrgCanvases) (bool, error) {
+		c := all["cv_a"]
+		c.Owner, c.Shares = factory.WorkstreamOwner{Kind: "person", ID: "mia"}, []factory.Share{}
+		all["cv_a"] = c
+		return true, nil
+	}
+	clock := func() time.Time { return now }
+	if err := st.RemoveGrant(replacement.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, held := range []AccessBatch{
+		{Resource: ref, Now: clock, Present: []string{replacement.ID}},
+		{Resource: ref, Now: clock, Exactly: []GrantsExactly{{Subject: reader, Grants: []string{replacement.ID}}}},
+	} {
+		if _, err := st.EditCanvasesExpecting(held, handOver); err != ErrAccessChanged {
+			t.Fatalf("held to a revoked grant: %v, want ErrAccessChanged", err)
+		}
+		if c, _, _ := st.Canvas("cv_a"); !reflect.DeepEqual(c, was) {
+			t.Fatalf("a refused edit wrote the canvas: %+v", c)
+		}
+	}
+	if _, err := st.EditCanvasesExpecting(AccessBatch{Resource: ref, Now: clock, Remove: []string{replacement.ID}}, handOver); err == nil {
+		t.Fatal("a canvas edit took a batch's writes")
+	}
+	if replacement, err = st.AddGrant(acl.Grant{Subject: reader, Role: "comment", Resource: ref, GrantedBy: acl.Principal{Kind: "person", ID: "writer"}}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := st.EditCanvasesExpecting(AccessBatch{Resource: ref, Now: clock, Exactly: []GrantsExactly{{Subject: reader, Grants: []string{replacement.ID}}}}, handOver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := saved["cv_a"]; c.Owner.ID != "mia" || len(c.Shares) != 0 {
+		t.Fatalf("after the hand-over: %+v", c)
 	}
 }

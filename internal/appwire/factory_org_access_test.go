@@ -3,10 +3,12 @@ package appwire
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -176,6 +178,94 @@ func TestContractM2ProtocolNamesMovesTranscriptsAndLapses(t *testing.T) {
 	} {
 		if !strings.Contains(string(raw), words) {
 			t.Errorf("missing protocol words %q", words)
+		}
+	}
+}
+
+// grantIDs is n grant ids, as the server gives them.
+func grantIDs(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = "g_" + strings.Repeat("0", 20) + strconv.Itoa(100000+i)
+	}
+	return out
+}
+
+// THE SHARES ROUTES CARRY EXPECT, AND A BATCH'S ROW LISTS ARE AS LONG AS AN
+// ITEM'S ROWS (review round 6, D3 and D5): expect rides on
+// factory.org_workstream_shares and factory.org_canvas_shares exactly as the
+// desk sent it, and only when it sent it; a batch takes up to 5000 grant ids
+// in remove and in each expectation's grants, and still 100 adds, shares and
+// expectations.
+func TestOrgSharesCarryExpectAndBatchRowListsAreLong(t *testing.T) {
+	const conn = `"connection":"c1"`
+	expect := `"expect":[{"subject":{"kind":"person","id":" abir "},"grants":["g_7"],"exact":true}]`
+	for _, c := range []struct{ method, params, body string }{
+		{"factory.org_workstream_shares", `{` + conn + `,"id":"ws_1","shares":[],"owner":{"kind":"person","id":"mia"},"rev":4,` + expect + `}`,
+			`{"shares":[],"owner":{"kind":"person","id":"mia"},"rev":4,"include_linked":false,"expect":[{"subject":{"kind":"person","id":"abir"},"grants":["g_7"],"exact":true}]}`},
+		{"factory.org_workstream_shares", `{` + conn + `,"id":"ws_1","shares":[],"rev":4}`, `{"shares":[],"rev":4,"include_linked":false}`},
+		{"factory.org_canvas_shares", `{` + conn + `,"id":"cv_launch000001","shares":[],"owner":{"kind":"person","id":"mia"},` + expect + `}`,
+			`{"shares":[],"owner":{"kind":"person","id":"mia"},"expect":[{"subject":{"kind":"person","id":"abir"},"grants":["g_7"],"exact":true}]}`},
+		{"factory.org_canvas_shares", `{` + conn + `,"id":"cv_launch000001","shares":[]}`, `{"shares":[]}`},
+	} {
+		e := &orgAccessEngine{}
+		if _, err := methods[c.method].call(e, json.RawMessage(c.params)); err != nil {
+			t.Fatalf("%s %s: %v", c.method, c.params, err)
+		}
+		if len(e.got) != 1 {
+			t.Fatalf("%s sent %d requests", c.method, len(e.got))
+		}
+		if body, _ := json.Marshal(e.got[0].Body); string(body) != c.body {
+			t.Errorf("%s sent %s, want %s", c.method, body, c.body)
+		}
+	}
+
+	ids := func(n int) string { raw, _ := json.Marshal(grantIDs(n)); return string(raw) }
+	subjects := func(n int) string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = `{"subject":{"kind":"person","id":"abir"}}`
+		}
+		return "[" + strings.Join(out, ",") + "]"
+	}
+	repeat := func(n int, one string) string { return "[" + strings.TrimSuffix(strings.Repeat(one+",", n), ",") + "]" }
+	batch := func(fields string) string { return `{` + conn + `,"kind":"workstream","id":"ws_1",` + fields + `}` }
+	// 101 removals held to exactly those 101 go on whole.
+	e := &orgAccessEngine{}
+	if _, err := methods["factory.org_access_batch"].call(e, json.RawMessage(batch(`"remove":`+ids(101)+`,"expect":[{"subject":{"kind":"person","id":"abir"},"grants":`+ids(101)+`,"exact":true}]`))); err != nil {
+		t.Fatalf("101 removals: %v", err)
+	}
+	if body := e.got[0].Body.(map[string]any); len(body["remove"].([]string)) != 101 || len(body["expect"].([]api.GrantExpect)[0].Grants) != 101 {
+		t.Fatalf("101 removals were sent as %+v", body)
+	}
+	if _, err := methods["factory.org_access_batch"].call(&orgAccessEngine{}, json.RawMessage(batch(`"remove":`+ids(5000)))); err != nil {
+		t.Fatalf("5000 removals: %v", err)
+	}
+	for _, c := range []struct{ method, params, words string }{
+		{"factory.org_access_batch", batch(`"remove":` + ids(5001)), "at most 5000"},
+		{"factory.org_access_batch", batch(`"expect":[{"subject":{"kind":"person","id":"abir"},"grants":` + ids(5001) + `}]`), "at most 5000"},
+		{"factory.org_access_batch", batch(`"expect":` + subjects(101)), "at most 100"},
+		{"factory.org_access_batch", batch(`"add":` + repeat(101, `{"subject":{"kind":"person","id":"mia"},"role":"view"}`)), "at most 100"},
+		{"factory.org_access_batch", batch(`"shares":` + repeat(101, `{"kind":"person","id":"mia","role":"view"}`)), "at most 100"},
+		{"factory.org_workstream_shares", `{` + conn + `,"id":"ws_1","expect":[{"subject":{"kind":"person","id":"abir"},"grants":["g/1"]}]}`, "expect.grants"},
+		{"factory.org_workstream_shares", `{` + conn + `,"id":"ws_1","expect":[{"subject":{"kind":"a/b","id":"abir"},"grants":["g_1"]}]}`, "expect.subject"},
+		{"factory.org_workstream_shares", `{` + conn + `,"id":"ws_1","expect":` + subjects(101) + `}`, "at most 100"},
+		{"factory.org_workstream_shares", `{` + conn + `,"id":"ws_1","expect":[{"subject":{"kind":"person","id":"abir"},"grants":` + ids(5001) + `}]}`, "at most 5000"},
+		{"factory.org_canvas_shares", `{` + conn + `,"id":"cv_launch000001","shares":[],"expect":[{"subject":{"kind":"person","id":"abir"},"grants":["../x"]}]}`, "expect.grants"},
+		{"factory.org_canvas_shares", `{` + conn + `,"id":"cv_launch000001","shares":[],"expect":[{"subject":{"kind":"person","id":""}}]}`, "expect.subject"},
+		{"factory.org_canvas_shares", `{` + conn + `,"id":"cv_launch000001","shares":[],"expect":` + subjects(101) + `}`, "at most 100"},
+	} {
+		e := &orgAccessEngine{}
+		_, err := methods[c.method].call(e, json.RawMessage(c.params))
+		var wire *Error
+		if wireCode(t, err) != CodeBadParams || len(e.got) != 0 || !errors.As(err, &wire) || !strings.Contains(wire.Message, c.words) {
+			t.Errorf("%s: err %v, requests %d; want bad_params naming %q", c.method, err, len(e.got), c.words)
+		}
+	}
+	hello := withFactoryOrgAccessFeature(Hello{}, &orgAccessEngine{})
+	for _, word := range []string{FeatureOrgSharesExpect, FeatureOrgAccessBatchLarge} {
+		if !slices.Contains(hello.Features, word) {
+			t.Errorf("hello lacks %s: %v", word, hello.Features)
 		}
 	}
 }
