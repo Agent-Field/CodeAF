@@ -29,6 +29,20 @@ import (
 // /v1/me, asked as the start is tried): another account signed in on the same
 // connection never finds, adopts or is held back by an earlier account's
 // start, and a refreshed sign-in for the same account still finds its own.
+//
+// A START AN EARLIER BUILD KEPT FOR NO ACCOUNT KEEPS ITS UNCERTAINTY. A build
+// before starts were kept per account kept each under the organization and
+// its operation alone, so a profile that ran it may still hold a start whose
+// create's answer was lost, or whose chat was made and never given to the
+// window. Who tried it is unknown, so its chat is never opened from it. On a
+// server that keeps no create keys, a try of the same operation with no start
+// of its own is held as the earlier start would have held it: one whose chat
+// was made, outright, until the person chooses to start a new chat (resend);
+// one whose create's answer was lost, while the signed-in account's own list
+// shows a chat made since it began (hostedCreateMayBeMade). A server that
+// keeps create keys was sent the operation as its key, and answers for it
+// itself, so there the old start is not read. It is never written again, and
+// goes at its seven days with the rest.
 
 const (
 	appHostedKeep    = 7 * 24 * time.Hour
@@ -130,6 +144,25 @@ func (b *appBackend) hostedCreateOf(org string, who appHostedCaller, op string) 
 	return row, found
 }
 
+// hostedLegacyCreateOf is the start of org's operation op an earlier build
+// kept for no account (under org/op), while it is within its seven days. An
+// operation that begins as a kept account does (32 hex digits, then a slash)
+// would read another account's start as that one, so it has none.
+func (b *appBackend) hostedLegacyCreateOf(org, op string) (appHostedCreate, bool) {
+	if head, _, ok := strings.Cut(op, "/"); ok && len(head) == 32 {
+		if _, err := hex.DecodeString(head); err == nil {
+			return appHostedCreate{}, false
+		}
+	}
+	var row appHostedCreate
+	var found bool
+	_ = b.state.read(func(f *appStateFile) { row, found = f.HostedCreates[org+"/"+op] })
+	if !found || b.now().Sub(row.Started) >= appHostedKeep {
+		return appHostedCreate{}, false
+	}
+	return row, true
+}
+
 // keepHostedCreate keeps (or, with forget, drops) the start of org's
 // operation op, tried as who. A file that cannot be written leaves the start
 // unkept: it costs a later try the check it would have had, and is never a
@@ -229,12 +262,19 @@ func (b *appBackend) hostedCreateMayBeMade(ctx context.Context, door *orgDoor, s
 	})
 	for _, row := range list.Sessions {
 		if appwire.ValidHostedSessionID(row.ID) && !known[row.ID] && !row.Created.IsZero() && !row.Created.Before(started.Add(-appHostedCreateSlack)) {
-			return &appwire.Error{Code: appwire.CodeUncertain,
-				Message: door.host + " may already have made this chat. Look in your chats before you start it again, or start a new one.",
-				Detail:  appwire.HostedCreateUnconfirmed{Reason: appwire.ReasonHostedCreateUnconfirmed}}
+			return appHostedCreateUnconfirmed(door)
 		}
 	}
 	return nil
+}
+
+// appHostedCreateUnconfirmed holds a start an earlier try may already have
+// made a chat for: nothing is made until the person chooses to start a new
+// one (resend).
+func appHostedCreateUnconfirmed(door *orgDoor) error {
+	return &appwire.Error{Code: appwire.CodeUncertain,
+		Message: door.host + " may already have made this chat. Look in your chats before you start it again, or start a new one.",
+		Detail:  appwire.HostedCreateUnconfirmed{Reason: appwire.ReasonHostedCreateUnconfirmed}}
 }
 
 // appHostedFeatures is what the organization's server lists in GET

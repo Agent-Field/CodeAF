@@ -399,9 +399,19 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 			return appwire.Agent{}, err
 		}
 		kept, found := b.hostedCreateOf(ask.Org, who, op)
+		// With none, a start an earlier build kept for no account keeps its
+		// uncertainty where the server keeps no create keys; its chat, which
+		// may be another account's, is never opened (apphosted_record.go).
+		legacy := false
+		if !found && !keyed {
+			kept, found = b.hostedLegacyCreateOf(ask.Org, op)
+			legacy = found
+		}
 		switch {
 		case found && !kept.sameAsk(ask):
 			return appwire.Agent{}, appwire.Errorf(appwire.CodeConflict, "%s", api.HostedCreateKeyReused)
+		case legacy && kept.Chat != "" && !ask.Resend:
+			return appwire.Agent{}, appHostedCreateUnconfirmed(door)
 		case found && kept.Chat != "" && !ask.Resend:
 			ask.Chat = kept.Chat
 			return b.resumeHostedAgent(ctx, door, ask, files)
