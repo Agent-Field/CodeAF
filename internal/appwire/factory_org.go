@@ -46,6 +46,11 @@ const (
 	// the desk counts and lists the archive from the server only where hello
 	// says this.
 	FeatureOrgWorkstreamsArchived = "org_workstreams_archived"
+	// FeatureOrgRenameManage says the server behind factory.org_workstream_update
+	// renames a project only for the manage verb (api.FeatureOrgRenameManage).
+	// Only the server changed: a client gates Rename on manage where hello and
+	// the server's features both say this word, and on edit elsewhere.
+	FeatureOrgRenameManage = api.FeatureOrgRenameManage
 )
 
 // OrgRequest is one built request to an organization's server: the method,
@@ -619,6 +624,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureKnowledgeRecallSpans)
 		hello = withFeature(hello, FeatureOrgWorkstreams)
 		hello = withFeature(hello, FeatureOrgWorkstreamsArchived)
+		hello = withFeature(hello, FeatureOrgRenameManage)
 		hello = withFeature(hello, "org_workstream_fold_undo")
 		hello = withFeature(hello, FeatureOrgRoles)
 		hello = withFeature(hello, FeatureOrgAgentRunner)

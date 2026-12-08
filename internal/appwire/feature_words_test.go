@@ -99,17 +99,18 @@ func TestHostedChatDoorsAreEachTheirOwnWord(t *testing.T) {
 
 // WHAT A PROJECT'S PAGES LET EACH ROLE DO has its own words, said by an
 // engine that carries organization requests and by no other: talking on a
-// page with the comment verb.
+// page with the comment verb, and a rename that takes manage.
 func TestOrgPageRoleWordsAreAnnounced(t *testing.T) {
 	said := func(e Engine) []string {
 		hello := Hello{}
-		for _, with := range []func(Hello, Engine) Hello{withFactoryOrgPageCommentsFeature} {
+		for _, with := range []func(Hello, Engine) Hello{withFactoryOrgPageCommentsFeature, withFactoryOrgFeature} {
 			hello = with(hello, e)
 		}
 		return hello.Features
 	}
 	words := map[string][]string{
 		"org_page_comment_verb": {"factory.org_workstream_page_comment", "factory.org_workstream_page_comment_reply", "factory.org_workstream_page_comment_resolve"},
+		"org_rename_manage":     {"factory.org_workstream_update"},
 	}
 	org := said(&orgAccessEngine{})
 	for word, served := range words {

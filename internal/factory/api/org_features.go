@@ -75,6 +75,13 @@ const (
 	// client offers commenting to a role without edit only when hello and the
 	// organization's list both say it.
 	FeatureOrgPageCommentVerb = "org_page_comment_verb"
+	// FeatureOrgRenameManage is a project whose new name takes the manage
+	// verb: PATCH /v1/workstreams/{id} (factory.org_workstream_update) with a
+	// name that differs from the one kept needs manage, and a patch of the
+	// name alone needs manage and not edit; purpose and appearance still take
+	// edit. A server without it renames for edit, so a client gates Rename
+	// on manage only where hello and the organization's list both say it.
+	FeatureOrgRenameManage = "org_rename_manage"
 )
 
 // HostedFirstTurnMoved is the exact sentence a hosted chat's wire refuses a

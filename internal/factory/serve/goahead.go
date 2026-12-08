@@ -74,6 +74,8 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance, api.FeatureOrgChatPayer)
 		// What a project's pages let each role do (workstream_page_comments.go).
 		out.Features = append(out.Features, api.FeatureOrgPageCommentVerb)
+		// A new project name takes manage (workstreams.go patchAllowed).
+		out.Features = append(out.Features, api.FeatureOrgRenameManage)
 		// A chat is filed in a project only where chats run on this server.
 		if h.config.Hosted != nil && h.config.Hosted.state != nil {
 			// A first message held to its project, and a create safe to send

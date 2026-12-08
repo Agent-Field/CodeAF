@@ -109,10 +109,11 @@ func TestAnOrganizationListsItsFactoryLedgerWordOnlyWithTheModelDoor(t *testing.
 
 // WHAT A PROJECT'S PAGES LET EACH ROLE DO IS LISTED by the engine's hello
 // words, so a client attached to an older server offers none of it: talking
-// on a page with the comment verb. A Factory on one person's computer keeps
-// no organization projects and lists none of them.
+// on a page with the comment verb, and a rename that takes manage. A Factory
+// on one person's computer keeps no organization projects and lists none of
+// them.
 func TestAnOrganizationListsWhatItsPagesLetEachRoleDo(t *testing.T) {
-	words := []string{api.FeatureOrgPageCommentVerb}
+	words := []string{api.FeatureOrgPageCommentVerb, api.FeatureOrgRenameManage}
 	org := newWSOrg(t)
 	var got api.Features
 	org.do(t, "abir", http.MethodGet, "/v1/features", -1, nil, 200, &got)

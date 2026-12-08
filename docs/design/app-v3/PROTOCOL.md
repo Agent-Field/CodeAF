@@ -1507,7 +1507,11 @@ with nobody to review answers `factory.team_request` 409, never letting one thro
 `factory.org_workstreams {archived?}` `GET /v1/workstreams` (`?archived=1` when
 archived is true, which adds the archived rows; hello word `org_workstreams_archived`), `factory.org_workstream {id}`,
 `factory.org_workstream_create` `POST /v1/workstreams`, `factory.org_workstream_update
-{id, rev, ...patch}` `PATCH` with `If-Match: rev`, `factory.org_workstream_delete {id}`,
+{id, rev, ...patch}` `PATCH` with `If-Match: rev` (where hello and the server's features
+both say `org_rename_manage`, a `name` that differs from the one kept needs `manage`,
+else `forbidden` (403); a patch of `name` alone needs `manage` and not `edit`; `purpose`,
+`appearance` and the rest need `edit`; a `name` sent as it already reads is no rename. An
+older server renames for `edit`), `factory.org_workstream_delete {id}`,
 `factory.org_workstream_owner {id, kind, owner}` `PUT .../owner`,
 `factory.org_workstream_shares {id, shares?, teams?, owner?, private?, rev?, include_linked, expect?}`
 `PUT .../shares`,
