@@ -1,7 +1,7 @@
 ---
 kind: added
 title: AI/ML API is a model provider, a pinnable paid search back end and a catalog tool server
-pr: 3070
+pr: 3060
 surface: [chat, engine, docs]
 invalidates:
   - "Was true: the account census was 130 services, 31 of them browser, with 28 tool servers. Is true now: 131 services, 32 browser, 29 tool servers (AI/ML API added)."
