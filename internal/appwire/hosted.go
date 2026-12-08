@@ -41,6 +41,12 @@ const (
 	// chat is filed in. It is the record factory.org_hosted_project reads and
 	// factory.org_hosted_file changes (FeatureOrgCodingChatProject).
 	FeatureHostedProject = "agents.hosted.project"
+	// FeatureHostedCaller is caller on agents.create with org: the account a
+	// start was tried as. The engine checks that the sign-in it uses names
+	// that account, for its own record of the start and again for the wire the
+	// first message goes on, and sends nothing otherwise
+	// ([HostedCallerChanged]).
+	FeatureHostedCaller = "agents.hosted.caller"
 )
 
 // ReasonHostedChatMade is [HostedChatMade]'s reason.
@@ -55,6 +61,18 @@ const ReasonHostedCreateUnconfirmed = "create_unconfirmed"
 // shows a chat made since that try. Nothing is made until the caller looks:
 // a try with resend makes a new chat.
 type HostedCreateUnconfirmed struct {
+	Reason string `json:"reason"`
+}
+
+// ReasonHostedCallerChanged is [HostedCallerChanged]'s reason.
+const ReasonHostedCallerChanged = "caller_changed"
+
+// HostedCallerChanged is the Detail of an agents.create with org and caller
+// that was refused because the sign-in the engine holds for the organization
+// names another account than caller, by the server's own answer to that very
+// sign-in. Nothing was looked up, made or sent. A refreshed sign-in for the
+// same account is not a change.
+type HostedCallerChanged struct {
 	Reason string `json:"reason"`
 }
 
@@ -88,7 +106,7 @@ type HostedChatMade struct {
 }
 
 // hostedDoorWords are the words a [HostedChatDoors] engine may say.
-var hostedDoorWords = []string{FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete, FeatureHostedProject}
+var hostedDoorWords = []string{FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete, FeatureHostedProject, FeatureHostedCaller}
 
 // HostedChatDoors is an engine whose hosted chats take more than a message:
 // it names which of the hosted words above its doors serve.

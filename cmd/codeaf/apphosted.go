@@ -181,9 +181,10 @@ func (link *appHostedLink) wireError(err error) error {
 // HostedChatDoors names what this backend's hosted chats take beyond a
 // message: files with one (sendHosted, createHostedAgent), a message queued
 // behind a running turn (sendHostedLocked), the organization's models
-// (setHostedModel) and delete (deleteHostedAgent).
+// (setHostedModel), delete (deleteHostedAgent) and a create held to the
+// account its start was tried as (hostedSignedInAs).
 func (b *appBackend) HostedChatDoors() []string {
-	return []string{appwire.FeatureHostedAttachments, appwire.FeatureHostedQueue, appwire.FeatureHostedModels, appwire.FeatureHostedDelete, appwire.FeatureHostedProject}
+	return []string{appwire.FeatureHostedAttachments, appwire.FeatureHostedQueue, appwire.FeatureHostedModels, appwire.FeatureHostedDelete, appwire.FeatureHostedProject, appwire.FeatureHostedCaller}
 }
 
 func (b *appBackend) RefuseHostedAction(org string) error {
@@ -206,6 +207,74 @@ func (b *appBackend) hostedCredentialStillHeld(org string, door *orgDoor) error 
 	case token != door.token || !sameOrigin(door.base, row.URL):
 		return appwire.Errorf(appwire.CodeConflict, "The sign-in to %s changed. Try again.", door.host)
 	}
+	return nil
+}
+
+// hostedSignedInAs refuses a create whose start was tried as another account
+// than the one door's own sign-in names: the server is asked who that very
+// sign-in is (GET /v1/me), so the answer is about the credential the create
+// goes on, never another one acquired beside it. Nothing is looked up, made
+// or sent after a refusal. An empty expect asks nothing (a window older than
+// agents.hosted.caller).
+func (b *appBackend) hostedSignedInAs(ctx context.Context, door *orgDoor, expect string) error {
+	if expect == "" {
+		return nil
+	}
+	var me struct {
+		Handle string `json:"handle"`
+	}
+	if err := door.call(ctx, http.MethodGet, "/v1/me", &me); err != nil {
+		return appHostedDoorError(door, err)
+	}
+	if handle := factory.NormalizeHandle(me.Handle); handle == "" || handle != factory.NormalizeHandle(expect) {
+		return &appwire.Error{Code: appwire.CodeConflict,
+			Message: "Another account is signed in to " + door.host + " now. Nothing was sent.",
+			Detail:  appwire.HostedCallerChanged{Reason: appwire.ReasonHostedCallerChanged}}
+	}
+	return nil
+}
+
+// appHostedCallerChanged is whether err is hostedSignedInAs's refusal.
+func appHostedCallerChanged(err error) bool {
+	var wire *appwire.Error
+	if !errors.As(err, &wire) {
+		return false
+	}
+	_, changed := wire.Detail.(appwire.HostedCallerChanged)
+	return changed
+}
+
+// appHostedSender is the account a create's first message must go as, and
+// the door whose sign-in was last seen to name it. ONE CREATE IS ONE
+// ACCOUNT: the door checked as the create began is the one its record lookup,
+// its create and its wire use while the organization's sign-in is still that
+// one. A sign-in renewed since (by the person, or by a refresh) is asked
+// again before a wire is opened with it: the same account goes on, another
+// is refused.
+type appHostedSender struct {
+	handle string
+	door   *orgDoor
+}
+
+// appHostedSenderOf is the sender a create with a caller is held to; nil for
+// a create without one.
+func appHostedSenderOf(ask appwire.CreateAsk, door *orgDoor) *appHostedSender {
+	if ask.Caller == "" {
+		return nil
+	}
+	return &appHostedSender{handle: ask.Caller, door: door}
+}
+
+// heldTo checks door may carry the sender's message: it is the door already
+// checked, or its own sign-in names the same account.
+func (s *appHostedSender) heldTo(ctx context.Context, b *appBackend, door *orgDoor) error {
+	if s == nil || (door.token == s.door.token && sameOrigin(door.base, s.door.base)) {
+		return nil
+	}
+	if err := b.hostedSignedInAs(ctx, door, s.handle); err != nil {
+		return err
+	}
+	s.door = door
 	return nil
 }
 
@@ -372,6 +441,13 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	}
 	if b.isClosing() {
 		return appwire.Agent{}, appwire.Errorf(appwire.CodeClosed, "codeaf is shutting down")
+	}
+	// A START GOES ONLY AS THE ACCOUNT IT WAS TRIED AS. The window says who
+	// that is (caller); the server says who door's sign-in is. Every later
+	// step of this create uses door, and a wire opened with any other sign-in
+	// is asked again (appHostedSender).
+	if err := b.hostedSignedInAs(ctx, door, ask.Caller); err != nil {
+		return appwire.Agent{}, err
 	}
 	if ask.Chat != "" {
 		return b.resumeHostedAgent(ctx, door, ask, files)
@@ -650,7 +726,10 @@ func (b *appBackend) resumeHostedAgent(ctx context.Context, door *orgDoor, ask a
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	live, err := b.ensureHostedAt(a, expect)
+	live, err := b.ensureHostedAt(a, expect, appHostedSenderOf(ask, door))
+	if appHostedCallerChanged(err) {
+		return appwire.Agent{}, err
+	}
 	if err != nil {
 		return appwire.Agent{}, appHostedChatMade(ask.Chat, err)
 	}
@@ -827,13 +906,15 @@ func (b *appBackend) openHostedAgent(id string, warm bool) (appwire.Agent, error
 // ensureHosted acquires a wire under the agent's gate and checks the held
 // caller on every action so a changed sign-in cannot reuse a previous view.
 func (b *appBackend) ensureHosted(a *appAgent) (*appLive, error) {
-	return b.ensureHostedAt(a, nil)
+	return b.ensureHostedAt(a, nil, nil)
 }
 
 // ensureHostedAt is ensureHosted with a wire that holds the chat's first
 // message to expect, where expect is not nil: a wire open without that hold
-// is let go and opened again with it.
-func (b *appBackend) ensureHostedAt(a *appAgent, expect *string) (*appLive, error) {
+// is let go and opened again with it. With a sender, the sign-in the wire
+// goes on (an open one's or a new one's) is held to the sender's account
+// first: nothing is opened or reused for another account.
+func (b *appBackend) ensureHostedAt(a *appAgent, expect *string, sender *appHostedSender) (*appLive, error) {
 	var id string
 	b.locked(func() { id = a.view.ID })
 	door, err := b.hostedDoor(context.Background(), a.hosted.org)
@@ -849,6 +930,9 @@ func (b *appBackend) ensureHostedAt(a *appAgent, expect *string) (*appLive, erro
 		return nil, err
 	}
 	defer door.http.CloseIdleConnections()
+	if err := sender.heldTo(context.Background(), b, door); err != nil {
+		return nil, err
+	}
 	if live != nil {
 		return live, nil
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -429,6 +430,159 @@ func TestAppHostedStartIsTheSignedInAccountsOwn(t *testing.T) {
 		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
 		if commits, accepted := hostedTestCommits(f), hostedTestAccepted(f); commits != 2 || accepted != 1 {
 			t.Fatalf("chats made = %d, turns = %d; want 2, 1", commits, accepted)
+		}
+	})
+}
+
+// hostedTestCallerChanged is whether a refusal is the engine's word that the
+// sign-in it holds names another account than the start's.
+func hostedTestCallerChanged(err *appwire.Error) bool {
+	if err == nil {
+		return false
+	}
+	raw, _ := json.Marshal(err.Detail)
+	var said appwire.HostedCallerChanged
+	return json.Unmarshal(raw, &said) == nil && said.Reason == appwire.ReasonHostedCallerChanged && err.Code == appwire.CodeConflict
+}
+
+// hostedTestWires is how many times the chat's wire was opened.
+func hostedTestWires(f *hostedTestServer) int {
+	wires := 0
+	for _, request := range f.requests() {
+		if strings.Contains(request, "/wire") {
+			wires++
+		}
+	}
+	return wires
+}
+
+// hostedTestSwapSignIn makes the organization's held sign-in token, once, as
+// the nth request for path arrives from here on.
+func hostedTestSwapSignIn(f *hostedTestServer, b *appBackend, path string, nth int, token string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onRequest = func(r *http.Request) {
+		if r.URL.Path != path {
+			return
+		}
+		if nth--; nth > 0 {
+			return
+		}
+		f.mu.Lock()
+		f.onRequest = nil
+		f.mu.Unlock()
+		b.factoryHub().hold(hostedTestOrg, token, time.Hour)
+	}
+}
+
+// A PENDING SEND GOES ONLY AS THE ACCOUNT ITS START WAS TRIED AS. The window
+// names that account (caller) and the engine asks the server who its own
+// sign-in is, with that sign-in, before anything else and again before a wire
+// is opened with any other sign-in. Two accounts that may both run the chat:
+// a sign-in changed to the other one after the window looked, or after the
+// engine's last look and before the wire (here, as it reads the server's
+// features between its list read and the wire), stops the send with nothing
+// sent; a refreshed sign-in for the same account at either moment still sends
+// once. A create the server answers with an earlier try's chat (a repeat of
+// the start's key) is held to its account on the wire the same way.
+func TestAppHostedPendingSendGoesOnlyAsItsAccount(t *testing.T) {
+	// partial is a start whose chat ann's sign-in made and whose first
+	// message the chat refused: the window's next try names the chat.
+	partial := func(t *testing.T) (*hostedTestServer, *actionWire, *appBackend, map[string]any) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles = true
+		f.refuseSend = "The session is still starting."
+		w, _, b := hostedTestBackendAt(t, f.server.URL, f.bearer, filepath.Join(t.TempDir(), "app.json"))
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-pending", "caller": "ann"}
+		_, err := w.call("agents.create", ask)
+		ask["chat"] = hostedTestMadeChat(t, err)
+		return f, w, b, ask
+	}
+	refused := func(t *testing.T, f *hostedTestServer, w *actionWire, ask map[string]any) {
+		t.Helper()
+		wires := hostedTestWires(f)
+		_, err := w.call("agents.create", ask)
+		if !hostedTestCallerChanged(err) {
+			t.Fatalf("a send as another account = %v, want refused as caller_changed", err)
+		}
+		if accepted, opened := hostedTestAccepted(f), hostedTestWires(f)-wires; accepted != 0 || opened != 0 {
+			t.Fatalf("after the refusal: first turns = %d, wires opened = %d; want none", accepted, opened)
+		}
+	}
+
+	t.Run("the other account signed in after the window looked", func(t *testing.T) {
+		f, w, b, ask := partial(t)
+		b.factoryHub().hold(hostedTestOrg, f.signIn("bob"), time.Hour)
+		refused(t, f, w, ask)
+	})
+
+	t.Run("the other account signed in after the engine looked and before the wire", func(t *testing.T) {
+		f, w, b, ask := partial(t)
+		hostedTestSwapSignIn(f, b, appFactoryFeaturesRoute, 1, f.signIn("bob"))
+		refused(t, f, w, ask)
+		// Ann signs in again, and the sign-in is refreshed between the
+		// engine's look and the wire: the pending send goes, once.
+		b.factoryHub().hold(hostedTestOrg, f.signIn("ann"), time.Hour)
+		hostedTestSwapSignIn(f, b, appFactoryFeaturesRoute, 1, f.signIn("ann"))
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if made, accepted := hostedTestMade(f), hostedTestAccepted(f); made != 1 || accepted != 1 {
+			t.Fatalf("chats made = %d, first turns = %d; want one of each", made, accepted)
+		}
+	})
+
+	t.Run("a refreshed sign-in for the same account after the window looked still sends once", func(t *testing.T) {
+		f, w, b, ask := partial(t)
+		b.factoryHub().hold(hostedTestOrg, f.signIn("Ann"), time.Hour)
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if made, accepted := hostedTestMade(f), hostedTestAccepted(f); made != 1 || accepted != 1 {
+			t.Fatalf("chats made = %d, first turns = %d; want one of each", made, accepted)
+		}
+	})
+
+	t.Run("a repeat of the start's key is held to its account on the wire", func(t *testing.T) {
+		hostedTestHome(t)
+		f := newHostedTestServer(t)
+		f.messageFiles, f.dedupe = true, true
+		f.features = []string{api.FeatureOrgHostedCreateKey}
+		f.dropCreate = true
+		w, _, b := hostedTestBackendAt(t, f.server.URL, f.bearer, filepath.Join(t.TempDir(), "app.json"))
+		ask := map[string]any{"org": hostedTestOrg, "text": "Run the migration.", "client_id": "draft-repeat", "operation": "start-repeat", "caller": "ann"}
+		if _, err := w.call("agents.create", ask); err == nil {
+			t.Fatal("a create whose answer was lost succeeded")
+		}
+		f.mu.Lock()
+		f.dropCreate = false
+		f.mu.Unlock()
+		// The create goes as ann and is answered with ann's chat; bob signs
+		// in before the chat's wire is opened (the second features read: the
+		// first is the create's own, before it is sent).
+		hostedTestSwapSignIn(f, b, appFactoryFeaturesRoute, 2, f.signIn("bob"))
+		refused(t, f, w, ask)
+		b.factoryHub().hold(hostedTestOrg, f.signIn("ann"), time.Hour)
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if commits, accepted := hostedTestCommits(f), hostedTestAccepted(f); commits != 1 || accepted != 1 {
+			t.Fatalf("chats made = %d, first turns = %d; want one of each", commits, accepted)
+		}
+	})
+
+	t.Run("a window that names no account is answered as before", func(t *testing.T) {
+		f, w, b, ask := partial(t)
+		delete(ask, "caller")
+		asked := func() int {
+			n := 0
+			for _, request := range f.requests() {
+				if request == "GET /v1/me" {
+					n++
+				}
+			}
+			return n
+		}
+		before := asked()
+		b.factoryHub().hold(hostedTestOrg, f.signIn("bob"), time.Hour)
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if asked() != before || hostedTestAccepted(f) != 1 {
+			t.Fatalf("asked who is signed in %d more times, first turns = %d; want 0, 1", asked()-before, hostedTestAccepted(f))
 		}
 	})
 }

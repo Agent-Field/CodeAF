@@ -72,7 +72,7 @@ func (e *hostedDoorsEngine) HostedChatDoors() []string { return e.doors }
 // message, the organization's models and delete are said only by an engine
 // that has that door, and only beside agents.hosted.
 func TestHostedChatDoorsAreEachTheirOwnWord(t *testing.T) {
-	all := []string{FeatureHostedFiles, FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete, FeatureHostedProject}
+	all := []string{FeatureHostedFiles, FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete, FeatureHostedProject, FeatureHostedCaller}
 	for _, tc := range []struct {
 		name   string
 		engine Engine
@@ -88,8 +88,8 @@ func TestHostedChatDoorsAreEachTheirOwnWord(t *testing.T) {
 			t.Errorf("%s: hello said %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	if got := []string{FeatureHostedFiles, FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete, FeatureHostedProject}; !slices.Equal(got,
-		[]string{"agents.hosted_files", "agents.hosted.attachments", "agents.hosted.queue", "agents.hosted.models", "agents.hosted.delete", "agents.hosted.project"}) {
+	if got := []string{FeatureHostedFiles, FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete, FeatureHostedProject, FeatureHostedCaller}; !slices.Equal(got,
+		[]string{"agents.hosted_files", "agents.hosted.attachments", "agents.hosted.queue", "agents.hosted.models", "agents.hosted.delete", "agents.hosted.project", "agents.hosted.caller"}) {
 		t.Fatalf("the hosted words changed spelling: %v", got)
 	}
 }

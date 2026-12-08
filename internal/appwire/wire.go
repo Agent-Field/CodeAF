@@ -1418,7 +1418,16 @@ type CreateAsk struct {
 	// an older server a try whose earlier create may have been made is
 	// answered [HostedCreateUnconfirmed] rather than made again. With Resend
 	// and no Chat it makes a new chat all the same.
-	Operation       string                      `json:"operation,omitempty"`
+	Operation string `json:"operation,omitempty"`
+	// Caller is the account the start was tried as: the handle Org's server
+	// named for the person's sign-in when the caller last asked (hello
+	// agents.hosted.caller). The engine asks the server who its own sign-in
+	// is, with that very sign-in, before it looks up its record of the start,
+	// and again whenever the sign-in it opens the chat's wire with is not the
+	// one it asked with. Another account is refused ([HostedCallerChanged])
+	// and nothing is made or sent; a refreshed sign-in for the same account
+	// goes on. Absent asks nothing.
+	Caller          string                      `json:"caller,omitempty"`
 	Models          *session.ConversationModels `json:"models,omitempty"`
 	AutomaticModels *bool                       `json:"automatic_models,omitempty"`
 	Workspace       string                      `json:"workspace"`
