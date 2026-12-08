@@ -675,12 +675,23 @@ type WorkstreamTask struct {
 	// limits (3 runs at once in a workstream, 10 in an organization), read
 	// as "Queued · 2nd". FILLED AT READ TIME and never kept.
 	Queue *TaskQueue `json:"queue,omitempty"`
+	// PlanStopped says the plan this task belongs to was stopped, by whom and
+	// when: the task stays up next and does not start by itself until the
+	// plan is started again. FILLED AT READ TIME from the plan's hold and
+	// never kept on the task.
+	PlanStopped *TaskPlanStop `json:"plan_stopped,omitempty"`
 	// Parent is the task this one is a subtask of, in the same workstream,
 	// set when it is made and never changed.
 	Parent string `json:"parent,omitempty"`
 	// Subtasks are the live tasks whose Parent is this one, as the reader may
 	// see them, oldest first. FILLED AT READ TIME on a one-task read, never kept.
 	Subtasks []TaskChild `json:"subtasks,omitempty"`
+}
+
+// TaskPlanStop is a stopped plan's hold: who stopped it and when (RFC 3339).
+type TaskPlanStop struct {
+	By PersonRef `json:"by"`
+	At string    `json:"at"`
 }
 
 // TaskChild is one subtask as its parent's read shows it.
@@ -2285,6 +2296,9 @@ func SetOffer(t WorkstreamTask, ev WorkstreamTaskEvent, state string, a TaskActo
 //   - only an Afi or chat task starts by itself: a person's task lands in
 //     that person's Waiting on you and Due, and a Factory job starts at the
 //     Factory;
+//   - a task of a stopped plan (PlanStopped) waits for the plan's Start,
+//     whatever its own word says: Stop the plan means nothing more of it
+//     starts until a person starts it again;
 //   - the task's own word (Starts) wins;
 //   - a plan nobody has started yet waits for its Start (StartAllAt or more
 //     tasks in one batch, every one still up next), and a plan that was
@@ -2296,6 +2310,9 @@ func SetOffer(t WorkstreamTask, ev WorkstreamTaskEvent, state string, a TaskActo
 // still pause the task once it runs.
 func StartsBySelf(t WorkstreamTask, all []WorkstreamTask, ownerDefault bool) bool {
 	if t.DoneBy.Kind != TaskByAfi && t.DoneBy.Kind != TaskByChat {
+		return false
+	}
+	if t.PlanStopped != nil {
 		return false
 	}
 	switch t.Starts {

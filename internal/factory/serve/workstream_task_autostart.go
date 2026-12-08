@@ -2,6 +2,7 @@ package serve
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -52,6 +53,13 @@ func (h *Handler) fillStarts(all []factory.WorkstreamTask) {
 // the rest. The caller stops the runs it started if its write then fails.
 func (h *Handler) startReleased(tw store.TaskWrite, ws factory.OrgWorkstream, finished factory.WorkstreamTask, released, all []factory.WorkstreamTask, by factory.TaskEventBy, starter string, newID func() string) (started []factory.WorkstreamTask, events []factory.WorkstreamTaskEvent, err error) {
 	at := finished.UpdatedAt
+	// A task of a stopped plan waits for the plan's Start (E2).
+	holds, err := tw.PlanHolds(ws.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	released = slices.Clone(released)
+	store.FillPlanHolds(holds, released)
 	for _, rel := range released {
 		line := "Ready to start: " + finished.Title + " is done"
 		if !strings.HasPrefix(by.ID, botAgentPrefix) && rel.DoneBy.Kind == factory.TaskByAfi && factory.StartsBySelf(rel, all, h.ownerStarts(rel)) {

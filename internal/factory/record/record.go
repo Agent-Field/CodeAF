@@ -165,7 +165,7 @@ var OrgVerbs = map[string][]string{
 		"paused automation after failed or turned-down runs in a row",
 		"added file", "changed file", "renamed file", "moved files", "moved files out", "received files",
 		"deleted file", "restored file",
-		"added task", "changed task", "started tasks", "answered task"},
+		"added task", "changed task", "started tasks", "answered task", "stopped plan"},
 	PolicyChanged:   {"changed go-aheads"},
 	RulesChanged:    {"changed rules"},
 	RoutesChanged:   {"changed routing"},

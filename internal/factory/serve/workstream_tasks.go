@@ -56,6 +56,7 @@ func (h *Handler) workstreamTaskRoutes() {
 	h.route("/v1/workstreams/{id}/tasks/{tid}/comment/estimate", map[string]http.HandlerFunc{http.MethodPost: h.estimateTaskComment})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/work", map[string]http.HandlerFunc{http.MethodGet: h.getTaskWork})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/work/messages", map[string]http.HandlerFunc{http.MethodPost: h.postTaskSteer})
+	h.planRunRoutes()
 }
 
 var errTaskAnswered = errors.New("this question was already answered")
@@ -160,6 +161,7 @@ func (h *Handler) readTasks(r *http.Request, ws factory.OrgWorkstream) ([]factor
 		return nil, err
 	}
 	h.fillRuns(ws.ID, out)
+	h.fillPlanHolds(ws.ID, out)
 	h.fillStarts(out)
 	return out, nil
 }
@@ -1347,6 +1349,16 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 	if h.failed(w, err) {
 		return
 	}
+	// Starting the plan is what a stopped plan waits for: its hold is lifted
+	// first, so what the started work releases starts by itself again.
+	lifted := false
+	if err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+		var err error
+		lifted, err = tw.LiftPlan(ws.ID, body.Group)
+		return err
+	}); h.failed(w, err) {
+		return
+	}
 	started := []factory.WorkstreamTask{}
 	var refused error
 	for _, ready := range factory.StartAll(body.Group, all, h.clock().UTC()) {
@@ -1365,7 +1377,7 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 		h.taskRefused(w, refused)
 		return
 	}
-	if len(started) > 0 {
+	if len(started) > 0 || lifted {
 		h.recordWorkstream(r, ws.ID, "started tasks", body.Group)
 		h.publishTasks(ws, h.orgActor(r), started...)
 	}
