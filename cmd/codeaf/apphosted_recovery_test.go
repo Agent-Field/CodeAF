@@ -124,6 +124,50 @@ func TestAppHostedFirstMessageIsHeldToItsProjectOnTheWire(t *testing.T) {
 	})
 }
 
+// A FIRST MESSAGE IS HELD ON A SHARED CONNECTION AS ON THE OWNER'S. A made
+// chat its creator's list now shows as shared with them (someone else holds
+// it, and they may run it) is retried on a wire that holds the message to the
+// project asked for all the same: a move after the retry's look sends nothing
+// and names the chat misplaced where the list shows it now, and sending it
+// there, once the person confirms, sends it once.
+func TestAppHostedFirstMessageIsHeldOnASharedConnection(t *testing.T) {
+	hostedTestHome(t)
+	f := newHostedTestServer(t)
+	f.messageFiles, f.features = true, []string{api.FeatureOrgCodingChatProject, api.FeatureOrgHostedFirstTurnPlace}
+	f.refuseSend = "The session is still starting."
+	w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+	ask := map[string]any{"org": hostedTestOrg, "text": "Fix checkout.", "workstream": "ws_checkout", "client_id": "draft-shared"}
+	_, err := w.call("agents.create", ask)
+	ask["chat"] = hostedTestMadeChat(t, err)
+	shared := func(project string) string {
+		return `{"sessions":[],"shared":[{"id":"` + f.session + `","access":"shared","owner":"noor","role":"edit","verbs":["view","run"],"workstream":"` + project + `"}]}`
+	}
+	f.mu.Lock()
+	f.list = shared("ws_checkout")
+	f.onWire = func() {
+		f.mu.Lock()
+		f.madeIn, f.list, f.onWire = hostedTestProject("ws_other"), shared("ws_other"), nil
+		f.mu.Unlock()
+	}
+	f.mu.Unlock()
+	_, err = w.call("agents.create", ask)
+	moved := hostedTestMadeDetail(t, err)
+	if !moved.Misplaced || moved.Workstream != "ws_other" || err.Code != appwire.CodeConflict {
+		t.Fatalf("a shared chat moved before the send = %v %+v, want misplaced in ws_other", err, moved)
+	}
+	if hostedTestAccepted(f) != 0 {
+		t.Fatal("the first message ran in the project the shared chat was moved to")
+	}
+	ask["workstream"] = "ws_other"
+	hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+	if made, accepted := hostedTestMade(f), hostedTestAccepted(f); made != 1 || accepted != 1 {
+		t.Fatalf("chats made = %d, first turns = %d; want one of each", made, accepted)
+	}
+	if got := hostedTestHeldWires(f); !slices.Contains(got, "expect_project=ws_checkout") || !slices.Contains(got, "expect_project=ws_other") {
+		t.Fatalf("the shared wires held their message to %v", got)
+	}
+}
+
 // AN UNSURE FIRST MESSAGE OUTLASTS A RESTART. On a session host that keeps no
 // message ids, a first message that was taken, whose answer was lost and that
 // the chat's history does not show yet, is still unconfirmed to the app that
