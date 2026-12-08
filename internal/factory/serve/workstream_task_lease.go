@@ -365,13 +365,20 @@ func hasAfiRun(t factory.WorkstreamTask) bool {
 	return t.State == factory.TaskRunning && t.DoneBy.Kind == factory.TaskByAfi
 }
 
-// fillRuns writes onto each running Afi task whether a run is working on it
-// in this server now, and since when, so a person can tell a stuck task from
-// a working one and its Start is offered. It is read-time only.
+// hasAgentRun is whether t is running and done by an agent: Afi, a chat's
+// agent, a named agent or crew. Each runs in the task's own seat here when a
+// person starts it (workstream_task_wake.go), so each has run facts (E6).
+func hasAgentRun(t factory.WorkstreamTask) bool {
+	return t.State == factory.TaskRunning && factory.AgentDoes(t)
+}
+
+// fillRuns writes onto each running agent task whether a run is working on
+// it in this server now, and since when, so a person can tell a stuck task
+// from a working one and its Start is offered. It is read-time only.
 func (h *Handler) fillRuns(ws string, all []factory.WorkstreamTask) {
 	keys := map[string][]string{}
 	for _, t := range all {
-		if hasAfiRun(t) {
+		if hasAgentRun(t) {
 			keys[ws] = append(keys[ws], t.ID)
 		}
 	}
@@ -382,7 +389,7 @@ func (h *Handler) fillRunsWith(ws string, all []factory.WorkstreamTask, lease ta
 	for i := range all {
 		t := &all[i]
 		t.Run, t.Queue = nil, nil
-		if !hasAfiRun(*t) {
+		if !hasAgentRun(*t) {
 			continue
 		}
 		run := &factory.TaskRunNow{Live: h.taskTurnRunning(ws, t.ID)}

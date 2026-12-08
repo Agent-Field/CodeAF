@@ -360,6 +360,38 @@ type TaskWork struct {
 	CanRevise bool `json:"can_revise,omitempty"`
 	// USD is what every run of this task has spent; absent while nothing has.
 	USD float64 `json:"usd,omitempty"`
+	// Chat is the person's conversation that took the task up itself (marked
+	// it running from one of its turns) rather than a Start: absent when no
+	// conversation did. Entries above stay the task's own run.
+	Chat *TaskWorkChat `json:"chat,omitempty"`
+}
+
+// TaskWorkPrivateChat is TaskWorkChat.Private for a reader the conversation
+// is not shared with: they learn the task is worked in a private chat, and
+// nothing else of it.
+const TaskWorkPrivateChat = "private_chat"
+
+// TaskWorkChat is a person's conversation working a task, as one reader may
+// read it. A reader the conversation is not shared with reads Private alone.
+type TaskWorkChat struct {
+	// Person is whose conversation it is; Chat is one of their chats, empty
+	// for their Afi conversation; Agent is the named agent it talks to.
+	Person string `json:"person,omitempty"`
+	Chat   string `json:"chat,omitempty"`
+	Agent  string `json:"agent,omitempty"`
+	// Turn is the turn working the task now, or the last one that did, and
+	// Since when the conversation first took the task up (RFC 3339).
+	Turn  string `json:"turn,omitempty"`
+	Since string `json:"since,omitempty"`
+	// Working is whether Turn is going now.
+	Working bool `json:"working,omitempty"`
+	// Entries are the conversation's lines from the turns that worked the
+	// task, after the read's since (the conversation's own seq), and Seq the
+	// conversation's last.
+	Entries []AgentEntry `json:"entries,omitempty"`
+	Seq     int          `json:"seq,omitempty"`
+	// Private is why the reader reads nothing more: TaskWorkPrivateChat.
+	Private string `json:"private,omitempty"`
 }
 
 // TaskSteerNew is one steer: words to the agent working the task, which
@@ -374,4 +406,10 @@ type TaskWorkEvent struct {
 	Task  string      `json:"task"`
 	Entry *AgentEntry `json:"entry,omitempty"`
 	*AgentState
+	// Chat says the task was tied to a person's conversation or that the
+	// conversation's turn started or ended (TaskWorkChat without Entries);
+	// ChatEntry is one line of that conversation's turn. Both reach only
+	// those the conversation is shared with.
+	Chat      *TaskWorkChat `json:"chat,omitempty"`
+	ChatEntry *AgentEntry   `json:"chat_entry,omitempty"`
 }

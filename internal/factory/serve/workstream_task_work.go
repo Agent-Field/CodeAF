@@ -63,6 +63,9 @@ type taskWork struct {
 	steers chan string
 	// usd is what every run of this task has spent, kept in its own file.
 	usd float64
+	// chat is the person's conversation that took the task up itself, kept
+	// in its own file (workstream_task_chat_link.go); nil when none did.
+	chat *taskChatLink
 }
 
 // taskWorkOfLocked is key's conversation, read from disk on first use. The
@@ -81,6 +84,7 @@ func (h *Handler) taskWorkOfLocked(key taskRunKey) *taskWork {
 		w.loaded = true
 		w.entries, w.seq = readAgentEntries(h.taskWorkFile(key))
 		w.usd = h.readTaskSpend(key)
+		w.chat = h.readTaskChatLink(key)
 	}
 	return w
 }
@@ -155,6 +159,10 @@ func (h *Handler) taskWorkForViewer(r *http.Request, e live.Event) (live.Event, 
 		return e, false
 	}
 	known, ok, err := h.workstreamCan(r, body.ID, factory.RoleView)
+	if body.Chat != nil && known && ok && err == nil {
+		// A conversation's tie and lines reach only those who may read it.
+		return e, h.chatWorkForViewer(r, body)
+	}
 	return e, known && ok && err == nil
 }
 
@@ -366,6 +374,12 @@ func (h *Handler) taskWorkWire(ws factory.OrgWorkstream, v wsViewer, t factory.W
 	open := ws.ArchivedAt == nil && v.canWrite(ws)
 	out.CanSteer = out.Steerer && going && open
 	out.CanRevise = out.Steerer && !going && open && revisable(t) && h.serverAgentServed()
+	chat, chatWorking := h.taskChatWire(ws, v, key, since)
+	out.Chat = chat
+	if chat != nil && chat.Private == "" && taskSteerer(ws, v, t, chat.Person) {
+		out.Steerer = true
+		out.CanSteer = out.CanSteer || !going && chatWorking && open && t.State == factory.TaskRunning
+	}
 	return out
 }
 
@@ -411,6 +425,19 @@ func (h *Handler) postTaskSteer(w http.ResponseWriter, r *http.Request) {
 	cur := h.taskWorkOfLocked(key)
 	going, startedBy, turn := cur.steers != nil, firstNonEmpty(cur.state.For, lastStarterLocked(cur)), cur.state.Turn
 	h.agentDesk.mu.Unlock()
+	if !going && t.State == factory.TaskRunning {
+		// No run of the task's own: a conversation that took the task up
+		// itself may be working it (workstream_task_chat_link.go).
+		took, err := h.steerChatTurn(ws, v, t, text)
+		if err != nil {
+			h.fail(w, http.StatusForbidden, err.Error())
+			return
+		}
+		if took {
+			h.write(w, http.StatusAccepted, h.taskWorkWire(ws, v, t, 0))
+			return
+		}
+	}
 	if !taskSteerer(ws, v, t, startedBy) {
 		h.fail(w, http.StatusForbidden, errNotSteerer.Error())
 		return

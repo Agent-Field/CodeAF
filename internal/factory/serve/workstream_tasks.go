@@ -688,6 +688,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	_, byAgent := agentCallOf(r)
 	afi, byAfi := afiCallOf(r)
 	var rewaited, autoStarted []factory.WorkstreamTask
+	wasRunning := false
 	jobs, err := h.workstreamJobs(r, ws)
 	if h.failed(w, err) {
 		return
@@ -731,6 +732,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		wasRunning = t.State == factory.TaskRunning
 		// A person's start wakes the doer before the task may say running
 		// (workstream_task_wake.go); the agent's own "running" is its run.
 		wake = !byAfi && target.ID == "" && t.State != factory.TaskRunning && out.Task.State == factory.TaskRunning
@@ -846,6 +848,11 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if again.State != factory.TaskRunning {
 			h.stopTaskTurn(ws.ID, again.ID)
 		}
+	}
+	if byAfi && target.ID == "" && out.Task.State == factory.TaskRunning && factory.AgentDoes(out.Task) {
+		// A person's conversation that took the task up itself is tied to it
+		// at this turn (workstream_task_chat_link.go).
+		h.tieTaskToTurn(ws, tid, afi, !wasRunning)
 	}
 	if len(out.Withdrawn) > 0 {
 		// An undone answer takes its decision back with it.
