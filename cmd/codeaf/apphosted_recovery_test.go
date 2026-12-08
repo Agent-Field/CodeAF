@@ -586,6 +586,232 @@ func TestAppHostedPendingSendGoesOnlyAsItsAccount(t *testing.T) {
 			t.Fatalf("asked who is signed in %d more times, first turns = %d; want 0, 1", asked()-before, hostedTestAccepted(f))
 		}
 	})
+
+	// It has no account to ask about, so its try is held to the one sign-in
+	// it began with, as a fresh create's is: a sign-in changed during the try
+	// sends nothing, and the next try goes as before.
+	t.Run("a window that names no account is held to the sign-in its try began with", func(t *testing.T) {
+		f, w, b, ask := partial(t)
+		delete(ask, "caller")
+		hostedTestSwapSignIn(f, b, appFactoryFeaturesRoute, 1, f.signIn("bob"))
+		wires := hostedTestWires(f)
+		_, err := w.call("agents.create", ask)
+		if chat := hostedTestMadeChat(t, err); chat != ask["chat"] || err.Code != appwire.CodeConflict || !strings.Contains(err.Message, "sign-in") {
+			t.Fatalf("a try whose sign-in changed during it = %v, want the chat named and the changed sign-in said", err)
+		}
+		if accepted, opened := hostedTestAccepted(f), hostedTestWires(f)-wires; accepted != 0 || opened != 0 {
+			t.Fatalf("after the refusal: first turns = %d, wires opened = %d; want none", accepted, opened)
+		}
+		hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", ask)
+		if hostedTestAccepted(f) != 1 {
+			t.Fatalf("first turns after the next try = %d, want 1", hostedTestAccepted(f))
+		}
+	})
+}
+
+// hostedTestOpenRace is a fresh create whose answer the server held while
+// something else happened to the chat it had just made and listed.
+type hostedTestOpenRace struct {
+	f    *hostedTestServer
+	w    *actionWire
+	b    *appBackend
+	chat string
+}
+
+// open is the person opening the listed chat, as any window does.
+func (r hostedTestOpenRace) open(t *testing.T) {
+	t.Helper()
+	hostedTestCall[struct{ Agent hostedTestRow }](t, r.w, "agents.open", map[string]string{"id": r.chat})
+}
+
+// hostedTestCreateWhileOpened starts a chat in ws_checkout with ann's sign-in,
+// from a window that names caller ("": a window that names no account), on a
+// server that lists features (it files the chat there, and with
+// api.FeatureOrgHostedFirstTurnPlace holds its first message to that project
+// on the wire), and runs during while the create's answer is held (the chat
+// is made and listed). What during returns, if anything, runs once the answer
+// has gone. It answers the create's own result.
+func hostedTestCreateWhileOpened(t *testing.T, features []string, caller string, during func(r hostedTestOpenRace) func()) (hostedTestOpenRace, *appwire.Error) {
+	t.Helper()
+	hostedTestHome(t)
+	f := newHostedTestServer(t)
+	f.messageFiles, f.features = true, features
+	w, _, b := hostedTestBackendAt(t, f.server.URL, f.bearer, filepath.Join(t.TempDir(), "app.json"))
+	r := hostedTestOpenRace{f: f, w: w, b: b, chat: f.session + "_" + hostedTestOrg}
+	made, answer := make(chan struct{}), make(chan struct{})
+	f.mu.Lock()
+	f.onCreate = func() {
+		close(made)
+		select {
+		case <-answer:
+		case <-time.After(20 * time.Second):
+		}
+	}
+	f.mu.Unlock()
+	ask := map[string]any{"org": hostedTestOrg, "text": "Fix checkout.", "workstream": "ws_checkout", "client_id": "draft-opened"}
+	if caller != "" {
+		ask["caller"] = caller
+	}
+	done := make(chan *appwire.Error, 1)
+	go func() {
+		_, err := w.call("agents.create", ask)
+		done <- err
+	}()
+	select {
+	case <-made:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the create never reached the server")
+	}
+	after := during(r)
+	close(answer)
+	if after != nil {
+		after()
+	}
+	select {
+	case err := <-done:
+		return r, err
+	case <-time.After(20 * time.Second):
+		t.Fatal("the create did not answer")
+		return r, nil
+	}
+}
+
+// A FRESH CREATE'S FIRST MESSAGE PASSES THE SAME GATE AS A RESUMED ONE'S. The
+// server lists a chat from the moment it makes it, so an ordinary open can
+// attach to it while the create's answer is still on its way: a wire with no
+// hold on the first message, on whatever sign-in is held then. The create
+// sends its first message on that wire only where it carries what the send
+// requires. A chat moved before the send is sent nothing. Another account's
+// sign-in is refused as caller_changed with nothing sent, also when it comes
+// after the create's own last look at the sign-in. A refreshed sign-in for
+// the same account sends the message once. A wire that already carries all
+// of it is used as it is. A window that names no account is held to the one
+// sign-in its create began with.
+func TestAppHostedFreshCreateChecksAWireAnOrdinaryOpenAttached(t *testing.T) {
+	held := []string{api.FeatureOrgCodingChatProject, api.FeatureOrgHostedFirstTurnPlace}
+	t.Run("a chat moved before the send is sent nothing", func(t *testing.T) {
+		r, err := hostedTestCreateWhileOpened(t, held, "ann", func(r hostedTestOpenRace) func() {
+			r.open(t)
+			r.f.mu.Lock()
+			r.f.madeIn = hostedTestProject("ws_other")
+			r.f.mu.Unlock()
+			return nil
+		})
+		moved := hostedTestMadeDetail(t, err)
+		if !moved.Misplaced || moved.Workstream != "ws_other" || err.Code != appwire.CodeConflict {
+			t.Fatalf("a chat moved before its first message = %v %+v, want misplaced in ws_other", err, moved)
+		}
+		if hostedTestAccepted(r.f) != 0 {
+			t.Fatal("the first message went over the opened wire, which held it to no project")
+		}
+		if got := hostedTestHeldWires(r.f); !slices.Equal(got, []string{"expect_project=ws_checkout"}) {
+			t.Fatalf("the wires held their message to %v, want the create's own held to ws_checkout", got)
+		}
+	})
+
+	t.Run("another account's sign-in is refused", func(t *testing.T) {
+		wires := 0
+		r, err := hostedTestCreateWhileOpened(t, held, "ann", func(r hostedTestOpenRace) func() {
+			r.b.factoryHub().hold(hostedTestOrg, r.f.signIn("bob"), time.Hour)
+			r.open(t)
+			wires = hostedTestWires(r.f)
+			return nil
+		})
+		if !hostedTestCallerChanged(err) {
+			t.Fatalf("a first message over another account's wire = %v, want refused as caller_changed", err)
+		}
+		if accepted, opened := hostedTestAccepted(r.f), hostedTestWires(r.f)-wires; accepted != 0 || opened != 0 {
+			t.Fatalf("after the refusal: first turns = %d, wires opened = %d; want none", accepted, opened)
+		}
+	})
+
+	t.Run("another account signed in after the create's last look is refused", func(t *testing.T) {
+		wires := 0
+		r, err := hostedTestCreateWhileOpened(t, held, "ann", func(r hostedTestOpenRace) func() {
+			// The chat's gate is held, as an ordinary open holds it, so the
+			// create waits at it once it has made the chat and checked what
+			// it could before it.
+			a, err := r.b.find(r.chat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.gate.Lock()
+			return func() {
+				defer a.gate.Unlock()
+				deadline := time.Now().Add(10 * time.Second)
+				for kept := false; !kept && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+					_ = r.b.state.read(func(f *appStateFile) {
+						for _, row := range f.HostedCreates {
+							kept = kept || row.Chat != ""
+						}
+					})
+				}
+				time.Sleep(200 * time.Millisecond)
+				// Bob signs in, and the open attaches with his sign-in.
+				r.b.factoryHub().hold(hostedTestOrg, r.f.signIn("bob"), time.Hour)
+				if _, err := r.b.ensureHosted(a); err != nil {
+					t.Error(err)
+				}
+				wires = hostedTestWires(r.f)
+			}
+		})
+		if !hostedTestCallerChanged(err) {
+			t.Fatalf("a first message over another account's wire = %v, want refused as caller_changed", err)
+		}
+		if accepted, opened := hostedTestAccepted(r.f), hostedTestWires(r.f)-wires; accepted != 0 || opened != 0 {
+			t.Fatalf("after the refusal: first turns = %d, wires opened = %d; want none", accepted, opened)
+		}
+	})
+
+	t.Run("a refreshed sign-in for the same account sends once", func(t *testing.T) {
+		r, err := hostedTestCreateWhileOpened(t, held, "ann", func(r hostedTestOpenRace) func() {
+			r.open(t)
+			r.b.factoryHub().hold(hostedTestOrg, r.f.signIn("ann"), time.Hour)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("the create after a refresh for the same account = %v, want its first message sent", err)
+		}
+		if made, accepted := hostedTestMade(r.f), hostedTestAccepted(r.f); made != 1 || accepted != 1 {
+			t.Fatalf("chats made = %d, first turns = %d; want one of each", made, accepted)
+		}
+		if got := hostedTestHeldWires(r.f); !slices.Equal(got, []string{"expect_project=ws_checkout"}) {
+			t.Fatalf("the wires held their message to %v, want the create's own held to ws_checkout", got)
+		}
+	})
+
+	t.Run("a window that names no account is held to the sign-in it began with", func(t *testing.T) {
+		wires := 0
+		r, err := hostedTestCreateWhileOpened(t, held, "", func(r hostedTestOpenRace) func() {
+			r.b.factoryHub().hold(hostedTestOrg, r.f.signIn("bob"), time.Hour)
+			r.open(t)
+			wires = hostedTestWires(r.f)
+			return nil
+		})
+		if chat := hostedTestMadeChat(t, err); chat != r.chat || err.Code != appwire.CodeConflict || !strings.Contains(err.Message, "sign-in") {
+			t.Fatalf("a first message over another sign-in's wire = %v, want the chat named and the changed sign-in said", err)
+		}
+		if accepted, opened := hostedTestAccepted(r.f), hostedTestWires(r.f)-wires; accepted != 0 || opened != 0 {
+			t.Fatalf("after the refusal: first turns = %d, wires opened = %d; want none", accepted, opened)
+		}
+	})
+
+	t.Run("a wire that carries what the send requires is used as it is", func(t *testing.T) {
+		wires := 0
+		// This server holds no first message on the wire, so the open's wire,
+		// on the start's own sign-in, carries all the send needs.
+		r, err := hostedTestCreateWhileOpened(t, []string{api.FeatureOrgCodingChatProject}, "ann", func(r hostedTestOpenRace) func() {
+			r.open(t)
+			wires = hostedTestWires(r.f)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("the create = %v, want its first message sent", err)
+		}
+		if accepted, opened := hostedTestAccepted(r.f), hostedTestWires(r.f)-wires; accepted != 1 || opened != 0 {
+			t.Fatalf("first turns = %d, wires opened by the create = %d; want 1, 0", accepted, opened)
+		}
+	})
 }
 
 // hostedTestLegacyStart leaves the app file at state as a build before starts

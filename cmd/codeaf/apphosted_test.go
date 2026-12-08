@@ -102,6 +102,9 @@ type hostedTestServer struct {
 	// onRequest runs as each request arrives, before it is answered: a sign-in
 	// changed then is one the request itself was sent before.
 	onRequest func(*http.Request)
+	// onCreate runs once a create has made its chat and before its answer
+	// goes: the chat is listed, and the window has not heard of it yet.
+	onCreate func()
 }
 
 // signIn is another sign-in the server takes, for the account handle.
@@ -207,8 +210,12 @@ func newHostedTestServer(t *testing.T) *hostedTestServer {
 					}
 					f.keys[op] = true
 				}
-				drop := f.dropCreate
+				drop, onCreate := f.dropCreate, f.onCreate
+				f.onCreate = nil
 				f.mu.Unlock()
+				if onCreate != nil {
+					onCreate()
+				}
 				if drop {
 					// Made, and the answer lost on the way.
 					conn, _, err := w.(http.Hijacker).Hijack()
