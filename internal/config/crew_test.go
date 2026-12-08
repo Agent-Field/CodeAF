@@ -39,7 +39,7 @@ func crewProfile(t *testing.T) string {
 	t.Helper()
 	for _, name := range []string{APIKeyEnv, "OPENAI_API_KEY", ModelEnv, PlanModelEnv, CheckModelEnv, "CODEAF_BASE_URL",
 		"DEEPSEEK_API_KEY", "ZHIPU_API_KEY", "MOONSHOT_API_KEY", "MINIMAX_API_KEY", "DASHSCOPE_API_KEY",
-		"AIAND_API_KEY"} {
+		"AIAND_API_KEY", "AIMLAPI_API_KEY"} {
 		t.Setenv(name, "")
 	}
 	dir := t.TempDir()

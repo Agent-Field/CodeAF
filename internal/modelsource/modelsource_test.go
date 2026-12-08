@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -143,7 +144,7 @@ func TestTheOpenCodeGoKeyRuleAcceptsItsOwnPrefix(t *testing.T) {
 func TestVendoredRowsCarryTheCodexServiceInItsDecidedPlace(t *testing.T) {
 	// C12: Codex is a model service whose models are qualified on every surface.
 	rows := Vendored()
-	want := []string{"deepseek", "z-ai", "moonshot", "minimax", "qwen", "aiand", "codex", "ollama", "custom", "claude-code", "opencode-go"}
+	want := []string{"deepseek", "z-ai", "moonshot", "minimax", "qwen", "aiand", "codex", "ollama", "custom", "claude-code", "opencode-go", "aimlapi"}
 	// The established order stays fixed, but an appended provider is welcome.
 	if len(rows) < len(want) {
 		t.Fatalf("vendored rows = %d, want at least %d", len(rows), len(want))
@@ -170,6 +171,34 @@ func TestVendoredRowsCarryTheCodexServiceInItsDecidedPlace(t *testing.T) {
 		if row.ID != "ollama" && row.KeyOptional {
 			t.Fatalf("%s unexpectedly accepts a blank key", row.ID)
 		}
+	}
+}
+
+// The AI/ML API row sends its key to one exact host and nowhere else, and is
+// a pay-as-you-go row like ai&: no doors, no regions, no optional key.
+func TestTheAIMLAPIRowAnswersOnlyAtItsOwnHost(t *testing.T) {
+	row, ok := vendoredByID(Vendored(), "aimlapi")
+	if !ok {
+		t.Fatal("the vendored rows name no aimlapi")
+	}
+	if row.Name != "AI/ML API" || row.Written != "aimlapi" || row.KeyEnv != "AIMLAPI_API_KEY" {
+		t.Fatalf("aimlapi row = name %q written %q key env %q", row.Name, row.Written, row.KeyEnv)
+	}
+	parsed, err := url.Parse(row.Address)
+	if err != nil {
+		t.Fatalf("aimlapi address %q: %v", row.Address, err)
+	}
+	if parsed.Scheme != "https" || parsed.Host != "api.aimlapi.com" || parsed.Path != "/v1" {
+		t.Fatalf("aimlapi address = %q, want https://api.aimlapi.com/v1", row.Address)
+	}
+	if len(row.Doors) != 0 || len(row.Regions) != 0 || row.KeyOptional || row.AddressOwned {
+		t.Fatalf("aimlapi row claims doors %v, regions %v, optional key %v or an owned address %v",
+			row.Doors, row.Regions, row.KeyOptional, row.AddressOwned)
+	}
+	// Its keys are not sk- shaped; a shape rule would refuse every real key
+	// before the listing probe could answer.
+	if row.KeyShape != nil {
+		t.Fatal("aimlapi row carries a key shape rule")
 	}
 }
 
@@ -230,6 +259,10 @@ func TestVendoredListingHintsAndProbeModelsMatchTheProviderSurvey(t *testing.T) 
 		// The connect check always sends a bearer, so its 200 proves that
 		// the key sent was accepted. Chat completions share that root.
 		{"opencode-go", ListingModels, "", "glm-5.3"},
+		// OBSERVED on 2026-12-08 off https://api.aimlapi.com/v1/models?include=all:
+		// both ids are rows of type openai/chat-completions that list tools,
+		// vision and streaming. The probe is the cheaper of the two.
+		{"aimlapi", ListingModels, "deepseek/deepseek-v4.1-flash", "google/gemini-3.8-flash"},
 	}
 	// Rows are read by identity, not position: claude-code sits between
 	// custom and opencode-go and makes no listing claim this table covers.
