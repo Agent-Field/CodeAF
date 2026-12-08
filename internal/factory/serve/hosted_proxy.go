@@ -484,12 +484,7 @@ func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		if !can(v, chat.item, acl.VerbView) {
-			hostedNoSuchChatWrite(w)
-			return
-		}
-		if !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
-			h.hostedSourceRefused(w, v, chat.item)
+		if h.hostedReadRefused(w, v, id, chat) {
 			return
 		}
 		owner = chat.owner
@@ -516,6 +511,23 @@ func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hostedRelay(w, status, header, body)
+}
+
+// hostedReadRefused is the rule every door that answers a chat's own row
+// asks, the ordinary read (hostedGet) and a keyed create's repeat
+// (hostedCreateRepeat) alike: view on the chat, and view on every canvas it
+// read (hosted_canvas.go). It writes the refusal, no such chat or why to
+// whoever holds the chat, and says true when the row may not be answered.
+func (h *Handler) hostedReadRefused(w http.ResponseWriter, v Viewer, id string, chat hostedChatLookup) bool {
+	if !can(v, chat.item, acl.VerbView) {
+		hostedNoSuchChatWrite(w)
+		return true
+	}
+	if !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
+		h.hostedSourceRefused(w, v, chat.item)
+		return true
+	}
+	return false
 }
 
 // hostedCreate starts a chat. The id is this server's to choose, so a caller

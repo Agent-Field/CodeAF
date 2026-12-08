@@ -10,7 +10,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // createKeyed sends one keyed create as who and answers its status and body.
@@ -146,4 +148,81 @@ func TestHostedCreateUnderOneKeyMakesOneChat(t *testing.T) {
 			t.Fatalf("a 201-character key = %d", status)
 		}
 	})
+}
+
+// registeredChats is how many hosted chats the organization's registry holds.
+func registeredChats(t *testing.T, rg *hostedRig) int {
+	t.Helper()
+	rows, err := rg.st.Resources(store.SessionKind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, row := range rows {
+		if hostedRegistration(row) {
+			n++
+		}
+	}
+	return n
+}
+
+// A KEYED REPEAT TELLS NO MORE THAN A READ OF THE CHAT. A chat made under a
+// key that then read a canvas is answered to a repeat of that key only while
+// the caller may still open that canvas, exactly as the chat's own read is:
+// once the canvas is taken from them, the repeat is refused in the read's own
+// words, the key keeps its chat, and no second chat is made. When the canvas
+// is shared with them again, the repeat answers the chat as before.
+func TestAKeyedCreateRepeatFollowsTheChatsReadRule(t *testing.T) {
+	rg := newHostedRig(t)
+	const source = "cv_0123456789abcdef01234567"
+	keep := func(shares ...factory.Share) {
+		t.Helper()
+		keepCanvasRecord(t, rg, factory.OrgCanvas{ID: source, Owner: factory.WorkstreamOwner{Kind: "person", ID: "abir"}, Shares: shares, CreatedBy: "abir", CreatedAt: rg.h.clock()})
+	}
+	keep(factory.Share{Kind: "person", ID: "santosh", Role: "view"})
+	ask := url.Values{"operation": {"op-source"}, "client_id": {"first-source"}}
+	status, made := createKeyed(rg, context.Background(), "santosh", ask)
+	if status != http.StatusCreated || !hostedIDForm.MatchString(made.ID) {
+		t.Fatalf("the keyed create = %d %+v", status, made)
+	}
+	if err := rg.st.KeepSessionCanvases(made.ID, []string{source}); err != nil {
+		t.Fatal(err)
+	}
+	if status, again := createKeyed(rg, context.Background(), "santosh", ask); status != http.StatusOK || again.ID != made.ID || !again.Repeated {
+		t.Fatalf("while the source is open the repeat = %d %+v, want the chat", status, again)
+	}
+	creates, chats := hostCreates(rg), registeredChats(t, rg)
+
+	// abir takes the canvas from santosh.
+	keep()
+	read := rg.send("santosh", http.MethodGet, hostedSessionsPath+"/"+made.ID, nil, nil)
+	if read.Code != http.StatusForbidden || errorOf(t, read.Body.Bytes()) != hostedSourceClosed {
+		t.Fatalf("the scene needs a read the source rule refuses: %d %s", read.Code, read.Body)
+	}
+	refusal := func(body []byte) string {
+		var out struct{ Error, Reason string }
+		_ = json.Unmarshal(body, &out)
+		return out.Error + "|" + out.Reason
+	}
+	for range 2 {
+		repeat := rg.send("santosh", http.MethodPost, hostedSessionsPath+"?"+ask.Encode(), nil, nil)
+		if repeat.Code != read.Code || refusal(repeat.Body.Bytes()) != refusal(read.Body.Bytes()) {
+			t.Fatalf("the repeat = %d %s, want the read's own refusal %d %s", repeat.Code, repeat.Body, read.Code, read.Body)
+		}
+		if strings.Contains(repeat.Body.String(), made.ID) || strings.Contains(repeat.Body.String(), source) {
+			t.Fatalf("the refused repeat names the chat or its source: %s", repeat.Body)
+		}
+	}
+	if hostCreates(rg) != creates || registeredChats(t, rg) != chats {
+		t.Fatalf("a refused repeat made a chat: %d host creates, %d registered (were %d, %d)", hostCreates(rg), registeredChats(t, rg), creates, chats)
+	}
+
+	// The canvas is shared with santosh again: the key still answers its chat.
+	keep(factory.Share{Kind: "person", ID: "santosh", Role: "view"})
+	if status, again := createKeyed(rg, context.Background(), "santosh", ask); status != http.StatusOK || again.ID != made.ID || !again.Repeated {
+		t.Fatalf("with the source open again the repeat = %d %+v, want the chat", status, again)
+	}
+	if hostCreates(rg) != creates || registeredChats(t, rg) != chats {
+		t.Fatal("the repeat made a chat")
+	}
 }

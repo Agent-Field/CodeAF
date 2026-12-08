@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
-	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
@@ -159,8 +158,14 @@ func (k *hostedCreateKeys) saveLocked(path string) {
 
 // hostedCreateRepeat answers a key's earlier chat as its create answered it,
 // with its verbs and where it is filed now, and says true when it wrote the
-// answer. False is a chat that is gone, or no longer the caller's to open:
-// the key is forgotten and a new chat is made.
+// answer. False is a chat that is gone: the key is forgotten and a new chat
+// is made.
+//
+// A REPEAT TELLS NO MORE THAN A READ OF THE CHAT. It asks the ordinary read's
+// own rule (hostedReadRefused): a caller who may no longer view the chat, or
+// one of the canvases it read, is refused as that read refuses them. The
+// refusal is the answer and the key keeps its chat, so being refused never
+// makes a second one.
 func (h *Handler) hostedCreateRepeat(w http.ResponseWriter, r *http.Request, v Viewer, id string) bool {
 	hs := h.config.Hosted.state
 	st := h.config.Store
@@ -176,8 +181,8 @@ func (h *Handler) hostedCreateRepeat(w http.ResponseWriter, r *http.Request, v V
 			return false
 		}
 		item = h.resourceItem(row, factory.OrgWorkstream{})
-		if !can(v, item, acl.VerbView) {
-			return false
+		if h.hostedReadRefused(w, v, id, hostedChatLookup{item: item, owner: row.Owner.ID}) {
+			return true
 		}
 		if links := h.hostedProjectLinks(); links != nil {
 			project = h.visibleHostedProject(v, links[id])
