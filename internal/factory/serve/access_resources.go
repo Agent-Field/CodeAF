@@ -61,6 +61,7 @@ func (h *Handler) accessRoutes() {
 	h.route("/v1/conversation-shares/{share}", map[string]http.HandlerFunc{http.MethodGet: h.readConversationShare, http.MethodDelete: h.readConversationShare})
 	h.route("/v1/resources/{kind}/{id}/grants", map[string]http.HandlerFunc{http.MethodGet: h.listAccessGrants, http.MethodPost: h.addAccessGrant})
 	h.route("/v1/resources/{kind}/{id}/grants/preview", map[string]http.HandlerFunc{http.MethodPost: h.previewAccessGrant})
+	h.route("/v1/resources/{kind}/{id}/grants/batch", map[string]http.HandlerFunc{http.MethodPost: h.writeAccessBatch})
 	h.route("/v1/resources/{kind}/{id}/grants/{grant}", map[string]http.HandlerFunc{http.MethodDelete: h.removeAccessGrant})
 	h.read("/v1/resources/chat/{id}/move/preview", h.previewChatOutputs)
 	h.route("/v1/conversation-moves/undo", map[string]http.HandlerFunc{http.MethodPost: h.undoChatOutputs})

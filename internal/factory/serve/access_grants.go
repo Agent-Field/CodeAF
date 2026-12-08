@@ -119,6 +119,12 @@ func (h *Handler) requestedGrant(w http.ResponseWriter, r *http.Request, v Viewe
 	if !h.decode(w, r, &body, false) {
 		return acl.Grant{}, false
 	}
+	return h.askedGrant(w, v, res, before, body, expiryWords)
+}
+
+// askedGrant checks one asked grant against the rights add checks, and
+// answers it as it would be stored. A batch checks each of its adds this way.
+func (h *Handler) askedGrant(w http.ResponseWriter, v Viewer, res accessResource, before acl.Item, body api.GrantNew, expiryWords string) (acl.Grant, bool) {
 	subject, err := h.grantSubject(body.Subject)
 	if h.accessFailed(w, err) {
 		return acl.Grant{}, false
