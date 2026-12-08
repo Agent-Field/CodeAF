@@ -1241,6 +1241,11 @@ func (a *Agent) submitTextAnswer(ctx context.Context, text string, person *messa
 		if note := a.mentionNote(text); note != "" {
 			text = text + "\n\n" + note
 		}
+		// A WORKING COPY THE OS CLEARED IS SAID BEFORE THE TURN WORKS
+		// (lost_copies.go), not found halfway through it.
+		if note := a.lostCopyNote(); note != "" {
+			text = text + "\n\n" + note
+		}
 		// A PERSON'S TURN OPENS ON WHAT IS RUNNING, while anything is (plandigest.go
 		// states why it is pushed rather than asked for). The digest is read here,
 		// on the person's own door, and nowhere else: a wake note, a job's ending
