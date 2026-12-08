@@ -178,20 +178,21 @@ func (h *Handler) hostedFramedWire(w http.ResponseWriter, r *http.Request, item 
 		defer cancel()
 		p.fromHost(receipt)
 	})
+	// A wire opened for a first message holds it to its project, the owner's
+	// and a guest's alike (hosted_first_turn.go).
+	admit := h.hostedTurnAdmitFor(r, item.ID)
 	if ownerWire {
 		hs.noteAsker(item.ID, owner)
 		reader := bufio.NewReader(p.client)
-		if expect, gated := hostedExpectedProject(r); gated && h.config.Store != nil {
-			if !p.gateFirstTurn(reader, func(send func() error) (string, error) { return h.admitFirstTurn(item.ID, expect, send) }) {
-				cancel()
-				return
-			}
+		if admit != nil && !p.gateFirstTurn(reader, admit) {
+			cancel()
+			return
 		}
 		_, _ = io.Copy(p.host, reader)
 	} else {
 		p.fromClient(hostedGuestLabel(v), func(method, class string) {
 			h.noteHostedGuestCall(item.ID, owner, v.Handle, method, class)
-		})
+		}, admit)
 	}
 	cancel()
 }
@@ -283,7 +284,11 @@ func (p *hostedGuest) fromHost(receipt func([]byte)) {
 	}
 }
 
-func (p *hostedGuest) fromClient(label string, forwarding func(method, class string)) {
+// fromClient carries a guest's frames to the chat, each call only when the
+// guest's verbs allow it. admit, when set, holds the first call that starts a
+// turn and passes those verbs to where the chat is filed (hosted_first_turn.go);
+// nil holds nothing.
+func (p *hostedGuest) fromClient(label string, forwarding func(method, class string), admit hostedTurnAdmit) {
 	reader := bufio.NewReader(p.client)
 	var hello bool
 	for {
@@ -306,6 +311,7 @@ func (p *hostedGuest) fromClient(label string, forwarding func(method, class str
 		}
 		var frame remote.Frame
 		err = json.Unmarshal(line, &frame)
+		var forward func()
 		if !hello {
 			if err != nil || frame.Kind != "hello" || !rewriteHostedGuestHello(&frame, label) {
 				p.fatal(hostedGuestBadHello)
@@ -335,14 +341,28 @@ func (p *hostedGuest) fromClient(label string, forwarding func(method, class str
 				p.fatal(hostedGuestLongLine)
 				return
 			}
-			forwarding(frame.Method, class)
+			forward = func() { forwarding(frame.Method, class) }
 		}
 		// Re-encoding makes the engine receive exactly the frame whose method was checked.
 		raw, err := json.Marshal(frame)
 		if err != nil {
 			return
 		}
-		if _, err := p.host.Write(append(raw, '\n')); err != nil {
+		raw = append(raw, '\n')
+		if admit != nil && forward != nil && hostedFirstTurnMethods[frame.Method] {
+			sent, ok := p.admitTurn(frame.ID, raw, admit, forward)
+			if !ok {
+				return
+			}
+			if sent {
+				admit = nil
+			}
+			continue
+		}
+		if forward != nil {
+			forward()
+		}
+		if _, err := p.host.Write(raw); err != nil {
 			return
 		}
 	}

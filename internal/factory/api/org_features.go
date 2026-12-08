@@ -44,7 +44,9 @@ const (
 	// checks where the chat is filed, under the lock every filing takes, as
 	// the first call that starts a turn passes, and refuses that call in the
 	// words of [HostedFirstTurnMoved] when the chat is filed anywhere else.
-	// The refusal never names where it is.
+	// The refusal never names where it is. The check holds on the owner's
+	// wire and on the wire of a person the chat is shared with alike; there
+	// the call must first pass the methods their verbs allow.
 	FeatureOrgHostedFirstTurnPlace = "org_hosted_first_turn_place"
 	// FeatureOrgHostedCreateKey is a hosted chat create that is safe to send
 	// again: POST /v1/hosted/sessions?operation=<key>&client_id=<id> makes

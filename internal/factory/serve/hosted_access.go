@@ -80,14 +80,16 @@ func hostedResourceRow(id, owner string, creator acl.Principal, visibility strin
 	}
 }
 
-func (h *Handler) registerHostedChat(v Viewer, id string) (store.Resource, error) {
+// registerHostedChat registers chat id as v's. save, when set, runs inside the
+// registration's transaction, so the registration is kept only when it is.
+func (h *Handler) registerHostedChat(v Viewer, id string, save func() error) (store.Resource, error) {
 	p := v.acc.rules()
 	row := hostedResourceRow(id, v.Handle, accessPrincipal(v), p.Visibility(store.SessionKind), h.clock())
 	var grant *acl.Grant
 	if row.Visibility == acl.Org {
 		grant = orgDefaultGrant(p, row.Resource, row.CreatedAt)
 	}
-	return row, h.config.Store.RegisterResource(row, grant, p.Rev, nil)
+	return row, h.config.Store.RegisterResource(row, grant, p.Rev, save)
 }
 
 func (h *Handler) backfillHostedChat(id, owner, created string) (store.Resource, error) {

@@ -179,3 +179,143 @@ func TestHostedFirstMessageGoesOnlyWhereItWasWrittenFor(t *testing.T) {
 		}
 	})
 }
+
+// A FIRST MESSAGE IS HELD ON A SHARED WIRE AS ON THE OWNER'S. A person the
+// chat is shared with to run it, who read where it is filed from their own
+// list, has their first message reach the chat once while the chat is still
+// there; a move after that read, one still in progress, or one into a project
+// they cannot see, holds it with the same refusal the owner reads, and nothing
+// reaches the chat. A call their verbs refuse is refused as always, and a
+// message they may not send is never let through by the placement check.
+func TestHostedFirstMessageIsHeldOnASharedRunWire(t *testing.T) {
+	rg := newHostedRig(t)
+	opened := recordGuestHostWires(rg)
+	srv := httptest.NewServer(rg.h)
+	t.Cleanup(srv.Close)
+	// abir and santosh are both in Platform, which owns the projects the
+	// chat is filed in; mia is not, and abir's private project is his alone.
+	platform := &api.WorkstreamOwner{Kind: "team", ID: "tm_platform"}
+	checkout := rg.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Checkout", Owner: platform})
+	billing := rg.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Billing", Owner: platform})
+	secret := rg.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Secret", Private: true})
+	shared := func(project string) string {
+		t.Helper()
+		var out struct{ ID, Workstream string }
+		rg.do(t, "abir", http.MethodPost, hostedSessionsPath+"?workstream="+project, -1, nil, http.StatusCreated, &out)
+		hostedGrant(t, rg, "abir", out.ID, "santosh", "edit")
+		hostedGrant(t, rg, "abir", out.ID, "mia", "view")
+		return out.ID
+	}
+	fileIn := func(chat, project string) {
+		t.Helper()
+		rg.do(t, "abir", http.MethodPost, hostedSessionsPath+"/"+chat+"/project", -1, map[string]string{"project": project}, http.StatusOK, nil)
+	}
+	// listed is where santosh's own list files the chat: what his window
+	// holds its first message to.
+	listed := func(who, chat string) string {
+		t.Helper()
+		var list struct {
+			Shared []struct{ ID, Workstream string }
+		}
+		rg.do(t, who, http.MethodGet, hostedSessionsPath, -1, nil, http.StatusOK, &list)
+		for _, row := range list.Shared {
+			if row.ID == chat {
+				return row.Workstream
+			}
+		}
+		t.Fatalf("%s's list does not show %s", who, chat)
+		return ""
+	}
+	wantCall := func(t *testing.T, host guestHostWire, id uint64) {
+		t.Helper()
+		if got := guestFrame(t, guestHostLine(t, host)); got.ID != id || got.Method != remote.MethodFollowUp {
+			t.Fatalf("the chat received %+v, want call %d", got, id)
+		}
+	}
+
+	t.Run("a chat that stays where it was read takes the first message once", func(t *testing.T) {
+		chat := shared(checkout.ID)
+		expect := listed("santosh", chat)
+		if expect != checkout.ID {
+			t.Fatalf("santosh's list files the chat in %q", expect)
+		}
+		client, host := firstTurnDial(t, srv, rg, opened, "santosh", chat, expect)
+		guestWrite(t, client, firstTurnLine)
+		wantCall(t, host, 7)
+		guestWrite(t, client, strings.Replace(firstTurnLine, `"id":7`, `"id":8`, 1))
+		wantCall(t, host, 8)
+		firstTurnQuiet(t, host)
+	})
+
+	t.Run("a chat moved after the list read is sent nothing", func(t *testing.T) {
+		chat := shared(checkout.ID)
+		expect := listed("santosh", chat)
+		fileIn(chat, billing.ID)
+		client, host := firstTurnDial(t, srv, rg, opened, "santosh", chat, expect)
+		guestWrite(t, client, firstTurnLine)
+		if words := firstTurnRefused(t, client); words != api.HostedFirstTurnMoved {
+			t.Fatalf("refused with %q", words)
+		}
+		// A read still goes, and the message stays held.
+		guestWrite(t, client, guestCall(9, remote.MethodTranscript))
+		if got := guestFrame(t, guestHostLine(t, host)); got.Method != remote.MethodTranscript {
+			t.Fatalf("the read reached the chat as %+v", got)
+		}
+		guestWrite(t, client, firstTurnLine)
+		if words := firstTurnRefused(t, client); words != api.HostedFirstTurnMoved {
+			t.Fatalf("the second try was refused with %q", words)
+		}
+		firstTurnQuiet(t, host)
+	})
+
+	t.Run("a move in progress holds the message, which then goes or is refused", func(t *testing.T) {
+		for _, moved := range []bool{true, false} {
+			chat := shared(checkout.ID)
+			client, host := firstTurnDial(t, srv, rg, opened, "santosh", chat, listed("santosh", chat))
+			unlock := rg.h.hostedPlacementLock(chat)
+			guestWrite(t, client, firstTurnLine)
+			firstTurnQuiet(t, host)
+			if moved {
+				if _, err := rg.st.SetHostedProject(chat, billing.ID); err != nil {
+					unlock()
+					t.Fatal(err)
+				}
+			}
+			unlock()
+			if moved {
+				if words := firstTurnRefused(t, client); words != api.HostedFirstTurnMoved {
+					t.Fatalf("refused with %q", words)
+				}
+				firstTurnQuiet(t, host)
+			} else {
+				wantCall(t, host, 7)
+			}
+		}
+	})
+
+	t.Run("a chat moved into a project the guest cannot see is sent nothing and the project is not named", func(t *testing.T) {
+		chat := shared("")
+		expect := listed("santosh", chat)
+		fileIn(chat, secret.ID)
+		if now := listed("santosh", chat); now != "" {
+			t.Fatalf("santosh reads the hidden project %q", now)
+		}
+		client, host := firstTurnDial(t, srv, rg, opened, "santosh", chat, expect)
+		guestWrite(t, client, firstTurnLine)
+		words := firstTurnRefused(t, client)
+		if words != api.HostedFirstTurnMoved || strings.Contains(words, secret.ID) || strings.Contains(words, secret.Name) {
+			t.Fatalf("refused with %q", words)
+		}
+		firstTurnQuiet(t, host)
+	})
+
+	t.Run("a guest who may not send is refused by their verbs, never let through", func(t *testing.T) {
+		chat := shared(checkout.ID)
+		client, host := firstTurnDial(t, srv, rg, opened, "mia", chat, checkout.ID)
+		guestWrite(t, client, firstTurnLine)
+		if words := firstTurnRefused(t, client); words != hostedGuestNeedsRun {
+			t.Fatalf("a viewer's first message was refused with %q", words)
+		}
+		firstTurnQuiet(t, host)
+	})
+}

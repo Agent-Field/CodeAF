@@ -27,6 +27,13 @@ import (
 // anywhere else refuses that call in one sentence that never says where
 // (api.HostedFirstTurnMoved), and nothing reaches the chat. Every frame after
 // it passes untouched, as on any other wire.
+//
+// THE SAME CHECK HOLDS ON EVERY WIRE THAT CAN START A TURN. A person whose
+// chat is shared with them (a guest's wire, hostedGuest.fromClient) is held
+// exactly as the owner is (gateFirstTurn): their call must first pass the
+// methods their verbs allow, and only a call that would reach the chat is then
+// checked against where the chat is filed, under the same lock. A call their
+// verbs refuse is refused as always and leaves the message still held.
 
 // hostedPlacementStripes is how many locks the chats' placements share. A
 // filing and a first message on one chat always take the same one; two chats
@@ -102,10 +109,24 @@ func (h *Handler) admitFirstTurn(id, expect string, send func() error) (string, 
 	return "", send()
 }
 
+// hostedTurnAdmit sends a call that starts a turn only where it may go: it is
+// admitFirstTurn bound to one chat and the project its window expects.
+type hostedTurnAdmit func(send func() error) (string, error)
+
+// hostedTurnAdmitFor is the check a wire opened with ?expect_project= holds
+// its first turn to, and nil for a wire that holds nothing.
+func (h *Handler) hostedTurnAdmitFor(r *http.Request, id string) hostedTurnAdmit {
+	expect, gated := hostedExpectedProject(r)
+	if !gated || h.config.Store == nil {
+		return nil
+	}
+	return func(send func() error) (string, error) { return h.admitFirstTurn(id, expect, send) }
+}
+
 // gateFirstTurn carries a window's frames to the chat until the first call
 // that starts a turn has been admitted (admit), answering each refused one
 // itself. It answers false when the wire ended on the way.
-func (p *hostedGuest) gateFirstTurn(reader *bufio.Reader, admit func(send func() error) (string, error)) bool {
+func (p *hostedGuest) gateFirstTurn(reader *bufio.Reader, admit hostedTurnAdmit) bool {
 	for {
 		line, err := readHostedGuestLine(reader, hostedGuestHostLineCap)
 		if errors.Is(err, errHostedGuestLineCap) {
@@ -121,28 +142,43 @@ func (p *hostedGuest) gateFirstTurn(reader *bufio.Reader, admit func(send func()
 			}
 			continue
 		}
-		words, err := admit(func() error {
-			if conn, ok := p.host.(interface{ SetWriteDeadline(time.Time) error }); ok {
-				_ = conn.SetWriteDeadline(time.Now().Add(hostedFirstTurnWrite))
-				defer func() { _ = conn.SetWriteDeadline(time.Time{}) }()
-			}
-			_, err := p.host.Write(line)
-			return err
-		})
-		if err != nil {
+		sent, ok := p.admitTurn(frame.ID, line, admit, nil)
+		if !ok {
 			return false
 		}
-		if words == "" {
+		if sent {
 			return true
 		}
-		result := struct {
-			Kind  string `json:"kind"`
-			ID    uint64 `json:"id"`
-			Error string `json:"error"`
-		}{"result", frame.ID, words}
-		raw, _ := json.Marshal(result)
-		if p.writeClient(append(raw, '\n')) != nil {
-			return false
-		}
 	}
+}
+
+// admitTurn sends line, a call that starts a turn, through admit, after
+// before (nil for nothing) and within a bounded write while the chat's
+// filings wait. A refused call is answered to the window with admit's words.
+// sent says the call went; ok is false when the wire ended on the way.
+func (p *hostedGuest) admitTurn(id uint64, line []byte, admit hostedTurnAdmit, before func()) (sent, ok bool) {
+	words, err := admit(func() error {
+		if before != nil {
+			before()
+		}
+		if conn, ok := p.host.(interface{ SetWriteDeadline(time.Time) error }); ok {
+			_ = conn.SetWriteDeadline(time.Now().Add(hostedFirstTurnWrite))
+			defer func() { _ = conn.SetWriteDeadline(time.Time{}) }()
+		}
+		_, err := p.host.Write(line)
+		return err
+	})
+	if err != nil {
+		return false, false
+	}
+	if words == "" {
+		return true, true
+	}
+	result := struct {
+		Kind  string `json:"kind"`
+		ID    uint64 `json:"id"`
+		Error string `json:"error"`
+	}{"result", id, words}
+	raw, _ := json.Marshal(result)
+	return false, p.writeClient(append(raw, '\n')) == nil
 }
