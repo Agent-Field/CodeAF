@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/cell"
@@ -588,6 +589,80 @@ func deleteChildResources(tx *sql.Tx, parentID string) error {
 	}
 	for _, ref := range children {
 		if err := deleteResource(tx, ref.Kind, ref.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ErrAccessChanged refuses a batch whose grounds no longer hold: a grant it
+// expects or removes is gone or has lapsed, or (checked by the caller inside
+// the same save) a legacy share is not what it expects. Nothing is written.
+var ErrAccessChanged = errors.New("who has access to this item changed since you read it; read it again")
+
+// AccessBatch is grant writes on one resource that land together or not at
+// all, each only while what it was worked out from still stands: every grant
+// named in Present or Remove is still stored on Resource and live.
+type AccessBatch struct {
+	Resource  acl.Resource
+	Parent    *acl.Resource
+	PolicyRev int
+	Now       func() time.Time
+	Present   []string
+	Add       []acl.Grant
+	Remove    []string
+}
+
+// WriteAccessBatch writes b in one transaction and answers the grants it
+// added, with their ids. With edit, the batch rides inside that workstream
+// save (EditWorkstreams): edit sees the workstreams as they stand inside the
+// same transaction, so a condition on a legacy share it checks there holds
+// for the grant writes too, and an error from either writes nothing.
+func (st *Store) WriteAccessBatch(b AccessBatch, edit func(all factory.OrgWorkstreams) ([]string, error)) ([]acl.Grant, factory.OrgWorkstreams, error) {
+	added := slices.Clone(b.Add)
+	apply := func(tx *sql.Tx) error { return st.applyAccessBatch(tx, b, added) }
+	if edit == nil {
+		return added, nil, st.wsTx(apply)
+	}
+	all, err := st.editWorkstreams(true, edit, nil, 0, apply)
+	return added, all, err
+}
+
+func (st *Store) applyAccessBatch(tx *sql.Tx, b AccessBatch, added []acl.Grant) error {
+	if err := checkPolicyRev(tx, b.PolicyRev); err != nil {
+		return err
+	}
+	now := b.Now()
+	for _, id := range append(slices.Clone(b.Present), b.Remove...) {
+		var n int
+		err := tx.QueryRow(`SELECT COUNT(*) FROM grants WHERE id = ? AND resource_kind = ? AND resource_id = ? AND (expires_at IS NULL OR expires_at > ?)`,
+			id, b.Resource.Kind, b.Resource.ID, accessTime(now)).Scan(&n)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrAccessChanged
+		}
+	}
+	if len(added) > 0 {
+		if err := st.checkGrantTarget(tx, b.Resource, b.Parent); err != nil {
+			return err
+		}
+		last, err := grantSweepWatermark(tx)
+		if err != nil {
+			return err
+		}
+		for i := range added {
+			if at := added[i].ExpiresAt; at != nil && (!now.Before(*at) || !time.UnixMilli(last).Before(*at)) {
+				return ErrGrantExpiry
+			}
+			if err := st.insertGrant(tx, &added[i]); err != nil {
+				return err
+			}
+		}
+	}
+	for _, id := range b.Remove {
+		if _, err := tx.Exec(`DELETE FROM grants WHERE id = ?`, id); err != nil {
 			return err
 		}
 	}

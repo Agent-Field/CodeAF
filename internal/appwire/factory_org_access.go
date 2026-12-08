@@ -29,6 +29,7 @@ import (
 //	factory.org_grant_add       OrgGrantParams          -> the grant             POST   /v1/resources/{kind}/{id}/grants
 //	factory.org_grant_preview   OrgGrantParams          -> {gains, loses, ...}   POST   /v1/resources/{kind}/{id}/grants/preview
 //	factory.org_grant_remove    OrgGrantRemoveParams    -> {}                    DELETE /v1/resources/{kind}/{id}/grants/{grant}
+//	factory.org_access_batch    OrgAccessBatchParams    -> {added, removed}      POST   /v1/resources/{kind}/{id}/grants/batch
 //	factory.org_transcript      OrgTranscriptParams     -> the transcript        GET    /v1/resources/{kind}/{id}/transcript
 //	factory.org_move            OrgMoveParams           -> {resource, dropped}   POST   /v1/resources/{kind}/{id}/move
 //
@@ -43,6 +44,12 @@ import (
 
 // FeatureOrgAccess is the hello word, exactly as the desk reads it.
 const FeatureOrgAccess = "org_access"
+
+// FeatureOrgAccessBatch is the hello word for factory.org_access_batch: one
+// conditional write of grants and a workstream's shares that lands whole or
+// not at all (api.FeatureOrgAccessBatch). A server that answers the route
+// lists the same word in GET /v1/features; an older one answers 404.
+const FeatureOrgAccessBatch = api.FeatureOrgAccessBatch
 
 // FeatureOrgResource is the hello word for factory.org_resource: one
 // resource read with the caller's own my_role and my_verbs on it. Only the
@@ -101,6 +108,21 @@ type OrgGrantRemoveParams struct {
 	Grant string `json:"grant"`
 }
 
+// OrgAccessBatchParams is one conditional access write on a resource
+// (api.GrantBatch): what must still hold, the grants to add and remove, and
+// on a workstream the shares of the subjects it names.
+type OrgAccessBatchParams struct {
+	OrgResourceParams
+	Expect []api.GrantExpect `json:"expect,omitempty"`
+	Add    []OrgGrantParams  `json:"add,omitempty"`
+	Remove []string          `json:"remove,omitempty"`
+	Shares []api.ShareSet    `json:"shares,omitempty"`
+}
+
+// orgAccessBatchMost is the most entries a batch carries in each list; the
+// server refuses more.
+const orgAccessBatchMost = 100
+
 // OrgMoveParams moves a resource into another space; To is the id of the
 // workstream, or of the caller's own space.
 type OrgMoveParams struct {
@@ -155,6 +177,7 @@ func withFactoryOrgAccessFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgAccess)
 		hello = withFeature(hello, FeatureOrgResource)
+		hello = withFeature(hello, FeatureOrgAccessBatch)
 		hello = withFeature(hello, api.FeatureConversationShareList)
 		hello = withFeature(hello, api.FeatureChatMoveOutputs)
 	}
@@ -206,6 +229,64 @@ func init() {
 			return OrgRequest{}, err
 		}
 		return OrgRequest{Method: http.MethodDelete, Path: path + "/grants/" + url.PathEscape(grant)}, nil
+	})
+	methods["factory.org_access_batch"] = orgMethod[OrgAccessBatchParams, json.RawMessage]("factory.org_access_batch", func(p OrgAccessBatchParams) (OrgRequest, error) {
+		path, err := orgResourcePath(p.OrgResourceParams)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if len(p.Expect) > orgAccessBatchMost || len(p.Add) > orgAccessBatchMost || len(p.Remove) > orgAccessBatchMost || len(p.Shares) > orgAccessBatchMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "a batch names at most 100 of each")
+		}
+		body := map[string]any{}
+		expect := make([]api.GrantExpect, 0, len(p.Expect))
+		for _, e := range p.Expect {
+			kind, id := strings.TrimSpace(e.Subject.Kind), strings.TrimSpace(e.Subject.ID)
+			if !orgKindPattern.MatchString(kind) || id == "" || !plainText(id, 128) {
+				return OrgRequest{}, Errorf(CodeBadParams, "expect.subject is a person, a team, a service or org")
+			}
+			for _, g := range e.Grants {
+				if _, err := orgSegment("expect.grants", g); err != nil {
+					return OrgRequest{}, err
+				}
+			}
+			if e.Share != nil && *e.Share != "" && !plainText(*e.Share, 64) {
+				return OrgRequest{}, Errorf(CodeBadParams, "expect.share is a role or empty")
+			}
+			e.Subject.Kind, e.Subject.ID = kind, id
+			expect = append(expect, e)
+		}
+		if len(expect) > 0 {
+			body["expect"] = expect
+		}
+		if len(p.Add) > 0 {
+			adds := make([]map[string]any, 0, len(p.Add))
+			for _, a := range p.Add {
+				add, err := orgGrantBody(a)
+				if err != nil {
+					return OrgRequest{}, err
+				}
+				adds = append(adds, add)
+			}
+			body["add"] = adds
+		}
+		if len(p.Remove) > 0 {
+			for _, g := range p.Remove {
+				if _, err := orgSegment("remove", g); err != nil {
+					return OrgRequest{}, err
+				}
+			}
+			body["remove"] = p.Remove
+		}
+		if len(p.Shares) > 0 {
+			for _, s := range p.Shares {
+				if (s.Kind != "person" && s.Kind != "team") || strings.TrimSpace(s.ID) == "" || !plainText(s.ID, 128) || (s.Role != "" && !plainText(s.Role, 64)) {
+					return OrgRequest{}, Errorf(CodeBadParams, "shares are a person or team, by id, at a role or \"\"")
+				}
+			}
+			body["shares"] = p.Shares
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/grants/batch", Body: body}, nil
 	})
 	methods["factory.org_transcript"] = orgMethod[OrgTranscriptParams, json.RawMessage]("factory.org_transcript", func(p OrgTranscriptParams) (OrgRequest, error) {
 		path, err := orgResourcePath(p.OrgResourceParams)

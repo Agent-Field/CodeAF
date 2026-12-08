@@ -1,0 +1,166 @@
+package serve
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+// heldOn lists a workstream's shares and stored grants as words, sorted: who,
+// how, which role.
+func heldOn(t *testing.T, o *wsOrg, id string) []string {
+	t.Helper()
+	var listed api.ResourceGrants
+	o.do(t, "santosh", "GET", accessWorkstreamPath(id)+"/grants", -1, nil, 200, &listed)
+	out := []string{}
+	for _, g := range listed.Grants {
+		if g.Source == "owner" {
+			continue
+		}
+		out = append(out, g.Source+" "+g.Subject.Kind+":"+g.Subject.ID+"="+g.Role)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func shareTo(role string) *string { return &role }
+
+// ONE BATCH, ONE TRANSACTION: a grant added, another removed and a share set
+// land together, and the answer names the grant it stored.
+func TestAccessBatchWritesItsGrantsAndSharesTogether(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	grants := accessWorkstreamPath(ws.ID) + "/grants"
+	var mia acl.Grant
+	o.do(t, "santosh", "POST", grants, -1, personGrant("mia", "view"), 201, &mia)
+
+	var done api.GrantBatchDone
+	o.do(t, "santosh", "POST", grants+"/batch", -1, api.GrantBatch{
+		Expect: []api.GrantExpect{{Subject: acl.Subject{Kind: "person", ID: "mia"}, Grants: []string{mia.ID}, Share: shareTo("")}},
+		Add:    []api.GrantNew{personGrant("abir", "comment")},
+		Remove: []string{mia.ID},
+		Shares: []api.ShareSet{{Kind: "person", ID: "mia", Role: "edit"}},
+	}, 200, &done)
+	if len(done.Added) != 1 || done.Added[0].ID == "" || done.Added[0].Subject.ID != "abir" || !slices.Equal(done.Removed, []string{mia.ID}) {
+		t.Fatalf("answer = %+v", done)
+	}
+	if got, want := heldOn(t, o, ws.ID), []string{"grant person:abir=comment", "share person:mia=edit"}; !slices.Equal(got, want) {
+		t.Fatalf("held = %v, want %v", got, want)
+	}
+	var features api.Features
+	o.do(t, "santosh", "GET", "/v1/features", -1, nil, 200, &features)
+	if !slices.Contains(features.Features, api.FeatureOrgAccessBatch) {
+		t.Fatalf("features lack %s: %v", api.FeatureOrgAccessBatch, features.Features)
+	}
+}
+
+// AN UNDO IS HELD TO WHAT IT WAS WORKED OUT FROM WHERE IT IS WRITTEN: Abir's
+// share was lowered to a grant; the Undo puts the share back and removes the
+// grant, expecting the grant still there. Another admin revokes that grant
+// between the Undo's read and its write: the batch is refused and nothing of
+// it lands, so no older access comes back.
+func TestAccessBatchRefusesAnUndoWhoseReplacementWasRevoked(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	grants := accessWorkstreamPath(ws.ID) + "/grants"
+	var lowered acl.Grant
+	o.do(t, "santosh", "POST", grants, -1, personGrant("abir", "comment"), 201, &lowered)
+	// The Undo was worked out here; then the replacement is revoked.
+	o.do(t, "santosh", "DELETE", grants+"/"+lowered.ID, -1, nil, 204, nil)
+	undo := api.GrantBatch{
+		Expect: []api.GrantExpect{{Subject: acl.Subject{Kind: "person", ID: "abir"}, Grants: []string{lowered.ID}, Share: shareTo("")}},
+		Remove: []string{lowered.ID},
+		Shares: []api.ShareSet{{Kind: "person", ID: "abir", Role: "edit"}},
+	}
+	w := o.raw(t, "santosh", "POST", grants+"/batch", undo)
+	if w.Code != 412 {
+		t.Fatalf("revoked replacement: %d %s, want 412", w.Code, w.Body)
+	}
+	// The same with grants to put back and nothing to remove: refused on the expectation alone.
+	undo.Remove, undo.Shares = nil, nil
+	undo.Add = []api.GrantNew{personGrant("abir", "edit"), personGrant("abir", "full")}
+	if w := o.raw(t, "santosh", "POST", grants+"/batch", undo); w.Code != 412 {
+		t.Fatalf("revoked replacement, grants to put back: %d %s, want 412", w.Code, w.Body)
+	}
+	if got := heldOn(t, o, ws.ID); len(got) != 0 {
+		t.Fatalf("a refused batch left %v", got)
+	}
+}
+
+// A share expectation is the subject's share as it stands inside the save: one
+// someone changed since is refused.
+func TestAccessBatchRefusesWhenAShareIsNotWhatItExpects(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	grants := accessWorkstreamPath(ws.ID) + "/grants"
+	shares := []factory.Share{{Kind: "person", ID: "abir", Role: "view"}}
+	o.do(t, "santosh", "PUT", "/v1/workstreams/"+ws.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, 200, nil)
+	batch := api.GrantBatch{
+		Expect: []api.GrantExpect{{Subject: acl.Subject{Kind: "person", ID: "abir"}, Share: shareTo("edit")}},
+		Add:    []api.GrantNew{personGrant("abir", "comment")},
+	}
+	if w := o.raw(t, "santosh", "POST", grants+"/batch", batch); w.Code != 412 {
+		t.Fatalf("share expected edit, held view: %d %s", w.Code, w.Body)
+	}
+	if got, want := heldOn(t, o, ws.ID), []string{"share person:abir=view"}; !slices.Equal(got, want) {
+		t.Fatalf("held = %v, want %v", got, want)
+	}
+	batch.Expect[0].Share = shareTo("view")
+	o.do(t, "santosh", "POST", grants+"/batch", -1, batch, 200, nil)
+}
+
+// Each write is allowed as its own route allows it, and a removal of a grant
+// that is gone, or a share on an item without workstream shares, writes nothing.
+func TestAccessBatchRefusals(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	grants := accessWorkstreamPath(ws.ID) + "/grants"
+	var mia acl.Grant
+	o.do(t, "santosh", "POST", grants, -1, personGrant("mia", "view"), 201, &mia)
+	// Mia may view, not share.
+	o.do(t, "mia", "POST", grants+"/batch", -1, api.GrantBatch{Add: []api.GrantNew{personGrant("abir", "view")}}, 403, nil)
+	o.do(t, "mia", "POST", grants+"/batch", -1, api.GrantBatch{Shares: []api.ShareSet{{Kind: "person", ID: "abir", Role: "view"}}}, 403, nil)
+	// A grant to remove that is gone: nothing else of the batch lands.
+	w := o.raw(t, "santosh", "POST", grants+"/batch", api.GrantBatch{Add: []api.GrantNew{personGrant("abir", "view")}, Remove: []string{"g_gone"}})
+	if w.Code != 412 {
+		t.Fatalf("gone grant: %d %s", w.Code, w.Body)
+	}
+	o.do(t, "santosh", "POST", grants+"/batch", -1, api.GrantBatch{Remove: []string{"share:person:abir"}}, 422, nil)
+	o.do(t, "santosh", "POST", grants+"/batch", -1, api.GrantBatch{Add: []api.GrantNew{personGrant("abir", "admin")}}, 422, nil)
+	o.do(t, "santosh", "POST", grants+"/batch", -1, api.GrantBatch{Shares: []api.ShareSet{{Kind: "org", ID: "*", Role: "view"}}}, 422, nil)
+	if got, want := heldOn(t, o, ws.ID), []string{"grant person:mia=view"}; !slices.Equal(got, want) {
+		t.Fatalf("held = %v, want %v", got, want)
+	}
+	// A canvas keeps its shares on its own route.
+	cv := o.raw(t, "santosh", "POST", "/v1/resources/canvas/cv_none/grants/batch", api.GrantBatch{Shares: []api.ShareSet{{Kind: "person", ID: "abir", Role: "view"}}})
+	if cv.Code != 404 && cv.Code != 422 {
+		t.Fatalf("canvas shares: %d %s", cv.Code, cv.Body)
+	}
+}
+
+// A grant that has lapsed is gone: a batch that expects it is refused.
+func TestAccessBatchRefusesALapsedExpectedGrant(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	past := o.h.clock().Add(-time.Hour)
+	lapsed, err := o.h.config.Store.AddGrant(acl.Grant{Subject: acl.Subject{Kind: "person", ID: "abir"}, Resource: acl.Resource{Kind: ItemWorkstream, ID: ws.ID},
+		Role: "edit", GrantedBy: acl.Principal{Kind: "person", ID: "santosh"}, CreatedAt: past.Add(-time.Hour), ExpiresAt: &past})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := accessWorkstreamPath(ws.ID) + "/grants"
+	w := o.raw(t, "santosh", "POST", grants+"/batch", api.GrantBatch{
+		Expect: []api.GrantExpect{{Subject: acl.Subject{Kind: "person", ID: "abir"}, Grants: []string{lapsed.ID}}},
+		Add:    []api.GrantNew{personGrant("abir", "comment")},
+	})
+	if w.Code != 412 {
+		t.Fatalf("lapsed grant expected: %d %s", w.Code, w.Body)
+	}
+	if got := heldOn(t, o, ws.ID); len(got) != 0 {
+		t.Fatalf("held = %v", got)
+	}
+}
