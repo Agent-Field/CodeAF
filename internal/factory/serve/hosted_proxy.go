@@ -652,13 +652,20 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 	// transaction that registers the chat, or, where no store keeps a
 	// registry, before the host is asked. A key that cannot be kept makes
 	// nothing. A resumed key's row already names this chat.
+	//
+	// ONLY A KEYED CREATE TOUCHES THE KEYS. Their lock is held by keyed creates
+	// alone, so an unkeyed create has no reserve at all: it never reads the
+	// keys, which a keyed create may be loading, pruning or writing meanwhile.
 	var reserveErr error
-	reserve := func() error {
-		if kept, ok := keys.rows[keySlot]; keySlot == "" || ok && kept.Chat == id {
-			return nil
+	var reserve func() error
+	if keySlot != "" {
+		reserve = func() error {
+			if kept, ok := keys.rows[keySlot]; ok && kept.Chat == id {
+				return nil
+			}
+			reserveErr = keys.reserveLocked(keyPath, keySlot, id, intent, h.clock())
+			return reserveErr
 		}
-		reserveErr = keys.reserveLocked(keyPath, keySlot, id, intent, h.clock())
-		return reserveErr
 	}
 	var row store.Resource
 	if st != nil {
@@ -695,7 +702,7 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-	} else if reserve() != nil {
+	} else if reserve != nil && reserve() != nil {
 		revoke()
 		h.fail(w, http.StatusInternalServerError, hostedNotStarted)
 		return
