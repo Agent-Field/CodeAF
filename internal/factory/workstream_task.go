@@ -2475,6 +2475,17 @@ func JobTaskState(it Item) (string, string) {
 	return TaskUpNext, ""
 }
 
+// JobTaskStateChanged says a write moved the job's task to another state. A
+// PR that merged after a crash turns an interrupted task done with no change
+// to State, DoneHow or DoneAt (DoneAt may be set already), so readers that
+// follow jobs are told on this too, and a task never waits on its owner for
+// work that already landed.
+func JobTaskStateChanged(before, after Item) bool {
+	b, _ := JobTaskState(before)
+	a, _ := JobTaskState(after)
+	return a != b
+}
+
 // JobTaskAsk is a job's open question as its task's Ask, nil when it waits on
 // nobody. A step's question offers its own answers; any other wait is a yes or
 // no ("Yes" is the factory's recommendation).
