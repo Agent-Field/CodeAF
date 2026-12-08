@@ -136,8 +136,3 @@ func (h *Handler) fillPlanHolds(ws string, all []factory.WorkstreamTask) {
 	}
 	store.FillPlanHolds(holds, all)
 }
-
-
-func (h *Handler) startReady(w http.ResponseWriter, r *http.Request) {
-	h.fail(w, http.StatusNotImplemented, "not yet")
-}
