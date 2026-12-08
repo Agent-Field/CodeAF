@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"os"
@@ -416,16 +417,28 @@ func (h *Handler) canvasAsset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.writeCanvasAsset(w, r, c, r.PathValue("sha"), canvasActor(v))
+	if a, ok := h.openCanvasAsset(w, r, c, r.PathValue("sha"), canvasActor(v)); ok {
+		a.serve(w)
+	}
 }
 
-// writeCanvasAsset answers one asset's bytes as viewer sees the canvas: a
-// picture try its author has neither shared nor used is not found for anyone
-// else (canvas-core's privacy rule, asked through viewer_asset).
-func (h *Handler) writeCanvasAsset(w http.ResponseWriter, r *http.Request, c factory.OrgCanvas, sha, viewer string) {
+// canvasAssetFile is one asset opened for a viewer and not yet answered: whoever
+// holds it either serves it or closes it.
+type canvasAssetFile struct {
+	f          *os.File
+	mime, name string
+}
+
+// openCanvasAsset opens one asset as viewer sees the canvas: a picture try its
+// author has neither shared nor used is not found for anyone else
+// (canvas-core's privacy rule, asked through viewer_asset). It has already
+// answered, and opened nothing, when ok is false; nothing is written when ok
+// is true, so a caller can still refuse (the hosted route records the canvas
+// as the session's source between the two, hosted_canvas.go).
+func (h *Handler) openCanvasAsset(w http.ResponseWriter, r *http.Request, c factory.OrgCanvas, sha, viewer string) (*canvasAssetFile, bool) {
 	if !canvasSha.MatchString(sha) {
 		h.fail(w, http.StatusNotFound, "asset not found")
-		return
+		return nil, false
 	}
 	var a struct {
 		Mime string `json:"mime"`
@@ -433,27 +446,44 @@ func (h *Handler) writeCanvasAsset(w http.ResponseWriter, r *http.Request, c fac
 		Path string `json:"path"`
 	}
 	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_asset", "viewer": viewer, "sha": sha}, &a)) {
-		return
+		return nil, false
 	}
 	// The path canvas-core answers is inside this canvas's own folder; one
 	// that is not is never served.
 	dir := filepath.Join(h.config.Canvas.Root, c.ID) + string(filepath.Separator)
 	if !strings.HasPrefix(filepath.Clean(a.Path), dir) {
 		h.fail(w, http.StatusNotFound, "asset not found")
-		return
+		return nil, false
 	}
 	f, err := os.Open(a.Path)
-	if h.failed(w, err) {
-		return
+	if errors.Is(err, fs.ErrNotExist) {
+		h.fail(w, http.StatusNotFound, "asset not found")
+		return nil, false
 	}
-	defer f.Close()
-	w.Header().Set("Content-Type", a.Mime)
-	w.Header().Set("X-Canvas-Asset-Name", a.Name)
+	if err != nil {
+		// The error names the file's path on this server, which is not
+		// the viewer's to read.
+		h.fail(w, http.StatusInternalServerError, "the asset could not be opened")
+		return nil, false
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		h.fail(w, http.StatusNotFound, "asset not found")
+		return nil, false
+	}
+	return &canvasAssetFile{f: f, mime: a.Mime, name: a.Name}, true
+}
+
+// serve answers the opened asset's bytes and closes it.
+func (a *canvasAssetFile) serve(w http.ResponseWriter) {
+	defer a.f.Close()
+	w.Header().Set("Content-Type", a.mime)
+	w.Header().Set("X-Canvas-Asset-Name", a.name)
 	// What a viewer may fetch depends on whose picture tries are shared, so
 	// the answer is never kept.
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, f)
+	_, _ = io.Copy(w, a.f)
 }
 
 // ── writes ──

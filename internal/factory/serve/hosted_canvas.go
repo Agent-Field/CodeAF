@@ -143,9 +143,22 @@ func (h *Handler) hostedCanvasRequest(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusNotFound, "Asset not found.")
 			return
 		}
-		if h.keepHostedCanvasInputs(w, row, []factory.OrgCanvas{c}) {
-			h.writeCanvasAsset(w, r, c, sha, hostedCanvasViewer(row))
+		// THE ASSET IS OPENED BEFORE ITS CANVAS BECOMES A SOURCE. An asset
+		// canvas-core does not have, or does not show the session's
+		// viewer, or whose file cannot be opened, delivers nothing, so it
+		// records nothing: the chat's readers stay as they were. One that
+		// opened is recorded at the last access check
+		// (keepHostedCanvasInputs) before a header or a byte of it is sent,
+		// so whoever loses the canvas later loses the chat with it.
+		a, ok := h.openCanvasAsset(w, r, c, sha, hostedCanvasViewer(row))
+		if !ok {
+			return
 		}
+		if !h.keepHostedCanvasInputs(w, row, []factory.OrgCanvas{c}) {
+			a.f.Close()
+			return
+		}
+		a.serve(w)
 		return
 	}
 	h.readHostedCanvas(w, r, row, c, summary)
