@@ -34,15 +34,21 @@ import (
 // before starts were kept per account kept each under the organization and
 // its operation alone, so a profile that ran it may still hold a start whose
 // create's answer was lost, or whose chat was made and never given to the
-// window. Who tried it is unknown, so its chat is never opened from it. On a
-// server that keeps no create keys, a try of the same operation with no start
-// of its own is held as the earlier start would have held it: one whose chat
-// was made, outright, until the person chooses to start a new chat (resend);
-// one whose create's answer was lost, while the signed-in account's own list
-// shows a chat made since it began (hostedCreateMayBeMade). A server that
-// keeps create keys was sent the operation as its key, and answers for it
-// itself, so there the old start is not read. It is never written again, and
-// goes at its seven days with the rest.
+// window. Who tried it is unknown, so its chat is never opened from it, and
+// whether the server was sent its key is unknown too. A try of the same
+// operation with no start of its own is held as the earlier start would have
+// held it on a server that keeps no keys: one whose chat was made, outright,
+// until the person chooses to start a new chat (resend); one whose create's
+// answer was lost, while the signed-in account's own list shows a chat made
+// since it began (hostedCreateMayBeMade). It is never written again, and goes
+// at its seven days with the rest.
+//
+// A KEY THE SERVER NEVER SAW ANSWERS NOTHING. A server that gained create keys
+// since a start's lost try was sent without one (or a resend, sent under a key
+// of its own) has no chat under the start's key, and would make another. So a
+// lost try is kept with whether the server was sent the start's own key
+// (Keyed; a start an earlier build kept says nothing, and was not), and one
+// that was not is asked of the list first, wherever the server keeps keys now.
 
 const (
 	appHostedKeep    = 7 * 24 * time.Hour
@@ -54,13 +60,15 @@ const (
 )
 
 // appHostedCreate is one start of a hosted chat: what it asked for, when it
-// began, and the chat it made once that is known.
+// began, whether its last try was sent under the start's own key, and the
+// chat it made once that is known.
 type appHostedCreate struct {
 	Chat       string    `json:"chat,omitempty"`
 	Workstream string    `json:"workstream,omitempty"`
 	Model      string    `json:"model,omitempty"`
 	ClientID   string    `json:"client_id,omitempty"`
 	Started    time.Time `json:"started"`
+	Keyed      bool      `json:"keyed,omitempty"`
 }
 
 // sameAsk is whether a try asks for what the start it is filed under asked.
