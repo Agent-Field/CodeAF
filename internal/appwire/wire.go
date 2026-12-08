@@ -1389,7 +1389,45 @@ type CreateAsk struct {
 	// does not release the first turn. Wire callers cannot supply executable hooks.
 	BeforeStart func(Agent) error `json:"-"`
 
-	Org             string                      `json:"org,omitempty"`
+	Workstream string `json:"workstream,omitempty"`
+	Org        string `json:"org,omitempty"`
+	// Chat is a chat on Org's server that an earlier agents.create made
+	// before its first message failed ([HostedChatMade]). This create makes
+	// none: it attaches to that chat and sends the first message there,
+	// unless the chat already holds or waits on a message with ClientID,
+	// which it then requires. Workstream is the project the first create
+	// asked for ("" for none): the chat must be filed there now, by the
+	// server's own list, or nothing is attached or sent (a Misplaced
+	// [HostedChatMade]). Model is the made chat's and is not sent again.
+	Chat string `json:"chat,omitempty"`
+	// Resend sends the first message to Chat again although the chat's host
+	// keeps no message ids and cannot say whether the earlier send arrived
+	// ([HostedChatMade.Unconfirmed]). Only a person's deliberate choice sets
+	// it, after the chat was opened to look.
+	Resend bool `json:"resend,omitempty"`
+	// Unconfirmed is the caller's own word, from an earlier failure's
+	// [HostedChatMade.Unconfirmed], that the first message may already have
+	// reached Chat. The engine then never sends it again on its own, after a
+	// restart as much as before one: only Resend does.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	// Operation names one logical start of a chat on Org's server across its
+	// tries (at most 200 printable characters); with none, ClientID names it.
+	// A try under the same name makes no second chat: it is given the chat an
+	// earlier try made, on a server that keeps create keys
+	// (api.FeatureOrgHostedCreateKey) or by this engine's own record, and on
+	// an older server a try whose earlier create may have been made is
+	// answered [HostedCreateUnconfirmed] rather than made again. With Resend
+	// and no Chat it makes a new chat all the same.
+	Operation string `json:"operation,omitempty"`
+	// Caller is the account the start was tried as: the handle Org's server
+	// named for the person's sign-in when the caller last asked (hello
+	// agents.hosted.caller). The engine asks the server who its own sign-in
+	// is, with that very sign-in, before it looks up its record of the start,
+	// and again whenever the sign-in it opens the chat's wire with is not the
+	// one it asked with. Another account is refused ([HostedCallerChanged])
+	// and nothing is made or sent; a refreshed sign-in for the same account
+	// goes on. Absent asks nothing.
+	Caller          string                      `json:"caller,omitempty"`
 	Models          *session.ConversationModels `json:"models,omitempty"`
 	AutomaticModels *bool                       `json:"automatic_models,omitempty"`
 	Workspace       string                      `json:"workspace"`

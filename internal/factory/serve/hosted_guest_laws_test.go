@@ -24,6 +24,8 @@ import (
 // hostedWiderThanPersonal are the methods a member holding the verb may call in a hosted chat while a person's own
 // computer, even with typing on, may not. Each differs for a reason of context.
 var hostedWiderThanPersonal = map[string]string{
+	remote.MethodSessionFiles:    "The organization can share the session workspace by explicit grant.",
+	remote.MethodSessionFileRead: "The organization can share workspace files by explicit grant.",
 	// Reading: a member reads what the owner chose to share, and nothing else holds the history for them. The personal law
 	// keeps the whole transcript on the computer that runs the chat and serves it a page at a time (Transcript.Page).
 	remote.MethodTranscript:   "view: the whole transcript is how a member's window opens",

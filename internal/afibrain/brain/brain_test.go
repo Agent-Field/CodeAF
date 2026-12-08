@@ -238,7 +238,7 @@ func TestChannelsListEmptyLineWhenNoChannels(t *testing.T) {
 	defer st.Close()
 	b := brain.New(brain.Deps{Store: st, Topics: topics.New(st)})
 	l, err := b.Channels(ctx, personal, wire.ChannelsListParams{})
-	if err != nil || len(l.Channels) != 0 || l.EmptyLine != "Afi opens channels as things come up" {
+	if err != nil || len(l.Channels) != 0 || l.EmptyLine != brain.EmptyChannelsLine || !strings.HasPrefix(l.EmptyLine, "A channel gathers what Afi follows for you") {
 		t.Fatalf("empty list %+v %v", l, err)
 	}
 }

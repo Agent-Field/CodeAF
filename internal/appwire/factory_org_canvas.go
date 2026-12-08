@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── AN ORGANIZATION'S CANVASES ─────────────────────────────────────────────
@@ -37,6 +39,20 @@ const FeatureOrgCanvases = "org_canvases"
 // workstream a canvas row names). An engine without it would drop the field
 // and make the person's own canvas, so the desk sends it only on this word.
 const FeatureOrgWorkstreamCanvases = "org_workstream_canvases"
+
+// FeatureOrgCanvasCommand is the hello word for factory.org_canvas_command:
+// a `canvas` command line run in an organization workstream, so the desk's
+// Afi draws an organization window's canvases there and not on the laptop.
+// A server that answers the route lists the same word in GET /v1/features.
+const FeatureOrgCanvasCommand = api.FeatureOrgCanvasCommand
+
+// FeatureOrgCanvasReply is the hello word for `doc-reply` through
+// factory.org_canvas_command: Afi answers a comment on an organization
+// canvas in the comment's own thread. The engine only carries the command
+// line, so the word says this engine knows the verb is worth sending; the
+// organization's server says the same word in GET /v1/features when its door
+// takes it, and an older server refuses the verb as not available.
+const FeatureOrgCanvasReply = api.FeatureOrgCanvasReply
 
 // orgCanvasAnswerMost is the most one canvas answer may be: a whole canvas's
 // snapshot or op log, or one asset, is larger than a workstream.
@@ -159,13 +175,16 @@ type OrgCanvasMarkParams struct {
 }
 
 // OrgCanvasSharesParams sets who a canvas is shared with, and optionally its
-// owner and whether it is private (full).
+// owner and whether it is private (full). Expect, when sent
+// (FeatureOrgSharesExpect), holds the whole save to grants on the canvas, as a
+// batch's expect does (without share).
 type OrgCanvasSharesParams struct {
 	OrgConn
-	ID      string     `json:"id"`
-	Shares  []OrgShare `json:"shares"`
-	Owner   *OrgOwner  `json:"owner,omitempty"`
-	Private *bool      `json:"private,omitempty"`
+	ID      string            `json:"id"`
+	Shares  []OrgShare        `json:"shares"`
+	Owner   *OrgOwner         `json:"owner,omitempty"`
+	Private *bool             `json:"private,omitempty"`
+	Expect  []api.GrantExpect `json:"expect,omitempty"`
 }
 
 // OrgCanvasImportAsset is one asset of a canvas moving in.
@@ -187,6 +206,18 @@ type OrgCanvasImportParams struct {
 	Owner       *OrgOwner              `json:"owner,omitempty"`
 	Shares      []OrgShare             `json:"shares,omitempty"`
 	Private     bool                   `json:"private,omitempty"`
+}
+
+// OrgCanvasCommandParams runs one `canvas` command line in an organization
+// workstream for the caller (the desk's Afi in an organization window): Args
+// are the words after `canvas`, Input its stdin, Files the files it names.
+// The server answers {output}.
+type OrgCanvasCommandParams struct {
+	OrgConn
+	Workstream string            `json:"workstream"`
+	Args       []string          `json:"args"`
+	Input      string            `json:"input,omitempty"`
+	Files      map[string]string `json:"files,omitempty"`
 }
 
 // OrgCanvasAssetParams names one asset of one canvas.
@@ -235,6 +266,8 @@ func withFactoryOrgCanvasFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgCanvases)
 		hello = withFeature(hello, FeatureOrgCanvasWriter)
 		hello = withFeature(hello, FeatureOrgWorkstreamCanvases)
+		hello = withFeature(hello, FeatureOrgCanvasCommand)
+		hello = withFeature(hello, FeatureOrgCanvasReply)
 	}
 	return hello
 }
@@ -382,11 +415,16 @@ func init() {
 				return OrgRequest{}, err
 			}
 		}
+		expect, err := orgGrantExpects(p.Expect)
+		if err != nil {
+			return OrgRequest{}, err
+		}
 		body := struct {
-			Shares  []OrgShare `json:"shares"`
-			Owner   *OrgOwner  `json:"owner,omitempty"`
-			Private *bool      `json:"private,omitempty"`
-		}{shares, p.Owner, p.Private}
+			Shares  []OrgShare        `json:"shares"`
+			Owner   *OrgOwner         `json:"owner,omitempty"`
+			Private *bool             `json:"private,omitempty"`
+			Expect  []api.GrantExpect `json:"expect,omitempty"`
+		}{shares, p.Owner, p.Private, expect}
 		return OrgRequest{Method: http.MethodPut, Path: path + "/shares", Body: body}, nil
 	})
 	methods["factory.org_canvas_import"] = orgMethod[OrgCanvasImportParams, json.RawMessage]("factory.org_canvas_import", func(p OrgCanvasImportParams) (OrgRequest, error) {
@@ -427,6 +465,23 @@ func init() {
 			Private     bool                   `json:"private,omitempty"`
 		}{p.Title, p.Snapshot, p.Assets, strings.TrimSpace(p.FromLocalID), p.Owner, shares, p.Private}
 		return OrgRequest{Method: http.MethodPost, Path: "/v1/canvases/import", Body: body, MaxAnswer: orgCanvasAnswerMost}, nil
+	})
+	methods["factory.org_canvas_command"] = orgMethod[OrgCanvasCommandParams, json.RawMessage]("factory.org_canvas_command", func(p OrgCanvasCommandParams) (OrgRequest, error) {
+		path, err := orgWorkstreamPath(p.Workstream)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if len(p.Args) == 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "args are the words after canvas")
+		}
+		body := map[string]any{"args": p.Args}
+		if p.Input != "" {
+			body["input"] = p.Input
+		}
+		if len(p.Files) > 0 {
+			body["files"] = p.Files
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/canvas/command", Body: body, MaxAnswer: orgCanvasAnswerMost}, nil
 	})
 	methods["factory.org_canvas_asset_get"] = orgBytesMethod("factory.org_canvas_asset_get")
 	methods["factory.org_canvas_asset_put"] = orgMethod[OrgCanvasAssetPutParams, json.RawMessage]("factory.org_canvas_asset_put", func(p OrgCanvasAssetPutParams) (OrgRequest, error) {

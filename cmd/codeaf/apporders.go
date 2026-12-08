@@ -484,6 +484,30 @@ func (b *appBackend) NotNowOrder(id string) error {
 	return nil
 }
 
+// DeleteOrder takes an order away for good, whatever its state, with its runs'
+// history ([automation.Store.Delete]). A proposal card still up is answered
+// with the person's no, as Not now answers it.
+func (b *appBackend) DeleteOrder(id string) error {
+	store, err := b.ordersOf()
+	if err != nil {
+		return err
+	}
+	a, err := store.Get(id)
+	if err != nil {
+		return orderError(err)
+	}
+	if a.Status == automation.StatusProposed {
+		if agent, ask, q, found := b.proposalCard(id); found {
+			_ = b.AnswerAsk(agent, ask, appOptionOfKey(q, session.AutomationNoKey), "")
+		}
+	}
+	if err := store.Delete(id); err != nil && !errors.Is(err, automation.ErrNotFound) {
+		return orderError(err)
+	}
+	b.emit.Emit(appwire.EventOrderRemoved, appwire.OrderRemoved{ID: id})
+	return nil
+}
+
 // ChangeOrder saves the person's edits.
 func (b *appBackend) ChangeOrder(id string, edits appwire.OrderEdits) (appwire.Order, error) {
 	store, err := b.ordersOf()

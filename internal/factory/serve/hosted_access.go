@@ -61,9 +61,13 @@ func (h *Handler) hostedStartItem(id, owner string) Item {
 	return h.resourceItem(row, factory.OrgWorkstream{})
 }
 
-// hostedRegistration only accepts parentless person-owned hosted chats because other session resources live elsewhere.
+// hostedRegistration says a registry row is a hosted chat's: person-owned,
+// with a hosted id. The project it is filed in is a link kept beside the
+// registry (hosted_project.go), so its row has no parent; a workstream parent
+// an earlier build wrote is still a hosted chat until the server adopts it
+// (adoptHostedPlacements), and nothing reads that parent.
 func hostedRegistration(row store.Resource) bool {
-	return row.Parent == (acl.Resource{}) && row.Owner.Kind == "person" && row.Owner.ID != "" && hostedIDForm.MatchString(row.ID)
+	return (row.Parent == (acl.Resource{}) || row.Parent.Kind == ItemWorkstream && safeWorkstreamFolder(row.Parent.ID)) && row.Owner.Kind == "person" && row.Owner.ID != "" && hostedIDForm.MatchString(row.ID)
 }
 
 func hostedResourceRow(id, owner string, creator acl.Principal, visibility string, at time.Time) store.Resource {
@@ -76,14 +80,16 @@ func hostedResourceRow(id, owner string, creator acl.Principal, visibility strin
 	}
 }
 
-func (h *Handler) registerHostedChat(v Viewer, id string) (store.Resource, error) {
+// registerHostedChat registers chat id as v's. save, when set, runs inside the
+// registration's transaction, so the registration is kept only when it is.
+func (h *Handler) registerHostedChat(v Viewer, id string, save func() error) (store.Resource, error) {
 	p := v.acc.rules()
 	row := hostedResourceRow(id, v.Handle, accessPrincipal(v), p.Visibility(store.SessionKind), h.clock())
 	var grant *acl.Grant
 	if row.Visibility == acl.Org {
 		grant = orgDefaultGrant(p, row.Resource, row.CreatedAt)
 	}
-	return row, h.config.Store.RegisterResource(row, grant, p.Rev, nil)
+	return row, h.config.Store.RegisterResource(row, grant, p.Rev, save)
 }
 
 func (h *Handler) backfillHostedChat(id, owner, created string) (store.Resource, error) {
@@ -174,9 +180,11 @@ type hostedStatusFields struct {
 
 type hostedSharedRow struct {
 	hostedStatusFields
-	Owner  string  `json:"owner"`
-	Role   *string `json:"role,omitempty"`
-	Access string  `json:"access"`
+	Workstream string  `json:"workstream,omitempty"`
+	Owner      string  `json:"owner"`
+	OwnerName  string  `json:"owner_name,omitempty"`
+	Role       *string `json:"role,omitempty"`
+	Access     string  `json:"access"`
 	// Verbs is what the asker may do in the chat under the policy as it stands now.
 	Verbs []string `json:"verbs"`
 }
@@ -193,12 +201,16 @@ func hostedVerbsOn(v Viewer, item Item) []string {
 
 // hostedWithVerbs sets the verbs of one chat row the chats' host wrote and leaves every other
 // field as it was. The host never decides access, so a verbs field of its own is overwritten.
-func hostedWithVerbs(row []byte, verbs []string) []byte {
+func hostedWithVerbs(row []byte, verbs []string, workstream string) []byte {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(row, &fields) != nil || fields == nil {
 		return row
 	}
 	fields["verbs"], _ = json.Marshal(verbs)
+	delete(fields, "workstream")
+	if workstream != "" {
+		fields["workstream"], _ = json.Marshal(workstream)
+	}
 	out, err := json.Marshal(fields)
 	if err != nil {
 		return row
@@ -227,10 +239,15 @@ func hostedMetadata(v Viewer, item Item) hostedSharedRow {
 }
 
 type hostedSessionsList struct {
-	Sessions json.RawMessage `json:"sessions"`
+	Sessions     json.RawMessage `json:"sessions"`
+	DefaultModel string          `json:"default_model,omitempty"`
+	Models       []string        `json:"models,omitempty"`
 }
 
-func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer, path string) (hostedSessionsList, []accessResource, bool) {
+// hostedOwnList and hostedSharedList answer one request between them, so they
+// ask the canvas-source rule of the same sources: the canvas index is read once
+// for every row of both lists.
+func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer, path string, sources *hostedCanvasSources) (hostedSessionsList, []accessResource, bool) {
 	hs := h.config.Hosted.state
 	hs.registry.RLock()
 	defer hs.registry.RUnlock()
@@ -257,6 +274,7 @@ func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer
 		return own, nil, false
 	}
 	byID := make(map[string]store.Resource, len(registered))
+	links := h.hostedProjectLinks()
 	var others []accessResource
 	for _, row := range registered {
 		byID[row.ID] = row
@@ -281,22 +299,26 @@ func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer
 		if !hostedRegistration(row) || row.Owner.ID != v.Handle {
 			continue
 		}
-		if item := h.resourceItem(row, factory.OrgWorkstream{}); can(v, item, acl.VerbView) {
-			kept = append(kept, hostedWithVerbs(raw, hostedVerbsOn(v, item)))
+		if item := h.resourceItem(row, factory.OrgWorkstream{}); can(v, item, acl.VerbView) && sources.mayRead(v, row.ID, row.Owner.ID) {
+			kept = append(kept, hostedWithVerbs(raw, hostedVerbsOn(v, item), h.visibleHostedProject(v, links[row.ID])))
 		}
 	}
 	own.Sessions, _ = json.Marshal(kept)
 	return own, others, true
 }
 
-func (h *Handler) hostedSharedList(w http.ResponseWriter, r *http.Request, v Viewer, others []accessResource) ([]hostedSharedRow, bool) {
+func (h *Handler) hostedSharedList(w http.ResponseWriter, r *http.Request, v Viewer, others []accessResource, sources *hostedCanvasSources) ([]hostedSharedRow, bool) {
 	v.acc.prefetchResources(others)
+	links := h.hostedProjectLinks()
 	owners := map[string]map[string]hostedSharedRow{}
 	for _, res := range others {
-		if !can(v, res.item, acl.VerbView) {
+		if !can(v, res.item, acl.VerbView) || !sources.mayRead(v, res.ref.ID, res.item.Owner.ID) {
 			continue
 		}
 		row := hostedMetadata(v, res.item)
+		if row.Access == "shared" {
+			row.Workstream = h.visibleHostedProject(v, links[res.ref.ID])
+		}
 		if owners[row.Owner] == nil {
 			owners[row.Owner] = map[string]hostedSharedRow{}
 		}
@@ -304,7 +326,9 @@ func (h *Handler) hostedSharedList(w http.ResponseWriter, r *http.Request, v Vie
 	}
 	shared := []hostedSharedRow{}
 	hs := h.config.Hosted.state
-	for _, owner := range slices.Sorted(maps.Keys(owners)) {
+	ownerHandles := slices.Sorted(maps.Keys(owners))
+	names := h.signedInPeople(ownerHandles)
+	for _, owner := range ownerHandles {
 		status, _, body, err := hs.call(r.Context(), http.MethodGet, "/v1/sessions", owner, nil)
 		var listing hostedSessionsList
 		var rows []hostedStatusFields
@@ -315,6 +339,9 @@ func (h *Handler) hostedSharedList(w http.ResponseWriter, r *http.Request, v Vie
 		for _, status := range rows {
 			if row, ok := owners[owner][status.ID]; ok {
 				row.hostedStatusFields = status
+				if row.Access == "shared" {
+					row.OwnerName = names[factory.NormalizeHandle(owner)].Name
+				}
 				row.hideUnreadTitle()
 				shared = append(shared, row)
 			}

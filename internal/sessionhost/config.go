@@ -2,11 +2,13 @@ package sessionhost
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/executor"
 )
 
@@ -31,6 +33,7 @@ type Config struct {
 	NProc        int
 	Require      string
 	Model        string
+	Models       []string
 	ForceProbe   string
 	Engine       string
 	// LimitPorts says a chat's commands may connect only to ConnectPorts and to
@@ -64,9 +67,15 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		Secret:     value("SECRET", ""),
 		Data:       value("DATA", "/chats"),
 		Require:    value("REQUIRE", modeFenced),
-		Model:      value("MODEL", ""),
+		Model:      strings.TrimSpace(value("MODEL", "")),
 		ForceProbe: value("FORCE_PROBE", ""),
 		Engine:     value("ENGINE", ""),
+	}
+	for _, raw := range strings.Split(value("MODELS", ""), ",") {
+		model := strings.TrimSpace(raw)
+		if model != "" && model != cfg.defaultModel() && !slices.Contains(cfg.Models, model) {
+			cfg.Models = append(cfg.Models, model)
+		}
 	}
 	if err := checkSocketRoom(cfg.Data); err != nil {
 		return Config{}, err
@@ -108,6 +117,13 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	}
 	cfg.LimitPorts, cfg.ConnectPorts = true, ports
 	return cfg, nil
+}
+
+func (cfg Config) defaultModel() string {
+	if cfg.Model != "" {
+		return cfg.Model
+	}
+	return config.DefaultModel
 }
 
 // connectPortsSetting reads CODEAF_SESSIONHOST_CONNECT_PORTS: a list of TCP

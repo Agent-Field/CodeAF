@@ -13,7 +13,7 @@ import (
 // view, from the same owner, shares and live grants listAccessGrants shows
 // that caller.
 func (h *Handler) listResourcePeople(w http.ResponseWriter, r *http.Request) {
-	res, v, ok := h.findAccessResource(w, r)
+	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
 		return
 	}

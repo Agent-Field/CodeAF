@@ -28,13 +28,17 @@ const EventFactoryOrgChanged = "factory.org_changed"
 // purged; drop it), "canvas.changed" (a canvas was made, written, shared or
 // renamed; Seq is the seq it reached and By the handle who wrote it, so a
 // window already at Seq reads nothing, else factory.org_canvas_ops since what
-// it has) or "canvas.removed" (deleted, or no longer shared with you; drop
-// it). An empty ID means the stream dropped and the server could
+// it has), "canvas.removed" (deleted, or no longer shared with you; drop
+// it), "resource.changed" (who may see a chat, a file or an agent changed;
+// ID is its id and Part its kind; drop what you kept of it and read it
+// again) or "org.policy_changed" (the organization's access policy changed;
+// ID is [OrgPolicyID], Rev the policy's rev, and anything may now be seen
+// differently). An empty ID means the stream dropped and the server could
 // not replay what was missed: every team, workstream or canvas of that kind may have
 // changed, so read the whole list again.
 type FactoryOrgChanged struct {
 	Connection string `json:"connection"`
-	Kind       string `json:"kind" enum:"team.changed,workstream.changed,workstream.removed,canvas.changed,canvas.removed"`
+	Kind       string `json:"kind" enum:"team.changed,workstream.changed,workstream.removed,canvas.changed,canvas.removed,resource.changed,org.policy_changed"`
 	ID         string `json:"id"`
 	// Part, PartID, By, Rev and Deleted say which part of a workstream changed
 	// ("page", "versions", "plan", "wakes", "suggestions", "jobs", "spend",
@@ -53,6 +57,10 @@ type FactoryOrgChanged struct {
 	// Seq is the seq a canvas reached (canvas.changed only).
 	Seq int64 `json:"seq,omitempty"`
 }
+
+// OrgPolicyID is the id an org.policy_changed carries. It is never empty, which
+// would be a resync of every kind.
+const OrgPolicyID = "policy"
 
 func init() {
 	eventShapes[EventFactoryOrgChanged] = reflect.TypeFor[FactoryOrgChanged]()

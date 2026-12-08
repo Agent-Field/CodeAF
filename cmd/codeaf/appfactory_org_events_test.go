@@ -147,3 +147,31 @@ func TestOrgEventsStopWhenTheConnectionIsDetached(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// A CHANGE OF ACCESS REACHES THE DESK: who may see a chat, a file or an agent,
+// and the organization's access policy, arrive as factory.org_changed, so a
+// window retires what it kept of something it may no longer see. A policy
+// change never carries an empty id, which would be a resync of every kind.
+func TestOrgAccessChangesAreRelayed(t *testing.T) {
+	o, wire, id, got := orgRelay(t)
+	var teams appwire.OrgTeams
+	wire.must("factory.teams", map[string]any{"connection": id}, &teams)
+	nextOpening(t, o)
+	o.frames <- "id: 1\nevent: resource.changed\ndata: {\"kind\":\"chat\",\"id\":\"ag_1\"}\n\n"
+	o.frames <- "id: 2\nevent: resource.changed\ndata: {\"kind\":\"chat\"}\n\n"
+	o.frames <- "id: 3\nevent: org.policy_changed\ndata: {\"rev\":4,\"by\":\"ann\"}\n\n"
+	want := []appwire.FactoryOrgChanged{
+		{Connection: id, Kind: "resource.changed", ID: "ag_1", Part: "chat"},
+		{Connection: id, Kind: "org.policy_changed", ID: appwire.OrgPolicyID, Rev: 4, By: "ann"},
+	}
+	for _, w := range want {
+		if e := nextOrgEvent(t, got); !reflect.DeepEqual(e, w) {
+			t.Fatalf("relayed %+v, want %+v", e, w)
+		}
+	}
+	select {
+	case e := <-got:
+		t.Fatalf("relayed more than was sent: %+v", e)
+	case <-time.After(50 * time.Millisecond):
+	}
+}

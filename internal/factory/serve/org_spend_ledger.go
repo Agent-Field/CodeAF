@@ -12,11 +12,21 @@ import (
 )
 
 // orgSpendLedger is GET /v1/org/spend/ledger (D2-S03): the month's spending
-// in the organization by person and by job. The operator reads everyone's
-// rows (as only the operator reads what each person's space spends, see
-// mySpaceTotals); anyone else, administrators too, only their own. It reads
+// in the organization by person and by job. An administrator (the operator
+// or a member named one) reads everyone's rows, by the one rule every
+// organization-wide spend read asks (spend_readers.go); anyone else reads
+// only their own. It reads
 // the same receipts the monthly caps count, and each Factory job's spend in
 // the month its ledger places it.
+//
+// READING EVERYONE'S MONEY IS NOT READING EVERYONE'S WORK. The operator's rows
+// name the project, the chat and the job, as they always have. A member named
+// an administrator reads every person's rows and amounts too, but a row about
+// someone else's work names only what that administrator could open anyway: a
+// project they can see, a chat in it they may view. A private project or chat
+// of another person stays a person, a kind and an amount, so being named an
+// administrator tells nobody that it exists (my-space.md says the same of the
+// projects and canvases themselves).
 func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 	if !h.requireVerb(w, h.spacesServed()) {
 		return
@@ -31,19 +41,48 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 		start = at.UTC()
 	}
 	end := start.AddDate(0, 1, 0)
-	everyone := h.isOperator(r)
-	me := ""
-	if !everyone {
-		who, err := h.callerHandle(r)
-		if me = factory.NormalizeHandle(who); err != nil || me == "" {
-			h.fail(w, http.StatusForbidden, "sign in to read your spending")
-			return
-		}
+	everyone := h.readsOrgSpend(r)
+	who, callerErr := h.callerHandle(r)
+	me := factory.NormalizeHandle(who)
+	if callerErr != nil {
+		me = ""
+	}
+	if !everyone && me == "" {
+		h.fail(w, http.StatusForbidden, "sign in to read your spending")
+		return
 	}
 	mine := func(person string) bool { return everyone || person == me }
 	all, err := h.config.Store.Workstreams()
 	if h.failed(w, err) {
 		return
+	}
+	// seesProject and seesChat decide what a row says besides its person and
+	// amount. The operator and the person whose row it is are told all of it.
+	operator := h.isOperator(r)
+	v, err := h.wsViewer(r)
+	if !operator && h.failed(w, err) {
+		return
+	}
+	seen, chatsSeen := map[string]bool{}, map[string]map[string]bool{}
+	seesProject := func(ws factory.OrgWorkstream, person string) bool {
+		if operator || person == me && me != "" {
+			return true
+		}
+		ok, asked := seen[ws.ID]
+		if !asked {
+			ok = v.canSee(ws)
+			seen[ws.ID] = ok
+		}
+		return ok
+	}
+	seesChat := func(ws factory.OrgWorkstream, person, chat string) bool {
+		if operator || person == me && me != "" || chat == "" {
+			return true
+		}
+		if chatsSeen[ws.ID] == nil {
+			chatsSeen[ws.ID] = h.chatsMaySee(ws, v)
+		}
+		return chatsSeen[ws.ID][chat]
 	}
 	receipts, err := h.config.Store.SpendRows(start.Format("2006-01"), end.Format("2006-01"))
 	if h.failed(w, err) {
@@ -73,8 +112,11 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 			row.Kind = api.OrgSpendKindAgent
 		}
 		// A person's space is theirs: its rows say neither the space, the chat nor the job.
-		if ws, ok := all[s.WS]; ok && !ws.Space {
-			row.Project, row.Chat, row.Job = ws.ID, s.Chat, s.Job
+		if ws, ok := all[s.WS]; ok && !ws.Space && seesProject(ws, person) {
+			row.Project, row.Job = ws.ID, s.Job
+			if seesChat(ws, person, s.Chat) {
+				row.Chat = s.Chat
+			}
 		}
 		rows = append(rows, row)
 	}
@@ -84,8 +126,14 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 		if !in || !mine(person) {
 			continue
 		}
-		rows = append(rows, api.OrgSpendRow{At: factory.SpentAt(it).UTC().Format(time.RFC3339Nano), Person: person, Kind: api.OrgSpendKindJob,
-			USD: usd, Job: it.ID, Title: titles[it.ID], Project: projectOf[it.ID]})
+		row := api.OrgSpendRow{At: factory.SpentAt(it).UTC().Format(time.RFC3339Nano), Person: person, Kind: api.OrgSpendKindJob,
+			USD: usd, Job: it.ID, Title: titles[it.ID]}
+		// The job's number is the Factory meter's to every administrator; the
+		// project it was started from is named only to who can see it.
+		if ws, ok := all[projectOf[it.ID]]; ok && seesProject(ws, person) {
+			row.Project = ws.ID
+		}
+		rows = append(rows, row)
 	}
 	out := api.OrgSpendLedger{Month: start.Format("2006-01"), Everyone: everyone, People: []api.OrgSpendPerson{}, Jobs: []api.OrgSpendJob{}}
 	people, jobs := map[string]float64{}, map[int]*api.OrgSpendJob{}
@@ -147,17 +195,10 @@ func mostFirst(a, b float64, ka, kb string) int {
 }
 
 // jobPerson is whose word a job's spend was made on: its latest start's
-// person, else who started, took or was assigned it. Author is never it.
+// person, else who started, took or was assigned it. Author is never it. The
+// rule is [factory.SpendPerson], which the Factory meter's grant asks too.
 func jobPerson(it factory.Item) string {
-	if it.StartedBy != nil && it.StartedBy.By != "" {
-		return factory.NormalizeHandle(it.StartedBy.By)
-	}
-	for _, who := range []string{it.Starter, it.Taker, it.Assignee} {
-		if who != "" {
-			return factory.NormalizeHandle(who)
-		}
-	}
-	return ""
+	return factory.SpendPerson(it)
 }
 
 // visibleJobTitles are the titles of the jobs the caller may read, by id.

@@ -170,6 +170,35 @@ func TestReactionOnAnEngineHeldMessageReadsItsAuthor(t *testing.T) {
 	}
 }
 
+// A reaction is a badge and a lesson, never a turn (owner, Round 3, 2026-12-04: a 👍 on Afi's reply drew a
+// fresh "👍" reply from Afi). Reacting asks the model nothing and posts nothing, on Afi's message or anyone's.
+func TestAReactionOnAfisReplyPostsNoReplyAndAsksTheModelNothing(t *testing.T) {
+	w := newWorld(t)
+	posted, err := w.b.ChannelPost(ctx, personal, wire.ChannelPostParams{ID: w.travel.ID, Text: "Status?"})
+	if err != nil || len(posted) != 2 || posted[1].Author != "afi" {
+		t.Fatalf("post %+v %v", posted, err)
+	}
+	before, _ := w.b.ChannelMessages(ctx, personal, wire.ChannelMessagesParams{ID: w.travel.ID})
+	asked := len(w.comp.reqs)
+	for _, on := range []bool{true, false, true} {
+		if _, err := w.b.MessageReact(ctx, personal, wire.MessageReactParams{Conv: wire.ConvChannelPrefix + w.travel.ID,
+			MessageID: posted[1].ID, Emoji: "👍", On: on}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.b.MessageReact(ctx, personal, wire.MessageReactParams{Conv: wire.ConvHome, MessageID: "entry-1",
+		Emoji: "👍", On: true, MessageAuthor: "afi", MessageText: "I moved your 1:1."}); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := w.b.ChannelMessages(ctx, personal, wire.ChannelMessagesParams{ID: w.travel.ID})
+	if len(after.Messages) != len(before.Messages) {
+		t.Fatalf("a reaction posted %d message(s)", len(after.Messages)-len(before.Messages))
+	}
+	if len(w.comp.reqs) != asked {
+		t.Fatalf("a reaction asked the model %d time(s)", len(w.comp.reqs)-asked)
+	}
+}
+
 func TestSteerJoinsTheAgentChannelsMessages(t *testing.T) {
 	w := newWorld(t)
 	if err := w.b.ChannelSteered(ctx, personal, w.news.ID, "add robotics", "Now also covers robotics."); err != nil {
@@ -200,5 +229,65 @@ func TestMessageEditAndDeleteAreYoursOnly(t *testing.T) {
 	}
 	if _, err := w.b.ChannelMessages(ctx, personal, wire.ChannelMessagesParams{ID: w.trip.ID}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a thread read as a channel: %v", err)
+	}
+}
+
+func TestAThanksGetsAfisThumbsUpNotWords(t *testing.T) {
+	w := newWorld(t)
+	out, err := w.b.MessageReply(ctx, personal, wire.MessageReplyParams{Conv: wire.ConvHome, ParentID: "entry-1",
+		Text: "ok thanks", ParentAuthor: "afi", ParentText: "Booked the 6 pm train."})
+	if err != nil || len(out) != 1 || len(w.comp.reqs) != 0 {
+		t.Fatalf("a thanks is kept and answered without a model call: %+v %v (%d calls)", out, err, len(w.comp.reqs))
+	}
+	meta, _ := w.b.MessagesMeta(ctx, personal, wire.ConvHome, []string{out[0].ID})
+	if rs := meta[out[0].ID].Reactions; len(rs) != 1 || rs[0].Emoji != "👍" || len(rs[0].By) != 1 || rs[0].By[0] != "afi" {
+		t.Fatalf("Afi's 👍 on the thanks: %+v", rs)
+	}
+	// A message the model finds needs no words gets the same 👍.
+	w.comp.replies = []string{"👍"}
+	out, err = w.b.MessageReply(ctx, personal, wire.MessageReplyParams{Conv: wire.ConvHome, ParentID: "entry-1",
+		Text: "that works for me, appreciate it", ParentAuthor: "afi", ParentText: "Booked the 6 pm train."})
+	if err != nil || len(out) != 1 {
+		t.Fatalf("a 👍 answer is a reaction, not a message: %+v %v", out, err)
+	}
+	if !strings.Contains(w.comp.reqs[0].System, "answer with only 👍") {
+		t.Fatalf("the prompt says when a 👍 is the answer:\n%s", w.comp.reqs[0].System)
+	}
+}
+
+func TestAFailedAnswerIsUnansweredAndRetryKeepsOneMessage(t *testing.T) {
+	w := newWorld(t)
+	w.comp.err = errors.New("afibrain: the configured model has no available price")
+	ask := wire.MessageReplyParams{Conv: wire.ConvHome, ParentID: "entry-2", Text: "Which hotel?", ParentAuthor: "afi", ParentText: "Booked the train."}
+	out, err := w.b.MessageReply(ctx, personal, ask)
+	var u *wire.Unanswered
+	if !errors.As(err, &u) || u.Reason != "the configured model has no available price" || len(out) != 1 || out[0].Author != "me" {
+		t.Fatalf("a failed answer keeps your reply and says why, in no one's name: %+v %v", out, err)
+	}
+	w.comp.err = nil
+	w.tick(time.Minute)
+	ask.Retry = true
+	out, err = w.b.MessageReply(ctx, personal, ask)
+	if err != nil || len(out) != 2 || out[1].Author != "afi" {
+		t.Fatalf("retry answers: %+v %v", out, err)
+	}
+	th, _ := w.b.ThreadMessages(ctx, personal, wire.ThreadMessagesParams{Conv: wire.ConvHome, ParentID: "entry-2"})
+	if len(th.Replies) != 2 || th.Replies[0].Text != "Which hotel?" || th.Replies[1].Author != "afi" {
+		t.Fatalf("retry keeps your reply once: %+v", th.Replies)
+	}
+	// A channel post the same way.
+	w.comp.err = errors.New("afibrain: the model call failed: timeout")
+	post := wire.ChannelPostParams{ID: w.travel.ID, Text: "Any delays?"}
+	if out, err := w.b.ChannelPost(ctx, personal, post); !errors.As(err, &u) || len(out) != 1 {
+		t.Fatalf("channel post unanswered: %+v %v", out, err)
+	}
+	w.comp.err = nil
+	post.Retry = true
+	if out, err := w.b.ChannelPost(ctx, personal, post); err != nil || len(out) != 2 {
+		t.Fatalf("channel retry: %+v %v", out, err)
+	}
+	page, _ := w.b.ChannelMessages(ctx, personal, wire.ChannelMessagesParams{ID: w.travel.ID})
+	if len(page.Messages) != 2 {
+		t.Fatalf("channel retry keeps the post once: %+v", page.Messages)
 	}
 }

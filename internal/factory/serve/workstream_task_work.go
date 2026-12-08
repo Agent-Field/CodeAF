@@ -277,7 +277,7 @@ func (h *Handler) offerRevision(ws factory.OrgWorkstream, t factory.WorkstreamTa
 		return
 	}
 	afi := factory.TaskEventBy{Kind: factory.TaskByAfi, Name: "Afi"}
-	actor := factory.TaskActor{Edit: true}
+	actor := factory.TaskActor{Edit: true, Answer: true}
 	_ = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		thread, err := tw.Events(ws.ID, t.ID)
 		if err != nil {

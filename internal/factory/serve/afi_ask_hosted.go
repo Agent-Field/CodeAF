@@ -32,6 +32,11 @@ func (h *Handler) readAfiHostedAsk(r *http.Request, v Viewer, id string) (afiAsk
 	if hostedWireClassFor(v, h.resourceItem(row, factory.OrgWorkstream{}), row.Owner.ID) != hostedWireOwner {
 		return afiAskInput{}, errAskContextHidden
 	}
+	// A session that read a canvas opens only to someone who may still view
+	// that canvas, here as on its wire and its list row.
+	if !h.mayReadHostedCanvasInputs(v, chatID, row.Owner.ID) {
+		return afiAskInput{}, errAskContextHidden
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	hs := h.config.Hosted.state
@@ -43,6 +48,8 @@ func (h *Handler) readAfiHostedAsk(r *http.Request, v Viewer, id string) (afiAsk
 	if status != http.StatusOK || json.Unmarshal(body, &chat) != nil || chat.State != hostedStateRunning {
 		return afiAskInput{}, errAskContextMissing
 	}
+	// This read names no window and no author: it sends nothing a person
+	// would be credited with, and its own hello says what it is.
 	ws, _ := hs.dialGuestHost(ctx, chatID, v.Handle, http.Header{})
 	if ws == nil {
 		return afiAskInput{}, errAskContextProvider

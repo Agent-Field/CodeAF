@@ -49,14 +49,21 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// The week's spend, each capped repository's spend today and today's
+		// alerts (which carry that spend) count every payer's jobs: the
+		// organization's spend readers' only (spend_readers.go). A member
+		// reads the policy alone.
+		orgSpend := h.readsOrgSpend(r)
+		if !orgSpend {
+			saved.AlertsToday = nil
+		}
 		out := api.SpendingRead{Spending: saved}
-		// The week's spend is the whole organization's: the operator's only.
-		if h.isOperator(r) {
+		if orgSpend {
 			if weekly, _, err := h.periodSpent(); err == nil {
 				out.WeekSpentUSD = &weekly
 			}
 		}
-		if len(saved.RepoDailyCapsUSD) > 0 {
+		if orgSpend && len(saved.RepoDailyCapsUSD) > 0 {
 			_, daily, err := h.periodSpent()
 			if h.failed(w, err) {
 				return

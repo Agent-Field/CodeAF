@@ -168,7 +168,7 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 	// Authorization inside a workstream edit can read the committed grants.
 	// Writes still serialize under the workstreams lock.
 	db.SetMaxOpenConns(2)
-	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + orgTeamLimitSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema + taskAskTimingSchema + taskRunTimingSchema + afiPlanningSchema + canvasesSchema + organizeSuggestSchema + factoryLedgerSchema + factoryGrantsSchema); err != nil {
+	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + orgTeamLimitSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema + taskAskTimingSchema + taskRunTimingSchema + afiPlanningSchema + canvasesSchema + organizeSuggestSchema + factoryLedgerSchema + factoryGrantsSchema + activityFeedSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -201,6 +201,10 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
 	if err := addWorkstreamJobEffectsAdmitted(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
+	if err := addActivityPublicID(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -416,7 +420,7 @@ func workstreamTx(db *sql.DB, write func(tx *sql.Tx) error) error {
 // linked ones land whole or not at all. A workstream edit deletes is removed
 // with every page version, part and spend kept for it.
 func (st *Store) EditWorkstreams(edit func(all factory.OrgWorkstreams) (changed []string, err error)) (factory.OrgWorkstreams, error) {
-	return st.editWorkstreams(true, edit, nil, 0)
+	return st.editWorkstreams(true, edit, nil, 0, nil)
 }
 
 // MirrorWorkstreams is EditWorkstreams WITHOUT counting any rev up. It is for
@@ -425,15 +429,15 @@ func (st *Store) EditWorkstreams(edit func(all factory.OrgWorkstreams) (changed 
 // the rev for it would refuse every other writer every thirty seconds while
 // anyone types.
 func (st *Store) MirrorWorkstreams(edit func(all factory.OrgWorkstreams) (changed []string, err error)) (factory.OrgWorkstreams, error) {
-	return st.editWorkstreams(false, edit, nil, 0)
+	return st.editWorkstreams(false, edit, nil, 0, nil)
 }
 
 // EditWorkstreamsWithGrant keeps a new workstream and its initial audience together.
 func (st *Store) EditWorkstreamsWithGrant(edit func(factory.OrgWorkstreams) ([]string, error), grant *acl.Grant, rev int, receipts ...TurnCreation) (factory.OrgWorkstreams, error) {
-	return st.editWorkstreams(true, edit, grant, rev, receipts...)
+	return st.editWorkstreams(true, edit, grant, rev, nil, receipts...)
 }
 
-func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams) ([]string, error), grant *acl.Grant, policyRev int, receipts ...TurnCreation) (factory.OrgWorkstreams, error) {
+func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams) ([]string, error), grant *acl.Grant, policyRev int, also func(tx *sql.Tx) error, receipts ...TurnCreation) (factory.OrgWorkstreams, error) {
 	var out factory.OrgWorkstreams
 	err := st.wsTx(func(tx *sql.Tx) error {
 		all, err := readWorkstreams(tx)
@@ -453,6 +457,12 @@ func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams
 				return err
 			}
 			if err := st.insertGrant(tx, grant); err != nil {
+				return err
+			}
+		}
+		// Writes that land with this save or not at all (WriteAccessBatch).
+		if also != nil {
+			if err := also(tx); err != nil {
 				return err
 			}
 		}

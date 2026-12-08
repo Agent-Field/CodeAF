@@ -85,15 +85,17 @@ func (h *Handler) afiGlance(w http.ResponseWriter, r *http.Request) {
 type orderKey struct{ ws, order string }
 
 // afiGlanceOf sorts tasks into person's day; orders titles each standing
-// order.
+// order still kept. A run of an order that is gone (deleted) is not one of
+// today's order runs: its task stays where it is, but the aside never lists an
+// automation the person deleted, nor shows its id for want of a name.
 func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []factory.WorkstreamTask, orders map[orderKey]string) api.AfiGlance {
 	date := now.In(loc).Format(time.DateOnly)
 	out := api.AfiGlance{Date: date, Timezone: loc.String(), OrderRuns: []api.AfiGlanceOrderRun{}, Running: []api.AfiGlanceTask{},
 		DidntFinish: []api.AfiGlanceTask{}, NeedsYouBy: []api.AfiGlanceWorkstreamCount{}, You: api.AfiGlanceYou{Handle: person}}
 	needs := map[string]int{}
 	for _, t := range tasks {
-		if t.CameFrom.OrderID != "" && afiOnDate(t.CreatedAt, date, loc) {
-			out.OrderRuns = append(out.OrderRuns, api.AfiGlanceOrderRun{Workstream: t.WS, Order: t.CameFrom.OrderID, OrderTitle: orders[orderKey{t.WS, t.CameFrom.OrderID}],
+		if title, kept := orders[orderKey{t.WS, t.CameFrom.OrderID}]; kept && t.CameFrom.OrderID != "" && afiOnDate(t.CreatedAt, date, loc) {
+			out.OrderRuns = append(out.OrderRuns, api.AfiGlanceOrderRun{Workstream: t.WS, Order: t.CameFrom.OrderID, OrderTitle: title,
 				Run: t.CameFrom.Run, Task: t.ID, Title: t.Title, State: t.State, At: t.CreatedAt})
 		}
 		if !afiGlanceOwns(person, t) {
@@ -101,12 +103,22 @@ func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []facto
 		}
 		switch t.State {
 		case factory.TaskNeeds:
+			// An Ask handed to someone else waits on them, not on the owner: the
+			// task keeps its state, but it is not this person's Needs you.
+			if !afiNeedsPerson(person, t) {
+				continue
+			}
 			out.Counts.NeedsYou++
 			if needs[t.WS] == 0 {
 				out.NeedsYouBy = append(out.NeedsYouBy, api.AfiGlanceWorkstreamCount{Workstream: t.WS})
 			}
 			needs[t.WS]++
 		case factory.TaskRunning:
+			// Running is an agent at work (spending): a task a person does is in
+			// progress, never Running (owner, 2026-12-04).
+			if !afiMachineDoes(t) {
+				continue
+			}
 			out.Counts.Running++
 			out.Running = append(out.Running, api.AfiGlanceTask{Workstream: t.WS, ID: t.ID, Title: t.Title, Step: t.Step, SpendUSD: t.SpendUSD, Run: t.Run, UpdatedAt: t.UpdatedAt})
 		case factory.TaskDone:
@@ -136,6 +148,34 @@ func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []facto
 	slices.SortStableFunc(out.NeedsYouBy, func(a, b api.AfiGlanceWorkstreamCount) int { return b.Count - a.Count })
 	out.Day = api.DayOf(out.Counts)
 	return out
+}
+
+// afiMachineDoes is whether t runs on its own and spends: anyone but a
+// person does it, or a live run is on it.
+func afiMachineDoes(t factory.WorkstreamTask) bool {
+	return t.DoneBy.Kind != factory.TaskByPerson || t.Run != nil && t.Run.Live
+}
+
+// afiNeedsPerson is whether a task in Needs waits on person: an open Ask they
+// decide (the task's own Ask with no other decider, or one of its Asks naming
+// them), or no Ask at all (the owner's own call). A task whose every open Ask
+// names someone else waits on them.
+func afiNeedsPerson(person string, t factory.WorkstreamTask) bool {
+	asks := 0
+	decides := func(d *factory.PersonRef) bool { return d == nil || factory.NormalizeHandle(d.ID) == person }
+	if t.Ask != nil {
+		asks++
+		if decides(t.Ask.Decider) {
+			return true
+		}
+	}
+	for i := range t.Asks {
+		asks++
+		if decides(t.Asks[i].Decider) {
+			return true
+		}
+	}
+	return asks == 0
 }
 
 func afiGlanceOwns(person string, t factory.WorkstreamTask) bool {

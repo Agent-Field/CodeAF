@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 var byMarco = TaskEventBy{Kind: TaskByPerson, ID: "marco", Name: "Marco"}
@@ -13,7 +14,7 @@ var byMarco = TaskEventBy{Kind: TaskByPerson, ID: "marco", Name: "Marco"}
 func TestATaskWaitsOnEveryAskAndEachHasOneDecider(t *testing.T) {
 	task := asking(afiTask("tk_1", "marco"), taskNow)
 	ch, err := ApplyPatch(task, TaskPatch{AddAsk: &TaskAsk{Title: "Sign off the pricing page?", Decider: &PersonRef{ID: "priya", Name: "Priya"},
-		Options: []TaskAskOption{{ID: "yes", Label: "Sign off", Decides: "The pricing page is signed off"}}}}, TaskActor{Handle: "marco", Edit: true}, byMarco, nil, taskIDs(), taskNow)
+		Options: []TaskAskOption{{ID: "yes", Label: "Sign off", Decides: "The pricing page is signed off"}}}}, TaskActor{Handle: "marco", Edit: true, Answer: true}, byMarco, nil, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,10 +23,10 @@ func TestATaskWaitsOnEveryAskAndEachHasOneDecider(t *testing.T) {
 		t.Fatalf("want two open Asks and needs, got %d %s", len(OpenAsks(task)), task.State)
 	}
 	extra := task.Asks[0].ID
-	if _, err := AnswerTask(task, extra, "yes", "", TaskActor{Handle: "marco", Edit: true}, byMarco, Standin{}, taskIDs(), taskNow); err == nil {
+	if _, err := AnswerTask(task, extra, "yes", "", TaskActor{Handle: "marco", Edit: true, Answer: true}, byMarco, Standin{}, taskIDs(), taskNow); err == nil {
 		t.Fatal("the task's owner answered an Ask whose decider is Priya")
 	}
-	ch, err = AnswerTask(task, extra, "yes", "", TaskActor{Handle: "priya", Edit: true}, byPriya, Standin{}, taskIDs(), taskNow)
+	ch, err = AnswerTask(task, extra, "yes", "", TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, Standin{}, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestATaskWaitsOnEveryAskAndEachHasOneDecider(t *testing.T) {
 	if from := ch.Decisions[0].From; from.Question != "Sign off the pricing page?" || from.Answer != "Sign off" {
 		t.Fatalf("question and answer = %+v", from)
 	}
-	ch, err = AnswerTask(ch.Task, "", "publish", "", TaskActor{Handle: "marco", Edit: true}, byMarco, Standin{}, taskIDs(), taskNow)
+	ch, err = AnswerTask(ch.Task, "", "publish", "", TaskActor{Handle: "marco", Edit: true, Answer: true}, byMarco, Standin{}, taskIDs(), taskNow)
 	if err != nil || ch.Task.State != TaskRunning {
 		t.Fatalf("the last answer did not let it run: %v %s", err, ch.Task.State)
 	}
@@ -53,11 +54,11 @@ func TestATaskWaitsOnEveryAskAndEachHasOneDecider(t *testing.T) {
 func TestAnAnswerInWordsIsKeptAsTheAnswerNotTheAsksLine(t *testing.T) {
 	task := asking(afiTask("tk_1", "marco"), taskNow)
 	ch, err := ApplyPatch(task, TaskPatch{AddAsk: &TaskAsk{Title: "The release notes pasted were placeholder text, not the notes", Decider: &PersonRef{ID: "priya", Name: "Priya"},
-		Options: []TaskAskOption{{ID: "o1", Label: "Paste them again", Decides: "The notes are pasted again"}}}}, TaskActor{Handle: "marco", Edit: true}, byMarco, nil, taskIDs(), taskNow)
+		Options: []TaskAskOption{{ID: "o1", Label: "Paste them again", Decides: "The notes are pasted again"}}}}, TaskActor{Handle: "marco", Edit: true, Answer: true}, byMarco, nil, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch, err = AnswerTask(ch.Task, ch.Task.Asks[0].ID, "", "Release notes, 1.0: the control plane is GA. Draft from this.", TaskActor{Handle: "priya", Edit: true}, byPriya, Standin{}, taskIDs(), taskNow)
+	ch, err = AnswerTask(ch.Task, ch.Task.Asks[0].ID, "", "Release notes, 1.0: the control plane is GA. Draft from this.", TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, Standin{}, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestAnAnswerInWordsIsKeptAsTheAnswerNotTheAsksLine(t *testing.T) {
 // A view is one line per person, replaced, never the decider's own.
 func TestOthersAttachOneViewEachAndTheDeciderNone(t *testing.T) {
 	task := asking(afiTask("tk_1", "marco"), taskNow)
-	lena := TaskActor{Handle: "lena", Edit: true}
+	lena := TaskActor{Handle: "lena", Edit: true, Answer: true}
 	got, err := AddView(task, "", "Fine by me", lena, PersonRef{ID: "lena", Name: "Lena"}, taskNow)
 	if err != nil {
 		t.Fatal(err)
@@ -82,10 +83,10 @@ func TestOthersAttachOneViewEachAndTheDeciderNone(t *testing.T) {
 	if v := got.Ask.Views; len(v) != 1 || !strings.Contains(v[0].Text, "placeholder") {
 		t.Fatalf("views = %+v", v)
 	}
-	if _, err := AddView(got, "", "Yes", TaskActor{Handle: "marco", Edit: true}, PersonRef{ID: "marco"}, taskNow); !errors.Is(err, ErrTaskOwnAsk) {
+	if _, err := AddView(got, "", "Yes", TaskActor{Handle: "marco", Edit: true, Answer: true}, PersonRef{ID: "marco"}, taskNow); !errors.Is(err, ErrTaskOwnAsk) {
 		t.Fatalf("the decider added a view: %v", err)
 	}
-	ch, _ := AnswerTask(got, "", "publish", "", TaskActor{Handle: "marco", Edit: true}, byMarco, Standin{}, taskIDs(), taskNow)
+	ch, _ := AnswerTask(got, "", "publish", "", TaskActor{Handle: "marco", Edit: true, Answer: true}, byMarco, Standin{}, taskIDs(), taskNow)
 	if f := ch.Decisions[0].From; len(f.Views) != 1 || f.Views[0] != "Lena" {
 		t.Errorf("the decision does not say whose view was attached: %+v", f)
 	}
@@ -129,7 +130,7 @@ func TestAConflictAsksTheDecisionsMaker(t *testing.T) {
 	if len(again.Task.Asks) != 1 {
 		t.Error("the same decision asked twice")
 	}
-	keep, err := AnswerTask(ch.Task, ch.Task.Asks[0].ID, ConflictKeep, "", TaskActor{Handle: "priya", Edit: true}, byPriya, Standin{}, taskIDs(), taskNow)
+	keep, err := AnswerTask(ch.Task, ch.Task.Asks[0].ID, ConflictKeep, "", TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, Standin{}, taskIDs(), taskNow)
 	if err != nil || len(keep.Decisions) != 0 {
 		t.Fatalf("keeping the decision recorded %+v (%v)", keep.Decisions, err)
 	}
@@ -139,14 +140,14 @@ func TestAConflictAsksTheDecisionsMaker(t *testing.T) {
 func TestSendBackOverturnsAnAssumption(t *testing.T) {
 	task := afiTask("tk_1", "priya")
 	task.State = TaskRunning
-	ch, err := ApplyPatch(task, TaskPatch{Assumed: []string{"Left out two fixes that only affect the team"}}, TaskActor{Handle: "priya", Edit: true}, TaskEventBy{Kind: TaskByAfi, Name: "Afi"}, nil, taskIDs(), taskNow)
+	ch, err := ApplyPatch(task, TaskPatch{Assumed: []string{"Left out two fixes that only affect the team"}}, TaskActor{Handle: "priya", Edit: true, Answer: true}, TaskEventBy{Kind: TaskByAfi, Name: "Afi"}, nil, taskIDs(), taskNow)
 	if err != nil || len(ch.Task.Assumed) != 1 {
 		t.Fatalf("assumed = %+v (%v)", ch.Task.Assumed, err)
 	}
 	done := TaskDone
-	ch, _ = ApplyPatch(ch.Task, TaskPatch{State: &done}, TaskActor{Handle: "priya", Edit: true}, TaskEventBy{Kind: TaskByAfi, Name: "Afi"}, nil, taskIDs(), taskNow)
+	ch, _ = ApplyPatch(ch.Task, TaskPatch{State: &done}, TaskActor{Handle: "priya", Edit: true, Answer: true}, TaskEventBy{Kind: TaskByAfi, Name: "Afi"}, nil, taskIDs(), taskNow)
 	why := "they matter to support"
-	ch, err = ApplyPatch(ch.Task, TaskPatch{Overturn: ch.Task.Assumed[0].ID, StateReason: &why}, TaskActor{Handle: "marco", Edit: true}, byMarco, nil, taskIDs(), taskNow)
+	ch, err = ApplyPatch(ch.Task, TaskPatch{Overturn: ch.Task.Assumed[0].ID, StateReason: &why}, TaskActor{Handle: "marco", Edit: true, Answer: true}, byMarco, nil, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,14 +204,14 @@ func TestAWordsAnswerIsNotUndoableAndNeverEmpty(t *testing.T) {
 	// Afi raises it: an answer to a person's own question is undoable for
 	// another reason (AskFromPerson).
 	byAfi := TaskEventBy{Kind: TaskByAfi, Name: "Afi"}
-	ch, err := ApplyPatch(task, TaskPatch{AddAsk: &words}, TaskActor{Handle: "marco", Edit: true}, byAfi, nil, taskIDs(), taskNow)
+	ch, err := ApplyPatch(task, TaskPatch{AddAsk: &words}, TaskActor{Handle: "marco", Edit: true, Answer: true}, byAfi, nil, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(ch.Task.Asks) != 1 || !ch.Task.Asks[0].Reversible {
 		t.Fatalf("an Ask with a words answer lost the reversible it was given: %+v", ch.Task.Asks)
 	}
-	priya := TaskActor{Handle: "priya", Edit: true}
+	priya := TaskActor{Handle: "priya", Edit: true, Answer: true}
 	if _, err := AnswerTask(ch.Task, "ask_more", "o1", "  ", priya, byPriya, Standin{}, taskIDs(), taskNow); err == nil {
 		t.Fatal("a words answer was taken without words")
 	}
@@ -227,5 +228,32 @@ func TestAWordsAnswerIsNotUndoableAndNeverEmpty(t *testing.T) {
 	}
 	if len(plain.Task.Undoable) != 1 || plain.Task.Undoable[0].Option != "o2" {
 		t.Errorf("a plain button answer on a reversible Ask cannot be undone: %+v", plain.Task.Undoable)
+	}
+}
+
+// An automation run's own "Run … now?" is routine: Go or Skip this one is the
+// run's state, not a decision for the project's log (owner, Round 3). Another
+// Ask on the same run's task still records one.
+func TestAnAutomationRunsOwnAskIsNotADecision(t *testing.T) {
+	task := afiTask("tk_1", "marco")
+	task.CameFrom = TaskCameFrom{Kind: TaskByOrder, OrderID: "or_tea", Name: "Make tea", Run: 3}
+	task.State = TaskNeeds
+	task.Ask = &TaskAsk{ID: OrderAskPrefix + "3", Title: "Run Make tea now?", AskedAt: taskNow.Format(time.RFC3339Nano),
+		Options: []TaskAskOption{{ID: "go", Label: "Go", Recommended: true}, {ID: "skip", Label: "Skip this one"}}}
+	ch, err := AnswerTask(task, "", "skip", "", TaskActor{Handle: "marco", Edit: true, Answer: true}, byMarco, Standin{}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.Decisions) != 0 {
+		t.Fatalf("Skip this one on a run's own Ask recorded %+v", ch.Decisions)
+	}
+	if len(ch.Events) == 0 || ch.Events[0].Kind != TaskEventAnswered || ch.Events[0].Option != "skip" {
+		t.Fatalf("the answer is kept on the run's task: %+v", ch.Events)
+	}
+	other := asking(afiTask("tk_2", "marco"), taskNow)
+	other.CameFrom = task.CameFrom
+	ch, err = AnswerTask(other, "", "publish", "", TaskActor{Handle: "marco", Edit: true, Answer: true}, byMarco, Standin{}, taskIDs(), taskNow)
+	if err != nil || len(ch.Decisions) != 1 {
+		t.Fatalf("another Ask on a run's task records its decision: %v %+v", err, ch.Decisions)
 	}
 }

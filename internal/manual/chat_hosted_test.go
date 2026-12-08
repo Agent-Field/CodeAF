@@ -37,6 +37,8 @@ func TestHostedChatQuestionsReachTheirPage(t *testing.T) {
 		{"my hosted chat says it reached its spending limit and is paused, is my openrouter account out of credit", []string{"exactly as written", "never name a model service", "$0.001"}},
 		{"who pays when a guest steers my hosted chat", []string{"approximate", "owner's spending limits"}},
 		{"can the operator open my hosted chat", []string{"only metadata", "There is no such chat."}},
+		{"This chat read a canvas you can no longer open, so its conversation and files are closed to you.", []string{"You can still see and remove who the chat is shared with, or delete it.", "never which one"}},
+		{"why can I not open my own hosted chat after a canvas was unshared from me", []string{"remove any of those people", "share it with you again"}},
 		{"can a bot start a hosted chat", []string{"a bot cannot use this yet", "recorded as made by the bot"}},
 		{"may I still start a chat on my own computer after joining an organization", []string{"local_sessions", "switch to your personal account"}},
 		{"can someone I shared my hosted chat with approve a command to run", []string{"approvals_by", "Only its owner can do that"}},

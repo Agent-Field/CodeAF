@@ -1,8 +1,6 @@
 package provider
 
 import (
-	"context"
-	"encoding/json"
 	"strings"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
@@ -34,15 +32,21 @@ import (
 //     private working were typed into the answer and recorded in the
 //     transcript as words the model had said out loud.
 //
-//  3. AN ENDPOINT MAY PUT THE WHOLE REPLY ON THE REASONING CHANNEL AND SEND NO
-//     CONTENT AT ALL. Measured on 2026-09-01 against the real router:
-//     `qwen/qwen3.5-9b` answered a two-sentence question with zero content
-//     deltas and 3,066 characters of `reasoning`, and one call inside a live
-//     `deepseek/deepseek-v4-flash` conversation did the same with 76 reasoning
-//     deltas and no content. A response like that is not a model that declined
-//     to answer — the answer is sitting in the working — and reading it as an
-//     empty reply is how a turn ends up costing money, retrying, and telling
-//     the person nothing (internal/session's [turnBroke]).
+//  3. AN ENDPOINT MAY SEND WORKING AND NO CONTENT AT ALL. Measured on
+//     2026-09-01 against the real router: `qwen/qwen3.5-9b` answered a
+//     two-sentence question with zero content deltas and 3,066 characters of
+//     `reasoning`, and one call inside a live `deepseek/deepseek-v4-flash`
+//     conversation did the same with 76 reasoning deltas and no content.
+//
+//     THE WORKING IS NEVER PROMOTED TO THE ANSWER. It used to be, on the
+//     reading that such a reply had put its answer in the working, and on
+//     2026-12-04 that put the working in front of a person: Afi, given a 👍 to
+//     acknowledge, deliberated ("The person reacted with a thumbs up… I'll
+//     respond with an empty message") and wrote nothing, and the promotion
+//     posted the deliberation as Afi's reply. A model that thought and said
+//     nothing has said nothing; the turn ends quietly with nothing posted
+//     (internal/session's [silentAfterThought]), never with its private
+//     working typed out as though it had been said out loud.
 //
 // THE DECISION IS MADE ONCE AND SPENT TWICE, which is the property that makes
 // the live drawing and the recorded message agree by construction: the same
@@ -82,8 +86,8 @@ const (
 	splitOpen
 )
 
-// answerSplit reads one response's two channels in wire order and answers, for
-// every piece of it, whether it is the ANSWER or the WORKING.
+// answerSplit reads one response's answer channel in wire order and answers,
+// for every piece of it, whether it is the ANSWER or the WORKING.
 //
 // A FENCE IS ONLY RECOGNISED AT THE HEAD OF THE ANSWER, and the narrowness is
 // deliberate. A model that opens with `<think>` is an endpoint that did not
@@ -92,18 +96,12 @@ const (
 // eaten because it quoted a tag would be a worse defect than the one this
 // closes. So the fence may open while nothing has been said, and never after.
 type answerSplit struct {
-	answer  strings.Builder
-	working strings.Builder
 	// held is the tail of the answer channel that is withheld because it may yet
 	// turn out to be half of a fence. It is at most one tag long and it is
 	// flushed by [answerSplit.flush] when the stream ends, so nothing the model
 	// wrote can be lost to a tag that never arrived.
 	held  string
 	phase splitPhase
-	// tools records that this response asked for a call. A turn that called a
-	// tool and said nothing is a turn that behaved perfectly, so it is never a
-	// candidate for the promotion below.
-	tools bool
 }
 
 // content reads one delta of the ANSWER channel and returns the two things it
@@ -115,14 +113,6 @@ func (s *answerSplit) content(delta string) (answer, working string) {
 	}
 	s.held += delta
 	var out, thought strings.Builder
-	// THE TWO BUILDERS ARE WRITTEN ONCE, AT THE ONE EXIT. Every road out of the
-	// loop below owes the response's running totals the same update — the whole
-	// promotion rests on `answer` and `working` being complete — and a loop with
-	// four returns in it is four chances to owe it and not pay.
-	defer func() {
-		s.answer.WriteString(out.String())
-		s.working.WriteString(thought.String())
-	}()
 	for s.held != "" {
 		switch s.phase {
 		case splitLeading:
@@ -170,14 +160,6 @@ func (s *answerSplit) content(delta string) (answer, working string) {
 	return out.String(), thought.String()
 }
 
-// reasoning records a delta that arrived on the reasoning channel. It is
-// already the working by the endpoint's own account; this only has to remember
-// it, in case the answer channel turns out to be empty.
-func (s *answerSplit) reasoning(delta string) { s.working.WriteString(delta) }
-
-// sawTools records that this response asked for a tool call.
-func (s *answerSplit) sawTools() { s.tools = true }
-
 // flush ends the response's answer channel and hands back whatever was being
 // withheld against a fence that never completed. A tag half-spelled when the
 // stream stopped is text the model wrote, and the person gets it.
@@ -188,34 +170,10 @@ func (s *answerSplit) flush() (answer, working string) {
 		return "", ""
 	}
 	if s.phase == splitFenced {
-		s.working.WriteString(held)
 		return "", held
 	}
 	s.phase = splitOpen
-	s.answer.WriteString(held)
 	return held, ""
-}
-
-// promote is the last question the split asks, and it is asked once, when the
-// stream has ended: WAS THE WORKING THE ANSWER?
-//
-// It says yes only on the shape that has no other honest reading — a response
-// that asked for nothing, said nothing, and thought at length. Every other
-// response keeps the channels the endpoint put its words on.
-//
-// AN UNCLOSED FENCE COMES OUT HERE TOO, and by the same rule rather than by a
-// second one: a model that opened `<think>` and never closed it produced an
-// empty answer and a long working, which is this shape exactly.
-func (s *answerSplit) promote(prose bool) (string, bool) {
-	if !prose || s.tools || strings.TrimSpace(s.answer.String()) != "" {
-		return "", false
-	}
-	working := s.working.String()
-	if strings.TrimSpace(working) == "" {
-		return "", false
-	}
-	s.answer.WriteString(working)
-	return working, true
 }
 
 // splitWhole is the same decision taken over an answer that arrived in ONE
@@ -279,60 +237,21 @@ func tagTail(text string) int {
 	return 0
 }
 
-// splitOnePiece applies THE ONE DECISION to a response that arrived whole.
-//
-// Two things can be wrong with such a body and both are the shapes answer.go
-// exists for: the working may be fenced inside the answer, and the answer may
-// be missing because the whole reply went out on the reasoning field.
-//
-// THE SECOND DECODE IS PAID ONLY ON THE BROKEN SHAPE. Reading a megabyte of
-// completion twice to recover one string is the cost [servedResponse] was built
-// to avoid, so the reasoning field is looked for only when the answer is empty
-// and nothing was called — a response that has already failed every other
-// reading, where the alternative is a reply thrown away.
-func (c *Client) splitOnePiece(ctx context.Context, response *ai.Response, payload []byte) {
+// splitOnePiece applies THE ONE DECISION to a response that arrived whole: the
+// working fenced inside the answer is taken out of it. A body whose fence
+// swallowed everything is left with an empty answer, and a body with no content
+// is left empty: the reasoning field is never read for an answer (the header's
+// third fact).
+func (c *Client) splitOnePiece(response *ai.Response) {
 	if response == nil || len(response.Choices) == 0 {
 		return
 	}
-	prose := ProseAnswerAsked(ctx)
 	message := &response.Choices[0].Message
 	if text := messageText(*message); strings.TrimSpace(text) != "" {
 		if answer, working := splitWhole(text); working != "" {
-			// A fence that swallowed the WHOLE body leaves the working as the
-			// only thing the model wrote, which is [answerSplit.promote]'s shape
-			// said on this transport — and it is allowed for the same callers and
-			// no others.
-			if prose && strings.TrimSpace(answer) == "" && len(message.ToolCalls) == 0 {
-				answer = working
-			}
 			message.Content = []ai.ContentPart{{Type: "text", Text: answer}}
 		}
-		return
 	}
-	if !prose || len(message.ToolCalls) > 0 {
-		return
-	}
-	var carried struct {
-		Choices []struct {
-			Message struct {
-				Reasoning        string `json:"reasoning"`
-				ReasoningContent string `json:"reasoning_content"`
-				ReasoningText    string `json:"reasoning_text"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(payload, &carried); err != nil || len(carried.Choices) == 0 {
-		return
-	}
-	working := firstNonBlank(
-		carried.Choices[0].Message.Reasoning,
-		carried.Choices[0].Message.ReasoningContent,
-		carried.Choices[0].Message.ReasoningText,
-	)
-	if working == "" {
-		return
-	}
-	message.Content = []ai.ContentPart{{Type: "text", Text: working}}
 }
 
 // messageText is one assistant message's words, joined.
@@ -342,55 +261,4 @@ func messageText(message ai.Message) string {
 		b.WriteString(part.Text)
 	}
 	return b.String()
-}
-
-// firstNonBlank is the first of the wire spellings that carried anything.
-func firstNonBlank(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-// ── WHO THE PROMOTION IS FOR ────────────────────────────────────────────────
-//
-// A CALL THAT ASKS FOR PROSE AND A CALL THAT ASKS FOR A VALUE ARE NOT THE SAME
-// QUESTION, and the promotion is only ever right for the first.
-//
-// The turn's reply is read by a person: if the whole of it came back in the
-// working, the working is the reply and handing it over is the only honest
-// thing to do. A gate is the other kind — it asks for `{"work": false}` and its
-// answer is read by a parser (internal/session's route_judge.go, checkpoint.go)
-// — and there, a model that deliberated in its working and never wrote the
-// object did NOT answer. Promoting a deliberation into that slot hands the
-// parser a draft to salvage a verdict out of, which is a task started off a
-// sentence the model was still arguing with itself about. Measured on the real
-// router on 2026-09-01, roughly one gate call in ten comes back with an empty
-// answer and a full working, so this is not a corner.
-//
-// SO THE CALLER SAYS WHICH KIND ITS CALL IS, in the same way it already says
-// who is waiting on it ([WithRoutingIntent]) and what it is for
-// ([WithCallTag]): facts about the CALL, stated by the code making it, never
-// guessed from the words that come back. The default is off, because a value
-// slot filled with prose is the worse failure.
-//
-// THE FENCE IS STRIPPED EITHER WAY. A `<think>` region is junk in a parser's
-// input exactly as it is junk in a person's answer, so nothing gates that half.
-type proseAnswerKey struct{}
-
-// WithProseAnswer marks a call whose words are A REPLY SOMEBODY READS rather
-// than a value something parses. It is what turns the promotion on.
-func WithProseAnswer(ctx context.Context) context.Context {
-	return context.WithValue(ctx, proseAnswerKey{}, true)
-}
-
-// ProseAnswerAsked reports the mark above. It is exported for
-// [MessageReasoningFrom]'s reason: a Completer test double has to be able to
-// assert the same contract the real adapter reads, without learning this
-// package's private context key.
-func ProseAnswerAsked(ctx context.Context) bool {
-	asked, _ := ctx.Value(proseAnswerKey{}).(bool)
-	return asked
 }

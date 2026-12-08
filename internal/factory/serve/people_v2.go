@@ -113,8 +113,10 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	members := h.memberList()
 	known := map[string]bool{}
 	var roles map[string]factory.PersonRole
+	profiles := map[string]factory.ProfileAppearance{}
 	if h.config.Store != nil {
 		roles, _ = h.config.Store.PersonRoles()
+		profiles, _ = h.config.Store.ProfileAppearances()
 	}
 	for _, member := range members {
 		known[member.Handle] = true
@@ -164,6 +166,7 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: memberRole(roles, member.Handle), You: member.Handle == caller,
 			Operator: member.Handle == operator, Status: personStatus(member.LastSeen, h.now()), Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name, p.AvatarURL = member.Name, member.AvatarURL
+		p.ProfileAppearance = profiles[factory.NormalizeHandle(member.Handle)]
 		h.addPersonLocalTime(&p, zones[member.Handle].TimeZone, now)
 		last := member.LastSeen
 		if !last.IsZero() {

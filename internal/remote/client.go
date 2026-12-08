@@ -616,8 +616,10 @@ const followingRoom = 8
 // it with the code that draws every turn, and the only thing it lacks is the
 // [StreamRef] it would have got from opening it.
 type Following struct {
-	Replay  bool
-	Covered func() bool
+	Attachments           []session.MessageAttachment
+	From, ClientID, Error string
+	Replay                bool
+	Covered               func() bool
 	// Said is the message that opened the turn, empty when the transcript
 	// already has it — see [Turn.Said].
 	Said string
@@ -1048,8 +1050,12 @@ func (c *Client) read() {
 			c.stream(frame.ID).finish()
 		case "turn":
 			var turn Turn
-			if err := json.Unmarshal(frame.Payload, &turn); err == nil && turn.Stream != 0 {
-				c.followStream(turn.Stream, turn.Said)
+			if err := json.Unmarshal(frame.Payload, &turn); err == nil {
+				if turn.Error != "" {
+					c.follows(Following{Said: turn.Said, From: turn.From, ClientID: turn.ClientID, Error: turn.Error})
+				} else if turn.Stream != 0 {
+					c.followTurn(turn)
+				}
 			}
 		case "driver":
 			var note Driver
@@ -2264,6 +2270,26 @@ func (a *Agent) SubmitImage(ctx context.Context, text string, images []session.I
 // will run on. The stream id is remembered against the channel handed back,
 // because the take-back ([Agent.UnqueueFollowUp]) names the stream and the wire
 // needs the id that channel stands for.
+// SendOrgMessage submits to the host's conversation queue. Accepted turns are
+// announced through Follow, including to the sender.
+func (a *Agent) OrgMessagesKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.OrgMessages })
+}
+
+func (a *Agent) OrgMessageFilesKnown() bool {
+	return a.welcomeSays(func(w Welcome) bool { return w.OrgMessageFiles })
+}
+
+func (a *Agent) SendOrgMessage(message session.Submission, files ...WireFile) error {
+	if len(files) > 0 && !a.OrgMessageFilesKnown() {
+		return errors.New("update the session host before sending attachments")
+	}
+	args := argsOf(message)
+	args.Files = files
+	_, err := a.c.call(nil, MethodFollowUp, args)
+	return err
+}
+
 func (a *Agent) FollowUp(text string) (<-chan session.Event, error) {
 	return a.followUp(SubmitArgs{Text: text})
 }
@@ -2591,6 +2617,15 @@ func (a *Agent) SetModelChecked(model string) error {
 		a.c.facts.setModel(previous)
 	}
 	return err
+}
+
+// SetHostedModel waits for the hosted engine to accept the model before updating local facts.
+func (a *Agent) SetHostedModel(model string) error {
+	if _, err := a.c.call(nil, MethodSetModel, model); err != nil {
+		return err
+	}
+	a.c.facts.setModel(model)
+	return nil
 }
 
 type settingResult struct{ err error }

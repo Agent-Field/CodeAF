@@ -341,6 +341,9 @@ type Handler struct {
 	// pastLimitTold is each project and month already told it went past its
 	// monthly limit (scope_limits.go tellPastLimit).
 	pastLimitTold sync.Map
+	// canvasUnreadTurns is one lock for each canvas whose unread comments the
+	// agent door has handed over (workstream_agent_canvas.go canvasUnreadTurn).
+	canvasUnreadTurns sync.Map
 	// uploadWords holds each upload's words for a Files search, by the
 	// sha256 its bytes are kept under (workstream_files_search.go).
 	uploadWords uploadWordCache
@@ -537,6 +540,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.botRoutes()
 	h.reconcileChatFolders()
 	h.backfillChats()
+	h.adoptHostedPlacements()
 	h.backfillSessions()
 	h.startGrantSweep()
 	h.mySpaceRoutes()
@@ -553,6 +557,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	// After presence and the documents, so a canvas registers its own
 	// presence kind and the canvas half of the documents' access.
 	h.canvasRoutes()
+	h.workstreamCanvasCommandRoutes()
 	if config.Store != nil {
 		// A team that owns an organization workstream cannot be deleted.
 		h.SetTeamOwnership(config.Store)
@@ -696,6 +701,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.gitPath(r) {
 		h.hostedGit(w, r)
+		return
+	}
+	if h.config.Hosted != nil && h.config.Hosted.state != nil && r.URL.Path == hostedCanvasPath {
+		h.hostedCanvasRequest(w, r)
 		return
 	}
 	// The organization's server runner proves itself with the runner's

@@ -42,7 +42,14 @@ type fakeChatHost struct {
 	// no entry has no title, and its rows carry no title field at all.
 	titles         map[string]string
 	phoneQuestions map[string]any
+	// onCreate, when set, runs as a chat is asked to be made and answers how
+	// the host takes it: 0 makes it as usual, hostDropsAnswer makes it and
+	// hangs up before answering, and an HTTP status refuses it unmade.
+	onCreate func(id string) int
 }
+
+// hostDropsAnswer is an onCreate outcome: the chat is made and the answer lost.
+const hostDropsAnswer = -1
 
 type hostSeen struct {
 	method, path string
@@ -167,9 +174,36 @@ func (f *fakeChatHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rest == "" && r.Method == http.MethodPost {
 		id, url, token := jsonField(raw, "id"), jsonField(raw, "model_url"), jsonField(raw, "model_token")
 		f.mu.Lock()
+		_, exists := f.owners[id]
+		hook := f.onCreate
+		f.mu.Unlock()
+		// As the real host does (internal/sessionhost), an id is made once.
+		if exists {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"This chat already exists."}`+"\n")
+			return
+		}
+		outcome := 0
+		if hook != nil {
+			outcome = hook(id)
+		}
+		if outcome >= 400 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(outcome)
+			_, _ = io.WriteString(w, `{"error":"The chat could not be made."}`+"\n")
+			return
+		}
+		f.mu.Lock()
 		f.owners[id], f.tokens[id] = person, token
 		f.pushes = append(f.pushes, hostPush{id, person, url, token})
 		f.mu.Unlock()
+		if outcome == hostDropsAnswer {
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
 		// The id is deliberately left out of the answer: the org server adds it.
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
@@ -505,6 +539,9 @@ func dropRequestID(t *testing.T, res hostedResult) map[string]any {
 func TestC10_ClientCannotSupplyIdentityHeaders(t *testing.T) {
 	rg := newHostedRig(t)
 	hostile := hostedClientHeaders()
+	hostile[hostedAuthorHeader] = "different person"
+	// A message's sender on the chat's record is the verified handle, never a display name.
+	const author = "santosh"
 	check := func(t *testing.T, what string, before int) {
 		t.Helper()
 		got := rg.host.requests()[before:]
@@ -523,17 +560,18 @@ func TestC10_ClientCannotSupplyIdentityHeaders(t *testing.T) {
 					t.Fatalf("%s: %s %s carried %s: %v", what, seen.method, seen.path, name, values)
 				}
 			}
-			// The two headers that name an owner's window are this server's own, set on the wire and nowhere else.
+			// The headers that name an owner's window are this server's own and are set only on the wire.
 			onWire := strings.HasSuffix(seen.path, "/wire")
 			for name := range seen.header {
-				ours := onWire && (name == hostedWindowHeader || name == hostedWindowDeviceHeader)
+				ours := onWire && (name == hostedWindowHeader || name == hostedWindowDeviceHeader || name == hostedAuthorHeader)
 				if strings.HasPrefix(strings.ToLower(name), "x-codeaf-") && name != "X-Codeaf-Person" && !ours {
 					t.Fatalf("%s: %s %s carried %s", what, seen.method, seen.path, name)
 				}
 			}
-			if onWire && (seen.header.Get(hostedWindowHeader) != "santosh" || seen.header.Get(hostedWindowDeviceHeader) != "own") {
-				t.Fatalf("%s: the window was named %q (device %q), and only the server may name it",
-					what, seen.header.Get(hostedWindowHeader), seen.header.Get(hostedWindowDeviceHeader))
+			if onWire && (seen.header.Get(hostedWindowHeader) != "santosh" ||
+				seen.header.Get(hostedWindowDeviceHeader) != "own" ||
+				!reflect.DeepEqual(seen.header.Values(hostedAuthorHeader), []string{author})) {
+				t.Fatalf("%s: wanted the authenticated window, device and author for the signed-in person", what)
 			}
 		}
 	}

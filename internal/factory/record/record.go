@@ -174,7 +174,7 @@ var OrgVerbs = map[string][]string{
 		"set the organization up", "set the organization up by hand", "named the organization",
 		"described the organization", "Afi set-up spend"},
 	OrgPolicyChanged:      {"org policy changed"},
-	ResourceAccessChanged: {"shared", "removed access", "moved"},
+	ResourceAccessChanged: {"shared", "removed access", "moved", "filed in a project", "taken out of a project"},
 	AgentChanged:          {"asked for org agent", "approved org agent", "declined org agent", "added org agent", "removed org agent"},
 	LibraryChanged:        {"added library page", "changed library page", "removed library page"},
 	PipelinesChanged:      {"changed pipelines"},

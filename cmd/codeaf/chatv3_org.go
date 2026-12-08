@@ -268,7 +268,8 @@ func (d *orgDoor) clean(sentence string) string {
 // ours, and a page is never printed.
 func (d *orgDoor) refusal(status int, body []byte) error {
 	var said struct {
-		Error string `json:"error"`
+		Error  string `json:"error"`
+		Reason string `json:"reason"`
 	}
 	var words string
 	var serverSaid bool
@@ -283,7 +284,7 @@ func (d *orgDoor) refusal(status int, body []byte) error {
 			words = fmt.Sprintf("%s could not answer (status %d).", d.host, status)
 		}
 	}
-	return &orgDoorError{status: status, words: words, serverSaid: serverSaid}
+	return &orgDoorError{status: status, words: words, serverSaid: serverSaid, reason: strings.TrimSpace(said.Reason)}
 }
 
 // orgDoorError keeps the HTTP outcome for callers that also need a wire code.
@@ -291,6 +292,8 @@ type orgDoorError struct {
 	status     int
 	words      string
 	serverSaid bool
+	// reason is the server's own word for the refusal, when it gave one.
+	reason string
 }
 
 func (e *orgDoorError) Error() string { return e.words }
@@ -423,6 +426,13 @@ func (d *orgDoor) warn(sentence string) {
 // is bounded by [orgCallWithin], but the connection itself outlives it: it ends
 // when its owner closes it, so it is made on a context of its own.
 func (d *orgDoor) open(ctx context.Context, id string) (net.Conn, error) {
+	return d.openWith(ctx, id, nil)
+}
+
+// openWith is open with query on the wire's address: what the window asks of
+// the wire beyond opening it (expect_project, for a first message held to its
+// project).
+func (d *orgDoor) openWith(ctx context.Context, id string, query url.Values) (net.Conn, error) {
 	if !appwire.ValidHostedSessionID(id) {
 		return nil, fmt.Errorf("%q is not the name of a chat on %s", id, d.host)
 	}
@@ -436,6 +446,7 @@ func (d *orgDoor) open(ctx context.Context, id string) (net.Conn, error) {
 		address.Scheme = "ws"
 	}
 	address.Path = orgSessionsPath + "/" + id + "/wire"
+	address.RawQuery = query.Encode()
 	header := http.Header{}
 	d.authorize(header)
 	handshake, cancel := context.WithTimeout(ctx, orgCallWithin)

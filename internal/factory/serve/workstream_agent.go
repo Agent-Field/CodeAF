@@ -485,6 +485,13 @@ func (h *Handler) agentForViewer(r *http.Request, e live.Event) (live.Event, boo
 // chose for Afi's pane: a chat kept on the server is answered by the server,
 // so a laptop that sleeps loses nothing (org-space DESIGN §2.1).
 func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string) (bool, string) {
+	return h.agentCannotOn(ws, v, chat, chat != "" || ws.Space)
+}
+
+// agentCannotOn is agentCannot for a conversation that runs here whatever
+// the operator chose for Afi's pane when serverAlways is true: a person's own
+// chat, including one they have not started yet (chat_payer.go).
+func (h *Handler) agentCannotOn(ws factory.OrgWorkstream, v wsViewer, chat string, serverAlways bool) (bool, string) {
 	if !v.canWrite(ws) || h.config.WorkstreamAgent == nil {
 		return false, ""
 	}
@@ -497,7 +504,6 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 		}
 		return false, chatRunsElsewhereWords
 	}
-	serverAlways := chat != "" || ws.Space
 	switch {
 	case ws.ArchivedAt != nil:
 		return false, workstreamArchivedWords

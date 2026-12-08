@@ -1059,8 +1059,10 @@ var OperatorEnvPins = []string{
 	// and where the org's git helper answers for which hosts. The launcher sets
 	// them; nobody chooses them.
 	"CODEAF_ENGINE_IDLE",
+	"CODEAF_ORG_SESSION",
 	"CODEAF_FENCE_REQUIRE",
 	"CODEAF_FENCE_CONNECT_PORTS",
+	"CODEAF_HOSTED_CANVAS_URL",
 	"CODEAF_HOSTED_GIT_URL",
 	"CODEAF_HOSTED_GIT_HOSTS",
 	// The folder sessionhost hands a hosted chat's engine for its private phone

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -19,10 +20,11 @@ import (
 // canvases are read with the workstream methods; these are the rest:
 //
 //	factory.org_myspace              OrgConn                  -> {workstream, limit_usd, spent_usd, at_limit?} GET /v1/myspace
-//	factory.org_myspace_totals       OrgConn                  -> {month, limit_usd, people[]}   GET /v1/myspace/totals (operator)
+//	factory.org_myspace_totals       OrgConn                  -> {month, limit_usd, people[]}   GET /v1/myspace/totals (administrators)
 //	factory.org_myspace_limit_set    OrgMySpaceLimitParams    -> the totals                     PUT /v1/myspace/limit (operator)
-//	factory.org_workstream_chats     OrgWorkstreamParams      -> {chats[], others[]}            GET  /v1/workstreams/{id}/chats
+//	factory.org_workstream_chats     OrgWorkstreamParams      -> {chats[], others[], coding[]?} GET  /v1/workstreams/{id}/chats
 //	factory.org_workstream_chat_new  OrgWorkstreamChatNew     -> {id, title, state, ...}        POST /v1/workstreams/{id}/chats
+//	factory.org_chat_payer           OrgChatPayerParams       -> {kind, model?, key, limit?, cannot?, admins[]} GET /v1/me/chat-payer
 //
 // A person's chats are private to them, like Afi's pane, and always run on
 // the server. factory.org_workstream_agent, _send and _stop take chat to
@@ -33,6 +35,54 @@ import (
 
 // FeatureOrgMySpace is the hello word, exactly as the desk reads it.
 const FeatureOrgMySpace = "org_myspace"
+
+// FeatureOrgChatPayer: factory.org_chat_payer answers who pays for a chat
+// before the person types (api.ChatPayer). An organization's server that
+// answers the route lists the same word in GET /v1/features.
+const FeatureOrgChatPayer = api.FeatureOrgChatPayer
+
+// OrgChatPayerParams names the chat whose payer is asked for: a project chat
+// in Project, or in the caller's own space when Project is "", or a coding
+// (hosted) chat when Coding is true. Chat names an existing one: a project
+// chat's id ("ch_…") or a coding chat's ("hs_…").
+type OrgChatPayerParams struct {
+	OrgConn
+	Project string `json:"project,omitempty"`
+	Coding  bool   `json:"coding,omitempty"`
+	Chat    string `json:"chat,omitempty"`
+}
+
+// orgChatPayerRequest checks a payer question and builds its query.
+func orgChatPayerRequest(p OrgChatPayerParams) (OrgRequest, error) {
+	query := url.Values{}
+	if project := strings.TrimSpace(p.Project); project != "" {
+		if p.Coding {
+			return OrgRequest{}, Errorf(CodeBadParams, "a hosted chat is asked about on its own, not in a project")
+		}
+		project, err := orgSegment("project", project)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		query.Set("project", project)
+	}
+	chat := strings.TrimSpace(p.Chat)
+	if p.Coding {
+		query.Set("coding", "1")
+		if chat != "" && !ValidHostedSessionID(chat) {
+			return OrgRequest{}, Errorf(CodeBadParams, "chat is not a hosted chat this organization gave")
+		}
+	} else if _, err := orgChatID(chat); err != nil {
+		return OrgRequest{}, err
+	}
+	if chat != "" {
+		query.Set("chat", chat)
+	}
+	path := "/v1/me/chat-payer"
+	if len(query) != 0 {
+		path += "?" + query.Encode()
+	}
+	return OrgRequest{Method: http.MethodGet, Path: path}, nil
+}
 
 // OrgMySpaceLimitParams is the operator's monthly limit for every space.
 type OrgMySpaceLimitParams struct {
@@ -103,6 +153,7 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgMySpace)
+		hello = withFeature(hello, FeatureOrgChatPayer)
 		hello = withFeature(hello, FeatureSpendingScopeLimits)
 		hello = withFeature(hello, FeatureOrgSpendLedger)
 		hello = withFeature(hello, FeatureCrewMonthlyLimits)
@@ -115,6 +166,7 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, api.FeatureChatAlwaysOff)
 		hello = withFeature(hello, api.FeatureWorkChatCounts)
 		hello = withFeature(hello, FeatureChatHiddenCount)
+		hello = withFeature(hello, FeatureOrgCodingChatProject)
 		hello = withFeature(hello, FeatureOrgChatDayCap)
 		hello = withFeature(hello, FeatureOrgChatNewSkills)
 		hello = withFeature(hello, api.FeatureChatLiveTool)
@@ -145,6 +197,7 @@ func init() {
 	methods["factory.org_myspace"] = raw("factory.org_myspace", func(OrgConn) (OrgRequest, error) {
 		return OrgRequest{Method: http.MethodGet, Path: "/v1/myspace"}, nil
 	})
+	methods["factory.org_chat_payer"] = orgMethod[OrgChatPayerParams, json.RawMessage]("factory.org_chat_payer", orgChatPayerRequest)
 	methods["factory.org_myspace_totals"] = raw("factory.org_myspace_totals", func(OrgConn) (OrgRequest, error) {
 		return OrgRequest{Method: http.MethodGet, Path: "/v1/myspace/totals"}, nil
 	})

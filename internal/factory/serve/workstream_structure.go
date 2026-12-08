@@ -92,6 +92,39 @@ func (h *Handler) workstreamPeople(ws factory.OrgWorkstream, nameOf func(string)
 		}
 		out = append(out, member(s.Kind, s.ID, s.Role))
 	}
+	// A ROLE GIVEN BY A GRANT PUTS THEM IN IT TOO (C15, 2026-11-27): the Share
+	// sheet keeps an organization's own role, and any role with an end date, as
+	// a grant, and someone holding one could not be asked, handed a task or
+	// @-mentioned. Only people and teams: the whole organization's grant is not
+	// a list of people.
+	acc := h.access()
+	policy, now := acc.rules(), acc.time()
+	if acc.grants != nil {
+		for _, g := range acc.grants(ItemWorkstream, ws.ID) {
+			kind := g.Subject.Kind
+			if (kind != api.MemberPerson && kind != api.MemberTeam) || !g.Live(now) {
+				continue
+			}
+			if slices.ContainsFunc(out, func(m api.WorkstreamMember) bool {
+				return m.Kind == kind && factory.NormalizeHandle(m.ID) == factory.NormalizeHandle(g.Subject.ID)
+			}) {
+				continue
+			}
+			m := member(kind, g.Subject.ID, g.Role)
+			m.Granted = true
+			out = append(out, m)
+		}
+	}
+	for i := range out {
+		r, ok := policy.Role(out[i].Role)
+		if !ok {
+			continue
+		}
+		out[i].Verbs = slices.Clone(r.Verbs)
+		if !slices.Contains(factory.Roles, r.Name) {
+			out[i].RoleName, out[i].Role = r.Name, nearestBuiltIn(r.Verbs)
+		}
+	}
 	// THE STEWARD IS ALWAYS IN IT. One who reaches it only through a team is
 	// still named, so the sheet can say who looks after it.
 	if steward != "" && !slices.ContainsFunc(out, func(m api.WorkstreamMember) bool { return m.Steward }) {
@@ -246,10 +279,7 @@ func (h *Handler) peopleChanged(r *http.Request, before, after factory.OrgWorkst
 	// goes next, and it arrives in their Inbox to hand on. A remover no longer
 	// in it (they took themselves out) leaves it to the fallback, else the
 	// steward, as before.
-	to := after.StewardHandle()
-	if rules := after.RulesOrDefault(); rules.Fallback != nil && rules.Fallback.ID != "" {
-		to = rules.Fallback.ID
-	}
+	to := fallbackOf(after)
 	if who := factory.NormalizeHandle(h.orgActor(r)); who != "" && has[who] {
 		to = who
 	}
@@ -523,4 +553,17 @@ func (h *Handler) publishWorkstreamRules(ws factory.OrgWorkstream, by string) {
 		itemAudience:    h.audienceOf(workstreamItem(ws)),
 	}
 	_ = live.Append(h.eventRoot(), live.New(api.EventWorkstreamChanged, 0, e))
+}
+
+// nearestBuiltIn is the built-in role an organization's own role reads as in
+// a client that knows only the four: edit when it edits, comment when it
+// comments, else view.
+func nearestBuiltIn(verbs []string) string {
+	switch {
+	case slices.Contains(verbs, acl.VerbEdit):
+		return factory.RoleEdit
+	case slices.Contains(verbs, acl.VerbComment):
+		return factory.RoleComment
+	}
+	return factory.RoleView
 }

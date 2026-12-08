@@ -53,6 +53,7 @@ func engineEnv(cfg Config, folders layout, creds credentials) []string {
 		"CODEAF_HOME="+folders.home(),
 		"TMPDIR="+folders.tmp(),
 		"CODEAF_NO_UPDATE_CHECK=1",
+		"CODEAF_ORG_SESSION=1",
 		"CODEAF_BASE_URL="+creds.ModelURL,
 		"OPENAI_API_KEY="+creds.ModelToken,
 		"CODEAF_ENGINE_IDLE="+cfg.Idle.String(),
@@ -65,6 +66,9 @@ func engineEnv(cfg Config, folders layout, creds credentials) []string {
 	}
 	if cfg.Model != "" {
 		env = append(env, "CODEAF_MODEL="+cfg.Model)
+	}
+	if creds.CanvasURL != "" {
+		env = append(env, "CODEAF_HOSTED_CANVAS_URL="+creds.CanvasURL)
 	}
 	if creds.GitURL != "" {
 		env = append(env, "CODEAF_HOSTED_GIT_URL="+creds.GitURL, "CODEAF_HOSTED_GIT_HOSTS="+strings.Join(creds.GitHosts, ","))

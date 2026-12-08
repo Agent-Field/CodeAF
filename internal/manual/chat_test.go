@@ -4109,6 +4109,8 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"where do I get the sign-in token for codeaf chat --org", "organization-hosted-sessions"},
 		{"how do I sign in again to my organization from the command line", "organization-hosted-sessions"},
 		{"can I try an organization on one machine without a domain name", "organization-start"},
+		// A hosted chat's project is one fact, however it was filed.
+		{"can I start a hosted chat in a project or move it to another project", "organization-hosted-sessions"},
 
 		// codeaf exec's scratch folders and a person's git status (#1758).
 		{"codeaf exec left .codeaf/trace and .obs as untracked files in my git repository", "running-from-the-terminal#Why codeaf exec leaves .codeaf and .obs in my git repository — where exec keeps its scratch"},

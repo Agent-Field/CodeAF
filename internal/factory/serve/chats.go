@@ -299,7 +299,7 @@ func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
 		hidden = 0
 	}
 	h.write(w, http.StatusOK, api.AgentChatList{
-		Chats: chats, Others: others, Hidden: hidden,
+		Chats: chats, Others: others, Hidden: hidden, Coding: h.codingChatsIn(r, ws, v),
 		Actions: &api.AgentChatActions{Move: me != "" && v.Agent == nil, Project: canEdit, AlwaysOn: canConvert && !ws.Space, Crew: canConvert},
 	})
 }

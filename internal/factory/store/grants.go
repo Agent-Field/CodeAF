@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/cell"
@@ -55,6 +57,11 @@ CREATE TABLE IF NOT EXISTS resources (
 	PRIMARY KEY (kind, id)
 );
 CREATE INDEX IF NOT EXISTS resources_parent ON resources (kind, parent_kind, parent_id);
+CREATE TABLE IF NOT EXISTS session_canvases (
+	session_id TEXT NOT NULL,
+	canvas_id TEXT NOT NULL,
+	PRIMARY KEY (session_id, canvas_id)
+);
 CREATE TABLE IF NOT EXISTS resource_move_cleanup (
 	kind TEXT NOT NULL,
 	id TEXT NOT NULL,
@@ -195,13 +202,19 @@ func (st *Store) insertGrant(tx *sql.Tx, g *acl.Grant) error {
 // The fixed-width UTC representation keeps expiry comparisons chronological in SQL.
 func accessTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000000000Z") }
 
+// ErrGrantGone answers a removal whose own transaction deleted no row: the
+// grant was already gone (another removal won it). Nothing was removed by this
+// call, so its caller announces nothing and records nothing.
+var ErrGrantGone = errors.New("grant not found on this item")
+
 // RemoveGrant deletes a grant by id and keeps nothing; the audit trail is the
-// record entry the serve layer writes.
+// record entry the serve layer writes. ErrGrantGone when no row was deleted.
 func (st *Store) RemoveGrant(id string) error {
 	return st.removeGrant(id, nil)
 }
 
 // RemoveGrantAtPolicy deletes a grant only while the policy is still at rev.
+// ErrGrantGone when no row was deleted.
 func (st *Store) RemoveGrantAtPolicy(id string, rev int) error {
 	return st.removeGrant(id, &rev)
 }
@@ -226,7 +239,10 @@ func (st *Store) RemoveGrantsOfSubject(kind, id string) (int, error) {
 }
 
 // removeGrant deletes the row inside one transaction, first checking the
-// policy revision when one is given.
+// policy revision when one is given. ONLY THIS TRANSACTION'S OWN DELETE COUNTS:
+// two removals of one grant may both read it before either writes, and the one
+// that deletes no row answers ErrGrantGone, so only the removal that took the
+// row away is said, recorded and handed on.
 func (st *Store) removeGrant(id string, rev *int) error {
 	return st.wsTx(func(tx *sql.Tx) error {
 		if rev != nil {
@@ -234,7 +250,14 @@ func (st *Store) removeGrant(id string, rev *int) error {
 				return err
 			}
 		}
-		_, err := tx.Exec(`DELETE FROM grants WHERE id = ?`, id)
+		res, err := tx.Exec(`DELETE FROM grants WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err == nil && n != 1 {
+			err = ErrGrantGone
+		}
 		return err
 	})
 }
@@ -549,6 +572,11 @@ func deleteResource(tx *sql.Tx, kind, id string) error {
 			return err
 		}
 	}
+	if kind == SessionKind {
+		if _, err := tx.Exec(`DELETE FROM session_canvases WHERE session_id = ?`, id); err != nil {
+			return err
+		}
+	}
 	_, err := tx.Exec(`DELETE FROM resources WHERE kind = ? AND id = ?`, kind, id)
 	return err
 }
@@ -582,4 +610,225 @@ func deleteChildResources(tx *sql.Tx, parentID string) error {
 		}
 	}
 	return nil
+}
+
+// ErrAccessChanged refuses a batch whose grounds no longer hold: a grant it
+// expects or removes is gone or has lapsed, or (checked by the caller inside
+// the same save) a legacy share is not what it expects. Nothing is written.
+var ErrAccessChanged = errors.New("who has access to this item changed since you read it; read it again")
+
+// AccessBatch is grant writes on one resource that land together or not at
+// all, each only while what it was worked out from still stands: every grant
+// named in Present or Remove is still stored on Resource and live, each
+// subject in Exactly holds exactly those live grants there, and on a canvas
+// each share in CanvasShares is what the canvas holds. On a canvas, CanvasSets
+// then sets the legacy shares it names in the same transaction.
+type AccessBatch struct {
+	Resource  acl.Resource
+	Parent    *acl.Resource
+	PolicyRev int
+	Now       func() time.Time
+	Present   []string
+	Exactly   []GrantsExactly
+	// CanvasShares are checked on a canvas only. A workstream's legacy
+	// shares are checked inside its own save (WriteAccessBatch's edit).
+	CanvasShares []ShareExpect
+	// CanvasSets sets one subject's legacy share on the canvas each (Role ""
+	// takes it out); nobody else's share moves, and the owner holds none.
+	// A share that gives a role is refused on a private canvas: it was not
+	// private when the batch was worked out. CanvasBy stamps the canvas.
+	CanvasSets []factory.Share
+	CanvasBy   string
+	Add        []acl.Grant
+	Remove     []string
+}
+
+// GrantsExactly is a subject whose live stored grants on the batch's resource
+// must be exactly Grants when it is written: a named grant gone or lapsed, or a
+// live grant of theirs not named (one given since the batch was worked out),
+// refuses it. A batch that counts a live grant as already standing for what it
+// puts back relies on that grant, and on nothing else arriving, this way.
+type GrantsExactly struct {
+	Subject acl.Subject
+	Grants  []string
+}
+
+// ShareExpect is one subject's legacy share role on a canvas as a batch
+// expects it, "" for none.
+type ShareExpect struct {
+	Subject acl.Subject
+	Role    string
+}
+
+// WriteAccessBatch writes b in one transaction and answers the grants it
+// added, with their ids. With edit, the batch rides inside that workstream
+// save (EditWorkstreams): edit sees the workstreams as they stand inside the
+// same transaction, so a condition on a legacy share it checks there holds
+// for the grant writes too, and an error from either writes nothing.
+func (st *Store) WriteAccessBatch(b AccessBatch, edit func(all factory.OrgWorkstreams) ([]string, error)) ([]acl.Grant, factory.OrgWorkstreams, error) {
+	added := slices.Clone(b.Add)
+	apply := func(tx *sql.Tx) error { return st.applyAccessBatch(tx, b, added) }
+	if edit == nil {
+		return added, nil, st.wsTx(apply)
+	}
+	all, err := st.editWorkstreams(true, edit, nil, 0, apply)
+	return added, all, err
+}
+
+func (st *Store) applyAccessBatch(tx *sql.Tx, b AccessBatch, added []acl.Grant) error {
+	if err := checkPolicyRev(tx, b.PolicyRev); err != nil {
+		return err
+	}
+	now := b.Now()
+	for _, id := range append(slices.Clone(b.Present), b.Remove...) {
+		var n int
+		err := tx.QueryRow(`SELECT COUNT(*) FROM grants WHERE id = ? AND resource_kind = ? AND resource_id = ? AND (expires_at IS NULL OR expires_at > ?)`,
+			id, b.Resource.Kind, b.Resource.ID, accessTime(now)).Scan(&n)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrAccessChanged
+		}
+	}
+	for _, e := range b.Exactly {
+		held, err := liveGrantIDs(tx, b.Resource, e.Subject, now)
+		if err != nil {
+			return err
+		}
+		if !sameIDs(held, e.Grants) {
+			return ErrAccessChanged
+		}
+	}
+	if len(b.CanvasShares) > 0 || len(b.CanvasSets) > 0 {
+		if b.Resource.Kind != "canvas" {
+			return errors.New("a canvas share is expected or set here on a canvas only")
+		}
+		canvases, err := st.readCanvases(tx)
+		if err != nil {
+			return err
+		}
+		canvas, kept := canvases[b.Resource.ID]
+		if !kept {
+			return ErrAccessChanged
+		}
+		for _, e := range b.CanvasShares {
+			if shareRole(canvas.Shares, e.Subject) != e.Role {
+				return ErrAccessChanged
+			}
+		}
+		if len(b.CanvasSets) > 0 {
+			next, err := withCanvasShares(canvas, b.CanvasSets)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(next.Shares, canvas.Shares) {
+				next.UpdatedBy = b.CanvasBy
+				canvases[b.Resource.ID] = next
+				if err := putCanvases(tx, canvases); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if len(added) > 0 {
+		if err := st.checkGrantTarget(tx, b.Resource, b.Parent); err != nil {
+			return err
+		}
+		last, err := grantSweepWatermark(tx)
+		if err != nil {
+			return err
+		}
+		for i := range added {
+			if at := added[i].ExpiresAt; at != nil && (!now.Before(*at) || !time.UnixMilli(last).Before(*at)) {
+				return ErrGrantExpiry
+			}
+			if err := st.insertGrant(tx, &added[i]); err != nil {
+				return err
+			}
+		}
+	}
+	for _, id := range b.Remove {
+		res, err := tx.Exec(`DELETE FROM grants WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		// Checked present above, inside this transaction: a removal that
+		// deletes nothing is not this batch's, and nothing of it is written.
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			if err == nil {
+				err = ErrAccessChanged
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// withCanvasShares is canvas with each of sets applied to its legacy shares,
+// kept in the order the canvas shares route keeps them.
+func withCanvasShares(canvas factory.OrgCanvas, sets []factory.Share) (factory.OrgCanvas, error) {
+	owner := []factory.Share{{Kind: canvas.Owner.Kind, ID: canvas.Owner.ID, Role: factory.RoleFull}}
+	shares := slices.Clone(canvas.Shares)
+	for _, set := range sets {
+		subject := acl.Subject{Kind: set.Kind, ID: set.ID}
+		shares = slices.DeleteFunc(shares, func(s factory.Share) bool { return shareRole([]factory.Share{s}, subject) != "" })
+		if set.Role == "" || shareRole(owner, subject) != "" {
+			continue // the owner holds full already, as on the shares route
+		}
+		if canvas.Private {
+			return canvas, ErrAccessChanged
+		}
+		shares = append(shares, set)
+	}
+	slices.SortFunc(shares, func(a, b factory.Share) int {
+		if a.Kind != b.Kind {
+			return strings.Compare(b.Kind, a.Kind) // "team" before "person"
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	canvas.Shares = shares
+	return canvas, nil
+}
+
+// liveGrantIDs lists the ids of one subject's live stored grants on ref.
+func liveGrantIDs(tx *sql.Tx, ref acl.Resource, subject acl.Subject, now time.Time) ([]string, error) {
+	rows, err := tx.Query(`SELECT id FROM grants WHERE resource_kind = ? AND resource_id = ? AND subject_kind = ? AND subject_id = ?
+		AND (expires_at IS NULL OR expires_at > ?)`, ref.Kind, ref.ID, subject.Kind, subject.ID, accessTime(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// sameIDs is whether a and b name the same grants, in any order.
+func sameIDs(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
+// shareRole is subject's legacy share role in shares, "" for none; a person
+// is matched by their handle as the shares route keeps it.
+func shareRole(shares []factory.Share, subject acl.Subject) string {
+	for _, s := range shares {
+		id := s.ID
+		if s.Kind == factory.ShareToPerson {
+			id, subject.ID = factory.NormalizeHandle(id), factory.NormalizeHandle(subject.ID)
+		}
+		if s.Kind == subject.Kind && id == subject.ID {
+			return s.Role
+		}
+	}
+	return ""
 }

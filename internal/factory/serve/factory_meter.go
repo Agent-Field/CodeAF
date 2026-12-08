@@ -979,23 +979,22 @@ func (st *factoryMeterState) dropLocked(job int) {
 
 // ── THE READ SIDE ──────────────────────────────────────────────────────────
 
-// factoryViewer is who reads Factory spend: an admin (the operator or a named
-// administrator) reads all of it, anyone else only the jobs they started.
+// factoryViewer is who reads Factory spend: an administrator (the operator or
+// a member named one) reads all of it, anyone else only the jobs they
+// started. Who is an administrator is the one rule every organization-wide
+// spend read asks (spend_readers.go).
 func (h *Handler) factoryViewer(w http.ResponseWriter, r *http.Request) (handle string, admin, ok bool) {
 	if h.config.Store == nil {
 		h.fail(w, http.StatusServiceUnavailable, factoryLimitCheck)
 		return "", false, false
 	}
-	if h.isOperator(r) {
+	if h.readsOrgSpend(r) {
 		return "", true, true
 	}
 	handle, err := h.callerHandle(r)
 	if handle = factory.NormalizeHandle(handle); err != nil || handle == "" {
 		h.fail(w, http.StatusUnauthorized, "Sign in to read Factory spend.")
 		return "", false, false
-	}
-	if h.isStoredAdmin(handle) {
-		return "", true, true
 	}
 	return handle, false, true
 }
@@ -1026,6 +1025,99 @@ func factoryRows(totals []store.FactoryTotal) []api.FactorySpendRow {
 	return rows
 }
 
+// ── WHICH REPOSITORIES A FACTORY SPEND ANSWER NAMES ────────────────────────
+//
+// READING EVERYONE'S MONEY IS NOT READING EVERYONE'S REPOSITORIES. A member
+// named an administrator reads all of the Factory's spend: every total, every
+// person, team and job. A repository they could not open is still not theirs
+// to learn of through the ledger, by the rule the month's spending by person
+// (org_spend_ledger.go) and the report by repository (spend_repos.go) already
+// keep. So for them a repository is named only when they could open it (the
+// queue's rule, [Handler.repoAccess]) or a job of their own ran in it; the
+// spend of every other repository is one row with an empty key, inside the
+// same total, and such a job's page leaves `repo` off.
+//
+// THE OPERATOR'S ANSWERS ARE UNCHANGED, as the Factory ledger was written, and
+// so are a member's, which hold only the jobs they started.
+
+// factoryRepoNames answers which of repos this caller's Factory spend answer
+// may name. own lists the repositories their own jobs ran in, read only when
+// it is needed. It has already answered when ok is false.
+func (h *Handler) factoryRepoNames(w http.ResponseWriter, r *http.Request, admin bool, own func() ([]string, error), repos []string) (names func(string) bool, ok bool) {
+	everything := func(string) bool { return true }
+	if !admin || h.isOperator(r) {
+		return everything, true
+	}
+	allow, filter := h.repoAccess(r, repos)
+	if h.authFailed(w, r) {
+		return nil, false
+	}
+	if !filter {
+		return everything, true
+	}
+	mine := map[string]bool{}
+	if slices.ContainsFunc(repos, func(repo string) bool { return !allow[strings.ToLower(strings.TrimSpace(repo))] }) {
+		theirs, err := own()
+		if err != nil {
+			h.fail(w, http.StatusServiceUnavailable, factoryLimitCheck)
+			return nil, false
+		}
+		for _, repo := range theirs {
+			mine[repo] = true
+		}
+	}
+	return func(repo string) bool {
+		return repo != "" && (allow[strings.ToLower(strings.TrimSpace(repo))] || mine[repo])
+	}, true
+}
+
+// factoryReposNamed is rows by repository as this caller may read them: the
+// rows of repositories the answer may not name are added into one row with an
+// empty key, placed where its spend puts it. It has already answered when ok
+// is false.
+func (h *Handler) factoryReposNamed(w http.ResponseWriter, r *http.Request, admin bool, since string, rows []api.FactorySpendRow) ([]api.FactorySpendRow, bool) {
+	repos := make([]string, 0, len(rows))
+	for _, row := range rows {
+		repos = append(repos, row.Key)
+	}
+	names, ok := h.factoryRepoNames(w, r, admin, func() ([]string, error) {
+		me, err := h.callerHandle(r)
+		if me = factory.NormalizeHandle(me); err != nil || me == "" {
+			return nil, nil
+		}
+		totals, err := h.config.Store.FactoryTotals(since, store.FactoryByRepo, me)
+		var mine []string
+		for _, t := range totals {
+			mine = append(mine, t.Key)
+		}
+		return mine, err
+	}, repos)
+	if !ok {
+		return nil, false
+	}
+	kept := make([]api.FactorySpendRow, 0, len(rows))
+	var rest api.FactorySpendRow
+	folded := false
+	for _, row := range rows {
+		if names(row.Key) {
+			kept = append(kept, row)
+			continue
+		}
+		folded = true
+		rest.USD += row.USD
+		rest.QuoteUSD += row.QuoteUSD
+		rest.Calls += row.Calls
+		rest.OverQuote += row.OverQuote
+	}
+	if !folded {
+		return rows, true
+	}
+	kept = append(kept, rest)
+	// The store's own order: the biggest spender first, then by key.
+	slices.SortStableFunc(kept, func(a, b api.FactorySpendRow) int { return mostFirst(a.USD, b.USD, a.Key, b.Key) })
+	return kept, true
+}
+
 // factorySpend is GET /v1/factory/spend?by=job|repo|person|team&window=month|30d.
 func (h *Handler) factorySpend(w http.ResponseWriter, r *http.Request) {
 	handle, admin, ok := h.factoryViewer(w, r)
@@ -1042,7 +1134,13 @@ func (h *Handler) factorySpend(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusBadRequest, "by is job, repo, person or team")
 		return
 	}
-	out := api.FactorySpend{By: string(by), Window: window, Since: since, Scope: factoryScope(admin), Rows: factoryRows(totals)}
+	rows := factoryRows(totals)
+	if by == store.FactoryByRepo {
+		if rows, ok = h.factoryReposNamed(w, r, admin, since, rows); !ok {
+			return
+		}
+	}
+	out := api.FactorySpend{By: string(by), Window: window, Since: since, Scope: factoryScope(admin), Rows: rows}
 	for _, row := range out.Rows {
 		out.USD += row.USD
 	}
@@ -1063,11 +1161,28 @@ func (h *Handler) factoryJobSpend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	calls, err := h.config.Store.FactoryJobCalls(job)
-	if err != nil || len(calls) == 0 || !admin && factory.NormalizeHandle(calls[0].StartedBy) != handle {
+	if err == nil && !admin {
+		// A job started again by someone else holds their calls too: a member
+		// reads only the calls made on their own starts (spend_readers.go).
+		calls = slices.DeleteFunc(calls, func(c store.FactoryCall) bool { return factory.NormalizeHandle(c.StartedBy) != handle })
+	}
+	if err != nil || len(calls) == 0 {
 		h.fail(w, http.StatusNotFound, "That job has no Factory spend.")
 		return
 	}
 	out := api.FactoryJobSpend{Job: job, Repo: calls[0].Repo, StartedBy: calls[0].StartedBy, Team: calls[0].Team, Calls: []api.FactoryCall{}}
+	// The page of someone else's job names its repository only to a reader
+	// who could open it (factoryRepoNames).
+	if names, ok := h.factoryRepoNames(w, r, admin, func() ([]string, error) {
+		if me, err := h.callerHandle(r); err == nil && factory.NormalizeHandle(me) == factory.NormalizeHandle(calls[0].StartedBy) {
+			return []string{calls[0].Repo}, nil
+		}
+		return nil, nil
+	}, []string{calls[0].Repo}); !ok {
+		return
+	} else if !names(calls[0].Repo) {
+		out.Repo = ""
+	}
 	for _, c := range calls {
 		out.USD += c.CostUSD
 		out.QuoteUSD += c.QuoteUSD
@@ -1103,6 +1218,11 @@ func (h *Handler) factoryTopSpend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rows := factoryRows(totals)
+		if part.by == store.FactoryByRepo {
+			if rows, ok = h.factoryReposNamed(w, r, admin, since, rows); !ok {
+				return
+			}
+		}
 		*part.into = rows[:min(len(rows), factoryTopLimit)]
 	}
 	h.write(w, http.StatusOK, out)

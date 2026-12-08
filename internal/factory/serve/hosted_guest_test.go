@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -39,6 +40,7 @@ func recordGuestHostWires(rg *hostedRig) <-chan guestHostWire {
 	defer rg.host.mu.Unlock()
 	rg.host.wire = func(conn *websocket.Conn, r *http.Request) {
 		wire := guestHostWire{conn, make(chan string, 512)}
+		conn.SetReadLimit(remote.SessionMessageFrameMax)
 		defer close(wire.incoming)
 		opened <- wire
 		for {
@@ -391,5 +393,28 @@ func TestP2_5_GuestIsToldPlainlyWhenThereIsNoRoomToStartTheChat(t *testing.T) {
 	}
 	if strings.Contains(frame.Error, "You already have") || strings.ContainsAny(frame.Error, "0123456789") {
 		t.Fatalf("the guest read the owner's limit: %q", frame.Error)
+	}
+}
+
+func TestHostedGuestCanSendAnAttachedImageThroughTheRunWire(t *testing.T) {
+	rg := newHostedRig(t)
+	chat := rg.create(t, "santosh")
+	hostedGrant(t, rg, "santosh", chat, "abir", "edit")
+	opened := recordGuestHostWires(rg)
+	srv := httptest.NewServer(rg.h)
+	defer srv.Close()
+	client, host := guestConnect(t, srv, opened, rg.tokens["abir"], chat)
+	image := bytes.Repeat([]byte("image content"), hostedGuestClientLineCap/8)
+	args, err := json.Marshal(remote.SubmitArgs{Text: "Check the attachment.", Files: []remote.WireFile{{Name: "preview.png", Bytes: image}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := json.Marshal(remote.Frame{Kind: "call", ID: 1, Method: remote.MethodFollowUp, Payload: args})
+	if err != nil || len(line) <= hostedGuestClientLineCap {
+		t.Fatalf("attachment frame length %d, error %v", len(line), err)
+	}
+	guestWrite(t, client, string(line)+"\n")
+	if got := guestHostLine(t, host); got != string(line)+"\n" {
+		t.Fatalf("host received %d bytes, want %d", len(got), len(line)+1)
 	}
 }

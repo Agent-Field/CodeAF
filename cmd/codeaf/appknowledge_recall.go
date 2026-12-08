@@ -182,7 +182,7 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 	if err != nil {
 		return out, appwire.Errorf(appwire.CodeEngine, "Library recall could not complete: %s", redact.Secrets(plainWords(err.Error())))
 	}
-	if response == nil || response.Model != cc.Model {
+	if response == nil || !afiQuotedModel(settings, cc.Model, response.Model) {
 		return out, appwire.Errorf(appwire.CodeEngine, "the quoted model did not return a Library answer")
 	}
 	out, err = knowledge.DecodeRecallResult(response.Text(), response.Model, sections)

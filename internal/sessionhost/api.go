@@ -71,6 +71,7 @@ const warningUID = "This server keeps your chat apart from other people's, but d
 type credentials struct {
 	ModelURL   string   `json:"model_url"`
 	ModelToken string   `json:"model_token"`
+	CanvasURL  string   `json:"canvas_url,omitempty"`
 	GitURL     string   `json:"git_url,omitempty"`
 	GitHosts   []string `json:"git_hosts,omitempty"`
 }
@@ -80,6 +81,15 @@ func (c credentials) valid() bool {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
 		u.Hostname() == "" || u.User != nil || c.ModelToken == "" || strings.ContainsRune(c.ModelToken, 0) {
 		return false
+	}
+	if c.CanvasURL != "" {
+		base, ok := strings.CutSuffix(c.ModelURL, "/v1/model")
+		if !ok || c.CanvasURL != base+"/v1/hosted/canvases" {
+			return false
+		}
+		if _, ok := credentialGitURL(c.CanvasURL); !ok {
+			return false
+		}
 	}
 	if c.GitURL != "" {
 		git, ok := credentialGitURL(c.GitURL)
@@ -265,7 +275,8 @@ func (s *supervisor) create(w http.ResponseWriter, r *http.Request, person strin
 		return
 	}
 	var body struct {
-		ID string `json:"id"`
+		ID    string `json:"id"`
+		Model string `json:"model"`
 		credentials
 	}
 	if !decode(w, r, &body) || !body.credentials.valid() {
@@ -274,6 +285,10 @@ func (s *supervisor) create(w http.ResponseWriter, r *http.Request, person strin
 	}
 	if !sessionID.MatchString(body.ID) {
 		respondError(w, http.StatusBadRequest, badID)
+		return
+	}
+	if body.Model != "" && body.Model != s.cfg.defaultModel() && !slices.Contains(s.cfg.Models, body.Model) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "This model is not enabled for sessions in this organization."})
 		return
 	}
 	s.mu.Lock()
@@ -297,7 +312,7 @@ func (s *supervisor) create(w http.ResponseWriter, r *http.Request, person strin
 		respondError(w, http.StatusServiceUnavailable, noRoom)
 		return
 	}
-	row := sessionRow{ID: body.ID, Person: person, UID: uid, Created: now, LastActive: now}
+	row := sessionRow{ID: body.ID, Person: person, UID: uid, Created: now, LastActive: now, Model: body.Model}
 	made, err := s.buildLayout(row)
 	if err == nil {
 		err = s.registry.put(row)
@@ -344,8 +359,10 @@ func (s *supervisor) list(w http.ResponseWriter, person string, phone bool) {
 		})
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Sessions []chatStatus `json:"sessions"`
-	}{statuses})
+		Sessions     []chatStatus `json:"sessions"`
+		DefaultModel string       `json:"default_model"`
+		Models       []string     `json:"models"`
+	}{statuses, s.cfg.defaultModel(), append([]string{s.cfg.defaultModel()}, s.cfg.Models...)})
 }
 
 func (s *supervisor) session(w http.ResponseWriter, r *http.Request, id, suffix, person string) {

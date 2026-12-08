@@ -134,9 +134,13 @@ func (h *Handler) hostedFramedWire(w http.ResponseWriter, r *http.Request, item 
 		cancel()
 		pumps.Wait()
 	}()
+	// Every window names itself and the sender of its messages to the chats'
+	// host (hostedWindowHeader, hostedAuthorHeader), a guest's as well as the
+	// owner's; only a person's own window also says the device is theirs.
 	header := http.Header{}
+	header.Set(hostedWindowHeader, hostedGuestLabel(v))
+	header.Set(hostedAuthorHeader, hostedGuestLabel(v))
 	if ownerWire {
-		header.Set(hostedWindowHeader, hostedGuestLabel(v))
 		if v.Agent == nil {
 			header.Set(hostedWindowDeviceHeader, hostedWindowDeviceOwn)
 		}
@@ -174,13 +178,21 @@ func (h *Handler) hostedFramedWire(w http.ResponseWriter, r *http.Request, item 
 		defer cancel()
 		p.fromHost(receipt)
 	})
+	// A wire opened for a first message holds it to its project, the owner's
+	// and a guest's alike (hosted_first_turn.go).
+	admit := h.hostedTurnAdmitFor(r, item.ID)
 	if ownerWire {
 		hs.noteAsker(item.ID, owner)
-		_, _ = io.Copy(p.host, p.client)
+		reader := bufio.NewReader(p.client)
+		if admit != nil && !p.gateFirstTurn(reader, admit) {
+			cancel()
+			return
+		}
+		_, _ = io.Copy(p.host, reader)
 	} else {
 		p.fromClient(hostedGuestLabel(v), func(method, class string) {
 			h.noteHostedGuestCall(item.ID, owner, v.Handle, method, class)
-		})
+		}, admit)
 	}
 	cancel()
 }
@@ -222,6 +234,10 @@ func (h *Handler) hostedGuestWakeRefusal(ctx context.Context, hs *hostedState, i
 	return words
 }
 
+// dialGuestHost opens a chat's wire on the chats' host as its owner. header
+// carries what the caller says of the window (its name, its messages' sender,
+// whether the device is the person's own); the secret and the owner are set
+// here and cannot be the caller's.
 func (hs *hostedState) dialGuestHost(ctx context.Context, id, owner string, header http.Header) (*websocket.Conn, int) {
 	// The dial deadline bounds only the handshake, because a live wire may last for hours.
 	ctx, cancel := context.WithTimeout(ctx, hostedCallTimeout)
@@ -268,11 +284,19 @@ func (p *hostedGuest) fromHost(receipt func([]byte)) {
 	}
 }
 
-func (p *hostedGuest) fromClient(label string, forwarding func(method, class string)) {
+// fromClient carries a guest's frames to the chat, each call only when the
+// guest's verbs allow it. admit, when set, holds the first call that starts a
+// turn and passes those verbs to where the chat is filed (hosted_first_turn.go);
+// nil holds nothing.
+func (p *hostedGuest) fromClient(label string, forwarding func(method, class string), admit hostedTurnAdmit) {
 	reader := bufio.NewReader(p.client)
 	var hello bool
 	for {
-		line, err := readHostedGuestLine(reader, hostedGuestClientLineCap)
+		limit := hostedGuestClientLineCap
+		if hello && p.rights.Load().(hostedGuestRights).verbs.Has(acl.VerbRun) {
+			limit = remote.SessionMessageFrameMax
+		}
+		line, err := readHostedGuestLine(reader, limit)
 		if errors.Is(err, errHostedGuestLineCap) {
 			p.fatal(hostedGuestLongLine)
 		}
@@ -287,6 +311,7 @@ func (p *hostedGuest) fromClient(label string, forwarding func(method, class str
 		}
 		var frame remote.Frame
 		err = json.Unmarshal(line, &frame)
+		var forward func()
 		if !hello {
 			if err != nil || frame.Kind != "hello" || !rewriteHostedGuestHello(&frame, label) {
 				p.fatal(hostedGuestBadHello)
@@ -312,17 +337,45 @@ func (p *hostedGuest) fromClient(label string, forwarding func(method, class str
 				}
 				continue
 			}
-			forwarding(frame.Method, class)
+			if len(line) > hostedGuestClientLineCap && !hostedGuestCarriesFiles(frame) {
+				p.fatal(hostedGuestLongLine)
+				return
+			}
+			forward = func() { forwarding(frame.Method, class) }
 		}
 		// Re-encoding makes the engine receive exactly the frame whose method was checked.
 		raw, err := json.Marshal(frame)
 		if err != nil {
 			return
 		}
-		if _, err := p.host.Write(append(raw, '\n')); err != nil {
+		raw = append(raw, '\n')
+		if admit != nil && forward != nil && hostedFirstTurnMethods[frame.Method] {
+			sent, ok := p.admitTurn(frame.ID, raw, admit, forward)
+			if !ok {
+				return
+			}
+			if sent {
+				admit = nil
+			}
+			continue
+		}
+		if forward != nil {
+			forward()
+		}
+		if _, err := p.host.Write(raw); err != nil {
 			return
 		}
 	}
+}
+
+func hostedGuestCarriesFiles(frame remote.Frame) bool {
+	if frame.Method != remote.MethodFollowUp {
+		return false
+	}
+	var body struct {
+		Files []json.RawMessage `json:"files"`
+	}
+	return json.Unmarshal(frame.Payload, &body) == nil && len(body.Files) > 0
 }
 
 func hostedGuestRefusal(class string, verbs acl.VerbSet) string {
@@ -347,12 +400,26 @@ func hostedGuestRefusal(class string, verbs acl.VerbSet) string {
 	return ""
 }
 
+// hostedAuthor is who a notice is from, in words a person reads: the name this server knows them by, and for a bot its
+// creator's name with "bot". It is never put on a chat's wire: a message's sender there is the handle (hostedGuestLabel).
+func (h *Handler) hostedAuthor(v Viewer) string {
+	name := strings.Join(strings.Fields(h.personNames()(v.Handle)), " ")
+	if v.Agent != nil {
+		return name + "'s bot"
+	}
+	return name
+}
+
 // hostedGuestLabel is the name every other window of a chat reads for a guest's window: "typing from santosh". It is
 // the person as this server knows them and never a word the guest's own computer chose, so a guest cannot appear to be
 // the owner or another member. A bot reads as its creator's bot, because that is whose rights it holds.
 //
 // An owner's window is named the same way. Its wire is a byte-for-byte proxy that reads no frame, so the name is asked
 // of the chats' host in two request headers instead (hostedWindowHeader), and the host puts it in the hello.
+//
+// THE SENDER OF A MESSAGE IS THE SAME HANDLE (hostedAuthorHeader). The chat's record keeps it as each message's `from`,
+// and a client turns a handle into a name and a face itself, as it does everywhere else a person is shown. A display
+// name on the record would go stale when the person renames, and two members may share one.
 func hostedGuestLabel(v Viewer) string {
 	if v.Agent != nil {
 		return v.Handle + "'s bot"
@@ -370,6 +437,7 @@ func hostedGuestLabel(v Viewer) string {
 // computer of its own, so it reads "kai's bot" and no device word is asked for.
 const (
 	hostedWindowHeader       = "X-Codeaf-Window"
+	hostedAuthorHeader       = "X-Codeaf-Window-Author"
 	hostedWindowDeviceHeader = "X-Codeaf-Window-Device"
 	hostedWindowDeviceOwn    = "own"
 )
@@ -559,7 +627,7 @@ func (h *Handler) refreshHostedGuest(r *http.Request, id, owner, asker string) h
 		v.Agent.Only = botScopeVerbs(v.acc.rules(), bot.Scope)
 	}
 	row, found, err := st.Resource(store.SessionKind, id)
-	if err != nil || !found || row.Owner.ID != owner || !hostedRegistration(row) {
+	if err != nil || !found || row.Owner.ID != owner || !hostedRegistration(row) || !h.mayReadHostedCanvasInputs(v, id, owner) {
 		return hostedGuestRights{}
 	}
 	return hostedGuestRightsOf(v, h.resourceItem(row, factory.OrgWorkstream{}))

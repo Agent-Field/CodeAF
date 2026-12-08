@@ -69,6 +69,22 @@ func TestAfiGlanceSortsEachTaskIntoItsPlace(t *testing.T) {
 	}
 }
 
+// A DELETED AUTOMATION LEAVES TODAY'S ASIDE (owner, Round 3): its run made
+// today is not one of the day's order runs, so the aside neither counts it nor
+// lists it under its raw id. The task itself is untouched.
+func TestAfiGlanceListsNoRunOfADeletedOrder(t *testing.T) {
+	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	today := "2026-12-04T09:00:00Z"
+	tasks := []factory.WorkstreamTask{
+		{ID: "t1", WS: "ws", Title: "Brief", State: factory.TaskDone, DoneAt: today, CreatedAt: today, CameFrom: factory.TaskCameFrom{Kind: "order", OrderID: "or_kept", Run: 1}},
+		{ID: "t2", WS: "ws", Title: "Gone", State: factory.TaskDone, DoneAt: today, CreatedAt: today, CameFrom: factory.TaskCameFrom{Kind: "order", OrderID: "or_01M90V79JVAZMKBMEZA1A8K1WT", Run: 1}},
+	}
+	g := afiGlanceOf("abir", now, time.UTC, tasks, map[orderKey]string{{"ws", "or_kept"}: "Morning brief"})
+	if len(g.OrderRuns) != 1 || g.OrderRuns[0].Order != "or_kept" || g.OrderRuns[0].OrderTitle != "Morning brief" {
+		t.Fatalf("order runs = %+v, want only the kept order's run", g.OrderRuns)
+	}
+}
+
 // The aside lists what didn't finish today with its step, groups what needs
 // the person by project, names the person, and words the day without a
 // model: how full it is and whether it is on track.
@@ -101,5 +117,29 @@ func TestAfiGlanceListsDidntFinishAndWordsTheDay(t *testing.T) {
 	empty := afiGlanceOf("abir", now, loc, nil, nil)
 	if empty.Day.Load != api.AfiDayLoadLight || empty.Day.Track != api.AfiDayOnTrack || empty.DidntFinish == nil || empty.NeedsYouBy == nil {
 		t.Fatalf("empty day = %+v", empty)
+	}
+}
+
+// Running is an agent at work: a person's own task in progress is not, and a
+// task whose Ask was handed to someone else does not need its owner.
+func TestAfiGlanceRunningIsAnAgentAndNeedsYouIsYourAsk(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, loc)
+	today := "2026-12-01T09:00:00Z"
+	me := factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "ann"}
+	cat := &factory.PersonRef{ID: "cat"}
+	tasks := []factory.WorkstreamTask{
+		{ID: "r1", WS: "ws", Title: "Release notes", State: factory.TaskRunning, Owner: me, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "ann"}, UpdatedAt: today},
+		{ID: "r2", WS: "ws", Title: "Afi drafts", State: factory.TaskRunning, Owner: me, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}, UpdatedAt: today},
+		{ID: "n1", WS: "ws", Title: "Passed on", State: factory.TaskNeeds, Owner: me, Asks: []factory.TaskAsk{{ID: "a1", Decider: cat}}, UpdatedAt: today},
+		{ID: "n2", WS: "ws", Title: "Mine to answer", State: factory.TaskNeeds, Owner: me, Ask: &factory.TaskAsk{ID: "a2"}, UpdatedAt: today},
+		{ID: "n3", WS: "ws", Title: "Named me", State: factory.TaskNeeds, Owner: me, Asks: []factory.TaskAsk{{ID: "a3", Decider: &factory.PersonRef{ID: "Ann"}}}, UpdatedAt: today},
+	}
+	g := afiGlanceOf("ann", now, loc, tasks, nil)
+	if g.Counts.Running != 1 || len(g.Running) != 1 || g.Running[0].ID != "r2" {
+		t.Fatalf("running = %d %+v, want only Afi's task", g.Counts.Running, g.Running)
+	}
+	if g.Counts.NeedsYou != 2 {
+		t.Fatalf("needs you = %d, want 2 (the Ask handed to cat is cat's)", g.Counts.NeedsYou)
 	}
 }

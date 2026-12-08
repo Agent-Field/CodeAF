@@ -756,6 +756,11 @@ type appBackend struct {
 	clientNamesMu    sync.Mutex
 	clientNames      map[string]string
 
+	// hostedUnsure is the hosted first messages (chat and client id) whose
+	// send may have arrived on a session host that keeps no message ids
+	// (hostedFirstFailed): never sent to that chat again without a look.
+	hostedUnsure map[string]bool
+
 	// Hosted views go straight to the wire and stay out of local inventory.
 	hostedAgents    map[string]*appAgent
 	hostedEmit      appwire.Emitter
@@ -1704,6 +1709,9 @@ func (b *appBackend) listedView(row session.SessionRow, stale time.Time) appwire
 func (b *appBackend) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, error) {
 	if ask.Org != "" {
 		return b.createHostedAgent(ask)
+	}
+	if ask.Chat != "" {
+		return appwire.Agent{}, appwire.Errorf(appwire.CodeBadParams, "chat names a chat on an organization's server; send org with it")
 	}
 	prep, err := b.prepareCreate(ask)
 	if err != nil {
@@ -2715,6 +2723,9 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 			return
 		}
 		live.box.Event(appwire.EventAskOpened, appwire.AskOpened{Ask: ask})
+		if !restated {
+			b.noteHostedQuestion(a, ask)
+		}
 		if q.Kind == session.QuestionConnect {
 			live.box.Event(appwire.EventPluginsNeeded, appwire.PluginsNeeded{Agent: id, Plugin: q.Subject.Name, Why: q.Reason, AskID: askID})
 		}
@@ -3223,7 +3234,7 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 			}
 		})
 		if live.conn.hosted != nil {
-			return 0, live.conn.hosted.wireError(err)
+			return 0, live.conn.hosted.sendError(err)
 		}
 		if start != nil || refusedWork {
 			return 0, appEngineError(err)
@@ -4959,6 +4970,9 @@ func (b *appBackend) SetModel(id, model string) (appwire.Agent, error) {
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
+	if a.hosted != nil {
+		return b.setHostedModel(a, model)
+	}
 	if err := b.lentFence(a, "model"); err != nil {
 		return appwire.Agent{}, err
 	}

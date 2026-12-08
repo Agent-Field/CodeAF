@@ -66,6 +66,8 @@ func (o *canvasOrgServer) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		orgJSON(w, 200, map[string]any{"seq": 5, "ops": []any{map[string]any{"seq": 5, "actor": "person:santosh", "op": in.Ops[0]}}})
+	case "POST /v1/workstreams/ws_space/canvas/command":
+		orgJSON(w, 200, map[string]any{"output": `{"id":"cv_new","title":"Jim's birthday invite"}`})
 	case "PUT " + base + "/assets/" + testSha:
 		orgJSON(w, 200, map[string]any{"sha": testSha, "mime": o.typ, "bytes": len(o.body), "name": r.URL.Query().Get("name")})
 	case "GET " + base + "/assets/" + testSha:
@@ -191,6 +193,30 @@ func TestOrgCanvasInAWorkstreamForwardsTheWorkstream(t *testing.T) {
 	if sent != `{"workstream":""}` {
 		t.Fatalf("taking it out sent %s", sent)
 	}
+}
+
+// AFI IN AN ORGANIZATION WINDOW DRAWS THERE (owner's video, 2026-11-26): one
+// `canvas` command line goes to the workstream's canvas/command route as it
+// was given, announced as org_canvas_command, and the server's output comes
+// back as it was printed.
+func TestOrgCanvasCommandRunsInTheWorkstream(t *testing.T) {
+	o, wire, id := attachCanvasOrg(t)
+	if !strings.Contains(wire.hello, `"org_canvas_command"`) {
+		t.Fatalf("hello lacks org_canvas_command: %s", wire.hello)
+	}
+	var out map[string]any
+	wire.must("factory.org_canvas_command", map[string]any{"connection": id, "workstream": "ws_space", "args": []string{"new", "--title", "Jim's birthday invite"}}, &out)
+	o.mu.Lock()
+	sent, asks := string(o.body), strings.Join(o.asks, "\n")
+	o.mu.Unlock()
+	if sent != `{"args":["new","--title","Jim's birthday invite"]}` || !strings.Contains(asks, "POST /v1/workstreams/ws_space/canvas/command") {
+		t.Fatalf("sent %s to %s", sent, asks)
+	}
+	if !strings.Contains(fmt.Sprint(out["output"]), "cv_new") {
+		t.Fatalf("answer %v", out)
+	}
+	wire.mustFail("factory.org_canvas_command", map[string]any{"connection": id, "workstream": "ws_space", "args": []string{}}, appwire.CodeBadParams)
+	wire.mustFail("factory.org_canvas_command", map[string]any{"connection": id, "workstream": "../x", "args": []string{"list"}}, appwire.CodeBadParams)
 }
 
 // A CANVAS ID, A SHA OR A SHARE THAT COULD NOT BE ONE IS REFUSED BEFORE

@@ -119,6 +119,13 @@ type OrgMember struct {
 	AddedBy string `json:"added_by,omitempty"`
 	// Invited marks someone invited who has not joined yet.
 	Invited bool `json:"invited,omitempty"`
+	// Verbs are what their role here allows (the server's verbs), RoleName the
+	// organization's own role they hold when it is not a built-in one, and
+	// Granted says the role comes from a grant and not from the shares. An
+	// older server answers none of them.
+	Verbs    []string `json:"verbs,omitempty"`
+	RoleName string   `json:"role_name,omitempty"`
+	Granted  bool     `json:"granted,omitempty"`
 }
 
 // OrgKeepCandidate is one page or source a child could leave in its parent.

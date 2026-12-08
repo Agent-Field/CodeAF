@@ -83,17 +83,10 @@ func (h *Handler) serveHostedCompletion(w http.ResponseWriter, r *http.Request, 
 		writeHostedModelError(w, http.StatusServiceUnavailable, hostedLimitCheck)
 		return
 	}
-	capUSD := cfg.SessionCapUSD
-	if !(capUSD > 0) {
-		capUSD = defaultHostedSessionCap
-	}
-	policy, err := h.config.Store.OrgPolicy()
+	capUSD, err := h.hostedSessionCap()
 	if err != nil {
 		writeHostedModelError(w, http.StatusServiceUnavailable, hostedLimitCheck)
 		return
-	}
-	if override := policy.Hosting.MaxSessionCostUSD; override > 0 {
-		capUSD = override
 	}
 	entry, refusal := cfg.state.models.get(r.Context(), h, bearer, row, space, capUSD)
 	if entry == nil {
@@ -118,6 +111,23 @@ func (h *Handler) serveHostedCompletion(w http.ResponseWriter, r *http.Request, 
 	request.Header.Set("Authorization", "Bearer "+entry.server.API().Token)
 	reply := &hostedModelWriter{ResponseWriter: w, call: call, capUSD: capUSD}
 	entry.server.Handler().ServeHTTP(reply, request)
+}
+
+// hostedSessionCap is what one hosted chat may spend: the organization's
+// policy when it sets one, else the server's setting, else the default.
+func (h *Handler) hostedSessionCap() (float64, error) {
+	capUSD := h.config.Hosted.SessionCapUSD
+	if !(capUSD > 0) {
+		capUSD = defaultHostedSessionCap
+	}
+	policy, err := h.config.Store.OrgPolicy()
+	if err != nil {
+		return 0, err
+	}
+	if override := policy.Hosting.MaxSessionCostUSD; override > 0 {
+		capUSD = override
+	}
+	return capUSD, nil
 }
 
 // get reserves a place through the last write of the response. A closing

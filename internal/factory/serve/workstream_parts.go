@@ -85,6 +85,24 @@ func (h *Handler) writablePart(w http.ResponseWriter, r *http.Request) (factory.
 	return ws, v, true
 }
 
+// commentablePart is writablePart for a plain comment: the comment verb is
+// enough, so someone who can comment but not edit may still talk on a task.
+func (h *Handler) commentablePart(w http.ResponseWriter, r *http.Request) (factory.OrgWorkstream, wsViewer, bool) {
+	ws, v, ok := h.findWorkstream(w, r)
+	if !ok {
+		return ws, v, false
+	}
+	if !v.canComment(ws) {
+		h.fail(w, http.StatusForbidden, errWorkstreamNoComment.Error())
+		return ws, v, false
+	}
+	if ws.ArchivedAt != nil {
+		h.fail(w, http.StatusConflict, errWorkstreamArchived.Error())
+		return ws, v, false
+	}
+	return ws, v, true
+}
+
 // editPart runs change on the one workstream id under the store's lock, after
 // checking again that the caller may write it and that it is live. change says
 // whether it changed anything; the workstream's rev counts up only then.

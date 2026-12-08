@@ -5,10 +5,12 @@ package main
 // An organization's server publishes every change to a team or a workstream
 // on its event stream (GET /v1/events) as {"kind","id"}, already filtered to
 // what the caller may see. This half follows that stream for a connection
-// once the connection has answered an organization method, and relays exactly
-// those three kinds as factory.org_changed, tagged with the connection and the
-// person who made the change, so a window showing that organization reads
-// again instead of polling. Who is on an item now (`presence`) is relayed the
+// once the connection has answered an organization method, and relays those
+// kinds, a canvas's, and a change of access (resource.changed for a chat, a
+// file or an agent, org.policy_changed for the organization's policy) as
+// factory.org_changed, tagged with the connection and the person who made the
+// change, so a window showing that organization reads again instead of
+// polling, and retires what it kept of something it may no longer see. Who is on an item now (`presence`) is relayed the
 // same way as factory.org_presence.
 //
 // THE FOLLOWER SPEAKS ONLY WITH THE SIGN-IN IT WAS STARTED WITH. A sign-in
@@ -223,6 +225,20 @@ func (h *appFactoryHub) relayOrg(id string, f *appOrgFollow, kind, data string) 
 			return true
 		}
 		out = append(out, appwire.FactoryOrgChanged{Connection: id, Kind: kind, ID: body.ID, Seq: body.Seq, By: body.By})
+	case api.EventResourceChanged:
+		var body api.ResourceChanged
+		if json.Unmarshal([]byte(data), &body) != nil || body.ID == "" {
+			return true
+		}
+		out = append(out, appwire.FactoryOrgChanged{Connection: id, Kind: kind, ID: body.ID, Part: body.Kind})
+	case api.EventOrgPolicyChanged:
+		var body api.OrgPolicyChanged
+		if json.Unmarshal([]byte(data), &body) != nil {
+			return true
+		}
+		// Never an empty id: that is a resync, and every open canvas and
+		// document would read again for a policy change.
+		out = append(out, appwire.FactoryOrgChanged{Connection: id, Kind: kind, ID: appwire.OrgPolicyID, Rev: body.Rev, By: body.By})
 	case "changed":
 		if data != "*" {
 			return true

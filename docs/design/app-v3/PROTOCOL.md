@@ -201,6 +201,7 @@ history when the originating conversation is archived. The write
 | `agents.entries` | `in.EntriesParams` | `EntriesResult` |
 | `agents.errand` | `in.ErrandParams` | `Errand` |
 | `agents.errand.models` | `in.ErrandModelsParams` | `ErrandModels` |
+| `agents.hosted_files` | `{id, action, path?, local_path?}` | `HostedFileResult` |
 | `agents.hosted_list` | `{org}` | `HostedListResult` |
 | `agents.idle` | `{days}` | `IDsResult` |
 | `agents.labels` | `{ids}` | `AgentLabels` |
@@ -261,6 +262,37 @@ role name, and a row the server sent no verbs for reads `["view"]`. The
 server's wire enforces the verbs whatever a window shows. `agents.open` attaches that session's wire and
 `agents.close` releases it. Use `agents.stop` to interrupt its current turn.
 `agents.list` stays scoped to chats on this computer.
+
+A hosted chat's user entry carries `from`: the handle of the organization member who
+sent the message, as the organization's server verified it (`<handle>'s bot` for a
+bot), never a display name. A client shows the person from the handle, as it does
+elsewhere. A message recorded before senders were kept carries no `from`. The `error`
+entry `queue-error:<client_id>` that reports a waiting message as failed carries the same
+`from` when the chat's computer told it live, because every window on the chat receives it,
+not only the sender's.
+
+`agents.hosted_files` (hello `agents.hosted_files`) lists the hosted session’s files
+or transfers a file selected on this computer. The action is `list`, `upload`,
+`preview`, `save`, or `archive`. The session server authorizes each operation. The
+`list` result carries `entries: [{name, dir}]` and an optional `truncated` flag;
+`preview` answers a picture as `image` and `image_type`; `save` and `archive` write
+the file, or a ZIP of the folder, to `local_path`.
+
+Five more hello words name what a hosted chat takes beyond a message, each said only
+by an engine that has that door:
+
+| Hello word | What it adds on a hosted chat |
+| --- | --- |
+| `agents.hosted.attachments` | `attachments.add` and `attachments.remove` stage files, and `agents.create` with `org` and `agents.send` carry them with the message (16 MB a message in total). |
+| `agents.hosted.queue` | `agents.send` with a `client_id` goes through the chat's queue door: while the chat's turn runs it is kept and sent when the turn ends; `queue.changed` lists what waits, and the entry that follows carries the same `client_id`. Such a send answers `turn: 0` always, also when the chat is idle: the turn's number arrives with `turn.started`, so bind the reply to the entry's `client_id`, not to the answered turn. A waiting message that fails is told to every window on the chat as an `error` entry `queue-error:<client_id>` carrying its words, and leaves `queue.changed`. A window that comes back to a chat it lost (sleep, a dropped connection) has its list reconciled on the attach: a message that ran meanwhile leaves it, and one that was stopped before it ran leaves it with the same `error` entry. `agents.queue` and its edits stay refused on a hosted chat. |
+| `agents.hosted.models` | `hosting.models` and `hosting.default_model` in `agents.hosted_list`, `model` on `agents.create` with `org`, and `agents.set_model`, which takes a model in `hosting.models` from the chat's owner while they hold `run`. |
+| `agents.hosted.delete` | `agents.delete` deletes the chat on its server, for whoever the server lets. |
+| `agents.hosted.project` | `workstream` on `agents.create` with `org` starts the chat already filed in that project, and `hosted.workstream` on a row of `agents.hosted_list` is the project the chat is filed in, when the reader can see it. It is the record `factory.org_hosted_project` reads (hello `org_coding_chat_project`). The engine reads the organization's `GET /v1/features` first and answers `unknown_method`, making nothing, unless it lists `org_coding_chat_project`; a create answered with another project than the one asked for (none included) is `conflict` with nothing attached or sent. A create that made the chat and then failed carries `detail {reason: "chat_made", agent, misplaced?, workstream?, unconfirmed?}`: `misplaced` names a chat not filed where asked (`workstream` is where it is, absent for none); `unconfirmed` is a first message that may have arrived on a session host that keeps no message ids. `agents.create {org, chat, client_id, workstream}` sends the first message to that chat and makes none: `workstream` is the project the first try asked for (absent for none) and must match the chat's filing on the server's list now, or the answer is `misplaced` with nothing attached or sent; a message the chat holds or waits on under `client_id` is not sent again. On a host without message ids the chat is read first: words it already shows are not sent again, a chat showing nothing from the person after a refused send is sent them, and anything else is `uncertain` with `unconfirmed` and nothing sent, until `resend: true`, which only a person's deliberate choice sets. |
+
+These words say what this engine can ask. The organization's server and the computer
+a chat runs on may be older: `hosting` then carries no `models`, and an attachment or
+a delete answers with that computer's own refusal (`unknown_method` for a session host
+that takes no files with a message).
 
 `agents.stop` is a bounded stop. It interrupts the running turn and answers at
 once; a turn that has still not let go ten seconds later (one parked on a wait
@@ -802,6 +834,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_request` | `in.OrgTeamRequestParams` | `OrgRequestSent` |
 | `factory.team_order_runs` | `in.OrgTeamOrderRunsParams` | `OrgTeamOrderRuns` |
 | `factory.org_setup_feed` | `in.OrgSetupFeedParams` | `OrgSetupFeed` |
+| `factory.org_activity` | `{connection, before?, before_id?}` | `ActivityFeed` |
+| `factory.org_activity_update` | `{connection, notices?, read?}` | `Empty` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -880,6 +914,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_profile` | `in.OrgConn` | `OrgProfile` |
 | `factory.org_factory_attach` | `in.OrgFactoryAttachParams` | `OrgProfile` |
 | `factory.org_profile_set` | `in.OrgProfileSetParams` | `OrgProfile` |
+| `factory.org_profile_appearance` | `in.OrgConn` | `json.RawMessage` |
+| `factory.org_profile_appearance_set` | `{connection, screen_name, badge_hue}` | `json.RawMessage` |
 | `factory.org_setup` | `in.OrgSetupParams` | `OrgSetupView` |
 | `factory.org_setup_send` | `in.OrgSetupSendParams` | `OrgSetupView` |
 | `factory.org_setup_stop` | `in.OrgConn` | `OrgSetupView` |
@@ -891,7 +927,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_task_steer` | `in.OrgTaskSteerParams` | `OrgTaskWork` |
 | `factory.org_work_chat_counts` | `in.OrgConn` | `{total, running}` |
 | `factory.org_workstream_task_activity` | `in.OrgTasksParams` | `{tasks, activity?}` |
-| `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others, actions?}` |
+| `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others, actions?, coding?}` |
+| `factory.org_hosted_project` | `in.OrgHostedChatParams` | `{id, project}` |
+| `factory.org_hosted_file` | `in.OrgHostedFileParams` | `{id, project}` |
 | `factory.org_workstream_chat_new` | `in.OrgWorkstreamChatNew` | `{id, title, state, created_at, updated_at}` |
 | `factory.org_chat_local_send` | `in.OrgChatLocalSendParams` | `OrgChatLocalResult` with a quote or the local agent for an approved message |
 | `factory.org_chat_state_set` | `in.OrgChatStateParams` | `OrgChatState` after reporting a runner chat as working or idle |
@@ -904,6 +942,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
+| `factory.org_chat_payer` | `in.OrgChatPayerParams` | `ChatPayer` |
 | `factory.org_spend_ledger` | `in.orgSpendLedgerParams` | `OrgSpendLedger` |
 | `factory.org_factory_spend` | `in.orgFactorySpendParams` | `api.FactorySpend` |
 | `factory.org_factory_spend_job` | `in.orgFactorySpendJobParams` | `api.FactoryJobSpend` |
@@ -913,10 +952,12 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_monthly_cap_set` | `in.OrgMonthlyCapParams` | `OrgMonthlyCap` |
 | `factory.org_policy` | `in.OrgConn` | the policy |
 | `factory.org_policy_set` | `in.OrgPolicySetParams` | the saved policy |
+| `factory.org_resource` | `in.OrgResourceParams` | one resource with the caller's `my_role` and `my_verbs` |
 | `factory.org_grants` | `in.OrgResourceParams` | `{resource, grants}` |
 | `factory.org_grant_add` | `in.OrgGrantParams` | the grant |
 | `factory.org_grant_preview` | `in.OrgGrantParams` | `{gains, loses, audience_before, audience_after}` |
 | `factory.org_grant_remove` | `in.OrgGrantRemoveParams` | `{}` |
+| `factory.org_access_batch` | `in.OrgAccessBatchParams` | `{added, removed}` (hello `org_access_batch`) |
 | `org.access.ask` | `{connection, kind, id, note?}` | `api.AccessAskSent` after asking for access from a reference |
 | `org.access.asks` | `{connection}` | `api.AccessAskList` with the caller’s own asks and asks they can answer |
 | `org.access.ask_close` | `{connection, ask}` | `Empty` after closing or withdrawing an ask |
@@ -1040,6 +1081,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_canvas_mark_create` | `in.OrgCanvasMarkParams` | `json.RawMessage` |
 | `factory.org_canvas_shares` | `in.OrgCanvasSharesParams` | `json.RawMessage` |
 | `factory.org_canvas_import` | `in.OrgCanvasImportParams` | `json.RawMessage` |
+| `factory.org_canvas_command` | `in.OrgCanvasCommandParams` | `json.RawMessage` |
 | `factory.org_canvas_asset_get` | `in.OrgCanvasAssetParams` | `OrgCanvasAssetData` |
 | `factory.org_canvas_asset_put` | `in.OrgCanvasAssetPutParams` | `json.RawMessage` |
 | `factory.detach` | `in.FactoryRef` | `Empty` |
@@ -1463,7 +1505,7 @@ archived is true, which adds the archived rows; hello word `org_workstreams_arch
 `factory.org_workstream_create` `POST /v1/workstreams`, `factory.org_workstream_update
 {id, rev, ...patch}` `PATCH` with `If-Match: rev`, `factory.org_workstream_delete {id}`,
 `factory.org_workstream_owner {id, kind, owner}` `PUT .../owner`,
-`factory.org_workstream_shares {id, shares?, teams?, owner?, private?, rev?, include_linked}`
+`factory.org_workstream_shares {id, shares?, teams?, owner?, private?, rev?, include_linked, expect?}`
 `PUT .../shares`,
 `factory.org_workstream_share_preview {id, teams?, shares?}` `GET .../shares/preview?teams=&shares=kind:id:role,...`, and
 `factory.org_workstream_import {from_local_id, name, ...}` `POST /v1/workstreams/import`.
@@ -1618,6 +1660,16 @@ list) when sent, else `teams` (the older call: each team as `edit`, person share
 kept); `owner` when sent; `private` when sent (`true` needs a person owner and takes
 it from everyone it was shared with; beside a non-empty `shares` it is a 422); a non-empty `shares` on a private workstream
 makes it not private; `rev` when sent must be the rev read, else `conflict`/`stale`.
+`expect` (hello and the server's features `org_shares_expect`) holds that whole save to
+the workstream's stored grants, checked in its own transaction: each entry is a batch's
+`{subject, grants?, exact?}` (see `factory.org_access_batch`; `share` is a 422 here, since
+the route sets the shares itself, and a grant named twice in one entry is a 422). When one
+no longer holds the answer is `conflict`/`stale` and nothing is saved: no owner, share,
+privacy or linked change, no event, no record. A hand-over that takes away someone's
+legacy share because a grant replaced it sends the replacement here, so it lands only
+while that exact grant stands. A server from before the word refuses `expect` (422) and
+an engine from before it drops it, so a client sends it only where both say the word, and
+checks that before any write of the change it belongs to.
 `factory.org_workstream_create` takes `private`. The server signs every decision that
 is new or changed (`by` is the caller, `at` is now) and ignores the client's values,
 and an import's `created_by` is always the caller. An import's `links` may name the
@@ -1786,6 +1838,17 @@ default job; `window` month|30d, default month), `factory.org_factory_spend_job 
 `GET /v1/factory/spend/top`. Each answer is the server's, passed through whole with its
 lists never null. They go with the signed-in person's own access: admins read `scope`
 `all`, anyone else `mine`, and someone else's job answers 404 "That job has no Factory spend."
+An administrator who is not the operator is named a repository only when they could open it
+or a job of their own ran in it: by repository (`by: "repo"`, and `repos` in the top spenders)
+the spend of the others is one row with `key: ""`, inside the same `usd`, and such a job's
+`repo` is absent. Totals, people, teams and jobs are whole, and the operator's answers name
+every repository.
+"Admins" here are the organization's administrators by the one rule for every read of
+organization-wide spend, stated with `factory.spend_by_repo` below. The routes exist only
+where the organization's server runs the Factory's model door, so that server says
+`org_factory_spend` in its own `GET /v1/features` (`factory.features`) there, and a window
+offers the ledger on a connection when hello and that list both say the word; a server
+without the door answers the three reads `not_found`.
 
 An engine whose hello carries `org_readiness` serves `factory.org_readiness
 {connection}`: `GET /v1/org/readiness`, the operator's one read of what the
@@ -1938,7 +2001,8 @@ file's name and id so it opens them with `ws_file_read`; the line's `text` stays
 what the person wrote. Files are uploaded first through the workstream's files
 route.
 
-The operator alone reads `factory.org_monthly_cap {connection}` and writes
+The organization's administrators (the operator and every member named an
+administrator) read `factory.org_monthly_cap {connection}`, and the operator alone writes
 `factory.org_monthly_cap_set {connection, limit_usd}` (`GET` and `PUT /v1/org/monthly-cap`).
 They return `{month, limit_usd?, spent_usd, at_limit}`. The month is in UTC. The
 amount is absent until saved, and zero stops new spend. The allowed amount is
@@ -1998,7 +2062,8 @@ the project. An empty list turns off delivery. Selected recipients read
 `{proofs: [{job,title,claims}]}` after checking their current project and
 repository access. The server reads claims from the original job.
 
-`factory.org_myspace_totals` `GET /v1/myspace/totals` answers `{month, limit_usd,
+`factory.org_myspace_totals` `GET /v1/myspace/totals` answers the organization's
+administrators `{month, limit_usd,
 people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing in it
 names a space's things. `factory.org_myspace_limit_set {limit_usd}` `PUT
 /v1/myspace/limit` (operator, 0–10000; default 20) answers the totals. When the operator
@@ -2009,10 +2074,14 @@ removes a person, their space goes to the heir as one private workstream named
 job?, title?}], more?, people: [{person, name?, usd}], jobs: [{job, title?,
 person?, usd}]}`. `kind` is `agent` (a project agent's turn), `chat` (any other
 receipt) or `job` (a Factory job's spend, in the month its ledger places it,
-under the person whose start it ran on). The operator reads everyone's rows
-(`everyone: true`); anyone else, administrators too, only their own. A row from a
+under the person whose start it ran on). The organization's administrators read
+everyone's rows (`everyone: true`); anyone else reads only their own. A row from a
 person's space names neither project, chat nor job; a job the reader cannot see has
-no title. Rows are the newest 500; `more` counts the rest. Hello `org_chat_message_count` adds `message_count` to each
+no title. The operator's rows name `project` and `chat`. For a member named an
+administrator, a row about another person's work carries `project` (and a receipt's
+`job`) only when they can see that project, and `chat` only when they may view that
+chat; otherwise the row is `{at, person, kind, usd}` alone. Totals, `people` and a
+job row's `job` are the same for every administrator. Rows are the newest 500; `more` counts the rest. Hello `org_chat_message_count` adds `message_count` to each
 own chat row: the person's messages and the agent's answers in the whole
 conversation, without steps, notes or proposed cards.
 `factory.org_workstream_chats {id}` `GET .../chats` lists the
@@ -2062,7 +2131,29 @@ service}]}`, the caller's own latest git operations. A chat reaches git through
 as the password; the server adds the person's GitHub access upstream.
 
 An engine whose hello carries `org_access` serves an organization's access policy and the
-grants on its things. `factory.org_policy` `GET /v1/org/policy` answers the policy to any
+grants on its things. `factory.org_resource {kind, id}` `GET /v1/resources/{kind}/{id}` (hello
+`org_resource`, said beside `org_access` by an engine that has the method) answers one
+resource with the caller's own `my_role` and `my_verbs`; one the caller may not view is
+`not_found`. A hosted chat that read a canvas the caller may not view is `not_found` too, on
+the record, its grants, its people and the resource list, with one exception: its owner, and
+whoever holds manage on it, still manage it. For them the record and the list row carry
+`unavailable: "source_unavailable"` with no `label` and no project as `parent`; the grants and
+the people are listed, a grant can be removed, the chat can be taken out of its project
+(`"project": ""`) and deleted. A role can be lowered the way a client writes it, the lower
+grant first and the removal of the higher one after: a new grant (and its preview) is taken
+when its subject already holds a live grant on that chat whose role has every verb of the new
+one and that does not end sooner. Everything that reads what the chat holds or shares it further
+(`GET /v1/hosted/sessions/{id}`, its wire and its project, a grant to someone new, at a higher
+role or for longer, a move or a filing into a project, a mention, a shared copy) answers them
+HTTP 403 with
+`reason: "source_unavailable"` and one sentence that names the kind of thing they can no
+longer open, never which one: `This chat read a canvas you can no longer open, so its
+conversation and files are closed to you. Ask for access to that canvas to open the chat again.
+You can still see and remove who the chat is shared with, or delete it.` The chat is on no chat
+list while that holds. The app passes that refusal through as it is: a hosted method that meets
+it (`agents.open`, `agents.hosted_list` and the rest) fails `forbidden` with the server's
+sentence as its message and `detail: {reason: "source_unavailable"}`. A 401, and a 403 that
+carries no such reason, still read `signed_out` "Sign in to <host> first." `factory.org_policy` `GET /v1/org/policy` answers the policy to any
 member: `{rev, roles: [{name, verbs}], owner_role, org_role, defaults: {<kind>: {visibility}},
 sharing: {who}, operator: {role, sees_private, may_govern}, agents: {may_create, may_share,
 may_grant, default_scope, scopes?}, chats?: {move_by?, approvals_by?, wake_by?}}` (`chats` is present only when set, and
@@ -2078,22 +2169,60 @@ document as the last read answered it, `rev` included, and answers the saved one
 see anything reaches everyone it concerns as that thing's own change event, to the people who
 could see it before and the people who can now, and as `org.policy_changed {rev, by?}` to
 every member, who then read the policy again. `factory.org_grants {kind, id}` `GET
-/v1/resources/{kind}/{id}/grants` lists, for anyone who may view the resource, the owner, each
-share on its workstream or canvas (`source: "share"`) and each stored grant (`source: "grant"`,
-or `"policy"` when the organization's policy wrote it): `{resource, grants: [{id, subject:
-{kind, id}, role, granted_by?, created_at, expires_at?, note?, source, live}]}`; a resource the
-caller may not view is `not_found`. `factory.org_grant_add {kind, id, subject, role,
+/v1/resources/{kind}/{id}/grants` lists, for anyone who may view the resource, the owner
+(`source: "owner"`), each share on the workstream or canvas itself (`source: "share"`), each
+stored grant (`source: "grant"`, or `"policy"` when the organization's policy wrote it) and,
+for a canvas or a chat inside a workstream, what reaches it from that workstream (`source:
+"inherited"`): `{resource, grants: [{id, subject: {kind, id}, role, granted_by?, created_at,
+expires_at?, note?, source, live}]}`; a resource the caller may not view is `not_found`. An
+inherited row is the workstream's owner, one of its shares (`id: "inherited:<kind>:<id>"`) or
+one of its stored grants (the grant's own `id`), and its `resource` is the workstream, not the
+canvas or chat asked about: it is changed or taken away on the workstream, and a client lists
+it as coming from the project rather than as a share of the child it can edit. A reader that
+knows only `share`, `grant` and `policy` must treat `inherited` as access it cannot change
+here, never drop it. `factory.org_grant_add {kind, id, subject, role,
 expires_at?, note?}` `POST .../grants` needs the share verb, and the role may hold only verbs the
 caller holds on the thing: a person's own verbs, or for a server-run agent its person's verbs
 cut to what the policy lets the agent do. A grant to an agent is refused with words: an agent's reach is the
 policy's. `factory.org_grant_preview` takes the same params and answers `{gains, loses,
 audience_before, audience_after}` without writing anything. `factory.org_grant_remove {kind, id,
 grant}` `DELETE .../grants/{grant}` removes a stored grant; a share on a workstream or canvas keeps
-its own methods and answers `conflict` naming them.
+its own methods and answers `conflict` naming them. It answers success only when its own
+transaction deleted the row: a removal that read the grant but lost the row to another removal
+answers `not_found` (404), and records, announces and hands on nothing, so a client never counts
+another editor's removal as its own. When the item was found and the caller reaches it but the
+grant is not on it (never there, or another removal took it), that `not_found` carries
+`detail.reason: "grant_gone"` (the server's 404 says `reason: "grant_gone"`): only then is the
+grant known to be gone. A `not_found` without it is the item's own (it is missing, or the caller
+can no longer view it) and says nothing about the grant, so a client treats the removal as
+unverified, as it must against a server from before the reason. `factory.org_access_batch {kind, id, expect?,
+add?, remove?, shares?}` `POST .../grants/batch` (hello and the server's features
+`org_access_batch`) writes grant adds and removals, and on a workstream the legacy shares of the
+subjects in `shares` (`{kind, id, role}`, `role: ""` takes one out), in one transaction or not
+at all. Each `expect` entry (`{subject, grants?, share?}`) must still hold when it is written:
+every grant id it names still stored and live, and where `share` is given exactly that share
+(`""` none); a grant in `remove` must still be there. When one does not hold the answer is
+`conflict` with reason `stale` and nothing is written. Each write is allowed as its own method
+allows it. It answers the grants it stored, with their ids, and the ids it removed. A server and
+engine that also say `org_access_exact` take two more expectations: `exact: true` makes `grants`
+the subject's whole set of live stored grants on the item, so a grant of theirs given since the
+batch was worked out refuses it as well (a client that counts someone else's grant as already
+standing for what it would put back relies on that grant, and on nothing else arriving); and
+`share` may be expected on a canvas too. Such a server also takes `shares` on a canvas, allowed as
+the canvas's own shares route allows it (Share; under "only owners share", the owner) and written
+in the batch's transaction, so an older share a grant replaced is taken out only while that exact
+replacement stands. A server from before the word refuses `exact`, and `share` or `shares` on a
+canvas (its decode takes no unknown field; it answers 422 for a canvas share), and an engine from
+before it would drop `exact`, so a client sends them only where both say the word. A server and
+engine that say `org_access_batch_large` take `remove`, and each expectation's `grants`, longer
+than 100: each id in one of them must be a distinct live stored grant on the item (named twice is
+`bad_params`, 422; missing or lapsed, `conflict`/`stale`), so a valid list is never longer than the
+rows the item holds. The engine relays up to 5000 ids in each; `add`, `shares` and the number of
+`expect` entries stay at 100. Without the word each list is 100 at most.
 
 | Request or event | Server behavior |
 | --- | --- |
-| `factory.org_move {kind, id, to}` → `POST /v1/resources/{kind}/{id}/move` | Moves a canvas or a chat. It needs `manage` on the item and `edit` on the destination. An unseen destination is `not_found`. Spaces, workstreams and sessions stay where they are and return `conflict`. |
+| `factory.org_move {kind, id, to}` → `POST /v1/resources/{kind}/{id}/move` | Moves a canvas or a chat. It needs `manage` on the item and `edit` on the destination. An unseen destination is `not_found`. Spaces, workstreams and sessions stay where they are and return `conflict`, except a hosted chat (kind `session`, id `hs_…`): for one, the move files it in project `to` exactly as `factory.org_hosted_file` does, and answers the chat with that project as its `parent`. |
 | Canvas move | Answers `{resource, dropped}`. The canvas's own grants appear in `dropped` when the destination is private. |
 | Chat move | Only the chat's owner can move it. A chat that is answering or an archived destination returns `conflict`. The chat retains its owner and moves its conversation folder. Moving into My space drops its own grants and leaves it only in the owner's chat list. A shared workstream's chat list still shows its title, owner, state and last activity. |
 | Chat move answer | Adds `agent_usable` to `{resource, dropped}` and includes `agent_words` when the named agent is unavailable in the destination. The conversation stays readable and future spending goes to the destination. |
@@ -2920,7 +3049,10 @@ on the workstream, and `owner`/`shares`/`private` beside it are refused),
 `factory.org_canvas_versions`, `factory.org_canvas_version_create {label?}`,
 `factory.org_canvas_restore {version}` → `{seq, ops}`, `factory.org_canvas_marks` (each
 mark with `by`), `factory.org_canvas_mark_create {mark}`, `factory.org_canvas_shares
-{shares:[{kind, id, role}], owner?, private?}`, `factory.org_canvas_import {snapshot,
+{shares:[{kind, id, role}], owner?, private?, expect?}` (`expect` on `org_shares_expect`, as
+on `factory.org_workstream_shares`: the save is held to the canvas's stored grants in its own
+transaction, else `conflict`/`stale` and nothing saved; a server from before the word drops
+it), `factory.org_canvas_import {snapshot,
 assets:[{sha, data, type, name}], from_local_id, title?}` (a laptop canvas moving in once;
 again answers the first), `factory.org_canvas_asset_get {sha}` → `{data, type}` and
 `factory.org_canvas_asset_put {sha, data, type, name?}` (`data` is base64). Roles: `view`
@@ -2931,6 +3063,61 @@ lease op `{t:"lease", frame, actor:"", until:"hand"}` (`until:""` lets go); `mem
 into, or a hand on, a frame another person's hand is on is `conflict` with
 `detail: {reason:"conflict", frame, holder, seq, ops}`, `ops` being every record after
 `base_seq`. Text inside a frame is not these ops: it is a shared document (`org_docs`).
+
+A comment on a canvas is a mark with words, and its `shape` says what part of a thread
+it is, in the one vocabulary the desk's canvas writes. A pin (its spot, `{x, y}`) or
+`{doc: "thread"}` on a block, a row or a section is a thread's first comment. `{doc:
+"reply", thread}` answers the thread whose first comment's mark id is `thread`. `{doc:
+"resolved", thread}` closes that thread; its words are the outcome, and it is the one
+mark `factory.org_canvas_mark_create` takes with no words. `{doc: "pending"}` is a request
+to an agent to write, not a comment. Anyone who may add a mark (`comment` and above) may
+reply to a thread, whoever started it. Whoever can change the canvas (`edit` and above)
+resolves any thread; someone who may comment and not change it resolves only a thread they
+started, and is refused another's (HTTP 403, reason `role`) in canvas-core's words (`Only
+whoever started this thread, or someone who can change the canvas, can resolve it.`). The server
+says which the caller is to canvas-core (`commenter: true` on the request for a caller
+below `edit`), and canvas-core holds the rule. A resolved thread takes no more replies:
+a reply to one, as `factory.org_canvas_mark_create`, as a `mark` op or as Afi's `doc-reply`,
+is refused in canvas-core's words, `This comment thread is resolved.` (HTTP 409, reason
+`stale`, from the two canvas routes; the command route answers it as its refusal), and
+nobody is told of a reply that was not kept. Who wrote a mark is said by the
+server, never by the request: it sends the signed-in caller to canvas-core as the
+request's `author` (`person:<handle>`, the value it sends as `actor`), writes that value
+over any `by` a mark's `shape` carried, in `factory.org_canvas_mark_create` and in a
+`mark` op alike, and refuses a `by` that is not text (`bad_params`). A client sends no
+`by`; it reads the writer as `by` on the mark (and `shape.by` on a thread and a reply).
+The server reads these shapes and no others. A comment and a reply reach the canvas's other readers' `factory.org_activity` as
+`New Canvas comment` and `New Canvas reply` with `target: {kind: "canvas", object: <canvas
+id>, sub: <first comment's mark id>}`; a resolution, a request to write and a mark with no
+words are not news. A comment on a picture try its author has not shared or used tells
+nobody else. A hosted session that reads a frame (`org_canvas`) is told its comments as
+threads: `comments: [{id, frame, node?, by, at, text, resolved?, resolution?, replies:
+[{id, by, at, text}]}]`.
+
+`factory.org_canvas_command {workstream, args, input?, files?}` → `{output}` (hello
+`org_canvas_command`) runs one `canvas` command line in an organization workstream as the
+caller: `args` are the words after `canvas`, `input` its stdin, `files` the files it names
+by plain name. It is the desk's Afi drawing an organization window's canvases on the
+server rather than the laptop, through the same checks as the server's own agent: only that
+workstream's canvases, view to read and edit to change, `new --title T` made in its Files;
+`look`, `render`, `export`, `trash`, `members`, `--root`, `--out`, `--worker` and `--wait`
+are refused. A read answers the caller's own view of the canvas: `show`, `marks` and
+`asset list` leave out a picture try its author has neither shared nor used, the comments
+on it and its picture, for everyone but that author, and `marks --unread` does not mark
+read a comment the caller is not shown. It still hands each unread comment over once: where
+a comment is hidden from the caller the server itself records which ones it handed over, so
+asking again answers only what is new, and a comment it handed to one person's Afi is not
+handed to another's. The command is also run for the caller
+(`WORKAF_CANVAS_VIEWER=person:<handle>` in its environment, never a flag), so a canvas
+program that knows a viewer reads as them by itself. A file in `files` needs a plain name, and a
+failure that is the server's own answers one fixed sentence (HTTP 500), never a path. `doc-reply ID THREAD --text T` answers a comment in its own thread and asks
+what the caller's own reply asks: the comment permission on the canvas, not edit, and a
+thread the caller can read (a comment on a picture try its author has not shared is that
+author's alone). The reply is written as the agent, the canvas is not marked as changed,
+and its other readers' `factory.org_activity` is told `New Canvas reply`. The verb has
+its own word, `org_canvas_reply`, in hello and in the organization's `GET /v1/features`
+(where canvas-core runs): a client sends `doc-reply` only when both say it, and an
+older server refuses the verb as not available on the organization's server.
 
 The event `factory.org_changed` `{connection, kind, id}` says a team or workstream
 changed on an organization's server, so a window showing that organization reads it
@@ -2943,8 +3130,11 @@ read `factory.org_workstream {id}`, which answers `not_found` once it is no long
 visible), `workstream.removed` (archived or purged; drop it), `canvas.changed` (a canvas
 was made, written, renamed or shared; it also carries `seq`, the seq it reached, and `by`,
 the handle that wrote it, so a window already at `seq` reads nothing and any other reads
-`factory.org_canvas_ops {since}`) or `canvas.removed` (deleted or no longer shared with
-you; drop it). A `workstream.changed` from a
+`factory.org_canvas_ops {since}`), `canvas.removed` (deleted or no longer shared with
+you; drop it), `resource.changed` (who may see a chat, a file or an agent changed: `id`
+is its id and `part` its kind; drop what you kept of it and read it again) or
+`org.policy_changed` (the organization's access policy changed: `id` is `"policy"`, `rev`
+the policy's rev; anything may now be seen differently). A `workstream.changed` from a
 server with `org_workstream_parts` also carries `part` (`page`, `versions`, `plan`,
 `wakes`, `suggestions`, `jobs`, `spend`, `files` or `workstream`), `part_id`, `by`, `rev`,
 `deleted` and, for `files`, `flagged`, so a window can read just that part. `connection` is the
@@ -3009,6 +3199,35 @@ never the ask or the suggestion. A desk that never sends it never sees the field
 
 Presence is not kept: a restarted server knows nobody until the next beat. Carets
 inside a document are not presence; they travel with that document's awareness.
+
+`factory.org_activity` (hello `org_activity`) reads the signed-in person’s profile
+notifications from `GET /v1/profile/activity`. The response has `notices` and `more`. To
+page backward, send the last notification’s millisecond timestamp and ID together.
+`factory.org_activity_update` posts to the same route. `read` marks an ID as read
+while preserving its history. `notices` records newly observed, accessible sources
+for the same profile; a notice dated more than a day ahead of the server's clock is
+refused with the rest of its batch, because it would never age out. Notification IDs make
+retries idempotent. The server keeps a
+notice for 90 days: a first-page read forgets older ones for everyone, read or not,
+then looks through the reader's tasks for news no write recorded (a Factory job's task)
+and writes only what the history does not hold yet. Its cost follows the number of
+workstreams the reader can see, not their tasks, and of each workstream's threads it
+reads only what was said within those 90 days.
+
+`factory.org_profile_appearance` (hello `org_profile_appearance`) reads the signed-in
+person's own appearance from `GET /v1/profile/appearance`: `{handle, name, avatar_url?,
+operator, screen_name?, badge_hue?}`. `factory.org_profile_appearance_set {screen_name,
+badge_hue}` `PUT`s it and answers the same shape: a screen name is 1 to 39 letters,
+digits, hyphens or underscores and is `conflict` when another member holds it, and the
+hue is one the server offers. Each person the server lists then carries `screen_name`
+and `badge_hue`.
+
+Both the engine hello and an organization's feature list (`factory.features`, `GET
+/v1/features`) advertise `org_activity`, `org_profile_appearance`,
+`org_canvas_command`, `org_canvas_reply`, `org_chat_payer`,
+`org_coding_chat_project` and `org_factory_spend`, each when it serves those methods and routes. A client offers one
+on a connection when both say the word, because an engine may be attached to an older
+server.
 
 `factory.org_workstream_activity {id, since?, limit?}` is
 `GET /v1/workstreams/{id}/activity`: every recorded change to the workstream and its
@@ -3527,6 +3746,31 @@ were kept; it is omitted when there is none. The model costs and
 `unknown_usd` add up to `factory.spend_by_repo`'s `total_usd` for the same
 days. A triage read, a scout, and page AI that is not booked on a job are in
 neither total. A factory older than the route answers not found.
+
+Who reads what the whole organization spends is one rule on every such read:
+the organization's administrators, who are the operator and every member named
+an administrator (`role: "admin"` on their row of `factory.people`). It covers
+`factory.spend_by_repo` and `factory.spend_by_model` in an organization,
+`factory.org_myspace_totals`, everyone's rows of `factory.org_spend_ledger`,
+`week_spent_usd`, the reads of `factory.org_monthly_cap` and of the organization's
+limits, and scope `all` of the Factory meter's reads (`factory.org_factory_spend`,
+`factory.org_factory_spend_top`, `factory.org_factory_spend_job`: `GET /v1/factory/spend`,
+`/spend/top`, `/spend/jobs/{job}`). Anyone else is answered `forbidden` with
+`only the organization's administrators read what the whole organization spends`,
+which names no repository, folder, person or amount, or is answered only their own
+rows where the read keeps rows by person (the ledger, the Factory meter). Saving a
+limit, a cap or the policy stays the operator's alone. A window tells whether its
+person is an administrator from data it already has: their own row of
+`factory.people` (`you: true`) says `operator: true` or `role: "admin"`, and the
+reads that keep rows by person say it themselves (`everyone` on the ledger, `scope`
+on the Factory meter).
+
+In an organization those reports total the whole organization for every administrator,
+as the ledger and the Factory meter do. `factory.spend_by_repo` still names only the
+repositories and jobs its reader may see: what the other jobs spent is `other_usd` over
+`other_jobs` jobs, with no repository named, and is part of `total_usd`. Both are absent
+when the reader sees every job, and on a Personal factory. `factory.spend_by_model`
+counts the same jobs, so its costs and `unknown_usd` still add up to that `total_usd`.
 
 An engine whose hello carries `factory.pipeline_performance` serves
 `factory.pipeline_performance {factory, from, to}`: each pipeline's record over
@@ -5196,6 +5440,7 @@ its organisation's server, raises none.
 | `orders.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `orders.change` | `in.orderAt` | `OrderResult` |
 | `orders.create` | `OrderCreate` | `OrderResult` |
+| `orders.delete` | `in.orderAt` | `Empty` |
 | `orders.estimate` | `OrderEstimateParams` | `OrderEstimate` |
 | `orders.list` | `{agent}` | `OrdersResult` |
 | `orders.made_in` | `in.OrdersMadeAsk` | `OrdersMadeResult` |
@@ -5215,6 +5460,12 @@ keep their existing person or everyone owner. `orders.archive {id, rev}`
 checks the revision, retains the order and history, skips unstarted runs and
 requests a stop for runs already in hand. The reply wraps the order in `{order}` with
 `state: "stopped"` and the optional `archived_at` timestamp.
+
+Under hello's `orders.delete`, `orders.delete {id}` takes the order away for
+good, in any state, with its runs and their history, and says `order.removed`.
+A proposal card still up is answered with the person's no, as `orders.not_now`
+answers it. Unlike `orders.archive` nothing is kept. An unknown id is
+`not_found`.
 
 Under hello's `order_run_elapsed`, completed runs may include `elapsed_ms`.
 It is the recorded finish time minus the recorded start time. Waiting runs
@@ -7957,7 +8208,7 @@ and an absent field means unknown.
 - `spend.report_workstream`: `spend.report` cells carry the same
   `workstream`, so a Project breakdown can group cells by it.
 - `factory.week_spent`: `factory.spending` carries `week_spent_usd` for the
-  operator only. It is job spending this UTC week, from Monday, counted the
+  organization's administrators only (on your own computer, for its one operator). It is job spending this UTC week, from Monday, counted the
   same way the weekly limit counts it. The organization keeps a weekly limit
   and per-repository day caps. It has no monthly limit and no per-person caps.
 - `search.message_workstream`: `search.all` message hits from personal chats
@@ -8236,6 +8487,58 @@ Hidden-chat count (hello `chat_hidden_count`, P07). A workstream's chat list
 (`GET /v1/workstreams/{id}/chats`) carries `hidden`: how many other people's
 chats in it the caller may not view. It is a number only, never a title, owner
 or time; 0 in a space and for an agent or bot caller.
+
+Coding chat filed in a project (hello `org_coding_chat_project`).
+`factory.org_hosted_file {id: "hs_…", project}` (`POST
+/v1/hosted/sessions/{id}/project`) files a coding chat in a project, and
+`project: ""` takes it out (`project` is required); `factory.org_hosted_project {id}` (`GET` on the same
+path) reads it. Both answer `{id, project}`; the read needs a view of the chat
+itself (operator metadata access is not enough) and names only a project the
+caller can see. Filing is a link: the chat's own access, shares and sandbox are
+unchanged. It needs what starting a project chat there needs (signed in, the
+project visible or 404, edit on it or 403, not archived, not a person's space)
+plus managing the chat (403 for a viewer); a bot cannot file. The project's
+chat list then carries `coding: [{id, title, owner, owner_name?, state?,
+last_activity?}]`, only the coding chats the caller may view under each chat's
+own access, absent when there are none. Deleting the chat drops its link.
+
+The link is the one record of the project a hosted chat is in, and every door
+reads and writes it. `agents.create {org, workstream}` (`POST
+/v1/hosted/sessions?workstream=`, hello `agents.hosted.project`) starts a chat
+already filed, asking of the project what filing asks before anything is made;
+`factory.org_move {kind: "session", id: "hs_…", to}` files one under the same
+rule as `factory.org_hosted_file`, with the same refusals. After any of the
+three, `factory.org_hosted_project`, `hosted.workstream` on the chat's
+`agents.hosted_list` row (own or shared), `parent` on `factory.org_resource
+{kind: "session"}` and the project's `coding` rows all name the same project,
+each only to a reader who holds a view of the chat itself and can see the
+project. Only `factory.org_hosted_file {project: ""}` takes a chat out; a move
+always names where to. The chat's registry row never takes the project as a
+parent, so nothing of the chat changes with it: its audience and shares, its
+conversation and files, the Git identity it pushes with and the monthly limit
+its spending counts against stay its owner's, and a project removed for good
+leaves the chats filed in it in place, filed nowhere. An organization's server
+that keeps the record lists `org_coding_chat_project` in `GET /v1/features`.
+
+Who pays for a chat (hello `org_chat_payer`, and the same word in the
+organization's `GET /v1/features`). `factory.org_chat_payer {project?, coding?,
+chat?}` (`GET /v1/me/chat-payer`) answers, before anyone types, `{kind:
+"project"|"coding", model?, key: "org"|"own", limit?: {of: "you"|"project",
+limit_usd, spent_usd, month, at_limit}, cannot?, admins}`. A project chat
+always spends the organization's key, against the caller's own monthly limit
+in their space or the project's limit when it has one. A chat on the
+organization's server (`coding: true`) spends its owner's own stored model
+key when they keep one (`own`, also when that key cannot be opened: the chat
+pauses and never falls back) and the organization's otherwise; either way it
+counts against its owner's monthly limit, the chat's own limit and the
+organization's cap, in that order, and `cannot` is the sentence the model door
+would refuse with now. Whoever else sends a message in a shared chat spends
+its owner's key and limit, so an existing chat is answered to its owner alone
+(`not_found` to anyone else). `admins` are the handles of who can raise the
+limit named, the caller left out: the operator for a person's own monthly
+limit, which only the operator sets; for a project's limit, the project's owner
+and the operator when the policy lets the operator edit the project. The
+organization's cap and spend are never in the answer.
 
 Task archive (hello `workstream_task_archive`, W02).
 `factory.org_workstream_task_update {ws, id, rev, archived: true|false}` archives

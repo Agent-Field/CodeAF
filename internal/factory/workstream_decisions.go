@@ -156,7 +156,7 @@ func IsOwnAsk(t WorkstreamTask, id string) (TaskAsk, bool) {
 // person once it is a day old.
 func MayAnswerAsk(t WorkstreamTask, id string, a TaskActor, fallback Standin, now time.Time) bool {
 	ask, i, ok := findAsk(t, id)
-	if !ok || !a.Edit || t.State != TaskNeeds {
+	if !ok || !a.Answer || t.State != TaskNeeds {
 		return false
 	}
 	if i < 0 {
@@ -240,7 +240,7 @@ func askerWords(t WorkstreamTask, ask TaskAsk) string {
 // to a running task is about the run, not the work, and keeping a decision
 // that a conflict already holds ("Keep the decision") would only repeat it.
 func answerDecision(t WorkstreamTask, ask TaskAsk, opt *TaskAskOption, words string, who PersonRef, id string, now time.Time) (WorkstreamDecision, bool) {
-	if strings.HasPrefix(ask.ID, FileChangedAskID) || IsCantDoAsk(ask) || IsInviteChaseAsk(ask) || IsTeamReviewAsk(ask) {
+	if strings.HasPrefix(ask.ID, FileChangedAskID) || IsCantDoAsk(ask) || IsInviteChaseAsk(ask) || IsTeamReviewAsk(ask) || IsOrderRunAsk(t, ask) {
 		return WorkstreamDecision{}, false
 	}
 	text := ""
@@ -276,6 +276,15 @@ func answerDecision(t WorkstreamTask, ask TaskAsk, opt *TaskAskOption, words str
 		from.Views = append(from.Views, v.By.Name)
 	}
 	return newDecision(id, text, who, from, now), true
+}
+
+// IsOrderRunAsk is whether ask is an automation run's own "Run … now?" on the
+// task that run made. GO, SKIP THIS ONE OR NOT RIGHT IS ROUTINE, NOT A
+// DECISION: a daily run would fill the project's Decisions with "Run Make tea
+// now? Skip this one" (owner, Round 3). The answer stays on the run's task,
+// in its events and state.
+func IsOrderRunAsk(t WorkstreamTask, ask TaskAsk) bool {
+	return t.CameFrom.Kind == TaskByOrder && strings.HasPrefix(ask.ID, OrderAskPrefix)
 }
 
 func newDecision(id, text string, who PersonRef, from *DecisionFrom, now time.Time) WorkstreamDecision {

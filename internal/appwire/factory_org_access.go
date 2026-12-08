@@ -24,10 +24,12 @@ import (
 //
 //	factory.org_policy          OrgConn                 -> the policy            GET    /v1/org/policy
 //	factory.org_policy_set      OrgPolicySetParams      -> the saved policy      PUT    /v1/org/policy (operator)
+//	factory.org_resource        OrgResourceParams       -> the resource          GET    /v1/resources/{kind}/{id} (my_role, my_verbs)
 //	factory.org_grants          OrgResourceParams       -> {resource, grants[]}  GET    /v1/resources/{kind}/{id}/grants
 //	factory.org_grant_add       OrgGrantParams          -> the grant             POST   /v1/resources/{kind}/{id}/grants
 //	factory.org_grant_preview   OrgGrantParams          -> {gains, loses, ...}   POST   /v1/resources/{kind}/{id}/grants/preview
 //	factory.org_grant_remove    OrgGrantRemoveParams    -> {}                    DELETE /v1/resources/{kind}/{id}/grants/{grant}
+//	factory.org_access_batch    OrgAccessBatchParams    -> {added, removed}      POST   /v1/resources/{kind}/{id}/grants/batch
 //	factory.org_transcript      OrgTranscriptParams     -> the transcript        GET    /v1/resources/{kind}/{id}/transcript
 //	factory.org_move            OrgMoveParams           -> {resource, dropped}   POST   /v1/resources/{kind}/{id}/move
 //
@@ -36,10 +38,44 @@ import (
 // server's route takes and nothing else. The server decides every question
 // of who may do what; the wire adds no rule of its own.
 //
-// An engine that serves them says "org_access" in hello.
+// An engine that serves them says "org_access" in hello. factory.org_resource
+// came later than the rest, so an engine that serves it says "org_resource"
+// as well.
 
 // FeatureOrgAccess is the hello word, exactly as the desk reads it.
 const FeatureOrgAccess = "org_access"
+
+// FeatureOrgAccessBatch is the hello word for factory.org_access_batch: one
+// conditional write of grants and a workstream's shares that lands whole or
+// not at all (api.FeatureOrgAccessBatch). A server that answers the route
+// lists the same word in GET /v1/features; an older one answers 404.
+const FeatureOrgAccessBatch = api.FeatureOrgAccessBatch
+
+// FeatureOrgAccessExact is the hello word for the batch's newer
+// expectations (api.FeatureOrgAccessExact): Exact, and a share expected on a
+// canvas. An engine from before it decodes expect without Exact and would send
+// the batch on without it, so a client sends either only where hello and the
+// server's features both say this word.
+const FeatureOrgAccessExact = api.FeatureOrgAccessExact
+
+// FeatureOrgSharesExpect is the hello word for expect on
+// factory.org_workstream_shares and factory.org_canvas_shares
+// (api.FeatureOrgSharesExpect): the whole save held to grants on the item. An
+// engine from before it drops expect on the way, so a client sends it only
+// where hello and the server's features both say this word.
+const FeatureOrgSharesExpect = api.FeatureOrgSharesExpect
+
+// FeatureOrgAccessBatchLarge is the hello word for a batch whose remove, and
+// each expectation's grants, are relayed up to api.AccessBatchRowsMost ids
+// (api.FeatureOrgAccessBatchLarge). An engine from before it refuses more than
+// 100.
+const FeatureOrgAccessBatchLarge = api.FeatureOrgAccessBatchLarge
+
+// FeatureOrgResource is the hello word for factory.org_resource: one
+// resource read with the caller's own my_role and my_verbs on it. Only the
+// engine's method is new: the server's route, my_verbs included, is as old as
+// the grants beside it, so a server that answers those answers this.
+const FeatureOrgResource = "org_resource"
 
 // orgPolicyMost is the most a policy document may be, in bytes. A real one is
 // a few kilobytes: a handful of roles and one row per kind of thing.
@@ -92,6 +128,27 @@ type OrgGrantRemoveParams struct {
 	Grant string `json:"grant"`
 }
 
+// OrgAccessBatchParams is one conditional access write on a resource
+// (api.GrantBatch): what must still hold, the grants to add and remove, and
+// on a workstream the shares of the subjects it names.
+type OrgAccessBatchParams struct {
+	OrgResourceParams
+	Expect []api.GrantExpect `json:"expect,omitempty"`
+	Add    []OrgGrantParams  `json:"add,omitempty"`
+	Remove []string          `json:"remove,omitempty"`
+	Shares []api.ShareSet    `json:"shares,omitempty"`
+}
+
+// orgAccessBatchMost is the most entries a batch carries in add, shares and
+// expect, and a shares route in expect; the server refuses more.
+const orgAccessBatchMost = api.AccessBatchMost
+
+// orgAccessBatchRowsMost is the most grant ids a batch's remove, and each
+// expectation's grants, carry. They name rows the item already holds, each
+// once, so the server takes as many as the item has; this bound keeps one
+// request well inside what the server reads (a grant id is 28 bytes).
+const orgAccessBatchRowsMost = api.AccessBatchRowsMost
+
 // OrgMoveParams moves a resource into another space; To is the id of the
 // workstream, or of the caller's own space.
 type OrgMoveParams struct {
@@ -139,12 +196,52 @@ func orgGrantBody(p OrgGrantParams) (map[string]any, error) {
 	return body, nil
 }
 
+// orgGrantExpects checks the expectations a batch or a shares route is held
+// to, and answers them with each subject trimmed: at most orgAccessBatchMost
+// entries, each a subject this organization names, at most
+// orgAccessBatchRowsMost grant ids, each one segment, and a share that is a
+// role or "". Whether an entry may expect a share is the server's to say.
+func orgGrantExpects(in []api.GrantExpect) ([]api.GrantExpect, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if len(in) > orgAccessBatchMost {
+		return nil, Errorf(CodeBadParams, "expect names at most %d subjects", orgAccessBatchMost)
+	}
+	expect := make([]api.GrantExpect, 0, len(in))
+	for _, e := range in {
+		kind, id := strings.TrimSpace(e.Subject.Kind), strings.TrimSpace(e.Subject.ID)
+		if !orgKindPattern.MatchString(kind) || id == "" || !plainText(id, 128) {
+			return nil, Errorf(CodeBadParams, "expect.subject is a person, a team, a service or org")
+		}
+		if len(e.Grants) > orgAccessBatchRowsMost {
+			return nil, Errorf(CodeBadParams, "an expectation names at most %d grants", orgAccessBatchRowsMost)
+		}
+		for _, g := range e.Grants {
+			if _, err := orgSegment("expect.grants", g); err != nil {
+				return nil, err
+			}
+		}
+		if e.Share != nil && *e.Share != "" && !plainText(*e.Share, 64) {
+			return nil, Errorf(CodeBadParams, "expect.share is a role or empty")
+		}
+		e.Subject.Kind, e.Subject.ID = kind, id
+		expect = append(expect, e)
+	}
+	return expect, nil
+}
+
 func withFactoryOrgAccessFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
 		return hello
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgAccess)
+		hello = withFeature(hello, FeatureOrgResource)
+		hello = withFeature(hello, FeatureOrgAccessBatch)
+		hello = withFeature(hello, FeatureOrgAccessExact)
+		hello = withFeature(hello, FeatureOrgSharesExpect)
+		hello = withFeature(hello, FeatureOrgAccessBatchLarge)
 		hello = withFeature(hello, api.FeatureConversationShareList)
 		hello = withFeature(hello, api.FeatureChatMoveOutputs)
 	}
@@ -161,6 +258,10 @@ func init() {
 			return OrgRequest{}, Errorf(CodeBadParams, "policy is the policy document, a JSON object of at most 64 KB")
 		}
 		return OrgRequest{Method: http.MethodPut, Path: "/v1/org/policy", Body: json.RawMessage(doc)}, nil
+	})
+	methods["factory.org_resource"] = orgMethod[OrgResourceParams, json.RawMessage]("factory.org_resource", func(p OrgResourceParams) (OrgRequest, error) {
+		path, err := orgResourcePath(p)
+		return OrgRequest{Method: http.MethodGet, Path: path}, err
 	})
 	methods["factory.org_grants"] = orgMethod[OrgResourceParams, json.RawMessage]("factory.org_grants", func(p OrgResourceParams) (OrgRequest, error) {
 		path, err := orgResourcePath(p)
@@ -192,6 +293,54 @@ func init() {
 			return OrgRequest{}, err
 		}
 		return OrgRequest{Method: http.MethodDelete, Path: path + "/grants/" + url.PathEscape(grant)}, nil
+	})
+	methods["factory.org_access_batch"] = orgMethod[OrgAccessBatchParams, json.RawMessage]("factory.org_access_batch", func(p OrgAccessBatchParams) (OrgRequest, error) {
+		path, err := orgResourcePath(p.OrgResourceParams)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if len(p.Add) > orgAccessBatchMost || len(p.Shares) > orgAccessBatchMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "a batch adds at most %d grants and sets at most %d shares", orgAccessBatchMost, orgAccessBatchMost)
+		}
+		if len(p.Remove) > orgAccessBatchRowsMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "a batch removes at most %d grants", orgAccessBatchRowsMost)
+		}
+		body := map[string]any{}
+		expect, err := orgGrantExpects(p.Expect)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if len(expect) > 0 {
+			body["expect"] = expect
+		}
+		if len(p.Add) > 0 {
+			adds := make([]map[string]any, 0, len(p.Add))
+			for _, a := range p.Add {
+				add, err := orgGrantBody(a)
+				if err != nil {
+					return OrgRequest{}, err
+				}
+				adds = append(adds, add)
+			}
+			body["add"] = adds
+		}
+		if len(p.Remove) > 0 {
+			for _, g := range p.Remove {
+				if _, err := orgSegment("remove", g); err != nil {
+					return OrgRequest{}, err
+				}
+			}
+			body["remove"] = p.Remove
+		}
+		if len(p.Shares) > 0 {
+			for _, s := range p.Shares {
+				if (s.Kind != "person" && s.Kind != "team") || strings.TrimSpace(s.ID) == "" || !plainText(s.ID, 128) || (s.Role != "" && !plainText(s.Role, 64)) {
+					return OrgRequest{}, Errorf(CodeBadParams, "shares are a person or team, by id, at a role or \"\"")
+				}
+			}
+			body["shares"] = p.Shares
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/grants/batch", Body: body}, nil
 	})
 	methods["factory.org_transcript"] = orgMethod[OrgTranscriptParams, json.RawMessage]("factory.org_transcript", func(p OrgTranscriptParams) (OrgRequest, error) {
 		path, err := orgResourcePath(p.OrgResourceParams)

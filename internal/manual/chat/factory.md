@@ -1859,11 +1859,29 @@ A Personal job on a folder on this computer counts like any other, under the
 folder's own name (its last part), never its path. Two folders with the same
 name share one line.
 
+In an organization, what the whole organization spends is read by its
+administrators: the operator and every member named an administrator. That is spending by repository and by model, Factory spending
+by job, repository, person and team, everyone's rows in the month's spending
+by person, and the organization's own week and month totals. Another member
+who asks for a report of the whole organization is refused, even one who can
+read every repository, and reads `only the organization's administrators read
+what the whole organization spends`. A member still sees the cost on each job
+they can open, the Factory spending of the jobs they started, and their own
+rows of the month. On a phone, today's spending is the whole organization's
+for an administrator and the spending of their own jobs for anyone else. Being named an administrator lets someone read the
+spending; limits and caps are still set only by the operator. In the month's spending by person, a named administrator's row about someone else's work names its project or chat only when they could open it; otherwise it shows the person, the kind and the amount. The operator's rows name both. An administrator's spending by repository totals the whole organization too: what jobs they cannot see spent is one unnamed line, never a repository's name. A Factory on your own computer keeps these reports as they were.
+
 App job and queue reads show only saved spending. Ledger tags and workspace
 paths can be shared by jobs from different factories, so ledger recovery is
 disabled. Older jobs show what their saved fields know. Earlier money recorded
 only in the ledger cannot be placed safely and is not added to a job.
 
+
+## Which jobs count as mine in spending, and which repositories an administrator's Factory spending names
+
+A job's spending is one person's everywhere it is counted as "mine": in their rows of the month's spending by person, in today's spending on their phone, and in their Factory spending. It is the person the job was last started for; if that start names nobody, whoever started the job, then whoever took it, then its assignee. Being assigned a job somebody else started does not make its spending yours, and assigning yours away does not lose it.
+
+A member named an administrator reads all of the Factory's spending: every total, person, team and job. A repository they could not open is still not named to them, by repository, among the biggest spenders or on a job's page. Its spending is one unnamed line inside the same total. A repository one of their own jobs ran in is named. The operator's Factory spending names every repository.
 
 ## Factory per-job model spending after taking a chat
 

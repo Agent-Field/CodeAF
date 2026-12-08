@@ -121,6 +121,9 @@ func (b *appBackend) ManualAgent(id, question, clientID string) (uint64, error) 
 }
 
 func (b *appBackend) DeleteAgent(id string) error {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.deleteHostedAgent(id)
+	}
 	a, err := b.find(id)
 	if err != nil {
 		return err

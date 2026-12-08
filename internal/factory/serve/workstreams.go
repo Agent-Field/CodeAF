@@ -54,16 +54,18 @@ const (
 )
 
 var (
-	errWorkstreamStale    = errors.New("this workstream changed since you read it; read it again, then make the change")
-	errWorkstreamArchived = errors.New("this workstream is archived")
-	errWorkstreamGone     = errors.New("workstream not found")
-	errWorkstreamNoWrite  = errors.New("only its owner and those it is shared with for edit can change this workstream")
-	errWorkstreamNoFull   = errors.New("only its owner and those it is shared with for full access can archive this workstream")
-	errWorkstreamNoGovern = errors.New("only its owner, its owning team or the operator can change who owns or sees this workstream")
+	errWorkstreamStale     = errors.New("this workstream changed since you read it; read it again, then make the change")
+	errWorkstreamArchived  = errors.New("this workstream is archived")
+	errWorkstreamGone      = errors.New("workstream not found")
+	errWorkstreamNoWrite   = errors.New("only its owner and those it is shared with for edit can change this workstream")
+	errWorkstreamNoComment = errors.New("you can read this workstream but not comment on it: ask its owner for a role with Comment")
+	errWorkstreamNoFull    = errors.New("only its owner and those it is shared with for full access can archive this workstream")
+	errWorkstreamNoGovern  = errors.New("only its owner, its owning team or the operator can change who owns or sees this workstream")
 )
 
 func (h *Handler) workstreamRoutes() {
 	h.projectTemplateRoutes()
+	h.route("/v1/profile/activity", map[string]http.HandlerFunc{http.MethodGet: h.activityFeed, http.MethodPost: h.updateActivity})
 	h.route("/v1/work", map[string]http.HandlerFunc{http.MethodGet: h.workHome})
 	h.route("/v1/workstreams/{id}/overview", map[string]http.HandlerFunc{http.MethodGet: h.workOverview})
 	h.route("/v1/workstreams", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreams, http.MethodPost: h.createWorkstream})
@@ -81,6 +83,7 @@ func (h *Handler) workstreamRoutes() {
 	h.workstreamPartRoutes()
 	h.workstreamFileRoutes()
 	h.workstreamTaskRoutes()
+	h.route("/v1/profile/appearance", map[string]http.HandlerFunc{http.MethodGet: h.profileAppearance, http.MethodPut: h.profileAppearance})
 	h.workPrefsRoutes()
 	h.workstreamPageCommentRoutes()
 	h.workstreamRequestRoutes()
@@ -105,6 +108,18 @@ func (v Viewer) canSee(w factory.OrgWorkstream) bool {
 }
 func (v Viewer) canWrite(w factory.OrgWorkstream) bool {
 	return can(v, workstreamItem(w), factory.RoleEdit)
+}
+
+// canComment is the comment verb on a workstream: a role with Comment may add a
+// comment to its tasks without Edit (the access model; owner, 2026-11-26).
+func (v Viewer) canComment(w factory.OrgWorkstream) bool {
+	return can(v, workstreamItem(w), acl.VerbComment)
+}
+
+// canAnswer is the answer verb on a workstream: who may answer its Asks. The
+// edit role holds it; a custom role may hold it without Edit, or Edit without it.
+func (v Viewer) canAnswer(w factory.OrgWorkstream) bool {
+	return can(v, workstreamItem(w), acl.VerbAnswer)
 }
 func (v Viewer) canGovern(w factory.OrgWorkstream) bool {
 	it := workstreamItem(w)
@@ -255,7 +270,7 @@ func workstreamSummary(ws factory.OrgWorkstream, c workstreamCount, v Viewer) ap
 	out := api.WorkstreamSummary{
 		ID: ws.ID, Name: ws.Name, Stage: ws.Stage, ReviewOn: ws.ReviewOn, Owner: ws.Owner,
 		SharedWith: factory.ShareTeams(ws.Shares), Shares: nonNil(ws.Shares),
-		Private: ws.Private, Space: ws.Space, MyRole: roleOf(v, workstreamItem(ws)),
+		Private: ws.Private, Space: ws.Space, MyRole: roleOf(v, workstreamItem(ws)), MyVerbs: verbsOf(v, workstreamItem(ws)),
 		NeedsYou: c.needsYou, Merged: c.merged, Total: c.total,
 		UpdatedAt: ws.UpdatedAt.UTC().Format(time.RFC3339Nano), Rev: ws.Rev,
 	}
@@ -265,6 +280,7 @@ func workstreamSummary(ws factory.OrgWorkstream, c workstreamCount, v Viewer) ap
 		out.ReviewOn = ws.ReviewOn
 	}
 	if out.MyRole == "" {
+		out.MyVerbs = nil
 		out.SharedWith, out.Shares = []string{}, []factory.Share{}
 		out.NeedsYou, out.Merged, out.Total = 0, 0, 0
 	}
@@ -867,6 +883,14 @@ func (h *Handler) setWorkstreamOwner(w http.ResponseWriter, r *http.Request) {
 // too: added to, never taken from, because the linked one may be shared with
 // others for its own reasons. A linked one the caller cannot govern is left
 // as it is and not named in also_shared.
+//
+// HELD TO THE GRANTS IT WAS WORKED OUT FROM (review round 6, D3): with expect
+// (api.FeatureOrgSharesExpect) the whole save rides in the transaction that
+// checks the workstream's stored grants still stand as expected. A hand-over
+// that takes away someone's legacy share because a grant replaced it is
+// written only while that exact grant stands: revoked since, the answer is
+// 412 and nothing of it lands (owner, shares, private, the linked ones), so
+// the person keeps their old access.
 func (h *Handler) setWorkstreamShares(w http.ResponseWriter, r *http.Request) {
 	ws, v, ok := h.findWorkstream(w, r)
 	if !ok {
@@ -877,6 +901,10 @@ func (h *Handler) setWorkstreamShares(w http.ResponseWriter, r *http.Request) {
 	}
 	var body api.WorkstreamSharesPut
 	if !h.decode(w, r, &body, false) {
+		return
+	}
+	present, exactly, ok := h.readGrantExpects(w, body.Expect, false)
+	if !ok {
 		return
 	}
 	owner := ws.Owner
@@ -906,7 +934,7 @@ func (h *Handler) setWorkstreamShares(w http.ResponseWriter, r *http.Request) {
 	now := h.clock().UTC()
 	befores := map[string]factory.OrgWorkstream{}
 	also := []string{}
-	saved, err := h.config.Store.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
+	edit := func(all factory.OrgWorkstreams) ([]string, error) {
 		cur, ok := all[ws.ID]
 		if !ok {
 			return nil, errWorkstreamGone
@@ -963,8 +991,15 @@ func (h *Handler) setWorkstreamShares(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		return changed, nil
-	})
-	if h.workstreamRefused(w, err) {
+	}
+	var saved factory.OrgWorkstreams
+	if len(body.Expect) > 0 {
+		held := store.AccessBatch{Resource: Ref{Kind: ItemWorkstream, ID: ws.ID}, PolicyRev: v.acc.rules().Rev, Now: h.clock, Present: present, Exactly: exactly}
+		_, saved, err = h.config.Store.WriteAccessBatch(held, edit)
+	} else {
+		saved, err = h.config.Store.EditWorkstreams(edit)
+	}
+	if h.expectRefused(w, err) || h.workstreamRefused(w, err) {
 		return
 	}
 	for id, before := range befores {

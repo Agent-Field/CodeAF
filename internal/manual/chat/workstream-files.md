@@ -88,6 +88,22 @@ Afi and chats change a document by suggestion: the old words struck through, the
 
 Select words inside one paragraph, heading or code block of a document and press Comment to start a thread on them; the words are underlined while the thread is open. Anyone who can edit the workstream can comment, reply, Resolve and Reopen; anyone who can see it reads the threads. A reply to a resolved thread opens it again. A comment is said to people: it never changes the document and never makes Afi act. When the document is edited, the thread finds its words again: in the same block, or as the one place on the document that still says them. When the words are gone or now appear more than once, the thread stays in the Comments panel with "The words this was on have changed." and nothing is underlined. A document's facts count its open threads. This works the same in a Personal workstream and in an organization's, where the threads are kept on the organization's server. Limits: a comment is at most 16384 characters, the selected words at most 4000, and a document holds at most 2000 threads. A selection across blocks, or on a live block, cannot be commented.
 
+## comment on an organization canvas — who can reply, who can resolve a comment thread, a resolved thread
+
+On a canvas kept on an organization's server, a comment is pinned to a frame or to something on it, and the replies under it make its thread. Anyone who holds the comment permission on the canvas can pin a comment and reply; anyone who can view the canvas reads the threads. Every comment and reply is signed by the server as the person who sent it. The canvas's other readers are told in their activity, as "New Canvas comment" or "New Canvas reply"; resolving a thread tells nobody.
+
+Who can resolve a thread depends on what they can do to the canvas:
+
+- Anyone who can change the canvas (edit or full) can resolve any thread on it.
+- Someone who holds only Comment can resolve a thread they started. On anyone else's they are refused with `Only whoever started this thread, or someone who can change the canvas, can resolve it.`
+- Someone who can only view cannot comment, reply or resolve.
+
+A resolved thread takes no more replies. A reply to one is refused with `This comment thread is resolved.`, whether a person sends it or Afi does, and nobody is told of a reply that was not kept. To say more, pin a new comment. This differs from a comment on a document's words, where a reply opens the thread again.
+
+A comment on a picture try that its author has neither shared nor used is that author's alone: nobody else reads it, is told of it or can reply to it.
+
+When Afi takes a canvas's unread comments it is given each one once. A comment hidden from the person it is answering stays unread for whoever is shown it, and one already given to Afi is not given again, whoever asks.
+
 ## New sheet Canvas follows the organization window
 
 Choosing Canvas in the New sheet follows the window you are in. In an organization window it makes a blank canvas on that organization's server and opens it there; it does not open a Personal draft on this laptop. Personal keeps its draft flow. To make a canvas inside a particular workstream, use that workstream's Files › New › Canvas.

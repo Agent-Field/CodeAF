@@ -68,6 +68,11 @@ const (
 	// id the workstream's agent list knows it under.
 	TaskByAgent = "agent"
 	TaskByCrew  = "crew"
+	// TaskBySystem is the server acting on nobody's word, as a grant made by
+	// the organization's policy is GrantedBy {"kind":"system"}: a project grant
+	// that lapsed hands its holder's open work on. It only ever writes events
+	// and hand-offs, never a task's doer.
+	TaskBySystem = "system"
 )
 
 // The kinds of event in a task's thread.
@@ -637,6 +642,11 @@ type WorkstreamTask struct {
 	// say "handed to you by Marco" (SPEC "Handing work on"). Cleared when the
 	// owner takes it back by their own hand.
 	HandedBy *PersonRef `json:"handed_by,omitempty"`
+	// HandedAt is when HandedBy handed it (RFC 3339), set with HandedBy and
+	// cleared with it. It marks the one hand-off, so a later hand by the same
+	// person to the same owner is news of its own; an edit that hands nothing
+	// leaves it as it was. Empty on a hand kept before it was recorded.
+	HandedAt string `json:"handed_at,omitempty"`
 	// ForYou is the reader's own: the comments on it that are for them and
 	// not yet read. It is FILLED AT READ TIME for one viewer and never kept.
 	ForYou *TaskForYou `json:"for_you,omitempty"`
@@ -839,6 +849,12 @@ type TaskActor struct {
 	Handle string
 	// Edit is whether they may edit the workstream; view alone reads tasks.
 	Edit bool
+	// Comment is whether they may comment on it (the comment verb): enough for
+	// a plain comment, never for any other note.
+	Comment bool
+	// Answer is whether they may answer the workstream's Asks (the answer verb):
+	// a role can answer without Edit, and Edit alone answers nothing.
+	Answer bool
 	// Govern is whether they look after the workstream (its steward, or
 	// anyone who may change its people and rules): they may stop or move any
 	// of its tasks, which nobody else but the task's owner may.
@@ -899,7 +915,7 @@ func AskPastFallback(t WorkstreamTask, now time.Time) bool {
 // MayAnswer is whether a may answer t's Ask: its owner (anyone who edits, for
 // Everyone), or the stand-in once the Ask has waited past the rules' wait.
 func MayAnswer(t WorkstreamTask, a TaskActor, fallback Standin, now time.Time) bool {
-	if t.Ask == nil || t.State != TaskNeeds || !a.Edit {
+	if t.Ask == nil || t.State != TaskNeeds || !a.Answer {
 		return false
 	}
 	if a.owns(t) {
@@ -1456,7 +1472,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			return TaskChange{}, err
 		}
 		t.Owner = *p.Owner
-		t.HandedBy = handedBy(t.Owner, by)
+		t.HandedBy, t.HandedAt = handedBy(t.Owner, by), handedAt(t.Owner, by, stamp)
 		event(TaskEventHanded, "Handed to "+ownerWords(t.Owner))
 	}
 	if p.Archived != nil {
@@ -1682,15 +1698,24 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if i >= 0 {
 			decides = ask.Decider != nil && a.Handle != "" && NormalizeHandle(ask.Decider.ID) == a.Handle
 		}
+		// Whoever asked may hand it on too, and so may whoever looks after the
+		// workstream: an Ask to someone whose role lost Answer would otherwise
+		// wait for ever, since they cannot hand it on without Edit (C14).
+		if !decides && ask.By != nil && ask.By.Kind == TaskByPerson && a.Handle != "" && NormalizeHandle(ask.By.ID) == a.Handle {
+			decides = true
+		}
+		if !decides && a.Govern {
+			decides = true
+		}
 		if !decides {
-			return TaskChange{}, TaskRefused("only whoever decides this Ask hands it to someone else")
+			return TaskChange{}, TaskRefused("only whoever decides this Ask, whoever asked it, or whoever looks after the workstream hands it to someone else")
 		}
 		to := PersonRef{ID: NormalizeHandle(h.To.ID), Name: strings.TrimSpace(h.To.Name)}
 		switch {
 		case to.ID == "":
 			return TaskChange{}, TaskInvalid("an Ask is handed to one person")
-		case to.ID == a.Handle:
-			return TaskChange{}, TaskInvalid("you already decide this Ask")
+		case to.ID == NormalizeHandle(AskDecider(t, ask).ID):
+			return TaskChange{}, TaskInvalid(firstNonEmpty(to.Name, to.ID) + " already decides this Ask")
 		}
 		ask.Decider, ask.LaterUntil = &to, ""
 		if i < 0 {
@@ -2040,6 +2065,11 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 		return TaskChange{}, ErrTaskNoAsk
 	}
 	if !MayAnswerAsk(t, ask.ID, a, fallback, now) {
+		if !a.Answer && a.Handle != "" && NormalizeHandle(AskDecider(t, ask).ID) == a.Handle {
+			// Asked by name, but their role here does not answer: say that,
+			// not "only <them> answers this Ask" to the very person named.
+			return TaskChange{}, TaskRefused("your role in this workstream does not let you answer questions; ask its owner to change your role or to hand the question to someone else")
+		}
 		if i >= 0 {
 			return TaskChange{}, TaskRefused("only " + firstNonEmpty(ask.Decider.Name, ask.Decider.ID) + " answers this Ask")
 		}
@@ -2190,11 +2220,11 @@ type TaskNote struct {
 // Note adds n to t's thread and never changes t's state (the law below). An offer hangs under a comment of the same thread and only Afi
 // or a chat makes one.
 func Note(t WorkstreamTask, n TaskNote, a TaskActor, by TaskEventBy, thread []WorkstreamTaskEvent, newID func() string, now time.Time) (TaskChange, error) {
-	if !a.Edit {
-		return TaskChange{}, TaskRefused("commenting on a task needs edit on its workstream")
-	}
 	if n.Kind == "" {
 		n.Kind = TaskEventComment
+	}
+	if !a.Edit && !(a.Comment && n.Kind == TaskEventComment && n.OfferFor == "") {
+		return TaskChange{}, TaskRefused("commenting on a task needs Comment on its workstream")
 	}
 	n.Text = strings.TrimSpace(n.Text)
 	switch {
@@ -2628,29 +2658,40 @@ func firstLines(s string, most int) string {
 // ── when the people or the files change under a task ──
 
 // HandOn hands t to `to` when its owner, or the person who does it, has left
-// the workstream (removed, by normalized handle): the rules' fallback, else
-// the steward. Done work keeps who did it; a task nobody left is unchanged
+// the workstream (removed, by normalized handle). The caller picks `to` as
+// someone who can still edit the workstream; one of removed is never a
+// recipient. Done work keeps who did it; a task nobody left is unchanged
 // (false). The thread says "Handed to <to>", as a hand-off by hand does.
+//
+// NOBODY LEFT TO TAKE IT IS NOT KEEPING IT. An empty `to` says nobody who can
+// still edit the workstream may take the work: a task the leaver owned goes
+// to Everyone, as a hand-off to Everyone by hand does ("Handed to everyone"),
+// so anyone who can edit it may pick it up. Who does it stays as it was:
+// there is no "nobody" doer, and making it Afi's would start work on nobody's
+// word.
 func HandOn(t WorkstreamTask, removed map[string]bool, to, name string, by TaskEventBy, newID func() string, now time.Time) (WorkstreamTask, []WorkstreamTaskEvent, bool) {
 	to = NormalizeHandle(to)
-	name = firstNonEmpty(name, to)
-	if t.State == TaskDone || to == "" || removed[to] {
+	if t.State == TaskDone || (to != "" && removed[to]) {
 		return t, nil, false
 	}
-	changed := false
-	if t.Owner.Kind == TaskOwnerPerson && removed[NormalizeHandle(t.Owner.ID)] {
-		t.Owner, changed = TaskOwner{Kind: TaskOwnerPerson, ID: to, Name: name}, true
-		t.HandedBy = handedBy(t.Owner, by)
+	owner := TaskOwner{Kind: TaskOwnerPerson, ID: to, Name: firstNonEmpty(name, to)}
+	if to == "" {
+		owner = TaskOwner{Kind: TaskOwnerEveryone}
 	}
-	if t.DoneBy.Kind == TaskByPerson && removed[NormalizeHandle(t.DoneBy.ID)] {
-		t.DoneBy, changed = TaskDoneBy{Kind: TaskByPerson, ID: to, Name: name}, true
+	changed := false
+	stamp := now.UTC().Format(time.RFC3339Nano)
+	if t.Owner.Kind == TaskOwnerPerson && removed[NormalizeHandle(t.Owner.ID)] {
+		t.Owner, changed = owner, true
+		t.HandedBy, t.HandedAt = handedBy(t.Owner, by), handedAt(t.Owner, by, stamp)
+	}
+	if to != "" && t.DoneBy.Kind == TaskByPerson && removed[NormalizeHandle(t.DoneBy.ID)] {
+		t.DoneBy, changed = TaskDoneBy{Kind: TaskByPerson, ID: to, Name: owner.Name}, true
 	}
 	if !changed {
 		return t, nil, false
 	}
-	stamp := now.UTC().Format(time.RFC3339Nano)
 	t.Rev, t.UpdatedAt = t.Rev+1, stamp
-	return t, []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventHanded, Text: "Handed to " + name}}, true
+	return t, []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventHanded, Text: "Handed to " + ownerWords(owner)}}, true
 }
 
 // TaskRequest is a request into a workstream: what is wanted, and the work
@@ -2687,6 +2728,15 @@ func handedBy(owner TaskOwner, by TaskEventBy) *PersonRef {
 		return nil
 	}
 	return &PersonRef{ID: by.ID, Name: by.Name}
+}
+
+// handedAt is the HandedAt that goes with handedBy(owner, by): at when the
+// task was handed to its owner by someone else, empty when it was not.
+func handedAt(owner TaskOwner, by TaskEventBy, at string) string {
+	if handedBy(owner, by) == nil {
+		return ""
+	}
+	return at
 }
 
 // Mentions are the people a comment names with @, as handles, each once and

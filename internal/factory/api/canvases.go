@@ -123,11 +123,16 @@ type CanvasPatch struct {
 }
 
 // CanvasSharesPut sets who a canvas is shared with, and optionally its owner
-// and whether it is private, in one change (full).
+// and whether it is private, in one change (full). Expect
+// ([FeatureOrgSharesExpect]), when sent, is what must still hold of the
+// canvas's stored grants for any of it to be saved, checked in the same
+// transaction: each entry as a batch's [GrantExpect], without Share. One that
+// no longer holds is 412, and nothing is saved.
 type CanvasSharesPut struct {
 	Shares  []factory.Share  `json:"shares"`
 	Owner   *WorkstreamOwner `json:"owner,omitempty"`
 	Private *bool            `json:"private,omitempty"`
+	Expect  []GrantExpect    `json:"expect,omitempty"`
 }
 
 // CanvasOpsPost is a batch of canvas-core ops written as the caller. BaseSeq
@@ -176,4 +181,19 @@ type CanvasImport struct {
 	Owner       *WorkstreamOwner `json:"owner,omitempty"`
 	Shares      []factory.Share  `json:"shares,omitempty"`
 	Private     bool             `json:"private,omitempty"`
+}
+
+// CanvasCommand is one `canvas` command line run in a workstream for the
+// signed-in person (POST /v1/workstreams/{id}/canvas/command): Args are the
+// words after `canvas`, Input what it reads from stdin, Files the files it
+// names, by plain name, each a text file's words.
+type CanvasCommand struct {
+	Args  []string          `json:"args"`
+	Input string            `json:"input,omitempty"`
+	Files map[string]string `json:"files,omitempty"`
+}
+
+// CanvasCommandAnswer is what the command printed.
+type CanvasCommandAnswer struct {
+	Output string `json:"output"`
 }

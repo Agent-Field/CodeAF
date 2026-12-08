@@ -59,6 +59,7 @@ func (h *Handler) mySpaceRoutes() {
 	h.route("/v1/myspace/totals", map[string]http.HandlerFunc{http.MethodGet: h.mySpaceTotals})
 	h.route("/v1/org/spend/ledger", map[string]http.HandlerFunc{http.MethodGet: h.orgSpendLedger})
 	h.route("/v1/myspace/limit", map[string]http.HandlerFunc{http.MethodPut: h.putMySpaceLimit})
+	h.route("/v1/me/chat-payer", map[string]http.HandlerFunc{http.MethodGet: h.getChatPayer})
 }
 
 // spacesServed is whether this server keeps spaces: an organization's, with a
@@ -216,14 +217,13 @@ func (h *Handler) spaceItems(ws factory.OrgWorkstream, canvases factory.OrgCanva
 	return n
 }
 
-// mySpaceTotals is GET /v1/myspace/totals, the operator's: every person's
-// space as spend this month and a count. Nothing in it names a thing.
+// mySpaceTotals is GET /v1/myspace/totals, the administrators' (spend_readers.go):
+// every person's space as spend this month and a count. Nothing in it names a thing.
 func (h *Handler) mySpaceTotals(w http.ResponseWriter, r *http.Request) {
 	if !h.requireVerb(w, h.spacesServed()) {
 		return
 	}
-	if !h.isOperator(r) {
-		h.fail(w, http.StatusForbidden, "only the organization's operator sees what each person's space spends")
+	if !h.requireOrgSpendReader(w, r) {
 		return
 	}
 	all, err := h.config.Store.Workstreams()

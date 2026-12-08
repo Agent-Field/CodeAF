@@ -21,8 +21,12 @@ import (
 // only the jobs they started (scope "mine"). Someone else's job answers the
 // server's 404 "That job has no Factory spend.", the same as a job with none.
 
-// FeatureOrgFactorySpend is the hello word for the three ledger reads.
-const FeatureOrgFactorySpend = "org_factory_spend"
+// FeatureOrgFactorySpend is the hello word for the three ledger reads. An
+// organization's server says the same word in GET /v1/features where its
+// Factory model door is on (api/org_features.go), so a window offers the
+// ledger on a connection only when both say it: a server without the door
+// answers these routes 404.
+const FeatureOrgFactorySpend = api.FeatureOrgFactorySpend
 
 type orgFactorySpendParams struct {
 	OrgConn

@@ -4,11 +4,115 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 // FeatureAgentsHosted tells the app it can work with chats on its organization's server.
 const FeatureAgentsHosted = "agents.hosted"
+
+// The hello words for what a chat on an organization's server takes beyond
+// [FeatureAgentsHosted]. An engine says each only when it has that door
+// ([HostedFileEngine], [HostedChatDoors]). The organization still has its
+// say: its server and the computer a chat runs on may be older than this
+// engine, and then the door answers with that computer's refusal.
+const (
+	// FeatureHostedFiles is agents.hosted_files: the chat's files listed,
+	// uploaded, previewed, saved and archived.
+	FeatureHostedFiles = "agents.hosted_files"
+	// FeatureHostedAttachments is files with a hosted message:
+	// attachments.add and attachments.remove on a hosted chat, and attachments
+	// on agents.create with org and on agents.send.
+	FeatureHostedAttachments = "agents.hosted.attachments"
+	// FeatureHostedQueue is a message sent while the chat's turn runs:
+	// agents.send with a client_id keeps it, queue.changed lists what waits,
+	// and it is sent when the turn ends.
+	FeatureHostedQueue = "agents.hosted.queue"
+	// FeatureHostedModels is the organization's models for a hosted chat:
+	// hosting.models and hosting.default_model in agents.hosted_list, model
+	// on agents.create with org, and agents.set_model on a hosted chat.
+	FeatureHostedModels = "agents.hosted.models"
+	// FeatureHostedDelete is agents.delete on a hosted chat: the chat is
+	// deleted on its server, for whoever the server lets.
+	FeatureHostedDelete = "agents.hosted.delete"
+	// FeatureHostedProject is a hosted chat started in a project: workstream
+	// on agents.create with org files the new chat there in the same call,
+	// and hosted.workstream on each agents.hosted_list row is the project the
+	// chat is filed in. It is the record factory.org_hosted_project reads and
+	// factory.org_hosted_file changes (FeatureOrgCodingChatProject).
+	FeatureHostedProject = "agents.hosted.project"
+	// FeatureHostedCaller is caller on agents.create with org: the account a
+	// start was tried as. The engine checks that the sign-in it uses names
+	// that account, for its own record of the start and again for the wire the
+	// first message goes on, and sends nothing otherwise
+	// ([HostedCallerChanged]).
+	FeatureHostedCaller = "agents.hosted.caller"
+)
+
+// ReasonHostedChatMade is [HostedChatMade]'s reason.
+const ReasonHostedChatMade = "chat_made"
+
+// ReasonHostedCreateUnconfirmed is [HostedCreateUnconfirmed]'s reason.
+const ReasonHostedCreateUnconfirmed = "create_unconfirmed"
+
+// HostedCreateUnconfirmed is the Detail of an agents.create with org that
+// made nothing because an earlier try under the same operation may already
+// have made the chat, on a server that keeps no create keys, and its list
+// shows a chat made since that try. Nothing is made until the caller looks:
+// a try with resend makes a new chat.
+type HostedCreateUnconfirmed struct {
+	Reason string `json:"reason"`
+}
+
+// ReasonHostedCallerChanged is [HostedCallerChanged]'s reason.
+const ReasonHostedCallerChanged = "caller_changed"
+
+// HostedCallerChanged is the Detail of an agents.create with org and caller
+// that was refused because the sign-in the engine holds for the organization
+// names another account than caller, by the server's own answer to that very
+// sign-in. Nothing was looked up, made or sent. A refreshed sign-in for the
+// same account is not a change.
+type HostedCallerChanged struct {
+	Reason string `json:"reason"`
+}
+
+// HostedChatMade is the Detail of an agents.create with org that failed
+// after the organization's server made the chat: attaching to it or sending
+// its first message did not finish. The error's code and message are that
+// step's own. The chat exists and keeps whatever its first message did, so a
+// caller keeps the draft and sends again with chat set to Agent, the same
+// client_id and the same workstream ([CreateAsk.Chat]), which makes no second
+// chat and runs the message at most once.
+type HostedChatMade struct {
+	Reason string `json:"reason"`
+	// Agent is the chat's id (hs_…_<org>), as agents.create would answer it.
+	Agent string `json:"agent"`
+	// Misplaced is a chat that is not in the project the create asked for
+	// (Workstream is where it is, "" for no project). Nothing was attached or
+	// sent. Sending again sends nothing until the chat is where it was asked
+	// to be: the person moves it, opens it, sends again to where it is now,
+	// or starts another chat. A Workstream equal to the one asked for is a
+	// chat moved somewhere its sender cannot see, which is never named.
+	Misplaced bool `json:"misplaced,omitempty"`
+	// Workstream is the project a Misplaced chat is in, "" for none.
+	Workstream string `json:"workstream,omitempty"`
+	// Unconfirmed is a first message that may have reached the chat, on a
+	// session host that keeps no message ids, so whether it did cannot be
+	// checked by its client_id. Sending again with the same client_id never
+	// sends it a second time on its own: the engine reads the chat first and
+	// sends only when the chat shows nothing from the person, or when the
+	// caller asks again with resend ([CreateAsk.Resend]).
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
+}
+
+// hostedDoorWords are the words a [HostedChatDoors] engine may say.
+var hostedDoorWords = []string{FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete, FeatureHostedProject, FeatureHostedCaller}
+
+// HostedChatDoors is an engine whose hosted chats take more than a message:
+// it names which of the hosted words above its doors serve.
+type HostedChatDoors interface {
+	HostedChatDoors() []string
+}
 
 // HostedChats is the optional engine capability for organization chats.
 type HostedChats interface {
@@ -24,12 +128,14 @@ type HostedListResult struct {
 
 // HostedFacts describes the caller's access to a chat on their organization's server.
 type HostedFacts struct {
-	Org     string   `json:"org"`
-	Session string   `json:"session"`
-	Owner   string   `json:"owner,omitempty"`
-	Role    string   `json:"role,omitempty"`
-	Verbs   []string `json:"verbs"`
-	Note    string   `json:"note,omitempty"`
+	Workstream string   `json:"workstream,omitempty"`
+	Org        string   `json:"org"`
+	Session    string   `json:"session"`
+	Owner      string   `json:"owner,omitempty"`
+	OwnerName  string   `json:"owner_name,omitempty"`
+	Role       string   `json:"role,omitempty"`
+	Verbs      []string `json:"verbs"`
+	Note       string   `json:"note,omitempty"`
 }
 
 const (
@@ -68,8 +174,20 @@ func ParseHostedAgentID(id string) (session, connection string, ok bool) {
 }
 
 func withHostedFeatures(hello Hello, e Engine) Hello {
-	if _, ok := e.(HostedChats); ok {
-		hello = withFeature(hello, FeatureAgentsHosted)
+	if _, ok := e.(HostedChats); !ok {
+		return hello
+	}
+	hello = withFeature(hello, FeatureAgentsHosted)
+	if _, ok := e.(HostedFileEngine); ok {
+		hello = withFeature(hello, FeatureHostedFiles)
+	}
+	if doors, ok := e.(HostedChatDoors); ok {
+		said := doors.HostedChatDoors()
+		for _, word := range hostedDoorWords {
+			if slices.Contains(said, word) {
+				hello = withFeature(hello, word)
+			}
+		}
 	}
 	return hello
 }
@@ -99,9 +217,18 @@ type hostedActionRefuser interface {
 
 func hostedActionRefusal(e Engine, name string, raw json.RawMessage) error {
 	switch name {
-	case "agents.open", "agents.entries", "agents.send", "agents.stop", "agents.close",
-		"asks.list", "asks.answer", MethodAnswerSecret:
+	case "agents.open", "agents.entries", "agents.send", "agents.set_model", "agents.stop", "agents.close", "agents.delete", "agents.hosted_files",
+		"attachments.add", "attachments.remove", "asks.list", "asks.answer", MethodAnswerSecret:
 		return nil
+	case "agents.create":
+		// A create with org is the organization's own: its chat is a hosted id
+		// by design (CreateAsk.Chat), and the backend checks it is org's.
+		var ask struct {
+			Org string `json:"org"`
+		}
+		if json.Unmarshal(raw, &ask) == nil && ask.Org != "" {
+			return nil
+		}
 	}
 	door, ok := e.(hostedActionRefuser)
 	if !ok || (!bytes.Contains(raw, []byte(hostedSessionPrefix)) && !bytes.Contains(raw, []byte(`\u`))) {

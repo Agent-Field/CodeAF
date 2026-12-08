@@ -1201,6 +1201,15 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 			// transcript is untouched either way, so the retry re-sends exactly
 			// the messages the empty attempt was sent.
 			assistantDone := false
+			// A MODEL THAT THOUGHT AND SAID NOTHING HAS SAID NOTHING, and that is
+			// an answer, not a failed call: it is kept as the withdrawal token,
+			// which no surface ever draws, so the turn ends quietly with nothing
+			// posted — never retried as an empty 200, and never with its working
+			// handed over as the reply (internal/provider's answer.go).
+			silent := silentAfterThought(response, reasoning.thought())
+			if silent {
+				response.Choices[0].Message.Content = []ai.ContentPart{{Type: "text", Text: NoChangeReply}}
+			}
 			if turnBroke(response) {
 				a.journalFailedCall(ctx, model, "", errEmptyAnswer, emptyReplies+1, a.requestEstimate())
 				emptyReplies++
@@ -1332,7 +1341,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 			// answered that note; elsewhere it is an ordinary reply, even though every
 			// surface still leaves a reply containing only the token undrawn.
 			answer := response.Text()
-			withdrawn := IsNoChangeReply(answer) && (answeredNoteUnchanged(a.snapshot()) || answeredWakeUnchanged(user, a.snapshot()))
+			withdrawn := IsNoChangeReply(answer) && (silent || answeredNoteUnchanged(a.snapshot()) || answeredWakeUnchanged(user, a.snapshot()))
 			if withdrawn {
 				answer = checkpointLastSaid(a.snapshot())
 			}
@@ -1991,19 +2000,6 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 			return nil, model, ErrSpendStopped{Action: config.CrewTaskCapAction(a.config.taskCapUSD)}
 		}
 	}
-	// THIS CALL'S WORDS ARE A REPLY SOMEBODY READS, and it is the one place in
-	// this package that can say so: every request that goes out through here is
-	// the turn's own, and every gate, judge, title and memo is made from some
-	// other function.
-	//
-	// IT DECIDES WHAT HAPPENS TO A RESPONSE THAT THOUGHT AT LENGTH AND SAID
-	// NOTHING (internal/provider's answer.go). For a reply, the working IS the
-	// reply and the person gets it rather than a turn that appears to have
-	// answered nothing. For a gate — which asks for `{"work": false}` and has
-	// its answer read by a parser — a missing object is missing, and a
-	// deliberation salvaged into its place would start work off a sentence the
-	// model was still arguing with itself about.
-	ctx = provider.WithProseAnswer(ctx)
 	// MONEY MOVES AT MOST ONCE FOR ONE TURN. The provider keeps this guard across
 	// its own repairs, rungs and hedge arms; the session adds it outside the
 	// model ladder so a later model cannot buy the same metered overflow again.
@@ -4997,6 +4993,16 @@ func costOf(usage *ai.Usage) float64 {
 
 // assistantContent passes the response's content parts through, falling back
 // to one empty text part so an assistant message is never contentless.
+// silentAfterThought says a response is a model that deliberated and then chose
+// to say nothing: it thought (on the reasoning field, or fenced in its answer),
+// ended on its own, and left no words and no call. Its working is private and
+// stays so; the turn it ends has nothing to post.
+func silentAfterThought(response *ai.Response, thought bool) bool {
+	return thought && response != nil && len(response.Choices) > 0 &&
+		strings.TrimSpace(response.Text()) == "" && len(response.ToolCalls()) == 0 &&
+		store.ClassifyEnd(provider.FinishReason(response), true) == store.EndCompleted
+}
+
 func assistantContent(response *ai.Response) []ai.ContentPart {
 	if len(response.Choices) == 0 || len(response.Choices[0].Message.Content) == 0 {
 		return []ai.ContentPart{{Type: "text", Text: ""}}

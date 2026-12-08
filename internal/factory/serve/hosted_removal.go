@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"maps"
 	"net/http"
@@ -176,7 +177,14 @@ func (h *Handler) deleteRemovedChat(ctx context.Context, id, person string, sinc
 		return false, true
 	}
 	hs.noteAsker(id, "")
-	return st == nil || st.DeleteResource(store.SessionKind, id) == nil, true
+	if st == nil {
+		return true, true
+	}
+	if st.DeleteResource(store.SessionKind, id) != nil {
+		return false, true
+	}
+	h.dropHostedProject(id)
+	return true, true
 }
 
 // closeRemovedChats shuts every chat the registry still holds for a removed
@@ -211,7 +219,7 @@ func (h *Handler) closeRemovedChats(person string) {
 			continue
 		}
 		for _, g := range grants {
-			if err := st.RemoveGrant(g.ID); err != nil {
+			if err := st.RemoveGrant(g.ID); err != nil && !errors.Is(err, store.ErrGrantGone) {
 				log.Printf("hosted chats: a share of a removed person's chat %s could not be ended", row.ID)
 			}
 		}

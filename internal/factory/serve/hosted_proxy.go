@@ -81,6 +81,7 @@ type hostedState struct {
 	base, upstream *url.URL
 	secret         string
 	modelURL       string
+	canvasURL      string
 	upstreamKey    string
 	calls          *http.Client
 	transport      *http.Transport
@@ -109,6 +110,12 @@ type hostedState struct {
 	attach sync.Mutex
 	// Registry mutations exclude backfill so an earlier host reply cannot restore a deleted chat.
 	registry sync.RWMutex
+	// placements is the lock a chat's filing and its first message share
+	// (hosted_first_turn.go), so a message checked against where the chat is
+	// filed reaches it before any move.
+	placements hostedPlacementLocks
+	// createKeys is what each keyed create made (hosted_create_key.go).
+	createKeys hostedCreateKeys
 	// removals finishes, by itself, the deletion of a removed person's chats
 	// that the chats' host could not do when they were removed.
 	removals hostedRemovalRetry
@@ -120,6 +127,11 @@ type hostedState struct {
 	guests       map[*hostedGuest]struct{}
 	guestsClosed bool
 	guestWG      sync.WaitGroup
+	// beforeCanvasSources, when a test sets it, runs as a session's canvas
+	// read is about to be checked a last time and recorded
+	// (keepHostedCanvasInputs), so a test can change who may view a canvas
+	// at that moment. Nil in every running server.
+	beforeCanvasSources func()
 }
 
 func (hs *hostedState) noteAsker(id, person string) {
@@ -247,12 +259,16 @@ func (h *Handler) hostedRoutes() {
 	// no response-header timeout, because a model can think for minutes before
 	// its first byte.
 	own.state.modelTransport = http.DefaultTransport.(*http.Transport).Clone()
+	if base, ok := strings.CutSuffix(checked.ModelURL, "/v1/model"); ok && h.CanvasesServed() {
+		own.state.canvasURL = base + hostedCanvasPath
+	}
 	h.config.Hosted = &own
 	h.hostedLoadBearers(own.state)
 	h.hostedOpenKeys(own.state, own.ServerKey)
 	h.route("/v1/hosted/sessions", map[string]http.HandlerFunc{http.MethodGet: h.hostedList, http.MethodPost: h.hostedCreate})
 	h.route("/v1/hosted/sessions/{id}", map[string]http.HandlerFunc{http.MethodGet: h.hostedGet, http.MethodDelete: h.hostedDelete})
 	h.route("/v1/hosted/sessions/{id}/stop", map[string]http.HandlerFunc{http.MethodPost: h.hostedStop})
+	h.hostedProjectRoutes()
 	h.read("/v1/hosted/sessions/{id}/wire", h.hostedWire)
 	h.route("/v1/hosted/keys", map[string]http.HandlerFunc{http.MethodGet: h.hostedKeyList})
 	h.route("/v1/hosted/keys/{provider}", map[string]http.HandlerFunc{http.MethodPut: h.hostedKeyPut, http.MethodDelete: h.hostedKeyDelete})
@@ -315,6 +331,9 @@ func hostedGitURL(modelURL string) string {
 // the person's own secret.
 func (hs *hostedState) credentialFields(token string) map[string]any {
 	fields := map[string]any{"model_url": hs.modelURL, "model_token": token}
+	if hs.canvasURL != "" {
+		fields["canvas_url"] = hs.canvasURL
+	}
 	if hs.gitURL != "" {
 		fields["git_url"] = hs.gitURL
 		fields["git_hosts"] = hs.gitHosts
@@ -420,25 +439,32 @@ func (h *Handler) hostedList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	own, others, ok := h.hostedOwnList(w, r, v, "/v1/sessions")
+	sources := h.hostedCanvasSources()
+	own, others, ok := h.hostedOwnList(w, r, v, "/v1/sessions", sources)
 	if !ok {
 		return
 	}
-	shared, ok := h.hostedSharedList(w, r, v, others)
+	shared, ok := h.hostedSharedList(w, r, v, others, sources)
 	if !ok {
 		return
 	}
 	policy := v.acc.rules().Hosting
 	h.write(w, http.StatusOK, struct {
-		hostedSessionsList
-		Shared  []hostedSharedRow `json:"shared"`
-		Hosting hostedListPolicy  `json:"hosting"`
-	}{own, shared, hostedListPolicy{LocalSessions: policy.LocalSessionsFor(true), Words: policy.Words(true)}})
+		Sessions json.RawMessage   `json:"sessions"`
+		Shared   []hostedSharedRow `json:"shared"`
+		Hosting  hostedListPolicy  `json:"hosting"`
+	}{own.Sessions, shared, hostedListPolicy{
+		LocalSessions: policy.LocalSessionsFor(true), Words: policy.Words(true), WorkstreamSessions: true,
+		DefaultModel: own.DefaultModel, Models: own.Models,
+	}})
 }
 
 type hostedListPolicy struct {
-	LocalSessions string `json:"local_sessions"`
-	Words         string `json:"words,omitempty"`
+	DefaultModel       string   `json:"default_model,omitempty"`
+	Models             []string `json:"models,omitempty"`
+	WorkstreamSessions bool     `json:"workstream_sessions"`
+	LocalSessions      string   `json:"local_sessions"`
+	Words              string   `json:"words,omitempty"`
 }
 
 func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
@@ -458,8 +484,7 @@ func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		if !can(v, chat.item, acl.VerbView) {
-			hostedNoSuchChatWrite(w)
+		if h.hostedReadRefused(w, v, id, chat) {
 			return
 		}
 		owner = chat.owner
@@ -474,6 +499,9 @@ func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
 	}
 	if owner != v.Handle && status == http.StatusOK {
 		row := hostedMetadata(v, chat.item)
+		if row.Access == "shared" {
+			row.OwnerName = h.signedInPeople([]string{owner})[factory.NormalizeHandle(owner)].Name
+		}
 		if json.Unmarshal(body, &row.hostedStatusFields) != nil || row.ID != id {
 			h.fail(w, http.StatusBadGateway, hostedUnreachable)
 			return
@@ -483,6 +511,23 @@ func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hostedRelay(w, status, header, body)
+}
+
+// hostedReadRefused is the rule every door that answers a chat's own row
+// asks, the ordinary read (hostedGet) and a keyed create's repeat
+// (hostedCreateRepeat) alike: view on the chat, and view on every canvas it
+// read (hosted_canvas.go). It writes the refusal, no such chat or why to
+// whoever holds the chat, and says true when the row may not be answered.
+func (h *Handler) hostedReadRefused(w http.ResponseWriter, v Viewer, id string, chat hostedChatLookup) bool {
+	if !can(v, chat.item, acl.VerbView) {
+		hostedNoSuchChatWrite(w)
+		return true
+	}
+	if !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
+		h.hostedSourceRefused(w, v, chat.item)
+		return true
+	}
+	return false
 }
 
 // hostedCreate starts a chat. The id is this server's to choose, so a caller
@@ -495,12 +540,90 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 	st := h.config.Store
 	person := v.Handle
 	hs := h.config.Hosted.state
-	var raw [12]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		h.fail(w, http.StatusInternalServerError, hostedNotStarted)
+	project := strings.TrimSpace(r.URL.Query().Get("workstream"))
+	model := strings.TrimSpace(r.URL.Query().Get("model"))
+	// A KEYED CREATE MAKES ONE CHAT FOR ITS KEY (hosted_create_key.go): a
+	// repeat is answered with that chat, and the key's lock is held until
+	// this create has made its chat and kept the key, so a repeat sent at the
+	// same moment waits for it. A repeat is answered before the project is
+	// asked about again: the chat is made, and where it is now is its answer.
+	ctx := r.Context()
+	operation, okOperation := hostedCreateKeyWord(r.URL.Query().Get("operation"))
+	clientID, okClient := hostedCreateKeyWord(r.URL.Query().Get("client_id"))
+	if !okOperation || !okClient {
+		h.fail(w, http.StatusUnprocessableEntity, hostedCreateKeyBad)
 		return
 	}
-	id := "hs_" + hex.EncodeToString(raw[:])
+	var keySlot string
+	intent := hostedCreateIntent{Project: project, Model: model, ClientID: clientID}
+	keys, keyPath := &hs.createKeys, h.hostedCreateKeyPath()
+	// id is the chat's id. A key whose create was cut short resumes the id it
+	// kept (hosted_create_key.go), and made says the chats' host holds it.
+	id, made := "", false
+	if operation != "" {
+		keys.mu.Lock()
+		defer keys.mu.Unlock()
+		keys.loadLocked(keyPath)
+		keys.pruneLocked(h.clock())
+		keySlot = hostedCreateKeySlot(v, operation)
+		if row, kept := keys.rows[keySlot]; kept {
+			if row.Intent != intent {
+				h.hostedCreateKeyRefused(w)
+				return
+			}
+			repeat := !row.Pending
+			if row.Pending {
+				var ok bool
+				if made, ok = h.hostedCreateMade(w, r, v, row.Chat); !ok {
+					return
+				}
+				registered, ok := h.hostedChatRegistered(w, v, row.Chat)
+				if !ok {
+					return
+				}
+				// A chat the host made and this server registered is made:
+				// its key is done, and the chat is the answer.
+				if repeat = made && registered; repeat {
+					keys.doneLocked(keyPath, keySlot)
+				} else {
+					id = row.Chat
+				}
+			}
+			if repeat {
+				if h.hostedCreateRepeat(w, r, v, row.Chat) {
+					return
+				}
+				delete(keys.rows, keySlot)
+				made = false
+			}
+		}
+		// The chat is made to the end even when the caller hangs up halfway:
+		// its key is what lets the caller's next try find it.
+		ctx = context.WithoutCancel(ctx)
+	}
+	// A CHAT STARTED IN A PROJECT IS A CHAT FILED THERE. ?workstream= asks
+	// what filing asks (hostedProjectTarget) before anything is made, and
+	// writes the one record a filing writes (hosted_project.go), so the chat
+	// never exists unfiled and every reader finds it where it was started.
+	if project != "" {
+		if st == nil {
+			h.fail(w, http.StatusServiceUnavailable, "This server keeps no projects, so a chat cannot start in one.")
+			return
+		}
+		ws, err := h.hostedProjectTarget(v, project)
+		if h.hostedFileFailed(w, err) {
+			return
+		}
+		project = ws.ID
+	}
+	if id == "" {
+		var raw [12]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			h.fail(w, http.StatusInternalServerError, hostedNotStarted)
+			return
+		}
+		id = "hs_" + hex.EncodeToString(raw[:])
+	}
 	// A BOT STARTS A CHAT ONLY WHEN IT COULD RUN ONE. The chat is its creator's
 	// from its first moment, and a bot holds on it what its creator holds
 	// narrowed by its scope, which is the same `run` the wire asks of anyone
@@ -510,50 +633,152 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, hostedBotNeedsRun)
 		return
 	}
-	token, err := hs.bearers.mint(id, person, h.clock())
-	if err != nil {
-		log.Printf("hosted chats: a chat could not be started: %v", err)
-		h.fail(w, http.StatusInternalServerError, hostedNotStarted)
-		return
+	// A chat the host already holds keeps the bearer it was made with.
+	var token string
+	if !made {
+		var err error
+		if token, err = hs.bearers.mint(id, person, h.clock()); err != nil {
+			log.Printf("hosted chats: a chat could not be started: %v", err)
+			h.fail(w, http.StatusInternalServerError, hostedNotStarted)
+			return
+		}
+	}
+	revoke := func() {
+		if token != "" {
+			hs.bearers.revokeToken(id, token)
+		}
+	}
+	// A NEW KEY IS KEPT BEFORE ITS CHAT IS MADE (hosted_create_key.go): in the
+	// transaction that registers the chat, or, where no store keeps a
+	// registry, before the host is asked. A key that cannot be kept makes
+	// nothing. A resumed key's row already names this chat.
+	//
+	// ONLY A KEYED CREATE TOUCHES THE KEYS. Their lock is held by keyed creates
+	// alone, so an unkeyed create has no reserve at all: it never reads the
+	// keys, which a keyed create may be loading, pruning or writing meanwhile.
+	var reserveErr error
+	var reserve func() error
+	if keySlot != "" {
+		reserve = func() error {
+			if kept, ok := keys.rows[keySlot]; ok && kept.Chat == id {
+				return nil
+			}
+			reserveErr = keys.reserveLocked(keyPath, keySlot, id, intent, h.clock())
+			return reserveErr
+		}
 	}
 	var row store.Resource
 	if st != nil {
 		hs.registry.Lock()
 		defer hs.registry.Unlock()
-		row, err = h.registerHostedChat(v, id)
+		existing, found, err := st.Resource(store.SessionKind, id)
+		if err == nil && found && (!hostedRegistration(existing) || existing.Owner.ID != person) {
+			err = errors.New("a resumed chat id is registered to someone else")
+		}
+		switch {
+		case err != nil:
+		case found:
+			// The create cut short registered it before the host was asked.
+			row = existing
+		default:
+			row, err = h.registerHostedChat(v, id, reserve)
+		}
 		if err != nil {
-			hs.bearers.revokeToken(id, token)
-			h.accessFailed(w, err)
+			revoke()
+			if reserveErr != nil {
+				h.fail(w, http.StatusInternalServerError, hostedNotStarted)
+			} else {
+				h.accessFailed(w, err)
+			}
+			return
+		}
+		if project != "" {
+			if _, err := st.SetHostedProject(id, project); err != nil {
+				revoke()
+				if err := st.DeleteResource(row.Kind, row.ID); err != nil {
+					log.Printf("hosted chats: a failed registration could not be removed: %v", err)
+				}
+				h.failed(w, err)
+				return
+			}
+		}
+	} else if reserve != nil && reserve() != nil {
+		revoke()
+		h.fail(w, http.StatusInternalServerError, hostedNotStarted)
+		return
+	}
+	var status int
+	var header http.Header
+	var data []byte
+	if !made {
+		fields := hs.credentialFields(token)
+		fields["id"] = id
+		if model != "" {
+			fields["model"] = model
+		}
+		body, _ := json.Marshal(fields)
+		var err error
+		status, header, data, err = hs.call(ctx, http.MethodPost, "/v1/sessions", person, body)
+		// A bearer for a chat that was not made is ended at once; there is
+		// nothing for it to belong to. A key keeps the chat's id, pending: the
+		// host may have made it all the same, and the next try asks.
+		if err != nil || status/100 != 2 {
+			revoke()
+			if st != nil {
+				if err := st.DeleteResource(row.Kind, row.ID); err != nil {
+					log.Printf("hosted chats: a failed registration could not be removed: %v", err)
+				}
+				if project != "" {
+					h.dropHostedProject(id)
+				}
+			}
+			if !h.hostedFailed(w, status, err) {
+				hostedRelay(w, status, header, data)
+			}
 			return
 		}
 	}
-	fields := hs.credentialFields(token)
-	fields["id"] = id
-	body, _ := json.Marshal(fields)
-	status, header, data, err := hs.call(r.Context(), http.MethodPost, "/v1/sessions", person, body)
-	// A bearer for a chat that was not made is ended at once; there is
-	// nothing for it to belong to.
-	if err != nil || status/100 != 2 {
-		hs.bearers.revokeToken(id, token)
-		if st != nil {
-			if err := st.DeleteResource(row.Kind, row.ID); err != nil {
-				log.Printf("hosted chats: a failed registration could not be removed: %v", err)
-			}
+	if keySlot != "" {
+		keys.doneLocked(keyPath, keySlot)
+	}
+	var item Item
+	if st != nil {
+		item = h.resourceItem(row, factory.OrgWorkstream{})
+		h.publishAccessEvent(row.Resource, person, h.audienceOf(item))
+		if project != "" {
+			h.recordHostedFiled(r, id, project)
 		}
-		if !h.hostedFailed(w, status, err) {
-			hostedRelay(w, status, header, data)
+	}
+	// A chat the host made before this server registered it is an earlier
+	// try's chat, answered as a repeat now that it is registered.
+	if made {
+		if !h.hostedCreateRepeat(w, r, v, id) {
+			h.fail(w, http.StatusBadGateway, hostedUnreachable)
 		}
 		return
 	}
 	answer := hostedWithID(data, id)
 	if st != nil {
-		item := h.resourceItem(row, factory.OrgWorkstream{})
-		h.publishAccessEvent(row.Resource, person, h.audienceOf(item))
 		// The person who made the chat learns their verbs on it from this answer, as a list row
 		// tells them for every other chat, so no client has to work them out from a role table.
-		answer = append(hostedWithVerbs(answer, hostedVerbsOn(v, item)), '\n')
+		answer = append(hostedWithVerbs(answer, hostedVerbsOn(v, item), project), '\n')
 	}
 	hostedRelay(w, status, header, answer)
+}
+
+// hostedChatRegistered says this server registered chat id as v's; ok false
+// is a failure already written. A server with no store has no registry, and
+// the chats' host's word is all there is.
+func (h *Handler) hostedChatRegistered(w http.ResponseWriter, v Viewer, id string) (registered, ok bool) {
+	st := h.config.Store
+	if st == nil {
+		return true, true
+	}
+	row, found, err := st.Resource(store.SessionKind, id)
+	if h.failed(w, err) {
+		return false, false
+	}
+	return found && hostedRegistration(row) && row.Owner.ID == v.Handle, true
 }
 
 // hostedWithID adds the id to a created chat's answer when the chats' host
@@ -628,6 +853,7 @@ func (h *Handler) hostedEnd(w http.ResponseWriter, r *http.Request, method, suff
 			if h.failed(w, st.DeleteResource(store.SessionKind, id)) {
 				return
 			}
+			h.dropHostedProject(id)
 			hs.noteAsker(id, "")
 		}
 		h.publishAccessEvent(Ref{Kind: store.SessionKind, ID: id}, v.Handle, before)
@@ -653,10 +879,17 @@ func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
+			h.hostedSourceRefused(w, v, chat.item)
+			return
+		}
 		switch hostedWireClassFor(v, chat.item, chat.owner) {
 		case hostedWireOwner:
 			person = chat.owner
-			if r.URL.Query().Get("phone_receipts") == "1" {
+			// A wire whose first message is held to its project reads that
+			// message's frame, as a phone's wire reads its answers.
+			_, gated := hostedExpectedProject(r)
+			if r.URL.Query().Get("phone_receipts") == "1" || gated {
 				h.hostedFramedWire(w, r, chat.item, person, v, true)
 				return
 			}
@@ -697,6 +930,7 @@ func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 			// The proxy never reads a frame, so the chats' host is asked to name this window for the others: the person,
 			// whoever the window's own computer says it is. See hostedWindowHeader.
 			pr.Out.Header.Set(hostedWindowHeader, hostedGuestLabel(v))
+			pr.Out.Header.Set(hostedAuthorHeader, hostedGuestLabel(v))
 			if v.Agent == nil {
 				pr.Out.Header.Set(hostedWindowDeviceHeader, hostedWindowDeviceOwn)
 			}

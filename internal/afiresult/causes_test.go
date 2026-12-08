@@ -51,3 +51,16 @@ func TestCausesOfCap(t *testing.T) {
 		t.Fatalf("causes = %d, want 32", len(got))
 	}
 }
+
+func TestActingLeavesOutReadsAndTheHarnessTools(t *testing.T) {
+	for _, tool := range []string{"gmail_archive", "work_task_add", "google__calendar_create_event", "automation_report"} {
+		if !Acting(tool) {
+			t.Errorf("Acting(%q) = false, want true", tool)
+		}
+	}
+	for _, tool := range []string{"", "gmail_list_labels", "work_tasks_get", "bash", "Bash", "read", "glob", "grep", "edit", "write", "webfetch", "websearch", "apply_patch"} {
+		if Acting(tool) {
+			t.Errorf("Acting(%q) = true: a read or the harness's own tool is never a result", tool)
+		}
+	}
+}

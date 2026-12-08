@@ -84,14 +84,18 @@ type WorkstreamSummary struct {
 	Private    bool            `json:"private"`
 	// Space is true for a person's own space (MySpace): it is never one of
 	// the workstreams a list shows.
-	Space      bool   `json:"space,omitempty"`
-	MyRole     string `json:"my_role"`
-	NeedsYou   int    `json:"needs_you"`
-	Merged     int    `json:"merged"`
-	Total      int    `json:"total"`
-	UpdatedAt  string `json:"updated_at"`
-	ArchivedAt string `json:"archived_at,omitempty"`
-	Rev        int    `json:"rev"`
+	Space  bool   `json:"space,omitempty"`
+	MyRole string `json:"my_role"`
+	// MyVerbs are the verbs MyRole gives the caller here (view, comment,
+	// edit, run, …), so a client hides what it may not do even under a
+	// custom role; the server still decides every call. Absent with no role.
+	MyVerbs    []string `json:"my_verbs,omitempty"`
+	NeedsYou   int      `json:"needs_you"`
+	Merged     int      `json:"merged"`
+	Total      int      `json:"total"`
+	UpdatedAt  string   `json:"updated_at"`
+	ArchivedAt string   `json:"archived_at,omitempty"`
+	Rev        int      `json:"rev"`
 	// Parent is the workstream it sits inside, absent at the top. Steward is
 	// who looks after it, and MySteward whether that is the caller: only
 	// the steward changes its people and rules (workstream_structure.go).
@@ -156,6 +160,17 @@ type WorkstreamMember struct {
 	// is "invite:<id>" and their name the one or the email they were invited
 	// with. Tasks can be given to them; a task they do waits until they join.
 	Invited bool `json:"invited,omitempty"`
+	// Verbs is what their role here allows (view, comment, edit, run, answer,
+	// …), so a client offers Ask someone and Hand to only to whoever may
+	// answer; the server still decides each call.
+	Verbs []string `json:"verbs,omitempty"`
+	// RoleName is the organization's own role they hold, by its name, when it
+	// is not one of the built-in four; Role is then the nearest built-in one.
+	RoleName string `json:"role_name,omitempty"`
+	// Granted is a person or team whose role here comes from a grant (an
+	// organization's own role, or one with an end date), not from the
+	// workstream's shares: a shares write leaves them as they are.
+	Granted bool `json:"granted,omitempty"`
 }
 
 // WorkstreamArchiveKeep is GET /v1/workstreams/{id}/archive/keep's answer:
@@ -284,6 +299,10 @@ type WorkstreamPatch struct {
 //   - Rev, when sent, must be the rev the caller read, or 412.
 //   - IncludeLinked shares the workstreams it links to with the same people
 //     and teams too, added to and never taken from.
+//   - Expect ([FeatureOrgSharesExpect]), when sent, is what must still hold of
+//     the workstream's stored grants for any of it to be saved, checked in the
+//     same transaction as the save: each entry as a batch's [GrantExpect],
+//     without Share. One that no longer holds is 412, and nothing is saved.
 type WorkstreamSharesPut struct {
 	Shares        *[]Share         `json:"shares,omitempty"`
 	Teams         []string         `json:"teams"`
@@ -291,6 +310,7 @@ type WorkstreamSharesPut struct {
 	Private       *bool            `json:"private,omitempty"`
 	Rev           *int             `json:"rev,omitempty"`
 	IncludeLinked bool             `json:"include_linked"`
+	Expect        []GrantExpect    `json:"expect,omitempty"`
 }
 
 // WorkstreamShared is its answer: the workstream as it is now, and the ids of

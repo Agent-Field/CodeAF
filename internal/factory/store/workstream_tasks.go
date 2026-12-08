@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -196,6 +197,50 @@ func (st *Store) LatestWorkstreamTaskEvents(ws string) (map[string]factory.Works
 	return events, rows.Err()
 }
 
+// WorkstreamTaskEventsOfKind is every event of the named kinds in ws's
+// threads, by task and oldest first, in one read: for a reader that walks
+// every task of a workstream and wants only some of what was said.
+//
+// since keeps the read to what is recent: an event dated more than a day
+// before it is left in the database and never decoded, so a reader that wants
+// the last 90 days does not pay for every comment the workstream ever held.
+// The cut is by the day (an event's time is text, and text does not order
+// fractions of a second), so the caller still checks each event's own time. A
+// zero since reads everything.
+func (st *Store) WorkstreamTaskEventsOfKind(ws string, since time.Time, kinds ...string) (map[string][]factory.WorkstreamTaskEvent, error) {
+	out := map[string][]factory.WorkstreamTaskEvent{}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil || len(kinds) == 0 {
+		return out, err
+	}
+	args := []any{ws}
+	for _, kind := range kinds {
+		args = append(args, kind)
+	}
+	recent := ""
+	if !since.IsZero() {
+		recent = ` AND json_extract(doc, '$.at') >= ?`
+		args = append(args, since.UTC().AddDate(0, 0, -1).Format("2006-01-02"))
+	}
+	rows, err := db.Query(`SELECT doc FROM task_events WHERE ws = ? AND json_extract(doc, '$.kind') IN (?`+strings.Repeat(`, ?`, len(kinds)-1)+`)`+recent+` ORDER BY seq`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var doc string
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		var e factory.WorkstreamTaskEvent
+		if err := json.Unmarshal([]byte(doc), &e); err != nil {
+			return nil, err
+		}
+		out[e.Task] = append(out[e.Task], e)
+	}
+	return out, rows.Err()
+}
+
 func eventsIn(q rowQuerier, ws, task string) ([]factory.WorkstreamTaskEvent, error) {
 	rows, err := q.Query(`SELECT doc FROM task_events WHERE ws = ? AND task = ? ORDER BY seq`, ws, task)
 	if err != nil {
@@ -276,7 +321,10 @@ func (w TaskWrite) Put(t factory.WorkstreamTask, rev int) error {
 	// A transcript authorization must follow a task that changes hands.
 	_, err = w.tx.Exec(`UPDATE resources SET owner_kind=?, owner_id=? WHERE kind=? AND id=?
 		AND (owner_kind<>? OR owner_id<>?)`, t.Owner.Kind, t.Owner.ID, SessionKind, TaskSessionID(t.WS, t.ID), t.Owner.Kind, t.Owner.ID)
-	return err
+	if err != nil {
+		return err
+	}
+	return w.keepTaskNotices(t)
 }
 
 // Delete forgets task id of ws; its thread stays only when the task moves
@@ -304,6 +352,11 @@ func (w TaskWrite) Move(from, to, id string) error {
 	if _, err := w.tx.Exec(`UPDATE task_follows SET ws = ? WHERE ws = ? AND task = ?`, to, from, id); err != nil {
 		return err
 	}
+	if _, err := w.tx.Exec(`UPDATE activity_feed SET body = json_set(body, '$.target.ws', ?)
+		WHERE json_extract(body, '$.target.kind') = 'task'
+		AND json_extract(body, '$.target.ws') = ? AND json_extract(body, '$.target.object') = ?`, to, from, id); err != nil {
+		return err
+	}
 	return deleteResource(w.tx, SessionKind, TaskSessionID(from, id))
 }
 
@@ -315,6 +368,9 @@ func (w TaskWrite) Append(ws string, events ...factory.WorkstreamTaskEvent) erro
 			return err
 		}
 		if _, err := w.tx.Exec(`INSERT INTO task_events (ws, task, id, doc) VALUES (?, ?, ?, ?)`, ws, e.Task, e.ID, string(doc)); err != nil {
+			return err
+		}
+		if err := w.keepTaskEventNotice(ws, e); err != nil {
 			return err
 		}
 	}
