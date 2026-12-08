@@ -62,8 +62,10 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		out.Features = append(out.Features, api.FeatureOrgScope)
 		// One conditional access write (access_batch.go): grants and a
 		// workstream's shares together, kept only while what they were worked
-		// out from still holds.
-		out.Features = append(out.Features, api.FeatureOrgAccessBatch, api.FeatureOrgAccessExact)
+		// out from still holds. Its row lists as long as the item's rows, and
+		// the shares routes held to grants the same way.
+		out.Features = append(out.Features, api.FeatureOrgAccessBatch, api.FeatureOrgAccessExact,
+			api.FeatureOrgAccessBatchLarge, api.FeatureOrgSharesExpect)
 	}
 	// A person's activity history and profile appearance are an
 	// organization's (api/org_features.go), and a canvas command line needs

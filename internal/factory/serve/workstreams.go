@@ -883,6 +883,14 @@ func (h *Handler) setWorkstreamOwner(w http.ResponseWriter, r *http.Request) {
 // too: added to, never taken from, because the linked one may be shared with
 // others for its own reasons. A linked one the caller cannot govern is left
 // as it is and not named in also_shared.
+//
+// HELD TO THE GRANTS IT WAS WORKED OUT FROM (review round 6, D3): with expect
+// (api.FeatureOrgSharesExpect) the whole save rides in the transaction that
+// checks the workstream's stored grants still stand as expected. A hand-over
+// that takes away someone's legacy share because a grant replaced it is
+// written only while that exact grant stands: revoked since, the answer is
+// 412 and nothing of it lands (owner, shares, private, the linked ones), so
+// the person keeps their old access.
 func (h *Handler) setWorkstreamShares(w http.ResponseWriter, r *http.Request) {
 	ws, v, ok := h.findWorkstream(w, r)
 	if !ok {
@@ -893,6 +901,10 @@ func (h *Handler) setWorkstreamShares(w http.ResponseWriter, r *http.Request) {
 	}
 	var body api.WorkstreamSharesPut
 	if !h.decode(w, r, &body, false) {
+		return
+	}
+	present, exactly, ok := h.readGrantExpects(w, body.Expect, false)
+	if !ok {
 		return
 	}
 	owner := ws.Owner
@@ -922,7 +934,7 @@ func (h *Handler) setWorkstreamShares(w http.ResponseWriter, r *http.Request) {
 	now := h.clock().UTC()
 	befores := map[string]factory.OrgWorkstream{}
 	also := []string{}
-	saved, err := h.config.Store.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
+	edit := func(all factory.OrgWorkstreams) ([]string, error) {
 		cur, ok := all[ws.ID]
 		if !ok {
 			return nil, errWorkstreamGone
@@ -979,8 +991,15 @@ func (h *Handler) setWorkstreamShares(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		return changed, nil
-	})
-	if h.workstreamRefused(w, err) {
+	}
+	var saved factory.OrgWorkstreams
+	if len(body.Expect) > 0 {
+		held := store.AccessBatch{Resource: Ref{Kind: ItemWorkstream, ID: ws.ID}, PolicyRev: v.acc.rules().Rev, Now: h.clock, Present: present, Exactly: exactly}
+		_, saved, err = h.config.Store.WriteAccessBatch(held, edit)
+	} else {
+		saved, err = h.config.Store.EditWorkstreams(edit)
+	}
+	if h.expectRefused(w, err) || h.workstreamRefused(w, err) {
 		return
 	}
 	for id, before := range befores {

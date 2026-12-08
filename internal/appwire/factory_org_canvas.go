@@ -175,13 +175,16 @@ type OrgCanvasMarkParams struct {
 }
 
 // OrgCanvasSharesParams sets who a canvas is shared with, and optionally its
-// owner and whether it is private (full).
+// owner and whether it is private (full). Expect, when sent
+// (FeatureOrgSharesExpect), holds the whole save to grants on the canvas, as a
+// batch's expect does (without share).
 type OrgCanvasSharesParams struct {
 	OrgConn
-	ID      string     `json:"id"`
-	Shares  []OrgShare `json:"shares"`
-	Owner   *OrgOwner  `json:"owner,omitempty"`
-	Private *bool      `json:"private,omitempty"`
+	ID      string            `json:"id"`
+	Shares  []OrgShare        `json:"shares"`
+	Owner   *OrgOwner         `json:"owner,omitempty"`
+	Private *bool             `json:"private,omitempty"`
+	Expect  []api.GrantExpect `json:"expect,omitempty"`
 }
 
 // OrgCanvasImportAsset is one asset of a canvas moving in.
@@ -412,11 +415,16 @@ func init() {
 				return OrgRequest{}, err
 			}
 		}
+		expect, err := orgGrantExpects(p.Expect)
+		if err != nil {
+			return OrgRequest{}, err
+		}
 		body := struct {
-			Shares  []OrgShare `json:"shares"`
-			Owner   *OrgOwner  `json:"owner,omitempty"`
-			Private *bool      `json:"private,omitempty"`
-		}{shares, p.Owner, p.Private}
+			Shares  []OrgShare        `json:"shares"`
+			Owner   *OrgOwner         `json:"owner,omitempty"`
+			Private *bool             `json:"private,omitempty"`
+			Expect  []api.GrantExpect `json:"expect,omitempty"`
+		}{shares, p.Owner, p.Private, expect}
 		return OrgRequest{Method: http.MethodPut, Path: path + "/shares", Body: body}, nil
 	})
 	methods["factory.org_canvas_import"] = orgMethod[OrgCanvasImportParams, json.RawMessage]("factory.org_canvas_import", func(p OrgCanvasImportParams) (OrgRequest, error) {

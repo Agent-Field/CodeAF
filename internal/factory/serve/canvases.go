@@ -760,9 +760,17 @@ func (h *Handler) deleteCanvas(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// setCanvasShares sets a canvas's owner, shares and private in one save.
+// With expect (api.FeatureOrgSharesExpect) the save is held to the canvas's
+// stored grants in its own transaction, as setWorkstreamShares is: a hand-over
+// that takes away a share a grant replaced lands only while that exact grant
+// stands, else 412 and nothing is saved.
 func (h *Handler) setCanvasShares(w http.ResponseWriter, r *http.Request) {
 	var body api.CanvasSharesPut
-	if !h.readCanvasBody(w, r, 64<<10, &body) {
+	// A share list fits in 64 KiB; expect may name every grant the canvas
+	// holds (the engine relays up to api.AccessBatchRowsMost ids, 28 bytes
+	// each), so the body may be as large as any JSON route's.
+	if !h.readCanvasBody(w, r, 1<<20, &body) {
 		return
 	}
 	c, v, ok := h.findCanvas(w, r, acl.VerbShare)
@@ -772,6 +780,10 @@ func (h *Handler) setCanvasShares(w http.ResponseWriter, r *http.Request) {
 	it := h.canvasItem(c)
 	if v.acc.rules().Sharing.Who == acl.OwnerOnly && !v.owns(it) && !v.Solo {
 		h.fail(w, http.StatusForbidden, "only the owner can share this canvas")
+		return
+	}
+	present, exactly, ok := h.readGrantExpects(w, body.Expect, false)
+	if !ok {
 		return
 	}
 	before := v.acc.audienceOf(it)
@@ -786,7 +798,7 @@ func (h *Handler) setCanvasShares(w http.ResponseWriter, r *http.Request) {
 	if h.workstreamRefused(w, err) {
 		return
 	}
-	saved, err := h.config.Store.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+	edit := func(all factory.OrgCanvases) (bool, error) {
 		cur, ok := all[c.ID]
 		if !ok {
 			return false, os.ErrNotExist
@@ -797,8 +809,15 @@ func (h *Handler) setCanvasShares(w http.ResponseWriter, r *http.Request) {
 		}
 		all[c.ID] = cur
 		return true, nil
-	})
-	if h.failed(w, err) {
+	}
+	var saved factory.OrgCanvases
+	if len(body.Expect) > 0 {
+		held := store.AccessBatch{Resource: Ref{Kind: ItemCanvas, ID: c.ID}, PolicyRev: v.acc.rules().Rev, Now: h.clock, Present: present, Exactly: exactly}
+		saved, err = h.config.Store.EditCanvasesExpecting(held, edit)
+	} else {
+		saved, err = h.config.Store.EditCanvases(edit)
+	}
+	if h.expectRefused(w, err) || h.failed(w, err) {
 		return
 	}
 	c = saved[c.ID]

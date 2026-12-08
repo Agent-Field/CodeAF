@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── AN ORGANIZATION'S TEAMS AND WORKSTREAMS ─────────────────────────────────
@@ -415,16 +416,20 @@ type OrgWorkstreamOwnerParams struct {
 // OrgWorkstreamSharesParams sets who a workstream is shared with, in one save
 // on the server: Shares (people and teams with roles) when sent, else Teams
 // (each as edit, the older call); Owner and Private when sent; Rev, when sent,
-// must be the rev read or the call is a stale conflict.
+// must be the rev read or the call is a stale conflict. Expect, when sent
+// (FeatureOrgSharesExpect), holds the whole save to grants on the workstream,
+// as a batch's expect does (without share): one that no longer holds is a
+// stale conflict and nothing is saved.
 type OrgWorkstreamSharesParams struct {
 	OrgConn
-	ID            string      `json:"id"`
-	Shares        *[]OrgShare `json:"shares,omitempty"`
-	Teams         []string    `json:"teams"`
-	Owner         *OrgOwner   `json:"owner,omitempty"`
-	Private       *bool       `json:"private,omitempty"`
-	Rev           *int        `json:"rev,omitempty"`
-	IncludeLinked bool        `json:"include_linked"`
+	ID            string            `json:"id"`
+	Shares        *[]OrgShare       `json:"shares,omitempty"`
+	Teams         []string          `json:"teams"`
+	Owner         *OrgOwner         `json:"owner,omitempty"`
+	Private       *bool             `json:"private,omitempty"`
+	Rev           *int              `json:"rev,omitempty"`
+	IncludeLinked bool              `json:"include_linked"`
+	Expect        []api.GrantExpect `json:"expect,omitempty"`
 }
 
 // OrgWorkstreamSharePreviewParams asks what sharing with teams would add.
@@ -883,13 +888,19 @@ func init() {
 		// Only what the app sent is forwarded: teams left out is not "no
 		// teams", or a call that only changes the owner would unshare it.
 		body := struct {
-			Shares        *[]OrgShare `json:"shares,omitempty"`
-			Teams         *[]string   `json:"teams,omitempty"`
-			Owner         *OrgOwner   `json:"owner,omitempty"`
-			Private       *bool       `json:"private,omitempty"`
-			Rev           *int        `json:"rev,omitempty"`
-			IncludeLinked bool        `json:"include_linked"`
+			Shares        *[]OrgShare       `json:"shares,omitempty"`
+			Teams         *[]string         `json:"teams,omitempty"`
+			Owner         *OrgOwner         `json:"owner,omitempty"`
+			Private       *bool             `json:"private,omitempty"`
+			Rev           *int              `json:"rev,omitempty"`
+			IncludeLinked bool              `json:"include_linked"`
+			Expect        []api.GrantExpect `json:"expect,omitempty"`
 		}{Owner: p.Owner, Private: p.Private, Rev: p.Rev, IncludeLinked: p.IncludeLinked}
+		// Expect is forwarded only when the app sent it: an older server
+		// refuses the field.
+		if body.Expect, err = orgGrantExpects(p.Expect); err != nil {
+			return OrgRequest{}, err
+		}
 		switch {
 		case p.Shares != nil:
 			shares, err := orgShareList(*p.Shares)

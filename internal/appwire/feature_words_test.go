@@ -25,6 +25,8 @@ func TestOrgActivityAppearanceResourceAndCanvasCommandAreAnnounced(t *testing.T)
 		"org_resource":           {"factory.org_resource"},
 		"org_access_batch":       {"factory.org_access_batch"},
 		"org_access_exact":       {"factory.org_access_batch"},
+		"org_access_batch_large": {"factory.org_access_batch"},
+		"org_shares_expect":      {"factory.org_workstream_shares", "factory.org_canvas_shares"},
 		"org_canvas_command":     {"factory.org_canvas_command"},
 		"org_canvas_reply":       {"factory.org_canvas_command"},
 		"org_access":             {"factory.org_policy", "factory.org_policy_set", "factory.org_grant_preview"},

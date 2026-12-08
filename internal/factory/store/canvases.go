@@ -95,42 +95,73 @@ func (st *Store) Canvas(id string) (factory.OrgCanvas, bool, error) {
 func (st *Store) EditCanvases(edit func(factory.OrgCanvases) (bool, error)) (factory.OrgCanvases, error) {
 	var out factory.OrgCanvases
 	err := st.wsTx(func(tx *sql.Tx) error {
-		all, err := st.readCanvases(tx)
-		if err != nil {
-			return err
-		}
-		before := make(map[string]bool, len(all))
-		for id, canvas := range all {
-			before[id] = canvas.Private
-		}
-		changed, err := edit(all)
-		if err != nil {
-			return err
-		}
-		out = all
-		if !changed {
-			return nil
-		}
-		for id, private := range before {
-			canvas, kept := all[id]
-			if !kept || canvas.Private && !private {
-				if err := deleteResource(tx, "canvas", id); err != nil {
-					return err
-				}
-			}
-			// A canvas that is gone is no session's source any more: a row
-			// left here would name something nobody can be given access to.
-			if !kept {
-				for _, q := range []string{`DELETE FROM session_canvases WHERE canvas_id = ?`, `DELETE FROM canvas_marks_handed WHERE canvas_id = ?`} {
-					if _, err := tx.Exec(q, id); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		return putCanvases(tx, all)
+		var err error
+		out, err = st.editCanvases(tx, edit)
+		return err
 	})
 	return out, err
+}
+
+// EditCanvasesExpecting is EditCanvases held to the expectations of b, a batch
+// that writes nothing itself: at b.PolicyRev, every grant in b.Present still
+// stored on b.Resource and live, each subject in b.Exactly holding exactly
+// those live grants there, and each share in b.CanvasShares what the canvas
+// holds. They are checked in the edit's own transaction, before it runs, so
+// one that no longer holds is ErrAccessChanged (or ErrPolicyStale) and nothing
+// of the edit is written. A canvas's shares route saves this way when its
+// change depends on grants on the canvas (api.FeatureOrgSharesExpect), as a
+// workstream's does through WriteAccessBatch.
+func (st *Store) EditCanvasesExpecting(b AccessBatch, edit func(factory.OrgCanvases) (bool, error)) (factory.OrgCanvases, error) {
+	if len(b.Add) > 0 || len(b.Remove) > 0 || len(b.CanvasSets) > 0 {
+		return nil, errors.New("a canvas edit is held to a batch's expectations only, never to its writes")
+	}
+	var out factory.OrgCanvases
+	err := st.wsTx(func(tx *sql.Tx) error {
+		if err := st.applyAccessBatch(tx, b, nil); err != nil {
+			return err
+		}
+		var err error
+		out, err = st.editCanvases(tx, edit)
+		return err
+	})
+	return out, err
+}
+
+// editCanvases is EditCanvases inside a transaction its caller holds.
+func (st *Store) editCanvases(tx *sql.Tx, edit func(factory.OrgCanvases) (bool, error)) (factory.OrgCanvases, error) {
+	all, err := st.readCanvases(tx)
+	if err != nil {
+		return nil, err
+	}
+	before := make(map[string]bool, len(all))
+	for id, canvas := range all {
+		before[id] = canvas.Private
+	}
+	changed, err := edit(all)
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return all, nil
+	}
+	for id, private := range before {
+		canvas, kept := all[id]
+		if !kept || canvas.Private && !private {
+			if err := deleteResource(tx, "canvas", id); err != nil {
+				return all, err
+			}
+		}
+		// A canvas that is gone is no session's source any more: a row
+		// left here would name something nobody can be given access to.
+		if !kept {
+			for _, q := range []string{`DELETE FROM session_canvases WHERE canvas_id = ?`, `DELETE FROM canvas_marks_handed WHERE canvas_id = ?`} {
+				if _, err := tx.Exec(q, id); err != nil {
+					return all, err
+				}
+			}
+		}
+	}
+	return all, putCanvases(tx, all)
 }
 
 // RegisterCanvas keeps the canvas index and its registration in one commit.

@@ -58,6 +58,19 @@ const FeatureOrgAccessBatch = api.FeatureOrgAccessBatch
 // server's features both say this word.
 const FeatureOrgAccessExact = api.FeatureOrgAccessExact
 
+// FeatureOrgSharesExpect is the hello word for expect on
+// factory.org_workstream_shares and factory.org_canvas_shares
+// (api.FeatureOrgSharesExpect): the whole save held to grants on the item. An
+// engine from before it drops expect on the way, so a client sends it only
+// where hello and the server's features both say this word.
+const FeatureOrgSharesExpect = api.FeatureOrgSharesExpect
+
+// FeatureOrgAccessBatchLarge is the hello word for a batch whose remove, and
+// each expectation's grants, are relayed up to api.AccessBatchRowsMost ids
+// (api.FeatureOrgAccessBatchLarge). An engine from before it refuses more than
+// 100.
+const FeatureOrgAccessBatchLarge = api.FeatureOrgAccessBatchLarge
+
 // FeatureOrgResource is the hello word for factory.org_resource: one
 // resource read with the caller's own my_role and my_verbs on it. Only the
 // engine's method is new: the server's route, my_verbs included, is as old as
@@ -126,9 +139,15 @@ type OrgAccessBatchParams struct {
 	Shares []api.ShareSet    `json:"shares,omitempty"`
 }
 
-// orgAccessBatchMost is the most entries a batch carries in each list; the
-// server refuses more.
-const orgAccessBatchMost = 100
+// orgAccessBatchMost is the most entries a batch carries in add, shares and
+// expect, and a shares route in expect; the server refuses more.
+const orgAccessBatchMost = api.AccessBatchMost
+
+// orgAccessBatchRowsMost is the most grant ids a batch's remove, and each
+// expectation's grants, carry. They name rows the item already holds, each
+// once, so the server takes as many as the item has; this bound keeps one
+// request well inside what the server reads (a grant id is 28 bytes).
+const orgAccessBatchRowsMost = api.AccessBatchRowsMost
 
 // OrgMoveParams moves a resource into another space; To is the id of the
 // workstream, or of the caller's own space.
@@ -177,6 +196,41 @@ func orgGrantBody(p OrgGrantParams) (map[string]any, error) {
 	return body, nil
 }
 
+// orgGrantExpects checks the expectations a batch or a shares route is held
+// to, and answers them with each subject trimmed: at most orgAccessBatchMost
+// entries, each a subject this organization names, at most
+// orgAccessBatchRowsMost grant ids, each one segment, and a share that is a
+// role or "". Whether an entry may expect a share is the server's to say.
+func orgGrantExpects(in []api.GrantExpect) ([]api.GrantExpect, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if len(in) > orgAccessBatchMost {
+		return nil, Errorf(CodeBadParams, "expect names at most %d subjects", orgAccessBatchMost)
+	}
+	expect := make([]api.GrantExpect, 0, len(in))
+	for _, e := range in {
+		kind, id := strings.TrimSpace(e.Subject.Kind), strings.TrimSpace(e.Subject.ID)
+		if !orgKindPattern.MatchString(kind) || id == "" || !plainText(id, 128) {
+			return nil, Errorf(CodeBadParams, "expect.subject is a person, a team, a service or org")
+		}
+		if len(e.Grants) > orgAccessBatchRowsMost {
+			return nil, Errorf(CodeBadParams, "an expectation names at most %d grants", orgAccessBatchRowsMost)
+		}
+		for _, g := range e.Grants {
+			if _, err := orgSegment("expect.grants", g); err != nil {
+				return nil, err
+			}
+		}
+		if e.Share != nil && *e.Share != "" && !plainText(*e.Share, 64) {
+			return nil, Errorf(CodeBadParams, "expect.share is a role or empty")
+		}
+		e.Subject.Kind, e.Subject.ID = kind, id
+		expect = append(expect, e)
+	}
+	return expect, nil
+}
+
 func withFactoryOrgAccessFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
 		return hello
@@ -186,6 +240,8 @@ func withFactoryOrgAccessFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgResource)
 		hello = withFeature(hello, FeatureOrgAccessBatch)
 		hello = withFeature(hello, FeatureOrgAccessExact)
+		hello = withFeature(hello, FeatureOrgSharesExpect)
+		hello = withFeature(hello, FeatureOrgAccessBatchLarge)
 		hello = withFeature(hello, api.FeatureConversationShareList)
 		hello = withFeature(hello, api.FeatureChatMoveOutputs)
 	}
@@ -243,26 +299,16 @@ func init() {
 		if err != nil {
 			return OrgRequest{}, err
 		}
-		if len(p.Expect) > orgAccessBatchMost || len(p.Add) > orgAccessBatchMost || len(p.Remove) > orgAccessBatchMost || len(p.Shares) > orgAccessBatchMost {
-			return OrgRequest{}, Errorf(CodeBadParams, "a batch names at most 100 of each")
+		if len(p.Add) > orgAccessBatchMost || len(p.Shares) > orgAccessBatchMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "a batch adds at most %d grants and sets at most %d shares", orgAccessBatchMost, orgAccessBatchMost)
+		}
+		if len(p.Remove) > orgAccessBatchRowsMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "a batch removes at most %d grants", orgAccessBatchRowsMost)
 		}
 		body := map[string]any{}
-		expect := make([]api.GrantExpect, 0, len(p.Expect))
-		for _, e := range p.Expect {
-			kind, id := strings.TrimSpace(e.Subject.Kind), strings.TrimSpace(e.Subject.ID)
-			if !orgKindPattern.MatchString(kind) || id == "" || !plainText(id, 128) {
-				return OrgRequest{}, Errorf(CodeBadParams, "expect.subject is a person, a team, a service or org")
-			}
-			for _, g := range e.Grants {
-				if _, err := orgSegment("expect.grants", g); err != nil {
-					return OrgRequest{}, err
-				}
-			}
-			if e.Share != nil && *e.Share != "" && !plainText(*e.Share, 64) {
-				return OrgRequest{}, Errorf(CodeBadParams, "expect.share is a role or empty")
-			}
-			e.Subject.Kind, e.Subject.ID = kind, id
-			expect = append(expect, e)
+		expect, err := orgGrantExpects(p.Expect)
+		if err != nil {
+			return OrgRequest{}, err
 		}
 		if len(expect) > 0 {
 			body["expect"] = expect

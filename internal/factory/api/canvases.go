@@ -123,11 +123,16 @@ type CanvasPatch struct {
 }
 
 // CanvasSharesPut sets who a canvas is shared with, and optionally its owner
-// and whether it is private, in one change (full).
+// and whether it is private, in one change (full). Expect
+// ([FeatureOrgSharesExpect]), when sent, is what must still hold of the
+// canvas's stored grants for any of it to be saved, checked in the same
+// transaction: each entry as a batch's [GrantExpect], without Share. One that
+// no longer holds is 412, and nothing is saved.
 type CanvasSharesPut struct {
 	Shares  []factory.Share  `json:"shares"`
 	Owner   *WorkstreamOwner `json:"owner,omitempty"`
 	Private *bool            `json:"private,omitempty"`
+	Expect  []GrantExpect    `json:"expect,omitempty"`
 }
 
 // CanvasOpsPost is a batch of canvas-core ops written as the caller. BaseSeq
