@@ -210,7 +210,9 @@ func (b *appBackend) knowledgeCanBuild() error {
 	if e != nil {
 		return libraryError(e)
 	}
-	if knowledgeKey(proc.liveSettings(proc.Settings)()) == "" {
+	// The settings as they are now, read under the process lock: a provider
+	// connected a moment ago counts, as it does for the worker's next pass.
+	if knowledgeKey(proc.launchSettings()) == "" {
 		return appwire.Errorf(appwire.CodeModelUnavailable, "%s", knowledge.NeedsOpenRouterNotice)
 	}
 	return nil

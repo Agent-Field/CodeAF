@@ -34,8 +34,13 @@ func TestLibrarySnapshotSaysWhyTheBuildStopped(t *testing.T) {
 	go func() { done <- v.Run(ctx, oneChatHistory{}, func() string { return "" }) }()
 	defer func() {
 		cancel()
-		if err := <-done; !errors.Is(err, context.Canceled) {
-			t.Errorf("worker cancellation: %v", err)
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("worker cancellation: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("the worker did not stop when cancelled")
 		}
 	}()
 	deadline := time.Now().Add(9 * time.Second)
