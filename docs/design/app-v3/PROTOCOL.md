@@ -3276,9 +3276,11 @@ workstreams the reader can see, not their tasks, and of each workstream's thread
 reads only what was said within those 90 days.
 
 For you's marks (hello `inbox_marks`) are one state per person per item: `{key, read?, done?,
-snooze_until?, at}`, where `read` and `done` are the item revisions the person read and
-cleared (opaque to the engine), `snooze_until` is when Remind me later ends (ms), and `at`
-is the keeper's stamp at the last write (ms). In an organization they are kept by its
+cleared?, snooze_until?, at}`, where `read` and `done` are the item revisions the person
+read and marked Done, `cleared` is the Done revision they took off their Done list (still
+done; while it equals `done` the item is listed nowhere until a new revision), all opaque
+to the engine, `snooze_until` is when Remind me later ends (ms), and `at` is the keeper's
+stamp at the last write (ms). In an organization they are kept by its
 server per signed-in person: `factory.org_inbox_marks {connection, since?}` is `GET
 /v1/profile/inbox-marks?since=` and `factory.org_inbox_marks_set {connection, marks}` is
 `POST /v1/profile/inbox-marks`. In Personal this engine keeps them in
@@ -3291,17 +3293,21 @@ that is later, so a person's stamps rise in the order their writes are kept. A w
 `since`: one past the newest mark it answered, or `since` again when it answered none
 (0 for a first read of no marks). It is never the keeper's clock, so a write kept a moment
 after a read answered is not skipped; a reader may ask a little earlier and hear marks
-again, which changes nothing. A written mark is `{key, read?, done?,
+again, which changes nothing. A written mark is `{key, read?, done?, cleared?,
 snooze_until?}`: an omitted field is left as it is, `""` (or `0`) clears it, and last write
-wins. A key is 1 to 300 bytes, `read` and `done` at most 200, and one write at most 500
-marks; anything else is `bad_params` (the server answers 400) and nothing of it is kept.
+wins. A key is 1 to 300 bytes, `read`, `done` and `cleared` at most 200, and one write at
+most 500 marks; anything else is `bad_params` (the server answers 400) and nothing of it is
+kept.
 A read answers at most 3 MiB of marks (as JSON), ending between two writes, and then says
 `more: true`: read again at once with its `at` as `since`. One write's marks always fit,
 so every read moves on, and an answer never passes the 4 MiB an engine reads. A person
 keeps at most 10000 marks: a write past that forgets the least useful first, oldest first
 within each (a Done taken off the Done list, then a mark neither Done nor reminding
-later, then the rest), never its own marks.
-A mark nobody wrote for 90 days is forgotten with the activity notices of that age.
+later, then the rest), never its own marks. A full read (and the activity history's first
+page) first forgets every mark nobody wrote for 90 days, as the notices of that age go, except a Done still on the Done
+list (`done` set and `cleared` not equal to it), which is kept until the person takes it
+off, and a mark whose Remind me later is ahead or ended less than 90 days ago; a mark whose
+parts were all emptied is kept until then, so a read since hears of it.
 Events `inbox_marks.changed` `{connection?, at}` after every write that succeeded through
 this engine, to every window; `connection` is absent for Personal.
 

@@ -11,9 +11,10 @@ import (
 
 // ── FOR YOU'S MARKS: ONE STATE PER PERSON PER ITEM ─────────────────────────
 //
-// A mark is {key, read?, done?, snooze_until?, at} ([factory.InboxMark]): the
-// revision of an item the person read, the one they cleared, and until when
-// they asked to be reminded later. It is kept where the work lives: by the
+// A mark is {key, read?, done?, cleared?, snooze_until?, at}
+// ([factory.InboxMark]): the revision of an item the person read, the one they
+// marked Done, the Done one they took off their Done list, and until when they
+// asked to be reminded later. It is kept where the work lives: by the
 // organization's server for an organization, per signed-in person, and by
 // this engine for Personal, so no window keeps it alone.
 //
@@ -26,7 +27,7 @@ import (
 // says more when some are left, so it always fits what the engine reads
 // (factory.InboxMarksAnswerRead).
 //
-// A write's marks are {key, read?, done?, snooze_until?}: an omitted field is
+// A write's marks are {key, read?, done?, cleared?, snooze_until?}: an omitted field is
 // left as it is, "" (or 0) clears it, and the keeper stamps at inside the
 // transaction that keeps it. A write answers the marks as kept and that
 // stamp; a read answers at as where the next read starts, which it passes as
