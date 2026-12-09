@@ -68,6 +68,43 @@ func (h *Handler) workstreamFileRoutes() {
 	h.route("/v1/workstreams/{id}/files/{fid}/content", map[string]http.HandlerFunc{http.MethodGet: h.workstreamFileContent})
 }
 
+// fileForClient removes job task links the viewer cannot follow.
+func (h *Handler) fileForClient(r *http.Request, file factory.WorkstreamFile) factory.WorkstreamFile {
+	if h.mode() == api.FactorySolo {
+		return file
+	}
+	r = h.withJobSight(r)
+	if job, ok := factory.IsJobTask(file.FromTask); ok && !h.jobIDReadable(r, job) {
+		file.FromTask = ""
+	}
+	file.UsedBy = slices.DeleteFunc(slices.Clone(file.UsedBy), func(id string) bool {
+		job, ok := factory.IsJobTask(id)
+		return ok && !h.jobIDReadable(r, job)
+	})
+	return file
+}
+
+func (h *Handler) filesForClient(r *http.Request, files []factory.WorkstreamFile) []factory.WorkstreamFile {
+	r = h.withJobSight(r)
+	out := slices.Clone(files)
+	for i, file := range out {
+		out[i] = h.fileForClient(r, file)
+	}
+	return out
+}
+
+func (h *Handler) filesBodyForClient(r *http.Request, out api.WorkstreamFiles) api.WorkstreamFiles {
+	r = h.withJobSight(r)
+	out.Files = h.filesForClient(r, out.Files)
+	out.Deleted = h.filesForClient(r, out.Deleted)
+	if out.From != nil {
+		from := *out.From
+		from.Files = h.filesForClient(r, from.Files)
+		out.From = &from
+	}
+	return out
+}
+
 // fileRefused writes the refusal a file change ended with.
 func (h *Handler) fileRefused(w http.ResponseWriter, err error) bool {
 	switch {
@@ -554,7 +591,7 @@ func (h *Handler) listWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if ctx.Err() == nil {
-		h.write(w, http.StatusOK, out)
+		h.write(w, http.StatusOK, h.filesBodyForClient(r, out))
 	}
 }
 
@@ -812,7 +849,7 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		h.recordWorkstream(r, ws.ID, "added file", saved.ID)
 	}
 	h.publishFileChange(ws, saved, h.orgActor(r), false, false)
-	h.write(w, status, saved)
+	h.write(w, status, h.fileForClient(r, saved))
 }
 
 // editPartPages adds page to the workstream id, the way a page made through
@@ -906,7 +943,7 @@ func (h *Handler) patchWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 	if body.Edited != "" {
 		h.flagTasksOfFile(r, ws, saved, h.orgActor(r))
 	}
-	h.write(w, http.StatusOK, saved)
+	h.write(w, http.StatusOK, h.fileForClient(r, saved))
 }
 
 // publishFileChange records one change to one file. A change to its
@@ -990,7 +1027,7 @@ func (h *Handler) moveWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 	if len(recorded) > 0 {
 		h.recordWorkstream(r, ws.ID, "moved files", strings.Join(recorded, " "))
 	}
-	h.write(w, http.StatusOK, out)
+	h.write(w, http.StatusOK, h.filesBodyForClient(r, out))
 }
 
 func (h *Handler) organizeWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
@@ -1223,7 +1260,7 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 	}
 	if guard != nil && guard.Preview {
 		h.write(w, http.StatusOK, api.OrganizeFilesPreview{Source: ws.ID, To: other.ID, SourceRev: guard.SourceRev,
-			DestinationRev: guard.DestinationRev, Folder: body.Folder, Files: moved})
+			DestinationRev: guard.DestinationRev, Folder: body.Folder, Files: h.filesForClient(r, moved)})
 		return
 	}
 	for _, f := range moved {
@@ -1284,7 +1321,7 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 		h.recordSpaceMove(r, ws, other, v, spaceMoves, undo, now)
 	}
 	if guard != nil {
-		result := api.OrganizeFilesResult{WorkstreamFiles: out, Receipts: make([]api.OrganizedFileReceipt, 0, len(ids))}
+		result := api.OrganizeFilesResult{WorkstreamFiles: h.filesBodyForClient(r, out), Receipts: make([]api.OrganizedFileReceipt, 0, len(ids))}
 		for i, f := range out.Files {
 			action := "moved"
 			if f.ID != ids[i] {
@@ -1295,7 +1332,7 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 		h.write(w, http.StatusOK, result)
 		return
 	}
-	h.write(w, http.StatusOK, out)
+	h.write(w, http.StatusOK, h.filesBodyForClient(r, out))
 }
 
 // resolveOrganizedOutput reveals a source address only to a current reader
@@ -1447,7 +1484,7 @@ func (h *Handler) deleteWorkstreamFileBefore(w http.ResponseWriter, r *http.Requ
 		h.recordWorkstream(r, ws.ID, "deleted file", fid)
 	}
 	h.publishFileChange(ws, files[fid], h.orgActor(r), false, true)
-	h.write(w, http.StatusOK, files[fid])
+	h.write(w, http.StatusOK, h.fileForClient(r, files[fid]))
 }
 
 func (h *Handler) restoreWorkstreamFile(w http.ResponseWriter, r *http.Request) {
@@ -1501,5 +1538,5 @@ func (h *Handler) restoreWorkstreamFile(w http.ResponseWriter, r *http.Request) 
 		h.recordWorkstream(r, ws.ID, "restored file", fid)
 	}
 	h.publishFileChange(ws, files[fid], h.orgActor(r), false, false)
-	h.write(w, http.StatusOK, files[fid])
+	h.write(w, http.StatusOK, h.fileForClient(r, files[fid]))
 }

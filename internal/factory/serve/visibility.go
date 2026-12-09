@@ -189,6 +189,8 @@ func (h *Handler) repoSight(r *http.Request, keys []string) (repoSightOf, bool) 
 	trial, isTrial := r.Context().Value(trialSessionKey{}).(*accessSession)
 	if isTrial {
 		session, ok = *trial, true
+	} else if call, agent := agentCallOf(r); agent && h.mode() != api.FactorySolo {
+		session, ok = accessSession{profile: &api.Profile{Handle: call.handle}}, true
 	} else {
 		session, ok = h.credential(r)
 	}
@@ -293,11 +295,19 @@ func (h *Handler) repolessReader(r *http.Request) func(factory.Item) bool {
 
 func (h *Handler) repoVisible(r *http.Request, name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
-	allow, filter := h.repoAccess(r, []string{name})
-	if !filter {
-		return true
+	batch, _ := r.Context().Value(jobSightKey{}).(*jobSightBatch)
+	if batch != nil {
+		auth, _ := r.Context().Value(authErrorKey{}).(*authErrorState)
+		if visible, known := batch.repos[name]; known && (auth == nil || auth.err == nil) {
+			return visible
+		}
 	}
-	return name != "" && allow[name]
+	allow, filter := h.repoAccess(r, []string{name})
+	visible := !filter || name != "" && allow[name]
+	if batch != nil {
+		batch.repos[name] = visible
+	}
+	return visible
 }
 
 // repoAllowed is GitHub's answer for this token and key, kept for a while.
@@ -764,4 +774,32 @@ func (h *Handler) viewerWantsTick(r *http.Request, data string) bool {
 		}
 	}
 	return false
+}
+
+// readableJobs lists jobs with the same repository and project checks as the floor.
+func (h *Handler) readableJobs(r *http.Request) ([]factory.Item, error) {
+	items, err := h.config.Store.List()
+	if err != nil || h.mode() == api.FactorySolo {
+		return items, err
+	}
+	visible, _, _ := h.forViewer(r, factory.Snapshot{Items: items})
+	return visible.Items, nil
+}
+
+// readableJobIDs keeps the stored order without changing the stored membership.
+func (h *Handler) readableJobIDs(r *http.Request, ids []int, items []factory.Item) []int {
+	if h.mode() == api.FactorySolo {
+		return ids
+	}
+	readable := make(map[int]bool, len(items))
+	for _, it := range items {
+		readable[it.ID] = true
+	}
+	out := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if readable[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }

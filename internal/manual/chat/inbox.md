@@ -1,5 +1,17 @@
 # The Inbox
 
+## For you read, Done and Remind me later marks — organization sign-in
+
+Your For you marks belong to your signed-in profile. On an organization's server,
+reading or changing them requires an authenticated session with a non-empty profile
+handle. A plain token without a profile is refused with "Sign in to open your inbox
+marks."; it cannot read or change the host's marks. Sign in as yourself in the app
+to read and update your own read, Done and Remind me later state.
+
+This applies to both `GET` and `POST /v1/profile/inbox-marks`. A solo server keeps
+using the owner's identity for a plain token, as before. Personal marks on this
+computer are kept by the engine.
+
 ## what the Inbox is — the first place the app opens, its six sections
 
 The Inbox is where everything that needs you arrives, Personal and each organization you are signed in to. It is the first place the app opens. On the left it lists six sections, each with its count: "Waiting on you", "Due and late", "Sent back", "Comments for you", "Running for you" and "Waiting on others". Only Waiting on you is amber, because amber means something waits on you. A section with nothing in it shows no number. In the middle is the list for the section you chose; on the right, the item you selected, open. The Inbox opens with the first row selected. In Personal, under the six sections, "Chats asking you" lists the questions this computer's chats are waiting on, with their own search and Waiting, Later and Done today; a row opens the chat at its question.

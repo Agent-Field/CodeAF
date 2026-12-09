@@ -1020,7 +1020,7 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	}
 	// One token lookup for the whole list. Presenting each job would otherwise
 	// ask again, and the host's answer can start a process.
-	r = h.rememberPickUp(h.rememberHostToken(r))
+	r = h.withJobSight(h.rememberPickUp(h.rememberHostToken(r)))
 	if h.githubNotConnected(r) {
 		q.GitHub = api.GitHubNotConnected
 	}

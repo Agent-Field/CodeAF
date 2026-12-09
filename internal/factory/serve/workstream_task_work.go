@@ -165,6 +165,9 @@ func (h *Handler) taskWorkForViewer(r *http.Request, e live.Event) (live.Event, 
 	if json.Unmarshal(e.Data, &body) != nil || body.ID == "" || body.Task == "" {
 		return e, false
 	}
+	if job, ok := factory.IsJobTask(body.Task); ok && !h.jobIDReadable(r, job) {
+		return e, false
+	}
 	known, ok, err := h.workstreamCan(r, body.ID, factory.RoleView)
 	if body.Chat != nil && known && ok && err == nil {
 		// A conversation's tie and lines reach only those who may read it.

@@ -192,7 +192,7 @@ func (h *Handler) listWorkstreams(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	store.SortWorkstreams(seen)
-	counts, err := h.workstreamCounts(all)
+	counts, err := h.workstreamCounts(r, all)
 	if h.failed(w, err) {
 		return
 	}
@@ -208,7 +208,7 @@ func (h *Handler) getWorkstream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.writeWorkstream(w, http.StatusOK, ws, v)
+	h.writeWorkstream(w, r, http.StatusOK, ws, v)
 }
 
 // findWorkstream is the workstream the path names when the caller can see it;
@@ -238,8 +238,8 @@ type workstreamCount struct{ needsYou, merged, total int }
 // workstreamCounts reads the factory's jobs once and counts them by the
 // workstream they belong to: the one that took the job in by membership, or
 // else the go-ahead group that started it, which on the desk is the workstream.
-func (h *Handler) workstreamCounts(all factory.OrgWorkstreams) (map[string]workstreamCount, error) {
-	items, err := h.config.Store.List()
+func (h *Handler) workstreamCounts(r *http.Request, all factory.OrgWorkstreams) (map[string]workstreamCount, error) {
+	items, err := h.readableJobs(r)
 	if err != nil {
 		return nil, err
 	}
@@ -307,8 +307,8 @@ func nonNil[T any](s []T) []T {
 
 // writeWorkstream answers one workstream whole, with its counts and the
 // go-aheads kept for its id.
-func (h *Handler) writeWorkstream(w http.ResponseWriter, status int, ws factory.OrgWorkstream, v Viewer) {
-	out, err := h.workstreamBody(ws, v)
+func (h *Handler) writeWorkstream(w http.ResponseWriter, r *http.Request, status int, ws factory.OrgWorkstream, v Viewer) {
+	out, err := h.workstreamBody(r, ws, v)
 	if h.failed(w, err) {
 		return
 	}
@@ -316,8 +316,8 @@ func (h *Handler) writeWorkstream(w http.ResponseWriter, status int, ws factory.
 	h.write(w, status, out)
 }
 
-func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workstream, error) {
-	items, err := h.config.Store.List()
+func (h *Handler) workstreamBody(r *http.Request, ws factory.OrgWorkstream, v Viewer) (api.Workstream, error) {
+	items, err := h.readableJobs(r)
 	if err != nil {
 		return api.Workstream{}, err
 	}
@@ -338,7 +338,7 @@ func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workst
 	if p, ok, err := h.config.Store.Policy(ws.ID); err != nil {
 		return api.Workstream{}, err
 	} else if ok {
-		goAheads = api.PolicyOf(p, items, h.clock()).Allowances
+		goAheads = h.policyForViewer(r, p, items).Allowances
 	}
 	spend, err := h.config.Store.WorkstreamSpend()
 	if err != nil {
@@ -350,7 +350,7 @@ func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workst
 		if err != nil {
 			return api.Workstream{}, err
 		}
-		suggestion = factory.SuggestException(ws.RulesOrDefault(), tasks, ws.Decisions, h.clock())
+		suggestion = factory.SuggestException(ws.RulesOrDefault(), tasks, h.decisionsForViewer(r, ws.Decisions), h.clock())
 	}
 	nameOf := h.personNames()
 	summary := workstreamSummary(ws, c, v)
@@ -360,12 +360,12 @@ func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workst
 	return api.Workstream{
 		WorkstreamSummary: summary,
 		TaskHeadings:      ws.TaskHeadings,
-		Jobs:              nonNil(ws.Jobs),
+		Jobs:              nonNil(h.readableJobIDs(r, ws.Jobs, items)),
 		BudgetUSD:         ws.BudgetUSD,
 		SpendUSD:          spend[ws.ID],
 		Purpose:           ws.Purpose,
 		Pages:             pagesWire(ws.Pages),
-		Decisions:         nameDecisions(nonNil(ws.Decisions), nameOf),
+		Decisions:         nameDecisions(nonNil(h.decisionsForViewer(r, ws.Decisions)), nameOf),
 		Sources:           nonNil(ws.Sources),
 		Links:             nonNil(ws.Links),
 		GoAheads:          goAheads,
@@ -589,7 +589,7 @@ func (h *Handler) saveNewWorkstream(w http.ResponseWriter, r *http.Request, ws f
 		if !h.importWorkstreamContents(w, *again, v, pkg) {
 			return
 		}
-		h.writeWorkstream(w, http.StatusOK, *again, v)
+		h.writeWorkstream(w, r, http.StatusOK, *again, v)
 		return
 	}
 	if !h.importWorkstreamContents(w, saved[ws.ID], v, pkg) {
@@ -608,7 +608,7 @@ func (h *Handler) saveNewWorkstream(w http.ResponseWriter, r *http.Request, ws f
 	if grant != nil {
 		v.acc = h.access()
 	}
-	h.writeWorkstream(w, http.StatusCreated, saved[ws.ID], v)
+	h.writeWorkstream(w, r, http.StatusCreated, saved[ws.ID], v)
 }
 
 // patchWorkstream changes any of a workstream's words. IF-MATCH IS REQUIRED
@@ -738,7 +738,7 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 		h.syncStartWithoutAsking(ws.ID)
 		h.publishWorkstreamRules(saved[ws.ID], h.orgActor(r))
 	}
-	h.writeWorkstream(w, http.StatusOK, saved[ws.ID], v)
+	h.writeWorkstream(w, r, http.StatusOK, saved[ws.ID], v)
 }
 
 // patchAllowed is the refusal a patch of cur meets from v, or nil. A NEW NAME
@@ -898,7 +898,7 @@ func (h *Handler) setWorkstreamOwner(w http.ResponseWriter, r *http.Request) {
 		h.publishChildren(r, saved, ws.ID)
 		h.peopleChanged(r, before, saved[ws.ID], saved)
 	}
-	h.writeWorkstream(w, http.StatusOK, saved[ws.ID], v)
+	h.writeWorkstream(w, r, http.StatusOK, saved[ws.ID], v)
 }
 
 // setWorkstreamShares sets who a workstream is shared with, and with which
@@ -1036,7 +1036,7 @@ func (h *Handler) setWorkstreamShares(w http.ResponseWriter, r *http.Request) {
 		h.publishChildren(r, saved, id)
 		h.peopleChanged(r, before, saved[id], saved)
 	}
-	body2, err := h.workstreamBody(saved[ws.ID], v)
+	body2, err := h.workstreamBody(r, saved[ws.ID], v)
 	if h.failed(w, err) {
 		return
 	}
@@ -1082,7 +1082,7 @@ func (h *Handler) previewWorkstreamShares(w http.ResponseWriter, r *http.Request
 	if h.failed(w, err) {
 		return
 	}
-	counts, err := h.workstreamCounts(all)
+	counts, err := h.workstreamCounts(r, all)
 	if h.failed(w, err) {
 		return
 	}
@@ -1526,6 +1526,22 @@ func (h *Handler) workstreamEventForViewer(r *http.Request, e live.Event) (live.
 	if err != nil || !v.hears(stored.itemAudience) || stored.CanvasAudience != nil && !v.hears(*stored.CanvasAudience) {
 		return e, false
 	}
+	if stored.Part == api.PartTasks {
+		if job, ok := factory.IsJobTask(stored.PartID); ok && !h.jobIDReadable(r, job) {
+			return e, false
+		}
+	}
+	if stored.Part == api.PartJobs {
+		job, err := strconv.Atoi(stored.PartID)
+		if err != nil || !h.jobIDReadable(r, job) {
+			return e, false
+		}
+	}
+	r = h.withJobSight(r)
+	stored.Flagged = slices.DeleteFunc(slices.Clone(stored.Flagged), func(id string) bool {
+		job, ok := factory.IsJobTask(id)
+		return ok && !h.jobIDReadable(r, job)
+	})
 	data, err := json.Marshal(stored.WorkstreamEvent)
 	if err != nil {
 		return e, false
