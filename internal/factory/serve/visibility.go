@@ -189,6 +189,8 @@ func (h *Handler) repoSight(r *http.Request, keys []string) (repoSightOf, bool) 
 	trial, isTrial := r.Context().Value(trialSessionKey{}).(*accessSession)
 	if isTrial {
 		session, ok = *trial, true
+	} else if call, agent := agentCallOf(r); agent && h.mode() != api.FactorySolo {
+		session, ok = accessSession{profile: &api.Profile{Handle: call.handle}}, true
 	} else {
 		session, ok = h.credential(r)
 	}
@@ -764,4 +766,32 @@ func (h *Handler) viewerWantsTick(r *http.Request, data string) bool {
 		}
 	}
 	return false
+}
+
+// readableJobs lists jobs with the same repository and project checks as the floor.
+func (h *Handler) readableJobs(r *http.Request) ([]factory.Item, error) {
+	items, err := h.config.Store.List()
+	if err != nil || h.mode() == api.FactorySolo {
+		return items, err
+	}
+	visible, _, _ := h.forViewer(r, factory.Snapshot{Items: items})
+	return visible.Items, nil
+}
+
+// readableJobIDs keeps the stored order without changing the stored membership.
+func (h *Handler) readableJobIDs(r *http.Request, ids []int, items []factory.Item) []int {
+	if h.mode() == api.FactorySolo {
+		return ids
+	}
+	readable := make(map[int]bool, len(items))
+	for _, it := range items {
+		readable[it.ID] = true
+	}
+	out := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if readable[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }

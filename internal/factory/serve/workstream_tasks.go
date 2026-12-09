@@ -302,7 +302,7 @@ func (h *Handler) listWorkstreamTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	h.fillForYou(ws, v, all)
 	h.fillRead(ws, all)
-	out := api.WorkstreamTasks{Tasks: tasksForClient(r, all)}
+	out := api.WorkstreamTasks{Tasks: h.tasksForClient(r, all)}
 	if r.URL.Query().Get("activity") == "1" && len(all) > 0 {
 		events, err := h.config.Store.LatestWorkstreamTaskEvents(ws.ID)
 		if h.failed(w, err) {
@@ -344,7 +344,7 @@ func (h *Handler) getWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		one := []factory.WorkstreamTask{t}
 		h.fillForYou(ws, v, one)
 		h.fillRead(ws, one)
-		h.write(w, http.StatusOK, taskForClient(r, one[0]))
+		h.write(w, http.StatusOK, h.taskForClient(r, one[0]))
 	}
 }
 
@@ -364,7 +364,7 @@ func (h *Handler) workstreamTaskEvents(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("seen") == "1" {
 		h.markRead(ws, v, t.ID)
 	}
-	h.write(w, http.StatusOK, api.WorkstreamTaskEvents{Events: events})
+	h.write(w, http.StatusOK, api.WorkstreamTaskEvents{Events: h.taskEventsForClient(r, events)})
 }
 
 // ── writing ──
@@ -514,7 +514,7 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	}
 	h.recordWorkstream(r, ws.ID, "added task", made.ID)
 	h.publishTasks(ws, h.orgActor(r), made)
-	h.write(w, http.StatusCreated, taskForClient(r, nameTask(h.personNames(), made)))
+	h.write(w, http.StatusCreated, h.taskForClient(r, nameTask(h.personNames(), made)))
 }
 
 // readTasksIn is readTasks with the kept tasks read inside a write. jobs are
@@ -677,7 +677,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		r2.SetPathValue("id", target.ID)
 		_, _, t, _, ok := h.oneTask(w, r2)
 		if ok {
-			h.write(w, http.StatusOK, taskForClient(r, t))
+			h.write(w, http.StatusOK, h.taskForClient(r, t))
 		}
 		return
 	}
@@ -866,7 +866,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if target.ID != "" {
 		h.publishTasks(target, h.orgActor(r), out.Task)
 	}
-	h.write(w, http.StatusOK, taskForClient(r, nameTask(h.personNames(), out.Task)))
+	h.write(w, http.StatusOK, h.taskForClient(r, nameTask(h.personNames(), out.Task)))
 }
 
 // checkTaskTransfer is shared by the transfer route and the legacy owner patch.
@@ -1090,7 +1090,7 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		// The last Ask is answered: Afi goes on with the answer in hand.
 		h.resumeTaskRun(ws, change.Task, v.Handle, answeredWords(change.Task, asked, answerLine(asked, body), by.Name), personTyped(r, body.Text))
 	}
-	h.write(w, http.StatusOK, taskForClient(r, fresh))
+	h.write(w, http.StatusOK, h.taskForClient(r, fresh))
 }
 
 // wordsByBot is the writer kind of words a bot sent: never a person's.
@@ -1395,7 +1395,7 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 		h.publishTasks(ws, h.orgActor(r), started...)
 	}
 	nameTasks(h.personNames(), started)
-	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: tasksForClient(r, started)})
+	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: h.tasksForClient(r, started)})
 }
 
 // startTask marks one ready task running as v, with its doer woken inside the

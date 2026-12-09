@@ -136,7 +136,7 @@ func (h *Handler) getMySpace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	body, err := h.workstreamBody(space, v)
+	body, err := h.workstreamBody(r, space, v)
 	if h.failed(w, err) {
 		return
 	}

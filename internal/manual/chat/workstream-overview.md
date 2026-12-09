@@ -32,3 +32,10 @@ refresh the project before saving again.
 The organization archive preview can name the project agent and enabled
 automations. Archiving prevents new turns and scheduled runs for the project.
 Opening the preview leaves the agent and orders alone.
+
+## Project jobs and repository access
+
+Viewing an organization project does not grant access to a job's repository.
+The project's job list, total, merged and needs-you counts, go-ahead job lists
+and spend include only jobs you can read. Job activity and live updates follow
+the same repository access, including a job's task and working messages.

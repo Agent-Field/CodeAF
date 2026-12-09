@@ -96,6 +96,21 @@ func (h *Handler) withdrawDecisions(r *http.Request, id string, v Viewer, ids []
 	h.publishWorkstreamPart(saved, api.PartWorkstream, "", h.orgActor(r), saved.Rev, false)
 }
 
+// decisionsForViewer keeps project decisions whose source task the viewer may read.
+func (h *Handler) decisionsForViewer(r *http.Request, ds []factory.WorkstreamDecision) []factory.WorkstreamDecision {
+	if h.mode() == api.FactorySolo {
+		return ds
+	}
+	r = h.withJobSight(r)
+	return slices.DeleteFunc(slices.Clone(ds), func(d factory.WorkstreamDecision) bool {
+		if d.From == nil {
+			return false
+		}
+		job, ok := factory.IsJobTask(d.From.Task)
+		return ok && !h.jobIDReadable(r, job)
+	})
+}
+
 // nameDecisions gives every decision its maker's name, and the name of whoever
 // withdrew or replaced it, for the list.
 func nameDecisions(ds []factory.WorkstreamDecision, nameOf func(string) string) []factory.WorkstreamDecision {
@@ -130,7 +145,7 @@ func (h *Handler) changeDecision(w http.ResponseWriter, r *http.Request, change 
 	}
 	h.recordWorkstream(r, ws.ID, "changed decision", r.PathValue("did"))
 	h.publishWorkstreamPart(saved, api.PartWorkstream, "", h.orgActor(r), saved.Rev, false)
-	h.writeWorkstream(w, http.StatusOK, saved, v)
+	h.writeWorkstream(w, r, http.StatusOK, saved, v)
 }
 
 func (h *Handler) withdrawWorkstreamDecision(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +205,7 @@ func (h *Handler) viewWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	}
 	h.recordWorkstream(r, ws.ID, "added a view", t.ID)
 	h.publishTasks(ws, h.orgActor(r), changed)
-	h.write(w, http.StatusOK, nameTask(h.personNames(), changed))
+	h.write(w, http.StatusOK, h.taskForClient(r, nameTask(h.personNames(), changed)))
 }
 
 // ruleDecisions are the decisions a change of ws's rules records, made by v.
@@ -257,6 +272,7 @@ func (h *Handler) conflictWorkstreamTask(w http.ResponseWriter, r *http.Request)
 	if !h.decode(w, r, &body, false) {
 		return
 	}
+	ws.Decisions = h.decisionsForViewer(r, ws.Decisions)
 	i := slices.IndexFunc(ws.Decisions, func(d factory.WorkstreamDecision) bool {
 		return d.ID == body.Decision && d.State == factory.DecisionKept
 	})
@@ -296,5 +312,5 @@ func (h *Handler) conflictWorkstreamTask(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	h.publishTasks(ws, h.orgActor(r), out.Task)
-	h.write(w, http.StatusOK, taskForClient(r, out.Task))
+	h.write(w, http.StatusOK, h.taskForClient(r, out.Task))
 }

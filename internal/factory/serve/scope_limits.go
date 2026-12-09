@@ -146,6 +146,13 @@ func (h *Handler) projectScopeLimit(w http.ResponseWriter, r *http.Request) {
 	} else if !h.scopeMonthOK(w, r, now) {
 		return
 	}
+	if h.mode() != api.FactorySolo {
+		items, err := h.readableJobs(r)
+		if h.failed(w, err) {
+			return
+		}
+		ws.Jobs = h.readableJobIDs(r, ws.Jobs, items)
+	}
 	split, err := h.projectMonthlySplit(ws, now)
 	if h.failed(w, err) {
 		return

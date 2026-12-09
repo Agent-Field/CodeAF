@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -121,10 +122,37 @@ func (h *Handler) workstreamsMatter() bool {
 	return h.mode() != api.FactorySolo && h.config.Store != nil
 }
 
+type jobSightKey struct{}
+
+type jobSightBatch struct {
+	visible     func(factory.Item) bool
+	readable    map[int]bool
+	allReadable *bool
+}
+
+// withJobSight shares membership and job read verdicts within one filter batch.
+// A later live batch starts fresh so access changes reach the next delivery.
+func (h *Handler) withJobSight(r *http.Request) *http.Request {
+	if _, ok := r.Context().Value(jobSightKey{}).(*jobSightBatch); ok {
+		return r
+	}
+	var sight func(factory.Item) bool
+	read := func(it factory.Item) bool {
+		if sight == nil {
+			sight = h.jobSight(r)
+		}
+		return sight(it)
+	}
+	return r.WithContext(context.WithValue(r.Context(), jobSightKey{}, &jobSightBatch{visible: read, readable: map[int]bool{}}))
+}
+
 // jobSight answers, per job, whether its workstream lets the caller see it.
 // It reads each workstream once per request, so filtering a whole floor costs
 // one read per workstream, not one per job. A failed read hides the job.
 func (h *Handler) jobSight(r *http.Request) func(factory.Item) bool {
+	if sight, ok := r.Context().Value(jobSightKey{}).(*jobSightBatch); ok {
+		return sight.visible
+	}
 	var member map[int]string
 	if h.config.Store != nil {
 		// Read once for every job this sight is asked about; a read that
@@ -157,6 +185,55 @@ func (h *Handler) jobSightWith(r *http.Request, member map[int]string) func(fact
 // jobVisible is jobSight for a single job.
 func (h *Handler) jobVisible(r *http.Request, it factory.Item) bool {
 	return h.jobSight(r)(it)
+}
+
+// jobIDReadable holds job-backed records and events to the job's current access.
+// A solo owner keeps all project updates, including retained repositories.
+func (h *Handler) jobIDReadable(r *http.Request, id int) bool {
+	if h.mode() == api.FactorySolo {
+		return true
+	}
+	if id <= 0 || h.config.Store == nil {
+		return false
+	}
+	batch, _ := r.Context().Value(jobSightKey{}).(*jobSightBatch)
+	if batch != nil {
+		if readable, known := batch.readable[id]; known {
+			return readable
+		}
+	}
+	it, err := h.config.Store.Get(id)
+	readable := err == nil && h.jobReadable(r, it)
+	if batch != nil {
+		batch.readable[id] = readable
+	}
+	return readable
+}
+
+// allJobsReadable bounds retained task lines that named a dependency by title.
+// Those lines have no source id, and a dependency may since have been removed.
+func (h *Handler) allJobsReadable(r *http.Request) bool {
+	if h.mode() == api.FactorySolo {
+		return true
+	}
+	r = h.withJobSight(r)
+	batch := r.Context().Value(jobSightKey{}).(*jobSightBatch)
+	if batch.allReadable != nil {
+		return *batch.allReadable
+	}
+	if h.config.Store == nil {
+		return false
+	}
+	items, err := h.config.Store.List()
+	readable := err == nil
+	for _, it := range items {
+		if !h.jobIDReadable(r, it.ID) {
+			readable = false
+			break
+		}
+	}
+	batch.allReadable = &readable
+	return readable
 }
 
 // mayChangeJob writes the refusal and answers false when the caller may not

@@ -51,7 +51,7 @@ func (h *Handler) workHome(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortFunc(out.Workstreams, func(a, b api.WorkHomeRow) int { return strings.Compare(a.Name, b.Name) })
 	out.PersonStatus = h.workPeopleStatus(out.People)
-	out.Tasks = tasksForClient(r, out.Tasks)
+	out.Tasks = h.tasksForClient(r, out.Tasks)
 	h.write(w, http.StatusOK, out)
 }
 
@@ -66,7 +66,7 @@ func (h *Handler) workOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	h.fillForYou(ws, v, tasks)
 	h.fillRead(ws, tasks)
-	out := api.WorkOverview{StandingOrders: []api.WorkstreamOrder{}, Tasks: tasks, Steps: map[string][]string{}, Previews: map[string]string{}, Children: []api.WorkstreamSummary{}, People: h.workstreamPeople(ws, h.personNames()), Decisions: nameDecisions(nonNil(ws.Decisions), h.personNames()), Files: []factory.WorkstreamFile{}, AskedOf: []api.WorkRequest{}}
+	out := api.WorkOverview{StandingOrders: []api.WorkstreamOrder{}, Tasks: tasks, Steps: map[string][]string{}, Previews: map[string]string{}, Children: []api.WorkstreamSummary{}, People: h.workstreamPeople(ws, h.personNames()), Decisions: nameDecisions(nonNil(h.decisionsForViewer(r, ws.Decisions)), h.personNames()), Files: []factory.WorkstreamFile{}, AskedOf: []api.WorkRequest{}}
 	orders, err := h.config.Store.WorkstreamOrders(ws.ID)
 	if h.failed(w, err) {
 		return
@@ -90,7 +90,7 @@ func (h *Handler) workOverview(w http.ResponseWriter, r *http.Request) {
 	if ctx.Err() != nil || h.failed(w, err) {
 		return
 	}
-	out.Files = nonNil(liveFiles)
+	out.Files = nonNil(h.filesForClient(r, liveFiles))
 	for _, f := range out.Files {
 		if f.Kind == factory.FileDocument {
 			for _, p := range ws.Pages {
@@ -146,7 +146,7 @@ func (h *Handler) workOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortFunc(out.Children, func(a, b api.WorkstreamSummary) int { return strings.Compare(a.Name, b.Name) })
 	out.PersonStatus = h.workPeopleStatus(out.People)
-	out.Tasks = tasksForClient(r, out.Tasks)
+	out.Tasks = h.tasksForClient(r, out.Tasks)
 	h.write(w, http.StatusOK, out)
 }
 

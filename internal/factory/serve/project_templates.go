@@ -221,7 +221,7 @@ func (h *Handler) applyProjectTemplate(w http.ResponseWriter, r *http.Request) {
 	h.recordWorkstream(r, project.ID, "applied project template", t.ID)
 	h.publishWorkstreams(api.EventWorkstreamChanged, h.orgActor(r), nil, project)
 	h.scheduleOrderTimer()
-	view, err := h.workstreamBody(project, v)
+	view, err := h.workstreamBody(r, project, v)
 	if h.failed(w, err) {
 		return
 	}
