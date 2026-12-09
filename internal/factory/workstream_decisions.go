@@ -554,23 +554,39 @@ func RaiseConflict(t WorkstreamTask, d WorkstreamDecision, why string, by TaskEv
 	// task that went on without the answer (stopped, handed on, started
 	// again) and meets the decision again asks afresh: the old question
 	// gives way to a new one, so the decider sees it and the run pauses.
-	// A done task is not reopened here.
-	if slices.ContainsFunc(OpenAsks(t), against) {
+	// A done task is not reopened here. The fresh question keeps what people
+	// added to the old one: who it was passed to, and the views for them.
+	ask := ConflictAsk(t, d, why, by, now)
+	if i := slices.IndexFunc(OpenAsks(t), against); i >= 0 {
 		if t.State == TaskNeeds || t.State == TaskDone {
 			return TaskChange{Task: t}, nil
+		}
+		old := OpenAsks(t)[i]
+		for _, a := range OpenAsks(t)[i:] {
+			if against(a) {
+				old = a
+			}
+		}
+		if old.Decider != nil && old.Decider.ID != "" {
+			passed := *old.Decider
+			ask.Decider = &passed
+		}
+		for _, v := range old.Views {
+			if v.By.ID != ask.Decider.ID {
+				ask.Views = append(ask.Views, v)
+			}
 		}
 		if t.Ask != nil && against(*t.Ask) {
 			t.Ask = nil
 		}
 		t.Asks = slices.DeleteFunc(slices.Clone(t.Asks), against)
 	}
-	ask := ConflictAsk(t, d, why, by, now)
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	t.Asks = append(slices.Clone(t.Asks), ask)
 	if t.State != TaskDone {
 		t.State = TaskNeeds
 	}
 	t.Rev, t.UpdatedAt = t.Rev+1, stamp
-	line := "Paused: this goes against “" + d.Text + "” (" + ask.Decider.Name + "'s decision), so " + ask.Decider.Name + " is asked"
+	line := "Paused: this goes against “" + d.Text + "” (" + ask.Against.By.Name + "'s decision), so " + ask.Decider.Name + " is asked"
 	return TaskChange{Task: t, Events: []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventState, Text: line}}}, nil
 }
