@@ -23,9 +23,12 @@ import (
 //	factory.inbox_marks_set      {marks}              -> {marks, at}  this computer (Personal)
 //
 // A write's marks are {key, read?, done?, snooze_until?}: an omitted field is
-// left as it is, "" (or 0) clears it, and the keeper stamps at. A write
-// answers the marks as kept; at is the keeper's clock, which the next read
-// passes as since. After a write succeeds every window of this engine hears
+// left as it is, "" (or 0) clears it, and the keeper stamps at inside the
+// transaction that keeps it. A write answers the marks as kept and that
+// stamp; a read answers at as where the next read starts, which it passes as
+// since: just past the newest mark it saw (since again when it saw none), so
+// a write kept a moment after a read answered is never skipped. After a write
+// succeeds every window of this engine hears
 // inbox_marks.changed {connection?, at} (no connection for Personal) and
 // reads again.
 //
@@ -41,7 +44,7 @@ const FeatureInboxMarks = api.FeatureInboxMarks
 const EventInboxMarksChanged = "inbox_marks.changed"
 
 // InboxMarksChanged is one write's news: the organization connection it went
-// to (absent for Personal) and the keeper's clock when it was kept.
+// to (absent for Personal) and the keeper's stamp on it.
 type InboxMarksChanged struct {
 	Connection string `json:"connection,omitempty"`
 	At         int64  `json:"at"`

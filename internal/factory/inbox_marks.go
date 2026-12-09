@@ -13,8 +13,9 @@ import (
 // server for an organization, this computer's engine for Personal), so every
 // window and every computer agrees. CLEARED is the revision the person took
 // off their Done list (still done, no longer listed). The revisions are the desk's and opaque
-// here. LAST WRITE WINS, and At is the keeper's clock at the last write, so a
-// reader asks for what changed since the At it last heard.
+// here. LAST WRITE WINS, and At is the keeper's stamp at the last write (its
+// clock, or just past the person's newest mark), so a reader asks for what
+// changed since the At it last heard.
 
 // InboxMark is one person's mark on one item, as kept. An empty Read, Done or Cleared
 // and a zero SnoozeUntil are absent: that part was never set or was cleared.
@@ -37,8 +38,11 @@ type InboxMarkWrite struct {
 	SnoozeUntil *int64  `json:"snooze_until,omitempty"`
 }
 
-// InboxMarks is a read's or a write's answer: the marks, and the keeper's
-// clock when it answered, which the next read passes as since.
+// InboxMarks is a read's or a write's answer: the marks, and At. A read's At
+// is where the next read starts, which it passes as since: just past the
+// newest mark the read saw, or since again when it saw none, so a write kept
+// a moment after the read answered is never skipped. A write's At is the
+// stamp its marks carry.
 type InboxMarks struct {
 	Marks []InboxMark `json:"marks"`
 	At    int64       `json:"at"`

@@ -53,16 +53,17 @@ func (b *appBackend) closeInboxMarks() {
 }
 
 // InboxMarks is Personal's marks written at or after since (ms; 0 is every
-// one). A full read first forgets the marks nobody wrote for the activity
-// keep, as an organization's server does; Done marks are kept.
+// one), and where the next read starts: just past the newest mark it saw, as
+// an organization's server answers. A full read first forgets the marks
+// nobody wrote for the activity keep, as an organization's server does; Done
+// marks are kept.
 func (b *appBackend) InboxMarks(since int64) (factory.InboxMarks, error) {
 	f, err := b.inboxMarksFile()
 	if err != nil {
 		return factory.InboxMarks{}, err
 	}
-	now := b.now()
 	if since == 0 {
-		if _, err := f.Prune(now.Add(-store.ActivityKeepFor)); err != nil {
+		if _, err := f.Prune(b.now().Add(-store.ActivityKeepFor)); err != nil {
 			return factory.InboxMarks{}, appEngineError(err)
 		}
 	}
@@ -70,25 +71,25 @@ func (b *appBackend) InboxMarks(since int64) (factory.InboxMarks, error) {
 	if err != nil {
 		return factory.InboxMarks{}, appEngineError(err)
 	}
-	return factory.InboxMarks{Marks: marks, At: now.UnixMilli()}, nil
+	return marks, nil
 }
 
-// SetInboxMarks applies one batch to Personal's marks, stamped with this
-// engine's clock, and answers each mark as kept.
+// SetInboxMarks applies one batch to Personal's marks, stamped inside the
+// transaction that keeps it (this engine's clock, or just past the newest
+// mark), and answers each mark as kept and the stamp.
 func (b *appBackend) SetInboxMarks(marks []factory.InboxMarkWrite) (factory.InboxMarks, error) {
 	f, err := b.inboxMarksFile()
 	if err != nil {
 		return factory.InboxMarks{}, err
 	}
-	now := b.now()
-	kept, err := f.Write(marks, now)
+	kept, err := f.Write(marks, b.now())
 	if errors.Is(err, factory.ErrInboxMarks) {
 		return factory.InboxMarks{}, appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
 	}
 	if err != nil {
 		return factory.InboxMarks{}, appEngineError(err)
 	}
-	return factory.InboxMarks{Marks: kept, At: now.UnixMilli()}, nil
+	return kept, nil
 }
 
 // InboxMarksChanged tells every window a write to For you's marks succeeded.

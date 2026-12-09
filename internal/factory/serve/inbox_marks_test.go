@@ -1,9 +1,12 @@
 package serve
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,7 +24,7 @@ func TestInboxMarksArePersonalAndStampedByTheServer(t *testing.T) {
 	const path = "/v1/profile/inbox-marks"
 	var got factory.InboxMarks
 	org.do(t, "abir", http.MethodGet, path, -1, nil, 200, &got)
-	if got.Marks == nil || len(got.Marks) != 0 || got.At != org.now.UnixMilli() {
+	if got.Marks == nil || len(got.Marks) != 0 || got.At != 0 {
 		t.Fatalf("an empty read: %+v", got)
 	}
 	org.do(t, "abir", http.MethodPost, path, -1, factory.InboxMarksWrite{Marks: []factory.InboxMarkWrite{
@@ -38,7 +41,7 @@ func TestInboxMarksArePersonalAndStampedByTheServer(t *testing.T) {
 		t.Fatalf("a partial write answered %+v", got)
 	}
 	org.do(t, "abir", http.MethodGet, path+"?since="+strconv.FormatInt(org.now.UnixMilli(), 10), -1, nil, 200, &got)
-	if len(got.Marks) != 1 || got.Marks[0].Key != "task/ws/t1" {
+	if len(got.Marks) != 1 || got.Marks[0].Key != "task/ws/t1" || got.At != org.now.UnixMilli()+1 {
 		t.Fatalf("since the last write: %+v", got)
 	}
 	org.do(t, "abir", http.MethodGet, path, -1, nil, 200, &got)
@@ -59,21 +62,88 @@ func TestInboxMarksArePersonalAndStampedByTheServer(t *testing.T) {
 			t.Fatalf("mia's write changed abir's mark: %+v", got)
 		}
 	}
-	if marks, err := org.st.InboxMarks("mia", 0); err != nil || len(marks) != 1 || marks[0].Done != "" {
+	if marks, err := org.st.InboxMarks("mia", 0); err != nil || len(marks.Marks) != 1 || marks.Marks[0].Done != "" {
 		t.Fatalf("mia's own mark: %+v %v", marks, err)
 	}
 
 	// A full read forgets the marks nobody wrote for the activity keep.
-	if _, err := org.st.WriteInboxMarks("abir", []factory.InboxMarkWrite{{Key: "old", Read: inboxText("1")}}, org.now.Add(-store.ActivityKeepFor-time.Second)); err != nil {
+	if _, err := org.st.WriteInboxMarks("santosh", []factory.InboxMarkWrite{{Key: "old", Read: inboxText("1")}}, org.now.Add(-store.ActivityKeepFor-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	org.do(t, "abir", http.MethodGet, path+"?since=1", -1, nil, 200, &got)
-	if len(got.Marks) != 3 {
+	org.do(t, "santosh", http.MethodPost, path, -1, factory.InboxMarksWrite{Marks: []factory.InboxMarkWrite{{Key: "new", Read: inboxText("1")}}}, 200, nil)
+	org.do(t, "santosh", http.MethodGet, path+"?since=1", -1, nil, 200, &got)
+	if len(got.Marks) != 2 {
 		t.Fatalf("a read since a moment forgets nothing: %+v", got)
 	}
-	org.do(t, "abir", http.MethodGet, path, -1, nil, 200, &got)
-	if len(got.Marks) != 2 {
+	org.do(t, "santosh", http.MethodGet, path, -1, nil, 200, &got)
+	if len(got.Marks) != 1 || got.Marks[0].Key != "new" {
 		t.Fatalf("after the keep: %+v", got)
+	}
+}
+
+// inboxClock is a server clock a test moves while requests are out.
+type inboxClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *inboxClock) Now() time.Time  { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *inboxClock) set(t time.Time) { c.mu.Lock(); defer c.mu.Unlock(); c.now = t }
+
+// A WRITE KEPT A MOMENT AFTER A READ ANSWERED IS HEARD BY THE NEXT READ. The
+// write reads the server's clock and then waits for the workstreams lock
+// (held here by a projects' edit); a read answers meanwhile, with the clock
+// moved on; the write is kept once the lock is let go. A read since the at
+// that read answered must hear it: at is just past the newest mark the read
+// saw, not the clock when it answered.
+func TestInboxMarksAReadNeverSkipsAWriteKeptJustAfterIt(t *testing.T) {
+	org := newWSOrg(t)
+	const path = "/v1/profile/inbox-marks"
+	clock := &inboxClock{now: org.now}
+	org.h.config.Now = clock.Now
+	org.do(t, "abir", http.MethodPost, path, -1, factory.InboxMarksWrite{Marks: []factory.InboxMarkWrite{{Key: "task/a", Read: inboxText("1")}}}, 200, nil)
+
+	held, release, edited := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, err := org.st.EditWorkstreams(func(factory.OrgWorkstreams) ([]string, error) {
+			close(held)
+			<-release
+			return nil, nil
+		})
+		edited <- err
+	}()
+	<-held
+	wrote := make(chan int, 1)
+	go func() {
+		body, _ := json.Marshal(factory.InboxMarksWrite{Marks: []factory.InboxMarkWrite{{Key: "task/b", Done: inboxText("1")}}})
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
+		r.RemoteAddr = "192.0.2.1:1234"
+		r.Header.Set("Authorization", "Bearer "+org.tokens["abir"])
+		w := httptest.NewRecorder()
+		org.h.ServeHTTP(w, r)
+		wrote <- w.Code
+	}()
+	// The write has read the clock and waits on the lock by now; a slower
+	// machine only makes the old skip harder to see, never this test fail.
+	time.Sleep(300 * time.Millisecond)
+	clock.set(org.now.Add(time.Minute))
+	var mid factory.InboxMarks
+	org.do(t, "abir", http.MethodGet, path+"?since="+strconv.FormatInt(org.now.UnixMilli(), 10), -1, nil, 200, &mid)
+	close(release)
+	if err := <-edited; err != nil {
+		t.Fatal(err)
+	}
+	if code := <-wrote; code != http.StatusOK {
+		t.Fatalf("the write that waited answered %d", code)
+	}
+	var next factory.InboxMarks
+	org.do(t, "abir", http.MethodGet, path+"?since="+strconv.FormatInt(mid.At, 10), -1, nil, 200, &next)
+	heard := false
+	for _, m := range next.Marks {
+		heard = heard || m.Key == "task/b"
+	}
+	if !heard {
+		t.Fatalf("the read before answered %+v; the read since its at missed the write kept after it: %+v", mid, next)
 	}
 }
 
@@ -101,7 +171,7 @@ func TestInboxMarksRefuseWhatIsOutOfBounds(t *testing.T) {
 	org.do(t, "abir", http.MethodGet, path+"?since=soon", -1, nil, 400, nil)
 	org.do(t, "abir", http.MethodGet, path+"?since=-5", -1, nil, 400, nil)
 	org.do(t, "abir", http.MethodPost, path, -1, map[string]any{"marks": []map[string]any{{"key": "x", "seen": true}}}, 422, nil)
-	if marks, err := org.st.InboxMarks("abir", 0); err != nil || len(marks) != 0 {
+	if marks, err := org.st.InboxMarks("abir", 0); err != nil || len(marks.Marks) != 0 {
 		t.Fatalf("a refused write kept %+v: %v", marks, err)
 	}
 	// The longest of everything is kept.

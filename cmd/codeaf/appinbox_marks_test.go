@@ -13,9 +13,10 @@ import (
 )
 
 // PERSONAL'S MARKS ARE THIS ENGINE'S, KEPT ACROSS A RESTART: a read of a fresh
-// home makes no file, a write is stamped with the engine's clock and told to
-// every window as inbox_marks.changed {at}, and a backend made again over the
-// same file reads what the last one wrote.
+// home makes no file and starts the next read where it did, a write is stamped
+// with the engine's clock and told to every window as inbox_marks.changed
+// {at}, and a backend made again over the same file reads what the last one
+// wrote, answering at just past the newest mark.
 func TestAppPersonalInboxMarksAreKeptAndToldToEveryWindow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "v3", "inbox_marks.db")
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
@@ -28,7 +29,7 @@ func TestAppPersonalInboxMarksAreKeptAndToldToEveryWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := *out.(*factory.InboxMarks); got.Marks == nil || len(got.Marks) != 0 || got.At != now.UnixMilli() {
+	if got := *out.(*factory.InboxMarks); got.Marks == nil || len(got.Marks) != 0 || got.At != 0 {
 		t.Fatalf("a fresh read: %+v", got)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -61,7 +62,7 @@ func TestAppPersonalInboxMarksAreKeptAndToldToEveryWindow(t *testing.T) {
 	}
 	out, err = appwire.Call(again, "factory.inbox_marks", json.RawMessage(`{}`))
 	want = []factory.InboxMark{{Key: "task/t1", Read: "3", At: now.UnixMilli()}}
-	if err != nil || !reflect.DeepEqual(out.(*factory.InboxMarks).Marks, want) {
+	if err != nil || !reflect.DeepEqual(out.(*factory.InboxMarks).Marks, want) || out.(*factory.InboxMarks).At != now.UnixMilli()+1 {
 		t.Fatalf("after a restart: %+v %v", out, err)
 	}
 	if _, err := appwire.Call(again, "factory.inbox_marks_set", json.RawMessage(`{"marks":[{"key":""}]}`)); err == nil {

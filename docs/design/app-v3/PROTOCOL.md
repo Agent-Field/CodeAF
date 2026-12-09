@@ -3278,14 +3278,20 @@ reads only what was said within those 90 days.
 For you's marks (hello `inbox_marks`) are one state per person per item: `{key, read?, done?,
 snooze_until?, at}`, where `read` and `done` are the item revisions the person read and
 cleared (opaque to the engine), `snooze_until` is when Remind me later ends (ms), and `at`
-is the keeper's clock at the last write (ms). In an organization they are kept by its
+is the keeper's stamp at the last write (ms). In an organization they are kept by its
 server per signed-in person: `factory.org_inbox_marks {connection, since?}` is `GET
 /v1/profile/inbox-marks?since=` and `factory.org_inbox_marks_set {connection, marks}` is
 `POST /v1/profile/inbox-marks`. In Personal this engine keeps them in
 `<home>/v3/inbox_marks.db`: `factory.inbox_marks {since?}` and `factory.inbox_marks_set
 {marks}`. All four answer `{marks, at}`: a read the marks written at or after `since`
-(every one when it is 0 or absent), a write the marks as kept; `at` is the keeper's clock,
-which the next read passes as `since`. A written mark is `{key, read?, done?,
+(every one when it is 0 or absent), a write the marks as kept. The keeper stamps a write
+inside the transaction that keeps it: its clock, or one past the person's newest mark when
+that is later, so a person's stamps rise in the order their writes are kept. A write's
+`at` is that stamp. A read's `at` is where the next read starts, which it passes as
+`since`: one past the newest mark it answered, or `since` again when it answered none
+(0 for a first read of no marks). It is never the keeper's clock, so a write kept a moment
+after a read answered is not skipped; a reader may ask a little earlier and hear marks
+again, which changes nothing. A written mark is `{key, read?, done?,
 snooze_until?}`: an omitted field is left as it is, `""` (or `0`) clears it, and last write
 wins. A key is 1 to 300 bytes, `read` and `done` at most 200, and one write at most 500
 marks; anything else is `bad_params` (the server answers 400) and nothing of it is kept.

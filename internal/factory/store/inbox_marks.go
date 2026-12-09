@@ -57,29 +57,54 @@ type inboxQueryer interface {
 }
 
 // readInboxMarks is person's marks written at or after since (ms), every one
-// for 0. AT OR AFTER, not after: a write in the same millisecond as the read
-// that answered since is heard again rather than missed.
-func readInboxMarks(db inboxQueryer, person string, since int64) ([]factory.InboxMark, error) {
+// for 0, and where the next read starts.
+//
+// THE NEXT READ STARTS JUST PAST THE LAST MARK THIS READ SAW, never at a
+// clock. A write's stamp is taken inside its transaction and is later than
+// every mark the person already had ([writeInboxMarks]), and writes commit one
+// at a time, so the one query here sees every write up to some point and
+// none after it, and every write it did not see is stamped later than all it
+// did. A clock would skip a write stamped before the read answered but kept
+// just after. A read that sees nothing new answers since again.
+//
+// AT OR AFTER, not after: a reader that asks a little before (the desk asks a
+// few seconds early) hears those marks again, and a mark heard twice is the
+// same state.
+func readInboxMarks(db inboxQueryer, person string, since int64) (factory.InboxMarks, error) {
+	out := factory.InboxMarks{Marks: []factory.InboxMark{}, At: since}
 	rows, err := db.Query(`SELECT key, read, done, cleared, snooze_until, at FROM inbox_marks WHERE person = ? AND at >= ? ORDER BY at, key`, person, since)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	defer rows.Close()
-	marks := []factory.InboxMark{}
 	for rows.Next() {
 		var m factory.InboxMark
 		if err := rows.Scan(&m.Key, &m.Read, &m.Done, &m.Cleared, &m.SnoozeUntil, &m.At); err != nil {
-			return nil, err
+			return out, err
 		}
-		marks = append(marks, m)
+		out.Marks = append(out.Marks, m)
 	}
-	return marks, rows.Err()
+	if n := len(out.Marks); n > 0 {
+		out.At = out.Marks[n-1].At + 1
+	}
+	return out, rows.Err()
 }
 
-// writeInboxMarks applies the batch in order, every row stamped at, and
-// answers each mark as kept after its change. An omitted field keeps what the
-// row holds; a new row starts with every part clear.
-func writeInboxMarks(tx *sql.Tx, person string, marks []factory.InboxMarkWrite, at int64) ([]factory.InboxMark, error) {
+// writeInboxMarks applies the batch in order and answers each mark as kept
+// after its change, with the stamp every row of it carries. An omitted field
+// keeps what the row holds; a new row starts with every part clear.
+//
+// THE STAMP IS TAKEN HERE, inside the transaction that keeps it: now (the
+// keeper's clock), or one past the person's newest mark when that is later,
+// so a person's stamps rise in the order their writes are kept even when the
+// clock steps back or two writes share a millisecond. [readInboxMarks]
+// depends on it.
+func writeInboxMarks(tx *sql.Tx, person string, marks []factory.InboxMarkWrite, now int64) ([]factory.InboxMark, int64, error) {
+	var newest int64
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(at), 0) FROM inbox_marks WHERE person = ?`, person).Scan(&newest); err != nil {
+		return nil, 0, err
+	}
+	at := max(now, newest+1)
 	out := make([]factory.InboxMark, 0, len(marks))
 	for _, w := range marks {
 		m := factory.InboxMark{Key: w.Key}
@@ -91,11 +116,11 @@ func writeInboxMarks(tx *sql.Tx, person string, marks []factory.InboxMarkWrite, 
 			RETURNING read, done, cleared, snooze_until, at`,
 			person, w.Key, w.Read, w.Done, w.Cleared, w.SnoozeUntil, at).Scan(&m.Read, &m.Done, &m.Cleared, &m.SnoozeUntil, &m.At)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out = append(out, m)
 	}
-	return out, nil
+	return out, at, nil
 }
 
 // pruneInboxMarks forgets every mark last written before before, whoever's,
@@ -124,25 +149,32 @@ func pruneInboxMarks(db *sql.DB, tx func(func(*sql.Tx) error) error, before int6
 }
 
 // InboxMarks is person's marks written at or after since (ms; 0 is every
-// one). A store that never kept a mark answers none and makes no database.
-func (st *Store) InboxMarks(person string, since int64) ([]factory.InboxMark, error) {
+// one), and where the next read starts. A store that never kept a mark
+// answers none and makes no database.
+func (st *Store) InboxMarks(person string, since int64) (factory.InboxMarks, error) {
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
-		return []factory.InboxMark{}, err
+		return factory.InboxMarks{Marks: []factory.InboxMark{}, At: since}, err
 	}
 	return readInboxMarks(db, person, since)
 }
 
-// WriteInboxMarks applies one checked batch to person's marks at the given
-// moment (the caller's clock) and answers each mark as kept.
-func (st *Store) WriteInboxMarks(person string, marks []factory.InboxMarkWrite, at time.Time) ([]factory.InboxMark, error) {
+// WriteInboxMarks applies one checked batch to person's marks, stamped no
+// earlier than now (the caller's clock) inside the transaction that keeps it,
+// and answers each mark as kept and the stamp.
+//
+// It keeps the workstreams lock every write to this database takes: the
+// database is one pool of two connections whose second one an edit under
+// that lock reads with, so a mark write that waited on SQLite's own lock
+// outside it would hold that connection and stall the edit.
+func (st *Store) WriteInboxMarks(person string, marks []factory.InboxMarkWrite, now time.Time) (factory.InboxMarks, error) {
 	if err := factory.CheckInboxMarks(marks); err != nil {
-		return nil, err
+		return factory.InboxMarks{}, err
 	}
-	var out []factory.InboxMark
+	var out factory.InboxMarks
 	err := st.wsTx(func(tx *sql.Tx) error {
 		var err error
-		out, err = writeInboxMarks(tx, person, marks, at.UnixMilli())
+		out.Marks, out.At, err = writeInboxMarks(tx, person, marks, now.UnixMilli())
 		return err
 	})
 	return out, err
@@ -227,29 +259,30 @@ func (f *InboxMarksFile) tx(db *sql.DB) func(func(*sql.Tx) error) error {
 	return func(write func(*sql.Tx) error) error { return workstreamTx(db, write) }
 }
 
-// Marks is the marks written at or after since (ms; 0 is every one).
-func (f *InboxMarksFile) Marks(since int64) ([]factory.InboxMark, error) {
+// Marks is the marks written at or after since (ms; 0 is every one), and
+// where the next read starts.
+func (f *InboxMarksFile) Marks(since int64) (factory.InboxMarks, error) {
 	db, err := f.open(false)
 	if err != nil || db == nil {
-		return []factory.InboxMark{}, err
+		return factory.InboxMarks{Marks: []factory.InboxMark{}, At: since}, err
 	}
 	return readInboxMarks(db, inboxMarksPerson, since)
 }
 
-// Write applies one checked batch at the given moment and answers each mark
-// as kept.
-func (f *InboxMarksFile) Write(marks []factory.InboxMarkWrite, at time.Time) ([]factory.InboxMark, error) {
+// Write applies one checked batch, stamped no earlier than now inside the
+// transaction that keeps it, and answers each mark as kept and the stamp.
+func (f *InboxMarksFile) Write(marks []factory.InboxMarkWrite, now time.Time) (factory.InboxMarks, error) {
 	if err := factory.CheckInboxMarks(marks); err != nil {
-		return nil, err
+		return factory.InboxMarks{}, err
 	}
 	db, err := f.open(true)
 	if err != nil {
-		return nil, err
+		return factory.InboxMarks{}, err
 	}
-	var out []factory.InboxMark
+	var out factory.InboxMarks
 	err = f.tx(db)(func(tx *sql.Tx) error {
 		var err error
-		out, err = writeInboxMarks(tx, inboxMarksPerson, marks, at.UnixMilli())
+		out.Marks, out.At, err = writeInboxMarks(tx, inboxMarksPerson, marks, now.UnixMilli())
 		return err
 	})
 	return out, err

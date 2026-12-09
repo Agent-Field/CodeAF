@@ -15,6 +15,9 @@ read and write them on the organization's server (`GET` and `POST
 /v1/profile/inbox-marks`); `factory.inbox_marks` and `factory.inbox_marks_set`
 keep Personal's on this computer (`<home>/v3/inbox_marks.db`). All answer
 `{marks, at}`. An omitted field is left as it is, an empty one clears it, and
-the keeper stamps `at`. Every write that succeeds is told to every window as
+the keeper stamps `at` inside the write's transaction, past the person's newest
+mark. A read's `at` is one past the newest mark it answered (`since` again when
+none), never the keeper's clock, so a write kept just after a read is not
+skipped by the next. Every write that succeeds is told to every window as
 `inbox_marks.changed {connection?, at}`. The word `inbox_marks` is said in hello
 and in the organization's `GET /v1/features`.
