@@ -3085,8 +3085,11 @@ a document's file counts its open threads as `open_comments`. Where hello and th
 server's features both say `org_page_comment_verb`, the comment verb is enough to talk:
 `_page_comment` and `_page_comment_reply` need `comment` (or `edit`), and
 `_page_comment_resolve` (resolve or `reopen`) is allowed to the person who started the
-thread with `comment` and to anyone with `edit`; anyone else is `forbidden` (403). An
-older server refuses a commenter without `edit` (403) on all three.
+thread with `comment` and to anyone with `edit`; anyone else is `forbidden` (403). A
+reply to a resolved thread opens it again, so it asks the same: from a commenter who did
+not start that thread it is `forbidden` (403) and nothing of it is kept; on an open
+thread `comment` is enough. An older server refuses a commenter without `edit` (403) on
+all three.
 
 An engine whose hello carries `org_canvases` reads and writes an organization's
 canvases, which live on its server and are kept there by canvas-core (`canvas rpc`), so

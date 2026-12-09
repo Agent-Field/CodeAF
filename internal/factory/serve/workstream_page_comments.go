@@ -27,8 +27,10 @@ import (
 //     never parses, so a post is checked only against itself (the quote is the
 //     words at offset in block_text), never against the page; the desk finds
 //     the words again on every read.
-//   - A REPLY OPENS A RESOLVED THREAD AGAIN, and a person's own comment is
-//     read the moment they write it.
+//   - A REPLY OPENS A RESOLVED THREAD AGAIN, so on a resolved thread it asks
+//     what opening it again asks: a commenter who did not start it is
+//     refused, and their reply is not kept. A person's own comment is read
+//     the moment they write it.
 //
 // Every change publishes workstream.changed with part "page" and part "files"
 // (a document's facts count its open threads).
@@ -41,6 +43,7 @@ var (
 	errCommentPassage = workstreamInvalid("the quoted words are not the words at that offset in block_text")
 
 	errCommentNotYours = errors.New("only who started this thread, or someone who can edit this project, can resolve it or open it again")
+	errReplyResolved   = errors.New("this thread is resolved, and a reply opens it again: only who started it, or someone who can edit this project, can do that")
 )
 
 // threadNeed is what a change to a thread asks of the caller.
@@ -72,7 +75,7 @@ func (h *Handler) commentRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrPageCommentsFull):
 		h.fail(w, http.StatusRequestEntityTooLarge, err.Error())
-	case errors.Is(err, errCommentNotYours):
+	case errors.Is(err, errCommentNotYours), errors.Is(err, errReplyResolved):
 		h.fail(w, http.StatusForbidden, err.Error())
 	default:
 		return h.workstreamRefused(w, err)
@@ -157,6 +160,12 @@ func startedThread(t factory.PageCommentThread, v wsViewer) bool {
 	}
 	by := t.Comments[0].By
 	return by.Kind == factory.TaskByPerson && factory.NormalizeHandle(by.ID) == factory.NormalizeHandle(v.Handle)
+}
+
+// mayReopen is whether the caller may resolve t or open it again: whoever
+// started it, with comment, and anyone who can edit the workstream.
+func mayReopen(ws factory.OrgWorkstream, t factory.PageCommentThread, v wsViewer) bool {
+	return v.canWrite(ws) || (v.canComment(ws) && startedThread(t, v))
 }
 
 // postPageComment starts a thread on the words the caller selected.
@@ -276,7 +285,9 @@ func pageLive(ws factory.OrgWorkstream, page string) bool {
 }
 
 // replyPageComment says something more in a thread, opening it again when it
-// was resolved.
+// was resolved. On a resolved thread a reply is a reopen too, so it is refused
+// to whoever may not reopen it ([mayReopen]): a commenter cannot open someone
+// else's resolved thread by answering in it.
 func (h *Handler) replyPageComment(w http.ResponseWriter, r *http.Request) {
 	var body api.PageCommentReply
 	if !h.decode(w, r, &body, false) {
@@ -286,7 +297,10 @@ func (h *Handler) replyPageComment(w http.ResponseWriter, r *http.Request) {
 	if h.commentRefused(w, err) {
 		return
 	}
-	h.editThread(w, r, threadTalk, http.StatusCreated, func(_ factory.OrgWorkstream, t *factory.PageCommentThread, v wsViewer, cw store.PageCommentWrite) (bool, error) {
+	h.editThread(w, r, threadTalk, http.StatusCreated, func(ws factory.OrgWorkstream, t *factory.PageCommentThread, v wsViewer, cw store.PageCommentWrite) (bool, error) {
+		if t.Resolved != nil && !mayReopen(ws, *t, v) {
+			return false, errReplyResolved
+		}
 		t.Comments = append(t.Comments, factory.PageComment{ID: h.newTaskID("pc_")(), By: h.taskBy(r, v), Text: text, At: h.clock().UTC().Format(time.RFC3339Nano)})
 		t.Resolved = nil
 		return true, readByPerson(r, cw, *t, v)
@@ -302,7 +316,7 @@ func (h *Handler) resolvePageComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.editThread(w, r, threadTalk, http.StatusOK, func(ws factory.OrgWorkstream, t *factory.PageCommentThread, v wsViewer, _ store.PageCommentWrite) (bool, error) {
-		if !v.canWrite(ws) && !(v.canComment(ws) && startedThread(*t, v)) {
+		if !mayReopen(ws, *t, v) {
 			return false, errCommentNotYours
 		}
 		switch {
