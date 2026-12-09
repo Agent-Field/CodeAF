@@ -547,10 +547,22 @@ func ConflictAsk(t WorkstreamTask, d WorkstreamDecision, why string, by TaskEven
 // here (the check runs before work is called done); a task that already
 // waits on the same decision is unchanged.
 func RaiseConflict(t WorkstreamTask, d WorkstreamDecision, why string, by TaskEventBy, newID func() string, now time.Time) (TaskChange, error) {
-	for _, a := range OpenAsks(t) {
-		if a.Against != nil && (a.Against.Decision == d.ID || sameDecision(a.Against.Text, a.Against.By.ID, d)) {
+	against := func(a TaskAsk) bool {
+		return a.Against != nil && (a.Against.Decision == d.ID || sameDecision(a.Against.Text, a.Against.By.ID, d))
+	}
+	// The same decision asks once while its question waits (Needs you). A
+	// task that went on without the answer (stopped, handed on, started
+	// again) and meets the decision again asks afresh: the old question
+	// gives way to a new one, so the decider sees it and the run pauses.
+	// A done task is not reopened here.
+	if slices.ContainsFunc(OpenAsks(t), against) {
+		if t.State == TaskNeeds || t.State == TaskDone {
 			return TaskChange{Task: t}, nil
 		}
+		if t.Ask != nil && against(*t.Ask) {
+			t.Ask = nil
+		}
+		t.Asks = slices.DeleteFunc(slices.Clone(t.Asks), against)
 	}
 	ask := ConflictAsk(t, d, why, by, now)
 	stamp := now.UTC().Format(time.RFC3339Nano)

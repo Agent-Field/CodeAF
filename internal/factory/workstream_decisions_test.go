@@ -136,6 +136,37 @@ func TestAConflictAsksTheDecisionsMaker(t *testing.T) {
 	}
 }
 
+// A CONFLICT MET AGAIN AFTER THE TASK WENT ON ASKS AFRESH (desk review A10-1):
+// stopped or handed on with the question unanswered, then started again, the
+// same decision pauses the run with a fresh question; a done task stays done.
+func TestAConflictMetAgainAfterTheTaskWentOnAsksAfresh(t *testing.T) {
+	d := newDecision("dc_1", "No price change in 2.4", PersonRef{ID: "priya", Name: "Priya"}, nil, taskNow)
+	afi := TaskEventBy{Kind: TaskByAfi, Name: "Afi"}
+	task := afiTask("tk_1", "marco")
+	task.State = TaskRunning
+	first, _ := RaiseConflict(task, d, "It announces $5.99", afi, taskIDs(), taskNow)
+	went := first.Task
+	went.State = TaskRunning
+	again, err := RaiseConflict(went, d, "It announces $6.49", afi, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Task.State != TaskNeeds || len(again.Task.Asks) != 1 || again.Task.Rev != went.Rev+1 || len(again.Events) != 1 {
+		t.Fatalf("met again = %s, %d asks, rev %d, %d events", again.Task.State, len(again.Task.Asks), again.Task.Rev, len(again.Events))
+	}
+	if !strings.Contains(again.Task.Asks[0].Detail, "$6.49") || again.Task.Asks[0].Decider.ID != "priya" {
+		t.Fatalf("the fresh question = %+v", again.Task.Asks[0])
+	}
+	if _, err := AnswerTask(again.Task, again.Task.Asks[0].ID, ConflictKeep, "", TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, Standin{}, taskIDs(), taskNow); err != nil {
+		t.Fatalf("the decider could not answer the fresh question: %v", err)
+	}
+	done := first.Task
+	done.State = TaskDone
+	if still, _ := RaiseConflict(done, d, "", afi, taskIDs(), taskNow); still.Task.State != TaskDone || still.Task.Rev != done.Rev || len(still.Events) != 0 {
+		t.Fatalf("a done task was reopened: %s rev %d", still.Task.State, still.Task.Rev)
+	}
+}
+
 // Assumed lines are kept; overturning one on done work sends it back.
 func TestSendBackOverturnsAnAssumption(t *testing.T) {
 	task := afiTask("tk_1", "priya")
