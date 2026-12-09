@@ -836,6 +836,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_setup_feed` | `in.OrgSetupFeedParams` | `OrgSetupFeed` |
 | `factory.org_activity` | `{connection, before?, before_id?}` | `ActivityFeed` |
 | `factory.org_activity_update` | `{connection, notices?, read?}` | `Empty` |
+| `factory.org_inbox_marks` | `{connection, since?}` | `InboxMarks` |
+| `factory.org_inbox_marks_set` | `{connection, marks}` | `InboxMarks` |
+| `factory.inbox_marks` | `{since?}` | `InboxMarks` |
+| `factory.inbox_marks_set` | `{marks}` | `InboxMarks` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -872,7 +876,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_page_versions` | `in.OrgPageParams` | `OrgPageVersions` |
 | `factory.org_workstream_page_version` | `in.OrgPageVersionParams` | `OrgPageVersion` |
 | `factory.org_workstream_page_snapshot` | `in.OrgPageSnapshotParams` | `OrgPageVersion` |
-| `factory.org_workstream_page_restore` | `in.OrgPageVersionParams` | `OrgPageVersion` |
+| `factory.org_workstream_page_restore` | `in.OrgPageRestoreParams` | `OrgPageVersion` |
+| `factory.org_workstream_page_format` | `in.OrgPageFormatParams` | `OrgPageFormat` |
 | `factory.org_workstream_plan_get` | `in.OrgWorkstreamParams` | `OrgWorkstreamPlan` |
 | `factory.org_workstream_plan_set` | `in.OrgPlanSetParams` | `OrgWorkstreamPlan` |
 | `factory.org_workstream_wakes` | `in.OrgWorkstreamParams` | `OrgWorkstreamWakes` |
@@ -880,6 +885,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_wake_update` | `in.OrgWakeUpdateParams` | `json.RawMessage` |
 | `factory.org_workstream_suggestions` | `in.OrgSuggestionsParams` | `OrgWorkstreamSuggestions` |
 | `factory.org_workstream_suggestion_add` | `in.OrgSuggestionAddParams` | `json.RawMessage` |
+| `factory.org_workstream_page_suggest` | `in.OrgPageSuggestParams` | `json.RawMessage` |
 | `factory.org_workstream_suggestion_update` | `in.OrgSuggestionUpdateParams` | `json.RawMessage` |
 | `factory.org_workstream_job_add` | `in.OrgWorkstreamJobParams` | `OrgWorkstream` |
 | `factory.org_workstream_job_remove` | `in.OrgWorkstreamJobParams` | `OrgWorkstream` |
@@ -1503,7 +1509,11 @@ with nobody to review answers `factory.team_request` 409, never letting one thro
 `factory.org_workstreams {archived?}` `GET /v1/workstreams` (`?archived=1` when
 archived is true, which adds the archived rows; hello word `org_workstreams_archived`), `factory.org_workstream {id}`,
 `factory.org_workstream_create` `POST /v1/workstreams`, `factory.org_workstream_update
-{id, rev, ...patch}` `PATCH` with `If-Match: rev`, `factory.org_workstream_delete {id}`,
+{id, rev, ...patch}` `PATCH` with `If-Match: rev` (where hello and the server's features
+both say `org_rename_manage`, a `name` that differs from the one kept needs `manage`,
+else `forbidden` (403); a patch of `name` alone needs `manage` and not `edit`; `purpose`,
+`appearance` and the rest need `edit`; a `name` sent as it already reads is no rename. An
+older server renames for `edit`), `factory.org_workstream_delete {id}`,
 `factory.org_workstream_owner {id, kind, owner}` `PUT .../owner`,
 `factory.org_workstream_shares {id, shares?, teams?, owner?, private?, rev?, include_linked, expect?}`
 `PUT .../shares`,
@@ -1540,6 +1550,32 @@ is past the server's head: the document was reset, read it again) or `snapshot_n
 (see compaction); `bad_params` before anything is sent past 256 KiB per update, 2 MiB
 per snapshot, 4 KiB per awareness state; `busy` (HTTP 429, `Retry-After: 1`) past 30 updates a second (burst
 120) or 10 awareness states a second (burst 20) per person per document.
+
+**A page's format.** Where hello and the server's features both say `org_page_format`,
+every organization page carries `format` (on the workstream's `pages`, on
+`factory.org_doc_read`'s answer, and on the versions' answers): the newest editor
+schema its live document may hold, `1` until raised, only ever rising, `1` or `2`
+(`2` adds the rich blocks). `factory.org_workstream_page_format {workstream_id,
+page_id, format}` `POST /v1/workstreams/{id}/pages/{pid}/format` raises it (`edit`;
+an editor raises it before it writes what an older editor cannot read) and answers
+`{workstream_id, page_id, format}`, the format after the call: a format at or below the
+page's changes nothing, and one the server does not know (above 2) is `bad_params`
+(HTTP 422). A patch of the pages never moves it. The desk declares the format its
+editor knows as `format` on `factory.org_doc_read` (`?format=`), on every
+`factory.org_doc_send` and `factory.org_doc_snapshot`, and on
+`factory.org_workstream_page_snapshot` and `_restore`; left out it is `1`. A write
+declared below the page's format is refused `forbidden` with `detail.reason`
+`page_format` and the message "Update WorkAF to edit this page." (HTTP 403, reason
+`page_format`), and a read declared below it answers `can_edit: false` and `compact:
+false`; reading, following and awareness go on. A seed (`seed: true`) must also declare
+what the page's Markdown holds: `2` when it has bold, italic, strike, a divider, a table
+or a callout (`> [!NOTE]`), else the same refusal, and while nothing is live a read
+declared below what the Markdown holds answers `can_edit: false`, so a document Afi wrote
+with a table is never seeded stripped while it is still format `1`; a desk that seeds
+rich Markdown raises the page first. An older desk declares nothing, so
+it reads a raised page read-only and anything its editor stripped is never kept. An
+older server refuses `format` on a version's save or restore (HTTP 422) and an older
+engine drops it, so a desk sends `format` only where both words are said.
 
 **Compaction.** The client compacts; the server only keeps. Past 500 updates or 512 KiB
 since the snapshot, every answer says `compact: true`: an editor posts
@@ -1588,7 +1624,21 @@ and keeps both texts where the two changes collide. `factory.org_workstream_plan
 (`_suggestions {id, page?}`, `_suggestion_add`, `_suggestion_update {id, suggestion_id,
 rev, suggestion}`), keep the desk's own objects with the server's `id`, `rev`, `by`, `at`,
 `updated_by` and `updated_at` on top; an update merges one level deep and `null`
-removes a key. `factory.org_workstream_job_add` and `_job_remove {id, job}` keep which
+removes a key. Where hello and the server's features both say `org_page_suggest_comment`,
+`factory.org_workstream_page_suggest {id, page, why?, base_version?, edits: [{find,
+replace, why?}]}` `POST .../pages/{page}/suggestions` (`comment` or `edit`) keeps a
+person's suggested edit on the page and answers 201 the part: `{id, workstream_id, rev,
+by, at, updated_by, updated_at, page_id, base_version, why, agent: false, created_at,
+author: {kind: "person", id, name}, edits: [{id: "e1"…, find, replace, why, state:
+"proposed"}]}`, the same shape the agent's `ws_file_suggest` keeps (whose `agent` is true
+and which has no `author`). 1 to 50 edits; `find` 1–4000 bytes, `replace` at most 16384
+(`""` deletes), `find` ≠ `replace`, each `why` at most 2000; an edit's `why` falls back to
+the suggestion's. The words are kept as posted and never checked against the page (422
+only when the post contradicts itself; 404 for a page the project lacks; `forbidden` for
+view). Keep and Drop through `_suggestion_update` still take `edit`, except that the
+suggestion's author (its `by`, a person, on one no agent made) may withdraw it with
+`comment`: an update that marks proposed edits `"dropped"` (with `decided_at`) and changes
+nothing else; anything more from a person without `edit` is `forbidden`. `factory.org_workstream_job_add` and `_job_remove {id, job}` keep which
 factory jobs (by number) belong to it, one workstream per job; the workstream answers
 `jobs`. `factory.org_workstream_unarchive {id}` brings an archived one back. The
 workstream also answers `budget_usd` (set with `factory.org_workstream_update
@@ -2380,22 +2430,30 @@ conversation: what Afi says and does while it works a task on the organization's
 server (OWNER-DECISIONS 2026-11-17 §8). Unlike Afi's pane, it is shared: everyone who
 can see the workstream reads it. `factory.org_workstream_task_work {ws, id, since?}`
 `GET /v1/workstreams/{ws}/tasks/{id}/work?since=` (`view`) answers `{id, task, state,
-turn?, for?, since?, entries, seq, can_steer, steerer?, can_revise?, usd?}`: `state` is `working` while a
-run goes (`for` is who started it) and `idle` otherwise; `entries` are the lines after
+turn?, for?, since?, entries, seq, can_steer, steerer?, can_revise?, can_direct?,
+usd?}`: `state` is `working` while a run goes (`for` is who started it) and `idle`
+otherwise; `entries` are the lines after
 `since` (at most 200) in the pane's shape, a steer being a `person` line with `by`, and
 the run's first line a `note` "Started by <handle>"; `can_steer` is whether the caller may
 steer now, and `steerer` whether they could while a run goes (they own the task, or
 started the run, or the task is everyone's and they can edit); `can_revise` is whether
-their words would start a revision run now (a done Afi task with nothing working), and
-`usd` what every run of the task has spent.
+their words would start a revision run now (a done Afi task with nothing working);
+`can_direct` is whether they would start the work again with a new direction now (an
+agent's task that was stopped, interrupted, failed or did not report back, with nothing
+working); and `usd` what every run of the task has spent.
 `factory.org_workstream_task_steer {ws, id, text}` `POST .../work/messages` (1–16384
 bytes) answers 202 with the conversation; the words reach the run at its next step, or
 start a turn of the run's own when its turn has just ended. On a done Afi task with no
-run going they start a revision run and the task stays done. Otherwise, with no run
-going, the refusal is `conflict` with `detail.reason` `idle`; from anyone else it is
-`forbidden`. A person's comment that asks for a change on an Afi task that is running or
-done gets Afi's offer "Revise with this" under it, and taking that offer (`offer` state
-`taken`) hands the comment's words to the run, or starts a revision.
+run going they start a revision run and the task stays done. On an agent's task that
+was stopped, interrupted, failed or did not report back, with no run going, they start
+its doer again, told to go on from where it stopped and follow them. That is a Start:
+the task says `running` once the doer took it; a start it cannot take leaves the task
+as it was, adds a `note` saying why after the words, and is refused as a Start is
+(`conflict` when the doer cannot take it); a bot's words are `forbidden`. Otherwise,
+with no run going, the refusal is `conflict` with `detail.reason` `idle`; from anyone
+else it is `forbidden`. A person's comment that asks for a change on an Afi task that
+is running or done gets Afi's offer "Revise with this" under it, and taking that offer
+(`offer` state `taken`) hands the comment's words to the run, or starts a revision.
 The server's `task.work {id, task, entry?, state?}` reaches everyone who can see the
 workstream and is relayed as `factory.org_workstream_task_work {connection, id, task,
 entry?, state?}`.
@@ -3028,7 +3086,15 @@ alone; `_page_comments_for_you {ws}` `GET /v1/workstreams/{id}/comments/for_you`
 answers the open threads with a comment by someone else the caller has not read. A
 person's own comment is read the moment it is written. Every change relays as
 `factory.org_workstream_changed` with part `page` (the page's id) and part `files`, and
-a document's file counts its open threads as `open_comments`.
+a document's file counts its open threads as `open_comments`. Where hello and the
+server's features both say `org_page_comment_verb`, the comment verb is enough to talk:
+`_page_comment` and `_page_comment_reply` need `comment` (or `edit`), and
+`_page_comment_resolve` (resolve or `reopen`) is allowed to the person who started the
+thread with `comment` and to anyone with `edit`; anyone else is `forbidden` (403). A
+reply to a resolved thread opens it again, so it asks the same: from a commenter who did
+not start that thread it is `forbidden` (403) and nothing of it is kept; on an open
+thread `comment` is enough. An older server refuses a commenter without `edit` (403) on
+all three.
 
 An engine whose hello carries `org_canvases` reads and writes an organization's
 canvases, which live on its server and are kept there by canvas-core (`canvas rpc`), so
@@ -3214,6 +3280,42 @@ and writes only what the history does not hold yet. Its cost follows the number 
 workstreams the reader can see, not their tasks, and of each workstream's threads it
 reads only what was said within those 90 days.
 
+For you's marks (hello `inbox_marks`) are one state per person per item: `{key, read?, done?,
+cleared?, snooze_until?, at}`, where `read` and `done` are the item revisions the person
+read and marked Done, `cleared` is the Done revision they took off their Done list (still
+done; while it equals `done` the item is listed nowhere until a new revision), all opaque
+to the engine, `snooze_until` is when Remind me later ends (ms), and `at` is the keeper's
+stamp at the last write (ms). In an organization they are kept by its
+server per signed-in person: `factory.org_inbox_marks {connection, since?}` is `GET
+/v1/profile/inbox-marks?since=` and `factory.org_inbox_marks_set {connection, marks}` is
+`POST /v1/profile/inbox-marks`. In Personal this engine keeps them in
+`<home>/v3/inbox_marks.db`: `factory.inbox_marks {since?}` and `factory.inbox_marks_set
+{marks}`. All four answer `{marks, at}`: a read the marks written at or after `since`
+(every one when it is 0 or absent), a write the marks as kept. The keeper stamps a write
+inside the transaction that keeps it: its clock, or one past the person's newest mark when
+that is later, so a person's stamps rise in the order their writes are kept. A write's
+`at` is that stamp. A read's `at` is where the next read starts, which it passes as
+`since`: one past the newest mark it answered, or `since` again when it answered none
+(0 for a first read of no marks). It is never the keeper's clock, so a write kept a moment
+after a read answered is not skipped; a reader may ask a little earlier and hear marks
+again, which changes nothing. A written mark is `{key, read?, done?, cleared?,
+snooze_until?}`: an omitted field is left as it is, `""` (or `0`) clears it, and last write
+wins. A key is 1 to 300 bytes, `read`, `done` and `cleared` at most 200, and one write at
+most 500 marks; anything else is `bad_params` (the server answers 400) and nothing of it is
+kept.
+A read answers at most 3 MiB of marks (as JSON), ending between two writes, and then says
+`more: true`: read again at once with its `at` as `since`. One write's marks always fit,
+so every read moves on, and an answer never passes the 4 MiB an engine reads. A person
+keeps at most 10000 marks: a write past that forgets the least useful first, oldest first
+within each (a Done taken off the Done list, then a mark neither Done nor reminding
+later, then the rest), never its own marks. A full read (and the activity history's first
+page) first forgets every mark nobody wrote for 90 days, as the notices of that age go, except a Done still on the Done
+list (`done` set and `cleared` not equal to it), which is kept until the person takes it
+off, and a mark whose Remind me later is ahead or ended less than 90 days ago; a mark whose
+parts were all emptied is kept until then, so a read since hears of it.
+Events `inbox_marks.changed` `{connection?, at}` after every write that succeeded through
+this engine, to every window; `connection` is absent for Personal.
+
 `factory.org_profile_appearance` (hello `org_profile_appearance`) reads the signed-in
 person's own appearance from `GET /v1/profile/appearance`: `{handle, name, avatar_url?,
 operator, screen_name?, badge_hue?}`. `factory.org_profile_appearance_set {screen_name,
@@ -3223,7 +3325,7 @@ hue is one the server offers. Each person the server lists then carries `screen_
 and `badge_hue`.
 
 Both the engine hello and an organization's feature list (`factory.features`, `GET
-/v1/features`) advertise `org_activity`, `org_profile_appearance`,
+/v1/features`) advertise `org_activity`, `inbox_marks`, `org_profile_appearance`,
 `org_canvas_command`, `org_canvas_reply`, `org_chat_payer`,
 `org_coding_chat_project` and `org_factory_spend`, each when it serves those methods and routes. A client offers one
 on a connection when both say the word, because an engine may be attached to an older
@@ -6148,6 +6250,7 @@ before the engine kept it.
 | `chat.removed` | `ChatRemoved` |
 | `pair.changed` | `PairResult` |
 | `collection.changed` | `CollectionChanged` |
+| `inbox_marks.changed` | `InboxMarksChanged` |
 | `compaction.ended` | `CompactionEnded` |
 | `credentials.changed` | `Empty` |
 | `crew.changed` | `CrewChanged` |

@@ -2994,6 +2994,14 @@ type Agent struct {
 	knowledgeWake chan struct{}
 	// jailNotice keeps a host limit from becoming noise on every tool call.
 	jailNotice sync.Once
+	// lostCopiesSaid is the temporary working copies this process has already
+	// told the conversation are lost (lost_copies.go), so each is named once.
+	// Guarded by mu.
+	lostCopiesSaid map[string]bool
+	// lostCopyScan is what the person's turns have read of the conversation's
+	// own commands (lost_copies.go), so each turn reads only what was added.
+	// Guarded by mu.
+	lostCopyScan copyScan
 
 	// crewDayHeld is the day's spend crews and their helpers are held to
 	// ([Agent.crewDay]), read once.

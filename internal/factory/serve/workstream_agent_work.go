@@ -1360,15 +1360,17 @@ func (d *agentDoor) wsFileSuggest(ctx context.Context, args json.RawMessage) (an
 	return map[string]any{"said": fmt.Sprintf("Suggested %d edit(s) on %s. They show on the document for everyone in the workstream, and nothing changes until someone keeps them.", len(edits), strconv.Quote(page.Title))}, nil
 }
 
-// suggestionPart is an agent's suggestion as the workstream's suggestions
-// keep it: the desk's own object, which the server stamps with who and when.
+// suggestionPart is a suggestion as the workstream's suggestions keep it: the
+// desk's own object, which the server stamps with who and when. An agent's
+// has no Author; a person's (workstream_page_suggestions.go) names them.
 type suggestionPart struct {
-	PageID      string          `json:"page_id"`
-	BaseVersion int             `json:"base_version"`
-	Why         string          `json:"why"`
-	Agent       bool            `json:"agent"`
-	CreatedAt   string          `json:"created_at"`
-	Edits       []suggestedEdit `json:"edits"`
+	PageID      string               `json:"page_id"`
+	BaseVersion int                  `json:"base_version"`
+	Why         string               `json:"why"`
+	Agent       bool                 `json:"agent"`
+	CreatedAt   string               `json:"created_at"`
+	Author      *factory.TaskEventBy `json:"author,omitempty"`
+	Edits       []suggestedEdit      `json:"edits"`
 }
 
 // suggestedEdit is one exact quote and the words that would replace it.

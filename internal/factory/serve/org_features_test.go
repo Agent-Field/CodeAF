@@ -19,7 +19,7 @@ func TestAnOrganizationListsItsActivityAppearanceAndCanvasCommandWords(t *testin
 	org := newWSOrg(t)
 	var got api.Features
 	org.do(t, "abir", http.MethodGet, "/v1/features", -1, nil, 200, &got)
-	for _, word := range []string{api.FeatureOrgActivity, api.FeatureOrgProfileAppearance} {
+	for _, word := range []string{api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance} {
 		if !slices.Contains(got.Features, word) {
 			t.Errorf("an organization did not list %q: %v", word, got.Features)
 		}
@@ -41,7 +41,7 @@ func TestAnOrganizationListsItsActivityAppearanceAndCanvasCommandWords(t *testin
 	solo := peopleV2Setup(t, api.FactorySolo)
 	got = api.Features{}
 	solo.request(t, http.MethodGet, "/v1/features", "operator-secret", nil, 200, &got)
-	for _, word := range []string{api.FeatureOrgActivity, api.FeatureOrgProfileAppearance, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply} {
+	for _, word := range []string{api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply} {
 		if slices.Contains(got.Features, word) {
 			t.Errorf("a Factory on one computer listed %q: %v", word, got.Features)
 		}
@@ -104,5 +104,30 @@ func TestAnOrganizationListsItsFactoryLedgerWordOnlyWithTheModelDoor(t *testing.
 	}
 	if w := rg.send(rg.tokens["abir"], http.MethodGet, api.FactorySpendPath, nil); w.Code != http.StatusOK {
 		t.Errorf("the ledger read on that server = %d %s", w.Code, w.Body)
+	}
+}
+
+// WHAT A PROJECT'S PAGES LET EACH ROLE DO IS LISTED by the engine's hello
+// words, so a client attached to an older server offers none of it: talking
+// on a page with the comment verb, a rename that takes manage, a
+// commenter's suggested edit, and a page's format gate. A Factory on one
+// person's computer keeps no organization projects and lists none of them.
+func TestAnOrganizationListsWhatItsPagesLetEachRoleDo(t *testing.T) {
+	words := []string{api.FeatureOrgPageCommentVerb, api.FeatureOrgRenameManage, api.FeatureOrgPageSuggestComment, api.FeatureOrgPageFormat}
+	org := newWSOrg(t)
+	var got api.Features
+	org.do(t, "abir", http.MethodGet, "/v1/features", -1, nil, 200, &got)
+	for _, word := range words {
+		if !slices.Contains(got.Features, word) {
+			t.Errorf("an organization did not list %q: %v", word, got.Features)
+		}
+	}
+	solo := peopleV2Setup(t, api.FactorySolo)
+	got = api.Features{}
+	solo.request(t, http.MethodGet, "/v1/features", "operator-secret", nil, 200, &got)
+	for _, word := range words {
+		if slices.Contains(got.Features, word) {
+			t.Errorf("a Factory on one computer listed %q: %v", word, got.Features)
+		}
 	}
 }

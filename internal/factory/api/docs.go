@@ -10,7 +10,7 @@ import "time"
 // snapshot and awareness states travel as base64 of the bytes the desk's Yjs
 // made; the server stamps seq, by and at, keeps the log, and relays it.
 //
-//	GET  /v1/docs/{doc}?since=<seq>    DocState
+//	GET  /v1/docs/{doc}?since=<seq>&format=<n>  DocState
 //	POST /v1/docs/{doc}/updates        DocUpdatePost → DocUpdated
 //	PUT  /v1/docs/{doc}/snapshot       DocSnapshotPut → DocSnapshotKept
 //	POST /v1/docs/{doc}/awareness      DocAwarenessPost → 204
@@ -20,6 +20,15 @@ import "time"
 // Seeing the parent item (view) is what reads and follows a document and
 // sends awareness; changing it (edit) is what sends updates and snapshots.
 // A document whose parent you cannot see answers 404, the same as none.
+//
+// A PAGE HAS A FORMAT ([FeatureOrgPageFormat]): the newest editor schema its
+// document may hold. A client declares the format its editor knows as
+// format on the read (?format=), on each update and on each snapshot;
+// leaving it out declares 1. A write declared below the page's format is
+// refused 403 with reason page_format, and a read declared below it answers
+// can_edit false, so an older editor stays read-only and never deletes what
+// it does not know. Reading, following and awareness are never refused for
+// it.
 
 // The event kinds a document's stream carries.
 const (
@@ -47,7 +56,16 @@ const (
 	DocReasonReset          = "reset"
 	DocReasonTooLarge       = "too_large"
 	DocReasonSlowDown       = "slow_down"
+	// DocReasonPageFormat refuses a write (403) to a page whose format is
+	// newer than the one the writer declared ([FeatureOrgPageFormat]): its
+	// editor would delete what it does not know. The words are
+	// [PageFormatRefusal].
+	DocReasonPageFormat = "page_format"
 )
+
+// PageFormatRefusal is the sentence a write below the page's format is
+// refused with.
+const PageFormatRefusal = "Update WorkAF to edit this page."
 
 // DocUpdate is one stamped update. Update is base64.
 type DocUpdate struct {
@@ -87,6 +105,9 @@ type DocState struct {
 	// Compact asks an editor to post a snapshot: the log is past the soft
 	// line.
 	Compact bool `json:"compact"`
+	// Format is a page's format now; absent on a canvas frame's document.
+	// CanEdit is false when the read declared an older one.
+	Format int `json:"format,omitempty"`
 }
 
 // DocUpdatePost sends one update. BaseSeq is the newest seq the sender has
@@ -96,6 +117,8 @@ type DocUpdatePost struct {
 	BaseSeq int64  `json:"base_seq"`
 	Update  string `json:"update"`
 	Seed    bool   `json:"seed,omitempty"`
+	// Format is the page format the sender's editor knows; 0 is 1.
+	Format int `json:"format,omitempty"`
 }
 
 // DocUpdated is what the server stamped.
@@ -111,6 +134,8 @@ type DocUpdated struct {
 type DocSnapshotPut struct {
 	Seq   int64  `json:"seq"`
 	State string `json:"state"`
+	// Format is the page format the sender's editor knows; 0 is 1.
+	Format int `json:"format,omitempty"`
 }
 
 // DocSnapshotKept answers a snapshot. Kept is false when one at or past Seq

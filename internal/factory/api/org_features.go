@@ -12,6 +12,12 @@ const (
 	// kept on the server: GET and POST /v1/profile/activity
 	// (factory.org_activity, factory.org_activity_update).
 	FeatureOrgActivity = "org_activity"
+	// FeatureInboxMarks is For you's marks, one per signed-in person per
+	// item, kept on the server: GET and POST /v1/profile/inbox-marks
+	// (factory.org_inbox_marks, factory.org_inbox_marks_set). In an engine's
+	// hello it also says the engine keeps Personal's marks itself
+	// (factory.inbox_marks, factory.inbox_marks_set).
+	FeatureInboxMarks = "inbox_marks"
 	// FeatureOrgProfileAppearance is a person's own screen name and badge
 	// colour: GET and PUT /v1/profile/appearance
 	// (factory.org_profile_appearance, factory.org_profile_appearance_set),
@@ -61,6 +67,43 @@ const (
 	// factory.org_factory_spend_top). A server lists it only where the
 	// Factory's model door is on, because the routes exist nowhere else.
 	FeatureOrgFactorySpend = "org_factory_spend"
+	// FeatureOrgPageCommentVerb is passage comments on a project's pages
+	// with the comment verb (factory.org_workstream_page_comment and
+	// _page_comment_reply need comment, not edit; _page_comment_resolve is
+	// allowed to the person who started the thread with comment, and to
+	// anyone with edit). A server without it refuses a commenter 403, so a
+	// client offers commenting to a role without edit only when hello and the
+	// organization's list both say it.
+	FeatureOrgPageCommentVerb = "org_page_comment_verb"
+	// FeatureOrgRenameManage is a project whose new name takes the manage
+	// verb: PATCH /v1/workstreams/{id} (factory.org_workstream_update) with a
+	// name that differs from the one kept needs manage, and a patch of the
+	// name alone needs manage and not edit; purpose and appearance still take
+	// edit. A server without it renames for edit, so a client gates Rename
+	// on manage only where hello and the organization's list both say it.
+	FeatureOrgRenameManage = "org_rename_manage"
+	// FeatureOrgPageSuggestComment is a suggested edit made by a person with
+	// the comment verb: POST /v1/workstreams/{id}/pages/{pid}/suggestions
+	// (factory.org_workstream_page_suggest) keeps a find/replace suggestion
+	// on the page with the caller as its author, and PATCH
+	// /v1/workstreams/{id}/suggestions/{sid}
+	// (factory.org_workstream_suggestion_update) lets that author withdraw it
+	// (mark its proposed edits "dropped") with comment; keeping or dropping
+	// anyone else's still takes edit.
+	FeatureOrgPageSuggestComment = "org_page_suggest_comment"
+	// FeatureOrgPageFormat is a page format gate: every organization project
+	// page carries format (1 until raised, only ever rising, 1 or 2), raised
+	// with POST /v1/workstreams/{id}/pages/{pid}/format
+	// (factory.org_workstream_page_format). A client declares the format its
+	// editor knows on the live document's read, updates and snapshots and on
+	// a version's save and restore; a write declared below the page's format
+	// is refused 403 with reason page_format ([PageFormatRefusal]), and a read
+	// declared below it answers can_edit false. Pages, document reads and
+	// version answers carry format. An older server takes no format (it
+	// refuses one on a version's save or restore, 422), and an older engine
+	// drops it, so a client sends it only where hello and the organization's
+	// list both say this word.
+	FeatureOrgPageFormat = "org_page_format"
 )
 
 // HostedFirstTurnMoved is the exact sentence a hosted chat's wire refuses a

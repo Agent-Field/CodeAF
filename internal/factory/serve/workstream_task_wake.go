@@ -46,23 +46,31 @@ func taskWords(t factory.WorkstreamTask) string {
 // on its person's computer; its task's run is the task's, never the chat's
 // private conversation (org-space DESIGN §3.1).
 func (h *Handler) wakeTaskDoer(ws factory.OrgWorkstream, t factory.WorkstreamTask, starter string) error {
+	return h.wakeTaskDoerWith(ws, t, starter, "", "")
+}
+
+// wakeTaskDoerWith is wakeTaskDoer telling the doer more after its usual
+// start words, with typed as the words a person typed for this run, which
+// its web_fetch may follow an address in (startTaskRunTyped).
+func (h *Handler) wakeTaskDoerWith(ws factory.OrgWorkstream, t factory.WorkstreamTask, starter, more, typed string) error {
+	run := func(words string) error { return h.startTaskRunTyped(ws, t, starter, words+more, typed, 0, false) }
 	switch t.DoneBy.Kind {
 	case factory.TaskByAfi:
-		return h.runTaskTurn(ws, t, starter, taskWords(t))
+		return run(taskWords(t))
 	case factory.TaskByAgent:
 		a, ok := h.workstreamAgent(ws, t.DoneBy.AgentID)
 		if !ok {
 			return errAgentNotHere
 		}
-		return h.runTaskTurn(ws, t, starter, agentTaskWords(a.Name, a.Brief, t))
+		return run(agentTaskWords(a.Name, a.Brief, t))
 	case factory.TaskByCrew:
 		a, ok := h.taskCrew(ws, t.DoneBy.CrewID)
 		if !ok {
 			return errCrewNotHere
 		}
-		return h.runTaskTurn(ws, t, starter, agentTaskWords(a.Name, a.Brief, t))
+		return run(agentTaskWords(a.Name, a.Brief, t))
 	case factory.TaskByChat:
-		return h.runTaskTurn(ws, t, starter, agentTaskWords(firstNonEmpty(t.DoneBy.Name, "the chat's agent"), "", t))
+		return run(agentTaskWords(firstNonEmpty(t.DoneBy.Name, "the chat's agent"), "", t))
 	}
 	return nil
 }

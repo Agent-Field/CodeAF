@@ -294,7 +294,7 @@ func attachOrg(t *testing.T) (*orgServer, *factoryWire, string) {
 func TestOrgMethodsAreAnnouncedInHello(t *testing.T) {
 	_, wire, _ := attachOrg(t)
 	for _, word := range []string{`"org_teams"`, `"org_workstreams"`, `"org_roles"`, `"org_workstream_nesting"`, `"org_workstream_rules"`,
-		`"org_access"`, `"org_resource"`, `"org_access_batch"`, `"org_access_exact"`, `"org_shares_expect"`, `"org_access_batch_large"`, `"org_activity"`, `"org_profile_appearance"`, `"org_canvas_command"`, `"org_canvas_reply"`} {
+		`"org_access"`, `"org_resource"`, `"org_access_batch"`, `"org_access_exact"`, `"org_shares_expect"`, `"org_access_batch_large"`, `"org_activity"`, `"inbox_marks"`, `"org_profile_appearance"`, `"org_canvas_command"`, `"org_canvas_reply"`} {
 		if !strings.Contains(wire.hello, word) {
 			t.Fatalf("hello lacks %s: %s", word, wire.hello)
 		}

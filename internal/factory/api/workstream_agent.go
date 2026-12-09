@@ -333,7 +333,7 @@ type OrgKeyPut struct {
 // shared.
 //
 //	GET  /v1/workstreams/{id}/tasks/{tid}/work?since=<seq>   -> TaskWork (view)
-//	POST /v1/workstreams/{id}/tasks/{tid}/work/messages TaskSteerNew -> 202 TaskWork (owner or starter: into the run going, or a revision run on a done Afi task)
+//	POST /v1/workstreams/{id}/tasks/{tid}/work/messages TaskSteerNew -> 202 TaskWork (owner or starter: into the run going, a revision run on a done Afi task, or an agent's cut-off work started again with them as its direction)
 //
 // Event, heard by everyone who can see the workstream:
 //
@@ -358,6 +358,11 @@ type TaskWork struct {
 	// CanRevise is whether the caller's words would start a revision run now:
 	// the task is Afi's and done, nothing is working, and they may steer it.
 	CanRevise bool `json:"can_revise,omitempty"`
+	// CanDirect is whether the caller's words would start the cut-off work
+	// again with a direction now: an agent does the task and it was stopped,
+	// interrupted, failed or did not report back, nothing is working, and they
+	// may steer it.
+	CanDirect bool `json:"can_direct,omitempty"`
 	// USD is what every run of this task has spent; absent while nothing has.
 	USD float64 `json:"usd,omitempty"`
 	// Chat is the person's conversation that took the task up itself (marked

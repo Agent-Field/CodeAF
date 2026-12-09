@@ -155,7 +155,29 @@ type WorkstreamPage struct {
 	// different pages never refuse each other; a page's place in the list is
 	// its order.
 	Rev int `json:"rev"`
+	// Format is the newest editor schema the page's live document may hold
+	// (PageFormatOf reads it; 0, kept before formats existed, is
+	// PageFormatFirst). It only ever rises, and only through its own route:
+	// a client whose editor knows an older format would delete the blocks
+	// and marks it does not know and send that deletion to everyone, so the
+	// server refuses its writes to the page (api.FeatureOrgPageFormat).
+	Format int `json:"format,omitempty"`
 }
+
+// The page formats this server knows. PageFormatFirst is every page's until
+// it is raised: paragraphs, headings, lists, code and plain marks.
+// PageFormatNewest adds the rich blocks (tables, callouts and the rest).
+const (
+	PageFormatFirst  = 1
+	PageFormatNewest = 2
+)
+
+// PageFormatOf is p's format, PageFormatFirst for a page that never set one.
+func PageFormatOf(p WorkstreamPage) int { return max(PageFormatFirst, p.Format) }
+
+// DeclaredPageFormat is the format a client says its editor knows, where a
+// client that says nothing knows PageFormatFirst.
+func DeclaredPageFormat(n int) int { return max(PageFormatFirst, n) }
 
 // WorkstreamDecision is one decision a workstream keeps.
 type WorkstreamDecision struct {

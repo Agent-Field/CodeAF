@@ -33,7 +33,7 @@ func (o *wsOrg) forYou(t *testing.T, who, path string) []api.PageCommentThread {
 	return out.Threads
 }
 
-// VIEW READS, EDIT COMMENTS, and the anchor comes back exactly as it was
+// VIEW READS AND NOTHING MORE, and the anchor comes back exactly as it was
 // posted: the server never checks it against the page.
 func TestViewReadsPassageCommentsAndEditWritesThem(t *testing.T) {
 	o, path, page := commentOrg(t, "view")
@@ -56,6 +56,97 @@ func TestViewReadsPassageCommentsAndEditWritesThem(t *testing.T) {
 	o.do(t, "abir", "POST", path+"/comments/"+made.ID+"/seen", -1, nil, 200, &seen)
 	if seen.Unread || len(o.forYou(t, "abir", path)) != 0 {
 		t.Fatalf("seen %+v", seen)
+	}
+}
+
+// A COMMENTER TALKS ON A PAGE (api.FeatureOrgPageCommentVerb). The comment
+// verb starts a thread and replies; whoever started a thread resolves it and
+// opens it again; resolving someone else's thread takes edit. Talking on an
+// archived project is refused, as every change to it is.
+func TestACommenterTalksOnAPageAndResolvesOnlyTheirOwnThread(t *testing.T) {
+	o, path, page := commentOrg(t, "comment")
+	// Each answer is read fresh: a resolved thread read into one that was
+	// open would keep the old resolved.
+	resolve := func(who, thread string, reopen bool, status int) api.PageCommentThread {
+		t.Helper()
+		var got api.PageCommentThread
+		o.do(t, who, "POST", path+"/comments/"+thread+"/resolve", -1, api.PageCommentResolve{Reopen: reopen}, status, &got)
+		return got
+	}
+	var mine, theirs, replied api.PageCommentThread
+	o.do(t, "abir", "POST", path+"/pages/"+page+"/comments", -1, launchPassage, 201, &mine)
+	if len(mine.Comments) != 1 || mine.Comments[0].By.ID != "abir" || mine.Comments[0].By.Kind != "person" {
+		t.Fatalf("abir's thread %+v", mine)
+	}
+	o.do(t, "santosh", "POST", path+"/pages/"+page+"/comments", -1, launchPassage, 201, &theirs)
+	o.do(t, "abir", "POST", path+"/comments/"+theirs.ID+"/reply", -1, api.PageCommentReply{Text: "Friday's"}, 201, &replied)
+	if len(replied.Comments) != 2 || replied.Comments[1].By.ID != "abir" {
+		t.Fatalf("abir's reply %+v", replied)
+	}
+
+	if got := resolve("abir", mine.ID, false, 200); got.Resolved == nil {
+		t.Fatalf("abir did not resolve his own thread: %+v", got)
+	}
+	if got := resolve("abir", mine.ID, true, 200); got.Resolved != nil {
+		t.Fatalf("abir did not open his own thread again: %+v", got)
+	}
+	resolve("abir", theirs.ID, false, 403)
+	// Edit resolves anyone's thread, and its starter still opens it again.
+	if got := resolve("santosh", mine.ID, false, 200); got.Resolved == nil {
+		t.Fatalf("edit did not resolve abir's thread: %+v", got)
+	}
+	if got := resolve("abir", mine.ID, true, 200); got.Resolved != nil {
+		t.Fatalf("abir did not open his thread again after santosh resolved it: %+v", got)
+	}
+	resolve("santosh", theirs.ID, false, 200)
+	resolve("abir", theirs.ID, true, 403)
+
+	o.do(t, "santosh", "DELETE", path, -1, nil, 204, nil)
+	o.do(t, "abir", "POST", path+"/pages/"+page+"/comments", -1, launchPassage, 409, nil)
+	o.do(t, "abir", "POST", path+"/comments/"+mine.ID+"/reply", -1, api.PageCommentReply{Text: "still?"}, 409, nil)
+}
+
+// A REPLY TO A RESOLVED THREAD OPENS IT AGAIN, so it asks what reopening asks:
+// a commenter who did not start someone else's resolved thread is refused and
+// nothing of the reply is kept, while on their own resolved thread a reply
+// still opens it again, and on an open thread anyone who may talk replies.
+func TestACommenterCannotReopenSomeoneElsesThreadByReplying(t *testing.T) {
+	o, path, page := commentOrg(t, "comment")
+	var theirs, mine, got api.PageCommentThread
+	o.do(t, "santosh", "POST", path+"/pages/"+page+"/comments", -1, launchPassage, 201, &theirs)
+	o.do(t, "abir", "POST", path+"/pages/"+page+"/comments", -1, launchPassage, 201, &mine)
+	o.do(t, "santosh", "POST", path+"/comments/"+theirs.ID+"/resolve", -1, api.PageCommentResolve{}, 200, nil)
+	o.do(t, "santosh", "POST", path+"/comments/"+mine.ID+"/resolve", -1, api.PageCommentResolve{}, 200, nil)
+
+	o.do(t, "abir", "POST", path+"/comments/"+theirs.ID+"/reply", -1, api.PageCommentReply{Text: "wait, which build?"}, 403, nil)
+	found := false
+	for _, th := range o.threads(t, "santosh", path, page, "?resolved=1") {
+		if th.ID == theirs.ID {
+			found = true
+			if th.Resolved == nil || len(th.Comments) != 1 {
+				t.Fatalf("a commenter's reply opened santosh's resolved thread or was kept: %+v", th)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("santosh's thread is not listed")
+	}
+
+	o.do(t, "abir", "POST", path+"/comments/"+mine.ID+"/reply", -1, api.PageCommentReply{Text: "one more thing"}, 201, &got)
+	if got.Resolved != nil || len(got.Comments) != 2 {
+		t.Fatalf("abir's reply did not open his own thread again: %+v", got)
+	}
+	// Edit reopens anyone's thread by replying, and an open thread takes a
+	// commenter's reply.
+	var again api.PageCommentThread
+	o.do(t, "santosh", "POST", path+"/comments/"+theirs.ID+"/reply", -1, api.PageCommentReply{Text: "reopening"}, 201, &again)
+	if again.Resolved != nil {
+		t.Fatalf("an editor's reply did not open the thread again: %+v", again)
+	}
+	var last api.PageCommentThread
+	o.do(t, "abir", "POST", path+"/comments/"+theirs.ID+"/reply", -1, api.PageCommentReply{Text: "Friday's"}, 201, &last)
+	if len(last.Comments) != 3 || last.Resolved != nil {
+		t.Fatalf("abir's reply on the open thread: %+v", last)
 	}
 }
 

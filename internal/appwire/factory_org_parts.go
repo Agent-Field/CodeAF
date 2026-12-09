@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── A WORKSTREAM'S PARTS ON AN ORGANIZATION'S SERVER ───────────────────────
@@ -23,6 +25,24 @@ import (
 
 // FeatureOrgWorkstreamParts is the hello word for the methods below.
 const FeatureOrgWorkstreamParts = "org_workstream_parts"
+
+// FeatureOrgPageSuggestComment is the hello word for
+// factory.org_workstream_page_suggest, a person's suggested edit on a page
+// made with the comment verb, and for the author's withdrawal of their own
+// suggestion through factory.org_workstream_suggestion_update
+// (api.FeatureOrgPageSuggestComment). A client offers both only where hello
+// and the server's features say this word; an older server answers the
+// route 404.
+const FeatureOrgPageSuggestComment = api.FeatureOrgPageSuggestComment
+
+// FeatureOrgPageFormat is the hello word for a page's format
+// (api.FeatureOrgPageFormat): factory.org_workstream_page_format raises it,
+// format rides on factory.org_doc_read, _send and _snapshot and on a page's
+// snapshot and restore, and pages, document reads and versions answer it. An
+// engine from before it drops format on the way, and a server from before
+// it refuses format on a version's save or restore, so a client sends it
+// only where hello and the server's features both say this word.
+const FeatureOrgPageFormat = api.FeatureOrgPageFormat
 
 // ── answers ──
 
@@ -46,6 +66,9 @@ type OrgPageVersion struct {
 	// because the page had a live document to write into, and not restored
 	// since. Restoring it applies them. Absent on every version the page held.
 	Kept bool `json:"kept,omitempty"`
+	// Format is the PAGE's format now (FeatureOrgPageFormat), on the answer
+	// to a snapshot, a restore and one version read whole.
+	Format int `json:"format,omitempty"`
 }
 
 // OrgPageVersions is a page's versions, newest first.
@@ -55,6 +78,16 @@ type OrgPageVersion struct {
 type OrgPageVersions struct {
 	Versions    []OrgPageVersion `json:"versions"`
 	LiveVersion int              `json:"live_version,omitempty"`
+	// Format is the page's format now (FeatureOrgPageFormat).
+	Format int `json:"format,omitempty"`
+}
+
+// OrgPageFormat is factory.org_workstream_page_format's answer: the page's
+// format after the call.
+type OrgPageFormat struct {
+	WorkstreamID string `json:"workstream_id"`
+	PageID       string `json:"page_id"`
+	Format       int    `json:"format"`
 }
 
 // OrgWorkstreamPlan is a workstream's plan (the desk's own object, or null)
@@ -119,7 +152,8 @@ type OrgPageVersionParams struct {
 }
 
 // OrgPageSnapshotParams saves a version of a page: its words, the live
-// document's state, and why ("idle" or "manual").
+// document's state, and why ("idle" or "manual"). Format is the page format
+// the saver's editor knows (FeatureOrgPageFormat), sent only when set.
 type OrgPageSnapshotParams struct {
 	OrgConn
 	ID     string `json:"id"`
@@ -127,6 +161,23 @@ type OrgPageSnapshotParams struct {
 	BodyMD string `json:"body_md"`
 	State  []byte `json:"state,omitempty"`
 	Reason string `json:"reason"`
+	Format int    `json:"format,omitempty"`
+}
+
+// OrgPageRestoreParams brings one version of one page back. Format is as on
+// a snapshot.
+type OrgPageRestoreParams struct {
+	OrgPageVersionParams
+	Format int `json:"format,omitempty"`
+}
+
+// OrgPageFormatParams raises one page's format; the server never lowers it
+// and refuses one it does not know.
+type OrgPageFormatParams struct {
+	OrgConn
+	WorkstreamID string `json:"workstream_id"`
+	PageID       string `json:"page_id"`
+	Format       int    `json:"format"`
 }
 
 // OrgPlanSetParams replaces the plan, guarded by the plan's rev (0 for the
@@ -158,6 +209,26 @@ type OrgSuggestionAddParams struct {
 	OrgConn
 	ID         string          `json:"id"`
 	Suggestion json.RawMessage `json:"suggestion"`
+}
+
+// OrgPageSuggestEdit is one exact quote of the page's words as the person
+// reads them, and the words that would replace them ("" deletes them).
+type OrgPageSuggestEdit struct {
+	Find    string `json:"find"`
+	Replace string `json:"replace"`
+	Why     string `json:"why,omitempty"`
+}
+
+// OrgPageSuggestParams is a person's suggested edit on one page: why (a note,
+// may be left out), the document's rev they read when known, and 1 to 50
+// edits.
+type OrgPageSuggestParams struct {
+	OrgConn
+	ID          string               `json:"id"`
+	Page        string               `json:"page"`
+	Why         string               `json:"why,omitempty"`
+	BaseVersion int                  `json:"base_version,omitempty"`
+	Edits       []OrgPageSuggestEdit `json:"edits"`
 }
 
 // OrgWakeUpdateParams and OrgSuggestionUpdateParams merge into one, one level
@@ -224,6 +295,8 @@ func withFactoryOrgPartsFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgWorkstreamParts)
+		hello = withFeature(hello, FeatureOrgPageSuggestComment)
+		hello = withFeature(hello, FeatureOrgPageFormat)
 	}
 	return hello
 }
@@ -295,14 +368,18 @@ func init() {
 		if p.Reason != "idle" && p.Reason != "manual" {
 			return OrgRequest{}, Errorf(CodeBadParams, `reason must be "idle" or "manual"`)
 		}
+		if err := orgDocFormat(p.Format); err != nil {
+			return OrgRequest{}, err
+		}
 		body := struct {
 			BodyMD string `json:"body_md"`
 			State  []byte `json:"state,omitempty"`
 			Reason string `json:"reason"`
-		}{p.BodyMD, p.State, p.Reason}
+			Format int    `json:"format,omitempty"`
+		}{p.BodyMD, p.State, p.Reason, p.Format}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/versions", Body: body}, nil
 	})
-	methods["factory.org_workstream_page_restore"] = orgMethod[OrgPageVersionParams, OrgPageVersion]("factory.org_workstream_page_restore", func(p OrgPageVersionParams) (OrgRequest, error) {
+	methods["factory.org_workstream_page_restore"] = orgMethod[OrgPageRestoreParams, OrgPageVersion]("factory.org_workstream_page_restore", func(p OrgPageRestoreParams) (OrgRequest, error) {
 		path, err := orgPagePath(p.ID, p.Page)
 		if err != nil {
 			return OrgRequest{}, err
@@ -310,7 +387,29 @@ func init() {
 		if p.Version < 1 {
 			return OrgRequest{}, Errorf(CodeBadParams, "version is required")
 		}
-		return OrgRequest{Method: http.MethodPost, Path: path + "/restore", Body: map[string]int{"version": p.Version}}, nil
+		if err := orgDocFormat(p.Format); err != nil {
+			return OrgRequest{}, err
+		}
+		body := struct {
+			Version int `json:"version"`
+			Format  int `json:"format,omitempty"`
+		}{p.Version, p.Format}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/restore", Body: body}, nil
+	})
+	methods["factory.org_workstream_page_format"] = orgMethod[OrgPageFormatParams, OrgPageFormat]("factory.org_workstream_page_format", func(p OrgPageFormatParams) (OrgRequest, error) {
+		ws, err := orgSegment("workstream_id", p.WorkstreamID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		page, err := orgSegment("page_id", p.PageID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		path := "/v1/workstreams/" + url.PathEscape(ws) + "/pages/" + url.PathEscape(page)
+		if p.Format < 1 {
+			return OrgRequest{}, Errorf(CodeBadParams, "format is the page format to raise it to, 1 or more")
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/format", Body: api.PageFormatSet{Format: p.Format}}, nil
 	})
 
 	// plan
@@ -385,6 +484,32 @@ func init() {
 		}
 		s, err := orgObject("suggestion", p.Suggestion)
 		return OrgRequest{Method: http.MethodPost, Path: path + "/suggestions", Body: s}, err
+	}), raw)
+	methods["factory.org_workstream_page_suggest"] = filled(orgMethod[OrgPageSuggestParams, json.RawMessage]("factory.org_workstream_page_suggest", func(p OrgPageSuggestParams) (OrgRequest, error) {
+		path, err := orgPagePath(p.ID, p.Page)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if len(p.Edits) == 0 || len(p.Edits) > api.PageSuggestionEditsMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "a suggestion has 1 to %d edits", api.PageSuggestionEditsMost)
+		}
+		if p.BaseVersion < 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "base_version is the document's rev read, 0 or more")
+		}
+		edits := make([]api.PageSuggestionEdit, 0, len(p.Edits))
+		for _, e := range p.Edits {
+			switch {
+			case strings.TrimSpace(e.Find) == "" || len(e.Find) > api.PageSuggestionFindMost:
+				return OrgRequest{}, Errorf(CodeBadParams, "each edit quotes 1–%d bytes of the page's words in find", api.PageSuggestionFindMost)
+			case len(e.Replace) > api.PageSuggestionReplaceMost:
+				return OrgRequest{}, Errorf(CodeBadParams, "an edit's replace is at most %d bytes", api.PageSuggestionReplaceMost)
+			case e.Find == e.Replace:
+				return OrgRequest{}, Errorf(CodeBadParams, "an edit changes nothing when its replace is the same as its find")
+			}
+			edits = append(edits, api.PageSuggestionEdit{Find: e.Find, Replace: e.Replace, Why: strings.TrimSpace(e.Why)})
+		}
+		body := api.PageSuggestionNew{Why: strings.TrimSpace(p.Why), BaseVersion: p.BaseVersion, Edits: edits}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/suggestions", Body: body}, nil
 	}), raw)
 	methods["factory.org_workstream_suggestion_update"] = filled(orgMethod[OrgSuggestionUpdateParams, json.RawMessage]("factory.org_workstream_suggestion_update", func(p OrgSuggestionUpdateParams) (OrgRequest, error) {
 		path, err := orgWorkstreamPath(p.ID)

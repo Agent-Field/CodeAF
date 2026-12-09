@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,8 +45,9 @@ func (o *wsOrg) taskWorkHeard(t *testing.T, who string) []api.TaskWorkEvent {
 // everyone who can see the workstream reads the run's lines live and later;
 // the owner who started it steers it, the words reach the run and everyone
 // reads them; someone who can see but neither owns nor started it has no
-// steer; someone who cannot see the workstream hears nothing; and with no run
-// going a steer is refused, not lost.
+// steer; someone who cannot see the workstream hears nothing; and once the run
+// has ended there is nothing to steer: the task it left failed offers its
+// owner a new direction instead.
 func TestATasksWorkingConversationIsSharedAndItsOwnerSteersIt(t *testing.T) {
 	o := newWSOrg(t)
 	_, _, pricing, _ := o.orgScene(t)
@@ -122,10 +124,13 @@ func TestATasksWorkingConversationIsSharedAndItsOwnerSteersIt(t *testing.T) {
 	if after.State != api.AgentIdle || after.CanSteer {
 		t.Fatalf("after the run: %+v", after)
 	}
-	var refused map[string]string
-	o.do(t, "mia", "POST", path+"/messages", -1, api.TaskSteerNew{Text: "one more thing"}, 409, &refused)
-	if refused["reason"] != "idle" {
-		t.Fatalf("a steer with nothing working = %v", refused)
+	// The run ended without saying the task was done, so the task failed and
+	// there is no run to steer: the owner's words would start the work again
+	// with a new direction instead (TestACutOffTaskStartsAgainWithANewDirection).
+	var owners api.TaskWork
+	o.do(t, "mia", "GET", path, -1, nil, 200, &owners)
+	if failed, _ := mia.task(ctx, made.Task.ID); failed.State != factory.TaskFailed || owners.CanSteer || !owners.CanDirect {
+		t.Fatalf("after the run the task is %q and mia reads %+v", failed.State, owners)
 	}
 
 	// Everyone who can see it heard it live; whoever cannot heard nothing; and
@@ -218,5 +223,154 @@ func TestADoneTaskIsRevisedNotReopened(t *testing.T) {
 	o.do(t, "mia", "GET", base+"/work", -1, nil, 200, &after)
 	if after.USD < 0.019 || after.State != api.AgentIdle {
 		t.Fatalf("after two revisions: %+v", after)
+	}
+}
+
+// CUT-OFF WORK STARTS AGAIN WITH A NEW DIRECTION (Change direction). Before,
+// words typed on an agent's task whose run was stopped or cut off answered 409
+// idle: nothing was working to hear them. Now the owner's words start the work
+// again with them as its direction, the way a Start does: the task says
+// running once Afi took it, the run is told the words, and the conversation
+// shows them first. Someone who may not steer it is refused and nothing
+// changes; a start Afi cannot take keeps nothing and says why; a run that
+// ended failed takes a direction too; and a task that never started, or one a
+// person does, is still idle.
+func TestACutOffTaskStartsAgainWithANewDirection(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	asked := make(chan AgentTurn, 4)
+	release := make(chan struct{}, 4)
+	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		asked <- turn
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return AgentTurnEnd{}, nil
+	})
+	lines := func(w api.TaskWork) []string {
+		var out []string
+		for _, e := range w.Entries {
+			out = append(out, e.Kind+":"+e.By+":"+e.Text)
+		}
+		return out
+	}
+	published := func(task string, rev int) int {
+		t.Helper()
+		events, _, err := live.Read(o.st.Root())
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range events {
+			var body api.WorkstreamEvent
+			if e.Kind == api.EventWorkstreamChanged && json.Unmarshal(e.Data, &body) == nil && body.Part == api.PartTasks && body.PartID == task && body.Rev == rev {
+				n++
+			}
+		}
+		return n
+	}
+
+	// santosh starts Afi on the notes, then stops it.
+	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
+	notes := o.task(t, "santosh", path, api.TaskCreate{Title: "Draft the notes", Request: "Two paragraphs.", DoneBy: afi})
+	var running, stopped api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+notes.ID, notes.Rev, map[string]any{"state": "running"}, 200, &running)
+	<-asked
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+notes.ID, running.Rev, map[string]any{"state": "stopped"}, 200, &stopped)
+	o.settle()
+	work := path + "/tasks/" + notes.ID + "/work"
+
+	// The owner reads that their words would start it again; abir, who edits
+	// the workstream but neither owns the task nor started it, does not.
+	var wire map[string]any
+	o.do(t, "santosh", "GET", work, -1, nil, 200, &wire)
+	if wire["can_direct"] != true || wire["can_steer"] != false || wire["can_revise"] != nil {
+		t.Fatalf("the owner of a stopped Afi task reads %v", wire)
+	}
+	var before, theirs api.TaskWork
+	o.do(t, "santosh", "GET", work, -1, nil, 200, &before)
+	o.do(t, "abir", "GET", work, -1, nil, 200, &theirs)
+	if theirs.CanDirect || theirs.Steerer {
+		t.Fatalf("abir reads %+v", theirs)
+	}
+	unchanged := func(when string, seq int) {
+		t.Helper()
+		var now api.TaskWork
+		o.do(t, "santosh", "GET", work, -1, nil, 200, &now)
+		got := o.one(t, path, notes.ID)
+		if got.State != factory.TaskStopped || got.Rev != stopped.Rev || now.Seq != seq || o.h.taskTurnRunning(got.WS, got.ID) {
+			t.Fatalf("%s: the task is %q at rev %d (want %d), its conversation at seq %d (want %d)", when, got.State, got.Rev, stopped.Rev, now.Seq, seq)
+		}
+	}
+
+	// abir's words are refused, and nothing changes.
+	o.do(t, "abir", "POST", work+"/messages", -1, api.TaskSteerNew{Text: "make it longer"}, 403, nil)
+	unchanged("after abir's words", before.Seq)
+
+	// A start Afi cannot take keeps nothing, and the conversation says why.
+	var pause api.ProjectAgentPause
+	o.do(t, "santosh", "GET", path+"/agent-pause", -1, nil, 200, &pause)
+	o.do(t, "santosh", "PUT", path+"/agent-pause", pause.Rev, map[string]bool{"paused": true}, 200, &pause)
+	o.do(t, "santosh", "POST", work+"/messages", -1, api.TaskSteerNew{Text: "start with the dates"}, 409, nil)
+	unchanged("after a start Afi could not take", before.Seq+2)
+	var refused api.TaskWork
+	o.do(t, "santosh", "GET", work, -1, nil, 200, &refused)
+	if got := lines(refused); len(got) < 2 || got[len(got)-2] != "person:santosh:start with the dates" || got[len(got)-1] != "note::Afi could not start: "+errAgentPaused.Error() {
+		t.Fatalf("after the refused start the conversation reads %q", got)
+	}
+	o.do(t, "santosh", "PUT", path+"/agent-pause", pause.Rev, map[string]bool{"paused": false}, 200, nil)
+
+	// The owner's words start it again, with them as its direction.
+	var answer api.TaskWork
+	o.do(t, "santosh", "POST", work+"/messages", -1, api.TaskSteerNew{Text: "Use the shorter title"}, 202, &answer)
+	turn := <-asked
+	if want := "Draft the notes\n\nTwo paragraphs.\n\nsantosh gives a new direction: Use the shorter title\n\nGo on with this task from where it stopped, following this direction."; turn.Asker != "santosh" || !strings.HasPrefix(turn.Text, want) {
+		t.Fatalf("Afi was asked %q by %q", turn.Text, turn.Asker)
+	}
+	if !slices.Contains(turn.LeashWords, "Use the shorter title") {
+		t.Fatalf("the run may not follow an address in the words the person typed: %q", turn.LeashWords)
+	}
+	if got := o.one(t, path, notes.ID); got.State != factory.TaskRunning || got.Rev != stopped.Rev+1 || published(notes.ID, got.Rev) != 1 {
+		t.Fatalf("the directed task is %q at rev %d (want %d), published %d times", got.State, got.Rev, stopped.Rev+1, published(notes.ID, got.Rev))
+	}
+	if answer.CanDirect || !answer.Steerer || !slices.Contains(lines(answer), "person:santosh:Use the shorter title") {
+		t.Fatalf("the answer reads %+v", answer)
+	}
+	var directed api.TaskWork
+	o.do(t, "santosh", "GET", work, -1, nil, 200, &directed)
+	if got := lines(directed); len(got) < 2 || got[len(got)-2] != "person:santosh:Use the shorter title" || got[len(got)-1] != "note:santosh:Started by santosh" {
+		t.Fatalf("the directed run's conversation reads %q", got)
+	}
+
+	// A run that ended failed takes a direction too.
+	release <- struct{}{}
+	o.settle()
+	if got := o.one(t, path, notes.ID); got.State != factory.TaskFailed {
+		t.Fatalf("the run that wrote nothing left the task %q", got.State)
+	}
+	var failed api.TaskWork
+	o.do(t, "santosh", "GET", work, -1, nil, 200, &failed)
+	if !failed.CanDirect || failed.CanRevise {
+		t.Fatalf("the owner of a failed Afi task reads %+v", failed)
+	}
+	o.do(t, "santosh", "POST", work+"/messages", -1, api.TaskSteerNew{Text: "Try a list instead"}, 202, nil)
+	if turn := <-asked; !strings.Contains(turn.Text, "santosh gives a new direction: Try a list instead") {
+		t.Fatalf("Afi was asked %q", turn.Text)
+	}
+	release <- struct{}{}
+	o.settle()
+
+	// A task that never started is still idle, and so is one a person does.
+	later := o.task(t, "santosh", path, api.TaskCreate{Title: "Pick the image", DoneBy: afi})
+	sign := o.task(t, "santosh", path, api.TaskCreate{Title: "Sign the form", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh", Name: "santosh"}})
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+sign.ID, sign.Rev, map[string]any{"state": "stopped"}, 200, nil)
+	for _, idle := range []api.WorkstreamTask{later, sign} {
+		var read api.TaskWork
+		o.do(t, "santosh", "GET", path+"/tasks/"+idle.ID+"/work", -1, nil, 200, &read)
+		var answer map[string]string
+		o.do(t, "santosh", "POST", path+"/tasks/"+idle.ID+"/work/messages", -1, api.TaskSteerNew{Text: "go on"}, 409, &answer)
+		if read.CanDirect || answer["reason"] != "idle" {
+			t.Fatalf("%s reads %+v and answers %v", idle.Title, read, answer)
+		}
 	}
 }

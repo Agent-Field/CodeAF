@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,12 +61,14 @@ var (
 	errWorkstreamNoWrite   = errors.New("only its owner and those it is shared with for edit can change this workstream")
 	errWorkstreamNoComment = errors.New("you can read this workstream but not comment on it: ask its owner for a role with Comment")
 	errWorkstreamNoFull    = errors.New("only its owner and those it is shared with for full access can archive this workstream")
+	errWorkstreamNoRename  = errors.New("only someone who can manage this project can rename it: ask its owner for full access")
 	errWorkstreamNoGovern  = errors.New("only its owner, its owning team or the operator can change who owns or sees this workstream")
 )
 
 func (h *Handler) workstreamRoutes() {
 	h.projectTemplateRoutes()
 	h.route("/v1/profile/activity", map[string]http.HandlerFunc{http.MethodGet: h.activityFeed, http.MethodPost: h.updateActivity})
+	h.route("/v1/profile/inbox-marks", map[string]http.HandlerFunc{http.MethodGet: h.inboxMarks, http.MethodPost: h.setInboxMarks})
 	h.route("/v1/work", map[string]http.HandlerFunc{http.MethodGet: h.workHome})
 	h.route("/v1/workstreams/{id}/overview", map[string]http.HandlerFunc{http.MethodGet: h.workOverview})
 	h.route("/v1/workstreams", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreams, http.MethodPost: h.createWorkstream})
@@ -108,6 +111,11 @@ func (v Viewer) canSee(w factory.OrgWorkstream) bool {
 }
 func (v Viewer) canWrite(w factory.OrgWorkstream) bool {
 	return can(v, workstreamItem(w), factory.RoleEdit)
+}
+
+// canManage is the manage verb on a workstream: what renames it.
+func (v Viewer) canManage(w factory.OrgWorkstream) bool {
+	return can(v, workstreamItem(w), acl.VerbManage)
 }
 
 // canComment is the comment verb on a workstream: a role with Comment may add a
@@ -356,7 +364,7 @@ func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workst
 		BudgetUSD:         ws.BudgetUSD,
 		SpendUSD:          spend[ws.ID],
 		Purpose:           ws.Purpose,
-		Pages:             nonNil(ws.Pages),
+		Pages:             pagesWire(ws.Pages),
 		Decisions:         nameDecisions(nonNil(ws.Decisions), nameOf),
 		Sources:           nonNil(ws.Sources),
 		Links:             nonNil(ws.Links),
@@ -624,8 +632,7 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 	if ws.Space && (body.Name != nil || body.Appearance != nil || body.Stage != nil || body.Rules != nil || body.Steward != nil || body.Parent != nil || body.BudgetUSD != nil || body.ReviewOn != nil) && h.spaceRefused(w, ws) {
 		return
 	}
-	if !v.canWrite(ws) {
-		h.fail(w, http.StatusForbidden, errWorkstreamNoWrite.Error())
+	if h.workstreamRefused(w, patchAllowed(v, ws, body)) {
 		return
 	}
 	if body.FoldInto != "" || body.Unfold != "" {
@@ -640,8 +647,8 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return nil, errWorkstreamGone
 		}
-		if !v.canWrite(cur) {
-			return nil, errWorkstreamNoWrite
+		if err := patchAllowed(v, cur, body); err != nil {
+			return nil, err
 		}
 		if cur.Rev != rev {
 			return nil, errWorkstreamStale
@@ -732,6 +739,25 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 		h.publishWorkstreamRules(saved[ws.ID], h.orgActor(r))
 	}
 	h.writeWorkstream(w, http.StatusOK, saved[ws.ID], v)
+}
+
+// patchAllowed is the refusal a patch of cur meets from v, or nil. A NEW NAME
+// TAKES MANAGE (api.FeatureOrgRenameManage): edit changes the purpose, the
+// look, the pages and the rest, and only someone who manages the project
+// renames it. A patch of the name alone needs manage and not edit; a patch of
+// anything else needs edit, and manage too when it also changes the name. A
+// name sent as it already reads is no rename, so a client that sends the
+// whole form with the purpose changed is not refused for it.
+func patchAllowed(v wsViewer, cur factory.OrgWorkstream, body api.WorkstreamPatch) error {
+	if body.Name != nil && strings.TrimSpace(*body.Name) != cur.Name && !v.canManage(cur) {
+		return errWorkstreamNoRename
+	}
+	rest := body
+	rest.Name = nil
+	if v.canWrite(cur) || reflect.DeepEqual(rest, api.WorkstreamPatch{}) && v.canManage(cur) {
+		return nil
+	}
+	return errWorkstreamNoWrite
 }
 
 // These choices match the desk's icon names and ProjectMark tones.
@@ -1095,7 +1121,7 @@ func (h *Handler) workstreamRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errWorkstreamGone):
 		h.fail(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errWorkstreamNoWrite), errors.Is(err, errWorkstreamNoGovern), errors.Is(err, errWorkstreamNoFull), errors.Is(err, errNotSteward):
+	case errors.Is(err, errWorkstreamNoWrite), errors.Is(err, errWorkstreamNoGovern), errors.Is(err, errWorkstreamNoFull), errors.Is(err, errNotSteward), errors.Is(err, errWorkstreamNoRename):
 		h.fail(w, http.StatusForbidden, err.Error())
 	case errors.As(err, new(workstreamInvalid)), errors.Is(err, errLinkUnknown):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
@@ -1320,6 +1346,11 @@ func stampPages(next, before []factory.WorkstreamPage, who string, now time.Time
 	out := slices.Clone(next)
 	for i, p := range out {
 		was, ok := old[p.ID]
+		if ok {
+			// A page's format moves only through its own route
+			// (workstream_page_format.go): a patch never lowers it.
+			out[i].Format = was.Format
+		}
 		if ok && was.Title == p.Title && was.BodyMD == p.BodyMD && was.Parent == p.Parent && was.Kind == p.Kind {
 			out[i].UpdatedAt, out[i].UpdatedBy = was.UpdatedAt, was.UpdatedBy
 			continue
@@ -1375,6 +1406,9 @@ func cleanWorkstream(ws *factory.OrgWorkstream, who string, now time.Time) error
 		}
 		if p.UpdatedAt == "" {
 			p.UpdatedAt, p.UpdatedBy = stamp, who
+		}
+		if p.Format < 0 || p.Format > factory.PageFormatNewest {
+			return invalidf("a page's format is %d to %d", factory.PageFormatFirst, factory.PageFormatNewest)
 		}
 	}
 	for _, p := range ws.Pages {

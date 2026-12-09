@@ -2,6 +2,7 @@ package factory
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,6 +134,50 @@ func TestAConflictAsksTheDecisionsMaker(t *testing.T) {
 	keep, err := AnswerTask(ch.Task, ch.Task.Asks[0].ID, ConflictKeep, "", TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, Standin{}, taskIDs(), taskNow)
 	if err != nil || len(keep.Decisions) != 0 {
 		t.Fatalf("keeping the decision recorded %+v (%v)", keep.Decisions, err)
+	}
+}
+
+// A CONFLICT MET AGAIN AFTER THE TASK WENT ON ASKS AFRESH (desk review A10-1):
+// stopped or handed on with the question unanswered, then started again, the
+// same decision pauses the run with a fresh question; a done task stays done.
+func TestAConflictMetAgainAfterTheTaskWentOnAsksAfresh(t *testing.T) {
+	d := newDecision("dc_1", "No price change in 2.4", PersonRef{ID: "priya", Name: "Priya"}, nil, taskNow)
+	afi := TaskEventBy{Kind: TaskByAfi, Name: "Afi"}
+	task := afiTask("tk_1", "marco")
+	task.State = TaskRunning
+	first, _ := RaiseConflict(task, d, "It announces $5.99", afi, taskIDs(), taskNow)
+	went := first.Task
+	went.State = TaskRunning
+	later := taskNow.Add(time.Minute)
+	again, err := RaiseConflict(went, d, "It announces $6.49", afi, taskIDs(), later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Task.State != TaskNeeds || len(again.Task.Asks) != 1 || again.Task.Rev != went.Rev+1 || len(again.Events) != 1 {
+		t.Fatalf("met again = %s, %d asks, rev %d, %d events", again.Task.State, len(again.Task.Asks), again.Task.Rev, len(again.Events))
+	}
+	if fresh := again.Task.Asks[0]; fresh.ID == first.Task.Asks[0].ID || !strings.Contains(fresh.Detail, "$6.49") || fresh.Decider.ID != "priya" {
+		t.Fatalf("the fresh question = %+v", fresh)
+	}
+	if _, err := AnswerTask(again.Task, again.Task.Asks[0].ID, ConflictKeep, "", TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, Standin{}, taskIDs(), later); err != nil {
+		t.Fatalf("the decider could not answer the fresh question: %v", err)
+	}
+	// Passed to Lena with Marco's view: the fresh question goes to Lena and
+	// keeps Marco's view (desk review A11-3).
+	passed := first.Task
+	lena := PersonRef{ID: "lena", Name: "Lena"}
+	passed.Asks = slices.Clone(passed.Asks)
+	passed.Asks[0].Decider = &lena
+	passed.Asks[0].Views = []TaskView{{By: PersonRef{ID: "marco", Name: "Marco"}, Text: "Support asked for it", At: "t"}}
+	passed.State = TaskRunning
+	kept, _ := RaiseConflict(passed, d, "", afi, taskIDs(), later)
+	if fresh := kept.Task.Asks[0]; len(kept.Task.Asks) != 1 || fresh.Decider.ID != "lena" || len(fresh.Views) != 1 || fresh.Views[0].By.ID != "marco" || !strings.Contains(kept.Events[0].Text, "(Priya's decision), so Lena is asked") {
+		t.Fatalf("the passed question came back as %+v / %q", fresh, kept.Events[0].Text)
+	}
+	done := first.Task
+	done.State = TaskDone
+	if still, _ := RaiseConflict(done, d, "", afi, taskIDs(), taskNow); still.Task.State != TaskDone || still.Task.Rev != done.Rev || len(still.Events) != 0 {
+		t.Fatalf("a done task was reopened: %s rev %d", still.Task.State, still.Task.Rev)
 	}
 }
 

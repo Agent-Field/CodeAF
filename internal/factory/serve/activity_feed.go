@@ -53,6 +53,10 @@ func (h *Handler) activityFeed(w http.ResponseWriter, r *http.Request) {
 		if _, err := h.config.Store.PruneActivity(floor); h.failed(w, err) {
 			return
 		}
+		// For you's marks age out with the notices they were made on.
+		if _, err := h.config.Store.PruneInboxMarks(floor); h.failed(w, err) {
+			return
+		}
 		notices, err := h.taskActivity(r, v, all, floor)
 		if h.failed(w, err) {
 			return

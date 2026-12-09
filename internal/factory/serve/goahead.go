@@ -67,11 +67,19 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		out.Features = append(out.Features, api.FeatureOrgAccessBatch, api.FeatureOrgAccessExact,
 			api.FeatureOrgAccessBatchLarge, api.FeatureOrgSharesExpect)
 	}
-	// A person's activity history and profile appearance are an
+	// A person's activity history, For you's marks and profile appearance are an
 	// organization's (api/org_features.go), and a canvas command line needs
 	// canvas-core beside the store.
 	if h.spacesServed() {
-		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureOrgProfileAppearance, api.FeatureOrgChatPayer)
+		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance, api.FeatureOrgChatPayer)
+		// What a project's pages let each role do (workstream_page_comments.go).
+		out.Features = append(out.Features, api.FeatureOrgPageCommentVerb)
+		// A new project name takes manage (workstreams.go patchAllowed).
+		out.Features = append(out.Features, api.FeatureOrgRenameManage)
+		// A commenter's suggested edit (workstream_page_suggestions.go).
+		out.Features = append(out.Features, api.FeatureOrgPageSuggestComment)
+		// A page's format gate (workstream_page_format.go).
+		out.Features = append(out.Features, api.FeatureOrgPageFormat)
 		// A chat is filed in a project only where chats run on this server.
 		if h.config.Hosted != nil && h.config.Hosted.state != nil {
 			// A first message held to its project, and a create safe to send

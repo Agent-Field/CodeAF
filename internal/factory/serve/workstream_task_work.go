@@ -40,6 +40,13 @@ import (
 // it; anyone who can edit may take it, which steers the run going or starts a
 // revision with the comment's words (org-space DESIGN §11.5).
 //
+// CUT-OFF WORK STARTS AGAIN WITH A NEW DIRECTION. With no run going, the
+// owner's (or the last starter's) words to an agent's task that was stopped,
+// interrupted, failed or did not report back start its doer again, told to go
+// on from where it stopped and follow them (Change direction). It is a Start:
+// the task says running only once the doer took it, and a start the doer
+// cannot take keeps nothing and says why in the conversation.
+//
 // AFI'S PANE AND A PERSON'S OWN CHATS STAY PRIVATE. Only a task's run is
 // shared; the per-person conversations in workstream_agent.go are untouched.
 
@@ -262,6 +269,76 @@ func (h *Handler) startRevision(ws factory.OrgWorkstream, t factory.WorkstreamTa
 	return h.startTaskRunTyped(ws, t, starter, revisionWords(t, starter, words), words, 0, false)
 }
 
+// directable is whether t's work starts again with a new direction: an agent
+// does it, and its work was stopped, interrupted, failed or did not report
+// back.
+func directable(t factory.WorkstreamTask) bool {
+	if !factory.AgentDoes(t) {
+		return false
+	}
+	switch t.State {
+	case factory.TaskStopped, factory.TaskInterrupted, factory.TaskFailed, factory.TaskNoReport:
+		return true
+	}
+	return false
+}
+
+// directionWords is what the doer is told after its usual start words when a
+// person's words start its cut-off work again.
+func directionWords(who, words string) string {
+	return "\n\n" + firstNonEmpty(who, "Someone") + " gives a new direction: " + strings.TrimSpace(words) +
+		"\n\nGo on with this task from where it stopped, following this direction."
+}
+
+// startDirected starts seen's cut-off work again as starter, with words as
+// its new direction, the way a Start does (startTask): one task write marks
+// it running and wakes its doer, so the task says running only once the doer
+// took it, and a start the doer cannot take keeps nothing. seen is the task
+// the caller's checks read; one that changed since is refused as stale.
+func (h *Handler) startDirected(r *http.Request, ws factory.OrgWorkstream, v wsViewer, seen factory.WorkstreamTask, starter, words string) (factory.WorkstreamTask, error) {
+	jobs, err := h.workstreamJobs(r, ws)
+	if err != nil {
+		return seen, err
+	}
+	running := factory.TaskRunning
+	var out factory.TaskChange
+	woke := false
+	err = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+		all, err := readTasksIn(tw, ws, jobs)
+		if err != nil {
+			return err
+		}
+		t, found := findTask(all, seen.ID)
+		if !found {
+			return store.ErrTaskGone
+		}
+		if t.Rev != seen.Rev {
+			return store.ErrTaskStale
+		}
+		out, err = factory.ApplyPatch(t, factory.TaskPatch{State: &running}, taskActor(v, ws), h.taskBy(r, v), all, h.newTaskID("te_"), h.clock().UTC())
+		if err != nil {
+			return err
+		}
+		if err := keepTask(tw, out.Task, t.Rev); err != nil {
+			return err
+		}
+		if err := tw.Append(ws.ID, out.Events...); err != nil {
+			return err
+		}
+		woke = true
+		return h.wakeTaskDoerWith(ws, out.Task, starter, directionWords(starter, words), words)
+	})
+	if woke && err != nil && !wakeRefused(err) {
+		// The write failed after the doer took the task: nothing says it is
+		// running, so nothing may be.
+		h.stopTaskTurn(ws.ID, seen.ID)
+	}
+	if err != nil {
+		return seen, err
+	}
+	return out.Task, nil
+}
+
 // requestLike is a comment that asks the doer for a change: it opens with a
 // verb of change or a polite ask, or says "can you" or "please" anywhere.
 var requestLike = regexp.MustCompile(`(?i)^\s*(please|can you|could you|would you|can we|could we|add|change|make|use|remove|drop|rewrite|reword|shorten|lengthen|cut|fix|include|swap|replace|update|try|give|tighten|split|merge|turn|move|rename)\b|\b(can|could|would) you\b|\bplease\b`)
@@ -374,6 +451,7 @@ func (h *Handler) taskWorkWire(ws factory.OrgWorkstream, v wsViewer, t factory.W
 	open := ws.ArchivedAt == nil && v.canWrite(ws)
 	out.CanSteer = out.Steerer && going && open
 	out.CanRevise = out.Steerer && !going && open && revisable(t) && h.serverAgentServed()
+	out.CanDirect = out.Steerer && !going && open && directable(t) && h.serverAgentServed()
 	chat, chatSteer := h.taskChatWire(ws, v, key, since)
 	out.Chat = chat
 	if chatSteer && !going && open && t.State == factory.TaskRunning {
@@ -401,7 +479,9 @@ func (h *Handler) getTaskWork(w http.ResponseWriter, r *http.Request) {
 // postTaskSteer is POST /v1/workstreams/{id}/tasks/{tid}/work/messages: the
 // task's owner, or whoever started its run, steers the run that is going.
 // The words are a line of the conversation everyone reads, and reach the
-// agent at its next step. The answer is 202 with the conversation.
+// agent at its next step. With no run going, they start a revision run on a
+// done Afi task, or start an agent's cut-off work again as its new direction.
+// The answer is 202 with the conversation.
 func (h *Handler) postTaskSteer(w http.ResponseWriter, r *http.Request) {
 	ws, v, t, _, ok := h.oneTask(w, r)
 	if !ok {
@@ -452,6 +532,25 @@ func (h *Handler) postTaskSteer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.write(w, http.StatusAccepted, h.taskWorkWire(ws, v, t, 0))
+		return
+	}
+	if !going && directable(t) && v.canWrite(ws) {
+		// Work that was cut off starts again: the words are its new direction.
+		if isBotCall(r) {
+			// As with a Start (wakeRequestedTaskDoer), a bot starts no agent run.
+			h.fail(w, http.StatusForbidden, errBotRun.Error())
+			return
+		}
+		h.addTaskWorkEntry(key, api.AgentEntry{Kind: api.AgentEntryPerson, By: me, Text: text})
+		started, err := h.startDirected(r, ws, v, t, me, text)
+		if err != nil {
+			h.addTaskWorkEntry(key, api.AgentEntry{Kind: api.AgentEntryNote, Text: factory.DoerWords(t.DoneBy) + " could not start: " + err.Error()})
+			h.taskRefused(w, err)
+			return
+		}
+		h.recordWorkstream(r, ws.ID, "changed task", t.ID)
+		h.publishTasks(ws, h.orgActor(r), started)
+		h.write(w, http.StatusAccepted, h.taskWorkWire(ws, v, started, 0))
 		return
 	}
 	if !going {

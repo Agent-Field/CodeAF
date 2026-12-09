@@ -55,6 +55,8 @@ func (h *Handler) workstreamPartRoutes() {
 	h.route("/v1/workstreams/{id}/pages/{pid}/versions", map[string]http.HandlerFunc{http.MethodGet: h.listPageVersions, http.MethodPost: h.savePageVersion})
 	h.route("/v1/workstreams/{id}/pages/{pid}/versions/{version}", map[string]http.HandlerFunc{http.MethodGet: h.getPageVersion})
 	h.route("/v1/workstreams/{id}/pages/{pid}/restore", map[string]http.HandlerFunc{http.MethodPost: h.restorePageVersion})
+	h.route("/v1/workstreams/{id}/pages/{pid}/suggestions", map[string]http.HandlerFunc{http.MethodPost: h.suggestOnPage})
+	h.route("/v1/workstreams/{id}/pages/{pid}/format", map[string]http.HandlerFunc{http.MethodPost: h.raisePageFormat})
 	h.route("/v1/workstreams/{id}/plan", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamPlan, http.MethodPut: h.putWorkstreamPlan})
 	for _, k := range []partKind{wakesPart, suggestionsPart} {
 		h.route("/v1/workstreams/{id}/"+k.part, map[string]http.HandlerFunc{http.MethodGet: h.listParts(k), http.MethodPost: h.addPart(k)})
@@ -141,7 +143,7 @@ func (h *Handler) partRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, errPageGone), errors.Is(err, store.ErrPartGone):
 		h.fail(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errWorkstreamNoUnarchive):
+	case errors.Is(err, errWorkstreamNoUnarchive), errors.Is(err, errSuggestionNotYours):
 		h.fail(w, http.StatusForbidden, err.Error())
 	default:
 		return h.workstreamRefused(w, err)
@@ -349,13 +351,19 @@ func (h *Handler) pageOf(w http.ResponseWriter, r *http.Request, write bool) (fa
 	if !ok {
 		return ws, factory.WorkstreamPage{}, v, false
 	}
+	page, ok := h.pageIn(w, r, ws)
+	return ws, page, v, ok
+}
+
+// pageIn is the page the path's pid names in ws; otherwise 404 is written.
+func (h *Handler) pageIn(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream) (factory.WorkstreamPage, bool) {
 	pid := r.PathValue("pid")
 	at := slices.IndexFunc(ws.Pages, func(p factory.WorkstreamPage) bool { return p.ID == pid })
 	if at < 0 {
 		h.fail(w, http.StatusNotFound, errPageGone.Error())
-		return ws, factory.WorkstreamPage{}, v, false
+		return factory.WorkstreamPage{}, false
 	}
-	return ws, ws.Pages[at], v, true
+	return ws.Pages[at], true
 }
 
 func versionWire(v store.PageVersion) api.PageVersion {
@@ -404,7 +412,9 @@ func (h *Handler) listPageVersions(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, versionsWire(list))
+	out := versionsWire(list)
+	out.Format = factory.PageFormatOf(page)
+	h.write(w, http.StatusOK, out)
 }
 
 func (h *Handler) getPageVersion(w http.ResponseWriter, r *http.Request) {
@@ -425,7 +435,14 @@ func (h *Handler) getPageVersion(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, "version not found")
 		return
 	}
-	h.write(w, http.StatusOK, versionWire(v))
+	h.write(w, http.StatusOK, versionOfPage(v, page))
+}
+
+// versionOfPage is v as an answer about page: with the page's format now.
+func versionOfPage(v store.PageVersion, page factory.WorkstreamPage) api.PageVersion {
+	out := versionWire(v)
+	out.Format = factory.PageFormatOf(page)
+	return out
 }
 
 // savePageVersion keeps a version a client took of the live document: after
@@ -445,6 +462,9 @@ func (h *Handler) savePageVersion(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, `reason must be "idle" or "manual"`)
 		return
 	}
+	if h.belowPageFormat(w, page, body.Format) {
+		return
+	}
 	if len(body.BodyMD) > workstreamBodyMost || len(body.State) > pageStateMost {
 		h.fail(w, http.StatusUnprocessableEntity, "a version may hold at most 256 KiB of words and 512 KiB of state")
 		return
@@ -462,6 +482,9 @@ func (h *Handler) restorePageVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	var body api.PageRestore
 	if !h.decode(w, r, &body, false) {
+		return
+	}
+	if h.belowPageFormat(w, page, body.Format) {
 		return
 	}
 	old, found, err := h.config.Store.PageVersionAt(ws.ID, page.ID, body.Version)
@@ -487,7 +510,7 @@ func (h *Handler) keepVersion(w http.ResponseWriter, r *http.Request, ws factory
 		return
 	}
 	if !added {
-		h.write(w, http.StatusOK, versionWire(saved))
+		h.write(w, http.StatusOK, versionOfPage(saved, page))
 		return
 	}
 	after, err := h.config.Store.MirrorWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
@@ -515,7 +538,7 @@ func (h *Handler) keepVersion(w http.ResponseWriter, r *http.Request, ws factory
 		h.recordWorkstream(r, ws.ID, "restored page", page.ID+" version "+strconv.Itoa(ver.RestoredFrom))
 	}
 	h.publishWorkstreamPart(ws, api.PartVersions, page.ID, h.orgActor(r), saved.Version, false)
-	h.write(w, http.StatusCreated, versionWire(saved))
+	h.write(w, http.StatusCreated, versionOfPage(saved, page))
 }
 
 // ── plan ──
@@ -679,10 +702,21 @@ func (h *Handler) addPart(k partKind) http.HandlerFunc {
 
 // patchPart merges the body into one part, one level deep: a key sent
 // replaces the one kept, and null removes it. If-Match is the part's rev.
+// It takes edit, but for one change: a person with comment withdraws a
+// suggestion they made themselves (withdrawsOwnSuggestion).
 func (h *Handler) patchPart(k partKind) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ws, v, ok := h.writablePart(w, r)
+		ws, v, ok := h.findWorkstream(w, r)
 		if !ok {
+			return
+		}
+		mayEdit := v.canWrite(ws)
+		if !mayEdit && !(k.part == store.PartSuggestions && v.canComment(ws)) {
+			h.fail(w, http.StatusForbidden, errWorkstreamNoWrite.Error())
+			return
+		}
+		if ws.ArchivedAt != nil {
+			h.fail(w, http.StatusConflict, errWorkstreamArchived.Error())
 			return
 		}
 		rev, ok := h.ifMatch(w, r)
@@ -715,6 +749,10 @@ func (h *Handler) patchPart(k partKind) http.HandlerFunc {
 		merged, _ := json.Marshal(obj)
 		doc, err := partObject(merged)
 		if h.partRefused(w, err) {
+			return
+		}
+		if !mayEdit && !withdrawsOwnSuggestion(v, cur, doc) {
+			h.partRefused(w, errSuggestionNotYours)
 			return
 		}
 		p, err := h.config.Store.PutPart(ws.ID, k.part, cur.ID, rev, v.Handle, h.clock(), doc)
