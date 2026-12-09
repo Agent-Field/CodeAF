@@ -7407,6 +7407,12 @@ nested file locator and its ordinary workstream access checks.
 Hello feature `knowledge.next_run` exposes optional `build.next_run_at` in
 `knowledge.snapshot`. This is the local worker’s currently armed timer while
 learning is enabled. A wake can bring the next pass forward.
+A stopped build's `build.error` says why in words for the person. The Library
+builds only through OpenRouter: with no OpenRouter connection (a home with a
+local model only) a pass that has to call a model stops with `phase: "failed"`
+and an error naming what is missing, and `knowledge.build` answers
+`model_unavailable` with the same words instead of starting a pass that could
+only fail.
 
 | method | params | result |
 |---|---|---|
