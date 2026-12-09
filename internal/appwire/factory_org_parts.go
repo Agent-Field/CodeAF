@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── A WORKSTREAM'S PARTS ON AN ORGANIZATION'S SERVER ───────────────────────
@@ -23,6 +25,15 @@ import (
 
 // FeatureOrgWorkstreamParts is the hello word for the methods below.
 const FeatureOrgWorkstreamParts = "org_workstream_parts"
+
+// FeatureOrgPageSuggestComment is the hello word for
+// factory.org_workstream_page_suggest, a person's suggested edit on a page
+// made with the comment verb, and for the author's withdrawal of their own
+// suggestion through factory.org_workstream_suggestion_update
+// (api.FeatureOrgPageSuggestComment). A client offers both only where hello
+// and the server's features say this word; an older server answers the
+// route 404.
+const FeatureOrgPageSuggestComment = api.FeatureOrgPageSuggestComment
 
 // ── answers ──
 
@@ -160,6 +171,26 @@ type OrgSuggestionAddParams struct {
 	Suggestion json.RawMessage `json:"suggestion"`
 }
 
+// OrgPageSuggestEdit is one exact quote of the page's words as the person
+// reads them, and the words that would replace them ("" deletes them).
+type OrgPageSuggestEdit struct {
+	Find    string `json:"find"`
+	Replace string `json:"replace"`
+	Why     string `json:"why,omitempty"`
+}
+
+// OrgPageSuggestParams is a person's suggested edit on one page: why (a note,
+// may be left out), the document's rev they read when known, and 1 to 50
+// edits.
+type OrgPageSuggestParams struct {
+	OrgConn
+	ID          string               `json:"id"`
+	Page        string               `json:"page"`
+	Why         string               `json:"why,omitempty"`
+	BaseVersion int                  `json:"base_version,omitempty"`
+	Edits       []OrgPageSuggestEdit `json:"edits"`
+}
+
 // OrgWakeUpdateParams and OrgSuggestionUpdateParams merge into one, one level
 // deep (a key sent replaces, null removes), guarded by its rev.
 type OrgWakeUpdateParams struct {
@@ -224,6 +255,7 @@ func withFactoryOrgPartsFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgWorkstreamParts)
+		hello = withFeature(hello, FeatureOrgPageSuggestComment)
 	}
 	return hello
 }
@@ -385,6 +417,32 @@ func init() {
 		}
 		s, err := orgObject("suggestion", p.Suggestion)
 		return OrgRequest{Method: http.MethodPost, Path: path + "/suggestions", Body: s}, err
+	}), raw)
+	methods["factory.org_workstream_page_suggest"] = filled(orgMethod[OrgPageSuggestParams, json.RawMessage]("factory.org_workstream_page_suggest", func(p OrgPageSuggestParams) (OrgRequest, error) {
+		path, err := orgPagePath(p.ID, p.Page)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if len(p.Edits) == 0 || len(p.Edits) > api.PageSuggestionEditsMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "a suggestion has 1 to %d edits", api.PageSuggestionEditsMost)
+		}
+		if p.BaseVersion < 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "base_version is the document's rev read, 0 or more")
+		}
+		edits := make([]api.PageSuggestionEdit, 0, len(p.Edits))
+		for _, e := range p.Edits {
+			switch {
+			case strings.TrimSpace(e.Find) == "" || len(e.Find) > api.PageSuggestionFindMost:
+				return OrgRequest{}, Errorf(CodeBadParams, "each edit quotes 1–%d bytes of the page's words in find", api.PageSuggestionFindMost)
+			case len(e.Replace) > api.PageSuggestionReplaceMost:
+				return OrgRequest{}, Errorf(CodeBadParams, "an edit's replace is at most %d bytes", api.PageSuggestionReplaceMost)
+			case e.Find == e.Replace:
+				return OrgRequest{}, Errorf(CodeBadParams, "an edit changes nothing when its replace is the same as its find")
+			}
+			edits = append(edits, api.PageSuggestionEdit{Find: e.Find, Replace: e.Replace, Why: strings.TrimSpace(e.Why)})
+		}
+		body := api.PageSuggestionNew{Why: strings.TrimSpace(p.Why), BaseVersion: p.BaseVersion, Edits: edits}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/suggestions", Body: body}, nil
 	}), raw)
 	methods["factory.org_workstream_suggestion_update"] = filled(orgMethod[OrgSuggestionUpdateParams, json.RawMessage]("factory.org_workstream_suggestion_update", func(p OrgSuggestionUpdateParams) (OrgRequest, error) {
 		path, err := orgWorkstreamPath(p.ID)

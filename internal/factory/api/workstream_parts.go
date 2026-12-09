@@ -23,6 +23,7 @@ import "encoding/json"
 //	PATCH  /v1/workstreams/{id}/wakes/{wid}  If-Match:rev  {...} -> the wake; a shallow merge, null removes a key
 //	GET    /v1/workstreams/{id}/suggestions[?page=pid]   -> {"suggestions":[...]}
 //	POST   /v1/workstreams/{id}/suggestions              {...} -> the suggestion (201)
+//	POST   /v1/workstreams/{id}/pages/{pid}/suggestions  PageSuggestionNew -> the suggestion (201); comment is enough
 //	PATCH  /v1/workstreams/{id}/suggestions/{sid}  If-Match:rev  {...} -> the suggestion
 //	PUT    /v1/workstreams/{id}/jobs/{job}               -> Workstream; the job leaves any other workstream
 //	DELETE /v1/workstreams/{id}/jobs/{job}               -> Workstream
@@ -111,6 +112,38 @@ type PageVersionNew struct {
 type PageRestore struct {
 	Version int `json:"version"`
 }
+
+// PageSuggestionNew is a person's suggested edit on one page, the same kind
+// of suggestion the workstream's agent makes with ws_file_suggest
+// ([FeatureOrgPageSuggestComment]): each edit is the exact words it changes,
+// as the person reads the page, the words that would replace them, and why.
+// The comment verb is enough to make one, and the server keeps it with the
+// caller as its author. Like a comment's anchor, the words are kept as
+// posted and never checked against the page: the page is a live document the
+// server never parses, and the client finds them again on every read.
+type PageSuggestionNew struct {
+	// Why is the note on the whole suggestion; it may be left out.
+	Why string `json:"why,omitempty"`
+	// BaseVersion is the document's rev the person read, when known.
+	BaseVersion int                  `json:"base_version,omitempty"`
+	Edits       []PageSuggestionEdit `json:"edits"`
+}
+
+// PageSuggestionEdit is one exact quote and the words that would replace it;
+// Replace "" deletes the words.
+type PageSuggestionEdit struct {
+	Find    string `json:"find"`
+	Replace string `json:"replace"`
+	Why     string `json:"why,omitempty"`
+}
+
+// The bounds a person's suggestion is kept within.
+const (
+	PageSuggestionEditsMost   = 50
+	PageSuggestionFindMost    = 4000
+	PageSuggestionReplaceMost = 16384
+	PageSuggestionWhyMost     = 2000
+)
 
 // WorkstreamPlan is a workstream's plan, the desk's object, with its rev.
 type WorkstreamPlan struct {

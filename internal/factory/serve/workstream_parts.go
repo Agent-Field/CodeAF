@@ -55,6 +55,7 @@ func (h *Handler) workstreamPartRoutes() {
 	h.route("/v1/workstreams/{id}/pages/{pid}/versions", map[string]http.HandlerFunc{http.MethodGet: h.listPageVersions, http.MethodPost: h.savePageVersion})
 	h.route("/v1/workstreams/{id}/pages/{pid}/versions/{version}", map[string]http.HandlerFunc{http.MethodGet: h.getPageVersion})
 	h.route("/v1/workstreams/{id}/pages/{pid}/restore", map[string]http.HandlerFunc{http.MethodPost: h.restorePageVersion})
+	h.route("/v1/workstreams/{id}/pages/{pid}/suggestions", map[string]http.HandlerFunc{http.MethodPost: h.suggestOnPage})
 	h.route("/v1/workstreams/{id}/plan", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamPlan, http.MethodPut: h.putWorkstreamPlan})
 	for _, k := range []partKind{wakesPart, suggestionsPart} {
 		h.route("/v1/workstreams/{id}/"+k.part, map[string]http.HandlerFunc{http.MethodGet: h.listParts(k), http.MethodPost: h.addPart(k)})
@@ -141,7 +142,7 @@ func (h *Handler) partRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, errPageGone), errors.Is(err, store.ErrPartGone):
 		h.fail(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errWorkstreamNoUnarchive):
+	case errors.Is(err, errWorkstreamNoUnarchive), errors.Is(err, errSuggestionNotYours):
 		h.fail(w, http.StatusForbidden, err.Error())
 	default:
 		return h.workstreamRefused(w, err)
@@ -685,10 +686,21 @@ func (h *Handler) addPart(k partKind) http.HandlerFunc {
 
 // patchPart merges the body into one part, one level deep: a key sent
 // replaces the one kept, and null removes it. If-Match is the part's rev.
+// It takes edit, but for one change: a person with comment withdraws a
+// suggestion they made themselves (withdrawsOwnSuggestion).
 func (h *Handler) patchPart(k partKind) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ws, v, ok := h.writablePart(w, r)
+		ws, v, ok := h.findWorkstream(w, r)
 		if !ok {
+			return
+		}
+		mayEdit := v.canWrite(ws)
+		if !mayEdit && !(k.part == store.PartSuggestions && v.canComment(ws)) {
+			h.fail(w, http.StatusForbidden, errWorkstreamNoWrite.Error())
+			return
+		}
+		if ws.ArchivedAt != nil {
+			h.fail(w, http.StatusConflict, errWorkstreamArchived.Error())
 			return
 		}
 		rev, ok := h.ifMatch(w, r)
@@ -721,6 +733,10 @@ func (h *Handler) patchPart(k partKind) http.HandlerFunc {
 		merged, _ := json.Marshal(obj)
 		doc, err := partObject(merged)
 		if h.partRefused(w, err) {
+			return
+		}
+		if !mayEdit && !withdrawsOwnSuggestion(v, cur, doc) {
+			h.partRefused(w, errSuggestionNotYours)
 			return
 		}
 		p, err := h.config.Store.PutPart(ws.ID, k.part, cur.ID, rev, v.Handle, h.clock(), doc)

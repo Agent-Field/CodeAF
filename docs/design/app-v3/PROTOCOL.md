@@ -884,6 +884,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_wake_update` | `in.OrgWakeUpdateParams` | `json.RawMessage` |
 | `factory.org_workstream_suggestions` | `in.OrgSuggestionsParams` | `OrgWorkstreamSuggestions` |
 | `factory.org_workstream_suggestion_add` | `in.OrgSuggestionAddParams` | `json.RawMessage` |
+| `factory.org_workstream_page_suggest` | `in.OrgPageSuggestParams` | `json.RawMessage` |
 | `factory.org_workstream_suggestion_update` | `in.OrgSuggestionUpdateParams` | `json.RawMessage` |
 | `factory.org_workstream_job_add` | `in.OrgWorkstreamJobParams` | `OrgWorkstream` |
 | `factory.org_workstream_job_remove` | `in.OrgWorkstreamJobParams` | `OrgWorkstream` |
@@ -1596,7 +1597,21 @@ and keeps both texts where the two changes collide. `factory.org_workstream_plan
 (`_suggestions {id, page?}`, `_suggestion_add`, `_suggestion_update {id, suggestion_id,
 rev, suggestion}`), keep the desk's own objects with the server's `id`, `rev`, `by`, `at`,
 `updated_by` and `updated_at` on top; an update merges one level deep and `null`
-removes a key. `factory.org_workstream_job_add` and `_job_remove {id, job}` keep which
+removes a key. Where hello and the server's features both say `org_page_suggest_comment`,
+`factory.org_workstream_page_suggest {id, page, why?, base_version?, edits: [{find,
+replace, why?}]}` `POST .../pages/{page}/suggestions` (`comment` or `edit`) keeps a
+person's suggested edit on the page and answers 201 the part: `{id, workstream_id, rev,
+by, at, updated_by, updated_at, page_id, base_version, why, agent: false, created_at,
+author: {kind: "person", id, name}, edits: [{id: "e1"…, find, replace, why, state:
+"proposed"}]}`, the same shape the agent's `ws_file_suggest` keeps (whose `agent` is true
+and which has no `author`). 1 to 50 edits; `find` 1–4000 bytes, `replace` at most 16384
+(`""` deletes), `find` ≠ `replace`, each `why` at most 2000; an edit's `why` falls back to
+the suggestion's. The words are kept as posted and never checked against the page (422
+only when the post contradicts itself; 404 for a page the project lacks; `forbidden` for
+view). Keep and Drop through `_suggestion_update` still take `edit`, except that the
+suggestion's author (its `by`, a person, on one no agent made) may withdraw it with
+`comment`: an update that marks proposed edits `"dropped"` (with `decided_at`) and changes
+nothing else; anything more from a person without `edit` is `forbidden`. `factory.org_workstream_job_add` and `_job_remove {id, job}` keep which
 factory jobs (by number) belong to it, one workstream per job; the workstream answers
 `jobs`. `factory.org_workstream_unarchive {id}` brings an archived one back. The
 workstream also answers `budget_usd` (set with `factory.org_workstream_update

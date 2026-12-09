@@ -82,6 +82,15 @@ const (
 	// edit. A server without it renames for edit, so a client gates Rename
 	// on manage only where hello and the organization's list both say it.
 	FeatureOrgRenameManage = "org_rename_manage"
+	// FeatureOrgPageSuggestComment is a suggested edit made by a person with
+	// the comment verb: POST /v1/workstreams/{id}/pages/{pid}/suggestions
+	// (factory.org_workstream_page_suggest) keeps a find/replace suggestion
+	// on the page with the caller as its author, and PATCH
+	// /v1/workstreams/{id}/suggestions/{sid}
+	// (factory.org_workstream_suggestion_update) lets that author withdraw it
+	// (mark its proposed edits "dropped") with comment; keeping or dropping
+	// anyone else's still takes edit.
+	FeatureOrgPageSuggestComment = "org_page_suggest_comment"
 )
 
 // HostedFirstTurnMoved is the exact sentence a hosted chat's wire refuses a

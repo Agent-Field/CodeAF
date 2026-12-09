@@ -13,8 +13,10 @@ import (
 // the server's answer in its shape. The hello says so.
 func TestOrgWorkstreamPartsForwardToTheServer(t *testing.T) {
 	o, wire, id := attachOrg(t)
-	if !strings.Contains(wire.hello, `"org_workstream_parts"`) {
-		t.Fatalf("hello lacks org_workstream_parts: %s", wire.hello)
+	for _, word := range []string{`"org_workstream_parts"`, `"org_page_suggest_comment"`} {
+		if !strings.Contains(wire.hello, word) {
+			t.Fatalf("hello lacks %s: %s", word, wire.hello)
+		}
 	}
 	ws := map[string]any{"id": "ws_1", "name": "W", "rev": 3, "jobs": []int{7}, "budget_usd": 25, "spend_usd": 1.5,
 		"pages": []map[string]any{{"id": "pg_1", "title": "One", "rev": 2}}}
@@ -72,6 +74,7 @@ func TestOrgWorkstreamPartsForwardToTheServer(t *testing.T) {
 		{"factory.org_workstream_suggestions", map[string]any{"page": "pg_1"}, "GET /v1/workstreams/ws_1/suggestions?page=pg_1", "", ``},
 		{"factory.org_workstream_suggestion_add", map[string]any{"suggestion": map[string]any{"why": "x"}}, "POST /v1/workstreams/ws_1/suggestions", "", `{"why":"x"}`},
 		{"factory.org_workstream_suggestion_update", map[string]any{"suggestion_id": "sg_1", "rev": 1, "suggestion": map[string]any{}}, "PATCH /v1/workstreams/ws_1/suggestions/sg_1", "1", `{}`},
+		{"factory.org_workstream_page_suggest", map[string]any{"page": "pg_1", "why": "w", "edits": []map[string]any{{"find": "a", "replace": "b"}}}, "POST /v1/workstreams/ws_1/pages/pg_1/suggestions", "", `{"edits":[{"find":"a","replace":"b"}],"why":"w"}`},
 		{"factory.org_workstream_job_add", map[string]any{"job": 7}, "PUT /v1/workstreams/ws_1/jobs/7", "", ``},
 		{"factory.org_workstream_job_remove", map[string]any{"job": 7}, "DELETE /v1/workstreams/ws_1/jobs/7", "", ``},
 		{"factory.org_workstream_unarchive", nil, "POST /v1/workstreams/ws_1/unarchive", "", ``},
