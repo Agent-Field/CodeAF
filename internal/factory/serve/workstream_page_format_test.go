@@ -223,8 +223,9 @@ func TestMarkdownNeedsTheRichFormatOnlyForTheRichSet(t *testing.T) {
 // A SEED IS REFUSED BELOW WHAT THE PAGE'S MARKDOWN HOLDS. A document Afi
 // wrote with a table is still format 1 until a desk opens it; an older
 // editor's seed (declaring nothing) would make the table's stripped copy the
-// page, so it is refused with reason page_format, while a seed declaring the
-// rich format is taken, and a plain document seeds as before.
+// page, so its read answers can_edit false and a seed it sends anyway is
+// refused with reason page_format, while a seed declaring the rich format is
+// taken, and a plain document reads and seeds as before.
 func TestASeedBelowWhatThePagesMarkdownHoldsIsRefused(t *testing.T) {
 	o, path, _ := commentOrg(t, "edit")
 	document := func(name, md string) string {
@@ -237,6 +238,15 @@ func TestASeedBelowWhatThePagesMarkdownHoldsIsRefused(t *testing.T) {
 		return "/v1/docs/ws/" + path[len("/v1/workstreams/"):] + "/page/" + f.PageID
 	}
 	rich := document("Venues", "| Venue | Price |\n| --- | --- |\n| Lakeway | $1,050 |")
+	canEdit := func(doc, format string) bool {
+		t.Helper()
+		var st api.DocState
+		o.do(t, "abir", http.MethodGet, doc+format, -1, nil, 200, &st)
+		return st.CanEdit
+	}
+	if canEdit(rich, "") || !canEdit(rich, "?format=2") {
+		t.Fatalf("before its seed, a rich page must be read-only to an older editor and editable to a current one")
+	}
 	var why pageFormatRefused
 	o.do(t, "abir", http.MethodPost, rich+"/updates", -1, api.DocUpdatePost{Update: b64("stripped"), Seed: true}, 403, &why)
 	if why.Reason != api.DocReasonPageFormat {
@@ -245,5 +255,8 @@ func TestASeedBelowWhatThePagesMarkdownHoldsIsRefused(t *testing.T) {
 	o.do(t, "abir", http.MethodPost, rich+"/updates", -1, api.DocUpdatePost{Update: b64("whole"), Seed: true, Format: 2}, 200, nil)
 
 	plain := document("Notes", "# Notes\n\nWe ship on Friday.")
+	if !canEdit(plain, "") {
+		t.Fatalf("a plain page must stay editable to an older editor")
+	}
 	o.do(t, "abir", http.MethodPost, plain+"/updates", -1, api.DocUpdatePost{Update: b64("seed"), Seed: true}, 200, nil)
 }

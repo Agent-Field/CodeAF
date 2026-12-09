@@ -48,8 +48,10 @@ import (
 // until a desk opens it, and the first desk to open it seeds the live
 // document from that Markdown. An older editor would seed it stripped, so a
 // seed declared below what the Markdown holds ([markdownPageFormat]) is
-// refused as any write below the format is; a current desk raises the page
-// and seeds it whole.
+// refused as any write below the format is, and a read declared below it
+// while nothing is live answers can_edit false, so an older desk shows the
+// words and leaves the seed alone; a current desk raises the page and seeds
+// it whole.
 
 // errPageFormat is a write declared below the page's format.
 var errPageFormat = errors.New(api.PageFormatRefusal)
