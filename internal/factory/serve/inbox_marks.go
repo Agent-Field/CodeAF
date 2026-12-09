@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -26,8 +27,19 @@ import (
 // more when some are left; a person keeps at most
 // factory.InboxMarksPersonMost marks.
 
+func (h *Handler) inboxMarksViewer(w http.ResponseWriter, r *http.Request) (Viewer, bool) {
+	if h.mode() == api.FactoryTeam {
+		session, ok := h.credential(r)
+		if !ok || session.profile == nil || session.profile.Handle == "" {
+			h.fail(w, http.StatusForbidden, "Sign in to open your inbox marks.")
+			return Viewer{}, false
+		}
+	}
+	return h.activityViewer(w, r)
+}
+
 func (h *Handler) inboxMarks(w http.ResponseWriter, r *http.Request) {
-	v, ok := h.activityViewer(w, r)
+	v, ok := h.inboxMarksViewer(w, r)
 	if !ok {
 		return
 	}
@@ -53,7 +65,7 @@ func (h *Handler) inboxMarks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) setInboxMarks(w http.ResponseWriter, r *http.Request) {
-	v, ok := h.activityViewer(w, r)
+	v, ok := h.inboxMarksViewer(w, r)
 	if !ok {
 		return
 	}

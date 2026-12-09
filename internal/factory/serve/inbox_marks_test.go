@@ -1,9 +1,11 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,16 +13,95 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
 func inboxText(s string) *string { return &s }
+
+func TestInboxMarksOrganizationRequiresSignedInProfile(t *testing.T) {
+	for _, credential := range []string{"plain token", "host token"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			t.Run(credential+"/"+method, func(t *testing.T) {
+				org := newWSOrg(t, func(seam *factory.Seam) {
+					seam.GitHub = func(context.Context) (factory.GitHubLink, error) {
+						return factory.GitHubLink{Login: "owner", Via: factory.ViaToken}, nil
+					}
+				})
+				row, err := tokens.Mint()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := tokens.Add(org.cfg.TokensPath, row); err != nil {
+					t.Fatal(err)
+				}
+				token := row.Token
+				if credential == "host token" {
+					token = org.cfg.AccessToken
+				}
+				const path = "/v1/profile/inbox-marks"
+				var before factory.InboxMarks
+				org.do(t, "owner", http.MethodPost, path, -1, map[string]any{"marks": []map[string]any{
+					{"key": "task/owner", "read": "3", "done": "3", "snooze_until": org.now.Add(time.Hour).UnixMilli()},
+				}}, http.StatusOK, &before)
+				body := ""
+				if method == http.MethodPost {
+					body = `{"marks":[{"key":"task/owner","read":"4","done":"","snooze_until":0}]}`
+				}
+				w := identityRequest(org.h, method, path, body, token, nil)
+				if w.Code != http.StatusForbidden {
+					t.Errorf("a credential without a profile answered %d: %s", w.Code, w.Body)
+				}
+				if strings.Contains(w.Body.String(), "task/owner") {
+					t.Errorf("a credential without a profile received the owner's marks: %s", w.Body)
+				}
+				var after factory.InboxMarks
+				org.do(t, "owner", http.MethodGet, path, -1, nil, http.StatusOK, &after)
+				if !slices.Equal(after.Marks, before.Marks) {
+					t.Errorf("the owner's read, Done or reminder changed: before %+v, after %+v", before, after)
+				}
+				if activity := identityRequest(org.h, http.MethodGet, "/v1/profile/activity", "", token, nil); activity.Code != http.StatusOK {
+					t.Errorf("the plain token's activity feed changed: %d %s", activity.Code, activity.Body)
+				}
+			})
+		}
+	}
+}
+
+func TestInboxMarksSoloOwnerCanUsePlainToken(t *testing.T) {
+	f := peopleV2Setup(t, api.FactorySolo)
+	f.h.seam.GitHub = func(context.Context) (factory.GitHubLink, error) {
+		return factory.GitHubLink{Login: "owner", Via: factory.ViaToken}, nil
+	}
+	row, err := tokens.Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tokens.Add(f.cfg.TokensPath, row); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/v1/profile/inbox-marks"
+	var wrote, read factory.InboxMarks
+	f.request(t, http.MethodPost, path, row.Token, map[string]any{"marks": []map[string]any{
+		{"key": "task/owner", "read": "3", "done": "3", "snooze_until": f.now.Add(time.Hour).UnixMilli()},
+	}}, http.StatusOK, &wrote)
+	f.request(t, http.MethodGet, path, row.Token, nil, http.StatusOK, &read)
+	want := []factory.InboxMark{{Key: "task/owner", Read: "3", Done: "3", SnoozeUntil: f.now.Add(time.Hour).UnixMilli(), At: f.now.UnixMilli()}}
+	if !slices.Equal(wrote.Marks, want) || !slices.Equal(read.Marks, want) {
+		t.Fatalf("the solo owner's write and read: %+v, %+v; want %+v", wrote, read, want)
+	}
+}
 
 // A PERSON READS AND WRITES ONLY THEIR OWN MARKS, every write is stamped with
 // the server's clock, and a read since a moment hears only what changed from
 // then; at is the clock the next read passes as since.
 func TestInboxMarksArePersonalAndStampedByTheServer(t *testing.T) {
-	org := newWSOrg(t)
+	org := newWSOrg(t, func(seam *factory.Seam) {
+		seam.GitHub = func(context.Context) (factory.GitHubLink, error) {
+			return factory.GitHubLink{Login: "owner", Via: factory.ViaToken}, nil
+		}
+	})
 	const path = "/v1/profile/inbox-marks"
 	var got factory.InboxMarks
 	org.do(t, "abir", http.MethodGet, path, -1, nil, 200, &got)
