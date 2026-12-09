@@ -2,9 +2,11 @@ package serve
 
 import (
 	"net/http"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // pageFormatRefused is a refusal's reason and words.
@@ -159,4 +161,37 @@ func TestAWriterBelowThePageFormatIsRefused(t *testing.T) {
 	if one.Format != 2 {
 		t.Fatalf("version 1 %+v", one)
 	}
+}
+
+// A PAGE DOCUMENT'S FORMAT COMES WITH ITS ACCESS: a live update reads the
+// workstream once to open the document and once in the store's transaction,
+// where the access check answers the page's format too, and a read or a
+// snapshot reads it once. A second read for the format alone would decode the
+// whole workstream again on every keystroke anyone sends.
+func TestAPageDocumentReadsItsWorkstreamOncePerCheck(t *testing.T) {
+	o, path, page := commentOrg(t, "edit")
+	doc := "/v1/docs/ws/" + path[len("/v1/workstreams/"):] + "/page/" + page
+	o.do(t, "abir", http.MethodPost, doc+"/updates", -1, api.DocUpdatePost{Update: b64("seed"), Seed: true}, 200, nil)
+	var reads atomic.Int64
+	stop := store.Observe(func(op string) {
+		if op == "Workstream" {
+			reads.Add(1)
+		}
+	})
+	defer stop()
+	count := func(what string, want int64, send func()) {
+		t.Helper()
+		reads.Store(0)
+		send()
+		if got := reads.Load(); got != want {
+			t.Errorf("%s read the workstream %d times, want %d", what, got, want)
+		}
+	}
+	count("an update", 2, func() {
+		o.do(t, "abir", http.MethodPost, doc+"/updates", -1, api.DocUpdatePost{BaseSeq: 1, Update: b64("more")}, 200, nil)
+	})
+	count("a read", 1, func() { o.do(t, "abir", http.MethodGet, doc, -1, nil, 200, nil) })
+	count("a snapshot", 1, func() {
+		o.do(t, "abir", http.MethodPut, doc+"/snapshot", -1, api.DocSnapshotPut{Seq: 2, State: b64("S")}, 200, nil)
+	})
 }

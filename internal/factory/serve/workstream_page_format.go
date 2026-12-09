@@ -66,19 +66,6 @@ func pagesWire(pages []factory.WorkstreamPage) []factory.WorkstreamPage {
 	return out
 }
 
-// pageDocFormat is the format of the page a ws document is; the first when
-// the page cannot be found (the access check answers that).
-func (h *Handler) pageDocFormat(d docRef) (int, error) {
-	ws, ok, err := h.config.Store.Workstream(d.parent)
-	if err != nil || !ok {
-		return factory.PageFormatFirst, err
-	}
-	if at := slices.IndexFunc(ws.Pages, func(p factory.WorkstreamPage) bool { return p.ID == d.child }); at >= 0 {
-		return factory.PageFormatOf(ws.Pages[at]), nil
-	}
-	return factory.PageFormatFirst, nil
-}
-
 // raisePageFormat raises one page's format and answers it as it is after the
 // call.
 func (h *Handler) raisePageFormat(w http.ResponseWriter, r *http.Request) {
