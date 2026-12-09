@@ -876,7 +876,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_page_versions` | `in.OrgPageParams` | `OrgPageVersions` |
 | `factory.org_workstream_page_version` | `in.OrgPageVersionParams` | `OrgPageVersion` |
 | `factory.org_workstream_page_snapshot` | `in.OrgPageSnapshotParams` | `OrgPageVersion` |
-| `factory.org_workstream_page_restore` | `in.OrgPageVersionParams` | `OrgPageVersion` |
+| `factory.org_workstream_page_restore` | `in.OrgPageRestoreParams` | `OrgPageVersion` |
+| `factory.org_workstream_page_format` | `in.OrgPageFormatParams` | `OrgPageFormat` |
 | `factory.org_workstream_plan_get` | `in.OrgWorkstreamParams` | `OrgWorkstreamPlan` |
 | `factory.org_workstream_plan_set` | `in.OrgPlanSetParams` | `OrgWorkstreamPlan` |
 | `factory.org_workstream_wakes` | `in.OrgWorkstreamParams` | `OrgWorkstreamWakes` |
@@ -1549,6 +1550,27 @@ is past the server's head: the document was reset, read it again) or `snapshot_n
 (see compaction); `bad_params` before anything is sent past 256 KiB per update, 2 MiB
 per snapshot, 4 KiB per awareness state; `busy` (HTTP 429, `Retry-After: 1`) past 30 updates a second (burst
 120) or 10 awareness states a second (burst 20) per person per document.
+
+**A page's format.** Where hello and the server's features both say `org_page_format`,
+every organization page carries `format` (on the workstream's `pages`, on
+`factory.org_doc_read`'s answer, and on the versions' answers): the newest editor
+schema its live document may hold, `1` until raised, only ever rising, `1` or `2`
+(`2` adds the rich blocks). `factory.org_workstream_page_format {workstream_id,
+page_id, format}` `POST /v1/workstreams/{id}/pages/{pid}/format` raises it (`edit`;
+an editor raises it before it writes what an older editor cannot read) and answers
+`{workstream_id, page_id, format}`, the format after the call: a format at or below the
+page's changes nothing, and one the server does not know (above 2) is `bad_params`
+(HTTP 422). A patch of the pages never moves it. The desk declares the format its
+editor knows as `format` on `factory.org_doc_read` (`?format=`), on every
+`factory.org_doc_send` and `factory.org_doc_snapshot`, and on
+`factory.org_workstream_page_snapshot` and `_restore`; left out it is `1`. A write
+declared below the page's format is refused `forbidden` with `detail.reason`
+`page_format` and the message "Update WorkAF to edit this page." (HTTP 403, reason
+`page_format`), and a read declared below it answers `can_edit: false` and `compact:
+false`; reading, following and awareness go on. An older desk declares nothing, so
+it reads a raised page read-only and anything its editor stripped is never kept. An
+older server refuses `format` on a version's save or restore (HTTP 422) and an older
+engine drops it, so a desk sends `format` only where both words are said.
 
 **Compaction.** The client compacts; the server only keeps. Past 500 updates or 512 KiB
 since the snapshot, every answer says `compact: true`: an editor posts

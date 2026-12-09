@@ -16,6 +16,7 @@ import "encoding/json"
 //	POST   /v1/workstreams/{id}/pages/{pid}/versions     PageVersionNew -> PageVersion (201; 200 when unchanged)
 //	GET    /v1/workstreams/{id}/pages/{pid}/versions/{v} -> PageVersion with body_md and state
 //	POST   /v1/workstreams/{id}/pages/{pid}/restore      PageRestore -> PageVersion, the new version
+//	POST   /v1/workstreams/{id}/pages/{pid}/format       PageFormatSet -> PageFormat; edit, never lowers
 //	GET    /v1/workstreams/{id}/plan                     -> WorkstreamPlan ({"plan":null,"rev":0} when none)
 //	PUT    /v1/workstreams/{id}/plan     If-Match:plan rev (0 for the first)  {"plan":{...}} -> WorkstreamPlan
 //	GET    /v1/workstreams/{id}/wakes                    -> {"wakes":[...]}
@@ -86,6 +87,9 @@ type PageVersion struct {
 	// because the page had a live document to write into, and not restored
 	// since. Restoring it applies them. Absent on every version the page held.
 	Kept bool `json:"kept,omitempty"`
+	// Format is the PAGE's format now, on the answer to a snapshot, a
+	// restore and one version read whole ([FeatureOrgPageFormat]).
+	Format int `json:"format,omitempty"`
 }
 
 // PageVersions is a page's versions, newest first.
@@ -97,6 +101,8 @@ type PageVersion struct {
 type PageVersions struct {
 	Versions    []PageVersion `json:"versions"`
 	LiveVersion int           `json:"live_version,omitempty"`
+	// Format is the page's format now.
+	Format int `json:"format,omitempty"`
 }
 
 // PageVersionNew is a version a client saves: the page's words as markdown,
@@ -106,11 +112,29 @@ type PageVersionNew struct {
 	BodyMD string `json:"body_md"`
 	State  []byte `json:"state,omitempty"`
 	Reason string `json:"reason"`
+	// Format is the page format the saver's editor knows; 0 is 1. Below the
+	// page's format the save is refused 403, reason page_format.
+	Format int `json:"format,omitempty"`
 }
 
-// PageRestore names the version to bring back.
+// PageRestore names the version to bring back. Format is as on a save.
 type PageRestore struct {
 	Version int `json:"version"`
+	Format  int `json:"format,omitempty"`
+}
+
+// PageFormatSet raises a page's format ([FeatureOrgPageFormat]): it takes
+// edit, never lowers it (a format at or below the page's changes nothing),
+// and refuses one this server does not know (422).
+type PageFormatSet struct {
+	Format int `json:"format"`
+}
+
+// PageFormat is a page's format after the call.
+type PageFormat struct {
+	WorkstreamID string `json:"workstream_id"`
+	PageID       string `json:"page_id"`
+	Format       int    `json:"format"`
 }
 
 // PageSuggestionNew is a person's suggested edit on one page, the same kind

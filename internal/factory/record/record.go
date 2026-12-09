@@ -151,7 +151,7 @@ var OrgVerbs = map[string][]string{
 	WorkstreamChanged: {"created workstream", "imported workstream", "changed workstream", "archived workstream",
 		"unarchived workstream", "deleted workstream", "changed owner", "changed sharing",
 		"added page", "changed page", "removed page", "restored page", "changed plan",
-		"renamed page", "moved page", "added job", "removed job", "added wake", "changed wake",
+		"renamed page", "moved page", "raised page format", "added job", "removed job", "added wake", "changed wake",
 		"added suggestion", "changed suggestion", "set budget", "posted spend",
 		"added agent", "removed agent",
 		"undid automation creation", "undid project creation", "undid external creation", "undid document creation",

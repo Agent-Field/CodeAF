@@ -210,7 +210,9 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 // reason is "stale" (the workstream moved past the rev it was read at). A 404
 // whose reason is grant_gone (the item was reached and the grant is not on it)
 // is not_found with that reason in detail; every other 404, the resource's own
-// among them, is a plain not_found that says nothing about a grant. A 5xx on a
+// among them, is a plain not_found that says nothing about a grant. A 403
+// whose reason is page_format (a write below a page's format) is forbidden
+// with that reason in detail. A 5xx on a
 // write is uncertain, since the server may have acted before it failed.
 // Everything else is the factory's usual mapping (signed out, not found, busy).
 func orgFailure(r appFactoryReply, write bool) error {
@@ -229,6 +231,13 @@ func orgFailure(r appFactoryReply, write bool) error {
 	case r.status == http.StatusPreconditionFailed:
 		e := appwire.Errorf(appwire.CodeConflict, "%s", or("this workstream changed since you read it; read it again"))
 		e.Detail = &appwire.FactoryRefusal{Reason: "stale"}
+		return e
+	case r.status == http.StatusForbidden && orgReason(r) == api.DocReasonPageFormat:
+		// A write below a page's format (api.FeatureOrgPageFormat) stays
+		// forbidden, which an older desk already reads as read-only; the
+		// reason lets a newer one say to update.
+		e := appwire.Errorf(appwire.CodeForbidden, "%s", or(api.PageFormatRefusal))
+		e.Detail = &appwire.FactoryRefusal{Reason: api.DocReasonPageFormat}
 		return e
 	case r.status == http.StatusForbidden:
 		return appwire.Errorf(appwire.CodeForbidden, "%s", or("the organization does not let you do that"))

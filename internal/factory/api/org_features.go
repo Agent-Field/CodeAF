@@ -91,6 +91,19 @@ const (
 	// (mark its proposed edits "dropped") with comment; keeping or dropping
 	// anyone else's still takes edit.
 	FeatureOrgPageSuggestComment = "org_page_suggest_comment"
+	// FeatureOrgPageFormat is a page format gate: every organization project
+	// page carries format (1 until raised, only ever rising, 1 or 2), raised
+	// with POST /v1/workstreams/{id}/pages/{pid}/format
+	// (factory.org_workstream_page_format). A client declares the format its
+	// editor knows on the live document's read, updates and snapshots and on
+	// a version's save and restore; a write declared below the page's format
+	// is refused 403 with reason page_format ([PageFormatRefusal]), and a read
+	// declared below it answers can_edit false. Pages, document reads and
+	// version answers carry format. An older server takes no format (it
+	// refuses one on a version's save or restore, 422), and an older engine
+	// drops it, so a client sends it only where hello and the organization's
+	// list both say this word.
+	FeatureOrgPageFormat = "org_page_format"
 )
 
 // HostedFirstTurnMoved is the exact sentence a hosted chat's wire refuses a

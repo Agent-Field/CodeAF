@@ -175,6 +175,11 @@ type OrgPage struct {
 	// Rev is the page's own rev, which factory.org_workstream_page_update is
 	// guarded by.
 	Rev int `json:"rev,omitempty"`
+	// Format is the page's format (FeatureOrgPageFormat): the newest editor
+	// schema its live document may hold, 1 until raised. Absent from an
+	// older server, which has only 1. The server keeps it: a patch of the
+	// pages never changes it.
+	Format int `json:"format,omitempty"`
 }
 
 // OrgDecision is one decision a workstream keeps.

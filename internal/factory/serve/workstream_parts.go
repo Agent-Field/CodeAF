@@ -56,6 +56,7 @@ func (h *Handler) workstreamPartRoutes() {
 	h.route("/v1/workstreams/{id}/pages/{pid}/versions/{version}", map[string]http.HandlerFunc{http.MethodGet: h.getPageVersion})
 	h.route("/v1/workstreams/{id}/pages/{pid}/restore", map[string]http.HandlerFunc{http.MethodPost: h.restorePageVersion})
 	h.route("/v1/workstreams/{id}/pages/{pid}/suggestions", map[string]http.HandlerFunc{http.MethodPost: h.suggestOnPage})
+	h.route("/v1/workstreams/{id}/pages/{pid}/format", map[string]http.HandlerFunc{http.MethodPost: h.raisePageFormat})
 	h.route("/v1/workstreams/{id}/plan", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamPlan, http.MethodPut: h.putWorkstreamPlan})
 	for _, k := range []partKind{wakesPart, suggestionsPart} {
 		h.route("/v1/workstreams/{id}/"+k.part, map[string]http.HandlerFunc{http.MethodGet: h.listParts(k), http.MethodPost: h.addPart(k)})
@@ -411,7 +412,9 @@ func (h *Handler) listPageVersions(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, versionsWire(list))
+	out := versionsWire(list)
+	out.Format = factory.PageFormatOf(page)
+	h.write(w, http.StatusOK, out)
 }
 
 func (h *Handler) getPageVersion(w http.ResponseWriter, r *http.Request) {
@@ -432,7 +435,14 @@ func (h *Handler) getPageVersion(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, "version not found")
 		return
 	}
-	h.write(w, http.StatusOK, versionWire(v))
+	h.write(w, http.StatusOK, versionOfPage(v, page))
+}
+
+// versionOfPage is v as an answer about page: with the page's format now.
+func versionOfPage(v store.PageVersion, page factory.WorkstreamPage) api.PageVersion {
+	out := versionWire(v)
+	out.Format = factory.PageFormatOf(page)
+	return out
 }
 
 // savePageVersion keeps a version a client took of the live document: after
@@ -452,6 +462,9 @@ func (h *Handler) savePageVersion(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, `reason must be "idle" or "manual"`)
 		return
 	}
+	if h.belowPageFormat(w, page, body.Format) {
+		return
+	}
 	if len(body.BodyMD) > workstreamBodyMost || len(body.State) > pageStateMost {
 		h.fail(w, http.StatusUnprocessableEntity, "a version may hold at most 256 KiB of words and 512 KiB of state")
 		return
@@ -469,6 +482,9 @@ func (h *Handler) restorePageVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	var body api.PageRestore
 	if !h.decode(w, r, &body, false) {
+		return
+	}
+	if h.belowPageFormat(w, page, body.Format) {
 		return
 	}
 	old, found, err := h.config.Store.PageVersionAt(ws.ID, page.ID, body.Version)
@@ -494,7 +510,7 @@ func (h *Handler) keepVersion(w http.ResponseWriter, r *http.Request, ws factory
 		return
 	}
 	if !added {
-		h.write(w, http.StatusOK, versionWire(saved))
+		h.write(w, http.StatusOK, versionOfPage(saved, page))
 		return
 	}
 	after, err := h.config.Store.MirrorWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
@@ -522,7 +538,7 @@ func (h *Handler) keepVersion(w http.ResponseWriter, r *http.Request, ws factory
 		h.recordWorkstream(r, ws.ID, "restored page", page.ID+" version "+strconv.Itoa(ver.RestoredFrom))
 	}
 	h.publishWorkstreamPart(ws, api.PartVersions, page.ID, h.orgActor(r), saved.Version, false)
-	h.write(w, http.StatusCreated, versionWire(saved))
+	h.write(w, http.StatusCreated, versionOfPage(saved, page))
 }
 
 // ── plan ──

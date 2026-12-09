@@ -31,7 +31,8 @@ import (
 //   - ws/<id>/page/<pid> belongs to workstream <id>, and <pid> must be one of
 //     its pages. Seeing the workstream reads and follows the page and sends
 //     a caret; writing it sends updates and snapshots. An archived workstream's
-//     pages are read-only.
+//     pages are read-only, and a writer whose editor knows an older format
+//     than the page's is refused (workstream_page_format.go).
 //   - canvas/<id>/frame/<fid> belongs to canvas <id>, through [CanvasDocAccess]
 //     once the server keeps canvases. Until it does, every canvas document is
 //     absent (404), never a refusal.
@@ -211,6 +212,20 @@ func (h *Handler) docGet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	declared, ok := h.docFormat(w, r)
+	if !ok {
+		return
+	}
+	format := 0
+	if d.kind == "ws" {
+		f, err := h.pageDocFormat(d)
+		if h.failed(w, err) {
+			return
+		}
+		// A reader whose editor knows an older format than the page holds
+		// reads it, and may not change it (workstream_page_format.go).
+		format, edit = f, edit && declared >= f
+	}
 	store, err := h.docStore()
 	if h.failed(w, err) {
 		return
@@ -219,7 +234,7 @@ func (h *Handler) docGet(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	out := api.DocState{Doc: d.id, Seq: st.Seq, Updates: make([]api.DocUpdate, 0, len(st.Updates)), CanEdit: edit, Compact: edit && st.Compact()}
+	out := api.DocState{Doc: d.id, Seq: st.Seq, Updates: make([]api.DocUpdate, 0, len(st.Updates)), CanEdit: edit, Compact: edit && st.Compact(), Format: format}
 	if st.Snapshot != nil {
 		s := docSnapshotWire(*st.Snapshot)
 		out.Snapshot = &s
@@ -249,6 +264,21 @@ func (h *Handler) docSince(w http.ResponseWriter, r *http.Request) (int64, bool)
 		return 0, false
 	}
 	return n, true
+}
+
+// docFormat is the page format a reader declared with ?format=, the first
+// when it says none.
+func (h *Handler) docFormat(w http.ResponseWriter, r *http.Request) (int, bool) {
+	raw := r.URL.Query().Get("format")
+	if raw == "" {
+		return factory.PageFormatFirst, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		h.fail(w, http.StatusUnprocessableEntity, "format is the page format your editor knows, a whole number from 1")
+		return 0, false
+	}
+	return factory.DeclaredPageFormat(n), true
 }
 
 func (h *Handler) docPost(w http.ResponseWriter, r *http.Request) {
@@ -343,6 +373,10 @@ func (h *Handler) docSendUpdate(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "base_seq is the newest seq you have applied, a whole number from 0")
 		return
 	}
+	if body.Format < 0 {
+		h.fail(w, http.StatusUnprocessableEntity, "format is the page format your editor knows, a whole number from 1")
+		return
+	}
 	if !h.docs.hub.Allow(d.id, by, "update", docs.UpdateRate, docs.UpdateBurst) {
 		h.slowDown(w)
 		return
@@ -365,6 +399,15 @@ func (h *Handler) docSendUpdate(w http.ResponseWriter, r *http.Request) {
 		case !edit:
 			return errWorkstreamNoWrite
 		}
+		// Checked in the store's transaction: an update an older editor made
+		// after seeing what it cannot keep meets the format that came first.
+		format, err := h.pageDocFormat(d)
+		if err != nil {
+			return err
+		}
+		if factory.DeclaredPageFormat(body.Format) < format {
+			return errPageFormat
+		}
 		return nil
 	}, func(u docs.Update) {
 		hub.Publish(docs.Event{Kind: docs.KindUpdate, Doc: d.id, Update: &u})
@@ -384,6 +427,8 @@ func (h *Handler) docRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, errWorkstreamNoWrite):
 		h.fail(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, errPageFormat):
+		h.refusePageFormat(w)
 	case errors.Is(err, docs.ErrSnapshotNeeded):
 		h.refuse(w, http.StatusConflict, err.Error(), api.DocReasonSnapshotNeeded, "", nil, "")
 	case errors.Is(err, docs.ErrSeeded):
@@ -416,6 +461,22 @@ func (h *Handler) docPutSnapshot(w http.ResponseWriter, r *http.Request) {
 	state, ok := h.decodeBytes(w, "state", body.State, docs.SnapshotMost)
 	if !ok {
 		return
+	}
+	if body.Format < 0 {
+		h.fail(w, http.StatusUnprocessableEntity, "format is the page format your editor knows, a whole number from 1")
+		return
+	}
+	// A snapshot from an older editor would make what it stripped the
+	// document every reader starts from.
+	if d.kind == "ws" {
+		format, err := h.pageDocFormat(d)
+		if h.failed(w, err) {
+			return
+		}
+		if factory.DeclaredPageFormat(body.Format) < format {
+			h.refusePageFormat(w)
+			return
+		}
 	}
 	store, err := h.docStore()
 	if h.failed(w, err) {

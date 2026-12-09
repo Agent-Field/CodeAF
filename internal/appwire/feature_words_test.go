@@ -99,8 +99,8 @@ func TestHostedChatDoorsAreEachTheirOwnWord(t *testing.T) {
 
 // WHAT A PROJECT'S PAGES LET EACH ROLE DO has its own words, said by an
 // engine that carries organization requests and by no other: talking on a
-// page with the comment verb, a rename that takes manage, and a commenter's
-// suggested edit.
+// page with the comment verb, a rename that takes manage, a commenter's
+// suggested edit, and a page's format gate.
 func TestOrgPageRoleWordsAreAnnounced(t *testing.T) {
 	said := func(e Engine) []string {
 		hello := Hello{}
@@ -113,6 +113,8 @@ func TestOrgPageRoleWordsAreAnnounced(t *testing.T) {
 		"org_page_comment_verb":    {"factory.org_workstream_page_comment", "factory.org_workstream_page_comment_reply", "factory.org_workstream_page_comment_resolve"},
 		"org_rename_manage":        {"factory.org_workstream_update"},
 		"org_page_suggest_comment": {"factory.org_workstream_page_suggest", "factory.org_workstream_suggestion_update"},
+		"org_page_format": {"factory.org_workstream_page_format", "factory.org_doc_read", "factory.org_doc_send", "factory.org_doc_snapshot",
+			"factory.org_workstream_page_snapshot", "factory.org_workstream_page_restore"},
 	}
 	org := said(&orgAccessEngine{})
 	for word, served := range words {

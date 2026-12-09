@@ -3,6 +3,7 @@ package appwire
 import (
 	"encoding/base64"
 	"net/http"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -24,6 +25,12 @@ import (
 // stops.
 //
 // An engine that serves them says "org_docs" in hello.
+//
+// A PAGE HAS A FORMAT (FeatureOrgPageFormat): where hello and the server's
+// features say org_page_format, the read, send and snapshot methods carry
+// format, the page format the desk's editor knows. A write below the page's
+// format is refused forbidden with detail.reason page_format, and a read
+// below it answers can_edit false; the read answers the page's format.
 
 // FeatureOrgDocs is the hello word.
 const FeatureOrgDocs = "org_docs"
@@ -108,6 +115,9 @@ type OrgDocState struct {
 	Awareness []OrgDocAware   `json:"awareness"`
 	CanEdit   bool            `json:"can_edit"`
 	Compact   bool            `json:"compact"`
+	// Format is a page's format now; absent on a canvas frame's document and
+	// from an older server.
+	Format int `json:"format,omitempty"`
 }
 
 // OrgDocUpdated is factory.org_doc_send's answer.
@@ -128,28 +138,42 @@ type OrgDocSnapshotKept struct {
 
 // ── params ─────────────────────────────────────────────────────────────────
 
-// OrgDocParams names one document; Since is the newest seq applied.
+// OrgDocParams names one document; Since is the newest seq applied. Format,
+// on factory.org_doc_read, is the page format the reader's editor knows
+// (FeatureOrgPageFormat); left out it is 1.
 type OrgDocParams struct {
 	OrgConn
-	Doc   string `json:"doc"`
-	Since int64  `json:"since,omitempty"`
+	Doc    string `json:"doc"`
+	Since  int64  `json:"since,omitempty"`
+	Format int    `json:"format,omitempty"`
 }
 
-// OrgDocSendParams sends one update.
+// OrgDocSendParams sends one update. Format is the page format the sender's
+// editor knows (FeatureOrgPageFormat); left out it is 1.
 type OrgDocSendParams struct {
 	OrgConn
 	Doc     string `json:"doc"`
 	BaseSeq int64  `json:"base_seq"`
 	Update  string `json:"update"`
 	Seed    bool   `json:"seed,omitempty"`
+	Format  int    `json:"format,omitempty"`
 }
 
-// OrgDocSnapshotParams posts a snapshot covering Seq.
+// OrgDocSnapshotParams posts a snapshot covering Seq. Format is as on a send.
 type OrgDocSnapshotParams struct {
 	OrgConn
-	Doc   string `json:"doc"`
-	Seq   int64  `json:"seq"`
-	State string `json:"state"`
+	Doc    string `json:"doc"`
+	Seq    int64  `json:"seq"`
+	State  string `json:"state"`
+	Format int    `json:"format,omitempty"`
+}
+
+// orgDocFormat refuses a format that is not one.
+func orgDocFormat(format int) error {
+	if format < 0 {
+		return Errorf(CodeBadParams, "format is the page format the editor knows, 1 or more")
+	}
+	return nil
 }
 
 // OrgDocAwareParams sends this client's awareness state; null says it left.
@@ -211,8 +235,18 @@ func init() {
 		if p.Since < 0 {
 			return OrgRequest{}, Errorf(CodeBadParams, "since is the newest seq applied, 0 or more")
 		}
+		if err := orgDocFormat(p.Format); err != nil {
+			return OrgRequest{}, err
+		}
+		query := url.Values{}
 		if p.Since > 0 {
-			path += "?since=" + strconv.FormatInt(p.Since, 10)
+			query.Set("since", strconv.FormatInt(p.Since, 10))
+		}
+		if p.Format > 0 {
+			query.Set("format", strconv.Itoa(p.Format))
+		}
+		if len(query) > 0 {
+			path += "?" + query.Encode()
 		}
 		return OrgRequest{Method: http.MethodGet, Path: path}, nil
 	}), func(s *OrgDocState) {
@@ -229,11 +263,15 @@ func init() {
 		if p.BaseSeq < 0 {
 			return OrgRequest{}, Errorf(CodeBadParams, "base_seq is the newest seq applied, 0 or more")
 		}
+		if err := orgDocFormat(p.Format); err != nil {
+			return OrgRequest{}, err
+		}
 		body := struct {
 			BaseSeq int64  `json:"base_seq"`
 			Update  string `json:"update"`
 			Seed    bool   `json:"seed,omitempty"`
-		}{p.BaseSeq, p.Update, p.Seed}
+			Format  int    `json:"format,omitempty"`
+		}{p.BaseSeq, p.Update, p.Seed, p.Format}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/updates", Body: body}, nil
 	})
 	methods["factory.org_doc_snapshot"] = orgMethod[OrgDocSnapshotParams, OrgDocSnapshotKept]("factory.org_doc_snapshot", func(p OrgDocSnapshotParams) (OrgRequest, error) {
@@ -247,10 +285,14 @@ func init() {
 		if err := orgDocBytes("state", p.State, OrgDocSnapshotMost); err != nil {
 			return OrgRequest{}, err
 		}
+		if err := orgDocFormat(p.Format); err != nil {
+			return OrgRequest{}, err
+		}
 		body := struct {
-			Seq   int64  `json:"seq"`
-			State string `json:"state"`
-		}{p.Seq, p.State}
+			Seq    int64  `json:"seq"`
+			State  string `json:"state"`
+			Format int    `json:"format,omitempty"`
+		}{p.Seq, p.State, p.Format}
 		return OrgRequest{Method: http.MethodPut, Path: path + "/snapshot", Body: body}, nil
 	})
 	methods["factory.org_doc_aware"] = orgMethod[OrgDocAwareParams, Empty]("factory.org_doc_aware", func(p OrgDocAwareParams) (OrgRequest, error) {

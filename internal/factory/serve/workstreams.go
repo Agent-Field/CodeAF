@@ -364,7 +364,7 @@ func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workst
 		BudgetUSD:         ws.BudgetUSD,
 		SpendUSD:          spend[ws.ID],
 		Purpose:           ws.Purpose,
-		Pages:             nonNil(ws.Pages),
+		Pages:             pagesWire(ws.Pages),
 		Decisions:         nameDecisions(nonNil(ws.Decisions), nameOf),
 		Sources:           nonNil(ws.Sources),
 		Links:             nonNil(ws.Links),
@@ -1346,6 +1346,11 @@ func stampPages(next, before []factory.WorkstreamPage, who string, now time.Time
 	out := slices.Clone(next)
 	for i, p := range out {
 		was, ok := old[p.ID]
+		if ok {
+			// A page's format moves only through its own route
+			// (workstream_page_format.go): a patch never lowers it.
+			out[i].Format = was.Format
+		}
 		if ok && was.Title == p.Title && was.BodyMD == p.BodyMD && was.Parent == p.Parent && was.Kind == p.Kind {
 			out[i].UpdatedAt, out[i].UpdatedBy = was.UpdatedAt, was.UpdatedBy
 			continue
@@ -1401,6 +1406,9 @@ func cleanWorkstream(ws *factory.OrgWorkstream, who string, now time.Time) error
 		}
 		if p.UpdatedAt == "" {
 			p.UpdatedAt, p.UpdatedBy = stamp, who
+		}
+		if p.Format < 0 || p.Format > factory.PageFormatNewest {
+			return invalidf("a page's format is %d to %d", factory.PageFormatFirst, factory.PageFormatNewest)
 		}
 	}
 	for _, p := range ws.Pages {
