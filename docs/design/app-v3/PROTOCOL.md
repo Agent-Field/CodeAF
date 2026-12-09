@@ -3295,6 +3295,12 @@ again, which changes nothing. A written mark is `{key, read?, done?,
 snooze_until?}`: an omitted field is left as it is, `""` (or `0`) clears it, and last write
 wins. A key is 1 to 300 bytes, `read` and `done` at most 200, and one write at most 500
 marks; anything else is `bad_params` (the server answers 400) and nothing of it is kept.
+A read answers at most 3 MiB of marks (as JSON), ending between two writes, and then says
+`more: true`: read again at once with its `at` as `since`. One write's marks always fit,
+so every read moves on, and an answer never passes the 4 MiB an engine reads. A person
+keeps at most 10000 marks: a write past that forgets the least useful first, oldest first
+within each (a Done taken off the Done list, then a mark neither Done nor reminding
+later, then the rest), never its own marks.
 A mark nobody wrote for 90 days is forgotten with the activity notices of that age.
 Events `inbox_marks.changed` `{connection?, at}` after every write that succeeded through
 this engine, to every window; `connection` is absent for Personal.

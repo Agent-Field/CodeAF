@@ -46,6 +46,9 @@ type InboxMarkWrite struct {
 type InboxMarks struct {
 	Marks []InboxMark `json:"marks"`
 	At    int64       `json:"at"`
+	// More says a read stopped at [InboxMarksAnswerMost] with marks left:
+	// read again at once with At as since.
+	More bool `json:"more,omitempty"`
 }
 
 // InboxMarksWrite is one batch of changes, applied in order as one write.
@@ -58,6 +61,24 @@ const (
 	InboxMarkKeyMax    = 300
 	InboxMarkRevMax    = 200
 	InboxMarksWriteMax = 500
+)
+
+// The bounds of one person's marks and of one read's answer.
+const (
+	// InboxMarksPersonMost is how many marks one person keeps. A write that
+	// would keep more forgets the least useful first, oldest first within
+	// each: a Done the person took off their Done list, then a mark that is
+	// neither Done nor reminding later, then the rest (Done and reminders
+	// still ahead). The write's own marks are never the ones forgotten.
+	InboxMarksPersonMost = 10000
+	// InboxMarksAnswerMost is the most bytes of marks (as JSON) one read
+	// answers; a read with more says More. It holds a whole write's marks at
+	// their largest (InboxMarksWriteMax of them, every byte escaped), so a
+	// read always moves on, and leaves room under what an engine reads of an
+	// answer (InboxMarksAnswerRead).
+	InboxMarksAnswerMost = 3 << 20
+	// InboxMarksAnswerRead is the most an engine reads of a marks answer.
+	InboxMarksAnswerRead = InboxMarksAnswerMost + 1<<20
 )
 
 // ErrInboxMarks is every refusal [CheckInboxMarks] answers.

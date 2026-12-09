@@ -8,8 +8,11 @@ invalidates: []
 
 A mark is `{key, read?, done?, cleared?, snooze_until?, at}`, one per person
 per item. `cleared` is the Done the person took off their Done list. Marks
-nobody wrote for 90 days are forgotten, except Done marks, which are kept, and
-marks whose Remind me later is still ahead.
+nobody wrote for 90 days are forgotten, except a Done still on the Done list,
+which is kept until it is taken off, and marks whose Remind me later is still
+ahead. A person keeps at most 10000 marks (a write past that forgets the least
+useful first, oldest first), and a read answers at most 3 MiB of them and says
+`more: true` with the `at` to read on from.
 `factory.org_inbox_marks {since?}` and `factory.org_inbox_marks_set {marks}`
 read and write them on the organization's server (`GET` and `POST
 /v1/profile/inbox-marks`); `factory.inbox_marks` and `factory.inbox_marks_set`

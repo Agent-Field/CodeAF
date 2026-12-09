@@ -22,6 +22,10 @@ import (
 //	factory.inbox_marks          {since?}             -> {marks, at}  this computer (Personal)
 //	factory.inbox_marks_set      {marks}              -> {marks, at}  this computer (Personal)
 //
+// A read answers at most factory.InboxMarksAnswerMost bytes of marks and
+// says more when some are left, so it always fits what the engine reads
+// (factory.InboxMarksAnswerRead).
+//
 // A write's marks are {key, read?, done?, snooze_until?}: an omitted field is
 // left as it is, "" (or 0) clears it, and the keeper stamps at inside the
 // transaction that keeps it. A write answers the marks as kept and that
@@ -137,7 +141,7 @@ func init() {
 		if p.Since > 0 {
 			path += "?since=" + strconv.FormatInt(p.Since, 10)
 		}
-		return OrgRequest{Method: http.MethodGet, Path: path, MaxAnswer: 4 << 20}, nil
+		return OrgRequest{Method: http.MethodGet, Path: path, MaxAnswer: factory.InboxMarksAnswerRead}, nil
 	}), nonNilMarks)
 
 	methods["factory.org_inbox_marks_set"] = typed(func(e Engine, p OrgInboxMarksSetParams) (*factory.InboxMarks, error) {
@@ -156,7 +160,7 @@ func init() {
 		ctx, cancel := factoryCall()
 		defer cancel()
 		var out factory.InboxMarks
-		req := OrgRequest{Method: http.MethodPost, Path: "/v1/profile/inbox-marks", Body: factory.InboxMarksWrite{Marks: nonNil(p.Marks)}, MaxAnswer: 4 << 20}
+		req := OrgRequest{Method: http.MethodPost, Path: "/v1/profile/inbox-marks", Body: factory.InboxMarksWrite{Marks: nonNil(p.Marks)}, MaxAnswer: factory.InboxMarksAnswerRead}
 		if err := o.FactoryOrgCall(ctx, id, req, &out); err != nil {
 			return nil, err
 		}

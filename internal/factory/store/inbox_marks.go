@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -19,11 +20,18 @@ import (
 // One row per person per key, kept beside the activity history on an
 // organization's server, and in a file of its own on one computer for
 // Personal ([InboxMarksFile]). Both are the same table and the same SQL. A
-// cleared mark is kept, not deleted, so a reader asking what changed since
-// its last read hears of the clear. A mark nobody wrote for
+// mark whose parts were all emptied is kept, not deleted, so a reader asking
+// what changed since its last read hears of it. A mark nobody wrote for
 // [ActivityKeepFor] is forgotten with the notices of that age, EXCEPT A DONE
-// MARK: Done is kept until the person clears it, so an item that never
-// changes again never comes back. A reminder still ahead keeps its mark too.
+// MARK: Done is kept until the person takes it off their Done list (cleared
+// is then done's revision), so an item that never changes again never comes
+// back while it is listed done; once taken off, the mark ages like any other.
+// A reminder still ahead keeps its mark too.
+//
+// A PERSON'S MARKS ARE BOUNDED: at most [factory.InboxMarksPersonMost] rows
+// each (a write over it forgets the least useful, [capInboxMarks]), and a
+// read answers at most [factory.InboxMarksAnswerMost] bytes of them and says
+// More, so any member's full read always fits what an engine reads.
 const inboxMarksSchema = `
 CREATE TABLE IF NOT EXISTS inbox_marks (
 	person TEXT NOT NULL,
@@ -71,23 +79,48 @@ type inboxQueryer interface {
 // few seconds early) hears those marks again, and a mark heard twice is the
 // same state.
 func readInboxMarks(db inboxQueryer, person string, since int64) (factory.InboxMarks, error) {
-	out := factory.InboxMarks{Marks: []factory.InboxMark{}, At: since}
+	empty := factory.InboxMarks{Marks: []factory.InboxMark{}, At: since}
 	rows, err := db.Query(`SELECT key, read, done, cleared, snooze_until, at FROM inbox_marks WHERE person = ? AND at >= ? ORDER BY at, key`, person, since)
 	if err != nil {
-		return out, err
+		return empty, err
 	}
 	defer rows.Close()
+	all := []factory.InboxMark{}
 	for rows.Next() {
 		var m factory.InboxMark
 		if err := rows.Scan(&m.Key, &m.Read, &m.Done, &m.Cleared, &m.SnoozeUntil, &m.At); err != nil {
-			return out, err
+			return empty, err
 		}
-		out.Marks = append(out.Marks, m)
+		all = append(all, m)
 	}
-	if n := len(out.Marks); n > 0 {
-		out.At = out.Marks[n-1].At + 1
+	if err := rows.Err(); err != nil {
+		return empty, err
 	}
-	return out, rows.Err()
+	return pageInboxMarks(all, since), nil
+}
+
+// pageInboxMarks answers the marks read (in stamp order) up to
+// [factory.InboxMarksAnswerMost] bytes of JSON, and where the next read
+// starts. A page ends only between two stamps: since asks for every mark at
+// or after a stamp, so one write's marks (one stamp) are answered together,
+// and the next page starts at the first stamp left out. One write's marks fit
+// a page, so every page answers at least one write.
+func pageInboxMarks(all []factory.InboxMark, since int64) factory.InboxMarks {
+	size, write := 0, 0
+	for i, m := range all {
+		if i > 0 && m.At != all[i-1].At {
+			write = i
+		}
+		raw, _ := json.Marshal(m)
+		size += len(raw) + 1
+		if size > factory.InboxMarksAnswerMost && write > 0 {
+			return factory.InboxMarks{Marks: all[:write], At: all[write].At, More: true}
+		}
+	}
+	if len(all) == 0 {
+		return factory.InboxMarks{Marks: all, At: since}
+	}
+	return factory.InboxMarks{Marks: all, At: all[len(all)-1].At + 1}
 }
 
 // writeInboxMarks applies the batch in order and answers each mark as kept
@@ -120,16 +153,44 @@ func writeInboxMarks(tx *sql.Tx, person string, marks []factory.InboxMarkWrite, 
 		}
 		out = append(out, m)
 	}
+	if err := capInboxMarks(tx, person, at, now); err != nil {
+		return nil, 0, err
+	}
 	return out, at, nil
 }
 
+// capInboxMarks forgets person's marks past [factory.InboxMarksPersonMost],
+// never the write stamped at, the least useful first and the oldest first
+// within each: a Done taken off the Done list (cleared is done's revision),
+// then a mark that is neither Done nor reminding later than now, then the
+// rest. Within the bound it costs one count.
+func capInboxMarks(tx *sql.Tx, person string, at, now int64) error {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM inbox_marks WHERE person = ?`, person).Scan(&n); err != nil {
+		return err
+	}
+	if n <= factory.InboxMarksPersonMost {
+		return nil
+	}
+	_, err := tx.Exec(`DELETE FROM inbox_marks WHERE person = ?1 AND key IN (
+		SELECT key FROM inbox_marks WHERE person = ?1 AND at <> ?2
+		ORDER BY CASE WHEN done <> '' AND cleared = done THEN 0 WHEN done = '' AND snooze_until <= ?3 THEN 1 ELSE 2 END, at, key
+		LIMIT ?4)`, person, at, now, n-factory.InboxMarksPersonMost)
+	return err
+}
+
+// inboxMarkKept is the SQL condition of a mark the keep never forgets
+// however old: a Done still on the Done list (not taken off, which sets
+// cleared to done's revision).
+const inboxMarkKept = `(done <> '' AND cleared <> done)`
+
 // pruneInboxMarks forgets every mark last written before before, whoever's,
-// that is not Done and whose reminder (if any) is also before it, and answers
-// how many. A reminder still ahead keeps its mark however long ago it was
-// written. Nothing to forget costs one read and no write.
+// that is not a Done still listed and whose reminder (if any) is also before
+// it, and answers how many. A reminder still ahead keeps its mark however
+// long ago it was written. Nothing to forget costs one read and no write.
 func pruneInboxMarks(db *sql.DB, tx func(func(*sql.Tx) error) error, before int64) (int64, error) {
 	var one int
-	err := db.QueryRow(`SELECT 1 FROM inbox_marks WHERE at < ?1 AND snooze_until < ?1 AND done = '' LIMIT 1`, before).Scan(&one)
+	err := db.QueryRow(`SELECT 1 FROM inbox_marks WHERE at < ?1 AND snooze_until < ?1 AND NOT `+inboxMarkKept+` LIMIT 1`, before).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -138,7 +199,7 @@ func pruneInboxMarks(db *sql.DB, tx func(func(*sql.Tx) error) error, before int6
 	}
 	var forgotten int64
 	err = tx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`DELETE FROM inbox_marks WHERE at < ?1 AND snooze_until < ?1 AND done = ''`, before)
+		res, err := tx.Exec(`DELETE FROM inbox_marks WHERE at < ?1 AND snooze_until < ?1 AND NOT `+inboxMarkKept, before)
 		if err != nil {
 			return err
 		}
@@ -181,7 +242,8 @@ func (st *Store) WriteInboxMarks(person string, marks []factory.InboxMarkWrite, 
 }
 
 // PruneInboxMarks forgets every mark nobody wrote since before, whoever's,
-// the way [Store.PruneActivity] forgets old notices. Done marks are kept.
+// the way [Store.PruneActivity] forgets old notices. A Done still on the Done
+// list is kept, and so is a reminder still ahead.
 func (st *Store) PruneInboxMarks(before time.Time) (int64, error) {
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
@@ -288,7 +350,8 @@ func (f *InboxMarksFile) Write(marks []factory.InboxMarkWrite, now time.Time) (f
 	return out, err
 }
 
-// Prune forgets every mark nobody wrote since before. Done marks are kept.
+// Prune forgets every mark nobody wrote since before. A Done still on the
+// Done list is kept, and so is a reminder still ahead.
 func (f *InboxMarksFile) Prune(before time.Time) (int64, error) {
 	db, err := f.open(false)
 	if err != nil || db == nil {

@@ -21,7 +21,10 @@ import (
 // read answered is never skipped (store.readInboxMarks). A write's at is its
 // stamp. A full read (no since) first forgets the marks nobody wrote for
 // store.ActivityKeepFor, as the activity history's first page forgets its old
-// notices. Done marks are kept until the person clears them.
+// notices. A Done is kept until the person takes it off their Done list. A
+// read answers at most factory.InboxMarksAnswerMost bytes of marks and says
+// more when some are left; a person keeps at most
+// factory.InboxMarksPersonMost marks.
 
 func (h *Handler) inboxMarks(w http.ResponseWriter, r *http.Request) {
 	v, ok := h.activityViewer(w, r)

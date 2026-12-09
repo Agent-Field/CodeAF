@@ -1,10 +1,13 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -87,11 +90,11 @@ func TestInboxMarksRoundTripPartialClearSinceAndPrune(t *testing.T) {
 
 			later := now.Add(time.Minute)
 			wrote, err = k.write([]factory.InboxMarkWrite{
-				{Key: "task/a", Done: markText("r2"), Cleared: markText("r2")},  // read kept
+				{Key: "task/a", Done: markText("r2"), Cleared: markText("r1")},  // read kept; r1 was taken off, r2 is listed
 				{Key: "task/b", Done: markText(""), SnoozeUntil: markMoment(0)}, // both cleared, read kept
 			}, later)
 			want = []factory.InboxMark{
-				{Key: "task/a", Read: "r1", Done: "r2", Cleared: "r2", At: later.UnixMilli()},
+				{Key: "task/a", Read: "r1", Done: "r2", Cleared: "r1", At: later.UnixMilli()},
 				{Key: "task/b", Read: "r1", At: later.UnixMilli()},
 			}
 			if err != nil || !reflect.DeepEqual(wrote, want) {
@@ -183,6 +186,146 @@ func TestInboxMarksStampsRiseAndTheNextReadStartsPastTheNewest(t *testing.T) {
 			got, err := k.answer(all.At)
 			if err != nil || len(got.Marks) != 1 || got.Marks[0].Key != "task/late" || got.At != got.Marks[0].At+1 {
 				t.Fatalf("the late write was skipped: %+v %v", got, err)
+			}
+		})
+	}
+}
+
+// DONE IS KEPT UNTIL IT IS TAKEN OFF THE DONE LIST: a Done mark outlives the
+// keep, also when an older revision was taken off; once the person takes
+// this Done off (cleared is done's revision) it ages like any other mark.
+func TestInboxMarksDoneIsKeptUntilTakenOffTheDoneList(t *testing.T) {
+	for name, k := range inboxKeepers(t) {
+		t.Run(name, func(t *testing.T) {
+			now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+			if _, err := k.write([]factory.InboxMarkWrite{
+				{Key: "done", Done: markText("r1")},
+				{Key: "done/again", Done: markText("r2"), Cleared: markText("r1")},
+				{Key: "taken-off", Done: markText("r1"), Cleared: markText("r1")},
+				{Key: "read", Read: markText("r1")},
+			}, now); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := k.prune(now.Add(time.Second)); err != nil || n != 2 {
+				t.Fatalf("forgot %d, want the Done taken off and the read mark: %v", n, err)
+			}
+			all, err := k.read(0)
+			if err != nil || len(all) != 2 || all[0].Key != "done" || all[1].Key != "done/again" {
+				t.Fatalf("the Done marks still listed stay: %+v %v", all, err)
+			}
+		})
+	}
+}
+
+// A PERSON KEEPS AT MOST factory.InboxMarksPersonMost MARKS: a write past the
+// bound forgets the least useful first (a Done taken off, then a mark that is
+// neither Done nor reminding later, oldest first), never its own marks, and a
+// Done or a reminder still ahead goes only when nothing else is left.
+func TestInboxMarksAPersonKeepsAtMostTheBound(t *testing.T) {
+	for name, k := range inboxKeepers(t) {
+		t.Run(name, func(t *testing.T) {
+			now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+			first := []factory.InboxMarkWrite{
+				{Key: "old/done", Done: markText("r1")},
+				{Key: "old/taken-off", Done: markText("r1"), Cleared: markText("r1")},
+				{Key: "old/read", Read: markText("r1")},
+				{Key: "old/reminded", SnoozeUntil: markMoment(now.Add(-time.Hour).UnixMilli())},
+				{Key: "old/remind-ahead", SnoozeUntil: markMoment(now.Add(240 * time.Hour).UnixMilli())},
+			}
+			if _, err := k.write(first, now); err != nil {
+				t.Fatal(err)
+			}
+			for n := len(first); n < factory.InboxMarksPersonMost; {
+				batch := []factory.InboxMarkWrite{}
+				for ; n < factory.InboxMarksPersonMost && len(batch) < factory.InboxMarksWriteMax; n++ {
+					batch = append(batch, factory.InboxMarkWrite{Key: fmt.Sprintf("fill/%05d", n), Read: markText("r1")})
+				}
+				if _, err := k.write(batch, now.Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			keys := func() map[string]bool {
+				all, err := k.answer(0)
+				if err != nil || all.More {
+					t.Fatalf("a full read: more %v, %v", all.More, err)
+				}
+				out := map[string]bool{}
+				for _, m := range all.Marks {
+					out[m.Key] = true
+				}
+				return out
+			}
+			if got := keys(); len(got) != factory.InboxMarksPersonMost {
+				t.Fatalf("kept %d marks at the bound, want %d", len(got), factory.InboxMarksPersonMost)
+			}
+			wrote, err := k.write([]factory.InboxMarkWrite{{Key: "new/1", Read: markText("r1")}, {Key: "new/2", Read: markText("r1")}, {Key: "new/3", Read: markText("r1")}}, now.Add(time.Hour))
+			if err != nil || len(wrote) != 3 {
+				t.Fatalf("a write past the bound: %+v %v", wrote, err)
+			}
+			got := keys()
+			if len(got) != factory.InboxMarksPersonMost {
+				t.Fatalf("kept %d marks past the bound, want %d", len(got), factory.InboxMarksPersonMost)
+			}
+			for key, want := range map[string]bool{
+				"old/taken-off": false, "old/read": false, "old/reminded": false,
+				"old/done": true, "old/remind-ahead": true, "fill/00005": true, "new/1": true, "new/3": true,
+			} {
+				if got[key] != want {
+					t.Errorf("after the first write past the bound, %s kept is %v, want %v", key, got[key], want)
+				}
+			}
+			// Nothing but fillers is less useful now: the oldest of them go.
+			if _, err := k.write([]factory.InboxMarkWrite{{Key: "new/4", Read: markText("r1")}, {Key: "new/5", Read: markText("r1")}}, now.Add(2*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			got = keys()
+			if len(got) != factory.InboxMarksPersonMost || got["fill/00005"] || got["fill/00006"] || !got["fill/00007"] || !got["old/done"] || !got["old/remind-ahead"] || !got["new/5"] {
+				t.Fatalf("the oldest fillers did not go first: %d kept, fill/00005 %v fill/00006 %v fill/00007 %v old/done %v", len(got), got["fill/00005"], got["fill/00006"], got["fill/00007"], got["old/done"])
+			}
+		})
+	}
+}
+
+// A READ ALWAYS FITS: it answers at most factory.InboxMarksAnswerMost bytes of
+// marks and says more, ending between two writes, and the next read from its
+// at answers the rest; a write's marks at their largest fit in one page.
+func TestInboxMarksAReadAnswersAtMostTheBoundAndSaysMore(t *testing.T) {
+	for name, k := range inboxKeepers(t) {
+		t.Run(name, func(t *testing.T) {
+			now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+			// Every byte of a key and a revision escaped in JSON: the largest
+			// a mark can be.
+			worst := func(key string) factory.InboxMarkWrite {
+				key += strings.Repeat("<", factory.InboxMarkKeyMax-len(key))
+				rev := strings.Repeat("<", factory.InboxMarkRevMax)
+				return factory.InboxMarkWrite{Key: key, Read: &rev, Done: &rev, Cleared: &rev, SnoozeUntil: markMoment(1 << 62)}
+			}
+			var stamps []int64
+			for w := range 2 {
+				batch := make([]factory.InboxMarkWrite, factory.InboxMarksWriteMax)
+				for i := range batch {
+					batch[i] = worst(strconv.Itoa(w) + "/" + strconv.Itoa(i) + "/")
+				}
+				wrote, err := k.wrote(batch, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stamps = append(stamps, wrote.At)
+			}
+			sizeOf := func(m factory.InboxMarks) int {
+				raw, _ := json.Marshal(m)
+				return len(raw)
+			}
+			page, err := k.answer(0)
+			if err != nil || !page.More || len(page.Marks) != factory.InboxMarksWriteMax || page.At != stamps[1] || sizeOf(page) > factory.InboxMarksAnswerMost+64 {
+				t.Fatalf("the first page: more %v, %d marks, at %d (want %d), %d bytes: %v", page.More, len(page.Marks), page.At, stamps[1], sizeOf(page), err)
+			}
+			rest, err := k.answer(page.At)
+			if err != nil || rest.More || len(rest.Marks) != factory.InboxMarksWriteMax || rest.Marks[0].At != stamps[1] || rest.At != stamps[1]+1 {
+				t.Fatalf("the rest: more %v, %d marks, at %d: %v", rest.More, len(rest.Marks), rest.At, err)
+			}
+			if size := sizeOf(rest); size > factory.InboxMarksAnswerRead {
+				t.Fatalf("a page of %d bytes is more than an engine reads", size)
 			}
 		})
 	}
