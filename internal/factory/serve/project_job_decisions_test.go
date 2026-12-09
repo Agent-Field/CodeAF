@@ -258,16 +258,16 @@ func TestProjectDecisionsOnlyDescribeReadableJobs(t *testing.T) {
 	}
 }
 
-func TestProjectActivityChecksEachJobOncePerBatch(t *testing.T) {
+func TestProjectActivityChecksEachRepositoryOncePerBatch(t *testing.T) {
 	for _, answer := range []string{"readable", "unreadable", "unavailable"} {
 		t.Run(answer, func(t *testing.T) {
 			o, ws := repoProject(t)
-			job, err := o.st.Create(factory.Item{Title: "Prepare release", Repo: "personal/tools", State: factory.StateNew, PolicyGroup: ws.ID})
-			if err != nil {
-				t.Fatal(err)
-			}
 			for range 100 {
-				_, err := o.h.config.Record.Append(context.Background(), record.Event{Kind: record.WorkstreamChanged, Verb: "changed task", Object: "workstream:" + ws.ID, Handle: "santosh", Detail: factory.JobTaskID(job.ID)})
+				job, err := o.st.Create(factory.Item{Title: "Prepare release", Repo: "personal/tools", State: factory.StateNew, PolicyGroup: ws.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = o.h.config.Record.Append(context.Background(), record.Event{Kind: record.WorkstreamChanged, Verb: "changed task", Object: "workstream:" + ws.ID, Handle: "santosh", Detail: factory.JobTaskID(job.ID)})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -279,7 +279,7 @@ func TestProjectActivityChecksEachJobOncePerBatch(t *testing.T) {
 				}
 				checks++
 				if answer == "unavailable" {
-					return nil, fmt.Errorf("repository service unavailable")
+					return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 				}
 				status := http.StatusNotFound
 				if answer == "readable" {

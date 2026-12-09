@@ -205,7 +205,7 @@ func (h *Handler) viewWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	}
 	h.recordWorkstream(r, ws.ID, "added a view", t.ID)
 	h.publishTasks(ws, h.orgActor(r), changed)
-	h.write(w, http.StatusOK, h.taskForClient(r, nameTask(h.personNames(), changed)))
+	h.write(w, http.StatusOK, h.taskForViewer(r, nameTask(h.personNames(), changed)))
 }
 
 // ruleDecisions are the decisions a change of ws's rules records, made by v.

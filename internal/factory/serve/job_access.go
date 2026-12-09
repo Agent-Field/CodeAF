@@ -127,10 +127,11 @@ type jobSightKey struct{}
 type jobSightBatch struct {
 	visible     func(factory.Item) bool
 	readable    map[int]bool
+	repos       map[string]bool
 	allReadable *bool
 }
 
-// withJobSight shares membership and job read verdicts within one filter batch.
+// withJobSight shares membership, job and repository verdicts within one filter batch.
 // A later live batch starts fresh so access changes reach the next delivery.
 func (h *Handler) withJobSight(r *http.Request) *http.Request {
 	if _, ok := r.Context().Value(jobSightKey{}).(*jobSightBatch); ok {
@@ -143,7 +144,7 @@ func (h *Handler) withJobSight(r *http.Request) *http.Request {
 		}
 		return sight(it)
 	}
-	return r.WithContext(context.WithValue(r.Context(), jobSightKey{}, &jobSightBatch{visible: read, readable: map[int]bool{}}))
+	return r.WithContext(context.WithValue(r.Context(), jobSightKey{}, &jobSightBatch{visible: read, readable: map[int]bool{}, repos: map[string]bool{}}))
 }
 
 // jobSight answers, per job, whether its workstream lets the caller see it.

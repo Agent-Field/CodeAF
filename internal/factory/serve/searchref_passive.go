@@ -308,6 +308,7 @@ func (h *Handler) searchRefTask(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, store.ErrTaskGone.Error())
 		return
 	}
+	t = h.taskForViewer(r, t)
 	out := factory.WorkstreamTask{ID: t.ID, WS: t.WS, Title: t.Title, State: t.State, Step: t.Step,
 		Due: t.Due, Owner: t.Owner, DoneBy: t.DoneBy, UpdatedAt: t.UpdatedAt, Checklist: t.Checklist}
 	if askID := r.URL.Query().Get("ask"); askID != "" {

@@ -15,6 +15,11 @@ func (h *Handler) taskForClient(r *http.Request, task factory.WorkstreamTask) fa
 	if r.UserAgent() == "codeaf-app" && r.Header.Get(api.TaskCrewDoerHeader) != "1" && task.DoneBy.Kind == factory.TaskByCrew {
 		task.DoneBy = factory.TaskDoneBy{Kind: factory.TaskByAgent, AgentID: task.DoneBy.CrewID, Name: task.DoneBy.Name, Crew: true}
 	}
+	return h.taskForViewer(r, task)
+}
+
+// taskForViewer filters related work without changing the caller's doer shape.
+func (h *Handler) taskForViewer(r *http.Request, task factory.WorkstreamTask) factory.WorkstreamTask {
 	if h.mode() != api.FactorySolo {
 		r = h.withJobSight(r)
 		unreadable := func(id string) bool {
@@ -34,6 +39,32 @@ func (h *Handler) taskForClient(r *http.Request, task factory.WorkstreamTask) fa
 			task.StateReason = waitingForOtherWork
 		}
 		task.WaitingOn = waits
+		var decisions []factory.WorkstreamDecision
+		loaded := false
+		unreadableAsk := func(ask factory.TaskAsk) bool {
+			if ask.Against == nil {
+				return false
+			}
+			if !loaded {
+				if h.config.Store != nil {
+					ws, _, _ := h.config.Store.Workstream(task.WS)
+					decisions = ws.Decisions
+				}
+				loaded = true
+			}
+			for _, d := range decisions {
+				if d.ID == ask.Against.Decision {
+					return d.From != nil && unreadable(d.From.Task)
+				}
+			}
+			// A retained conflict without its source is only shown to full readers.
+			return !h.allJobsReadable(r)
+		}
+		if task.Ask != nil && unreadableAsk(*task.Ask) {
+			task.Ask = nil
+		}
+		task.Asks = slices.DeleteFunc(slices.Clone(task.Asks), unreadableAsk)
+		task.Undoable = slices.DeleteFunc(slices.Clone(task.Undoable), func(answer factory.TaskAnswered) bool { return unreadableAsk(answer.Ask) })
 		if task.ForYou != nil {
 			forYou := *task.ForYou
 			forYou.Last = h.taskEventForClient(r, forYou.Last)
@@ -56,23 +87,27 @@ func (h *Handler) tasksForClient(r *http.Request, tasks []factory.WorkstreamTask
 	return tasks
 }
 
-// Retained dependency updates name tasks by title rather than by source id.
-// A partial reader gets the state change without those historical titles.
+// These state recorders embed dependency titles or decision words without a
+// source id. Partial readers keep the state change without that context.
+var taskEventContext = []struct{ prefix, text string }{
+	{"No longer waiting: “", "No longer waiting on other work."},
+	{"Up next: waits for ", "Up next: waiting for other work before it starts."},
+	{"Waiting again: ", waitingForOtherWork},
+	{"Waiting restored: “", "Waiting restored: waiting for other work."},
+	{"Paused: this goes against “", "Paused: a decision needs an answer."},
+}
+
 func (h *Handler) taskEventForClient(r *http.Request, event factory.WorkstreamTaskEvent) factory.WorkstreamTaskEvent {
 	if event.Kind != factory.TaskEventState {
 		return event
 	}
-	text := ""
-	switch {
-	case strings.HasPrefix(event.Text, "No longer waiting: “"):
-		text = "No longer waiting on other work."
-	case strings.HasPrefix(event.Text, "Up next: waits for "):
-		text = "Up next: waiting for other work before it starts."
-	case strings.HasPrefix(event.Text, "Waiting again: "):
-		text = waitingForOtherWork
-	}
-	if text != "" && !h.allJobsReadable(r) {
-		event.Text = text
+	for _, context := range taskEventContext {
+		if strings.HasPrefix(event.Text, context.prefix) {
+			if !h.allJobsReadable(r) {
+				event.Text = context.text
+			}
+			break
+		}
 	}
 	return event
 }

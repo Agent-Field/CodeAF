@@ -295,11 +295,19 @@ func (h *Handler) repolessReader(r *http.Request) func(factory.Item) bool {
 
 func (h *Handler) repoVisible(r *http.Request, name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
-	allow, filter := h.repoAccess(r, []string{name})
-	if !filter {
-		return true
+	batch, _ := r.Context().Value(jobSightKey{}).(*jobSightBatch)
+	if batch != nil {
+		auth, _ := r.Context().Value(authErrorKey{}).(*authErrorState)
+		if visible, known := batch.repos[name]; known && (auth == nil || auth.err == nil) {
+			return visible
+		}
 	}
-	return name != "" && allow[name]
+	allow, filter := h.repoAccess(r, []string{name})
+	visible := !filter || name != "" && allow[name]
+	if batch != nil {
+		batch.repos[name] = visible
+	}
+	return visible
 }
 
 // repoAllowed is GitHub's answer for this token and key, kept for a while.
