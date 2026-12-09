@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,14 +136,138 @@ func TestAWholeTempCopySaysNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent, _ := newTestAgent(t, &scriptedCompleter{}, nil)
-	if note := agent.lostCopyNote(); note != "" {
+	if note, _ := agent.lostCopyNote(); note != "" {
 		t.Fatalf("a conversation with no commands got a note: %s", note)
 	}
 	agent.mu.Lock()
-	agent.messages = append(agent.messages, bashTurn("c1", "cd "+clone+" && git status"))
+	agent.messages = append(agent.messages, bashTurn("c1", "cd "+clone+" && git status"),
+		ai.Message{Role: "tool", ToolCallID: "c1", Content: []ai.ContentPart{{Type: "text", Text: "On branch main"}}})
 	agent.mu.Unlock()
-	if note := agent.lostCopyNote(); note != "" {
+	if note, _ := agent.lostCopyNote(); note != "" {
 		t.Fatalf("a whole copy got a note: %s", note)
+	}
+}
+
+// toolAnswer is the bash tool's answer to the call id.
+func toolAnswer(id, text string) ai.Message {
+	return ai.Message{Role: "tool", ToolCallID: id, Content: []ai.ContentPart{{Type: "text", Text: text}}}
+}
+
+// A FOLDER THAT NEVER WAS A CHECKOUT IS NOT A LOST ONE. `git status` in a
+// plain temporary folder answers "not a git repository": the folder had no
+// .git then, so its having none now is no loss and the turn says nothing.
+func TestAGitCommandInAPlainTempFolderIsNotALostCopy(t *testing.T) {
+	scratch, err := os.MkdirTemp(os.TempDir(), "w8-plain-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(scratch) })
+	var seen []string
+	completer := &scriptedCompleter{steps: []step{
+		func(_ context.Context, messages []ai.Message) (*ai.Response, error) {
+			seen = append(seen, userTextIn(messages[len(messages)-1:]))
+			return textResponse("ok"), nil
+		},
+	}}
+	agent, _ := newTestAgent(t, completer, nil)
+	agent.mu.Lock()
+	agent.messages = append(agent.messages,
+		ai.Message{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: "is this a repo?"}}},
+		bashTurn("c1", "cd "+scratch+" && git status"),
+		toolAnswer("c1", "fatal: not a git repository (or any of the parent directories): .git"),
+		ai.Message{Role: "assistant", Content: []ai.ContentPart{{Type: "text", Text: "no"}}},
+	)
+	agent.mu.Unlock()
+	collect(t, mustSubmit(t, agent, "ok, go on"))
+	if len(seen) != 1 {
+		t.Fatalf("the model was called %d times, want 1", len(seen))
+	}
+	if strings.Contains(seen[0], "no longer a git checkout") {
+		t.Fatalf("a folder that never was a checkout was named lost:\n%s", seen[0])
+	}
+}
+
+// A REFUSED TURN DOES NOT USE UP THE NOTE. A turn the spending limit refuses
+// does no work, so the lost copy it would have named is named on the next turn
+// that is accepted.
+func TestARefusedTurnLeavesTheLostCopyNoteForTheNext(t *testing.T) {
+	clone, err := os.MkdirTemp(os.TempDir(), "w8-refused-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(clone) })
+	var seen []string
+	completer := &scriptedCompleter{steps: []step{
+		func(_ context.Context, messages []ai.Message) (*ai.Response, error) {
+			seen = append(seen, userTextIn(messages[len(messages)-1:]))
+			return textResponse("ok"), nil
+		},
+	}}
+	agent, _ := newTestAgent(t, completer, nil)
+	agent.mu.Lock()
+	agent.messages = append(agent.messages,
+		ai.Message{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: "fix the bug"}}},
+		bashTurn("c1", "cd "+clone+" && git log --oneline -3"),
+		toolAnswer("c1", "abc fix"),
+		ai.Message{Role: "assistant", Content: []ai.ContentPart{{Type: "text", Text: "pushed"}}},
+	)
+	agent.config.SpendRailUSD = 2
+	agent.usage.CostUSD = 2.05
+	agent.mu.Unlock()
+
+	refused := collect(t, mustSubmit(t, agent, "what is the state of the task?"))
+	if len(refused) != 1 || !errors.Is(refused[0].Err, ErrSpendRail) || len(seen) != 0 {
+		t.Fatalf("the first turn = %v with %d model calls, want the limit's refusal", kinds(refused), len(seen))
+	}
+	agent.mu.Lock()
+	agent.usage.CostUSD = 0
+	agent.mu.Unlock()
+	collect(t, mustSubmit(t, agent, "what is the state of the task?"))
+	if len(seen) != 1 || !strings.Contains(seen[0], "no longer a git checkout") || !strings.Contains(seen[0], clone) {
+		t.Fatalf("the accepted turn after the refusal does not name the lost copy: %q", seen)
+	}
+}
+
+// A LOOK READS ONLY WHAT WAS ADDED. Each person's turn decodes the commands
+// added since the last one, an assistant message whose commands have not
+// answered yet is left for the next look (its answer says whether git found a
+// checkout), and a history that was rewritten (compacted, rewound) is read
+// again from its start.
+func TestALostCopyLookReadsOnlyTheMessagesAddedSinceTheLast(t *testing.T) {
+	roots := []string{"/tmp"}
+	messages := []ai.Message{
+		bashTurn("1", "cd /tmp/a && git status"), toolAnswer("1", "On branch main"),
+		bashTurn("2", "cd /tmp/b && git log -1"), toolAnswer("2", "abc"),
+	}
+	var scan copyScan
+	scan.read(messages, roots, false)
+	if scan.parsed != 2 || strings.Join(scan.copies(), "|") != "/tmp/a|/tmp/b" {
+		t.Fatalf("the first look decoded %d commands and found %q", scan.parsed, scan.copies())
+	}
+	scan.read(messages, roots, false)
+	if scan.parsed != 2 {
+		t.Fatalf("a look with nothing new decoded %d commands, want none more", scan.parsed-2)
+	}
+
+	// Its answer is not in yet: the command waits for the next look.
+	messages = append(messages, bashTurn("3", "cd /tmp/plain && git status"))
+	scan.read(messages, roots, false)
+	if scan.parsed != 2 {
+		t.Fatalf("an unanswered command was decoded: %d", scan.parsed)
+	}
+	messages = append(messages, toolAnswer("3", "fatal: not a git repository (or any of the parent directories): .git"),
+		bashTurn("4", "cd /tmp/c && git status"), toolAnswer("4", "On branch main"))
+	scan.read(messages, roots, false)
+	if scan.parsed != 4 || strings.Join(scan.copies(), "|") != "/tmp/a|/tmp/b|/tmp/c" {
+		t.Fatalf("the next look decoded %d commands and found %q", scan.parsed, scan.copies())
+	}
+
+	// Compacted: the history no longer holds what was read, so it is read
+	// again from its start.
+	rewritten := append([]ai.Message{{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: "summary"}}}}, messages[6:]...)
+	scan.read(rewritten, roots, false)
+	if scan.parsed != 5 || strings.Join(scan.copies(), "|") != "/tmp/c" {
+		t.Fatalf("after a rewrite the look decoded %d commands and found %q", scan.parsed, scan.copies())
 	}
 }
 
