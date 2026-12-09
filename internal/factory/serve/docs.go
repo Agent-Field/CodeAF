@@ -110,6 +110,10 @@ type docRef struct {
 	kind   string // "ws" or "canvas"
 	parent string
 	child  string
+	// format is a page document's format as openDoc read it with the access
+	// check; 0 for a canvas frame. md is the page's Markdown, read with it.
+	format int
+	md     string
 }
 
 // parseDocPath splits /v1/docs/{rest...} into the document and what follows
@@ -137,8 +141,10 @@ func parseDocPath(rest string) (docRef, string, bool) {
 	return d, verb, true
 }
 
-// docAccess is what the caller may do with d: found false answers 404.
-func (h *Handler) docAccess(r *http.Request, d docRef) (found, view, edit bool, err error) {
+// docAccess is what the caller may do with d: found false answers 404. page
+// is a page document's page, read with the access check; empty for a canvas
+// frame.
+func (h *Handler) docAccess(r *http.Request, d docRef) (found, view, edit bool, page factory.WorkstreamPage, err error) {
 	switch d.kind {
 	case "ws":
 		return h.pageDocAccess(r, d)
@@ -147,34 +153,39 @@ func (h *Handler) docAccess(r *http.Request, d docRef) (found, view, edit bool, 
 		canvas := h.docs.canvas
 		h.docs.mu.Unlock()
 		if canvas == nil {
-			return false, false, false, nil
+			return false, false, false, page, nil
 		}
-		return canvas(r, d.parent, d.child)
+		found, view, edit, err = canvas(r, d.parent, d.child)
+		return found, view, edit, page, err
 	}
-	return false, false, false, nil
+	return false, false, false, page, nil
 }
 
 // pageDocAccess maps a page document onto its workstream through the access
 // core: view reads and follows the page and sends a caret, edit sends updates
 // and snapshots. A private workstream's operator row is a name, never its
 // pages, so the operator reads a private page's document as absent.
-func (h *Handler) pageDocAccess(r *http.Request, d docRef) (found, view, edit bool, err error) {
+//
+// It answers the page as read with the check, so its format (and, for a
+// seed, its Markdown) needs no second read of the workstream.
+func (h *Handler) pageDocAccess(r *http.Request, d docRef) (found, view, edit bool, page factory.WorkstreamPage, err error) {
 	if h.config.Store == nil || !strings.HasPrefix(d.parent, workstreamIDPrefix) {
-		return false, false, false, nil
+		return false, false, false, page, nil
 	}
 	ws, ok, err := h.config.Store.Workstream(d.parent)
 	if err != nil || !ok {
-		return false, false, false, err
+		return false, false, false, page, err
 	}
 	v, err := h.itemViewer(r)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, page, err
 	}
 	it := workstreamItem(ws)
-	if !can(v, it, factory.RoleView) || !slices.ContainsFunc(ws.Pages, func(p api.WorkstreamPage) bool { return p.ID == d.child }) {
-		return false, false, false, nil
+	at := slices.IndexFunc(ws.Pages, func(p api.WorkstreamPage) bool { return p.ID == d.child })
+	if !can(v, it, factory.RoleView) || at < 0 {
+		return false, false, false, page, nil
 	}
-	return true, true, can(v, it, factory.RoleEdit) && ws.ArchivedAt == nil, nil
+	return true, true, can(v, it, factory.RoleEdit) && ws.ArchivedAt == nil, ws.Pages[at], nil
 }
 
 // openDoc parses the path and checks the caller may at least see it; the
@@ -188,13 +199,16 @@ func (h *Handler) openDoc(w http.ResponseWriter, r *http.Request, wantVerb strin
 		h.fail(w, http.StatusNotFound, api.EndpointNotFound)
 		return docRef{}, false, false
 	}
-	found, view, edit, err := h.docAccess(r, d)
+	found, view, edit, page, err := h.docAccess(r, d)
 	if h.failed(w, err) {
 		return docRef{}, false, false
 	}
 	if !found || !view {
 		h.fail(w, http.StatusNotFound, "document not found")
 		return docRef{}, false, false
+	}
+	if d.kind == "ws" {
+		d.format, d.md = factory.PageFormatOf(page), page.BodyMD
 	}
 	return d, edit, true
 }
@@ -216,15 +230,11 @@ func (h *Handler) docGet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	format := 0
+	format := d.format
 	if d.kind == "ws" {
-		f, err := h.pageDocFormat(d)
-		if h.failed(w, err) {
-			return
-		}
 		// A reader whose editor knows an older format than the page holds
 		// reads it, and may not change it (workstream_page_format.go).
-		format, edit = f, edit && declared >= f
+		edit = edit && declared >= format
 	}
 	store, err := h.docStore()
 	if h.failed(w, err) {
@@ -233,6 +243,12 @@ func (h *Handler) docGet(w http.ResponseWriter, r *http.Request) {
 	st, err := store.Since(d.id, since)
 	if h.failed(w, err) {
 		return
+	}
+	if edit && d.kind == "ws" && st.Seq == 0 && declared < markdownPageFormat(d.md) {
+		// Nothing is live yet, so this reader would seed the page from its
+		// Markdown, and its editor cannot keep all of it: it reads the words
+		// and leaves the seed to an editor that can (workstream_page_format.go).
+		edit = false
 	}
 	out := api.DocState{Doc: d.id, Seq: st.Seq, Updates: make([]api.DocUpdate, 0, len(st.Updates)), CanEdit: edit, Compact: edit && st.Compact(), Format: format}
 	if st.Snapshot != nil {
@@ -390,22 +406,24 @@ func (h *Handler) docSendUpdate(w http.ResponseWriter, r *http.Request) {
 		if d.kind != "ws" {
 			return nil
 		}
-		found, _, edit, err := h.pageDocAccess(r, d)
-		switch {
-		case err != nil:
+		// Checked in the store's transaction, with the page's format read in
+		// the same check: an update an older editor made after seeing what it
+		// cannot keep meets the format that came first. A seed also meets
+		// what the Markdown it is made from holds (workstream_page_format.go).
+		found, _, edit, page, err := h.pageDocAccess(r, d)
+		if err != nil {
 			return err
+		}
+		format := factory.PageFormatOf(page)
+		if body.Seed {
+			format = max(format, markdownPageFormat(page.BodyMD))
+		}
+		switch {
 		case !found:
 			return errPageGone
 		case !edit:
 			return errWorkstreamNoWrite
-		}
-		// Checked in the store's transaction: an update an older editor made
-		// after seeing what it cannot keep meets the format that came first.
-		format, err := h.pageDocFormat(d)
-		if err != nil {
-			return err
-		}
-		if factory.DeclaredPageFormat(body.Format) < format {
+		case factory.DeclaredPageFormat(body.Format) < format:
 			return errPageFormat
 		}
 		return nil
@@ -468,15 +486,9 @@ func (h *Handler) docPutSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	// A snapshot from an older editor would make what it stripped the
 	// document every reader starts from.
-	if d.kind == "ws" {
-		format, err := h.pageDocFormat(d)
-		if h.failed(w, err) {
-			return
-		}
-		if factory.DeclaredPageFormat(body.Format) < format {
-			h.refusePageFormat(w)
-			return
-		}
+	if d.kind == "ws" && factory.DeclaredPageFormat(body.Format) < d.format {
+		h.refusePageFormat(w)
+		return
 	}
 	store, err := h.docStore()
 	if h.failed(w, err) {
@@ -588,7 +600,7 @@ func (h *Handler) docEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-recheck.C:
-			if found, view, _, err := h.docAccess(r, d); err != nil || !found || !view {
+			if found, view, _, _, err := h.docAccess(r, d); err != nil || !found || !view {
 				return
 			}
 			if state, ok := r.Context().Value(authErrorKey{}).(*authErrorState); ok && state.err != nil {

@@ -13,8 +13,9 @@ import (
 // server for an organization, this computer's engine for Personal), so every
 // window and every computer agrees. CLEARED is the revision the person took
 // off their Done list (still done, no longer listed). The revisions are the desk's and opaque
-// here. LAST WRITE WINS, and At is the keeper's clock at the last write, so a
-// reader asks for what changed since the At it last heard.
+// here. LAST WRITE WINS, and At is the keeper's stamp at the last write (its
+// clock, or just past the person's newest mark), so a reader asks for what
+// changed since the At it last heard.
 
 // InboxMark is one person's mark on one item, as kept. An empty Read, Done or Cleared
 // and a zero SnoozeUntil are absent: that part was never set or was cleared.
@@ -37,11 +38,17 @@ type InboxMarkWrite struct {
 	SnoozeUntil *int64  `json:"snooze_until,omitempty"`
 }
 
-// InboxMarks is a read's or a write's answer: the marks, and the keeper's
-// clock when it answered, which the next read passes as since.
+// InboxMarks is a read's or a write's answer: the marks, and At. A read's At
+// is where the next read starts, which it passes as since: just past the
+// newest mark the read saw, or since again when it saw none, so a write kept
+// a moment after the read answered is never skipped. A write's At is the
+// stamp its marks carry.
 type InboxMarks struct {
 	Marks []InboxMark `json:"marks"`
 	At    int64       `json:"at"`
+	// More says a read stopped at [InboxMarksAnswerMost] with marks left:
+	// read again at once with At as since.
+	More bool `json:"more,omitempty"`
 }
 
 // InboxMarksWrite is one batch of changes, applied in order as one write.
@@ -54,6 +61,24 @@ const (
 	InboxMarkKeyMax    = 300
 	InboxMarkRevMax    = 200
 	InboxMarksWriteMax = 500
+)
+
+// The bounds of one person's marks and of one read's answer.
+const (
+	// InboxMarksPersonMost is how many marks one person keeps. A write that
+	// would keep more forgets the least useful first, oldest first within
+	// each: a Done the person took off their Done list, then a mark that is
+	// neither Done nor reminding later, then the rest (Done and reminders
+	// still ahead). The write's own marks are never the ones forgotten.
+	InboxMarksPersonMost = 10000
+	// InboxMarksAnswerMost is the most bytes of marks (as JSON) one read
+	// answers; a read with more says More. It holds a whole write's marks at
+	// their largest (InboxMarksWriteMax of them, every byte escaped), so a
+	// read always moves on, and leaves room under what an engine reads of an
+	// answer (InboxMarksAnswerRead).
+	InboxMarksAnswerMost = 3 << 20
+	// InboxMarksAnswerRead is the most an engine reads of a marks answer.
+	InboxMarksAnswerRead = InboxMarksAnswerMost + 1<<20
 )
 
 // ErrInboxMarks is every refusal [CheckInboxMarks] answers.

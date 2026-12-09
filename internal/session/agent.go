@@ -1235,6 +1235,9 @@ func (a *Agent) submitTextAnswer(ctx context.Context, text string, person *messa
 	// A @ team or chat in the words is a reference, and the model needs a
 	// bounded digest of it (mention.go). The journal keeps the words as typed.
 	said := text
+	// lost is the lost working copies the note names, said once the turn is
+	// accepted ([userMessage.lostCopies]).
+	var lost []string
 	// A read-only brief carries a fixed set of recorded facts. Treat mentions
 	// and skill names in those facts as data instead of expanding them.
 	if !a.config.automationReadOnlyBrief {
@@ -1243,8 +1246,9 @@ func (a *Agent) submitTextAnswer(ctx context.Context, text string, person *messa
 		}
 		// A WORKING COPY THE OS CLEARED IS SAID BEFORE THE TURN WORKS
 		// (lost_copies.go), not found halfway through it.
-		if note := a.lostCopyNote(); note != "" {
+		if note, folders := a.lostCopyNote(); note != "" {
 			text = text + "\n\n" + note
+			lost = folders
 		}
 		// A PERSON'S TURN OPENS ON WHAT IS RUNNING, while anything is (plandigest.go
 		// states why it is pushed rather than asked for). The digest is read here,
@@ -1258,6 +1262,7 @@ func (a *Agent) submitTextAnswer(ctx context.Context, text string, person *messa
 			user.person = person
 			user.answer = answer
 			user.fromPerson = !answer
+			user.lostCopies = lost
 			return a.submitUser(ctx, user)
 		}
 	}
@@ -1268,6 +1273,7 @@ func (a *Agent) submitTextAnswer(ctx context.Context, text string, person *messa
 	user.person = person
 	user.answer = answer
 	user.fromPerson = !answer
+	user.lostCopies = lost
 	return a.submitUser(ctx, user)
 }
 
@@ -1323,6 +1329,7 @@ func (a *Agent) submitUser(ctx context.Context, user userMessage) (<-chan Event,
 		// the turn's creation team unknown (creation_team.go).
 		a.mixCreationLocked(user)
 		a.steering = append(a.steering, user)
+		a.lostCopiesSaidLocked(user.lostCopies)
 		// The person's reply closes what is still open before the pending cards
 		// are read, so the new subscriber is not handed a question it ended.
 		retired := a.personClosesQuestionsLocked(user)
@@ -1345,8 +1352,10 @@ func (a *Agent) submitUser(ctx context.Context, user userMessage) (<-chan Event,
 			return refusedStream(err), nil
 		}
 	}
-	// Only once the message is accepted: a refused one closes nothing.
+	// Only once the message is accepted: a refused one closes nothing, and the
+	// lost working copies it names are named again on the next turn.
 	retired := a.personClosesQuestionsLocked(user)
+	a.lostCopiesSaidLocked(user.lostCopies)
 	events := a.startTurnLocked(user.turnContext(ctx), user, nil)
 	a.mu.Unlock()
 	a.sayTheQuestionsCameDown(retired)
@@ -1503,6 +1512,10 @@ type userMessage struct {
 	// answer continues an existing question, including a replacement or
 	// clarification, so ownership is checked at its tools rather than admission.
 	answer bool
+	// lostCopies is the lost temporary working copies this message's note
+	// names (lost_copies.go): recorded as said once the message is accepted,
+	// so a refused turn names them again.
+	lostCopies []string
 	// fromPerson marks a new message the person sent through one of their own
 	// doors (Submit, SubmitMessage, SubmitImage, SubmitComposed, SteerMessage,
 	// FollowUpMessage). Their reply

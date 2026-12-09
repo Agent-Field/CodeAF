@@ -14,11 +14,17 @@ import (
 //	GET  /v1/profile/inbox-marks?since=<ms>  -> {marks, at}
 //	POST /v1/profile/inbox-marks {marks}     -> {marks: as written, at}
 //
-// A signed-in person reads and writes only their own marks; the server's
-// clock stamps every write, and at is that clock when it answered, which the
-// next read passes as since. A full read (no since) first forgets the marks
-// nobody wrote for store.ActivityKeepFor, as the activity history's first page
-// forgets its old notices. Done marks are kept until the person clears them.
+// A signed-in person reads and writes only their own marks. The server
+// stamps every write inside the transaction that keeps it (its clock, or just
+// past the person's newest mark), and a read's at is just past the newest mark
+// it saw, which the next read passes as since: a write kept a moment after a
+// read answered is never skipped (store.readInboxMarks). A write's at is its
+// stamp. A full read (no since) first forgets the marks nobody wrote for
+// store.ActivityKeepFor, as the activity history's first page forgets its old
+// notices. A Done is kept until the person takes it off their Done list. A
+// read answers at most factory.InboxMarksAnswerMost bytes of marks and says
+// more when some are left; a person keeps at most
+// factory.InboxMarksPersonMost marks.
 
 func (h *Handler) inboxMarks(w http.ResponseWriter, r *http.Request) {
 	v, ok := h.activityViewer(w, r)
@@ -34,9 +40,8 @@ func (h *Handler) inboxMarks(w http.ResponseWriter, r *http.Request) {
 		}
 		since = n
 	}
-	now := h.clock()
 	if since == 0 {
-		if _, err := h.config.Store.PruneInboxMarks(now.Add(-store.ActivityKeepFor)); h.failed(w, err) {
+		if _, err := h.config.Store.PruneInboxMarks(h.clock().Add(-store.ActivityKeepFor)); h.failed(w, err) {
 			return
 		}
 	}
@@ -44,7 +49,7 @@ func (h *Handler) inboxMarks(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, factory.InboxMarks{Marks: marks, At: now.UnixMilli()})
+	h.write(w, http.StatusOK, marks)
 }
 
 func (h *Handler) setInboxMarks(w http.ResponseWriter, r *http.Request) {
@@ -60,8 +65,7 @@ func (h *Handler) setInboxMarks(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	now := h.clock()
-	marks, err := h.config.Store.WriteInboxMarks(v.Handle, body.Marks, now)
+	marks, err := h.config.Store.WriteInboxMarks(v.Handle, body.Marks, h.clock())
 	if errors.Is(err, factory.ErrInboxMarks) {
 		h.fail(w, http.StatusBadRequest, err.Error())
 		return
@@ -69,5 +73,5 @@ func (h *Handler) setInboxMarks(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, factory.InboxMarks{Marks: marks, At: now.UnixMilli()})
+	h.write(w, http.StatusOK, marks)
 }

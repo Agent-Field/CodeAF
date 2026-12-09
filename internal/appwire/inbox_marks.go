@@ -11,9 +11,10 @@ import (
 
 // ── FOR YOU'S MARKS: ONE STATE PER PERSON PER ITEM ─────────────────────────
 //
-// A mark is {key, read?, done?, snooze_until?, at} ([factory.InboxMark]): the
-// revision of an item the person read, the one they cleared, and until when
-// they asked to be reminded later. It is kept where the work lives: by the
+// A mark is {key, read?, done?, cleared?, snooze_until?, at}
+// ([factory.InboxMark]): the revision of an item the person read, the one they
+// marked Done, the Done one they took off their Done list, and until when they
+// asked to be reminded later. It is kept where the work lives: by the
 // organization's server for an organization, per signed-in person, and by
 // this engine for Personal, so no window keeps it alone.
 //
@@ -22,10 +23,17 @@ import (
 //	factory.inbox_marks          {since?}             -> {marks, at}  this computer (Personal)
 //	factory.inbox_marks_set      {marks}              -> {marks, at}  this computer (Personal)
 //
-// A write's marks are {key, read?, done?, snooze_until?}: an omitted field is
-// left as it is, "" (or 0) clears it, and the keeper stamps at. A write
-// answers the marks as kept; at is the keeper's clock, which the next read
-// passes as since. After a write succeeds every window of this engine hears
+// A read answers at most factory.InboxMarksAnswerMost bytes of marks and
+// says more when some are left, so it always fits what the engine reads
+// (factory.InboxMarksAnswerRead).
+//
+// A write's marks are {key, read?, done?, cleared?, snooze_until?}: an omitted field is
+// left as it is, "" (or 0) clears it, and the keeper stamps at inside the
+// transaction that keeps it. A write answers the marks as kept and that
+// stamp; a read answers at as where the next read starts, which it passes as
+// since: just past the newest mark it saw (since again when it saw none), so
+// a write kept a moment after a read answered is never skipped. After a write
+// succeeds every window of this engine hears
 // inbox_marks.changed {connection?, at} (no connection for Personal) and
 // reads again.
 //
@@ -41,7 +49,7 @@ const FeatureInboxMarks = api.FeatureInboxMarks
 const EventInboxMarksChanged = "inbox_marks.changed"
 
 // InboxMarksChanged is one write's news: the organization connection it went
-// to (absent for Personal) and the keeper's clock when it was kept.
+// to (absent for Personal) and the keeper's stamp on it.
 type InboxMarksChanged struct {
 	Connection string `json:"connection,omitempty"`
 	At         int64  `json:"at"`
@@ -134,7 +142,7 @@ func init() {
 		if p.Since > 0 {
 			path += "?since=" + strconv.FormatInt(p.Since, 10)
 		}
-		return OrgRequest{Method: http.MethodGet, Path: path, MaxAnswer: 4 << 20}, nil
+		return OrgRequest{Method: http.MethodGet, Path: path, MaxAnswer: factory.InboxMarksAnswerRead}, nil
 	}), nonNilMarks)
 
 	methods["factory.org_inbox_marks_set"] = typed(func(e Engine, p OrgInboxMarksSetParams) (*factory.InboxMarks, error) {
@@ -153,7 +161,7 @@ func init() {
 		ctx, cancel := factoryCall()
 		defer cancel()
 		var out factory.InboxMarks
-		req := OrgRequest{Method: http.MethodPost, Path: "/v1/profile/inbox-marks", Body: factory.InboxMarksWrite{Marks: nonNil(p.Marks)}, MaxAnswer: 4 << 20}
+		req := OrgRequest{Method: http.MethodPost, Path: "/v1/profile/inbox-marks", Body: factory.InboxMarksWrite{Marks: nonNil(p.Marks)}, MaxAnswer: factory.InboxMarksAnswerRead}
 		if err := o.FactoryOrgCall(ctx, id, req, &out); err != nil {
 			return nil, err
 		}

@@ -1567,7 +1567,12 @@ editor knows as `format` on `factory.org_doc_read` (`?format=`), on every
 declared below the page's format is refused `forbidden` with `detail.reason`
 `page_format` and the message "Update WorkAF to edit this page." (HTTP 403, reason
 `page_format`), and a read declared below it answers `can_edit: false` and `compact:
-false`; reading, following and awareness go on. An older desk declares nothing, so
+false`; reading, following and awareness go on. A seed (`seed: true`) must also declare
+what the page's Markdown holds: `2` when it has bold, italic, strike, a divider, a table
+or a callout (`> [!NOTE]`), else the same refusal, and while nothing is live a read
+declared below what the Markdown holds answers `can_edit: false`, so a document Afi wrote
+with a table is never seeded stripped while it is still format `1`; a desk that seeds
+rich Markdown raises the page first. An older desk declares nothing, so
 it reads a raised page read-only and anything its editor stripped is never kept. An
 older server refuses `format` on a version's save or restore (HTTP 422) and an older
 engine drops it, so a desk sends `format` only where both words are said.
@@ -3085,8 +3090,11 @@ a document's file counts its open threads as `open_comments`. Where hello and th
 server's features both say `org_page_comment_verb`, the comment verb is enough to talk:
 `_page_comment` and `_page_comment_reply` need `comment` (or `edit`), and
 `_page_comment_resolve` (resolve or `reopen`) is allowed to the person who started the
-thread with `comment` and to anyone with `edit`; anyone else is `forbidden` (403). An
-older server refuses a commenter without `edit` (403) on all three.
+thread with `comment` and to anyone with `edit`; anyone else is `forbidden` (403). A
+reply to a resolved thread opens it again, so it asks the same: from a commenter who did
+not start that thread it is `forbidden` (403) and nothing of it is kept; on an open
+thread `comment` is enough. An older server refuses a commenter without `edit` (403) on
+all three.
 
 An engine whose hello carries `org_canvases` reads and writes an organization's
 canvases, which live on its server and are kept there by canvas-core (`canvas rpc`), so
@@ -3273,20 +3281,38 @@ workstreams the reader can see, not their tasks, and of each workstream's thread
 reads only what was said within those 90 days.
 
 For you's marks (hello `inbox_marks`) are one state per person per item: `{key, read?, done?,
-snooze_until?, at}`, where `read` and `done` are the item revisions the person read and
-cleared (opaque to the engine), `snooze_until` is when Remind me later ends (ms), and `at`
-is the keeper's clock at the last write (ms). In an organization they are kept by its
+cleared?, snooze_until?, at}`, where `read` and `done` are the item revisions the person
+read and marked Done, `cleared` is the Done revision they took off their Done list (still
+done; while it equals `done` the item is listed nowhere until a new revision), all opaque
+to the engine, `snooze_until` is when Remind me later ends (ms), and `at` is the keeper's
+stamp at the last write (ms). In an organization they are kept by its
 server per signed-in person: `factory.org_inbox_marks {connection, since?}` is `GET
 /v1/profile/inbox-marks?since=` and `factory.org_inbox_marks_set {connection, marks}` is
 `POST /v1/profile/inbox-marks`. In Personal this engine keeps them in
 `<home>/v3/inbox_marks.db`: `factory.inbox_marks {since?}` and `factory.inbox_marks_set
 {marks}`. All four answer `{marks, at}`: a read the marks written at or after `since`
-(every one when it is 0 or absent), a write the marks as kept; `at` is the keeper's clock,
-which the next read passes as `since`. A written mark is `{key, read?, done?,
+(every one when it is 0 or absent), a write the marks as kept. The keeper stamps a write
+inside the transaction that keeps it: its clock, or one past the person's newest mark when
+that is later, so a person's stamps rise in the order their writes are kept. A write's
+`at` is that stamp. A read's `at` is where the next read starts, which it passes as
+`since`: one past the newest mark it answered, or `since` again when it answered none
+(0 for a first read of no marks). It is never the keeper's clock, so a write kept a moment
+after a read answered is not skipped; a reader may ask a little earlier and hear marks
+again, which changes nothing. A written mark is `{key, read?, done?, cleared?,
 snooze_until?}`: an omitted field is left as it is, `""` (or `0`) clears it, and last write
-wins. A key is 1 to 300 bytes, `read` and `done` at most 200, and one write at most 500
-marks; anything else is `bad_params` (the server answers 400) and nothing of it is kept.
-A mark nobody wrote for 90 days is forgotten with the activity notices of that age.
+wins. A key is 1 to 300 bytes, `read`, `done` and `cleared` at most 200, and one write at
+most 500 marks; anything else is `bad_params` (the server answers 400) and nothing of it is
+kept.
+A read answers at most 3 MiB of marks (as JSON), ending between two writes, and then says
+`more: true`: read again at once with its `at` as `since`. One write's marks always fit,
+so every read moves on, and an answer never passes the 4 MiB an engine reads. A person
+keeps at most 10000 marks: a write past that forgets the least useful first, oldest first
+within each (a Done taken off the Done list, then a mark neither Done nor reminding
+later, then the rest), never its own marks. A full read (and the activity history's first
+page) first forgets every mark nobody wrote for 90 days, as the notices of that age go, except a Done still on the Done
+list (`done` set and `cleared` not equal to it), which is kept until the person takes it
+off, and a mark whose Remind me later is ahead or ended less than 90 days ago; a mark whose
+parts were all emptied is kept until then, so a read since hears of it.
 Events `inbox_marks.changed` `{connection?, at}` after every write that succeeded through
 this engine, to every window; `connection` is absent for Personal.
 

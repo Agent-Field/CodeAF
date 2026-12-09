@@ -106,6 +106,50 @@ func TestACommenterTalksOnAPageAndResolvesOnlyTheirOwnThread(t *testing.T) {
 	o.do(t, "abir", "POST", path+"/comments/"+mine.ID+"/reply", -1, api.PageCommentReply{Text: "still?"}, 409, nil)
 }
 
+// A REPLY TO A RESOLVED THREAD OPENS IT AGAIN, so it asks what reopening asks:
+// a commenter who did not start someone else's resolved thread is refused and
+// nothing of the reply is kept, while on their own resolved thread a reply
+// still opens it again, and on an open thread anyone who may talk replies.
+func TestACommenterCannotReopenSomeoneElsesThreadByReplying(t *testing.T) {
+	o, path, page := commentOrg(t, "comment")
+	var theirs, mine, got api.PageCommentThread
+	o.do(t, "santosh", "POST", path+"/pages/"+page+"/comments", -1, launchPassage, 201, &theirs)
+	o.do(t, "abir", "POST", path+"/pages/"+page+"/comments", -1, launchPassage, 201, &mine)
+	o.do(t, "santosh", "POST", path+"/comments/"+theirs.ID+"/resolve", -1, api.PageCommentResolve{}, 200, nil)
+	o.do(t, "santosh", "POST", path+"/comments/"+mine.ID+"/resolve", -1, api.PageCommentResolve{}, 200, nil)
+
+	o.do(t, "abir", "POST", path+"/comments/"+theirs.ID+"/reply", -1, api.PageCommentReply{Text: "wait, which build?"}, 403, nil)
+	found := false
+	for _, th := range o.threads(t, "santosh", path, page, "?resolved=1") {
+		if th.ID == theirs.ID {
+			found = true
+			if th.Resolved == nil || len(th.Comments) != 1 {
+				t.Fatalf("a commenter's reply opened santosh's resolved thread or was kept: %+v", th)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("santosh's thread is not listed")
+	}
+
+	o.do(t, "abir", "POST", path+"/comments/"+mine.ID+"/reply", -1, api.PageCommentReply{Text: "one more thing"}, 201, &got)
+	if got.Resolved != nil || len(got.Comments) != 2 {
+		t.Fatalf("abir's reply did not open his own thread again: %+v", got)
+	}
+	// Edit reopens anyone's thread by replying, and an open thread takes a
+	// commenter's reply.
+	var again api.PageCommentThread
+	o.do(t, "santosh", "POST", path+"/comments/"+theirs.ID+"/reply", -1, api.PageCommentReply{Text: "reopening"}, 201, &again)
+	if again.Resolved != nil {
+		t.Fatalf("an editor's reply did not open the thread again: %+v", again)
+	}
+	var last api.PageCommentThread
+	o.do(t, "abir", "POST", path+"/comments/"+theirs.ID+"/reply", -1, api.PageCommentReply{Text: "Friday's"}, 201, &last)
+	if len(last.Comments) != 3 || last.Resolved != nil {
+		t.Fatalf("abir's reply on the open thread: %+v", last)
+	}
+}
+
 // A post that contradicts itself is refused; the page itself is never asked.
 func TestAPassageCommentIsCheckedOnlyAgainstItself(t *testing.T) {
 	o, path, page := commentOrg(t, "edit")

@@ -35,11 +35,23 @@ package session
 // worked in, never /tmp/work; and a later `rm -r` of the folder, or of one above
 // it, drops it, until the conversation works there again.
 //
-// It reads the journal's own commands and the disk, and nothing else: no record
-// is kept, so a conversation from an older build is covered the same way.
+// A FOLDER THAT NEVER WAS A CHECKOUT IS NOT LOST EITHER. A git command whose
+// answer says "not a git repository" found no .git where it ran, so it marks
+// nothing: `cd /tmp/scratch && git status` in a plain folder is not a copy that
+// later lost its .git. The answer is the conversation's own record of what the
+// disk held then, and it outlives the process, as the clean-up it is read
+// against does.
+//
+// It reads the journal's own commands, their answers and the disk, and
+// nothing else: no record is kept, so a conversation from an older build is
+// covered the same way. A turn reads only the messages added since the last
+// one ([copyScan]), and the history again from its start only when it was
+// rewritten (compacted, rewound). A folder counts as said only once the turn
+// that names it is accepted: a refused turn names it again next time.
 
 import (
 	"encoding/json"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -227,50 +239,142 @@ func insideFolder(path, folder string) bool {
 	return path == folder || strings.HasPrefix(path, folder+string(filepath.Separator))
 }
 
-// tempWorkingCopies is every folder under a temporary root that the
-// conversation's own shell commands worked in as a git checkout, in the order
-// they were first used, leaving out a folder the conversation itself removed
-// after it last worked there: its own clean-up is not a loss. A folder only
-// read from, or only cloned into, is not a checkout it keeps coming back to.
-func tempWorkingCopies(messages []ai.Message, roots []string) []string {
-	var order []string
-	removed := map[string]bool{}
-	for _, message := range messages {
+// notACheckout is git's own word when it finds no .git where it runs.
+const notACheckout = "not a git repository"
+
+// copyScan is what has been read of a conversation's own commands: the
+// folders under a temporary root it worked in as a git checkout, in the order
+// they were first used, and which of them it removed itself after it last
+// worked there. read takes only messages it has not read, so a person's turn
+// costs the messages added since the last one.
+type copyScan struct {
+	// upTo is how many messages have been read, and last a print of the last
+	// of them: a history that no longer holds that message there was
+	// rewritten (compacted, rewound) and is read again from its start.
+	upTo int
+	last uint64
+	// order and removed are the folders as [tempWorkingCopies] answers them.
+	order   []string
+	removed map[string]bool
+	// parsed counts the commands decoded, which is the work a look costs.
+	parsed int
+}
+
+// messagePrint tells one message from another cheaply: its role, its tool
+// calls' ids, the call it answers and its words.
+func messagePrint(m ai.Message) uint64 {
+	hash := fnv.New64a()
+	_, _ = hash.Write([]byte(m.Role + "\x00" + m.ToolCallID + "\x00"))
+	for _, call := range m.ToolCalls {
+		_, _ = hash.Write([]byte(call.ID + "\x00"))
+	}
+	_, _ = hash.Write([]byte(messageContentText(m)))
+	return hash.Sum64()
+}
+
+// copyCall reports whether call is a shell command that may work in or remove
+// a folder; only those are decoded.
+func copyCall(call ai.ToolCall) bool {
+	return call.Function.Name == "bash" && (strings.Contains(call.Function.Arguments, "git") || strings.Contains(call.Function.Arguments, "rm "))
+}
+
+// read takes the messages added since the last read. With whole false (a
+// person's turn) an assistant message at the end whose commands have not all
+// answered yet is left for the next read: its answers say whether git found a
+// checkout. With whole true everything is read, and a command with no answer
+// counts as one that did not fail.
+func (s *copyScan) read(messages []ai.Message, roots []string, whole bool) {
+	if s.upTo > len(messages) || (s.upTo > 0 && messagePrint(messages[s.upTo-1]) != s.last) {
+		*s = copyScan{parsed: s.parsed}
+	}
+	fresh := messages[s.upTo:]
+	answers := map[string]string{}
+	asked := map[string]bool{}
+	for _, message := range fresh {
+		switch message.Role {
+		case "assistant":
+			for _, call := range message.ToolCalls {
+				if copyCall(call) {
+					asked[call.ID] = true
+				}
+			}
+		case "tool":
+			if asked[message.ToolCallID] {
+				answers[message.ToolCallID] = messageContentText(message)
+			}
+		}
+	}
+	end := len(fresh)
+	if !whole {
+		tail := len(fresh) - 1
+		for tail >= 0 && fresh[tail].Role == "tool" {
+			tail--
+		}
+		if tail >= 0 && fresh[tail].Role == "assistant" {
+			for _, call := range fresh[tail].ToolCalls {
+				if _, answered := answers[call.ID]; copyCall(call) && !answered {
+					end = tail
+					break
+				}
+			}
+		}
+	}
+	for _, message := range fresh[:end] {
 		if message.Role != "assistant" {
 			continue
 		}
 		for _, call := range message.ToolCalls {
-			if call.Function.Name != "bash" {
+			if !copyCall(call) {
 				continue
 			}
 			var args struct {
 				Command string `json:"command"`
 			}
-			if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil || !(strings.Contains(args.Command, "git") || strings.Contains(args.Command, "rm ")) {
+			s.parsed++
+			if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil {
 				continue
 			}
+			found := !strings.Contains(answers[call.ID], notACheckout)
 			for _, event := range copyEvents(args.Command) {
-				if tempRootOf(event.path, roots) == "" {
+				if tempRootOf(event.path, roots) == "" || (!event.removed && !found) {
 					continue
 				}
-				if event.removed {
-					for _, path := range order {
-						if insideFolder(path, event.path) {
-							removed[path] = true
-						}
-					}
-					continue
-				}
-				if _, known := removed[event.path]; !known {
-					order = append(order, event.path)
-				}
-				removed[event.path] = false
+				s.apply(event)
 			}
 		}
 	}
+	s.upTo += end
+	if s.upTo > 0 {
+		s.last = messagePrint(messages[s.upTo-1])
+	}
+}
+
+// apply records one event: a folder worked in, or a folder removed with
+// every copy inside it.
+func (s *copyScan) apply(event copyEvent) {
+	if s.removed == nil {
+		s.removed = map[string]bool{}
+	}
+	if event.removed {
+		for _, path := range s.order {
+			if insideFolder(path, event.path) {
+				s.removed[path] = true
+			}
+		}
+		return
+	}
+	if _, known := s.removed[event.path]; !known {
+		s.order = append(s.order, event.path)
+	}
+	s.removed[event.path] = false
+}
+
+// copies is the folders worked in and not removed since, at most
+// [tempCopiesMost].
+func (s *copyScan) copies() []string {
 	var out []string
-	for _, path := range order {
-		if removed[path] {
+	for _, path := range s.order {
+		if s.removed[path] {
 			continue
 		}
 		out = append(out, path)
@@ -279,6 +383,18 @@ func tempWorkingCopies(messages []ai.Message, roots []string) []string {
 		}
 	}
 	return out
+}
+
+// tempWorkingCopies is every folder under a temporary root that the
+// conversation's own shell commands worked in as a git checkout, in the order
+// they were first used, leaving out a folder the conversation itself removed
+// after it last worked there: its own clean-up is not a loss. A folder only
+// read from, only cloned into, or where git said it was not a checkout, is
+// not a checkout it keeps coming back to.
+func tempWorkingCopies(messages []ai.Message, roots []string) []string {
+	var scan copyScan
+	scan.read(messages, roots, true)
+	return scan.copies()
 }
 
 // lostCopies is the copies that are no longer inside a git checkout: neither the
@@ -333,34 +449,45 @@ func lostCopyWords(lost []string, workspace string) string {
 		where + " before you go on, and tell the person the earlier copy was lost. Work you pushed is still on the remote."
 }
 
-// lostCopyNote is the note for this turn: the temporary working copies this
-// conversation used that are lost now and that this process has not named yet.
-// "" for none, which is every turn of a conversation that never used /tmp.
-func (a *Agent) lostCopyNote() string {
-	a.mu.Lock()
-	messages := append([]ai.Message(nil), a.messages...)
-	a.mu.Unlock()
+// lostCopyNote is the note for this turn and the folders it names: the
+// temporary working copies this conversation used that are lost now and that
+// this process has not named yet. "" for none, which is every turn of a
+// conversation that never used /tmp. The folders count as said only once the
+// turn carrying the note is accepted ([Agent.lostCopiesSaidLocked]).
+func (a *Agent) lostCopyNote() (string, []string) {
 	roots := copyTempRoots()
-	copies := tempWorkingCopies(messages, roots)
+	a.mu.Lock()
+	a.lostCopyScan.read(a.messages, roots, false)
+	copies := a.lostCopyScan.copies()
+	a.mu.Unlock()
 	if len(copies) == 0 {
-		return ""
+		return "", nil
 	}
 	lost := lostCopies(copies, roots)
 	if len(lost) == 0 {
-		return ""
+		return "", nil
 	}
 	a.mu.Lock()
 	var fresh []string
 	for _, folder := range lost {
-		if a.lostCopiesSaid[folder] {
-			continue
+		if !a.lostCopiesSaid[folder] {
+			fresh = append(fresh, folder)
 		}
-		if a.lostCopiesSaid == nil {
-			a.lostCopiesSaid = map[string]bool{}
-		}
-		a.lostCopiesSaid[folder] = true
-		fresh = append(fresh, folder)
 	}
 	a.mu.Unlock()
-	return lostCopyWords(fresh, a.config.Workspace)
+	return lostCopyWords(fresh, a.config.Workspace), fresh
+}
+
+// lostCopiesSaidLocked records that the turn naming folders was accepted, so
+// no later turn of this process names them again. The caller holds a.mu.
+func (a *Agent) lostCopiesSaidLocked(folders []string) {
+	if len(folders) == 0 {
+		return
+	}
+	if a.lostCopiesSaid == nil {
+		a.lostCopiesSaid = map[string]bool{}
+	}
+	for _, folder := range folders {
+		a.lostCopiesSaid[folder] = true
+	}
 }
