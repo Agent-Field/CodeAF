@@ -129,6 +129,28 @@ func TestInboxMarksRoundTripPartialClearSinceAndPrune(t *testing.T) {
 	}
 }
 
+// A REMINDER STILL AHEAD IS NOT FORGOTTEN: Remind me later set months ahead
+// keeps its mark past the keep, and the mark goes only once both its last
+// write and its reminder are older than the floor.
+func TestInboxMarksPruneKeepsAReminderStillAhead(t *testing.T) {
+	for name, k := range inboxKeepers(t) {
+		t.Run(name, func(t *testing.T) {
+			wrote := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+			remind := wrote.Add(200 * 24 * time.Hour)
+			if _, err := k.write([]factory.InboxMarkWrite{{Key: "task/far", SnoozeUntil: markMoment(remind.UnixMilli())}}, wrote); err != nil {
+				t.Fatal(err)
+			}
+			floor := wrote.Add(100 * 24 * time.Hour)
+			if n, err := k.prune(floor); err != nil || n != 0 {
+				t.Fatalf("forgot %d marks whose reminder is still ahead of the floor: %v", n, err)
+			}
+			if n, err := k.prune(remind.Add(time.Second)); err != nil || n != 1 {
+				t.Fatalf("forgot %d once the reminder passed the floor too: %v", n, err)
+			}
+		})
+	}
+}
+
 // A PERSON'S MARKS ARE THEIR OWN on an organization's store.
 func TestInboxMarksArePerPerson(t *testing.T) {
 	st := open(t)

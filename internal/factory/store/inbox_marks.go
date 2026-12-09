@@ -23,7 +23,7 @@ import (
 // its last read hears of the clear. A mark nobody wrote for
 // [ActivityKeepFor] is forgotten with the notices of that age, EXCEPT A DONE
 // MARK: Done is kept until the person clears it, so an item that never
-// changes again never comes back.
+// changes again never comes back. A reminder still ahead keeps its mark too.
 const inboxMarksSchema = `
 CREATE TABLE IF NOT EXISTS inbox_marks (
 	person TEXT NOT NULL,
@@ -99,11 +99,12 @@ func writeInboxMarks(tx *sql.Tx, person string, marks []factory.InboxMarkWrite, 
 }
 
 // pruneInboxMarks forgets every mark last written before before, whoever's,
-// that is not Done, and answers how many. Nothing to forget costs one read and
-// no write.
+// that is not Done and whose reminder (if any) is also before it, and answers
+// how many. A reminder still ahead keeps its mark however long ago it was
+// written. Nothing to forget costs one read and no write.
 func pruneInboxMarks(db *sql.DB, tx func(func(*sql.Tx) error) error, before int64) (int64, error) {
 	var one int
-	err := db.QueryRow(`SELECT 1 FROM inbox_marks WHERE at < ? AND done = '' LIMIT 1`, before).Scan(&one)
+	err := db.QueryRow(`SELECT 1 FROM inbox_marks WHERE at < ?1 AND snooze_until < ?1 AND done = '' LIMIT 1`, before).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -112,7 +113,7 @@ func pruneInboxMarks(db *sql.DB, tx func(func(*sql.Tx) error) error, before int6
 	}
 	var forgotten int64
 	err = tx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`DELETE FROM inbox_marks WHERE at < ? AND done = ''`, before)
+		res, err := tx.Exec(`DELETE FROM inbox_marks WHERE at < ?1 AND snooze_until < ?1 AND done = ''`, before)
 		if err != nil {
 			return err
 		}
