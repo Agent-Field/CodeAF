@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: A conversation is told when a working copy it kept in a temporary folder was cleared
+pr: 3063
 surface: [engine, chat, app]
 invalidates:
   - "Was true: an agent that cloned a repository into /tmp and came back days later found the clone half gone in the middle of its run, and blamed the app's quit. Is true now: the person's next turn opens on a note naming each temporary folder the conversation used as a git checkout that is gone or has lost its .git, saying the operating system clears temporary folders and to make a fresh copy in the working directory."
