@@ -14,19 +14,22 @@ import (
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
+// knowledgeKey is the OpenRouter key the Library compiles with, or "" when
+// OpenRouter is not the connected default source.
+func knowledgeKey(current config.Config) string {
+	service, ok := current.Sources.OrDefault(current.APIKey, current.BaseURL).ByID(modelsource.DefaultID)
+	if !ok || !v3UsesDefaultOpenRouter(current) {
+		return ""
+	}
+	return service.Key
+}
+
 func (p *v3Process) startKnowledge() {
 	p.knowledgeDone = make(chan struct{})
 	vault := knowledge.Open(config.ProfilePath(p.ProfileDir, ""))
 	guard.Go("knowledge/background", func() {
 		defer close(p.knowledgeDone)
-		key := func() string {
-			current := p.liveSettings(p.Settings)()
-			service, ok := current.Sources.OrDefault(current.APIKey, current.BaseURL).ByID(modelsource.DefaultID)
-			if !ok || !v3UsesDefaultOpenRouter(current) {
-				return ""
-			}
-			return service.Key
-		}
+		key := func() string { return knowledgeKey(p.liveSettings(p.Settings)()) }
 		if err := vault.Run(knowledgeCalls(p.lifetime(), p.ProfileDir, spendPreauthorized(false, os.Getenv)), session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(p.ProfileDir, "")), key); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("knowledge: background worker stopped: %v", err)
 		}

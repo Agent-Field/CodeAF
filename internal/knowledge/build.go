@@ -16,6 +16,14 @@ import (
 
 const ordinaryBuildAttemptLimit = 3
 
+// ErrNeedsOpenRouter is a compilation that has to call a model but has no
+// OpenRouter connection to call it with: the Library builds only through
+// OpenRouter.
+var ErrNeedsOpenRouter = errors.New("no OpenRouter connection for the Library")
+
+// NeedsOpenRouterNotice is what the Library says while that is so.
+const NeedsOpenRouterNotice = "Your Library builds its pages through OpenRouter, which isn't connected. Connect OpenRouter and choose a Library model in Settings › Models; your chats are kept until then."
+
 type BuildPhase string
 
 const (
@@ -185,6 +193,9 @@ func (v *Vault) Run(ctx context.Context, history History, key func() string) err
 			job["phase"] = string(BuildFailed)
 			job["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 			job["error"] = "Knowledge build paused: " + err.Error() + ". " + buildRetryNotice(number(job["build_attempts"]))
+			if errors.Is(err, ErrNeedsOpenRouter) {
+				job["error"] = NeedsOpenRouterNotice
+			}
 			saveErr := saveState(db, "job", job)
 			db.Close()
 			if saveErr != nil {

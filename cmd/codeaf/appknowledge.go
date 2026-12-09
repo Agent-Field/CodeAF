@@ -46,7 +46,7 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 	if err != nil {
 		return appwire.KnowledgeSnapshot{}, libraryError(err)
 	}
-	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, ModelEffort: config.KnowledgeEffortAt(b.profileDir), Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{NextRunAt: s.Build.NextRunAt, FinishedAt: s.Build.FinishedAt, Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems, CapUSD: s.Build.CapUSD, CapSpentUSD: s.Build.CapSpentUSD}}
+	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, ModelEffort: config.KnowledgeEffortAt(b.profileDir), Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{NextRunAt: s.Build.NextRunAt, FinishedAt: s.Build.FinishedAt, Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems, CapUSD: s.Build.CapUSD, CapSpentUSD: s.Build.CapSpentUSD, Error: s.Build.Error}}
 	if excluded, err := b.library().Excluded(); err == nil {
 		r.ExcludedChats = excluded
 	}
@@ -202,9 +202,25 @@ func (b *appBackend) KnowledgeDelete(p appwire.KnowledgeMutation) error {
 	b.libraryChanged()
 	return nil
 }
-func (b *appBackend) KnowledgeBuild() error {
-	if _, e := b.process(); e != nil {
+
+// knowledgeCanBuild refuses a Build the worker could only fail, naming what
+// is missing, so pressing it is answered instead of failing again unseen.
+func (b *appBackend) knowledgeCanBuild() error {
+	proc, e := b.process()
+	if e != nil {
 		return libraryError(e)
+	}
+	// The settings as they are now, read under the process lock: a provider
+	// connected a moment ago counts, as it does for the worker's next pass.
+	if knowledgeKey(proc.launchSettings()) == "" {
+		return appwire.Errorf(appwire.CodeModelUnavailable, "%s", knowledge.NeedsOpenRouterNotice)
+	}
+	return nil
+}
+
+func (b *appBackend) KnowledgeBuild() error {
+	if e := b.knowledgeCanBuild(); e != nil {
+		return e
 	}
 	if e := b.library().StartBuild(); e != nil {
 		return libraryError(e)
@@ -535,8 +551,8 @@ func (b *appBackend) KnowledgeBuildEstimate() (appwire.KnowledgeBuildEstimate, e
 
 // KnowledgeBuildCapped starts a build that stops at capUSD of new spend.
 func (b *appBackend) KnowledgeBuildCapped(capUSD float64) error {
-	if _, e := b.process(); e != nil {
-		return libraryError(e)
+	if e := b.knowledgeCanBuild(); e != nil {
+		return e
 	}
 	if e := b.library().StartBuildCapped(capUSD); e != nil {
 		return libraryError(e)

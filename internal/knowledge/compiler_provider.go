@@ -78,7 +78,7 @@ func (m compilerModel) call(role string, payload document) (result document, err
 	requestID := compilerRequestID(m.model, role, payload)
 	reasoning := document{"enabled": false}
 	if m.key == "" {
-		return nil, errors.New("knowledge compilation requires an OpenRouter API key")
+		return nil, ErrNeedsOpenRouter
 	}
 	wire, err := newCompilerReferenceWire(role, payload)
 	if err != nil {

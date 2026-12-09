@@ -62,6 +62,9 @@ type KnowledgeBuild struct {
 	// knowledge.build_estimate.
 	CapUSD      *float64 `json:"cap_usd,omitempty"`
 	CapSpentUSD *float64 `json:"cap_spent_usd,omitempty"`
+	// Error is why the last build stopped, in words for the person; absent
+	// when it did not.
+	Error string `json:"error,omitempty"`
 }
 
 // KnowledgeInput is one source's eligible input count.
