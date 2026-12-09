@@ -3,8 +3,16 @@ package serve
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	east "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/text"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -34,9 +42,59 @@ import (
 // The check rides in the document store's transaction (docSendUpdate), and a
 // raise commits before the raiser writes anything rich, so an update made
 // after an older editor saw the rich content always meets the new format.
+//
+// A SEED NEEDS WHAT THE PAGE'S MARKDOWN NEEDS. A page whose first words came
+// as Markdown (a document Afi wrote, with bold or a table) is still format 1
+// until a desk opens it, and the first desk to open it seeds the live
+// document from that Markdown. An older editor would seed it stripped, so a
+// seed declared below what the Markdown holds ([markdownPageFormat]) is
+// refused as any write below the format is; a current desk raises the page
+// and seeds it whole.
 
 // errPageFormat is a write declared below the page's format.
 var errPageFormat = errors.New(api.PageFormatRefusal)
+
+// pageMarkdown reads a page's Markdown as GitHub writes it, tables and
+// strikethrough included. It keeps no state between parses.
+var pageMarkdown = goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough))
+
+// calloutLead is a quote's first line that makes it a callout ("> [!NOTE]"),
+// in the kinds the desk's editor reads.
+var calloutLead = regexp.MustCompile(`(?i)^\s*\[!(note|tip|important|warning|caution)\]`)
+
+// markdownPageFormat is the format a live document needs to hold md as
+// written: factory.PageFormatNewest when md holds what only the rich set
+// keeps (bold, italic, strike, a divider, a table or a callout), else
+// factory.PageFormatFirst.
+func markdownPageFormat(md string) int {
+	if strings.TrimSpace(md) == "" {
+		return factory.PageFormatFirst
+	}
+	source := []byte(md)
+	rich := false
+	_ = ast.Walk(pageMarkdown.Parser().Parse(text.NewReader(source)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n.Kind() {
+		case ast.KindEmphasis, ast.KindThematicBreak, east.KindStrikethrough, east.KindTable:
+			rich = true
+		case ast.KindBlockquote:
+			if first := n.FirstChild(); first != nil && first.Type() == ast.TypeBlock && first.Lines().Len() > 0 {
+				line := first.Lines().At(0)
+				rich = calloutLead.Match(line.Value(source))
+			}
+		}
+		if rich {
+			return ast.WalkStop, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	if rich {
+		return factory.PageFormatNewest
+	}
+	return factory.PageFormatFirst
+}
 
 // refusePageFormat writes the refusal of a write below the page's format.
 func (h *Handler) refusePageFormat(w http.ResponseWriter) {

@@ -1567,7 +1567,11 @@ editor knows as `format` on `factory.org_doc_read` (`?format=`), on every
 declared below the page's format is refused `forbidden` with `detail.reason`
 `page_format` and the message "Update WorkAF to edit this page." (HTTP 403, reason
 `page_format`), and a read declared below it answers `can_edit: false` and `compact:
-false`; reading, following and awareness go on. An older desk declares nothing, so
+false`; reading, following and awareness go on. A seed (`seed: true`) must also declare
+what the page's Markdown holds: `2` when it has bold, italic, strike, a divider, a table
+or a callout (`> [!NOTE]`), else the same refusal, so a document Afi wrote with a table
+is never seeded stripped while it is still format `1`; a desk that seeds rich Markdown
+raises the page first. An older desk declares nothing, so
 it reads a raised page read-only and anything its editor stripped is never kept. An
 older server refuses `format` on a version's save or restore (HTTP 422) and an older
 engine drops it, so a desk sends `format` only where both words are said.

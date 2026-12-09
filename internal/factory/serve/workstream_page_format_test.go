@@ -195,3 +195,55 @@ func TestAPageDocumentReadsItsWorkstreamOncePerCheck(t *testing.T) {
 		o.do(t, "abir", http.MethodPut, doc+"/snapshot", -1, api.DocSnapshotPut{Seq: 2, State: b64("S")}, 200, nil)
 	})
 }
+
+// WHAT ONLY THE RICH SET KEEPS asks for the newest format: bold, italic,
+// strike, a divider, a table and a callout, but not headings, lists, code,
+// links, a plain quote or emphasis inside code.
+func TestMarkdownNeedsTheRichFormatOnlyForTheRichSet(t *testing.T) {
+	for md, want := range map[string]int{
+		"":                             1,
+		"# Plan\n\nWe ship on Friday.": 1,
+		"- one\n- two\n\n1. first":     1,
+		"Run `go **test**` and see [the doc](https://example.com).": 1,
+		"```\n**not bold** | a | b |\n```":                          1,
+		"> a plain quote":                                           1,
+		"We ship **on Friday**.":                                    2,
+		"We ship _soon_.":                                           2,
+		"We ship ~~Thursday~~ Friday.":                              2,
+		"Before\n\n---\n\nAfter":                                    2,
+		"| Venue | Price |\n| --- | --- |\n| Lakeway | $1,050 |":    2,
+		"> [!WARNING]\n> The venue holds 12.":                       2,
+	} {
+		if got := markdownPageFormat(md); got != want {
+			t.Errorf("markdownPageFormat(%q) = %d, want %d", md, got, want)
+		}
+	}
+}
+
+// A SEED IS REFUSED BELOW WHAT THE PAGE'S MARKDOWN HOLDS. A document Afi
+// wrote with a table is still format 1 until a desk opens it; an older
+// editor's seed (declaring nothing) would make the table's stripped copy the
+// page, so it is refused with reason page_format, while a seed declaring the
+// rich format is taken, and a plain document seeds as before.
+func TestASeedBelowWhatThePagesMarkdownHoldsIsRefused(t *testing.T) {
+	o, path, _ := commentOrg(t, "edit")
+	document := func(name, md string) string {
+		t.Helper()
+		var f api.WorkstreamFile
+		o.do(t, "santosh", http.MethodPost, path+"/files", -1, api.FileNew{Kind: "document", Name: name, BodyMD: md}, 201, &f)
+		if f.PageID == "" {
+			t.Fatalf("the document %q has no page: %+v", name, f)
+		}
+		return "/v1/docs/ws/" + path[len("/v1/workstreams/"):] + "/page/" + f.PageID
+	}
+	rich := document("Venues", "| Venue | Price |\n| --- | --- |\n| Lakeway | $1,050 |")
+	var why pageFormatRefused
+	o.do(t, "abir", http.MethodPost, rich+"/updates", -1, api.DocUpdatePost{Update: b64("stripped"), Seed: true}, 403, &why)
+	if why.Reason != api.DocReasonPageFormat {
+		t.Fatalf("an older editor's seed was refused with %+v", why)
+	}
+	o.do(t, "abir", http.MethodPost, rich+"/updates", -1, api.DocUpdatePost{Update: b64("whole"), Seed: true, Format: 2}, 200, nil)
+
+	plain := document("Notes", "# Notes\n\nWe ship on Friday.")
+	o.do(t, "abir", http.MethodPost, plain+"/updates", -1, api.DocUpdatePost{Update: b64("seed"), Seed: true}, 200, nil)
+}

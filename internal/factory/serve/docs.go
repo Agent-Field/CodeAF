@@ -145,7 +145,8 @@ func parseDocPath(rest string) (docRef, string, bool) {
 func (h *Handler) docAccess(r *http.Request, d docRef) (found, view, edit bool, format int, err error) {
 	switch d.kind {
 	case "ws":
-		return h.pageDocAccess(r, d)
+		known, see, write, page, err := h.pageDocAccess(r, d)
+		return known, see, write, factory.PageFormatOf(page), err
 	case "canvas":
 		h.docs.mu.Lock()
 		canvas := h.docs.canvas
@@ -163,24 +164,27 @@ func (h *Handler) docAccess(r *http.Request, d docRef) (found, view, edit bool, 
 // core: view reads and follows the page and sends a caret, edit sends updates
 // and snapshots. A private workstream's operator row is a name, never its
 // pages, so the operator reads a private page's document as absent.
-func (h *Handler) pageDocAccess(r *http.Request, d docRef) (found, view, edit bool, format int, err error) {
+//
+// It answers the page as read with the check, so its format (and, for a
+// seed, its Markdown) needs no second read of the workstream.
+func (h *Handler) pageDocAccess(r *http.Request, d docRef) (found, view, edit bool, page factory.WorkstreamPage, err error) {
 	if h.config.Store == nil || !strings.HasPrefix(d.parent, workstreamIDPrefix) {
-		return false, false, false, 0, nil
+		return false, false, false, page, nil
 	}
 	ws, ok, err := h.config.Store.Workstream(d.parent)
 	if err != nil || !ok {
-		return false, false, false, 0, err
+		return false, false, false, page, err
 	}
 	v, err := h.itemViewer(r)
 	if err != nil {
-		return false, false, false, 0, err
+		return false, false, false, page, err
 	}
 	it := workstreamItem(ws)
 	at := slices.IndexFunc(ws.Pages, func(p api.WorkstreamPage) bool { return p.ID == d.child })
 	if !can(v, it, factory.RoleView) || at < 0 {
-		return false, false, false, 0, nil
+		return false, false, false, page, nil
 	}
-	return true, true, can(v, it, factory.RoleEdit) && ws.ArchivedAt == nil, factory.PageFormatOf(ws.Pages[at]), nil
+	return true, true, can(v, it, factory.RoleEdit) && ws.ArchivedAt == nil, ws.Pages[at], nil
 }
 
 // openDoc parses the path and checks the caller may at least see it; the
@@ -395,11 +399,17 @@ func (h *Handler) docSendUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		// Checked in the store's transaction, with the page's format read in
 		// the same check: an update an older editor made after seeing what it
-		// cannot keep meets the format that came first.
-		found, _, edit, format, err := h.pageDocAccess(r, d)
-		switch {
-		case err != nil:
+		// cannot keep meets the format that came first. A seed also meets
+		// what the Markdown it is made from holds (workstream_page_format.go).
+		found, _, edit, page, err := h.pageDocAccess(r, d)
+		if err != nil {
 			return err
+		}
+		format := factory.PageFormatOf(page)
+		if body.Seed {
+			format = max(format, markdownPageFormat(page.BodyMD))
+		}
+		switch {
 		case !found:
 			return errPageGone
 		case !edit:
