@@ -1,8 +1,8 @@
 package serve
 
 import (
-	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // JobWritten tells everyone who can see a job's workstream that the job's task
