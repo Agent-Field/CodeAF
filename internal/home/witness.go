@@ -21,7 +21,7 @@ func Witness(dir string) {
 		witnessed.LoadOrStore(key, before)
 		return
 	}
-	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+	if info, err := statWitness(dir); err == nil && info.IsDir() {
 		before, _ := witnessed.LoadOrStore(canonicalPath(key), info)
 		witnessed.LoadOrStore(key, before)
 	}

@@ -15,8 +15,8 @@ package session
 //
 // So when the mechanical rungs cannot bring the conversation under the line
 // the pass was asked to reach, the OLDEST part of the conversation — person and
-// assistant alike — is replaced by one note the conversation's own model wrote
-// about it. What never goes into a summary:
+// assistant alike — is replaced by one note written by the conversation's
+// summarizer. What never goes into a summary:
 //
 //   - the system prompt (message 0), which is rebuilt per turn anyway;
 //   - the most recent person messages and everything after them
@@ -51,6 +51,7 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
 const (
@@ -227,6 +228,19 @@ func (a *Agent) planSummaryLocked(policy compactPolicy) (summaryPlan, string, bo
 	if window <= 0 {
 		return summaryPlan{}, "", false
 	}
+	model := a.model
+	if cheap := a.config.Sources.CheapModelFor(model); cheap != "" && cheap != model {
+		// Keep the transcript on its current connection. An explicit tier or
+		// one-model choice can leave compaction on the conversation's model.
+		if selected, _ := readerFor(a.config, model).TierModel(roles.TierLow); selected == cheap {
+			model = cheap
+			limit := a.childWindow(model)
+			if limit == 0 {
+				limit = defaultContextWindow
+			}
+			window = min(window, limit)
+		}
+	}
 	most := summaryAnswerTokens(window)
 	// A window too small to hold one useful chunk and its answer cannot be
 	// summarized into; the provider's own guard reports that case.
@@ -303,10 +317,10 @@ func (a *Agent) planSummaryLocked(policy compactPolicy) (summaryPlan, string, bo
 	region := make([]ai.Message, end-1)
 	copy(region, a.messages[1:end])
 	plan := summaryPlan{
-		end: end, region: region, model: a.model, window: window,
+		end: end, region: region, model: model, window: window,
 		answer: chosen.answer, ceiling: min(most, 2*chosen.answer),
 	}
-	plan.address, plan.source = a.summaryEndpointLocked(a.model)
+	plan.address, plan.source = a.summaryEndpointLocked(model)
 	if text := messageContentText(region[0]); region[0].Role == "user" && strings.HasPrefix(text, summaryNotePrefix) {
 		plan.previous = summaryNoteBody(text)
 	}
@@ -534,7 +548,7 @@ func summaryChunkTokens(window, answer, previous int) int {
 	return window - answer - provider.ContextSafetyTokens(window) - summaryPromptTokens - previous
 }
 
-// askForSummary asks the conversation's own model with no tools or stream. An
+// askForSummary asks the selected summary model with no tools or stream. An
 // empty length finish gets one larger request; both calls are billed.
 func (a *Agent) askForSummary(ctx context.Context, plan summaryPlan, previous, chunk string) (string, string, error) {
 	ctx = provider.WithRole(provider.WithoutStream(ctx), lane.RoleAuxiliary)

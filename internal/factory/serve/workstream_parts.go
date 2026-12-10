@@ -216,7 +216,7 @@ func (h *Handler) createWorkstreamPage(w http.ResponseWriter, r *http.Request) {
 	}
 	h.recordWorkstream(r, ws.ID, "added page", page.ID)
 	h.publishWorkstreamPart(saved, api.PartPage, page.ID, h.orgActor(r), 1, false)
-	h.writeWorkstream(w, http.StatusCreated, saved, v)
+	h.writeWorkstream(w, r, http.StatusCreated, saved, v)
 }
 
 // patchWorkstreamPage renames, re-kinds or moves one page. IF-MATCH IS THE
@@ -290,7 +290,7 @@ func (h *Handler) patchWorkstreamPage(w http.ResponseWriter, r *http.Request) {
 	}
 	h.recordWorkstream(r, ws.ID, verb, pid)
 	h.publishWorkstreamPart(saved, api.PartPage, pid, h.orgActor(r), pageRev, false)
-	h.writeWorkstream(w, http.StatusOK, saved, v)
+	h.writeWorkstream(w, r, http.StatusOK, saved, v)
 }
 
 // descends is whether page is pid or sits somewhere under it.
@@ -344,7 +344,7 @@ func (h *Handler) deleteWorkstreamPage(w http.ResponseWriter, r *http.Request) {
 	_ = h.dropDoc("ws/" + ws.ID + "/page/" + pid)
 	h.recordWorkstream(r, ws.ID, "removed page", pid)
 	h.publishWorkstreamPart(saved, api.PartPage, pid, h.orgActor(r), 0, true)
-	h.writeWorkstream(w, http.StatusOK, saved, v)
+	h.writeWorkstream(w, r, http.StatusOK, saved, v)
 }
 
 // ── page versions ──
@@ -810,7 +810,7 @@ func (h *Handler) addWorkstreamJob(w http.ResponseWriter, r *http.Request) {
 	if h.partRefused(w, err) {
 		return
 	}
-	h.writeWorkstream(w, http.StatusOK, saved, v)
+	h.writeWorkstream(w, r, http.StatusOK, saved, v)
 }
 
 // joinWorkstreamJob takes job into ws, out of any other workstream that held
@@ -899,7 +899,7 @@ func (h *Handler) removeWorkstreamJob(w http.ResponseWriter, r *http.Request) {
 		h.publishWorkstreamPart(saved, api.PartJobs, strconv.Itoa(job), h.orgActor(r), saved.Rev, true)
 		h.syncStartWithoutAsking(ws.ID)
 	}
-	h.writeWorkstream(w, http.StatusOK, saved, v)
+	h.writeWorkstream(w, r, http.StatusOK, saved, v)
 }
 
 // ── unarchive ──
@@ -941,7 +941,7 @@ func (h *Handler) unarchiveWorkstream(w http.ResponseWriter, r *http.Request) {
 		h.recordWorkstream(r, ws.ID, "unarchived workstream", "")
 		h.publishWorkstreamPart(saved[ws.ID], api.PartWorkstream, ws.ID, h.orgActor(r), saved[ws.ID].Rev, false)
 	}
-	h.writeWorkstream(w, http.StatusOK, saved[ws.ID], v)
+	h.writeWorkstream(w, r, http.StatusOK, saved[ws.ID], v)
 }
 
 // ── budget and spend ──

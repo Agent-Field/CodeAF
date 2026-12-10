@@ -3,6 +3,7 @@
 package delegate_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"os"
@@ -101,6 +102,12 @@ func TestEngineEndsAllOfItsBackgroundProcesses(t *testing.T) {
 	}
 }
 
+// descendantEndingContext lets the fixture expire the deadline at the readiness
+// event. Run receives the same Done signal and Err as from a real deadline.
+type descendantEndingContext struct{ context.Context }
+
+func (c descendantEndingContext) Err() error { return context.Cause(c.Context) }
+
 // The same parent-link cleanup runs after SIGTERM from a person's stop or a
 // run deadline, even when the detached child has an empty environment.
 func TestSanitizedDescendantEndsOnStopAndDeadline(t *testing.T) {
@@ -110,49 +117,54 @@ func TestSanitizedDescendantEndsOnStopAndDeadline(t *testing.T) {
 	}
 	for _, mode := range []string{"stop", "deadline"} {
 		t.Run(mode, func(t *testing.T) {
-			pidFile := filepath.Join(t.TempDir(), "pid")
 			workspace := t.TempDir()
+			readyPath := filepath.Join(workspace, "descendant-ready")
+			if err := syscall.Mkfifo(readyPath, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Holding both ends open lets the test wait for one complete PID even
+			// before the child opens its end. The child writes it after setsid.
+			ready, err := os.OpenFile(readyPath, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ready.Close()
+			if err := ready.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
 			t.Setenv("DESCENDANT_TEST_CHILD", "1")
 			t.Setenv("DESCENDANT_TEST_WAIT", "1")
-			t.Setenv("DESCENDANT_TEST_COMMAND", "env -i setsid sleep 300 >/dev/null 2>&1 & echo $! > "+pidFile)
+			t.Setenv("DESCENDANT_TEST_COMMAND", `env -i setsid sh -c 'printf "%s\n" "$$" > descendant-ready; exec env -i sleep 300' >/dev/null 2>&1 &`)
 			t.Setenv("DESCENDANT_TEST_WORKSPACE", workspace)
-			var ctx context.Context
-			var cancel context.CancelFunc
+			want := context.Canceled
 			if mode == "deadline" {
-				ctx, cancel = context.WithTimeout(context.Background(), time.Second)
-			} else {
-				ctx, cancel = context.WithCancel(context.Background())
+				want = context.DeadlineExceeded
 			}
-			defer cancel()
+			ctx, end := context.WithCancelCause(t.Context())
+			defer end(context.Canceled)
 			finished := make(chan error, 1)
 			go func() {
-				_, err := delegate.Run(ctx, delegate.Launch{Name: "fake", Bin: self,
+				_, err := delegate.Run(descendantEndingContext{ctx}, delegate.Launch{Name: "fake", Bin: self,
 					Args: []string{"-test.run=^TestEngineEndsAllOfItsBackgroundProcesses$"},
 					Env:  delegate.ChildEnv(delegate.ModelAPI{}), Dir: workspace, Grace: time.Second}, nil)
 				finished <- err
 			}()
-			var pid int
-			for until := time.Now().Add(3 * time.Second); time.Now().Before(until); {
-				data, readErr := os.ReadFile(pidFile)
-				if readErr == nil {
-					pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
-					break
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			if pid == 0 {
-				cancel()
+			line, err := bufio.NewReader(ready).ReadString('\n')
+			pid, parseErr := strconv.Atoi(strings.TrimSpace(line))
+			if err != nil || parseErr != nil || pid <= 0 {
+				end(context.Canceled)
 				<-finished
-				t.Fatal("the detached process never started")
+				t.Fatalf("the detached process never started: PID %q, read error %v", line, err)
 			}
 			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-			if mode == "stop" {
-				cancel()
+			if !processStillRunning(pid) {
+				t.Fatalf("detached process %d exited before the %s", pid, mode)
 			}
+			end(want)
 			select {
 			case err := <-finished:
-				if err != ctx.Err() {
-					t.Fatalf("run ended with %v, want %v", err, ctx.Err())
+				if err != want {
+					t.Fatalf("run ended with %v, want %v", err, want)
 				}
 			case <-time.After(3 * time.Second):
 				t.Fatal("the stopped run did not return")

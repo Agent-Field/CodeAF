@@ -117,7 +117,7 @@ func (h *Handler) workstreamTaskRetry(w http.ResponseWriter, r *http.Request, es
 		return
 	}
 	h.publishTasks(ws, h.orgActor(r), result.Task)
-	result.Task = taskForClient(r, nameTask(h.personNames(), result.Task))
+	result.Task = h.taskForClient(r, nameTask(h.personNames(), result.Task))
 	h.write(w, http.StatusOK, result)
 }
 
@@ -182,6 +182,11 @@ func (h *Handler) retryPacket(ctx context.Context, ws factory.OrgWorkstream, t f
 		return taskRunPacket{}, err
 	}
 	q.sourceScopeKey = sourceKey
+	current, err := door.Workstream(ctx)
+	if err != nil {
+		return taskRunPacket{}, err
+	}
+	ws.Decisions = current.Decisions
 	inputs := make([]retryPacketInput, 0, len(q.input.FileIDs))
 	for i, id := range q.input.FileIDs {
 		part, name, rev, err := door.readFilePart(ctx, id, "File: ", " (approved retry input)")

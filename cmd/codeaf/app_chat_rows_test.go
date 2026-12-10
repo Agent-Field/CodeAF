@@ -15,6 +15,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/cell/celltest"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
+	cellstoretest "github.com/Agent-Field/codeaf/internal/cellstore/celltest"
 	"github.com/Agent-Field/codeaf/internal/cellsync"
 	"github.com/Agent-Field/codeaf/internal/directory"
 	"github.com/Agent-Field/codeaf/internal/identity"
@@ -143,7 +144,7 @@ func TestAppChatRowsR2SavedTurnTime(t *testing.T) {
 	celltest.RequireEngine(t)
 	relay := e2WireRelay(t)
 	t.Setenv(syncsetup.URLVar, relay.URL)
-	home, peer := t.TempDir(), t.TempDir()
+	home, peer := cellstoretest.EngineDir(t), t.TempDir()
 	t.Setenv("CODEAF_HOME", home)
 	id, err := identity.Ensure(home)
 	if err != nil {

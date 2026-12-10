@@ -135,7 +135,7 @@ func (h *Handler) policy(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			p = factory.GroupPolicy{Group: group}
 		}
-		h.writePolicy(w, p)
+		h.writePolicy(w, r, p)
 		return
 	}
 	var body api.PolicyPut
@@ -192,16 +192,16 @@ func (h *Handler) policy(w http.ResponseWriter, r *http.Request) {
 		detail = "stopped"
 	}
 	h.recordOrg(r, record.PolicyChanged, "changed go-aheads", orgObjectPolicy+group, detail)
-	h.writePolicy(w, saved)
+	h.writePolicy(w, r, saved)
 }
 
 // writePolicy answers p with the spend of the jobs it started.
-func (h *Handler) writePolicy(w http.ResponseWriter, p factory.GroupPolicy) {
-	items, err := h.config.Store.List()
+func (h *Handler) writePolicy(w http.ResponseWriter, r *http.Request, p factory.GroupPolicy) {
+	items, err := h.readableJobs(r)
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, api.PolicyOf(p, items, h.clock()))
+	h.write(w, http.StatusOK, h.policyForViewer(r, p, items))
 }
 
 // setWaits replaces the jobs one job waits on. Every job named must be on this
@@ -292,4 +292,13 @@ func (h *Handler) waitingOn(job *api.Job, byID map[int]factory.Item) {
 			job.WaitingOn = append(job.WaitingOn, id)
 		}
 	}
+}
+
+// policyForViewer counts spend and lists jobs only from the caller's readable jobs.
+func (h *Handler) policyForViewer(r *http.Request, p factory.GroupPolicy, items []factory.Item) api.Policy {
+	out := api.PolicyOf(p, items, h.clock())
+	for i := range out.Allowances {
+		out.Allowances[i].Jobs = h.readableJobIDs(r, out.Allowances[i].Jobs, items)
+	}
+	return out
 }

@@ -131,6 +131,7 @@ type table struct {
 	priced     map[Seat][]pricePoint
 	candidates []Candidate
 	cache      map[string]ability
+	plans      map[string]PlanModels
 	// rescue is a table asked for a seat's last rungs ([Request.Rescue]).
 	rescue bool
 	// abilityFloor is whether any candidate's mean ability reaches the

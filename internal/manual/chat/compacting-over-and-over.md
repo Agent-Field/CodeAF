@@ -132,9 +132,9 @@ your own messages, the system prompt, the verbatim tail, or a tool call whose re
 been stubbed. A conversation that is mostly your own words and recent work can run out of
 foldable material above the target.
 
-When that leaves the conversation above the line that fired the pass, the pass ends with a
-**summary**: the conversation's own model rewrites the oldest part of the conversation as
-one note, and the `compacted · …` line says `summarized N messages`. See *When compaction
+When that leaves the conversation above the line that fired the pass, a model rewrites the oldest part of the conversation as one **summary** note, and
+the `compacted · …` line says `summarized N messages`. The Z.ai Coding Plan defaults
+to `glm-5.3-flash` for this call. See *When compaction
 writes a summary*. A summary is skipped when the tool definitions alone already exceed the
 line — no summary could get under it — and then the next step may fire again, honestly,
 because there was nothing more to take.

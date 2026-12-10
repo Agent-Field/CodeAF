@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -373,7 +374,7 @@ func (r *WorkspaceRestore) validateRoot(destination string, root workspaceRoot) 
 		if err != nil {
 			return err
 		}
-		if info.Mode().Perm() != mode.Perm() {
+		if !workspaceModeMatches(info.Mode(), mode) {
 			return errors.New("restored workspace permissions differ from its carrier")
 		}
 	}
@@ -1226,11 +1227,20 @@ func verifyWorkspaceDirectories(destination string, directories map[string]fs.Fi
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() || info.Mode().Perm() != mode {
+		if !info.IsDir() || !workspaceModeMatches(info.Mode(), mode) {
 			return errors.New("restored workspace directory mode or type differs from its carrier")
 		}
 	}
 	return nil
+}
+
+func workspaceModeMatches(actual, carried fs.FileMode) bool {
+	if runtime.GOOS == "windows" {
+		// Windows chmod can represent the read-only attribute, while the
+		// original permissions stay in the portable record for other hosts.
+		return actual&0200 == carried&0200
+	}
+	return actual.Perm() == carried.Perm()
 }
 
 // workspaceOutputDirectories retains output parents and empty directories not

@@ -11,17 +11,19 @@ import (
 	"github.com/Agent-Field/codeaf/internal/env"
 )
 
+func setTestLogin(t *testing.T, path string) {
+	t.Helper()
+	t.Setenv("HOME", path)
+	t.Setenv("USERPROFILE", path)
+}
+
 // H1: root resolution prefers the current directory, falls back to the legacy
 // directory, lets the legacy override move it, and lets CODEAF_HOME win.
 func TestH1StateRootResolutionOrder(t *testing.T) {
 	login := t.TempDir()
-	t.Setenv("HOME", login)
-	if err := os.Unsetenv(EnvVar); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Unsetenv(env.Legacy(EnvVar)); err != nil {
-		t.Fatal(err)
-	}
+	setTestLogin(t, login)
+	t.Setenv(EnvVar, "")
+	t.Setenv(env.Legacy(EnvVar), "")
 	legacy := legacyUnder(login)
 	if err := os.Mkdir(legacy, 0o700); err != nil {
 		t.Fatal(err)
@@ -102,7 +104,7 @@ func TestH2AdoptionRefusesExistingAndLinkedRootsAndTests(t *testing.T) {
 		})
 	}
 	login := t.TempDir()
-	t.Setenv("HOME", login)
+	setTestLogin(t, login)
 	if err := os.Mkdir(legacyUnder(login), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +133,7 @@ func TestH2AdoptionDoesNotRunWithEitherOverrideSet(t *testing.T) {
 			if _, set := env.Lookup(EnvVar); !set {
 				t.Fatal("test override is not recorded as set")
 			}
-			t.Setenv("HOME", login)
+			setTestLogin(t, login)
 			adoptLogin(t.Logf)
 			if _, err := os.Lstat(DefaultUnder(login)); !os.IsNotExist(err) {
 				t.Fatalf("override %s allowed adoption: %v", name, err)
@@ -144,7 +146,7 @@ func TestH2AdoptionDoesNotRunWithEitherOverrideSet(t *testing.T) {
 // intact legacy root.
 func TestH2FailedAdoptionLogsOnceAndPreservesFallback(t *testing.T) {
 	login := t.TempDir()
-	t.Setenv("HOME", login)
+	setTestLogin(t, login)
 	if err := os.Mkdir(legacyUnder(login), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +164,7 @@ func TestH2FailedAdoptionLogsOnceAndPreservesFallback(t *testing.T) {
 
 func TestARegularFileAtTheCurrentNameDoesNotHideFormerState(t *testing.T) {
 	login := t.TempDir()
-	t.Setenv("HOME", login)
+	setTestLogin(t, login)
 	current := DefaultUnder(login)
 	if err := os.WriteFile(current, []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
@@ -188,20 +190,22 @@ func realAdoptionOS() adoptionOS {
 }
 
 func TestDirDefaultsUnderTheUserHome(t *testing.T) {
-	t.Setenv("HOME", "/tmp/pretend-home")
+	login := t.TempDir()
+	setTestLogin(t, login)
 	t.Setenv(EnvVar, "")
-	if got, want := Dir(), filepath.Join("/tmp/pretend-home", ".codeaf"); got != want {
+	if got, want := Dir(), filepath.Join(login, ".codeaf"); got != want {
 		t.Fatalf("state root: got %q, want %q", got, want)
 	}
 }
 
 func TestDirFollowsTheOverride(t *testing.T) {
-	t.Setenv("HOME", "/tmp/pretend-home")
-	t.Setenv(EnvVar, "/tmp/disposable/state")
-	if got, want := Dir(), "/tmp/disposable/state"; got != want {
+	setTestLogin(t, t.TempDir())
+	state := filepath.Join(t.TempDir(), "state")
+	t.Setenv(EnvVar, state)
+	if got, want := Dir(), state; got != want {
 		t.Fatalf("state root: got %q, want %q", got, want)
 	}
-	if got, want := Join("graph.db"), "/tmp/disposable/state/graph.db"; got != want {
+	if got, want := Join("graph.db"), filepath.Join(state, "graph.db"); got != want {
 		t.Fatalf("joined: got %q, want %q", got, want)
 	}
 }
@@ -211,18 +215,18 @@ func TestDirFollowsTheOverride(t *testing.T) {
 // others' with nothing on disk saying which brain produced which file. Two
 // stores in one directory get two workspaces, always.
 func TestTwoStoresInOneDirectoryNeverShareAWorkspace(t *testing.T) {
-	first, second := StoreDir("/tmp/probe-1.db", "workspace"), StoreDir("/tmp/probe-2.db", "workspace")
+	dir := t.TempDir()
+	firstStore := filepath.Join(dir, "probe-1.db")
+	first, second := StoreDir(firstStore, "workspace"), StoreDir(filepath.Join(dir, "probe-2.db"), "workspace")
 	if first == second {
 		t.Fatalf("two stores in one directory share %q", first)
 	}
-	for _, want := range []string{"/tmp/probe-1-workspace", "/tmp/probe-2-workspace"} {
-		if first != want && second != want {
-			t.Fatalf("workspaces are not named for their stores: %q and %q", first, second)
-		}
+	if first != filepath.Join(dir, "probe-1-workspace") || second != filepath.Join(dir, "probe-2-workspace") {
+		t.Fatalf("workspaces are not named for their stores: %q and %q", first, second)
 	}
 	// It sits beside the store, so the kinds of a single store stay together and
 	// a store's own directory is still one place a person can look.
-	if got, want := StoreDir("/tmp/probe-1.db", "scratch"), "/tmp/probe-1-scratch"; got != want {
+	if got, want := StoreDir(firstStore, "scratch"), filepath.Join(dir, "probe-1-scratch"); got != want {
 		t.Fatalf("scratch: got %q, want %q", got, want)
 	}
 	if got, want := StoreDir(Join("graph.db"), "workspace"), Join("graph-workspace"); got != want {
@@ -233,9 +237,10 @@ func TestTwoStoresInOneDirectoryNeverShareAWorkspace(t *testing.T) {
 // A blank override is not an override: an exported variable set to the empty
 // string is how a shell says "unset" more often than it says "use the root".
 func TestBlankOverrideIsIgnored(t *testing.T) {
-	t.Setenv("HOME", "/tmp/pretend-home")
+	login := t.TempDir()
+	setTestLogin(t, login)
 	t.Setenv(EnvVar, "   ")
-	if got, want := Dir(), filepath.Join("/tmp/pretend-home", ".codeaf"); got != want {
+	if got, want := Dir(), filepath.Join(login, ".codeaf"); got != want {
 		t.Fatalf("state root: got %q, want %q", got, want)
 	}
 }
@@ -271,7 +276,7 @@ func TestContainsComparesPathElementsAndNotPrefixes(t *testing.T) {
 // inherited state root lives in, so a foreign-skill scan can never read a real
 // person's dot-folders out of a throwaway store.
 func TestH10LoginHomeFollowsOverrideAndQuarantinesTheInherited(t *testing.T) {
-	originalHome := os.Getenv("HOME")
+	originalHome, originalErr := os.UserHomeDir()
 
 	named := t.TempDir()
 	t.Setenv(EnvVar, named)
@@ -284,13 +289,9 @@ func TestH10LoginHomeFollowsOverrideAndQuarantinesTheInherited(t *testing.T) {
 	}
 
 	login := t.TempDir()
-	t.Setenv("HOME", login)
-	if err := os.Unsetenv(EnvVar); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Unsetenv(env.Legacy(EnvVar)); err != nil {
-		t.Fatal(err)
-	}
+	setTestLogin(t, login)
+	t.Setenv(EnvVar, "")
+	t.Setenv(env.Legacy(EnvVar), "")
 	if got, err = Login(); err != nil || got != login {
 		t.Fatalf("Login with a pinned HOME = %q err = %v, want %q", got, err, login)
 	}
@@ -299,12 +300,10 @@ func TestH10LoginHomeFollowsOverrideAndQuarantinesTheInherited(t *testing.T) {
 	// from the login home this process started with, so putting that home
 	// back and asking again has to hit the containment gate: the scan must
 	// not read the dot-folders of whoever ran the test.
-	if originalHome == "" {
-		t.Skip("no HOME was set for this process, so there is no inherited home to quarantine")
+	if originalErr != nil {
+		t.Skip("this process has no inherited login home to quarantine")
 	}
-	if err := os.Setenv("HOME", originalHome); err != nil {
-		t.Fatal(err)
-	}
+	setTestLogin(t, originalHome)
 	if got, err = Login(); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +333,7 @@ func clearLoginRecord(t *testing.T) {
 func TestH11AppHomeMovesTheStateRootAndNotTheLoginHome(t *testing.T) {
 	login := t.TempDir()
 	state := filepath.Join(t.TempDir(), "app-state")
-	t.Setenv("HOME", login)
+	setTestLogin(t, login)
 	t.Setenv(EnvVar, state)
 	clearLoginRecord(t)
 
@@ -385,7 +384,7 @@ func TestH11AppHomeMovesTheStateRootAndNotTheLoginHome(t *testing.T) {
 // it found, not nothing.
 func TestH11KeepLoginRestoresARecordItFound(t *testing.T) {
 	t.Setenv(LoginEnvVar, "/earlier/login")
-	t.Setenv("HOME", t.TempDir())
+	setTestLogin(t, t.TempDir())
 	restore := KeepLogin()
 	restore()
 	if got := os.Getenv(LoginEnvVar); got != "/earlier/login" {
@@ -397,15 +396,13 @@ func TestH11KeepLoginRestoresARecordItFound(t *testing.T) {
 // either. The home KeepLogin records is the quarantine when nothing pinned a
 // HOME, and a record the process was merely handed is not obeyed.
 func TestH12AppHomeNeverRecordsTheHomeOfWhoeverRanTheTest(t *testing.T) {
-	originalHome := os.Getenv("HOME")
-	if originalHome == "" {
-		t.Skip("no HOME was set for this process, so there is no inherited home to quarantine")
+	if _, err := os.UserHomeDir(); err != nil {
+		t.Skip("this process has no inherited login home to quarantine")
 	}
 	state := filepath.Join(t.TempDir(), "app-state")
 	t.Setenv(EnvVar, state)
 	clearLoginRecord(t)
 
-	t.Setenv("HOME", originalHome)
 	restore := KeepLogin()
 	defer restore()
 	if got, err := Login(); err != nil || got != quarantine {

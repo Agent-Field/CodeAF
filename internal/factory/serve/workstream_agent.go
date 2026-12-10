@@ -1263,7 +1263,7 @@ func (d *agentDoor) agentID() string {
 	return "afi"
 }
 
-func (d *agentDoor) Workstream(context.Context) (factory.OrgWorkstream, error) {
+func (d *agentDoor) Workstream(ctx context.Context) (factory.OrgWorkstream, error) {
 	ws, ok, err := d.h.config.Store.Workstream(d.id)
 	if err != nil {
 		return ws, err
@@ -1271,6 +1271,14 @@ func (d *agentDoor) Workstream(context.Context) (factory.OrgWorkstream, error) {
 	if !ok || !d.viewer().canSee(ws) {
 		return factory.OrgWorkstream{}, errWorkstreamGone
 	}
+	ctx = context.WithValue(ctx, agentCallKey{}, agentCall{handle: factory.NormalizeHandle(d.asker), agent: d.agentID(), operator: d.isCurrentOperator()})
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/v1/workstreams/"+d.id, nil)
+	if err != nil {
+		return factory.OrgWorkstream{}, err
+	}
+	r = d.h.withJobSight(r)
+	ws.Decisions = d.h.decisionsForViewer(r, ws.Decisions)
+	ws.Jobs = slices.DeleteFunc(slices.Clone(ws.Jobs), func(id int) bool { return !d.h.jobIDReadable(r, id) })
 	if err := d.restrictProjectRead(&ws); err != nil {
 		return factory.OrgWorkstream{}, err
 	}

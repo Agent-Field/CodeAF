@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/localfile"
 )
 
 // ONE ROW OF THE RECORD, READ DEEPER THAN THE WALK READS IT.
@@ -89,12 +91,21 @@ func TaskRecordPath(uri string) string {
 	if uri == "" {
 		return ""
 	}
+	if scheme, body, ok := strings.Cut(uri, "://"); ok && strings.EqualFold(scheme, "file") && !strings.HasPrefix(body, "/") {
+		// Task rows already contain literal drive paths, including any percent signs.
+		if drive := localfile.DrivePath(body); drive != "" {
+			return drive
+		}
+	}
 	parsed, err := url.Parse(uri)
 	if err != nil || !strings.EqualFold(parsed.Scheme, "file") || parsed.Path == "" {
 		return ""
 	}
 	if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
 		return ""
+	}
+	if drive := localfile.DrivePath(parsed.Path); drive != "" {
+		return drive
 	}
 	return parsed.Path
 }

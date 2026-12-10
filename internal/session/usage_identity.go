@@ -100,20 +100,28 @@ func (c *usageIdentityCursor) append(file *os.File, rows []usageWrite) (int, err
 		return 0, err
 	}
 	defer unlockUsageIdentityWriter(file)
-	return c.appendLocked(file, rows)
+	return c.appendRows(file, rows, false)
 }
 
 // appendLocked lets journal replay share the ledger generation lock.
 func (c *usageIdentityCursor) appendLocked(file *os.File, rows []usageWrite) (int, error) {
+	return c.appendRows(file, rows, true)
+}
+
+func (c *usageIdentityCursor) appendRows(file *os.File, rows []usageWrite, ledgerLocked bool) (int, error) {
 	reader, err := usageIdentityReader(file)
 	if err != nil {
 		return 0, err
 	}
 	defer reader.Close()
-	if err := lockUsageIdentityReader(reader); err != nil {
-		return 0, err
+	// Windows attaches a lock to its handle. Replay already holds the ledger
+	// lock, so locking the reader as well would wait on the same process.
+	if !ledgerLocked {
+		if err := lockUsageIdentityReader(reader); err != nil {
+			return 0, err
+		}
+		defer unlockUsageIdentityReader(reader)
 	}
-	defer unlockUsageIdentityReader(reader)
 	if err := c.readTail(reader); err != nil {
 		return 0, err
 	}

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 )
 
@@ -32,6 +34,26 @@ var machineryVerbs = []string{
 	"materialize splice",
 	"compile request",
 	"compile intent",
+}
+
+func plainError(err error) string {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) && pathErr.Path != "" {
+		// System call names and error messages vary by OS and locale.
+		var reason string
+		switch {
+		case errors.Is(pathErr.Err, fs.ErrNotExist):
+			reason = "no such file or directory"
+		case errors.Is(pathErr.Err, fs.ErrPermission):
+			reason = "permission denied"
+		case errors.Is(pathErr.Err, fs.ErrExist):
+			reason = "file exists"
+		}
+		if reason != "" {
+			return (fsFault{verb: pathErr.Op, path: pathErr.Path, reason: reason}).words()
+		}
+	}
+	return plainWords(err.Error())
 }
 
 // plainWords is the whole rule, applied to one sentence: drop the machinery

@@ -470,8 +470,21 @@ jobs:
             gh release list --repo "$RELEASE_REPOSITORY" --limit 1000 \
               --json tagName,createdAt --jq '.[] | [.tagName, .createdAt] | @tsv' > releases.tsv
             go run ./cmd/codeaf-release prune --channel "$CHANNEL" < releases.tsv > expired-tags.txt
+            # A RELEASE THE ORGANIZATION STACK PINS IS NOT DISPOSABLE. The
+            # deploy/org Dockerfiles download the codeaf named by their
+            # `ARG CODEAF_RELEASE=` line and check it against fixed checksums,
+            # so deleting that release breaks every uncached build of those
+            # images: org images went red the day dev-20261124-3791ee6467c7
+            # aged out. Such a tag is kept, and the channel holds one release
+            # more than its retention until the pin moves on.
+            pinned=$(grep -hoE '^ARG CODEAF_RELEASE=[^[:space:]]+' deploy/org/*.Dockerfile 2>/dev/null | cut -d= -f2 | sort -u || true)
             while IFS= read -r expired; do
-              [ -z "$expired" ] || gh release delete "$expired" \
+              [ -n "$expired" ] || continue
+              if grep -qxF -- "$expired" <<< "$pinned"; then
+                echo "Keeping $expired: deploy/org pins it."
+                continue
+              fi
+              gh release delete "$expired" \
                 --repo "$RELEASE_REPOSITORY" --cleanup-tag --yes
             done < expired-tags.txt
           fi

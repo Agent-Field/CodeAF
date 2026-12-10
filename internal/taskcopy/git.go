@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/env"
@@ -15,7 +16,12 @@ import (
 // cannot be put back.
 func git(dir string, args ...string) (string, error) {
 	var stderr strings.Builder
-	cmd := exec.Command("git", append([]string{"--no-optional-locks"}, args...)...)
+	flags := []string{"--no-optional-locks"}
+	if runtime.GOOS == "windows" {
+		// Portable workspace generations add long directory and bundle names.
+		flags = append(flags, "-c", "core.longpaths=true")
+	}
+	cmd := exec.Command("git", append(flags, args...)...)
 	cmd.Dir = dir
 	// A cold capture must not be invalidated by an optional index refresh in
 	// a read-only repository query while its portable relay artifact is prepared.

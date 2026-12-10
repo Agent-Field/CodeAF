@@ -284,11 +284,7 @@ func (f *fabric) saveEnrollments(id string, all map[string]clientproto.Enrollmen
 	if err := fsreplace.Rename(file.Name(), path); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	return errors.Join(dir.Sync(), dir.Close())
+	return fsreplace.SyncDir(filepath.Dir(path))
 }
 
 func putEnrollment(c fabricCall) (any, error) {

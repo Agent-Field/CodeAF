@@ -308,6 +308,7 @@ func (h *Handler) searchRefTask(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, store.ErrTaskGone.Error())
 		return
 	}
+	t = h.taskForViewer(r, t)
 	out := factory.WorkstreamTask{ID: t.ID, WS: t.WS, Title: t.Title, State: t.State, Step: t.Step,
 		Due: t.Due, Owner: t.Owner, DoneBy: t.DoneBy, UpdatedAt: t.UpdatedAt, Checklist: t.Checklist}
 	if askID := r.URL.Query().Get("ask"); askID != "" {
@@ -315,7 +316,7 @@ func (h *Handler) searchRefTask(w http.ResponseWriter, r *http.Request) {
 			out.Asks = []factory.TaskAsk{{ID: ask.ID, Title: ask.Title, Decider: ask.Decider, Options: ask.Options}}
 		}
 	}
-	h.searchRefWrite(w, taskForClient(r, out))
+	h.searchRefWrite(w, h.taskForClient(r, out))
 }
 
 func (h *Handler) searchRefProject(w http.ResponseWriter, r *http.Request) {
@@ -333,7 +334,7 @@ func (h *Handler) searchRefProject(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		for _, decision := range ws.Decisions {
+		for _, decision := range h.decisionsForViewer(r, ws.Decisions) {
 			if decision.ID == ref {
 				out.Decisions = append(out.Decisions, decision)
 				break
@@ -373,7 +374,7 @@ func (h *Handler) searchRefFile(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		out.Files = append(out.Files, file)
+		out.Files = append(out.Files, h.fileForClient(r, file))
 	}
 	h.searchRefWrite(w, out)
 }

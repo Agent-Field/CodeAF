@@ -67,5 +67,5 @@ func (h *Handler) makeChatProject(w http.ResponseWriter, r *http.Request) {
 	h.publishWorkstreams(api.EventWorkstreamChanged, h.orgActor(r), nil, project)
 	v.acc = h.access()
 	h.syncStartWithoutAsking(project.ID)
-	h.writeWorkstream(w, http.StatusCreated, project, v)
+	h.writeWorkstream(w, r, http.StatusCreated, project, v)
 }

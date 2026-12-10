@@ -115,7 +115,7 @@ func (h *Handler) followChanges(w http.ResponseWriter, r *http.Request) {
 	}
 	changes, err := h.config.Store.VisibleTaskFollowChanges(ws.ID, task.ID, v.Handle)
 	if !h.failed(w, err) {
-		h.write(w, http.StatusOK, api.FollowChanges{Follow: followTaskRow(task, pos, true, v.Handle), Changes: changes})
+		h.write(w, http.StatusOK, api.FollowChanges{Follow: followTaskRow(task, pos, true, v.Handle), Changes: h.taskEventsForClient(r, changes)})
 	}
 }
 

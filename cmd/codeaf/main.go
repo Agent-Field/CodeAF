@@ -48,6 +48,8 @@ var flushFinalSaves = cellstore.Flush
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "usage":
+			os.Exit(planUsageMain(os.Args[2:], os.Stdout, os.Stderr))
 		case "git-credential":
 			runHostedGitCredential(os.Args[2:], os.Stdin, os.Stdout)
 			return
@@ -296,7 +298,7 @@ func execute() (code int) {
 		// And every other failure passes the one rule about what a person may
 		// be shown: the cause, what to do about it, and no wrapped Go chain
 		// (plainwords.go).
-		fmt.Fprintln(os.Stderr, "error:", plainWords(err.Error()))
+		fmt.Fprintln(os.Stderr, "error:", plainError(err))
 		return 1
 	}
 }
@@ -620,16 +622,16 @@ Hand it work — nobody is watching, the answer is on stdout
       run a saved program: typed input and output; unanswered questions stop it
 ` + handWorkFooter + `
 
-Look at what happened — read-only, no key, nothing spent
+Look at what happened — read-only
+  ` + planUsageSynopsis + `
+      quota windows and reset times for connected provider plans
   codeaf why self | <task-id> [--db path]
       today's self-spend receipts, or what one piece of work did
   codeaf atlas [map]
-      an architecture map — pairing and the rest — drag boxes, step flows;
-      bare codeaf atlas shows the picker, an unknown name lists what there is
+      interactive architecture maps, with a picker when no map is named
   codeaf logs [--tail 40] [--follow] [--path] [--json] [--run id]
               [--call id] [--tag t] [--model m] [--node n] [--body id]
-      every model call codeaf made — what was asked, which lane answered, what
-      came back; --json as on disk, --body one call, CODEAF_CALL_LOG=off is off
+      recorded model calls and answers (CODEAF_CALL_LOG=off disables logging)
   codeaf models [--refresh]
       the models this machine will use, and what each has been measured at
   codeaf pool [show|status|verify] [--json] [--key key]

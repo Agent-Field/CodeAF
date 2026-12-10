@@ -526,8 +526,9 @@ replacement says so, and nothing is replaced.
 
 `/compact` notes `compacting…` immediately and reduces older completed work, even below
 the automatic threshold. It first turns old tool results into pointers and folds older
-assistant work, which costs nothing. If enough older conversation remains, the conversation's
-own model writes a **summary** in the same pass, replacing older messages.
+assistant work, which costs nothing. If enough older conversation remains, a model
+writes a **summary** in the same pass, replacing older messages. The Z.ai Coding
+Plan defaults to `glm-5.3-flash` for this call.
 Your three most recent messages and
 everything after them stay word for word unless a cut that keeps fewer is what reaches the
 line: codeaf chooses the cut that keeps the most and still gets under it — three, two, your

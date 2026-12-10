@@ -132,20 +132,20 @@ func TestCrewProvidersOffWarnsThePinAndNarrowsTheCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	crewToProviders(t, a)
-	if row := crewLineWith(t, crewScreen(a), "models"); !strings.Contains(row, "(4)") {
+	if row := crewLineWith(t, crewScreen(a), "models"); !strings.Contains(row, "(5)") {
 		t.Fatalf("the models row reads %q", row)
 	}
 	drive(t, a, key("right"), key(" "))
 	if row := crewLineWith(t, crewScreen(a), "checker"); !strings.Contains(row, crewProviderOff) {
 		t.Fatalf("the pin on z-ai does not say its provider is off: %q", row)
 	}
-	// Z.ai back on, OpenRouter off: only the plan's own model is served.
+	// Z.ai back on, OpenRouter off: only the plan's catalog offers are served.
 	drive(t, a, key(" "), key("left"), key(" "))
 	if off := config.CrewProvidersOffAt(dir); !off["openrouter"] || len(off) != 1 {
 		t.Fatalf("the row reads %v", off)
 	}
 	screen := crewScreen(a)
-	if row := crewLineWith(t, screen, "models"); !strings.Contains(row, "(1)") {
+	if row := crewLineWith(t, screen, "models"); !strings.Contains(row, "(2)") {
 		t.Fatalf("the models row does not count what the providers on serve: %q", row)
 	}
 	if row := crewLineWith(t, screen, "checker"); strings.Contains(row, crewProviderOff) {

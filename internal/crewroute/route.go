@@ -211,6 +211,12 @@ const (
 	maxSteps    = 6
 )
 
+// PlanModels names the plan's qualified models for ordinary and cheap work.
+type PlanModels struct {
+	Preferred string
+	Cheap     string
+}
+
 // Request is everything one decision reads.
 type Request struct {
 	Task Task
@@ -225,6 +231,8 @@ type Request struct {
 	Reading *Reading
 	// Candidates are the allowed models reachable on a connected provider.
 	Candidates []Candidate
+	// Plans supplies the model defaults for plans that declare them, by provider.
+	Plans map[string]PlanModels
 	// Pins are the seats the person fixed. A pinned seat always runs its pin.
 	Pins   map[Seat]Pin
 	Effort Effort
@@ -413,6 +421,7 @@ var ErrStrongest = errors.New("this is already the strongest crew the models you
 func Decide(r Request) (Decision, error) {
 	t := forDecision(r.Candidates, r.Learned)
 	t.rescue = r.Rescue
+	t.plans = r.Plans
 	if r.Effort == EffortCheap {
 		t.cheapTolerance = cheapTolerance
 	}
@@ -794,7 +803,10 @@ func pickCrew(t *table, class Class, candidates []Candidate, pins map[Seat]Pin, 
 		}
 		pick, ok := bestFor(t, class, seat, candidates, lambda, math.Inf(-1))
 		if !ok {
-			return nil, NoCandidateError{Seat: seat}
+			pick, ok = preferredPlanPick(t, class, seat, candidates, "")
+			if !ok {
+				return nil, NoCandidateError{Seat: seat}
+			}
 		}
 		if seat == Worker && t.cheapTolerance > 1 {
 			pick = strongerWithin(t, class, seat, candidates, pick, t.cheapTolerance)
@@ -804,7 +816,44 @@ func pickCrew(t *table, class Class, candidates []Candidate, pins map[Seat]Pin, 
 	if lambda > 0 && class != Bugfix {
 		crew = checkerFirst(t, class, crew, candidates, pins)
 	}
+	if len(t.plans) != 0 {
+		for i, pick := range crew {
+			if pick.Pinned || pick.Kind != Plan {
+				continue
+			}
+			if preferred, ok := preferredPlanPick(t, class, pick.Seat, candidates, pick.Provider); ok {
+				crew[i] = preferred
+			}
+		}
+	}
 	return crew, nil
+}
+
+// preferredPlanPick uses the selected plan's model for this effort. With no
+// scored candidate, a fixed plan's available model can still seat the role.
+func preferredPlanPick(t *table, class Class, seat Seat, candidates []Candidate, provider string) (Pick, bool) {
+	if len(t.plans) == 0 {
+		return Pick{}, false
+	}
+	for _, candidate := range candidates {
+		if !seatable(seat, candidate) {
+			continue
+		}
+		for _, route := range candidate.Routes {
+			defaults := t.plans[route.Provider]
+			wanted := defaults.Preferred
+			if t.cheapTolerance > 1 {
+				wanted = defaults.Cheap
+			}
+			if wanted == "" || route.Send != wanted || (provider != "" && route.Provider != provider) {
+				continue
+			}
+			pick := pinned(t, class, seat, Pin{Model: candidate.Model.ID, Provider: route.Provider, Send: route.Send, Kind: route.Kind}, []Candidate{candidate})
+			pick.Pinned = false
+			return pick, true
+		}
+	}
+	return Pick{}, false
 }
 
 // checkerFirst puts a support upgrade in the checker's seat. ON WORK WHOSE

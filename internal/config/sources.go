@@ -553,6 +553,9 @@ func resolvedSourceDoor(row PersistedSource, source modelsource.Source) modelsou
 }
 
 func resolvedDoorAddress(row PersistedSource, source modelsource.Source, door modelsource.Door) string {
+	if address := door.RegionAddresses[strings.ToLower(strings.TrimSpace(row.Region))]; address != "" {
+		return address
+	}
 	if door.Metered {
 		if region := selectedRegionAddress(row, source); region != "" {
 			return region
@@ -780,6 +783,7 @@ func proveServiceDoors(ctx context.Context, row PersistedSource, src modelsource
 
 func proveAtDoor(ctx context.Context, row PersistedSource, src modelsource.Source, key string, door modelsource.Door, paused bool, reset string) (modelsource.Outcome, PersistedSource, bool) {
 	address := resolvedDoorAddress(row, src, door)
+	door.Address = address
 	row.Door = door.ID
 	outcome := modelsource.Outcome{
 		Kind: modelsource.OutcomeConnected, Door: door,

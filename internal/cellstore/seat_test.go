@@ -60,8 +60,10 @@ func TestComposedDirIsNamedOnlyWhenTheTreeIsAWorkspace(t *testing.T) {
 	if got := (Engine{}).cellDir(c); got != "" {
 		t.Fatalf("a cell's own folder composes nothing, got %q", got)
 	}
-	if got := (Engine{Workspace: "/w"}).cellDir(c); got != filepath.Join(c.Root, cell.StateDir) {
-		t.Fatalf("cell dir = %q", got)
+	got := (Engine{Workspace: t.TempDir()}).cellDir(c)
+	want := filepath.Join(c.Root, cell.StateDir)
+	if rel, err := planRelative(want, got); err != nil || rel != "." {
+		t.Fatalf("cell dir = %q, want %q", got, want)
 	}
 }
 

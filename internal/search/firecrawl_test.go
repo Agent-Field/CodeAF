@@ -268,6 +268,20 @@ func TestFirecrawlFetchReturnsMarkdownWhenKeyed(t *testing.T) {
 	}
 }
 
+func TestFetchTreatsAnMCPToolErrorAsARefusal(t *testing.T) {
+	const refusal = "The API key is invalid or revoked."
+	serve(t, &firecrawlMCPURL, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "event: message\n"+
+			`data: {"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"`+refusal+`"}]}}`+"\n\n")
+	})
+	fetcher := (firecrawlFetch{}).Bind(Options{FirecrawlKey: "test-key"})
+	page, err := fetcher.Fetch(t.Context(), "https://example.test")
+	if page != "" || err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Fatalf("fetch = %q, %v, want an empty page and the upstream refusal", page, err)
+	}
+}
+
 func TestFirecrawlFetchKeepsBraceLeadingPageText(t *testing.T) {
 	// Review finding 3: A raw page that begins with a brace is still page text;
 	// only recognized scrape-envelope fields may change how it is decoded.

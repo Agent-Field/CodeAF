@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,11 +53,24 @@ func (h *Handler) githubNotConnected(r *http.Request) bool {
 	return h.config.GitHubToken(r.Context()) == ""
 }
 
+const waitingForOtherWork = "Waiting for other work."
+
 // presentJob is the job as a READER sees it: the worker's view below with the
 // runner-local conversation paths withheld. Every queue, job and mutation
 // reply goes through here; only the worker pull skips the withholding.
 func (h *Handler) presentJob(r *http.Request, j *api.Job) {
 	h.presentWorkerJob(r, j)
+	if h.mode() != api.FactorySolo {
+		r = h.withJobSight(r)
+		unreadable := func(id int) bool { return !h.jobIDReadable(r, id) }
+		j.WaitsOn = slices.DeleteFunc(slices.Clone(j.WaitsOn), unreadable)
+		j.WaitingOn = slices.DeleteFunc(slices.Clone(j.WaitingOn), unreadable)
+		if j.Blocked != nil && j.Blocked.Job > 0 && unreadable(j.Blocked.Job) {
+			blocked := *j.Blocked
+			blocked.Job, blocked.Reason = 0, waitingForOtherWork
+			j.Blocked = &blocked
+		}
+	}
 	if decisionPaused(j) {
 		var answered []api.Question
 		for _, question := range j.Questions {

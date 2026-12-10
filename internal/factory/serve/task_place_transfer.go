@@ -102,5 +102,10 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 	if req.Action == "accept" || req.Action == "release" {
 		h.publishWorkstreamPart(ws, api.PartTasks, id, h.orgActor(r), req.Rev+1, req.Action == "release")
 	}
+	if out != nil {
+		r = h.withJobSight(r)
+		out.Task = h.taskForViewer(r, out.Task)
+		out.Events = h.taskEventsForClient(r, out.Events)
+	}
 	h.write(w, http.StatusOK, map[string]any{"payload": out})
 }

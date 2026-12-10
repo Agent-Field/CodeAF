@@ -469,6 +469,7 @@ func TestAGuardWithNoRouteLogsItsNoticeAndWritesNothingToStderr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer stderr.Close()
 	saved := os.Stderr
 	os.Stderr = stderr
 	defer func() { os.Stderr = saved }()

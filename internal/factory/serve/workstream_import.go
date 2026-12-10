@@ -128,5 +128,5 @@ func (h *Handler) bringWorkstreamContents(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.publishWorkstreams(api.EventWorkstreamChanged, h.orgActor(r), nil, ws)
-	h.writeWorkstream(w, http.StatusOK, ws, v)
+	h.writeWorkstream(w, r, http.StatusOK, ws, v)
 }

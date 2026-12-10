@@ -4,16 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -104,10 +101,7 @@ func (h *appFactoryHost) electWorker(ticks <-chan time.Time) (func(), bool) {
 const factoryRunnerRuntimeEnv = "CODEAF_FACTORY_RUNTIME_DIR"
 
 // Tests replace the default base so even fallback sockets stay off live runners.
-var factoryRunnerRuntimeDefault = "/tmp"
-
-// The portable limit leaves room for the terminator on macOS and Linux.
-const factoryRunnerSocketBytes = 100
+var factoryRunnerRuntimeDefault = defaultFactoryRunnerRuntime()
 
 // A joining process can look repeatedly, but a fallback needs saying only once.
 var factoryRunnerRuntimeFallbacks sync.Map
@@ -120,27 +114,11 @@ func factoryRunnerSocket(root string) (string, error) {
 		return "", fmt.Errorf("%s must be an absolute directory", factoryRunnerRuntimeEnv)
 	}
 	hash := sha256.Sum256([]byte(filepath.Clean(root)))
-	name := hex.EncodeToString(hash[:16]) + ".sock"
-	userDir := "codeaf-runners-" + strconv.Itoa(os.Getuid())
-	runtimeDir := filepath.Join(base, userDir)
-	if len(filepath.Join(runtimeDir, name)) >= factoryRunnerSocketBytes {
-		if _, said := factoryRunnerRuntimeFallbacks.LoadOrStore(base, struct{}{}); !said {
-			fmt.Fprintf(os.Stderr, "factory runner: %s exceeds the %d-byte Unix socket path limit; using the default runtime directory\n", factoryRunnerRuntimeEnv, factoryRunnerSocketBytes-1)
-		}
-		runtimeDir = filepath.Join(factoryRunnerRuntimeDefault, userDir)
+	return platformFactoryRunnerSocket(base, hash)
+}
+
+func reportFactoryRunnerFallback(base string, limit int) {
+	if _, said := factoryRunnerRuntimeFallbacks.LoadOrStore(base, struct{}{}); !said {
+		fmt.Fprintf(os.Stderr, "factory runner: %s exceeds the %d-byte Unix socket path limit; using the default runtime directory\n", factoryRunnerRuntimeEnv, limit)
 	}
-	if err := os.MkdirAll(runtimeDir, 0700); err != nil {
-		return "", err
-	}
-	info, err := os.Lstat(runtimeDir)
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return "", errors.New("factory runner runtime directory is not private")
-	}
-	if err := os.Chmod(runtimeDir, 0700); err != nil {
-		return "", err
-	}
-	return filepath.Join(runtimeDir, name), nil
 }

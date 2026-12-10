@@ -190,7 +190,7 @@ func TestAppListsEveryProviderTheTerminalOffers(t *testing.T) {
 // plan in the profile and the key nowhere but memory.
 func TestAppConnectsARegionProviderOnThePlanItsKeyOpens(t *testing.T) {
 	backend, _, profile := appProviderTest(t)
-	plan, metered := sourcestub.New("glm-5.3"), sourcestub.New("glm-5.3", "glm-5.3-flash")
+	plan, metered := sourcestub.New("glm-5.4"), sourcestub.New("glm-5.3", "glm-5.3-flash")
 	defer plan.Close()
 	defer metered.Close()
 	backend.vendored = appStubbed("z-ai", func(source *modelsource.Source) {
@@ -209,7 +209,7 @@ func TestAppConnectsARegionProviderOnThePlanItsKeyOpens(t *testing.T) {
 	if c := check.Connection; c.Region != "intl" || c.Door != "coding-plan" || c.Plan != "coding plan" {
 		t.Fatalf("connection = %+v", c)
 	}
-	if len(check.Models) == 0 || check.Models[0].ID != "z-ai/glm-5.3" || check.Models[0].Name != "glm-5.3" || check.Models[0].Provider != "z-ai" {
+	if len(check.Models) == 0 || check.Models[0].ID != "z-ai/glm-5.4" || check.Models[0].Name != "glm-5.4" || check.Models[0].Provider != "z-ai" {
 		t.Fatalf("models = %+v", check.Models)
 	}
 	if len(metered.Requests()) != 0 {

@@ -404,8 +404,8 @@ func TestAPlanRouteIsFreeAndCollidingIdsKeepTheirRouterSpelling(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := d.Seat(crewroute.Worker)
-	if w.Provider != "z-ai" || w.CostUSD != 0 || w.Send != "z-ai/glm-5.3-flash" {
-		t.Errorf("worker %+v, want glm-5.3-flash on the coding plan", w)
+	if w.Provider != "z-ai" || w.CostUSD != 0 || w.Send != "z-ai/glm-5.4" {
+		t.Errorf("worker %+v, want glm-5.4 on the coding plan", w)
 	}
 	// A z-ai model pinned to OpenRouter is spelled so the call goes there.
 	if err := SetCrewPin(dir, crewroute.Planner, "z-ai/glm-5.3-flash@openrouter"); err != nil {
@@ -414,6 +414,23 @@ func TestAPlanRouteIsFreeAndCollidingIdsKeepTheirRouterSpelling(t *testing.T) {
 	d, _ = RouteCrew(dir, CrewAsk{Task: crewroute.Task{Text: fixTask}})
 	if p := d.Seat(crewroute.Planner); p.Send != "openrouter/z-ai/glm-5.3-flash" || p.Provider != "openrouter" {
 		t.Errorf("planner pinned @openrouter: %+v", p)
+	}
+}
+
+func TestGLM54WorkerPinUsesTheCodingPlan(t *testing.T) {
+	const model = "z-ai/glm-5.4"
+	dir := crewProfile(t)
+	widenCrewCatalog(t, catalog.Model{ID: model, PromptPrice: 1e-6, CompletionPrice: 4e-6, Parameters: []string{"tools"}})
+	if err := WriteSources(dir, []PersistedSource{{ID: "z-ai", Written: "z-ai", Key: "test-key", Door: "coding-plan"}}); err != nil {
+		t.Fatal(err)
+	}
+	seats, err := ResolveSeats(dir, SeatFlags{Model: model}, CrewAsk{Task: crewroute.Task{Text: fixTask}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := seats.Crew.Seat(crewroute.Worker)
+	if worker.Provider != "z-ai" || worker.Kind != crewroute.Plan || worker.Send != model || worker.CostUSD != 0 {
+		t.Fatalf("worker = %+v, want %s at zero marginal cost on the coding plan", worker, model)
 	}
 }
 
@@ -893,11 +910,23 @@ func TestCrewProvidersTurnedOff(t *testing.T) {
 	if err := SetCrewProviderOn(dir, "nobody", false); err == nil {
 		t.Fatal("a provider that is not connected was turned off")
 	}
-	// ONLY OPENROUTER ON, AND ONLY IT SERVES: every offer is still served.
+	// The flagship is absent from the shared listing, so its plan-only offer
+	// stays visible but cannot be served with the direct provider turned off.
+	foundFlagship := false
 	for _, offer := range CrewOffersAt(dir) {
+		if offer.Model.ID == "z-ai/glm-5.4" {
+			foundFlagship = true
+			if offer.Served || offer.Allowed {
+				t.Error("the plan-only flagship stayed available with its provider off")
+			}
+			continue
+		}
 		if !offer.Served {
 			t.Errorf("%s reads unserved while openrouter is on", offer.Model.ID)
 		}
+	}
+	if !foundFlagship {
+		t.Error("the plan-only flagship disappeared when its provider was turned off")
 	}
 	if err := RestoreCrewState(dir, before); err != nil {
 		t.Fatal(err)
@@ -1023,5 +1052,63 @@ func TestACallThatBillsNothingIsPricedAtNothing(t *testing.T) {
 	}
 	if _, _, _, ok := price("vendor/nobody-prices-this"); ok {
 		t.Error("a model nobody prices reads as known")
+	}
+}
+
+func TestZAICodingPlanSeatsItsFlagship(t *testing.T) {
+	dir := crewProfile(t)
+	if err := WriteAPIKey(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	row := PersistedSource{ID: "z-ai", Written: "z-ai-direct", Key: "fixture", Door: "coding-plan"}
+	if err := persistConnectedSource(dir, row); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, allowed, pinned, wanted string
+		effort                        crewroute.Effort
+	}{
+		{name: "flagship without a router listing", wanted: "z-ai-direct/glm-5.4"},
+		{name: "cheap uses Flash for every seat", effort: crewroute.EffortCheap, wanted: "z-ai-direct/glm-5.3-flash"},
+		{name: "allowed models exclude the flagship", allowed: "all -glm-5.4", wanted: "z-ai-direct/glm-5.3-flash"},
+		{name: "explicit coding seat", pinned: "z-ai-direct/glm-5.3", wanted: "z-ai-direct/glm-5.3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := SetCrewAllowed(dir, tc.allowed); err != nil {
+				t.Fatal(err)
+			}
+			d, err := RouteCrew(dir, CrewAsk{Task: crewroute.Task{Text: fixTask}, Effort: tc.effort, Sends: map[crewroute.Seat]string{crewroute.Worker: tc.pinned}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, seat := range crewroute.Seats {
+				want := tc.wanted
+				if tc.pinned != "" && seat != crewroute.Worker {
+					want = "z-ai-direct/glm-5.4"
+				}
+				if pick := d.Seat(seat); pick.Send != want || pick.Kind != crewroute.Plan {
+					t.Errorf("%s sent %q on %s, want %q on the plan", seat, pick.Send, pick.Kind, want)
+				}
+			}
+			if tc.allowed == "" && tc.pinned == "" && tc.effort == "" {
+				for _, tier := range []string{ModelTierHigh, ModelTierMastermind, ModelTierWorker} {
+					if got := TierModelAt(dir, tier); got != tc.wanted {
+						t.Errorf("%s model = %q, want %q", tier, got, tc.wanted)
+					}
+				}
+			}
+		})
+	}
+	if err := writeProfileValue(dir, KeyTaskModelsMode, TaskModelsModeDefault); err != nil {
+		t.Fatal(err)
+	}
+	seats, err := ResolveSeats(dir, SeatFlags{}, CrewAsk{Task: crewroute.Task{Text: fixTask}, Effort: crewroute.EffortCheap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seat := range []Seat{seats.Work, seats.Plan, seats.Check} {
+		if seat.Model != "z-ai-direct/glm-5.3-flash" {
+			t.Errorf("%s defaults to %q under --cheap, want Flash", seat.Role, seat.Model)
+		}
 	}
 }

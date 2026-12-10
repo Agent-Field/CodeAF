@@ -9,6 +9,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
+	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/router"
 )
 
@@ -64,4 +66,58 @@ func TestReroutedSummaryFactNamesAnsweringModel(t *testing.T) {
 		}
 	}
 	t.Fatal("the summary wrote no structured compaction fact")
+}
+
+func TestZAICodingPlanCompactionUsesFlash(t *testing.T) {
+	const chat = "z-ai-direct/glm-5.4"
+	const flash = "z-ai-direct/glm-5.3-flash"
+	var zai modelsource.Source
+	for _, source := range modelsource.Vendored() {
+		if source.ID == "z-ai" {
+			zai = source
+			break
+		}
+	}
+	zai.Written = "z-ai-direct"
+	for _, tc := range []struct {
+		name     string
+		door     modelsource.Door
+		oneModel bool
+		want     string
+	}{
+		{"coding plan", zai.Doors[0], false, flash},
+		{"pay as you go", zai.Doors[1], false, chat},
+		{"one model", zai.Doors[0], true, chat},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent, _ := newTestAgent(t, &summarizer{}, func(c *Config) {
+				c.Model, c.OneModel = chat, tc.oneModel
+				c.ContextWindow = 65_536
+				c.Sources = modelsource.NewSet(
+					modelsource.Connected{Source: modelsource.DefaultSource(c.BaseURL), Address: c.BaseURL},
+					modelsource.Connected{Source: zai, Address: c.BaseURL, Door: tc.door, Key: "test-fixture"},
+				)
+			})
+			for _, role := range []roles.Role{roles.RoleTitle, roles.RoleReflex, roles.RoleRouter} {
+				got, err := agent.roleModels().Resolve(role, chat)
+				if err != nil || got != tc.want {
+					t.Errorf("%s resolved %q, %v; want %q", role, got, err, tc.want)
+				}
+			}
+			personHeavy(agent, 8, 20_000)
+			events, err := observed(t, agent, context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range events {
+				if event.Kind == EventCompacted && event.Compaction != nil && event.Compaction.Summarized > 0 {
+					if got := event.Compaction.Model; got != tc.want {
+						t.Errorf("compaction used %q, want %q", got, tc.want)
+					}
+					return
+				}
+			}
+			t.Fatal("the summary wrote no structured compaction fact")
+		})
+	}
 }

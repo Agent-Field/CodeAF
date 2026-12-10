@@ -20,7 +20,10 @@ func teamsLoop(t *testing.T) (*Loop, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = loop.Close() })
+	t.Cleanup(func() {
+		_ = loop.Close()
+		teamstore.Close()
+	})
 	return loop, dir
 }
 

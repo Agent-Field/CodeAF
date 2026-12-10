@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 )
 
@@ -124,6 +125,7 @@ func changedFields(names ...string) string {
 // see. Every other organization change (teams, the factory's own rules) is
 // read by every member, the same as the things themselves.
 func (h *Handler) orgRecordVisible(r *http.Request, events []record.Event) []record.Event {
+	r = h.withJobSight(r)
 	seen := map[string]bool{}
 	out := events[:0:0]
 	for _, e := range events {
@@ -150,6 +152,11 @@ func (h *Handler) orgRecordVisible(r *http.Request, events []record.Event) []rec
 			continue
 		}
 		id := orgRecordWorkstream(e)
+		if id != "" && h.mode() != api.FactorySolo {
+			if job := workstreamRecordJob(e); job > 0 && !h.jobIDReadable(r, job) {
+				continue
+			}
+		}
 		if id == "" {
 			out = append(out, e)
 			continue
@@ -171,6 +178,21 @@ func (h *Handler) orgRecordVisible(r *http.Request, events []record.Event) []rec
 		}
 	}
 	return out
+}
+
+// workstreamRecordJob routes existing project records using their server-written
+// job or task reference, so older records receive the same read checks.
+func workstreamRecordJob(e record.Event) int {
+	switch e.Verb {
+	case "added job", "removed job":
+		job, _ := strconv.Atoi(strings.TrimPrefix(e.Detail, "job "))
+		return job
+	case "changed task", "answered task", "started tasks", "added a view":
+		if job, ok := factory.IsJobTask(e.Detail); ok {
+			return job
+		}
+	}
+	return 0
 }
 
 // orgRecordWorkstream is the workstream an organization change belongs to,
@@ -230,6 +252,7 @@ func (h *Handler) workstreamActivity(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	events = h.orgRecordVisible(r, events)
 	if len(events) > limit {
 		events = events[len(events)-limit:]
 	}

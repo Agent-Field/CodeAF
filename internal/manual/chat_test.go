@@ -4485,7 +4485,7 @@ func TestTheServicesPageNamesCustomListingDiscoveryAndDisconnectConfirmation(t *
 		"tries `GET <base>/models` first",
 		"A new custom address must answer its model-list check before it can be saved",
 		"when the model-list endpoint answers 401 or 403",
-		"z-ai-direct is connected · coding plan · 4 models",
+		"z-ai-direct is connected · coding plan · 3 models",
 		"z-ai-direct is connected · pay-as-you-go · 10 models",
 		"when the plan is paused",
 		"codeaf is not currently listed; a request has been\ndrafted but has not been sent.",

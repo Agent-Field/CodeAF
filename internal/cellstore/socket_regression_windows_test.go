@@ -9,6 +9,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/localipc"
 	"golang.org/x/sys/windows"
 )
 
@@ -77,7 +78,7 @@ func TestR9WindowsUnavailableSocketsKeepToolsWorking(t *testing.T) {
 						}
 					})
 				}
-				if err := privateSocketDir(dir); err == nil {
+				if err := localipc.MakePrivateDir(dir); err == nil {
 					t.Fatalf("F6: %s candidate remained usable", kind)
 				}
 			}

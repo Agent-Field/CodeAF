@@ -106,6 +106,7 @@ func (h *Handler) eventRoot() string {
 // sendLive replays strictly after a known cursor. An expired or unknown id
 // replays the retained window; changed then asks the app for current state.
 func (h *Handler) sendLive(w http.ResponseWriter, r *http.Request, events []live.Event, cursor string) bool {
+	r = h.withJobSight(r)
 	start := 0
 	for i, e := range events {
 		if e.ID == cursor {

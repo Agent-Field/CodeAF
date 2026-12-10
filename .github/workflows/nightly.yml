@@ -1,0 +1,64 @@
+name: Nightly
+
+# THE NIGHT'S RESULT BELONGS TO THE NIGHT, NOT TO THE LAST MERGE. A scheduled
+# workflow reports its checks on the newest commit of the default branch, so
+# when the Full check ran on its own schedule, a red night put a red X on
+# whichever pull request had merged last, in dev's public history, hours after
+# that pull request's own gate had passed. The X named the wrong commit, and it
+# vanished with the next merge, so it was misleading and easy to miss at once.
+#
+# So this workflow makes a commit with exactly dev's tree and dev's head as its
+# only parent, points `ci/nightly` at it, and starts the Full check there.
+# Nothing about the check changes: the same jobs on the same tree, red when the
+# tree is red. The checks land on the ci/nightly commit instead of on dev, and
+# a red night still opens or updates the one issue (the page job in
+# ci-full.yml), which is where a red night has always been reported.
+#
+# The commit and the ref are made through the API, so the commit is the
+# workflow token's own and no git identity is configured here. GitHub starts
+# a workflow for a workflow_dispatch made with that token (it is one of the two
+# events it allows), while the ref update starts nothing.
+on:
+  schedule:
+    # 09:00 UTC, which is the small hours in California and the morning in India
+    # — a result waiting on both desks rather than a run nobody sees finish.
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: start the nightly full check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the ci/nightly commit and ref
+      actions: write # dispatching ci-full.yml
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Point ci/nightly at dev's tree and start the Full check there
+        run: |
+          set -euo pipefail
+          dev="$(gh api "repos/${GH_REPO}/git/ref/heads/dev" --jq .object.sha)"
+          tree="$(gh api "repos/${GH_REPO}/git/commits/${dev}" --jq .tree.sha)"
+          commit="$(gh api "repos/${GH_REPO}/git/commits" \
+            -f message="nightly: full check of dev at ${dev}" \
+            -f tree="${tree}" -f "parents[]=${dev}" --jq .sha)"
+          if ! gh api -X PATCH "repos/${GH_REPO}/git/refs/heads/ci/nightly" \
+            -f sha="${commit}" -F force=true >/dev/null 2>&1; then
+            gh api "repos/${GH_REPO}/git/refs" \
+              -f ref=refs/heads/ci/nightly -f sha="${commit}" >/dev/null
+          fi
+          gh workflow run ci-full.yml --ref ci/nightly
+          {
+            echo "Full check started on ci/nightly ${commit:0:12}, a commit with the tree of dev ${dev:0:12}."
+            echo "Its checks are on that commit: https://github.com/${GH_REPO}/commit/${commit}"
+          } >> "${GITHUB_STEP_SUMMARY}"
