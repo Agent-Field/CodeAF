@@ -47,7 +47,10 @@ func TestRecursiveSearchExcludesForegroundSpillsBothEngines(t *testing.T) {
 	for _, engine := range []string{"walk", "rg"} {
 		t.Run(engine, func(t *testing.T) {
 			root := t.TempDir()
-			t.Setenv("TMPDIR", filepath.Join(root, "tmp"))
+			tmp := filepath.Join(root, "tmp")
+			t.Setenv("TMPDIR", tmp)
+			t.Setenv("TMP", tmp)
+			t.Setenv("TEMP", tmp)
 			t.Setenv(home.EnvVar, filepath.Join(root, "state"))
 			for _, file := range []string{"source.go", "tmp/pi-bash-legacy.log", "state/logs/bash/spill-current.log", "source/pi-bash-not-runtime.log"} {
 				runtimeSearchWrite(t, filepath.Join(root, file), "needle\n")
