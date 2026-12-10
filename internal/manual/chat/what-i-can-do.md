@@ -773,11 +773,14 @@ text extraction, e.g.
 Extraction is remembered for the conversation, so paging through a long document
 costs nothing extra.
 
-A picture — a photographed page, a receipt, a screenshot of a table — has one
-rung only, which is a model's own eyes. When the model you are talking to cannot
-see, that rung is sent to the **looking model** instead of to your blind one, so
-`read_document` reads a photograph on any model. Everything else (PDFs, docx,
-xlsx, pptx) goes to your own model and the parsers, as before.
+Remote extraction uses OpenRouter's `file-parser` plugin on endpoints that
+implement it. On Z.ai, local extraction still works. If a file needs a remote
+rung, `read_document` says that Z.ai does not support the plugin. Use
+`view_image` for photos and screenshots on that connection.
+
+On OpenRouter, a picture has one rung, which uses the current model's image
+input or the configured **looking model**. PDFs and office files use the
+current model and the document parsers.
 
 ## Can read_document read a short or one-line office document?
 
@@ -1005,6 +1008,9 @@ To turn looking on, either:
 - talk to a model that can see images, which then looks itself.
 
 A `vision` role pin works the same way as the looking row.
+
+`codeaf do` workers also get `view_image` when their assigned model accepts
+image input, including on connections that only serve text output.
 
 ## Can you join videos, cut a longer video together, or add music to a video?
 

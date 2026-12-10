@@ -283,3 +283,50 @@ func TestNothingIsOfferedWhenNothingIsConfigured(t *testing.T) {
 		t.Fatalf("a bare brain offered %q", got)
 	}
 }
+
+// A machine whose working model sees images but that has nothing to make media
+// with (one provider, a model with image input) still has eyes. The worker can
+// ask for them, gets view_image alone, and is told plainly that generation is
+// not configured.
+func TestAModelThatSeesCanLookWithoutAMediaGenerator(t *testing.T) {
+	media := &MediaTools{Catalog: fakeModalities{"work/model:input:image": true}, WorkingModel: "work/model"}
+	toolbox := newToolbox(workspace(t), "1", nil, nil, media, 0)
+	if !toolbox.configuredFamilies() {
+		t.Fatal("a model that sees did not put the capabilities door on the belt")
+	}
+	result := toolbox.capabilities(map[string]any{"need": FamilyMedia})
+	if result.IsError || !strings.Contains(result.Content, "view_image") || !strings.Contains(result.Content, "not configured") {
+		t.Fatalf("asking for media with eyes and no generator was answered with %+v", result)
+	}
+	if !toolbox.isArmed("view_image") || toolbox.isArmed("generate_image") {
+		t.Fatalf("armed the wrong tools: %v", toolbox.armedInOrder())
+	}
+	catalog := toolbox.optionalDefinitions()
+	if _, ok := catalog["view_image"]; !ok {
+		t.Fatal("view_image has no schema on a machine that can look")
+	}
+	if _, ok := catalog["generate_image"]; ok {
+		t.Fatal("generate_image has a schema on a machine with no generator")
+	}
+	again := toolbox.capabilities(map[string]any{"need": FamilyMedia})
+	if again.IsError || !strings.Contains(again.Content, "Already loaded") {
+		t.Fatalf("a second ask was not the cheap line: %+v", again)
+	}
+}
+
+// Without a model that sees and without a vision model, there is nothing to
+// look with, and media is still refused in prose.
+func TestNoEyesAndNoGeneratorStillRefusesMedia(t *testing.T) {
+	media := &MediaTools{Catalog: fakeModalities{}, WorkingModel: "work/model"}
+	toolbox := newToolbox(workspace(t), "1", nil, nil, media, 0)
+	if toolbox.configuredFamilies() {
+		t.Fatal("a machine with nothing to arm offered the capabilities door")
+	}
+	result := toolbox.capabilities(map[string]any{"need": FamilyMedia})
+	if !result.IsError || !strings.Contains(result.Content, "not configured") {
+		t.Fatalf("media without eyes or a generator was answered with %+v", result)
+	}
+	if _, ok := toolbox.optionalDefinitions()["view_image"]; ok {
+		t.Fatal("view_image has a schema on a machine that cannot look")
+	}
+}

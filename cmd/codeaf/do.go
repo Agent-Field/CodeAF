@@ -3813,6 +3813,7 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 	// fix task under the leaf's parent the run waits on.
 	limits := runengine.Limits{ReviewRound: true, CostUSD: bound.usd, StepsPerTask: remote.MaxSteps}
 	workerOptions := inCell.workerOptions()
+	workerOptions = append(workerOptions, doWorkerToolModels(settings, workspace))
 	if rung != effort.None || remote.NoProgress > 0 {
 		workerOptions = append(workerOptions, runengine.WithTaskControls(rung, remote.NoProgress))
 	}
@@ -4025,6 +4026,31 @@ type runSpend struct {
 	stop    stopReason
 	words   string
 	refused bool
+}
+
+func doWorkerToolModels(settings config.Config, workspace string) runengine.WorkerOption {
+	models := sharedCatalog(settings)
+	sees := v3SeesImages(models)
+	sources := settings.Sources.OrDefault(settings.APIKey, settings.BaseURL)
+	direct := make(map[string]*catalog.Catalog)
+	for _, service := range sources.All() {
+		if service.Source.ID != modelsource.DefaultID && service.Source.Listing == modelsource.ListingModels {
+			direct[service.Source.ID] = catalog.Recall(config.CatalogOptionsFor(service, settings.ProfileDir))
+		}
+	}
+	supportsImages := func(model string) bool {
+		service, bare := sources.For(model)
+		if scoped := direct[service.Source.ID]; scoped != nil {
+			if row, ok := scoped.Model(bare); ok && len(row.InputModalities) > 0 {
+				return v3ReadsImages(row.InputModalities)
+			}
+		}
+		// Fixed plan catalogs can list only the IDs. Chat's catalog can still
+		// describe the input of the service-qualified model in that case.
+		return sees(model) || (service.Source.ID == modelsource.DefaultID && sees(bare))
+	}
+	source, _ := v3RolesSource(workspace, settings.ProfileDir)
+	return runengine.WithToolModels(sources, supportsImages, v3MediaModel(models, settings.ProfileDir, source))
 }
 
 // doSpendGuard is the guard a `do` run's calls are held to. preauthorized
