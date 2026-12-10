@@ -339,7 +339,7 @@ func (p *crewPanel) read(dir string) {
 	p.gaps = config.CrewGapsAt(dir)
 	p.log = config.CrewLogAt(dir)
 	p.suggest = map[crewroute.Seat]string{}
-	if d, err := crewroute.Decide(crewroute.Request{Class: crewroute.Other, Candidates: config.CrewCandidatesAt(dir)}); err == nil {
+	if d, err := config.StandingCrewAt(dir); err == nil {
 		for _, seat := range crewroute.Seats {
 			p.suggest[seat] = d.Seat(seat).Model
 		}

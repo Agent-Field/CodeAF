@@ -200,11 +200,11 @@ func TestCrewSnapshotProvidersRow(t *testing.T) {
 	crewToProviders(t, a)
 	crewSnap(t, a, "providers row", `
 ╭─ crew ───────────────────────────────────────────────────────────────────────────────────── esc ─╮
-│  worker    auto · likely glm-5.3-flash                                                           │
-│  planner   auto · likely glm-5.3-flash                                                           │
-│  checker   auto · likely glm-5.3-flash                                                           │
+│  worker    auto · likely glm-5.4                                                                 │
+│  planner   auto · likely glm-5.4                                                                 │
+│  checker   auto · likely glm-5.4                                                                 │
 │                                                                                                  │
-│  models    ‹ all › (4)                                                                           │
+│  models    ‹ all › (5)                                                                           │
 │› providers {tick} openrouter  {tick} z-ai sub  {off} ollama local  {tick} my-vllm  +                                │
 │  cap       per task $5 · crew daily cap none                                                     │
 │            the daily limit, $500, still covers everything codeaf spends · /budget                │
@@ -228,7 +228,7 @@ func TestCrewSnapshotProvidersList(t *testing.T) {
 	crewSnap(t, a, "providers list", `
 ╭─ crew · providers · 3 of 4 on ───────────────────────────────────────────────────────────── esc ─╮
 │› {tick} openrouter  api key          4 models  · today $0.210   on                                    │
-│  {tick} z-ai        subscription     1 model   · nothing today  on                                    │
+│  {tick} z-ai        subscription     2 models  · nothing today  on                                    │
 │  {off} ollama      local            0 models  · nothing today  off                                   │
 │  {tick} my-vllm     custom endpoint  pins only · nothing today  on                                    │
 │                                                                                                  │

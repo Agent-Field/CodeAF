@@ -1725,13 +1725,18 @@ func resolveCrewPin(pin CrewPin, providers []CrewProvider) (out crewroute.Pin) {
 // A profile with nothing the router can pick answers empty, which is the role
 // ladder's own floor: the model the person is talking to.
 func standingCrewSeat(profileDir string, seat crewroute.Seat) string {
-	providers := CrewProvidersAt(profileDir)
-	candidates, _ := crewCandidatesFor(profileDir, crewHealthAt(profileDir), providers)
-	d, err := crewroute.Decide(crewroute.Request{Class: crewroute.Other, Candidates: candidates, Plans: crewPlanModels(providers)})
+	d, err := StandingCrewAt(profileDir)
 	if err != nil {
 		return ""
 	}
 	return d.Seat(seat).Send
+}
+
+// StandingCrewAt routes the default crew for work of no particular class.
+func StandingCrewAt(profileDir string) (crewroute.Decision, error) {
+	providers := CrewProvidersAt(profileDir)
+	candidates, _ := crewCandidatesFor(profileDir, crewHealthAt(profileDir), providers)
+	return crewroute.Decide(crewroute.Request{Class: crewroute.Other, Candidates: candidates, Plans: crewPlanModels(providers)})
 }
 
 func crewPlanModels(providers []CrewProvider) map[string]crewroute.PlanModels {
