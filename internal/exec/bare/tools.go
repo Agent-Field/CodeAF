@@ -22,6 +22,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/localfile"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/shell"
 	"github.com/Agent-Field/codeaf/internal/textfile"
@@ -264,7 +265,10 @@ func stripFileScheme(path string) string {
 	// spelled as it was, to fail as the path it is rather than silently reading
 	// something local.
 	if trimmed := strings.TrimPrefix(rest, "localhost"); strings.HasPrefix(trimmed, "/") {
-		return trimmed
+		rest = trimmed
+	}
+	if drive := localfile.DrivePath(rest); drive != "" {
+		return drive
 	}
 	if !strings.HasPrefix(rest, "/") {
 		return path
