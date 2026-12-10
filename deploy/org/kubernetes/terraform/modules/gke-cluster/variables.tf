@@ -84,3 +84,27 @@ variable "monthly_budget_usd" {
     error_message = "monthly_budget_usd must be positive. Budgets alert; they do not cap spending."
   }
 }
+variable "reserve_ingress_ips" {
+  description = "Reserve global static IPs named <name>-codeaf and <name>-relay for the two Ingresses."
+  type        = bool
+  default     = true
+}
+variable "backup_enabled" {
+  description = "Daily Backup for GKE of backup_namespace with volume data (paid feature; needs gkebackup.googleapis.com)."
+  type        = bool
+  default     = false
+}
+variable "backup_namespace" {
+  type    = string
+  default = "codeaf-org"
+}
+variable "backup_retain_days" {
+  type    = number
+  default = 14
+}
+
+variable "manage_node_iam" {
+  description = "Grant the node service account its project role here. Set false when the operator cannot change project IAM; an admin then runs the node_iam_grant_command output once."
+  type        = bool
+  default     = true
+}

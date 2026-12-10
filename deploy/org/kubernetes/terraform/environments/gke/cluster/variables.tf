@@ -84,3 +84,20 @@ variable "monthly_budget_usd" {
     error_message = "monthly_budget_usd must be positive. Budgets alert; they do not cap spending."
   }
 }
+variable "reserve_ingress_ips" {
+  type    = bool
+  default = true
+}
+variable "backup_enabled" {
+  type    = bool
+  default = false
+}
+variable "backup_retain_days" {
+  type    = number
+  default = 14
+}
+variable "manage_node_iam" {
+  description = "Grant the node service account its project role here (needs Owner or Project IAM Admin). False: an admin runs the node_iam_grant_command output once."
+  type        = bool
+  default     = true
+}

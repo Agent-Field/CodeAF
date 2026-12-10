@@ -33,12 +33,10 @@ spec:
     - ports: [{protocol: TCP, port: {{ index (dict "codeaf" 8787 "relay" 8788 "agentfield" 8080) $name }}}]
     {{- end }}
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: kube-system}
-          podSelector:
-            matchLabels: {k8s-app: kube-dns}
-      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    # DNS to whichever resolver the cluster runs: kube-dns/CoreDNS pods, a node-local cache (GKE turns NodeLocal
+    # DNSCache on by default; it answers on the node, not from a kube-dns pod) or a link-local cloud resolver.
+    # Pinning the kube-dns pods silently drops every name lookup on those clusters.
+    - ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
     {{- range $target, $port := $targets }}
     - to:
         - podSelector:

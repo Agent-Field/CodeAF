@@ -107,6 +107,19 @@ Ingress IP, and wait for certificate provisioning. HTTPS sign-in needs the final
 public name and trusted proxy CIDRs; application apply succeeding does not prove
 DNS, certificate issuance or a working external load balancer.
 
+Cluster options worth knowing before the first apply:
+
+- `reserve_ingress_ips` (default on) reserves one global address per hostname, so the
+  DNS records can be made before the app exists and survive a rebuild. Pass the
+  cluster output `ingress_ip_names` to the app root as `static_ip_names`; the cluster
+  output `ingress_ips` holds the addresses to put in DNS.
+- `backup_enabled` adds a daily Backup for GKE plan of the organization namespace,
+  volumes and Secrets included, kept `backup_retain_days` days.
+- `manage_node_iam` (default on) grants the node service account
+  `roles/container.defaultNodeServiceAccount`, which needs Owner or Project IAM Admin.
+  An operator with Editor sets it false: the cluster still builds, and a project admin
+  runs the `node_iam_grant_command` output once so node logs and metrics are written.
+
 ## Any existing cluster: EKS, AKS or another provider
 
 Use `terraform/environments/existing-cluster`. Copy its example tfvars, supply a
@@ -188,7 +201,8 @@ your kernel/runtime/security policy, hosted chats must stay disabled; do not wea
 kernels without Landlock, including 6.12.54-linuxkit, refuse the probe even when
 UID switching and all five capabilities are available.
 
-NetworkPolicies allow DNS and the inventory's directed service connections. The
+NetworkPolicies allow DNS (port 53 to any resolver, so node-local DNS caches such as GKE's default one keep
+working) and the inventory's directed service connections. The
 sessionhost can reach codeaf on 8787 and the internet on TCP 443/80/22/9418; it
 cannot reach AgentField or another application service. Internet rules exclude
 RFC1918, link-local (including metadata) and CGNAT; add custom cluster CIDRs as

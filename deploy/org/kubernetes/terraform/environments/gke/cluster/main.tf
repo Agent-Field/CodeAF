@@ -18,7 +18,14 @@ module "cluster" {
   private_nodes               = var.private_nodes
   billing_account_id          = var.billing_account_id
   monthly_budget_usd          = var.monthly_budget_usd
+  reserve_ingress_ips         = var.reserve_ingress_ips
+  backup_enabled              = var.backup_enabled
+  backup_retain_days          = var.backup_retain_days
+  manage_node_iam             = var.manage_node_iam
 }
 output "cluster_name" { value = module.cluster.cluster_name }
 output "zone" { value = module.cluster.zone }
 output "project_id" { value = module.cluster.project_id }
+output "ingress_ips" { value = module.cluster.ingress_ips }
+output "ingress_ip_names" { value = module.cluster.ingress_ip_names }
+output "node_iam_grant_command" { value = module.cluster.node_iam_grant_command }

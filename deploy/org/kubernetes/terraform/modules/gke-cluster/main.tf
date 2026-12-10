@@ -46,11 +46,13 @@ resource "google_service_account" "nodes" {
   display_name = "codeaf organization nodes (${var.env}, ${var.owner})"
   description  = "codeaf-org env=${var.env} owner=${var.owner}"
 }
+# Google's role for a node service account: log and metric writing, nothing else. Granting it needs project IAM rights
+# (Owner or Project IAM Admin); with manage_node_iam = false an admin grants it once (output node_iam_grant_command).
 resource "google_project_iam_member" "nodes" {
-  for_each = toset(["roles/logging.logWriter", "roles/monitoring.metricWriter", "roles/monitoring.viewer"])
-  project  = var.project_id
-  role     = each.value
-  member   = "serviceAccount:${google_service_account.nodes.email}"
+  count   = var.manage_node_iam ? 1 : 0
+  project = var.project_id
+  role    = "roles/container.defaultNodeServiceAccount"
+  member  = "serviceAccount:${google_service_account.nodes.email}"
 }
 resource "google_container_cluster" "org" {
   project                  = var.project_id
@@ -70,6 +72,9 @@ resource "google_container_cluster" "org" {
     services_secondary_range_name = "services"
   }
   workload_identity_config { workload_pool = "${var.project_id}.svc.id.goog" }
+  addons_config {
+    gke_backup_agent_config { enabled = var.backup_enabled }
+  }
   dynamic "private_cluster_config" {
     for_each = var.private_nodes ? [true] : []
     content {
@@ -142,4 +147,37 @@ resource "google_billing_budget" "org" {
     content { threshold_percent = threshold_rules.value }
   }
   depends_on = [google_compute_network.org]
+}
+
+# Stable public addresses for the two HTTPS hostnames, so DNS can point at them before the
+# Ingresses exist and keeps pointing at them across reinstalls.
+resource "google_compute_global_address" "ingress" {
+  for_each    = var.reserve_ingress_ips ? toset(["codeaf", "relay"]) : toset([])
+  project     = var.project_id
+  name        = "${var.name}-${each.key}"
+  description = "codeaf-org ${each.key} ingress env=${var.env} owner=${var.owner}"
+  labels      = local.labels
+}
+
+# Daily Backup for GKE of the organization's namespace, volumes included (paid; off by default).
+resource "google_gke_backup_backup_plan" "daily" {
+  count    = var.backup_enabled ? 1 : 0
+  project  = var.project_id
+  name     = "${var.name}-daily"
+  cluster  = google_container_cluster.org.id
+  location = local.region
+  labels   = local.labels
+  retention_policy {
+    backup_retain_days = var.backup_retain_days
+  }
+  backup_schedule {
+    cron_schedule = "0 7 * * *"
+  }
+  backup_config {
+    include_volume_data = true
+    include_secrets     = true
+    selected_namespaces {
+      namespaces = [var.backup_namespace]
+    }
+  }
 }

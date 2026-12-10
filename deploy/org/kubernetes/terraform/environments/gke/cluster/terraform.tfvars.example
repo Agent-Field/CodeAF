@@ -8,3 +8,7 @@ zone                    = "us-central1-a"
 # monthly_budget_usd = 100
 # private_nodes = true # Adds paid Cloud NAT.
 # deletion_protection = false # Apply this change before terraform destroy.
+# reserve_ingress_ips = true # Fixed global addresses for the two hostnames; see outputs ingress_ips and ingress_ip_names.
+# backup_enabled = true # Daily Backup for GKE of the organization namespace (volumes and Secrets).
+# backup_retain_days = 14
+# manage_node_iam = false # Without Owner or Project IAM Admin; an admin then runs the node_iam_grant_command output.

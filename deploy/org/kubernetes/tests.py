@@ -41,8 +41,13 @@ def test():
     policies = {d['metadata']['name']: d['spec'] for d in docs if d and d['kind'] == 'NetworkPolicy'}
     session = policies['sessionhost']
     peers = [p.get('podSelector', {}).get('matchLabels', {}).get('app.kubernetes.io/component')
-             for e in session['egress'] for p in e['to'] if 'podSelector' in p and 'namespaceSelector' not in p]
+             for e in session['egress'] for p in e.get('to', []) if 'podSelector' in p and 'namespaceSelector' not in p]
     assert peers == ['codeaf'], peers
+    # The only destination-free egress is DNS: any resolver (kube-dns, a node-local cache, a cloud resolver), port 53 only.
+    dns = [{'protocol': 'UDP', 'port': 53}, {'protocol': 'TCP', 'port': 53}]
+    for name, spec in policies.items():
+        open_rules = [e for e in spec.get('egress', []) if 'to' not in e]
+        assert open_rules == [{'ports': dns}], (name, open_rules)
     for values in ('values.yaml', 'values-local.yaml', 'values-gke.yaml'):
         subprocess.run(['helm', 'lint', str(ROOT / 'chart'), '-f', str(ROOT / 'chart' / values)], check=True)
         render('-f', str(ROOT / 'chart' / values))
