@@ -1,7 +1,7 @@
 ---
 kind: fixed
 title: PR following remembers unreadable GitHub checks and waits out rate limits
-pr: 0 # Assign the real number when a pull request is opened.
+pr: 3088
 surface: [factory, engine]
 invalidates:
   - "Following PR used to request unreadable check results on every poll; permission denials now stand for one hour per repository, credential and API in the process."
