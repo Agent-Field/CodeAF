@@ -219,6 +219,7 @@ func parseZAIQuota(status int, body io.Reader, key string) (*string, []quotaWind
 	}
 	var envelope struct {
 		Code    json.RawMessage
+		Msg     json.RawMessage
 		Success *bool
 		Error   json.RawMessage
 		Data    *struct {
@@ -233,7 +234,7 @@ func parseZAIQuota(status int, body io.Reader, key string) (*string, []quotaWind
 	if (envelope.Success != nil && !*envelope.Success) ||
 		(len(envelope.Error) != 0 && string(envelope.Error) != "null") ||
 		(code != "" && code != "200" && code != "0") {
-		return nil, nil, errors.New("provider rejected the quota request")
+		return nil, nil, errors.New(quotaRejection(code, quotaField(envelope.Msg), key))
 	}
 	if envelope.Data == nil || envelope.Data.Limits == nil {
 		return nil, nil, errQuotaResponse
@@ -298,6 +299,26 @@ func quotaField(raw json.RawMessage) string {
 		return string(number)
 	}
 	return ""
+}
+
+// quotaRejection names the provider's own code and message so a refused
+// request can be acted on. The key never appears in it.
+func quotaRejection(code, message, key string) string {
+	text := "provider rejected the quota request"
+	code = quotaRedact(strings.TrimSpace(code), key)
+	message = quotaRedact(strings.TrimSpace(message), key)
+	if len(message) > 160 {
+		message = message[:160]
+	}
+	switch {
+	case code != "" && message != "":
+		return text + " (" + code + ": " + message + ")"
+	case code != "":
+		return text + " (" + code + ")"
+	case message != "":
+		return text + " (" + message + ")"
+	}
+	return text
 }
 
 func quotaRedact(value, key string) string {

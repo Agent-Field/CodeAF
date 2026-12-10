@@ -40,7 +40,8 @@ func TestZAIQuotaParser(t *testing.T) {
 		{name: "missing percentage", payload: `{"data":{"limits":[{"type":"TIME_LIMIT"}]}}`, err: "invalid quota response"},
 		{name: "empty windows", payload: `{"data":{"level":null,"limits":[]}}`},
 		{name: "malformed JSON", payload: `{"data":`, err: "invalid quota response"},
-		{name: "error envelope", payload: `{"code":401,"success":false,"msg":"` + fakeQuotaKey + `"}`, err: "provider rejected the quota request"},
+		{name: "error envelope", payload: `{"code":401,"success":false,"msg":"` + fakeQuotaKey + `"}`, err: "provider rejected the quota request (401: [redacted])"},
+		{name: "provider code and message", payload: `{"code":1001,"success":false,"msg":"Authorization Token Missing"}`, err: "provider rejected the quota request (1001: Authorization Token Missing)"},
 		{name: "non-200", status: 401, payload: fakeQuotaKey, err: "HTTP 401"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
