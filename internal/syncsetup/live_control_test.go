@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/cell/celltest"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/filesdoor"
 	"github.com/Agent-Field/codeaf/internal/guard"
@@ -322,9 +323,10 @@ func TestALiveSessionAddsNoStoredObjectAtTheRelay(t *testing.T) {
 
 // TestAViewerDoesNotChangeTheHostsLeaseTraffic verifies contract V5: the set of
 // relay request paths and counts the host makes for lease traffic
-// (heartbeat/publish) over a fixed window is identical with and without an
+// (heartbeat/publish) across a durable turn is identical with and without an
 // attached viewer.
 func TestAViewerDoesNotChangeTheHostsLeaseTraffic(t *testing.T) {
+	celltest.RequireEngine(t)
 	t.Setenv("CODEAF_REMOTE_CONTROL", "on")
 
 	measureLeaseTraffic := func(t *testing.T, withViewer bool) map[string]int {
@@ -338,8 +340,24 @@ func TestAViewerDoesNotChangeTheHostsLeaseTraffic(t *testing.T) {
 		hostHeldChat(t, r, r.cell.ID, stub)
 		seedLiveTree(t, r.work)
 		a := r.openA()
-		a.mustSay("first host turn")
-		r.durable(r.cell.ID, r.cell)
+		published := make(chan struct{}, 1)
+		stopWatching := WatchPublishes(func() {
+			select {
+			case published <- struct{}{}:
+			default:
+			}
+		})
+		defer stopWatching()
+		waitForPublish := func(turn string) {
+			t.Helper()
+			a.mustSay(turn)
+			select {
+			case <-published:
+			case <-time.After(30 * time.Second):
+				t.Fatalf("%q did not publish", turn)
+			}
+		}
+		waitForPublish("first host turn")
 		r.a.ensureFilesDoor()
 
 		if withViewer {
@@ -371,14 +389,23 @@ func TestAViewerDoesNotChangeTheHostsLeaseTraffic(t *testing.T) {
 			}
 		}
 
-		// Record the host's lease traffic (publish/heartbeat) across a second
-		// durable turn on the host.
+		// Wait on the host's publication event because polling the directory
+		// here would add the fixture's own reads to the measured lease traffic.
+		// A publication left over from attaching the viewer must not stand in
+		// for this turn's, so the signal is emptied first.
+		select {
+		case <-published:
+		default:
+		}
 		start := len(r.wire.snapshot())
-		a.mustSay("second host turn")
-		r.durable(r.cell.ID, r.cell)
+		waitForPublish("second host turn")
+		traffic := r.wire.snapshot()[start:]
+		if got, want := r.directoryHead(r.cell.ID), headOf(t, r.cell); got != want {
+			t.Fatalf("directory head = %q, want %q", got, want)
+		}
 
 		counts := map[string]int{}
-		for _, e := range r.wire.snapshot()[start:] {
+		for _, e := range traffic {
 			if strings.HasPrefix(e.Path, "/v1/dir/cells/") {
 				parts := strings.Split(strings.TrimPrefix(e.Path, "/v1/dir/cells/"), "/")
 				route := "/v1/dir/cells/{id}"
@@ -391,8 +418,11 @@ func TestAViewerDoesNotChangeTheHostsLeaseTraffic(t *testing.T) {
 		return counts
 	}
 
-	withoutViewer := measureLeaseTraffic(t, false)
-	withViewer := measureLeaseTraffic(t, true)
+	var withoutViewer, withViewer map[string]int
+	if !t.Run("without viewer", func(t *testing.T) { withoutViewer = measureLeaseTraffic(t, false) }) ||
+		!t.Run("with viewer", func(t *testing.T) { withViewer = measureLeaseTraffic(t, true) }) {
+		return
+	}
 	if len(withoutViewer) == 0 {
 		t.Fatal("host recorded no lease traffic in baseline window")
 	}
