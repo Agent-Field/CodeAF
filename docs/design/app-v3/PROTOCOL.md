@@ -1081,6 +1081,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_canvas_snapshot` | `in.OrgCanvasParams` | `json.RawMessage` |
 | `factory.org_canvas_ops` | `in.OrgCanvasOpsParams` | `OrgCanvasOps` |
 | `factory.org_canvas_apply` | `in.OrgCanvasApplyParams` | `OrgCanvasOps` |
+| `factory.org_canvas_apply_checked` | `in.OrgCanvasApplyParams` | `OrgCanvasOps` |
 | `factory.org_canvas_versions` | `in.OrgCanvasParams` | `OrgCanvasVersions` |
 | `factory.org_canvas_version_create` | `in.OrgCanvasVersionParams` | `json.RawMessage` |
 | `factory.org_canvas_restore` | `in.OrgCanvasRestoreParams` | `OrgCanvasOps` |
@@ -3138,6 +3139,9 @@ on the workstream, and `owner`/`shares`/`private` beside it are refused),
 `""` takes it out; full on the canvas), `factory.org_canvas_delete`, `factory.org_canvas_snapshot`,
 `factory.org_canvas_ops {since}` → `{seq, ops}`, `factory.org_canvas_apply {base_seq, ops}`
 → `{seq, ops}` (the records written, each stamped `person:<handle>` by the server),
+`factory.org_canvas_apply_checked {base_seq, ops}` → `{seq, ops}` (requires edit
+access and checks the reviewed sequence in the same write; a stale sequence
+returns a conflict and leaves the canvas unchanged),
 `factory.org_canvas_versions`, `factory.org_canvas_version_create {label?}`,
 `factory.org_canvas_restore {version}` → `{seq, ops}`, `factory.org_canvas_marks` (each
 mark with `by`), `factory.org_canvas_mark_create {mark}`, `factory.org_canvas_shares
