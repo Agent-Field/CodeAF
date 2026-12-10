@@ -21,6 +21,7 @@ import (
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
+	"github.com/Agent-Field/codeaf/internal/router"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/trace"
 )
@@ -127,7 +128,13 @@ func runExec(args []string) error {
 	fmt.Fprintln(os.Stderr, seats.Work.Report())
 	modelCatalog := sharedCatalog(settings)
 	settings.Models = modelCatalog
-	client, err := settings.Client()
+	var client router.Client
+	switch seats.Work.Source {
+	case config.SeatFlag, config.SeatEnv, config.SeatPinned:
+		client, err = settings.ClientFor(settings.Model)
+	default:
+		client, err = settings.Client()
+	}
 	if err != nil {
 		return err
 	}
@@ -142,7 +149,8 @@ func runExec(args []string) error {
 		defer cancel()
 	}
 	ctx = settings.Context(ctx, prompt)
-	execCtx := typedDoorContext(settings.ExecContext(ctx))
+	// The whole tool loop shares one model and reports its verdict at landing.
+	execCtx := provider.WithCall(typedDoorContext(settings.ExecContext(ctx)), provider.ClassExecLeaf)
 	var events *eventFile
 	if *eventsPath != "" {
 		events, err = openEventFile(*eventsPath, exec.TranscriptFrom(execCtx))

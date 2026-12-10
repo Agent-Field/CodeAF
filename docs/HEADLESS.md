@@ -413,6 +413,10 @@ plan, no working methods, no delivery gate, no replan, no journal, no lease.
 It is the bottom of the product — the same executor a leaf runs on — exposed
 directly.
 
+With a model panel, the worker keeps one model through its tool calls and final
+reply. A worker pinned by `--model`, `CODEAF_MODEL` or the profile takes that
+seat for the run.
+
 Reach for it when the caller has already decided what the work is and wants the
 cheapest, most predictable path to an answer: a sub-harness embedding codeaf in
 its own pipeline, a benchmark measuring the raw worker, an agent framework that

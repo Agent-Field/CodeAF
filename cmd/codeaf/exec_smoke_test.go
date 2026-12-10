@@ -214,6 +214,67 @@ func TestExecBinaryWithoutJSONPrintsOnlyTheText(t *testing.T) {
 	}
 }
 
+func TestExecRunsToolOnlyTurnsOnThePinnedModelWithAPanel(t *testing.T) {
+	const model = "test/pinned-worker"
+	const marker = "written by exec"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		var request struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Role string `json:"role"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode completion request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if request.Model != model {
+			t.Errorf("completion used %q, want %q", request.Model, model)
+		}
+		for _, message := range request.Messages {
+			if message.Role == "tool" {
+				_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Wrote result.txt."}}]}`))
+				return
+			}
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"write-1","type":"function","function":{"name":"write","arguments":"{\"path\":\"result.txt\",\"text\":\"` + marker + `\"}"}}]}}]}`))
+	}))
+	defer server.Close()
+	for _, setting := range []string{"CODEAF_HOME", "CODEAF_PROFILE_DIR"} {
+		t.Setenv(setting, t.TempDir())
+	}
+	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	t.Setenv("CODEAF_BASE_URL", server.URL)
+	t.Setenv("CODEAF_MODELS", "test/fallback-a,test/fallback-b")
+	workspace := t.TempDir()
+	stdout, err := captureStdout(t, func() error {
+		return runExec([]string{
+			"Write result.txt with the requested content.", "--dir", workspace,
+			"--model", model, "--timeout", "15s", "--max-turns", "4", "--json",
+		})
+	})
+	if err != nil {
+		t.Fatalf("exec: %v\n%s", err, stdout)
+	}
+	var got struct {
+		OK   bool   `json:"ok"`
+		Stop string `json:"stop"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil || !got.OK || got.Stop != "done" {
+		t.Fatalf("exec receipt = %s (%v), want ok and stop=done", stdout, err)
+	}
+	content, err := os.ReadFile(filepath.Join(workspace, "result.txt"))
+	if err != nil || string(content) != marker {
+		t.Fatalf("result.txt = %q, %v, want %q", content, err, marker)
+	}
+}
+
 // The release workflow's claim is that the revision it stamps is the revision
 // the binary reports. This tests the real -ldflags seam rather than a variable
 // rewritten inside the test process.

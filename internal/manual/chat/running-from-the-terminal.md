@@ -1364,6 +1364,12 @@ written, a wall that arrived, a provider that gave up at turn nine. It is **not*
 that was cut short leaves `error` empty, puts what it managed in `answer`, names the reason
 in `stop`, and says the sentence in `incomplete`.
 
+## Which model runs codeaf exec with a model panel
+
+`codeaf exec` keeps one worker model through its tool calls and final reply.
+`--model`, `CODEAF_MODEL`, and the profile's worker pin take precedence in
+that order, including when `CODEAF_MODELS` lists a panel.
+
 ## Keeping exec's old numbers for one release — the legacy switch
 
 `codeaf exec` used to leave with 2 for the token budget, 3 for the turn cap, 4 for the wall,
