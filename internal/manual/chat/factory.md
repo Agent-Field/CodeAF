@@ -360,6 +360,8 @@ An organization server (`codeaf factory serve`) takes a username and password; a
 
 The operator link that `codeaf factory serve` prints on a fresh team server is not tied to anyone's GitHub account, even when the server already holds a GitHub token (`GH_TOKEN`, or a GitHub grant in its home). Whoever opens it first chooses how to claim the server: a username and password ("Create operator account"), a passkey where the server offers one, or "Sign in with GitHub instead". The secret in the link is the proof, so share it only with the person who should run the organization.
 
+The public `GET /v1/about` reports `"claimed": false` until someone claims the organization through that link, then `"claimed": true`; other server modes omit it. An attached app connection carries `"unclaimed": true` only when the server reports `"claimed": false`. An older server that omits `claimed` leaves `unclaimed` absent too.
+
 Until 2026-11-16 a server that already had a GitHub token named its operator link for that token's GitHub login. Its landing then offered only GitHub, and a person who signs in with a password could not claim the server. That is gone.
 
 A recovery link (`codeaf factory serve --new-operator-link`, after someone has claimed the server) is still for the operator who claimed it. An invitation an operator makes for one GitHub login still takes no password: "This link is for a GitHub account".

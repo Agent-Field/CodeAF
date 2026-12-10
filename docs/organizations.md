@@ -339,6 +339,8 @@ authority ("Trying it on one machine" in the operator README):
 ORG=https://codeaf.example.com
 ```
 
+In `GET /v1/about`, `"claimed": false` means nobody has used the operator link yet.
+
 **Claim it, as the operator**, with the link `./operator-link.sh` printed:
 
 ```sh
