@@ -932,7 +932,10 @@ func (h *Handler) applyCheckedCanvasOps(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) writeCanvasOps(w http.ResponseWriter, r *http.Request, checked bool) {
-	var body api.CanvasOpsPost
+	var body struct {
+		BaseSeq *int64            `json:"base_seq"`
+		Ops     []json.RawMessage `json:"ops"`
+	}
 	if !h.readCanvasBody(w, r, canvasOpsMost, &body) {
 		return
 	}
@@ -966,6 +969,14 @@ func (h *Handler) writeCanvasOps(w http.ResponseWriter, r *http.Request, checked
 		h.fail(w, http.StatusForbidden, "sign in to change a canvas")
 		return
 	}
+	if checked && (body.BaseSeq == nil || *body.BaseSeq < 0) {
+		h.fail(w, http.StatusBadRequest, "send the reviewed base_seq, zero or more")
+		return
+	}
+	var baseSeq int64
+	if body.BaseSeq != nil {
+		baseSeq = *body.BaseSeq
+	}
 	var out struct {
 		api.CanvasOps
 		Conflict *struct {
@@ -980,7 +991,7 @@ func (h *Handler) writeCanvasOps(w http.ResponseWriter, r *http.Request, checked
 	if deletesNodes(ops) {
 		before = h.nodesBeforeRemoval(r.Context(), c.ID)
 	}
-	apply := map[string]any{"cmd": "viewer_apply", "viewer": canvasActor(v), "actor": canvasActor(v), "base_seq": body.BaseSeq, "ops": ops}
+	apply := map[string]any{"cmd": "viewer_apply", "viewer": canvasActor(v), "actor": canvasActor(v), "base_seq": baseSeq, "ops": ops}
 	if checked {
 		apply["cmd"] = "viewer_apply_checked"
 	}

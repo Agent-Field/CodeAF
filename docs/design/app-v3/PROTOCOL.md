@@ -3140,7 +3140,7 @@ on the workstream, and `owner`/`shares`/`private` beside it are refused),
 `factory.org_canvas_ops {since}` → `{seq, ops}`, `factory.org_canvas_apply {base_seq, ops}`
 → `{seq, ops}` (the records written, each stamped `person:<handle>` by the server),
 `factory.org_canvas_apply_checked {base_seq, ops}` → `{seq, ops}` (requires edit
-access and checks the reviewed sequence in the same write; a stale sequence
+access and an explicit nonnegative reviewed sequence; a stale sequence
 returns a conflict and leaves the canvas unchanged),
 `factory.org_canvas_versions`, `factory.org_canvas_version_create {label?}`,
 `factory.org_canvas_restore {version}` → `{seq, ops}`, `factory.org_canvas_marks` (each

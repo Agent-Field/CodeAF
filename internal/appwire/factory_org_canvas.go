@@ -148,7 +148,7 @@ type OrgCanvasOpsParams struct {
 type OrgCanvasApplyParams struct {
 	OrgConn
 	ID      string            `json:"id"`
-	BaseSeq int64             `json:"base_seq"`
+	BaseSeq *int64            `json:"base_seq"`
 	Ops     []json.RawMessage `json:"ops"`
 }
 
@@ -348,7 +348,7 @@ func init() {
 		}
 		return OrgRequest{Method: http.MethodGet, Path: path + "/ops?since=" + strconv.FormatInt(p.Since, 10), MaxAnswer: orgCanvasAnswerMost}, nil
 	}), ops)
-	canvasApply := func(p OrgCanvasApplyParams, route string) (OrgRequest, error) {
+	canvasApply := func(p OrgCanvasApplyParams, checked bool) (OrgRequest, error) {
 		path, err := orgCanvasPath(p.ID)
 		if err != nil {
 			return OrgRequest{}, err
@@ -356,20 +356,27 @@ func init() {
 		if len(p.Ops) == 0 {
 			return OrgRequest{}, Errorf(CodeBadParams, "ops is required: at least one canvas op")
 		}
-		if p.BaseSeq < 0 {
+		if p.BaseSeq != nil && *p.BaseSeq < 0 {
 			return OrgRequest{}, Errorf(CodeBadParams, "base_seq must be zero or more")
 		}
-		body := struct {
-			BaseSeq int64             `json:"base_seq"`
-			Ops     []json.RawMessage `json:"ops"`
-		}{p.BaseSeq, p.Ops}
+		if checked && p.BaseSeq == nil {
+			return OrgRequest{}, Errorf(CodeBadParams, "send the reviewed base_seq, zero or more")
+		}
+		route := "/ops"
+		if checked {
+			route += "/checked"
+		}
+		body := api.CanvasOpsPost{Ops: p.Ops}
+		if p.BaseSeq != nil {
+			body.BaseSeq = *p.BaseSeq
+		}
 		return OrgRequest{Method: http.MethodPost, Path: path + route, Body: body, MaxAnswer: orgCanvasAnswerMost}, nil
 	}
 	methods["factory.org_canvas_apply"] = filled(orgMethod[OrgCanvasApplyParams, OrgCanvasOps]("factory.org_canvas_apply", func(p OrgCanvasApplyParams) (OrgRequest, error) {
-		return canvasApply(p, "/ops")
+		return canvasApply(p, false)
 	}), ops)
 	methods["factory.org_canvas_apply_checked"] = filled(orgMethod[OrgCanvasApplyParams, OrgCanvasOps]("factory.org_canvas_apply_checked", func(p OrgCanvasApplyParams) (OrgRequest, error) {
-		return canvasApply(p, "/ops/checked")
+		return canvasApply(p, true)
 	}), ops)
 	methods["factory.org_canvas_versions"] = filled(orgMethod[OrgCanvasParams, OrgCanvasVersions]("factory.org_canvas_versions", func(p OrgCanvasParams) (OrgRequest, error) {
 		path, err := orgCanvasPath(p.ID)

@@ -8,12 +8,13 @@ invalidates:
   - "Organization Canvas edits could apply without a revision precondition. The checked operation now validates the reviewed revision atomically with the edit."
 ---
 
-Eligible assignees can reuse existing task-linked runner chats. Organization
-invite links and team membership notifications make it easier to reach the
-project from the handoff.
+Eligible assignees resume their task-linked runner chat on the same computer.
+On another connected computer, they get a usable chat while the first chat and
+its history remain available. Organization invite links and team membership
+notifications make it easier to reach the project from the handoff.
 
 Private task Afi turns fetch currently shared project documents at dispatch.
-The injected excerpts stay out of retained reasoning, and retries check access
-again. Checked organization Canvas edits require the expected revision and
-the matching Canvas sidecar. A stale edit is rejected without changing the
-canvas.
+Automatically attached excerpts also stay out of retained reasoning and local
+provider body logs on organization task runs and runner chats. Checked
+organization Canvas edits require an explicit expected revision and the matching
+Canvas sidecar. A stale edit is rejected without changing the canvas.

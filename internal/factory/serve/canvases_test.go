@@ -81,6 +81,10 @@ func TestCheckedCanvasOpsRequiresCurrentSeqAndEditAccess(t *testing.T) {
 		},
 	}, 201, &cv)
 	path := "/v1/canvases/" + cv["id"].(string) + "/ops"
+	for _, base := range []string{"", `"base_seq":null,`, `"base_seq":-1,`} {
+		body := json.RawMessage(`{` + base + `"ops":[{"t":"meta","key":"title","value":"Preview required"}]}`)
+		o.do(t, "abir", "POST", path+"/checked", -1, body, 400, nil)
+	}
 	var first, kept, log canvasOps
 	o.do(t, "santosh", "POST", path, -1, ops(
 		`{"t":"put","id":"f_invite000000","type":"frame","props":{"kind":"slide","name":"Invitation"}}`,

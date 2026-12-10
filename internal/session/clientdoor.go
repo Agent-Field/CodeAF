@@ -834,7 +834,6 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	}
 	if purpose == purposeTurn {
 		messages = a.jobAutonomyMessages(messages)
-		messages = projectTaskMessages(ctx, messages)
 	}
 	if !googleData {
 		model = a.modelAfterHealth(ctx, purpose, model, false)
@@ -977,8 +976,10 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 		client = guard.Wrap(wire, client)
 	}
 	messages = materializeImageRefs(messages)
+	// Claude Code's working conversation can be saved by its own runner.
+	// Only attach turn-scoped evidence to the transient request transport.
 	if purpose == purposeTurn && !strings.EqualFold(strings.TrimSpace(service.Source.ID), claudemodel.ID) {
-		ctx, messages = privateProjectTaskMessages(ctx, messages)
+		ctx, messages = projectTaskMessages(ctx, messages)
 	}
 	response, err := client.CompleteWithMessages(toldItsWindow(ctx), messages, append(options, ai.WithModel(wire))...)
 	if isGoogleRouteRefusal(err) {

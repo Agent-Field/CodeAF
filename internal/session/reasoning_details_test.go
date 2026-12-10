@@ -103,6 +103,43 @@ func TestPrivateProjectEvidenceReasoningIsNeitherRecordedNorReplayed(t *testing.
 	}
 }
 
+func TestSharedTaskEvidenceReasoningIsNeitherRecordedNorReplayed(t *testing.T) {
+	const document = "Reviewers use the checklist."
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	client := &scriptedCompleter{steps: []step{
+		func(ctx context.Context, _ []ai.Message) (*ai.Response, error) {
+			provider.EmitReasoning(ctx, "reasoning", document, nil)
+			return toolResponse("list", "ls", `{}`), nil
+		},
+		func(ctx context.Context, _ []ai.Message) (*ai.Response, error) {
+			for _, reason := range provider.MessageReasoningFrom(ctx) {
+				if reason.Text != "" || len(reason.Details) != 0 {
+					t.Errorf("the next request replayed hidden task evidence: %+v", reason)
+				}
+			}
+			return textResponse("The directory is empty."), nil
+		},
+	}}
+	agent, _ := newTestAgent(t, client, func(config *Config) { config.SessionFile = path })
+	ctx := WithProjectTaskContext(watchedContext(agent), document)
+	events, err := agent.Submit(ctx, "Inspect the directory.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range collect(t, events) {
+		if event.Kind == EventReasoning && strings.Contains(event.Text, document) {
+			t.Error("hidden task evidence was published in the reasoning stream")
+		}
+	}
+	journal, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(journal), document) {
+		t.Fatal("the journal retained hidden task evidence")
+	}
+}
+
 func TestReasoningAssemblyPreservesBlockBoundariesAndOpaqueData(t *testing.T) {
 	const opaque = `{"type":"reasoning.encrypted", "data":"opaque==", "id":"encrypted", "index":2, "extra":{"scale":1e3}}`
 	chunks := []string{

@@ -21,8 +21,11 @@ The list's sections are always in this order: Waiting on you, Waiting on others,
 On a ready task assigned to you in a project, choose **Work with an agent**.
 WorkAF opens the task's private coding chat on your connected computer. Review
 the opening message, which includes the saved task brief and linked repositories,
-then send it through the chat's usual estimate and approval. Pressing the task
-button again opens the same chat.
+then send it through the chat's usual estimate and approval. On the same
+computer, the task button reopens that chat. On a different connected computer,
+it opens a separate chat and keeps the earlier conversation on its original
+computer. If an older organization server returns a chat for another computer,
+open it there or update the server and try again.
 
 The task stays assigned to you. When the work is ready, choose **Open task** in
 the chat, then post a comment with the result and attach any file your teammates
@@ -129,7 +132,7 @@ When Afi makes a task it names who does it: Afi, a person in the workstream by n
 ## tick a person task, change the owner, move it to another workstream
 
 - Tick: a person's task is ticked by its owner or by the person doing it ("only the task's owner or the person doing it ticks it" otherwise). A task made for Marco, by you or by Add on Afi's cards, stays yours to answer for, and Marco ticks its checklist and marks it done, with no hand-over first. Ticking it unblocks the tasks that were waiting only on it: a person's task loses its "waiting on", and an Afi or chat task starts by itself (see *a workstream task starts automatically*) or, where it waits for a person's Start, stays in Up next with the line "Ready to start: <the ticked task> is done".
-- Change the owner: the **Owner** control under the title, or More › **Hand to someone**, which lists the workstream's other people. The current owner or an organization operator with edit and governance access can transfer ownership to a workstream member who can edit. The task keeps its current owner until the transfer succeeds. Refresh the task if its revision changed. A task always has one owner, so Add task and the Owner control never offer Everyone (a task made with owner Everyone before keeps it until handed on). The thread says "Handed to Marco", and Marco's Inbox row says "handed to you by Priya". Taking a task yourself is not a hand-over and says nothing. Who does the work is a separate choice; see *change who does a task*.
+- Change the owner: the **Owner** control under the title, or More › **Hand to someone**, which lists the workstream's other people. The current owner or an organization operator with edit and governance access can transfer ownership to a workstream member who can edit. The task keeps its current owner until the transfer succeeds. Refresh the task if its revision changed. A task always has one owner, so Add task and the Owner control never offer Everyone (a task made with owner Everyone before keeps it until handed on). The thread says "Handed to Marco", and Marco's Inbox row says "handed to you by Priya". Taking a task yourself is not a hand-over and says nothing. **Hand to someone** also updates **Done by** when the current owner is doing their own **Up next** task. On an older server, the new owner or steward can update **Done by** separately after the transfer.
 - Move: More › **Move to another workstream** moves a task, with its whole conversation, to another workstream you can edit. Tasks that waited on it here stop waiting. Only the task's owner or whoever looks after the workstream moves it.
 - Send back: see *send a done task back* below.
 

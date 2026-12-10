@@ -433,7 +433,7 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, chat := range chats {
-			if chat.Task == task {
+			if chat.Task == task && chat.RunOn == runOn {
 				h.write(w, http.StatusOK, chat)
 				return
 			}

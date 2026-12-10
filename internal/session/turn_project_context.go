@@ -32,17 +32,14 @@ func WithPrivateProjectTaskContext(ctx context.Context, read func(context.Contex
 	return context.WithValue(ctx, privateProjectTaskContextKey{}, privateProjectTaskReader(read))
 }
 
-func projectTaskMessages(ctx context.Context, messages []ai.Message) []ai.Message {
+func projectTaskMessages(ctx context.Context, messages []ai.Message) (context.Context, []ai.Message) {
 	text, _ := ctx.Value(projectTaskContextKey{}).(string)
-	return appendProjectTaskContext(messages, text)
-}
-
-func privateProjectTaskMessages(ctx context.Context, messages []ai.Message) (context.Context, []ai.Message) {
 	read, _ := ctx.Value(privateProjectTaskContextKey{}).(privateProjectTaskReader)
 	if read != nil {
-		if text := read(ctx); text != "" {
-			return provider.WithTransientMessages(ctx), appendProjectTaskContext(messages, text)
-		}
+		text += read(ctx)
+	}
+	if text != "" {
+		return provider.WithTransientMessages(ctx), appendProjectTaskContext(messages, text)
 	}
 	return ctx, messages
 }

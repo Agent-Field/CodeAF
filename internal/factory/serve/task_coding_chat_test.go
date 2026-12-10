@@ -1,12 +1,50 @@
 package serve
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
+
+func TestTaskCodingChatResumesOnItsOwnRunnerAndKeepsTheOldConversation(t *testing.T) {
+	o, project := taskOrg(t, "edit")
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	first := attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	task := o.task(t, "santosh", project, api.TaskCreate{Title: "Build the window",
+		DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}})
+	open := api.AgentChatNew{Title: task.Title, Task: task.ID, RunOn: api.ChatRunOnRunnerPrefix + first.RunnerID}
+	var original api.AgentChat
+	o.do(t, "santosh", "POST", project+"/chats", -1, open, 201, &original)
+	keepContractEntry(t, filepath.Join(o.h.chatDir(task.WS, "santosh", original.ID), agentEntriesFile),
+		api.AgentEntry{Seq: 1, By: "santosh", Text: "Progress from my original computer"})
+
+	var replacement api.WorkerAttached
+	o.do(t, "santosh", "POST", "/v1/runners/attach", -1, api.WorkerAttach{Name: "Replacement Mac", Machine: "replacement", OS: "darwin"}, 201, &replacement)
+	open.RunOn = api.ChatRunOnRunnerPrefix + replacement.RunnerID
+	var next, again api.AgentChat
+	o.do(t, "santosh", "POST", project+"/chats", -1, open, 201, &next)
+	o.do(t, "santosh", "POST", project+"/chats", -1, open, 200, &again)
+	if next.ID == "" || next.ID == original.ID || again.ID != next.ID || again.Task != task.ID || again.RunOn != open.RunOn {
+		t.Fatalf("the replacement runner did not get its own reusable task chat: old %+v, new %+v, reopened %+v", original, next, again)
+	}
+	var nextPane api.WorkstreamAgent
+	o.do(t, "santosh", "GET", project+"/agent?chat="+next.ID, -1, nil, 200, &nextPane)
+	if nextPane.LocalCannot == nil || *nextPane.LocalCannot != "" || len(nextPane.Entries) != 0 || len(turns) != 0 {
+		t.Fatalf("the replacement chat is not a fresh runner chat: %+v, turns %d", nextPane, len(turns))
+	}
+
+	open.RunOn = original.RunOn
+	o.do(t, "santosh", "POST", project+"/chats", -1, open, 200, &again)
+	var oldPane api.WorkstreamAgent
+	o.do(t, "santosh", "GET", project+"/agent?chat="+original.ID, -1, nil, 200, &oldPane)
+	if again.ID != original.ID || again.RunOn != original.RunOn || len(oldPane.Entries) != 1 || oldPane.Entries[0].Text != "Progress from my original computer" {
+		t.Fatalf("the original runner lost its conversation: original %+v, reopened %+v, entries %+v", original, again, oldPane.Entries)
+	}
+}
 
 func TestAnAssigneeCanOpenOnePrivateCodingChatAndShareTheResultOnTheTask(t *testing.T) {
 	o, project := taskOrg(t, "edit")
