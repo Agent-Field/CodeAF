@@ -210,13 +210,7 @@ func (w *WAL) appendLocked(r record, line []byte) error {
 	if r.Model != nil {
 		err = f.Sync()
 		if err == nil {
-			dir, e := os.Open(filepath.Dir(w.path))
-			if e != nil {
-				err = e
-			} else {
-				err = dir.Sync()
-				dir.Close()
-			}
+			err = fsreplace.SyncDir(filepath.Dir(w.path))
 		}
 	}
 	closeErr := f.Close()
@@ -301,12 +295,7 @@ func syncModelWAL(path string) error {
 	if err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return fsreplace.SyncDir(filepath.Dir(path))
 }
 
 // read returns every record. A final line torn by a crash is dropped: it was
