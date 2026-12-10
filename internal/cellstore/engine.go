@@ -525,6 +525,11 @@ func canonicalTree(tree string) string {
 	if err != nil {
 		return absolute
 	}
+	// On Windows, probing a child of a regular file can report ErrNotExist.
+	// Only a directory can be the existing ancestor of the missing suffix.
+	if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
+		return absolute
+	}
 	slices.Reverse(missing)
 	return filepath.Join(append([]string{resolved}, missing...)...)
 }
