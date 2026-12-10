@@ -87,7 +87,7 @@ which needs no provider key and spends nothing on model calls. Separate GKE
 cluster/app applies require an organization-owned project and refuse personal
 projects. The existing-cluster root supports other providers. Nodes, disks,
 ingress, egress and optional Cloud NAT cost money; budget alerts do not cap spending.
-Apply deletion protection off before destroying GKE.
+Before destroying GKE, set `deletion_protection = false` and apply.
 
 The server, AgentField, relay, PR-AF and optional hosted-chats machine remain
 singletons. Runners have separate homes and pod-derived identities. Multiple SWE-AF

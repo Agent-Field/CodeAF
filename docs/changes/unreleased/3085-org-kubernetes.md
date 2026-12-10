@@ -1,7 +1,7 @@
 ---
 kind: added
 title: Deploy a codeaf organization on Kubernetes with Helm and Terraform, locally or on GKE
-pr: 0
+pr: 3085
 surface: [build, docs, factory]
 invalidates:
   - Organization deployment previously offered Compose and Railway recipes; Kubernetes now has a guarded Terraform and Helm path.

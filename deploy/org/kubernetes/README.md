@@ -23,6 +23,8 @@ refused, and for now so is a project inside a folder. Run every command from the
    gcloud projects describe PROJECT --format='value(parent.type,parent.id)'   # organization 123456789012
    ```
 
+   Budget alerts (`billing_account_id`) also need `billingbudgets.googleapis.com`.
+
 2. **Make a private bucket for Terraform state.** State holds the generated secrets.
 
    ```sh
@@ -83,6 +85,8 @@ refused, and for now so is a project inside a folder. Run every command from the
    ```
 
    A server restart before you claim replaces the link. Run the helper again for the new one.
+   The link is in the server's log until it is used, and GKE copies container logs to Cloud
+   Logging, so anyone who can read the project's logs can read it: claim it promptly.
 
 On EKS, AKS or a cluster you already run, skip steps 1 to 3 and use `terraform/environments/existing-cluster`
 ([below](#any-existing-cluster-eks-aks-or-another-provider)). Steps 4 to 7 stay the same, with your
@@ -284,7 +288,9 @@ kernels without Landlock, including 6.12.54-linuxkit, refuse the probe even when
 UID switching and all five capabilities are available.
 
 NetworkPolicies allow DNS (port 53 to any resolver, so node-local DNS caches such as GKE's default one keep
-working) and the inventory's directed service connections. The
+working) and the inventory's directed service connections. The cost: a service with no internet rule (relay,
+agentfield, runner, the stubs) can still send DNS queries to an outside resolver, a channel compromised code could
+use. Where the cluster's resolver addresses are known and fixed, narrow that rule in your own policy. The
 sessionhost can reach codeaf on 8787 and the internet on TCP 443/80/22/9418; it
 cannot reach AgentField or another application service. Internet rules exclude
 RFC1918, link-local (including metadata) and CGNAT; add custom cluster CIDRs as
@@ -341,9 +347,12 @@ Back up the server sealing key and all PVC data before teardown; losing the key
 makes stored credentials unreadable. Back up application data consistently while
 writers are stopped. Keeping one replica does not substitute for backups.
 
-1. Destroy the app root first, after backing up and deleting unwanted PVCs/PVs.
-   Helm uninstall keeps StatefulSet PVCs. Check reclaim policies; retained disks,
-   ingress addresses and snapshots can continue to cost money.
+1. Destroy the app root first, after backing up. **Destroying the app root deletes the
+   organization:** it removes the namespace it created, and with it every PVC, whose
+   `standard-rwo` disks are then deleted, and the Terraform-owned Secret that holds the
+   server sealing key. (A bare `helm uninstall` keeps StatefulSet PVCs; Terraform destroy
+   does not stop there.) Retained disks, ingress addresses and snapshots can continue to
+   cost money.
 2. Set `deletion_protection=false` in the cluster tfvars and **apply** the cluster
    root. A destroy flag alone cannot bypass GKE deletion protection.
 3. Destroy the cluster root. Confirm disks, load balancers, external IPs, NAT,

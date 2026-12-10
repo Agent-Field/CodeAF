@@ -10,7 +10,7 @@ resource "google_compute_network" "org" {
   description             = "codeaf-org env=${var.env} owner=${var.owner}"
   lifecycle {
     precondition {
-      condition     = try(tostring(data.google_project.target.org_id), "") == var.allowed_organization_id
+      condition     = var.allowed_organization_id != "" && try(tostring(data.google_project.target.org_id), "") == var.allowed_organization_id
       error_message = "Refusing this project: it must belong to allowed_organization_id. Personal projects have no organization and are refused."
     }
     precondition {
@@ -94,6 +94,9 @@ resource "google_container_node_pool" "org" {
     min_node_count = var.min_nodes
     max_node_count = var.max_nodes
   }
+  # The autoscaler owns the count once the pool exists: without this a later apply
+  # resizes a grown pool back to min_nodes and evicts the organization's pods.
+  lifecycle { ignore_changes = [node_count] }
   management {
     auto_repair  = true
     auto_upgrade = true
