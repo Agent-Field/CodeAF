@@ -467,7 +467,7 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 	}
 	defer release()
 	key := attr.key()
-	entry, status, words := h.factoryAdmit(key, attr, limit)
+	entry, status, words := h.factoryAdmit(key, attr, limit, factoryPlaces(candidates))
 	if entry == nil {
 		writeHostedModelError(w, status, words)
 		return
@@ -529,10 +529,20 @@ type factoryModelCall struct {
 	called bool
 }
 
-// factoryAdmit reserves a place on the attribution's metered server, opening
-// one with the room left as its ceiling when none is in flight. Calls of one
-// job in flight together share one server and so share its reservations.
-func (h *Handler) factoryAdmit(key string, attr factoryAttribution, limit factoryLimit) (*factoryModel, int, string) {
+// factoryPlaces is how many calls one attribution may have in flight at once:
+// one job's places, and for a service access that stands for several live
+// jobs, every one of theirs. SWE-AF and PR-AF send all their builds' calls on
+// one service access, so one job's places would hold an organization's whole
+// fleet of builds to factoryModelInFlight calls at once.
+func factoryPlaces(candidates []api.FactoryModelGrant) int {
+	return factoryModelInFlight * max(1, len(candidates))
+}
+
+// factoryAdmit reserves one of places on the attribution's metered server,
+// opening one with the room left as its ceiling when none is in flight. Calls
+// of one attribution in flight together share one server and so share its
+// reservations.
+func (h *Handler) factoryAdmit(key string, attr factoryAttribution, limit factoryLimit, places int) (*factoryModel, int, string) {
 	st := h.config.FactoryMeter.state
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -554,7 +564,7 @@ func (h *Handler) factoryAdmit(key string, attr factoryAttribution, limit factor
 		entry.call = attr
 		st.models[key] = entry
 	}
-	if entry.inFlight >= factoryModelInFlight {
+	if entry.inFlight >= places {
 		return nil, http.StatusTooManyRequests, factoryBusy
 	}
 	entry.inFlight++
