@@ -119,10 +119,11 @@ func TestATypedLineThatCannotBeReadSaysWhy(t *testing.T) {
 // same automation.
 func TestCommandLineRoundTrips(t *testing.T) {
 	now, loc := commandNow(t)
+	workspace := filepath.Join(t.TempDir(), "work project")
 	automations := []Automation{
-		{ID: "a1", Title: "leave", Workspace: "/work/project", Schedule: Schedule{At: time.Date(2026, 10, 11, 18, 0, 0, 0, loc), Zone: "America/Toronto"}, Action: Action{Say: `time to "leave"`}},
-		{ID: "a2", Title: "weekly update", Workspace: "/work/project", Schedule: Schedule{Every: "0 9 * * 1", Zone: "America/Toronto"}, Action: Action{Do: "draft it"}, Worktree: true, Limits: Limits{Time: 2 * time.Hour, USD: 3}},
-		{ID: "a3", Title: "ci", Workspace: "/work/project", Schedule: Schedule{Every: "15m", Zone: "America/Toronto", Anchor: now}, Look: &Look{Files: "logs/**/*.log", Condition: "an error appears", Once: true}, Action: Action{Say: "look at the logs"}},
+		{ID: "a1", Title: "leave", Workspace: workspace, Schedule: Schedule{At: time.Date(2026, 10, 11, 18, 0, 0, 0, loc), Zone: "America/Toronto"}, Action: Action{Say: `time to "leave"`}},
+		{ID: "a2", Title: "weekly update", Workspace: workspace, Schedule: Schedule{Every: "0 9 * * 1", Zone: "America/Toronto"}, Action: Action{Do: "draft it"}, Worktree: true, Limits: Limits{Time: 2 * time.Hour, USD: 3}},
+		{ID: "a3", Title: "ci", Workspace: workspace, Schedule: Schedule{Every: "15m", Zone: "America/Toronto", Anchor: now}, Look: &Look{Files: "logs/**/*.log", Condition: "an error appears", Once: true}, Action: Action{Say: "look at the logs"}},
 	}
 	for _, original := range automations {
 		line := CommandLine(original)
@@ -269,7 +270,7 @@ func TestCommandLineKeepsTheSecondsOfAMoment(t *testing.T) {
 		time.Date(2026, 10, 10, 14, 32, 27, 481_000_000, loc),
 		time.Date(2026, 10, 10, 14, 33, 0, 0, loc),
 	} {
-		original := Automation{ID: "r", Title: "stretch", Workspace: "/work/project", Schedule: Schedule{At: at, Zone: "America/Toronto"}, Action: Action{Say: "stand up"}}
+		original := Automation{ID: "r", Title: "stretch", Workspace: t.TempDir(), Schedule: Schedule{At: at, Zone: "America/Toronto"}, Action: Action{Say: "stand up"}}
 		line := CommandLine(original)
 		cmd, err := ParseCommand(line)
 		if err != nil {
@@ -294,7 +295,7 @@ func TestCommandLineKeepsTheSecondsOfAMoment(t *testing.T) {
 // refused.
 func TestAnEditThatKeepsAPassedMomentReads(t *testing.T) {
 	now, loc := commandNow(t)
-	finished := Automation{ID: "r", Title: "stretch", Workspace: "/work/project", Status: StatusFinished,
+	finished := Automation{ID: "r", Title: "stretch", Workspace: t.TempDir(), Status: StatusFinished,
 		Schedule: Schedule{At: now.Add(-3*time.Minute - 27*time.Second), Zone: "America/Toronto"}, Action: Action{Say: "stand up"}}
 	cmd, err := ParseCommand(CommandLine(finished) + ` title "stretch again"`)
 	if err != nil {
@@ -335,7 +336,7 @@ func TestAMomentInARepeatedHourRoundTrips(t *testing.T) {
 		// Renamed after it was said.
 		{second, second.Add(time.Hour), StatusFinished, ` title "stretch again"`},
 	} {
-		original := Automation{ID: "r", Title: "stretch", Workspace: "/work/project", Status: c.status,
+		original := Automation{ID: "r", Title: "stretch", Workspace: t.TempDir(), Status: c.status,
 			Schedule: Schedule{At: c.at, Zone: "America/Toronto"}, Action: Action{Say: "stand up"}}
 		line := CommandLine(original) + c.more
 		cmd, err := ParseCommand(line)

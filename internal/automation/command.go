@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -477,7 +478,7 @@ func expandFolder(text string) (string, error) {
 		if rest != "" && !strings.HasPrefix(rest, "/") {
 			return "", fmt.Errorf("the folder %q has to be a full path, or start with ~/", text)
 		}
-		return "~" + strings.TrimSuffix(filepath.ToSlash(filepath.Clean("/"+rest)), "/"), nil
+		return "~" + strings.TrimSuffix(path.Clean("/"+rest), "/"), nil
 	}
 	if !filepath.IsAbs(text) {
 		return "", fmt.Errorf("the folder %q has to be a full path, or start with ~", text)
