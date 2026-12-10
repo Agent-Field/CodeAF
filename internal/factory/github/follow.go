@@ -85,7 +85,18 @@ func (s *Source) followPR(ctx context.Context, owner, repo string, number int, p
 	if p.HeadSHA != "" {
 		state, runs, e := s.api.CheckRuns(ctx, owner, repo, p.HeadSHA)
 		if e != nil {
-			out.Problems = append(out.Problems, readProblem("checks", e))
+			problem := readProblem("checks", e)
+			var access *forge.CheckAccessError
+			if errors.As(e, &access) {
+				problem.Code, problem.Summary = "access_denied", access.Error()
+				if access.RunsDenied && access.StatusesDenied {
+					problem.Code = factory.PRChecksUnreadable
+				}
+				// Keep observable failures and pending statuses, but leave
+				// ChecksRead false so partial CI never grants readiness.
+				out.Checks, out.CheckRuns = summarizeChecks(runs), checkRuns(runs)
+			}
+			out.Problems = append(out.Problems, problem)
 		} else {
 			out.CI, out.Checks, out.CheckRuns, out.ChecksRead = ChecksWords(state), summarizeChecks(runs), checkRuns(runs), true
 			out.NoWorkflows = s.noWorkflows(ctx, owner, repo, p.HeadSHA, state, runs)
@@ -165,7 +176,7 @@ func readProblem(area string, err error) factory.PRReadProblem {
 		switch {
 		case ae.StatusCode == 401:
 			p.Code, p.Summary = "authentication", "GitHub authentication must be restored to read PR "+area+"."
-		case ae.StatusCode == 429 || ae.StatusCode >= 500 || (ae.StatusCode == 403 && (ae.RetryAfter > 0 || strings.Contains(strings.ToLower(ae.Body), "rate limit"))):
+		case ae.IsRateLimited() || ae.StatusCode >= 500:
 			p.Code, p.Retryable, p.Summary = "transient", true, "GitHub temporarily could not provide PR "+area+"; monitoring will retry."
 		case ae.StatusCode == 403:
 			p.Code, p.Summary = "access_denied", "GitHub denied access to PR "+area+"; check repository permissions."

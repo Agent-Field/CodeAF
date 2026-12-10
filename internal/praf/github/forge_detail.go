@@ -231,10 +231,16 @@ func (c *client) CheckRuns(ctx context.Context, owner, repo, sha string) (CheckS
 		URL     string `json:"target_url"`
 		State   string `json:"state"`
 	}
+	access := &CheckAccessError{Repository: owner + "/" + repo}
 	var statuses []status
 	statusTotal := 0
 	for page := 1; page <= checkPagesMost; page++ {
-		body, _, err := c.read(ctx, c.repoURL(owner, repo, "/commits/"+url.PathEscape(sha)+"/status?per_page=100&page="+strconv.Itoa(page)), "")
+		body, _, err := c.readChecks(ctx, owner, repo, "status", c.repoURL(owner, repo, "/commits/"+url.PathEscape(sha)+"/status?per_page=100&page="+strconv.Itoa(page)))
+		if checkPermissionDenied(err) {
+			access.StatusesDenied = true
+			statuses, statusTotal = nil, 0
+			break
+		}
 		if err != nil {
 			return ChecksNone, nil, err
 		}
@@ -282,7 +288,12 @@ func (c *client) CheckRuns(ctx context.Context, owner, repo, sha string) (CheckS
 	var checkRuns []run
 	runTotal := 0
 	for page := 1; page <= checkPagesMost; page++ {
-		body, _, err := c.read(ctx, c.repoURL(owner, repo, "/commits/"+url.PathEscape(sha)+"/check-runs?per_page=100&page="+strconv.Itoa(page)), "")
+		body, _, err := c.readChecks(ctx, owner, repo, "check-runs", c.repoURL(owner, repo, "/commits/"+url.PathEscape(sha)+"/check-runs?per_page=100&page="+strconv.Itoa(page)))
+		if checkPermissionDenied(err) {
+			access.RunsDenied = true
+			checkRuns, runTotal = nil, 0
+			break
+		}
 		if err != nil {
 			return ChecksNone, nil, err
 		}
@@ -338,13 +349,17 @@ func (c *client) CheckRuns(ctx context.Context, owner, repo, sha string) (CheckS
 			passed = true
 		}
 	}
+	var accessErr error
+	if access.RunsDenied || access.StatusesDenied {
+		accessErr = access
+	}
 	switch {
 	case failed:
-		return ChecksFailed, out, nil
+		return ChecksFailed, out, accessErr
 	case running:
-		return ChecksRunning, out, nil
+		return ChecksRunning, out, accessErr
 	case passed:
-		return ChecksPassed, out, nil
+		return ChecksPassed, out, accessErr
 	}
-	return ChecksNone, out, nil
+	return ChecksNone, out, accessErr
 }

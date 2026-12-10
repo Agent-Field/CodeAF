@@ -61,8 +61,15 @@ type APIError struct {
 	URL        string
 	// RetryAfter is how long GitHub asked to be left alone, read off
 	// Retry-After or, for a spent rate limit, X-RateLimit-Reset; zero when it
-	// said nothing. The factory's reads sleep it rather than guess.
+	// said nothing. Check polling schedules its next read after this pause.
 	RetryAfter time.Duration
+	// RateLimited preserves quota headers even when no future reset was supplied.
+	RateLimited bool
+}
+
+// IsRateLimited distinguishes a temporary quota refusal from missing access.
+func (e *APIError) IsRateLimited() bool {
+	return e.StatusCode == 429 || (e.StatusCode == 403 && (e.RateLimited || e.RetryAfter > 0 || strings.Contains(strings.ToLower(e.Body), "rate limit")))
 }
 
 func (e *APIError) Error() string {
@@ -210,7 +217,26 @@ func (c *client) requestTagged(ctx context.Context, method, rawurl string, heade
 		return nil, etag, ErrNotModified
 	}
 	if resp.StatusCode >= 400 {
-		return data, "", &APIError{StatusCode: resp.StatusCode, Body: string(data), URL: rawurl, RetryAfter: retryAfter(resp.Header, time.Now())}
+		e := &APIError{StatusCode: resp.StatusCode, Body: string(data), URL: rawurl, RetryAfter: retryAfter(resp.Header, readCacheNow())}
+		e.RateLimited = resp.StatusCode == 429 || (resp.StatusCode == 403 && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" || strings.Contains(strings.ToLower(e.Body), "rate limit")))
+		if e.RateLimited && e.RetryAfter <= 0 {
+			// A primary rate-limit body can name a reset without Remaining.
+			// Secondary limits use Retry-After or a conservative minute.
+			if !strings.Contains(strings.ToLower(e.Body), "secondary") {
+				if n, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+					e.RetryAfter = max(0, time.Unix(n, 0).Sub(readCacheNow()))
+				}
+			}
+			if e.RetryAfter <= 0 {
+				e.RetryAfter = time.Minute
+			}
+		}
+		return data, "", e
+	}
+	if ctx.Value(checkPolling{}) != nil && strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")) == "0" {
+		// A successful read can spend the last call. Keep its answer, and
+		// pause the next endpoint or job before it meets a predictable 403.
+		c.noteCheckRate(&APIError{StatusCode: http.StatusForbidden, RateLimited: true, URL: rawurl, RetryAfter: retryAfter(resp.Header, readCacheNow())})
 	}
 	return data, resp.Header.Get("ETag"), nil
 }

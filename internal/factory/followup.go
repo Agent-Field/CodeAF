@@ -32,6 +32,8 @@ func FollowUpUpdateWaiting(it Item) bool {
 // PRFollowUp keeps the publication record and the PR maintenance cursor.
 // Every later tested head receives its own service-side publication approval.
 type PRFollowUp struct {
+	CheckAccessNoted bool `json:"check_access_noted,omitempty"`
+
 	Reviewed        map[string]string `json:"reviewed,omitempty"`
 	Inspecting      map[string]string `json:"inspecting,omitempty"`
 	PendingFeedback int               `json:"pending_feedback,omitempty"`
@@ -208,8 +210,9 @@ func QueueCIFollowUp(it *Item, now time.Time) bool {
 		it.Stream.Ended = now
 		return true
 	}
-	if PausedDecision(*it) {
-		return false
+	accessHandled, accessNoted := observeCheckAccess(it, now)
+	if accessHandled || PausedDecision(*it) {
+		return accessNoted
 	}
 	if ReadinessPending(*it) && !it.Publishing && !it.Manual && it.Question == "" && it.Asking == nil {
 		a := f.Readiness
@@ -245,10 +248,10 @@ func QueueCIFollowUp(it *Item, now time.Time) bool {
 	}
 	// Observation and repair admission are separate. A parked repair continues
 	// to receive facts, but a critical decision or deliberate Stop owns control.
-	monitorChanged := false
+	monitorChanged := accessNoted
 	if len(pr.Problems) > 0 {
 		reason := "GitHub monitoring incomplete: " + pr.Problems[0].Summary + " Reads will retry automatically."
-		monitorChanged = f.Monitoring != reason
+		monitorChanged = monitorChanged || f.Monitoring != reason
 		f.Monitoring = reason
 	}
 	if pr.FeedbackTracked && !prProblemIn(pr, "feedback", "reviews") {
@@ -357,7 +360,7 @@ func QueueCIFollowUp(it *Item, now time.Time) bool {
 		it.Stream.Phases[i].State, it.Stream.Phases[i].Note = PhaseWaiting, reason
 		return true
 	}
-	if !needs && (!pr.ChecksRead || pr.Checks.Pending > 0) {
+	if !needs && (pr.Checks.Pending > 0 || (!pr.ChecksRead && !repairablePartialChecks(pr))) {
 		reason := PRWaitingWords(pr)
 		if f.State != "watching" || f.Reason != reason {
 			f.State, f.Reason = "watching", reason
