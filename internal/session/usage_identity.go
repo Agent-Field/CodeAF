@@ -100,20 +100,44 @@ func (c *usageIdentityCursor) append(file *os.File, rows []usageWrite) (int, err
 		return 0, err
 	}
 	defer unlockUsageIdentityWriter(file)
-	return c.appendLocked(file, rows)
+	return c.appendGeneration(file, rows, lockUsageIdentityWriterHeld())
 }
 
 // appendLocked lets journal replay share the ledger generation lock.
+//
+// THE READER LOCK IS TAKEN ONLY WHEN THE CALLER DOES NOT ALREADY HOLD THE
+// GENERATION LOCK. On Unix the reader lock is a no-op and the writer lock on
+// the append handle is the whole serialization, so this distinction never
+// showed. On Windows the writer lock is a no-op (an append-only handle cannot
+// be locked for reading), so the reader handle carries an exclusive lock for
+// the tail scan — but journal replay reaches this function already holding
+// the exclusive generation lock on the ledger handle, and Windows LockFileEx
+// conflicts across handles even inside one process. Locking the reader there
+// therefore deadlocked every Windows engine boot that had a pending journal
+// to replay: the daemon held the generation lock and waited forever for a
+// second exclusive lock on the same reserved byte, held by itself. A caller
+// that arrives with the generation lock already held has the stability the
+// reader lock exists to provide, so it asks for none.
 func (c *usageIdentityCursor) appendLocked(file *os.File, rows []usageWrite) (int, error) {
+	return c.appendGeneration(file, rows, true)
+}
+
+// appendGeneration is [appendLocked] with the reader-lock question answered by
+// the caller: held=true when the exclusive generation lock is already held on
+// file (journal replay), false when [append] has just taken the writer lock
+// and the reader still owes its own on Windows.
+func (c *usageIdentityCursor) appendGeneration(file *os.File, rows []usageWrite, held bool) (int, error) {
 	reader, err := usageIdentityReader(file)
 	if err != nil {
 		return 0, err
 	}
 	defer reader.Close()
-	if err := lockUsageIdentityReader(reader); err != nil {
-		return 0, err
+	if !held {
+		if err := lockUsageIdentityReader(reader); err != nil {
+			return 0, err
+		}
+		defer unlockUsageIdentityReader(reader)
 	}
-	defer unlockUsageIdentityReader(reader)
 	if err := c.readTail(reader); err != nil {
 		return 0, err
 	}

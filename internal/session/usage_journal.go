@@ -128,7 +128,7 @@ func syncUsageDir(path string) error {
 		return err
 	}
 	defer f.Close()
-	return f.Sync()
+	return syncDirHandle(f)
 }
 
 // withUsageLedgerLock validates the ledger generation before touching its sidecar.
