@@ -417,6 +417,23 @@ func TestAPlanRouteIsFreeAndCollidingIdsKeepTheirRouterSpelling(t *testing.T) {
 	}
 }
 
+func TestGLM54WorkerPinUsesTheCodingPlan(t *testing.T) {
+	const model = "z-ai/glm-5.4"
+	dir := crewProfile(t)
+	widenCrewCatalog(t, catalog.Model{ID: model, PromptPrice: 1e-6, CompletionPrice: 4e-6, Parameters: []string{"tools"}})
+	if err := WriteSources(dir, []PersistedSource{{ID: "z-ai", Written: "z-ai", Key: "test-key", Door: "coding-plan"}}); err != nil {
+		t.Fatal(err)
+	}
+	seats, err := ResolveSeats(dir, SeatFlags{Model: model}, CrewAsk{Task: crewroute.Task{Text: fixTask}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := seats.Crew.Seat(crewroute.Worker)
+	if worker.Provider != "z-ai" || worker.Kind != crewroute.Plan || worker.Send != model || worker.CostUSD != 0 {
+		t.Fatalf("worker = %+v, want %s at zero marginal cost on the coding plan", worker, model)
+	}
+}
+
 // A DIRECT CONNECTION REACHES THE CATALOG VENDORS IT ACTUALLY CARRIES, which is
 // what [crewVendors] is for: Moonshot's Written is `moonshot` where the catalog
 // writes `moonshotai/`, and Codex's is `codex` where the catalog writes `openai/`,
