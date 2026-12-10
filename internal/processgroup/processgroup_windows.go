@@ -65,16 +65,15 @@ func Alive(pid int) bool {
 }
 
 func ProcessAlive(pid int) bool {
-	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		return err == windows.ERROR_ACCESS_DENIED
 	}
 	defer windows.CloseHandle(handle)
-	var code uint32
-	if err := windows.GetExitCodeProcess(handle, &code); err != nil {
-		return true
-	}
-	return code == 259 // STILL_ACTIVE
+	// A process can exit with the same numeric status as STILL_ACTIVE.
+	// The handle is signaled only when the process has actually exited.
+	status, err := windows.WaitForSingleObject(handle, 0)
+	return err != nil || status != windows.WAIT_OBJECT_0
 }
 
 func ReapExitedChild(pid int) bool {
