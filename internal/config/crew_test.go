@@ -404,8 +404,8 @@ func TestAPlanRouteIsFreeAndCollidingIdsKeepTheirRouterSpelling(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := d.Seat(crewroute.Worker)
-	if w.Provider != "z-ai" || w.CostUSD != 0 || w.Send != "z-ai/glm-5.3-flash" {
-		t.Errorf("worker %+v, want glm-5.3-flash on the coding plan", w)
+	if w.Provider != "z-ai" || w.CostUSD != 0 || w.Send != "z-ai/glm-5.4" {
+		t.Errorf("worker %+v, want glm-5.4 on the coding plan", w)
 	}
 	// A z-ai model pinned to OpenRouter is spelled so the call goes there.
 	if err := SetCrewPin(dir, crewroute.Planner, "z-ai/glm-5.3-flash@openrouter"); err != nil {

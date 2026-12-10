@@ -611,7 +611,7 @@ func Vendored() []Source {
 			// on.
 			//
 			// READ 2026-10-02 off the vendor's own manifest, which is where these
-			// two figures come from: `zai-org/glm-5.3` is the flagship and takes
+			// two figures come from: `zai-org/glm-5.3` takes
 			// text alone — `attachment: false`, `input: [text]` — so a person who
 			// dropped a screenshot into their first ai& conversation was refused by
 			// the model codeaf had just seated them on. `zai-org/glm-5.3-flash` is
