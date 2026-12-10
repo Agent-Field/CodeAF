@@ -623,17 +623,15 @@ Hand it work — nobody is watching, the answer is on stdout
 ` + handWorkFooter + `
 
 Look at what happened — read-only
-  codeaf usage [--json]
+  ` + planUsageSynopsis + `
       quota windows and reset times for connected provider plans
   codeaf why self | <task-id> [--db path]
       today's self-spend receipts, or what one piece of work did
   codeaf atlas [map]
-      an architecture map — pairing and the rest — drag boxes, step flows;
-      bare codeaf atlas shows the picker, an unknown name lists what there is
+      interactive architecture maps, with a picker when no map is named
   codeaf logs [--tail 40] [--follow] [--path] [--json] [--run id]
               [--call id] [--tag t] [--model m] [--node n] [--body id]
-      every model call codeaf made — what was asked, which lane answered, what
-      came back; --json as on disk, --body one call, CODEAF_CALL_LOG=off is off
+      recorded model calls and answers (CODEAF_CALL_LOG=off disables logging)
   codeaf models [--refresh]
       the models this machine will use, and what each has been measured at
   codeaf pool [show|status|verify] [--json] [--key key]

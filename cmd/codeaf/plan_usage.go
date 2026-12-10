@@ -20,10 +20,11 @@ import (
 )
 
 const (
-	planUsageHelp = "usage: codeaf usage [--json]"
-	zaiQuotaPath  = "/api/monitor/usage/quota/limit"
-	quotaTimeout  = 10 * time.Second
-	maxQuotaBytes = 1 << 20
+	planUsageSynopsis = "codeaf usage [--json]"
+	planUsageHelp     = "usage: " + planUsageSynopsis
+	zaiQuotaPath      = "/api/monitor/usage/quota/limit"
+	quotaTimeout      = 10 * time.Second
+	maxQuotaBytes     = 1 << 20
 
 	quotaFiveHour     = "five_hour"
 	quotaWeekly       = "weekly"
