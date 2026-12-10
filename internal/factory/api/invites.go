@@ -18,12 +18,13 @@ const (
 	InviteDeclined = "declined"
 )
 
-// InviteNew is POST /v1/invites's body. Email or Name is needed; an invite
-// with no email is a link to copy and nothing is mailed. Team is a team id,
+// InviteNew is POST /v1/invites's body. A generic link has no recipient.
+// An invite with no email is a link to copy and nothing is mailed. Team is a team id,
 // Workstreams workstream ids.
 type InviteNew struct {
 	Email       string   `json:"email,omitempty"`
 	Name        string   `json:"name,omitempty"`
+	Generic     bool     `json:"generic,omitempty"`
 	Team        string   `json:"team,omitempty"`
 	Workstreams []string `json:"workstreams,omitempty"`
 	// Guest admits the person to Workstreams only, without organization
@@ -51,13 +52,16 @@ type Invite struct {
 	// Emailed is whether the link went out by mail the last time it was
 	// made; false on a server with no mailer, where the link is copied.
 	Emailed bool `json:"emailed"`
+	// Copyable means the current unused link can be retrieved without reissuing it.
+	Copyable bool `json:"copyable"`
 }
 
 // Invites is GET /v1/invites. Mailer says whether this server can send the
 // link by email; without one People offers only Copy an invite link.
 type Invites struct {
-	Invites []Invite `json:"invites"`
-	Mailer  bool     `json:"mailer"`
+	Invites      []Invite `json:"invites"`
+	Mailer       bool     `json:"mailer"`
+	GenericLinks bool     `json:"generic_links,omitempty"`
 }
 
 // InviteMade is what POST /v1/invites and resend answer: the invite and its

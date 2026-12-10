@@ -197,6 +197,13 @@ func (h *Handler) factoryAccess(w http.ResponseWriter, r *http.Request) {
 	default:
 		out.State = "ready"
 	}
+	if check && out.State == "ready" && slices.Contains(out.Factory.SignIn, signInPassword) {
+		out.Factory.PasswordPolicy = &api.PasswordPolicy{MinCharacters: passwordMinChars,
+			MaxBytes: passwordMaxBytes, MinUsernameLettersOrDigits: passwordUsernameMin}
+		if tok.Invite != nil && !strings.EqualFold(tok.Invite.Name, "Someone") {
+			out.Factory.InvitedName = tok.Invite.Name
+		}
+	}
 	if tok.Human() && out.State != "ready" {
 		ended := tok.EndedAt(now)
 		out.EndedAt = &ended

@@ -88,6 +88,45 @@ func (o *inviteOrg) tasks(t *testing.T, who, ws string) []factory.WorkstreamTask
 	return list.Tasks
 }
 
+func TestInvitePreviewAndLinkRecovery(t *testing.T) {
+	o := newInviteOrg(t)
+	f := o.f
+	named, _ := o.invite(t, o.priya, api.InviteNew{Name: "Cat Moreno"}, 201)
+	generic, _ := o.invite(t, o.priya, api.InviteNew{Generic: true}, 201)
+	other, _ := o.invite(t, o.priya, api.InviteNew{Generic: true}, 201)
+	if generic.URL == other.URL || generic.Invite.ID == other.Invite.ID {
+		t.Fatal("independent generic invites replaced one another")
+	}
+	for _, tc := range []struct {
+		link, name string
+	}{{named.URL, "Cat Moreno"}, {generic.URL, ""}} {
+		got := f.access(t, tc.link, "")
+		policy := got.Factory.PasswordPolicy
+		if got.State != "ready" || got.Factory.InvitedName != tc.name || policy == nil ||
+			policy.MinCharacters != passwordMinChars || policy.MaxBytes != passwordMaxBytes ||
+			policy.MinUsernameLettersOrDigits != passwordUsernameMin {
+			t.Fatalf("unexpected invite preview: state %q, name %q, policy %+v", got.State, got.Factory.InvitedName, policy)
+		}
+	}
+	path := "/v1/invites/" + named.Invite.ID
+	var copied api.InviteCopy
+	f.request(t, "GET", path+"/copy", o.priya, nil, 200, &copied)
+	if !named.Invite.Copyable || copied.URL != named.URL {
+		t.Fatal("copy should return the original live link")
+	}
+	f.now = named.Invite.ExpiresAt.Add(time.Second)
+	f.request(t, "GET", path+"/copy", o.priya, nil, 422, nil)
+	if expired := f.access(t, named.URL, ""); expired.State != "expired" || expired.Factory.InvitedName != "" {
+		t.Fatal("an expired link must not expose the recipient name")
+	}
+	var renewed api.InviteMade
+	f.request(t, "POST", path+"/resend", o.priya, nil, 200, &renewed)
+	if renewed.Invite.ID != named.Invite.ID || renewed.Invite.Name != named.Invite.Name ||
+		!renewed.Invite.Copyable || renewed.URL == named.URL {
+		t.Fatal("reissuing should keep the invitation and replace its link")
+	}
+}
+
 // THE J4/J7 JOURNEY ON THE SERVER: Priya invites Marco to two workstreams
 // with the Engineering team and gives him a task before he joins; it waits.
 // He joins and is in exactly those workstreams and that team, the task is
