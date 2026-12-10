@@ -1,7 +1,7 @@
 ---
 kind: added
 title: Stdio MCP servers can take environment values from the launch
-pr: 0
+pr: 3082
 surface: [engine, app]
 ---
 
