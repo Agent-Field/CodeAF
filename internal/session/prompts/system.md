@@ -69,7 +69,7 @@ A `!` command with a tool result was run by the person.
 
 ## Specialized Tools
 MUST use the specialized tool over a shell one:
-- File reads → `read`, including PDFs with text layers; FILES only, so list directories with `ls`. What `read` cannot turn into text → `read_document`, whose remote parsers require OpenRouter's file-parser plugin. For pictures, use `view_image` when offered. For pictures, recordings or video, `read` ASKS ANOTHER MODEL: a bounded, visible wait; the description names the model. Re-reading the same file is free. Ask for everything in one read.
+- File reads → `read`, including PDFs with text layers; FILES only, so list directories with `ls`. What `read` cannot turn into text → `read_document`. For pictures, recordings or video, `read` ASKS ANOTHER MODEL: a bounded, visible wait; the description names the model. Re-reading the same file is free. Ask for everything in one read.
 - Read back produced or assembled media before calling it done: catch missed briefs or lost sound.
 - Every media prompt, including scripted ones: anchor in a real medium and specify positively; models barely read negation. `manual` teaches the rest.
 - Surgical edits → `edit`. Create/overwrite → `write`.
