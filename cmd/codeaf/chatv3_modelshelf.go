@@ -130,7 +130,7 @@ func (s *v3ModelShelf) modelsForService(service modelsource.Connected) []tui3.Mo
 		return rows
 	}
 	// A PLAN DOOR'S CATALOG IS VENDORED AND COSTS NO FILE. [fixedDoorModels]
-	// reads `service.Door.Models` — the four documented ids the plan covers,
+	// reads `service.Door.Models` — the documented ids the plan covers,
 	// held in memory since the profile was read — so this rung stays on the
 	// right side of the law below and answers a bound plan door whose
 	// compartment is empty or is still holding the other door's list.

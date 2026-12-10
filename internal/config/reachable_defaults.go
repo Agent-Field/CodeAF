@@ -296,6 +296,9 @@ func stripLevel(model string) string {
 // last returned, and a plan door's documented ids. A service that can say
 // nothing but its preferred model offers that one.
 func serviceModelsAt(profileDir string, service modelsource.Connected) []catalog.Model {
+	if len(service.Door.Models) > 0 {
+		return heldNamedModels(service)
+	}
 	switch strings.ToLower(strings.TrimSpace(service.Source.ID)) {
 	case claudemodel.ID:
 		return claudeRows()

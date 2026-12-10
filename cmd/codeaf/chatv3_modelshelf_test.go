@@ -181,7 +181,7 @@ func TestAReboundDoorReplacesTheShelfAndSeedsItsFixedCatalogWithoutAFetch(t *tes
 			}}
 			plan := modelsource.Door{
 				ID: "coding-plan", Name: "coding plan", Address: "https://plan.example/v1",
-				Models: []string{"glm-5.3", "glm-5.3-flash", "glm-5.3[1m]", "glm-5.3-flash[1m]"},
+				Models: []string{"glm-5.4", "glm-5.3-flash", "glm-5.3"},
 			}
 			service := modelsource.Connected{
 				Source:  modelsource.Source{ID: "z-ai", Written: "z-ai", Listing: modelsource.ListingModels},
@@ -193,7 +193,7 @@ func TestAReboundDoorReplacesTheShelfAndSeedsItsFixedCatalogWithoutAFetch(t *tes
 			))
 
 			got := shelf.modelsForService(service)
-			if len(got) != 4 || got[0].ID != "glm-5.3" || got[3].ID != "glm-5.3-flash[1m]" {
+			if len(got) != 3 || got[0].ID != "glm-5.4" || got[2].ID != "glm-5.3" {
 				t.Fatalf("rebound shelf = %+v, want only the fixed plan catalog", got)
 			}
 			held := shelf.direct["z-ai"]

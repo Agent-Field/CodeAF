@@ -214,7 +214,7 @@ func TestAppWireCustomAddCollisionAndReplace(t *testing.T) {
 func TestAppWireRegionSurvivesReopen(t *testing.T) {
 	b, _, profile := appProviderTest(t)
 	w := wireOver(t, b)
-	endpoint := sourcestub.New("glm-5.3")
+	endpoint := sourcestub.New("glm-5.4")
 	defer endpoint.Close()
 	sources := appStubbed("z-ai", func(source *modelsource.Source) {
 		source.Doors[0].Address, source.Doors[1].Address = endpoint.URL(), endpoint.URL()

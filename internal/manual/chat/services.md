@@ -17,7 +17,7 @@ The other named vendors ask for theirs.
 Pick a row and answer its fields. A successful listed provider says
 `deepseek-direct is connected · 6 models`; one without a list says only
 `deepseek-direct is connected`. A provider with more than one billing door names the one it
-bound: `z-ai-direct is connected · coding plan · 4 models` or
+bound: `z-ai-direct is connected · coding plan · 3 models` or
 `z-ai-direct is connected · pay-as-you-go · 10 models`. The Connections category in `/settings`
 then shows the provider, door, safe spelling of its key, region and order.
 
@@ -64,8 +64,8 @@ provider listed it or published no list, then the first model the provider liste
 preferred or listed model there is no move and no extra sentence.
 
 For example, the connection line
-`z-ai-direct is connected · coding plan · 4 models` is followed by
-`this conversation was on ~deepseek/deepseek-v4-flash-latest · it is now on z-ai-direct/glm-5.3`.
+`z-ai-direct is connected · coding plan · 3 models` is followed by
+`this conversation was on ~deepseek/deepseek-v4-flash-latest · it is now on z-ai-direct/glm-5.4`.
 The status line and `/model` show the new model at once. The previous model is named so
 opening `/model` and choosing it once takes you back; `/model` is also how to go somewhere
 else. If a turn is answering, the connection lands immediately but the model move waits
@@ -126,7 +126,7 @@ and its models read `deepseek-direct/<model id>`.
 A provider may not be written with a name the default provider already uses for a model
 author. codeaf appends `-direct` and finishes the connection in the same attempt, so the
 region and key are not asked for twice. The connect line tells you the name it used, for
-example `z-ai-direct is connected · coding plan · 4 models`, and those models read
+example `z-ai-direct is connected · coding plan · 3 models`, and those models read
 `z-ai-direct/<model id>`. DeepSeek follows the same rule: it becomes `deepseek-direct`,
 and its models read `deepseek-direct/<model id>`.
 
@@ -184,12 +184,12 @@ once with that cap. The final refusal keeps the vendor's whole sentence.
 A plain `429` with no recognised payment or plan code still means the provider is busy and
 is waited out. Every saved key lives in the profile `config.json`, owner-readable only.
 
-## Z.ai coding-plan models — why only four GLM models are listed
+## Z.ai Coding Plan models and the GLM-5.4 default
 
-Z.ai's coding endpoint publishes a wider model listing than its DevPack documentation
-says the plan serves. codeaf therefore shows only the documented plan catalog:
-`glm-5.3`, `glm-5.3-flash`, `glm-5.3[1m]`, and `glm-5.3-flash[1m]`. The
-pay-as-you-go door keeps the model listing returned by that door.
+The Z.ai Coding Plan model list contains `glm-5.4`, `glm-5.3-flash`, and
+`glm-5.3`. New connections start conversations on `glm-5.4`. The International
+connection uses api.z.ai and the China connection uses open.bigmodel.cn.
+Pay-as-you-go uses the model list returned by its own endpoint.
 
 ## Plan paused — what happens when my plan runs out, reset times, and pay-as-you-go overflow
 

@@ -98,6 +98,8 @@ type Door struct {
 	ID      string
 	Name    string
 	Address string
+	// RegionAddresses overrides the door's address for specific regions.
+	RegionAddresses map[string]string
 	// Metered marks the road whose use can create a charge outside a fixed
 	// plan. The fact lives on the door because an ID is persistence vocabulary,
 	// not a billing policy for callers to reinterpret.
@@ -487,7 +489,8 @@ func LooksLikeOpenCodeKey(key string) bool {
 }
 
 const (
-	zaiPreferredModel      = "glm-5.3"
+	zaiPreferredModel      = "glm-5.4"
+	zaiFlashModel          = "glm-5.3-flash"
 	moonshotPreferredModel = "kimi-k2.7-code"
 	minimaxPreferredModel  = "MiniMax-M3"
 	opencodeGoAddress      = "https://opencode.ai/inference/go/v1"
@@ -510,7 +513,12 @@ func Vendored() []Source {
 		{
 			ID: "z-ai", Written: "z-ai", Name: "Z.ai", KeyEnv: "ZHIPU_API_KEY",
 			Doors: []Door{
-				{ID: "coding-plan", Name: "coding plan", Address: "https://api.z.ai/api/coding/paas/v4", Models: []string{zaiPreferredModel, "glm-5.3-flash", "glm-5.3[1m]", "glm-5.3-flash[1m]"}, Observed: true},
+				{
+					ID: "coding-plan", Name: "coding plan", Address: "https://api.z.ai/api/coding/paas/v4",
+					RegionAddresses: map[string]string{"cn": "https://open.bigmodel.cn/api/coding/paas/v4"},
+					Models:          []string{zaiPreferredModel, zaiFlashModel, "glm-5.3"},
+					Observed:        true,
+				},
 				{ID: "metered", Name: "pay-as-you-go", Address: "https://api.z.ai/api/paas/v4", Metered: true, Observed: true},
 			},
 			Regions: []Region{
@@ -523,7 +531,7 @@ func Vendored() []Source {
 			// it cost a valid key its connection, so this row says what the
 			// endpoint actually does. The fallback model stays for the regions
 			// or the day it stops.
-			Listing: ListingModels, ProbeModel: "glm-5.3-flash", Probe: listingProbe(),
+			Listing: ListingModels, ProbeModel: zaiFlashModel, Probe: listingProbe(),
 			Preferred: zaiPreferredModel,
 		},
 		{
