@@ -104,6 +104,9 @@ const (
 	// drops it, so a client sends it only where hello and the organization's
 	// list both say this word.
 	FeatureOrgPageFormat = "org_page_format"
+	// FeatureOrgPageTaskRead is per-page task context sharing and the
+	// project.task_context read. Changes use the page's own revision.
+	FeatureOrgPageTaskRead = "org_page_task_read"
 )
 
 // HostedFirstTurnMoved is the exact sentence a hosted chat's wire refuses a

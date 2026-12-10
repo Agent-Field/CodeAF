@@ -151,6 +151,9 @@ type WorkstreamPage struct {
 	Kind      string `json:"kind" jsonschema:"enum=overview,enum=page,enum=decisions,enum=spec,enum=runbook,enum=research"`
 	UpdatedAt string `json:"updated_at"`
 	UpdatedBy string `json:"updated_by"`
+	// ReadByJobs controls sharing this page with project tasks. An absent
+	// setting keeps legacy file access and omits the page from shared context.
+	ReadByJobs *bool `json:"read_by_jobs,omitempty"`
 	// Rev counts every change to this one page, so two people changing two
 	// different pages never refuse each other; a page's place in the list is
 	// its order.

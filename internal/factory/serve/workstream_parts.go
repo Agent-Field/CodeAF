@@ -188,6 +188,10 @@ func (h *Handler) createWorkstreamPage(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
+	if body.ReadByJobs != nil && (v.Agent != nil || isBotCall(r)) {
+		h.fail(w, http.StatusForbidden, errTaskPageSharingNeedsPerson.Error())
+		return
+	}
 	now := h.clock().UTC()
 	id, err := cell.NewID(now)
 	if h.failed(w, err) {
@@ -195,7 +199,8 @@ func (h *Handler) createWorkstreamPage(w http.ResponseWriter, r *http.Request) {
 	}
 	page := factory.WorkstreamPage{
 		ID: "pg_" + id, Title: strings.TrimSpace(body.Title), Kind: body.Kind, Parent: body.Parent,
-		UpdatedAt: now.Format(time.RFC3339Nano), UpdatedBy: v.Handle, Rev: 1,
+		ReadByJobs: body.ReadByJobs,
+		UpdatedAt:  now.Format(time.RFC3339Nano), UpdatedBy: v.Handle, Rev: 1,
 	}
 	_, saved, err := h.editPart(ws.ID, v, func(cur *factory.OrgWorkstream, _ factory.OrgWorkstreams) (bool, error) {
 		at := len(cur.Pages)
@@ -230,6 +235,10 @@ func (h *Handler) patchWorkstreamPage(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
+	if body.ReadByJobs != nil && (v.Agent != nil || isBotCall(r)) {
+		h.fail(w, http.StatusForbidden, errTaskPageSharingNeedsPerson.Error())
+		return
+	}
 	pid := r.PathValue("pid")
 	now := h.clock().UTC()
 	var pageRev int
@@ -247,6 +256,9 @@ func (h *Handler) patchWorkstreamPage(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.Kind != nil {
 			p.Kind = *body.Kind
+		}
+		if body.ReadByJobs != nil {
+			p.ReadByJobs = body.ReadByJobs
 		}
 		if body.Parent != nil {
 			if *body.Parent != "" && descends(cur.Pages, *body.Parent, pid) {

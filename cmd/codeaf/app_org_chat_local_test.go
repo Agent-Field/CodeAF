@@ -11,7 +11,7 @@ import (
 // client id binds that one submit, once (a retry with it is refused), and every other submit is untouched.
 func TestARunnerChatTurnIsHeldToItsQuoteOnce(t *testing.T) {
 	q := &provider.QuoteBudget{ID: "tok", Model: "m", USD: 0.01}
-	release := holdTurnQuote(q)
+	release := holdTurnQuote(q, "")
 	defer release()
 	supply := appTurnQuoteContext(nil)
 	ctx, err := supply(context.Background(), "other")

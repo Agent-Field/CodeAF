@@ -237,7 +237,7 @@ func (h *Handler) fireRetryOnFiles(ws factory.OrgWorkstream, t factory.Workstrea
 	if err != nil {
 		return
 	}
-	price, err := h.config.TaskCommentEstimate(ctx, h.orgModelKey(), trigger.Model, q.packet)
+	price, err := h.config.TaskCommentEstimate(ctx, h.orgModelKey(), trigger.Model, q.packet.modelText())
 	if err != nil || price < 0 || math.IsNaN(price) || math.IsInf(price, 0) || price > trigger.CapUSD {
 		return
 	}

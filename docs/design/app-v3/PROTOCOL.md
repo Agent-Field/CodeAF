@@ -850,6 +850,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `project.templates.apply` | `in.projectTemplateApplyParams` | `api.ProjectTemplateResult` |
 | `project.settings_get` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `project.agent_read_scope` | `in.projectAgentScopeParams` | `ProjectAgentReadScope` |
+| `project.task_context` | `in.OrgWorkstreamParams` | `api.ProjectTaskContext` |
 | `project.factory_policy` | `in.projectFactoryPolicyParams` | `ProjectFactoryPolicy` |
 | `project.factory_proofs` | `in.OrgWorkstreamParams` | `ProjectFactoryProofs` |
 | `limits.scope_get` | `in.scopeLimitParams` | `ScopeLimit` |
@@ -3047,6 +3048,23 @@ what is out of its reach (`other_projects`, `your_mail`, `your_calendar`,
 project's agent read scope narrows files, repositories and collections to the
 chosen ones. A project-bound dock uses this conversation; the words are fixed
 and a screen phrases them.
+
+With `org_page_task_read` in hello and the organization's features, a
+project page carries optional `read_by_jobs`. Project creation may set it
+on an initial page. A project editor can change it with
+`factory.org_workstream_page_update` at the page's revision. Older whole-project
+writes preserve a page's setting. A missing value keeps legacy direct file
+access and omits the page from shared task context. An explicit false also
+blocks direct document reads from a task run.
+
+`project.task_context {id}` reads `GET /v1/workstreams/{id}/task-context` as a
+person with project view. It returns `{pages: [{id, title, markdown}]}` with
+only explicitly shared, live pages allowed by the project's inherited agent
+read scope. The Markdown has a shared byte budget. Task packets use the same
+eligibility check. A task-linked runner chat reads these pages before quoting
+and sending. A retry also revalidates the approved packet before starting.
+Automatically shared project pages travel in the current model request and
+are omitted from the recorded input, so the next turn reads the current scope.
 
 THE DECISION CHECK runs in the engine's session, around `ws_task_create` and around
 `ws_task_update` with `state` `done`, whichever door answers them. It calls the door's

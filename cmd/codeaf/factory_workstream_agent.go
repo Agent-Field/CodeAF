@@ -206,7 +206,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 			}
 		}
 		before := agent.Usage().CostUSD
-		events, err := agent.Submit(ctx, turn.Text)
+		events, err := agent.Submit(session.WithProjectTaskContext(ctx, turn.ProjectContext), turn.Text)
 		if err != nil {
 			return serve.AgentTurnEnd{USD: helperUSD}, err
 		}

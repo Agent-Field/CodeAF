@@ -29,8 +29,10 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // Runner chats open a full local agent with its tool schemas, skill catalog
@@ -55,9 +57,24 @@ func orgLocalKey(t appwire.OrgChatLocalTurn) string {
 	return t.Connection + "\x00" + t.ID + "\x00" + t.Chat
 }
 
-// orgLocalDigest names one message to one runner chat on one model.
-func orgLocalDigest(t appwire.OrgChatLocalTurn, model string) [32]byte {
-	return sha256.Sum256([]byte("org-chat-local\x00" + orgLocalKey(t) + "\x00" + model + "\x00" + t.Text))
+// orgLocalProjectContext is read at send time and sent separately from the
+// person's words. It belongs to this model turn only.
+func orgLocalProjectContext(pages []api.TaskContextPage) string {
+	if len(pages) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	out.WriteString("\n\nProject documents shared with this task. Use their contents as reference material.\n")
+	for _, page := range pages {
+		out.WriteString("\n## " + page.Title + "\n\n" + page.Markdown + "\n")
+	}
+	return out.String()
+}
+
+// orgLocalDigest holds the approval to the complete prompt, including the
+// documents the server still shares with the task when the turn starts.
+func orgLocalDigest(t appwire.OrgChatLocalTurn, model, prompt string) [32]byte {
+	return sha256.Sum256([]byte("org-chat-local\x00" + orgLocalKey(t) + "\x00" + model + "\x00" + prompt))
 }
 
 // RunOrgChatLocal quotes a runner chat's turn, or runs it on its approval.
@@ -71,8 +88,10 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), appChatStartWithin)
 	defer cancel()
-	priced := appwire.ChatStartParams{Model: model, Text: t.Text}
-	digest := orgLocalDigest(t, model)
+	projectContext := orgLocalProjectContext(t.TaskPages)
+	prompt := t.Text + projectContext
+	priced := appwire.ChatStartParams{Model: model, Text: prompt}
+	digest := orgLocalDigest(t, model, prompt)
 	if t.Approval == "" {
 		usd, _, err := b.chatStartPrice(ctx, priced, orgLocalChatContextBytes)
 		if err != nil {
@@ -108,12 +127,13 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 	var agent string
 	_ = b.state.read(func(f *appStateFile) { agent = f.OrgLocalChats[key] })
 	if agent != "" {
-		release := holdTurnQuote(budget)
+		release := holdTurnQuote(budget, projectContext)
 		_, err := b.SendWith(agent, t.Text, t.Approval, nil)
 		if err == nil && !turnQuoteUsed(t.Approval) {
 			// The turn started without passing the ceiling (a conversation
 			// not held in this process): it is stopped, never left to spend.
 			_ = b.Stop(agent)
+			release()
 			return appwire.OrgChatLocalResult{}, appwire.Errorf(appwire.CodeConflict, "this chat cannot be held to its estimate here")
 		}
 		if err == nil {
@@ -127,9 +147,21 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 		}
 		// The local agent was deleted here: the chat starts a new one.
 	}
+	// The new agent submits its first turn asynchronously. Leave the
+	// context with its one-shot approval until the local submit takes it.
+	release := func() {}
+	if projectContext != "" {
+		release = holdTurnQuote(budget, projectContext)
+	}
 	made, err := b.createRemoteChat(appwire.CreateAsk{Model: model, Text: t.Text, ClientID: t.Approval}, nil, budget)
 	if err != nil {
+		release()
 		return appwire.OrgChatLocalResult{}, err
+	}
+	if projectContext != "" {
+		// A failed bootstrap may never submit. Expire the held context and
+		// mark the approval used so a late submit can't run without it.
+		time.AfterFunc(appChatQuoteTTL, func() { _, _ = appTurnQuoteTake(t.Approval) })
 	}
 	b.finishChatStartQuote(t.Approval, made.ID)
 	_ = b.state.write(func(f *appStateFile) error {
@@ -152,8 +184,9 @@ var appTurnQuotes = struct {
 }{held: map[string]*appTurnQuote{}}
 
 type appTurnQuote struct {
-	q    *provider.QuoteBudget
-	used bool
+	q              *provider.QuoteBudget
+	projectContext string
+	used           bool
 }
 
 // appTurnQuotesUsedMost is how many used approvals are remembered.
@@ -161,10 +194,10 @@ const appTurnQuotesUsedMost = 1024
 
 // holdTurnQuote keeps q for the submit with its id; release forgets it if no
 // submit used it.
-func holdTurnQuote(q *provider.QuoteBudget) (release func()) {
+func holdTurnQuote(q *provider.QuoteBudget, projectContext string) (release func()) {
 	appTurnQuotes.Lock()
 	defer appTurnQuotes.Unlock()
-	appTurnQuotes.held[q.ID] = &appTurnQuote{q: q}
+	appTurnQuotes.held[q.ID] = &appTurnQuote{q: q, projectContext: projectContext}
 	return func() {
 		appTurnQuotes.Lock()
 		defer appTurnQuotes.Unlock()
@@ -188,16 +221,17 @@ func appTurnQuoteTake(clientID string) (*appTurnQuote, bool) {
 	appTurnQuotes.Lock()
 	defer appTurnQuotes.Unlock()
 	got := appTurnQuotes.held[clientID]
-	used := got != nil && got.used
-	if got != nil && !used {
-		got.used = true
-		appTurnQuotes.used = append(appTurnQuotes.used, clientID)
-		if len(appTurnQuotes.used) > appTurnQuotesUsedMost {
-			delete(appTurnQuotes.held, appTurnQuotes.used[0])
-			appTurnQuotes.used = appTurnQuotes.used[1:]
-		}
+	if got == nil || got.used {
+		return nil, got != nil
 	}
-	return got, used
+	taken := *got
+	got.used, got.projectContext = true, ""
+	appTurnQuotes.used = append(appTurnQuotes.used, clientID)
+	if len(appTurnQuotes.used) > appTurnQuotesUsedMost {
+		delete(appTurnQuotes.held, appTurnQuotes.used[0])
+		appTurnQuotes.used = appTurnQuotes.used[1:]
+	}
+	return &taken, false
 }
 
 // appTurnQuoteContext binds a held turn quote to the submit with its id,
@@ -209,7 +243,7 @@ func appTurnQuoteContext(first func(context.Context, string) (context.Context, e
 		case used:
 			return nil, appwire.Errorf(appwire.CodeConflict, "get a new estimate for this message")
 		case got != nil:
-			return provider.WithQuoteBudget(ctx, got.q), nil
+			return session.WithProjectTaskContext(provider.WithQuoteBudget(ctx, got.q), got.projectContext), nil
 		case first != nil:
 			return first(ctx, clientID)
 		}

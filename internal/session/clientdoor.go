@@ -834,6 +834,7 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	}
 	if purpose == purposeTurn {
 		messages = a.jobAutonomyMessages(messages)
+		messages = projectTaskMessages(ctx, messages)
 	}
 	if !googleData {
 		model = a.modelAfterHealth(ctx, purpose, model, false)

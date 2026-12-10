@@ -335,16 +335,17 @@ func (h *Handler) launchLocked(r pendingRun) error {
 					err = errRetryQuote
 				} else {
 					var files []factory.WorkstreamFile
-					files, err = h.retryRunFiles(ctx, door, r)
+					files, err = h.verifyRetryPacket(ctx, door, r)
 					if err == nil {
-						run.Text = r.retryPacket
+						run.Text, run.ProjectContext = r.retryPacket.message, r.retryPacket.projectContext
 						for _, f := range files {
 							door.usedByTask(ctx, f, ws)
 						}
 					}
 				}
 			} else {
-				run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text)
+				packet, _ := h.taskPacket(ctx, door, task.ID, run.Text)
+				run.Text, run.ProjectContext = packet.message, packet.projectContext
 			}
 		}
 		if err == nil && crewID != "" {
@@ -422,7 +423,9 @@ func (h *Handler) launchLocked(r pendingRun) error {
 	return nil
 }
 
-func (h *Handler) retryRunFiles(ctx context.Context, door *agentDoor, r pendingRun) ([]factory.WorkstreamFile, error) {
+// verifyRetryPacket rechecks what the model would see after admission, since
+// a document can be removed from Files without changing the project revision.
+func (h *Handler) verifyRetryPacket(ctx context.Context, door *agentDoor, r pendingRun) ([]factory.WorkstreamFile, error) {
 	fresh, err := door.Workstream(ctx)
 	if err != nil {
 		return nil, err
@@ -430,12 +433,22 @@ func (h *Handler) retryRunFiles(ctx context.Context, door *agentDoor, r pendingR
 	if fresh.Rev != r.ws.Rev || fresh.ArchivedAt != nil || !door.viewer().canWrite(fresh) {
 		return nil, errRetryQuote
 	}
-	q := taskRetryQuote{ws: fresh.ID, input: api.TaskRetry{FileIDs: r.retryFileIDs}}
+	q := taskRetryQuote{ws: fresh.ID, person: r.starter, input: api.TaskRetry{FileIDs: r.retryFileIDs}}
 	files, err := h.retryFiles(&q)
-	if err == nil && !slices.Equal(q.fileRevs, r.retryFileRevs) {
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(q.fileRevs, r.retryFileRevs) {
 		return nil, errRetryQuote
 	}
-	return files, err
+	packet, err := h.retryPacket(ctx, fresh, r.task, &q)
+	if err != nil {
+		return nil, err
+	}
+	if q.sourceScopeKey != r.retryScopeKey || packet != r.retryPacket {
+		return nil, errRetryQuote
+	}
+	return files, nil
 }
 
 // taskResume is a run to start on a task once its current one has ended.

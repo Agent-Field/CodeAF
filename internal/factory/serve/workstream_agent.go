@@ -75,7 +75,9 @@ type AgentTurn struct {
 	// Turn names this message; Asker is the handle of who sent it.
 	Turn, Asker string
 	Text        string
-	AskContext  string
+	// ProjectContext is shared for the current model turn only.
+	ProjectContext string
+	AskContext     string
 	// Model overrides the configured model for this turn only.
 	Model       string
 	SpendCapUSD float64
@@ -1151,6 +1153,9 @@ type agentDoor struct {
 	// the run makes is stamped from it and what it reads is used by it, so the
 	// task page lists both without the agent having to say so.
 	runTask string
+	// taskContext applies the same read restrictions while preparing a retry,
+	// before a task run exists and without recording reads against the task.
+	taskContext bool
 	// goesOn is set for a task's run that carries on an earlier run's work,
 	// after an answer or a restart: what the task already made counts as
 	// written when the run ends (finishTaskRun).

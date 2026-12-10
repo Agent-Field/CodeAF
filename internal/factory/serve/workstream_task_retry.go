@@ -21,7 +21,7 @@ type taskRetryQuote struct {
 	wsRev            int
 	input            api.TaskRetry
 	fileRevs         []int
-	packet           string
+	packet           taskRunPacket
 	sourceScopeKey   string
 	expires          time.Time
 	triggerID        string
@@ -152,11 +152,19 @@ func (h *Handler) retryFiles(q *taskRetryQuote) ([]factory.WorkstreamFile, error
 	if err != nil {
 		return nil, err
 	}
+	ws, found, err := h.config.Store.Workstream(q.ws)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, errWorkstreamGone
+	}
 	q.fileRevs = make([]int, 0, len(q.input.FileIDs))
 	selected := make([]factory.WorkstreamFile, 0, len(q.input.FileIDs))
 	for _, id := range q.input.FileIDs {
 		f, ok := files[id]
-		if !ok || f.DeletedAt != nil || f.Kind == factory.FileFolder || !scopes.allowsFile(f) {
+		page, _ := pageOf(ws, f.PageID)
+		if !ok || f.DeletedAt != nil || f.Kind == factory.FileFolder || !scopes.allowsFile(f) || taskPageRestricted(page) {
 			return nil, factory.TaskInvalid("each retry input must name a readable file in the project")
 		}
 		q.fileRevs = append(q.fileRevs, f.Rev)
@@ -167,27 +175,27 @@ func (h *Handler) retryFiles(q *taskRetryQuote) ([]factory.WorkstreamFile, error
 
 // retryPacket captures the text before admission. An explicit input must read
 // successfully at the revision seen by the quote, and is rendered only once.
-func (h *Handler) retryPacket(ctx context.Context, ws factory.OrgWorkstream, t factory.WorkstreamTask, q *taskRetryQuote) (string, error) {
-	door := &agentDoor{h: h, id: ws.ID, asker: q.person}
+func (h *Handler) retryPacket(ctx context.Context, ws factory.OrgWorkstream, t factory.WorkstreamTask, q *taskRetryQuote) (taskRunPacket, error) {
+	door := &agentDoor{h: h, id: ws.ID, asker: q.person, taskContext: true}
 	sourceKey, err := door.ProjectSourceSessionKey(ctx)
 	if err != nil {
-		return "", err
+		return taskRunPacket{}, err
 	}
 	q.sourceScopeKey = sourceKey
 	inputs := make([]retryPacketInput, 0, len(q.input.FileIDs))
 	for i, id := range q.input.FileIDs {
 		part, name, rev, err := door.readFilePart(ctx, id, "File: ", " (approved retry input)")
 		if err != nil {
-			return "", factory.TaskInvalid("each retry input must name a readable file in the project")
+			return taskRunPacket{}, factory.TaskInvalid("each retry input must name a readable file in the project")
 		}
 		if rev != q.fileRevs[i] {
-			return "", errRetryQuote
+			return taskRunPacket{}, errRetryQuote
 		}
 		inputs = append(inputs, retryPacketInput{id: id, name: name, part: part})
 	}
 	events, err := h.config.Store.WorkstreamTaskEvents(ws.ID, t.ID)
 	if err != nil {
-		return "", err
+		return taskRunPacket{}, err
 	}
 	var answers []string
 	seen := map[string]bool{}
@@ -224,7 +232,7 @@ func (h *Handler) quoteTaskRetry(w http.ResponseWriter, r *http.Request, ws fact
 	if h.taskRefused(w, h.retryBudget(ws, q.input.CapUSD)) {
 		return
 	}
-	price, ok := h.commentTurnPrice(w, r, commentTurn{model: q.input.Model}, q.packet)
+	price, ok := h.commentTurnPrice(w, r, commentTurn{model: q.input.Model}, q.packet.modelText())
 	if !ok {
 		return
 	}

@@ -64,7 +64,8 @@ func TestADependantStartsWithItsInputsWordsAndTheHandoff(t *testing.T) {
 		t.Fatalf("the task it waits on is not its input: %+v", got.Brief)
 	}
 
-	packet, used := o.h.taskPacket(ctx, d, emailID, "Launch email\n\nWrite the launch email.")
+	packed, used := o.h.taskPacket(ctx, d, emailID, "Launch email\n\nWrite the launch email.")
+	packet := packed.modelText()
 	for _, want := range []string{
 		"Goal: Tell subscribers what 2.4 brings",
 		"- Leads with the shared shopping list",
@@ -86,7 +87,8 @@ func TestADependantStartsWithItsInputsWordsAndTheHandoff(t *testing.T) {
 	macro := work("ws_task_create", `{"title":"Support macro","request":"Write it.",`+brief+`}`)
 	macroID := macro["task"].(map[string]any)["id"].(string)
 	work("ws_task_update", `{"task":"`+macroID+`","waiting_on":["`+relID+`"]}`)
-	packet, _ = o.h.taskPacket(ctx, d, macroID, "Support macro")
+	packed, _ = o.h.taskPacket(ctx, d, macroID, "Support macro")
+	packet = packed.modelText()
 	if !strings.Contains(packet, "recipe import no longer drops fractions") || !strings.Contains(packet, "Its hand-off note: Notes cover") {
 		t.Errorf("a wait added after the task was made is not in its packet:\n%s", packet)
 	}
@@ -96,7 +98,8 @@ func TestADependantStartsWithItsInputsWordsAndTheHandoff(t *testing.T) {
 	big := work("ws_file_create", `{"name":"Research dump","markdown":`+quoteJSON(long)+`}`)
 	bigID := big["file"].(map[string]any)["id"].(string)
 	wide := work("ws_task_create", `{"title":"Summary","request":"Summarise it.",`+brief+`,"inputs":[{"kind":"file","id":"`+bigID+`","why":"what to summarise"}]}`)
-	packet, _ = o.h.taskPacket(ctx, d, wide["task"].(map[string]any)["id"].(string), "Summary")
+	packed, _ = o.h.taskPacket(ctx, d, wide["task"].(map[string]any)["id"].(string), "Summary")
+	packet = packed.modelText()
 	if len(packet) > taskPacketBytes+4<<10 || !strings.Contains(packet, "[Cut here for length. ws_file_read "+bigID) {
 		t.Fatalf("a long input was not cut to the budget: %d bytes", len(packet))
 	}
@@ -132,7 +135,7 @@ func TestAPacketSaysItsDecisionsAndInputsAreCompleteAndCurrent(t *testing.T) {
 		var m struct{ Task struct{ ID string } }
 		_ = json.Unmarshal([]byte(made), &m)
 		packet, _ := o.h.taskPacket(ctx, d, m.Task.ID, "FAQ")
-		return packet
+		return packet.modelText()
 	}
 
 	packet := packetFor([]api.WorkstreamDecision{{Text: "Never mention the price", State: "kept"}})

@@ -58,6 +58,7 @@ type agentCall struct {
 	agent        string
 	chat, turn   string
 	firstRunTask string
+	taskContext  bool
 	bot          string
 	only         []string
 	operator     bool
@@ -98,7 +99,7 @@ func (d *agentDoor) call(ctx context.Context, handler http.HandlerFunc, method, 
 			return nil, err
 		}
 	}
-	call := agentCall{handle: factory.NormalizeHandle(d.asker), operator: d.isCurrentOperator(), agent: d.agentID(), chat: d.chat, turn: d.turn, by: afiBy}
+	call := agentCall{handle: factory.NormalizeHandle(d.asker), operator: d.isCurrentOperator(), agent: d.agentID(), chat: d.chat, turn: d.turn, by: afiBy, taskContext: d.readsForTask()}
 	if !d.goesOn {
 		call.firstRunTask = d.runTask
 	}
@@ -1134,6 +1135,15 @@ func (d *agentDoor) shortcutTarget(ctx context.Context, t factory.FileTarget) (f
 	if i < 0 {
 		return factory.WorkstreamFile{}, factory.OrgWorkstream{}, fmt.Errorf("the file this shortcut shows is gone or out of view")
 	}
+	if d.readsForTask() {
+		scopes, err := d.h.projectReadScopes(t.WS)
+		if err != nil {
+			return factory.WorkstreamFile{}, factory.OrgWorkstream{}, err
+		}
+		if !scopes.allowsFile(list.Files[i]) {
+			return factory.WorkstreamFile{}, factory.OrgWorkstream{}, errProjectSourceRead
+		}
+	}
 	ws, found, err := d.h.config.Store.Workstream(t.WS)
 	if err == nil && !found {
 		err = errWorkstreamGone
@@ -1149,6 +1159,9 @@ func (d *agentDoor) fileContents(f factory.WorkstreamFile, ws factory.OrgWorkstr
 	switch f.Kind {
 	case factory.FileDocument:
 		if p, ok := pageOf(ws, f.PageID); ok {
+			if d.readsForTask() && taskPageRestricted(p) {
+				return nil, errProjectSourceRead
+			}
 			out["markdown"] = p.BodyMD
 			comments, err := d.passageComments(ws.ID, p.ID)
 			if err != nil {

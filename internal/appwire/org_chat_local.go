@@ -3,6 +3,7 @@ package appwire
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -54,6 +55,9 @@ type OrgChatLocalTurn struct {
 	Model      string
 	Text       string
 	Approval   string
+	// TaskPages is the currently shared project context for a chat linked
+	// to a task. It comes from the server and is separate from what was typed.
+	TaskPages []api.TaskContextPage
 }
 
 // OrgChatLocalResult is the estimate, or the local agent the turn runs in.
@@ -74,6 +78,7 @@ type orgChatLocalRow struct {
 	ID    string `json:"id"`
 	RunOn string `json:"run_on"`
 	Model string `json:"model"`
+	Task  string `json:"task"`
 }
 
 // orgChatLocalFence is nil when this computer may run chat's turn now, else
@@ -153,9 +158,21 @@ func init() {
 		if err := orgChatLocalFence(strings.TrimSpace(runner.OrgRunnerID()), row, agent); err != nil {
 			return nil, err
 		}
+		var taskContext api.ProjectTaskContext
+		if row.Task != "" {
+			var features api.Features
+			if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/features"}, &features); err != nil {
+				return nil, err
+			}
+			if slices.Contains(features.Features, api.FeatureOrgPageTaskRead) {
+				if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: path + "/task-context"}, &taskContext); err != nil {
+					return nil, err
+				}
+			}
+		}
 		got, err := runner.RunOrgChatLocal(OrgChatLocalTurn{
 			Connection: conn, ID: strings.TrimSpace(p.ID), Chat: chat,
-			Model: strings.TrimSpace(row.Model), Text: text, Approval: approval,
+			Model: strings.TrimSpace(row.Model), Text: text, Approval: approval, TaskPages: taskContext.Pages,
 		})
 		return &got, err
 	})

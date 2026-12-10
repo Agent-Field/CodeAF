@@ -166,18 +166,18 @@ func (d *agentDoor) ProjectSourceSessionKey(context.Context) (string, error) {
 
 func (d *agentDoor) restrictProjectRead(ws *factory.OrgWorkstream) error {
 	scopes, err := d.h.projectReadScopes(d.id)
-	if err != nil || len(scopes) == 0 {
-		return err
-	}
-	files, err := d.h.foldFiles(*ws)
 	if err != nil {
 		return err
 	}
-	pages := map[string]bool{}
-	for _, file := range files {
-		if file.PageID != "" && file.DeletedAt == nil && scopes.allowsFile(file) {
-			pages[file.PageID] = true
-		}
+	if d.readsForTask() {
+		ws.Pages = slices.DeleteFunc(slices.Clone(ws.Pages), taskPageRestricted)
+	}
+	if len(scopes) == 0 {
+		return nil
+	}
+	pages, err := d.h.liveProjectPages(*ws, scopes)
+	if err != nil {
+		return err
 	}
 	ws.Pages = slices.DeleteFunc(slices.Clone(ws.Pages), func(p factory.WorkstreamPage) bool { return !pages[p.ID] })
 	ws.Sources = slices.DeleteFunc(slices.Clone(ws.Sources), func(s factory.WorkstreamSource) bool {
@@ -185,6 +185,20 @@ func (d *agentDoor) restrictProjectRead(ws *factory.OrgWorkstream) error {
 	})
 	ws.Links = nil
 	return nil
+}
+
+func (h *Handler) liveProjectPages(ws factory.OrgWorkstream, scopes projectReadScopes) (map[string]bool, error) {
+	files, err := h.foldFiles(ws)
+	if err != nil {
+		return nil, err
+	}
+	pages := map[string]bool{}
+	for _, file := range files {
+		if file.PageID != "" && file.DeletedAt == nil && scopes.allowsFile(file) {
+			pages[file.PageID] = true
+		}
+	}
+	return pages, nil
 }
 
 func (d *agentDoor) canReadCanvas(ws factory.OrgWorkstream, id string) bool {

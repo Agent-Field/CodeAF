@@ -71,6 +71,7 @@ func (h *Handler) workstreamRoutes() {
 	h.route("/v1/profile/inbox-marks", map[string]http.HandlerFunc{http.MethodGet: h.inboxMarks, http.MethodPost: h.setInboxMarks})
 	h.route("/v1/work", map[string]http.HandlerFunc{http.MethodGet: h.workHome})
 	h.route("/v1/workstreams/{id}/overview", map[string]http.HandlerFunc{http.MethodGet: h.workOverview})
+	h.read("/v1/workstreams/{id}/task-context", h.projectTaskContext)
 	h.route("/v1/workstreams", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreams, http.MethodPost: h.createWorkstream})
 	h.route("/v1/workstreams/import", map[string]http.HandlerFunc{http.MethodPost: h.importWorkstream})
 	h.route("/v1/workstreams/{id}", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstream, http.MethodPatch: h.patchWorkstream, http.MethodDelete: h.deleteWorkstream})
@@ -397,6 +398,10 @@ func (h *Handler) createWorkstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := input.WorkstreamNew
+	if (v.Agent != nil || isBotCall(r)) && slices.ContainsFunc(body.Pages, func(p factory.WorkstreamPage) bool { return p.ReadByJobs != nil }) {
+		h.fail(w, http.StatusForbidden, errTaskPageSharingNeedsPerson.Error())
+		return
+	}
 	if !h.readCreatePrivacy(w, input.Private, &body.Private, http.StatusUnprocessableEntity) {
 		return
 	}
@@ -685,6 +690,9 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 			cur.ReviewOn = on
 		}
 		if body.Pages != nil {
+			if (v.Agent != nil || isBotCall(r)) && slices.ContainsFunc(*body.Pages, func(p factory.WorkstreamPage) bool { return p.ReadByJobs != nil }) {
+				return nil, errTaskPageSharingNeedsPerson
+			}
 			cur.Pages = stampPages(*body.Pages, before.Pages, v.Handle, now)
 		}
 		if body.Decisions != nil {
@@ -1121,7 +1129,7 @@ func (h *Handler) workstreamRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errWorkstreamGone):
 		h.fail(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errWorkstreamNoWrite), errors.Is(err, errWorkstreamNoGovern), errors.Is(err, errWorkstreamNoFull), errors.Is(err, errNotSteward), errors.Is(err, errWorkstreamNoRename):
+	case errors.Is(err, errWorkstreamNoWrite), errors.Is(err, errWorkstreamNoGovern), errors.Is(err, errWorkstreamNoFull), errors.Is(err, errNotSteward), errors.Is(err, errWorkstreamNoRename), errors.Is(err, errTaskPageSharingNeedsPerson):
 		h.fail(w, http.StatusForbidden, err.Error())
 	case errors.As(err, new(workstreamInvalid)), errors.Is(err, errLinkUnknown):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
@@ -1350,6 +1358,9 @@ func stampPages(next, before []factory.WorkstreamPage, who string, now time.Time
 			// A page's format moves only through its own route
 			// (workstream_page_format.go): a patch never lowers it.
 			out[i].Format = was.Format
+			// Legacy whole-project writes carry no task setting. Only the
+			// page's own revision-guarded patch can change an existing one.
+			out[i].ReadByJobs = was.ReadByJobs
 		}
 		if ok && was.Title == p.Title && was.BodyMD == p.BodyMD && was.Parent == p.Parent && was.Kind == p.Kind {
 			out[i].UpdatedAt, out[i].UpdatedBy = was.UpdatedAt, was.UpdatedBy

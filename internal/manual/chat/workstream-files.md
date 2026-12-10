@@ -112,6 +112,8 @@ Choosing Canvas in the New sheet follows the window you are in. In an organizati
 
 A document shows its kind and change facts above its title. The title appears once, at 22 on 28; document text is 14 on 22. Below the title, facts say what Afi may change and whether tasks can read it. **Tasks can read this** changes that permission where you can edit. The document's actions are in the header’s ⋯ menu, and its tab carries the file's name. Comments on passages work as before. Afi's one box sits below the content, never over the last line.
 
+In an organization project, a document shared with tasks can supply context when a task brief is drafted or a task agent starts. Restrict a document to keep its contents out of those reads. The project's agent read settings can limit even a shared document. Older documents with no setting stay out of automatic task context and keep their existing Files access. Project members keep the same permission to open the document themselves. A task-linked chat on your computer adds the currently shared context when you send. The editable message stays in your own words.
+
 ## Files count and Changed by names
 
 The Files tab and All files heading count the same actual files, including files inside folded folders and inherited files. Folders and the automatically kept Decisions row are navigation, not extra files. Opening a folder does not change the total. Changed by and a document's details use display names, such as Marco and Lena, rather than lower-case handles.

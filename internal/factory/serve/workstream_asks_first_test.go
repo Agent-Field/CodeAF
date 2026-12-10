@@ -48,8 +48,8 @@ func TestAPlanSaysWhoAsksFirstAndTheRunAsks(t *testing.T) {
 		t.Fatalf("asks first reads %v, want only the Discord post (posting)", got)
 	}
 	packet, _ := o.h.taskPacket(ctx, d, post, "Post the notes to Discord")
-	if !strings.Contains(packet, "Rule: "+factory.AsksBeforePublishingRule+". This task involves posting") {
-		t.Errorf("the run is not told to ask before posting:\n%s", packet)
+	if !strings.Contains(packet.modelText(), "Rule: "+factory.AsksBeforePublishingRule+". This task involves posting") {
+		t.Errorf("the run is not told to ask before posting:\n%s", packet.modelText())
 	}
 
 	// A check names the request and the decisions in force.

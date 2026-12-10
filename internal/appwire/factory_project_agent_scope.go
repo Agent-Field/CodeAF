@@ -17,6 +17,11 @@ type projectAgentScopeParams struct {
 }
 
 func init() {
+	const taskContext = "project.task_context"
+	methods[taskContext] = orgMethod[OrgWorkstreamParams, api.ProjectTaskContext](taskContext, func(p OrgWorkstreamParams) (OrgRequest, error) {
+		path, err := orgWorkstreamPath(p.ID)
+		return OrgRequest{Method: http.MethodGet, Path: path + "/task-context"}, err
+	})
 	const name = "project.agent_read_scope"
 	methods[name] = orgMethod[projectAgentScopeParams, api.ProjectAgentReadScope](name, func(p projectAgentScopeParams) (OrgRequest, error) {
 		path, err := orgWorkstreamPath(p.ID)

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 const localWireChat = "ch_01M4NDBP10PKPYCZ4R6N636YJY"
@@ -17,16 +19,26 @@ type localChatEngine struct {
 	local                *string
 	runner               string
 	turn                 *OrgChatLocalTurn
+	task                 string
+	features             []string
+	pages                []api.TaskContextPage
+	contextErr           error
 }
 
 func (e *localChatEngine) FactoryOrgCall(_ context.Context, _ string, req OrgRequest, out any) error {
 	switch {
 	case strings.HasSuffix(req.Path, "/chats"):
-		row, _ := json.Marshal(map[string]any{"chats": []map[string]any{{"id": localWireChat, "run_on": e.runOn, "model": e.model}}})
+		row, _ := json.Marshal(map[string]any{"chats": []map[string]any{{"id": localWireChat, "run_on": e.runOn, "model": e.model, "task": e.task}}})
 		return json.Unmarshal(row, out)
 	case strings.Contains(req.Path, "/agent?chat="+localWireChat):
 		row, _ := json.Marshal(map[string]any{"id": "ws_a", "chat": localWireChat, "cannot": e.cannot, "local_cannot": e.local})
 		return json.Unmarshal(row, out)
+	case req.Path == "/v1/features":
+		*out.(*api.Features) = api.Features{Features: e.features}
+		return nil
+	case strings.HasSuffix(req.Path, "/task-context"):
+		*out.(*api.ProjectTaskContext) = api.ProjectTaskContext{Pages: e.pages}
+		return e.contextErr
 	}
 	return Errorf(CodeNotFound, "no")
 }
@@ -94,4 +106,32 @@ func TestHelloSaysLocalTurnsRun(t *testing.T) {
 		}
 	}
 	t.Fatalf("hello lacks %s", FeatureOrgChatLocalTurns)
+}
+
+func TestOrgTaskChatLoadsCurrentContextBeforeRun(t *testing.T) {
+	e := fenced("")
+	e.task = "task_a"
+	e.features = []string{api.FeatureOrgPageTaskRead}
+	e.pages = []api.TaskContextPage{{ID: "overview", Title: "Overview", Markdown: "No installations."}}
+	send := func(approval string) error {
+		raw, _ := json.Marshal(map[string]string{"connection": "c1", "id": "ws_a", "chat": localWireChat, "text": "My draft", "approval": approval})
+		_, err := methods["factory.org_chat_local_send"].call(e, raw)
+		return err
+	}
+	if err := send(""); err != nil || e.turn == nil || e.turn.Text != "My draft" || len(e.turn.TaskPages) != 1 {
+		t.Fatalf("quote did not keep project context separate from the message: %+v (%v)", e.turn, err)
+	}
+	e.pages = nil
+	if err := send("tok"); err != nil || e.turn == nil || e.turn.Approval != "tok" || len(e.turn.TaskPages) != 0 {
+		t.Fatalf("run kept a revoked document: %+v (%v)", e.turn, err)
+	}
+	e.turn = nil
+	e.contextErr = Errorf(CodeForbidden, "no project access")
+	if err := send("tok"); err == nil || e.turn != nil {
+		t.Fatalf("run ignored the supported server's context denial: %+v (%v)", e.turn, err)
+	}
+	e.features = nil
+	if err := send(""); err != nil || e.turn == nil || len(e.turn.TaskPages) != 0 {
+		t.Fatalf("legacy server did not start without document context: %+v (%v)", e.turn, err)
+	}
 }
