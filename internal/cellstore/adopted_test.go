@@ -50,4 +50,15 @@ func TestAdoptedHeadIsTheHeadUntilTheNextSeal(t *testing.T) {
 	if _, ok := Adopted(c); ok {
 		t.Fatal("an adopted head still counts after a seal")
 	}
+	if err := writeFile(rel(c, ReceiptsDir+"/r3.json"), []byte(`{"V":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	// A background arrival can learn the source's name after a newer seal.
+	if err := AdoptedFrom(c, "renamed tower"); err != nil {
+		t.Fatal(err)
+	}
+	head, err = Head(c)
+	if err != nil || head == nil || head.Turn.ID != "snap-3" {
+		t.Fatalf("Head after updating the source = %+v, %v; want the newer local seal", head, err)
+	}
 }
