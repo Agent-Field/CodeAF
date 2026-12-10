@@ -525,15 +525,28 @@ func (h *Handler) agentCannotOn(ws factory.OrgWorkstream, v wsViewer, chat strin
 }
 
 // localCannot is what stops a turn in a chat run on its person's computer
-// (chat_run_on.go), "" when nothing does: the project's archive and pause and
-// its limits, never the organization's key or runner choice, which that
-// computer does not use. Hello org_chat_run_on_caps.
-func (h *Handler) localCannot(ws factory.OrgWorkstream, person, chat string) string {
+// (chat_run_on.go), "" when nothing does: the project's archive and pause,
+// task eligibility, and spending limits. Hello org_chat_run_on_caps.
+func (h *Handler) localCannot(r *http.Request, ws factory.OrgWorkstream, person, chat string) string {
 	switch {
 	case ws.ArchivedAt != nil:
 		return workstreamArchivedWords
 	case ws.AgentPause != nil:
 		return "This project's agent is paused. Resume it in People and rules to start new work."
+	}
+	const unreadable = "Couldn’t check whether this task chat can start. Try again."
+	meta, ok := readChatMeta(h.chatDir(ws.ID, person, chat))
+	if !ok {
+		return unreadable
+	}
+	if meta.Task != "" {
+		switch err := h.taskChatEligibility(r, ws, person, meta.Task); err {
+		case nil:
+		case errTaskChatMissing, errTaskChatAssignee, errTaskChatBlocked:
+			return err.Error()
+		default:
+			return unreadable
+		}
 	}
 	return h.limitsCannot(ws, person, chat)
 }
@@ -570,7 +583,7 @@ func (h *Handler) limitsCannot(ws factory.OrgWorkstream, person, chat string) st
 }
 
 // agentWire is person's own conversation with ws's agent, as v reads it.
-func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat string, since int) api.WorkstreamAgent {
+func (h *Handler) agentWire(r *http.Request, ws factory.OrgWorkstream, v wsViewer, person, chat string, since int) api.WorkstreamAgent {
 	out := api.WorkstreamAgent{ID: ws.ID, Chat: chat, AgentState: api.AgentState{State: api.AgentIdle}, Entries: []api.AgentEntry{}, Private: true, Sees: api.SeesOf(ws)}
 	if person != "" {
 		h.agentDesk.mu.Lock()
@@ -604,7 +617,7 @@ func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat s
 	if out.Cannot == chatRunsElsewhereWords {
 		// Only the computer the chat runs on reads this, and only while the
 		// pane says it may run there.
-		local := h.localCannot(ws, person, chat)
+		local := h.localCannot(r, ws, person, chat)
 		out.LocalCannot = &local
 	}
 	return out
@@ -626,7 +639,7 @@ func (h *Handler) getWorkstreamAgent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.write(w, http.StatusOK, h.agentWire(ws, v, h.orgActor(r), chat, since))
+	h.write(w, http.StatusOK, h.agentWire(r, ws, v, h.orgActor(r), chat, since))
 }
 
 // postAgentMessage is POST /v1/workstreams/{id}/agent/messages: one person's
@@ -641,7 +654,7 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.write(w, http.StatusAccepted, h.agentWire(ws, v, asker, chat, 0))
+	h.write(w, http.StatusAccepted, h.agentWire(r, ws, v, asker, chat, 0))
 }
 
 // sendAgentMessage is one person's message to ws's agent, in Afi's
@@ -1082,7 +1095,7 @@ func (h *Handler) stopWorkstreamAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if who == "" {
-		h.write(w, http.StatusOK, h.agentWire(ws, v, who, chat, 0))
+		h.write(w, http.StatusOK, h.agentWire(r, ws, v, who, chat, 0))
 		return
 	}
 	seat := agentSeat{ws.ID, who, chat}
@@ -1104,7 +1117,7 @@ func (h *Handler) stopWorkstreamAgent(w http.ResponseWriter, r *http.Request) {
 	if state != nil {
 		h.publishAgent(seat, api.AgentEvent{AgentState: state})
 	}
-	h.write(w, http.StatusOK, h.agentWire(ws, v, who, chat, 0))
+	h.write(w, http.StatusOK, h.agentWire(r, ws, v, who, chat, 0))
 }
 
 // closeAgents stops every answer in flight and waits for them; Close calls it.

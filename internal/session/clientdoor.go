@@ -982,6 +982,9 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	if purpose == purposeTurn && !strings.EqualFold(strings.TrimSpace(service.Source.ID), claudemodel.ID) {
 		ctx, messages, keepProjectReasoning = projectTaskMessages(ctx, messages)
 	}
+	if guard := a.config.ProjectSourceGuard; guard != nil {
+		ctx = provider.WithRequestAttemptCheck(ctx, guard)
+	}
 	response, err := client.CompleteWithMessages(toldItsWindow(ctx), messages, append(options, ai.WithModel(wire))...)
 	if isGoogleRouteRefusal(err) {
 		err = googleRouteRefusal{}

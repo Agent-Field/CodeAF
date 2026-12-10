@@ -3085,6 +3085,9 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		if _, err := projectTaskContext.signed(context.Background()); err != nil {
 			return 0, err
 		}
+		if err := b.keepPrivateTaskChat(id); err != nil {
+			return 0, err
+		}
 	}
 	var firstQuote *provider.QuoteBudget
 	if shown != nil {

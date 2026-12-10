@@ -92,7 +92,9 @@ and automations for team-owned projects. These restrictions apply when a project
 Ordinary project and resource permissions still apply. Team members can read
 the policy alongside capability flags for the resource kinds the server supports.
 Team collections group projects owned by that team. Access follows team
-membership and policy.
+membership and policy. Suggestions skip current members even on large teams.
+The resource picker labels existing rules for items outside its list as
+**saved selection**. You can add another choice and submit both for validation.
 
 ## Organize private chat outputs into a private project
 

@@ -147,9 +147,10 @@ type OrgCanvasOpsParams struct {
 // lease op {t:"lease", frame, actor:"", until:"hand"} (until "" lets go).
 type OrgCanvasApplyParams struct {
 	OrgConn
-	ID      string            `json:"id"`
-	BaseSeq *int64            `json:"base_seq"`
-	Ops     []json.RawMessage `json:"ops"`
+	ID             string            `json:"id"`
+	BaseSeq        *int64            `json:"base_seq"`
+	Ops            []json.RawMessage `json:"ops"`
+	ExpectedSigner string            `json:"expected_signer,omitempty"`
 }
 
 // OrgCanvasVersionParams saves a version.
@@ -368,6 +369,9 @@ func init() {
 			route += "/checked"
 		}
 		body := api.CanvasOpsPost{Ops: p.Ops}
+		if checked {
+			body.ExpectedSigner = p.ExpectedSigner
+		}
 		if p.BaseSeq != nil {
 			body.BaseSeq = *p.BaseSeq
 		}

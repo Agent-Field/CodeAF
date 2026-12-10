@@ -32,11 +32,12 @@ const (
 )
 
 type appChatQuote struct {
-	digest  [32]byte
-	expires time.Time
-	usd     float64
-	cell    string
-	used    bool
+	digest   [32]byte
+	evidence [32]byte
+	expires  time.Time
+	usd      float64
+	cell     string
+	used     bool
 }
 
 type appChatStartReply struct {
@@ -248,6 +249,10 @@ func (b *appBackend) acceptChatStart(ctx context.Context, device string, p appwi
 // A used or expired approval never starts a second chat. A confirmed start
 // can replay its cell for the remaining life of the approval.
 func (b *appBackend) takeChatStartQuote(token string, digest [32]byte) (appChatQuote, error) {
+	return b.takeChatQuote(token, digest, [32]byte{})
+}
+
+func (b *appBackend) takeChatQuote(token string, digest, evidence [32]byte) (appChatQuote, error) {
 	b.chatStartMu.Lock()
 	defer b.chatStartMu.Unlock()
 	quote, ok := b.chatStartQuotes[token]
@@ -256,6 +261,8 @@ func (b *appBackend) takeChatStartQuote(token string, digest [32]byte) (appChatQ
 		return appChatQuote{}, appwire.Errorf(appwire.CodeConflict, "get a new estimate for this message")
 	case quote.used && quote.cell == "":
 		return appChatQuote{}, appwire.Errorf(appwire.CodeUncertain, "this start is pending or could not be confirmed")
+	case !quote.used && quote.evidence != evidence:
+		return appChatQuote{}, appwire.Errorf(appwire.CodeConflict, "get a new estimate for this message")
 	}
 	quote.used = true
 	b.chatStartQuotes[token] = quote
@@ -338,11 +345,15 @@ func (b *appBackend) quoteChatStart(ctx context.Context, device string, p appwir
 // keepChatQuote keeps an estimate of usd for the message digest names, for
 // appChatQuoteTTL, and answers it with its one-use approval.
 func (b *appBackend) keepChatQuote(digest [32]byte, usd float64) (*appwire.ChatStartEstimate, error) {
+	return b.keepChatQuoteWithEvidence(digest, [32]byte{}, usd)
+}
+
+func (b *appBackend) keepChatQuoteWithEvidence(digest, evidence [32]byte, usd float64) (*appwire.ChatStartEstimate, error) {
 	var entropy [16]byte
 	_, _ = rand.Read(entropy[:])
 	token := hex.EncodeToString(entropy[:])
 	now := b.now()
-	quote := appChatQuote{digest: digest, expires: now.Add(appChatQuoteTTL), usd: usd}
+	quote := appChatQuote{digest: digest, evidence: evidence, expires: now.Add(appChatQuoteTTL), usd: usd}
 
 	b.chatStartMu.Lock()
 	defer b.chatStartMu.Unlock()

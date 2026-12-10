@@ -299,7 +299,7 @@ func orgFailure(r appFactoryReply, write bool) error {
 // that tells the desk how to recover. Other conflicts have their own detail.
 func orgContentConflictReason(r appFactoryReply) string {
 	switch reason := orgReason(r); reason {
-	case api.DocReasonSeeded, api.DocReasonReset, api.DocReasonSnapshotNeeded, "stale":
+	case api.DocReasonSeeded, api.DocReasonReset, api.DocReasonSnapshotNeeded, api.CanvasCheckedUnsupported, "caller_changed", "stale":
 		return reason
 	}
 	return ""

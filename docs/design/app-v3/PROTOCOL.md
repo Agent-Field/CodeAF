@@ -3062,8 +3062,11 @@ blocks direct document reads from a task run.
 person with project view. It returns `{pages: [{id, title, markdown}]}` with
 only explicitly shared, live pages allowed by the project's inherited agent
 read scope. The Markdown has a shared byte budget. Task packets use the same
-eligibility check. A task-linked runner chat reads these pages before quoting
-and sending. A retry also revalidates the approved packet before starting.
+eligibility check. A task-linked runner chat binds its quote to the signed-in
+caller and the shared pages. It rechecks that evidence when sending and before
+model dispatch. It drops withdrawn or edited pages during a turn. Newly shared
+or edited pages require another quote. A repeated approval for an already
+accepted message returns the original agent to the same caller.
 Automatically shared project pages travel in the current model request and
 are omitted from the recorded input. Task history is scoped to current page
 restrictions alongside the inherited source allowlists.

@@ -283,9 +283,9 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 	// came back as a timeout.
 	ceiling, _ := c.ceilingFor(request, knobs)
 	httpClient := c.clientFor(c.modelFor(request), stream, ceiling)
-	if observer != nil || knobs.quotedPrice != nil {
-		// A followed redirect is a second paid send that no single Do can see, so
-		// an observed send hands the 3xx back instead (it is then an ordinary error).
+	attemptCheck, _ := ctx.Value(requestAttemptCheckKey{}).(func(context.Context) error)
+	if observer != nil || knobs.quotedPrice != nil || attemptCheck != nil {
+		// A followed redirect would send again without going through this loop's admission checks.
 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	// The address is part of the bound billing door. It changes only for the
@@ -657,6 +657,13 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 		// may have spent the daily allowance while this attempt was queued.
 		if gate := c.config.RouteGate; gate != nil {
 			if err := gate(ctx, c.modelFor(request), callTag(ctx)); err != nil {
+				sharedLimiter.release(false, 0)
+				cancelAttempt()
+				return nil, &AttemptDeniedError{Cause: err}
+			}
+		}
+		if attemptCheck != nil {
+			if err := attemptCheck(ctx); err != nil {
 				sharedLimiter.release(false, 0)
 				cancelAttempt()
 				return nil, &AttemptDeniedError{Cause: err}
@@ -1121,6 +1128,26 @@ type PlanPauseError struct {
 
 type planOverflowGuard struct{ used atomic.Bool }
 type planOverflowGuardKey struct{}
+
+type requestAttemptCheckKey struct{}
+
+// ErrRequestEvidenceChanged is a local refusal to replay no longer current evidence.
+var ErrRequestEvidenceChanged = errors.New("the shared task documents changed while this message was waiting; send it again to use the current documents")
+
+// WithRequestAttemptCheck rechecks a caller's policy immediately before each
+// model transport attempt, including attempts after pacing or reconnection.
+func WithRequestAttemptCheck(ctx context.Context, check func(context.Context) error) context.Context {
+	if before, ok := ctx.Value(requestAttemptCheckKey{}).(func(context.Context) error); ok {
+		after := check
+		check = func(ctx context.Context) error {
+			if err := before(ctx); err != nil {
+				return err
+			}
+			return after(ctx)
+		}
+	}
+	return context.WithValue(ctx, requestAttemptCheckKey{}, check)
+}
 
 // WithPlanOverflowGuard gives every request belonging to one turn the same
 // one-shot billing decision. Repair, relaxation, hedge and model-hop re-entry

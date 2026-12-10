@@ -109,6 +109,25 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller, _ := h.callerHandle(r)
+	var excludedMembers map[string]bool
+	if id := r.URL.Query().Get("exclude_team"); passive && id != "" {
+		if !h.requireVerb(w, h.config.Store != nil) {
+			return
+		}
+		teams, err := h.config.Store.Teams()
+		if h.failed(w, err) {
+			return
+		}
+		index := slices.IndexFunc(teams, func(team store.Team) bool { return team.ID == id })
+		if index == -1 {
+			h.fail(w, http.StatusNotFound, "team not found")
+			return
+		}
+		excludedMembers = make(map[string]bool, len(teams[index].Members))
+		for _, member := range teams[index].Members {
+			excludedMembers[factory.NormalizeHandle(member)] = true
+		}
+	}
 	operator := h.operatorLogin(r)
 	members := h.memberList()
 	known := map[string]bool{}
@@ -158,12 +177,16 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		if !matches(member.Handle, member.Name) {
 			continue
 		}
+		role := memberRole(roles, member.Handle)
+		if excludedMembers != nil && (member.Handle == caller || role != roleMember || excludedMembers[factory.NormalizeHandle(member.Handle)]) {
+			continue
+		}
 		if _, ok := accounts.Find(member.Handle); ok {
 			member.Kind = signInPassword
 		} else if member.Kind == "" {
 			member.Kind = signInGitHub
 		}
-		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: memberRole(roles, member.Handle), You: member.Handle == caller,
+		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: role, You: member.Handle == caller,
 			Operator: member.Handle == operator, Status: personStatus(member.LastSeen, h.now()), Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name, p.AvatarURL = member.Name, member.AvatarURL
 		p.ProfileAppearance = profiles[factory.NormalizeHandle(member.Handle)]
@@ -208,7 +231,7 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	}
 	// Invited links without a bound profile name people before their first sign-in.
 	for _, tok := range h.tokenRows() {
-		if recipient != "" || handle != "" && factory.NormalizeHandle(tok.InvitedLogin) != handle || tok.Revoked || tok.Profile != nil || tok.InvitedLogin == "" || (!tok.Expires.IsZero() && !h.now().Before(tok.Expires)) || known[tok.InvitedLogin] {
+		if excludedMembers != nil || recipient != "" || handle != "" && factory.NormalizeHandle(tok.InvitedLogin) != handle || tok.Revoked || tok.Profile != nil || tok.InvitedLogin == "" || (!tok.Expires.IsZero() && !h.now().Before(tok.Expires)) || known[tok.InvitedLogin] {
 			continue
 		}
 		if !matches(tok.InvitedLogin, tok.InvitedName) {

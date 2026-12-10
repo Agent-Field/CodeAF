@@ -23,10 +23,23 @@ type localChatEngine struct {
 	features             []string
 	pages                []api.TaskContextPage
 	contextErr           error
+	callerChanged        bool
+	switchWhileReading   bool
+}
+
+func (e *localChatEngine) FactoryOrgReadScope(ctx context.Context, _ string) (context.Context, func() error, error) {
+	return ctx, func() error {
+		if e.callerChanged {
+			return Errorf(CodeConflict, "the sign-in changed")
+		}
+		return ctx.Err()
+	}, nil
 }
 
 func (e *localChatEngine) FactoryOrgCall(_ context.Context, _ string, req OrgRequest, out any) error {
 	switch {
+	case req.Path == "/v1/me":
+		return json.Unmarshal([]byte(`{"handle":"test-signer"}`), out)
 	case strings.HasSuffix(req.Path, "/chats"):
 		row, _ := json.Marshal(map[string]any{"chats": []map[string]any{{"id": localWireChat, "run_on": e.runOn, "model": e.model, "task": e.task}}})
 		return json.Unmarshal(row, out)
@@ -38,6 +51,9 @@ func (e *localChatEngine) FactoryOrgCall(_ context.Context, _ string, req OrgReq
 		return nil
 	case strings.HasSuffix(req.Path, "/task-context"):
 		*out.(*api.ProjectTaskContext) = api.ProjectTaskContext{Pages: e.pages}
+		if e.switchWhileReading {
+			e.callerChanged = true
+		}
 		return e.contextErr
 	}
 	return Errorf(CodeNotFound, "no")
@@ -121,7 +137,16 @@ func TestOrgTaskChatLoadsCurrentContextBeforeRun(t *testing.T) {
 	if err := send(""); err != nil || e.turn == nil || e.turn.Text != "My draft" || len(e.turn.TaskPages) != 1 {
 		t.Fatalf("quote did not keep project context separate from the message: %+v (%v)", e.turn, err)
 	}
+	quoted := e.turn
 	e.pages = nil
+	if pages, err := quoted.ReadTaskPages(context.Background()); len(pages) != 0 || err != nil {
+		t.Fatalf("in-turn read kept revoked pages: %+v (%v)", pages, err)
+	}
+	e.callerChanged = true
+	if _, err := quoted.ReadTaskPages(context.Background()); err == nil {
+		t.Fatal("in-turn read accepted a changed sign-in")
+	}
+	e.callerChanged = false
 	if err := send("tok"); err != nil || e.turn == nil || e.turn.Approval != "tok" || len(e.turn.TaskPages) != 0 {
 		t.Fatalf("run kept a revoked document: %+v (%v)", e.turn, err)
 	}
@@ -130,6 +155,12 @@ func TestOrgTaskChatLoadsCurrentContextBeforeRun(t *testing.T) {
 	if err := send("tok"); err == nil || e.turn != nil {
 		t.Fatalf("run ignored the supported server's context denial: %+v (%v)", e.turn, err)
 	}
+	e.contextErr = nil
+	e.switchWhileReading = true
+	if err := send(""); err == nil || e.turn != nil {
+		t.Fatalf("quote combined two sign-ins: %+v (%v)", e.turn, err)
+	}
+	e.switchWhileReading, e.callerChanged = false, false
 	e.features = nil
 	if err := send(""); err != nil || e.turn == nil || len(e.turn.TaskPages) != 0 {
 		t.Fatalf("legacy server did not start without document context: %+v (%v)", e.turn, err)

@@ -207,7 +207,7 @@ func (h *Handler) askOrgAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := api.OrgAgentAsked{Workstream: space.ID, Chat: chat, Agent: api.AgentRef{ID: a.ID, Name: a.Name, Handle: a.Handle}}
-	for _, e := range slices.Backward(h.agentWire(space, v, asker, chat, 0).Entries) {
+	for _, e := range slices.Backward(h.agentWire(r, space, v, asker, chat, 0).Entries) {
 		if e.Kind == api.AgentEntryPerson && e.By == asker {
 			out.Turn = e.Turn
 			break

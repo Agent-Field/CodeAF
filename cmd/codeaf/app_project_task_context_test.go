@@ -162,8 +162,9 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 		!strings.Contains(later, "Start this task.") || !strings.Contains(later, "I can help.") || !strings.Contains(later, "Keep going.") {
 		t.Fatal("the next turn replayed the page or lost the conversation")
 	}
-	if reads.Load() != 5 {
-		t.Fatalf("authorized endpoint reads = %d, want the two preflights and three dispatches", reads.Load())
+	const allowedReads = 6 // two preflights, three logical dispatches, and the wire check for the request with evidence
+	if reads.Load() != allowedReads {
+		t.Fatalf("authorized endpoint reads = %d, want %d", reads.Load(), allowedReads)
 	}
 	refuse := func(text string) {
 		t.Helper()
@@ -177,7 +178,7 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 	}
 	signerChanged.Store(true)
 	refuse("mismatch-before-read")
-	if reads.Load() != 5 {
+	if reads.Load() != allowedReads {
 		t.Fatalf("mismatched signer opened a project read: reads=%d", reads.Load())
 	}
 	signerChanged.Store(false)
@@ -186,7 +187,7 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 	identityUnavailable.Store(false)
 	switchDuringRead.Store(true)
 	refuse("mismatch-during-read")
-	if reads.Load() != 6 || len(requests) != 0 {
+	if reads.Load() != allowedReads+1 || len(requests) != 0 {
 		t.Fatalf("changing the signer during document read reached the model: project reads=%d, model calls=%d", reads.Load(), len(requests))
 	}
 

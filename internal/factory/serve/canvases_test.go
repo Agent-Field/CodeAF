@@ -112,6 +112,36 @@ func TestCheckedCanvasOpsRequiresCurrentSeqAndEditAccess(t *testing.T) {
 	}
 }
 
+func TestCheckedCanvasWriteRefusesChangedSignerAndNamesOlderSidecar(t *testing.T) {
+	o := newWSOrg(t)
+	side := newScriptedCanvas(t, o.st.CanvasRoot(), map[string]string{
+		"viewer_apply_checked": `{"error":{"code":"usage","message":"rpc has no cmd \"viewer_apply_checked\""}}`,
+	})
+	o.h.config.Canvas = side.side
+	o.h.canvasRoutes()
+	const id = "cv_abcdefghijkl"
+	if _, err := o.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+		all[id] = factory.OrgCanvas{ID: id, Owner: factory.WorkstreamOwner{Kind: "person", ID: "santosh"}, CreatedBy: "santosh", CreatedAt: o.h.clock()}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	path := "/v1/canvases/" + id + "/ops/checked"
+	change := ops(`{"t":"meta","key":"title","value":"Reviewed title"}`)
+	change.ExpectedSigner = "abir"
+	var refused struct{ Reason string }
+	o.do(t, "santosh", "POST", path, -1, change, 409, &refused)
+	if refused.Reason != "caller_changed" || len(side.asked("")) != 0 {
+		t.Fatalf("changed signer reached the Canvas service: %+v", refused)
+	}
+	change.ExpectedSigner = "santosh"
+	o.do(t, "santosh", "POST", path, -1, change, 409, &refused)
+	if refused.Reason != api.CanvasCheckedUnsupported || len(side.asked("viewer_apply_checked")) != 1 || len(side.asked("viewer_apply")) != 0 {
+		t.Fatalf("incompatible Canvas service was not handled without fallback: %+v", refused)
+	}
+}
+
 // TWO PEOPLE, ONE CANVAS, DIFFERENT FRAMES: santosh and abir each hold a hand
 // on their own frame and both write at once; each sees the other's ops; a
 // write into the frame the other's hand is on is refused with 409, naming

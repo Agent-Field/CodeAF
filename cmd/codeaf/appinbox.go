@@ -80,9 +80,12 @@ func (t *appInboxTap) Emit(event string, data any) {
 	var opening *appwire.InboxItem
 	if opened, ok := data.(appwire.AskOpened); ok {
 		t.b.noteAsk(opened.Ask)
-		// Store the item before publishing a card the client can answer.
-		item := t.b.inboxOpen(opened.Ask)
-		opening = &item
+		// A private task question is still answered in its conversation. It
+		// never becomes a global Inbox item or a system notification.
+		if !t.b.privateTaskChat(opened.Ask.Agent) {
+			item := t.b.inboxOpen(opened.Ask)
+			opening = &item
+		}
 	}
 	// EVERY agent.changed IS DRESSED ON ITS WAY OUT, whichever road said it:
 	// its crews, its live line, working while a turn runs, and unread. Its
@@ -161,7 +164,9 @@ func (b *appBackend) inboxSaw(event string, data any) {
 
 // inboxOpened adds an ask to the Inbox, or says it again as it now stands.
 func (b *appBackend) inboxOpened(ask appwire.Ask) {
-	b.inboxAdded(b.inboxOpen(ask))
+	if !b.privateTaskChat(ask.Agent) {
+		b.inboxAdded(b.inboxOpen(ask))
+	}
 }
 
 // inboxOpen stores an ask before its card is published.

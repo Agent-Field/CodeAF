@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 	"testing"
@@ -81,5 +82,61 @@ func TestRetryAfterIsSpentOnTheAttemptItWasIssuedFor(t *testing.T) {
 		if delay > maxProviderWait {
 			t.Fatalf("wait %d = %s, longer than the one-minute cap on any single wait", index, delay)
 		}
+	}
+}
+
+func TestRequestAttemptScopeIsRecheckedAfterProviderWait(t *testing.T) {
+	served := 0
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		served++
+		writer.Header().Set("Retry-After", "1")
+		writer.WriteHeader(http.StatusTooManyRequests)
+		_, _ = writer.Write([]byte(`{"error":{"message":"slow down"}}`))
+	})
+	client, err := NewClient(Config{APIKey: "k", BaseURL: "http://provider.test", Model: "sim/model",
+		HTTPClient: handlerClient(handler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := true
+	client.wait = func(context.Context, time.Duration) error {
+		shared = false
+		return nil
+	}
+	ctx := WithRequestAttemptCheck(WithTransientMessages(t.Context()), func(context.Context) error {
+		if !shared {
+			return ErrRequestEvidenceChanged
+		}
+		return nil
+	})
+
+	_, err = client.CompleteWithMessages(ctx, userMessages("held evidence"))
+	if served != 1 || !errors.Is(err, ErrRequestEvidenceChanged) {
+		t.Fatalf("served = %d, error = %v", served, err)
+	}
+	if got := SafeModelError(ctx, err); got != ErrRequestEvidenceChanged {
+		t.Fatalf("the safe error should say how to recover: %v", got)
+	}
+}
+
+func TestRequestsWithAnAttemptScopeDoNotFollowRedirects(t *testing.T) {
+	landed := false
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/elsewhere" {
+			landed = true
+			writer.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(writer, request, "/elsewhere", http.StatusTemporaryRedirect)
+	})
+	client, err := NewClient(Config{APIKey: "k", BaseURL: "http://provider.test", Model: "sim/model",
+		HTTPClient: handlerClient(handler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.wait = func(context.Context, time.Duration) error { return nil }
+	ctx := WithRequestAttemptCheck(t.Context(), func(context.Context) error { return nil })
+	if _, err := client.CompleteWithMessages(ctx, userMessages("held evidence")); err == nil || landed {
+		t.Fatalf("a guarded request followed the redirect: landed = %v, error = %v", landed, err)
 	}
 }

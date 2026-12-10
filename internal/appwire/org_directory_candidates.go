@@ -71,11 +71,11 @@ func init() {
 			return nil, err
 		}
 		defer checkOrgSearchReply(&result, &err, check)
-		return readDirectoryCandidates(ctx, o, conn, query, recipient, nil)
+		return readDirectoryCandidates(ctx, o, conn, query, recipient, "", nil)
 	})
 }
 
-func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, recipient string, excludedHandles []string) (*directoryCandidates, error) {
+func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, recipient, excludedTeam string, excludedHandles []string) (*directoryCandidates, error) {
 	path := "/v1/people"
 	params := url.Values{}
 	if query != "" {
@@ -83,6 +83,9 @@ func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, rec
 	}
 	if recipient != "" {
 		params.Set("recipient", recipient)
+	}
+	if excludedTeam != "" {
+		params.Set("exclude_team", excludedTeam)
 	}
 	if len(params) != 0 {
 		path += "?" + params.Encode()

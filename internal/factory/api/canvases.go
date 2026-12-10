@@ -138,9 +138,13 @@ type CanvasSharesPut struct {
 // CanvasOpsPost is a batch of canvas-core ops written as the caller. BaseSeq
 // is the seq the writer has seen; a conflict answers every record after it.
 type CanvasOpsPost struct {
-	BaseSeq int64             `json:"base_seq"`
-	Ops     []json.RawMessage `json:"ops"`
+	BaseSeq        int64             `json:"base_seq"`
+	Ops            []json.RawMessage `json:"ops"`
+	ExpectedSigner string            `json:"expected_signer,omitempty"`
 }
+
+// CanvasCheckedUnsupported is a reviewed write refused by an older Canvas sidecar.
+const CanvasCheckedUnsupported = "canvas_checked_unsupported"
 
 // CanvasOps is a run of canvas-core op records and the seq they end at.
 type CanvasOps struct {

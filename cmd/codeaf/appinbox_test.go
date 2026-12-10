@@ -12,6 +12,39 @@ import (
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 )
 
+func TestPrivateTaskAskStaysInItsConversationAfterRestart(t *testing.T) {
+	backend, events, agent := workBackend(t, &fakeConversation{})
+	if err := backend.keepPrivateTaskChat(agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Read the durable mark in a fresh app state. The conversation title
+	// deliberately does not carry the neutral name used by the desktop.
+	var remembered bool
+	reopened := &appState{path: backend.state.where()}
+	if err := reopened.read(func(f *appStateFile) { remembered = f.PrivateTaskChats[agent.ID] }); err != nil || !remembered {
+		t.Fatalf("private mark after reopening: %v (%v)", remembered, err)
+	}
+	ask := appwire.Ask{ID: "task-question", Agent: agent.ID, Kind: appwire.AskQuestion, Title: "Confirm the private handoff?"}
+	backend.emit.Emit(appwire.EventAskOpened, appwire.AskOpened{Ask: ask})
+	events.waitFor(t, time.Second, func(_ string, data any) bool {
+		opened, ok := data.(appwire.AskOpened)
+		return ok && opened.Ask.ID == ask.ID
+	})
+	for _, list := range []string{appwire.InboxWaiting, appwire.InboxLater, appwire.InboxDone} {
+		items, counts, err := backend.ListInbox(list, "")
+		if err != nil || len(items) != 0 || counts.Waiting != 0 {
+			t.Fatalf("private question reached %s: %+v, %+v, %v", list, items, counts, err)
+		}
+	}
+	events.mu.Lock()
+	defer events.mu.Unlock()
+	for _, event := range events.data {
+		if item, ok := event.(appwire.InboxAddedEvent); ok && item.Item.Ask.ID == ask.ID {
+			t.Fatal("private question produced a shared Inbox event")
+		}
+	}
+}
+
 // EVERY OPEN ASK IS AN INBOX ITEM with the turns before it; an answer from the
 // Inbox is held and can be taken back, and an answer anywhere else clears the
 // item with its receipt.

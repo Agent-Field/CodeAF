@@ -40,7 +40,8 @@ func init() {
 			if row.ID != team {
 				continue
 			}
-			found, err := readDirectoryCandidates(ctx, o, conn, "", "", row.Members)
+			// Older servers ignore exclude_team; keep filtering their rows locally as well.
+			found, err := readDirectoryCandidates(ctx, o, conn, "", "", team, row.Members)
 			if err == nil {
 				withCallerEvidence(ctx, o, conn, found.People)
 			}

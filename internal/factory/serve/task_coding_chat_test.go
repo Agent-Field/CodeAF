@@ -118,3 +118,43 @@ func TestAnAssigneeCanOpenOnePrivateCodingChatAndShareTheResultOnTheTask(t *test
 		t.Fatalf("the person who handed off the task cannot read its result: %+v, %+v", files, activity)
 	}
 }
+
+func TestTaskCodingChatRechecksEligibilityWithoutClosingHistory(t *testing.T) {
+	o, project := taskOrg(t, "edit")
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	runner := attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	doer := factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}
+	task := o.task(t, "santosh", project, api.TaskCreate{Title: "Build the window", DoneBy: doer})
+	prerequisite := o.task(t, "santosh", project, api.TaskCreate{Title: "Choose a layout", DoneBy: doer})
+	taskPath := project + "/tasks/" + task.ID
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", project+"/chats", -1, api.AgentChatNew{Task: task.ID, RunOn: api.ChatRunOnRunnerPrefix + runner.RunnerID}, 201, &chat)
+	keepContractEntry(t, filepath.Join(o.h.chatDir(task.WS, "santosh", chat.ID), agentEntriesFile),
+		api.AgentEntry{Seq: 1, By: "santosh", Text: "Already saved in the chat."})
+	checkPane := func(want string) {
+		t.Helper()
+		var pane api.WorkstreamAgent
+		o.do(t, "santosh", "GET", project+"/agent?chat="+chat.ID, -1, nil, 200, &pane)
+		if pane.Cannot != api.ChatRunsElsewhereWords || pane.LocalCannot == nil || *pane.LocalCannot != want {
+			t.Fatalf("runner eligibility = %+v; want %q", pane, want)
+		}
+		if len(pane.Entries) != 1 || pane.Entries[0].Text != "Already saved in the chat." {
+			t.Fatalf("runner chat lost existing messages: %+v", pane.Entries)
+		}
+	}
+
+	checkPane("")
+	waits := []string{prerequisite.ID}
+	var changed api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", taskPath, task.Rev, factory.TaskPatch{WaitingOn: &waits}, 200, &changed)
+	checkPane("this task is not ready to work on")
+	done := factory.TaskDone
+	o.do(t, "santosh", "PATCH", project+"/tasks/"+prerequisite.ID, prerequisite.Rev, factory.TaskPatch{State: &done}, 200, nil)
+	checkPane("")
+
+	recipient := factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir"}
+	doer.ID = "abir"
+	o.do(t, "santosh", "PATCH", taskPath, changed.Rev, factory.TaskPatch{Owner: &recipient, DoneBy: &doer}, 200, nil)
+	checkPane("only the assignee can start working on this task with an agent")
+}

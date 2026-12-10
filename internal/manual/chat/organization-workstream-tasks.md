@@ -26,7 +26,10 @@ then send it through the chat's usual estimate and approval. On the same
 computer, the task button reopens that chat. On a different connected computer,
 it opens a separate chat and keeps the earlier conversation on its original
 computer. If an older organization server returns a chat for another computer,
-open it there or update the server and try again.
+open it there or update the server and try again. The chat checks who owns the
+task and whether it is ready before estimating or sending a message. If the
+task has a new assignee or an unfinished prerequisite, you can still read
+your chat history.
 
 The task stays assigned to you. When the work is ready, choose **Open task** in
 the chat, then post a comment with the result and attach any file your teammates

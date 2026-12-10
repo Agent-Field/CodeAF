@@ -41,7 +41,7 @@ func WithProjectTaskContext(ctx context.Context, text string) context.Context {
 }
 
 // WithPrivateProjectTaskContext re-reads the current evidence before each
-// primary model request of an unquoted private task turn. The reader and
+// primary model request of a private or quoted task turn. The reader and
 // its answers are never added to the message or session history.
 func WithPrivateProjectTaskContext(ctx context.Context, read func(context.Context) string) context.Context {
 	if read == nil {
@@ -54,7 +54,16 @@ func projectTaskMessages(ctx context.Context, messages []ai.Message) (context.Co
 	text, _ := ctx.Value(projectTaskContextKey{}).(string)
 	read, _ := ctx.Value(privateProjectTaskContextKey{}).(privateProjectTaskReader)
 	if read != nil {
-		text += read(ctx)
+		current := read(ctx)
+		text += current
+		if current != "" {
+			ctx = provider.WithRequestAttemptCheck(ctx, func(ctx context.Context) error {
+				if read(ctx) != current {
+					return provider.ErrRequestEvidenceChanged
+				}
+				return nil
+			})
+		}
 	}
 	turn, _ := ctx.Value(projectTaskEvidenceTurnKey{}).(*projectTaskEvidenceTurn)
 	if text == "" {

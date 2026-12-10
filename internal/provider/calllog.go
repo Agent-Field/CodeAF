@@ -839,6 +839,9 @@ func SafeModelError(ctx context.Context, err error) error {
 	if err == nil || !transientMessages(ctx) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
+	if errors.Is(err, ErrRequestEvidenceChanged) {
+		return ErrRequestEvidenceChanged
+	}
 	var refusal *APIError
 	if errors.As(err, &refusal) && refusal != nil {
 		safe := *refusal

@@ -471,6 +471,12 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusCreated, api.AgentChat{ID: row.ID, Title: title, State: api.AgentIdle, CreatedAt: at, UpdatedAt: at, Agent: ref, DayCapUSD: body.DayCapUSD, Model: model, RunOn: runOn, Task: task})
 }
 
+var (
+	errTaskChatMissing  = errors.New("the task is no longer in this project")
+	errTaskChatAssignee = errors.New("only the assignee can start working on this task with an agent")
+	errTaskChatBlocked  = errors.New("this task is not ready to work on")
+)
+
 // mayOpenTaskChat checks the handoff on the server before a runner chat can
 // be linked to it. The chat keeps its own access and never takes over the task.
 func (h *Handler) mayOpenTaskChat(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, person, id, runOn string) bool {
@@ -478,25 +484,37 @@ func (h *Handler) mayOpenTaskChat(w http.ResponseWriter, r *http.Request, ws fac
 		h.fail(w, http.StatusUnprocessableEntity, "task work needs a project chat running on your computer")
 		return false
 	}
+	err := h.taskChatEligibility(r, ws, person, id)
+	switch err {
+	case errTaskChatMissing:
+		h.fail(w, http.StatusNotFound, err.Error())
+	case errTaskChatAssignee:
+		h.fail(w, http.StatusForbidden, err.Error())
+	case errTaskChatBlocked:
+		h.fail(w, http.StatusConflict, err.Error())
+	default:
+		return !h.failed(w, err)
+	}
+	return false
+}
+
+func (h *Handler) taskChatEligibility(r *http.Request, ws factory.OrgWorkstream, person, id string) error {
 	tasks, err := h.readTasks(r, ws)
-	if h.failed(w, err) {
-		return false
+	if err != nil {
+		return err
 	}
 	task, found := findTask(tasks, id)
 	if !found {
-		h.fail(w, http.StatusNotFound, "the task is no longer in this project")
-		return false
+		return errTaskChatMissing
 	}
 	if task.Owner.Kind != factory.TaskOwnerPerson || factory.NormalizeHandle(task.Owner.ID) != person {
-		h.fail(w, http.StatusForbidden, "only the assignee can start working on this task with an agent")
-		return false
+		return errTaskChatAssignee
 	}
 	if task.DoneBy.Kind != factory.TaskByPerson || task.ArchivedAt != "" ||
 		(task.State != factory.TaskUpNext && task.State != factory.TaskRunning) || len(factory.UnfinishedWaits(task, tasks)) != 0 {
-		h.fail(w, http.StatusConflict, "this task is not ready to work on")
-		return false
+		return errTaskChatBlocked
 	}
-	return true
+	return nil
 }
 
 // chosenChatSkills checks the skills a chat is started with: each one the
