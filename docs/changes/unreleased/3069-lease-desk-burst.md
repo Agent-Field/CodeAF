@@ -1,7 +1,7 @@
 ---
 kind: fixed
 title: Job bursts hold unavailable Stop checks without spending rounds
-pr: 0
+pr: 3069
 surface: [factory, engine, docs]
 invalidates:
   - "Transient publication confirmation errors previously shared a two-second budget and could fail a step or require Approve again. Requests now use a per-attempt timeout within the caller's deadline, and leased workers retry an unavailable boundary without consuming a round."
