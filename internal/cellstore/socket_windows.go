@@ -35,8 +35,14 @@ func socketFor(bin string) string {
 	if !filepath.IsAbs(temp) || filepath.Dir(temp) == filepath.Clean(temp) || ownedSocketDir(temp) != nil {
 		return ""
 	}
-	socket = filepath.Join(temp, fmt.Sprintf("codeaf-e-%x", sum[:8]), fmt.Sprintf("e-%x.sock", sum[:8]))
-	if filepath.IsAbs(socket) && len(socket) < maxSocketBytes && privateSocketDir(filepath.Dir(socket)) == nil {
+	dir := filepath.Join(temp, fmt.Sprintf("codeaf-e-%x", sum[:8]))
+	socket = filepath.Join(dir, fmt.Sprintf("e-%x.sock", sum[:8]))
+	if len(socket) >= maxSocketBytes {
+		// The private directory already distinguishes the home and build.
+		// Repeating that identity in the filename can exhaust the socket budget.
+		socket = filepath.Join(dir, "e-s.sock")
+	}
+	if len(socket) < maxSocketBytes && privateSocketDir(dir) == nil {
 		return socket
 	}
 	return ""
