@@ -28,19 +28,41 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 	const shared = "Make arrow keys optional."
 	const restricted = "Private budget appendix."
 	var reads atomic.Int32
+	var switchDuringRead atomic.Bool
+	var signerChanged atomic.Bool
+	var identityUnavailable atomic.Bool
 	org := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/workstreams/ws_fixture/task-context" || r.Header.Get("Authorization") != "Bearer owner-fixture-token" {
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer owner-fixture-token" {
 			t.Errorf("unexpected project context request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if reads.Add(1) > 1 {
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": restricted})
-			return
+		switch r.URL.Path {
+		case "/v1/me":
+			if identityUnavailable.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			handle := "first-signer"
+			if signerChanged.Load() {
+				handle = "second-signer"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"handle": handle})
+		case "/v1/workstreams/ws_fixture/task-context":
+			if switchDuringRead.Load() {
+				reads.Add(1)
+				signerChanged.Store(true)
+			} else if reads.Add(1) > 1 {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": restricted})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(api.ProjectTaskContext{Pages: []api.TaskContextPage{{ID: "pg_overview", Title: "Overview", Markdown: shared}}})
+		default:
+			t.Errorf("unexpected project context route: %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
 		}
-		_ = json.NewEncoder(w).Encode(api.ProjectTaskContext{Pages: []api.TaskContextPage{{ID: "pg_overview", Title: "Overview", Markdown: shared}}})
 	}))
 	t.Cleanup(org.Close)
 
@@ -91,7 +113,7 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 		var turn appwire.TurnResult
 		w.must("agents.send", map[string]any{
 			"id": a.ID, "text": text, "client_id": clientID,
-			"project_task_context": map[string]string{"connection": "org_fixture", "workstream_id": "ws_fixture"},
+			"project_task_context": map[string]string{"connection": "org_fixture", "workstream_id": "ws_fixture", "expected_signer": "first-signer"},
 		}, &turn)
 		rec.waitFor(t, 5*time.Second, func(event string, data any) bool {
 			done, ok := data.(appwire.TurnDone)
@@ -125,12 +147,39 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 	if reads.Load() != 2 {
 		t.Fatalf("authorized endpoint reads = %d, want 2", reads.Load())
 	}
+	refuse := func(text string) {
+		t.Helper()
+		_, code, message := w.call("agents.send", map[string]any{
+			"id": a.ID, "text": text, "client_id": text,
+			"project_task_context": map[string]string{"connection": "org_fixture", "workstream_id": "ws_fixture", "expected_signer": "first-signer"},
+		})
+		if code != appwire.CodeConflict || !strings.Contains(message, "signer") {
+			t.Fatalf("unverified signed send = %s %s", code, message)
+		}
+	}
+	signerChanged.Store(true)
+	refuse("mismatch-before-read")
+	if reads.Load() != 2 {
+		t.Fatalf("mismatched signer opened a project read: reads=%d", reads.Load())
+	}
+	signerChanged.Store(false)
+	identityUnavailable.Store(true)
+	refuse("identity-unavailable")
+	identityUnavailable.Store(false)
+	switchDuringRead.Store(true)
+	refuse("mismatch-during-read")
+	if reads.Load() != 3 || len(requests) != 0 {
+		t.Fatalf("changing the signer during document read reached the model: project reads=%d, model calls=%d", reads.Load(), len(requests))
+	}
+
 	saved, err := os.ReadFile(transcript)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(saved), shared) || strings.Contains(string(saved), restricted) ||
-		strings.Contains(string(saved), "owner-fixture-token") || strings.Contains(string(saved), "org_fixture") {
+		strings.Contains(string(saved), "owner-fixture-token") || strings.Contains(string(saved), "org_fixture") ||
+		strings.Contains(string(saved), "mismatch-before-read") || strings.Contains(string(saved), "identity-unavailable") ||
+		strings.Contains(string(saved), "mismatch-during-read") {
 		t.Fatal("the saved conversation carries transient project context")
 	}
 }
@@ -153,13 +202,13 @@ func TestPrivateTaskContextSkipsRemoteAndChecksTheStagedSignIn(t *testing.T) {
 	submits := &appProjectTaskSubmits{}
 	remoteConn := &appConn{Assembled: true, Remote: true, projectTaskSubmits: submits}
 	remoteAgent := &appAgent{live: &appLive{conn: remoteConn}}
-	if read := b.privateProjectContextReader(remoteAgent, ref); read != nil {
-		t.Fatal("a remote conversation captured project credentials")
+	if read, err := b.privateProjectContextReader(remoteAgent, ref); read != nil || err != nil {
+		t.Fatalf("a remote conversation captured project credentials or refused legacy references: %v", err)
 	}
 	localConn := &appConn{Assembled: true, projectTaskSubmits: submits}
 	localAgent := &appAgent{live: &appLive{conn: localConn}}
-	read := b.privateProjectContextReader(localAgent, ref)
-	if read == nil {
+	read, err := b.privateProjectContextReader(localAgent, ref)
+	if read == nil || err != nil {
 		t.Fatal("local context was not captured")
 	}
 	hub.hold("org_fixture", "replacement-token", 0)
@@ -172,7 +221,7 @@ func TestPrivateTaskContextSkipsRemoteAndChecksTheStagedSignIn(t *testing.T) {
 	}
 	defer release()
 	ctx, err := submits.context(appTurnQuoteContext(nil))(context.Background(), id)
-	if err != nil || ctx == nil || read(ctx) != "" || requests.Load() != 0 {
+	if err != nil || ctx == nil || read.read(ctx) != "" || requests.Load() != 0 {
 		t.Fatalf("the pending context used replacement credentials: reads=%d (%v)", requests.Load(), err)
 	}
 }

@@ -13,14 +13,20 @@ const FeatureProjectAgentReadScope = "project_agent_read_scope"
 // ProjectTaskContextRef names a project, using the engine's existing
 // organization sign-in. It contains no page text or credentials.
 type ProjectTaskContextRef struct {
-	Connection   string `json:"connection"`
-	WorkstreamID string `json:"workstream_id"`
+	Connection     string `json:"connection"`
+	WorkstreamID   string `json:"workstream_id"`
+	ExpectedSigner string `json:"expected_signer,omitempty"`
 }
 
 func (p ProjectTaskContextRef) Request() (string, OrgRequest, error) {
 	connection, err := orgSegment("connection", p.Connection)
 	if err != nil {
 		return "", OrgRequest{}, err
+	}
+	if p.ExpectedSigner != "" {
+		if _, err := orgSegment("expected signer", p.ExpectedSigner); err != nil {
+			return "", OrgRequest{}, err
+		}
 	}
 	req, err := projectTaskContextRequest(p.WorkstreamID)
 	return connection, req, err

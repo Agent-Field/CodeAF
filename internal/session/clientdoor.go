@@ -976,10 +976,11 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 		client = guard.Wrap(wire, client)
 	}
 	messages = materializeImageRefs(messages)
+	var keepProjectReasoning func(*ai.Response, string)
 	// Claude Code's working conversation can be saved by its own runner.
 	// Only attach turn-scoped evidence to the transient request transport.
 	if purpose == purposeTurn && !strings.EqualFold(strings.TrimSpace(service.Source.ID), claudemodel.ID) {
-		ctx, messages = projectTaskMessages(ctx, messages)
+		ctx, messages, keepProjectReasoning = projectTaskMessages(ctx, messages)
 	}
 	response, err := client.CompleteWithMessages(toldItsWindow(ctx), messages, append(options, ai.WithModel(wire))...)
 	if isGoogleRouteRefusal(err) {
@@ -996,6 +997,9 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	}
 	if purpose == purposeTurn && (err != nil || response != nil && actual == called) {
 		a.observeModelAvailability(called, service, err)
+	}
+	if err == nil && keepProjectReasoning != nil {
+		keepProjectReasoning(response, actual)
 	}
 	err = provider.SafeModelError(ctx, err)
 	if helper != nil {

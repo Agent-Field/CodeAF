@@ -19,6 +19,7 @@ The list's sections are always in this order: Waiting on you, Waiting on others,
 ## work with an agent on a task assigned to you
 
 On a ready task assigned to you in a project, choose **Work with an agent**.
+This action requires an app and organization server that support task chats.
 WorkAF opens the task's private coding chat on your connected computer. Review
 the opening message, which includes the saved task brief and linked repositories,
 then send it through the chat's usual estimate and approval. On the same

@@ -227,12 +227,30 @@ func WithoutStream(ctx context.Context) context.Context {
 	return context.WithValue(ctx, streamObserverContextKey{}, StreamObserver(nil))
 }
 
+type transientReasoningObserverKey struct{}
+
+// WithTransientReasoningObserver gives one private consumer the continuation
+// material of a transient request. The usual observer sees only its timing.
+func WithTransientReasoningObserver(ctx context.Context, observe StreamObserver) context.Context {
+	return context.WithValue(WithTransientMessages(ctx), transientReasoningObserverKey{}, observe)
+}
+
 func streamObserverFrom(ctx context.Context) StreamObserver {
 	observer, _ := ctx.Value(streamObserverContextKey{}).(StreamObserver)
-	if observer == nil || !transientMessages(ctx) {
+	if !transientMessages(ctx) {
 		return observer
 	}
+	private, _ := ctx.Value(transientReasoningObserverKey{}).(StreamObserver)
+	if observer == nil && private == nil {
+		return nil
+	}
 	return func(event StreamEvent) {
+		if private != nil && (event.Kind == StreamReasoning || event.Kind == StreamReplaced) {
+			private(event)
+		}
+		if observer == nil {
+			return
+		}
 		if event.Kind == StreamReasoning {
 			event.ReasoningRedacted = event.ReasoningRedacted || event.Delta != "" || len(event.ReasoningDetails) > 0
 			event.Delta, event.ReasoningField, event.ReasoningDetails = "", "", nil

@@ -54,6 +54,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
 	"github.com/Agent-Field/codeaf/internal/clientrun"
 	"github.com/Agent-Field/codeaf/internal/clipboard"
@@ -2961,12 +2962,15 @@ func (b *appBackend) sendLocked(a *appAgent, text, clientID string, shown *appSe
 	if opened {
 		b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 	}
-	if turn, handled, err := b.tryFactoryStatus(a, text, clientID, shown); handled {
-		return turn, err
-	}
-	if shown != nil && shown.creation != nil && shown.creation.Team == "" && !shown.queued && shown.from == "" {
-		if turn, handled, err := b.tryFactoryRecovery(a, text, clientID, shown); handled {
+	// A signed task turn must pass the local submit guard before any path can answer it.
+	if shown == nil || shown.projectTaskContext == nil || shown.projectTaskContext.signed == nil {
+		if turn, handled, err := b.tryFactoryStatus(a, text, clientID, shown); handled {
 			return turn, err
+		}
+		if shown != nil && shown.creation != nil && shown.creation.Team == "" && !shown.queued && shown.from == "" {
+			if turn, handled, err := b.tryFactoryRecovery(a, text, clientID, shown); handled {
+				return turn, err
+			}
 		}
 	}
 	return b.startLocked(a, text, clientID, shown)
@@ -3041,7 +3045,7 @@ func (b *appBackend) startLocked(a *appAgent, text, clientID string, shown *appS
 type appTurnStarter func(*appLive, string) (<-chan session.Event, error)
 
 func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *appSending, start appTurnStarter) (uint64, error) {
-	var projectTaskContext appProjectTaskReader
+	var projectTaskContext *appProjectTaskReader
 	if shown != nil && shown.projectTaskContext != nil {
 		projectTaskContext = shown.projectTaskContext
 		// The presentation can be saved for retry. Retain only the regular
@@ -3071,6 +3075,22 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	})
 	if refused != nil {
 		return 0, refused
+	}
+	if projectTaskContext != nil && projectTaskContext.signed != nil {
+		if start != nil || a.hosted != nil || !live.conn.acceptsPrivateProjectContext() {
+			return 0, taskChatSignerChanged()
+		}
+		evidence, err := projectTaskContext.signed(context.Background())
+		if err != nil {
+			return 0, err
+		}
+		check := projectTaskContext.check
+		projectTaskContext.read = func(turn context.Context) string {
+			if turn.Err() != nil || check() != nil {
+				return ""
+			}
+			return evidence
+		}
 	}
 	var firstQuote *provider.QuoteBudget
 	if shown != nil {
@@ -3184,6 +3204,13 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		if err := b.bindBudgetConn(id, live.conn); err != nil {
 			return 0, appEngineError(err)
 		}
+	}
+	if projectTaskContext != nil && projectTaskContext.signed != nil && keptID == "" {
+		fresh, err := cell.NewID(b.now())
+		if err != nil {
+			return 0, appEngineError(err)
+		}
+		keptID = "ptc_" + fresh
 	}
 	var turn uint64
 	var n int

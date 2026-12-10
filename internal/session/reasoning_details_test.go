@@ -103,21 +103,33 @@ func TestPrivateProjectEvidenceReasoningIsNeitherRecordedNorReplayed(t *testing.
 	}
 }
 
-func TestSharedTaskEvidenceReasoningIsNeitherRecordedNorReplayed(t *testing.T) {
+func TestSharedTaskEvidenceReasoningStaysInItsToolTurn(t *testing.T) {
 	const document = "Reviewers use the checklist."
+	const signature = "opaque-tool-signature"
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	client := &scriptedCompleter{steps: []step{
 		func(ctx context.Context, _ []ai.Message) (*ai.Response, error) {
-			provider.EmitReasoning(ctx, "reasoning", document, nil)
+			details := json.RawMessage(`[{"type":"reasoning.encrypted","data":"` + signature + `"}]`)
+			provider.EmitReasoning(ctx, "reasoning", document, details)
 			return toolResponse("list", "ls", `{}`), nil
+		},
+		func(ctx context.Context, _ []ai.Message) (*ai.Response, error) {
+			var continued bool
+			for _, reason := range provider.MessageReasoningFrom(ctx) {
+				continued = continued || reason.Text == document && strings.Contains(string(reason.Details), signature)
+			}
+			if !continued {
+				t.Error("the next tool step lost the continuation")
+			}
+			return textResponse("The directory is empty."), nil
 		},
 		func(ctx context.Context, _ []ai.Message) (*ai.Response, error) {
 			for _, reason := range provider.MessageReasoningFrom(ctx) {
 				if reason.Text != "" || len(reason.Details) != 0 {
-					t.Errorf("the next request replayed hidden task evidence: %+v", reason)
+					t.Error("a new turn replayed the earlier continuation")
 				}
 			}
-			return textResponse("The directory is empty."), nil
+			return textResponse("The status is the same."), nil
 		},
 	}}
 	agent, _ := newTestAgent(t, client, func(config *Config) { config.SessionFile = path })
@@ -131,11 +143,16 @@ func TestSharedTaskEvidenceReasoningIsNeitherRecordedNorReplayed(t *testing.T) {
 			t.Error("hidden task evidence was published in the reasoning stream")
 		}
 	}
+	events, err = agent.Submit(ctx, "Confirm the status.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	collect(t, events)
 	journal, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(journal), document) {
+	if strings.Contains(string(journal), document) || strings.Contains(string(journal), signature) {
 		t.Fatal("the journal retained hidden task evidence")
 	}
 }

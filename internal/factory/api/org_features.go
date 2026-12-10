@@ -33,9 +33,15 @@ const (
 	// server without the word refuses the verb, so a client offers the reply
 	// only when hello and the organization's list both say it.
 	FeatureOrgCanvasReply = "org_canvas_reply"
+	// FeatureOrgCanvasApplyChecked applies edits only at the reviewed canvas
+	// sequence: POST /v1/canvases/{id}/ops/checked (factory.org_canvas_apply_checked).
+	FeatureOrgCanvasApplyChecked = "org_canvas_apply_checked"
 	// FeatureOrgChatPayer is who pays for a chat before anyone types: GET
 	// /v1/me/chat-payer (factory.org_chat_payer).
 	FeatureOrgChatPayer = "org_chat_payer"
+	// FeatureOrgTaskChat is task-linked private runner chats on
+	// POST /v1/workstreams/{id}/chats (factory.org_workstream_chat_new).
+	FeatureOrgTaskChat = "org_task_chat"
 	// FeatureOrgCodingChatProject is the project a chat on the organization's
 	// server is filed in: GET and POST /v1/hosted/sessions/{id}/project
 	// (factory.org_hosted_project, factory.org_hosted_file) and the coding

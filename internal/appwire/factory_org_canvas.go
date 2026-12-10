@@ -268,6 +268,7 @@ func withFactoryOrgCanvasFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreamCanvases)
 		hello = withFeature(hello, FeatureOrgCanvasCommand)
 		hello = withFeature(hello, FeatureOrgCanvasReply)
+		hello = withFeature(hello, api.FeatureOrgCanvasApplyChecked)
 	}
 	return hello
 }

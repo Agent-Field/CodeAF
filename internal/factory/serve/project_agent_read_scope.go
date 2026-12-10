@@ -97,6 +97,10 @@ func validProjectSourceIDs(ids []string) bool {
 type projectReadScopes []*factory.AgentReadScope
 
 func (h *Handler) projectReadScopes(id string) (projectReadScopes, error) {
+	return h.visitProjectReadScopes(id, nil)
+}
+
+func (h *Handler) visitProjectReadScopes(id string, visit func(factory.OrgWorkstream)) (projectReadScopes, error) {
 	var scopes projectReadScopes
 	seen := map[string]bool{}
 	for id != "" {
@@ -110,6 +114,9 @@ func (h *Handler) projectReadScopes(id string) (projectReadScopes, error) {
 		}
 		if !found {
 			return nil, errWorkstreamGone
+		}
+		if visit != nil {
+			visit(ws)
 		}
 		if ws.AgentReadScope != nil {
 			scopes = append(scopes, ws.AgentReadScope)
@@ -147,17 +154,36 @@ func (scopes projectReadScopes) allowsFile(file factory.WorkstreamFile) bool {
 
 // CanReadProjectSource checks the current project and ancestor source policy.
 func (d *agentDoor) CanReadProjectSource(_ context.Context, kind, id string) bool {
-	scopes, err := d.readableProjectScopes()
+	scopes, err := d.readableProjectScopes(nil)
 	return err == nil && scopes.allows(kind, id)
 }
 
-// ProjectSourceSessionKey separates saved context when an allowlist changes.
+// ProjectSourceSessionKey separates saved context when its source permissions change.
 func (d *agentDoor) ProjectSourceSessionKey(context.Context) (string, error) {
-	scopes, err := d.readableProjectScopes()
-	if err != nil || len(scopes) == 0 {
+	var restricted []string
+	var visit func(factory.OrgWorkstream)
+	if d.readsForTask() {
+		visit = func(ws factory.OrgWorkstream) {
+			for _, page := range ws.Pages {
+				if taskPageRestricted(page) {
+					restricted = append(restricted, ws.ID+":"+page.ID)
+				}
+			}
+		}
+	}
+	scopes, err := d.readableProjectScopes(visit)
+	if err != nil || len(scopes) == 0 && len(restricted) == 0 {
 		return "", err
 	}
-	raw, err := json.Marshal(scopes)
+	var policy any = scopes
+	if len(restricted) != 0 {
+		slices.Sort(restricted)
+		policy = struct {
+			Scopes     projectReadScopes `json:"allowlists"`
+			Restricted []string          `json:"restricted_task_pages"`
+		}{scopes, restricted}
+	}
+	raw, err := json.Marshal(policy)
 	if err != nil {
 		return "", err
 	}
@@ -221,7 +247,7 @@ func (d *agentDoor) scopeAllowsTask(scopes projectReadScopes, task factory.Works
 	return err == nil && scopes.allows("repo", itemRepo(job))
 }
 
-func (d *agentDoor) readableProjectScopes() (projectReadScopes, error) {
+func (d *agentDoor) readableProjectScopes(visit func(factory.OrgWorkstream)) (projectReadScopes, error) {
 	ws, found, err := d.h.config.Store.Workstream(d.id)
 	if err != nil {
 		return nil, err
@@ -229,7 +255,7 @@ func (d *agentDoor) readableProjectScopes() (projectReadScopes, error) {
 	if !found || !d.viewer().canSee(ws) {
 		return nil, errWorkstreamGone
 	}
-	return d.h.projectReadScopes(d.id)
+	return d.h.visitProjectReadScopes(d.id, visit)
 }
 
 // stampChatSourceScope binds the chat's prelude to the current source policy.

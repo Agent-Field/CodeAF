@@ -888,6 +888,9 @@ var methods = map[string]method{
 		}
 		contextRef := p.ProjectTaskContext
 		if contextRef != nil {
+			if contextRef.ExpectedSigner != "" && !supportsSignedProjectTaskContext(e) {
+				return nil, Errorf(CodeUnknownMethod, "this engine cannot confirm the task chat's signer")
+			}
 			if !supportsProjectTaskContext(e) {
 				contextRef = nil
 			} else if _, _, err := contextRef.Request(); err != nil {

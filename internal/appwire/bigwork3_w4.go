@@ -1,6 +1,10 @@
 package appwire
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
 
 // FeatureOrgChatRunOn says factory.org_workstream_chat_new takes run_on
 // ("server" or "runner:<id>", one of the caller's own computers) and chat
@@ -8,7 +12,7 @@ import "net/http"
 const FeatureOrgChatRunOn = "org_chat_run_on"
 
 // FeatureOrgTaskChat links a private runner chat to its owner's assigned task.
-const FeatureOrgTaskChat = "org_task_chat"
+const FeatureOrgTaskChat = api.FeatureOrgTaskChat
 
 // Hello words of big-work3 lane w4. Add a line to the hook below for each
 // new word, keyed on the interface the engine must implement.

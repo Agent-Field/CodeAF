@@ -96,6 +96,10 @@ func TestProjectTaskContextSharesAcceptedOverviewAndProtectsOtherDocuments(t *te
 	}
 
 	overview = pageNamed(t, ws, "Overview")
+	sharedHistory, err := door.ProjectSourceSessionKey(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	o.do(t, "santosh", http.MethodPatch, path+"/pages/"+overview.ID, overview.Rev, api.PagePatch{ReadByJobs: &no}, 200, &ws)
 	changed := pageNamed(t, ws, "Overview")
 	if !taskPageRestricted(changed) || changed.BodyMD != accepted {
@@ -103,6 +107,9 @@ func TestProjectTaskContextSharesAcceptedOverviewAndProtectsOtherDocuments(t *te
 	}
 	if file, err := readFile(fileID(overview.ID)); err == nil {
 		t.Fatalf("task read Overview after its permission was removed: %s", file)
+	}
+	if restrictedHistory, err := door.ProjectSourceSessionKey(ctx); err != nil || restrictedHistory == sharedHistory {
+		t.Fatalf("task kept using the transcript from before sharing was revoked: %q, %v", restrictedHistory, err)
 	}
 	o.do(t, "santosh", http.MethodPatch, path+"/pages/"+overview.ID, overview.Rev, api.PagePatch{ReadByJobs: &yes}, 412, nil)
 	o.do(t, "santosh", http.MethodPatch, path+"/pages/"+overview.ID, changed.Rev, api.PagePatch{ReadByJobs: &yes}, 200, &ws)

@@ -102,7 +102,7 @@ func (h *Handler) retryOnFiles(w http.ResponseWriter, r *http.Request) {
 			if _, err := checkTaskRetry(all, q, actor); err != nil {
 				return err
 			}
-			door := &agentDoor{h: h, id: fresh.ID, asker: q.person}
+			door := &agentDoor{h: h, id: fresh.ID, asker: q.person, taskContext: true}
 			q.sourceScopeKey, err = door.ProjectSourceSessionKey(r.Context())
 			if err != nil {
 				return err

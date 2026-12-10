@@ -1561,6 +1561,9 @@ func (b *appBackend) sendMessage(agent string, message appwire.AgentMessage) (ui
 // accepting door knows, on the submission it builds. It is never inferred.
 func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, creation *session.CreationContext) (uint64, *appSending, error) {
 	if _, _, hosted := appwire.ParseHostedAgentID(agent); hosted {
+		if message.ProjectTaskContext != nil && message.ProjectTaskContext.ExpectedSigner != "" {
+			return 0, nil, taskChatSignerChanged()
+		}
 		message.ProjectTaskContext = nil
 		turn, err := b.sendHosted(agent, message)
 		return turn, nil, err
@@ -1578,7 +1581,10 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 	if err != nil {
 		return 0, nil, err
 	}
-	projectContext := b.privateProjectContextReader(a, message.ProjectTaskContext)
+	projectContext, err := b.privateProjectContextReader(a, message.ProjectTaskContext)
+	if err != nil {
+		return 0, nil, err
+	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
 	var kept []appAttach
@@ -1658,7 +1664,7 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 // them instead of the words the engine was given.
 type appSending struct {
 	firstQuote         *provider.QuoteBudget
-	projectTaskContext appProjectTaskReader
+	projectTaskContext *appProjectTaskReader
 	text               string
 	attachments        []appwire.Attachment
 	// mediaNoted travels with the same accepted message through in-process retries.

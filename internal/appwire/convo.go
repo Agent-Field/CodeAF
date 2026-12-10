@@ -197,6 +197,9 @@ type MessageSender interface {
 // for that turn rather than accepting their contents from the caller.
 const FeatureAgentsSendProjectTaskContext = "agents_send_project_task_context"
 
+// FeatureAgentsSendSignedProjectTaskContext verifies the caller's expected signer before accepting the message.
+const FeatureAgentsSendSignedProjectTaskContext = "agents_send_signed_project_task_context"
+
 type projectTaskContextSender interface {
 	MessageSender
 	SupportsProjectTaskContext() bool
@@ -205,6 +208,16 @@ type projectTaskContextSender interface {
 func supportsProjectTaskContext(e Engine) bool {
 	sender, ok := e.(projectTaskContextSender)
 	return ok && sender.SupportsProjectTaskContext()
+}
+
+type signedProjectTaskContextSender interface {
+	projectTaskContextSender
+	SupportsSignedProjectTaskContext() bool
+}
+
+func supportsSignedProjectTaskContext(e Engine) bool {
+	sender, ok := e.(signedProjectTaskContextSender)
+	return ok && sender.SupportsProjectTaskContext() && sender.SupportsSignedProjectTaskContext()
 }
 
 // FeatureTurnClientID is hello's word for an engine whose turn.done names the
@@ -260,6 +273,9 @@ func withMessageReadsFeature(hello Hello, e Engine) Hello {
 	}
 	if supportsProjectTaskContext(e) {
 		hello = withFeature(hello, FeatureAgentsSendProjectTaskContext)
+		if supportsSignedProjectTaskContext(e) {
+			hello = withFeature(hello, FeatureAgentsSendSignedProjectTaskContext)
+		}
 	}
 	if _, ok := e.(MessageSteerer); ok {
 		hello = withFeature(hello, FeatureSteerReads)

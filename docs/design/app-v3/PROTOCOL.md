@@ -3065,15 +3065,19 @@ read scope. The Markdown has a shared byte budget. Task packets use the same
 eligibility check. A task-linked runner chat reads these pages before quoting
 and sending. A retry also revalidates the approved packet before starting.
 Automatically shared project pages travel in the current model request and
-are omitted from the recorded input, so the next turn reads the current scope.
+are omitted from the recorded input. Task history is scoped to current page
+restrictions alongside the inherited source allowlists.
 
 With hello `agents_send_project_task_context`, a private task-origin Afi send
 may include `project_task_context: {connection, workstream_id}` on
 `agents.send`. The engine uses its existing signed-in account to read the
 same scoped endpoint before each primary model request of that turn.
-An unavailable or refused read leaves the ordinary send intact. Project
-document evidence travels only in the current model request. Neither its
-words nor the reference enter the conversation record or a hosted transport.
+With `agents_send_signed_project_task_context`, a client can add
+`expected_signer` to the reference. The engine refuses the send if it
+cannot verify this handle against the active organization credential.
+Reading project documents remains optional. The evidence and model
+continuation remain in memory for the authorized turn. The reference
+and evidence are excluded from the engine journal and hosted transport.
 
 THE DECISION CHECK runs in the engine's session, around `ws_task_create` and around
 `ws_task_update` with `state` `done`, whichever door answers them. It calls the door's
@@ -3139,9 +3143,10 @@ on the workstream, and `owner`/`shares`/`private` beside it are refused),
 `""` takes it out; full on the canvas), `factory.org_canvas_delete`, `factory.org_canvas_snapshot`,
 `factory.org_canvas_ops {since}` → `{seq, ops}`, `factory.org_canvas_apply {base_seq, ops}`
 → `{seq, ops}` (the records written, each stamped `person:<handle>` by the server),
-`factory.org_canvas_apply_checked {base_seq, ops}` → `{seq, ops}` (requires edit
-access and an explicit nonnegative reviewed sequence; a stale sequence
-returns a conflict and leaves the canvas unchanged),
+`factory.org_canvas_apply_checked {base_seq, ops}` → `{seq, ops}` (available with
+`org_canvas_apply_checked` in hello and the organization's features, requires
+edit access and an explicit nonnegative reviewed sequence, returns a conflict
+with reason `stale` if the sequence changed),
 `factory.org_canvas_versions`, `factory.org_canvas_version_create {label?}`,
 `factory.org_canvas_restore {version}` → `{seq, ops}`, `factory.org_canvas_marks` (each
 mark with `by`), `factory.org_canvas_mark_create {mark}`, `factory.org_canvas_shares

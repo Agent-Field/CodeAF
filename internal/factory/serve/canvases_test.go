@@ -101,7 +101,11 @@ func TestCheckedCanvasOpsRequiresCurrentSeqAndEditAccess(t *testing.T) {
 
 	older := ops(`{"t":"patch","id":"n_invite000000","props":{"text":"Start time: 4 pm"}}`)
 	older.BaseSeq = first.Seq
-	o.do(t, "santosh", "POST", path+"/checked", -1, older, 409, nil)
+	var refused struct{ Reason string }
+	o.do(t, "santosh", "POST", path+"/checked", -1, older, 409, &refused)
+	if refused.Reason != "stale" {
+		t.Fatalf("stale checked write should say to review it again, got %q", refused.Reason)
+	}
 	o.do(t, "mia", "GET", path+"?since="+strconv.FormatInt(first.Seq, 10), -1, nil, 200, &log)
 	if log.Seq != kept.Seq || len(log.Ops) != 1 || !strings.Contains(string(log.Ops[0].Op), "Start time: 3 pm") {
 		t.Fatalf("stale checked write changed the shared canvas: %+v", log)

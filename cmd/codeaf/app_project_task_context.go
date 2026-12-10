@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -14,50 +15,97 @@ import (
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
-func (*appBackend) SupportsProjectTaskContext() bool { return true }
+func (*appBackend) SupportsProjectTaskContext() bool       { return true }
+func (*appBackend) SupportsSignedProjectTaskContext() bool { return true }
 
-// The context read is optional. Keep the ordinary send moving when sign-in,
-// permission or connectivity has changed.
 const privateProjectContextWithin = 2 * time.Second
 
-type appProjectTaskReader func(context.Context) string
+type appProjectTaskReader struct {
+	read   func(context.Context) string
+	signed func(context.Context) (string, error)
+	check  func() error
+}
 
-// Capture the signed-in identity before the send can wait on a conversation
-// gate or opener. The live connection is checked again at actual submission.
-func (b *appBackend) privateProjectContextReader(a *appAgent, ref *appwire.ProjectTaskContextRef) appProjectTaskReader {
+func taskChatSignerChanged() error {
+	return appwire.Errorf(appwire.CodeConflict, "could not confirm this task chat’s signer; open Task Afi from the task")
+}
+
+// Capture the credential before the send waits on the conversation gate. A signed send verifies who
+// that credential represents, on both sides of its optional document read, before accepting the turn.
+func (b *appBackend) privateProjectContextReader(a *appAgent, ref *appwire.ProjectTaskContextRef) (*appProjectTaskReader, error) {
 	if ref == nil {
-		return nil
+		return nil, nil
 	}
+	signed := ref.ExpectedSigner
 	local := false
 	b.locked(func() {
 		local = a.liveRemote == nil && (a.live == nil || a.live.conn.acceptsPrivateProjectContext())
 	})
 	if !local {
-		return nil
+		if signed != "" {
+			return nil, taskChatSignerChanged()
+		}
+		return nil, nil
 	}
 	connection, req, err := ref.Request()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	scope, check, err := b.FactoryOrgReadScope(context.Background(), connection)
 	if err != nil {
-		return nil
+		if signed != "" {
+			return nil, taskChatSignerChanged()
+		}
+		return nil, nil
 	}
-	req.MaxAnswer = 2 << 20
-	return func(turn context.Context) string {
-		if turn.Err() != nil {
-			return ""
+
+	read := func(turn context.Context, request appwire.OrgRequest, response any) error {
+		if err := turn.Err(); err != nil {
+			return err
 		}
 		ctx, cancel := context.WithTimeout(scope, privateProjectContextWithin)
 		stop := context.AfterFunc(turn, cancel)
 		defer stop()
 		defer cancel()
+		if err := b.FactoryOrgCall(ctx, connection, request, response); err != nil {
+			return err
+		}
+		if err := check(); err != nil {
+			return err
+		}
+		return turn.Err()
+	}
+	req.MaxAnswer = 2 << 20
+	result := &appProjectTaskReader{check: check, read: func(turn context.Context) string {
 		var response api.ProjectTaskContext
-		if err := b.FactoryOrgCall(ctx, connection, req, &response); err != nil || check() != nil || turn.Err() != nil {
+		if err := read(turn, req, &response); err != nil {
 			return ""
 		}
 		return privateProjectEvidence(response.Pages)
+	}}
+	if signed == "" {
+		return result, nil
 	}
+	verify := func(turn context.Context) error {
+		var who struct {
+			Handle string `json:"handle"`
+		}
+		if err := read(turn, appwire.OrgRequest{Method: http.MethodGet, Path: "/v1/me"}, &who); err != nil || who.Handle != signed {
+			return taskChatSignerChanged()
+		}
+		return nil
+	}
+	result.signed = func(turn context.Context) (string, error) {
+		if err := verify(turn); err != nil {
+			return "", err
+		}
+		evidence := result.read(turn)
+		if err := verify(turn); err != nil {
+			return "", err
+		}
+		return evidence, nil
+	}
+	return result, nil
 }
 
 // Keep the encoded evidence within the existing task context byte budget.
@@ -112,10 +160,10 @@ type appProjectTaskSubmits struct {
 
 type appProjectTaskSubmit struct {
 	clientID string
-	read     appProjectTaskReader
+	read     *appProjectTaskReader
 }
 
-func (p *appProjectTaskSubmits) hold(clientID string, read appProjectTaskReader) func() {
+func (p *appProjectTaskSubmits) hold(clientID string, read *appProjectTaskReader) func() {
 	hold := &appProjectTaskSubmit{clientID: clientID, read: read}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -147,10 +195,16 @@ func (p *appProjectTaskSubmits) context(next func(context.Context, string) (cont
 			return nil, err
 		}
 		hold := p.take(clientID)
-		if hold == nil || provider.QuoteBudgetFrom(ctx) != nil {
+		if hold == nil {
 			return ctx, nil
 		}
-		return session.WithPrivateProjectTaskContext(ctx, hold.read), nil
+		if hold.read.signed != nil && hold.read.check() != nil {
+			return nil, taskChatSignerChanged()
+		}
+		if provider.QuoteBudgetFrom(ctx) != nil {
+			return ctx, nil
+		}
+		return session.WithPrivateProjectTaskContext(ctx, hold.read.read), nil
 	}
 }
 
@@ -158,7 +212,7 @@ func (conn *appConn) acceptsPrivateProjectContext() bool {
 	return conn != nil && conn.projectTaskSubmits != nil && conn.Assembled && !conn.Remote && !conn.Lent && conn.hosted == nil
 }
 
-func (b *appBackend) holdPrivateProjectContext(conn *appConn, clientID string, read appProjectTaskReader) (string, func()) {
+func (b *appBackend) holdPrivateProjectContext(conn *appConn, clientID string, read *appProjectTaskReader) (string, func()) {
 	if read == nil || !conn.acceptsPrivateProjectContext() {
 		return clientID, nil
 	}

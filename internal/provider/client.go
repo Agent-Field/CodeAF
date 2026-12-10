@@ -2698,7 +2698,9 @@ func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body
 	// The header half of cache affinity. Routers that ignore the body field
 	// still honour a session header, and a router that honours neither is
 	// unharmed by an extra one.
-	if key := CacheKeyFrom(ctx); key != "" {
+	key := CacheKeyFrom(ctx)
+	transient := transientMessages(ctx)
+	if key != "" && !transient {
 		httpRequest.Header.Set("X-Session-Affinity", key)
 		// OpenRouter's documented session key makes a successful cold call
 		// sticky too; prompt_cache_key alone waits for an observed cache hit.
@@ -2710,8 +2712,10 @@ func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body
 	// session or a leaf; an auxiliary call with no lineage still gets this
 	// client's own stable one rather than a 400.
 	if c.requiresGoPlanSession() {
-		session := CacheKeyFrom(ctx)
-		if session == "" {
+		session := key
+		if transient {
+			session = fmt.Sprintf("%s-%x", c.sessionID, requestSessionSeq.Add(1))
+		} else if session == "" {
 			session = c.sessionID
 		}
 		httpRequest.Header.Set("x-opencode-session", routingSessionID(session))

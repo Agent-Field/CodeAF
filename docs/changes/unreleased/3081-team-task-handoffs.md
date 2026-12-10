@@ -15,6 +15,8 @@ notifications make it easier to reach the project from the handoff.
 
 Private task Afi turns fetch currently shared project documents at dispatch.
 Automatically attached excerpts also stay out of retained reasoning and local
-provider body logs on organization task runs and runner chats. Checked
+provider body logs on organization task runs and runner chats. Changing page
+read restrictions separates earlier task context from the next run. Checked
 organization Canvas edits require an explicit expected revision and the matching
-Canvas sidecar. A stale edit is rejected without changing the canvas.
+Canvas sidecar. A stale edit is rejected without changing the canvas so it can
+be reviewed again.

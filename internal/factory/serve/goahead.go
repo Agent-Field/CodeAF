@@ -72,6 +72,9 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	// canvas-core beside the store.
 	if h.spacesServed() {
 		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance, api.FeatureOrgChatPayer)
+		if h.config.WorkstreamAgent != nil {
+			out.Features = append(out.Features, api.FeatureOrgTaskChat)
+		}
 		// What a project's pages let each role do (workstream_page_comments.go).
 		out.Features = append(out.Features, api.FeatureOrgPageCommentVerb)
 		// A new project name takes manage (workstreams.go patchAllowed).
@@ -88,7 +91,7 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if h.CanvasesServed() {
-		out.Features = append(out.Features, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply)
+		out.Features = append(out.Features, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply, api.FeatureOrgCanvasApplyChecked)
 	}
 	// The Factory ledger's reads are mounted with the Factory's model door.
 	if fc := h.config.FactoryMeter; fc != nil && fc.state != nil {

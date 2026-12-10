@@ -13,6 +13,10 @@ type projectTaskSendEngine struct {
 
 func (*projectTaskSendEngine) SupportsProjectTaskContext() bool { return true }
 
+type signedProjectTaskSendEngine struct{ projectTaskSendEngine }
+
+func (*signedProjectTaskSendEngine) SupportsSignedProjectTaskContext() bool { return true }
+
 func (e *projectTaskSendEngine) SendMessage(_ string, message AgentMessage) (uint64, error) {
 	e.message = message
 	return 5, nil
@@ -44,5 +48,22 @@ func TestAgentsSendAcceptsOnlyAProjectTaskContextReference(t *testing.T) {
 	_, err = send.call(e, json.RawMessage(`{"id":"afi","text":"Help me","project_task_context":{"connection":"org_fixture","workstream_id":"../private"}}`))
 	if code := codeOf(err); code != CodeBadParams {
 		t.Fatalf("a path rather than a project id got %v", err)
+	}
+}
+
+func TestAgentsSendRequiresExplicitSupportForExpectedProjectSigner(t *testing.T) {
+	raw := json.RawMessage(`{"id":"afi","text":"Follow up","project_task_context":{"connection":"org_fixture","workstream_id":"ws_fixture","expected_signer":"first-signer"}}`)
+	send := methods["agents.send"]
+	legacy := &projectTaskSendEngine{}
+	if _, err := send.call(legacy, raw); codeOf(err) != CodeUnknownMethod || legacy.message.Text != "" {
+		t.Fatalf("legacy engine accepted the signed send: %v", err)
+	}
+	signed := &signedProjectTaskSendEngine{}
+	if !slices.Contains(withMessageReadsFeature(Hello{}, signed).Features, FeatureAgentsSendSignedProjectTaskContext) {
+		t.Fatal("the engine did not advertise signed project support")
+	}
+	if _, err := send.call(signed, raw); err != nil || signed.message.ProjectTaskContext == nil ||
+		signed.message.ProjectTaskContext.ExpectedSigner != "first-signer" {
+		t.Fatalf("signed reference was not passed to the engine: %v", err)
 	}
 }
