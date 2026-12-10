@@ -1,4 +1,3 @@
-// Package localipc provides filesystem support for local interprocess sockets.
 package localipc
 
 import (
