@@ -125,10 +125,6 @@ type Route struct {
 	Provider string
 	Send     string
 	Kind     RouteKind
-	// Preferred marks the plan's default for an unpinned crew seat.
-	Preferred bool `json:",omitempty"`
-	// Cheap marks the plan's model for an unpinned seat under --cheap.
-	Cheap bool `json:",omitempty"`
 	// FailRate is this install's learned chance that the route refuses a
 	// task's first call, zero when nothing is known — a free route then reads
 	// [freeFailPrior].
@@ -215,6 +211,12 @@ const (
 	maxSteps    = 6
 )
 
+// PlanModels names the plan's qualified models for ordinary and cheap work.
+type PlanModels struct {
+	Preferred string
+	Cheap     string
+}
+
 // Request is everything one decision reads.
 type Request struct {
 	Task Task
@@ -229,6 +231,8 @@ type Request struct {
 	Reading *Reading
 	// Candidates are the allowed models reachable on a connected provider.
 	Candidates []Candidate
+	// Plans supplies the model defaults for plans that declare them, by provider.
+	Plans map[string]PlanModels
 	// Pins are the seats the person fixed. A pinned seat always runs its pin.
 	Pins   map[Seat]Pin
 	Effort Effort
@@ -417,6 +421,7 @@ var ErrStrongest = errors.New("this is already the strongest crew the models you
 func Decide(r Request) (Decision, error) {
 	t := forDecision(r.Candidates, r.Learned)
 	t.rescue = r.Rescue
+	t.plans = r.Plans
 	if r.Effort == EffortCheap {
 		t.cheapTolerance = cheapTolerance
 	}
@@ -811,12 +816,14 @@ func pickCrew(t *table, class Class, candidates []Candidate, pins map[Seat]Pin, 
 	if lambda > 0 && class != Bugfix {
 		crew = checkerFirst(t, class, crew, candidates, pins)
 	}
-	for i, pick := range crew {
-		if pick.Pinned || pick.Kind != Plan {
-			continue
-		}
-		if preferred, ok := preferredPlanPick(t, class, pick.Seat, candidates, pick.Provider); ok {
-			crew[i] = preferred
+	if len(t.plans) != 0 {
+		for i, pick := range crew {
+			if pick.Pinned || pick.Kind != Plan {
+				continue
+			}
+			if preferred, ok := preferredPlanPick(t, class, pick.Seat, candidates, pick.Provider); ok {
+				crew[i] = preferred
+			}
 		}
 	}
 	return crew, nil
@@ -825,16 +832,20 @@ func pickCrew(t *table, class Class, candidates []Candidate, pins map[Seat]Pin, 
 // preferredPlanPick uses the selected plan's model for this effort. With no
 // scored candidate, a fixed plan's available model can still seat the role.
 func preferredPlanPick(t *table, class Class, seat Seat, candidates []Candidate, provider string) (Pick, bool) {
+	if len(t.plans) == 0 {
+		return Pick{}, false
+	}
 	for _, candidate := range candidates {
 		if !seatable(seat, candidate) {
 			continue
 		}
 		for _, route := range candidate.Routes {
-			wanted := route.Preferred
+			defaults := t.plans[route.Provider]
+			wanted := defaults.Preferred
 			if t.cheapTolerance > 1 {
-				wanted = route.Cheap
+				wanted = defaults.Cheap
 			}
-			if !wanted || (provider != "" && route.Provider != provider) {
+			if wanted == "" || route.Send != wanted || (provider != "" && route.Provider != provider) {
 				continue
 			}
 			pick := pinned(t, class, seat, Pin{Model: candidate.Model.ID, Provider: route.Provider, Send: route.Send, Kind: route.Kind}, []Candidate{candidate})

@@ -321,7 +321,11 @@ func (h crewHealth) usable(routes []crewroute.Route) []crewroute.Route {
 // crewCandidatesNoticed keeps the automatic candidate set within the person's
 // free-route choice, even when every paid account is out of credit.
 func crewCandidatesNoticed(profileDir string, health crewHealth) ([]crewroute.Candidate, string) {
-	rule, providers, off := CrewAllowedAt(profileDir), CrewProvidersAt(profileDir), CrewProvidersOffAt(profileDir)
+	return crewCandidatesFor(profileDir, health, CrewProvidersAt(profileDir))
+}
+
+func crewCandidatesFor(profileDir string, health crewHealth, providers []CrewProvider) ([]crewroute.Candidate, string) {
+	rule, off := CrewAllowedAt(profileDir), CrewProvidersOffAt(profileDir)
 	facts := crewRouteFacts{free: CrewFreeRoutesAt(profileDir), health: health}
 	candidates := off.Candidates(crewCandidatesWith(rule, providers, facts))
 	if facts.free && len(health.unaffordable) > 0 && onlyFreeRoutes(candidates) {

@@ -1078,8 +1078,6 @@ func crewCandidatesWith(rule crewroute.Allowed, providers []CrewProvider, facts 
 			if !ok {
 				continue
 			}
-			r.Preferred = p.preferred != "" && r.Send == p.Written+"/"+p.preferred
-			r.Cheap = p.cheap != "" && r.Send == p.Written+"/"+p.cheap
 			// A DIRECT ROUTE IS WEIGHED AT ITS OWN PROVIDER'S PRICE, and one
 			// whose provider published none is no route the router may pick:
 			// the catalog's price is another provider's, and says nothing about
@@ -1611,12 +1609,13 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 	// the seat down its ladder inside the task (to a free pool, when nothing
 	// paid is left), costing one refused call. Without the probe an account
 	// topped up would never be asked again.
-	candidates, notice := crewCandidatesNoticed(profileDir, health.probing())
+	candidates, notice := crewCandidatesFor(profileDir, health.probing(), providers)
 	req := crewroute.Request{
 		Task:       ask.Task,
 		Class:      reading.Class,
 		Reading:    &reading,
 		Candidates: candidates,
+		Plans:      crewPlanModels(providers),
 		Pins:       pins,
 		Effort:     ask.Effort,
 		Steps:      day.Offsets[OffsetKey(ask.Repo, reading.Class)],
@@ -1726,11 +1725,31 @@ func resolveCrewPin(pin CrewPin, providers []CrewProvider) (out crewroute.Pin) {
 // A profile with nothing the router can pick answers empty, which is the role
 // ladder's own floor: the model the person is talking to.
 func standingCrewSeat(profileDir string, seat crewroute.Seat) string {
-	d, err := crewroute.Decide(crewroute.Request{Class: crewroute.Other, Candidates: CrewCandidatesAt(profileDir)})
+	providers := CrewProvidersAt(profileDir)
+	candidates, _ := crewCandidatesFor(profileDir, crewHealthAt(profileDir), providers)
+	d, err := crewroute.Decide(crewroute.Request{Class: crewroute.Other, Candidates: candidates, Plans: crewPlanModels(providers)})
 	if err != nil {
 		return ""
 	}
 	return d.Seat(seat).Send
+}
+
+func crewPlanModels(providers []CrewProvider) map[string]crewroute.PlanModels {
+	var plans map[string]crewroute.PlanModels
+	for _, p := range providers {
+		if p.preferred == "" {
+			continue
+		}
+		if plans == nil {
+			plans = make(map[string]crewroute.PlanModels)
+		}
+		models := crewroute.PlanModels{Preferred: p.send(p.ID, p.preferred)}
+		if p.cheap != "" {
+			models.Cheap = p.send(p.ID, p.cheap)
+		}
+		plans[p.ID] = models
+	}
+	return plans
 }
 
 // ── the gate on a tier value ────────────────────────────────────────────────

@@ -893,11 +893,23 @@ func TestCrewProvidersTurnedOff(t *testing.T) {
 	if err := SetCrewProviderOn(dir, "nobody", false); err == nil {
 		t.Fatal("a provider that is not connected was turned off")
 	}
-	// ONLY OPENROUTER ON, AND ONLY IT SERVES: every offer is still served.
+	// The flagship is absent from the shared listing, so its plan-only offer
+	// stays visible but cannot be served with the direct provider turned off.
+	foundFlagship := false
 	for _, offer := range CrewOffersAt(dir) {
+		if offer.Model.ID == "z-ai/glm-5.4" {
+			foundFlagship = true
+			if offer.Served || offer.Allowed {
+				t.Error("the plan-only flagship stayed available with its provider off")
+			}
+			continue
+		}
 		if !offer.Served {
 			t.Errorf("%s reads unserved while openrouter is on", offer.Model.ID)
 		}
+	}
+	if !foundFlagship {
+		t.Error("the plan-only flagship disappeared when its provider was turned off")
 	}
 	if err := RestoreCrewState(dir, before); err != nil {
 		t.Fatal(err)
