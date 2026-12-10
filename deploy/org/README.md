@@ -230,7 +230,8 @@ has to pair it. When it registers it also starts its AgentField node.
   access (below). Its git and GitHub calls go through the job's git door and GitHub API door on the server, with that
   member's own GitHub access, for the job's own repository only, and each call is recorded for admins and that member.
   The runner holds no GitHub token, and neither does the pinned SWE-AF in a job: it takes the job's doors. The pinned
-  PR-AF still uses the stack's `GH_TOKEN` until it accepts them. [docs/organizations.md](../../docs/organizations.md#where-factory-jobs-run) has the details.
+  PR-AF still uses the stack's `GH_TOKEN` until it accepts them.
+  [docs/organizations.md](../../docs/organizations.md#where-factory-jobs-run) has the details.
 - **A member with no GitHub access is asked, not failed.** Their job waits in Needs you with "This job runs as you on the
   organization's server, and you have no GitHub access there yet." Only they can answer. A yes once they have signed in
   with GitHub or added their access sends the job back to the queue; a no stops it.
@@ -923,7 +924,8 @@ Pick one; the table's Root Directory and Dockerfile Path are the same for all th
 | `modelstub` (keyless only) | `/deploy/org` | `modelstub.Dockerfile` | none | `STUB_DELAY=2s`; then on `runner`, `swe-af`, `pr-af` and `codeaf` set `CODEAF_BASE_URL=http://${{modelstub.RAILWAY_PRIVATE_DOMAIN}}:8890/api/v1` and `OPENROUTER_API_KEY=stub-key`, on `runner`, `pr-af` and `sessionhost` the model variables to `stub/scripted` (`ORG_MODEL`, `PR_AF_MODEL`, `CODEAF_SESSIONHOST_MODEL`; SWE-AF: `SWE_DEFAULT_MODEL=openrouter/stub/scripted`), on `codeaf` also `CODEAF_HOSTED_MODEL_UPSTREAM=http://${{modelstub.RAILWAY_PRIVATE_DOMAIN}}:8890/api/v1` and `CODEAF_HOSTED_MODEL_KEY=stub-key`. For the self-test below, `swe-af` also takes `SMOKE_FIXTURE_REPO=/workspaces/smoke-fixture`. |
 
 For real work, also set `GH_TOKEN=...` on `pr-af` (it lets PR-AF clone private repositories, as in "What you need"; the
-keyless test needs none). `swe-af` needs none for factory jobs: their SWE-AF steps go through the job's doors. The `runner` takes no GitHub token: a member's job reaches
+keyless test needs none). `swe-af` needs none for factory jobs: their SWE-AF steps go through the job's doors.
+The `runner` takes no GitHub token: a member's job reaches
 GitHub through the server with that member's own access ("Where jobs run"). People's own GitHub access for hosted chats is not a variable: each
 person stores theirs on the server (see "Keys, spend and git").
 
