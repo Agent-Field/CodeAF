@@ -557,6 +557,13 @@ var settingUI = map[string]settingMeta{
 			"the one codeaf ships with.",
 	},
 
+	// ── Privacy ─────────────────────────────────────────────────────────────
+	// Label and description come from the registry's own presentation, which
+	// already files this switch under Privacy.
+	config.KeyAfiMailTriage: {
+		tab: tabPrivacy, widget: widgetToggle,
+	},
+
 	// ── Display ─────────────────────────────────────────────────────────────
 	config.KeyHistoryEnabled: {
 		tab: tabDisplay, label: "input history", widget: widgetToggle,
