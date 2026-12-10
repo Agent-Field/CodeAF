@@ -71,7 +71,6 @@ func TestHandedOffReadingRowsCloseBeforeTheChatContinues(t *testing.T) {
 		io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	t.Cleanup(server.Close)
-	defer close(release)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	agent, err := session.New(session.Config{
@@ -81,7 +80,15 @@ func TestHandedOffReadingRowsCloseBeforeTheChatContinues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = agent.Close(); session.StopUsageWriter(session.UsageLedgerPath()) })
+	ledger := session.UsageLedgerPath()
+	t.Cleanup(func() {
+		if err := agent.Close(); err != nil {
+			t.Error(err)
+		}
+		if !session.StopUsageWriter(ledger) {
+			t.Error("usage writer did not stop before fixture cleanup")
+		}
+	})
 	events, err := agent.Submit(ctx, "Compare three files and report what they share.")
 	if err != nil {
 		t.Fatal(err)
@@ -89,11 +96,21 @@ func TestHandedOffReadingRowsCloseBeforeTheChatContinues(t *testing.T) {
 	a := placeApp(t)
 	a.state = stateWorking
 	boundaries := map[string][]session.EventKind{}
+	continued := false
 	for {
 		select {
 		case ev, open := <-events:
 			if !open {
-				t.Fatal("chat ended before continuing after the handoff")
+				if !continued {
+					t.Fatal("chat ended before continuing after the handoff")
+				}
+				return
+			}
+			if ev.Kind == session.EventError {
+				t.Fatalf("chat failed during the handoff test: %v", ev.Err)
+			}
+			if continued {
+				continue
 			}
 			a.feed.ingest(ev)
 			if strings.HasPrefix(ev.CallID, "sweep-") {
@@ -124,9 +141,15 @@ func TestHandedOffReadingRowsCloseBeforeTheChatContinues(t *testing.T) {
 			if seen != 3 {
 				t.Fatalf("saw %d intercepted rows, want 3", seen)
 			}
-			return
+			// The assertions run during the reply. Let the turn finish before
+			// fixture cleanup can remove files still in use by the session.
+			continued = true
+			close(release)
 		case <-ctx.Done():
-			t.Fatal("handoff did not return before the deadline")
+			if continued {
+				t.Fatal("chat did not finish after the reply was released")
+			}
+			t.Fatalf("handoff did not return before the deadline: chat requests=%d, tool events=%v", chatCalls.Load(), boundaries)
 		}
 	}
 }
