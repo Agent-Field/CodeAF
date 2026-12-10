@@ -1,7 +1,7 @@
 ---
 kind: added
 title: codeaf usage reads Z.ai Team Plan seats
-pr: 0
+pr: 3079
 surface: [chat]
 ---
 
