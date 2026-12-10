@@ -8,7 +8,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
-// FeatureOrgTeamTeammates advertises directory suggestions for an empty team.
+// FeatureOrgTeamTeammates advertises directory suggestions for a team.
 const FeatureOrgTeamTeammates = "org.teams.teammates"
 
 func init() {
@@ -40,11 +40,11 @@ func init() {
 			if row.ID != team {
 				continue
 			}
-			if len(row.Members) != 0 {
-				return &directoryCandidates{People: []directoryCandidate{}}, nil
-			}
 			found, err := readDirectoryCandidates(ctx, o, conn, "", "")
 			if err == nil {
+				found.People = slices.DeleteFunc(found.People, func(person directoryCandidate) bool {
+					return slices.Contains(row.Members, person.Handle)
+				})
 				withCallerEvidence(ctx, o, conn, found.People)
 			}
 			return found, err

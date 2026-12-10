@@ -64,6 +64,12 @@ You join an organization with the invite link its operator sent you; there is no
 
 After that the organization has its own window: switch to it with the switcher, where **Personal** stays your own computer's account. Everything you make in the organization belongs to the organization, its chats run on its server, and a chat is private to you until you share it. The invite link works once, for one person, and an expired or used one says so in a sentence: ask the operator for a new one. See [Chats that run on the organization's server](organization-hosted-sessions.md) for what runs where and who can see it.
 
+## Add or remove a member of an organization team
+
+In **Work › Teams**, the organization's operator can open a team and use **Add members** or the **Remove** action on a member's row. Removing a teammate ends the access they had through that team. They can still sign in to the organization and use anything shared with them separately.
+
+When the operator adds you, **Afi › For you › Following** shows **Added to** and the team's name. Use **Open the team** to see its members and work. Each new membership sends one notice, including when the operator adds you back after a removal.
+
 ## host an organization for my team — Docker Compose, Railway, and where the operator's guide is
 
 An organization is a server someone runs, and the public repository has everything to run one yourself. `deploy/org/` holds one Docker Compose file that starts the organization server, the AgentField control plane and the two agents that build an issue into a pull request and review one, plus an optional machine for hosted chats. `docs/organizations.md` says what an organization is, what runs where and who can see what, with a ten-minute path from nothing to a first hosted chat, and `deploy/org/README.md` is the operator's walkthrough: HTTPS, backups, upgrades, the published images and Railway.

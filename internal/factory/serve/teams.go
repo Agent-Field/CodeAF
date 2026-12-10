@@ -275,18 +275,23 @@ func (h *Handler) addTeamMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	joined := false
 	saved, err := h.changeTeam(id, func(_ []store.Team, t *store.Team) error {
 		if !slices.Contains(t.Members, handle) {
 			t.Members = append(t.Members, handle)
 			sort.Strings(t.Members)
+			joined = true
 		}
 		return nil
 	})
 	if h.teamFailed(w, err) {
 		return
 	}
-	h.recordTeam(r, id, "added to team", "@"+handle)
-	h.teamChanged(r, id)
+	if joined {
+		h.recordTeam(r, id, "added to team", "@"+handle)
+		h.keepTeamJoinActivity(r, saved, handle)
+		h.teamChanged(r, id)
+	}
 	h.write(w, http.StatusOK, saved)
 }
 

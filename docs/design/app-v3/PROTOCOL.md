@@ -3273,7 +3273,8 @@ page backward, send the last notification’s millisecond timestamp and ID toget
 while preserving its history. `notices` records newly observed, accessible sources
 for the same profile; a notice dated more than a day ahead of the server's clock is
 refused with the rest of its batch, because it would never age out. Notification IDs make
-retries idempotent. The server keeps a
+retries idempotent. Each new team membership writes one notice for the person added,
+with a `team` target. The server keeps a
 notice for 90 days: a first-page read forgets older ones for everyone, read or not,
 then looks through the reader's tasks for news no write recorded (a Factory job's task)
 and writes only what the history does not hold yet. Its cost follows the number of
