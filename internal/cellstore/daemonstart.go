@@ -135,8 +135,7 @@ func launch(d Daemon) (<-chan struct{}, error) {
 		return nil, err
 	}
 	sealInheritedDescriptors()
-	cmd := exec.Command(bin, "serve", "--socket", d.Socket, "--idle-minutes", idleFlag()) //codeaf:plumbing starts the engine's long-lived daemon
-	configureDaemonCommand(cmd)
+	cmd := daemonCommand(bin, d)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start engine daemon: %w", err)
 	}
@@ -152,6 +151,17 @@ func launch(d Daemon) (<-chan struct{}, error) {
 		daemonExits.CompareAndDelete(d.Socket, (<-chan struct{})(exited))
 	}()
 	return exited, nil
+}
+
+// daemonCommand builds the engine daemon's command. The daemon outlives the
+// run that starts it, so it works from its socket's folder instead of
+// inheriting the caller's: on Windows a process whose working folder is a task
+// folder keeps that folder from being deleted for as long as the daemon lives.
+func daemonCommand(bin string, d Daemon) *exec.Cmd {
+	cmd := exec.Command(bin, "serve", "--socket", d.Socket, "--idle-minutes", idleFlag()) //codeaf:plumbing starts the engine's long-lived daemon
+	cmd.Dir = filepath.Dir(d.Socket)
+	configureDaemonCommand(cmd)
+	return cmd
 }
 
 // startWait is how long a freshly started daemon has to begin listening.
