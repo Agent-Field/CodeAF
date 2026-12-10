@@ -1367,7 +1367,8 @@ Spending lists each background call by its role (`title`, `reflex`, `router`,
 
 ## Which model sorts and summarizes Gmail — Afi mail triage and the afi role
 
-**Afi mail triage** is off until you turn it on in the desktop app's Settings.
+**Afi mail triage** is off until you turn it on in the desktop app's Settings
+or in **Settings → Privacy** in terminal chat.
 When it is on and Google is connected, Afi sends new mail's sender, recipients,
 subject and text to the `afi` role's model through OpenRouter or your local
 model to sort and summarize it. The brain's status names the model in use.
