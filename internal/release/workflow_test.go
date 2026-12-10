@@ -478,3 +478,92 @@ func TestRelayPipelineTouchesOnlyChannelFabricWorkers(t *testing.T) {
 		}
 	}
 }
+
+// A DEV RELEASE THE ORGANIZATION STACK PINS OUTLIVES THE CHANNEL'S RETENTION.
+// deploy/org's Dockerfiles download the codeaf their `ARG CODEAF_RELEASE=` line
+// names and check fixed checksums, so the prune loop that deletes expired tags
+// must skip that one and still delete every other. org images went red when
+// dev-20261124-3791ee6467c7 aged out. This runs the workflow's own loop under
+// the Publish step's shell options with a stand-in gh that records each delete.
+func TestPruneKeepsTheReleaseDeployOrgPins(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not on PATH")
+	}
+	raw, err := os.ReadFile(filepath.Join(repositoryRoot(t), ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := regexp.MustCompile(`(?ms)^[ \t]+pinned=\$\(.*?^[ \t]+done < expired-tags\.txt$`).FindString(string(raw))
+	if loop == "" {
+		t.Fatal("release.yml has no prune loop that reads deploy/org's pins before deleting expired tags")
+	}
+	cases := []struct {
+		name    string
+		pins    map[string]string
+		deleted []string
+	}{
+		{
+			name:    "two images pin one release",
+			pins:    map[string]string{"swe-af.Dockerfile": "dev-pinned", "pr-af.Dockerfile": "dev-pinned"},
+			deleted: []string{"dev-old-a", "dev-old-b"},
+		},
+		{
+			name:    "no deploy/org folder",
+			deleted: []string{"dev-old-a", "dev-pinned", "dev-old-b"},
+		},
+		{
+			name:    "a Dockerfile without a pin",
+			pins:    map[string]string{"modelstub.Dockerfile": ""},
+			deleted: []string{"dev-old-a", "dev-pinned", "dev-old-b"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(bin, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gh := "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$GH_LOG\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "expired-tags.txt"), []byte("dev-old-a\n\ndev-pinned\ndev-old-b\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.pins != nil {
+				if err := os.MkdirAll(filepath.Join(dir, "deploy", "org"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for file, tag := range tc.pins {
+					body := "FROM scratch\n"
+					if tag != "" {
+						body = "ARG CODEAF_RELEASE=" + tag + "\nARG CODEAF_SHA256_AMD64=0\n" + body
+					}
+					if err := os.WriteFile(filepath.Join(dir, "deploy", "org", file), []byte(body), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			logPath := filepath.Join(dir, "gh.log")
+			cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+loop)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "GH_LOG="+logPath, "RELEASE_REPOSITORY=example/codeaf")
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("the prune loop died: %v\n%s", err, out)
+			}
+			logged, err := os.ReadFile(logPath)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			var want strings.Builder
+			for _, tag := range tc.deleted {
+				want.WriteString("release delete " + tag + " --repo example/codeaf --cleanup-tag --yes\n")
+			}
+			if string(logged) != want.String() {
+				t.Fatalf("gh was asked to delete:\n%s\nwant:\n%s\nloop output:\n%s", logged, want.String(), out)
+			}
+		})
+	}
+}
