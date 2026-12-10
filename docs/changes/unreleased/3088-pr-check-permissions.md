@@ -4,7 +4,7 @@ title: PR following remembers unreadable GitHub checks and waits out rate limits
 pr: 3088
 surface: [factory, engine]
 invalidates:
-  - "Following PR used to request unreadable check results on every poll; permission denials now stand for one hour per repository, credential and API in the process."
+  - "Following PR used to request unreadable check results on every poll; permission denials now stand for five minutes per repository, credential and API in the process."
   - "A denial from either check API discarded the other results; readable statuses or check runs now remain available for monitoring and repairs, while readiness still requires complete verification."
   - "Jobs with neither check API readable waited without an actionable explanation; they now use the existing needs-you outcome and log the missing permissions once per job."
 ---
