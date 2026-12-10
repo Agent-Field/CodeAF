@@ -296,7 +296,7 @@ func execute() (code int) {
 		// And every other failure passes the one rule about what a person may
 		// be shown: the cause, what to do about it, and no wrapped Go chain
 		// (plainwords.go).
-		fmt.Fprintln(os.Stderr, "error:", plainWords(err.Error()))
+		fmt.Fprintln(os.Stderr, "error:", plainError(err))
 		return 1
 	}
 }
