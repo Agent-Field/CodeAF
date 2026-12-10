@@ -70,6 +70,40 @@ func ops(list ...string) api.CanvasOpsPost {
 	return out
 }
 
+func TestCheckedCanvasOpsRequiresCurrentSeqAndEditAccess(t *testing.T) {
+	o := canvasOrg(t)
+	var cv map[string]any
+	o.do(t, "santosh", "POST", "/v1/canvases", -1, api.CanvasNew{
+		Title: "Invitation",
+		Shares: []factory.Share{
+			{Kind: "person", ID: "abir", Role: "edit"},
+			{Kind: "person", ID: "mia", Role: "view"},
+		},
+	}, 201, &cv)
+	path := "/v1/canvases/" + cv["id"].(string) + "/ops"
+	var first, kept, log canvasOps
+	o.do(t, "santosh", "POST", path, -1, ops(
+		`{"t":"put","id":"f_invite000000","type":"frame","props":{"kind":"slide","name":"Invitation"}}`,
+		`{"t":"put","id":"n_invite000000","parent":"f_invite000000","type":"text","props":{"text":"Start time: 2 pm"}}`,
+	), 200, &first)
+
+	edit := ops(`{"t":"patch","id":"n_invite000000","props":{"text":"Start time: 3 pm"}}`)
+	edit.BaseSeq = first.Seq
+	o.do(t, "mia", "POST", path+"/checked", -1, edit, 403, nil)
+	o.do(t, "abir", "POST", path+"/checked", -1, edit, 200, &kept)
+	if kept.Seq <= first.Seq || len(kept.Ops) != 1 || kept.Ops[0].Actor != "person:abir" {
+		t.Fatalf("checked write was not stored as its signed-in author: %+v", kept)
+	}
+
+	older := ops(`{"t":"patch","id":"n_invite000000","props":{"text":"Start time: 4 pm"}}`)
+	older.BaseSeq = first.Seq
+	o.do(t, "santosh", "POST", path+"/checked", -1, older, 409, nil)
+	o.do(t, "mia", "GET", path+"?since="+strconv.FormatInt(first.Seq, 10), -1, nil, 200, &log)
+	if log.Seq != kept.Seq || len(log.Ops) != 1 || !strings.Contains(string(log.Ops[0].Op), "Start time: 3 pm") {
+		t.Fatalf("stale checked write changed the shared canvas: %+v", log)
+	}
+}
+
 // TWO PEOPLE, ONE CANVAS, DIFFERENT FRAMES: santosh and abir each hold a hand
 // on their own frame and both write at once; each sees the other's ops; a
 // write into the frame the other's hand is on is refused with 409, naming

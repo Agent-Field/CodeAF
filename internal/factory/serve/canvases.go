@@ -84,6 +84,7 @@ func (h *Handler) canvasRoutes() {
 	h.canvasWriterRoutes()
 	h.route("/v1/canvases/{id}/snapshot", map[string]http.HandlerFunc{http.MethodGet: h.canvasSnapshot})
 	h.route("/v1/canvases/{id}/ops", map[string]http.HandlerFunc{http.MethodGet: h.canvasOps, http.MethodPost: h.applyCanvasOps})
+	h.route("/v1/canvases/{id}/ops/checked", map[string]http.HandlerFunc{http.MethodPost: h.applyCheckedCanvasOps})
 	h.route("/v1/canvases/{id}/versions", map[string]http.HandlerFunc{http.MethodGet: h.canvasVersions, http.MethodPost: h.createCanvasVersion})
 	h.route("/v1/canvases/{id}/versions/{vid}/restore", map[string]http.HandlerFunc{http.MethodPost: h.restoreCanvas})
 	h.route("/v1/canvases/{id}/marks", map[string]http.HandlerFunc{http.MethodGet: h.canvasMarks, http.MethodPost: h.createCanvasMark})
@@ -923,6 +924,14 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 }
 
 func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
+	h.writeCanvasOps(w, r, false)
+}
+
+func (h *Handler) applyCheckedCanvasOps(w http.ResponseWriter, r *http.Request) {
+	h.writeCanvasOps(w, r, true)
+}
+
+func (h *Handler) writeCanvasOps(w http.ResponseWriter, r *http.Request, checked bool) {
 	var body api.CanvasOpsPost
 	if !h.readCanvasBody(w, r, canvasOpsMost, &body) {
 		return
@@ -940,7 +949,7 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verb := factory.RoleEdit
-	if handsOnly {
+	if handsOnly && !checked {
 		verb = factory.RoleComment
 	}
 	item := h.canvasItem(c)
@@ -972,6 +981,9 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 		before = h.nodesBeforeRemoval(r.Context(), c.ID)
 	}
 	apply := map[string]any{"cmd": "viewer_apply", "viewer": canvasActor(v), "actor": canvasActor(v), "base_seq": body.BaseSeq, "ops": ops}
+	if checked {
+		apply["cmd"] = "viewer_apply_checked"
+	}
 	if hasComments {
 		// Who wrote the batch's marks, said by the server (ownCanvasMarkAuthor).
 		apply["author"] = canvasActor(v)
