@@ -215,6 +215,7 @@ func runOnHomeReportsWhere(t *testing.T, saved TaskMode) {
 	project := filepath.Join(home, "project")
 	writeFile(t, filepath.Join(project, "readme.txt"), "readme")
 	double := newBeltRunDouble("done")
+	double.honoursStop = true
 	registerBeltRunEngine(t, double)
 	dir := t.TempDir()
 	place := Place{Dir: dir, Workspace: project, Owned: true}
@@ -230,6 +231,8 @@ func runOnHomeReportsWhere(t *testing.T, saved TaskMode) {
 		config.TaskMaxLoad = 0
 		config.TaskMinFreeMB = 0
 	})
+	// The brief belongs to the live run, so cleanup closes and joins the held worker.
+	joinCutBeltRun(t, agent)
 	if saved != "" {
 		agent.mu.Lock()
 		agent.places = []PlaceRef{{Path: canonicalPath(home), Mode: string(saved), Arrival: PlaceKept}}
@@ -265,8 +268,6 @@ func runOnHomeReportsWhere(t *testing.T, saved TaskMode) {
 			t.Fatalf("worker brief lost %q:\n%s", want, doc)
 		}
 	}
-	close(double.release)
-	<-double.finished
 }
 
 func TestTaskMirrorCopiesFolderUnderHome(t *testing.T) {
