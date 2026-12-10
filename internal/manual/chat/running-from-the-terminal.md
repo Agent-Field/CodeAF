@@ -1262,7 +1262,10 @@ the operation leaves it unavailable rather than switching models.
 `codeaf do` takes three more, all for this one task:
 
 - **`--best`** — the strongest crew your allowed models make.
-- **`--cheap`** — the cheapest crew your allowed models make.
+- **`--cheap`** — the cheapest crew your allowed models make. On the Z.ai Coding
+  Plan, it uses `glm-5.3-flash` for the worker, planner and checker when
+  available and allowed. Explicit seat pins and a saved one-model choice take
+  precedence.
 - **`--pin seat=model[@provider]`** — pin one seat, `worker=`, `planner=` or `checker=`; say
   it once per seat. `--pin checker=moonshotai/kimi-k3@openrouter` sends the checker through
   that connection. A seat that is not one of the three, or a pin with no model, is refused.

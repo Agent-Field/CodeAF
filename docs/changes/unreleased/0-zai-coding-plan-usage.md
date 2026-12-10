@@ -11,4 +11,5 @@ invalidates:
 Use `codeaf usage` to see quota limits and reset times for your connected Z.ai
 Coding Plan. Use `--json` for a machine-readable report. Automatic crew seats
 use GLM-5.4 when routed through the plan and allowed. Compaction summaries
-normally use GLM-5.3-Flash on the same plan connection.
+normally use GLM-5.3-Flash on the same plan connection. On the plan,
+`codeaf do --cheap` defaults all three task seats to GLM-5.3-Flash.

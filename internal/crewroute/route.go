@@ -127,6 +127,8 @@ type Route struct {
 	Kind     RouteKind
 	// Preferred marks the plan's default for an unpinned crew seat.
 	Preferred bool `json:",omitempty"`
+	// Cheap marks the plan's model for an unpinned seat under --cheap.
+	Cheap bool `json:",omitempty"`
 	// FailRate is this install's learned chance that the route refuses a
 	// task's first call, zero when nothing is known — a free route then reads
 	// [freeFailPrior].
@@ -820,15 +822,19 @@ func pickCrew(t *table, class Class, candidates []Candidate, pins map[Seat]Pin, 
 	return crew, nil
 }
 
-// preferredPlanPick uses the default on the selected plan. With no scored
-// candidate, a fixed plan's available default can still seat the role.
+// preferredPlanPick uses the selected plan's model for this effort. With no
+// scored candidate, a fixed plan's available model can still seat the role.
 func preferredPlanPick(t *table, class Class, seat Seat, candidates []Candidate, provider string) (Pick, bool) {
 	for _, candidate := range candidates {
 		if !seatable(seat, candidate) {
 			continue
 		}
 		for _, route := range candidate.Routes {
-			if !route.Preferred || (provider != "" && route.Provider != provider) {
+			wanted := route.Preferred
+			if t.cheapTolerance > 1 {
+				wanted = route.Cheap
+			}
+			if !wanted || (provider != "" && route.Provider != provider) {
 				continue
 			}
 			pick := pinned(t, class, seat, Pin{Model: candidate.Model.ID, Provider: route.Provider, Send: route.Send, Kind: route.Kind}, []Candidate{candidate})

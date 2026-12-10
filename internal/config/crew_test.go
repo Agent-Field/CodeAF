@@ -1037,8 +1037,10 @@ func TestZAICodingPlanSeatsItsFlagship(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, allowed, pinned, wanted string
+		effort                        crewroute.Effort
 	}{
 		{name: "flagship without a router listing", wanted: "z-ai-direct/glm-5.4"},
+		{name: "cheap uses Flash for every seat", effort: crewroute.EffortCheap, wanted: "z-ai-direct/glm-5.3-flash"},
 		{name: "allowed models exclude the flagship", allowed: "all -glm-5.4", wanted: "z-ai-direct/glm-5.3-flash"},
 		{name: "explicit coding seat", pinned: "z-ai-direct/glm-5.3", wanted: "z-ai-direct/glm-5.3"},
 	} {
@@ -1046,7 +1048,7 @@ func TestZAICodingPlanSeatsItsFlagship(t *testing.T) {
 			if err := SetCrewAllowed(dir, tc.allowed); err != nil {
 				t.Fatal(err)
 			}
-			d, err := RouteCrew(dir, CrewAsk{Task: crewroute.Task{Text: fixTask}, Sends: map[crewroute.Seat]string{crewroute.Worker: tc.pinned}})
+			d, err := RouteCrew(dir, CrewAsk{Task: crewroute.Task{Text: fixTask}, Effort: tc.effort, Sends: map[crewroute.Seat]string{crewroute.Worker: tc.pinned}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1059,7 +1061,7 @@ func TestZAICodingPlanSeatsItsFlagship(t *testing.T) {
 					t.Errorf("%s sent %q on %s, want %q on the plan", seat, pick.Send, pick.Kind, want)
 				}
 			}
-			if tc.allowed == "" && tc.pinned == "" {
+			if tc.allowed == "" && tc.pinned == "" && tc.effort == "" {
 				for _, tier := range []string{ModelTierHigh, ModelTierMastermind, ModelTierWorker} {
 					if got := TierModelAt(dir, tier); got != tc.wanted {
 						t.Errorf("%s model = %q, want %q", tier, got, tc.wanted)
@@ -1067,5 +1069,17 @@ func TestZAICodingPlanSeatsItsFlagship(t *testing.T) {
 				}
 			}
 		})
+	}
+	if err := writeProfileValue(dir, KeyTaskModelsMode, TaskModelsModeDefault); err != nil {
+		t.Fatal(err)
+	}
+	seats, err := ResolveSeats(dir, SeatFlags{}, CrewAsk{Task: crewroute.Task{Text: fixTask}, Effort: crewroute.EffortCheap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seat := range []Seat{seats.Work, seats.Plan, seats.Check} {
+		if seat.Model != "z-ai-direct/glm-5.3-flash" {
+			t.Errorf("%s defaults to %q under --cheap, want Flash", seat.Role, seat.Model)
+		}
 	}
 }

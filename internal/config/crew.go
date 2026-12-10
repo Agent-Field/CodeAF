@@ -706,6 +706,8 @@ type CrewProvider struct {
 	Serves []string
 	// preferred is the fixed plan catalog's first model.
 	preferred string
+	// cheap is the plan's model for a task explicitly requested on the cheap setting.
+	cheap string
 	// On is whether the crew may route through it: every connection is, until
 	// a person turns it off ([SetCrewProviderOn]).
 	On bool
@@ -834,6 +836,7 @@ func CrewProvidersAt(profileDir string) []CrewProvider {
 			if len(p.Serves) > 0 {
 				p.preferred = p.Serves[0]
 			}
+			p.cheap = service.Door.CheapModel
 			if p.ID == "opencode-go" && len(p.Serves) == 0 {
 				for _, model := range catalog.Recall(CatalogOptionsFor(service, profileDir)).ModelsNow() {
 					p.Serves = append(p.Serves, model.ID)
@@ -1044,17 +1047,19 @@ func crewCandidatesWith(rule crewroute.Allowed, providers []CrewProvider, facts 
 			}
 		}
 	}
-	// A fixed plan's default can be available before the shared catalog lists
-	// it. Supply just the plan route until a catalog row arrives.
+	// A fixed plan's models can be available before the shared catalog lists
+	// them. Supply just their plan routes until catalog rows arrive.
 	planOnly := map[string]string{}
 	for _, p := range providers {
-		if p.preferred == "" {
-			continue
-		}
-		id := crewroute.Canonical(p.preferred)
-		if !slices.ContainsFunc(models, func(m crewroute.Model) bool { return crewroute.Lineage(m.ID) == id }) {
-			models = append(models, crewroute.Model{ID: id, Tools: true})
-			planOnly[id] = p.ID
+		for _, model := range []string{p.preferred, p.cheap} {
+			if model == "" {
+				continue
+			}
+			id := crewroute.Canonical(model)
+			if !slices.ContainsFunc(models, func(m crewroute.Model) bool { return crewroute.Lineage(m.ID) == id }) {
+				models = append(models, crewroute.Model{ID: id, Tools: true})
+				planOnly[id] = p.ID
+			}
 		}
 	}
 	var out []crewroute.Candidate
@@ -1073,10 +1078,8 @@ func crewCandidatesWith(rule crewroute.Allowed, providers []CrewProvider, facts 
 			if !ok {
 				continue
 			}
-			if p.preferred != "" && crewroute.Lineage(m.ID) == crewroute.Canonical(p.preferred) {
-				r.Send = p.Written + "/" + p.preferred
-				r.Preferred = true
-			}
+			r.Preferred = p.preferred != "" && r.Send == p.Written+"/"+p.preferred
+			r.Cheap = p.cheap != "" && r.Send == p.Written+"/"+p.cheap
 			// A DIRECT ROUTE IS WEIGHED AT ITS OWN PROVIDER'S PRICE, and one
 			// whose provider published none is no route the router may pick:
 			// the catalog's price is another provider's, and says nothing about
@@ -1536,6 +1539,14 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 		autoOverride = autoOverride || ask.AutoSeats[seat]
 	}
 	if oneMode && !autoOverride {
+		if haveOne && one.Provider == "" && ask.Effort == crewroute.EffortCheap && TaskModelsModeAt(profileDir) != crewroute.ModeOne {
+			sources := ResolveSources(profileDir, APIKeyAt(profileDir), DefaultBaseURL)
+			if cheap := sources.CheapModelFor(one.Model); cheap != "" {
+				d, err := routeOneModel(profileDir, ask, CrewPin{Model: cheap}, true)
+				d.Effort = ask.Effort
+				return d, err
+			}
+		}
 		return routeOneModel(profileDir, ask, one, haveOne)
 	}
 	reading := crewroute.Classify(ask.Task)
