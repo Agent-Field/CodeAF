@@ -704,6 +704,8 @@ type CrewProvider struct {
 	// Serves is the models a plan door serves, empty for every model the
 	// vendor lists.
 	Serves []string
+	// preferred is the fixed plan catalog's first model.
+	preferred string
 	// On is whether the crew may route through it: every connection is, until
 	// a person turns it off ([SetCrewProviderOn]).
 	On bool
@@ -737,6 +739,7 @@ func (p CrewProvider) ownPrice(r crewroute.Route) (fact catalog.PriceFact, needs
 // which is why those two rows read the way they do. A TABLE OF FACTS: every
 // entry is a vendor somebody watched that connection serve.
 var crewVendors = map[string][]string{
+	"z-ai":     {"z-ai"},
 	"moonshot": {"moonshotai"},
 	"codex":    {"openai"},
 	// OBSERVED 2026-10-02 on a live GET https://api.aiand.com/v1/models with a
@@ -828,6 +831,9 @@ func CrewProvidersAt(profileDir string) []CrewProvider {
 		case service.Door.ID != "" && !service.Door.Metered:
 			p.Kind = crewroute.Plan
 			p.Serves = append([]string(nil), service.Door.Models...)
+			if len(p.Serves) > 0 {
+				p.preferred = p.Serves[0]
+			}
 			if p.ID == "opencode-go" && len(p.Serves) == 0 {
 				for _, model := range catalog.Recall(CatalogOptionsFor(service, profileDir)).ModelsNow() {
 					p.Serves = append(p.Serves, model.ID)
@@ -903,6 +909,9 @@ func (p CrewProvider) route(id string, model crewroute.Model, known bool) (crewr
 		for _, s := range p.Serves {
 			if strings.EqualFold(crewroute.Lineage(s), crewroute.Lineage(tail)) {
 				ok = true
+				if p.preferred != "" {
+					tail = s
+				}
 				break
 			}
 		}
@@ -1035,10 +1044,26 @@ func crewCandidatesWith(rule crewroute.Allowed, providers []CrewProvider, facts 
 			}
 		}
 	}
+	// A fixed plan's default can be available before the shared catalog lists
+	// it. Supply just the plan route until a catalog row arrives.
+	planOnly := map[string]string{}
+	for _, p := range providers {
+		if p.preferred == "" {
+			continue
+		}
+		id := crewroute.Canonical(p.preferred)
+		if !slices.ContainsFunc(models, func(m crewroute.Model) bool { return crewroute.Lineage(m.ID) == id }) {
+			models = append(models, crewroute.Model{ID: id, Tools: true})
+			planOnly[id] = p.ID
+		}
+	}
 	var out []crewroute.Candidate
 	for _, m := range models {
 		var plans, direct, fallback []crewroute.Route
 		for _, p := range providers {
+			if only := planOnly[m.ID]; only != "" && only != p.ID {
+				continue
+			}
 			// THE RULE IS READ PER ROUTE: a model may be allowed on one
 			// provider and not another ([crewroute.Allowed.AdmitsOn]).
 			if !rule.AdmitsOn(m, p.ID) {
@@ -1047,6 +1072,10 @@ func crewCandidatesWith(rule crewroute.Allowed, providers []CrewProvider, facts 
 			r, ok := p.route(m.ID, m, true)
 			if !ok {
 				continue
+			}
+			if p.preferred != "" && crewroute.Lineage(m.ID) == crewroute.Canonical(p.preferred) {
+				r.Send = p.Written + "/" + p.preferred
+				r.Preferred = true
 			}
 			// A DIRECT ROUTE IS WEIGHED AT ITS OWN PROVIDER'S PRICE, and one
 			// whose provider published none is no route the router may pick:
@@ -1634,6 +1663,17 @@ func resolveCrewPin(pin CrewPin, providers []CrewProvider) (out crewroute.Pin) {
 	if crewroute.IsFree(out.Model) {
 		// A pinned free pool runs on that pool and is weighed as one.
 		defer func() { out.Kind = crewroute.Free }()
+	}
+	// An exact id already qualified for a fixed plan keeps the plan's spelling
+	// even if the shared catalog lists only a dated snapshot.
+	if pin.Provider == "" {
+		prefix, tail, _ := strings.Cut(pin.Model, "/")
+		for _, p := range providers {
+			if p.preferred != "" && strings.EqualFold(prefix, p.Written) && slices.Contains(p.Serves, tail) {
+				out.Provider, out.Kind = p.ID, p.Kind
+				return out
+			}
+		}
 	}
 	model, known := crewCatalogModel(pin.Model)
 	if known && !crewroute.IsFree(out.Model) && !strings.EqualFold(model.ID, stripCrewRoute(pin.Model)) {

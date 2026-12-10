@@ -110,6 +110,8 @@ type Door struct {
 	// Models is the catalog to trust when this door's own listing is wider than
 	// the models the billing product actually serves. Empty believes the listing.
 	Models []string
+	// CheapModel is the door's default for small-work and reflex calls.
+	CheapModel string
 	// Observed says somebody has watched this door answer. It never gates use.
 	Observed bool
 }
@@ -291,6 +293,22 @@ func (s Set) For(model string) (Connected, string) {
 		}
 	}
 	return s.services[0], strings.TrimSpace(model)
+}
+
+// CheapModelFor answers the selected connection's default for small work.
+func (s Set) CheapModelFor(model string) string {
+	prefix, _, qualified := strings.Cut(strings.TrimSpace(model), "/")
+	if qualified && strings.TrimSpace(prefix) != "" {
+		for _, service := range s.services {
+			if strings.EqualFold(strings.TrimSpace(prefix), strings.TrimSpace(service.Source.Written)) {
+				if service.HasCredentials() && service.Door.CheapModel != "" {
+					return service.Qualify(service.Door.CheapModel)
+				}
+				break
+			}
+		}
+	}
+	return ""
 }
 
 // OrDefault makes a scalar account one default service. It preserves a set
@@ -517,6 +535,7 @@ func Vendored() []Source {
 					ID: "coding-plan", Name: "coding plan", Address: "https://api.z.ai/api/coding/paas/v4",
 					RegionAddresses: map[string]string{"cn": "https://open.bigmodel.cn/api/coding/paas/v4"},
 					Models:          []string{zaiPreferredModel, zaiFlashModel, "glm-5.3"},
+					CheapModel:      zaiFlashModel,
 					Observed:        true,
 				},
 				{ID: "metered", Name: "pay-as-you-go", Address: "https://api.z.ai/api/paas/v4", Metered: true, Observed: true},

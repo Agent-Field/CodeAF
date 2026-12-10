@@ -1335,17 +1335,16 @@ sent the lowest level it offers instead of a switch-off it would refuse, so `off
 `low` on the wire and the row says `low` with no pin word beside it. That is the section
 *A model that cannot stop thinking*.
 
-## Which model names my chats, summarizes, and builds the Library — background work uses your model, so spending never shows one you did not pick
+## Which model names my chats, summarizes, and builds the Library — background work and small jobs
 
 Calls you did not type and no task asked for run in the background: the title a
 conversation gives itself, the reflex pass after every turn (the running summary and what to
 remember), task and job names, the step captions, the router that asks whether a message
 should have been a task and its second look (`routerconfirm`), suggested replies, the safety
 gate, the page AI, Afi mail triage (`afi`) when enabled, and the compiler that
-builds your Library. **Every one of them runs on the
-model you chose** — the one `/model` and the desktop's model setting name — and, on an
-organization's server, on the model the organization chose. codeaf ships no model of its own
-for any of them, so picking one model means paying for one model.
+builds your Library. These calls usually follow the model you chose, or the
+organization's model on its server. On the Z.ai Coding Plan, the small-work
+and reflex tiers default to `glm-5.3-flash`.
 Builds before 2026-11-16 ran some of them on models of their own (a gemini row for the
 reflex, an older deepseek for titles and the router); if Spending still shows those, the
 rows are from before, or from a small work, reflex or pin you wrote.
@@ -1353,7 +1352,7 @@ rows are from before, or from a small work, reflex or pin you wrote.
 You can still make them cheaper on purpose:
 
 - **small work** and **reflex** in `/settings` → Models (or Small jobs in the desktop's Task
-  Models) point those calls at a model you name. Both ship empty.
+  Models) point those calls at a model you name.
 - A role's own pin (`models.roles`, e.g. `title:vendor/model`) moves that one call;
   `afi:vendor/model` moves every call Afi's brain makes, and the brain's status names it.
 - **knowledge** (`knowledge.model`) moves the Library compiler.
@@ -1474,8 +1473,8 @@ then **the model you are talking to**.
 The page AI's roles add two rungs after their own pin. Every `insight_` override
 (`insight_notes`, `insight_ask`, `insight_themes`, `insight_pipeline`, `insight_views`,
 `insight_factory_read`, `insight_factory_scout`) reads **the `insight` pin** next, so one pin on `insight` moves every page.
-Then the page AI follows the small work row, and, when that is empty, the model you chose.
-codeaf has no model of its own for it.
+Then the page AI follows the small-work tier. An empty tier uses the connected
+plan's small-work default when available, then the model you chose.
 
 Two things worth knowing:
 
@@ -3315,8 +3314,9 @@ nothing else can reconstruct, so the fold walks past them and takes only the ass
 
 Compaction first asks no model: tool results can become pointers to their full bytes, and
 older assistant work can become a marker naming the saved journal. Only when that cannot
-reach the line the pass needs does the conversation's own model write a summary of the
-oldest part, your older messages included, marked `[context compacted]`. The system prompt
+reach the line the pass needs does compaction summarize the oldest part, your older
+messages included, with a note marked `[context compacted]`. The summary uses the
+conversation's model, with `glm-5.3-flash` as the Z.ai Coding Plan default. The system prompt
 and your three most recent messages, with everything after them, stay word for word
 when no cut can reach the line. If a cut can reach it, codeaf chooses the one that
 keeps the most. Recovery from a refused request can keep fewer to reclaim the
@@ -3383,8 +3383,9 @@ failures say `compact failed: ` followed by the reason.
 There is no separate compaction model or summarization setting. The smaller retained tail and the
 explicit reduction distinguish this command from routine automatic cleanup.
 
-`/compact` ends with a summary written by the conversation's own model whenever at least
-about 1,000 tokens of older conversation are left to summarize. Its cost counts toward the
+`/compact` ends with a model-written summary whenever at least about 1,000 tokens
+of older conversation are left to summarize. Z.ai Coding Plan summaries normally
+use `glm-5.3-flash` on the same connection. Its cost counts toward the
 session's spending like any other call. Each summary request gets two minutes multiplied by
 the conversation endpoint's `response.patience`, so a local model gets 20 minutes under `auto`.
 

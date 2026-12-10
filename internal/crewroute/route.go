@@ -125,6 +125,8 @@ type Route struct {
 	Provider string
 	Send     string
 	Kind     RouteKind
+	// Preferred marks the plan's default for an unpinned crew seat.
+	Preferred bool `json:",omitempty"`
 	// FailRate is this install's learned chance that the route refuses a
 	// task's first call, zero when nothing is known — a free route then reads
 	// [freeFailPrior].
@@ -794,7 +796,10 @@ func pickCrew(t *table, class Class, candidates []Candidate, pins map[Seat]Pin, 
 		}
 		pick, ok := bestFor(t, class, seat, candidates, lambda, math.Inf(-1))
 		if !ok {
-			return nil, NoCandidateError{Seat: seat}
+			pick, ok = preferredPlanPick(t, class, seat, candidates, "")
+			if !ok {
+				return nil, NoCandidateError{Seat: seat}
+			}
 		}
 		if seat == Worker && t.cheapTolerance > 1 {
 			pick = strongerWithin(t, class, seat, candidates, pick, t.cheapTolerance)
@@ -804,7 +809,34 @@ func pickCrew(t *table, class Class, candidates []Candidate, pins map[Seat]Pin, 
 	if lambda > 0 && class != Bugfix {
 		crew = checkerFirst(t, class, crew, candidates, pins)
 	}
+	for i, pick := range crew {
+		if pick.Pinned || pick.Kind != Plan {
+			continue
+		}
+		if preferred, ok := preferredPlanPick(t, class, pick.Seat, candidates, pick.Provider); ok {
+			crew[i] = preferred
+		}
+	}
 	return crew, nil
+}
+
+// preferredPlanPick uses the default on the selected plan. With no scored
+// candidate, a fixed plan's available default can still seat the role.
+func preferredPlanPick(t *table, class Class, seat Seat, candidates []Candidate, provider string) (Pick, bool) {
+	for _, candidate := range candidates {
+		if !seatable(seat, candidate) {
+			continue
+		}
+		for _, route := range candidate.Routes {
+			if !route.Preferred || (provider != "" && route.Provider != provider) {
+				continue
+			}
+			pick := pinned(t, class, seat, Pin{Model: candidate.Model.ID, Provider: route.Provider, Send: route.Send, Kind: route.Kind}, []Candidate{candidate})
+			pick.Pinned = false
+			return pick, true
+		}
+	}
+	return Pick{}, false
 }
 
 // checkerFirst puts a support upgrade in the checker's seat. ON WORK WHOSE

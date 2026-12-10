@@ -1025,3 +1025,47 @@ func TestACallThatBillsNothingIsPricedAtNothing(t *testing.T) {
 		t.Error("a model nobody prices reads as known")
 	}
 }
+
+func TestZAICodingPlanSeatsItsFlagship(t *testing.T) {
+	dir := crewProfile(t)
+	if err := WriteAPIKey(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	row := PersistedSource{ID: "z-ai", Written: "z-ai-direct", Key: "fixture", Door: "coding-plan"}
+	if err := persistConnectedSource(dir, row); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, allowed, pinned, wanted string
+	}{
+		{name: "flagship without a router listing", wanted: "z-ai-direct/glm-5.4"},
+		{name: "allowed models exclude the flagship", allowed: "all -glm-5.4", wanted: "z-ai-direct/glm-5.3-flash"},
+		{name: "explicit coding seat", pinned: "z-ai-direct/glm-5.3", wanted: "z-ai-direct/glm-5.3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := SetCrewAllowed(dir, tc.allowed); err != nil {
+				t.Fatal(err)
+			}
+			d, err := RouteCrew(dir, CrewAsk{Task: crewroute.Task{Text: fixTask}, Sends: map[crewroute.Seat]string{crewroute.Worker: tc.pinned}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, seat := range crewroute.Seats {
+				want := tc.wanted
+				if tc.pinned != "" && seat != crewroute.Worker {
+					want = "z-ai-direct/glm-5.4"
+				}
+				if pick := d.Seat(seat); pick.Send != want || pick.Kind != crewroute.Plan {
+					t.Errorf("%s sent %q on %s, want %q on the plan", seat, pick.Send, pick.Kind, want)
+				}
+			}
+			if tc.allowed == "" && tc.pinned == "" {
+				for _, tier := range []string{ModelTierHigh, ModelTierMastermind, ModelTierWorker} {
+					if got := TierModelAt(dir, tier); got != tc.wanted {
+						t.Errorf("%s model = %q, want %q", tier, got, tc.wanted)
+					}
+				}
+			}
+		})
+	}
+}

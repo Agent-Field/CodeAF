@@ -191,6 +191,13 @@ The Z.ai Coding Plan model list contains `glm-5.4`, `glm-5.3-flash`, and
 connection uses api.z.ai and the China connection uses open.bigmodel.cn.
 Pay-as-you-go uses the model list returned by its own endpoint.
 
+On the Coding Plan, automatic planner, worker and checker seats use `glm-5.4`
+when they route through Z.ai and that model is available and allowed. The
+small-work and reflex tiers default to `glm-5.3-flash` when the active model
+uses the Coding Plan. This covers calls such as titles, triage and the reflex.
+Role pins, explicitly configured tiers and one-model choices still apply.
+Compaction summaries also use Flash by default on the same plan connection.
+
 ## Plan paused — what happens when my plan runs out, reset times, and pay-as-you-go overflow
 
 When a plan reaches a documented usage window, the turn is paced and the account is not
