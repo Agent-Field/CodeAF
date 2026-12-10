@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -45,6 +47,60 @@ func TestToolLoopReplaysAssembledReasoningBlocks(t *testing.T) {
 	}}
 	agent, _ := newTestAgent(t, client, nil)
 	collect(t, mustSubmit(t, agent, "inspect the directory"))
+}
+
+func TestPrivateProjectEvidenceReasoningIsNeitherRecordedNorReplayed(t *testing.T) {
+	const document = "The project has a private timing constraint."
+	const opaque = "private-continuation"
+	const reply = "The directory is empty."
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	client := &scriptedCompleter{steps: []step{
+		func(ctx context.Context, _ []ai.Message) (*ai.Response, error) {
+			details := json.RawMessage(`[{"type":"reasoning.encrypted","data":"` + opaque + `"}]`)
+			provider.EmitReasoning(ctx, "reasoning", document, details)
+			return toolResponse("list", "ls", `{}`), nil
+		},
+		func(ctx context.Context, _ []ai.Message) (*ai.Response, error) {
+			for _, reason := range provider.MessageReasoningFrom(ctx) {
+				if reason.Text != "" || len(reason.Details) != 0 {
+					t.Errorf("the next request replayed private reasoning: %+v", reason)
+				}
+			}
+			return textResponse(reply), nil
+		},
+	}}
+	agent, _ := newTestAgent(t, client, func(config *Config) { config.SessionFile = path })
+	reads := 0
+	ctx := WithPrivateProjectTaskContext(watchedContext(agent), func(context.Context) string {
+		reads++
+		if reads == 1 {
+			return document
+		}
+		return ""
+	})
+	events, err := agent.Submit(ctx, "Inspect the directory.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range collect(t, events) {
+		if event.Kind == EventReasoning && strings.Contains(event.Text, document) {
+			t.Fatal("private reasoning was published to the stream")
+		}
+	}
+	sent := false
+	for _, message := range client.request(0) {
+		sent = sent || strings.Contains(messageContentText(message), document)
+	}
+	if !sent || reads != 2 {
+		t.Fatalf("the first request must carry evidence and the second must recheck it: sent=%t reads=%d", sent, reads)
+	}
+	journal, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(journal); strings.Contains(text, document) || strings.Contains(text, opaque) || !strings.Contains(text, reply) {
+		t.Fatal("the journal should retain the reply without its private reasoning or continuation")
+	}
 }
 
 func TestReasoningAssemblyPreservesBlockBoundariesAndOpaqueData(t *testing.T) {

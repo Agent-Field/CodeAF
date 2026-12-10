@@ -160,6 +160,8 @@ type StreamEvent struct {
 	// Delta remains the only part a surface shows.
 	ReasoningField   string
 	ReasoningDetails json.RawMessage
+	// ReasoningRedacted keeps timing without handing private reasoning to an observer.
+	ReasoningRedacted bool
 
 	// FromAnswer marks working that was carved out of the ANSWER channel rather
 	// than delivered on a reasoning field — a `<think>` region the endpoint did
@@ -227,7 +229,16 @@ func WithoutStream(ctx context.Context) context.Context {
 
 func streamObserverFrom(ctx context.Context) StreamObserver {
 	observer, _ := ctx.Value(streamObserverContextKey{}).(StreamObserver)
-	return observer
+	if observer == nil || !transientMessages(ctx) {
+		return observer
+	}
+	return func(event StreamEvent) {
+		if event.Kind == StreamReasoning {
+			event.ReasoningRedacted = event.ReasoningRedacted || event.Delta != "" || len(event.ReasoningDetails) > 0
+			event.Delta, event.ReasoningField, event.ReasoningDetails = "", "", nil
+		}
+		observer(event)
+	}
 }
 
 // WithStreamSession stamps the room a turn is answering for. The caller that
