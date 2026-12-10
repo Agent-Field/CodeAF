@@ -69,6 +69,48 @@ change time, modification time, size and mode; failures discard the cached rows.
 The handler retains only its current token document, shared read-only internally.
 Linux and macOS supply the change time; other hosts continue rereading the file.
 
+Organization reads also avoid request-wide exclusive locks:
+
+- `TestLiveReadsWithoutExclusiveLocksAndReapsOnce` runs 32 concurrent `Live`
+  reads with zero exclusive desk locks and one claims-file parse on Linux and
+  macOS. Expiry still takes the existing locked recovery path and persists once;
+  `LiveReadOnly` never reaps. File identity, size, mtime, ctime and mode invalidate
+  the immutable hold cache; malformed files fail closed. Replacement, private
+  return copies, current runner-timeout changes and the asleep ceiling are covered
+  by `TestLiveFileCacheRefreshesAndKeepsReadOnlyExpiry` and
+  `TestLiveFileConcurrentReadersAndReplacement`. Other hosts reread without caching.
+- `TestQuietRunnerRateWindowTakesNoWriteLocks` bounds 100 pull iterations inside
+  the sweep window to zero workers write locks, including boundary and clock
+  rollback checks. `TestExecutionCapacityReadsNoWorkerRegistry` reads capacity
+  100 times while the workers write lock is held, with zero registry scans.
+  Worker mutations publish an immutable capacity snapshot (one registry scan per
+  heartbeat or registry transaction); each read still evaluates current silence
+  timeouts, readiness, newest registration, slot settings and lease usage.
+- `TestOrgPolicyRevisionReadDoesNotHoldCacheLock` keeps revision queries outside
+  the policy lock and bounds unchanged-revision reloads to zero.
+  `TestOrgPolicyReadersCanQueryConcurrently` admits eight revision readers
+  together and bounds a concurrent cold-cache reload to one. Each result retains
+  independent maps and slices, including the existing corrupt-row default.
+  `TestCachedWorkstreamDatabaseStatsOutsideRegistryLock` checks that cached database
+  file stats also run outside the process-wide database registry lock.
+- `TestConcurrentSharedListingsQueueOneFreshWalk` queues 12 callers during an
+  active walk: they share one subsequent directory/stat walk, for two walks
+  total. A caller never borrows a walk that started before its request. Walks
+  release the shared cache mutex during filesystem and document work; retention
+  and tier hydration remain per caller, with the existing order and shared-item
+  ownership law.
+- `TestTokenRowsUnchangedReadersTakeNoWriteLocks` bounds 32 concurrent unchanged
+  token reads to zero cache write locks; their stats run outside the cache lock.
+  `TestMemberListChecksSessionsOutsideSessionLock` checks session usability
+  outside the sessions mutex, including the account and token reads it can make.
+
+`cachedRead` already stats and reads outside its process-wide cache lock.
+`readSessionHash` retains its existing session transaction lock around account
+checks, rotating GitHub refresh and persistence. Moving those checks outside the
+lock requires revalidating the captured session before applying revocation,
+password-generation changes or refresh results; this change leaves that protocol
+intact.
+
 Reproduce the benchmarks with Go 1.26.5 on darwin/arm64 (Apple M4 Pro):
 
 ```sh

@@ -23,18 +23,20 @@ func (h *Handler) executionCapacity(held []lease.Lease) []machineCapacity {
 	now := h.clock()
 	offlineAfter := h.runnerOfflineAfter()
 	by := map[string]machineCapacity{}
-	h.workers.mu.RLock()
-	for _, row := range h.workers.credentials {
-		if row.Asleep || row.Needs != "" || row.Last.IsZero() || !now.Before(row.Last.Add(offlineAfter)) {
+	snapshot := h.workers.capacity.Load()
+	if snapshot == nil {
+		return nil
+	}
+	for _, row := range snapshot.rows {
+		if row.asleep || row.needs || row.last.IsZero() || !now.Before(row.last.Add(offlineAfter)) {
 			continue
 		}
-		key := row.Worker.Handle + "\x00" + row.Worker.Machine
+		key := row.owner + "\x00" + row.machine
 		current, found := by[key]
-		if !found || row.Attached.After(current.attached) {
-			by[key] = machineCapacity{owner: row.Worker.Handle, machine: row.Worker.Machine, slots: grantedRunnerSlots(row.Slots), attached: row.Attached}
+		if !found || row.attached.After(current.attached) {
+			by[key] = machineCapacity{owner: row.owner, machine: row.machine, slots: grantedRunnerSlots(row.slots), attached: row.attached}
 		}
 	}
-	h.workers.mu.RUnlock()
 	for _, hold := range held {
 		key := hold.Handle + "\x00" + hold.Machine
 		if current, found := by[key]; found {
@@ -70,4 +72,24 @@ func presentQueuedCapacity(job *api.Job, machines []machineCapacity) {
 	if slots > 0 {
 		job.StatePresentation = api.StatePresentation{Kind: "waiting_for_capacity", Title: "Waiting for capacity", Detail: fmt.Sprintf("Waiting for capacity · %d/%d execution slots in use. %s", used, slots, api.ConcurrencySettingsHint)}
 	}
+}
+
+// Capacity readers use immutable value fields published under the service
+// lock after registry changes. Timeouts and lease usage are evaluated afresh
+// on every read, so a saved snapshot cannot keep an offline runner online.
+type capacityRow struct {
+	owner, machine string
+	slots          int
+	last, attached time.Time
+	asleep, needs  bool
+}
+type capacityWorkers struct{ rows []capacityRow }
+
+func (s *workerService) publishCapacityLocked() {
+	s.capacityRegistryReads.Add(1)
+	rows := make([]capacityRow, 0, len(s.credentials))
+	for _, row := range s.credentials {
+		rows = append(rows, capacityRow{owner: row.Worker.Handle, machine: row.Worker.Machine, slots: row.Slots, last: row.Last, attached: row.Attached, asleep: row.Asleep, needs: row.Needs != ""})
+	}
+	s.capacity.Store(&capacityWorkers{rows: rows})
 }

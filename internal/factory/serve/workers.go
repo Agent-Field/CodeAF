@@ -55,7 +55,12 @@ type workerService struct {
 	idleMu sync.Mutex
 	// savedAt is when the registry was last written, and sweptAt when a pull
 	// last looked for a restarted runner's rows ([Handler.sweepQuietRunners]).
-	savedAt, sweptAt time.Time
+	savedAt  time.Time
+	sweptAt  atomic.Pointer[time.Time]
+	capacity atomic.Pointer[capacityWorkers]
+	// Work counters bound write-lock admission and registry scans in tests.
+	sweepWriteLocks       atomic.Uint64
+	capacityRegistryReads atomic.Uint64
 
 	// savedFile is when the runner file last took a heartbeat. One stamp
 	// covers every row, so a burst of idle pulls writes the file once.
@@ -219,6 +224,8 @@ func (s *workerService) heard(id string, at time.Time) {
 			} else {
 				s.savedFile = at
 			}
+		} else {
+			s.publishCapacityLocked()
 		}
 		return
 	}
@@ -500,12 +507,16 @@ func (s *workerService) forgetQuietLocked(worker lease.Worker, held []lease.Leas
 func (h *Handler) sweepQuietRunners(worker lease.Worker) {
 	s := h.workers
 	now := s.now()
+	if !s.quietSweepDue(now) {
+		return
+	}
+	s.sweepWriteLocks.Add(1)
 	s.mu.Lock()
-	if now.Sub(s.sweptAt) < heardSaveEvery && !now.Before(s.sweptAt) {
+	if !s.quietSweepDue(now) {
 		s.mu.Unlock()
 		return
 	}
-	s.sweptAt = now
+	s.sweptAt.Store(&now)
 	quiet := false
 	for _, row := range s.credentials {
 		if row.Worker.Handle == worker.Handle && row.Worker.Machine == worker.Machine && row.Worker.ID != worker.ID && now.Sub(row.Last) > lease.OfflineAfter {
@@ -534,6 +545,16 @@ func (h *Handler) sweepQuietRunners(worker lease.Worker) {
 			s.err = err
 		}
 	}
+}
+
+// quietSweepDue preserves the zero-time and backwards-clock behavior while
+// allowing ordinary pulls to check the rate window without entering the mutex.
+func (s *workerService) quietSweepDue(now time.Time) bool {
+	var last time.Time
+	if swept := s.sweptAt.Load(); swept != nil {
+		last = *swept
+	}
+	return now.Sub(last) >= heardSaveEvery || now.Before(last)
 }
 
 // machineFor is the attached worker's machine for this handle, or "" when

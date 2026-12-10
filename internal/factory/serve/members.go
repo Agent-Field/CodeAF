@@ -92,7 +92,14 @@ func (h *Handler) memberList() []api.Member {
 		h.viewer.mu.Unlock()
 	}
 	h.sessions.mu.Lock()
+	sessions := make([]accessSession, 0, len(h.sessions.ids))
 	for _, session := range h.sessions.ids {
+		sessions = append(sessions, session)
+	}
+	h.sessions.mu.Unlock()
+	// Usability reads account and token files. Check the captured sessions
+	// outside the global lock so listing people does not hold up sign-ins.
+	for _, session := range sessions {
 		if session.profile == nil || !h.sessionUsable(session) || guestOnly(session.profile.Handle) {
 			continue
 		}
@@ -108,7 +115,6 @@ func (h *Handler) memberList() []api.Member {
 			m.joined = session.created
 		}
 	}
-	h.sessions.mu.Unlock()
 
 	handles := make([]string, 0, len(by))
 	for handle, m := range by {

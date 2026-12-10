@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
@@ -30,10 +31,13 @@ func (e *ErrPolicyStale) Error() string {
 // read on each call, which is how another process's PUT takes effect without
 // a restart.
 type policyCache struct {
-	sync.Mutex
-	loaded bool
-	rev    int
-	doc    acl.Policy
+	sync.RWMutex
+	// revision is an optional reader used by deterministic concurrency tests.
+	revision func(policyReader) (int, error)
+	reloads  atomic.Int64
+	loaded   bool
+	rev      int
+	doc      acl.Policy
 }
 
 // policyReader is what a database or a transaction offers for reading the row.
@@ -109,17 +113,30 @@ func copyPolicy(p acl.Policy) acl.Policy {
 // was ever saved. FIXES KEEP DEFAULTS: a server that never saved a policy
 // behaves exactly as it did before policies existed.
 func (st *Store) OrgPolicy() (acl.Policy, error) {
-	st.policy.Lock()
-	defer st.policy.Unlock()
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return acl.DefaultPolicy(), err
 	}
-	rev, err := policyRevision(db)
+	revision := st.policy.revision
+	if revision == nil {
+		revision = policyRevision
+	}
+	rev, err := revision(db)
 	if err != nil {
 		return acl.DefaultPolicy(), err
 	}
+	st.policy.RLock()
+	if st.policy.loaded && st.policy.rev == rev {
+		p := st.policy.doc
+		st.policy.RUnlock()
+		return copyPolicy(p), nil
+	}
+	st.policy.RUnlock()
+	st.policy.Lock()
+	defer st.policy.Unlock()
+	// Another reader or a writer may have populated the cache while we waited.
 	if !st.policy.loaded || st.policy.rev != rev {
+		st.policy.reloads.Add(1)
 		p, err := readPolicy(db)
 		if err != nil {
 			var corrupt *corruptPolicyRow

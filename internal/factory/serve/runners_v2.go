@@ -294,6 +294,7 @@ const registryFile = "runners.json"
 
 // saveRegistry persists only credential hashes and public runner facts under the service lock.
 func (s *workerService) saveRegistry() error {
+	s.publishCapacityLocked()
 	if s.st == nil {
 		return nil
 	}
@@ -345,6 +346,7 @@ func readRegistry(root string) (map[string]registeredWorker, error) {
 }
 
 func (s *workerService) loadRegistry() error {
+	defer s.publishCapacityLocked()
 	if s.st == nil {
 		return nil
 	}

@@ -124,7 +124,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS spend_key ON spend (ws, key) WHERE key <> '';
 // a store is opened again and again over one root, and each open must not
 // leave another connection behind.
 var workstreamDBs = struct {
-	sync.Mutex
+	sync.RWMutex
 	open map[string]*sql.DB
 }{open: map[string]*sql.DB{}}
 
@@ -133,10 +133,24 @@ var workstreamDBs = struct {
 // kept a workstream: a read must not leave an empty database behind.
 func (st *Store) wsDB(create bool) (*sql.DB, error) {
 	path := filepath.Join(st.root, WorkstreamsDB)
+	stat := st.workstreamStat
+	if stat == nil {
+		stat = os.Stat
+	}
+	// Cached readers share only the map lookup. Filesystem work must not hold
+	// the process-wide registry lock on every organization request.
+	workstreamDBs.RLock()
+	cached := workstreamDBs.open[path]
+	workstreamDBs.RUnlock()
+	if cached != nil {
+		if _, err := stat(path); err == nil {
+			return cached, nil
+		}
+	}
 	workstreamDBs.Lock()
 	defer workstreamDBs.Unlock()
 	if db := workstreamDBs.open[path]; db != nil {
-		if _, err := os.Stat(path); err == nil {
+		if _, err := stat(path); err == nil {
 			return db, nil
 		}
 		// The folder was removed under a long-lived process (a test's

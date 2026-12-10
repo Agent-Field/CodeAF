@@ -49,7 +49,11 @@ func SharedReads() int64 { return sharedReads.Load() }
 
 // sharedList is a store's last shared listing. Its zero value is empty.
 type sharedList struct {
-	mu sync.Mutex
+	mu               sync.Mutex
+	running, pending *sharedWalk
+	// These seams synchronize deterministic concurrency tests; production leaves them nil.
+	beforeWalk, onQueue func()
+	walks               atomic.Int64
 	// files is each job file the listing was made from, by name.
 	files map[string]sharedFile
 	// around is the identity of the documents a job's reading depends on
@@ -71,70 +75,16 @@ var sharedAround = []string{"repos.json", "checkouts.json"}
 // items are shared with every other caller: see the law above.
 func (st *Store) ListShared() ([]factory.Item, error) {
 	st.RecoverQueuedWorkstreamJobs()
-	entries, err := os.ReadDir(st.root)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var around strings.Builder
-	for _, name := range sharedAround {
-		if info, err := os.Stat(filepath.Join(st.root, name)); err == nil {
-			around.WriteString(name + " " + strconv.FormatInt(info.Size(), 10) + " " + strconv.FormatInt(info.ModTime().UnixNano(), 10) + "\n")
-		}
-	}
 	keep := st.outputKeep()
 	now := st.now()
-	q := &st.shared
-	q.mu.Lock()
-	fresh := q.files == nil || q.around != around.String()
-	next := make(map[string]sharedFile, len(entries))
-	var ids repositoryIDs
-	loadedIDs := false
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		// ONLY A NUMBER NAMES AN ITEM, as in [Store.list].
-		if _, err := strconv.Atoi(strings.TrimSuffix(name, ".json")); err != nil {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		if last, ok := q.files[name]; ok && !fresh && sameFile(last.info, info) {
-			next[name] = last
-			continue
-		}
-		sharedReads.Add(1)
-		d, err := st.read(filepath.Join(st.root, name))
-		if err != nil {
-			// AN UNREADABLE DOCUMENT IS SKIPPED, as a listing skips it, and is
-			// read again on the next listing rather than remembered as nothing.
-			continue
-		}
-		if !loadedIDs && needsRepositoryLookup(d.Item) {
-			if ids, err = st.repositoryIdentities(); err != nil {
-				q.mu.Unlock()
-				return nil, err
-			}
-			loadedIDs = true
-		}
-		if d, err = st.migrateRepository(d, ids); err != nil {
-			q.mu.Unlock()
-			return nil, err
-		}
-		next[name] = sharedFile{info: info, item: d.Item}
+	next, err := st.sharedFiles()
+	if err != nil {
+		return nil, err
 	}
-	q.files, q.around = next, around.String()
 	saved := make([]factory.Item, 0, len(next))
 	for _, f := range next {
 		saved = append(saved, f.item)
 	}
-	q.mu.Unlock()
 	items := make([]factory.Item, 0, len(saved))
 	for _, it := range saved {
 		if needsTier(it) {
@@ -157,6 +107,117 @@ func (st *Store) ListShared() ([]factory.Item, error) {
 		return items[a].Created.After(items[b].Created)
 	})
 	return items, nil
+}
+
+type sharedWalk struct {
+	start, done chan struct{}
+	files       map[string]sharedFile
+	err         error
+}
+
+// sharedFiles queues a fresh walk behind any walk already in progress. Callers
+// queued together share the next walk, whose start follows all their requests.
+func (st *Store) sharedFiles() (map[string]sharedFile, error) {
+	q := &st.shared
+	q.mu.Lock()
+	var walk *sharedWalk
+	leader := false
+	if q.running == nil {
+		walk = &sharedWalk{start: make(chan struct{}), done: make(chan struct{})}
+		q.running, leader = walk, true
+		close(walk.start)
+	} else if q.pending == nil {
+		walk = &sharedWalk{start: make(chan struct{}), done: make(chan struct{})}
+		q.pending, leader = walk, true
+	} else {
+		walk = q.pending
+	}
+	if q.onQueue != nil {
+		q.onQueue()
+	}
+	q.mu.Unlock()
+	if leader {
+		<-walk.start
+		q.mu.Lock()
+		files, around := q.files, q.around
+		q.mu.Unlock()
+		if q.beforeWalk != nil {
+			q.beforeWalk()
+		}
+		q.walks.Add(1)
+		next, nextAround, err := st.walkShared(files, around)
+		q.mu.Lock()
+		walk.files, walk.err = next, err
+		if err == nil {
+			q.files, q.around = next, nextAround
+		}
+		q.running, q.pending = q.pending, nil
+		if q.running != nil {
+			close(q.running.start)
+		}
+		close(walk.done)
+		q.mu.Unlock()
+	} else {
+		<-walk.done
+	}
+	return walk.files, walk.err
+}
+
+func (st *Store) walkShared(files map[string]sharedFile, previousAround string) (map[string]sharedFile, string, error) {
+	entries, err := os.ReadDir(st.root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, "", nil
+		}
+		return nil, "", err
+	}
+	var around strings.Builder
+	for _, name := range sharedAround {
+		if info, err := os.Stat(filepath.Join(st.root, name)); err == nil {
+			around.WriteString(name + " " + strconv.FormatInt(info.Size(), 10) + " " + strconv.FormatInt(info.ModTime().UnixNano(), 10) + "\n")
+		}
+	}
+	fresh := files == nil || previousAround != around.String()
+	next := make(map[string]sharedFile, len(entries))
+	var ids repositoryIDs
+	loadedIDs := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		// ONLY A NUMBER NAMES AN ITEM, as in [Store.list].
+		if _, err := strconv.Atoi(strings.TrimSuffix(name, ".json")); err != nil {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if last, ok := files[name]; ok && !fresh && sameFile(last.info, info) {
+			next[name] = last
+			continue
+		}
+		sharedReads.Add(1)
+		d, err := st.read(filepath.Join(st.root, name))
+		if err != nil {
+			// AN UNREADABLE DOCUMENT IS SKIPPED, as a listing skips it, and is
+			// read again on the next listing rather than remembered as nothing.
+			continue
+		}
+		if !loadedIDs && needsRepositoryLookup(d.Item) {
+			if ids, err = st.repositoryIdentities(); err != nil {
+				return nil, "", err
+			}
+			loadedIDs = true
+		}
+		if d, err = st.migrateRepository(d, ids); err != nil {
+			return nil, "", err
+		}
+		next[name] = sharedFile{info: info, item: d.Item}
+	}
+
+	return next, around.String(), nil
 }
 
 // needsTier says whether a read of it may look up its author's access

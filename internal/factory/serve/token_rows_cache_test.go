@@ -140,3 +140,34 @@ func TestTokenRowsConcurrentReadersAndReplacement(t *testing.T) {
 	}
 	readers.Wait()
 }
+
+func TestTokenRowsUnchangedReadersTakeNoWriteLocks(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("host rereads without change time")
+	}
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	row, err := tokens.Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tokens.Save(path, []tokens.Token{row}); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{config: Config{TokensPath: path}}
+	if len(h.tokenRows()) != 1 {
+		t.Fatal("missing token")
+	}
+	before := h.tokenFile.writes.Load()
+	var group sync.WaitGroup
+	for range 32 {
+		group.Go(func() {
+			if len(h.tokenRows()) != 1 {
+				t.Error("lost cached token")
+			}
+		})
+	}
+	group.Wait()
+	if got := h.tokenFile.writes.Load() - before; got != 0 {
+		t.Fatalf("unchanged token reads took %d write locks; want zero", got)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"context"
@@ -152,8 +153,12 @@ type Desk struct {
 	record *record.Record
 	// persist is the atomic lease-file writer; nil uses writeAtomic.
 	persist func(string, []byte) error
+	// liveFile is the read-only hold projection of the atomic claims file.
+	liveFile liveFileCache
 	// queued is the floor as the last look read it ([Desk.floorQueue]).
 	queued queueCache
+	// exclusiveLocks counts claims-desk lock acquisitions for deterministic work gates.
+	exclusiveLocks atomic.Int64
 }
 
 // Open holds no handles. Reading is deferred to each operation so a desk
@@ -188,6 +193,38 @@ func (d *Desk) TTL() time.Duration {
 // that have expired. Reading presence reaps the same way a pull does, so a
 // job is not described as held once its lease is gone.
 func (d *Desk) Live() ([]Lease, error) {
+	live, err := d.readLiveFile()
+	if err != nil {
+		return nil, err
+	}
+	if len(live) == 0 {
+		// A missing claims file is an empty desk, but a removed factory root
+		// must retain the error that opening the exclusive lock used to return.
+		if _, err := os.Stat(d.store.Root()); err != nil {
+			return nil, err
+		}
+	}
+	now := d.now()
+	// expire applies the current runner timeout, even to holds saved before
+	// that timeout changed. Read it once and return the same projected expiry.
+	var ttl time.Duration
+	for i := range live {
+		if !live[i].HeartbeatAt.IsZero() {
+			if ttl == 0 {
+				ttl = d.TTL()
+			}
+			live[i].ExpiresAt = live[i].HeartbeatAt.Add(ttl)
+		}
+		if !live[i].live(now) {
+			return d.reapLive()
+		}
+	}
+	return live, nil
+}
+
+// reapLive rereads under the exclusive lock so a concurrent renewal wins
+// over an expiry observed in the read-only snapshot.
+func (d *Desk) reapLive() ([]Lease, error) {
 	var live []Lease
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
 		live = append([]Lease(nil), doc.Leases...)
@@ -199,13 +236,13 @@ func (d *Desk) Live() ([]Lease, error) {
 // LiveReadOnly projects current holds from the atomic claims file. Expired
 // holds are omitted without reaping or changing the saved jobs.
 func (d *Desk) LiveReadOnly() ([]Lease, error) {
-	doc, err := d.read()
+	saved, err := d.readLiveFile()
 	if err != nil {
 		return nil, err
 	}
 	now := d.now()
-	live := doc.Leases[:0]
-	for _, held := range doc.Leases {
+	live := saved[:0]
+	for _, held := range saved {
 		if held.live(now) {
 			live = append(live, held)
 		}

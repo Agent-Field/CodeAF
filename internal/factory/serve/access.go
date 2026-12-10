@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -328,9 +329,11 @@ func (h *Handler) floorToken(token string) bool {
 }
 
 type tokenRowsCache struct {
-	mu   sync.Mutex
+	mu   sync.RWMutex
 	file os.FileInfo
 	rows []tokens.Token
+	// writes counts cache refresh locks for deterministic work gates.
+	writes atomic.Int64
 }
 
 // tokenRows shares an immutable decoding while the file is unchanged. Every
@@ -348,14 +351,27 @@ func (h *Handler) tokenRows() []tokens.Token {
 		return rows
 	}
 	c := &h.tokenFile
+	info, err := os.Stat(h.config.TokensPath)
+	if err == nil {
+		c.mu.RLock()
+		rows := c.rows
+		hit := sameTokenFile(c.file, info)
+		c.mu.RUnlock()
+		if hit {
+			return rows
+		}
+	}
+	c.writes.Add(1)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	info, err := os.Stat(h.config.TokensPath)
+	// Recheck after waiting for the refresh lock, so a burst of readers
+	// parses a changed file once. The ordinary stat runs outside this lock.
+	info, err = os.Stat(h.config.TokensPath)
 	if err != nil {
 		c.file, c.rows = nil, nil
 		return nil
 	}
-	if c.file != nil && os.SameFile(c.file, info) && store.FileStamp(c.file) == store.FileStamp(info) && c.file.Mode() == info.Mode() {
+	if sameTokenFile(c.file, info) {
 		return c.rows
 	}
 	rows, err := tokens.Load(h.config.TokensPath)
@@ -367,6 +383,10 @@ func (h *Handler) tokenRows() []tokens.Token {
 	// newer rows with an older stamp, causing another read on the next call.
 	c.file, c.rows = info, rows
 	return rows
+}
+
+func sameTokenFile(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b) && store.FileStamp(a) == store.FileStamp(b) && a.Mode() == b.Mode()
 }
 
 // sessionUsable is a cookie that has not reached its own expiry and, when it

@@ -81,6 +81,8 @@ type Store struct {
 	// talks retains the last bounded stop lookup.
 	talks  talkIndex
 	policy policyCache
+	// workstreamStat is an optional filesystem seam for deterministic lock tests.
+	workstreamStat func(string) (os.FileInfo, error)
 }
 
 // Reads is how many item documents this store has read and decoded since it
